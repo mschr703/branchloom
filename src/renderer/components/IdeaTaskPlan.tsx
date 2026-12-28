@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, Check, ListTree, X } from 'lucide-react';
 import type { RoleScope } from '../../shared/custom-roles';
@@ -49,28 +49,39 @@ function rememberDraft(key: string, draft: Draft) {
 }
 type Opening = { key: string; context: string; goal: string; chosen: string[] };
 
+export function taskPlanningAvailable() {
+  return typeof window !== 'undefined' && typeof window.studio?.projectPlanning === 'function' && typeof window.studio?.starterCards === 'function';
+}
+
 export function IdeaTaskPlan({ scope, goal = '', handoff, inRoom, chosen = [], starterPlan, disabled, onApplied, onOpenCard }: Props) {
   const t = taskText(useUiLanguage());
+  const previewId = useId();
   const discussion = handoff?.discussion;
   const [opened, setOpened] = useState<Opening>();
   const context = JSON.stringify([scope.projectId, scope.team?.workspaceId, scope.team?.expectedMemberId]);
   const fingerprint = discussion ? JSON.stringify([context, chosen, discussion]) : undefined;
   const included = !!fingerprint && handoff?.approved === fingerprint;
+  useEffect(() => {
+    // Returning to a previous selection should not opt its private discussion back in.
+    if (inRoom && handoff?.approved && !included) handoff.include(undefined);
+  }, [inRoom, included, handoff?.approved, handoff?.include]);
   const open = (source: string, ids: string[], keySource = source) => setOpened({ key: JSON.stringify([context, keySource, ids]), context, goal: source, chosen: ids });
-  const available = typeof window !== 'undefined' && typeof window.studio?.projectPlanning === 'function' && typeof window.studio?.starterCards === 'function';
+  const available = taskPlanningAvailable();
   useEffect(() => {
     if (available && starterPlan) { open(starterPlan.goal, [], starterPlan.firstProject ? '' : starterPlan.goal); starterPlan.consumed(); }
   }, [starterPlan, available]);
   if (!available) return null;
-  const trigger = <button type="button" className="secondary-button small" disabled={disabled} aria-haspopup="dialog"
+  const trigger = <button type="button" className={inRoom ? 'primary-button' : 'secondary-button small'} disabled={disabled} aria-haspopup="dialog"
+      aria-describedby={inRoom ? previewId : undefined}
       onClick={() => open(included ? discussion! : goal, chosen)}>
-      <ListTree size={16} aria-hidden />{t('plan')}</button>
+      <ListTree size={16} aria-hidden />{t('plan')}</button>;
   return <>
     {inRoom ? <div className="idea-plan-entry">
+      <small role="status">{chosen.length ? t('selectedIdeas') + ' · ' + chosen.length : t('noSelection')}</small>
       {discussion && <label><input type="checkbox" disabled={disabled} checked={included}
         onChange={event => handoff?.include(event.currentTarget.checked ? fingerprint : undefined)} />{t('handoff')}</label>}
       {trigger}
-      <small>{t('preview')}</small>
+      <small id={previewId}>{t('preview')}</small>
     </div> : trigger}
     {!!goal && <ConversationPlanButton scope={scope} goal={goal} disabled={disabled} templateLabel={t('workflow')} />}
     {opened?.context === context && createPortal(<PlanDialog key={opened.key} opening={opened} scope={scope} close={() => setOpened(undefined)}
@@ -479,6 +490,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
             onChange={event => update({ message: event.target.value })} /></label>}
           {bound ? null : data.canPlan ? <>
             <small>{t('scope')}</small>
+            {agent && <p className="itp-address" role="status">{t('recipient')} · <bdi>{withProgram(agent.name, agent.kind, language)}</bdi></p>}
             <div className="itp-row">
               <button type="button" className={plan ? 'secondary-button' : 'primary-button'} disabled={!canSend} onClick={() => void ask()}>
                 {plan ? t('revise') : t('send')}</button>

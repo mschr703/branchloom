@@ -5,8 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ProjectPlanningRequest } from '../../src/shared/project-planning';
 import type { TaskTransfer, TaskTransferRequest } from '../../src/shared/idea-task-plan';
 import type { StarterCards, StarterCardsCall } from '../../src/shared/starter-pack';
+import type { ProjectSnapshot } from '../../src/shared/types';
 import { ConversationPlanProvider } from '../../src/renderer/components/ConversationPlan';
 import { IdeaTaskPlan } from '../../src/renderer/components/IdeaTaskPlan';
+import { IdeasView } from '../../src/renderer/components/IdeasView';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 
 let root: ReturnType<typeof createRoot>, host: HTMLDivElement, restore: Array<() => void>;
@@ -93,6 +95,9 @@ it.each([false, true])('previews handoff separately from private discussion and 
   await act(async () => include().click());
   await render('other');
   expect(include().checked).toBe(false);
+  await render('idea');
+  expect(include().checked).toBe(false);
+  await render('other');
   await act(async () => include().click());
   await click('Mit dem Teammanager planen');
   expect(source()).toBe('Nur hier besprochen\n\nGewählte Idee');
@@ -102,6 +107,83 @@ it.each([false, true])('previews handoff separately from private discussion and 
   expect(f.projectPlanning.mock.calls.at(-1)![0]).toMatchObject({
     ...f.scope, action: 'draftTasks', ideaIds: ['other'], agentId: 'manager', text: 'Nur der überprüfte Teil',
   });
+  expect(f.starterCards).not.toHaveBeenCalled();
+  expect(f.suggestWorkflowPlan).not.toHaveBeenCalled();
+});
+
+it('keeps an open note and two reviewed selections distinct without changing their previous recipient', async () => {
+  const f = await fixture(false, true);
+  await click('Schließen');
+  f.projectPlanning.mockClear();
+  const projectId = f.scope.projectId;
+  const ideas = ['a', 'b', 'c'].map(id => ({
+    id, projectId, title: 'Idea ' + id, body: 'Text ' + id, category: 'idea',
+    turns: id === 'a' ? [{ role: 'user', text: 'Old private note' }] : [],
+    cardId: null, acceptedPlanNodeId: null, mergedIntoIdeaId: null, createdAt: '2026-01-01', updatedAt: '2026-01-01',
+  }));
+  const snapshot = { project: { id: projectId, name: 'Garden', path: '/garden' }, columns: [], cards: [], agents: [
+    { id: 'legacy', name: 'Kim', kind: 'claude', command: 'claude', args: [], enabled: true },
+  ], sessions: [], workflows: [], notes: [], queue: { state: 'off' } } as unknown as ProjectSnapshot;
+  const save = vi.fn(), free = vi.fn();
+  let release = () => {}, hold: Promise<void> | undefined;
+  vi.stubGlobal('studio', { ...window.studio, ideas: async () => ideas, saveWorkflowAgentSettings: save, conversationAgent: free,
+    workflowAgentSettings: async () => ({ agentId: 'legacy', model: null, effort: null }),
+    previewIdeaSelection: async ({ ideaIds }: { ideaIds: string[] }) => ({
+      projectId, ideas: ideaIds.map(id => ideas.find(item => item.id === id)), previewToken: ideaIds.join(),
+    }),
+    discussIdeaSelection: async () => { await hold; return { reply: 'Response' }; },
+  });
+  await act(async () => root.render(<IdeasView snapshot={snapshot} mutate={async call => call()} onOpenCard={f.onOpenCard} />));
+  const tap = (css: string) => act(async () => host.querySelector<HTMLElement>(css)!.click());
+  const check = (id: string) => tap('[data-idea="' + id + '"] .ideas-note-select input');
+  const consent = () => host.querySelector<HTMLInputElement>('.idea-plan-entry input')!;
+  const source = () => document.querySelector<HTMLTextAreaElement>('.itp-talk textarea')!.value;
+  await tap('[data-idea="a"] .ideas-note-open');
+  expect(host.querySelector('.ideas-ask .agent-chip')?.textContent).toBe('Kim · Claude Code');
+  expect(consent().checked).toBe(false);
+  expect(f.projectPlanning).not.toHaveBeenCalled();
+  await tap('.idea-plan-entry button');
+  expect(source()).toBe('Gewählte Idee');
+  expect(f.projectPlanning.mock.lastCall![0]).toMatchObject({ action: 'prepareTasks', ideaIds: ['a'] });
+  await click('Schließen');
+  await tap('.idea-plan-entry input');
+  await click('Mit dem Teammanager planen');
+  expect(source()).toBe('Old private note\n\nGewählte Idee');
+  await click('Schließen');
+  await check('a');
+  for (const id of ['b', 'c']) {
+    await check(id);
+    expect(consent()).toBeNull();
+    await tap('.ideas-selection-discussion > button');
+    expect(host.querySelector('.ideas-ask .agent-chip')?.textContent).toBe('Kim · Claude Code');
+    await type('.ideas-selection-discussion .ideas-ask textarea', 'Question ' + id);
+    await tap('.ideas-ask-send');
+    expect(consent().checked).toBe(false);
+    await tap('.idea-plan-entry input');
+    await click('Mit dem Teammanager planen');
+    expect(source()).toBe('Question ' + id + '\n\nResponse\n\nGewählte Idee');
+    expect(f.projectPlanning.mock.lastCall![0]).toMatchObject({ action: 'prepareTasks', ideaIds: ['a', id] });
+    await click('Schließen');
+    await check(id);
+  }
+  await check('b');
+  expect(consent().checked).toBe(false);
+  expect(host.querySelector('.ideas-selection-discussion .idea-turns')?.textContent).toContain('Question b');
+  const planning = () => [...host.querySelectorAll('button')]
+    .filter(button => button.textContent === 'Mit dem Teammanager planen' || button.classList.contains('pp-open'))
+    .map(button => button.disabled);
+  await tap('.idea-plan-entry input');
+  await type('.ideas-selection-discussion .ideas-ask textarea', 'Further question');
+  expect(planning()).toEqual([true, true, true, true]);
+  hold = new Promise<void>(resolve => { release = resolve; });
+  await tap('.ideas-ask-send');
+  expect(planning()).toEqual([true, true, true, true]);
+  expect(consent().disabled).toBe(true);
+  await act(async () => release());
+  expect(consent().checked).toBe(false);
+  expect(planning()).toEqual([false, false, false, false]);
+  expect(save).not.toHaveBeenCalled();
+  expect(free).not.toHaveBeenCalled();
   expect(f.starterCards).not.toHaveBeenCalled();
   expect(f.suggestWorkflowPlan).not.toHaveBeenCalled();
 });
@@ -380,7 +462,9 @@ it.each([[false, false], [false, true], [true, false], [true, true]])('reviews, 
   expect(f.projectPlanning).toHaveBeenCalledExactlyOnceWith({ ...f.scope, action: 'prepareTasks', source: 'ideas', ideaIds: ['idea'] });
   expect(document.querySelector<HTMLTextAreaElement>('.itp-talk textarea')!.value).toBe('Meine Fahrt\n\nGewählte Idee');
   expect(button('Vorschlag anfordern').disabled).toBe(!configured);
+  if (!configured) expect(document.querySelector('.itp-address')).toBeNull();
   if (!configured) await type('.itp-talk select', 'manager');
+  expect(document.querySelector('.itp-address')!.textContent).toBe('Teammanager · Lou · Codex');
   await click('Vorschlag anfordern');
   expect(f.projectPlanning.mock.calls[1]![0]).toMatchObject({ ...f.scope, action: 'draftTasks', ideaIds: ['idea'], confirmed: true, agentId: 'manager', recipient: 'exact' });
   expect(document.querySelectorAll('.itp-map circle')).toHaveLength(4);

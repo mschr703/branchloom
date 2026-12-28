@@ -55,6 +55,79 @@ const enter = (more: KeyboardEventInit = {}) => act(async () => { field().dispat
 const send = () => at<HTMLButtonElement>('.ideas-ask button[type=submit]')!;
 const chip = () => at<HTMLButtonElement>('.ideas-ask .project-agent-trigger')!;
 
+it.each([false, true])('opens the manager entry without fetching or sending and keeps private inputs behind the ideas choice (team %s)', async team => {
+  const project = crypto.randomUUID(), agents = [agent('speaker', 'Nora', { kind: 'claude' })];
+  const projectPlanning = vi.fn(), taskTransfer = vi.fn(), starterCards = vi.fn();
+  const studio = api({
+    ideas: async () => [{ ...idea, projectId: project }],
+    teamWorkspace: async () => ({ member: { workspaceId: 'w', id: 'm', role: 'owner' }, projects: [
+      { id: project, canEditDraft: true, canAcceptPlan: true, canManageTask: true, canStartAgent: true },
+    ] }),
+    agents: async () => agents, projectPlanning, taskTransfer, starterCards,
+  });
+  if (team) await act(async () => root.render(<SharedIdeasView workspaceId="w" projectId={project} />));
+  else await local(agents, { snapshot: { ...snapshot(agents), project: { ...snapshot(agents).project, id: project } } });
+  const manager = at<HTMLButtonElement>('.idea-plan-entry .primary-button')!;
+  expect(manager.textContent).toBe('Mit dem Teammanager planen');
+  expect(manager.getAttribute('aria-haspopup')).toBe('dialog');
+  expect(at('.pp-open')?.textContent).toBe('Ideen fürs Board auswählen');
+  expect(at('.idea-plan-entry [role="status"]')?.textContent).toBe('Keine Idee ausgewählt');
+  if (!team) {
+    await click('.ideas-note-select input');
+    expect(at('.idea-plan-entry [role="status"]')?.textContent).toBe('Ausgewählte Ideen · 1');
+  }
+  const toggle = at<HTMLButtonElement>('button.brainstorm-toggle')!;
+  expect(toggle.textContent).toBe('Mit dem Ideenagenten weiterdenken');
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(field()).toBeNull();
+  expect(studio.conversationAgent).not.toHaveBeenCalled();
+  toggle.focus();
+  await act(async () => toggle.click());
+  expect(document.activeElement).toBe(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(document.getElementById(toggle.getAttribute('aria-controls')!)?.contains(field())).toBe(true);
+  expect(chip().textContent).toBe('Nora · Claude Code');
+  expect(studio.saveConversationAgent).not.toHaveBeenCalled();
+  expect(studio.brainstormIdeas).not.toHaveBeenCalled();
+  await type('Private question'); await enter();
+  expect(studio.brainstormIdeas).toHaveBeenCalledOnce();
+  expect(at<HTMLInputElement>('.idea-plan-entry input')?.checked).toBe(false);
+  await type('Not sent');
+  await act(async () => toggle.click());
+  const planning = () => [...host.querySelectorAll('button')]
+    .filter(button => button.textContent === 'Mit dem Teammanager planen' || button.classList.contains('pp-open'))
+    .map(button => button.disabled);
+  expect(planning()).toEqual([true, true, true]);
+  expect(at<HTMLInputElement>('.idea-plan-entry input')?.disabled).toBe(true);
+  expect(at('.brainstorm-compose')!.hidden).toBe(true);
+  expect(at('.brainstorm-log')?.textContent).toContain('Private question');
+  await act(async () => toggle.click());
+  expect(field().value).toBe('Not sent');
+  await type('');
+  expect(planning()).toEqual([false, false, false]);
+  expect(studio.conversationAgent).toHaveBeenCalledOnce();
+  expect(studio.workflowAgentSettings).not.toHaveBeenCalled();
+  expect(projectPlanning).not.toHaveBeenCalled();
+  expect(taskTransfer).not.toHaveBeenCalled();
+  expect(starterCards).not.toHaveBeenCalled();
+});
+
+it('keeps the existing private ideas field available to read-only members without offering manager access', async () => {
+  const projectPlanning = vi.fn(), starterCards = vi.fn();
+  api({ projectPlanning, starterCards, agents: async () => [one],
+    teamWorkspace: async () => ({ member: { workspaceId: 'w', id: 'm', role: 'member' }, projects: [
+      { id: projectId, canEditDraft: false, canManageTask: false, canStartAgent: false, canAcceptPlan: false },
+    ] }) });
+  await act(async () => root.render(<SharedIdeasView workspaceId="w" projectId={projectId} />));
+  expect(at('.idea-plan-entry')).toBeNull();
+  expect(at('.brainstorm-toggle')).toBeNull();
+  expect(at('.brainstorm-compose')!.hidden).toBe(false);
+  expect(field().disabled).toBe(false);
+  expect(host.textContent).toContain(t.readOnly);
+  expect(projectPlanning).not.toHaveBeenCalled();
+  expect(starterCards).not.toHaveBeenCalled();
+});
+
 it('asks at once with an agent that is named before, and stores it with the first question', async () => {
   const studio = api();
   await local([one, two]);

@@ -943,10 +943,10 @@ it('filters remembered ideas by area and carries it into a transfer without a mo
 
 it('names the way from ideas to the board the same with and without chosen ideas', async () => {
   const label = async (chosen?: string[]) => {
-    await act(async () => root.render(<ProjectPlanningButton scope={ideaScope} language="de" chosen={chosen} onApplied={applied} />));
+    await act(async () => root.render(<ProjectPlanningButton scope={ideaScope} ideaPicker language="de" chosen={chosen} onApplied={applied} />));
     return get('.pp-open').textContent;
   };
-  expect([await label(), await label([]), await label(['card1'])]).toEqual(['Ideen einplanen', 'Ideen einplanen', 'Ideen einplanen']);
+  expect([await label(), await label([]), await label(['card1'])]).toEqual(Array(3).fill('Ideen fürs Board auswählen'));
 });
 
 it('takes eight of 300 ideas to a chosen column in reviewed order, without sending anything to a planner', async () => {
@@ -964,7 +964,7 @@ it('takes eight of 300 ideas to a chosen column in reviewed order, without sendi
   expect(get('.pp-transfer .pp-row bdi').textContent).toBe('Source 293');
   await click('.pp-dialog > footer .secondary-button');
   expect(get<HTMLSelectElement>('.pp-tools select').value).toBe('Pilot');
-  expect(get('.pp-transfer-open').textContent).toBe('Ins Board (8)');
+  expect(get('.pp-transfer-open').textContent).toBe('Manuell ins Board (8)');
   await click('.pp-transfer-open');
   await act(async () => {
     const drag = new Event('dragstart', { bubbles: true });
@@ -1053,7 +1053,7 @@ it('opens with the confirmed result of an earlier transfer and refreshes the boa
   expect(applied).toHaveBeenCalledOnce();
   expect(document.querySelectorAll('.pp-row')).toHaveLength(4);
   await click('.pp-row input');
-  expect(get('.pp-transfer-open').textContent).toBe('Ins Board (1)');
+  expect(get('.pp-transfer-open').textContent).toBe('Manuell ins Board (1)');
   expect(applied).toHaveBeenCalledOnce();
 });
 
@@ -1119,7 +1119,7 @@ it('keeps the remaining selection and counts ideas that another device used firs
   state = { ...state, digest: 'second', cards: [added, ...state.cards.slice(2)] };
   await click('.pp-message button');
   expect(get('.pp-message[role="status"]').textContent).toContain('nicht mehr offen · 2');
-  expect(get('.pp-transfer-open').textContent).toBe('Ins Board (1)');
+  expect(get('.pp-transfer-open').textContent).toBe('Manuell ins Board (1)');
   expect(get('.pp-row:has(input:checked)').textContent).toContain('Colour options');
   await click('.pp-row input');
   expect(document.querySelector('.pp-message')).toBeNull();

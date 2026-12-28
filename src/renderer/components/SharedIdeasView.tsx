@@ -96,11 +96,12 @@ function TeamIdeas({ starterPlan, workspaceId, projectId, onOpenAgents, onOpenWh
     } catch { setProblem(true); }
     finally { setBusy(false); }
   }
+  const planBlocked = busy || writing || !!proposal || !!message.trim();
   const planner = !access.archived && <>
     {access.plan && !access.limitation && <IdeaTaskPlan scope={{ projectId, team }} chosen={chosen} handoff={chat.handoff} starterPlan={starterPlan}
-      disabled={busy || writing || !!proposal} onOpenCard={onOpenCard} onApplied={() => setPublished(crypto.randomUUID())} />}
-    <ProjectPlanningButton scope={{ projectId, team, source: 'ideas' }}
-    disabled={busy || writing || !!proposal} limitation={access.limitation} className="text-button" chosen={chosen}
+      disabled={planBlocked} onOpenCard={onOpenCard} onApplied={() => setPublished(crypto.randomUUID())} />}
+    <ProjectPlanningButton scope={{ projectId, team, source: 'ideas' }} ideaPicker
+    disabled={planBlocked} limitation={access.limitation} className="text-button" chosen={chosen}
     onApplied={() => { setShared(undefined); setTransferred(true); setPublished(crypto.randomUUID()); }} onOpenCard={onOpenCard} />
   </>;
   // While somebody chooses, the way into the planning stands beside the choice.
@@ -146,7 +147,7 @@ function TeamIdeas({ starterPlan, workspaceId, projectId, onOpenAgents, onOpenWh
     <h2>{t.private}</h2>
     <p>{access.writable ? t.privacy :
       t.readOnly}</p>
-    <BrainstormConversation chat={chat} busy={busy} chosen={chosen} planBlocked={writing || !!proposal} onOpen={onOpenWhiteboard} canSave={access.writable}
+    <BrainstormConversation chat={chat} busy={busy} hasQuestion={!!message.trim()} chosen={chosen} planBlocked={planBlocked} onOpen={onOpenWhiteboard} canSave={access.writable}
       canPlan={access.plan && !access.archived && !access.limitation} onOpenCard={onOpenCard} onPlanApplied={() => setPublished(crypto.randomUUID())} onPropose={access.propose ? item => void propose(item) : undefined}>
       {agents ? <IdeaComposer key={chat.conversation} agents={agents} scope={{ role: 'ideas', projectId, team }} value={message} limit={BRAINSTORM_QUESTION} label={t.message}
         placeholder={t.brainstorm} send={t.askPrivate} busy={busy} onChange={remember} onSend={chat.ask} continues={!!chat.rounds.length} onOpenAgents={onOpenAgents} />

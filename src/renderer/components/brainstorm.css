@@ -7,7 +7,14 @@
 .idea-plan-entry :is(small, label) { color: var(--muted); line-height: 1.45; font-size: 13px; }
 .idea-plan-entry label { display: flex; align-items: center; gap: 6px; color: var(--text); }
 .idea-plan-entry input { flex: none; margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
-.idea-plan-entry button { text-align: start; white-space: normal; }
+.idea-plan-entry .primary-button, .brainstorm .brainstorm-toggle {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 100%; text-align: start; white-space: normal;
+  min-height: 36px; font-size: 14px;
+}
+:is(.idea-plan-entry, .brainstorm-toggle) svg { flex: none; }
+.idea-plan-entry :is(button,input):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.brainstorm-compose:not([hidden]) { display: grid; min-width: 0; gap: 12px; }
+:is(.ideas-conversation, .shared-idea-chat) .agent-chip bdi { white-space: normal; overflow-wrap: anywhere; text-align: start; }
 .brainstorm .idea-agent-title { margin: 0; font-size: 15px; font-weight: 600; }
 .itp-recipient { display: grid; gap: 6px; }
 .shared-ideas { container: idea-room / inline-size; }
@@ -77,5 +84,5 @@
 .brainstorm button.text-button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .brainstorm :is(button,input,textarea,[tabindex]):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (max-width: 650px) {
-  .brainstorm :is(button,.brainstorm-context) { min-height: 44px; }
+  .brainstorm :is(button,.brainstorm-context,.brainstorm-toggle), .idea-plan-entry :is(label,.primary-button) { min-height: 44px; }
 }

@@ -3,7 +3,7 @@ import { advicePrograms, isAdviceProgram } from '../../shared/advice';
 import { tunedRoles, type ConversationProfile, type ConversationScope } from '../../shared/conversation-agent';
 import { deviceManagerEfforts } from '../../shared/device-manager';
 import type { AgentPreset, ColumnEffort } from '../../shared/types';
-import { AgentIdentity, agentKindName } from './AgentIdentity';
+import { AgentIdentity, agentKindName, withProgram } from './AgentIdentity';
 import { useUiLanguage } from '../ui-language';
 import { agentLabels, installHint } from './agent-language';
 import { AgentModelFields, levelName, levelNeedsProof, useCodexModels } from './AgentSetup';
@@ -162,7 +162,8 @@ function Choice({ scope, agents, disabled, onReadyChange, onOpenAgents, popup, o
   if (popup) {
     const agent = current ?? offered;
     return <>
-      <AgentChip name={agent?.name} title={agent ? `${label} · ${agent.name} ${chat.via.replace('{0}', agentKindName(agent.kind, language))}` : label}
+      <AgentChip name={agent && scope.role === 'ideas' ? withProgram(agent.name, agent.kind, language) : agent?.name}
+        title={agent ? `${label} · ${agent.name} ${chat.via.replace('{0}', agentKindName(agent.kind, language))}` : label}
         panel={pickerId} open={!!anchor} disabled={disabled || reading} onClick={event => {
           if (anchor) { dismiss(); return; }
           if (offered) choose(offered.id);

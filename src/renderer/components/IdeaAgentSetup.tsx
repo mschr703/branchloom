@@ -1,7 +1,7 @@
 import { useUiLanguage } from '../ui-language';
 import { chatAgentText } from './chat-agent-language';
 import { agentLabels, installHint } from './agent-language';
-import { agentKindName, agentOptionLabel } from './AgentIdentity';
+import { agentKindName, agentOptionLabel, withProgram } from './AgentIdentity';
 import { AgentModelFields, levelNeedsProof, useCodexModels } from './AgentSetup';
 import { agentSetupText } from './agent-setup-language';
 import { ManagerGap, useSwitchedOn } from './ManagerGap';
@@ -278,7 +278,7 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
       setAnchor(event.currentTarget);
     };
     return <>
-      {!project ? <AgentChip name={agent ? agent.name : undefined} title={title} panel={pickerId} open={!!open} disabled={disabled || !active || loading} onClick={toggle} /> :
+      {!project ? <AgentChip name={agent ? withProgram(agent.name, agent.kind, language) : undefined} title={title} panel={pickerId} open={!!open} disabled={disabled || !active || loading} onClick={toggle} /> :
       <button type="button" className={`project-agent-trigger ${agent ? 'project-chat-recipient' : 'project-agent-choose'}`}
         disabled={disabled || !active} aria-haspopup="dialog" aria-expanded={!!open} aria-controls={open ? pickerId : undefined}
         title={title} aria-label={agent ? title : undefined} onClick={toggle}>

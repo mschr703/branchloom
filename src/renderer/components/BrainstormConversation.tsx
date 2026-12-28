@@ -1,12 +1,11 @@
 import { ChatStamp, useOwnChatPortrait } from './ChatStamp';
 import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
-import { agentLabels } from './agent-language';
 import { ideasCopy } from './ideas-language';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Trash2, X } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, ChevronRight, Trash2, X } from 'lucide-react';
 import { ModelAnswerText } from './ModelAnswerText';
-import { IdeaTaskPlan } from './IdeaTaskPlan';
+import { IdeaTaskPlan, taskPlanningAvailable } from './IdeaTaskPlan';
 import { ConversationPlanButton } from './ConversationPlan';
 import { taskText } from './idea-task-language';
 import { BRAINSTORM_HISTORY, BRAINSTORM_LIMIT, FEATURE_BODY, FEATURE_TITLE,
@@ -92,7 +91,7 @@ export function useBrainstorm(scope: Scope, setBusy: (busy: boolean) => void, sa
   }
   const discussion = current.rounds.flatMap(round => [round.question, round.reply,
     ...round.features.map(feature => feature.title + '\n' + feature.body)]).join('\n\n');
-  return { ...current, ask, accept, changeFeature, handoff: { approved, include, discussion }, team: Boolean(scope.team), conversation: key + ':' + current.includeProject,
+  return { ...current, ask, accept, changeFeature, handoff: { approved, include, discussion }, team: Boolean(scope.team), room: key, conversation: key + ':' + current.includeProject,
     scope: { projectId: scope.projectId, team: scope.team }, noteId: scope.note?.id,
     error: failure?.key === key ? failure.message : '',
     reset: () => { if (window.confirm(t.discardChat)) { invalidate(); update(blank()); setFailure(undefined); } },
@@ -104,13 +103,14 @@ export function useBrainstorm(scope: Scope, setBusy: (busy: boolean) => void, sa
     } };
 }
 
-export function BrainstormConversation({ chat, busy, chosen, planBlocked, noteTitle, onOpen, canSave = true, canPlan = !chat.team, onOpenCard, onPlanApplied, onPropose, onForgetNote, children }: {
+export function BrainstormConversation({ chat, busy, chosen, planBlocked, noteTitle, onOpen, canSave = true, canPlan = !chat.team, onOpenCard, onPlanApplied, onPropose, onForgetNote, hasQuestion, children }: {
   chat: ReturnType<typeof useBrainstorm>; busy: boolean; noteTitle?: string; onOpen?: (id: string) => void; canSave?: boolean;
   canPlan?: boolean; chosen?: string[]; planBlocked?: boolean;
   onOpenCard?: (id: string) => unknown;
   onPlanApplied?: () => unknown;
   onPropose?: (draft: FeatureRequest & { savedId: string }) => void;
   onForgetNote?: () => void;
+  hasQuestion?: boolean;
   /** The field for the next question. */
   children?: ReactNode;
 }) {
@@ -120,6 +120,7 @@ export function BrainstormConversation({ chat, busy, chosen, planBlocked, noteTi
   const log = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<string>();
   const goal = chat.handoff.discussion;
+  const planning = canPlan && taskPlanningAvailable();
   const { team, projectId } = chat.scope;
   const portrait = useOwnChatPortrait(!!team && !!chat.rounds.length, team?.workspaceId ?? '', projectId, team?.expectedMemberId ?? '');
   useEffect(() => {
@@ -129,18 +130,16 @@ export function BrainstormConversation({ chat, busy, chosen, planBlocked, noteTi
   return <div className="brainstorm">
     {noteTitle && <p className="brainstorm-note"><span>{t.withNote.replace('{title}', () => noteTitle)}</span>
       {onForgetNote && <button type="button" className="icon-button" disabled={busy} title={t.clear} aria-label={t.clear} onClick={onForgetNote}><X size={15} aria-hidden="true" /></button>}</p>}
-    {canPlan && <IdeaTaskPlan scope={chat.scope} inRoom chosen={chosen ?? (chat.noteId ? [chat.noteId] : undefined)}
-      disabled={busy || planBlocked} handoff={chat.handoff} onOpenCard={onOpenCard} onApplied={onPlanApplied} />}
-    <h3 className="idea-agent-title">{t.explore} · {role('brainstorm')}</h3>
-    {chat.rounds.length === 0
-      ? !chat.team && !noteTitle && <p className="ideas-muted">{t.localHint}</p>
-      : <>
+    {planning && <IdeaTaskPlan scope={chat.scope} inRoom chosen={chosen ?? (chat.noteId ? [chat.noteId] : undefined)}
+      disabled={busy || planBlocked || hasQuestion} handoff={chat.handoff} onOpenCard={onOpenCard} onApplied={onPlanApplied} />}
+    {!planning && <h3 className="idea-agent-title">{t.explore} · {role('brainstorm')}</h3>}
+    {chat.rounds.length > 0 && <>
         <div ref={log} className="idea-turns brainstorm-log" role="log" tabIndex={0} aria-label={t.private}>
           {chat.rounds.map((round, index) => <article key={index}>
             <div className="idea-question">
               <ChatStamp role="user" name={t.you} picture={portrait} at={round.askedAt} before={chat.rounds[index - 1]?.repliedAt} />
               <p>{round.question}</p></div>
-            <div><ChatStamp role="agent" name={agentLabels(language)('agent')} at={round.repliedAt} before={round.askedAt} />
+            <div><ChatStamp role="agent" name={role('brainstorm')} at={round.repliedAt} before={round.askedAt} />
               <p><ModelAnswerText text={round.reply} /></p></div>
             {round.features.map((feature, number) => <div key={feature.id} className="brainstorm-feature">
               {editing === feature.id && !feature.savedId ? <>
@@ -170,13 +169,32 @@ export function BrainstormConversation({ chat, busy, chosen, planBlocked, noteTi
         </div>
       </>}
     {chat.error && <p role="alert" className="inline-error">{shownFailure(language, chat.error)}</p>}
-    {children}
-    <div className="brainstorm-foot">
-      <label className="brainstorm-context"><input type="checkbox" checked={chat.includeProject} disabled={busy}
-        onChange={event => chat.include(event.currentTarget.checked)} />{t.localContext}</label>
-      <BrainstormDisclosure team={chat.team} />
-    </div>
+    <FreeTalk key={chat.room} optional={planning} hasQuestion={hasQuestion}>
+      {!chat.rounds.length && !chat.team && !noteTitle && <p className="ideas-muted">{t.localHint}</p>}
+      {children}
+      <div className="brainstorm-foot">
+        <label className="brainstorm-context"><input type="checkbox" checked={chat.includeProject} disabled={busy}
+          onChange={event => chat.include(event.currentTarget.checked)} />{t.localContext}</label>
+        <BrainstormDisclosure team={chat.team} />
+      </div>
+    </FreeTalk>
   </div>;
+}
+
+function FreeTalk({ optional, hasQuestion, children }: { optional: boolean; hasQuestion?: boolean; children: ReactNode }) {
+  const id = useId(), t = taskText(useUiLanguage());
+  // Mount on request, then retain the recipient binding, unsent input and retry state while folded.
+  const [expanded, setExpanded] = useState<boolean | undefined>(hasQuestion ? true : undefined);
+  const open = !optional || !!expanded;
+  return <>
+    {optional && <button className="text-button brainstorm-toggle" type="button" aria-expanded={open} aria-controls={id}
+      onClick={() => setExpanded(!open)}>
+      {open ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}{t('freeTalk')}
+    </button>}
+    <div id={id} className="brainstorm-compose" hidden={!open}>
+      {(!optional || expanded !== undefined) && children}
+    </div>
+  </>;
 }
 
 export function BrainstormDisclosure({ team = false }: { team?: boolean }) {

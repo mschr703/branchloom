@@ -26,6 +26,8 @@ type Props = {
   language?: LanguagePreference;
   className?: string;
   boardMenu?: boolean;
+  /** Distinguish the board selection from the manager conversation in Ideas. */
+  ideaPicker?: boolean;
   chatGoal?: string;
   /** The goal asks to order existing cards, not to plan a project from a message. */
   organize?: boolean;
@@ -50,7 +52,7 @@ export function planningLimitation(admin: boolean, rights: {
 const profileSources = { workflow: 'workflowManager', team: 'hostManager', device: 'deviceManager',
   ideas: 'ideaProfile', saved: 'savedProfile' } as const;
 
-export function ProjectPlanningButton({ scope, language, disabled, limitation, className = 'text-button', boardMenu, chatGoal, organize, chosen, onApplied, onOpenCard }: Props) {
+export function ProjectPlanningButton({ scope, language, disabled, limitation, className = 'text-button', boardMenu, ideaPicker, chatGoal, organize, chosen, onApplied, onOpenCard }: Props) {
   const uiLanguage = useUiLanguage();
   const [opened, setOpened] = useState<{ key: string; goal?: string }>();
   const key = JSON.stringify([scope.projectId, scope.team?.workspaceId, scope.team?.expectedMemberId, scope.source, limitation]);
@@ -58,7 +60,8 @@ export function ProjectPlanningButton({ scope, language, disabled, limitation, c
   if (typeof window === 'undefined' || typeof window.studio?.projectPlanning !== 'function') return null;
   const locale = language ?? uiLanguage;
   const text = planningText(locale, scope.source === 'ideas');
-  const title = text(organize ? 'organize' : chatGoal ? 'fromChat' : 'title');
+  const pickIdeas = ideaPicker && (!limitation || limitation === 'noStart');
+  const title = text(organize ? 'organize' : chatGoal ? 'fromChat' : pickIdeas ? 'pickIdeas' : 'title');
   return <>
     <button className={className + ' pp-open'} type="button" disabled={disabled} aria-haspopup="dialog" title={boardMenu ? text('what') : undefined}
       onClick={event => {
