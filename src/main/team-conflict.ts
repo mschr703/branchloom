@@ -3,7 +3,7 @@ import type Database from 'better-sqlite3';
 import { position, sharedResponsibility, type TeamConflict } from '../shared/team-conflict';
 import { ruleForTopic, topicKey, type DecisionRule } from '../shared/team-decision-topics';
 import type { TeamCoordinationGroup, TeamCoordinationMessage } from '../shared/team-coordination';
-import { conflictVersion } from './manager-run-decisions';
+import { conflictBasis } from './manager-run-decisions';
 import { matchesJoin, validManagerCheck, validManagerProof } from './team-manager-check';
 import { currentRunBase } from './team-review-base';
 import { hostCommit } from './team-agent-base';
@@ -95,12 +95,17 @@ interface Side {
   revision: number; active: string | null; proof: string | null; state: string | null; head: string | null;
 }
 
-function measurements(link: Link & { check_json: string | null }, rows: Side[]): TeamConflict['measurements'] {
+function measurements(db: Database.Database, link: Link & { check_json: string | null }, rows: Side[]): TeamConflict['measurements'] {
   const check: unknown = link.check_json && JSON.parse(link.check_json);
   if (!validManagerCheck(check, rows.map(row => row.id)) || check.kind !== 'join-point' ||
       !rows[0]?.base || rows[0].base !== rows[1]?.base) return 'missing';
   let match = true;
   for (const side of rows) {
+    // Reopening the question binds a fresh stamp but cannot update an old measurement.
+    const revision = db.prepare(side.member
+      ? 'SELECT card_revision FROM team_member_runs WHERE id=? AND card_id=?'
+      : 'SELECT content_revision FROM session_card_revisions WHERE session_id=? AND card_id=?').pluck().get(side.run, side.id);
+    if (revision !== side.revision) return 'missing';
     const proof: unknown = side.proof && JSON.parse(side.proof);
     if (!validManagerProof(proof) || proof.issue || proof.role !== (side.id === check.mappingCardId ? 'mapping' : 'records') ||
         !['exited', 'succeeded'].includes(side.state ?? '') || side.code !== 0 || side.active !== side.run) return 'missing';
@@ -142,8 +147,9 @@ export function readConflict(db: Database.Database, projectId: string, groupId: 
   if (!a || !b || a.id === b.id || !position(a.text)?.first || position(b.text)?.first !== false ||
       rows.some(side => !side.state || planHash(side) !== side.plan_hash ||
         !usableExchange(db, groupId, link.revision, { runId: side.run, cardId: side.id }, !link.decision, true))) return null;
-  const basis = rows.map(side => conflictVersion(db, projectId, side.id, side.run));
-  const stamp = createHash('sha256').update(JSON.stringify([groupId, link.revision, link.agreement, link.check_json, rows, basis])).digest('hex');
+  const basis = rows.map(side => conflictBasis(db, projectId, side.id, side.run, !!side.member));
+  const stamp = createHash('sha256').update(JSON.stringify([groupId, link.revision, link.agreement, link.check_json, rows,
+    basis.map(item => item.version)])).digest('hex');
   const fixed = (side: Side) => rules.find(rule => rule.topic && side.area && topicKey(rule.topic) === topicKey(side.area))?.topic;
   const topics: TeamConflict['topics'] = [fixed(a) || link.topic || '', fixed(b) || link.other_topic || ''];
   const current = ruleForTopic(rules, topics[0]), other = ruleForTopic(rules, topics[1]);
@@ -153,7 +159,8 @@ export function readConflict(db: Database.Database, projectId: string, groupId: 
   const conflict: TeamConflict = { stamp, state: link.decision ? link.revise ? 'revise' : 'decided'
       : !link.question_id ? 'compare' : valid ? 'open' : 'review',
     first: checkedCoordinationText(a.text, 480), second: checkedCoordinationText(b.text, 480),
-    measurements: measurements(link, rows), questionId: link.question_id, cards: [a.id,b.id], topics };
+    measurements: basis.every(item => item.confirmed) ? measurements(db, link, rows) : 'missing',
+    questionId: link.question_id, cards: [a.id,b.id], topics };
   return { conflict, link, cards: rows.map(row => ({ id: row.id, title: sharedTeamTitle(row.title) })) };
 }
 

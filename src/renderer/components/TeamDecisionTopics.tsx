@@ -99,9 +99,10 @@ export function TopicAnswer({ item, topics, members, memberId, send, busy, lead,
     {item.deadline?.state === 'expired' && <p>{d('Wartezeit abgelaufen. Bitte selbst entscheiden.')}</p>}
     {item.pair === 'review' && <p>{c('Der Stand hat sich geändert. Prüft beide Vorschläge erneut.')}</p>}
     {typeof item.pair === 'object' && <>
+      <p>{c('Erwartete Folgen laut Agenten')}</p>
       {item.pair.impacts.map((impact, i) => <p key={i}><strong><bdi>{item.options[i]}</bdi></strong> · <bdi>{impact}</bdi></p>)}
-      <p>{item.pair.preferred === null ? c('Vorerst bei der Absprache bleiben. Vergleicht, wie viel geprüfte Arbeit jede Variante verändert.')
-        : c.rich('Empfehlung · {0}', <bdi>{item.options[item.pair.preferred]}</bdi>)}</p>
+      {/* Older servers also send a preference for a bare agent claim. Only the comparison carries the measurements. */}
+      <p>{c('Diese Frage enthält keine Prüfbelege. Vergleicht beide Vorschläge vor der Wahl.')}</p>
     </>}
     {canAnswer ? <fieldset disabled={busy}><legend>{t('Option wählen')}</legend>
       {([0, 1] as const).map(index => <label key={index}><input type="radio" name={group}

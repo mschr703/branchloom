@@ -19,7 +19,9 @@ const clean = (text: string) => text.trim().replace(/\s+/gu, ' ');
 export function TeamConflictComparison(props: Props) {
   const { conflict, point, tested, name } = props, t = comparisonText.useText();
   const [expanded, setExpanded] = useState(false);
-  const proposed = [position(conflict.first)!, position(conflict.second)!], suggested = recommendation(conflict);
+  const [questionState, setQuestionState] = useState<'current' | 'review'>();
+  const proposed = [position(conflict.first)!, position(conflict.second)!];
+  const suggested = point && (conflict.state !== 'open' || questionState === 'current') ? recommendation(conflict, tested) : null;
   const settled = conflict.state === 'decided' || conflict.state === 'revise';
   return <section className="team-conflict">
     {conflict.state === 'revise' ? <p>{t('Die Projektleitung muss die geänderte Absprache bestätigen.')}</p>
@@ -31,25 +33,29 @@ export function TeamConflictComparison(props: Props) {
         return <div key={id}><small><bdi>{name(id)}</bdi></small>
           <strong><bdi>{side.proposal}</bdi></strong>
           <dl><dt>{t('Einschränkung')}</dt><dd><bdi>{side.constraint}</bdi></dd>
-            <dt>{t('Folge')}</dt><dd><bdi>{side.impact}</bdi></dd></dl>
+            <dt>{t('Erwartete Folge laut Agent')}</dt><dd><bdi>{side.impact}</bdi></dd></dl>
         </div>;
       })}</div>
-      {!settled && <>
-        {suggested === null ? <p>{t('Vorerst bei der Absprache bleiben. Vergleicht, wie viel geprüfte Arbeit jede Variante verändert.')}</p>
+      {conflict.state === 'review' || questionState === 'review'
+        ? <p role="status">{t('Der Stand hat sich geändert. Prüft beide Vorschläge erneut.')}</p> : !settled && <>
+        {point && <p>{conflict.measurements === 'match' ? t('Beide Messdateien passen zum vereinbarten Anschluss.')
+          : conflict.measurements === 'differ' ? t('Mindestens eine Messung weicht vom vereinbarten Anschluss ab.')
+          : t('Für den Anschluss fehlen vergleichbare Messungen.')}{' '}{t('Gleiche Maße belegen keine Testfahrt.')}</p>}
+        <p>{tested === 'passed' ? t('Der gemeinsame Test des bisherigen Stands war erfolgreich.')
+          : tested === 'failed' ? t('Der gemeinsame Test des bisherigen Stands ist fehlgeschlagen.')
+          : t('Für den bisherigen Stand liegt kein gemeinsamer Test vor.')}</p>
+        {suggested === null ? <p>{t('Die Wahl bleibt offen. Die Belege reichen für keinen der beiden Vorschläge aus.')}</p>
           : <p><strong>{t.rich('Empfehlung · {0}', <bdi>{proposed[suggested]!.proposal}</bdi>)}</strong>{' '}
-            {t('Nur dieser Vorschlag hält laut Agent die Absprache ein. Prüft, ob die bisherige Arbeit erhalten bleibt.')}</p>}
-        {point ? <p>{conflict.measurements === 'match' ? t('Beide Messdateien passen zum vereinbarten Anschluss.')
-          : conflict.measurements === 'differ' ? t('Die Messungen weichen vom vereinbarten Anschluss ab.')
-          : t('Für den Anschluss fehlen vergleichbare Messungen.')}{' '}{t('Prüft die Verbindung in der Praxis. Gleiche Maße belegen keine Testfahrt.')}</p>
-          : !tested && <p>{t('Für die Vorschläge fehlt ein gemeinsamer Test.')}</p>}
-        {conflict.state === 'review' && <p role="status">{t('Der Stand hat sich geändert. Prüft beide Vorschläge erneut.')}</p>}
+            {t('Laut Agent bleibt damit der gemessene Anschluss erhalten. Prüft den Vorschlag noch in der Praxis.')}</p>}
       </>}
-      {expanded && <JointQuestion {...props} options={[proposed[0]!.proposal, proposed[1]!.proposal]} />}
+      {expanded && <JointQuestion {...props} options={[proposed[0]!.proposal, proposed[1]!.proposal]} checked={setQuestionState} />}
     </details>
   </section>;
 }
 
-function JointQuestion({ conflict, scope, groupId, options, name, lead, disabled, reload }: Props & { options: [string, string] }) {
+function JointQuestion({ conflict, scope, groupId, options, name, lead, disabled, reload, checked }: Props & {
+  options: [string, string]; checked: (state?: 'current' | 'review') => void;
+}) {
   const { workspaceId, projectId, memberId } = scope;
   const t = comparisonText.useText(), d = decisionRowText.useText(), list = useId();
   const [known, setKnown] = useState<TeamDecisions>(), [members, setMembers] = useState<TeamProjectMember[]>([]);
@@ -58,6 +64,7 @@ function JointQuestion({ conflict, scope, groupId, options, name, lead, disabled
   const [saving, setSaving] = useState(false), sending = useRef(false), busy = disabled || saving;
   useEffect(() => {
     let current = true;
+    checked();
     Promise.all([window.studio.teamDecisions({ workspaceId, projectId, memberId }),
       window.studio.teamProjectMembers({ workspaceId, projectId, expectedMemberId: memberId })]).then(([result, people]) => {
       if (!current) return;
@@ -65,10 +72,12 @@ function JointQuestion({ conflict, scope, groupId, options, name, lead, disabled
       setKnown(result);
       setMembers(people.filter(m => m.canEditDraft && m.role !== 'viewer'));
       const prior = result.topics.questions.find(q => q.id === conflict.questionId);
+      if (conflict.state === 'open' && prior?.pair)
+        checked(typeof prior.pair === 'object' ? 'current' : 'review');
       if (prior) setQuestion(prior.question);
     }, () => { if (current) setFailed(true); });
     return () => { current = false; };
-  }, [workspaceId, projectId, memberId, conflict.questionId, retry]);
+  }, [workspaceId, projectId, memberId, conflict.questionId, conflict.state, retry, checked]);
 
   async function send(change: DecisionTopicChange) {
     if (sending.current || disabled || failed) return false;
@@ -80,7 +89,7 @@ function JointQuestion({ conflict, scope, groupId, options, name, lead, disabled
       window.dispatchEvent(new Event(DECISIONS_CHANGED));
       reload();
       return true;
-    } catch { setFailed(true); return false; }
+    } catch { checked(); setFailed(true); return false; }
     finally { sending.current = false; setSaving(false); }
   }
 
@@ -93,8 +102,8 @@ function JointQuestion({ conflict, scope, groupId, options, name, lead, disabled
   const item = topics.questions.find(entry => entry.id === conflict.questionId);
   const winner = known.outcome ?? known.current.find(entry => entry.id === item?.decision);
   if (winner) return <p role="status">{t.rich('Beschlossen · {0}', <bdi>{winner.what} · {winner.by}</bdi>)}</p>;
-  if (conflict.state === 'open' && item && !item.decision)
-    return <TopicAnswer item={{ ...item, pair: item.pair === 'review' ? 'review' : undefined }} topics={topics} members={members} memberId={memberId} lead={false} send={send} busy={busy} revise={() => {}} />;
+  if (conflict.state === 'open' && item && !item.decision && item.pair !== 'review')
+    return <TopicAnswer item={{ ...item, pair: undefined }} topics={topics} members={members} memberId={memberId} lead={false} send={send} busy={busy} revise={() => {}} />;
   if (!lead || !['review', 'compare'].includes(conflict.state)) return null;
   const rules = subjects.map(topic => ruleForTopic(topics.rules, topic));
   const [first, second] = rules, same = sharedResponsibility(first, second);
@@ -120,7 +129,7 @@ function JointQuestion({ conflict, scope, groupId, options, name, lead, disabled
     </fieldset>)}
     {!same ? <p>{t('Für beide Themen müssen dieselben Personen zuständig sein.')}</p> : <>
       <label>{d('Frage')}<input maxLength={QUESTION_LIMIT} value={question} disabled={busy} onChange={event => setQuestion(event.target.value)} /></label>
-      <div><p>{t('Das Team sieht beide Vorschläge, Folgen und die Empfehlung. Der Beschluss enthält auch die gewählte Begründung.')}</p>
+      <div><p>{t('Das Team sieht beide Vorschläge und ihre erwarteten Folgen. Der Beschluss enthält die gewählte Begründung.')}</p>
         <button type="submit" className="secondary-button" disabled={busy || !subjects.every(clean) || !clean(question)}>{t('Gemeinsame Frage vorlegen')}</button></div>
     </>}
   </form>;

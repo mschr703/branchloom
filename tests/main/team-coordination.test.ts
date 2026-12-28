@@ -1,14 +1,18 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { changeDecisionTopic, decisionTopics, rulesFor } from '../../src/main/team-decision-topics';
-import { bindManagerRun } from '../../src/main/team-manager-results';
+import { bindManagerRun, recordLocalManagerResult } from '../../src/main/team-manager-results';
 import { teamManagerCoordination } from '../../src/main/team-manager-coordination';
 import { checkedManagerOverview } from '../../src/main/team-manager-response';
 import { readConflict } from '../../src/main/team-conflict';
 import { readDecisionPost } from '../../src/shared/team-decision';
+import { addStarterRules } from '../../src/main/review-rules';
 import { recommendation } from '../../src/shared/team-conflict';
 import { exchangeManagerDecisions, managerDecisionStale } from '../../src/main/manager-run-decisions';
-import { recordSessionStartPackage } from '../../src/main/session-evidence';
+import { recordSessionLaunch, recordSessionStartPackage } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 import { coordinationForCard, installTeamCoordination, postLocalCoordination, postTeamCoordination,
   readLocalCoordination, readTeamRunCoordination, recordTeamCoordinationLaunch, saveTeamCoordination, teamCoordination,
@@ -499,6 +503,72 @@ it('never accepts a plan change as a detail and holds only the affected pair wit
   expect(() => recordTeamCoordinationLaunch(store, f.a.id, f.local(f.a.id).id, f.group)).toThrow(/Entscheidung/);
 });
 
+function measuredAlternatives(offset = 0) {
+  const f = alternatives();
+  postLocalCoordination(store, f.reply);
+  const folder = mkdtempSync(join(tmpdir(), 'branchloom-comparison-'));
+  try {
+    for (const { runId, cardId } of [f.first, f.second]) {
+      const station = cardId === f.a.id, file = station ? 'station.json' : 'track.json';
+      writeFileSync(join(folder, file), JSON.stringify({ ...f.group.check!.point, heading: station ? 90 : 270,
+        x: station ? 2 : 2 + offset }));
+      f.db.prepare('INSERT INTO session_card_revisions (session_id, card_id, content_revision) VALUES (?,?,0)').run(runId, cardId);
+      f.db.prepare('UPDATE sessions SET worktree_path=? WHERE id=?').run(folder, runId);
+      recordSessionLaunch(store, { sessionId: runId, agentName: 'Synthetic', agentKind: 'custom', mode: 'one-shot',
+        configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: ['card-text', 'team-coordination'],
+        promptDelivery: 'argv', git: { scope: 'card-worktree', head: 'a'.repeat(40), dirty: false, checkedAt: new Date().toISOString() } });
+      store.finishSession(runId, 'exited', 0);
+      recordLocalManagerResult(f.db, runId, folder, [file]);
+    }
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+  return f;
+}
+
+it('keeps both impacts but sends no preference to older decision views without joint test evidence', () => {
+  const f = measuredAlternatives();
+  changeDecisionTopic(f.db, f.scope, f.ask(f.assign('')));
+  const current = f.latest()!;
+  expect(current).toMatchObject({ state: 'open', measurements: 'match' });
+  expect(recommendation(current, 'passed')).toBe(0);
+  expect(recommendation(current, 'failed')).toBeNull();
+  expect(decisionTopics(f.db, f.scope, [], true).questions[0]?.pair).toEqual({
+    impacts: ['Check the new curve', 'The platform leaves the lake'], preferred: null,
+  });
+});
+
+it('compares both submitted files and retires a preference when a measured card changes, even after resubmission', () => {
+  const f = measuredAlternatives();
+  const rule = f.assign('');
+  expect(f.latest()?.measurements).toBe('match');
+  expect(recommendation(f.latest()!)).toBe(0);
+  const original = changeDecisionTopic(f.db, f.scope, f.ask(rule));
+  const pair = () => decisionTopics(f.db, f.scope, [], true).questions[0]?.pair;
+  expect(recommendation(f.latest()!)).toBe(0);
+  f.db.prepare('UPDATE cards SET content_revision=content_revision+1 WHERE id=?').run(f.a.id);
+  expect(pair()).toBe('review');
+  expect(recommendation(f.latest()!)).toBeNull();
+  expect(() => f.answer(original.id, 0)).toThrow(/changed/);
+  changeDecisionTopic(f.db, f.scope, { ...f.ask(rule), previous: { id: original.id, decision: null } });
+  expect(f.latest()).toMatchObject({ state: 'open', measurements: 'missing' });
+  expect(pair()).toMatchObject({ preferred: null });
+});
+
+it('checks the rules in effect during the measured runs even before the first question', () => {
+  const f = measuredAlternatives();
+  expect(f.latest()?.measurements).toBe('match');
+  addStarterRules(store, { projectId: f.projectId, rules: ['Keep the bridge accessible.'] });
+  expect(f.latest()).toMatchObject({ state: 'compare', measurements: 'missing' });
+  expect(recommendation(f.latest()!)).toBeNull();
+});
+
+it('never selects a claimed in-plan proposal when the opposite measurement disagrees', () => {
+  const f = measuredAlternatives(1);
+  expect(f.latest()?.measurements).toBe('differ');
+  expect(recommendation(f.latest()!)).toBeNull();
+  changeDecisionTopic(f.db, f.scope, f.ask(f.assign('')));
+  expect(decisionTopics(f.db, f.scope, [], true).questions[0]?.pair).toMatchObject({ preferred: null });
+});
+
 it('requires matching responsibilities, links both cards and accepts a single winner on the same stand', () => {
   const f = alternatives();
   postLocalCoordination(store, f.reply);
@@ -506,7 +576,8 @@ it('requires matching responsibilities, links both cards and accepts a single wi
   const comparison = checkedManagerOverview(overview, f.target).groups[0]!.conflict!;
   expect(comparison).toEqual(f.latest());
   expect(comparison.state).toBe('compare');
-  expect(recommendation(comparison)).toBe(0);
+  expect(comparison.measurements).toBe('missing');
+  expect(recommendation(comparison)).toBeNull();
   expect(JSON.stringify(comparison)).not.toContain('hidden');
   expect(teamManagerCoordination(store, f.owner.credential, f.projectId, false, false, false, Date.now(), false, false)
     .groups[0]!.conflict).toBeUndefined();
@@ -522,7 +593,7 @@ it('requires matching responsibilities, links both cards and accepts a single wi
   expect(() => f.answer(id, 1, f.editor.credential)).toThrow(/permitted/);
   expect(decisionTopics(f.db, f.scope, []).questions).toHaveLength(1);
   expect(decisionTopics(f.db, f.scope, []).questions[0]).not.toHaveProperty('pair');
-  expect(decisionTopics(f.db, f.scope, [], true).questions[0]?.pair).toEqual({ impacts: ['Check the new curve', 'The platform leaves the lake'], preferred: 0 });
+  expect(decisionTopics(f.db, f.scope, [], true).questions[0]?.pair).toEqual({ impacts: ['Check the new curve', 'The platform leaves the lake'], preferred: null });
   const outcome = f.answer(id, 0).winner!;
   expect(f.answer(id, 1, f.admin.credential).winner).toEqual(outcome);
   expect(readDecisionPost(outcome.body)).toMatchObject({ kind: 'decided', what: expect.stringContaining('Extend the bridge'),

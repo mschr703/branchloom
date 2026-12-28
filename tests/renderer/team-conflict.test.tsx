@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import type { TeamConflict } from '../../src/shared/team-conflict';
 import { TeamConflictComparison } from '../../src/renderer/components/TeamConflictComparison';
+import { TopicAnswer } from '../../src/renderer/components/TeamDecisionTopics';
 
 const scope = { projectId: 'p', workspaceId: 'w', memberId: 'anna' };
 const comparison: TeamConflict = { state: 'compare', measurements: 'missing', questionId: null, stamp: 'a'.repeat(64),
@@ -11,11 +12,11 @@ const comparison: TeamConflict = { state: 'compare', measurements: 'missing', qu
   first: 'CHOICE keep\nBlick auf den See\nBrücke verlängern\nKurve prüfen',
   second: 'COUNTER change\nKurvenradius erhalten\nBahnhof versetzen\nLängerer Fußweg' };
 
-async function show(other = 'anna', lead = true, conflict = comparison) {
+async function show(other = 'anna', lead = true, conflict = comparison, point = true, tested?: 'passed' | 'failed', pair?: 'review') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const known = { current: [], topics: { rules: [{ id: 'a', topic: 'Bau', members: ['anna'] },
     { id: 'b', topic: 'Verkehr', members: [other] }], questions: conflict.questionId ? [{
-      id: conflict.questionId, topic: 'Bau', rule: 'a', question: 'Welcher Weg?', options: ['Brücke verlängern', 'Bahnhof versetzen'], decision: null,
+      id: conflict.questionId, topic: 'Bau', rule: 'a', question: 'Welcher Weg?', options: ['Brücke verlängern', 'Bahnhof versetzen'], decision: null, pair,
     }] : [] } };
   const submit = vi.fn(async () => known);
   const fetch = vi.fn(async () => known);
@@ -30,7 +31,7 @@ async function show(other = 'anna', lead = true, conflict = comparison) {
   });
   const reload = vi.fn();
   await act(async () => root.render(<TeamConflictComparison conflict={conflict} groupId="ab" scope={scope} name={id => id}
-    reload={reload} lead={lead} disabled={false} point />));
+    reload={reload} lead={lead} disabled={false} point={point} tested={tested} />));
   expect(fetch).not.toHaveBeenCalled();
   await act(async () => {
     const details = host.querySelector('details')!;
@@ -44,7 +45,10 @@ async function show(other = 'anna', lead = true, conflict = comparison) {
 
 it('compares consequences and separates measurements from a test ride before asking once for both cards', async () => {
   const { host, submit, click } = await show();
-  expect(host.textContent).toContain('Empfehlung · Brücke verlängern');
+  expect(host.textContent).not.toContain('Empfehlung');
+  expect(host.textContent).toContain('Die Wahl bleibt offen');
+  expect(host.textContent).toContain('fehlen vergleichbare Messungen');
+  expect(host.textContent).toContain('Kurve prüfen');
   expect(host.textContent).toContain('Längerer Fußweg');
   expect(host.textContent).toContain('keine Testfahrt');
   expect(submit).not.toHaveBeenCalled();
@@ -57,6 +61,53 @@ it('compares consequences and separates measurements from a test ride before ask
   expect(submit).toHaveBeenCalledExactlyOnceWith({ ...scope, action: 'topic', change: { kind: 'ask', topic: 'Bau',
     question: 'Welcher Weg?', options: ['Brücke verlängern', 'Bahnhof versetzen'], rule: 'a', previous: null,
     conflict: { groupId: 'ab', stamp: comparison.stamp, otherTopic: 'Verkehr', otherRule: 'b' } } });
+});
+
+it('explains retaining a matching connection while keeping the test and the agent claims separate', async () => {
+  const { host, submit } = await show('anna', true, { ...comparison, measurements: 'match',
+    first: comparison.first.replace('keep', 'change'), second: comparison.second.replace('change', 'keep') });
+  expect(host.textContent).toContain('Empfehlung · Bahnhof versetzen');
+  expect(host.textContent).toContain('Beide Messdateien passen');
+  expect(host.textContent).toContain('Laut Agent');
+  expect(host.textContent).toContain('kein gemeinsamer Test');
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['different files', { measurements: 'differ' }, true, 'passed', 'weicht'],
+  ['no connection check', {}, false, 'passed', 'war erfolgreich'],
+  ['failed combined test', { measurements: 'match' }, true, 'failed', 'fehlgeschlagen'],
+  ['changed question', { measurements: 'match', state: 'review', questionId: 'old' }, true, 'passed', 'Stand hat sich geändert'],
+  ['uncertain impact', { measurements: 'match', second: comparison.second.replace('change', 'unsure') }, true, 'passed', 'Wahl bleibt offen'],
+] as const)('leaves the choice open with %s', async (_label, fields, point, tested, message) => {
+  const { host, submit } = await show('anna', true, { ...comparison, ...fields }, point, tested);
+  expect(host.textContent).toContain(message);
+  expect(host.textContent).not.toContain('Empfehlung');
+  expect(host.textContent).toContain('Kurve prüfen');
+  expect(host.textContent).toContain('Längerer Fußweg');
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it('drops an earlier match when the question has changed by the time the comparison is opened', async () => {
+  const { host } = await show('anna', true, { ...comparison, state: 'open', questionId: 'old', measurements: 'match' },
+    true, undefined, 'review');
+  expect(host.textContent).toContain('Stand hat sich geändert');
+  expect(host.textContent).not.toContain('Empfehlung');
+  expect(host.querySelector('input[type=radio]')).toBeNull();
+});
+
+it('retains the stated impacts but never trusts a bare preference from an older server in the decision list', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div'), root = createRoot(host);
+  onTestFinished(async () => { await act(async () => root.unmount()); vi.unstubAllGlobals(); });
+  await act(async () => root.render(<TopicAnswer item={{ id: 'old', topic: 'Bau', rule: 'a', question: 'Wo?',
+    decision: null, replaces: null, options: ['Brücke', 'Bahnhof'], pair: { impacts: ['Kurve prüfen', 'Längerer Fußweg'], preferred: 0 } }}
+    topics={{ rules: [], questions: [], bound: [] }} members={[]} memberId="anna" send={vi.fn()} busy={false}
+    lead={false} revise={vi.fn()} />));
+  expect(host.textContent).not.toContain('Empfehlung');
+  expect(host.textContent).toContain('keine Prüfbelege');
+  expect(host.textContent).toContain('Kurve prüfen');
+  expect(host.textContent).toContain('Längerer Fußweg');
 });
 
 it('offers only a separate assignment when the roles conflict', async () => {

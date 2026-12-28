@@ -24,10 +24,15 @@ export function position(text: string) {
   return { first: marker[1] === 'CHOICE', scope: marker[2], constraint, proposal, impact };
 }
 
-export function recommendation(item: TeamConflict): 0 | 1 | null {
+/** Prefer retaining a measured connection only. A shared test concerns the current
+ * work, not the two proposed changes, and a failure rules out this preference. */
+export function recommendation(item: TeamConflict, tested?: 'passed' | 'failed'): 0 | 1 | null {
+  if ((item.state !== 'compare' && item.state !== 'open') || item.measurements !== 'match' || tested === 'failed') return null;
   const a = position(item.first), b = position(item.second);
-  if (!a || !b || (a.scope === 'keep') === (b.scope === 'keep')) return null;
-  return a.scope === 'keep' ? 0 : 1;
+  if (!a?.first || !b || b.first) return null;
+  if (a.scope === 'keep' && b.scope === 'change') return 0;
+  if (b.scope === 'keep' && a.scope === 'change') return 1;
+  return null;
 }
 
 export const sharedResponsibility = (a?: DecisionRule, b?: DecisionRule) => Boolean(a?.members.length && b?.members.length &&

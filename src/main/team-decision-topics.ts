@@ -1,5 +1,5 @@
 import { assignDelegation, deadline, delegation, mayDelegate, openTechnical, resolveTechnical, technical, type TopicScope } from './topic-delegation';
-import { position, recommendation, sharedResponsibility } from '../shared/team-conflict';
+import { position, sharedResponsibility } from '../shared/team-conflict';
 import { pairedGroup, readConflict } from './team-conflict';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
@@ -62,7 +62,9 @@ export function decisionTopics(db: Database.Database, { credential, projectId }:
       if (question.decision) { question.pair = 'decided'; continue; }
       const current = readConflict(db, projectId, group, rules)?.conflict;
       question.pair = current?.state === 'open' ? {
-        impacts: [position(current.first)!.impact, position(current.second)!.impact], preferred: recommendation(current),
+        impacts: [position(current.first)!.impact, position(current.second)!.impact],
+        // This projection lacks the joint test outcome. Older clients display any preference as a recommendation.
+        preferred: null,
       } : 'review';
     }
   }

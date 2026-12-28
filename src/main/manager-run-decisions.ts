@@ -185,8 +185,20 @@ export function bindDecisionSources(store: StudioStore, sessionId: string, threa
 
 /** Only the approved card context participates. This digest never includes a personal prompt or private rules. */
 export function conflictVersion(db: Database.Database, projectId: string, cardId: string, runId: string) {
-  const hosted = db.prepare('SELECT hosted FROM manager_member_decisions WHERE run_id=?').pluck().get(runId) === 1;
-  return changes(db, projectId, false, hosted)(cardId, record(db, runId)?.selected).version;
+  return conflictBasis(db, projectId, cardId, runId).version;
+}
+
+/** An unresolved conflict blocks adoption itself, so a comparison must check
+ * the run's receipt independently of that hold. */
+export function conflictBasis(db: Database.Database, projectId: string, cardId: string, runId: string, member?: boolean) {
+  const remote = db.prepare('SELECT original,hosted FROM manager_member_decisions WHERE run_id=?').get(runId) as
+    { original: string; hosted: number | null } | undefined;
+  const local = record(db, runId);
+  const current = changes(db, projectId, false, remote?.hosted === 1)(cardId, local?.selected);
+  const status = local && state(local, current);
+  return { version: current.version, confirmed: member
+    ? !!remote && remote.hosted !== null && remote.original === current.version
+    : status === 'unchanged' || status === 'considered' };
 }
 
 /** A member run stays under the existing two-party supplement policy. Never send local decisions to a different device. */
