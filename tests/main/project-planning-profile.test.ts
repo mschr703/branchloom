@@ -11,6 +11,8 @@ import { saveIdea } from '../../src/main/ideas';
 import { checkedTaskPlan, missingTasks } from '../../src/shared/idea-task-plan';
 import { planningProfile, rememberPlanningProfile } from '../../src/main/project-planning-profile';
 import { ProjectPlanningService } from '../../src/main/project-planning-service';
+import { setProjectRunPause } from '../../src/main/project-pause';
+import { TeamRemoteAccessDeniedError } from '../../src/main/team-remote-client';
 import { StudioStore } from '../../src/main/store';
 import { saveTeamManagerSettings } from '../../src/main/team-manager-settings';
 import { createTeamWorkspace } from '../../src/main/team-workspace';
@@ -236,7 +238,7 @@ it('limits the local manager to reviewed text and revisions and does not create 
   expect(before.taskText).toContain('Aussichtspunkt erklären');
   expect(before.taskText).not.toContain('Andere Notiz');
   expect(before.preferredAgentId).toBeUndefined();
-  const call = { ...scope, action: 'draftTasks', agentId: agent.id, recipient: before.recipients![agent.id]!,
+  const call = { ...scope, action: 'draftTasks', ideaIds: [chosen.id] as string[], agentId: agent.id, recipient: before.recipients![agent.id]!,
     digest: before.digest, confirmed: true, requestId: randomUUID(), text: before.taskText!, message: '', remember: true } as const;
   await expect(planner.handle({ ...call, confirmed: false } as never)).rejects.toThrow();
   await expect(planner.handle({ ...call, recipient: 'changed' })).rejects.toThrow();
@@ -269,7 +271,7 @@ it('binds the private draft to the current team manager and checks the role befo
   const prepare = () => planner.handle({ ...scope, source: 'ideas', action: 'prepareTasks', ideaIds: [] });
   const before = await prepare();
   expect(before.profile).toMatchObject({ origin: 'device', agentId: agent.id, effort: 'high' });
-  const call = { ...scope, action: 'draftTasks', source: 'ideas', confirmed: true, agentId: agent.id, recipient: before.recipients![agent.id]!,
+  const call = { ...scope, action: 'draftTasks', source: 'ideas', ideaIds: [] as string[], confirmed: true, agentId: agent.id, recipient: before.recipients![agent.id]!,
     requestId: randomUUID(), digest: before.digest, text: 'Private project goal', message: '' } as const;
   config.agentId = null;
   expect((await prepare()).preferredAgentId).toBeUndefined();
@@ -285,4 +287,83 @@ it('binds the private draft to the current team manager and checks the role befo
   expect(requests).not.toContain(call.text);
   expect(requests).not.toContain(agent.id);
   planner.dispose();
+});
+
+it.each(['move', 'source', 'pause', 'stop', 'disable'])('checks the selected passages and access around a local task draft (%s)', async action => {
+  const { store, projectId, agent, remote } = fixture();
+  const note = (title: string) => saveIdea(store, { projectId, title, body: title + ' erklären', category: 'idea', turns: [] });
+  const one = note('Aussicht'), two = note('Abfahrt'), other = note('Außerhalb');
+  const scope = { projectId, source: 'ideas' } as const, ideaIds = [one.id, two.id], requestId = randomUUID();
+  const queue = { projectId, templateWorkflowId: null, activeWorkflowId: null, pauseReason: null };
+  store.saveProjectQueue({ ...queue, state: 'running' });
+  const launched = vi.fn();
+  const planner = new ProjectPlanningService(store, remote, undefined, async (_agent, _signal, _schema, prompt, parse) => {
+    launched(prompt);
+    const board = store.snapshot(projectId);
+    store.moveCard({ id: board.cards[0]!.id, columnId: board.columns[2]!.id });
+    if (action === 'source') saveIdea(store, { ...two, body: 'Geschützter neuer Inhalt' });
+    if (action === 'pause') setProjectRunPause(store, { projectId, paused: true });
+    if (action === 'disable') store.saveAgent({ ...agent, enabled: false });
+    if (action === 'stop') await planner.handle({ ...scope, action: 'stopTasks', requestId });
+    return parse(proposed);
+  });
+  onTestFinished(() => planner.dispose());
+  expect(await planner.handle({ ...scope, action: 'read' })).toMatchObject({ canPlan: false, canApply: false });
+  const before = await planner.handle({ ...scope, action: 'prepareTasks', ideaIds });
+  expect(before).toMatchObject({ canPlan: true, canApply: false, taskSources: [
+    { id: one.id, text: 'Aussicht\nAussicht erklären' }, { id: two.id, text: 'Abfahrt\nAbfahrt erklären' },
+  ] });
+  const call = { ...scope, action: 'draftTasks', ideaIds, agentId: agent.id, recipient: before.recipients![agent.id]!,
+    digest: before.digest, confirmed: true, requestId, text: before.taskText!, message: '' } as const;
+  for (const ideaIds of [[], [two.id, one.id], [one.id, one.id], [one.id, 'bad']])
+    await expect(planner.handle({ ...call, ideaIds })).rejects.toThrow();
+  expect(launched).not.toHaveBeenCalled();
+  saveIdea(store, { ...other, body: 'Nur eine fremde Änderung' });
+  const result = await planner.handle(call);
+  expect(launched).toHaveBeenCalledOnce();
+  expect(launched.mock.calls[0]![0]).not.toContain('Außerhalb');
+  expect(result.canApply).toBe(false);
+  if (action === 'move' || action === 'source') {
+    expect(result.status).toBe('ready');
+    expect(result.taskPlan?.tasks).toHaveLength(4);
+    if (action === 'source') expect(result.digest).toBe(before.digest);
+    else expect(result.digest).not.toBe(before.digest);
+    expect(result.taskChanges).toEqual(action === 'source' ? [two.id] : undefined);
+    expect(JSON.stringify(result)).not.toContain('Geschützter neuer Inhalt');
+    if (action === 'source') await expect(planner.handle(call)).rejects.toThrow('Reload');
+  } else {
+    expect(result.status).toBe('stopped');
+    expect(result.taskPlan).toBeUndefined();
+  }
+  expect(store.snapshot(projectId).cards).toHaveLength(1);
+  expect(planner.busy).toBe(false);
+});
+
+it('aborts the running manager on a denied periodic check and never consumes a late answer', async () => {
+  const { store, scope, agent, remote } = fixture();
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  let started!: (signal: AbortSignal) => void, finish!: () => void;
+  const active = new Promise<AbortSignal>(resolve => { started = resolve; });
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  const planner = new ProjectPlanningService(store, remote, undefined, async (_agent, signal, _schema, _prompt, parse) => {
+    started(signal);
+    await gate;
+    return parse(proposed);
+  });
+  onTestFinished(() => { vi.useRealTimers(); planner.dispose(); finish(); });
+  const selection = { ...scope, source: 'ideas' as const, ideaIds: [] };
+  const before = await planner.handle({ ...selection, action: 'prepareTasks' });
+  const answer = planner.handle({ ...selection, action: 'draftTasks', confirmed: true, requestId: randomUUID(),
+    digest: before.digest, agentId: agent.id, recipient: before.recipients![agent.id]!, text: 'Private goal', message: '' });
+  const signal = await active;
+  remote.projectPlanning.mockClear();
+  remote.checkProjectPlanning.mockRejectedValueOnce(new TeamRemoteAccessDeniedError(403));
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(signal.aborted).toBe(true);
+  expect(remote.projectPlanning).not.toHaveBeenCalled();
+  finish();
+  const result = await answer;
+  expect(result.status).toBe('stopped');
+  expect(result.taskPlan).toBeUndefined();
+  expect(planner.busy).toBe(false);
 });

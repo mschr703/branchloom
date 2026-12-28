@@ -9,6 +9,7 @@ import { ProjectPlanningService } from '../../src/main/project-planning-service'
 import { projectPlanningData, PLANNING_CHANGED } from '../../src/main/project-planning-store';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
+import { setPlanningOnly } from '../../src/main/team-code-access';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { applyTeamWhiteboardMutation, previewTeamPlanBundle, previewTeamPlanRequest, readTeamWhiteboard,
   submitTeamPlanBundle, submitTeamPlanRequest } from '../../src/main/team-whiteboard';
@@ -156,6 +157,69 @@ it('links only selected source IDs, retains text, maps dependencies to new cards
     expect(db.prepare('SELECT 1 FROM sessions').get()).toBeUndefined();
     expect(db.prepare('SELECT 1 FROM team_agent_launches').get()).toBeUndefined();
   } finally { await server.close(); }
+});
+
+it('keeps a private conversation across team moves and a running queue, marks changed passages and stops on revoked access', async () => {
+  const { store, db, projectId, owner, invite, draft, mutate, todo, review, data } = fixture();
+  const first = draft('Pilot A'), second = draft('Pilot B'), unrelated = draft('Other');
+  const card = store.createCard({ projectId, columnId: todo, title: 'Moving', description: '' });
+  const admin = invite('admin'), team = { workspaceId: owner.workspaceId, expectedMemberId: admin.member.id };
+  const server = new TeamCoordinatorHttp(store), coordinatorUrl = await server.start();
+  onTestFinished(() => server.close());
+  const requests: string[] = [];
+  let older = false;
+  const client = new TeamRemoteClient({ get: async () => ({ coordinatorUrl, memberId: admin.member.id, credential: admin.credential }) } as never,
+    {} as never, async (url, init) => {
+      if (String(url).endsWith('/project-planning')) requests.push(String(init?.body));
+      const response = await fetch(url, init);
+      if (!older || !String(url).endsWith('/v1/workspace')) return response;
+      const payload = await response.json() as { protocolCapabilities: Record<string, unknown> };
+      delete payload.protocolCapabilities.taskDraft;
+      return Response.json(payload, { status: response.status });
+    });
+  const agent = store.saveAgent({ kind: 'codex', name: 'Manager', command: 'codex', args: [], enabled: true, model: 'test-model' });
+  let during = () => {};
+  const prompts: string[] = [];
+  const service = new ProjectPlanningService(store, client, undefined, async (_agent, _signal, _schema, prompt, parse) => {
+    prompts.push(prompt);
+    during();
+    return parse({ concept: 'Im Zug', question: 'Wohin?', tasks: [] });
+  });
+  onTestFinished(() => service.dispose());
+  const scope = { projectId, team, source: 'ideas' } as const, ideaIds = [first, second];
+  const prepare = () => service.handle({ ...scope, action: 'prepareTasks', ideaIds });
+  const ask = async (change: () => void) => {
+    const before = await prepare();
+    during = change;
+    return service.handle({ ...scope, action: 'draftTasks', ideaIds, agentId: agent.id, confirmed: true, requestId: randomUUID(),
+      digest: before.digest, recipient: before.recipients![agent.id]!, text: before.taskText!, message: 'Private request' });
+  };
+  const moved = await ask(() => {
+    store.moveCard({ id: card.id, columnId: review });
+    mutate({ kind: 'update-node', id: unrelated, expectedRevision: 0, description: 'Unrelated' });
+  });
+  expect(moved).toMatchObject({ status: 'ready', canApply: true, digest: data(read, admin.credential).digest });
+  expect(moved.taskChanges).toBeUndefined();
+  const running = await ask(() => store.saveProjectQueue({ projectId, state: 'running', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null }));
+  expect(running).toMatchObject({ status: 'ready', canPlan: true, canApply: false, taskPlan: { question: 'Wohin?' } });
+  expect(running.taskChanges).toBeUndefined();
+  expect(() => data(apply(running.digest, todo, [edit(first)]), admin.credential)).toThrow(TEAM_ORDER_LOCKED);
+  const revised = await ask(() => mutate({ kind: 'update-node', id: second, expectedRevision: 0, description: 'Changed passage' }));
+  expect(revised).toMatchObject({ status: 'ready', taskChanges: [second], recipients: {}, canApply: false });
+  expect(JSON.stringify(revised)).not.toContain('Changed passage');
+  expect(prompts.join()).not.toContain('Shared description Other');
+  for (const local of [first, second, agent.id, 'Private request']) expect(requests.join()).not.toContain(local);
+  older = true;
+  expect(await prepare()).toMatchObject({ canPlan: false, canApply: false });
+  expect(requests.at(-1)).not.toContain('taskDraft');
+  older = false;
+  const denied = await ask(() => setPlanningOnly(db, admin.member.id, true));
+  expect(denied).toMatchObject({ status: 'stopped', canPlan: false, canApply: false });
+  expect(denied.taskPlan).toBeUndefined();
+  await expect(prepare()).rejects.toThrow();
+  expect(data({ ...read, taskDraft: true }, admin.credential).canPlan).toBe(false);
+  expect(() => data({ action: 'read', taskDraft: true })).toThrow(TEAM_ORDER_INVALID);
+  expect(store.snapshot(projectId).cards).toHaveLength(1);
 });
 
 it('rejects stale drafts, changed destination state, unsafe targets, missing parents, cycles, and lost rights', () => {

@@ -1,6 +1,6 @@
 import { draftTasks, selectedTaskText, taskPrompt, taskRecipient } from './idea-task-plan';
 import type { TaskRequest } from '../shared/idea-task-plan';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { planningProfile, rememberPlanningProfile } from './project-planning-profile';
 import { checkedChoices, finishTransfer, forgetTransfer, heldIdeas, pendingTransfer, rememberTransfer, transferOutcome,
   type PendingTransfer } from './project-planning-held';
@@ -101,6 +101,25 @@ const rejected=(reason:unknown)=>reason instanceof Error && [stale,TEAM_ORDER_LO
 const denied=(reason:unknown)=>reason instanceof TeamRemoteAccessDeniedError ||
   reason instanceof Error && reason.message.includes('not permitted');
 
+/** A passage is precisely the text the person saw. Missing, truncated and newly protected passages all need review. */
+function draftSources(data: PlanningInventory, ids: string[]) {
+  const cards = new Map(data.cards.map(card => [card.id, card]));
+  const sources: NonNullable<ProjectPlanningState['taskSources']> = [], unavailable: string[] = [];
+  for (const id of ids) {
+    const card = cards.get(id);
+    try { sources.push({ id, text: selectedTaskText(card ? [card] : [], [id]) }); }
+    catch { unavailable.push(id); }
+  }
+  return { sources, unavailable };
+}
+
+/** Recheck the selection against the displayed inventory, without binding a model call to later board moves. */
+function draftRecipient(scope: PlanningScope, digest: string, sources: ProjectPlanningState['taskSources']) {
+  const selection = createHash('sha256').update(JSON.stringify([digest, sources])).digest('hex');
+  return (agent: AgentPreset, profile?: PlanningProfile) =>
+    createHash('sha256').update(taskRecipient(scope, agent, profile)).update(selection).digest('hex');
+}
+
 /** One bounded local model job. Only confirmed apply or manual transfer requests can change the board. */
 export class ProjectPlanningService {
   private job?:Job;
@@ -126,9 +145,10 @@ export class ProjectPlanningService {
     } catch { return; }
   }
 
-  private async inventory(scope:PlanningScope, includeDescriptions=false):Promise<PlanningInventory> {
+  private async inventory(scope:PlanningScope, includeDescriptions=false, taskDraft=false):Promise<PlanningInventory> {
     const {projectId,team,source}=scope;
-    const change:PlanningChange = {action:'read', ...(source && {source}), ...(includeDescriptions && {includeDescriptions:true}), whole:true};
+    const change:PlanningChange = {action:'read', ...(source && {source}), ...(includeDescriptions && {includeDescriptions:true}),
+      ...(taskDraft && {taskDraft:true}), whole:true};
     if (this.closed) throw Error(unavailable);
     const data=team ? await this.remote.projectPlanning({projectId,...team},change) :
       projectPlanningData(this.store,projectId,change);
@@ -307,57 +327,93 @@ export class ProjectPlanningService {
       this.drafting.controller.abort();
       return { ...this.state(await this.inventory(scope)), status: 'stopped' };
     }
+    const ids = request.ideaIds;
+    if (!Array.isArray(ids) || ids.length > 80 || new Set(ids).size !== ids.length || ![...ids].every(validId)) throw Error(invalid);
+    const read = () => this.inventory(scope, !!ids.length, true);
     if (request.action === 'prepareTasks') {
-      if (!Array.isArray(request.ideaIds) || request.ideaIds.length > 80 || request.ideaIds.some(id => !validId(id))) throw Error(invalid);
-      const data = await this.inventory(scope, !!request.ideaIds.length);
+      const data = await read();
       const preferred = data.canPlan ? await this.preferred(scope) : undefined;
       const state = this.state(data, undefined, preferred);
+      if (!data.canPlan) return state;
+      const { sources, unavailable } = draftSources(data, ids);
+      if (unavailable.length) return { ...state, status: 'failed', error: 'unsafe', taskChanges: unavailable };
+      const recipient = draftRecipient(scope, data.digest, sources);
       const recipients = Object.fromEntries(this.store.agents().filter(isTextAdvisor)
-        .map(agent => [agent.id, taskRecipient(scope, agent, preferred?.profile)]));
-      try {
-        return { ...state, recipients, taskText: selectedTaskText(data.cards, request.ideaIds) };
-      } catch { return { ...state, status: 'failed', error: 'unsafe' }; }
+        .map(agent => [agent.id, recipient(agent, preferred?.profile)]));
+      return { ...state, recipients, taskSources: sources, taskText: sources.map(source => source.text).join('\n\n') };
     }
-    if (this.busy || !validId(request.requestId) || request.confirmed !== true ||
+    if (this.busy || !validId(request.requestId) || request.confirmed !== true || typeof request.digest !== 'string' ||
+        !request.digest || request.digest.length > 64 ||
         request.remember !== undefined && request.remember !== true) throw Error(invalid);
     const controller = new AbortController();
     this.drafting = { scope, requestId: request.requestId, controller };
     try {
-      const data = await this.inventory(scope);
-      if (!data.canPlan || data.digest !== request.digest) throw Error(stale);
+      let data = await read();
+      if (!data.canPlan) throw Error(stale);
+      const { sources, unavailable } = draftSources(data, ids);
+      if (unavailable.length) throw Error(stale);
       const { profile } = await this.preferred(scope);
       const agent = this.store.agents().find(item => item.id === request.agentId && isTextAdvisor(item));
-      if (!agent || request.recipient !== taskRecipient(scope, agent, profile) ||
+      if (!agent || request.recipient !== draftRecipient(scope, request.digest, sources)(agent, profile) ||
           request.remember && profile && profile.origin !== 'saved') throw Error(stale);
       const chosen = profile?.agentId === agent.id ? profile : undefined;
       const state = this.state(data);
       let prompt: string;
       try { prompt = taskPrompt(request); }
       catch { return { ...state, status: 'failed', error: 'unsafe' }; }
+      const changed = new Set<string>();
+      const verify = () => {
+        controller.signal.throwIfAborted();
+        const current = this.store.agents().find(item => item.id === agent.id);
+        if (this.closed || projectPauseRequested(this.store, scope.projectId) || !current ||
+            !isTextAdvisor(current) || JSON.stringify(current) !== JSON.stringify(agent)) throw Error(stale);
+      };
       const check = async () => {
-        controller.signal.throwIfAborted();
-        if (scope.team) await this.remote.checkProjectPlanning({ projectId: scope.projectId, ...scope.team }, data.digest, scope.source);
-        else if ((await this.inventory(scope)).digest !== data.digest) throw Error(stale);
-        if (this.closed || projectPauseRequested(this.store, scope.projectId)) throw Error(stale);
-        controller.signal.throwIfAborted();
+        verify();
+        if (scope.team && data.canApply) {
+          try {
+            await this.remote.checkProjectPlanning({ projectId: scope.projectId, ...scope.team }, data.digest, scope.source);
+            return verify();
+          } catch (reason) {
+            // Only a changed inventory or a write lock warrants another authenticated read.
+            if (!(reason instanceof Error) || ![stale, TEAM_ORDER_LOCKED].includes(reason.message)) throw reason;
+          }
+        }
+        // A running queue locks the ordinary digest endpoint. Avoid downloading every description on each tick.
+        let next = await this.inventory(scope, false, true);
+        verify();
+        if (!next.canPlan) throw Error(stale);
+        if (ids.length && next.digest !== data.digest) {
+          next = await read();
+          verify();
+          if (!next.canPlan) throw Error(stale);
+          const current = new Map(draftSources(next, ids).sources.map(({ id, text }) => [id, text]));
+          for (const { id, text } of sources) if (current.get(id) !== text) changed.add(id);
+        }
+        data = next;
       };
       await check();
+      if (changed.size) throw Error(stale);
       if (request.remember) rememberPlanningProfile(this.store, scope, agent.id);
-      let checking = false;
-      const watch = setInterval(async () => {
-        if (checking) return;
-        checking = true;
-        try { await check(); } catch { controller.abort(); } finally { checking = false; }
+      let checking: Promise<void> | undefined;
+      const watch = setInterval(() => {
+        checking ??= check().catch(() => controller.abort()).finally(() => { checking = undefined; });
       }, 4000);
       try {
         const taskPlan = await draftTasks(this.run, controller.signal, prompt, agent, chosen);
-        await check();
         const preferred = request.remember ? await this.preferred(scope) : { profile };
-        const recipients = Object.fromEntries(this.store.agents().filter(isTextAdvisor)
-          .map(item => [item.id, taskRecipient(scope, item, preferred.profile)]));
-        return { ...this.state(data, undefined, preferred), recipients, status: 'ready', taskPlan, completed: 1, total: 1 };
+        clearInterval(watch);
+        await checking;
+        try { await check(); } catch { controller.abort(); }
+        controller.signal.throwIfAborted();
+        const recipient = draftRecipient(scope, data.digest, sources);
+        const recipients = changed.size ? {} : Object.fromEntries(this.store.agents().filter(isTextAdvisor)
+          .map(item => [item.id, recipient(item, preferred.profile)]));
+        return { ...this.state(data, undefined, preferred), recipients, status: 'ready', taskPlan, completed: 1, total: 1,
+          ...(changed.size && { taskChanges: [...changed], canApply: false, digest: request.digest }) };
       } catch {
-        return { ...state, status: controller.signal.aborted ? 'stopped' : 'failed', error: 'agent' };
+        return controller.signal.aborted ? { ...state, cards: [], canPlan: false, canApply: false, status: 'stopped' }
+          : { ...state, status: 'failed', error: 'agent' };
       } finally { clearInterval(watch); }
     } finally { this.drafting = undefined; }
   }

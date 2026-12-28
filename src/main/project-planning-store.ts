@@ -34,8 +34,9 @@ export function checkedPlanningChange(change: PlanningChange): PlanningChange {
   const ideas = change.source === 'ideas';
   if (change.action === 'read') {
     const include = change.includeDescriptions === true, sorting = change.sorting === true, whole = change.whole === true;
-    if (Object.keys(change).length !== 1 + Number(ideas) + Number(include) + Number(sorting) + Number(whole)) throw Error(TEAM_ORDER_INVALID);
-    return {action:'read', ...(ideas && {source:'ideas' as const}), ...(include && {includeDescriptions:true as const}),
+    const taskDraft = ideas && change.taskDraft === true;
+    if (Object.keys(change).length !== 1 + Number(ideas) + Number(include) + Number(sorting) + Number(whole) + Number(taskDraft)) throw Error(TEAM_ORDER_INVALID);
+    return {action:'read', ...(ideas && {source:'ideas' as const}), ...(taskDraft && {taskDraft}), ...(include && {includeDescriptions:true as const}),
       ...(sorting && {sorting:true as const}), ...(whole && {whole:true as const})};
   }
   const placed = change.action === 'apply' && ideas && 'place' in change;

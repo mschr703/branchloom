@@ -856,7 +856,7 @@ export class TeamCoordinatorHttp {
             ...(access === 'paused' ? { codePaused: true } : {}) }, workspaceName: workspace.name,
           ...(hostedAccount ? { accountId: hostedAccount.accountId } : {}),
           protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1, cardReferences: 1, boardReferences: 1, ideaList: 1, ideaTransfer: 1, boardSorting: 1, cardKnowledge: 1, runKnowledge: 1, ideaSorting: 1, planningTexts: 1,
-            ...(this.hostedAccountsRequired && { agentContext: 1 }), ...(this.resultPickup && { memberResults: 1 }) },
+            taskDraft: 1, ...(this.hostedAccountsRequired && { agentContext: 1 }), ...(this.resultPickup && { memberResults: 1 }) },
           projects: projects.map((project) => {
           let canEditDraft = true;
           let canManageTask = true;

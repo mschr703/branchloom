@@ -415,7 +415,8 @@ function checkedPlanningInventory(value: unknown, command: PlanningChange): Plan
   const limit = whole ? data?.textLimit : planningExcerptLimit;
   if (!data || Object.keys(data).length !== 5 + Number(ideas) + Number(creating) + Number(placed) + Number(sorting) + Number(whole) ||
       typeof limit !== 'number' || !Number.isInteger(limit) || limit < planningExcerptLimit || limit > planningTextLimit || !planningDigest(data.digest) ||
-      typeof data.canPlan !== 'boolean' || typeof data.canApply !== 'boolean' || (data.canPlan && !data.canApply) ||
+      typeof data.canPlan !== 'boolean' || typeof data.canApply !== 'boolean' ||
+      (data.canPlan && !data.canApply && !(command.action === 'read' && ideas && command.taskDraft)) ||
       !excluded || Object.keys(excluded).length !== 3 ||
       ![excluded.archived, excluded.completed, excluded.locked].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0) ||
       !Array.isArray(data.cards) || data.cards.length > PLANNING_LIMIT) throw Error(TEAM_ORDER_INVALID);
@@ -2674,9 +2675,10 @@ export class TeamRemoteClient {
     // Independent of the paged team board. Bound the full inventory, including multilingual labels.
     let request: PlanningChange = command;
     if (command.action === 'read') {
-      const { whole, ...read } = command;
+      const { whole, taskDraft, ...read } = command;
       // An older team server sends excerpts and no sizes. The number of calls then follows the number of cards.
-      request = { ...read, ...(sorting && { sorting }), ...(whole && capabilities?.planningTexts === 1 && { whole }) };
+      request = { ...read, ...(sorting && { sorting }), ...(whole && capabilities?.planningTexts === 1 && { whole }),
+        ...(taskDraft && capabilities?.taskDraft === 1 && { taskDraft }) };
     }
     const data = await this.projectRead(input, projectPlanningPath(input),
       request.action === 'read' && !request.source && !request.includeDescriptions && !request.sorting && !request.whole ? undefined : request, 30_000, 32 * 1024 * 1024);

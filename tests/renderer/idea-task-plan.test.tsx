@@ -39,17 +39,18 @@ async function fixture(team: boolean, configured: boolean) {
   const pageKey = team ? JSON.stringify(['w', scope.projectId, 'm']) : scope.projectId;
   const open = vi.fn(() => true), editWorkflow = vi.fn(), onOpenCard = vi.fn(), onApplied = vi.fn();
   const confirm = vi.fn(() => true);
+  const inventory = {
+    status: 'idle', taskText: 'Gewählte Idee', taskSources: [{ id: 'idea', text: 'Gewählte Idee' }], canPlan: true, canApply: true, digest: 'stamp',
+    agents: [{ id: 'manager', name: 'Lou', kind: 'codex', model: 'chosen' }], recipients: { manager: 'exact' },
+    profile: configured ? { agentId: 'manager', model: 'project', effort: 'high', origin: team ? 'device' : 'saved' } : undefined,
+    ideaColumns: [{ id: 'safe', name: 'To Do' }], taskChanges: undefined as string[] | undefined,
+  };
   const api = {
     projectPlanning: vi.fn(async (call: ProjectPlanningRequest) => {
-      if (call.action === 'prepareTasks') return {
-        status: 'idle', taskText: 'Gewählte Idee', canPlan: true, canApply: true, digest: 'stamp',
-        agents: [{ id: 'manager', name: 'Lou', kind: 'codex', model: 'chosen' }], recipients: { manager: 'exact' },
-        profile: configured ? { agentId: 'manager', model: 'project', effort: 'high', origin: team ? 'device' : 'saved' } : undefined,
-        ideaColumns: [{ id: 'safe', name: 'To Do' }],
-      };
+      if (call.action === 'prepareTasks') return { ...inventory };
       if (call.action !== 'draftTasks') throw Error();
       const tasks = call.plan?.tasks.map(node => ({ ...node, later: ['coffee', 'cup'].includes(node.key) })) ?? initial;
-      return { status: 'ready', taskPlan: { concept: 'Im Zug', question: '', tasks } };
+      return { ...inventory, status: 'ready', taskPlan: { concept: 'Im Zug', question: '', tasks } };
     }),
     starterCards: vi.fn(async (call: StarterCardsCall) => ({ cards: call.action !== 'create' ? [] :
       call.cards.map(({ key, title }) => ({ cardId: 'card-' + key, key, title })) })),
@@ -62,7 +63,7 @@ async function fixture(team: boolean, configured: boolean) {
     </ConversationPlanProvider>
   </UiLanguageContext.Provider>));
   await click('Mit dem Teammanager planen');
-  return { ...api, open, onApplied, onOpenCard, confirm, scope };
+  return { ...api, open, onApplied, onOpenCard, confirm, scope, inventory };
 }
 
 it.each([[false, false], [false, true], [true, false], [true, true]])('reviews, revises and creates selected tasks once (team %s, manager %s)', async (team, configured) => {
@@ -72,7 +73,7 @@ it.each([[false, false], [false, true], [true, false], [true, true]])('reviews, 
   expect(button('Vorschlag anfordern').disabled).toBe(!configured);
   if (!configured) await type('.itp-talk select', 'manager');
   await click('Vorschlag anfordern');
-  expect(f.projectPlanning.mock.calls[1]![0]).toMatchObject({ ...f.scope, action: 'draftTasks', confirmed: true, agentId: 'manager', recipient: 'exact' });
+  expect(f.projectPlanning.mock.calls[1]![0]).toMatchObject({ ...f.scope, action: 'draftTasks', ideaIds: ['idea'], confirmed: true, agentId: 'manager', recipient: 'exact' });
   expect(document.querySelectorAll('.itp-map circle')).toHaveLength(4);
   expect(document.querySelectorAll('.itp-map path')).toHaveLength(3);
   expect(document.querySelector('.itp-list')!.textContent).toContain('Kann zuerst beginnen · 1');
@@ -127,5 +128,50 @@ it('allows a verifiable manual task without requesting a model', async () => {
   await type('.itp-editor label:nth-of-type(3) textarea', 'Nach dem Scan öffnet das Tor einmal.');
   await click('Ins Kanban übernehmen');
   expect(f.starterCards).toHaveBeenCalledOnce();
-  expect(f.projectPlanning).toHaveBeenCalledOnce();
+  expect(f.projectPlanning.mock.calls.map(([call]) => call.action)).toEqual(['prepareTasks', 'prepareTasks']);
+});
+
+it.each(['answer', 'approval'])('marks a changed passage at %s without losing the answer or writing cards', async when => {
+  const f = await fixture(true, true);
+  if (when === 'answer') f.inventory.taskChanges = ['idea'];
+  await click('Vorschlag anfordern');
+  f.inventory.taskChanges = undefined;
+  f.inventory.taskText = 'Anderer Stand';
+  f.inventory.taskSources = [{ id: 'idea', text: 'Anderer Stand' }];
+  if (when === 'approval') await click('Ins Kanban übernehmen');
+  expect(document.querySelector('mark')?.textContent).toBe('Gewählte Idee');
+  expect(document.querySelector('.itp-list')!.textContent).toContain('Zum Fensterplatz gehen');
+  await type('.itp-talk textarea[rows="3"]', 'Bitte anpassen');
+  expect(button('Entwurf ändern').disabled).toBe(true);
+  expect(button('Ins Kanban übernehmen').disabled).toBe(true);
+  expect(f.confirm).not.toHaveBeenCalled();
+  expect(f.starterCards).not.toHaveBeenCalled();
+  await click('Schließen'); await click('Mit dem Teammanager planen');
+  expect(document.querySelector('mark')?.textContent).toBe('Gewählte Idee');
+  await click('Neuer Entwurf');
+  expect(document.querySelector<HTMLTextAreaElement>('.itp-talk textarea')!.value).toBe('Meine Fahrt\n\nAnderer Stand');
+  expect(document.querySelector('.itp-list')).toBeNull();
+});
+
+it('waits out a queue and confirms the fresh board revision only after the destination check', async () => {
+  const f = await fixture(false, true);
+  f.inventory.canApply = false;
+  await click('Vorschlag anfordern');
+  expect(button('Ins Kanban übernehmen').disabled).toBe(true);
+  f.inventory.canApply = true;
+  await act(async () => document.querySelector<HTMLButtonElement>('.itp-dialog footer .itp-row button')!.click());
+  f.inventory.digest = 'after-a-move';
+  await click('Ins Kanban übernehmen');
+  expect(f.starterCards).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ plan: expect.objectContaining({ digest: 'after-a-move' }) }));
+});
+
+it('does not silently retarget a draft when the chosen column disappears', async () => {
+  const f = await fixture(false, true);
+  await click('Vorschlag anfordern');
+  f.inventory.ideaColumns = [{ id: 'other', name: 'Other' }];
+  await click('Ins Kanban übernehmen');
+  expect(f.confirm).not.toHaveBeenCalled();
+  expect(f.starterCards).not.toHaveBeenCalled();
+  expect(button('Ins Kanban übernehmen').disabled).toBe(true);
+  expect(document.querySelector<HTMLSelectElement>('.itp-dialog footer select')?.value).toBe('');
 });

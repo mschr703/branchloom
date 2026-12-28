@@ -15,7 +15,7 @@ export type TaskNode = {
 export type TaskPlan = { concept: string; question: string; tasks: TaskNode[] };
 export type TaskRequest =
   | { action: 'prepareTasks'; source: 'ideas'; ideaIds: string[] }
-  | { action: 'draftTasks'; source: 'ideas'; confirmed: true; requestId: string; digest: string;
+  | { action: 'draftTasks'; source: 'ideas'; confirmed: true; requestId: string; digest: string; ideaIds: string[];
       agentId: string; recipient: string; remember?: true; text: string; message: string; plan?: TaskPlan }
   | { action: 'stopTasks'; source: 'ideas'; requestId: string };
 

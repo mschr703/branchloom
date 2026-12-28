@@ -96,7 +96,7 @@ function inventory(store: StudioStore, projectId: string, credential: string, in
   const result = { cards: arrangeTeamIdeas(db, projectId, cards), ...(whole && { textLimit }), ideaColumns, digest: hash.digest('hex'), excluded, canPlan, canApply };
   if (includeDescriptions && Buffer.byteLength(JSON.stringify(result)) > 32 * 1024 * 1024)
     throw Error(TEAM_ORDER_INVALID);
-  return { trello, actorId: actor.id, boardColumns, result };
+  return { trello, actorId: actor.id, boardColumns, result, canDraft: !paused && reads };
 }
 
 /** projectPlanningData validates the selected DAG and holds the write lock across every promotion and link. */
@@ -104,10 +104,11 @@ export function teamIdeaPlanning(store: StudioStore, projectId: string, change: 
   credential: string): PlanningInventory {
   if (change.source !== 'ideas') throw Error(TEAM_ORDER_INVALID);
   const quoted = change.action === 'apply' && change.edits.some(edit => edit.passage);
-  const { result: before, trello, actorId, boardColumns } = change.action === 'read' ?
+  const { result: before, trello, actorId, boardColumns, canDraft } = change.action === 'read' ?
     inventory(store, projectId, credential, change.includeDescriptions, change.whole) : inventory(store, projectId, credential, quoted, quoted);
   // An older app expects exactly the fields it knows.
-  if (change.action === 'read') return { ...before, ...(change.sorting && { boardColumns: withPurpose(store.db, projectId, boardColumns) }) };
+  if (change.action === 'read') return { ...before, ...(change.taskDraft && { canPlan: canDraft }),
+    ...(change.sorting && { boardColumns: withPurpose(store.db, projectId, boardColumns) }) };
   if (!before.canApply) throw Error(TEAM_ORDER_LOCKED);
   if (change.digest !== before.digest) throw Error(changed);
   const eligible = new Set(before.cards.map(c => c.id));

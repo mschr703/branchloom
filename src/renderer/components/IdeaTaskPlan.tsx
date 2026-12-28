@@ -31,18 +31,19 @@ type Props = {
 };
 type Approval = Extract<StarterCardsCall, { action: 'create' }>;
 type Draft = {
-  original: string; source: string; message: string; plan?: TaskPlan;
+  source: string; message: string; plan?: TaskPlan;
+  sources: NonNullable<ProjectPlanningState['taskSources']>; changed?: string[];
   focus: string; columnId: string; approval?: Approval; receipt?: StarterCards;
 };
 // As with brainstorming, closing the room retains the draft only for this account and window.
 const drafts = new Map<string, Draft>();
-type Opening = { key: string; goal: string; chosen: string[] };
+type Opening = { key: string; context: string; goal: string; chosen: string[] };
 
 export function IdeaTaskPlan({ scope, goal = '', chosen = [], starterPlan, disabled, onApplied, onOpenCard }: Props) {
   const t = taskText(useUiLanguage());
   const [opened, setOpened] = useState<Opening>();
   const context = JSON.stringify([scope.projectId, scope.team?.workspaceId, scope.team?.expectedMemberId]);
-  const open = (source: string, ids: string[]) => setOpened({ key: JSON.stringify([context, source, ids]), goal: source, chosen: ids });
+  const open = (source: string, ids: string[]) => setOpened({ key: JSON.stringify([context, source, ids]), context, goal: source, chosen: ids });
   const available = typeof window !== 'undefined' && typeof window.studio?.projectPlanning === 'function' && typeof window.studio?.starterCards === 'function';
   useEffect(() => {
     if (available && starterPlan) { open(starterPlan.goal, []); starterPlan.consumed(); }
@@ -52,7 +53,7 @@ export function IdeaTaskPlan({ scope, goal = '', chosen = [], starterPlan, disab
     <button type="button" className="secondary-button small" disabled={disabled} aria-haspopup="dialog" onClick={() => open(goal, chosen)}>
       <ListTree size={16} aria-hidden />{t('plan')}</button>
     {!!goal && <ConversationPlanButton scope={scope} goal={goal} disabled={disabled} templateLabel={t('workflow')} />}
-    {opened && createPortal(<PlanDialog key={opened.key} opening={opened} scope={scope} close={() => setOpened(undefined)}
+    {opened?.context === context && createPortal(<PlanDialog key={opened.key} opening={opened} scope={scope} close={() => setOpened(undefined)}
       onApplied={onApplied} onOpenCard={onOpenCard} />, document.body)}
   </>;
 }
@@ -69,11 +70,29 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
   const [pending, setPending] = useState<'read' | 'draft' | 'apply' | undefined>('read'), [error, fail] = useState('');
   const [reload, read] = useState(0);
   const props = { ...scope, source: 'ideas' as const };
+  const prepare = () => window.studio.projectPlanning({ ...props, action: 'prepareTasks', ideaIds: opening.chosen });
   const initial = (response: ProjectPlanningState): Draft => {
     const source = [opening.goal, response.taskText].filter(Boolean).join('\n\n');
-    return { original: source, source, columnId: (response.ideaColumns?.find(isTodoColumn) ?? response.ideaColumns?.[0])?.id ?? '',
+    return { source, sources: response.taskSources ?? [],
+      columnId: (response.ideaColumns?.find(isTodoColumn) ?? response.ideaColumns?.[0])?.id ?? '',
       focus: '', message: '' };
   };
+  function review(response: ProjectPlanningState, kept?: Draft) {
+    if (response.status === 'stale' || response.error === 'changed') { fail(p('stale')); return false; }
+    if (!response.canPlan) { setData(undefined); fail(p('unavailable')); return false; }
+    if (response.status === 'failed' && !(kept && response.taskChanges?.length)) {
+      fail(p(response.error ?? 'unavailable')); return false;
+    }
+    setData(response);
+    if (!kept) { setDraft(initial(response)); return true; }
+    if (kept.approval || kept.receipt) { setDraft(kept); return true; }
+    const now = new Map(response.taskSources?.map(({ id, text }) => [id, text]));
+    const changed = response.taskChanges ?? kept.sources.filter(({ id, text }) => now.get(id) !== text).map(source => source.id);
+    // Never silently replace a conversation or its manual edits with a new selection.
+    setDraft({ ...kept, changed });
+    if (changed.length) { show('talk'); return false; }
+    return true;
+  }
   const update = (patch: Partial<Draft>) => setDraft(current => ({ ...current!, ...patch }));
   useEffect(() => {
     if (!draft) return;
@@ -84,13 +103,9 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
   useEffect(() => {
     let current = true;
     setPending('read'); fail('');
-    void window.studio.projectPlanning({ ...props, action: 'prepareTasks', ideaIds: opening.chosen }).then(response => {
+    void prepare().then(response => {
       if (!current) return;
-      if (response.status === 'stale' || response.error === 'changed') { fail(p('stale')); return; }
-      if (response.status === 'failed') { fail(p(response.error ?? 'unavailable')); return; }
-      const fresh = initial(response), kept = drafts.get(opening.key);
-      setData(response);
-      setDraft(kept && kept.original === fresh.original ? kept : fresh);
+      review(response, drafts.get(opening.key));
       choose(response.profile?.agentId ?? ''); setRemember(false);
     }, () => { if (current) fail(p('unavailable')); }).finally(() => { if (current) setPending(undefined); });
     return () => { current = false; };
@@ -109,11 +124,16 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
   try { if (nodes.length) checkedTaskPlan(plan); } catch { invalid = true; }
   const long = (draft?.source.length ?? 0) > TASK_SOURCE_LIMIT || opening.chosen.length > 80;
   const recipient = data?.recipients?.[agentId];
-  const canSend = !!(data?.canPlan && agent && recipient && draft && (draft.source.trim() || draft.message.trim()) && (!plan?.tasks.length || draft.message.trim()) && !long && !invalid && !missing);
-  const canApply = !!(draft?.columnId && data?.canApply && data.canPlan && active.length && !missing && !invalid && !draft.message.trim());
+  const changed = draft?.sources.filter(source => draft.changed?.includes(source.id)) ?? [];
+  const canSend = !!(!changed.length && data?.canPlan && agent && recipient && draft && (draft.source.trim() || draft.message.trim()) && (!plan?.tasks.length || draft.message.trim()) && !long && !invalid && !missing);
+  const target = data?.ideaColumns?.find(column => column.id === draft?.columnId);
+  const canApply = !!(!changed.length && target && data?.canApply && data.canPlan && active.length && !missing && !invalid && !draft?.message.trim());
   const stop = () => {
     if (!request.current) return;
-    void window.studio.projectPlanning({ ...props, action: 'stopTasks', requestId: request.current }).catch(() => fail(p('unavailable')));
+    const requestId = request.current;
+    request.current = '';
+    fail(p('stopped'));
+    void window.studio.projectPlanning({ ...props, action: 'stopTasks', requestId }).catch(() => fail(p('unavailable')));
   };
   async function ask() {
     if (locked.current || !canSend || !draft || !recipient || !data) return;
@@ -121,33 +141,40 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     const requestId = request.current = crypto.randomUUID();
     setPending('draft'); fail('');
     try {
-      const result = await window.studio.projectPlanning({ ...props, action: 'draftTasks', confirmed: true, requestId,
+      const result = await window.studio.projectPlanning({ ...props, action: 'draftTasks', confirmed: true, requestId, ideaIds: opening.chosen,
         digest: data.digest, agentId, recipient, text: draft.source, message: draft.message, plan: plan?.tasks.length || plan?.question ? plan : undefined, ...(remember && { remember: true as const }) });
       if (request.current !== requestId) return;
       if (result.recipients) { setData(result); setRemember(false); }
       if (result.status === 'stale' || result.error === 'changed') { fail(p('stale')); return; }
       if (!result.taskPlan) { fail(p(result.status === 'stopped' ? 'stopped' : result.error ?? 'agent')); return; }
       const revision = result.taskPlan;
-      show(revision.tasks.length ? 'list' : 'talk');
-      update({ plan: revision, source: [draft.source, draft.message].filter(Boolean).join('\n\n'), message: '',
+      show(revision.tasks.length && !result.taskChanges?.length ? 'list' : 'talk');
+      update({ plan: revision, changed: result.taskChanges, source: [draft.source, draft.message].filter(Boolean).join('\n\n'), message: '',
         focus: revision.tasks.find(task => task.key === draft.focus)?.key ?? revision.tasks[0]?.key ?? '' });
-    } catch { fail(p('stale')); }
+    } catch { if (request.current === requestId) fail(p('stale')); }
     finally { request.current = ''; locked.current = false; setPending(undefined); }
   }
   async function apply() {
     if (locked.current || !draft || !data || receipt || !approval && !canApply) return;
-    const column = data.ideaColumns?.find(item => item.id === draft.columnId);
-    if (!approval && !window.confirm([active.map(node => node.title).join('\n'), p('target') + ' · ' + column?.name,
-      scope.team ? t('team') : '', p('safe'), t('approve')].filter(Boolean).join('\n\n'))) return;
-    const call: Approval = approval ?? { ...scope, action: 'create', columnId: draft.columnId, ordered: true,
-      plan: { id: crypto.randomUUID(), confirmed: true, digest: data.digest },
-      cards: active.map(({ key, title, result, test, after, priority, role }) => ({
-        key, title: title.trim(), after, priority, description: [result.trim(), t('test') + ' · ' + test.trim(),
-          role === 'manual' ? t('myself') : p('byRole') + ' · ' + p(role)].join('\n\n'),
-      })) };
     locked.current = true;
     setPending('apply'); fail('');
     try {
+      // The write checks this full digest again. A retry must retain its exact approval and mutation IDs.
+      let call = approval;
+      if (!call) {
+        const fresh = await prepare();
+        if (!dialog.current?.open || !review(fresh, draft)) return;
+        const column = fresh.ideaColumns?.find(item => item.id === draft.columnId);
+        if (!fresh.canApply || !column || column.name !== target?.name) { fail(p('stale')); return; }
+        if (!window.confirm([active.map(node => node.title).join('\n'), p('target') + ' · ' + column.name,
+          scope.team ? t('team') : '', p('safe'), t('approve')].filter(Boolean).join('\n\n'))) return;
+        call = { ...scope, action: 'create', columnId: column.id, ordered: true,
+          plan: { id: crypto.randomUUID(), confirmed: true, digest: fresh.digest },
+          cards: active.map(({ key, title, result, test, after, priority, role }) => ({
+            key, title: title.trim(), after, priority, description: [result.trim(), t('test') + ' · ' + test.trim(),
+              role === 'manual' ? t('myself') : p('byRole') + ' · ' + p(role)].join('\n\n'),
+          })) };
+      }
       const result = await window.studio.starterCards(call);
       if (result.failure || result.unordered || result.cards.length !== call.cards.length || result.cards.some(card => !card.cardId)) {
         update({ approval: call }); fail(t('incomplete')); return;
@@ -182,6 +209,14 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
       </div>}
       <fieldset className="itp-main" disabled={busy || !!approval} data-region={plan ? region : 'talk'}>
         <section className="itp-talk">
+          {!!changed.length && <div className="itp-missing">
+            <p role="alert">{t('changed')}</p>
+            {changed.map(({ id, text }) => <p key={id}><mark>{text}</mark></p>)}
+            <button type="button" className="text-button" onClick={() => {
+              if (!window.confirm(t('replace'))) return;
+              drafts.delete(opening.key); read(reload + 1);
+            }}>{t('reset')}</button>
+          </div>}
           <label>{t('source')}<textarea value={draft.source} rows={plan ? 6 : 8} maxLength={TASK_SOURCE_LIMIT}
             onChange={event => update({ source: event.target.value })} /></label>
           {long && <small role="alert">{t('tooMuch')}</small>}
@@ -216,7 +251,12 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
         <button type="button" className="secondary-button" onClick={stop}>{t('stop')}</button></footer> :
         plan && <footer>
           {invalid && <small role="alert">{t('invalid')}</small>}
-          <label>{p('target')}<select value={draft.columnId} disabled={busy || !!approval} onChange={event => update({ columnId: event.target.value })}>
+          {!changed.length && !approval && !error && !data.canApply && <div className="itp-row">
+            <small role="status">{p(data.ideaColumns?.length ? 'noWrite' : 'noTarget')}</small>
+            <button type="button" className="text-button" disabled={busy} onClick={() => read(reload + 1)}>{b('reload')}</button>
+          </div>}
+          <label>{p('target')}<select value={target?.id ?? ''} disabled={busy || !!approval} onChange={event => update({ columnId: event.target.value })}>
+            {!target && <option value="">{p('select')}</option>}
             {data.ideaColumns?.map(column => <option key={column.id} value={column.id}>{column.name}</option>)}
           </select></label>
           <button type="button" className="primary-button" disabled={busy || !approval && !canApply} onClick={() => void apply()}>

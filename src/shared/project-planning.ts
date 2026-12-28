@@ -114,6 +114,8 @@ export type PlanningEdit = {
   division?: PlanningDivision;
 };
 export type PlanningChange = { action:'read'; source?:'ideas'; includeDescriptions?:true;
+  /** Private task drafts may run while the queue owns the board. The transfer digest stays unchanged. */
+  taskDraft?:true;
   /** A team server adds open columns, on a board also areas. An older app does not expect them in the answer. */ sorting?:true;
   /** Texts up to `planningTextLimit` stay whole, and each card names its size. An older app or team server knows neither. */ whole?:true } | ({
   action:'apply'; digest:string; confirmed:true;
@@ -169,6 +171,10 @@ export type PlanningProfileGap = Pick<PlanningProfile, 'origin' | 'agentId'> & {
 export type ProjectPlanningState = PlanningInventory & {
   /** A private conversation and its editable proposal. Never part of the team inventory. */
   taskText?: string;
+  /** Only the reviewed passages, in selection order. No other idea text goes to the renderer. */
+  taskSources?: { id: string; text: string }[];
+  /** Selected passages that changed or became unavailable while the manager was answering. */
+  taskChanges?: string[];
   taskPlan?: TaskPlan;
   recipients?: Record<string, string>;
   /** Private, device-local suggestions for the unpromoted sources only. */
