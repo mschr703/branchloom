@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
 import { StudioStore } from '../../src/main/store';
+import { backupDirectory, protectLocalProfile, recoverLocalCopy } from '../../src/main/local-profile-backup';
 import { emptyTeamCommit } from '../../src/main/team-agent-seed';
 import { saveTeamCoordination } from '../../src/main/team-coordination';
 import { createCoordinatorDatabaseBackup, restoreCoordinatorDatabaseBackup,
@@ -82,6 +83,19 @@ function fixture() {
   }
   return { data, source, backups, target, store, shared, withdrawn, pending, request, status, check };
 }
+
+it('also removes active and withdrawn file shares from local desktop backups and recovered copies', async () => {
+  const f = fixture();
+  const profile = join(f.data, 'studio.sqlite');
+  await f.store.db.backup(profile);
+  const before = readFileSync(profile);
+  await protectLocalProfile(f.data, 'desktop');
+  const folder = backupDirectory(f.data);
+  const [name] = readdirSync(folder);
+  f.check(join(folder, name!));
+  f.check(recoverLocalCopy(f.data)!.database);
+  expect(readFileSync(profile).equals(before)).toBe(true);
+});
 
 it('cleans the online snapshot, keeps live uploads untouched and invalidates pre-restore previews', async () => {
   const f = fixture();

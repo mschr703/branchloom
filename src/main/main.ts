@@ -16,6 +16,8 @@ import { profileForDistribution, resolveCloudAccountOrigin } from './cloud-accou
 import { isTeamJoinLaunch, teamServiceOrigin } from './team-entry';
 import { requestedTestProfile, testProfileDirectory } from './test-profile';
 import { desktopCalendar } from './google-calendar-desktop';
+import { protectLocalProfile, pruneLocalBackups } from './local-profile-backup';
+import { showProfileRecovery } from './local-profile-recovery';
 import { isReminderCheck, type ReminderDesktop } from './background-reminder-desktop';
 import { checkRemindersWithoutWindow, claimReminderProfile, createReminderDesktop, reminderTest, reminderTestProfile } from './background-reminder-app';
 import { readTeamInviteCode } from '../shared/team-invite-code';
@@ -7773,6 +7775,9 @@ else if (ownsSharedProfile) app.whenReady().then(async () => {
   mkdirSync(directory, { recursive: true });
   const profile = join(directory, 'studio.sqlite');
   const firstStart = !existsSync(profile);
+  // Development builds can change the startup migrations without changing the app version.
+  const build = app.isPackaged ? app.getVersion() : app.getVersion() + '-' + statSync(require.resolve('./store')).mtimeMs;
+  await protectLocalProfile(directory, build);
   store = new StudioStore(profile);
   releaseNews = new ReleaseNews(store.db, app.getVersion(), firstStart);
   recoverCardMerges(store);
@@ -7795,6 +7800,10 @@ else if (ownsSharedProfile) app.whenReady().then(async () => {
   catch (error) { console.error('[Branchloom] cards adopted earlier could not be finished', error); }
   if (process.platform !== 'darwin') addZoomKeys();
   createWindow();
+  if (!firstStart) {
+    try { pruneLocalBackups(directory); }
+    catch { console.warn('[Branchloom] could not rotate local database backups'); }
+  }
   queueEngine.resumeIdleAfterRestart();
   // Folders of earlier adoptions, for example after the app was closed in between.
   setTimeout(() => { if (store) void finishAttempts(store).catch(() => undefined); }, 30_000).unref();
@@ -7810,9 +7819,11 @@ else if (ownsSharedProfile) app.whenReady().then(async () => {
   }, 10_000);
   integrationAutoTimer.unref();
   app.on('activate', () => { if (!window) createWindow(); });
-}).catch((error: unknown) => {
+}).catch(async (error: unknown) => {
   console.error('[Branchloom] startup failed', error);
-  app.quit();
+  try {
+    if (!smoke) await showProfileRecovery(app.getPath('userData'));
+  } finally { app.quit(); }
 });
 else app.quit();
 
