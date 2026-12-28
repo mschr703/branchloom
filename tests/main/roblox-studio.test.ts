@@ -458,6 +458,7 @@ it('requires a single published editing target and rechecks the same window befo
   const directory = mkdtempSync(join(tmpdir(), 'branchloom-studio-writer-'));
   onTestFinished(() => removeFolder(directory));
   const game = { id: 'editor', name: 'Synthetic Garden', mode: 'Edit', persistedToCloud: true, placeId: 123 };
+  const copies = [{ ...game, persistedToCloud: false }, { ...game, file: 'Copy.rbxl' }, { ...game, filePath: 'Copy.rbxlx' }];
   const f = fixture([game], { writerDirectory: directory });
   const projectId = 'cda27688-c52d-496f-bc48-3ee2262f4265', dispatched = vi.fn(() => true);
   f.outside.change({ gameId: '5123456789' });
@@ -467,8 +468,12 @@ it('requires a single published editing target and rechecks the same window befo
     expect(await run('return "OK"', dispatched)).toContain('done in Synthetic Garden');
     f.outside.change({ studios: [{ ...game, id: 'different' }] });
     await expect(run('return "NO"', dispatched)).rejects.toThrow('team game');
+    for (const copy of copies) {
+      f.outside.change({ studios: [copy] });
+      await expect(run('return "NO"', dispatched)).rejects.toThrow('team game');
+    }
   });
-  for (const studios of [[game, { ...game, id: 'second', placeId: 124 }], [{ ...game, mode: 'Play' }], []]) {
+  for (const studios of [[game, { ...game, id: 'second', placeId: 124 }], [{ ...game, mode: 'Play' }], [], ...copies.map(copy => [copy])]) {
     f.outside.change({ studios });
     await expect(f.studio.liveAddition(projectId, async () => 'no')).rejects.toThrow('team game');
   }
