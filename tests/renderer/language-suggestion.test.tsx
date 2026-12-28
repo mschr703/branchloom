@@ -130,7 +130,7 @@ it('withdraws a visible offer when the user explicitly keeps the active language
 
 it('switches in place, keeping the open project dialog and both unsaved fields', async () => {
   await act(async () => root.render(<App />));
-  await act(async () => host.querySelector<HTMLButtonElement>('.first-run-actions .primary-button')!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('.welcome-existing')!.click());
   const form = host.querySelector<HTMLFormElement>('form.dialog')!;
   const fields = [...form.querySelectorAll('input')];
   const draft = ['Draft', 'C:\\fixture\\draft'];

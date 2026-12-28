@@ -7,9 +7,9 @@ import { ProjectSwitcher } from '../../src/renderer/components/ProjectSwitcher';
 import { LANGUAGE_STORAGE_KEY, type LanguagePreference } from '../../src/renderer/language';
 
 it.each([
-  ['fr', 'Comment souhaitez-vous commencer ?', 'Paramètres', 'Dossier de code existant'],
-  ['zh-CN', '你想如何开始？', '设置', '现有代码文件夹'],
-  ['ru', 'С чего хотите начать?', 'Настройки', 'Существующая папка с кодом'],
+  ['fr', 'Que voulez-vous créer ?', 'Paramètres', 'Dossier de code existant'],
+  ['zh-CN', '你想做什么？', '设置', '现有代码文件夹'],
+  ['ru', 'Что вы хотите создать?', 'Настройки', 'Существующая папка с кодом'],
 ])('opens the project form in the saved language %s', async (language, title, settings, folder) => {
   const host = document.createElement('div');
   document.body.append(host);
@@ -27,7 +27,7 @@ it.each([
     expect(document.documentElement.lang).toBe(language);
     expect(host.querySelector('.first-run h2')?.textContent).toBe(title);
     expect(host.querySelector(`.topbar button[aria-label="${settings}"]`)).toBeTruthy();
-    await act(async () => { host.querySelector<HTMLButtonElement>('.first-run-actions .primary-button')!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.welcome-existing')!.click(); });
     expect(host.querySelector('label[for="new-project-folder"]')?.textContent).toBe(folder);
   } finally {
     await act(async () => { root.unmount(); });

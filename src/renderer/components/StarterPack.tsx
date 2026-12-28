@@ -149,7 +149,7 @@ function StarterDialog({ scope, shared, onOpen, onChanged, onExtensions, onPlanW
         <div role="group" aria-labelledby={id + 'kind'}><h3 id={id + 'kind'}>{t('Was baust du?')}</h3>
           <div className="starter-kinds">{STARTER_KINDS.map(kind => { const { icon: Icon, name, text } = kinds[kind];
             return <button key={kind} type="button" disabled={busy} onClick={() => choose(kind)}><Icon size={20} strokeWidth={1.7} aria-hidden /><strong>{t(name)}</strong><span>{t(text)}</span></button>; })}</div></div>
-        <p>{t('Du bekommst passende Karten, Regeln, Einstellungen und Skills vorgeschlagen. Nichts davon gilt, bevor du es übernimmst.')}</p>
+        <p>{t('Die Vorlage schlägt Regeln, Skills und Einstellungen vor. Nichts davon gilt, bevor du es übernimmst.')}</p>
         {!team && typeof window.studio.projectGitSetup === 'function' && <ProjectGitSetup key={projectId} projectId={projectId}
           language={t.language} disabled={busy} onSaving={setBusy} onChanged={() => void load()} />}
       </div>
@@ -308,27 +308,15 @@ function Suggestions({ scope, shared, draft, change, place, studio, busy, failed
       </div>}
       <div className="starter-parts">
         <div>
-          {rest ? <section aria-labelledby={id + 'cards'}><h3 id={id + 'cards'}>{t('Erste Karten')}</h3>{rest}</section>
-          : <details className="starter-examples" open={!!newCards.length || !!failed.cards}>
-            <summary>{plan('examples')}</summary>
-            {section('cards', t('Erste Karten'), begun && cards.some(({ there }) => !there) ? t('In diesem Projekt gibt es schon etwas. Karten für den Anfang sind deshalb nicht angehakt.') : t('Kein Agent startet dadurch.'), cards, <>
-            <ol>{cards.map(card => <li key={card.key} {...mark(card)}>{box(card, t('Karte anlegen: {0}', card.title))}
-              {card.there ? <><div><strong>{card.title}</strong></div>{already}</> : <div>
-                <input value={card.title} maxLength={STARTER_TITLE} disabled={locked(card)} aria-label={t('Titel')} aria-invalid={card.on && !card.title.trim()} onChange={event => change({ cards: { ...draft.cards, [card.key]: { ...draft.cards[card.key], title: event.target.value } } })} />
-                <textarea rows={2} value={card.description} maxLength={4_000} disabled={locked(card)} aria-label={t('Beschreibung')} onChange={event => change({ cards: { ...draft.cards, [card.key]: { ...draft.cards[card.key], description: event.target.value } } })} /></div>}
-            </li>)}</ol>
-            {newCards.length > 0 && <div className="starter-card-options">
-              {place.cards!.order && newCards.length > 1 && <label><input type="checkbox" checked={draft.ordered} disabled={busy} onChange={event => change({ ordered: event.target.checked })} />{t('Jede Karte wartet auf die Karten davor')}</label>}
-              {place.columns.length > 1 && <label>{t('Spalte')}<select value={column?.id} disabled={busy} onChange={event => change({ column: event.target.value })}>{place.columns.map(({ id: key, name }) => <option key={key} value={key}>{name}</option>)}</select></label>}
-            </div>}</>, !place.cards ? t('In diesem Projekt darfst du keine Karten mit Beschreibung anlegen. Das kann der Owner erlauben.') : column ? undefined : t('In jeder Spalte startet gerade von selbst ein Agent. Schalte das in einer Spalte aus, dann gehen hier auch Karten.'))}</details>}
-          {(settings.length > 0 || !team) && section('settings', t('Einstellungen'), settings.length ? '' : t('Hier ist nichts einzustellen.'), settings, <ul>{settings.map(item => <li key={item.id} {...mark(item)}>{box(item, item.label)}
-            <div>{typeof item.hint === 'object' && item.id === 'set:purposes' ? <details><summary>{item.label}</summary>{item.hint}</details> : <><span>{item.label}</span>{item.hint && <small>{item.hint}</small>}</>}</div>{item.there && already}</li>)}</ul>)}
-        </div>
-        <div>
+          {rest && <section aria-labelledby={id + 'cards'}><h3 id={id + 'cards'}>{t('Erste Karten')}</h3>{rest}</section>}
           {section('rules', t('Regeln'), t('Jeder Agent im Projekt bekommt sie.'), rules, <ul>{aim && <li data-there><Check size={16} aria-hidden /><div>{aim}</div>{already}</li>}{rules.map(rule => <li key={rule.key} {...mark(rule)}>{box(rule, t('Regel übernehmen: {0}', rule.body))}
             {rule.there ? <><div>{rule.body}</div>{already}</>
               : <textarea rows={1} value={rule.body} maxLength={STARTER_RULE} disabled={locked(rule)} aria-label={t('Regel')} onChange={event => change({ rules: { ...draft.rules, [rule.key]: event.target.value } })} />}</li>)}</ul>,
           place.rules ? undefined : place.rulesProblem ? t.message(place.rulesProblem) : t('Regeln für alle legt der Team-Owner fest.'))}
+          {(settings.length > 0 || !team) && section('settings', t('Einstellungen'), settings.length ? '' : t('Hier ist nichts einzustellen.'), settings, <ul>{settings.map(item => <li key={item.id} {...mark(item)}>{box(item, item.label)}
+            <div>{typeof item.hint === 'object' && item.id === 'set:purposes' ? <details><summary>{item.label}</summary>{item.hint}</details> : <><span>{item.label}</span>{item.hint && <small>{item.hint}</small>}</>}</div>{item.there && already}</li>)}</ul>)}
+        </div>
+        <div>
           {section('skills', t('Skills'), t('Claude Code und Codex lesen sie, wenn eine Aufgabe dazu passt.'), skills, <>
             {canShare && newSkills.length > 0 && <select aria-label={t('Skills')} value={forAll ? 'all' : 'mine'} disabled={busy} onChange={event => change({ forAll: event.target.value === 'all' })}><option value="all">{words('putAll')}</option><option value="mine">{words('putMine')}</option></select>}
             <ul>{skills.slice(0, allSkills || skills.length <= SHOWN_SKILLS ? undefined : SHOWN_SKILLS - 1).map(({ skill, answer, ...item }) => <li key={skill.id} {...mark(item)}>{box(item, t('Skill übernehmen: {0}', skill.title))}
@@ -340,6 +328,19 @@ function Suggestions({ scope, shared, draft, change, place, studio, busy, failed
             {!allSkills && skills.length > SHOWN_SKILLS && <button type="button" className="text-button" onClick={() => setAllSkills(true)}>{words('showAll', { n: skills.length })}</button>}
             {problems.length > 0 && !failed.skills && <p role="alert">{problems.map(reason => words.failure(reason)).join(' ')} <button type="button" className="text-button" disabled={busy || loading} onClick={retry}>{t('Noch einmal')}</button></p>}
             <button type="button" className="text-button" disabled={busy} onClick={onExtensions}>{t('Mehr unter Erweiterungen')}</button></>)}
+          {!rest && <details className="starter-examples" open={!!newCards.length || !!failed.cards}>
+            <summary>{plan('examples')}</summary>
+            <p>{t('Nur zum Ausprobieren. Jede ausgewählte Beispielkarte wird zu einer echten Aufgabe im Board.')}</p>
+            {section('cards', t('Erste Karten'), begun && cards.some(({ there }) => !there) ? t('In diesem Projekt gibt es schon etwas. Karten für den Anfang sind deshalb nicht angehakt.') : t('Kein Agent startet dadurch.'), cards, <>
+            <ol>{cards.map(card => <li key={card.key} {...mark(card)}>{box(card, t('Karte anlegen: {0}', card.title))}
+              {card.there ? <><div><strong>{card.title}</strong></div>{already}</> : <div>
+                <input value={card.title} maxLength={STARTER_TITLE} disabled={locked(card)} aria-label={t('Titel')} aria-invalid={card.on && !card.title.trim()} onChange={event => change({ cards: { ...draft.cards, [card.key]: { ...draft.cards[card.key], title: event.target.value } } })} />
+                <textarea rows={2} value={card.description} maxLength={4_000} disabled={locked(card)} aria-label={t('Beschreibung')} onChange={event => change({ cards: { ...draft.cards, [card.key]: { ...draft.cards[card.key], description: event.target.value } } })} /></div>}
+            </li>)}</ol>
+            {newCards.length > 0 && <div className="starter-card-options">
+              {place.cards!.order && newCards.length > 1 && <label><input type="checkbox" checked={draft.ordered} disabled={busy} onChange={event => change({ ordered: event.target.checked })} />{t('Jede Karte wartet auf die Karten davor')}</label>}
+              {place.columns.length > 1 && <label>{t('Spalte')}<select value={column?.id} disabled={busy} onChange={event => change({ column: event.target.value })}>{place.columns.map(({ id: key, name }) => <option key={key} value={key}>{name}</option>)}</select></label>}
+            </div>}</>, !place.cards ? t('In diesem Projekt darfst du keine Karten mit Beschreibung anlegen. Das kann der Owner erlauben.') : column ? undefined : t('In jeder Spalte startet gerade von selbst ein Agent. Schalte das in einer Spalte aus, dann gehen hier auch Karten.'))}</details>}
         </div>
       </div>
     </div>

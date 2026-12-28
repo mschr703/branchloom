@@ -55,7 +55,7 @@ describe('application language', () => {
     try {
       await act(async () => { root.render(<App />); });
       await act(async () => { await Promise.resolve(); });
-      expect(host.textContent).toContain('Wie möchtest du starten?');
+      expect(host.textContent).toContain('Was willst du bauen?');
       expect(host.textContent).toContain('Einladung einlösen');
       await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Einstellungen"]')!.click(); });
       expect(host.textContent).toContain('Weitere Projektansichten werden noch übersetzt.');
@@ -68,7 +68,7 @@ describe('application language', () => {
       root = createRoot(host);
       await act(async () => { root.render(<App />); });
       await act(async () => { await Promise.resolve(); });
-      expect(host.textContent).toContain('How would you like to start?');
+      expect(host.textContent).toContain('What do you want to build?');
       expect(host.textContent).toContain('Start locally');
       expect(host.textContent).toContain('Redeem invitation');
       expect(host.textContent).toContain('review its changes');

@@ -196,7 +196,7 @@ export function App() {
   const [extensionsOpen, setExtensionsOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   /** Page whose starter pack is on screen. */
-  const [starterGoal, setStarterGoal] = useState<{ page: string; goal: string }>();
+  const [starterGoal, setStarterGoal] = useState<{ page: string; goal: string; firstProject?: true }>();
   const [starterPage, setStarterPage] = useState<string | null>(null);
   const [projectDetailsOpen, setProjectDetailsOpen] = useState(false);
   const [deviceRunsOpen, setDeviceRunsOpen] = useState(false);
@@ -335,9 +335,16 @@ export function App() {
   const waitsForTeam = useRef(resuming);
   waitsForTeam.current = resuming;
   const [creatingProject, setCreatingProject] = useState(false);
-  useEscape(creatingProject, () => setCreatingProject(false));
+  const [startIdea, setStartIdea] = useState(''), [projectProblem, setProjectProblem] = useState('');
+  const [savingProject, setSavingProject] = useState(false), savingFolder = useRef(false);
+  const folderForm = useRef(0), folderGeneration = folderForm.current;
+  const acceptsFolder = () => folderGeneration === folderForm.current && !savingFolder.current;
+  const closeProjectForm = () => { if (acceptsFolder()) { folderForm.current++; setCreatingProject(false); } };
+  useEscape(creatingProject, closeProjectForm);
   const resumeSetup = useRef<AccountTarget | null>(null);
-  useEffect(() => { if (!creatingProject) resumeSetup.current = null; }, [creatingProject]);
+  useEffect(() => {
+    if (!creatingProject) { resumeSetup.current = null; setStartIdea(''); setProjectProblem(''); }
+  }, [creatingProject]);
   const [newProject, setNewProject] = useState({ name: '', path: '' });
   const [importPreview, setImportPreview] = useState<ProjectPackagePreview | null>(null);
   const [importTarget, setImportTarget] = useState({ name: '', path: '' });
@@ -891,17 +898,32 @@ export function App() {
 
   async function createProject(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canLeaveProject()) return;
-    const created = await mutate(() => window.studio.createProject(newProject));
-    if (!created) return;
-    await loadProjects();
-    setRemoteBoard(null); setProjectId(created.id); rememberProject({ projectId: created.id });
-    setCreatingProject(false);
-    setNewProject({ name: '', path: '' });
-    if (resumeSetup.current) {
-      identity.open({ ...resumeSetup.current, projectId: created.id });
-      resumeSetup.current = null;
-    } else setStarterPage(created.id);
+    if (!acceptsFolder() || !canLeaveProject()) return;
+    const request = teamRequest.current;
+    folderForm.current++;
+    savingFolder.current = true;
+    setSavingProject(true); setProjectProblem(''); setError('');
+    try {
+      // The sentence stays in this window. Only a newly created local project may receive it.
+      const existing = !startIdea && projects.find(project => project.path === newProject.path);
+      const created = existing || await window.studio.createProject(newProject);
+      if (!existing) setProjects(items => items.some(item => item.id === created.id) ? items : [...items, created]);
+      setCreatingProject(false);
+      setNewProject({ name: '', path: '' });
+      if (request !== teamRequest.current) return;
+      setRemoteBoard(null); setProjectId(created.id); rememberProject({ projectId: created.id });
+      if (resumeSetup.current) {
+        identity.open({ ...resumeSetup.current, projectId: created.id });
+        resumeSetup.current = null;
+      } else {
+        setResultsFor(null);
+        currentView.current = startIdea ? 'ideas' : 'board';
+        setCurrentView(currentView.current);
+        if (startIdea) setStarterGoal({ page: created.id, goal: startIdea, firstProject: true });
+      }
+      if (!existing) void loadProjects().catch(reason => setError(failureMessage(reason, language)));
+    } catch (reason) { setProjectProblem(failureMessage(reason, language)); }
+    finally { savingFolder.current = false; setSavingProject(false); }
   }
 
   async function exportProjectPackage() {
@@ -1230,7 +1252,7 @@ export function App() {
     onManager={openPrivatePrompt} onRun={openRunPrompt} /> : null;
   const feedbackScope = remoteBoard ? accessLost ? undefined : extensionProject : localSnapshot ? { projectId: localSnapshot.project.id } : undefined;
   const starterPlan = starterGoal && starterGoal.page === pageKey && !accessLost
-    ? { goal: starterGoal.goal, consumed: () => setStarterGoal(undefined) } : undefined;
+    ? { goal: starterGoal.goal, firstProject: starterGoal.firstProject, consumed: () => setStarterGoal(undefined) } : undefined;
   const showStarter = feedbackScope && !activeTeamProject?.archived ? () => setStarterPage(pageKey) : undefined;
   const feedbackColumns = localSnapshot && [...localSnapshot.columns].sort((a, b) => a.position - b.position)
     .map(column => ({ id: column.id, name: column.name, starts: column.autoStart || queueTakesFrom(localSnapshot.queue.state, column) }));
@@ -1370,7 +1392,9 @@ export function App() {
     }
     if (projectId) return <div className="content-message">{ui('loadingWorkspace')}</div>;
     return teamProjects.projects.length ? <SharedLanding title={text.sharedProjects} projects={teamProjects.projects}
-      choose={chooseSharedProject} local={() => setCreatingProject(true)} /> : <Welcome local={() => setCreatingProject(true)} join={() => setView('team')}
+      choose={chooseSharedProject} local={() => setCreatingProject(true)} /> : <Welcome local={idea => {
+        setStartIdea(idea ?? ''); setNewProject({ name: '', path: '' }); setCreatingProject(true);
+      }} join={() => setView('team')}
       onImport={() => void previewProjectPackage()} signedOut={Boolean(identity.ended)} />;
   }
 
@@ -1737,7 +1761,29 @@ export function App() {
         else setTeamEpoch(value => value + 1);
       }} /></Suspense>}
 
-    {creatingProject ? <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCreatingProject(false); }}><form className="dialog" onSubmit={(event) => void createProject(event)}><div className="dialog-heading"><h2>{ui('addFolder')}</h2><button type="button" className="icon-button" onClick={() => setCreatingProject(false)} aria-label={ui('close')}><X size={18} aria-hidden /></button></div><p className="field-help">{ui('folderHelp')}</p><label>{ui('projectName')}<input autoFocus required maxLength={80} value={newProject.name} onChange={(event) => setNewProject((old) => ({ ...old, name: event.target.value }))} placeholder={ui('projectNamePlaceholder')} /></label><ProjectFolderField id="new-project-folder" value={newProject.path} onChange={(path) => setNewProject((old) => ({ ...old, path }))} onSelected={(path) => setNewProject((old) => ({ path, name: old.name || path.split(/[\\/]/).filter(Boolean).at(-1)?.slice(0, 80) || '' }))} onError={setError} /><p className="field-help">{ui('agentFolderHelp')}</p><div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => setCreatingProject(false)}>{ui('cancel')}</button><button type="submit" className="primary-button">{ui('connectProject')}</button></div></form></div> : null}
+    {creatingProject ? <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) closeProjectForm(); }}>
+      <form className="dialog" aria-busy={savingProject} onSubmit={event => void createProject(event)}>
+        <div className="dialog-heading">
+          <h2>{startIdea ? accountText(language)('projectFolder') : ui('addFolder')}</h2>
+          <button type="button" className="icon-button" disabled={savingProject} onClick={closeProjectForm} aria-label={ui('close')}><X size={18} aria-hidden /></button>
+        </div>
+        <p className="field-help">{startIdea ? accountText(language)('chooseFolder') : ui('folderHelp')}</p>
+        <label>{ui('projectName')}<input autoFocus required maxLength={80} disabled={savingProject} value={newProject.name}
+          onChange={event => setNewProject(old => ({ ...old, name: event.target.value }))} placeholder={ui('projectNamePlaceholder')} /></label>
+        <fieldset className="project-folder-choice" disabled={savingProject}>
+          <ProjectFolderField id="new-project-folder" value={newProject.path}
+            onChange={path => { if (acceptsFolder()) setNewProject(old => ({ ...old, path })); }}
+            onSelected={path => { if (acceptsFolder()) setNewProject(old => ({ path, name: old.name || path.split(/[\\/]/).filter(Boolean).at(-1)?.slice(0, 80) || '' })); }}
+            onError={message => { if (acceptsFolder()) setError(message); }} />
+        </fieldset>
+        {!startIdea && <p className="field-help">{ui('agentFolderHelp')}</p>}
+        {projectProblem && <p className="inline-error" role="alert">{projectProblem}</p>}
+        <div className="dialog-actions">
+          <button type="button" className="secondary-button" disabled={savingProject} onClick={closeProjectForm}>{ui('cancel')}</button>
+          <button type="submit" className="primary-button" disabled={savingProject}>{startIdea ? accountText(language)('openDraft') : ui('connectProject')}</button>
+        </div>
+      </form>
+    </div> : null}
     {importPreview ? <ProjectPackageDialog preview={importPreview} target={importTarget} onTarget={setImportTarget} onClose={() => setImportPreview(null)} onImport={(event) => void importProjectPackage(event)} onError={setError} /> : null}
     <Dictation language={language} />
   </div>

@@ -21,6 +21,11 @@ it('shows a clear start action and hides project-only controls until a project e
   try {
     await act(async () => { root.render(<App />); });
     expect(mount.querySelector('.topbar-title h1')?.textContent).toBe('Start');
+    expect(mount.querySelector('.first-run h2')?.textContent).toBe('Was willst du bauen?');
+    expect(mount.querySelector('.welcome-idea textarea')).not.toBeNull();
+    expect(mount.querySelector('.welcome-existing')?.textContent).toBe('Vorhandenes Projekt öffnen');
+    expect(mount.querySelector('#new-project-folder')).toBeNull();
+    expect(mount.querySelector<HTMLButtonElement>('.welcome-idea button.primary-button')!.disabled).toBe(true);
     expect(mount.querySelector('.empty-intro')?.textContent).toContain('ohne eigenen Ordner');
     expect(mount.querySelector('.first-run-detail')?.textContent).toContain('Coding-Agenten');
     expect(mount.querySelector('.first-run-detail')?.textContent).toContain('prüfst seine Änderungen vor der Übernahme');
@@ -37,7 +42,7 @@ it('shows a clear start action and hides project-only controls until a project e
     expect(mount.querySelector('#project-select')).toHaveProperty('hidden', true);
     expect(mount.querySelector('.search-trigger')).toBeNull();
     expect(mount.querySelector('.project-pause-button')).toBeNull();
-    await act(async () => { mount.querySelector<HTMLButtonElement>('.empty-intro button.primary-button')!.click(); });
+    await act(async () => { mount.querySelector<HTMLButtonElement>('.welcome-existing')!.click(); });
     expect(mount.querySelector('#new-project-folder')).toBeTruthy();
     expect(mount.querySelector<HTMLButtonElement>('.project-folder-field button')?.textContent).toContain('Ordner auswählen');
   } finally {

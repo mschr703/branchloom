@@ -118,6 +118,10 @@ describe('a project of one’s own', () => {
     await website();
     expect(summary()).toBe('6 Regeln, 2 Einstellungen und 2 Skills');
     expect(find('Karte anlegen: Startseite bauen').checked).toBe(false);
+    const examples = dialog()!.querySelector('details.starter-examples')!;
+    expect(examples.textContent).toContain('Jede ausgewählte Beispielkarte wird zu einer echten Aufgabe');
+    expect(section('Regeln').compareDocumentPosition(examples) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(section('Skills').compareDocumentPosition(examples) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(section('Skills').textContent).toContain('Read this about Colour');
     expect(section('Einstellungen').textContent).toContain('Geplante Aufgaben.');
     expect(find('Test nach jeder Arbeit').checked).toBe(false); expect(find('Ein Agent prüft das Aussehen').checked).toBe(false);

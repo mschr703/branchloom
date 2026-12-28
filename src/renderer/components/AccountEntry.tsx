@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { ArrowRight, CircleUserRound, FolderOpen, KeyRound, Laptop, LogIn, UsersRound } from 'lucide-react';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { sharedProjectChoices } from '../project-choice';
@@ -71,9 +71,10 @@ export function ProfileTrigger({ disabled, fallback }: { disabled: boolean;
 }
 
 export function Welcome({ local, join, onImport, signedOut = false }: {
-  local: () => void; join: () => void; onImport: () => void; signedOut?: boolean;
+  local: (idea?: string) => void; join: () => void; onImport: () => void; signedOut?: boolean;
 }) {
   const language = useUiLanguage();
+  const [idea, setIdea] = useState(''), heading = useId();
   const t = accountText(language);
   const hub = useContext(AccountActions)!;
   const ui = (key: Parameters<typeof languageText>[1]) => languageText(language, key);
@@ -81,26 +82,38 @@ export function Welcome({ local, join, onImport, signedOut = false }: {
     <div className="welcome-layout">
       <section className="welcome-art">
         <SharedBoardIllustration />
-        <p>{ui('firstRunText')}</p>
+        <p>{signedOut ? ui('firstRunText') : t('ideaFirst')}</p>
         <details><summary>{t('more')}</summary><p className="first-run-detail">{ui('firstRunDetail')}</p></details>
       </section>
       <section className="welcome-paths">
-        <h2>{signedOut ? signedOutText(language)('title') : ui('firstRunTitle')}</h2>
+        <h2 id={heading}>{signedOut ? signedOutText(language)('title') : t('build')}</h2>
         {signedOut && <div className="welcome-signed-out" role="status"><SignedOutReason /></div>}
         <div className="first-run-actions">
-          <div className="welcome-way">
+          {!signedOut && <form className="welcome-idea" onSubmit={event => {
+            event.preventDefault();
+            if (idea.trim()) local(idea.trim());
+          }}>
+            <textarea rows={3} maxLength={500} aria-labelledby={heading} aria-describedby={heading + '-access'}
+              placeholder={t('example')} value={idea} onChange={event => setIdea(event.target.value)} />
+            <div>
+              <button type="submit" className="primary-button" disabled={!idea.trim()}>{t('local')}<ArrowRight aria-hidden="true" /></button>
+              <button type="button" className="welcome-existing" onClick={() => local()}><FolderOpen aria-hidden="true" />{t('existing')}</button>
+            </div>
+            <small id={heading + '-access'}>{t('localAccess')}</small>
+          </form>}
+          <div className={signedOut ? 'welcome-way' : 'welcome-way welcome-account'}>
             <button type="button" className={'welcome-main' + (signedOut ? ' is-next' : '')} onClick={() => hub.open({ page: hub.personal ? 'teams' : 'login' })}>
               {hub.personal ? <UsersRound /> : <LogIn />}{hub.personal ? t('teams') : t('login')}<ArrowRight />
             </button>
             {hub.personal ? <small>{hub.personal.account.displayName}</small> :
               <button type="button" className="text-button" onClick={() => hub.open({ page: 'register' })}>{t('register')}</button>}
           </div>
-          <div className="welcome-way">
-            <button type="button" className="welcome-main primary-button" onClick={local}>
+          {signedOut && <div className="welcome-way">
+            <button type="button" className="welcome-main primary-button" onClick={() => local()}>
               <FolderOpen />{t('local')}<ArrowRight />
             </button>
             <small>{t('free')}</small>
-          </div>
+          </div>}
           <button type="button" className="welcome-row secondary-button" onClick={join}>
             <KeyRound /><span><strong>{t('join')}</strong><small>{ui('redeemInvitation')}</small></span><ArrowRight />
           </button>
