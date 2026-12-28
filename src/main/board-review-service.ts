@@ -5,7 +5,7 @@ import type { BoardReviewChange, BoardReviewRequest, BoardReviewState, BoardRevi
 import type { RoleScope } from '../shared/custom-roles';
 import type { TeamRemoteClient } from './team-remote-client';
 import type { StudioStore } from './store';
-import { CustomRoles } from './custom-roles';
+import { checkedRoleLevel, CustomRoles } from './custom-roles';
 import { boardReviewData, boardRoles } from './board-reviews';
 import { isVisualReviewer } from './visual-review-cli';
 import { canReviewDesign } from './design-review-cli';
@@ -114,7 +114,7 @@ export class BoardReviewService {
     });
     const advisoryOnly = !!localRoles.length && !!this.store.db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(projectId);
     for (const role of localRoles) reviewers.push({id:role.id, kind:'custom', name:role.name,
-      agentId:agents.find(a=>a.id===role.agentId)?.id, mission:role.mission, advisoryOnly});
+      agentId:agents.find(a=>a.id===role.agentId)?.id, mission:role.mission, advisoryOnly, ...(role.level && { level:role.level })});
     const result = { ...data, reviewers, agents, opinions: [] as Opinion[] };
     const saved = this.store.db.prepare('SELECT review_id,fingerprint,response FROM device_review_opinions WHERE scope=?')
       .all(key) as {review_id:string;fingerprint:string;response:string}[];
@@ -185,6 +185,7 @@ export class BoardReviewService {
         }
         const context = JSON.stringify({ title, discipline:role.name, mission:role.mission, instruction:item.instruction, excerpt });
         assertSafeModelContext([{ field:'Review',text:context }]);
+        if (role.kind === 'custom' && role.level) checkedRoleLevel(agent, role.level);
         const text = await this.run({ ...agent, model: role.level?.model ?? agent.model }, controller.signal, modelSchema,
           (excerpt ? 'Critique the user-provided result excerpt only, with one concrete finding and one next check. ' :
             'Give one short, concrete review plan or question for this discipline. Only the title and instructions are available. ') +

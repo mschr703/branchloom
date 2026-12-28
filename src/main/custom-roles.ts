@@ -5,6 +5,10 @@ import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 import { specialistRoles } from '../shared/card-specialists';
 import type { ProjectRole, RoleDraft, RoleRequest, RoleScope, RoleLibrary } from '../shared/custom-roles';
+import type { AgentPreset } from '../shared/types';
+import type { ReviewerLevel } from '../shared/design-review';
+import { isVisualReviewer } from './visual-review-cli';
+import { advisorLevels } from './text-advisor';
 import { assertSafeModelContext } from './sensitive-content';
 import { reviewSkills, reviewSkillContext } from './review-skills';
 import { cardProofReview } from './card-proof-review';
@@ -41,11 +45,19 @@ function stored(store: StudioStore, scope: RoleScope): Pick<RoleLibrary,'revisio
   if (!Number.isSafeInteger(saved?.revision) || !Array.isArray(saved.roles)) throw Error('Invalid role library');
   return saved;
 }
-function checked(input: RoleDraft, library: RoleLibrary, shared: boolean, owner: boolean): ProjectRole {
+/** The board asks for a short isolated Codex opinion. Recheck a saved choice against the current profile and catalog at dispatch. */
+export function checkedRoleLevel(agent: AgentPreset, level: ReviewerLevel): ReviewerLevel {
+  if (!level || !isVisualReviewer(agent) ||
+    (level.model !== null && (typeof level.model !== 'string' || !isVisualReviewer({ ...agent, model: level.model }))) ||
+    (level.effort !== null && !advisorLevels()({ kind: agent.kind, model: level.model ?? agent.model })?.includes(level.effort)))
+    throw Error('Check role settings');
+  return { model: level.model, effort: level.effort };
+}
+function checked(store: StudioStore, input: RoleDraft, library: RoleLibrary, shared: boolean, owner: boolean): ProjectRole {
   if (typeof input?.name !== 'string' || !input.name.trim() || input.name.length > 64 ||
     typeof input.mission !== 'string' || !input.mission.trim() || input.mission.length > 1400 ||
     /[\0\r\n]/.test(input.name) || input.mission.includes('\0') ||
-    !library.agents.some(agent => agent.id === input.agentId) ||
+    !library.agents.some(agent => agent.id === input.agentId && (input.level === undefined || !shared && agent.canConsult)) ||
     !['manual','context','required'].includes(input.mode) || (shared && input.mode === 'required') ||
     ![null,'design','disclosure'].includes(input.advisor) ||
     (input.advisor && (!shared || !owner || input.mode !== 'context')) ||
@@ -58,7 +70,9 @@ function checked(input: RoleDraft, library: RoleLibrary, shared: boolean, owner:
     role.name.toLowerCase() === input.name.trim().toLowerCase() || (input.advisor && role.advisor === input.advisor))))
     throw Error('Duplicate role assignment');
   assertSafeModelContext([{ field: 'Role', text: input.name + '\n' + input.mission }]);
+  const level = input.level === undefined ? undefined : checkedRoleLevel(store.agent(input.agentId), input.level);
   return { id: input.id ?? randomUUID(), name: input.name.trim(), mission: input.mission.trim(),
+    ...(level && (level.model || level.effort) && { level }),
     mode: input.mode, advisor: input.advisor, agentId: input.agentId,
     tools: [...new Set(input.tools)], skills: [...new Set(input.skills)] };
 }
@@ -82,12 +96,15 @@ export class CustomRoles {
     } else this.store.project(request.projectId);
     return this.store.db.transaction(() => {
       const library: RoleLibrary = { ...stored(this.store, request),
-        agents: this.store.agents().filter(agent => agent.enabled).map(({id,name,kind,model})=>({id,name,kind,model})),
+        agents: this.store.agents().filter(agent => agent.enabled).map(agent => ({
+          id: agent.id, name: agent.name, kind: agent.kind, model: agent.model,
+          ...(!request.team && isVisualReviewer(agent) && { canConsult: true as const }),
+        })),
         available: owner ? reviewSkills(this.store,request).active.map(x=>x.role) : [] };
       if (request.action === 'list') return library;
       if (request.revision !== library.revision) throw Error('Stale roles');
       if (request.action === 'save') {
-        const role = checked(request.role, library, !!request.team, owner);
+        const role = checked(this.store, request.role, library, !!request.team, owner);
         if (request.role.id && !request.team) this.store.db.prepare(
           'UPDATE board_reviews SET content_token=hex(randomblob(16)) WHERE role=? AND project_id=?').run(role.id,request.projectId);
         library.roles = [...library.roles.filter(item => item.id !== role.id), role];

@@ -15,7 +15,9 @@ function panel(start: Partial<RoleLibrary> = {}) {
     if (request.action === 'save') library = { ...library, revision: library.revision + 1, roles: [...library.roles, { ...request.role, id: 'saved' }] };
     return library;
   });
-  vi.stubGlobal('studio', { customRoles });
+  vi.stubGlobal('studio', { customRoles, codexModels: async () => [
+    { id: 'precise', efforts:['low','high'] }, { id: 'quick', efforts:['low'] },
+  ] });
   const host = document.createElement('div');
   document.body.append(host);
   let root = createRoot(host);
@@ -29,6 +31,41 @@ function panel(start: Partial<RoleLibrary> = {}) {
     name: () => host.querySelector<HTMLInputElement>('form input')?.value,
     agent: () => host.querySelector<HTMLSelectElement>('form select')! };
 }
+
+it('clears incompatible levels and limits a saved model to the chosen local reviewer', async () => {
+  const { host, customRoles, show, click, agent } = panel({ agents:[{ ...agents[0]!, canConsult:true }, agents[1]!] });
+  await show({ panel:'roles', start:'verifier' });
+  const choose = (value: string) => act(async () => {
+    agent().value = value;
+    agent().dispatchEvent(new Event('change', { bubbles:true }));
+  });
+  const change = (input: HTMLInputElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles:true }));
+  });
+  const model = () => host.querySelector<HTMLInputElement>('.agent-setup-model input')!;
+  const slider = () => host.querySelector<HTMLInputElement>('input[type=range]')!;
+  await choose('one');
+  await change(model(), 'precise');
+  await change(slider(), '2');
+  expect(slider().value).toBe('2');
+  await change(model(), 'quick');
+  expect(slider().value).toBe('0');
+  await choose('two');
+  expect(model()).toBeNull();
+  expect(host.textContent).toContain('keine Einschätzung am Board');
+  await choose('one');
+  expect(model().value).toBe('');
+  await change(model(), 'precise');
+  await change(slider(), '2');
+  await click('Speichern');
+  expect(customRoles).toHaveBeenLastCalledWith(expect.objectContaining({ action:'save', role:expect.objectContaining({
+    agentId:'one', level:{ model:'precise', effort:'high' },
+  }) }));
+  expect(host.querySelector('.role-line')?.textContent).toContain('precise');
+  await show({ panel:'roles', start:'user' }, { team:{ workspaceId:'team', expectedMemberId:'me' }, owner:true });
+  expect(model()).toBeNull();
+});
 
 it('fills in a ready-made role and saves it only after the person did', async () => {
   const { host, customRoles, show, restart, click, name, agent, button } = panel({ agents: agents.slice(0, 1) });

@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, Plus, Pencil } from 'lucide-react';
 import type { RoleDraft, RoleLibrary, RoleRequest, RoleScope } from '../../shared/custom-roles';
+import { deviceManagerEfforts } from '../../shared/device-manager';
+import type { ColumnEffort } from '../../shared/types';
+import { AgentModelFields, levelName, levelNeedsProof, useCodexModels } from './AgentSetup';
 import type { LibraryTarget } from '../team-extensions';
 import { useUiLanguage } from '../ui-language';
 import { extensionCopy } from './extension-copy';
@@ -59,6 +62,14 @@ export function RoleLibraryPanel(props: RoleScope & { reveal?: Extract<LibraryTa
       ...(start !== 'own' && template(start)) } : undefined;
   }
   const free = library ? freeAgents(library, draft?.id) : [];
+  const selected = free.find(agent => agent.id === draft?.agentId);
+  const reviewer = !team && selected?.canConsult && selected.kind === 'codex' ? { ...selected, kind:'codex' as const } : undefined;
+  const codex = useCodexModels(!!reviewer);
+  const model = draft?.level?.model ?? '', effort = draft?.level?.effort ?? '';
+  const blocked = !!draft?.level && (!reviewer || levelNeedsProof(reviewer, { model, effort }, undefined, codex.models, 'review'));
+  function tune(next: string, value: ColumnEffort | '') {
+    update({ level: next || value ? { model: next || null, effort: deviceManagerEfforts.find(level => level === value) ?? null } : undefined });
+  }
   function update(partial:Partial<RoleDraft>) {
     if (draft) setDraft({...draft,...partial});
   }
@@ -75,7 +86,8 @@ export function RoleLibraryPanel(props: RoleScope & { reveal?: Extract<LibraryTa
         {!draft && library.roles.map(role=>{
           const profile=library.agents.find(item=>item.id===role.agentId);
           return <button key={role.id} className="role-line" type="button" onClick={()=>setDraft(role)}>
-            <strong>{role.name}</strong><span>{profile?.name ?? t('unavailable')} · {t(role.mode)}</span><Pencil size={14}/>
+            <strong>{role.name}</strong><span>{[profile?.name ?? t('unavailable'), role.level?.model ?? profile?.model,
+              role.level?.effort && levelName(role.level.effort, language), t(role.mode)].filter(Boolean).join(' · ')}</span><Pencil size={14}/>
           </button>;
         })}
         {!draft && !!free.length && <button className="text-button" type="button"
@@ -83,7 +95,9 @@ export function RoleLibraryPanel(props: RoleScope & { reveal?: Extract<LibraryTa
           <Plus size={16}/>{t('new')}</button>}
         {draft && <form onSubmit={event => {
           event.preventDefault();
-          if (!busy) void send({...scope,action:'save',revision:library.revision, role:{...draft,skills:draft.skills.filter(s=>library.available.includes(s))}});
+          if (!busy && !blocked) void send({...scope,action:'save',revision:library.revision, role:{...draft,
+            ...(draft.level && { level: { ...draft.level, model: model.trim() || null } }),
+            skills:draft.skills.filter(s=>library.available.includes(s))}});
         }}>
           {!draft.id && <div className="role-examples">{t('template')}
             {(Object.keys(roleTemplates) as RoleTemplate[]).map(key=><button key={key} type="button" className="text-button"
@@ -91,11 +105,17 @@ export function RoleLibraryPanel(props: RoleScope & { reveal?: Extract<LibraryTa
           </div>}
           <div className="role-pair">
             <label>{t('name')}<input maxLength={64} required autoFocus={!draft.name || !!draft.agentId} value={draft.name} onChange={e=>update({name:e.target.value})}/></label>
-            <label>{t('agent')}<select required autoFocus={!!draft.name && !draft.agentId} value={draft.agentId} onChange={e=>update({agentId:e.target.value})}>
+            <label>{t('agent')}<select required autoFocus={!!draft.name && !draft.agentId} value={draft.agentId} onChange={e=>update({agentId:e.target.value,level:undefined})}>
               {!free.some(x=>x.id===draft.agentId) && <option value={draft.agentId} disabled>{t(draft.agentId ? 'unavailable' : 'choose')}</option>}
               {free.map(agent=><option key={agent.id} value={agent.id}>{agent.name} · {agent.kind}{agent.model && ' · '+agent.model}</option>)}
             </select></label>
           </div>
+          {reviewer ? <div className="role-review-level">
+            <p>{t('opinionScope')}</p>
+            <AgentModelFields key={reviewer.id} profile={reviewer} model={model} effort={effort} codex={codex}
+              place="review" name={draft.name || t('title')} disabled={busy} onModel={tune} onEffort={next => tune(model, next)} />
+          </div> : selected && !team && <p>{t('noOpinion')}{draft.level && <button className="text-button" type="button"
+            disabled={busy} onClick={() => update({ level: undefined })}>{t('resetLevel')}</button>}</p>}
           <label>{t('instructions')}<textarea required rows={3} maxLength={1400} value={draft.mission}
             onChange={e=>update({mission:e.target.value})}/></label>
           <div className="role-pair">
@@ -118,7 +138,7 @@ export function RoleLibraryPanel(props: RoleScope & { reveal?: Extract<LibraryTa
             <input type="checkbox" checked={draft.skills.includes(skill)}
               onChange={()=>update({skills:toggleChoice(draft.skills,skill)})}/>{t(skill)}</label>)}</fieldset>}
           <div className="role-actions">
-            <button className="primary-button" disabled={busy || !!draft.agentId && !free.some(x=>x.id===draft.agentId)}>{t('save')}</button>
+            <button className="primary-button" disabled={busy || blocked || !!draft.agentId && !selected}>{t('save')}</button>
             <button className="text-button" type="button" disabled={busy} onClick={()=>setDraft(undefined)}>{t('cancel')}</button>
             {draft.id && <button className="text-button" type="button" disabled={busy}
               onClick={()=>void send({...scope,action:'remove',revision:library.revision,id:draft.id!})}>{t('remove')}</button>}

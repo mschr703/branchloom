@@ -289,6 +289,16 @@ it('shows only supplied suggestions with a reason, adds one explicitly and filte
   expect(element('.task-card').textContent).toContain('API contract');
 });
 
+it('shows the custom role model and level in the board profile without a second profile assignment', async () => {
+  state.reviewers.push({ id:'custom-review', kind:'custom', name:'Meine Prüfung', agentId:'profile',
+    level:{ model:'review-test', effort:'high' } });
+  await mount();
+  await click('.review-tools .icon-button');
+  const profile = element('.review-profile[data-review-kind=custom]');
+  expect(profile.textContent).toContain('review-test · High');
+  expect(profile.querySelector('select')).toBeNull();
+});
+
 it('limits profile changes to the device and binds assignments to the returned state', async () => {
   await mount();
   await click('.review-tools .icon-button');

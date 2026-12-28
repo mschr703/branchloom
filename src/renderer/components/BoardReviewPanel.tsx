@@ -22,6 +22,10 @@ export function ProfileSelect({ role, model }: { role: BoardReviewer; model: Rev
   const unassigned = boardLabels(language)('unassigned');
   // Claude Code reviews finished work. The short text opinions stay with Codex.
   const choices = data?.agents.filter(item => role.kind === 'design' || role.kind === 'qa' || item.kind !== 'claude') ?? [];
+  if (role.kind === 'custom' && agent?.kind === 'codex') {
+    return <span>{[reviewProfile(agent, language), role.level?.model ?? agent.model,
+      role.level?.effort && levelName(role.level.effort, language)].filter(Boolean).join(' · ')}</span>;
+  }
   if (role.kind === 'custom' || !model.chooses(role) || !choices.length) {
     return <span>{agent ? reviewProfile(agent, language) : unassigned}</span>;
   }
