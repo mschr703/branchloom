@@ -319,6 +319,10 @@ export class StudioStore {
       CREATE INDEX IF NOT EXISTS idx_workflows_project ON workflows(project_id, state);
       CREATE INDEX IF NOT EXISTS idx_notes_project ON notes(project_id, updated_at DESC);
     `);
+    // The profile can be renamed, reassigned or removed later. Never infer earlier names or roles.
+    const usageColumns = this.db.pragma('table_info(session_usage_origins)') as Array<{ name: string }>;
+    if (!usageColumns.some(item => item.name === 'agent_name')) this.db.exec('ALTER TABLE session_usage_origins ADD COLUMN agent_name TEXT');
+    if (!usageColumns.some(item => item.name === 'agent_role')) this.db.exec('ALTER TABLE session_usage_origins ADD COLUMN agent_role TEXT');
     // Older runs only receive attribution where a single persisted workflow link proves it.
     // Unlinked historical runs remain unknown instead of being called manual/direct.
     if (!hadUsageOrigins) this.db.exec(`INSERT OR IGNORE INTO session_usage_origins (session_id, origin, workflow_id, workflow_name)
@@ -1664,7 +1668,8 @@ export class StudioStore {
     const value: Session = { id: randomUUID(), projectId: source.projectId, cardId: source.id, agentId: input.agentId, state: 'running', startedAt: now(), endedAt: null, exitCode: null, output: '', lastOutputAt: null, worktreePath: input.worktreePath ?? null, codexThreadId: input.codexThreadId ?? null, codexEphemeral: input.codexEphemeral === true };
     this.db.transaction(() => {
       this.db.prepare('INSERT INTO sessions (id, project_id, card_id, agent_id, state, started_at, ended_at, exit_code, output, worktree_path, codex_thread_id, codex_ephemeral) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(value.id, value.projectId, value.cardId, value.agentId, value.state, value.startedAt, value.endedAt, value.exitCode, value.output, value.worktreePath, value.codexThreadId, Number(value.codexEphemeral));
-      this.db.prepare("INSERT INTO session_usage_origins (session_id, origin, workflow_id, workflow_name) VALUES (?, 'direct', NULL, NULL)").run(value.id);
+      this.db.prepare("INSERT INTO session_usage_origins (session_id, origin, agent_name, agent_role) VALUES (?, 'direct', ?, ?)")
+        .run(value.id, selectedAgent.name, selectedAgent.role ?? null);
       rememberManagerDecisions(this, value);
     })();
     return value;

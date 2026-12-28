@@ -1,4 +1,4 @@
-import type { SessionState } from './types';
+import type { AgentPreset, AgentRole, SessionState } from './types';
 
 export type UsageOrigin = 'direct' | 'workflow' | 'queue' | 'unknown';
 
@@ -117,6 +117,9 @@ export interface UsageSession {
   cardId: string;
   cardTitle: string;
   agentId: string;
+  /** Local profile at the start. Never fill gaps from today's settings. */
+  agentName?: string;
+  role?: AgentRole;
   state: SessionState;
   startedAt: string;
   endedAt: string | null;
@@ -141,6 +144,14 @@ export type ModelCallPurpose = typeof modelCallPurposes[number];
 /** One question to a model outside of agent runs, such as a reply of the manager. Never part of a run or of its figures. */
 export interface ModelCall {
   purpose: ModelCallPurpose;
+  /** Only facts available when this CLI invocation started. Older records have none. */
+  agentId?: string;
+  agentName?: string;
+  role?: AgentRole;
+  provider?: AgentPreset['kind'];
+  /** The model selected for the invocation. Missing when left to the CLI. */
+  model?: string;
+  cardId?: string;
   startedAt: string;
   durationMs: number;
   completed: boolean;

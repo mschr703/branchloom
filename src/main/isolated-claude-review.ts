@@ -46,7 +46,7 @@ export async function runIsolatedClaudeReview<T>(agent: AgentPreset, input: Clau
   const cwd = mkdtempSync(join(tmpdir(), 'branchloom-review-'));
   try {
     const child = launch(agent, cwd, input);
-    const call = beginModelCall();
+    const call = beginModelCall(agent);
     try {
       const { value, tokens } = await receiveClaude(child, input);
       call.end(true, tokens);

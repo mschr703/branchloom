@@ -13,7 +13,7 @@ import { CodexJsonlOutput } from './codex-jsonl';
 import { CodexPipeProcess } from './codex-pipe-process';
 import { readOwnFile, type OwnFile } from './creation-own-files';
 import { clip } from './memory-passage';
-import { beginModelCall } from './model-calls';
+import { beginModelCall, callProfile, type CallProfile } from './model-calls';
 import { removeFolder } from './remove-folder';
 import { assertSafeModelContext } from './sensitive-content';
 import { containsKnownCredential } from './team-member-content-scan';
@@ -28,13 +28,13 @@ const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 /** Making pictures needs nothing but its own tool. Without the others it reads no files, and no script can use a paid key. */
 const withheld = ['shell_tool', 'unified_exec', 'shell_snapshot', 'view_image', 'apps', 'plugins', 'hooks', 'computer_use', 'browser_use', 'multi_agent', 'multi_agent_v2', 'memories'];
 
-export interface PictureCall { executable: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; stdin: string; signal: AbortSignal }
+export interface PictureCall { executable: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; stdin: string; signal: AbortSignal; profile?: CallProfile }
 /** `thread` names the folder where Codex left what it made, `said` is its last message, `trouble` what the program itself reported. */
 export interface PictureRun { thread: string | null; said: string | null; trouble: string | null }
 export type PictureExecutor = (call: PictureCall) => Promise<PictureRun>;
 
 /** Always answers with what is known. Pictures that were made count, also when the program ended badly afterwards. */
-export const executePictures: PictureExecutor = ({ executable, args, cwd, env, stdin, signal }) => new Promise(resolve => {
+export const executePictures: PictureExecutor = ({ executable, args, cwd, env, stdin, signal, profile }) => new Promise(resolve => {
   let thread: string | null = null, trouble: string | null = null, over = false, grace: NodeJS.Timeout | undefined;
   const events = new CodexJsonlOutput(true, event => {
     const { message } = (event.type === 'turn.failed' ? event.error : event.type === 'error' ? event : null) as { message?: unknown } | null ?? {};
@@ -42,7 +42,7 @@ export const executePictures: PictureExecutor = ({ executable, args, cwd, env, s
     if (typeof message === 'string') trouble = message;
     return '';
   });
-  const call = beginModelCall(), child = new CodexPipeProcess(executable, args, { cwd, env, stdin });
+  const call = beginModelCall(profile), child = new CodexPipeProcess(executable, args, { cwd, env, stdin });
   const finish = (well: boolean) => {
     if (over) return;
     over = true;
@@ -99,7 +99,7 @@ export async function askForPictures({ project, wish, basis, agent, settings, la
     const picture = basis && `picture.${fileEnding(basis.file)}`;
     if (picture) writeFileSync(join(directory, picture), basis.bytes, { mode: 0o600 });
     writeFileSync(join(directory, 'schema.json'), JSON.stringify(schema));
-    const { thread, said, trouble } = await execute({ executable: launcher.executable, cwd: directory, stdin: prompt, signal,
+    const { thread, said, trouble } = await execute({ executable: launcher.executable, cwd: directory, stdin: prompt, signal, profile: callProfile(agent, model),
       // Keys from the environment stay out, so that nothing is paid for besides the plan.
       env: reviewerEnvironment(['CODEX_HOME']),
       args: [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral', '--skip-git-repo-check', '--json', '--enable', 'image_generation', ...withheld.flatMap(name => ['--disable', name]),

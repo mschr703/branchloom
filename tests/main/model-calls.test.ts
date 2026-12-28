@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { beginModelCall, readModelCalls, withModelCalls } from '../../src/main/model-calls';
+import { beginModelCall, callProfile, readModelCalls, withModelCalls, withSpecialistCall } from '../../src/main/model-calls';
 import { StudioStore } from '../../src/main/store';
 import { USAGE_DAYS } from '../../src/shared/usage';
 import { executePlanner } from '../../src/main/workflow-planner';
@@ -51,6 +51,66 @@ describe('model calls outside of agent runs', () => {
     expect(calls()).toEqual([]);
     await withModelCalls(store.db, 'somethingNew', projectId, async () => beginModelCall().end(true, tokens));
     expect(calls()).toMatchObject([{ purpose: 'other' }]);
+  });
+
+  it('counts a delegated design consultation once, keeping the exact profile at each launch and the manager separate', async () => {
+    const card = store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title: 'Card' });
+    const manager = store.saveAgent({ name: 'Lead', kind: 'codex', role: 'management', command: 'codex', args: [], model: null, enabled: true });
+    const designer = store.saveAgent({ ...manager, id: undefined, name: 'Artist', role: 'design', model: 'profile-model' });
+    const other = store.saveAgent({ ...manager, id: undefined, name: 'Planner', role: 'planning', kind: 'claude', command: 'claude' });
+    await withModelCalls(store.db, 'startDeviceManager', { projectId, question: 'PRIVATE BODY', agentId: 'PRIVATE FORGED' }, async () => {
+      await withSpecialistCall('design', card.id, async () => {
+        const selected = callProfile(designer, 'chosen-model');
+        const call = beginModelCall(selected);
+        selected.name = 'Edited during the call';
+        store.saveAgent({ ...designer, name: 'Renamed', role: 'research', model: 'replacement' });
+        await Promise.resolve();
+        call.end(true, tokens);
+        call.end(false, null);
+      });
+      beginModelCall(manager).end(true, { inputTokens: 10, cachedInputTokens: null, outputTokens: 3 });
+    });
+    withModelCalls(store.db, 'proposeWorkflow', { projectId, cardId: 'PRIVATE UNVERIFIED' }, () => beginModelCall(other).end(false, null));
+    const history = calls()!;
+    expect(history).toHaveLength(3);
+    expect(history.find(call => call.purpose === 'design')).toMatchObject({ agentId: designer.id, agentName: 'Artist', provider: 'codex',
+      role: 'design', model: 'chosen-model', cardId: card.id, tokens });
+    const own = history.find(call => call.purpose === 'manager')!;
+    expect(own).toMatchObject({ agentId: manager.id, provider: 'codex', role: 'management', tokens: { inputTokens: 10 } });
+    expect(own.cardId).toBeUndefined();
+    expect(own.model).toBeUndefined();
+    const failed = history.find(call => call.purpose === 'planning')!;
+    expect(failed).toMatchObject({ provider: 'claude', agentName: 'Planner', completed: false });
+    expect(failed.tokens).toBeUndefined();
+    expect(history.reduce((sum, call) => sum + (call.tokens?.inputTokens ?? 0), 0)).toBe(910);
+    expect(JSON.stringify(store.db.prepare('SELECT * FROM model_calls').all())).not.toMatch(/PRIVATE|Renamed|replacement/);
+  });
+
+  it('keeps direct starts out of model calls and never attributes old receipts to a later profile', () => {
+    const card = store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title: 'Card' });
+    const agent = store.saveAgent({ name: 'First', kind: 'codex', role: 'coding', command: 'codex', args: [], model: null, enabled: true });
+    const start = () => withModelCalls(store.db, 'startSession', { projectId, cardId: card.id }, () => {
+      const session = store.createSession({ cardId: card.id, agentId: agent.id });
+      store.finishSession(session.id, 'exited', 0);
+      return session.id;
+    });
+    const old = start();
+    withModelCalls(store.db, 'discussProject', { projectId }, () => beginModelCall(agent).end(true, tokens));
+    // Recreate both earlier schemas. A restart may add fields but cannot reconstruct old identities.
+    for (const column of ['agent_id', 'agent_name', 'agent_role', 'provider', 'model', 'card_id'])
+      store.db.exec('ALTER TABLE model_calls DROP COLUMN ' + column);
+    store.db.exec('ALTER TABLE session_usage_origins DROP COLUMN agent_name; ALTER TABLE session_usage_origins DROP COLUMN agent_role');
+    store.close();
+    store = new StudioStore(join(root, 'studio.sqlite'));
+    const fresh = start();
+    store.saveAgent({ ...agent, name: 'Later', role: 'review' });
+    const page = store.usageSessions({ projectId, since: since() });
+    expect(page.sessions).toHaveLength(2);
+    expect(page.sessions.find(run => run.id === fresh)).toMatchObject({ agentId: agent.id, agentName: 'First', role: 'coding' });
+    expect(page.sessions.find(run => run.id === old)?.agentName).toBeUndefined();
+    expect(page.calls).toHaveLength(1);
+    expect(page.calls![0]).toMatchObject({ purpose: 'manager', tokens });
+    for (const field of ['agentId', 'agentName', 'role', 'provider', 'model', 'cardId']) expect(page.calls![0]).not.toHaveProperty(field);
   });
 
   it('keeps requests that overlap with their own project and purpose', async () => {

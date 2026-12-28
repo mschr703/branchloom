@@ -613,7 +613,7 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
         memberId: actor.id, projectId: input.projectId, sourceMessageId: source.id,
         question: input.question, mutationId: input.mutationId, includeDescriptions: describes });
       rmSync(call.outputPath, { force: true });
-      await whileReplying(store, input.projectId, source.topic_card_id, () => execute({ ...call,
+      await whileReplying(store, input.projectId, source.topic_card_id, () => execute({ ...call, topicCardId: source.topic_card_id,
         stdin: managerPrompt(input.question, human, catalog, describes, input.language) + correction }));
       const raw = readFileSync(call.outputPath, 'utf8');
       if (!raw || raw.length > 24_000) throw new Error('Team manager returned no bounded reply.');

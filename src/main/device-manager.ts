@@ -24,7 +24,7 @@ import { suggestedAdvisor } from './suggested-advisor';
 import type { PrivateChatRequest } from '../shared/cloud-private-chat';
 import { approvedDescription, cardsToOpen, OpenedCards } from './cloud-private-descriptions';
 import { checkedDeviceManagerField, checkedDeviceManagerResult, deviceManagerPromptSize, runDeviceManager, runIsolatedTextReview } from './device-manager-cli';
-import { withModelCalls } from './model-calls';
+import { withModelCalls, withSpecialistCall } from './model-calls';
 import { projectPauseRequested } from './project-pause';
 import { TeamChatManager } from './team-chat-manager';
 import { chatTurnSchema, checkedChatTurn, type ChatTurn } from './team-chat-prompt';
@@ -265,8 +265,8 @@ export class DeviceManagerService {
         entry = this.charge(scope, 1, { runId, automatic }, automatic
           ? { cardId: cardId!, role: task.role, action: 'handoff', revision: delegation!.revision } : undefined).entry;
         let tokens: CodexTokenUsage | undefined;
-        const value = await this.invoke(active, facts.connection, () => this.review(agent, controller.signal, task,
-          usage => { tokens = usage; }));
+        const value = await this.invoke(active, facts.connection, () => withSpecialistCall(task.role, cardId, () =>
+          this.review(agent, controller.signal, task, usage => { tokens = usage; })));
         if (controller.signal.aborted) fail(controller.signal.reason === errors.timeout ? errors.timeout : errors.cancelled);
         const { observation, question } = checkedTeamSpecialistReply(value, task);
         if (facts.mask(observation) !== observation || facts.mask(question) !== question) fail(errors.invalidAnswer);
@@ -866,8 +866,8 @@ export class DeviceManagerService {
         const requestId = randomUUID();
         // Usage comes from the CLI event stream, never from the model's answer or the next prompt.
         let tokens: CodexTokenUsage | undefined;
-        const value = await this.invoke(active, before.connection, () => this.review(agent, signal, plan.task,
-          usage => { tokens = usage; }));
+        const value = await this.invoke(active, before.connection, () => withSpecialistCall(plan.task.role, plan.cardId, () =>
+          this.review(agent, signal, plan.task, usage => { tokens = usage; })));
         if (signal.aborted) fail(errors.cancelled);
         const { role, observation, question: followUp } = checkedTeamSpecialistReply(value, plan.task);
         if (before.mask(observation) !== observation || before.mask(followUp) !== followUp) fail(errors.invalidAnswer);

@@ -48,6 +48,8 @@ describe.each(places)('a question to Claude Code in the %s conversation', (_plac
     vi.stubEnv('ANTHROPIC_API_KEY', 'synthetic'); vi.stubEnv('SOME_PRIVATE_VALUE', 'private');
     const f = open([good], { args: ['--dangerously-skip-permissions'], own: 'model-of-the-profile', model: 'chosen-model', effort: 'high' });
     expect(await f.ask()).toBe(reply.answer);
+    expect(f.store.usageSessions({ projectId: f.projectId, since: new Date(Date.now() - 86_400_000).toISOString() }).calls)
+      .toMatchObject([{ purpose: 'manager', provider: 'claude', model: 'chosen-model', agentId: f.agent.id, agentName: f.agent.name }]);
     const starts = f.claude.starts(), start = starts[0]!;
     expect(starts).toHaveLength(1);
     expect(given(start, '--tools')).toEqual(['']);

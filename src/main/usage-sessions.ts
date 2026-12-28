@@ -5,6 +5,7 @@ import type { StudioStore } from './store';
 
 type UsageRow = Omit<UsageSession, 'tokens' | 'memory' | 'work' | 'launch' | 'changes' | 'time'> & {
   mode: string | null;
+  agent_name: string | null; agent_role: UsageSession['role'] | null;
   provider: string | null; model: string | null; effort: string | null;
   reported_model: string | null; cost_usd: number | null;
   input_tokens: number | null; cached_input_tokens: number | null; output_tokens: number | null;
@@ -50,6 +51,7 @@ export function readUsageSessions(store: StudioStore, input: { projectId: string
   const rows = store.db.prepare(`SELECT s.id, s.card_id AS cardId, c.title AS cardTitle, s.agent_id AS agentId, s.state,
       s.started_at AS startedAt, ${KNOWN_END} AS endedAt, s.exit_code AS exitCode,
       COALESCE(u.origin, 'unknown') AS origin, u.workflow_id AS workflowId, u.workflow_name AS workflowName,
+      u.agent_name, u.agent_role,
       r.model AS reported_model, r.cost_usd,
       t.input_tokens, t.cached_input_tokens, t.output_tokens,
       w.commands, w.file_changes, w.tools, w.subagents, w.cache_write_tokens, w.partial,
@@ -83,12 +85,12 @@ export function readUsageSessions(store: StudioStore, input: { projectId: string
     truncated: rows.length > USAGE_PAGE_LIMIT,
     calls: readModelCalls(store.db, input.projectId, input.since),
     sessions: rows.slice(0, USAGE_PAGE_LIMIT).map(row => {
-      const { mode: _mode, input_tokens, cached_input_tokens, output_tokens, sources, characters,
+      const { mode: _mode, agent_name, agent_role, input_tokens, cached_input_tokens, output_tokens, sources, characters,
       commands, file_changes, tools, subagents, cache_write_tokens, partial, provider, model, effort, reported_model, cost_usd,
       git_base, git_head, git_dirty, file_count, preexisting_changes, added, removed, uncounted, mixed, keys_json, ...session } = row;
       const tokens = codexTokenUsage(input_tokens, cached_input_tokens, output_tokens);
       const time = runTime(row, questions.get(session.id) ?? []);
-      return { ...session, ...(tokens ? { tokens } : {}),
+      return { ...session, ...(agent_name && { agentName: agent_name }), ...(agent_role && { role: agent_role }), ...(tokens ? { tokens } : {}),
         ...(sources && characters ? { memory: { sources, excerptCharacters: characters } } : {}),
         ...(commands === null ? {} : { work: { commands, fileChanges: file_changes, tools, subagents, cacheWriteTokens: cache_write_tokens, partial: partial === 1 } }),
         ...(provider === null ? {} : { launch: { provider, model: reported_model ?? model, effort } }), ...(cost_usd === null ? {} : { reportedCost: cost_usd }), ...(time ? { time } : {}),

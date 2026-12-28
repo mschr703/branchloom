@@ -84,8 +84,8 @@ function review(text: string): Review {
 }
 
 /** Consume only one completed answer in memory. Tool events, diagnostics and raw JSON never become session logs. */
-function readReview(child: CodexPipeProcess, signal: AbortSignal, cwd: string): Promise<Review> {
-  const call = beginModelCall();
+function readReview(child: CodexPipeProcess, signal: AbortSignal, cwd: string, agent: AgentPreset): Promise<Review> {
+  const call = beginModelCall(agent);
   let tokens: CodexTokenUsage | null = null;
   return new Promise((resolve, reject) => {
     let pending = '', size = 0, stopped = '';
@@ -172,7 +172,7 @@ export async function runVisualReview({ agent, png, width, height, signal, langu
       ].join(' ');
       child = launchIsolatedCodexReview(agent, cwd, prompt, 'image');
     } catch { throw new Error(failure); }
-    return await readReview(child, signal, cwd);
+    return await readReview(child, signal, cwd, agent);
   } finally {
     try { if (cwd) removeFolder(cwd); }
     catch { throw new Error(visualCheckErrors.cleanup); }

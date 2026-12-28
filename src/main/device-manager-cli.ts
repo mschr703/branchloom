@@ -363,7 +363,7 @@ export async function runIsolatedTextReview<T>(agent: DeviceManagerInput['agent'
       child = images.length ? launchIsolatedCodexReview(agent, cwd, prompt, 'text', effort, images.map(image => image.name))
         : effort ? launchIsolatedCodexReview(agent, cwd, prompt, 'text', effort) : launchIsolatedCodexReview(agent, cwd, prompt, 'text');
     } catch { throw new Error(failure); }
-    const call = beginModelCall();
+    const call = beginModelCall(agent);
     let tokens: CodexTokenUsage | null = null;
     try {
       const answer = await receive(child, signal, validate, usage => { tokens = usage; onUsage?.(usage); }, onStarted, limit);
