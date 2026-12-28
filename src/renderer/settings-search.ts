@@ -90,6 +90,8 @@ function entries(source: SettingsSource): Entry[] {
       add('guestLink', project('shareBoard'), w.guestLink, 'project', { section: 'team', target: '.team-board-share' }),
       add('members', general('teamTitle'), w.members, 'team', { view: 'team' }),
     ] : source === 'shared' ? [
+      add('designCheck', language => designCheckText.text(language, 'Designprüfung'), w.designCheck, 'device', { section: 'checks', target: '.project-design-check' }),
+      add('cardTest', language => cardTestText.text(language, 'Testprüfung'), w.cardTest, 'device', { section: 'checks', target: '.card-test-settings' }),
       add('members', general('teamTitle'), w.members, 'team', { section: 'team' }),
       add('teamManager', general('agentsTitle'), w.teamManager, 'team', { section: 'agents' }),
       add('claudeCommands', language => claudeCommandPhrases.speak(language)('Claude Code in automatischen Läufen'), w.claudeCommands, 'device', { section: 'agents', target: settingTargets.commands }),

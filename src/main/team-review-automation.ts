@@ -6,6 +6,8 @@ import type { TeamCardCheck, TeamCheckAnswer, TeamCheckRequest, TeamCheckScope, 
 import type { ColumnEffort } from '../shared/types';
 import { POINTS_GONE } from './design-automation';
 import { saysDesign } from './design-check';
+import { boardReviewProfiles } from './board-review-service';
+import { canReviewDesign } from './design-review-cli';
 import { DEVICE_FULL, deviceRunCount, deviceRunLimit } from './device-runs';
 import { memberUsesStudio, studioWait } from './roblox-studio';
 import type { StudioStore } from './store';
@@ -79,8 +81,12 @@ export class TeamReviewAutomation {
   async handle<T extends TeamCheckRequest | TeamSettingsRequest>(request: T): Promise<TeamCheckAnswer<T>>;
   async handle(request: TeamCheckRequest | TeamSettingsRequest): Promise<TeamCardCheck | TeamReviewSettingsView> {
     const { projectId, team: { workspaceId, expectedMemberId } } = request, team = { workspaceId, expectedMemberId };
-    if (request.action === 'settings') return this.settings({ projectId, team });
-    if (request.action === 'save') return this.save({ projectId, team }, request.settings);
+    if (request.action === 'settings' || request.action === 'save') {
+      const scope = { projectId, team };
+      const view = request.action === 'save' ? this.save(scope, request.settings) : this.settings(scope);
+      return { ...view, ownTestReviewer: boardReviewProfiles(this.store, scope).some(item => item.role === 'qa'),
+        reviewers: this.store.agents().filter(canReviewDesign).map(({ id, name, kind, model }) => ({ id, name, kind, model })) };
+    }
     const scope = { projectId, team, cardId: request.cardId };
     if (request.action === 'rework') await this.handOver(scope);
     return this.shown(scope, await this.reviews.handle(request.action === 'rework' ? { ...scope, action: 'card' } : request));

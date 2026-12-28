@@ -5,7 +5,9 @@ import type { PreviewApproval } from '../../shared/design-review';
 import type { DesignMode } from '../../shared/design-surface';
 import type { DeviceManagerEffort } from '../../shared/device-manager';
 import type { AgentPreset, ColumnEffort } from '../../shared/types';
-import { AgentModelFields, levelNeedsProof, useCodexModels } from './AgentSetup';
+import { AgentModelFields, AgentSetupLine, levelNeedsProof, useCodexModels } from './AgentSetup';
+import { useCardTestText } from './card-test-language';
+import { reviewerName } from './DesignReviewResult';
 import { CardTestSettings } from './CardTestSettings';
 import { useDesignCheckText } from './design-check-language';
 import { useDesignReviewText } from './design-review-language';
@@ -19,7 +21,7 @@ const list = (text: string) => text.split('\n').map(line => line.trim()).filter(
 type Part = 'test' | 'design' | 'both';
 type Save = Extract<DesignCheckRequest, { action: 'save' }>;
 type Reviewer = { agentId: string; model: string; effort: ColumnEffort | '' };
-const reviewerOf = ({ reviewer }: DesignCheckSettingsView): Reviewer => ({ agentId: reviewer?.id ?? '', model: reviewer?.model ?? '', effort: reviewer?.effort ?? '' });
+const reviewerOf = (reviewer: DesignCheckSettingsView['reviewer']): Reviewer => ({ agentId: reviewer?.id ?? '', model: reviewer?.model ?? '', effort: reviewer?.effort ?? '' });
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
 /** Shown only while something was typed that is not kept yet. */
@@ -30,26 +32,50 @@ function Unsaved({ busy, blocked = false, onDiscard }: { busy: boolean; blocked?
 }
 
 /** Who reviews is a choice of this device. The model and its level belong to exactly this agent. */
-function ReviewerForm({ view, busy, onEdit, save }: { view: DesignCheckSettingsView; busy: boolean; onEdit: () => void; save: (reviewer: Save['reviewer'], done: () => void) => void }) {
-  const r = useDesignReviewText();
+type RoleView = Pick<DesignCheckSettingsView, 'reviewer' | 'testReviewer' | 'reviewers'> & { ownTestReviewer?: boolean };
+export function ReviewerForm({ view, test, busy, onEdit, save, assign }: {
+  view: RoleView;
+  test?: boolean;
+  busy: boolean;
+  onEdit: () => void;
+  save: (reviewer: NonNullable<Save['reviewer']> | null, done: () => void) => void;
+  assign?: (id: string | null) => void;
+}) {
+  const r = useDesignReviewText(), t = useCardTestText();
+  const current = test ? view.testReviewer : view.reviewer;
+  const missing = test && view.ownTestReviewer && !current;
   const [draft, setDraft] = useState<Reviewer>();
   const edit = (next: Reviewer) => { onEdit(); setDraft(next); };
-  const saved = reviewerOf(view);
+  const saved = reviewerOf(test && !view.ownTestReviewer ? null : current);
+  if (missing) saved.agentId = 'unavailable';
   const shown = draft ?? saved;
   const agent = view.reviewers.find(item => item.id === shown.agentId);
   const profile = agent && { ...agent, kind: agent.kind as AgentPreset['kind'] };
   const codex = useCodexModels(agent?.kind === 'codex');
   const dirty = JSON.stringify(shown) !== JSON.stringify(saved);
-  const unproven = levelNeedsProof(profile, shown, view.reviewer && { agentId: view.reviewer.id, model: view.reviewer.model, effort: view.reviewer.effort }, codex.models, 'review');
-  if (!view.reviewers.length) return <p>{r('Prüfen können Codex und Claude Code. Aktiviere eines davon unter „Agenten“, ohne eigene Startoptionen.')}</p>;
-  return <form onSubmit={event => {
+  const unproven = levelNeedsProof(profile, shown, current && { agentId: current.id, model: current.model, effort: current.effort }, codex.models, 'review');
+  const label = test ? t('Wer die Tests prüft') : r('Wer prüft');
+  const empty = test ? t('Wie bei der Designprüfung: {0}', view.reviewer?.name ?? r('Noch niemand')) : r('Noch niemand');
+  const linked = test && !shown.agentId && view.reviewer;
+  const base = linked ? view.reviewers.find(item => item.id === linked.id) : undefined;
+  if (!view.reviewers.length) return test ? null : <p>{r('Prüfen können Codex und Claude Code. Aktiviere eines davon unter „Agenten“, ohne eigene Startoptionen.')}</p>;
+  return <form className="reviewer-choice" onSubmit={event => {
     event.preventDefault();
+    if (busy || unproven || !dirty || (shown.agentId && !agent)) return;
     save(shown.agentId ? { agentId: shown.agentId, model: shown.model.trim() || null, effort: (shown.effort || null) as DeviceManagerEffort | null } : null, () => setDraft(undefined));
   }}>
-    <SettingSelect name="reviewer" label={r('Wer prüft')} hint={r('Liest nur und kann nichts ändern.')} value={shown.agentId} disabled={busy} onChange={agentId => edit({ agentId, model: '', effort: '' })}
-      options={[['', r('Noch niemand')], ...view.reviewers.map(item => [item.id, [item.name, item.model].filter(Boolean).join(' · ')] as const)]} />
-    {profile && <div className="project-checks-model"><AgentModelFields profile={profile} model={shown.model} effort={shown.effort} codex={codex} place="review" name={r('Wer prüft')} disabled={busy}
-      onModel={model => edit({ ...shown, model })} onEffort={effort => edit({ ...shown, effort })} /></div>}
+    <SettingSelect name={test ? 'testReviewer' : 'reviewer'} label={label}
+      hint={test ? (missing ? t('Profil nicht verfügbar. Wähle einen Prüfer.') : current && t('Karten mit dem Prüfer „Funktion“ werden immer geprüft.')) : r('Liest nur und kann nichts ändern.')}
+      value={shown.agentId} disabled={busy} onChange={agentId => {
+        if (assign) { setDraft(undefined); assign(agentId || null); }
+        else edit({ agentId, model: '', effort: '' });
+      }}
+      options={[['', empty], ...missing ? [['unavailable', t('Profil nicht verfügbar. Wähle einen Prüfer.'), true] as const] : [],
+        ...view.reviewers.map(item => [item.id, reviewerName(item)] as const)]} />
+    {linked && <div className="reviewer-linked"><AgentSetupLine name={linked.name} kind={linked.kind as AgentPreset['kind']}
+      model={linked.model ?? base?.model ?? null} effort={linked.effort} /></div>}
+    {profile && <div className="project-checks-model"><AgentModelFields profile={profile} model={shown.model} effort={shown.effort} codex={codex} place="review" name={label} disabled={busy}
+      onModel={(model, effort) => edit({ ...shown, model, effort })} onEffort={effort => edit({ ...shown, effort })} /></div>}
     {dirty && <Unsaved busy={busy} blocked={unproven} onDiscard={() => setDraft(undefined)} />}
   </form>;
 }
@@ -119,7 +145,7 @@ export function DesignCheckSettings({ projectId }: { projectId: string }) {
       if (open.current && current) setView(current);
     } finally { if (open.current) setBusy(false); }
   }
-  const save = (part: Part, settings: Partial<Settings>, done?: () => void, who?: Pick<Save, 'reviewer' | 'testReviewer'>) =>
+  const save = (part: Part, settings: Partial<Settings>, done?: () => void, who?: Pick<Save, 'reviewer' | 'testReviewer' | 'testLevel'>) =>
     void change(part, view => window.studio.designCheck({ action: 'save', projectId, revision: view.revision, settings: { ...view.settings, ...settings }, ...who }), done);
 
   const shown = view && (draft ?? draftOf(view.settings));
@@ -135,8 +161,14 @@ export function DesignCheckSettings({ projectId }: { projectId: string }) {
   const refused = (part: Part) => error?.part === part && <p role="alert">{r.message(error.reason)}</p>;
   return <>
   {view && <CardTestSettings view={view} busy={busy} status={status('test')} error={refused('test')} save={tests => save('test', { tests })}
-    look={testReview => save('test', { testReview })} assign={testReviewer => save('test', {}, undefined, { testReviewer })}
-    choose={scriptName => void change('test', async () => { await window.studio.setIntegrationTestScript({ projectId, scriptName }); return read(); })} />}
+    look={testReview => save('test', { testReview })}
+    choose={scriptName => void change('test', async () => { await window.studio.setIntegrationTestScript({ projectId, scriptName }); return read(); })}>
+    <ReviewerForm view={view} test busy={busy} onEdit={() => setSaved(null)}
+      assign={testReviewer => save('test', {}, undefined, { testReviewer,
+        ...(testReviewer && { testLevel: { model: null, effort: null } }) })}
+      save={(choice, done) => save('test', {}, done, { testReviewer: choice?.agentId ?? null,
+        testLevel: choice ? { model: choice.model, effort: choice.effort } : undefined })} />
+  </CardTestSettings>}
   <SettingGroup icon={SwatchBook} title={t('Designprüfung')} hint={t('Ein anderer Agent sieht sich an, was eine Karte am Design geändert hat.')} className="project-design-check" action={status('design')}>
     {refused('design')}
     {!view && !error && <p>{t('Einstellung wird geladen …')}</p>}

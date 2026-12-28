@@ -5,7 +5,7 @@ import type { DesignReview, DesignReviewer, ReviewAnswer, ReviewedFile, Reviewed
 import { DEFAULT_SURFACE, DEFAULT_SURFACE_LIMITS, surfaceSize } from '../shared/design-surface';
 import { MISSING_TEAM_WORK, shownReview, TEAM_REWORK_MESSAGES, type MissingTeamWork, type TeamCardCheck, type TeamCheckRequest, type TeamCheckScope, type TeamShownReview } from '../shared/team-card-check';
 import { TEAM_REVIEW_MESSAGES, type TeamReviewReport } from '../shared/team-card-review';
-import { boardReviewProfiles, chooseBoardReviewer } from './board-review-service';
+import { boardReviewProfiles, chooseBoardReviewer, reviewLevel } from './board-review-service';
 import { POINTS_GONE } from './design-automation';
 import { canReviewDesign, runDesignReview } from './design-review-cli';
 import { aboutTask, designReviewPrompt, picture, plainImages, surfaceMaterial, type ReviewImage } from './design-review-material';
@@ -121,14 +121,16 @@ export class TeamRunReviews {
   }
 
   /** The choice belongs to this device. Whoever looks at the design also looks at the tests as long as nobody else is chosen for them. */
-  reviewers({ projectId, team }: Omit<TeamCheckScope, 'cardId'>): Record<ReviewKind, DesignReviewer | null> {
+  reviewers({ projectId, team }: Omit<TeamCheckScope, 'cardId'>): Record<ReviewKind, DesignReviewer | null> & { ownTestReviewer: boolean } {
     const chosen = boardReviewProfiles(this.store, { projectId, team }), able = this.store.agents().filter(canReviewDesign);
     const by = (kind: ReviewKind): DesignReviewer | null => {
       const agent = able.find(item => item.id === chosen.find(profile => profile.role === reviewRoles[kind])?.agent_id);
-      return agent ? { id: agent.id, name: agent.name, kind: agent.kind, model: null, effort: null } : null;
+      return agent ? { id: agent.id, name: agent.name, kind: agent.kind, model: null, effort: null,
+        ...reviewLevel(this.store, { projectId, team }, reviewRoles[kind], agent.id) } : null;
     };
     const design = by('design');
-    return { design, test: by('test') ?? design };
+    const ownTestReviewer = chosen.some(item => item.role === reviewRoles.test);
+    return { design, ownTestReviewer, test: ownTestReviewer ? by('test') : design };
   }
 
   /** The last work on the card, as long as an agent of this member did it on this device. */
@@ -295,7 +297,7 @@ export class TeamRunReviews {
     const surface = work && surfaceSize(work.files, DEFAULT_SURFACE, DEFAULT_SURFACE_LIMITS), chosen = this.reviewers(scope);
     const code = work && { files: work.files.filter(file => changesCode([file])).length, untested: await codeWithoutTest(work) };
     return { projectId, cardId, missing: 'missing' in found ? found.missing : null, surface: surface && { ...surface, paths: surface.paths.slice(0, MAX_NAMED_FILES) }, code, mixed: work?.mixed ?? false, reviews,
-      reviewer: chosen.design, testReviewer: chosen.test, reviewers: this.store.agents().filter(canReviewDesign).map(({ id, name, kind, model }) => ({ id, name, kind, model })) };
+      reviewer: chosen.design, testReviewer: chosen.test, ownTestReviewer: chosen.ownTestReviewer, reviewers: this.store.agents().filter(canReviewDesign).map(({ id, name, kind, model }) => ({ id, name, kind, model })) };
   }
 
   private cancel(active: Active, problem: ReviewProblem): void {

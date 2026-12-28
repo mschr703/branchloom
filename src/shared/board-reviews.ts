@@ -1,5 +1,5 @@
 import type { RoleScope } from './custom-roles';
-import type { DesignReviewMark } from './design-review';
+import type { DesignReviewMark, ReviewerLevel } from './design-review';
 
 export type ReviewDiscipline = 'design' | 'ux' | 'qa' | 'security' | 'custom';
 export interface BoardReviewer {
@@ -8,6 +8,7 @@ export interface BoardReviewer {
   name: string;
   /** A local selection. No executable profile or private prompt is synced. */
   agentId?: string;
+  level?: ReviewerLevel;
   mission?: string;
   advisoryOnly?: boolean;
 }
@@ -45,7 +46,7 @@ export type BoardReviewChange = { action: 'list' } | { revision: number } & (
   | { action: 'sign'; id: string; version: string; confirmed: true }
 );
 export type BoardReviewRequest = RoleScope & (BoardReviewChange
-  | { action: 'profile'; role: string; agentId: string | null }
+  | { action: 'profile'; role: string; agentId: string | null; level?: ReviewerLevel }
   | { action: 'consult'; revision: number; id: string; version: string; agentId: string; evidence?: string; confirmed: true }
   | { action: 'stop'; id: string });
 

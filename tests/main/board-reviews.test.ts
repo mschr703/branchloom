@@ -320,6 +320,25 @@ it('requires a new successful result after a failed run even in Review',()=>{
   expect(()=>store.moveCard({id:a,columnId:done})).toThrow('Pflichtprüfung');
 });
 
+it('uses the role model for an opinion and invalidates it on changes to the level', async () => {
+  const {store, projectId, a, read} = fixture();
+  const agentId = store.saveAgent({kind:'codex',enabled:true,name:'Reviewer',command:'codex',args:[],model:'gpt-basic'}).id;
+  const service = new BoardReviewService(store, {} as never, async (agent, _signal, _schema, _prompt, parse, _a, _b, effort) => {
+    expect(agent.model).toBe('gpt-design');
+    expect(effort).toBe('high');
+    return parse({ text: 'Is there a visible focus ring?' });
+  });
+  const row = read({action:'assign',role:'design',required:true,cardIds:[a],revision:0}).reviews[0]!;
+  const choose = { projectId, action: 'profile' as const, role: 'design', agentId };
+  const state = await service.handle({ ...choose, level: { model: 'gpt-design', effort: 'high' } });
+  expect(state.reviewers.find(r => r.id === choose.role)?.level).toEqual({ model: 'gpt-design', effort: 'high' });
+  const result = await service.handle({projectId,action:'consult',id:row.id,revision:1,confirmed:true,agentId,version:row.version});
+  expect(result.opinions).toHaveLength(1);
+  expect((await service.handle({ ...choose, level: { model: 'gpt-design', effort: 'low' } })).opinions).toHaveLength(0);
+  expect(JSON.stringify(read())).not.toContain('gpt-design');
+  service.dispose();
+});
+
 it('binds an optional result excerpt to one explicit opinion without writing it into the shared instruction',async()=>{
   const {store,projectId,a,read}=fixture();
   const agentId=store.saveAgent({kind:'codex',enabled:true,name:'Reviewer',command:'codex',args:[],model:null}).id;

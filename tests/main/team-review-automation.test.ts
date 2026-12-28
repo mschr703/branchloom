@@ -508,6 +508,24 @@ it('remembers for three months which agent did a run', async () => {
   expect(f.own().db.prepare('SELECT run_id FROM team_run_agents').pluck().all()).toEqual(['new']);
 });
 
+it('sends the configured level to the reviewer only on this device and for this team member', async () => {
+  const f = await fixture();
+  const scope = { projectId: f.projectId, team: f.scope.team };
+  chooseBoardReviewer(f.own(), scope, 'design', f.agent.id, { model: 'gpt-design', effort: 'high' });
+  chooseBoardReviewer(f.own(), scope, 'qa', f.agent.id, { model: 'gpt-code', effort: 'low' });
+  expect(await f.settle({ rework: 'ask' })).toMatchObject({ ownTestReviewer: true,
+    reviewer: { model: 'gpt-design', effort: 'high' }, testReviewer: { model: 'gpt-code', effort: 'low' } });
+  const other = { ...scope, team: { ...scope.team, expectedMemberId: randomUUID() }, action: 'settings' as const };
+  expect(await f.automation().handle(other)).toMatchObject({ reviewer: null, testReviewer: null, ownTestReviewer: false });
+  f.ended(await f.work(larger));
+  const review = await asked(f, 1);
+  expect(review.input).toMatchObject({ agent: { id: f.agent.id, model: 'gpt-design' }, effort: 'high' });
+  review.answer(fits); await quiet(f);
+  chooseBoardReviewer(f.own(), scope, 'qa', null);
+  const view = await f.settle({});
+  expect(view.testReviewer).toEqual(view.reviewer);
+});
+
 it('keeps the settings for this member and project on this device', async () => {
   const f = await fixture();
   expect(await f.settle({ mode: 'any', perDay: 3 })).toMatchObject({ mode: 'any', settings: { mode: 'any', perDay: 3, rework: 'once', testReview: 'any' }, reviewer: { id: f.agent.id }, testReviewer: { id: f.agent.id } });

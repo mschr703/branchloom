@@ -1,12 +1,12 @@
 import { CircleHelp, CircleSlash, Info, LoaderCircle, ThumbsUp, Wrench } from 'lucide-react';
 import type { ReviewerChoice } from '../../shared/design-check';
-import type { DesignReview, ReviewedFile, ReviewedImage, ReviewVerdict, TestCause } from '../../shared/design-review';
+import type { DesignReview, DesignReviewer, ReviewedFile, ReviewedImage, ReviewVerdict, TestCause } from '../../shared/design-review';
 import type { TeamShownReview } from '../../shared/team-card-check';
 import type { AgentPreset } from '../../shared/types';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { agentKindName } from './AgentIdentity';
-import { agentSetup } from './AgentSetup';
+import { agentSetup, AgentSetupLine } from './AgentSetup';
 import { pageProblemText, problemText, reviewTitles, useDesignReviewText } from './design-review-language';
 
 const icons = { fits: ThumbsUp, improve: Wrench, unclear: CircleHelp } as const;
@@ -17,11 +17,24 @@ const seenText = { part: 'gekürzt', name: 'nur der Name', withheld: 'zurückgeh
 /** Its points still wait for the agent that built the card. */
 export const handsOver = (review: DesignReview | null | undefined) => review?.answer?.verdict === 'improve' && review.current !== false && review.rework !== 'running' && review.rework !== 'done';
 
-export function ReviewerPick({ reviewers, value, busy, onPick }: { reviewers: ReviewerChoice[]; value: string; busy: boolean; onPick: (id: string) => void }) {
+/** Only the profile saved for this particular role carries its model and level overrides. */
+export function ReviewerPick({ reviewers, saved, reviewer, busy, onPick }: {
+  reviewers: ReviewerChoice[];
+  saved?: DesignReviewer | null;
+  reviewer?: ReviewerChoice;
+  busy: boolean;
+  onPick?: (id: string) => void;
+}) {
   const t = useDesignReviewText();
-  return <label className="design-review-who">{t('Wer prüft?')}
-    <select value={value} disabled={busy} onChange={event => onPick(event.currentTarget.value)}><option value="">{t('Bitte wählen')}</option>
-      {reviewers.map(item => <option key={item.id} value={item.id}>{reviewerName(item)}</option>)}</select></label>;
+  const active = saved && saved.id === reviewer?.id ? saved : null;
+  const base = reviewers.find(item => item.id === reviewer?.id);
+  return <>
+    {onPick && <label className="design-review-who">{t('Wer prüft?')}
+      <select value={reviewer?.id ?? ''} disabled={busy} onChange={event => onPick(event.currentTarget.value)}><option value="">{t('Bitte wählen')}</option>
+        {reviewers.map(item => <option key={item.id} value={item.id}>{reviewerName(saved?.id === item.id && saved.model ? saved : item)}</option>)}</select></label>}
+    {reviewer && <p><AgentSetupLine name={reviewer.name} kind={reviewer.kind as AgentPreset['kind']}
+      model={active?.model ?? base?.model ?? reviewer.model} effort={active?.effort ?? null} /></p>}
+  </>;
 }
 export const reviewerName = ({ name, model }: ReviewerChoice) => [name, model].filter(Boolean).join(' · ');
 

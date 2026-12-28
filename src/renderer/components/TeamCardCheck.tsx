@@ -57,6 +57,10 @@ export function TeamCardCheck({ scope: { projectId, team: { workspaceId, expecte
     } finally { if (own === turn.current) setBusy(false); }
   }, [projectId, workspaceId, expectedMemberId, cardId]);
 
+  useEffect(() => { setChosen({}); }, [ask]);
+  const testUnavailable = !!check?.ownTestReviewer && !check.testReviewer;
+  useEffect(() => { setChosen(old => ({ ...old, test: undefined })); }, [testUnavailable]);
+
   useEffect(() => {
     setCheck(old => old?.cardId === cardId ? old : undefined); setError('');
     void ask({ action: 'card' });
@@ -91,7 +95,8 @@ export function TeamCardCheck({ scope: { projectId, team: { workspaceId, expecte
 
   const section = (kind: ReviewKind) => {
     const review = reviews.find(item => item.kind === kind), set = kind === 'design' ? check?.reviewer : check?.testReviewer;
-    const reviewer = reviewers.find(item => item.id === (chosen[kind] ?? set?.id)) ?? (reviewers.length === 1 ? reviewers[0] : undefined);
+    const unavailable = kind === 'test' && testUnavailable;
+    const reviewer = reviewers.find(item => item.id === (chosen[kind] ?? set?.id)) ?? (!unavailable && reviewers.length === 1 ? reviewers[0] : undefined);
     // Neither is known when this device cannot look at the work.
     const wanted = writable && !running && !due && Boolean(kind === 'design' ? surface?.files : code?.files);
     const Icon = kind === 'design' ? PenTool : FlaskConical, title = kind === 'design' ? d('Änderung am Design') : c('Testprüfung');
@@ -121,7 +126,9 @@ export function TeamCardCheck({ scope: { projectId, team: { workspaceId, expecte
       {correct && <div className="card-design-check-actions"><button type="button" className="primary-button small" disabled={busy} onClick={() => void ask({ action: 'rework' })}>
         {t(correctable.length > 1 ? 'Alle Punkte nachbessern lassen' : 'Nachbessern lassen')}</button></div>}
       {wanted && reviewers.length > 0 && <>
-        {reviewers.length > 1 && <ReviewerPick reviewers={reviewers} value={reviewer?.id ?? ''} busy={busy} onPick={id => setChosen(old => ({ ...old, [kind]: id }))} />}
+        {unavailable && !reviewer && <p role="status">{c('Profil nicht verfügbar. Wähle einen Prüfer.')}</p>}
+        <ReviewerPick reviewers={reviewers} reviewer={reviewer} saved={set} busy={busy}
+          onPick={unavailable || reviewers.length > 1 ? id => setChosen(old => ({ ...old, [kind]: id })) : undefined} />
         {!review && <p>{t(kind === 'design' ? '{0} liest den Kartentext, den Bericht des Agenten, die Gestaltungsregeln, die geänderten Designdateien und das Bild des Agenten, falls es eines gibt. Geändert wird nichts. Das Team sieht das Ergebnis.'
           : '{0} liest den Kartentext, den Bericht des Agenten, den geänderten Code und die Namen der vorhandenen Tests. Ausgeführt und geändert wird nichts. Das Team sieht das Ergebnis.', reviewer?.name ?? t('Der Prüfer'))}</p>}
         <div className="card-design-check-actions"><button type="button" className="secondary-button small" disabled={busy || !reviewer} onClick={start}>
@@ -132,7 +139,7 @@ export function TeamCardCheck({ scope: { projectId, team: { workspaceId, expecte
   return <>
     {section('test')}{section('design')}
     {writable && check && !missing && reviewers.length > 0 && <details className="team-review-settings" onToggle={event => setSettings(event.currentTarget.open)}>
-      <summary>{t('Was von selbst startet')}</summary>{settings && <TeamReviewSettings titled={false} scope={{ projectId, team: { workspaceId, expectedMemberId } }} stamp={[check.reviewer?.id, check.testReviewer?.id].join()} onChange={() => void ask({ action: 'card' })} />}</details>}
+      <summary>{t('Was von selbst startet')}</summary>{settings && <TeamReviewSettings titled={false} scope={{ projectId, team: { workspaceId, expectedMemberId } }} stamp={[check.reviewer?.id, check.testReviewer?.id].join()} onChange={() => { setChosen({}); void ask({ action: 'card' }); }} />}</details>}
     {writable && check && !missing && !reviewers.length && <p>{t('Prüfen können Codex und Claude Code. Aktiviere eines davon unter „Agenten“, ohne eigene Startoptionen.')}</p>}
   </>;
 }

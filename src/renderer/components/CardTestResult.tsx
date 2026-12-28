@@ -38,7 +38,7 @@ const title = (t: ReturnType<typeof useCardTestText>) => <h3><FlaskConical size=
 
 export function CardTestResult({ check, note, ...props }: Props & { check: CardDesignCheck | undefined }) {
   const t = useCardTestText();
-  if (check) return <Result check={check} note={note} {...props} />;
+  if (check) return <Result key={JSON.stringify([check.projectId, check.cardId, check.ownTestReviewer, check.testReviewer?.id])} check={check} note={note} {...props} />;
   return note === undefined ? null : <section className="card-design-check card-test" aria-label={t('Test')} aria-busy="true">
     {title(t)}<p>{t('Läuft ohne KI-Modell in einer Kopie der Karte.')}</p>{note}</section>;
 }
@@ -63,7 +63,8 @@ function Result({ check, assigned, writable, busy, stopped, ask, onStop, onStart
   const nobody = free && assigned && !reviewers.length;
   const answered = review?.answer && review.current !== false && failed === (review.test?.cause === 'failed');
   if (note === undefined && !test && !command && !review && !theirs && !possible && !nobody && next !== 'test-review') return null;
-  const reviewer = testReviewer ?? reviewers.find(item => item.id === chosen) ?? (reviewers.length === 1 ? reviewers[0] : undefined);
+  const unavailable = !!check.ownTestReviewer && !testReviewer;
+  const reviewer = testReviewer ?? reviewers.find(item => item.id === chosen) ?? (!unavailable && reviewers.length === 1 ? reviewers[0] : undefined);
   const start = async () => {
     if (await ask({ action: 'review', kind: 'test', projectId, cardId, language, ...(!testReviewer && reviewer && { agentId: reviewer.id }) })) onStarted?.();
   };
@@ -96,7 +97,9 @@ function Result({ check, assigned, writable, busy, stopped, ask, onStop, onStart
     {theirs ? <DesignReviewResult review={theirs} stopping={false} /> : review && <DesignReviewResult review={review} stopping={stopped === review.id} onStop={writable ? () => onStop(review.id, 'stop') : undefined} />}
     {next === 'test-review' && <p>{r('Die Prüfung startet von selbst, sobald ein Platz frei ist.')}</p>}
     {next === 'rework' && review && !handsOver(design) && handsOver(review) && <p>{r('Das Nachbessern startet von selbst, sobald ein Platz frei ist.')}</p>}
-    {possible && !testReviewer && reviewers.length > 1 && <ReviewerPick reviewers={reviewers} value={chosen} busy={busy} onPick={setChosen} />}
+    {possible && unavailable && !reviewer && <p role="status">{t('Profil nicht verfügbar. Wähle einen Prüfer.')}</p>}
+    {possible && <ReviewerPick reviewers={reviewers} reviewer={reviewer} saved={testReviewer} busy={busy}
+      onPick={!testReviewer && (unavailable || reviewers.length > 1) ? setChosen : undefined} />}
     {possible && !review && <p>{r(failed ? '{0} liest den Kartentext, deine Nachrichten an der Karte, den Bericht des Agenten, die Änderung und die Ausgabe des Tests. Geändert wird nichts.'
       : '{0} liest den Kartentext, deine Nachrichten an der Karte, den Bericht des Agenten, die Änderung und die Namen der vorhandenen Tests. Geändert wird nichts.', reviewer?.name ?? r('Der Prüfer'))}</p>}
     {nobody && <p>{r('Prüfen können Codex und Claude Code. Aktiviere eines davon unter „Agenten“, ohne eigene Startoptionen.')}</p>}

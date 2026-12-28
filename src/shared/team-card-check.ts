@@ -26,6 +26,9 @@ export interface TeamReviewSettings {
 }
 export type TeamSettingsRequest = Omit<TeamCheckScope, 'cardId'> & ({ action: 'settings' } | { action: 'save'; settings: Partial<TeamReviewSettings> });
 export interface TeamReviewSettingsView {
+  /** Device-only choices. Never included in a team report. */
+  reviewers?: ReviewerChoice[];
+  ownTestReviewer?: boolean;
   settings: TeamReviewSettings;
   /** What applies right now. */
   mode: DesignMode;
@@ -86,5 +89,6 @@ export interface TeamCardCheck {
   correctable: ReviewKind[];
   reviewer: DesignReviewer | null;
   testReviewer: DesignReviewer | null;
+  ownTestReviewer?: boolean;
   reviewers: ReviewerChoice[];
 }

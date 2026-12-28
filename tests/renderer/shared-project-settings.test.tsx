@@ -37,6 +37,8 @@ function setup() {
     teamWorkspace: vi.fn().mockResolvedValue(workspace),
     teamProjectMembers: vi.fn().mockResolvedValue([roster, { ...roster, id: 'other', displayName: 'Another account' }]),
     teamManagerSettings: vi.fn().mockResolvedValue(manager),
+    teamCardCheck: vi.fn().mockResolvedValue({ mode: 'suggest', reviewer: null, testReviewer: null, reviewers: [],
+      settings: { mode: null, testReview: 'any', rework: 'ask', perDay: 10 } }),
     teamBoard: vi.fn().mockResolvedValue({ projectPauseState: 'requested', truncated: true,
       columns: [{ startsAgent: true }, { startsAgent: false }], cards: [
         { runGate: { canStart: false, dependencies: [{}] } }, { completedAt: '2026-01-01', runGate: { canStart: false, dependencies: [{}] } },
@@ -55,7 +57,7 @@ it('opens project permissions without mounting private panels, and keeps device 
   const { api, props, render } = setup();
   await render({ project: { id: 'local', name: 'Private project' } });
   expect([...host.querySelectorAll('[role="tab"]')].map(button => button.textContent))
-    .toEqual(['Teilen & Team', 'Prompts', 'Agenten', 'Workflows', 'Darstellung & Sprache', 'Board', 'Agentenläufe', 'Änderungen', 'Terminal',
+    .toEqual(['Teilen & Team', 'Prompts', 'Agenten', 'Prüfungen', 'Workflows', 'Darstellung & Sprache', 'Board', 'Agentenläufe', 'Änderungen', 'Terminal',
       'Mitteilungen', 'Tastenkürzel', 'Spracheingabe', 'Info']);
   expect(host.textContent).not.toContain('Private project');
   expect(host.querySelector('.project-agent-rights, .agent-browser-settings, .team-board-share')).toBeNull();
@@ -239,6 +241,12 @@ it('points to existing agent and workflow views and only reports scoped shared s
   expect(row('Fragen von Mitgliedern')).toBe('Mit Planungsrecht');
   await act(async () => open().click());
   expect(props.onOpenAgents).toHaveBeenCalledOnce();
+  await press('ArrowDown');
+  expect(document.activeElement).toBe(tab('checks'));
+  expect(api.teamCardCheck).toHaveBeenCalledExactlyOnceWith({ action: 'settings', projectId: scope.projectId,
+    team: { workspaceId: scope.workspaceId, expectedMemberId: member.id } });
+  expect(panel().querySelector('.project-design-check')).not.toBeNull();
+  expect(api.teamBoard).not.toHaveBeenCalled();
   await press('ArrowDown');
   expect(api.teamBoard).toHaveBeenCalledExactlyOnceWith(scope);
   expect(row('Projektpause')).toBe('Angefordert');

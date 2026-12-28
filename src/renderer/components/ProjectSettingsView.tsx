@@ -39,7 +39,7 @@ import './settings-layout.css';
 const deviceSections = ['app', 'board', 'runs', 'changes', 'terminal', 'notices', 'shortcuts', 'voice'] as const;
 const appSections = ['updates'] as const;
 const localSections = ['rights', 'browser', 'checks', 'git', 'prompts', 'agents', 'workflows', 'team'] as const;
-const sharedSections = ['team', 'prompts', 'agents', 'workflows'] as const;
+const sharedSections = ['team', 'prompts', 'agents', 'checks', 'workflows'] as const;
 export type SettingsSection = typeof deviceSections[number] | typeof appSections[number] | typeof localSections[number];
 
 /** A section that is also a page of the project carries the symbol of that page. */
@@ -76,7 +76,7 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
     { name: s('groupApp'), sections: appSections as readonly SettingsSection[] }].filter(group => group.sections.length);
   const sections = groups.flatMap(group => group.sections);
   const active = sections.includes(selected) ? selected : first;
-  const destinations = { team: onOpenTeam, agents: onOpenAgents, workflows: onOpenWorkflows };
+  const destinations = { checks: undefined, team: onOpenTeam, agents: onOpenAgents, workflows: onOpenWorkflows };
   const name = sharedProject ? sharedProject.projectName : project?.name;
 
   const account = useContext(AccountActions);

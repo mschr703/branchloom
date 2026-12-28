@@ -71,7 +71,8 @@ export function CardDesignCheck({ projectId, cardId, stamp, assigned, testerAssi
     {check?.next === 'limit' && <p>{r('Für heute ist die Zahl der Prüfungen erreicht, die von selbst starten.')}</p>}
     {check?.next === 'rework' && handsOver(review) && <p>{r('Das Nachbessern startet von selbst, sobald ein Platz frei ist.')}</p>}
     {check?.next === 'review' && !calling && <p>{r('Die Prüfung startet von selbst, sobald ein Platz frei ist.')}</p>}
-    {possible && !check?.reviewer && reviewers.length > 1 && <ReviewerPick reviewers={reviewers} value={chosen} busy={busy} onPick={setChosen} />}
+    {possible && <ReviewerPick reviewers={reviewers} reviewer={reviewer} saved={check?.reviewer} busy={busy}
+      onPick={!check?.reviewer && reviewers.length > 1 ? setChosen : undefined} />}
     {possible && !review && <p>{r('{0} liest den Kartentext, deine Nachrichten an der Karte, den Bericht des Agenten, die Gestaltungsregeln, die geänderten Designdateien und Bilder der Seite. Geändert wird nichts.', reviewer?.name ?? r('Der Prüfer'))}</p>}
     {writable && offered && !reviewers.length && <p>{r('Prüfen können Codex und Claude Code. Aktiviere eines davon unter „Agenten“, ohne eigene Startoptionen.')}</p>}
     {writable && (offered || possible || correct || check?.declined) && <div className="card-design-check-actions">

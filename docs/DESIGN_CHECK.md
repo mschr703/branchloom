@@ -62,6 +62,8 @@ Wurden nur Texte, Bilder, Töne, Schriften oder 3D-Modelle geändert, läuft kei
 
 ## Testprüfung
 
+Unter **Einstellungen → Prüfungen** kannst du dasselbe Profil mit unterschiedlichen Modellen und Denkstufen für Design und Tests einsetzen. Wähle dafür das Profil in beiden Feldern ausdrücklich aus. Wählst du stattdessen **Wie bei der Designprüfung**, übernimmt die Testprüfung die dortigen Vorgaben. Ist ein separat gewähltes Profil nicht mehr verfügbar, wähle einen Ersatz.
+
 Ein Modell startet hier nur, wenn es etwas zu lesen gibt:
 
 | Fall | Ergebnis |
@@ -136,7 +138,7 @@ Der Teamserver muss Prüfungen auf Teamkarten kennen. Bei einem älteren sieht d
 
 Ist ein Lauf fertig und sein Bericht beim Team angekommen, folgt auf demselben Gerät dasselbe wie bei einer eigenen Karte: Fehlen Tests, schaut der Prüfer zuerst darauf, dann auf das Design. Danach bekommt der Agent, der die Arbeit gemacht hat, die Punkte einmal zurück, und nach einer Änderung am Design folgt ein zweiter Blick. Mehr als eine Runde gibt es nicht von selbst. Läuft auf dem Gerät schon die eingestellte Zahl von Agenten, wartet der nächste Schritt auf einen freien Platz, und das steht an der Karte.
 
-Jedes Mitglied, das Agenten starten darf, stellt das für sich und dieses Gerät ein, je Projekt: im Teamboard unter **Prüfer** und dort über das Zeichen für **Profile auf diesem Gerät**, oder an der Karte unter **Was von selbst startet**. Ohne gewählten Prüfer startet nichts von selbst. Mit einem Prüfer gilt am Anfang „größere Designarbeit“ und „einmal nachbessern“, höchstens zehn Prüfungen am Tag.
+Unter **Einstellungen → Prüfungen** wählt jedes Mitglied die Prüfer, die Modelle und die Denkstufen für das eigene Gerät und dieses Projekt. Im Teamboard kannst du die Profile auch unter **Prüfer → Profile auf diesem Gerät** wechseln. Den Zeitpunkt änderst du in den Einstellungen oder an der Karte unter **Was von selbst startet**. Ein Start setzt die Erlaubnis zum Starten von Agenten voraus. Ohne gewählten Prüfer startet nichts von selbst. Mit einem Prüfer gilt am Anfang „größere Designarbeit“ und „einmal nachbessern“, höchstens zehn Prüfungen am Tag.
 
 Von Hand geht beides weiterhin. **Alle Punkte nachbessern lassen** gibt die offenen Punkte an den Agenten zurück, und **Agent stoppen** beendet diesen Lauf.
 

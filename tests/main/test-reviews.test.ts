@@ -104,6 +104,24 @@ describe('somebody who looks at the tests of a card', () => {
     expect((await ask()).testReview).toMatchObject({ test: { cause: 'asked', lines: null, state: null, script: null, output: null } });
   });
 
+  it('keeps individual role levels even for one profile, checks inputs atomically and can return to inheritance', async () => {
+    const { projectId, agentId } = card;
+    const before = await checks.handle({ action: 'settings', projectId });
+    const settings = { action: 'save' as const, projectId, revision: before.revision, settings: before.settings,
+      reviewer: { agentId, model: 'gpt-design', effort: 'high' as const }, testReviewer: agentId };
+    await expect(checks.handle({ ...settings, testLevel: { model: null, effort: 'invalid' as never } })).rejects.toThrow('Denkstufe');
+    expect(await checks.handle({ action: 'settings', projectId })).toEqual(before);
+    const saved = await checks.handle({ ...settings, testLevel: { model: 'gpt-code', effort: 'low' } });
+    expect(saved).toMatchObject({ ownTestReviewer: true, reviewer: { model: 'gpt-design', effort: 'high' },
+      testReviewer: { id: agentId, model: 'gpt-code', effort: 'low' } });
+    await card.run(code);
+    expect((await ask()).testReview!.reviewer).toMatchObject({ id: agentId, model: 'gpt-code', effort: 'low' });
+    calls[0]!.answer(fits); await over();
+    const linked = await checks.handle({ action: 'save', projectId, revision: saved.revision, settings: saved.settings, testReviewer: null });
+    expect(linked.ownTestReviewer).toBe(false);
+    expect(linked.testReviewer).toEqual(saved.reviewer);
+  });
+
   it('may be somebody else than the design reviewer', async () => {
     const own = card.store.saveAgent({ name: 'Test reviewer', kind: 'codex', command: 'codex', args: [], model: 'gpt-own', enabled: true });
     chooseBoardReviewer(card.store, { projectId: card.projectId }, 'qa', own.id);

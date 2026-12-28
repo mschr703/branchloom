@@ -78,13 +78,14 @@ export interface CardDesignCheck {
   correctable: ReviewKind[];
   reviewer: DesignReviewer | null;
   testReviewer: DesignReviewer | null;
+  ownTestReviewer?: boolean;
   reviewers: ReviewerChoice[];
 }
 
 export type DesignCheckRequest = { projectId: string } & (
   { action: 'settings' }
   /** Without a reviewer the choice stays as it is. Null removes it. */
-  | { action: 'save'; revision: number; settings: DesignCheckSettings; reviewer?: { agentId: string } & ReviewerLevel | null; testReviewer?: string | null }
+  | { action: 'save'; revision: number; settings: DesignCheckSettings; reviewer?: { agentId: string } & ReviewerLevel | null; testReviewer?: string | null; testLevel?: ReviewerLevel }
   | { action: 'reviews' }
   /** An agent named here also becomes the reviewer of the project. Without a kind it is about the design. */
   | { action: 'review'; kind?: ReviewKind; cardId: string; language: AnswerLanguage; agentId?: string }

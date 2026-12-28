@@ -35,6 +35,30 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('the test at the card', () => {
+  it('shows the role model or profile default and the level before asking either reviewer', async () => {
+    await show(check({ test: test({ state: 'failed' }), reviewers: [{ ...codex, model: 'gpt-profile' }],
+      reviewer: { ...codex, model: 'gpt-design', effort: 'high' }, testReviewer: { ...codex, effort: 'medium' }, ownTestReviewer: true,
+      surface: { size: 'larger', files: 3, lines: 150, models: 0, paths: ['a.css'] } }));
+    expect(part().querySelector('.agent-setup')?.getAttribute('title')).toBe('Codex · gpt-profile · Medium');
+    expect(document.querySelector('[data-review-kind="design"] .agent-setup')?.getAttribute('title')).toBe('Codex · gpt-design · High');
+    expect(document.querySelector('select')).toBeNull();
+    await press('Ursache suchen lassen');
+    expect(sent('review')).toEqual([{ action: 'review', kind: 'test', projectId, cardId, language: 'de' }]);
+  });
+
+  it('asks before replacing an unavailable test reviewer even when one profile remains', async () => {
+    await show(check({ test: test({ state: 'failed' }), ownTestReviewer: true }));
+    const select = part().querySelector('select')!;
+    expect(select.value).toBe('');
+    expect(part().textContent).toContain('Profil nicht verfügbar. Wähle einen Prüfer.');
+    expect(button('Ursache suchen lassen')!.disabled).toBe(true);
+    await act(async () => { select.value = codex.id; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(part().textContent).not.toContain('Profil nicht verfügbar.');
+    expect(part().querySelector('.agent-setup')?.getAttribute('title')).toBe('Codex · CLI-Standard');
+    await press('Ursache suchen lassen');
+    expect(sent('review')).toEqual([{ action: 'review', kind: 'test', projectId, cardId, agentId: codex.id, language: 'de' }]);
+  });
+
   it('stays away where the project has no test, and offers the command where it has one', async () => {
     await show(check({ testable: null }));
     expect(document.querySelector('.card-test')).toBeNull();

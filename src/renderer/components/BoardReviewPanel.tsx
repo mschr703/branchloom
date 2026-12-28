@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { BadgeCheck, Check, Lightbulb, ListChecks, MousePointerClick, PenTool, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
 import type { BoardReview, BoardReviewer, BoardReviewState, ReviewDiscipline } from '../../shared/board-reviews';
+import { levelName } from './AgentSetup';
 import { boardLabels } from '../board-language';
 import { languageLocale } from '../language';
 import type { CardDesignCheck as DesignCheck } from '../../shared/design-check';
@@ -27,7 +28,11 @@ export function ProfileSelect({ role, model }: { role: BoardReviewer; model: Rev
   return <select disabled={!!pending} aria-label={names.get(role.id) + ' · ' + t('profiles')} value={agent?.id ?? ''}
     onChange={event => void request({ action: 'profile', role: role.id, agentId: event.currentTarget.value || null })}>
     <option value="">{unassigned}</option>
-    {choices.map(a => <option key={a.id} value={a.id}>{reviewProfile(a, language)}{a.model && ' · ' + a.model}</option>)}
+    {choices.map(a => {
+      const level = role.agentId === a.id ? role.level : undefined;
+      return <option key={a.id} value={a.id}>{[reviewProfile(a, language), level?.model ?? a.model,
+        level?.effort && levelName(level.effort, language)].filter(Boolean).join(' · ')}</option>;
+    })}
   </select>;
 }
 

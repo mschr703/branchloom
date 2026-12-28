@@ -2,6 +2,7 @@ import { ArrowRight, Bot, Folder, Network, ShieldCheck } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { useTeamProjectRead, type TeamProjectAccess, type TeamReadScope } from './useTeamProjectRead';
+import { TeamReviewSettings } from './TeamReviewSettings';
 import { ClaudeCommandSettings } from './ClaudeCommands';
 import { SettingGroup, SettingIcon } from './SettingRows';
 import { settingsCopy } from './settings-language';
@@ -10,7 +11,7 @@ import { SettingsScope } from './SettingsSearch';
 import { namedProjectOwner, TeamProjectProfile } from './TeamProjectProfile';
 import './shared-project-settings.css';
 
-export const sharedSettingsSections = ['team', 'agents', 'workflows'] as const;
+export const sharedSettingsSections = ['team', 'agents', 'checks', 'workflows'] as const;
 type Section = typeof sharedSettingsSections[number];
 
 const rights = ['canEditDraft', 'canManageTask', 'canProposePlan', 'canAcceptPlan', 'canStartAgent', 'canShareResult'] as const;
@@ -33,6 +34,7 @@ async function readSection(section: Section, scope: Required<TeamReadScope>, { m
     return { section, count: members.length, name: me.displayName, role: me.role, edit: me.projectAccess === 'edit',
       scope, projectName: project.name, archived: project.archived, grants, ownerName } as const;
   }
+  if (section === 'checks') return { section, scope } as const;
   if (section === 'agents') {
     const manager = await window.studio.teamManagerSettings(scope.workspaceId, scope.expectedMemberId);
     if (manager.workspaceId !== scope.workspaceId) throw new Error();
@@ -54,6 +56,7 @@ export function SharedProjectSettings({ project, section, language, onOpen }: {
     team: data?.section === 'team' && data.role === 'owner'
       ? t.manageTeam : t.viewTeam,
     agents: t.viewAgents,
+    checks: sectionName('checks', language),
     workflows: t.openWorkflows,
   };
   return <div className="shared-project-settings">
@@ -62,12 +65,14 @@ export function SharedProjectSettings({ project, section, language, onOpen }: {
       {onOpen && data && <button className="secondary-button" type="button" onClick={onOpen}>
         {action[section]} <ArrowRight size={16} aria-hidden="true" />
       </button>}
-      <SettingsScope scope="team" language={language} />
+      <SettingsScope scope={section === 'checks' ? 'device' : 'team'} language={language} />
     </div>
     {error ? <div role="alert">
       {t.accessError}
       <button type="button" className="text-button" onClick={refresh}>{t.retry}</button>
     </div> : !data ? <p role="status">{t.checkingAccess}</p>
+      : data.section === 'checks' ? <TeamReviewSettings profiles scope={{ projectId: data.scope.projectId,
+        team: { workspaceId: data.scope.workspaceId, expectedMemberId: data.scope.expectedMemberId } }} />
       : data.section === 'team' ? <>
         {!data.archived && <div className="setting-group shared-project-profile"><SettingIcon icon={Folder} /><TeamProjectProfile scope={data.scope} name={data.projectName} onSaved={refresh}
           editable={data.role === 'owner' && data.edit} showContact ownerName={data.ownerName} /></div>}

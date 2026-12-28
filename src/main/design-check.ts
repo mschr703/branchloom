@@ -3,8 +3,7 @@ import { checkedSurfaceRules, DEFAULT_SURFACE, DEFAULT_SURFACE_LIMITS, designDec
 import type { DesignReviewMark, ReviewerLevel, ReviewKind } from '../shared/design-review';
 import { shownReview } from '../shared/team-card-check';
 import type { Card } from '../shared/types';
-import { deviceManagerEfforts } from '../shared/device-manager';
-import { boardReviewProfiles, chooseBoardReviewer } from './board-review-service';
+import { boardReviewProfiles, chooseBoardReviewer, reviewLevel } from './board-review-service';
 import { COMMAND_CHANGED, latestTest, testApproval, type CardTests } from './card-tests';
 import { previewApproval } from './page-pictures';
 import type { DesignAutomation } from './design-automation';
@@ -47,28 +46,24 @@ export function designCheckSettings(store: StudioStore, projectId: string): Desi
   const by = (kind: ReviewKind) => able.find(item => item.id === chosen.find(profile => profile.role === reviewRoles[kind])?.agent_id);
   const agent = by('design'), tester = by('test');
   // A choice made for somebody else says nothing about this one.
-  const level = agent && store.db.prepare('SELECT model, effort FROM design_reviewer_levels WHERE project_id = ? AND agent_id = ?').get(projectId, agent.id) as ReviewerLevel | undefined;
+  const level = agent && reviewLevel(store, { projectId }, 'design', agent.id);
+  const ownTestReviewer = chosen.some(item => item.role === reviewRoles.test);
+  const testLevel = tester && reviewLevel(store, { projectId }, 'qa', tester.id);
   const reviewer = agent ? { id: agent.id, name: agent.name, kind: agent.kind, model: null, effort: null, ...level } : null;
   return { projectId, revision: row?.revision ?? 0, settings, mode: settings.mode ?? (agent ? 'larger' : 'suggest'), pages: previewApproval(store, projectId, settings.pages), tests: testApproval(store, projectId, settings.tests),
-    reviewer, ownTestReviewer: Boolean(tester), testReviewer: tester && tester.id !== reviewer?.id ? { id: tester.id, name: tester.name, kind: tester.kind, model: null, effort: null } : reviewer,
+    reviewer, ownTestReviewer, testReviewer: !ownTestReviewer ? reviewer : !tester ? null
+      : tester.id === reviewer?.id && !testLevel ? reviewer
+      : { id: tester.id, name: tester.name, kind: tester.kind, model: null, effort: null, ...testLevel },
     reviewers: able.map(({ id, name, kind, model }) => ({ id, name, kind, model })) };
 }
 
 function saveReviewer(store: StudioStore, projectId: string, choice: { agentId: string } & ReviewerLevel | null): void {
-  if (choice) {
-    const { agentId, model, effort } = choice;
-    const agent = store.agents().find(item => item.id === agentId);
-    if (!agent || !canReviewDesign(agent)) throw new Error('Dieser Agent lässt sich nicht auf reines Lesen begrenzen.');
-    if ((model !== null && !canReviewDesign({ ...agent, model })) || (effort !== null && !deviceManagerEfforts.includes(effort)))
-      throw new Error('Modell oder Denkstufe passt nicht zu diesem Prüfer.');
-    store.db.prepare('INSERT OR REPLACE INTO design_reviewer_levels (project_id, agent_id, model, effort) VALUES (?, ?, ?, ?)').run(projectId, agentId, model, effort);
-  }
-  chooseBoardReviewer(store, { projectId }, reviewRoles.design, choice?.agentId ?? null);
+  chooseBoardReviewer(store, { projectId }, reviewRoles.design, choice?.agentId ?? null, choice ?? undefined);
 }
 
-function saveTestReviewer(store: StudioStore, projectId: string, agentId: string | null): void {
+function saveTestReviewer(store: StudioStore, projectId: string, agentId: string | null, level?: ReviewerLevel): void {
   if (agentId !== null && !store.agents().some(agent => agent.id === agentId && canReviewDesign(agent))) throw new Error('Dieser Agent lässt sich nicht auf reines Lesen begrenzen.');
-  chooseBoardReviewer(store, { projectId }, reviewRoles.test, agentId);
+  chooseBoardReviewer(store, { projectId }, reviewRoles.test, agentId, level);
 }
 
 /** What a person already said about reviewing this card. */
@@ -133,7 +128,7 @@ export class DesignChecks {
     await this.reviews.start({ projectId, cardId, reviewer, rules: settings.rules, pages: settings.pages, language });
   }
 
-  private save({ projectId, revision, settings: input, reviewer, testReviewer }: Extract<DesignCheckRequest, { action: 'save' }>): DesignCheckSettingsView {
+  private save({ projectId, revision, settings: input, reviewer, testReviewer, testLevel }: Extract<DesignCheckRequest, { action: 'save' }>): DesignCheckSettingsView {
     const checked = checkedSettings(input);
     return this.store.db.transaction(() => {
       const saved = designCheckSettings(this.store, projectId);
@@ -144,7 +139,7 @@ export class DesignChecks {
       this.store.db.prepare(`INSERT INTO project_design_checks (project_id, revision, settings_json) VALUES (?, ?, ?)
         ON CONFLICT(project_id) DO UPDATE SET revision = excluded.revision, settings_json = excluded.settings_json`).run(projectId, revision + 1, JSON.stringify(checked));
       if (reviewer !== undefined) saveReviewer(this.store, projectId, reviewer);
-      if (testReviewer !== undefined) saveTestReviewer(this.store, projectId, testReviewer);
+      if (testReviewer !== undefined) saveTestReviewer(this.store, projectId, testReviewer, testLevel);
       return designCheckSettings(this.store, projectId);
     }).immediate();
   }
@@ -155,13 +150,13 @@ export class DesignChecks {
     const state = !work || !latestReview(this.store.db, cardId, 'design') ? null : await surfaceState(work, rules);
     // Read after the wait, so a choice made in the meantime counts.
     const card = this.store.card(cardId), { projectId } = card, { automation } = this;
-    const { reviewer, testReviewer, reviewers, tests } = designCheckSettings(this.store, projectId);
+    const { reviewer, testReviewer, ownTestReviewer, reviewers, tests } = designCheckSettings(this.store, projectId);
     const { surface, declined, decision } = designDecisionFor(this.store, card, work);
     const review = latestReview(this.store.db, cardId, 'design', state), testReview = latestReview(this.store.db, cardId, 'test', work?.fingerprint);
     const usedUp = reviewer && work && !review && decision.action === 'review' && automation?.usedUp(projectId);
     return { cardId, projectId, missing: 'missing' in found ? found.missing : null, declined, decision,
       surface: surface && { ...surface, paths: surface.paths.slice(0, MAX_NAMED_FILES) },
-      mixed: work?.mixed ?? false, earlier: work?.earlier ?? false, fingerprint: work?.fingerprint ?? null, review, testReview, team: memberCardReviews(this.store.db, cardId).map(shownReview), reviewer, testReviewer, reviewers,
+      mixed: work?.mixed ?? false, earlier: work?.earlier ?? false, fingerprint: work?.fingerprint ?? null, review, testReview, team: memberCardReviews(this.store.db, cardId).map(shownReview), reviewer, testReviewer, ownTestReviewer, reviewers,
       test: latestTest(this.store.db, cardId, work?.fingerprint), testable: work && tests.command,
       pages: this.reviews.pageCall(cardId), images: work ? plainImages(reviewImages(this.store, cardId)) : [], next: automation?.next(cardId) ?? (usedUp ? 'limit' : null), correctable: automation?.correctable(cardId, [testReview, review]).map(item => item.kind) ?? [] };
   }

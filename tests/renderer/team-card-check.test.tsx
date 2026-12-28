@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chooseEffort, effortSlider } from './effort-slider';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -48,6 +49,35 @@ it('says every refusal in the language of the app', () => {
 });
 
 describe('a review of work on a team card', () => {
+  it('previews the settings of each role on the same profile and drops overrides on a different profile', async () => {
+    await show(check({ ownTestReviewer: true, reviewer: { ...codex, model: null, effort: 'medium' }, testReviewer: { ...codex, model: 'gpt-qa', effort: 'high' } }));
+    const tests = part('Testprüfung'), design = part('Änderung am Design');
+    const setup = (within: HTMLElement) => within.querySelector('.agent-setup')?.getAttribute('title');
+    expect(setup(design)).toBe('Codex · gpt-test · Medium');
+    expect(setup(tests)).toBe('Codex · gpt-qa · High');
+    expect(tests.querySelector('select')!.selectedOptions[0]!.textContent).toBe('Codex · gpt-qa');
+    await pick(tests, claude.id);
+    expect(setup(tests)).toBe('Claude Code · CLI-Standard');
+    expect(setup(design)).toBe('Codex · gpt-test · Medium');
+    await pick(tests, codex.id);
+    expect(setup(tests)).toBe('Codex · gpt-qa · High');
+    await press('Tests prüfen lassen', tests);
+    expect(sent()).toEqual([{ action: 'review', kind: 'test', ...scope, cardId, revision: 7, language: 'de' }]);
+  });
+
+  it('requires an explicit choice when the assigned test reviewer is unavailable', async () => {
+    await show(check({ ownTestReviewer: true, testReviewer: null, reviewers: [codex] }));
+    const tests = part('Testprüfung');
+    expect(tests.querySelector('select')!.value).toBe('');
+    expect(tests.textContent).toContain('Profil nicht verfügbar. Wähle einen Prüfer.');
+    expect(button('Tests prüfen lassen', tests)!.disabled).toBe(true);
+    expect(button('Jetzt prüfen')!.disabled).toBe(false);
+    await pick(tests, codex.id);
+    expect(tests.textContent).not.toContain('Profil nicht verfügbar.');
+    await press('Tests prüfen lassen', tests);
+    expect(sent()).toEqual([{ action: 'review', kind: 'test', ...scope, cardId, revision: 7, language: 'de', agentId: codex.id }]);
+  });
+
   it('says what the reviewer gets, that the team sees the result, and starts with one click', async () => {
     await show(check());
     const design = part('Änderung am Design');
@@ -258,6 +288,21 @@ describe('what follows on a team card by itself', () => {
 });
 
 describe('what starts by itself in a team project', () => {
+  it('saves the effort only for the chosen role on this device and reads back the new setting', async () => {
+    view = settings({ ownTestReviewer: true, reviewers: [codex], testReviewer: { ...codex, effort: 'low' } });
+    const boardReviews = vi.fn(async () => { view = { ...view, testReviewer: { ...codex, effort: 'medium' } }; });
+    Object.assign(window.studio, { boardReviews, codexModels: async () => [{ id: 'gpt-test', efforts: ['low', 'medium', 'high'] }] });
+    await act(async () => root.render(<TeamReviewSettings profiles scope={scope} onChange={changed} />));
+    const qa = document.querySelector('.card-test-settings')!;
+    await act(async () => chooseEffort(effortSlider(qa), 'medium'));
+    await act(async () => qa.querySelector<HTMLButtonElement>('.reviewer-choice button[type=submit]')!.click());
+    expect(boardReviews).toHaveBeenCalledExactlyOnceWith({ action: 'profile', ...scope, role: 'qa', agentId: codex.id,
+      level: { model: 'gpt-test', effort: 'medium' } });
+    expect(sent()).toEqual([{ action: 'settings', ...scope }, { action: 'settings', ...scope }]);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(qa.querySelector('.reviewer-choice button[type=submit]')).toBeNull();
+  });
+
   const open = async (next: TeamReviewSettingsView) => { view = next; await act(async () => root.render(<TeamReviewSettings scope={scope} stamp={String(++stamp)} onChange={changed} />)); };
   const field = (name: string) => document.querySelector<HTMLSelectElement | HTMLInputElement>(`[name="${name}"]`)!;
   const choose = (name: string, value: string) => act(async () => { const item = field(name); item.value = value; item.dispatchEvent(new Event('change', { bubbles: true })); });

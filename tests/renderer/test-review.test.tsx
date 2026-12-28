@@ -253,7 +253,7 @@ describe('who looks at the tests, and when, in the project settings', () => {
     expect([...field('testReviewer')!.options].map(option => option.textContent)).toEqual(['Wie bei der Designprüfung: Codex', 'Codex', 'Claude Code · opus']);
     expect(field('testReviewer')!.value).toBe('');
     await pick('select[name=testReviewer]', 'claude');
-    expect(sent('save').at(-1)).toEqual({ action: 'save', projectId, revision: 2, settings: view().settings, testReviewer: 'claude' });
+    expect(sent('save').at(-1)).toEqual({ action: 'save', projectId, revision: 2, settings: view().settings, testReviewer: 'claude', testLevel: { model: null, effort: null } });
     await settings(view({ testReviewer: claude, ownTestReviewer: true }));
     expect(field('testReviewer')!.value).toBe('claude');
     await pick('select[name=testReviewer]', '');

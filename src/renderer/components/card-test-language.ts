@@ -4,6 +4,7 @@ import { designCheckMessages } from './design-check-language';
 import { designReviewMessages } from './design-review-language';
 
 export const cardTestText = phraseBook({
+  'Profil nicht verfügbar. Wähle einen Prüfer.': ['Profile unavailable. Choose a reviewer.', 'Profil indisponible. Choisissez un vérificateur.', '配置不可用。请选择审核员。', 'Профиль недоступен. Выберите проверяющего.'],
   'Test': ['Test', 'Test', '测试', 'Тест'],
   'Test starten': ['Start the test', 'Démarrer le test', '启动测试', 'Запустить тест'],
   'Test erneut starten': ['Start the test again', 'Relancer le test', '重新启动测试', 'Запустить тест снова'],

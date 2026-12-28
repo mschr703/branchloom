@@ -12,7 +12,7 @@ Links stehen die Rubriken mit ihrem Symbol, in schmalen Fenstern als Auswahllist
 
 | Gruppe | Rubriken |
 | --- | --- |
-| Projekt | Rechte · Browserzugriff · Prüfungen · Git · Prompts · Agenten · Workflows · Teilen & Team. In einem gemeinsamen Projekt nur Team, Prompts, Agenten und Workflows. |
+| Projekt | Rechte · Browserzugriff · Prüfungen · Git · Prompts · Agenten · Workflows · Teilen & Team. In einem gemeinsamen Projekt sind Teilen & Team, Prompts, Agenten, Prüfungen und Workflows verfügbar. |
 | Dieses Gerät | Darstellung & Sprache · Board · Agentenläufe · Änderungen · Terminal · Mitteilungen · Tastenkürzel · Spracheingabe |
 | Branchloom | Info |
 
@@ -35,7 +35,8 @@ Eine Auswahl und ein Schalter gelten sofort. **Speichern** steht nur dort, wo du
 
 ## Prüfungen
 
-- **Test nach der Arbeit** und **Designprüfung**: Befehl, Prüfer und Zeitpunkt, siehe [Design- und Testprüfung](DESIGN_CHECK.md). **Für beide Prüfungen** erscheint, sobald jemand prüft.
+- Wähle für **Designprüfung** und **Testprüfung** jeweils Profil, Modell und Denkstufe. Bei „Wie bei der Designprüfung“ folgt die Testprüfung auch späteren Änderungen am Designprofil. Deine Wahl gilt für dieses Projekt auf deinem Gerät. [So funktionieren die Prüfungen](DESIGN_CHECK.md).
+- Im lokalen Projekt lässt sich unter **Test nach der Arbeit** ein Testbefehl freigeben. **Für beide Prüfungen** erscheint, sobald jemand prüft.
 - **Nach einem einzelnen Codex-Lauf** verschiebt eine Karte in die gewählte Spalte. Das geschieht nur, wenn der Lauf belegt beendet ist, einen Commit oder geänderte Dateien hinterlassen hat und die Karte seitdem unverändert ist. Spalten mit automatischem Start, die letzte Spalte und Abschluss-Spalten wie „Fertig“ stehen nicht zur Wahl, die Karte wird dadurch also nie abgeschlossen. Eine Regel der Spalte geht vor. Wurde die gewählte Spalte gelöscht, bleibt die Karte stehen und die Rubrik sagt es.
 
 ## Git
