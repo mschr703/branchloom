@@ -58,7 +58,7 @@ export function changeFolders(store: Store, projectId: string, change: FolderCha
       if (!isCreationId(creationId) || folderId !== null && !isCreationId(folderId) || from !== null && !isCreationId(from)) throw wrong();
       const item = db.prepare(`SELECT c.member_id AS memberId, l.folder_id AS current, coalesce(l.revision, 0) AS revision
         FROM project_creations c LEFT JOIN creation_locations l ON l.creation_id = c.id
-        WHERE c.project_id = ? AND c.id = ?`).get(projectId, creationId) as { memberId: string | null; current: string | null; revision: number } | undefined;
+        WHERE c.project_id = ? AND c.id = ? AND NOT EXISTS (SELECT 1 FROM creation_versions WHERE creation_id = c.id AND archived = 1)`).get(projectId, creationId) as { memberId: string | null; current: string | null; revision: number } | undefined;
       if (!item) throw new Error(CREATION_GONE);
       if (!owns(item.memberId)) throw new Error(FOLDER_DENIED);
       if (item.current === folderId) return;

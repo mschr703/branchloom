@@ -118,6 +118,11 @@ it('leaves a returned picture with its card and folder when writing the new file
   expect((await f.service.file({ ...f.own, creationId: before, format: 'file' })).bytes).toEqual(picture('before'));
   const next = await f.call({ action: 'keep', creationId: after });
   expect(next).toMatchObject({ collection: [{ id: after, here: true, cards: [cardId] }], folders: [{ id: folderId, creationIds: [after] }] });
+  await f.call({ action: 'forget', roundId: next.rounds[0]!.id });
+  f.restart();
+  await f.service.card({ ...f.own, cardId });
+  expect((await f.service.file({ ...f.own, creationId: before, format: 'file' })).bytes).toEqual(picture('before'));
+  expect((await f.service.content({ ...f.own, creationId: before }))!.bytes).toEqual(picture('before'));
 });
 
 it('rechecks the team before exporting or reading content from a previously opened collection', async () => {
@@ -131,6 +136,53 @@ it('rechecks the team before exporting or reading content from a previously open
   await f.call({ action: 'read' }, f.cloud);
   f.teamStyle.mockRejectedValueOnce(new TeamRemoteAccessDeniedError(401));
   await expect(f.service.content(call)).rejects.toThrow('Dafür fehlt dir das Recht');
+});
+
+it('versions only the chosen model, keeps both exports after restart and outlives the suggestion history', async () => {
+  const f = fixture(), folderId = randomUUID();
+  await f.call({ action: 'addCreationFolder', folderId, parentId: null, name: 'Café' });
+  const model = (name: string, width: number) => ({ name, parts: [{ name: 'Boden', shape: 'block', size: [width, 1, 4], at: [0, .5, 0], turn: [0, 0, 0], color: '#8b5a2b', look: 'plain', mirror: false }] });
+  f.answers.push({ models: [model('Tresen', 6), model('Tasse', 1), model('Maschine', 3)] });
+  const first = (await f.draw('Café', f.own, { kind: 'model' })).rounds[0]!;
+  for (const { id } of first.icons) await f.call({ action: 'keep', creationId: id, folderId });
+  const source = first.icons[1]!, exportAs = (creationId: string, format: 'glb' | 'rbxmx') => f.service.file({ ...f.own, creationId, format });
+  const glb = await exportAs(source.id, 'glb'), studio = await exportAs(source.id, 'rbxmx');
+  f.answers.push({ models: [model('Tasse breit', 2)] });
+  const second = (await f.draw('Breiter', f.own, { basis: source.id })).rounds.at(-1)!;
+  expect(second.versionOf).toBe(source.id);
+  f.restart();
+  const next = second.icons[0]!.id, put = { action: 'keep', creationId: next };
+  const saved = await f.call(put);
+  expect((await f.call(put)).past).toEqual(saved.past);
+  expect(saved.collection.map(item => item.name)).toEqual(['Tresen', 'Maschine', 'Tasse breit']);
+  expect(saved.collection.slice(0, 2).every(item => !item.version)).toBe(true);
+  const seriesId = saved.collection[2]!.version!.seriesId;
+  expect(saved.collection[2]!.version!.number).toBe(2);
+  expect(saved.past).toMatchObject([{ id: source.id, version: { seriesId, number: 1 }, mine: false, cards: [] }]);
+  expect(saved.folders![0]!.creationIds).toEqual(saved.collection.map(item => item.id));
+  const cardId = f.card('Waggon');
+  for (const change of [{ action: 'hangCreation', cardId, on: true }, { action: 'renameCreation', name: 'Anders' }, { action: 'moveCreation', folderId, from: null, expectedRevision: 0 }])
+    await expect(f.call({ ...change, creationId: source.id })).rejects.toThrow();
+  for (const roundId of [first.id, second.id]) await f.call({ action: 'forget', roundId });
+  const desk = new CreationDesk(f.store);
+  for (let i = 0; i <= CREATION_ROUNDS; i++) desk.add(f.own, { id: randomUUID(), wish: 'Weitere', icons: [] });
+  f.restart();
+  expect(await exportAs(source.id, 'glb')).toEqual(glb);
+  expect(await exportAs(source.id, 'rbxmx')).toEqual(studio);
+  expect((await exportAs(next, 'glb')).bytes).not.toEqual(glb.bytes);
+  expect((await f.call({ action: 'read' })).past).toEqual(saved.past);
+  expect((await f.call({ action: 'removeCreation', creationId: next })).past).toEqual([]);
+  await expect(exportAs(source.id, 'glb')).rejects.toThrow();
+});
+
+it('does not send a version to an older server or convert it to an ordinary keep', async () => {
+  const f = fixture(), creationId = randomUUID();
+  new CreationDesk(f.store).add(f.cloud, { id: randomUUID(), wish: 'Turm', versionOf: CARD, icons: [{ id: creationId, name: 'Turm', svg: drawing(33) }] });
+  f.server.items = [{ id: CARD, name: 'Tor', kind: 'icon', mine: true, cards: [] }];
+  f.server.svgs.set(CARD, readIcon(drawing(22)));
+  await expect(f.call({ action: 'keep', creationId }, f.cloud)).rejects.toThrow('Teamserver aktualisiert');
+  expect(f.teamCreations.mock.calls.every(([, change]) => change.action === 'creations')).toBe(true);
+  expect(f.server.items.map(item => item.id)).toEqual([CARD]);
 });
 
 it('keeps new suggestions and local files in the chosen folder across a restart', async () => {
@@ -170,7 +222,7 @@ it('keeps an old server flat and never sends folder commands or a misplaced impo
 
 it('has several icons drawn that fit the project and keeps them as suggestions on this device', async () => {
   const f = fixture();
-  expect(await f.call({ action: 'read' })).toEqual({ projectId: f.own.projectId, may: true, paused: false, collection: [], folders: [], needs: [], checks: { kinds: [], may: true, people: [] }, rounds: [] });
+  expect(await f.call({ action: 'read' })).toEqual({ projectId: f.own.projectId, may: true, paused: false, collection: [], folders: [], past: [], needs: [], checks: { kinds: [], may: true, people: [] }, rounds: [] });
   decideDesignGuide(f.store, { ...f.own, workspaceId: null, expectedRevision: 0, action: 'save', draft: { text: 'Klare Kanten.', requestScreenshot: false } });
   decideDesignGuide(f.store, { ...f.own, workspaceId: null, expectedRevision: 1, action: 'approve' });
   decideProjectStyle(f.store, { ...f.own, action: 'useStyle', expectedRevision: 0, card: { ...emptyStyle(), summary: 'Warmer Spielzeughafen', colours: [{ hex: '#e8b04a', name: 'Laterne' }] } });

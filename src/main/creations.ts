@@ -2,14 +2,15 @@ import type Database from 'better-sqlite3';
 import { blockModel } from '../shared/block-model';
 import { checkedSource, FOLDER_CHANGED, CREATION_CARD_GONE, CREATION_GONE, CREATION_LINKS, CREATION_LINKS_FULL, CREATION_NAME, creationLine, CREATIONS_FULL, CREATIONS_MOST, isCreationId, isCreationKind, type Creation, type CreationChange, type Drawn } from '../shared/creations';
 import { readIcon } from '../shared/icon-svg';
-import { fillNeed, moveNeeds, openNeedAgain } from './card-needs';
-import { askForCheck, returnedKind } from './creation-checks';
+import { fillNeed, openNeedAgain } from './card-needs';
+import { askForCheck } from './creation-checks';
+import { installCreationVersions, recordCreationVersion, removeCreationVersion } from './creation-versions';
 import { fileCreation, installCreationFolders } from './creation-folders';
 import type { StudioStore } from './store';
 import { containsKnownCredential } from './team-member-content-scan';
 
 type Store = Pick<StudioStore, 'db'>;
-export type StoredCreation = Pick<Creation, 'id' | 'kind' | 'name' | 'file' | 'roblox' | 'built' | 'waits' | 'notYet' | 'cards' | 'locationRevision'> & { memberId: string | null };
+export type StoredCreation = Pick<Creation, 'id' | 'kind' | 'name' | 'file' | 'roblox' | 'built' | 'waits' | 'notYet' | 'cards' | 'locationRevision' | 'version'> & { memberId: string | null };
 export type CardCreation = Pick<Creation, 'id' | 'kind' | 'name' | 'svg' | 'file' | 'roblox' | 'model' | 'waits' | 'notYet'>;
 type Row = Pick<Creation, 'id' | 'kind' | 'name'> & { content: string };
 /** Whether somebody still has to say that it fits, and what somebody said instead. */
@@ -35,16 +36,17 @@ export function installCreations(db: Database.Database): void {
   );
   CREATE INDEX IF NOT EXISTS creation_cards_card ON creation_cards(card_id)`);
   installCreationFolders(db);
+  installCreationVersions(db);
 }
 
-export function projectCreations({ db }: Store, projectId: string): StoredCreation[] {
+export function projectCreations({ db }: Store, projectId: string, archived = false): StoredCreation[] {
   const cards = new Map<string, string[]>();
   for (const { creation_id: id, card_id: cardId } of db.prepare(`SELECT l.creation_id, l.card_id FROM creation_cards l JOIN project_creations p ON p.id = l.creation_id WHERE p.project_id = ? ORDER BY l.rowid`).all(projectId) as { creation_id: string; card_id: string }[])
     cards.set(id, [...cards.get(id) ?? [], cardId]);
   return (db.prepare(`SELECT id, kind, name, CASE WHEN kind = 'icon' OR ${BUILT} THEN '' ELSE content END AS content, ${BUILT} AS built, member_id AS memberId, ${WAITS},
-    (SELECT revision FROM creation_locations WHERE creation_id = p.id) AS locationRevision
-    FROM project_creations p ${CHECKS} WHERE project_id = ? ORDER BY p.rowid`).all(projectId) as (Checked & { built: number; memberId: string | null; locationRevision: number | null })[])
-    .map(({ id, kind, name, content, built, memberId, locationRevision, ...check }) => ({ id, kind, name, ...(locationRevision && { locationRevision }), ...(content && source(content)), ...(built && { built: true as const }), ...checked(check), cards: cards.get(id) ?? [], memberId }));
+    (SELECT revision FROM creation_locations WHERE creation_id = p.id) AS locationRevision, v.series_id AS seriesId, v.number
+    FROM project_creations p ${CHECKS} LEFT JOIN creation_versions v ON v.creation_id = p.id WHERE project_id = ? AND coalesce(v.archived, 0) = ? ORDER BY p.rowid`).all(projectId, Number(archived)) as (Checked & { built: number; memberId: string | null; locationRevision: number | null; seriesId: string | null; number: number })[])
+    .map(({ id, kind, name, content, built, memberId, locationRevision, seriesId, number, ...check }) => ({ id, kind, name, ...(seriesId && { version: { seriesId, number } }), ...(locationRevision && { locationRevision }), ...(content && source(content)), ...(built && { built: true as const }), ...checked(check), cards: cards.get(id) ?? [], memberId }));
 }
 
 /** In the order they were asked for. What is no longer there is left out. */
@@ -70,14 +72,17 @@ function builtModel(change: { model: string }): string {
 export function changeCreations({ db }: Store, projectId: string, change: CreationChange, memberId: string | null = null): void {
   db.transaction(() => {
     if (!isCreationId(change.creationId)) throw wrong();
-    const { creationId } = change, saved = db.prepare('SELECT id, kind, name, content FROM project_creations WHERE id = ? AND project_id = ?').get(creationId, projectId) as Row | undefined;
+    const { creationId } = change, saved = db.prepare(`SELECT id, kind, name, content FROM project_creations WHERE id = ? AND project_id = ?
+      AND NOT EXISTS (SELECT 1 FROM creation_versions WHERE creation_id = project_creations.id AND archived = 1)`).get(creationId, projectId) as Row | undefined;
     if (change.action === 'keepCreation') {
       if (!isCreationKind(change.kind)) throw wrong();
       const name = safeName(change.name), content = change.kind === 'icon' ? readIcon(change.svg)
         : change.kind === 'map' || change.kind === 'model' && 'model' in change ? builtModel(change) : sourceText(change);
       // An answer that got lost is asked for once more.
-      if (change.folderId !== undefined && (!isCreationId(change.folderId) || change.instead !== undefined)) throw wrong();
+      if (change.folderId !== undefined && (!isCreationId(change.folderId) || change.instead !== undefined || change.versionOf !== undefined)) throw wrong();
+      if (change.versionOf !== undefined && (!isCreationId(change.versionOf) || change.instead !== undefined && change.versionOf !== change.instead)) throw wrong();
       if (saved?.kind === change.kind && saved.content === content) {
+        if (change.versionOf !== undefined && !db.prepare('SELECT 1 FROM creation_versions WHERE creation_id = ? AND previous_id = ?').get(creationId, change.versionOf)) throw wrong();
         if (change.folderId !== undefined && !db.prepare('SELECT 1 FROM creation_locations WHERE creation_id = ? AND folder_id = ?').get(creationId, change.folderId)) throw new Error(FOLDER_CHANGED);
         return;
       }
@@ -85,14 +90,14 @@ export function changeCreations({ db }: Store, projectId: string, change: Creati
       if (db.prepare('SELECT count(*) FROM project_creations WHERE project_id = ?').pluck().get(projectId) as number >= CREATIONS_MOST) throw new Error(CREATIONS_FULL);
       db.prepare('INSERT INTO project_creations VALUES (?, ?, ?, ?, ?, ?, ?)').run(creationId, projectId, change.kind, name, content, memberId, new Date().toISOString());
       askForCheck({ db }, projectId, { id: creationId, kind: change.kind }, memberId);
-      if (change.instead !== undefined) takePlace({ db }, projectId, change.instead, creationId, change.kind);
+      if (change.instead !== undefined || change.versionOf !== undefined) recordCreationVersion(db, projectId, creationId, change.kind, change.versionOf, change.instead);
       else if (change.folderId !== undefined) fileCreation({ db }, projectId, creationId, change.folderId);
       return;
     }
     if (!['renameCreation', 'removeCreation', 'hangCreation'].includes(change.action)) throw wrong();
     if (!saved) throw new Error(CREATION_GONE);
     if (change.action === 'renameCreation') db.prepare('UPDATE project_creations SET name = ? WHERE id = ?').run(safeName(change.name), creationId);
-    else if (change.action === 'removeCreation') db.prepare('DELETE FROM project_creations WHERE id = ?').run(creationId);
+    else if (change.action === 'removeCreation') removeCreationVersion(db, projectId, creationId);
     else if (change.on === false) {
       db.prepare('DELETE FROM creation_cards WHERE creation_id = ? AND card_id = ?').run(creationId, change.cardId);
       openNeedAgain({ db }, change.cardId, creationId);
@@ -107,18 +112,6 @@ export function changeCreations({ db }: Store, projectId: string, change: Creati
       fill();
     }
   }).immediate();
-}
-
-/** The new version goes to the cards of the one that was given back. If somebody has agreed to that one after all, both stay. */
-function takePlace({ db }: Store, projectId: string, old: unknown, creationId: string, kind: Creation['kind']): void {
-  if (!isCreationId(old)) throw wrong();
-  const previous = returnedKind({ db }, projectId, old);
-  if (!previous) return;
-  if (previous !== kind) throw wrong();
-  db.prepare('UPDATE creation_cards SET creation_id = ? WHERE creation_id = ?').run(creationId, old);
-  db.prepare('UPDATE creation_locations SET creation_id = ? WHERE creation_id = ?').run(creationId, old);
-  moveNeeds({ db }, old, creationId);
-  db.prepare('DELETE FROM project_creations WHERE id = ?').run(old);
 }
 
 /** The name goes to agents and, in a team, to everybody. */

@@ -80,12 +80,51 @@ it('accepts a targeted keep only once and rejects a different folder on replay',
   expect(await f.ask(f.editor)).toEqual(result);
 });
 
+it('serializes competing versions, keeps an approved card pinned and protects prior versions after restart', async () => {
+  const f = await fixture(), first = await f.keep(f.editor);
+  await f.ask(f.editor, { action: 'hangCreation', creationId: first, cardId: f.card.id, on: true });
+  const put = (versionOf: string) => ({ action: 'keepCreationVersion', creationId: randomUUID(), kind: 'icon', name: 'Stern', versionOf, svg: coin });
+  await expect(f.ask(f.admin, put(first))).rejects.toThrow('not permitted');
+  const offers = [put(first), put(first)];
+  const results = await Promise.allSettled(offers.map(change => f.ask(f.editor, change)));
+  expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+  const win = offers[results.findIndex(result => result.status === 'fulfilled')]!, second = win.creationId;
+  const again = await f.ask(f.editor, win);
+  expect(again.items).toMatchObject([{ id: first, cards: [f.card.id], version: { number: 1 } }, { id: second, cards: [], version: { number: 2 } }]);
+  expect(again.items[0]!.version!.seriesId).toBe(again.items[1]!.version!.seriesId);
+  const third = put(second);
+  await f.ask(f.editor, third);
+  await f.restart();
+  const view = await f.ask(f.viewer, { action: 'creations', pictures: [second] });
+  expect(view.items.map(item => item.id)).toEqual([first, third.creationId]);
+  expect(view.past).toMatchObject([{ id: second, mine: false, cards: [], version: { number: 2 } }]);
+  expect(view.pictures).toEqual([{ id: second, svg: coin }]);
+  await expect(f.ask(f.boss, { action: 'hangCreation', creationId: second, cardId: f.card.id, on: true })).rejects.toThrow();
+  await f.ask(f.editor, { action: 'removeCreation', creationId: third.creationId });
+  const next = put(first);
+  expect((await f.ask(f.editor, next)).items[1]!.version!.number).toBeGreaterThan(2);
+  setTeamCapabilityGrant(f.store.db, f.owner.credential, f.projectId, f.editor.member.id, 'start_agent', false);
+  await expect(f.ask(f.editor, put(next.creationId))).rejects.toThrow('not permitted');
+  expect((await f.ask(f.viewer)).items[0]!.cards).toEqual([f.card.id]);
+});
+
+it('stops a returned-version submission after another person approves the base', async () => {
+  const f = await fixture();
+  await f.ask(f.boss, { action: 'setChecks', kinds: ['icon'], people: [] });
+  const versionOf = await f.keep(f.editor);
+  await f.ask(f.boss, { action: 'returnCreation', creationId: versionOf });
+  const change = { action: 'keepCreationVersion', creationId: randomUUID(), kind: 'icon', name: 'Tor', svg: coin, versionOf, instead: versionOf };
+  await f.ask(f.boss, { action: 'passCreation', creationId: versionOf });
+  await expect(f.ask(f.editor, change)).rejects.toThrow('Entwurf hat sich geändert');
+  expect((await f.ask(f.boss)).items.map(item => item.id)).toEqual([versionOf]);
+});
+
 it('shows everybody in the project what one of them put into the collection', async () => {
   const f = await fixture(), id = await f.keep(f.editor), { by } = (await f.ask(f.boss)).items[0]!;
   expect((await f.client(f.viewer).teamStyle(f.scopeOf(f.viewer))).creations).toBe(true);
   expect(by).toBe(f.editor.member.displayName);
-  expect(await f.ask(f.editor)).toEqual({ may: true, folders: [], items: [{ id, kind: 'icon', name: 'Goldmünze', cards: [], by, mine: true }], pictures: [], needs: [], checks: { kinds: [], may: false } });
-  expect(await f.ask(f.viewer, { action: 'creations', pictures: [id, randomUUID()] })).toEqual({ may: false, folders: [], items: [{ id, kind: 'icon', name: 'Goldmünze', cards: [], by, mine: false }], pictures: [{ id, svg: coin }], needs: [], checks: { kinds: [], may: false } });
+  expect(await f.ask(f.editor)).toEqual({ may: true, folders: [], past: [], items: [{ id, kind: 'icon', name: 'Goldmünze', cards: [], by, mine: true }], pictures: [], needs: [], checks: { kinds: [], may: false } });
+  expect(await f.ask(f.viewer, { action: 'creations', pictures: [id, randomUUID()] })).toEqual({ may: false, folders: [], past: [], items: [{ id, kind: 'icon', name: 'Goldmünze', cards: [], by, mine: false }], pictures: [{ id, svg: coin }], needs: [], checks: { kinds: [], may: false } });
   // The owner may tidy up everywhere, the others only their own.
   expect((await f.ask(f.boss)).items[0]!.mine).toBe(true);
   expect((await f.ask(f.admin)).items[0]!.mine).toBe(false);

@@ -163,6 +163,8 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
   const aimAt = ({ cardId, id: needId, kind, name }: CardNeed) => aimCreation({ projectId: scope.projectId, cardId, needId, kind, name, title: titles.get(cardId) ?? '' });
   const look = (icon: Suggestion) => <CreationThing scope={scope} item={{ id: icon.id, kind: madeKind(icon), name: icon.name, svg: icon.svg, model: icon.model, here: true }} name={icon.name} />;
   const rough = chosenOne?.model !== undefined && isRough(chosenOne.model), next = rough ? 'secondary-button' : 'primary-button', renews = collection.some(({ id, mine, notYet }) => id === round?.instead && mine && notYet !== undefined);
+  const original = round?.versionOf && collection.find(item => item.id === round.versionOf);
+  const archived = onStage && view.past?.some(item => item.id === onStage.id);
   // The next step for a rough model. It can also be kept the way it is.
   const workOut = rough && <button type="button" className="primary-button" disabled={!free} onClick={() => void draw(true)}>{t('Ausarbeiten')}</button>;
   const question = t(picked ? 'Was soll daran anders sein?' : say.question), failure = error ?? playError ?? (sounds ? undefined : view.failure);
@@ -220,10 +222,13 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
         <span className="creation-wish"><bdi>{round.wish}</bdi>{round.change && <> · <bdi>{round.change}</bdi></>}</span>
         {onStage && <span className="creation-choose">
           <button type="button" className="icon-button" aria-label={t(onStage.model === undefined ? 'Als PNG speichern' : 'Als GLB speichern')} title={t(onStage.model === undefined ? 'Als PNG speichern' : 'Als GLB speichern')} disabled={busy} onClick={() => void creations.save(onStage.id, onStage.file ? 'file' : onStage.model === undefined ? 'png' : 'glb')}><Download size={16} aria-hidden /></button>{workOut}
-          {aim && view.may && !view.unsupported ? <button type="button" className={next} disabled={busy} onClick={() => void place(onStage)}>{t('An die Karte hängen')}</button> : inCollection ? <button type="button" className={next} disabled={busy} onClick={() => setOpen(onStage.id)}>{t('An Karte hängen')}</button>
-            : view.may && !view.unsupported && <button type="button" className={next} disabled={busy} onClick={() => void keep(onStage)}>{t(renews ? 'Neue Fassung abgeben' : 'In die Sammlung')}</button>}</span>}
+          {archived ? <span className="creation-note">{t('Frühere Fassung')}</span> :
+            aim && view.may && !view.unsupported ? <button type="button" className={next} disabled={busy} onClick={() => void place(onStage)}>{t('An die Karte hängen')}</button> : inCollection ? <button type="button" className={next} disabled={busy} onClick={() => setOpen(onStage.id)}>{t('An Karte hängen')}</button>
+            : view.may && !view.unsupported && <button type="button" className={next} disabled={busy} onClick={() => void keep(onStage)}>{t(renews ? 'Neue Fassung abgeben' : round.versionOf ? 'Neue Fassung speichern' : 'In die Sammlung')}</button>}</span>}
         {!inRound && <button type="button" className="icon-button" aria-label={t('Vorschläge verwerfen')} title={t('Vorschläge verwerfen')} disabled={busy} onClick={() => void run({ action: 'forget', roundId: round.id })}><Trash2 size={16} aria-hidden /></button>}
       </div>
+      {onStage && !inCollection && !aim && !renews && original && original.cards.length > 0 &&
+        <p className="creation-note">{t('An den Karten bleibt die bisherige Fassung von „{0}“.', original.name)}</p>}
     </div>}
     </div>
     <div className="creation-side">

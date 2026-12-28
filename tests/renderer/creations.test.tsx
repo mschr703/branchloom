@@ -181,6 +181,41 @@ it('names folder actions and conflicts in each application language', () => {
   }
 });
 
+it('previews and exports the selected earlier version without exposing write or approval actions', async () => {
+  view.collection = [kept('new', { version: { seriesId: 'draft', number: 2 }, cards: ['c1'] })];
+  view.past = [kept('earlier', { version: { seriesId: 'draft', number: 1 }, mine: false })];
+  view.folders = [{ id: 'a', name: 'Wagen', parentId: null, mine: true, creationIds: [] }];
+  await show();
+  await press('Münze new · Fassung 2');
+  const select = dialog().querySelector<HTMLSelectElement>('.creation-location select')!;
+  expect([...select.options].map(option => option.value)).toEqual(['new', 'earlier']);
+  await act(async () => { select.value = 'earlier'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(dialog().getAttribute('aria-label')).toBe('Münze earlier');
+  expect(dialog().querySelector('img')!.getAttribute('src')).toContain(encodeURIComponent(svg('earlier')));
+  expect(dialog().querySelector('input')).toBeNull();
+  for (const name of ['Passt', 'Nachbessern', 'Ordner', 'Aus der Sammlung entfernen']) expect(button(name)).toBeUndefined();
+  await press('SVG');
+  expect(saveCreation).toHaveBeenLastCalledWith({ projectId: 'p', creationId: 'earlier', format: 'svg' });
+  await press('Zurück zu Fassung 2');
+  expect(dialog().getAttribute('aria-label')).toBe('Münze new');
+  expect(dialog().querySelector('input[type="search"]')).not.toBeNull();
+  expect(asked('hangCreation')).toHaveLength(0);
+  expect(asked('keep')).toHaveLength(0);
+});
+
+it('names the new version and states that an approved card keeps its existing version', async () => {
+  view.collection = [kept('old', { cards: ['c1'] })];
+  view.past = [];
+  view.rounds = [{ ...round('r1', 'Münze', 'Größer'), versionOf: 'old' }];
+  await show();
+  await press('Münze r1a');
+  expect(node.textContent).toContain('An den Karten bleibt die bisherige Fassung von „Münze old“.');
+  expect(asked('keep')).toHaveLength(0);
+  await press('Neue Fassung speichern');
+  expect(asked('keep')).toEqual([{ action: 'keep', projectId: 'p', creationId: 'r1a' }]);
+  expect(asked('hangCreation')).toHaveLength(0);
+});
+
 it('asks for one thing at first and shows the suggestions when they are there', async () => {
   await show();
   expect(node.querySelectorAll('.creation-tile')).toHaveLength(0);

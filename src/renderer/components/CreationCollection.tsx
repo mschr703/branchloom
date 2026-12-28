@@ -140,9 +140,10 @@ export function CreationCollection({ scope, view, creations, current, onLocation
           const cards = item.cards.length ? t('Hängt an {0} {0|Karte|Karten}', item.cards.length) : undefined;
           const draggable = canEdit && item.mine && folders.length > 0 && !busy;
           return <li key={item.id} data-creation={item.id}>
-            <button type="button" aria-haspopup="dialog" aria-label={item.name} title={cards} onClick={() => onOpen(item.id)}
+            <button type="button" aria-haspopup="dialog" aria-label={item.version ? item.name + ' · ' + t('Fassung {0}', item.version.number) : item.name} title={cards} onClick={() => onOpen(item.id)}
               draggable={draggable} onDragStart={draggable ? event => start(event, item) : undefined} onDragEnd={end}>
               <span className="creation-field"><CreationThing scope={scope} item={item} />{cards && <b aria-label={cards}>{item.cards.length}</b>}</span><bdi>{item.name}</bdi>
+              {item.version && <span className="creation-note">{t('Fassung {0}', item.version.number)}</span>}
             </button>
             <ListenButton scope={scope} item={item} onOpen={() => void run({ action: 'openSound', creationId: item.id })} onError={onError} />
           </li>;

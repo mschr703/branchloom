@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
-import { checkActions, CREATION_DENIED as DENIED, FOLDER_CHANGED, isFolderChange, type FolderChange, CREATION_GONE, CREATION_NAME, CREATION_WORDS, creationLine, CREATIONS_AT_ONCE, fileEnding, fitsNeed, madeKind, NEED_OTHER, needActions, type AddCreationFileCall, type BuiltNeed, type CardCreations, type CardCreationsCall, type CardNeed, type CheckChange, type Creation, type CreationCall,
+import { checkActions, VERSION_CHANGED, VERSION_UNSUPPORTED, CREATION_DENIED as DENIED, FOLDER_CHANGED, isFolderChange, type FolderChange, CREATION_GONE, CREATION_NAME, CREATION_WORDS, creationLine, CREATIONS_AT_ONCE, fileEnding, fitsNeed, madeKind, NEED_OTHER, needActions, type AddCreationFileCall, type BuiltNeed, type CardCreations, type CardCreationsCall, type CardNeed, type CheckChange, type Creation, type CreationCall,
   type CreationChange, type CreationFile, type CreationFileCall, type CreationScope, type CreationsView, type FoundNeed, type MadeKind, type NeedChange, type SharedCreations, type Suggestion } from '../shared/creations';
 import { modelParts } from '../shared/block-model';
 import { modelGlb } from '../shared/block-model-glb';
@@ -50,7 +50,7 @@ export interface CreationParts {
   /** A card of this device may be free to start now. */
   changed?(projectId: string): void;
 }
-type Shared = Pick<CreationsView, 'projectId' | 'may' | 'paused' | 'unsupported' | 'collection' | 'folders' | 'needs' | 'checks'> & { name: string; rules: string; style: string };
+type Shared = Pick<CreationsView, 'projectId' | 'may' | 'paused' | 'unsupported' | 'collection' | 'past' | 'folders' | 'needs' | 'checks'> & { name: string; rules: string; style: string };
 type Change = CreationChange | FolderChange | NeedChange | CheckChange;
 type Asking = { stop: AbortController; kind: MadeKind; wish: string; change?: string; finer?: true };
 /** Whoever makes one kind need not be the best for another. */
@@ -112,11 +112,13 @@ export class CreationService {
     if (change.action !== 'setCardCheck') this.parts.changed?.(projectId);
   }
   /** The collection of a project on this device, with the names of the team it may belong to. */
-  private here(scope: CreationScope): { collection: Creation[]; needs: CardNeed[] } {
-    const { store } = this.parts, { projectId } = scope, items = projectCreations(store, projectId), pictures = new Map(creationPictures(store, projectId, items.map(({ id }) => id)).map(({ id, ...drawn }) => [id, drawn]));
+  private here(scope: CreationScope): { collection: Creation[]; past: Creation[]; needs: CardNeed[] } {
+    const { store } = this.parts, { projectId } = scope, current = projectCreations(store, projectId), items = [...current, ...projectCreations(store, projectId, true)];
+    const pictures = new Map(creationPictures(store, projectId, items.map(({ id }) => id)).map(({ id, ...drawn }) => [id, drawn]));
     this.keepOnly(scope, items);
     const names = store.db.prepare('SELECT display_name FROM team_members WHERE id = ?').pluck(), who = (memberId: string | null) => { const by = memberId && names.get(memberId) as string | undefined; return by ? { by } : {}; };
-    return { collection: items.map(({ memberId, ...item }) => this.marked(scope, { ...item, ...pictures.get(item.id), ...who(memberId), mine: true })),
+    const material = items.map(({ memberId, ...item }, index) => this.marked(scope, { ...item, ...pictures.get(item.id), ...who(memberId), mine: index < current.length }));
+    return { collection: material.slice(0, current.length), past: material.slice(current.length),
       needs: projectNeeds(store, projectId).map(({ memberId, ...need }: StoredNeed) => ({ ...need, ...who(memberId) })) };
   }
 
@@ -131,11 +133,11 @@ export class CreationService {
     }
     await owner(projectId);
     if (change) this.changeHere(projectId, change);
-    const { approved, workspaceId } = designGuide(store, projectId), { collection, needs } = this.here(scope), checks = projectChecks(store, projectId, null, workspaceId ? creationPeople(store.db, workspaceId, projectId) : []);
+    const { approved, workspaceId } = designGuide(store, projectId), { collection, past, needs } = this.here(scope), checks = projectChecks(store, projectId, null, workspaceId ? creationPeople(store.db, workspaceId, projectId) : []);
     // A colleague may have hung one on a card while this window was closed.
     void (async () => { for (const { id, svg, cards } of collection) if (cards.length && svg) await this.picture(scope, id, svg); })();
     return this.remember(scope, { projectId, may: true, paused: projectPauseRequested(store, projectId), name: store.project(projectId).name, style: styleContext(store, projectId),
-      rules: approved?.workspaceId === workspaceId && approved ? checkedRules(approved).text : '', collection, folders: projectFolders(store, projectId), needs, checks });
+      rules: approved?.workspaceId === workspaceId && approved ? checkedRules(approved).text : '', collection, past, folders: projectFolders(store, projectId), needs, checks });
   }
 
   private async fromTeam(scope: CreationScope, team: NonNullable<CreationScope['team']>, change?: Change): Promise<Shared> {
@@ -146,19 +148,27 @@ export class CreationService {
       return this.remember(scope, { ...about, may: false, unsupported: true, collection: [], needs: [] });
     }
     // An older host would silently ignore an extra field on keepCreation if it changed after the read.
-    const command = change?.action === 'keepCreation' && change.folderId !== undefined
+    const command = change?.action === 'keepCreation' && change.versionOf !== undefined
+      ? { ...change, action: 'keepCreationVersion' as const, versionOf: change.versionOf }
+      : change?.action === 'keepCreation' && change.folderId !== undefined
       ? { ...change, action: 'keepCreationInFolder' as const, folderId: change.folderId }
       : change ?? { action: 'creations' as const, pictures: [] };
-    const { may, items, needs = [], folders, checks } = await remote.teamCreations(place, { ...place, ...command });
+    const { may, items, needs = [], folders, checks, past } = await remote.teamCreations(place, { ...place, ...command });
+    if (command.action === 'keepCreationVersion') {
+      const previous = [...items, ...past ?? []].find(item => item.id === command.versionOf)?.version;
+      const next = items.find(item => item.id === command.creationId)?.version;
+      if (!previous || !next || previous.seriesId !== next.seriesId || previous.number >= next.number) throw new Error(VERSION_CHANGED);
+    }
     if (command.action === 'keepCreationInFolder' && !folders?.some(folder => folder.id === command.folderId && folder.creationIds.includes(command.creationId))) throw new Error(FOLDER_CHANGED);
     if (change?.action === 'keepCreation' && !('file' in change || 'roblox' in change)) this.desk.copy(scope, change.creationId, 'svg' in change ? change.svg : change.model);
-    return this.remember(scope, { ...about, may, collection: await this.withPictures(scope, items), needs, ...(folders && { folders }), ...(checks && { checks }) });
+    const material = await this.withPictures(scope, [...items, ...past ?? []]);
+    return this.remember(scope, { ...about, may, collection: material.slice(0, items.length), ...(past && { past: material.slice(items.length) }), needs, ...(folders && { folders }), ...(checks && { checks }) });
   }
 
   /** Asks the team server only for pictures that are not here yet. A picture never changes. */
-  private async withPictures(scope: CreationScope, items: readonly Creation[]): Promise<Creation[]> {
+  private async withPictures(scope: CreationScope, items: readonly Creation[], retained: readonly Creation[] = []): Promise<Creation[]> {
     const place = { projectId: scope.projectId, ...scope.team! }, { desk } = this;
-    this.keepOnly(scope, items);
+    this.keepOnly(scope, [...items, ...retained]);
     const here = desk.copies(scope), missing = items.filter(({ id, kind, built }) => (kind === 'icon' || built) && !here.has(id)).map(({ id }) => id);
     try {
       for (let from = 0; from < missing.length; from += CREATIONS_AT_ONCE)
@@ -194,7 +204,7 @@ export class CreationService {
     for (const { wish, icons } of this.desk.rounds(scope)) { const icon = icons.find(item => item.id === id); if (icon) return { ...icon, wish }; }
   }
   /** What somebody gave back before this suggestion was made, also when it took several rounds. */
-  private replaces(scope: CreationScope, id: string | undefined): string | undefined { return this.desk.rounds(scope).find(({ icons }) => icons.some(item => item.id === id))?.instead; }
+  private roundOf(scope: CreationScope, id: string | undefined) { return id && this.desk.rounds(scope).find(({ icons }) => icons.some(item => item.id === id)) || undefined; }
   /** Where the file of a suggested or kept picture, sound or model lies on this device. */
   private lies(scope: CreationScope, id: string, file: CreationFile): string {
     const path = this.desk.draft(id, file) ?? this.files.path(scope, id, file);
@@ -215,15 +225,21 @@ export class CreationService {
       case 'draw': this.draw(scope, shared, call); return this.view(scope, shared);
       case 'forget': this.desk.forget(scope, String(call.roundId)); return this.view(scope, shared);
       case 'keep': {
-        const drawing = this.drawing(scope, shared, String(call.creationId)), old = this.replaces(scope, drawing.id);
+        const drawing = this.drawing(scope, shared, String(call.creationId)), round = this.roundOf(scope, drawing.id);
+        const old = round?.instead, versionOf = round?.versionOf ?? old;
         const { id, name, svg, model, file } = drawing;
-        if (call.folderId !== undefined && shared.collection.some(item => item.id === id) &&
+        if (!versionOf && call.folderId !== undefined && shared.collection.some(item => item.id === id) &&
           !shared.folders?.some(folder => folder.id === call.folderId && folder.creationIds.includes(id))) throw new Error(FOLDER_CHANGED);
-        // Only what belongs to this person goes away for it.
-        const instead = shared.collection.some(item => item.id === old && item.mine) ? { instead: old } : { folderId: call.folderId }, kept = { action: 'keepCreation' as const, creationId: id, name, ...instead };
+        if (versionOf && !shared.past) throw new Error(VERSION_UNSUPPORTED);
+        if (versionOf && !shared.collection.some(item => item.id === versionOf && item.mine)) {
+          if (shared.collection.some(item => item.id === id && item.mine && item.version)) return this.view(scope, shared);
+          throw new Error(VERSION_CHANGED);
+        }
+        const destination = versionOf ? { versionOf, ...(old && { instead: old }) } : { folderId: call.folderId };
+        const kept = { action: 'keepCreation' as const, creationId: id, name, ...destination };
         if (svg !== undefined) return this.view(scope, await this.change(scope, shared, { ...kept, kind: 'icon', svg }));
         if (model !== undefined) return this.view(scope, await this.change(scope, shared, { ...kept, kind: drawing.map ? 'map' : 'model', model }));
-        if (!shared.collection.some(item => item.id === id)) await this.take(scope, shared, id, name, { kind: 'picture', file, bytes: await readFile(this.lies(scope, id, file)) }, instead);
+        if (!shared.collection.some(item => item.id === id)) await this.take(scope, shared, id, name, { kind: 'picture', file, bytes: await readFile(this.lies(scope, id, file)) }, destination);
         return this.view(scope, await this.shared(scope));
       }
       case 'searchSounds': await this.parts.browse?.(robloxSearch(this.said(call.words))); return this.view(scope, shared);
@@ -283,7 +299,10 @@ export class CreationService {
     const { settings } = conversationProfile(store, { role: roles[kind], projectId: scope.projectId, team: scope.team }), agent = settings.agentId ? store.agent(settings.agentId) : null;
     if (kind === 'picture' && (!agent?.enabled || agent.kind !== 'codex')) throw new Error(ONLY_CODEX);
     if (!agent || !canAdvise(agent)) throw new Error(building ? NO_BUILD_AGENT : NO_DRAWING_AGENT);
-    const wish = from?.wish ?? said, change = from && said, instead = shared.collection.some(({ id, notYet }) => id === from?.id && notYet !== undefined) ? from!.id : this.replaces(scope, from?.id), usage: AdvisoryUsage = { name: agent.name, kind: agent.kind, role: 'design' }, stop = new AbortController(), bytes = new Map<string, Buffer>();
+    const source = shared.collection.find(item => item.id === from?.id), round = source ? undefined : this.roundOf(scope, from?.id);
+    const versionOf = source ? source.mine && shared.past && (!source.waits || source.notYet !== undefined) ? source.id : undefined : round?.versionOf;
+    const instead = source?.mine && source.notYet !== undefined ? source.id : round?.instead;
+    const wish = from?.wish ?? said, change = from && said, usage: AdvisoryUsage = { name: agent.name, kind: agent.kind, role: 'design' }, stop = new AbortController(), bytes = new Map<string, Buffer>();
     const set = shared.collection.flatMap(({ id, svg }) => svg && svg.length <= SET_LENGTH && id !== from?.id ? [svg] : []).slice(-SET);
     const pictures = async (): Promise<Suggestion[]> => (await askForPictures({ project: shared, wish, ...(path && { basis: { file: from!.file!.file, bytes: await readFile(path), change: said } }), agent, settings, language, signal: stop.signal }, paint))
       .map(({ name, own }) => { const id = randomUUID(); bytes.set(id, own.bytes); return { id, name, file: { ...own.file, file: `${fileName(name, 'picture')}.${fileEnding(own.file.file)}` } }; });
@@ -296,7 +315,7 @@ export class CreationService {
     this.failures.delete(key);
     this.asking.set(key, { stop, kind, wish, ...(change && { change }), ...(finer && { finer }) });
     const mine = () => this.asking.get(key)?.stop === stop;
-    void { icon: icons, picture: pictures, model: models, map: models }[kind]().then(made => { if (mine()) this.desk.add(scope, { id: randomUUID(), wish, ...(change && { change }), ...(instead && { instead }), icons: made, usage }, bytes); })
+    void { icon: icons, picture: pictures, model: models, map: models }[kind]().then(made => { if (mine()) this.desk.add(scope, { id: randomUUID(), wish, ...(change && { change }), ...(instead && { instead }), ...(versionOf && { versionOf }), icons: made, usage }, bytes); })
       .catch(reason => { if (mine()) this.failures.set(key, reason instanceof Error ? reason.message : String(reason)); })
       .finally(() => { if (mine()) this.asking.delete(key); });
   }
@@ -320,7 +339,7 @@ export class CreationService {
     const { may, items, needs, checks } = shared, cardChecks = checksForCard(shared, cardId);
     if (change?.action === 'setCardCheck' && (!cardChecks?.editable || (cardChecks.overrides[change.kind] ?? null) !== change.on))
       throw new Error('Der Teamserver hat die Einstellung für diese Karte nicht bestätigt.');
-    return { may, ...(checks?.may && { passes: true as const }), ...(cardChecks && { cardChecks }), ...(!needs && { unsupported: true as const }), ...only(await this.withPictures(scope, items), needs ?? []) };
+    return { may, ...(checks?.may && { passes: true as const }), ...(cardChecks && { cardChecks }), ...(!needs && { unsupported: true as const }), ...only(await this.withPictures(scope, items, shared.past), needs ?? []) };
   }
 
   /** What the agent of a team card gets on this device, and the names of what it has to wait for. */
@@ -328,7 +347,7 @@ export class CreationService {
     const scope = this.checked(input), place = { projectId: scope.projectId, ...scope.team! }, { cardId } = input;
     // An older team server has no collection, so nothing can hang on the card.
     const shared = await this.parts.remote.teamCreations(place, { ...place, action: 'creations', pictures: [], checksFor: cardId }).catch(() => null);
-    const hung = shared ? (await this.withPictures(scope, shared.items)).filter(({ cards }) => cards.includes(cardId)) : [], items = [], needs = (shared?.needs ?? []).filter(need => need.cardId === cardId);
+    const hung = shared ? (await this.withPictures(scope, shared.items, shared.past)).filter(({ cards }) => cards.includes(cardId)) : [], items = [], needs = (shared?.needs ?? []).filter(need => need.cardId === cardId);
     for (const { id, kind: sort, name, svg, file, roblox, model, waits } of hung) items.push({ id, kind: sort, name, ...(waits && { waits }), ...(roblox ? { roblox } : model ? { model } : file ? { file, path: this.files.path(scope, id, file) } : svg && { svg, png: await this.picture(scope, id, svg) }) });
     const unseen = new Set(hung.flatMap(({ id, waits }) => waits ? [id] : [])), report = asks && shared?.needs && leavesFinalMessage(kind, 'one-shot') ? 'message' as const : null;
     return { ...startCreations(this.parts.store, cardId, { items, needs, checks: shared?.checks?.kinds, overrides: checksForCard(shared, cardId)?.overrides, used: Boolean(report && (shared!.items.length || shared!.needs!.length)) }, kind, { look, report }), waits: needs.filter(({ wait, creationId }) => wait && (!creationId || unseen.has(creationId))).map(({ name }) => name) };
@@ -341,7 +360,7 @@ export class CreationService {
   }
 
   async file(call: CreationFileCall): Promise<{ name: string; bytes: Buffer }> {
-    const scope = this.checked(call), shared = scope.team ? await this.shared(scope) : this.known.get(keyOf(scope)) ?? await this.shared(scope);
+    const scope = this.checked(call), current = await this.shared(scope), shared = { ...current, collection: [...current.collection, ...current.past ?? []] };
     if (call.format === 'file') {
       const id = String(call.creationId), kept = shared.collection.find(item => item.id === id), found = kept ?? this.drawn(scope, id);
       if (!found?.file) throw new Error(CREATION_GONE);
@@ -359,7 +378,7 @@ export class CreationService {
     const drawn = this.drawn(scope, call.creationId)?.file, draft = drawn && this.desk.draft(call.creationId, drawn);
     if (draft) return { type: types[fileEnding(draft)]!, bytes: await readFile(draft) };
     const cached = checked ?? this.known.get(keyOf(scope));
-    const item = cached?.collection.find(({ id }) => id === call.creationId) ?? (!checked ? (await this.shared(scope)).collection.find(({ id }) => id === call.creationId) : undefined);
+    const item = cached?.collection.find(({ id }) => id === call.creationId) ?? cached?.past?.find(({ id }) => id === call.creationId) ?? (!checked ? (await this.shared(scope)).collection.find(({ id }) => id === call.creationId) : undefined);
     const path = item?.file && this.files.path(scope, item.id, item.file), type = item?.file && types[fileEnding(item.file.file)];
     // A model takes the same checks as one in the results before a window may load it.
     if (path && fileEnding(path) === 'glb') return packProjectGlb(await readFile(path), true, async () => { throw new Error(ELSEWHERE); }).then(bytes => ({ type: 'model/gltf-binary', bytes }), () => null);
@@ -380,9 +399,9 @@ export class CreationService {
   }
 
   /** The project learns what it is, the file itself stays on this device. */
-  private async take(scope: CreationScope, shared: Shared, creationId: string, name: string, own: OwnFile, destination: { instead?: string; folderId?: string }): Promise<void> {
+  private async take(scope: CreationScope, shared: Shared, creationId: string, name: string, own: OwnFile, destination: { instead?: string; folderId?: string; versionOf?: string }): Promise<void> {
     const change = { action: 'keepCreation' as const, creationId, kind: own.kind, name, file: own.file, ...destination };
-    if (destination.instead) {
+    if (destination.instead || destination.versionOf) {
       // The server removes the previous version and transfers its links. First make sure we can keep the new bytes.
       if (!shared.may) throw new Error(DENIED);
       const key = keyOf(scope), pending = this.replacing.get(key) ?? new Set<string>();
@@ -404,7 +423,7 @@ export class CreationService {
   async addFile(call: AddCreationFileCall, path: string): Promise<{ creationId: string }> {
     const scope = this.checked(call), shared = await this.shared(scope), { cardId, needId } = call;
     if (call.creationId !== undefined) {
-      const kept = shared.collection.find(({ id }) => id === call.creationId), read = await readOwnFile(path);
+      const kept = [...shared.collection, ...shared.past ?? []].find(({ id }) => id === call.creationId), read = await readOwnFile(path);
       if (!kept?.file) throw new Error(CREATION_GONE);
       if (kept.file.sha256 !== read.file.sha256) throw new Error('Das ist eine andere Datei als die in der Sammlung.');
       this.files.keep(scope, kept.id, { ...read, file: kept.file });

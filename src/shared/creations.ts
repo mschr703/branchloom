@@ -56,6 +56,8 @@ export interface CreationRound {
   change?: string;
   /** Somebody gave this one back, and the round grew out of it. In the collection it takes its place. */
   instead?: string;
+  /** The saved version this suggestion would follow. Never a prompt or a card id. */
+  versionOf?: string;
   icons: Suggestion[];
   usage?: AdvisoryUsage;
 }
@@ -64,6 +66,7 @@ export interface CreationFile { file: string; size: number; sha256: string }
 /** Something the project keeps. */
 export interface Creation {
   id: string;
+  version?: { seriesId: string; number: number };
   /** Changes only on filing or moving this item, including a move back to the root. */
   locationRevision?: number;
   kind: CreationKind;
@@ -131,6 +134,8 @@ export const folderActions = ['addCreationFolder', 'renameCreationFolder', 'remo
 export const isFolderChange = (call: { action: string }): call is FolderChange => (folderActions as readonly string[]).includes(call.action);
 export const FOLDER_CHANGED = 'Die Sammlung hat sich geändert. Prüfe den Ordner noch einmal.';
 export const CREATION_DENIED = 'Dafür fehlt dir das Recht in diesem Projekt.';
+export const VERSION_CHANGED = 'Der Entwurf hat sich geändert. Öffne die aktuelle Fassung.';
+export const VERSION_UNSUPPORTED = 'Für Fassungen muss der Teamserver aktualisiert werden.';
 export const FOLDER_TAKEN = 'Diesen Ordnernamen gibt es hier schon.';
 export const FOLDER_FULL = 'Hier kannst du keinen weiteren Ordner anlegen.';
 export interface CreationsView {
@@ -143,6 +148,8 @@ export interface CreationsView {
   /** The team server does not know a collection yet. */
   unsupported?: true;
   collection: Creation[];
+  /** Earlier versions for preview and export only. Missing on older hosts. */
+  past?: Creation[];
   folders?: CreationFolder[];
   needs: CardNeed[];
   /** Missing while the team server does not know it. */
@@ -152,7 +159,7 @@ export interface CreationsView {
   asking?: { kind: MadeKind; wish: string; change?: string; finer?: true };
   failure?: string;
 }
-type Kept<A extends 'keepCreation' | 'keepCreationInFolder' = 'keepCreation'> = { action: A; creationId: string; name: string; folderId?: string; /** The version that somebody gave back and that this one replaces, on its cards as well. */ instead?: string }
+type Kept<A extends 'keepCreation' | 'keepCreationInFolder' | 'keepCreationVersion' = 'keepCreation'> = { action: A; creationId: string; name: string; folderId?: string; versionOf?: string; /** The version that somebody gave back and that this one replaces, on its cards as well. */ instead?: string }
   & ({ kind: 'icon'; svg: string } | { kind: FileKind; file: CreationFile } | { kind: 'model' | 'map'; model: string } | { kind: 'sound'; roblox: string });
 export type CreationChange =
   | Kept
@@ -220,6 +227,7 @@ export type Drawn = { id: string; svg: string; model?: undefined } | { id: strin
 export interface SharedCreations {
   may: boolean;
   items: Creation[];
+  past?: Creation[];
   folders?: CreationFolder[];
   /** The drawings, models and maps that were asked for by name. */
   pictures: Drawn[];
@@ -229,10 +237,10 @@ export interface SharedCreations {
   /** Only returned for the requested card by servers that understand the setting. */
   cardChecks?: { cardId: string; overrides: CardCheckOverrides; editable: boolean };
 }
-export type TeamCreationsRequest = { projectId: string; workspaceId: string; expectedMemberId: string; checksFor?: string } & (CreationChange | (Kept<'keepCreationInFolder'> & { folderId: string }) | FolderChange | NeedChange | CheckChange | { action: 'creations'; pictures: string[] });
+export type TeamCreationsRequest = { projectId: string; workspaceId: string; expectedMemberId: string; checksFor?: string } & (CreationChange | (Kept<'keepCreationInFolder'> & { folderId: string }) | (Kept<'keepCreationVersion'> & { versionOf: string }) | FolderChange | NeedChange | CheckChange | { action: 'creations'; pictures: string[] });
 export const needActions = ['addNeed', 'changeNeed', 'removeNeed', 'reportNeeds'] as const;
 export const checkActions = ['setChecks', 'setCardCheck', 'passCreation', 'returnCreation'] as const;
-export const creationActions = ['creations', 'keepCreation', 'keepCreationInFolder', 'renameCreation', 'removeCreation', 'hangCreation', ...folderActions, ...needActions, ...checkActions] as const;
+export const creationActions = ['creations', 'keepCreation', 'keepCreationInFolder', 'keepCreationVersion', 'renameCreation', 'removeCreation', 'hangCreation', ...folderActions, ...needActions, ...checkActions] as const;
 
 export const CREATION_GONE = 'Das gibt es in der Sammlung nicht mehr.';
 export const CREATION_CARD_GONE = 'Diese Karte gibt es nicht mehr.';
@@ -244,7 +252,7 @@ export const NEED_OTHER = 'Das passt nicht zu dem, was hier fehlt.';
 export const CREATION_PASSED = 'Dazu hat schon jemand „Passt“ gesagt.';
 export const BACK_SECRET = 'Zugangsdaten aus dem Text entfernen.';
 /** Refusals that a team server may give in these very words. */
-export const creationAnswers: readonly unknown[] = [CREATION_GONE, CREATION_CARD_GONE, CREATIONS_FULL, CREATION_LINKS_FULL, NEED_GONE, NEEDS_FULL, NEED_OTHER, CREATION_PASSED, BACK_SECRET, FOLDER_CHANGED, FOLDER_FULL, FOLDER_TAKEN];
+export const creationAnswers: readonly unknown[] = [CREATION_GONE, CREATION_CARD_GONE, CREATIONS_FULL, CREATION_LINKS_FULL, NEED_GONE, NEEDS_FULL, NEED_OTHER, CREATION_PASSED, BACK_SECRET, FOLDER_CHANGED, FOLDER_FULL, FOLDER_TAKEN, VERSION_CHANGED];
 /** Why no agent starts on a card that waits for something. */
 export const needsMissing = (names: readonly string[]) => `Es fehlt noch: ${names.map(name => `„${name}“`).join(', ')}. Gib es der Karte unter „Material“ oder lass den Agenten dort mit einem Platzhalter anfangen.`;
 /** An icon can also come as a picture that somebody made. */
@@ -338,17 +346,30 @@ function checkedFolders(value: unknown, items: Creation[]): CreationFolder[] {
 
 /** The answer of a team server is read as strictly as a drawing by an agent. */
 export function checkedCreations(value: unknown): SharedCreations {
-  const { may, items, folders, pictures, needs, checks, cardChecks } = (value ?? {}) as Partial<SharedCreations>;
+  const { may, items, past, folders, pictures, needs, checks, cardChecks } = (value ?? {}) as Partial<SharedCreations>;
   if (needs !== undefined && (!Array.isArray(needs) || needs.length > NEEDS_MOST) || typeof may !== 'boolean' || !Array.isArray(items) || items.length > CREATIONS_MOST || !Array.isArray(pictures) || pictures.length > CREATIONS_AT_ONCE) throw wrong();
-  return { may, items: items.map(item => {
+  if (past !== undefined && (!Array.isArray(past) || items.length + past.length > CREATIONS_MOST)) throw wrong();
+  const ids = new Set<string>(), series = new Map<string, CreationKind>(), editions = new Set<string>();
+  const check = (item: Creation, archived: boolean): Creation => {
     if (!item || !isCreationId(item.id) || !isCreationKind(item.kind) || typeof item.mine !== 'boolean' || !Array.isArray(item.cards) || item.cards.length > CREATION_LINKS || !item.cards.every(isCreationId)
       || item.by !== undefined && (typeof item.by !== 'string' || item.by.length > 200)) throw wrong();
     if (item.waits !== undefined && typeof item.waits !== 'boolean') throw wrong();
     if (item.locationRevision !== undefined && (!Number.isSafeInteger(item.locationRevision) || item.locationRevision < 1)) throw wrong();
-    return { id: item.id, kind: item.kind, name: creationLine(item.name, CREATION_NAME), cards: item.cards, ...(item.locationRevision && { locationRevision: item.locationRevision }), ...(item.kind !== 'icon' && checkedSource({ ...item, kind: item.kind })), ...(item.by && { by: item.by }), ...(item.waits === true && { waits: true as const, ...(item.notYet !== undefined && { notYet: backWords(item.notYet) }) }), mine: item.mine };
-  }), pictures: pictures.map(picture => {
+    if (ids.has(item.id) || archived && (!item.version || item.mine || item.cards.length || item.waits || item.locationRevision)) throw wrong();
+    ids.add(item.id);
+    let version: Creation['version'];
+    if (item.version !== undefined) {
+      const { seriesId, number } = item.version ?? {}, key = seriesId + '/' + number;
+      if (!isCreationId(seriesId) || !Number.isSafeInteger(number) || number < 1 || editions.has(key)
+        || (archived || series.has(seriesId)) && series.get(seriesId) !== item.kind) throw wrong();
+      series.set(seriesId, item.kind); editions.add(key);
+      version = { seriesId, number };
+    }
+    return { id: item.id, kind: item.kind, name: creationLine(item.name, CREATION_NAME), cards: item.cards, ...(version && { version }), ...(item.locationRevision && { locationRevision: item.locationRevision }), ...(item.kind !== 'icon' && checkedSource({ ...item, kind: item.kind })), ...(item.by && { by: item.by }), ...(item.waits === true && { waits: true as const, ...(item.notYet !== undefined && { notYet: backWords(item.notYet) }) }), mine: item.mine };
+  };
+  return { may, items: items.map(item => check(item, false)), ...(past && { past: past.map(item => check(item, true)) }), pictures: pictures.map(picture => {
     if (!isCreationId(picture?.id)) throw wrong();
-    const item = items.find(({ id }) => id === picture.id);
+    const item = items.find(({ id }) => id === picture.id) ?? past?.find(({ id }) => id === picture.id);
     if (picture.model === undefined ? item?.kind !== 'icon' : !item?.built || picture.svg !== undefined) throw wrong();
     try { return picture.model === undefined ? { id: picture.id, svg: readIcon(picture.svg) } : { id: picture.id, model: blockModel(picture.model) }; } catch { throw wrong(); }
   }), ...(needs && { needs: needs.map(checkedNeed) }), ...(checks !== undefined && { checks: checkedChecks(checks) }),

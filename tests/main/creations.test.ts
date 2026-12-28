@@ -83,6 +83,27 @@ it('rejects broken folder trees and ambiguous or foreign assignments on the retu
     expect(() => checkedCreations({ ...answer, folders })).toThrow();
 });
 
+it('accepts version previews only within one visible series and without rights or active links', () => {
+  const seriesId = randomUUID(), item = { id: randomUUID(), kind: 'icon', name: 'Stern', version: { seriesId, number: 2 }, mine: true, cards: [] };
+  const prior = { ...item, id: randomUUID(), name: 'Stern vorher', mine: false, version: { seriesId, number: 1 } };
+  const answer = { may: true, items: [item], past: [prior], pictures: [{ id: prior.id, svg: readIcon(star) }] };
+  expect(checkedCreations(answer)).toEqual(answer);
+  for (const bad of [{ mine: true }, { cards: [randomUUID()] }, { waits: true }, { id: item.id }, { version: null },
+    { version: { seriesId, number: 0 } }, { version: item.version }, { version: { seriesId: randomUUID(), number: 1 } },
+    { kind: 'model', built: true }]) expect(() => checkedCreations({ ...answer, pictures: [], past: [{ ...prior, ...bad }] })).toThrow();
+  expect(() => checkedCreations({ ...answer, past: [prior, prior] })).toThrow();
+});
+
+it('refuses another project or kind as version base and leaves both collections untouched', () => {
+  const f = fixture(), other = f.project('Anderes Projekt'), versionOf = f.keep();
+  const put = { action: 'keepCreation' as const, kind: 'icon' as const, versionOf, creationId: randomUUID(), name: 'Münze', svg: coin };
+  expect(() => changeCreations(f.store, other, put)).toThrow('Entwurf hat sich geändert');
+  expect(() => f.change({ action: 'keepCreation', kind: 'model', creationId: put.creationId, versionOf, name: 'Stern', file: { file: 'stern.glb', size: 15, sha256: 'b'.repeat(64) } })).toThrow();
+  expect(projectCreations(f.store, other)).toEqual([]);
+  expect(projectCreations(f.store, f.projectId)).toHaveLength(1);
+  expect(projectCreations(f.store, f.projectId, true)).toEqual([]);
+});
+
 it('keeps what was chosen for the project and gives it a name', () => {
   const f = fixture(), first = f.keep(), second = f.keep(star, '  Stern \n groß ');
   expect(projectCreations(f.store, f.projectId)).toEqual([{ id: first, kind: 'icon', name: 'Goldmünze', cards: [], memberId: null }, { id: second, kind: 'icon', name: 'Stern groß', cards: [], memberId: null }]);

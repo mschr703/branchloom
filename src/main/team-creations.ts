@@ -23,7 +23,8 @@ const isNeed = (request: TeamCreationsRequest): request is TeamCreationsRequest 
 export function teamCreations(store: StudioStore, credential: string, projectId: string, value: Record<string, unknown>): SharedCreations {
   const { db } = store, input = value as unknown as TeamCreationsRequest;
   if (input.action === 'keepCreationInFolder' && !isCreationId(input.folderId)) throw new Error('Invalid request body');
-  const request = input.action === 'keepCreationInFolder' ? { ...input, action: 'keepCreation' as const } : input;
+  if (input.action === 'keepCreationVersion' && !isCreationId(input.versionOf)) throw new Error('Invalid request body');
+  const request = input.action === 'keepCreationInFolder' || input.action === 'keepCreationVersion' ? { ...input, action: 'keepCreation' as const } : input;
   return db.transaction((): SharedCreations => {
     const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
     if (request.expectedMemberId !== actor.id || request.workspaceId !== actor.workspaceId || request.projectId !== projectId) throw new Error(NOT_PERMITTED);
@@ -37,7 +38,7 @@ export function teamCreations(store: StudioStore, credential: string, projectId:
       ({ pictures } = request);
     } else {
       if (!may) throw new Error(NOT_PERMITTED);
-      const own = request.action === 'renameCreation' || request.action === 'removeCreation' ? request.creationId : request.action === 'keepCreation' ? request.instead : undefined;
+      const own = request.action === 'renameCreation' || request.action === 'removeCreation' ? request.creationId : request.action === 'keepCreation' ? request.versionOf ?? request.instead : undefined;
       if (own !== undefined) {
         const item = projectCreations(store, projectId).find(({ id }) => id === own);
         if (item && !isMine(item.memberId)) throw new Error(NOT_PERMITTED);
@@ -58,6 +59,7 @@ export function teamCreations(store: StudioStore, credential: string, projectId:
     const cardChecks = checksFor === undefined ? undefined : { cardId: checksFor, overrides: cardCheckOverrides(store, projectId, checksFor), editable: owner && may };
     return { may, checks: { ...checks, may: may && checks.may }, ...(cardChecks && { cardChecks }), items: projectCreations(store, projectId).map(({ memberId, ...item }) => ({ ...item, ...who(memberId), mine: isMine(memberId) })),
       folders: projectFolders(store, projectId, isMine),
+      past: projectCreations(store, projectId, true).map(({ memberId, ...item }) => ({ ...item, ...who(memberId), mine: false })),
       needs: projectNeeds(store, projectId).map(({ memberId, ...need }) => ({ ...need, ...who(memberId) })), pictures: creationPictures(store, projectId, pictures) };
   }).immediate();
 }

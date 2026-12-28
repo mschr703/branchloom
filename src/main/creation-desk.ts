@@ -14,6 +14,7 @@ export function installCreationDesk(db: Database.Database): void {
     DELETE FROM creation_files WHERE project_id = OLD.id AND workspace_id = '';
   END`);
   if (!(db.pragma('table_info(creation_rounds)') as { name: string }[]).some(({ name }) => name === 'instead')) db.exec('ALTER TABLE creation_rounds ADD COLUMN instead TEXT');
+  if (!(db.pragma('table_info(creation_rounds)') as { name: string }[]).some(({ name }) => name === 'version_of')) db.exec('ALTER TABLE creation_rounds ADD COLUMN version_of TEXT');
 }
 
 /** Suggestions and copies of one person on this device. Nothing here goes to a team server by itself. */
@@ -22,18 +23,18 @@ export class CreationDesk {
   private get db() { return this.store.db; }
 
   rounds(scope: CreationScope): CreationRound[] {
-    return (this.db.prepare(`SELECT id, wish, change_text, icons_json, usage_json, instead FROM creation_rounds WHERE ${HERE} ORDER BY rowid`).all(...place(scope)) as
-      { id: string; wish: string; change_text: string | null; icons_json: string; usage_json: string | null; instead: string | null }[]).map(({ id, wish, change_text, icons_json, usage_json, instead }) =>
-      ({ id, wish, ...(change_text && { change: change_text }), ...(instead && { instead }), icons: JSON.parse(icons_json), ...(usage_json && { usage: JSON.parse(usage_json) }) }));
+    return (this.db.prepare(`SELECT id, wish, change_text, icons_json, usage_json, instead, version_of AS versionOf FROM creation_rounds WHERE ${HERE} ORDER BY rowid`).all(...place(scope)) as
+      { id: string; wish: string; change_text: string | null; icons_json: string; usage_json: string | null; instead: string | null; versionOf: string | null }[]).map(({ id, wish, change_text, icons_json, usage_json, instead, versionOf }) =>
+      ({ id, wish, ...(change_text && { change: change_text }), ...(instead && { instead }), ...(versionOf && { versionOf }), icons: JSON.parse(icons_json), ...(usage_json && { usage: JSON.parse(usage_json) }) }));
   }
 
   /** `bytes` has the files of the pictures in this round. */
-  add(scope: CreationScope, { id, wish, change, instead, icons, usage }: CreationRound, bytes: ReadonlyMap<string, Buffer> = new Map()): void {
+  add(scope: CreationScope, { id, wish, change, instead, versionOf, icons, usage }: CreationRound, bytes: ReadonlyMap<string, Buffer> = new Map()): void {
     const drafts = creationShelf(this.store, 'drafts');
     for (const { id: name, file } of icons) if (file) drafts.put(name, { file, bytes: bytes.get(name)! });
     this.db.transaction(() => {
-      this.db.prepare('INSERT INTO creation_rounds (id, project_id, workspace_id, member_id, wish, change_text, icons_json, usage_json, instead) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(id, ...place(scope), wish, change ?? null, JSON.stringify(icons), usage ? JSON.stringify(usage) : null, instead ?? null);
+      this.db.prepare('INSERT INTO creation_rounds (id, project_id, workspace_id, member_id, wish, change_text, icons_json, usage_json, instead, version_of) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, ...place(scope), wish, change ?? null, JSON.stringify(icons), usage ? JSON.stringify(usage) : null, instead ?? null, versionOf ?? null);
       this.db.prepare(`DELETE FROM creation_rounds WHERE ${HERE} AND id NOT IN (SELECT id FROM creation_rounds WHERE ${HERE} ORDER BY rowid DESC LIMIT ?)`).run(...place(scope), ...place(scope), CREATION_ROUNDS);
     })();
     this.sweep();
