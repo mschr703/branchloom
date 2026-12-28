@@ -10,6 +10,7 @@ import { requireProjectRecipient } from './project-chat-recipient';
 import { assertSafeModelContext } from './sensitive-content';
 import { toldStandstills } from './standstills';
 import type { StudioStore } from './store';
+import { localProject } from './worktree-basis';
 
 const KEPT = 30, SHOWN = 10;
 const HOUR = 3_600_000;
@@ -38,7 +39,7 @@ export function installManagerWatch(db: Database.Database): void {
 }
 
 /** Others work on this board too. There the manager reports to its owner and changes nothing. */
-export const sharedBoard = (db: Database.Database, projectId: string): boolean => db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(projectId) !== undefined;
+export const sharedBoard = (db: Database.Database, projectId: string): boolean => !localProject({ db }, projectId);
 
 interface OrderRow { project_id: string; goal: string; every_hours: number; state: WatchOrder['state']; question: WatchQuestion | null; language: string; recipient_key: string; until: string; next_at: string; failures: number; level: WatchLevel }
 export interface SavedOrder extends WatchOrder { projectId: string; language: AnswerLanguage; recipientKey: string }
@@ -50,12 +51,12 @@ export function watchOrder(db: Database.Database, projectId: string): SavedOrder
   return row ? savedOrder(row) : null;
 }
 export const dueOrders = (db: Database.Database, now: number): SavedOrder[] =>
-  (db.prepare("SELECT * FROM manager_watch WHERE state = 'on' AND next_at <= ? ORDER BY next_at").all(iso(now)) as OrderRow[]).map(savedOrder);
+  (db.prepare("SELECT * FROM manager_watch WHERE state = 'on' AND (next_at <= ? OR until <= ?) ORDER BY next_at").all(iso(now), iso(now)) as OrderRow[]).map(savedOrder);
 
 /** What the manager may do on this board right now. */
-export function watchLevel(db: Database.Database, projectId: string): WatchLevel {
+export function watchLevel(db: Database.Database, projectId: string, now = Date.now()): WatchLevel {
   const order = watchOrder(db, projectId);
-  return order?.state === 'on' && !sharedBoard(db, projectId) ? order.level : 'report';
+  return order?.state === 'on' && now < Date.parse(order.until) && !sharedBoard(db, projectId) ? order.level : 'report';
 }
 export const runningOrders = (db: Database.Database): SavedOrder[] => (db.prepare("SELECT * FROM manager_watch WHERE state = 'on' ORDER BY project_id").all() as OrderRow[]).map(savedOrder);
 
@@ -69,10 +70,12 @@ export function saveOrder(store: StudioStore, { projectId, goal, everyHours, lev
   if (!WATCH_LEVELS.includes(level) || (level !== 'report' && sharedBoard(store.db, projectId))) throw new Error('Choose what the manager may do.');
   assertSafeModelContext([{ field: 'Auftrag', text }]);
   const old = watchOrder(store.db, projectId);
-  const last = old?.state === 'on' ? store.db.prepare("SELECT MAX(started_at) FROM manager_watch_reports WHERE project_id = ? AND origin IN ('plan','person')").pluck().get(projectId) as string | null : null;
-  if (level === 'report') dropOpenActions(store.db, projectId);
+  const active = old?.state === 'on' && now < Date.parse(old.until);
+  const last = active ? store.db.prepare("SELECT MAX(started_at) FROM manager_watch_reports WHERE project_id = ? AND origin IN ('plan','person')").pluck().get(projectId) as string | null : null;
+  // A queued action belongs to the exact grant under which the manager proposed it.
+  if (!active || level === 'report' || old.level !== level || old.goal !== text || old.recipientKey !== recipientKey) dropOpenActions(store.db, projectId);
   // What it only reported so far is looked at once more, so that it can take care of it.
-  else if (old?.level === 'report') store.db.prepare("UPDATE manager_watch_cards SET evidence = '' WHERE json_extract(check_json, '$.state') = 'gaps' AND card_id IN (SELECT id FROM cards WHERE project_id = ?)").run(projectId);
+  if (level !== 'report' && old?.level === 'report') store.db.prepare("UPDATE manager_watch_cards SET evidence = '' WHERE json_extract(check_json, '$.state') = 'gaps' AND card_id IN (SELECT id FROM cards WHERE project_id = ?)").run(projectId);
   store.db.prepare(`INSERT INTO manager_watch (project_id, goal, every_hours, level, state, question, language, recipient_key, until, next_at, failures)
     VALUES (@projectId, @text, @everyHours, @level, 'on', NULL, @language, @recipientKey, @until, @next, 0)
     ON CONFLICT(project_id) DO UPDATE SET goal = @text, every_hours = @everyHours, level = @level, state = 'on', question = NULL, language = @language, recipient_key = @recipientKey, until = @until, next_at = @next, failures = 0`)

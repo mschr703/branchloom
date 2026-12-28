@@ -9,7 +9,9 @@ import { latestTest } from './card-tests';
 import { cardWorkspace } from './card-workspace';
 import type { CardStart } from './cli';
 import { placeFree } from './design-automation';
-import { actionOfRun, actionsSince, closeAction, correctionRounds, isHeldCard, isManagerCard, openActions, releaseManagerCard, saveManagerCard, startedAgain, type NewAction, type SavedAction } from './manager-action-store';
+import { actionOfRun, actionsSince, closeAction, correctionRounds, isHeldCard, openActions, releaseManagerCard, saveManagerCard, startedAgain, type NewAction, type SavedAction } from './manager-action-store';
+import { assertProjectCanStart } from './project-pause';
+import { localProject } from './worktree-basis';
 import { managerCardAgent } from './manager-card-agent';
 import { managerDecisionStale, managerRevisionBlocker } from './manager-run-decisions';
 import type { CardDraft } from './manager-watch-look';
@@ -55,9 +57,9 @@ export class ManagerHands {
       if (why) kept[card.cardId] = why;
       else if (!waits('rework', card.cardId)) actions.push({ kind: 'rework', cardId: card.cardId, sessionId: this.store.latestSession(card.cardId)!.id, points: this.points(card) });
     }
-    for (const { kind, cardId } of hints) {
+    for (const { kind, cardId, key } of hints) {
       const session = kind === 'crash' && cardId && !waits('restart', cardId) ? this.failedRun(cardId) : null;
-      if (session) actions.push({ kind: 'restart', cardId: cardId!, sessionId: session.id, points: actionOfRun(this.store.db, session.id)?.points ?? null });
+      if (session && key === 'crash:' + session.id) actions.push({ kind: 'restart', cardId: cardId!, sessionId: session.id, points: actionOfRun(this.store.db, session.id)?.points ?? null });
     }
     // Cards that a person took from a goal have no other card behind them and are not counted.
     const room = MAX_NEW_CARDS_A_DAY - (this.store.db.prepare('SELECT count(*) FROM manager_cards m JOIN cards c ON c.id = m.card_id WHERE c.project_id = ? AND m.created_at >= ? AND m.because_card_id IS NOT NULL').pluck().get(projectId, midnight(this.now())) as number);
@@ -113,14 +115,15 @@ export class ManagerHands {
   private ownFolder(cardId: string): boolean { return cardWorkspace(this.store.db, cardId)?.folder !== 'project' && hasCommit(this.store.project(this.store.card(cardId).projectId).path); }
 
   /** Begins what is still open, as far as there is room. Returns whether anything changed. */
-  act(projectId: string): boolean {
+  act(projectId: string, allowed: () => boolean): boolean {
     let changed = false;
     for (const action of openActions(this.store.db, projectId)) {
+      if (!allowed()) break;
       const at = new Date(this.now()).toISOString(), done = (outcome: Parameters<typeof closeAction>[3]) => { closeAction(this.store.db, action.id, at, outcome); changed = true; };
       if (this.outdated(action)) { done({ dropped: CHANGED }); continue; }
       if (action.kind === 'rework' && actionsSince(this.store.db, projectId, 'rework', midnight(this.now())) >= MAX_REWORKS_A_DAY) continue;
       try {
-        const begun = this.begin(projectId, action);
+        const begun = this.begin(projectId, action, allowed);
         if (begun) done(begun);
       } catch (error) { done({ dropped: error instanceof Error ? error.message : String(error) }); }
     }
@@ -135,14 +138,15 @@ export class ManagerHands {
   }
 
   /** Null: there is no room yet. */
-  private begin(projectId: string, { cardId, kind, sessionId, points }: SavedAction): { run: string | null } | null {
+  private begin(projectId: string, { cardId, kind, sessionId, points }: SavedAction, allowed: () => boolean): { run: string | null } | null {
     // The person decides after all.
     if (kind === 'card' && !this.startsAlone(cardId)) return { run: null };
+    if (!allowed()) return null;
     if (kind === 'card' && this.queueTakes(cardId)) { this.start(cardId); return { run: null }; }
     const retry = kind === 'restart' && !points ? this.queueRetry(this.store.session(sessionId!)) : null, before = this.store.latestSession(cardId);
     const own = before ? before.worktreePath !== null : this.ownFolder(cardId);
     const agentId = before?.agentId ?? managerCardAgent(this.store, cardId);
-    if (!this.room(projectId, own) || this.limited(agentId) || this.studioTaken(cardId, agentId)) return null;
+    if (!this.room(projectId, own) || this.limited(agentId) || this.studioTaken(cardId, agentId) || !allowed()) return null;
     if (kind === 'card') return { run: this.start(cardId) };
     if (points) return { run: this.access.complete(cardId, points).id };
     if (retry) {
@@ -170,7 +174,8 @@ export class ManagerHands {
   /** Lets a new card go. A running queue takes it in its turn, otherwise its agent starts right away. Returns that run. */
   start(cardId: string): string | null {
     const { db } = this.store, card = this.store.card(cardId), at = new Date(this.now()).toISOString();
-    if (!isManagerCard(db, cardId)) throw new Error('Card not found');
+    if (!localProject(this.store, card.projectId) || card.archivedAt || card.completedAt || !isHeldCard(db, cardId)) throw new Error('Card not found');
+    assertProjectCanStart(this.store, card.projectId);
     if (this.queueTakes(cardId)) {
       releaseManagerCard(db, cardId, at);
       this.access.boardChanged(card.projectId);

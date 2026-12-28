@@ -1,4 +1,5 @@
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCardCriterion } from '../../src/main/card-acceptance';
 import { localCardTrash } from '../../src/main/card-trash';
@@ -6,7 +7,8 @@ import { decideDecisionDraft, suggestDecisions } from '../../src/main/decisions'
 import { noticeSources } from '../../src/main/event-notice-source';
 import { saveManagerCard } from '../../src/main/manager-action-store';
 import { ManagerWatch } from '../../src/main/manager-watch';
-import { cardWatchCheck, watchOverview, watchPrompt } from '../../src/main/manager-watch-store';
+import { lookAtProject } from '../../src/main/manager-watch-look';
+import { cardWatchCheck, saveOrder, watchOverview, watchPrompt } from '../../src/main/manager-watch-store';
 import { projectChatSettings } from '../../src/main/project-chat-recipient';
 import { setProjectRunPause } from '../../src/main/project-pause';
 import { beginModelCall, readModelCalls } from '../../src/main/model-calls';
@@ -49,6 +51,29 @@ beforeEach(() => {
 afterEach(() => { watch.dispose(); card.remove(); });
 
 describe('a look of the manager', () => {
+  it.each(['edit', 'archive', 'session', 'files', 'evidence', 'invalid answer'])('drops outdated gaps and new cards after %s during the answer', async mode => {
+    await card.run(page);
+    const { store, projectId, cardId } = card;
+    const result = await lookAtProject(store, { projectId, goal: 'Check the button.', level: 'click', language: 'en', recipientKey: recipientKey() },
+      now, async call => {
+        prompts.push(call.stdin!);
+        if (mode === 'archive') store.setCardArchived({ id: cardId, archived: true });
+        else if (mode === 'session') await card.run(page);
+        else if (mode === 'files') put(card.folder(), 'page.css', 'button { color: blue }\n');
+        else if (mode === 'evidence') card.page(800, 600);
+        else store.updateCard({ id: cardId, description: 'The button should now be blue.' });
+        writeFileSync(call.outputPath, mode === 'invalid answer' ? '{broken' : JSON.stringify({
+          cards: [{ id: 'C1', reason: 'Missing green button.', points: [
+            { id: '', text: 'Green button', state: 'open', source: 'none', quote: '' },
+          ] }], note: 'Follow up on the old requirement.',
+          newCards: [{ because: 'C1', title: 'Add a label', description: 'Mark the button.', points: ['Has a label.'] }],
+        }));
+      });
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('color: green');
+    expect(result).toMatchObject({ result: { cards: [], note: '' }, judged: [], drafts: [] });
+  }, 90_000);
+
   it('discards a verdict overtaken by a confirmed requirement and waits for current work without another model call', async () => {
     await card.run(page);
     const { store, projectId, cardId } = card;
@@ -190,6 +215,44 @@ describe('a look of the manager', () => {
 });
 
 describe('looking on order', () => {
+  it('does not retry a broken answer once the person has stopped the watch', async () => {
+    await card.run(page);
+    answers = ['{broken'];
+    let release!: () => void;
+    hold = new Promise(resolve => { release = resolve; });
+    const pending = look();
+    try {
+      await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 15_000 });
+      watch.stop(card.projectId);
+    } finally { release(); }
+    await pending;
+    expect(prompts).toHaveLength(1);
+    expect(view().reports).toEqual([]);
+    expect(cardWatchCheck(card.store, card.cardId)).toBeNull();
+  }, 90_000);
+
+  it('does not start a second due project stopped while waiting for the first one', async () => {
+    await card.run(page);
+    const path = join(card.root, 'empty');
+    mkdirSync(path);
+    const other = card.store.createProject({ name: 'Other', path });
+    const request = { everyHours: 3, goal: 'Look for gaps.', level: 'report', language: 'en', recipientKey: recipientKey() } as const;
+    saveOrder(card.store, { ...request, projectId: card.projectId }, now);
+    saveOrder(card.store, { ...request, projectId: other.id }, now + 1_000);
+    now += 2 * 60_000;
+    answers = [{ cards: [{ id: 'C1', points: [{ text: 'Green', state: 'open' }] }] }];
+    let release!: () => void;
+    hold = new Promise(resolve => { release = resolve; });
+    const poll = watch.poll();
+    try {
+      await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 15_000 });
+      watch.stop(other.id);
+    } finally { release(); }
+    await poll;
+    expect(view().reports[0]).toMatchObject({ state: 'done' });
+    expect(watchOverview(card.store, other.id)).toMatchObject({ order: { state: 'off' }, reports: [] });
+  }, 90_000);
+
   it('looks at once, then in the chosen rhythm, and only while the app runs', async () => {
     order();
     await settled();

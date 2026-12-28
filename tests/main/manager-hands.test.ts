@@ -24,6 +24,7 @@ const HOUR = 3_600_000;
 type Draft = { because?: string; title: string; description?: string; points?: string[] };
 type Answer = { gaps?: string[]; newCards?: Draft[] };
 let card: ReturnType<typeof finishedCard>;
+let hold: Promise<void> | undefined;
 let prompts: string[], answers: Answer[], now: number, starts: CardStart[], stopped: string[], refuses: string, watch: ManagerWatch, reviews: DesignReviews, automation: DesignAutomation;
 
 /** Every card of the prompt gets an answer. `gaps` holds the points that are missing on the first one. */
@@ -39,6 +40,7 @@ const build = () => {
     stop: id => { stopped.push(id); card.store.finishSession(id, 'stopped', null); }, boardChanged: () => {} }, { now: () => now, execute: async call => {
     const { gaps = [], newCards } = answers.shift() ?? {}, prompt = call.stdin!;
     prompts.push(prompt);
+    await hold;
     const ids = [...prompt.matchAll(/^# Card (C\d+)$/gm)].map(match => match[1]!);
     writeFileSync(call.outputPath, JSON.stringify({ note: '', cards: ids.map(id => {
       const listed = prompt.split(`# Card ${id}\n`)[1]!.split('\n# Card ')[0]!.match(/^P\d+: .+$/gm) ?? [];
@@ -79,6 +81,7 @@ beforeEach(() => {
   card = finishedCard({ title: 'Kasse', description: 'Der Knopf Bezahlen ist grün.' });
   card.store.saveAgent({ ...card.store.agent(card.agentId), command: process.execPath });
   card.store.saveWorkflowAgentSettings({ agentId: card.agentId, model: null, effort: null });
+  hold = undefined;
   prompts = []; answers = []; now = Date.now() + 1_000; starts = []; stopped = []; refuses = '';
   build();
   now += 2 * 60_000;
@@ -246,6 +249,35 @@ describe('work that misses something', () => {
     expect(latest().actions).toEqual([]);
   });
 
+  it.each([0, 1])('never releases pending work at or beyond the deadline (+%i ms)', async offset => {
+    await card.run(page);
+    const busy = occupied();
+    answers = [{ gaps: ['Er steht unten.'] }];
+    await order('click');
+    expect(latest().actions).toMatchObject([{ state: 'waiting' }]);
+    await card.finish(busy, () => {});
+    now = Date.parse(view().order!.until) + offset;
+    card.store.db.prepare('UPDATE manager_watch SET next_at = ?').run(new Date(now + HOUR).toISOString());
+    watch.work();
+    await watch.poll();
+    expect(starts).toEqual([]);
+    expect(view().order).toMatchObject({ state: 'asks', question: 'expired' });
+    expect(latest().actions).toEqual([]);
+  });
+
+  it('drops queued work if the selected manager has changed since review', async () => {
+    await card.run(page);
+    const busy = occupied();
+    answers = [{ gaps: ['Er steht unten.'] }];
+    await order('click');
+    expect(latest().actions).toMatchObject([{ state: 'waiting' }]);
+    card.store.saveAgent({ ...card.store.agent(card.agentId), model: 'other-model' });
+    await card.finish(busy, () => {});
+    watch.work();
+    expect(starts).toEqual([]);
+    expect(view().order).toMatchObject({ state: 'asks', question: 'recipient' });
+  });
+
   it('goes on after a restart, but gives the person two minutes', async () => {
     await card.run(page);
     const busy = occupied();
@@ -323,6 +355,8 @@ describe('new cards', () => {
     expect(inbox()).toEqual([]);
     expect(latest().actions).toMatchObject([{ kind: 'card', state: 'running' }]);
     expect(() => watch.startCard(card.cardId)).toThrow('Card not found');
+    expect(() => watch.startCard(id!)).toThrow('Card not found');
+    expect(starts).toHaveLength(1);
   });
 
   it('stay held when their agent could not start', async () => {
@@ -354,6 +388,52 @@ describe('new cards', () => {
     await order('auto');
     expect(starts).toEqual([]);
     expect(latest().actions).toMatchObject([{ kind: 'card', state: 'held' }]);
+  });
+
+  it('keeps new cards held after automatic permission is withdrawn', async () => {
+    await card.run(page);
+    const busy = occupied();
+    answers = [{ newCards: [draft] }];
+    await order('auto');
+    expect(Object.values(mine())).toMatchObject([{ held: true }]);
+    await order('click');
+    await card.finish(busy, () => {});
+    await watch.poll();
+    expect(starts).toEqual([]);
+    expect(Object.values(mine())).toMatchObject([{ held: true }]);
+  });
+
+  it.each(['transfer', 'completed', 'pause'] as const)('rejects a stale click after %s', async change => {
+    await card.run(page);
+    answers = [{ newCards: [draft] }];
+    await order('click');
+    const id = Object.keys(mine())[0]!;
+    if (change === 'transfer') {
+      card.store.db.exec('CREATE TABLE IF NOT EXISTS project_team_transfers (project_id TEXT PRIMARY KEY)');
+      card.store.db.prepare('INSERT INTO project_team_transfers(project_id) VALUES (?)').run(card.projectId);
+    } else if (change === 'completed') card.store.setCardCompleted({ id, completed: true });
+    else setProjectRunPause(card.store, { projectId: card.projectId, paused: true });
+    expect(() => watch.startCard(id)).toThrow();
+    expect(starts).toEqual([]);
+  });
+
+  it.each(['expiry', 'new permission', 'pause', 'recipient'] as const)('does not use a pending answer after %s', async change => {
+    await card.run(page);
+    let release = () => {};
+    hold = new Promise<void>(resolve => { release = resolve; });
+    answers = [{ newCards: [draft] }];
+    const request = { projectId: card.projectId, goal: 'Find gaps', everyHours: 3, language: 'de', recipientKey: recipientKey() } as const;
+    watch.save({ ...request, level: 'click' });
+    await vi.waitFor(() => expect(prompts).toHaveLength(1));
+    if (change === 'expiry') now = Date.parse(view().order!.until);
+    else if (change === 'new permission') watch.save({ ...request, level: 'auto', goal: 'New goal' });
+    else if (change === 'pause') setProjectRunPause(card.store, { projectId: card.projectId, paused: true });
+    else card.store.saveAgent({ ...card.store.agent(card.agentId), model: 'other-model' });
+    release();
+    await vi.waitFor(() => expect(view().reports.some(report => report.state === 'running')).toBe(false));
+    expect(starts).toEqual([]);
+    expect(mine()).toEqual({});
+    if (change === 'expiry') expect(view().order?.question).toBe('expired');
   });
 
   it('that waited for a click still wait after the level was raised', async () => {
@@ -413,6 +493,21 @@ describe('new cards', () => {
 });
 
 describe('agents that need a push', () => {
+  it('does not use a previous failure to retry a newer failed run', async () => {
+    await card.run(page);
+    const second = card.store.createCard({ projectId: card.projectId, columnId: card.columnId, title: 'Search' });
+    await card.run(page, { card: second.id, exit: 1 });
+    let release = () => {};
+    hold = new Promise<void>(resolve => { release = resolve; });
+    watch.save({ projectId: card.projectId, goal: 'Find gaps', everyHours: 3, language: 'de', recipientKey: recipientKey(), level: 'auto' });
+    await vi.waitFor(() => expect(prompts).toHaveLength(1));
+    await card.run(() => {}, { card: second.id, exit: 1 });
+    release();
+    await settled();
+    expect(latest().actions).toEqual([]);
+    expect(starts).toEqual([]);
+  });
+
   it('starts a failed run once more and then leaves it to the person', async () => {
     await card.run(page, { exit: 1 });
     await order('click');

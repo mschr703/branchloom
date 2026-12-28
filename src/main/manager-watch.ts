@@ -6,9 +6,9 @@ import { recipientChanged } from '../shared/project-chat';
 import { openProjects } from './manager-action-store';
 import { ManagerHands, type ManagerAccess } from './manager-hands';
 import { lookAtProject, type LookInput } from './manager-watch-look';
-import { beginReport, closeInterrupted, countFailure, dropRunning, dueOrders, endOrder, endReport, nothing, readReports, runningOrders, saveOrder, scheduleNext, watchLevel, watchOrder, watchOverview } from './manager-watch-store';
+import { beginReport, closeInterrupted, countFailure, dropRunning, dueOrders, endOrder, endReport, nothing, readReports, runningOrders, saveOrder, scheduleNext, sharedBoard, watchLevel, watchOrder, watchOverview, type SavedOrder } from './manager-watch-store';
 import { withModelCalls } from './model-calls';
-import { requireProjectRecipient } from './project-chat-recipient';
+import { projectChatSettings, requireProjectRecipient } from './project-chat-recipient';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { findStandstills, saveStandstills } from './standstills';
 import type { StudioStore } from './store';
@@ -58,9 +58,14 @@ export class ManagerWatch {
   overview(projectId: string): WatchOverview { return watchOverview(this.store, projectId); }
 
   save(input: WatchRequest): WatchOverview {
-    saveOrder(this.store, input, this.now());
+    const { db } = this.store;
+    db.transaction(() => {
+      saveOrder(this.store, input, this.now());
+      dropRunning(db, input.projectId);
+    })();
+    this.looking.delete(input.projectId);
     const order = watchOrder(this.store.db, input.projectId)!;
-    if (Date.parse(order.nextAt) <= this.now() && !projectPauseRequested(this.store, input.projectId)) void this.run({ ...order, level: watchLevel(this.store.db, input.projectId) }, 'plan');
+    if (Date.parse(order.nextAt) <= this.now() && !projectPauseRequested(this.store, input.projectId)) void this.run({ ...order, level: watchLevel(this.store.db, input.projectId, this.now()) }, 'plan');
     return this.overview(input.projectId);
   }
 
@@ -78,11 +83,28 @@ export class ManagerWatch {
   look({ projectId, recipientKey, language }: WatchLook): Promise<WatchOverview> {
     requireProjectRecipient(this.store, recipientKey);
     assertProjectCanStart(this.store, projectId);
-    return this.run({ projectId, recipientKey, language: answerLanguage(language), goal: watchOrder(this.store.db, projectId)?.goal ?? WITHOUT_ORDER, level: watchLevel(this.store.db, projectId) }, 'person').then(() => this.overview(projectId));
+    const order = this.currentOrder(projectId);
+    return this.run({ projectId, recipientKey, language: answerLanguage(language), goal: order?.goal ?? WITHOUT_ORDER, level: order?.level ?? 'report' }, 'person').then(() => this.overview(projectId));
   }
 
   /** A person lets an agent work on a card that the manager created. */
   startCard(cardId: string): void { this.hands.start(cardId); }
+
+  /** A time limit applies to dispatch and retries too, even if the next check is due much later. */
+  private currentOrder(projectId: string): SavedOrder | null {
+    const { db } = this.store, order = watchOrder(db, projectId);
+    if (order?.state !== 'on') return null;
+    const problem = !(this.now() < Date.parse(order.until)) ? 'expired'
+      : order.recipientKey !== projectChatSettings(this.store).recipient?.key ? 'recipient' : null;
+    if (!problem && (order.level === 'report' || !sharedBoard(db, projectId))) return order;
+    this.looking.delete(projectId);
+    db.transaction(() => {
+      dropRunning(db, projectId);
+      endOrder(db, projectId, problem);
+    })();
+    this.options.onReport?.(projectId);
+    return null;
+  }
 
   /** Says at once that an agent does not get on, and what shows it. That needs no order, asks no model and stops nobody. */
   private notice(): void {
@@ -90,7 +112,7 @@ export class ManagerWatch {
     if (this.lastPoll !== null && now - this.lastPoll > GAP) this.awake = now;
     this.lastPoll = now;
     if (now - this.begun < SETTLE) return;
-    const acts = new Set(runningOrders(db).map(({ projectId }) => projectId).filter(projectId => watchLevel(db, projectId) !== 'report'));
+    const acts = new Set(runningOrders(db).map(({ projectId }) => projectId).filter(projectId => watchLevel(db, projectId, now) !== 'report'));
     const { news, closed } = saveStandstills(db, findStandstills(this.store, { now, begun: this.begun, awake: this.awake, sign: id => this.access.sign?.(id) ?? null }, acts), now);
     for (const projectId of new Set(news.map(item => item.projectId))) {
       const hints = news.filter(item => item.projectId === projectId).map(({ key, kind, cardId, title, since, text, times }): WatchHint => ({ key, kind: EVENTS[kind], cardId, title, at: since, proof: { kind, since, text, ...(times && { times }) } }));
@@ -103,15 +125,16 @@ export class ManagerWatch {
   /** What does not wait for the next look: open tasks for agents, and agents that run in circles. */
   work(): void {
     if (this.closed || !this.store.db.open || this.now() - this.begun < SETTLE) return;
-    const { db } = this.store, acting = runningOrders(db).map(({ projectId }) => projectId).filter(projectId => watchLevel(db, projectId) !== 'report');
-    for (const projectId of acting) {
-      if (projectPauseRequested(this.store, projectId)) continue;
+    const { db } = this.store;
+    for (const { projectId } of runningOrders(db)) {
+      const allowed = () => !this.closed && db.open && (this.currentOrder(projectId)?.level ?? 'report') !== 'report' && !projectPauseRequested(this.store, projectId);
+      if (!allowed()) continue;
       const stopped = this.hands.stopStuck(projectId), now = this.now();
       if (stopped.length) {
         endReport(db, projectId, beginReport(db, projectId, 'stuck', now), now, { result: nothing, judged: [], quiet: false, actions: stopped });
         this.options.onReport?.(projectId);
       }
-      if (openProjects(db).includes(projectId) && this.options.online?.() !== false) this.hands.act(projectId);
+      if (openProjects(db).includes(projectId) && this.options.online?.() !== false) this.hands.act(projectId, allowed);
     }
   }
 
@@ -123,13 +146,14 @@ export class ManagerWatch {
     if (this.polling || this.closed || !this.store.db.open) return;
     this.polling = true;
     try {
-      for (const order of dueOrders(this.store.db, this.now())) {
-        const { projectId } = order, now = this.now();
-        if (now >= Date.parse(order.until)) { endOrder(this.store.db, projectId, 'expired'); this.options.onReport?.(projectId); continue; }
+      for (const { projectId } of dueOrders(this.store.db, this.now())) {
+        // Another project may have kept this poll waiting for a model.
+        const order = this.currentOrder(projectId), now = this.now();
+        if (!order || Date.parse(order.nextAt) > now) continue;
         if (now - this.begun < SETTLE || projectPauseRequested(this.store, projectId) || this.options.online?.() === false) continue;
         const limited = this.limitedUntil();
         if (limited) { scheduleNext(this.store.db, projectId, limited); continue; }
-        await this.run({ ...order, level: watchLevel(this.store.db, projectId) }, 'plan');
+        await this.run(order, 'plan');
         if (this.closed || !this.store.db.open) return;
       }
     } finally { this.polling = false; }
@@ -149,19 +173,27 @@ export class ManagerWatch {
     // Whoever has just looked does not look again a moment later.
     if (order) scheduleNext(db, projectId, start + order.everyHours * HOUR);
     const counts = () => !this.closed && db.open && this.looking.get(projectId) === id;
-    try {
+    const assertCurrent = () => {
+      if (!counts()) throw new Error('Review cancelled');
+      const active = this.currentOrder(projectId);
+      if (!counts() || (by === 'plan' && !active) || (active?.level ?? 'report') !== input.level) throw new Error('Review cancelled');
+      assertProjectCanStart(this.store, projectId);
       requireProjectRecipient(this.store, input.recipientKey);
-      const { drafts, result, judged, quiet } = await withModelCalls(db, 'managerWatch', { projectId }, () => lookAtProject(this.store, input, start, this.options.execute));
-      if (!counts()) return;
+    };
+    try {
+      assertCurrent();
+      const { drafts, result, judged, quiet } = await withModelCalls(db, 'managerWatch', { projectId }, () => lookAtProject(this.store, input, start, this.options.execute, assertCurrent));
+      assertCurrent();
       db.transaction(() => {
         // The person may have changed what it is allowed to do while it was looking.
-        const { actions, kept } = this.hands.plan(projectId, watchLevel(db, projectId), judged, result.hints, drafts);
+        const { actions, kept } = this.hands.plan(projectId, input.level, judged, result.hints, drafts);
         endReport(db, projectId, id, this.now(), { result: { ...result, kept }, judged, quiet: quiet && !actions.length, actions });
       })();
       countFailure(db, projectId, false);
       this.work();
     } catch (reason) {
       if (!counts()) return;
+      if (projectPauseRequested(this.store, projectId)) { dropRunning(db, projectId); return; }
       const problem = reason instanceof Error ? reason.message : String(reason);
       endReport(db, projectId, id, this.now(), { problem: problem.slice(0, 500) });
       if (by !== 'plan') return;

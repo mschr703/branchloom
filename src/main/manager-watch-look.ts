@@ -7,7 +7,7 @@ import { cardCriteria } from './card-acceptance';
 import { endedTest, latestTest } from './card-tests';
 import { changeParts, answerIn, largestFirst, markedBlocks, reviewTask, shownFiles, taskPart, type ReviewTask, type ShownFile } from './design-review-material';
 import { noticeSources } from './event-notice-source';
-import { finishedWork } from './finished-work';
+import { finishedWork, type FinishedWork } from './finished-work';
 import { localRunEvidence } from './local-session-report';
 import { cardSessionOccupied } from './local-session-occupancy';
 import { askChecked, askManager } from './manager-call';
@@ -42,7 +42,8 @@ const withNewCards = object({ ...judgement, newCards: { type: 'array', items: ob
 export interface LookInput { projectId: string; goal: string; level: WatchLevel; language: AnswerLanguage; recipientKey: string }
 /** A card that the manager wants to create. `because` is the card it noticed this on. */
 export interface CardDraft { because: string; title: string; description: string; points: string[] }
-interface Material extends ReviewTask { mixed: boolean; /** What the agent pointed at, looked up by Branchloom. */ shown: string; /** The result is part of the project, so nobody works on this card again. */ taken: boolean; cardId: string; title: string; criteria: { id: string; text: string }[]; evidence: string; tests: string; testFailed: boolean; reviews: string; change: ShownFile[] }
+type WorkStamp = Pick<FinishedWork, 'fingerprint' | 'mixed'> | null;
+interface Material extends ReviewTask { work: WorkStamp; updatedAt: string; /** What the agent pointed at, looked up by Branchloom. */ shown: string; /** The result is part of the project, so nobody works on this card again. */ taken: boolean; cardId: string; title: string; criteria: { id: string; text: string }[]; evidence: string; tests: string; testFailed: boolean; reviews: string; change: ShownFile[] }
 
 /** Open questions, failures and standstill, as they are saved. A card is named once, with what is most urgent. */
 function hintsOf(store: StudioStore, projectId: string, since: string, now: number): WatchHint[] {
@@ -85,8 +86,8 @@ function reviewText(store: StudioStore, cardId: string, sessionId: string | unde
 }
 
 /** Everything that can prove a point of this card. 'secret' when a part must not leave the device. */
-async function materialOf(store: StudioStore, projectId: string, cardId: string, room: number): Promise<Material | 'known' | 'secret'> {
-  const card = store.card(cardId), session = store.latestSession(cardId), work = await finishedWork(store, cardId), read = 'missing' in work ? null : work;
+function materialOf(store: StudioStore, projectId: string, cardId: string, read: WorkStamp): Material | 'known' | 'secret' {
+  const card = store.card(cardId), session = store.latestSession(cardId);
   const criteria = cardCriteria(store, cardId).map(({ id, text }) => ({ id, text }));
   const test = read && endedTest(store, cardId, read.fingerprint), own = latestTest(store.db, cardId);
   const pages = store.db.prepare(`SELECT status, viewport_width width, viewport_height height FROM card_qa_reports WHERE card_id = ? AND started_at >= ? ORDER BY ended_at DESC, rowid DESC LIMIT 4`)
@@ -94,9 +95,6 @@ async function materialOf(store: StudioStore, projectId: string, cardId: string,
   const reviews = reviewText(store, cardId, session?.id);
   const decisions = managerDecisionText(store, cardId);
   if (decisions === null) return 'secret';
-  const evidence = createHash('sha256').update(JSON.stringify([card.title, card.description, criteria, session?.id, read?.fingerprint,
-    test && [test.script, test.state], own?.id, pages, reviews, ...(decisions ? [decisions] : [])])).digest('hex');
-  if (checkedEvidence(store.db, cardId) === evidence) return 'known';
   let task: ReviewTask;
   try { task = reviewTask(store, cardId); } catch { return 'secret'; }
   const said = task.report || (session ? localRunEvidence(store, { projectId, sessionId: session.id }).finalMessage ?? '' : '');
@@ -105,9 +103,13 @@ async function materialOf(store: StudioStore, projectId: string, cardId: string,
   const tests = [test && `"npm run ${test.script}" ${test.state === 'passed' ? 'passed' : test.timeout ? 'did not end in time' : 'failed'} on this work.${output && `\n${output}`}`,
     ...pages.map(page => `The page was opened at ${page.width}x${page.height}: ${page.status === 'clean' || page.status === 'passed' ? 'no errors' : 'errors were reported'}.`)].filter(Boolean).join('\n');
   if (scanModelContext([{ field: 'Bericht', text: report }, { field: 'Prüfung', text: tests }, { field: 'Review', text: reviews }, { field: 'Belege', text: shown }]).length) return 'secret';
-  const change = read ? await shownFiles(read, [...read.files].sort(largestFirst), isLockFile, room) : [];
   const taken = store.db.prepare("SELECT 1 FROM integration_items WHERE card_id = ? AND state = 'integrated'").get(cardId) !== undefined;
-  return { taken, mixed: read?.mixed ?? false, cardId, title: card.title, criteria, evidence, tests, testFailed: test?.state === 'failed', reviews, shown, change,
+  const evidence = createHash('sha256').update(JSON.stringify([card.title, card.description, criteria, session?.id, read?.fingerprint,
+    test && [test.script, test.state], own?.id, pages, reviews, ...(decisions ? [decisions] : []),
+    ...(report || shown || task.task.messages || output || taken || read?.mixed ? [report, shown, task.task.messages, output, taken, read?.mixed] : [])])).digest('hex');
+  if (checkedEvidence(store.db, cardId) === evidence) return 'known';
+  return { taken, work: read && { fingerprint: read.fingerprint, mixed: read.mixed }, updatedAt: card.updatedAt,
+    cardId, title: card.title, criteria, evidence, tests, testFailed: test?.state === 'failed', reviews, shown, change: [],
     task: { ...task.task, criteria: [], ...(decisions && { description: task.task.description + '\nApproved decisions for this card (supersede conflicting earlier requirements):\n' + decisions }) }, report };
 }
 
@@ -201,7 +203,8 @@ function readDrafts(store: StudioStore, projectId: string, raw: string, cards: R
 }
 
 /** One look at everything that has come to rest since the last one. A model is only asked about cards whose evidence is new. */
-export async function lookAtProject(store: StudioStore, input: LookInput, now: number, execute?: PlannerExecutor): Promise<{ result: WatchResult; judged: Judged[]; drafts: CardDraft[]; quiet: boolean }> {
+export async function lookAtProject(store: StudioStore, input: LookInput, now: number, execute?: PlannerExecutor, assertCurrent: () => void = () => {}): Promise<{ result: WatchResult; judged: Judged[]; drafts: CardDraft[]; quiet: boolean }> {
+  assertCurrent();
   const { projectId } = input, since = watchSince(store.db, projectId, now), earlier = lastKnown(store.db, projectId);
   const hints = hintsOf(store, projectId, since, now), withheld: WatchResult['withheld'] = [];
   const cards = new Map<string, Material>(), resting = restingCards(store, projectId, since);
@@ -216,26 +219,65 @@ export async function lookAtProject(store: StudioStore, input: LookInput, now: n
   for (const cardId of resting.slice(0, MAX_READ)) {
     if (hints.some(hint => hint.cardId === cardId && hint.kind !== 'check')) continue;
     if (revised(cardId)) continue;
-    const material = await materialOf(store, projectId, cardId, room);
+    const sessionId = store.latestSession(cardId)?.id, updatedAt = store.card(cardId).updatedAt;
+    const work = await finishedWork(store, cardId), read = 'missing' in work ? null : work;
+    assertCurrent();
+    if (!sessionId || store.latestSession(cardId)?.id !== sessionId || store.card(cardId).updatedAt !== updatedAt) continue;
+    const material = materialOf(store, projectId, cardId, read);
     if (material === 'known') continue;
     if (material === 'secret') { withheld.push({ id: cardId, title: store.card(cardId).title }); continue; }
     const size = Math.max(MAX_OWN_POINTS, material.criteria.length);
     if (cards.size === MAX_WATCH_CARDS || cards.size && points + size > MAX_POINTS) { left++; continue; }
+    if (read) material.change = await shownFiles(read, [...read.files].sort(largestFirst), isLockFile, room);
+    assertCurrent();
     points += size;
     cards.set(`C${cards.size + 1}`, material);
   }
   const acts = input.level !== 'report';
   let answer: ReturnType<typeof read> & { drafts: CardDraft[] } = { cards: [], note: '', drafts: [] };
-  if (cards.size) answer = await askChecked(text => askManager(store, input.recipientKey, acts ? withNewCards : schema, text, execute, MAX_ANSWER), prompt(input, cards, acts ? knownTitles(store, projectId) : []),
-    raw => ({ ...read(raw, cards), drafts: acts ? readDrafts(store, projectId, raw, cards) : [] }));
+  const stale = new Set<string>();
+  // Reading other worktrees can take time. Recheck all database inputs together after the last await.
+  function checkSources() {
+    if (!cards.size) return;
+    const eligible = new Set(restingCards(store, projectId, since));
+    for (const { cardId, work, evidence, updatedAt } of cards.values()) {
+      if (!eligible.has(cardId) || revised(cardId)) { stale.add(cardId); continue; }
+      const current = materialOf(store, projectId, cardId, work);
+      if (typeof current === 'string' || current.updatedAt !== updatedAt || current.evidence !== evidence) stale.add(cardId);
+    }
+  }
+  checkSources();
+  for (const [id, card] of cards) if (stale.has(card.cardId)) cards.delete(id);
+  stale.clear();
+  if (cards.size) answer = await askChecked(async text => {
+    assertCurrent();
+    const raw = await askManager(store, input.recipientKey, acts ? withNewCards : schema, text, execute, MAX_ANSWER);
+    assertCurrent();
+    checkSources();
+    for (const { cardId, work } of cards.values()) {
+      if (stale.has(cardId)) continue;
+      const latest = await finishedWork(store, cardId);
+      assertCurrent();
+      if ('missing' in latest ? !!work : latest.fingerprint !== work?.fingerprint || latest.mixed !== work?.mixed) stale.add(cardId);
+    }
+    return raw;
+  }, prompt(input, cards, acts ? knownTitles(store, projectId) : []), raw => {
+    try { return { ...read(raw, cards), drafts: acts ? readDrafts(store, projectId, raw, cards) : [] }; }
+    catch (error) {
+      // A repair repeats the entire original prompt, including any superseded material.
+      checkSources();
+      if (!stale.size) throw error;
+      return { cards: [], note: '', drafts: [] };
+    }
+  });
+  assertCurrent();
+  checkSources();
   const materials = new Map([...cards.values()].map(card => [card.cardId, card]));
-  // An approval may have arrived while the manager was reading. Do not retry the model or act on its old assessment.
-  const stale = new Set([...materials.keys()].filter(revised));
   if (stale.size) {
     answer.cards = answer.cards.filter(card => !stale.has(card.cardId));
     answer.drafts = answer.drafts.filter(draft => !stale.has(draft.because));
     answer.note = '';
   }
-  return { result: { cards: answer.cards, note: answer.note, hints, kept: {}, left, withheld }, drafts: answer.drafts, judged: answer.cards.map(card => { const { evidence, mixed } = materials.get(card.cardId)!; return { card, evidence, mixed }; }),
+  return { result: { cards: answer.cards, note: answer.note, hints, kept: {}, left, withheld }, drafts: answer.drafts, judged: answer.cards.map(card => { const { evidence, work } = materials.get(card.cardId)!; return { card, evidence, mixed: work?.mixed ?? false }; }),
     quiet: !answer.cards.length && withheld.every(({ id }) => earlier.has(secretKey(id))) && hints.every(hint => earlier.has(hint.key)) };
 }
