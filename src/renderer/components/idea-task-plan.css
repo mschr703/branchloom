@@ -27,6 +27,10 @@
 :root[data-theme] .itp-dialog :is(.primary-button,.secondary-button):disabled {
   color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); opacity: 1;
 }
+.itp-saved summary { cursor: pointer; }
+.itp-dialog .itp-saved .text-button { flex: 1; text-align: start; overflow-wrap: anywhere; }
+.itp-dialog .itp-stage { display: block; width: 100%; text-align: start; }
+.itp-dialog ul { padding-inline-start: 18px; margin-block: 4px; }
 .itp-regions { display: none; }
 .itp-dialog :is(.primary-button,.secondary-button):enabled:active { transform: scale(.97); }
 .itp-dialog label { display: grid; gap: 4px; }

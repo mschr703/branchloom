@@ -1,4 +1,4 @@
-import type { TaskRequest, TaskPlan } from './idea-task-plan';
+import type { TaskRequest, TaskPlan, TaskSection, SectionContent } from './idea-task-plan';
 import type { ClaudeCause } from './claude-failures';
 import type { ReferenceProtection } from './card-reference';
 import type { RoleScope } from './custom-roles';
@@ -176,6 +176,12 @@ export type ProjectPlanningState = PlanningInventory & {
   /** Selected passages that changed or became unavailable while the manager was answering. */
   taskChanges?: string[];
   taskPlan?: TaskPlan;
+  taskSelection?: string;
+  taskSavedId?: string;
+  taskSections?: TaskSection[];
+  otherTaskSections?: number;
+  taskIdentity?: { transferId: string; bound: boolean };
+  taskSection?: SectionContent;
   recipients?: Record<string, string>;
   /** Private, device-local suggestions for the unpromoted sources only. */
   held?: HeldIdeas;

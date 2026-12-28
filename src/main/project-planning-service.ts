@@ -1,3 +1,4 @@
+import { taskSections } from './idea-task-sections';
 import { draftTasks, selectedTaskText, taskPrompt, taskRecipient } from './idea-task-plan';
 import type { TaskRequest } from '../shared/idea-task-plan';
 import { createHash, randomUUID } from 'node:crypto';
@@ -330,9 +331,12 @@ export class ProjectPlanningService {
     const ids = request.ideaIds;
     if (!Array.isArray(ids) || ids.length > 80 || new Set(ids).size !== ids.length || ![...ids].every(validId)) throw Error(invalid);
     const read = () => this.inventory(scope, !!ids.length, true);
-    if (request.action === 'prepareTasks') {
-      const data = await read();
-      const preferred = data.canPlan ? await this.preferred(scope) : undefined;
+    if (request.action === 'prepareTasks' || request.action === 'taskSection') {
+      if (request.action === 'taskSection' && (this.drafting || !validId(request.id))) throw Error(invalid);
+      const initial = await read();
+      const preferred = initial.canPlan ? await this.preferred(scope) : undefined;
+      // Loading a team profile can span a membership change. Authorize the final snapshot.
+      const data = scope.team && initial.canPlan ? await read() : initial;
       const state = this.state(data, undefined, preferred);
       if (!data.canPlan) return state;
       const { sources, unavailable } = draftSources(data, ids);
@@ -340,7 +344,9 @@ export class ProjectPlanningService {
       const recipient = draftRecipient(scope, data.digest, sources);
       const recipients = Object.fromEntries(this.store.agents().filter(isTextAdvisor)
         .map(agent => [agent.id, recipient(agent, preferred?.profile)]));
-      return { ...state, recipients, taskSources: sources, taskText: sources.map(source => source.text).join('\n\n') };
+      return { ...state, ...taskSections(this.store, scope, sources, request.action === 'taskSection' ? request : undefined,
+        request.action === 'prepareTasks' ? request.checkPlan : undefined),
+        recipients, taskSources: sources, taskText: sources.map(source => source.text).join('\n\n') };
     }
     if (this.busy || !validId(request.requestId) || request.confirmed !== true || typeof request.digest !== 'string' ||
         !request.digest || request.digest.length > 64 ||
@@ -410,6 +416,7 @@ export class ProjectPlanningService {
         const recipients = changed.size ? {} : Object.fromEntries(this.store.agents().filter(isTextAdvisor)
           .map(item => [item.id, recipient(item, preferred.profile)]));
         return { ...this.state(data, undefined, preferred), recipients, status: 'ready', taskPlan, completed: 1, total: 1,
+          ...(!changed.size && taskSections(this.store, scope, sources)),
           ...(changed.size && { taskChanges: [...changed], canApply: false, digest: request.digest }) };
       } catch {
         return controller.signal.aborted ? { ...state, cards: [], canPlan: false, canApply: false, status: 'stopped' }
@@ -421,7 +428,7 @@ export class ProjectPlanningService {
   async handle(request:ProjectPlanningRequest):Promise<ProjectPlanningState> {
     if (this.closed || !request) throw Error(unavailable);
     const scope=scopeOf(request);
-    if (request.action === 'prepareTasks' || request.action === 'draftTasks' || request.action === 'stopTasks')
+    if (request.action === 'taskSection' || request.action === 'prepareTasks' || request.action === 'draftTasks' || request.action === 'stopTasks')
       return this.taskDraft(scope, request);
     if (this.drafting && ['start', 'apply', 'transfer'].includes(request.action)) throw Error(unavailable);
     const tracked=this.job;

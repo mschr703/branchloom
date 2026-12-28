@@ -12,16 +12,26 @@ export type TaskNode = {
   key: string; title: string; result: string; test: string;
   priority: CardPriority; role: PlanningRole | 'manual'; after: string[]; later: boolean;
 };
-export type TaskPlan = { concept: string; question: string; tasks: TaskNode[] };
+export const planDepths = ['quick', 'balanced', 'full'] as const;
+export type PlanDepth = typeof planDepths[number];
+export type TaskPlan = {
+  concept: string; question: string; tasks: TaskNode[];
+  stage?: string; next?: string[]; gaps?: string[]; assumptions?: string[];
+};
+export type TaskSection = { id: string; transferId: string; label: string; count: number; bound: boolean };
+export type SectionContent = { text: string; depth: PlanDepth; plan: TaskPlan };
 /** The original confirmation stays in the main process. Reading never creates cards. */
 export type TaskTransferRequest = StarterScope & ({ action: 'read' } | { action: 'resume' | 'acknowledge'; planId: string });
 export type TaskTransfer =
   | { state: 'pending'; planId: string; titles: string[]; failure?: string }
   | { state: 'complete'; planId: string; cardIds: string[] };
 export type TaskRequest =
-  | { action: 'prepareTasks'; source: 'ideas'; ideaIds: string[] }
+  | { action: 'prepareTasks'; source: 'ideas'; ideaIds: string[]; checkPlan?: TaskPlan }
   | { action: 'draftTasks'; source: 'ideas'; confirmed: true; requestId: string; digest: string; ideaIds: string[];
-      agentId: string; recipient: string; remember?: true; text: string; message: string; plan?: TaskPlan }
+      depth?: PlanDepth; agentId: string; recipient: string; remember?: true; text: string; message: string; plan?: TaskPlan }
+  | { action: 'taskSection'; source: 'ideas'; ideaIds: string[]; id: string; selection: string } & (
+    { operation: 'open' } | { operation: 'remove' | 'clearOthers'; confirmed: true } |
+    { operation: 'save'; confirmed: true; section: SectionContent })
   | { action: 'stopTasks'; source: 'ideas'; requestId: string };
 
 /** A stable topological sort. Edges remain explicit even when tasks change order. */
@@ -57,8 +67,12 @@ export function checkedTaskPlan(value: unknown): TaskPlan {
     if (typeof s !== 'string' || s.length > limit || /[\x00-\x1f\x7f]/.test(s) || !optional && !s.trim()) invalid();
     return s.trim();
   };
-  const { concept, question, tasks } = (value ?? {}) as TaskPlan;
-  if (!Array.isArray(tasks) || tasks.length > MAX_STARTER_CARDS || !tasks.length && !question) invalid();
+  const { concept, question, tasks, stage, next, gaps, assumptions } = (value ?? {}) as TaskPlan;
+  const list = (items: string[]) => {
+    if (!Array.isArray(items) || items.length > 16) throw Error('Invalid task stage.');
+    return [...new Set(items.map(item => clean(item, 240)))];
+  };
+  if (!Array.isArray(tasks) || tasks.length > MAX_STARTER_CARDS || !tasks.length && !clean(question, TASK_RESULT_LIMIT, true)) invalid();
   const names = new Set<string>();
   const nodes = tasks.map(({ key, title, result, test, after, priority, role, later }) => {
     if (typeof key !== 'string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(key) ||
@@ -72,5 +86,9 @@ export function checkedTaskPlan(value: unknown): TaskPlan {
       priority, role, after: [...after], later };
   });
   return { concept: clean(concept, TASK_RESULT_LIMIT, true), question: clean(question, TASK_RESULT_LIMIT, true),
-    tasks: deferTasks(nodes) };
+    tasks: deferTasks(nodes),
+    ...(stage !== undefined && { stage: clean(stage, 160, true) }),
+    ...(next !== undefined && { next: list(next) }),
+    ...(gaps !== undefined && { gaps: list(gaps) }),
+    ...(assumptions !== undefined && { assumptions: list(assumptions) }) };
 }

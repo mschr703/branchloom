@@ -1,0 +1,118 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { checkedTaskPlan, type TaskPlan } from '../../src/shared/idea-task-plan';
+import { taskPrompt } from '../../src/main/idea-task-plan';
+import { saveIdea } from '../../src/main/ideas';
+import { StudioStore } from '../../src/main/store';
+import { StarterPack } from '../../src/main/starter-pack';
+import { ProjectPlanningService } from '../../src/main/project-planning-service';
+
+function setup() {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-stages-'));
+  const file = join(root, 'test.sqlite');
+  let store = new StudioStore(file);
+  const scope = { projectId: store.createProject({ name: 'Example', path: root }).id, source: 'ideas' } as const;
+  const remote = { projectPlanning: vi.fn(), checkProjectPlanning: vi.fn() };
+  let service = new ProjectPlanningService(store, remote);
+  function close() { service.dispose(); store.close(); }
+  onTestFinished(() => { close(); rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
+  const reopen = () => { close(); store = new StudioStore(file); service = new ProjectPlanningService(store, remote); };
+  return { scope, remote, get db() { return store; }, get service() { return service; }, reopen };
+}
+const plan: TaskPlan = {
+  concept: 'Take the train', stage: 'Window', question: '', next: ['Cross a bridge'], gaps: ['Destination'], assumptions: [],
+  tasks: [{ key: 'seat', title: 'Build window seat', result: 'Sit at the window', test: 'Click the seat', priority: 'high',
+    role: 'design', later: false, after: [] }],
+};
+
+it('validates stage metadata and leaves mid-brief requirements intact in every planning mode', () => {
+  const text = 'a '.repeat(7900) + 'middle: a red bridge' + ' b'.repeat(7900);
+  const args = { text, message: '', source: 'ideas', action: 'draftTasks', confirmed: true, agentId: '', recipient: '',
+    digest: '', ideaIds: [], requestId: '' } as const;
+  const prompts = (['quick', 'balanced', 'full'] as const).map(depth => taskPrompt({ ...args, depth, ideaIds: [] }));
+  expect(new Set(prompts).size).toBe(3);
+  for (const prompt of prompts) {
+    expect(prompt).toContain('middle: a red bridge');
+    expect(prompt).not.toContain('Prefer 2 to 6');
+  }
+  expect(checkedTaskPlan(plan)).toEqual(plan);
+  for (const bad of [{ tasks: [], question: ' ' }, { gaps: [null] }, { next: [' '] }, { stage: 'hidden\ncommand' }])
+    expect(() => checkedTaskPlan({ ...plan, ...bad })).toThrow();
+});
+
+it('recovers more than one batch after restart, preserves exact receipts and guards changed selections', async () => {
+  const f = setup(), { projectId } = f.scope;
+  const note = saveIdea(f.db, { projectId, title: 'Trip', body: 'From the platform', category: 'idea', turns: [] });
+  const chosen = { ...f.scope, ideaIds: [note.id] };
+  const prepare = () => f.service.handle({ ...chosen, action: 'prepareTasks' });
+  const before = await prepare();
+  const base = { ...chosen, action: 'taskSection', selection: before.taskSelection!, confirmed: true } as const;
+  const save = (version: TaskPlan) => f.service.handle({ ...base, operation: 'save', id: randomUUID(),
+    section: { text: 'Private description', plan: version, depth: 'full' } });
+  const id = (await save(plan)).taskSavedId!;
+  expect(id).toBeTruthy();
+  expect((await save(plan)).taskSavedId).toBe(id);
+  const next = { ...plan, tasks: Array.from({ length: 10 }, (_, n) => ({ ...plan.tasks[0]!, key: 'k' + n, title: 'Step ' + n })) };
+  for (let i = 1; i < 6; i++) await save({ ...next, stage: 'Part ' + i,
+    tasks: next.tasks.map(node => ({ ...node, title: node.title + '.' + i })) });
+  expect(f.db.snapshot(projectId).cards).toHaveLength(0);
+  f.reopen();
+  const restored = await prepare();
+  expect(restored.taskSections!.reduce((sum, item) => sum + item.count, 0)).toBe(51);
+  const open = () => f.service.handle({ ...base, operation: 'open', id });
+  expect((await open()).taskSection?.plan).toEqual(plan);
+  const checkPlan = () => f.service.handle({ ...chosen, action: 'prepareTasks', checkPlan: { ...plan, stage: 'Revised' } });
+  expect((await checkPlan()).taskIdentity?.bound).toBe(false);
+  const pack = new StarterPack({ store: f.db, remote: {} as never, boardChanged: () => undefined });
+  const transferId = restored.taskSections!.find(item => item.id === id)!.transferId;
+  const create = { projectId, action: 'create', columnId: restored.ideaColumns![0]!.id, ordered: true,
+    plan: { id: transferId, confirmed: true, digest: restored.digest },
+    cards: [{ key: 'seat', title: plan.tasks[0]!.title, description: 'Sit', priority: 'high', after: [] }] } as const;
+  await pack.submit({ ...create, cards: [...create.cards].map(item => ({ ...item, after: [] })) });
+  await pack.taskTransfer({ action: 'acknowledge', projectId, planId: transferId });
+  f.reopen();
+  expect((await prepare()).taskSections!.find(item => item.id === id)?.bound).toBe(true);
+  await f.service.handle({ ...base, operation: 'remove', id });
+  await expect(open()).rejects.toThrow();
+  expect((await checkPlan()).taskIdentity).toEqual({ transferId, bound: true });
+  expect((await save(plan)).taskSections?.find(item => item.id === id)?.bound).toBe(true);
+  const other = await f.service.handle({ ...base, operation: 'save', id: randomUUID(),
+    section: { text: 'Changed source', plan, depth: 'quick' } });
+  expect(other.taskSavedId).not.toBe(id);
+  expect(other.taskSections?.find(item => item.id === other.taskSavedId)).toMatchObject({ transferId, bound: true });
+  expect(f.db.snapshot(projectId).cards).toHaveLength(1);
+  saveIdea(f.db, { ...note, body: 'New requirements' });
+  expect((await prepare()).taskSections).toEqual([]);
+  await expect(open()).rejects.toThrow();
+  await expect(save(plan)).rejects.toThrow();
+  const changed = await prepare();
+  expect(changed.otherTaskSections).toBe(7);
+  const clear = { ...base, selection: changed.taskSelection!, operation: 'clearOthers', id: randomUUID() } as const;
+  await expect(f.service.handle({ ...clear, confirmed: false as never })).rejects.toThrow();
+  expect((await f.service.handle(clear)).otherTaskSections).toBe(0);
+  expect(f.db.snapshot(projectId).cards).toHaveLength(1);
+});
+
+it('withholds private stages across team, identity and access changes', async () => {
+  const f = setup(), team = { workspaceId: randomUUID(), expectedMemberId: randomUUID() };
+  const permissions = { cards: [], digest: 'first', canPlan: true, canApply: false, columns: [] };
+  f.remote.projectPlanning.mockResolvedValue(permissions);
+  const read = { ...f.scope, team, action: 'prepareTasks', ideaIds: [] } as const;
+  const prepare = (member = team) => f.service.handle({ ...read, ideaIds: [], team: member });
+  const before = await prepare();
+  const base = { ...f.scope, team, action: 'taskSection', ideaIds: [] as string[], selection: before.taskSelection! } as const;
+  const saved = await f.service.handle({ ...base, operation: 'save', confirmed: true, id: randomUUID(),
+    section: { text: 'Private content', plan, depth: 'balanced' } });
+  expect((await prepare()).taskSections).toHaveLength(1);
+  expect((await prepare({ ...team, expectedMemberId: randomUUID() })).taskSections).toEqual([]);
+  expect((await prepare({ ...team, workspaceId: randomUUID() })).taskSections).toEqual([]);
+  // Membership may change during asynchronous profile selection.
+  f.remote.projectPlanning.mockResolvedValueOnce(permissions).mockResolvedValue({ ...permissions, canPlan: false });
+  const denied = await f.service.handle({ ...base, operation: 'open', id: saved.taskSavedId! });
+  expect(denied.taskSections).toBeUndefined();
+  expect(denied.taskSection).toBeUndefined();
+  expect(JSON.stringify(f.remote.projectPlanning.mock.calls)).not.toContain('Private content');
+});

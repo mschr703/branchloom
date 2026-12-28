@@ -106,6 +106,84 @@ it.each([false, true])('previews handoff separately from private discussion and 
   expect(f.suggestWorkflowPlan).not.toHaveBeenCalled();
 });
 
+it('keeps the first project goal in the ordinary room on reopen, scoped to this project', async () => {
+  const f = await fixture(false, true);
+  await click('Schließen');
+  const start = { goal: 'Fahrt im Zug', firstProject: true as const, consumed: vi.fn() };
+  const render = (scope: typeof f.scope, first = false) => act(async () => root.render(
+    <UiLanguageContext.Provider value="de">
+      <IdeaTaskPlan scope={scope} starterPlan={first ? start : undefined} />
+    </UiLanguageContext.Provider>));
+  const goal = () => document.querySelector<HTMLTextAreaElement>('.itp-talk textarea')!.value;
+  await render(f.scope, true);
+  expect(start.consumed).toHaveBeenCalledOnce();
+  expect(goal()).toContain(start.goal);
+  await render(f.scope);
+  await type('.itp-talk textarea', 'Fahrt durch den Wald');
+  await click('Schließen');
+  await click('Mit dem Teammanager planen');
+  expect(goal()).toBe('Fahrt durch den Wald');
+  await click('Schließen');
+  await render({ projectId: crypto.randomUUID() });
+  await click('Mit dem Teammanager planen');
+  expect(goal()).not.toContain('Fahrt durch den Wald');
+  expect(f.projectPlanning.mock.calls.every(([call]) => call.action === 'prepareTasks')).toBe(true);
+});
+
+it.each(['remove', 'continue', 'edit', 'next', 'depth'])('keeps saved stage identity distinct from further work (%s)', async action => {
+  const f = await fixture(false, true);
+  await click('Schließen');
+  const id = crypto.randomUUID();
+  const version = { ...f.inventory, taskSelection: 'key', taskSections: [
+    { id, transferId: id, label: 'Etappe 1', count: 4, bound: action === 'remove' || action === 'continue' },
+  ] };
+  const proposal = { stage: 'Etappe 1', concept: 'Im Zug', question: '', gaps: ['Kosten'], assumptions: ['Einsteigen'],
+    next: ['Waldstrecke'], tasks: initial.map(node => ({ ...node, later: ['cup', 'coffee'].includes(node.key) })) };
+  f.projectPlanning.mockImplementation(async (call: ProjectPlanningRequest) => {
+    if (call.action === 'prepareTasks') return { ...version };
+    if (call.action !== 'taskSection') throw Error();
+    if (call.operation === 'save') {
+      const row = { ...version.taskSections[0]!, id: call.id, transferId: crypto.randomUUID() };
+      return { ...version, taskSavedId: call.id, taskSections: [row] };
+    }
+    if (call.operation === 'remove') return { ...version, taskSections: [] };
+    return { ...version, taskSection: { text: 'Ausgangsziel', plan: proposal, depth: 'full' } };
+  });
+  await click('Mit dem Teammanager planen');
+  await click('Etappe 1 (4)');
+  expect([...document.querySelectorAll<HTMLSelectElement>('.itp-talk select')].some(item => item.value === 'full')).toBe(true);
+  if (action === 'remove') {
+    await click('Gespeicherten Entwurf auf diesem Gerät löschen?');
+    expect(button('Ins Kanban übernehmen')).toBeUndefined();
+    expect(document.querySelector('.itp-map')).toBeNull();
+    expect(document.querySelector<HTMLTextAreaElement>('.itp-talk textarea')!.value).not.toContain('Ausgangsziel');
+  } else if (action === 'continue') {
+    await click('Zurückgestellte Aufgaben bearbeiten');
+    expect(document.querySelectorAll('.itp-node')).toHaveLength(2);
+    expect(document.querySelector<HTMLTextAreaElement>('.itp-talk textarea')!.value).toContain('Zum Fensterplatz gehen');
+    expect(button('Ins Kanban übernehmen').disabled).toBe(true);
+  } else if (action === 'depth') {
+    await type('.itp-talk select:has(option[value="full"])', 'quick');
+    await click('Ins Kanban übernehmen');
+    expect(f.starterCards.mock.calls[0]![0]).toMatchObject({ plan: { id } });
+    return;
+  } else if (action === 'edit') {
+    await type('.itp-title', 'Platz auswählen');
+    await click('Ins Kanban übernehmen');
+    expect(f.starterCards.mock.calls[0]![0]).toMatchObject({ plan: { id: expect.not.stringMatching(id) } });
+    expect(f.projectPlanning.mock.calls.at(-1)?.[0]).toMatchObject({ action: 'taskSection', operation: 'save',
+      section: { plan: { next: ['Waldstrecke'], tasks: expect.arrayContaining([expect.objectContaining({ later: true })]) } } });
+    expect(f.confirm).toHaveBeenLastCalledWith(expect.stringContaining('auf diesem Gerät gespeichert'));
+  } else {
+    await click('Waldstrecke');
+    const text = document.querySelector<HTMLTextAreaElement>('.itp-talk textarea')!.value;
+    for (const included of ['Ausgangsziel', 'Waldstrecke', 'Kosten', 'Einsteigen']) expect(text).toContain(included);
+    expect(text).not.toContain('Kaffee bestellen');
+    expect(f.projectPlanning.mock.calls.some(([call]) => call.action === 'draftTasks')).toBe(false);
+  }
+  if (action !== 'edit') expect(f.starterCards).not.toHaveBeenCalled();
+});
+
 it('shows a saved receipt in a fresh window and only acknowledges it when the person acts', async () => {
   const planId = crypto.randomUUID();
   const f = await fixture(false, true, async input => input.action === 'read'
