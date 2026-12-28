@@ -34,6 +34,13 @@ it('validates stage metadata and leaves mid-brief requirements intact in every p
     digest: '', ideaIds: [], requestId: '' } as const;
   const prompts = (['quick', 'balanced', 'full'] as const).map(depth => taskPrompt({ ...args, depth, ideaIds: [] }));
   expect(new Set(prompts).size).toBe(3);
+  expect(prompts[0]).not.toContain('end-to-end acceptance check');
+  for (const prompt of prompts.slice(1)) {
+    expect(prompt).toContain('independently buildable outcomes');
+    expect(prompt).toContain('only that task and its prerequisites');
+    expect(prompt).toContain('end-to-end acceptance check');
+    expect(prompt).toContain('observable outcome');
+  }
   for (const prompt of prompts) {
     expect(prompt).toContain('middle: a red bridge');
     expect(prompt).not.toContain('Prefer 2 to 6');

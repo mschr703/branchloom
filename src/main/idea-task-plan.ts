@@ -70,8 +70,15 @@ function checkTexts(texts: string[]) {
 const scopeGuidance = {
   quick: 'Quick start: detail only the smallest demonstrable interaction. Defer the remaining requested outcomes in next.',
   balanced: 'Balanced: outline the whole journey, then detail one coherent first milestone with every independently testable result. Cover the rest in next. If this is already a single coherent feature, detail it fully.',
-  full: 'Full: cover all explicit outcomes and their integration checks in detail. Fill a stage only as far as the requirements warrant. Continue remaining requirements in clearly named stages in next.',
+  full: 'Full: cover all explicit outcomes and their integration checks in detail. In a new project identify the missing pieces needed to deliver the experience from scratch. Split the environment, its interactive objects, their behavior and their integration where each can be built and verified separately. Check for implied prerequisites in the tests that no task delivers. Include concrete work for these, not technical subtasks or invented features. Continue remaining requirements in clearly named stages in next.',
 };
+
+const milestoneChecks = [
+  'For a broad request, work backwards from the first end-to-end experience. Break each bundled result into independently buildable outcomes when one could work and another fail.',
+  'Consider relevant interactions, visible assets, movement or state changes, the user viewpoint and transitions. Keep distinct work that different contributors can verify in parallel. Skip dimensions outside the request.',
+  'Check each task in prerequisite order. Its test must be possible with only that task and its prerequisites. If it uses something built later, fix the dependency or use an earlier observable check.',
+  'For a multi-part milestone include one end-to-end acceptance check in the task that brings the parts together. Include the required predecessors in after. Describe the starting point, action and observable outcome across the transition. No separate generic QA or setup cards.',
+].join(' ');
 
 export function taskPrompt({ text, message, plan, depth = 'balanced' }: Extract<TaskRequest, { action: 'draftTasks' }>) {
   if (typeof text !== 'string' || typeof message !== 'string' || !text.trim() && !message.trim() ||
@@ -79,7 +86,8 @@ export function taskPrompt({ text, message, plan, depth = 'balanced' }: Extract<
   if (!planDepths.includes(depth)) throw Error('Invalid planning depth.');
   const draft = plan === undefined ? undefined : checkedTaskPlan(plan);
   checkTexts([text, message, JSON.stringify(draft ?? {})]);
-  return [guidance, scopeGuidance[depth], JSON.stringify({ text, draft, message })].join('\n');
+  return [guidance, scopeGuidance[depth], ...(depth === 'quick' ? [] : [milestoneChecks]),
+    JSON.stringify({ text, draft, message })].join('\n');
 }
 
 export function draftTasks(run: PlannerRunner, signal: AbortSignal, prompt: string, agent: AgentPreset, profile?: PlanningProfile) {
