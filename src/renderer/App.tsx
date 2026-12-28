@@ -122,6 +122,7 @@ import { appShortcut, useShortcuts } from './shortcuts';
 import { queueTakesFrom } from '../shared/queue-route';
 import { ShortcutKeys } from './components/ShortcutKeys';
 import { ViewBoundary } from './components/ViewBoundary';
+import { CanReload, useWindowReload, withoutDiscarding } from './window-reload';
 import { Dictation } from './components/Dictation';
 import './signals.css';
 
@@ -364,6 +365,7 @@ export function App() {
   const canLeaveProject = () => canLeaveCurrentView() &&
     (!agentDraft.current || window.confirm(workCopy(language)('leaveDraft'))) &&
     (!cloudPrivateWork || window.confirm(managerEntry[language].leave));
+  const reload = useWindowReload(() => !pendingTeamEntry.current && !taskDraftReturn && canLeaveProject());
   useLayoutEffect(() => privateChatWork || publicQuestionWork || teamDraftWork ? register.chat(() =>
     window.confirm(teamDraftWork ? questionLabel(language)('leaveChat')
       : publicQuestionWork ? questionLabel(language)('leave') : managerEntry[language].leave)) : undefined,
@@ -796,11 +798,8 @@ export function App() {
   useQuestionJump(question => {
     if (currentView.current === 'decisions' && projectId === question.projectId && !remoteBoard) return true;
     // An automatic step never asks and never discards. A view with unsaved work stays where it is.
-    const ask = window.confirm;
-    window.confirm = () => false;
-    try {
-      if (!canLeaveProject() || !openGlobalItem({ kind: 'question', projectId: question.projectId, sourceId: question.id })) return false;
-    } finally { window.confirm = ask; }
+    if (!withoutDiscarding(() => canLeaveProject() &&
+      !!openGlobalItem({ kind: 'question', projectId: question.projectId, sourceId: question.id }))) return false;
     setNotice(questionJumpCopy(language).jumped(question.title));
     return true;
   });
@@ -1377,6 +1376,7 @@ export function App() {
   const pauseLabel = snapshot?.runPause.state === 'paused' ? ui('resumeProject') : snapshot?.runPause.state === 'requested' ? ui('pauseRequested') : ui('pauseProject');
   const welcoming = !loading && !resuming && !selectedProject && !teamProjects.projects.length && view === 'board';
   return <UiLanguageContext.Provider value={language}>
+  <CanReload.Provider value={reload.canReload}>
   <WhiteboardChat.Provider value={selectionChat.bridge}>
   <ReviewFollowupProvider>
   <AgentIdentityProvider agents={localSnapshot?.agents ?? []} sessions={localSnapshot?.sessions}>
@@ -1385,7 +1385,7 @@ export function App() {
     identity.open(target);
   }, personal: identity.personal, plan: cloudPlan }}>
   <LanguageSuggestion language={language} onChange={setLanguage} />
-  <div className={'app-shell' + (welcoming ? ' is-welcome' : '')}>
+  <div className={'app-shell' + (welcoming ? ' is-welcome' : '')} onInputCapture={reload.onInputCapture}>
     <TeamPresenceReporter projectId={selectedWorkspace ? selectedProject ?? null : null}
       workspaceId={selectedWorkspace ?? null} view={reportedView(view)} />
     <aside className="sidebar">
@@ -1676,7 +1676,8 @@ export function App() {
     </main>
     <div className="manager-corner">
     <SetupHintNotice place="corner" setup={setup} language={language} shared={!!selectedWorkspace} onOpen={openSetup} hidden={covered || reporting} />
-    {away && selectedProject && !accessLost && (localSnapshot || shared) && <ViewBoundary place={{ view: returnReportText.speak(language)('Bericht nach der Pause') }}><Suspense fallback={null}><ReturnReport key={pageKey} away={away} projectId={selectedProject} language={language}
+    {away && selectedProject && !accessLost && (localSnapshot || shared) && <ViewBoundary place={{ view: returnReportText.speak(language)('Bericht nach der Pause') }}
+      dismiss={{ label: returnReportText.speak(language)('Schließen'), close: closeReport }}><Suspense fallback={null}><ReturnReport key={pageKey} away={away} projectId={selectedProject} language={language}
       snapshot={localSnapshot} remote={shared || undefined} items={feed.items} feed={feed} hidden={covered} onShow={setReporting}
       onClose={closeReport} onOpen={openResults} onCard={openFeedCard} onQuestion={openFeedQuestion} onDecisions={() => goFromResults(() => setView('decisions'))} /></Suspense></ViewBoundary>}
     <ManagerPulse feed={feed} language={language} onOpen={showFeed} local={localChatReady}
@@ -1743,6 +1744,7 @@ export function App() {
   </AgentIdentityProvider>
   </ReviewFollowupProvider>
   </WhiteboardChat.Provider>
+  </CanReload.Provider>
   </UiLanguageContext.Provider>;
 }
 

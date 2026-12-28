@@ -7,3 +7,10 @@
 .view-failure[data-place='chat'] { padding-inline: 20px; }
 .view-failure-card { padding: 20px 24px; }
 .view-failure-card > .icon-button { float: right; }
+.manager-corner > .view-failure {
+  padding: 16px; max-height: calc(100dvh - 120px); overflow: auto; overflow-wrap: anywhere;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 10px;
+}
+.manager-corner > .view-failure > .icon-button { float: right; margin: -4px -4px 4px 8px; }
+.manager-corner > .view-failure h2 { font-size: 15px; }
+.manager-corner > .view-failure p { margin-bottom: 12px; }

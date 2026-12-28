@@ -3,6 +3,7 @@ import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ViewBoundary } from '../../src/renderer/components/ViewBoundary';
+import { CanReload, useWindowReload } from '../../src/renderer/window-reload';
 
 let host: HTMLDivElement, root: ReturnType<typeof createRoot>, broken: boolean;
 function Part({ text }: { text: string }) { if (broken) throw new Error('Synthetic drawing failure'); return <p>{text}</p>; }
@@ -36,6 +37,56 @@ it('offers a reload once trying again did not help', async () => {
   expect(host.querySelector('h2')!.textContent).toBe('Das Gespräch lässt sich gerade nicht anzeigen');
   expect(button('Noch einmal versuchen')).toBeUndefined();
   expect(button('Branchloom neu laden')).toBeDefined();
+});
+
+function Missing({ css = false }: { css?: boolean }): never {
+  if (css) throw new Error('Unable to preload CSS for file:///synthetic/ReturnReport-old.css');
+  throw new TypeError('Failed to fetch dynamically imported module: file:///synthetic/ReturnReport-old.js');
+}
+
+it.each([true, false])('offers a direct, optional reload when a view file is missing (CSS %s)', async css => {
+  const canReload = vi.fn(() => false), close = vi.fn();
+  await show(<CanReload.Provider value={canReload}><ViewBoundary place={{ view: 'Bericht nach der Pause' }}
+    dismiss={{ label: 'Schließen', close }}><Missing css={css} /></ViewBoundary></CanReload.Provider>);
+  expect(host.textContent).toContain('nach einem Update');
+  expect(host.textContent).not.toContain('file:');
+  expect(button('Noch einmal versuchen')).toBeUndefined();
+  expect(button('Fehler kopieren')).toBeUndefined();
+  expect(canReload).not.toHaveBeenCalled();
+  await press('Branchloom neu laden');
+  expect(canReload).toHaveBeenCalledOnce();
+  expect(host.querySelector('[role=status]')?.textContent).toContain('Das Fenster bleibt offen');
+  await press('Schließen');
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it('holds the window for hidden inputs, pending work and leave guards without consenting to discard anything', async () => {
+  const ask = vi.fn(() => true);
+  vi.stubGlobal('confirm', ask);
+  const check = vi.fn(() => window.confirm('Discard?'));
+  let canReload!: () => boolean;
+  function Screen() {
+    const reload = useWindowReload(check);
+    canReload = reload.canReload;
+    return <div onInputCapture={reload.onInputCapture}><textarea hidden /><ViewBoundary place="chat"><Missing /></ViewBoundary></div>;
+  }
+  await show(<Screen />);
+  const draft = host.querySelector('textarea')!;
+  draft.value = 'Unsent text';
+  draft.dispatchEvent(new Event('input', { bubbles: true }));
+  expect(canReload()).toBe(false);
+  expect(draft.value).toBe('Unsent text');
+  draft.value = '';
+  draft.setAttribute('data-hold-reload', 'true');
+  expect(canReload()).toBe(false);
+  expect(check).not.toHaveBeenCalled();
+  draft.removeAttribute('data-hold-reload');
+  expect(canReload()).toBe(false);
+  expect(check).toHaveBeenCalledOnce();
+  expect(ask).not.toHaveBeenCalled();
+  expect(window.confirm).toBe(ask);
+  check.mockReturnValue(true);
+  expect(canReload()).toBe(true);
 });
 
 it('starts fresh for another view, but not when the same one is drawn again', async () => {

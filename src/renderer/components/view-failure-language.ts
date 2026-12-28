@@ -12,6 +12,16 @@ export const viewFailureText = phraseBook({
     'Произошла ошибка отображения. Сохранённые данные и работающие агенты не затронуты.'],
   'Noch einmal versuchen': ['Try again', 'Réessayer', '重试', 'Попробовать снова'],
   'Branchloom neu laden': ['Reload Branchloom', 'Recharger Branchloom', '重新加载 Branchloom', 'Перезагрузить Branchloom'],
+  'Eine Datei für diese Ansicht fehlt. Das kann nach einem Update passieren. Lade das Fenster neu. Laufende Agenten arbeiten weiter.': [
+    'A file for this view is missing. This can happen after an update. Reload the window. Running agents will keep working.',
+    'Il manque un fichier pour cette vue. Cela peut arriver après une mise à jour. Recharge la fenêtre. Les agents en cours poursuivront leur travail.',
+    '此视图缺少一个文件，更新后可能会出现这种情况。请重新加载窗口。正在运行的智能体会继续工作。',
+    'Для этого раздела не хватает файла. Такое бывает после обновления. Перезагрузите окно. Запущенные агенты продолжат работу.'],
+  'Das Fenster bleibt offen. Sichere erst deine Eingaben und warte, bis offene Änderungen gespeichert sind.': [
+    'The window will stay open. Save your drafts and wait for pending changes to finish saving.',
+    'La fenêtre reste ouverte. Enregistre tes brouillons et attends la fin des enregistrements en cours.',
+    '窗口将保持打开。请先保存草稿，等待更改保存完毕。',
+    'Окно останется открытым. Сохраните черновики и дождитесь завершения сохранения изменений.'],
   'Fehler kopieren': ['Copy error', 'Copier l’erreur', '复制错误信息', 'Скопировать ошибку'],
   'Fehler kopiert': ['Error copied', 'Erreur copiée', '已复制错误信息', 'Ошибка скопирована'],
   'Karte schließen': ['Close card', 'Fermer la carte', '关闭卡片', 'Закрыть карточку'],

@@ -303,10 +303,11 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     setConfirmDelete(false); setPendingNavigation(null); setHistoryNote(t.newHint);
   }
 
+  const unsent = !!(message.trim() || outgoing || (draft && draftEdited && !saved) || (ideaDraft && !savedIdeaId));
   function navigateConversation(target: { kind: 'new' } | { kind: 'open'; id: string }) {
     if (busy) return;
     if (target.kind === 'open' && target.id === threadId) return;
-    if (message.trim() || outgoing || (draft && draftEdited && !saved) || (ideaDraft && !savedIdeaId)) { setPendingNavigation(target); return; }
+    if (unsent) { setPendingNavigation(target); return; }
     if (target.kind === 'new') newConversation();
     else void openConversation(target.id);
   }
@@ -599,7 +600,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     ? draft.questions?.find(item => !item.answer) : undefined;
   const goalQuestion = goalDraft?.proposal.parts.filter(part => !part.out && !part.cardId)
     .flatMap(part => part.questions ?? []).find(item => !item.answer);
-  return <section className="project-chat" aria-label={t.chat} aria-description={snapshot.project.name}>
+  return <section className="project-chat" aria-label={t.chat} aria-description={snapshot.project.name}
+    data-hold-reload={busy || unsent || goalDraft?.unsaved || undefined}>
     <header className="project-chat-heading">
       <h2 className="chat-sr-only">{t.privateChat}</h2>
       <div className="project-chat-heading-actions">
