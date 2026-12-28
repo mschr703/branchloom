@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { canOnlyRead } from '../shared/phase-rules';
 import type { AgentPreset } from '../shared/types';
 import type { AgentLauncher } from './agent-launcher';
+import { agentProbeEnvironment } from './agent-run-environment';
 import { readOnlyRefusal } from './phase-rules';
 
 export const readOnlyNote = 'This column only allows reading. Investigate and answer with your plan or findings. Do not try to change files. Name what would have to change instead.';
@@ -43,7 +44,7 @@ export function codexWithoutHelpers(launcher: AgentLauncher, profile: readonly s
   let names: string[] = [];
   if (profile) try {
     const listed: unknown = JSON.parse(execFileSync(launcher.executable, [...launcher.prefixArgs, ...codexConfiguration(profile), 'mcp', 'list', '--json'],
-      { cwd, encoding: 'utf8', timeout: 15_000, maxBuffer: 4_000_000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }));
+      { cwd, env: agentProbeEnvironment('codex'), encoding: 'utf8', timeout: 15_000, maxBuffer: 4_000_000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }));
     names = (listed as Array<{ name: string }>).map(({ name }) => { if (typeof name !== 'string') throw new Error(); return name; });
   } catch {
     throw new Error('Diese Spalte erlaubt nur Lesen. Codex konnte seine MCP-Server nicht nennen, deshalb lassen sie sich nicht abschalten. Aktualisiere Codex oder ändere die Rechte der Spalte.');

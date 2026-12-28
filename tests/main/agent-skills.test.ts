@@ -24,7 +24,7 @@ const skill = (name: string, files: SkillFile[] = [{ path: 'SKILL.md', text: gui
 const program = `
 const { writeFileSync } = require('node:fs');
 if (process.argv.includes('--version')) { console.log('2.1.358 (Claude Code)'); process.exit(0); }
-writeFileSync(process.env.STAND_IN_LOG, JSON.stringify(process.argv.slice(2)));
+writeFileSync(require('node:path').join(__dirname, 'start.json'), JSON.stringify(process.argv.slice(2)));
 console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, session_id: '5a0c0f6e-1111-4111-8111-111111111111', result: 'Done' }));
 `;
 
@@ -34,7 +34,6 @@ function board(kind: AgentPreset['kind'] = 'claude', agentChange: Partial<AgentP
   mkdirSync(checkout);
   hideInstalledPrograms(root);
   vi.stubEnv('CLAUDE_CONFIG_DIR', '');
-  vi.stubEnv('STAND_IN_LOG', log);
   onTestFinished(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
   writeFileSync(script, program);
   vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: [script] });

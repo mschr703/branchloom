@@ -24,6 +24,7 @@ import { NO_TEAM_AGENT_ACCESS, TeamAgentBridge, requireCurrentGroup, teamAgentLa
 import { newSupplementProof, supplementDisplay, type RunSupplementChannels } from './team-run-supplement-channel';
 import { isVisualReviewer } from './visual-review-cli';
 import { resolveAgentLauncher } from './cli';
+import { cardAgentEnvironment } from './agent-run-environment';
 import { ClaudeJsonlOutput, streamsClaude } from './claude-jsonl';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
 import { checkedWorkerStep, STEP_CHANGED, type WorkerStep } from '../shared/team-worker-step';
@@ -319,6 +320,7 @@ function stopLocalProcessTree(child: ChildProcess, exited: boolean): Promise<voi
 }
 
 export function runLocalMemberProcess(input: { executable: string; args: string[]; cwd: string;
+  agentKind?: AgentPreset['kind'];
   designProofPath?: string;
   teamEnvironment?: typeof NO_TEAM_AGENT_ACCESS;
   protectSupplement?: boolean;
@@ -340,11 +342,12 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
   signal?: AbortSignal }): Promise<number | null> {
   return new Promise((resolveResult, reject) => {
     if (input.signal?.aborted) { reject(new Error('Member run was stopped before launch.')); return; }
-    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', ...NO_TEAM_AGENT_ACCESS, ...input.teamEnvironment, ...NO_STUDIO_ACCESS, ...input.studioEnvironment,
+    const baseEnv = cardAgentEnvironment(input.agentKind ?? 'custom');
+    const env = { ...baseEnv, GIT_TERMINAL_PROMPT: '0', ...NO_TEAM_AGENT_ACCESS, ...input.teamEnvironment, ...NO_STUDIO_ACCESS, ...input.studioEnvironment,
       BRANCHLOOM_DESIGN_SCREENSHOT: input.designProofPath ?? '',
       BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '',
       BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '',
-      BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...(input.commands && withoutPush(process.env, input.cwd)) };
+      BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...(input.commands && withoutPush(baseEnv, input.cwd)) };
     const marked = markRun(env, input.cwd);
     let child: ReturnType<typeof spawn>;
     try { input.trace?.launching(input.executable); child = spawn(input.executable, input.args, { cwd: input.cwd, env: marked.env, shell: false,
@@ -742,6 +745,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
           } catch { emit('state', 'Lokale Screenshot-Ablage nicht verfügbar.'); }
         }
         processResult = !args || !launcher || startError ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path, teamEnvironment,
+          agentKind: agent?.kind,
           designProofPath, protectSupplement: receive, commands, studioEnvironment: studio?.environment, trace: input.trace, onClaudeSignIn: input.onClaudeSignIn, onIncompleteFileChange: () => { patchIncomplete = true; },
           codexJson: agent?.kind === 'codex', claudeJson: agent?.kind === 'claude' && streamsClaude(args), onEvent: (event) => emit(event.type, event.data), signal: localSignal,
           ...(start.parts.some(({ id }) => id === 'report' || id === 'creations') && { onFinalMessage: (message: string) => {

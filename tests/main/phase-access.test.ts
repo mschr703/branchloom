@@ -22,6 +22,7 @@ vi.mock('../../src/main/codex-pipe-process', () => ({
 }));
 
 const roots: string[] = [];
+afterEach(() => vi.unstubAllEnvs());
 afterEach(() => { mock.launches.length = 0; for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); });
 
 const preset = (kind: AgentPreset['kind'], args: string[]): AgentPreset => ({ id: 'a', name: 'Agent', kind, command: 'agent', args, model: null, enabled: true });
@@ -103,14 +104,17 @@ describe('a column that only allows reading', () => {
   });
 
   it('turns off the MCP servers of the personal Codex configuration for this run only', () => {
+    vi.stubEnv('SYNTHETIC_UNRELATED_KEY', 'private');
     const { root, store, card, agent, runner, enter } = fixture('codex');
     servers(root, personal);
     enter();
     const first = runner.start({ cardId: card.id, agentId: agent.id });
+    expect(mock.launches.at(-1)!.env.SYNTHETIC_UNRELATED_KEY).toBeUndefined();
     expect(mock.launches.at(-1)!.args.slice(0, 6)).toEqual(['-c', 'mcp_servers={notes={enabled=false},"team files"={enabled=false}}', ...helpersOff]);
     store.finishSession(first.id, 'exited', 0);
     // A single run does not load the personal configuration at all.
     runner.start({ cardId: card.id, agentId: agent.id, mode: 'one-shot', prompt: 'Look around' });
+    expect(mock.launches.at(-1)!.env.SYNTHETIC_UNRELATED_KEY).toBeUndefined();
     expect(mock.launches.at(-1)!.args.slice(0, 4)).toEqual(helpersOff);
     expect(mock.launches.at(-1)!.args).toContain('--ignore-user-config');
     runner.dispose(); store.close();
@@ -144,7 +148,11 @@ describe('a column that only allows reading', () => {
     store.linkCodexThread(before.id, thread);
     store.finishSession(before.id, 'failed', 1);
     enter();
+    vi.stubEnv('SYNTHETIC_UNRELATED_KEY', 'private');
+    vi.stubEnv('BRANCHLOOM_STUDIO_TOKEN', 'old-grant');
     const resumed = runner.resumeCodex({ sessionId: before.id });
+    expect(mock.launches.at(-1)!.env.SYNTHETIC_UNRELATED_KEY).toBeUndefined();
+    expect(mock.launches.at(-1)!.env.BRANCHLOOM_STUDIO_TOKEN).toBe('');
     expect(mock.launches.at(-1)!.args).toEqual(['-c', 'mcp_servers={notes={enabled=false},"team files"={enabled=false}}', ...helpersOff, 'resume', '--sandbox', 'read-only', '--ask-for-approval', 'never', thread]);
     store.finishSession(resumed.id, 'exited', 0);
     store.moveCard({ id: card.id, columnId: first.id });

@@ -17,6 +17,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { codexPackagedArgs, resolveAgentLauncher, type AgentLauncher } from './agent-launcher';
+import { agentProbeEnvironment, cardAgentEnvironment } from './agent-run-environment';
 import { localPrograms } from './agent-availability';
 import { spawn as spawnPty } from './pty-process';
 import { takeProof } from '../shared/run-proof';
@@ -111,7 +112,8 @@ export function readVersion(launcher: AgentLauncher, timeoutMs = 8_000, env: Nod
       resolveResult({ status, version });
     };
     try {
-      child = spawn(launcher.executable, [...launcher.prefixArgs, ...args], { shell: false, windowsHide: true, env, stdio: ['ignore', 'pipe', 'pipe'] });
+      child = spawn(launcher.executable, [...launcher.prefixArgs, ...args], { shell: false, windowsHide: true,
+        env: agentProbeEnvironment('custom', env), stdio: ['ignore', 'pipe', 'pipe'] });
     } catch {
       resolveResult({ status: 'error', version: null });
       return;
@@ -563,9 +565,12 @@ export class SessionRunner {
       catch { this.store.appendOutput(row.id, '\n[Screenshot-Ablage nicht verfügbar.]\n'); }
     }
     try {
+      const baseEnv = cardAgentEnvironment(agent.kind);
       const options = {
         cwd: worktree?.cwd ?? project.path,
-        env: { ...process.env, BRANCHLOOM_DESIGN_SCREENSHOT: proofPath, BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '', BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...metadataEnv, ...browserEnv, ...teamEnv, ...studioEnv, ...(commands && withoutPush(process.env, worktree?.cwd ?? project.path)), TERM: 'xterm-256color' } as Record<string, string>,
+        env: { ...baseEnv, BRANCHLOOM_DESIGN_SCREENSHOT: proofPath, BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '',
+          BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '',
+          ...metadataEnv, ...browserEnv, ...teamEnv, ...studioEnv, ...(commands && withoutPush(baseEnv, worktree?.cwd ?? project.path)), TERM: 'xterm-256color' },
         cols: 100, rows: 30,
         name: 'xterm-256color',
       };
@@ -703,7 +708,9 @@ export class SessionRunner {
       attempted = true;
       child = spawnPty(launcher.executable, [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow, 'resume', ...(onlyReads ? codexReadOnlyArgs : []), ...(exactId ? [exactId] : ['--include-non-interactive']), ...(input.continueTurn ? [CONTINUE_MESSAGE] : [])], {
         cwd: worktree?.cwd ?? project.path,
-        env: { ...process.env, BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '', BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...metadataEnv, ...browserEnv, ...NO_TEAM_AGENT_ACCESS, TERM: 'xterm-256color' } as Record<string, string>,
+        env: { ...cardAgentEnvironment(agent.kind), BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '',
+          BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '',
+          ...metadataEnv, ...browserEnv, ...NO_TEAM_AGENT_ACCESS, ...NO_STUDIO_ACCESS, TERM: 'xterm-256color' },
         cols: 100, rows: 30,
         name: 'xterm-256color',
       });

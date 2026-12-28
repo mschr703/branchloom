@@ -37,7 +37,7 @@ const root = join(process.env.HOME, '.claude', 'projects'), place = join(root, '
 const resumed = args.includes('--resume') ? after('--resume') : null, prompt = after('-p');
 mkdirSync(place, { recursive: true });
 const known = resumed && readdirSync(root).map(folder => join(root, folder, resumed + '.jsonl')).find(file => existsSync(file));
-appendFileSync(process.env.STAND_IN_LOG, JSON.stringify({ args, prompt, resumed, cwd: process.cwd() }) + '\\n');
+appendFileSync(join(__dirname, 'starts.jsonl'), JSON.stringify({ args, prompt, resumed, cwd: process.cwd() }) + '\\n');
 if (resumed && !known) {
   console.error('No conversation found with session ID: ' + resumed);
   say({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: resumed, errors: ['No conversation found with session ID: ' + resumed] });
@@ -64,7 +64,6 @@ function board(agentChange: Partial<AgentPreset> = {}) {
   for (const folder of [checkout, join(root, 'project')]) mkdirSync(folder);
   hideInstalledPrograms(root);
   vi.stubEnv('CLAUDE_CONFIG_DIR', '');
-  vi.stubEnv('STAND_IN_LOG', log);
   onTestFinished(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
   writeFileSync(script, program);
   vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: [script] });
