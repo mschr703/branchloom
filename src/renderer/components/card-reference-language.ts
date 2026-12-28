@@ -6,6 +6,8 @@ function line(de: string, en: string, fr: string, zh: string, ru: string) {
 
 const labels = {
   reference: line('Referenz', 'Reference', 'Référence', '参考资料', 'Справка'),
+  collapse: line('Referenz „{cards}“ einklappen', 'Collapse reference “{cards}”', 'Réduire la référence « {cards} »', '折叠参考资料“{cards}”', 'Свернуть справку «{cards}»'),
+  expand: line('Referenz „{cards}“ aufklappen', 'Expand reference “{cards}”', 'Développer la référence « {cards} »', '展开参考资料“{cards}”', 'Развернуть справку «{cards}»'),
   references: line('Referenzen', 'References', 'Références', '参考资料', 'Справки'),
   convert: line('Zur Referenz machen', 'Turn into a reference', 'Transformer en référence', '设为参考资料', 'Сделать справкой'),
   restore: line('Wieder zur Aufgabe machen', 'Turn back into a task', 'Redevenir une tâche', '恢复为任务', 'Снова сделать задачей'),

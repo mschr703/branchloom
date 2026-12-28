@@ -17,7 +17,7 @@ const board = { projectName: 'Automatenstadt', observedAt: '2026-12-22T10:00:00.
 const row = (id: string, more: Partial<ReferencePreview> = {}): ReferencePreview => ({ id, title: board.cards.find(item => item.id === id)!.title,
   columnName: 'To Do', stamp: 'stamp-' + id, reference: false, protection: null, waiting: [], runs: 0, ...more });
 
-async function open({ role = 'owner', marked = [rules], old = false, language = 'de' as const } = {}) {
+async function open({ role = 'owner', marked = [rules], old = false, language = 'de' as const, me = memberId } = {}) {
   let ids = marked, fail = false;
   const manager = role === 'owner';
   const items = () => ids.map(id => { const { title, columnName } = row(id); return { id, title, columnName, stamp: 'marker-' + id }; });
@@ -38,7 +38,7 @@ async function open({ role = 'owner', marked = [rules], old = false, language = 
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', { teamCardReferences, moveTeamCard, changeTeamBoard: vi.fn(),
     teamBoard: async () => structuredClone(board), teamMemberRunEvents: async () => ({ events: [], hasMore: false }),
-    teamWorkspace: async () => ({ member: { id: memberId, displayName: 'Sam', role }, projects: [{ id: projectId, name: 'Automatenstadt',
+    teamWorkspace: async () => ({ member: { id: me, displayName: 'Sam', role }, projects: [{ id: projectId, name: 'Automatenstadt',
       canEditDraft: false, canManageTask: manager, canStartAgent: true, canShareResult: false, canProposePlan: manager, canAcceptPlan: manager }] }),
     teamProjectMembers: async () => [], teamMemberCheckout: async () => 'C:\\synthetic', agents: async () => [agent],
     pendingCardPlanningDecisions: async () => ({ items: [], truncated: false }), teamCardPlanningRequests: async () => [],
@@ -66,6 +66,51 @@ async function open({ role = 'owner', marked = [rules], old = false, language = 
     click: (label: string, scope?: ParentNode) => act(async () => { find(label, scope)!.click(); }),
     menu: (id: string) => act(async () => { host.querySelector<HTMLButtonElement>(`[data-card-id="${id}"] .card-quick-trigger`)!.click(); }) };
 }
+
+it('keeps reference folds private to each member and leaves the title, menu and keyboard shortcut usable', async () => {
+  const f = await open({ marked: [rules, shop] });
+  const toggle = (id: string) => f.on(id).querySelector<HTMLButtonElement>('.reference-fold')!;
+  const face = f.on(rules).querySelector<HTMLButtonElement>('.task-card')!;
+  await act(async () => toggle(rules).click());
+  expect(toggle(rules).getAttribute('aria-expanded')).toBe('false');
+  expect(toggle(shop).getAttribute('aria-expanded')).toBe('true');
+  expect(face.getAttribute('aria-describedby')).toBe(f.on(rules).querySelector('.card-reference-mark')!.id);
+  expect(face.querySelector('.task-card-kicker')).toBeNull();
+  expect(face.draggable).toBe(true);
+  expect(f.host.querySelector('.remote-team-card-detail')).toBeNull();
+  await act(async () => { face.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true })); });
+  const move = document.querySelector('.team-move-choice')!;
+  expect(move).not.toBeNull();
+  await f.click('Abbrechen', move);
+  await f.menu(rules);
+  expect(f.find('Wieder zur Aufgabe machen …')).toBeDefined();
+  await f.menu(rules);
+  await act(async () => face.querySelector('strong')!.click());
+  expect(f.host.querySelector('.remote-team-card-detail .card-reference-notice')).not.toBeNull();
+  expect(f.calls).toEqual([]);
+  const same = await open();
+  expect(same.on(rules).querySelector('.reference-fold')?.getAttribute('aria-expanded')).toBe('false');
+  const other = await open({ me: uuid(20) });
+  expect(other.on(rules).querySelector('.reference-fold')?.getAttribute('aria-expanded')).toBe('true');
+});
+
+it('drags a folded shared reference by its title without reopening it or changing its contents', async () => {
+  const f = await open();
+  const toggle = f.on(rules).querySelector<HTMLButtonElement>('.reference-fold')!;
+  await act(async () => toggle.click());
+  const title = f.on(rules).querySelector('strong')!;
+  const dataTransfer = { setData: vi.fn(), setDragImage: vi.fn() };
+  const drag = (name: string) => act(async () => {
+    title.dispatchEvent(Object.assign(new Event(name, { bubbles: true, cancelable: true }), { dataTransfer, clientX: 50, clientY: 60 }));
+  });
+  await drag('dragstart');
+  expect(dataTransfer.setData).toHaveBeenCalledWith('text/card-id', rules);
+  expect(document.querySelector('.board-drag-preview .task-card[data-folded]')?.textContent).toContain('Regeln');
+  await drag('dragend');
+  expect(document.querySelector('.board-drag-preview')).toBeNull();
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(f.calls).toEqual([]);
+});
 
 it('marks a shared reference and lets the owner change a card after a preview', async () => {
   const f = await open();

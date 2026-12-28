@@ -1,0 +1,42 @@
+/* Use the neutral surface for reading material. Keep selection, focus and review colors intact. */
+:root[data-theme] .board-card-wrap:not([data-review-pick], [data-review-hover], .board-drag-preview) > .task-card:has(> .card-reference-mark) {
+  background: color-mix(in srgb, var(--surface-2) 85%, var(--surface));
+}
+:root[data-theme] .board-card-wrap > .task-card:has(> .card-reference-mark)::before { content: none; }
+:root[data-theme] .board-card-wrap > .task-card > .card-reference-mark {
+  align-self: flex-start; min-height: 20px; margin: 0 36px 8px 0; color: var(--text); overflow-wrap: anywhere;
+  flex-wrap: wrap; row-gap: 0;
+}
+.task-card > .card-reference-mark > svg { flex: none; }
+:root[data-theme] .board-card-wrap.is-selecting > .task-card > .card-reference-mark { margin-left: 24px; }
+:root[data-theme] .board-card-wrap > .task-card[data-folded] { min-height: 0; padding-top: 10px; }
+:root[data-theme] .board-card-wrap > .task-card[data-folded] > .card-reference-mark { margin-bottom: 4px; }
+:root[data-theme] .board-card-wrap > .task-card[data-folded] > strong {
+  display: block; min-width: 0; max-width: 100%; text-overflow: ellipsis; white-space: nowrap;
+}
+.reference-fold {
+  position: absolute; z-index: 1; top: 6px; right: 4px; display: grid; place-items: center;
+  width: 32px; height: 32px; padding: 0; background: transparent; color: var(--text);
+  border: 0; border-radius: 4px; cursor: pointer; transition: background-color 140ms ease-out;
+}
+.board-card-wrap:has(> .card-quick-trigger) > .reference-fold { right: 36px; }
+.reference-fold[aria-expanded=true] svg { transform: rotate(90deg); }
+.reference-fold:hover { background: var(--surface-3); }
+.reference-fold:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.reference-fold:active { transform: scale(.97); }
+:root[data-motion='reduced'] .reference-fold:active { transform: none; }
+.board-drag-preview .reference-fold { display: none; }
+@media (max-width: 650px), (pointer: coarse) {
+  .board-card-wrap > .reference-fold { top: 0; right: 0; width: 44px; height: 44px; }
+  .board-card-wrap:has(> .card-quick-trigger) > .reference-fold { right: 44px; }
+  :root[data-theme] .board-card-wrap:has(> .reference-fold) > .card-quick-trigger { top: 0; right: 0; width: 44px; height: 44px; }
+  :root[data-theme] .board-card-wrap:has(> .reference-fold) > .task-card > .card-reference-mark { margin-right: 56px; min-height: 28px; }
+  :root[data-theme] .remote-team-board .board-card-wrap:has(> .reference-fold) > .task-card > .card-reference-mark { margin-right: 36px; }
+  :root[data-theme] .remote-team-board .board-card-wrap:has(> .card-quick-trigger) > .task-card > .card-reference-mark {
+    margin-inline: -4px 44px; column-gap: 3px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reference-fold { transition: none; }
+  .reference-fold:active { transform: none; }
+}

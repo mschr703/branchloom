@@ -144,6 +144,7 @@ import { CardReleaseStrip, CardWaitsDialog, CardWaitsField, CardWaitsLine } from
 import { shownWaitStage } from '../card-waits';
 import { useTeamCardWaits } from '../team-card-waits';
 import { teamReferenceId, TeamReferenceMark, TeamReferenceNotice, TeamReferences, useTeamCardReferences } from './TeamCardReferences';
+import { ReferenceFace } from './ReferenceFace';
 import { TeamRunKnowledge } from './TeamRunKnowledge';
 import type { ReferenceChoice } from '../../shared/card-reference';
 import { TeamJointResults } from './TeamJointResults';
@@ -1122,6 +1123,8 @@ function MemberBoard({ onPlanWithManager, language = 'de', workspaceId, projectI
           const canReorder = canSwap(card);
           return <ReviewTarget card={card} key={card.id}>{review => <div {...review.target} className={`board-card-wrap${drag.draggingCardId === card.id ? ' is-drag-origin' : ''}`} data-card-id={card.id}>
             {selection.checkbox(card)}
+            <ReferenceFace scope={references.ids.has(card.id) ? viewPreferenceId : null} storage={boardPreferenceStorage}
+              card={card} language={language} reviewing={!!review.check}>{folded =>
             <button type="button" id={`board-card-${card.id}`} className={`task-card${report === 'running' ? ' is-running' : ''}`}
               draggable={canMove} aria-keyshortcuts={canMove ? ariaShortcut('moveCard') : undefined} onKeyDown={e => onKeyDown(e, card)}
               onDragStart={e => drag.beginCardDrag(e, card)} onDragEnd={drag.finishCardDrag}
@@ -1129,12 +1132,14 @@ function MemberBoard({ onPlanWithManager, language = 'de', workspaceId, projectI
               onPointerUp={e => void drag.endTouchCardDrag(e, card)} onPointerCancel={e => drag.cancelTouchCardDrag(e, card)}
               onLostPointerCapture={e => drag.cancelTouchCardDrag(e, card)}
               data-priority={card.priority} data-run-state={report} aria-label={t('openCard', card.title, column.name)}
-              aria-describedby={describedBy || undefined} aria-pressed={selectedId === card.id} onClick={() => { if (drag.cardClickAllowed(card.id)) selectCard(card.id); }} {...review.button}>
+              data-folded={folded || undefined} aria-describedby={folded ? teamReferenceId(card.id) : describedBy || undefined} aria-pressed={selectedId === card.id} onClick={() => { if (drag.cardClickAllowed(card.id)) selectCard(card.id); }} {...review.button}>
               {review.check}
               <TeamReferenceMark cardId={card.id} />
+              {folded ? <strong title={shownText(language, card.title)}>{shownText(language, card.title)}</strong> : <>
               {shown && <CardWaitsLine language={language} snapshot={waits!.snapshot} card={shown} />}
               <SharedCardSummary language={language} card={card} ended={lastRuns.get(card.id)} members={members} memberId={ownMemberId} observedAt={board.observedAt} people={people} offline={offline} />
-            </button>
+              </>}
+            </button>}</ReferenceFace>
             <ReviewMarks id={card.id} />
             {editable && !selection.selecting && !moving && !positions.busy &&
               <TeamCardActions key={JSON.stringify([card.revision, previous?.id, next?.id])}

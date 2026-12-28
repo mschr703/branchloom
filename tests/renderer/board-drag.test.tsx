@@ -97,7 +97,8 @@ describe('board card drag feedback', () => {
     }
   });
 
-  it('lifts a visual copy, marks the destination, and moves the real card only on drop', async () => {
+  it.each([false, true])('lifts a visual copy, marks the destination, and moves the real card only on drop (folded reference %s)', async folded => {
+    const current = folded ? { ...snapshot, references: ['card'] } : snapshot;
     const moveCard = vi.fn().mockResolvedValue({ ...snapshot.cards[0], columnId: 'review' });
     const animate = vi.fn();
     const originalAnimate = Object.getOwnPropertyDescriptor(Element.prototype, 'animate');
@@ -116,13 +117,15 @@ describe('board card drag feedback', () => {
       dropEffect: '',
     };
     try {
-      await act(async () => root.render(<BoardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} />));
+      await act(async () => root.render(<BoardView snapshot={current} mutate={async <T,>(action: () => Promise<T>) => action()} />));
+      if (folded) await act(async () => host.querySelector<HTMLButtonElement>('.reference-fold')!.click());
       const card = host.querySelector<HTMLButtonElement>('#board-card-card')!;
       const destination = host.querySelector<HTMLElement>('[data-column-id="review"]')!;
       await act(async () => { card.dispatchEvent(dragEvent('dragstart', transfer)); });
       expect(transfer.setData).toHaveBeenCalledWith('text/card-id', 'card');
       expect(transfer.setDragImage).toHaveBeenCalledOnce();
       expect(document.querySelector('.board-drag-preview[aria-hidden="true"]')).not.toBeNull();
+      if (folded) expect(document.querySelector('.board-drag-preview .task-card[data-folded]')).not.toBeNull();
       expect(host.querySelector('.is-drag-origin')).not.toBeNull();
       expect(moveCard).not.toHaveBeenCalled();
 
@@ -135,7 +138,11 @@ describe('board card drag feedback', () => {
       expect(moveCard).toHaveBeenCalledWith({ id: 'card', columnId: 'review' });
       expect(document.querySelector('.board-drag-preview')).toBeNull();
       expect(destination.classList.contains('is-drop-target')).toBe(false);
-      await act(async () => root.render(<BoardView snapshot={{ ...snapshot, cards: [{ ...snapshot.cards[0]!, columnId: 'review' }] }} mutate={async <T,>(action: () => Promise<T>) => action()} />));
+      await act(async () => root.render(<BoardView snapshot={{ ...current, cards: [{ ...snapshot.cards[0]!, columnId: 'review' }] }} mutate={async <T,>(action: () => Promise<T>) => action()} />));
+      if (folded) {
+        expect(destination.querySelector('.task-card[data-folded]')).not.toBeNull();
+        await act(async () => host.querySelector<HTMLButtonElement>('.reference-fold')!.click());
+      }
       expect(animate).toHaveBeenCalledOnce();
       expect(animate.mock.calls[0]?.[1]).toMatchObject({ duration: 390 });
     } finally {

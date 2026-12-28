@@ -5,10 +5,13 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { saveBoardLayout } from '../../src/renderer/board-view-preference';
 import { filterBoardCards } from '../../src/renderer/board-filters';
 import { BoardView } from '../../src/renderer/components/BoardView';
+import { setReduceMotion } from '../../src/renderer/motion';
 import { CardReferenceNotice } from '../../src/renderer/components/CardReference';
 import type { ReferencePreview, ReferenceRequest } from '../../src/shared/card-reference';
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
 import { filterChoice } from './filter-choice';
+
+vi.mock('../../src/renderer/components/CardPanel', () => ({ CardPanel: ({ card }: { card: Card }) => <div className="card-drawer">{card.title}</div> }));
 
 const stamp = '2026-01-01T00:00:00.000Z';
 const card = (id: string, title: string, position: number): Card => ({ id, projectId: 'p', columnId: 'todo', title, description: '',
@@ -66,6 +69,92 @@ async function board(initial = base, layout: 'kanban' | 'table' = 'kanban', owne
 }
 
 describe('turning cards into references on the board', () => {
+  it('folds one reference, keeps its menu, title and focus, and remembers only the local view', async () => {
+    const title = 'Kassenplan'.repeat(14);
+    const snapshot = { ...base, references: ['map', 'coin'], cards: base.cards.map(item => item.id === 'map'
+      ? { ...item, title, description: 'Private description', priority: 'high' as const } : item) };
+    const f = await board(snapshot);
+    const item = (id: string) => f.host.querySelector<HTMLElement>('.board-card-wrap[data-card-id="' + id + '"]')!;
+    const toggle = (id: string) => item(id).querySelector<HTMLButtonElement>('.reference-fold');
+    const face = () => item('map').querySelector<HTMLButtonElement>('.task-card')!;
+    const button = toggle('map')!;
+    expect(toggle('shop')).toBeNull();
+    expect(button.parentElement).toBe(face().parentElement);
+    expect(button.getAttribute('aria-controls')).toBe(face().id);
+    expect(button.getAttribute('aria-label')).toContain('einklappen');
+    expect(face().firstElementChild?.classList.contains('card-reference-mark')).toBe(true);
+    const body = item('map').closest<HTMLElement>('.column-body')!;
+    body.scrollTop = 42;
+    await act(async () => button.click());
+    expect(document.activeElement).toBe(button);
+    expect(body.scrollTop).toBe(42);
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(button.getAttribute('aria-label')).toContain('aufklappen');
+    expect(toggle('coin')?.getAttribute('aria-expanded')).toBe('true');
+    expect(face().getAttribute('data-priority')).toBe('high');
+    expect(face().getAttribute('aria-describedby')).toBe(item('map').querySelector('.card-reference-mark')!.id);
+    expect(face().querySelector('strong')?.title).toBe(title);
+    expect(face().querySelector('.task-card-description')).toBeNull();
+    expect(f.host.querySelector('.card-drawer')).toBeNull();
+    expect([...body.querySelectorAll<HTMLElement>('[data-card-id]')].map(node => node.dataset.cardId)).toEqual(['coin', 'map', 'shop']);
+    await f.menu(1);
+    expect(f.button('Wieder zur Aufgabe machen …')).toBeDefined();
+    await f.menu(1);
+    await f.render({ ...snapshot, project: { ...base.project, id: 'other' } });
+    expect(toggle('map')?.getAttribute('aria-expanded')).toBe('true');
+    await f.render(snapshot);
+    expect(toggle('map')?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => toggle('map')!.click());
+    expect(face().querySelector('.task-card-description')?.textContent).toBe('Private description');
+    expect(f.changes()).toEqual([]);
+    await f.render({ ...snapshot, references: [] });
+    expect(toggle('map')).toBeNull();
+    expect(face().querySelector('.task-card-description')).not.toBeNull();
+  });
+
+  it('opens the move dialog with the keyboard on a folded reference and returns focus to the card', async () => {
+    const f = await board({ ...base, references: ['map'], columns: [...base.columns, { ...base.columns[0]!, id: 'next', name: 'Next', position: 1 }] });
+    const face = f.host.querySelector<HTMLButtonElement>('#board-card-map')!;
+    await act(async () => f.host.querySelector<HTMLButtonElement>('.reference-fold')!.click());
+    expect(face.draggable).toBe(true);
+    await act(async () => { face.focus(); face.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true })); });
+    const select = document.querySelector<HTMLSelectElement>('#board-destination-map')!;
+    expect(select).not.toBeNull();
+    expect(document.activeElement).toBe(select);
+    await act(async () => { select.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    await vi.waitFor(() => expect(document.activeElement === face).toBe(true));
+    expect(face.dataset.folded).toBe('true');
+    await act(async () => face.querySelector('strong')!.click());
+    expect(f.host.querySelector('.card-drawer')?.textContent).toBe('Map');
+    expect(f.changes()).toEqual([]);
+  });
+
+  it('respects reduced motion and a folded reference through narrow and wide columns', async () => {
+    const f = await board({ ...base, references: ['map'] });
+    const face = f.host.querySelector<HTMLButtonElement>('#board-card-map')!;
+    const toggle = f.host.querySelector<HTMLButtonElement>('.reference-fold')!;
+    const handle = face.closest('.board-column')!.querySelector<HTMLElement>('.size-handle.is-right')!;
+    const resize = (key: string) => act(async () => { handle.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); });
+    const animate = vi.fn(() => ({ cancel: vi.fn() }));
+    Object.defineProperty(face, 'animate', { value: animate });
+    vi.spyOn(face, 'getBoundingClientRect').mockImplementation(() => ({ height: face.dataset.folded ? 60 : 122 } as DOMRect));
+    try {
+      setReduceMotion(true);
+      await act(async () => toggle.click());
+      expect(animate).not.toHaveBeenCalled();
+      for (const [key, width] of [['Home', '200'], ['End', '720']] as const) {
+        await resize(key);
+        expect(handle.getAttribute('aria-valuenow')).toBe(width);
+        expect(face.dataset.folded).toBe('true');
+        expect(toggle.isConnected).toBe(true);
+      }
+      setReduceMotion(false);
+      await act(async () => toggle.click());
+      expect(animate).toHaveBeenCalledWith([expect.objectContaining({ height: '60px' }), expect.objectContaining({ height: '122px' })],
+        expect.objectContaining({ duration: 140 }));
+    } finally { setReduceMotion(false); await resize('Delete'); }
+  });
+
   it.each(['kanban', 'table'] as const)('names the consequences first and saves only after confirmation in %s', async layout => {
     const f = await board(base, layout);
     f.setRows([row('coin', { waiting: [{ id: 'shop', title: 'Shop' }], runs: 2 })]);
