@@ -689,6 +689,7 @@ export interface StudioAPI {
   previewProjectPackage(): Promise<ProjectPackagePreview | null>;
   importProjectPackage(input: { fingerprint: string; name: string; path: string }): Promise<Project>;
   snapshot(projectId: string): Promise<ProjectSnapshot>;
+  codexReserve(input?: import('./usage-reserve').ReserveChoice): Promise<import('./usage-reserve').ReserveDetails>;
   usageSessions(input: { projectId: string; since: string }): Promise<UsageSessionPage>;
   projectChangelog(input: { projectId: string; period: ChangelogPeriod; scope?: ChangelogScope }): Promise<ProjectChangelog>;
   setChangelogReversalIntent(input: import('./changelog').ChangelogReversalDecision): Promise<import('./changelog').ChangelogReversal>;

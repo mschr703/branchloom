@@ -1,3 +1,4 @@
+import { checkCodexReserve, ReserveError } from './usage-reserve';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -52,6 +53,7 @@ export function isolatedReviewerLauncher(env = environment()) {
 export function launchIsolatedCodexReview(agent: AgentPreset, cwd: string, prompt: string, mode: 'image' | 'text',
   effort?: DeviceManagerEffort | null, images: string[] = mode === 'image' ? ['capture.png'] : []): CodexPipeProcess {
   const env = environment();
+  checkCodexReserve('codex');
   const launcher = isolatedReviewerLauncher(env);
   if (!isVisualReviewer(agent) || !launcher) throw new Error('Codex CLI nicht verfügbar.');
   const args = [...launcher.prefixArgs, '--no-daemon', '-a', 'never', 'exec', '--ignore-user-config', '--ignore-rules',
@@ -171,7 +173,7 @@ export async function runVisualReview({ agent, png, width, height, signal, langu
         'Antworte als JSON mit observation (max. 500 Zeichen) und question (eine offene Designfrage bis 240 Zeichen oder null).',
       ].join(' ');
       child = launchIsolatedCodexReview(agent, cwd, prompt, 'image');
-    } catch { throw new Error(failure); }
+    } catch (reason) { if (reason instanceof ReserveError) throw reason; throw new Error(failure); }
     return await readReview(child, signal, cwd, agent);
   } finally {
     try { if (cwd) removeFolder(cwd); }

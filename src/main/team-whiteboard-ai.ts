@@ -1,3 +1,4 @@
+import { ReserveError } from './usage-reserve';
 import { createHash } from 'node:crypto';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX, type TeamWhiteboardAiInput, type TeamWhiteboardAiReply,
   type TeamWhiteboardAiSource, type ShareTeamWhiteboardAiInput } from '../shared/team-whiteboard-ai';
@@ -49,7 +50,7 @@ export async function askAgent(profile: ReturnType<typeof workflowProfile> | Awa
     return await runIsolatedTextReview(profile.agent, AbortSignal.timeout(limit), answerSchema, prompt,
       value => value, undefined, undefined, profile.effort, limit);
   } catch (error) {
-    if (error instanceof Error && claudeCause(error.message)) throw error;
+    if (error instanceof ReserveError || error instanceof Error && claudeCause(error.message)) throw error;
     throw new Error('Der Agent konnte nicht antworten. Prüfe CLI, Anmeldung und Workflow-Modell.');
   }
 }

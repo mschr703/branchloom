@@ -1,3 +1,4 @@
+import { ReserveError } from './usage-reserve';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -362,7 +363,7 @@ export async function runIsolatedTextReview<T>(agent: DeviceManagerInput['agent'
       }
       child = images.length ? launchIsolatedCodexReview(agent, cwd, prompt, 'text', effort, images.map(image => image.name))
         : effort ? launchIsolatedCodexReview(agent, cwd, prompt, 'text', effort) : launchIsolatedCodexReview(agent, cwd, prompt, 'text');
-    } catch { throw new Error(failure); }
+    } catch (reason) { if (reason instanceof ReserveError) throw reason; throw new Error(failure); }
     const call = beginModelCall(agent);
     let tokens: CodexTokenUsage | null = null;
     try {

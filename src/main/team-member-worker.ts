@@ -1,3 +1,4 @@
+import { checkCodexReserve } from './usage-reserve';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, relative } from 'node:path';
@@ -474,6 +475,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   if (receive && (input.correction || input.follow || !input.checkoutSession || !input.supplements ||
     !input.remote.teamRunSupplementWorker || !agent || !isVisualReviewer(agent)))
     throw Error('Nachträge benötigen ein bestätigtes Codex-Standardprofil und einen manuellen Start.');
+  if (!input.correction) checkCodexReserve(agent?.kind);
   const launcher = agent && !input.correction ? resolveAgentLauncher(agent.command) : null;
   if (!input.correction && !launcher) throw new Error('The selected local agent CLI is unavailable.');
   if (agent?.kind === 'custom' && !agent.args.some((arg) => arg.includes('{prompt}'))) {
@@ -737,6 +739,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         }
         // The bridge to the team adds to the line, so the whole of it is only known here.
         if (args && launcher && !startError && commandLineSurplus(launcher.executable, args)) startError = AGREEMENT_TOO_LONG;
+        if (args && launcher && !startError) checkCodexReserve(agent?.kind);
         if (args && !startError) emit('state', 'Local agent starting in an isolated worktree.');
         if (args && !startError && run.designProofRevision && !input.readOnly && !localSignal.aborted) {
           try {

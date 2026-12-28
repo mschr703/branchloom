@@ -16,6 +16,7 @@ import { recordUnstartedSession, rejectedBeforeLaunch } from './local-launch-obs
 import { existsSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { checkCodexReserve } from './usage-reserve';
 import { codexPackagedArgs, resolveAgentLauncher, type AgentLauncher } from './agent-launcher';
 import { agentProbeEnvironment, cardAgentEnvironment } from './agent-run-environment';
 import { localPrograms } from './agent-availability';
@@ -453,6 +454,7 @@ export class SessionRunner {
     if (!agentId) throw new Error('Choose an agent for this card or column');
     const agent = this.store.agent(agentId);
     if (!agent.enabled) throw new Error(`${agent.name} is disabled`);
+    checkCodexReserve(agent.kind);
     if (input.readOnly && (agent.kind !== 'codex' || input.mode !== 'one-shot' || input.useWorktree !== true || !input.review))
       throw new Error('Independent review requires an explicit one-shot Codex prompt in a card worktree.');
     // The independent review has its own, equally narrow rights.
@@ -667,6 +669,7 @@ export class SessionRunner {
     if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
     const project = this.store.project(card.projectId);
     const agent = this.store.agent(previous.agentId);
+    checkCodexReserve(agent.kind);
     if (agent.kind !== 'codex' || !agent.enabled) throw new Error('Fortsetzen wird derzeit nur für einen aktivierten Codex-Agenten unterstützt.');
     if (this.store.latestSession(card.id)?.state === 'running') throw new Error('Auf dieser Karte läuft bereits ein Agent.');
     if (this.store.projectQueue(project.id).state === 'running') throw new Error('Die Projektwarteschlange zuerst pausieren, bevor ein Codex-Gespräch manuell fortgesetzt wird.');

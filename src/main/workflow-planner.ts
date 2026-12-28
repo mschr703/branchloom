@@ -1,3 +1,4 @@
+import { checkCodexReserve } from './usage-reserve';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -28,6 +29,7 @@ export type PlannerExecutor = (invocation: PlannerInvocation) => Promise<void>;
 /** No shell, no inherited project MCP configuration, and a hard timeout. The answer comes in a file, events are only read for their token count. */
 export const executePlanner: PlannerExecutor = (invocation) => invocation.claude
   ? adviseWithClaude(invocation, answerTime(invocation.patient || invocation.claude.patient ? 'xhigh' : null)) : new Promise<void>((resolve, reject) => {
+  checkCodexReserve('codex');
   const call = beginModelCall(invocation.profile, invocation.topicCardId);
   const events = new CodexJsonlOutput();
   const child = spawn(invocation.executable, invocation.args.flatMap(arg => arg === 'exec' ? [arg, '--json'] : [arg]), {

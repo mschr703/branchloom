@@ -1,3 +1,4 @@
+import { checkCodexReserve } from './usage-reserve';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -42,6 +43,7 @@ export const executePictures: PictureExecutor = ({ executable, args, cwd, env, s
     if (typeof message === 'string') trouble = message;
     return '';
   });
+  checkCodexReserve('codex');
   const call = beginModelCall(profile), child = new CodexPipeProcess(executable, args, { cwd, env, stdin });
   const finish = (well: boolean) => {
     if (over) return;

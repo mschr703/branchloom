@@ -421,6 +421,7 @@ const studio: StudioAPI = {
   previewProjectPackage: () => invoke('previewProjectPackage'),
   importProjectPackage: (input) => invoke('importProjectPackage', input),
   snapshot: (projectId) => invoke('snapshot', projectId),
+  codexReserve: (input) => invoke('codexReserve', input),
   usageSessions: (input) => invoke('usageSessions', input),
   projectChangelog: (input) => invoke('projectChangelog', input),
   setChangelogReversalIntent: (input) => invoke('setChangelogReversalIntent', input),

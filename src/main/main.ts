@@ -127,6 +127,7 @@ import { TeamRemoteClient } from './team-remote-client';
 import { TeamPlanTransfer } from './team-plan-transfer';
 import { localMemberWorktreePath, TeamMemberDevice } from './team-member-device';
 import { setUpProviders, TeamProviderReporter } from './team-provider-reporter';
+import { DeviceReserve } from './usage-reserve';
 import { ownCodexUsage } from './codex-usage-level';
 import { RunSupplementChannels } from './team-run-supplement-channel';
 import { checkSupplementAction, supplementDenied } from '../shared/team-run-supplement';
@@ -539,6 +540,8 @@ function boardChanged(db: StudioStore, projectId: string, cardIds: readonly stri
 
 function installIpc(): void {
   const db = mustStore();
+  const reserve = new DeviceReserve(db.db);
+  app.once('before-quit', () => reserve.dispose());
   const visualChecks = new VisualCheckService(db);
   const designDelivery = new CardCheckDeliveryService(db, visualChecks, sessionId =>
     runner?.hasLiveProcess(sessionId) === true && agentCardMetadataBridge?.hasDesignGrant(sessionId) === true);
@@ -816,6 +819,7 @@ function installIpc(): void {
       return updateActivity.invoke(name, args[0], () => withModelCalls(db.db, name, args[0], () => (handler as (...values: unknown[]) => unknown)(...args)));
     });
   };
+  bind('codexReserve', (input?: Parameters<StudioAPI['codexReserve']>[0]) => reserve.details(input));
   questionOpen = answerQuestions(() => window);
   bind('releaseUpdateState', () => releaseUpdater.snapshot());
   bind('hostedTeamProject', (projectId: string) => teamLocalService!.hostedProject(projectId));
