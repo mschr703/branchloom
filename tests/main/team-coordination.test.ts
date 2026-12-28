@@ -1,5 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, expect, it } from 'vitest';
+import { changeDecisionTopic, decisionTopics, rulesFor } from '../../src/main/team-decision-topics';
+import { bindManagerRun } from '../../src/main/team-manager-results';
+import { teamManagerCoordination } from '../../src/main/team-manager-coordination';
+import { checkedManagerOverview } from '../../src/main/team-manager-response';
+import { readConflict } from '../../src/main/team-conflict';
+import { readDecisionPost } from '../../src/shared/team-decision';
+import { recommendation } from '../../src/shared/team-conflict';
+import { exchangeManagerDecisions, managerDecisionStale } from '../../src/main/manager-run-decisions';
+import { recordSessionStartPackage } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 import { coordinationForCard, installTeamCoordination, postLocalCoordination, postTeamCoordination,
   readLocalCoordination, readTeamRunCoordination, recordTeamCoordinationLaunch, saveTeamCoordination, teamCoordination,
@@ -422,4 +431,192 @@ it('keeps restored unsafe content out of the team projection and blocks its use 
   expect(read().stale).toBe(true);
   expect(JSON.stringify(read())).not.toContain('hidden');
   expect(() => readTeamRunCoordination(store, worker)).toThrow(/changed/);
+});
+
+function alternatives(plan = 'keep', area?: string, remote = false) {
+  const f = fixture();
+  const { a, b, owner, projectId, db } = f;
+  const scope = { credential: owner.credential, projectId };
+  if (area) db.prepare('UPDATE cards SET planning_area=? WHERE id=?').run(area, a.id);
+  const group = saveTeamCoordination(store, { ...f.create, agreement: 'Keep the lake platform.',
+    expectedCards: { [a.id]: area ? 1 : 0, [b.id]: 0 }, expectedMessages: 0,
+    check: { kind: 'join-point', mappingCardId: a.id, recordsCardId: b.id, mappingFile: 'station.json', recordsFile: 'track.json',
+      point: { unit: 'stud', x: 2, y: 1, z: 0, heading: 90, width: 4, height: 7 } } }).group!;
+  const start = (cardId: string) => {
+    const runId = f.local(cardId).id;
+    recordSessionStartPackage(store, runId, { characters: 10, parts: [{ id: 'title', characters: 10 }], left: [] });
+    recordTeamCoordinationLaunch(store, cardId, runId, group);
+    return { ...f.target, groupId: group.id, revision: group.revision, cardId, runId };
+  };
+  const worker = remote ? f.member() : undefined;
+  if (worker) {
+    db.prepare("INSERT INTO team_project_agent_bases(project_id,kind,base_commit,revision) VALUES (?,'commit',?,1)").run(projectId, 'a'.repeat(40));
+    db.prepare('UPDATE team_member_runs SET base_revision=1 WHERE id=?').run(worker.runId);
+    db.prepare('INSERT INTO team_member_start_scopes(run_id,role_revision,group_id,group_revision) VALUES (?,0,?,1)').run(worker.runId, group.id);
+    bindManagerRun(db, group, 'member', worker.runId, a.id);
+  }
+  const first = worker ?? start(a.id), second = start(b.id);
+  const request = { ...first, mutationId: randomUUID(), kind: 'question' as const,
+    text: 'CHOICE ' + plan + '\nPreserve the lake view\nExtend the bridge\nCheck the new curve' };
+  const opening = (worker ? postTeamCoordination(store, { ...request, ...worker }).group! : postLocalCoordination(store, request)).messages[0]!;
+  const reply = { ...second, mutationId: randomUUID(), kind: 'answer' as const, replyTo: opening.id,
+    text: 'COUNTER change\nKeep the original radius\nMove the station\nThe platform leaves the lake' };
+  const latest = () => readConflict(db, projectId, group.id, rulesFor(db, projectId))?.conflict;
+  const assign = (topic: string, ids = [owner.owner.id], previous: string | null = null) =>
+    changeDecisionTopic(db, scope, { kind: 'assign', topic, previous, members: ids.map(id => ({ id, roleRevision: 0 })) }).id;
+  const ask = (rule: string, otherRule = rule) => ({ kind: 'ask', topic: 'Station', rule, question: 'Where should the approach go?',
+    options: ['Extend the bridge', 'Move the station'], previous: null,
+    conflict: { groupId: group.id, stamp: latest()!.stamp, otherTopic: 'Bridge', otherRule } });
+  const answer = (id: string, option: 0 | 1, credential = owner.credential) =>
+    changeDecisionTopic(db, { projectId, credential }, { kind: 'answer', id, option });
+  return { ...f, group, scope, first, second, request, reply, latest, assign, ask, answer };
+}
+
+it('keeps a small in-plan correction on the agent channel without claiming a test or asking again', () => {
+  const f = alternatives();
+  postLocalCoordination(store, { ...f.reply, text: 'ACCEPT' });
+  expect(() => postLocalCoordination(store, { ...f.request, mutationId: randomUUID() })).toThrow();
+  expect(f.latest()).toBeUndefined();
+  expect(teamCoordinationBlocker(store, f.a.id, f.first.runId)).toMatch(/abgerufen/);
+  readLocalCoordination(store, f.first);
+  expect(teamCoordinationBlocker(store, f.a.id, f.first.runId)).toBeNull();
+  const result = teamManagerCoordination(store, f.owner.credential, f.projectId, false).groups[0]!;
+  expect(result.combinedTest).toBeUndefined();
+  expect(result.state).not.toBe('passed');
+  expect(decisionTopics(f.db, f.scope, []).questions).toEqual([]);
+});
+
+it('never accepts a plan change as a detail and holds only the affected pair without a deadline', () => {
+  const f = alternatives('change');
+  expect(() => postLocalCoordination(store, { ...f.reply, text: 'ACCEPT' })).toThrow();
+  expect(() => postLocalCoordination(store, { ...f.reply, text: 'COUNTER keep\nMissing details' })).toThrow();
+  postLocalCoordination(store, f.reply);
+  expect(postLocalCoordination(store, f.reply).messages).toHaveLength(2);
+  expect(recommendation(f.latest()!)).toBeNull();
+  for (const id of [f.a.id, f.b.id]) expect(teamCoordinationBlocker(store, id)).toMatch(/Entscheidung/);
+  expect(teamCoordinationBlocker(store, f.c.id)).toBeNull();
+  store.finishSession(f.first.runId, 'exited', 0);
+  expect(() => recordTeamCoordinationLaunch(store, f.a.id, f.local(f.a.id).id, f.group)).toThrow(/Entscheidung/);
+});
+
+it('requires matching responsibilities, links both cards and accepts a single winner on the same stand', () => {
+  const f = alternatives();
+  postLocalCoordination(store, f.reply);
+  const overview = teamManagerCoordination(store, f.owner.credential, f.projectId, false);
+  const comparison = checkedManagerOverview(overview, f.target).groups[0]!.conflict!;
+  expect(comparison).toEqual(f.latest());
+  expect(comparison.state).toBe('compare');
+  expect(recommendation(comparison)).toBe(0);
+  expect(JSON.stringify(comparison)).not.toContain('hidden');
+  expect(teamManagerCoordination(store, f.owner.credential, f.projectId, false, false, false, Date.now(), false, false)
+    .groups[0]!.conflict).toBeUndefined();
+  expect(teamManagerCoordination(store, f.owner.credential, f.projectId, false, false, false, Date.now(), false, true, false)
+    .groups[0]!.conflict).toBeUndefined();
+  const ids = [f.owner.owner.id, f.admin.member.id];
+  const rule = f.assign('Station', ids), other = f.assign('Bridge', [f.admin.member.id]);
+  expect(() => changeDecisionTopic(f.db, f.scope, f.ask(rule, other))).toThrow(/changed/);
+  const question = f.ask(rule, f.assign('Bridge', [...ids].reverse(), other));
+  expect(() => changeDecisionTopic(f.db, f.scope, { ...question, options: ['Move elsewhere', 'Move the station'] })).toThrow(/changed/);
+  const { id } = changeDecisionTopic(f.db, f.scope, question);
+  expect(() => changeDecisionTopic(f.db, f.scope, question)).toThrow(/changed/);
+  expect(() => f.answer(id, 1, f.editor.credential)).toThrow(/permitted/);
+  expect(decisionTopics(f.db, f.scope, []).questions).toHaveLength(1);
+  expect(decisionTopics(f.db, f.scope, []).questions[0]).not.toHaveProperty('pair');
+  expect(decisionTopics(f.db, f.scope, [], true).questions[0]?.pair).toEqual({ impacts: ['Check the new curve', 'The platform leaves the lake'], preferred: 0 });
+  const outcome = f.answer(id, 0).winner!;
+  expect(f.answer(id, 1, f.admin.credential).winner).toEqual(outcome);
+  expect(readDecisionPost(outcome.body)).toMatchObject({ kind: 'decided', what: expect.stringContaining('Extend the bridge'),
+    why: 'Preserve the lake view · Check the new curve', cards: [{ id: f.a.id.slice(0, 8) }, { id: f.b.id.slice(0, 8) }] });
+  expect(f.latest()?.state).toBe('decided');
+  expect(teamCoordinationBlocker(store, f.b.id)).toBeNull();
+  const receipts = [f.first, f.second].map(({ runId }) => {
+    expect(managerDecisionStale(store, runId)).toBe(true);
+    const delivery = exchangeManagerDecisions(store, runId, { decisions: 'read' }) as { receipt: string };
+    expect(delivery).toMatchObject({ status: 'changed', decisions: [
+      { via: 'direct', what: expect.stringContaining('Extend the bridge'), why: 'Preserve the lake view · Check the new curve' }] });
+    exchangeManagerDecisions(store, runId, { decisions: 'reply', receipt: delivery.receipt, outcome: 'considered' });
+    expect(managerDecisionStale(store, runId)).toBe(false);
+    return delivery.receipt;
+  });
+  expect(receipts[0]).not.toBe(receipts[1]);
+});
+
+it('requires a new comparison after a changed assignment or run, and a lead to revise a changed plan', () => {
+  const f = alternatives();
+  postLocalCoordination(store, f.reply);
+  const rule = f.assign('');
+  const question = f.ask(rule);
+  const original = changeDecisionTopic(f.db, f.scope, question);
+  const next = f.assign('Bridge');
+  expect(() => f.answer(original.id, 0)).toThrow(/changed/);
+  expect(f.latest()?.state).toBe('review');
+  expect(decisionTopics(f.db, f.scope, [], true).questions[0]?.pair).toBe('review');
+  store.finishSession(f.first.runId, 'exited', 0);
+  store.finishSession(f.second.runId, 'exited', 0);
+  const previous = { id: original.id, decision: null };
+  expect(() => changeDecisionTopic(f.db, f.scope, { ...question, previous, conflict: { ...question.conflict, otherRule: next } })).toThrow(/changed/);
+  const revised = changeDecisionTopic(f.db, f.scope, { ...f.ask(rule, next), previous });
+  expect(() => f.answer(original.id, 0)).toThrow(/changed/);
+  f.answer(revised.id, 1);
+  expect(f.latest()?.state).toBe('revise');
+  expect(teamCoordinationBlocker(store, f.b.id)).toMatch(/Entscheidung/);
+  expect(f.read().agreement).toBe(f.group.agreement);
+  saveTeamCoordination(store, { ...f.create, groupId: f.group.id, expectedRevision: 1, agreement: 'Move the station inland.' });
+  expect(f.latest()).toBeUndefined();
+  expect(teamCoordinationBlocker(store, f.b.id)).toBeNull();
+});
+
+it.each(['base', 'role'])('retires old shared proposals on a changed %s even if the earlier value returns', kind => {
+  const f = alternatives('keep', undefined, true);
+  postLocalCoordination(store, f.reply);
+  const original = changeDecisionTopic(f.db, f.scope, f.ask(f.assign('')));
+  expect(f.latest()?.state).toBe('open');
+  if (kind === 'base') {
+    const update = f.db.prepare('UPDATE team_project_agent_bases SET base_commit=?,revision=revision+1 WHERE project_id=?');
+    update.run('b'.repeat(40), f.projectId);
+    update.run('a'.repeat(40), f.projectId);
+  } else f.db.prepare('UPDATE team_members SET role_revision=role_revision+2 WHERE id=?').run(f.editor.member.id);
+  expect(f.latest()).toBeUndefined();
+  expect(f.read().stale).toBe(true);
+  expect(() => f.answer(original.id, 0)).toThrow(/changed/);
+});
+
+it('rechecks a newly assigned planning area before the previous delegate can answer', () => {
+  const f = alternatives('keep', 'Railway');
+  postLocalCoordination(store, f.reply);
+  const rule = f.assign('');
+  const original = changeDecisionTopic(f.db, f.scope, f.ask(rule));
+  const other = f.assign('Railway', [f.admin.member.id]);
+  expect(f.latest()).toMatchObject({ state: 'review', topics: ['Railway', 'Bridge'] });
+  expect(() => f.answer(original.id, 0)).toThrow(/changed/);
+  const bridge = f.assign('Bridge', [f.admin.member.id]);
+  const revised = changeDecisionTopic(f.db, f.scope, { ...f.ask(other, bridge), topic: 'Railway',
+    previous: { id: original.id, decision: null } });
+  expect(f.answer(revised.id, 0, f.admin.credential).winner).toBeDefined();
+});
+
+it('hides an outdated proposal before the other card can answer it', () => {
+  const f = alternatives();
+  store.finishSession(f.first.runId, 'exited', 0);
+  recordTeamCoordinationLaunch(store, f.a.id, f.local(f.a.id).id, f.group);
+  expect(() => postLocalCoordination(store, f.reply)).toThrow();
+  expect(f.latest()).toBeUndefined();
+  expect(f.read().stale).toBe(true);
+  expect(JSON.stringify(f.read())).not.toContain('lake view');
+});
+
+it('withdraws both proposals after losing access and lets the lead replace the stale agreement', () => {
+  const f = alternatives();
+  postLocalCoordination(store, f.reply);
+  f.db.prepare('INSERT INTO run_reference_access (run_id,member,source_id,withdrawn) VALUES (?,0,?,1)').run(f.second.runId, randomUUID());
+  expect(f.read().stale).toBe(true);
+  expect(JSON.stringify(f.read())).not.toMatch(/lake view|original radius/);
+  expect(f.latest()).toBeUndefined();
+  const status = teamManagerCoordination(store, f.owner.credential, f.projectId, false).groups[0]!;
+  expect(status.state).toBe('blocked');
+  expect(status.detail).toContain('Absprache');
+  store.finishSession(f.first.runId, 'exited', 0);
+  store.finishSession(f.second.runId, 'exited', 0);
+  saveTeamCoordination(store, { ...f.create, groupId: f.group.id, expectedRevision: 1 });
+  expect(teamCoordinationBlocker(store, f.b.id)).toBeNull();
 });

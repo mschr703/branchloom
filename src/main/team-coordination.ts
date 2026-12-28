@@ -1,3 +1,4 @@
+import { conflictBlocks, hideLostExchange, pairExchange } from './team-conflict';
 import { occupiedSessions, pendingExits } from './local-session-occupancy';
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
@@ -312,6 +313,7 @@ export function coordinationForCard(store: StudioStore, cardId: string): TeamCoo
     try { return checkedCoordinationText(text, limit); }
     catch { stale = true; return '[Inhalt ausgeblendet]'; }
   };
+  if (hideLostExchange(store.db, group.id, group.revision, messages)) stale = true;
   const agreement = projectText(group.agreement, TEAM_AGREEMENT_LIMIT);
   for (const message of messages) message.text = projectText(message.text, TEAM_MESSAGE_LIMIT);
   const check = readManagerCheck(store.db, group.id, group.revision, cards.map((card) => card.id));
@@ -332,6 +334,7 @@ export function recordTeamCoordinationLaunch(store: StudioStore, cardId: string,
     if (current?.stale || current?.id !== group?.id || current?.revision !== group?.revision)
       throw new Error('Die Team-Absprache hat sich geändert. Bitte vor dem Start erneut prüfen.');
     if (!current) return;
+    if (!readOnly && conflictBlocks(store.db, cardId)) throw Error('Klärt zuerst die gemeinsame Entscheidung für diese Karten.');
     const running = store.db.prepare(`SELECT 1 FROM sessions s JOIN cards c ON c.id = s.card_id AND c.project_id = s.project_id
       WHERE s.id = ? AND s.card_id = ? AND s.state = 'running' AND s.ended_at IS NULL`).get(sessionId, cardId);
     if (!running) throw new Error('Der Kartenlauf für die Team-Absprache ist nicht aktiv.');
@@ -356,6 +359,7 @@ export function teamCoordinationBlocker(store: StudioStore, cardId: string, sess
         return 'Die Team-Absprache hat sich seit dem Start dieses Laufs geändert. Bitte das Ergebnis prüfen.';
     }
     if (!group) return null;
+    if (conflictBlocks(store.db, cardId)) return 'Klärt zuerst die gemeinsame Entscheidung für diese Karten.';
     if (openQuestions(group.messages).length) return 'In der Team-Absprache sind noch Fragen offen.';
     if (sessionId) {
       const asked = questionsFromRun(group, sessionId, cardId);
@@ -494,6 +498,7 @@ function append(store: StudioStore, input: LocalPost, origin: 'member' | 'local'
     throw new Error('Team coordination message limit reached.');
   const message: TeamCoordinationMessage = { id: randomUUID(), cardId: input.cardId, runId, kind, replyTo: replyTo ?? null,
     text, createdAt: new Date().toISOString(), ...(kind === 'answer' ? { fetchedAt: null } : {}) };
+  pairExchange(store.db, group, message);
   store.db.prepare(`INSERT INTO team_coordination_messages
     (id, group_id, revision, mutation_id, card_id, run_id, origin, kind, reply_to, text, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(message.id, groupId, revision, mutationId, input.cardId, runId,

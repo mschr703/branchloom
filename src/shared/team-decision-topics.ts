@@ -1,3 +1,4 @@
+import { validStamp, type ConflictRequest } from './team-conflict';
 import { validManagerId as uuid } from './team-manager-check-validation';
 import { MAX_DISCUSSION_DECISIONS, type TeamProjectMessage } from './team-project-discussion';
 import { readDecisionPost } from './team-decision';
@@ -9,11 +10,13 @@ export interface DecisionQuestion {
   id: string; topic: string; rule: string; question: string; options: [string, string];
   /** A question may be reopened while the previous decision still holds. */
   decision: string | null; replaces: string | null;
+  /** Present only for questions tied to the same agreement and both assignments. */
+  pair?: 'review' | 'decided' | { impacts: [string, string]; preferred: 0 | 1 | null };
 }
 export interface DecisionTopics { rules: DecisionRule[]; questions: DecisionQuestion[]; bound: string[] }
 export type DecisionTopicChange =
   | { kind: 'assign'; topic: string; previous: string | null; members: { id: string; roleRevision: number }[] }
-  | { kind: 'ask'; topic: string; rule: string; question: string; options: [string, string];
+  | { kind: 'ask'; conflict?: ConflictRequest; topic: string; rule: string; question: string; options: [string, string];
       previous: { id: string; decision: string | null } | null }
   | { kind: 'answer'; id: string; option: 0 | 1 };
 
@@ -44,8 +47,23 @@ export function validTopicChange(input: unknown): input is DecisionTopicChange {
     return subject(input.topic) && optionalId(input.previous) && Array.isArray(input.members) && input.members.length > 0 && input.members.length <= 2 &&
       input.members.every(m => exact(m, 'id', 'roleRevision') && uuid(m.id) && typeof m.roleRevision === 'number' && Number.isSafeInteger(m.roleRevision) && m.roleRevision >= 0)
       && new Set(input.members.map(m => m.id)).size === input.members.length;
-  return exact(input, 'kind', 'topic', 'rule', 'question', 'options', 'previous') && input.kind === 'ask' && question(input) &&
+  const fields = ['kind', 'topic', 'rule', 'question', 'options', 'previous'];
+  if (!exact(input, ...fields) && !exact(input, ...fields, 'conflict')) return false;
+  if (Object.hasOwn(input, 'conflict') && (!exact(input.conflict, 'groupId', 'stamp', 'otherTopic', 'otherRule')
+    || !uuid(input.conflict.groupId) || !validStamp(input.conflict.stamp) || !line(input.conflict.otherTopic, TOPIC_LIMIT) || !uuid(input.conflict.otherRule))) return false;
+  return input.kind === 'ask' && question(input) &&
     (input.previous === null || exact(input.previous, 'id', 'decision') && uuid(input.previous.id) && optionalId(input.previous.decision));
+}
+
+function questionShape(input: unknown): input is Record<string, unknown> {
+  const keys = ['id', 'topic', 'rule', 'question', 'options', 'decision', 'replaces'];
+  if (exact(input, ...keys)) return true;
+  if (!exact(input, ...keys, 'pair')) return false;
+  const pair = input.pair;
+  if (input.decision !== null) return pair === 'decided';
+  return pair === 'review' || (exact(pair, 'impacts', 'preferred') && Array.isArray(pair.impacts) &&
+    pair.impacts.length === 2 && pair.impacts.every(value => line(value, 160)) &&
+    (pair.preferred === null || pair.preferred === 0 || pair.preferred === 1));
 }
 
 function topicShape(input: unknown): input is DecisionTopics {
@@ -53,7 +71,7 @@ function topicShape(input: unknown): input is DecisionTopics {
     input.rules.every(rule => exact(rule, 'id', 'topic', 'members') && uuid(rule.id) && subject(rule.topic) && ids(rule.members, 2)) &&
     new Set(input.rules.map(rule => topicKey(rule.topic))).size === input.rules.length &&
     Array.isArray(input.questions) && input.questions.length <= MAX_OPEN_QUESTIONS + MAX_DISCUSSION_DECISIONS && input.questions.every(item =>
-      exact(item, 'id', 'topic', 'rule', 'question', 'options', 'decision', 'replaces') && uuid(item.id) && question(item) &&
+      questionShape(item) && uuid(item.id) && question(item) &&
       optionalId(item.decision) && optionalId(item.replaces)) && ids(input.bound, MAX_DISCUSSION_DECISIONS);
 }
 

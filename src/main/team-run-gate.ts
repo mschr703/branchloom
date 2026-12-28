@@ -1,3 +1,5 @@
+import { conflictBlocks } from './team-conflict';
+import { teamDecisionStale } from './manager-run-decisions';
 import type Database from 'better-sqlite3';
 import { isCardReference } from './card-reference-lock';
 import { agreementHold, finishedByHand, handFinish } from './card-releases';
@@ -119,9 +121,13 @@ function producerEvidence(store: StudioStore, projectId: string, id: string,
     return block('active');
   const newerLocal = local && run && local.id !== run.latest_session_id &&
     (local.started_at > run.created_at || run.attributed && local.started_at === run.created_at);
-  if (!run || newerLocal) return local ? null : block('missing');
+  if (conflictBlocks(store.db, id)) return block('question');
+  if (!run || newerLocal) {
+    if (local && teamDecisionStale(store.db, projectId, id, local.id, false)) return block('supplement');
+    return local ? null : block('missing');
+  }
   if (run.stopped || run.state !== 'succeeded' || run.exit_code !== 0) return block('failed');
-  if (needsSupplementReview(store.db, run.id)) return block('supplement');
+  if (needsSupplementReview(store.db, run.id) || teamDecisionStale(store.db, projectId, id, run.id, true)) return block('supplement');
   if (!run.attributed || !run.confirmed || (local?.id ?? null) !== run.latest_session_id) return block('unverified');
   if (!run.current_role || !teamMemberHasProjectCapability(store.db, run.actor_id, projectId, 'start_agent')) return block('access');
   if (run.card_plan_context !== savedCardPlanningContext(card)) return block('changed');

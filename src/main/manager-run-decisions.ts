@@ -1,3 +1,4 @@
+import { conflictBlocks } from './team-conflict';
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { isDecision, isReplaced, otherTags } from '../shared/decisions';
@@ -177,14 +178,21 @@ export function bindDecisionSources(store: StudioStore, sessionId: string, threa
   store.db.prepare('UPDATE manager_run_decisions SET selected=?, original=? WHERE session_id=?').run(selected, current.version, sessionId);
 }
 
+/** Only the approved card context participates. This digest never includes a personal prompt or private rules. */
+export function conflictVersion(db: Database.Database, projectId: string, cardId: string, runId: string) {
+  const hosted = db.prepare('SELECT hosted FROM manager_member_decisions WHERE run_id=?').pluck().get(runId) === 1;
+  return changes(db, projectId, false, hosted)(cardId, record(db, runId)?.selected).version;
+}
+
 /** A member run stays under the existing two-party supplement policy. Never send local decisions to a different device. */
 export function rememberMemberDecisions(db: Database.Database, projectId: string, cardId: string, runId: string, hosted: boolean) {
+  if (conflictBlocks(db, cardId)) throw Error('Team coordination needs review.');
   const { version } = changes(db, projectId, false, hosted)(cardId);
   db.prepare('INSERT INTO manager_member_decisions (run_id,original,hosted) VALUES (?,?,?)').run(runId, version, Number(hosted));
 }
 
 export function teamDecisionStale(db: Database.Database, projectId: string, cardId: string, runId: string, member: boolean): boolean {
-  if (runSourceLost(db, runId, member)) return true;
+  if (conflictBlocks(db, cardId) || runSourceLost(db, runId, member)) return true;
   if (member) {
     const row = db.prepare('SELECT original,hosted FROM manager_member_decisions WHERE run_id=?').get(runId) as
       { original: string; hosted: number | null } | undefined;
@@ -220,6 +228,7 @@ export function managerDecisionStale(store: StudioStore, sessionId: string): boo
   const row = record(store.db, sessionId);
   if (!row) return false;
   const session = store.session(sessionId);
+  if (conflictBlocks(store.db, session.cardId)) return true;
   const status = state(row, approved(store, session.projectId)(session.cardId, row.selected));
   return status !== 'unchanged' && status !== 'considered';
 }
@@ -234,6 +243,7 @@ function latestWriter(store: StudioStore, cardId: string) {
 }
 
 export function managerRevisionBlocker(store: StudioStore, cardId: string): string | null {
+  if (conflictBlocks(store.db, cardId)) return 'Klärt zuerst die gemeinsame Entscheidung für diese Karten.';
   const writer = latestWriter(store, cardId);
   return writer && managerDecisionStale(store, writer)
     ? 'A decision, rule or source permission changed or could not be verified. Check the current requirement with the agent or start a new run before integrating.' : null;

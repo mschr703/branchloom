@@ -9,6 +9,7 @@ import { validManagerCheck, validManagerFile } from '../../shared/team-manager-c
 import type {
   TeamManagerCheck, TeamManagerCoordinationOverview, TeamManagerGroupStatus, TeamManagerProposal, TeamManagerScope,
 } from '../../shared/team-manager-coordination';
+import { TeamConflictComparison } from './TeamConflictComparison';
 import { TeamManagerNextStep } from './TeamManagerNextStep';
 import { TeamJointReview } from './TeamJointResults';
 import { useUiLanguage } from '../ui-language';
@@ -515,6 +516,11 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
           {t.rich('{0} vor {1}', <bdi>{cardName(advised.before, advised.after)}</bdi>, <bdi>{cardName(advised.after, advised.before)}</bdi>)}
         </p>}
       </> : <GroupEvidence group={item} cards={cards} issue={issue} readsCode={readsCode} />}
+      {group?.conflict && ready && readsCode && !stale && <TeamConflictComparison
+        key={JSON.stringify([group.conflict.stamp, group.conflict.questionId, group.conflict.state])}
+        groupId={group.groupId} conflict={group.conflict} point={group.check?.kind === 'join-point'} tested={group.combinedTest?.state}
+        scope={{ workspaceId, projectId, memberId }} lead={!!canManage} disabled={!!cardEditing}
+        name={id => label(t, id, cards)} reload={() => setRetry(value => value + 1)} />}
       {group && ready && <TeamManagerNextStep group={group} cards={board.cards}
         onOpenCard={!cardEditing ? onOpenCard : undefined} />}
       {busy && canManage && <p>{t('Änderungen sind nach dem Lauf möglich.')}</p>}

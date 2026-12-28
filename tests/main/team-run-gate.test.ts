@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { approveCardDependency, reserveCardSession, setCardRunDependencies } from '../../src/main/parallel-runs';
+import { agreementHold } from '../../src/main/card-releases';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { bootstrapHostedWorkspace } from '../../src/main/team-hosted-accounts';
@@ -472,4 +473,25 @@ it('batches a page with shared ancestors and fails closed if a circular receipt 
     VALUES (?, ?, ?, ?, ?)`).run(a.runId, c, tail.runId, tail.runId, f.revision(c));
   expect(hasSupersededInput(f.store.db, tail.runId)).toBe(true);
   expect([...teamRunGates(f.store, f.projectId, ids, true).values()].every(gate => !gate.canStart)).toBe(true);
+});
+
+it('holds the dependent card after a counterproposal has been read and leaves independent work free', () => {
+  const f = fixture();
+  const peer = f.create('Second approach'), other = f.create('Independent');
+  const group = saveTeamCoordination(f.store, { ...f.group, cardIds: [f.parent, peer] }).group!;
+  const target = { workspaceId: f.owner.workspaceId, groupId: group.id, revision: group.revision };
+  const a = f.begin(), b = f.begin(peer);
+  const scope = { ...a, ...target, cardId: f.parent };
+  const request = postTeamCoordination(f.store, { ...scope, mutationId: randomUUID(), kind: 'question',
+    text: 'CHOICE keep\nProtect the old route\nExtend the bridge\nCheck the curve' });
+  postTeamCoordination(f.store, { ...b, ...target, cardId: peer, mutationId: randomUUID(), kind: 'answer',
+    replyTo: request.group!.messages[0]!.id, text: 'COUNTER change\nKeep the curve\nMove the station\nLonger walk' });
+  readTeamRunCoordination(f.store, scope);
+  f.finish(a);
+  f.finish(b);
+  expect(f.gate().dependencies[0]?.detail).toBe(TEAM_RUN_WAITING.question);
+  expect(agreementHold(f.store, f.parent)).toBe('question');
+  expect(() => f.reserve(f.child)).toThrow(TEAM_RUN_BLOCKED);
+  expect(f.gate(other).canStart).toBe(true);
+  expect(f.reserve(other).runId).toBeTruthy();
 });

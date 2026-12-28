@@ -43,6 +43,7 @@ export interface TeamManagerRunStatus {
   digest?: string;
 }
 export interface TeamManagerGroupStatus {
+  conflict?: import('./team-conflict').TeamConflict;
   /** Current explicitly shared counts only. No effect on run state, repairs or approval. */
   sharedChecks?: import('./team-manager-joint-checks').ManagerJointChecks;
   combinedTest?: { state: 'passed' | 'failed'; head: string; at: string; detail: string };

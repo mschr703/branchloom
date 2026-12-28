@@ -1,3 +1,4 @@
+import { conflictBlocks } from './team-conflict';
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
@@ -56,6 +57,7 @@ export function agreementHold(store: StudioStore, cardId: string): 'agreement' |
   const group = coordinationForCard(store, cardId);
   if (!group) return null;
   if (group.stale) return 'agreement';
+  if (conflictBlocks(store.db, cardId)) return 'question';
   const answered = new Set(group.messages.map(message => message.replyTo));
   if (group.messages.some(message => message.kind === 'question' && !answered.has(message.id))) return 'question';
   return group.check ? 'proof' : null;

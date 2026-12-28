@@ -1,3 +1,4 @@
+import { validConflict } from '../shared/team-conflict';
 import { TEAM_AGREEMENT_LIMIT, TEAM_CARD_LIMIT, TEAM_HISTORY_LIMIT, TEAM_MESSAGE_LIMIT } from '../shared/team-coordination';
 import { validManagerCheck, validManagerId } from '../shared/team-manager-check-validation';
 import type { TeamManagerCheck, TeamManagerCoordinationOverview, TeamManagerGroupStatus, TeamManagerProposal,
@@ -110,7 +111,7 @@ export function checkedManagerOverview(value: unknown, scope: TeamManagerScope &
   const seenGroups = new Set<string>(), seenRuns = new Set<string>();
   const groups = Array.from(item.groups, (entry) => {
     const group = record(entry, ['groupId', 'revision', 'cardIds', 'expectedCards', 'expectedMessages', 'agreement',
-      'locked', 'stale', 'check', 'runs', 'state', 'detail', 'combinedTest', 'sharedChecks']);
+      'locked', 'stale', 'check', 'runs', 'state', 'detail', 'combinedTest', 'sharedChecks', 'conflict']);
     const { stale, locked, state } = group;
     if (typeof stale !== 'boolean' || typeof locked !== 'boolean' ||
       (state !== 'waiting' && state !== 'running' && state !== 'blocked' &&
@@ -136,6 +137,14 @@ export function checkedManagerOverview(value: unknown, scope: TeamManagerScope &
       result.combinedTest = { state, head, at, detail };
     }
     checkedState(result);
+    if (Object.hasOwn(group, 'conflict')) {
+      if (stale || result.expectedMessages < 2 || !validConflict(group.conflict, result.cardIds)) invalid();
+      if (group.conflict.measurements !== 'missing' && check?.kind !== 'join-point') invalid();
+      text(group.conflict.first, TEAM_MESSAGE_LIMIT);
+      text(group.conflict.second, TEAM_MESSAGE_LIMIT);
+      for (const topic of group.conflict.topics) if (topic) text(topic, 40);
+      result.conflict = structuredClone(group.conflict);
+    }
     if (Object.hasOwn(group, 'sharedChecks')) {
       if (stale || locked || result.combinedTest || result.state !== (check ? 'passed' : 'unchecked') ||
         runs.some(run => run.state !== 'finished') || !validManagerJointChecks(group.sharedChecks, !!check)) invalid();

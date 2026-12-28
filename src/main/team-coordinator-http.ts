@@ -1048,7 +1048,8 @@ export class TeamCoordinatorHttp {
             activity: visibleActivity(this.liveState.typing.read(this.store, actorCredential, scope.projectId, topicCardId)),
           }),
           ...(topicCardId !== undefined && catalog && listTeamDiscussionTopics(this.store, scope, catalog)),
-          ...(decisions && { decisions, decisionTopics: decisionTopics(this.store.db, scope, decisions) }) });
+          ...(decisions && { decisions, decisionTopics: decisionTopics(this.store.db, scope, decisions,
+            requestUrl.searchParams.get('comparison') === '1') }) });
       }
       if (projectMessages && request.method === 'POST') {
         const value = await body(request, 16 * 1024);
@@ -1512,7 +1513,8 @@ export class TeamCoordinatorHttp {
         if (request.method === 'GET') return reply(response, 200,
           teamManagerCoordination(this.store, actorCredential, projectId, this.managerExecutor !== null,
             this.hostedAccountsRequired, request.headers.accept === MANAGER_CHECKS_ACCEPT, this.now(),
-            request.headers['content-type'] === WORK_AREAS_HEADER, request.headers['x-branchloom-join-point'] === '1'));
+            request.headers['content-type'] === WORK_AREAS_HEADER, request.headers['x-branchloom-join-point'] === '1',
+            request.headers['x-branchloom-comparison'] === '1'));
         const actor = requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
         if (actor.role !== 'owner') return reply(response, 403, { error: 'Team action is not permitted' });
         const value = await body(request);

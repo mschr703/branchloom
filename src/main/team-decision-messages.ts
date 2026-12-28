@@ -28,7 +28,23 @@ export function installTeamDecisions(db: Database.Database): void {
     decision TEXT UNIQUE REFERENCES team_project_messages(id) ON DELETE CASCADE
   );
   CREATE UNIQUE INDEX IF NOT EXISTS team_decision_question_current
-    ON team_decision_questions(project_id, question_key) WHERE superseded = 0`);
+    ON team_decision_questions(project_id, question_key) WHERE superseded = 0;
+  CREATE TABLE IF NOT EXISTS team_conflicts (
+    group_id TEXT PRIMARY KEY REFERENCES team_coordination_groups(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL, first_id TEXT NOT NULL, second_id TEXT NOT NULL,
+    question_id TEXT UNIQUE REFERENCES team_decision_questions(id), stamp TEXT, other_topic TEXT, other_rule TEXT,
+    revise INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TRIGGER IF NOT EXISTS retire_team_conflict BEFORE UPDATE OF revision ON team_coordination_groups
+    WHEN OLD.revision<>NEW.revision BEGIN
+      UPDATE team_decision_questions SET superseded=1 WHERE decision IS NULL AND id IN (
+        SELECT question_id FROM team_conflicts WHERE group_id=OLD.id);
+      DELETE FROM team_conflicts WHERE group_id=OLD.id;
+    END;
+  CREATE TRIGGER IF NOT EXISTS remove_team_conflict BEFORE DELETE ON team_coordination_groups BEGIN
+    UPDATE team_decision_questions SET superseded=1 WHERE decision IS NULL AND id IN (
+      SELECT question_id FROM team_conflicts WHERE group_id=OLD.id);
+  END;`);
 }
 
 /** Free-form chat, including earlier clients, cannot take back or replace an assigned decision. */

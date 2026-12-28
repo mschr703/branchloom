@@ -1,3 +1,5 @@
+import { conflictBlocks, readConflict } from './team-conflict';
+import { rulesFor } from './team-decision-topics';
 import type { TeamManagerCoordinationOverview, TeamManagerGroupStatus } from '../shared/team-manager-coordination';
 import type { TeamAgentBase } from '../shared/team-agent-setup';
 import { isAdviceProgram } from '../shared/advice';
@@ -41,7 +43,7 @@ function overviewBase(store: StudioStore, projectId: string, hosted: boolean) {
 
 /** Pure read path. No profile invocation, automatic plan changes or access to another person's checkout. */
 export function teamManagerCoordination(store: StudioStore, credential: string, projectId: string,
-  modelAvailable: boolean, hosted = false, includeChecks = false, now = Date.now(), includeAreas = false, includePoints = true): TeamManagerCoordinationOverview {
+  modelAvailable: boolean, hosted = false, includeChecks = false, now = Date.now(), includeAreas = false, includePoints = true, includePairs = true): TeamManagerCoordinationOverview {
   return store.db.transaction(() => {
     const actor = requireTeamProjectCapability(store.db, credential, projectId, 'read');
     const { workspaceId } = actor;
@@ -58,6 +60,7 @@ export function teamManagerCoordination(store: StudioStore, credential: string, 
       .all(projectId, workspaceId) as { id: string; cardId: string; shared: number }[];
     const groups: TeamManagerGroupStatus[] = [];
     let base: TeamAgentBase | undefined;
+    let rules: ReturnType<typeof rulesFor> | undefined;
     const currentBase = () => base ??= overviewBase(store, projectId, hosted);
     for (const row of rows.slice(0, 40)) {
       const group = coordinationForCard(store, row.cardId);
@@ -88,6 +91,17 @@ export function teamManagerCoordination(store: StudioStore, credential: string, 
             if (validManagerJointChecks(checks, !!group.check)) item.sharedChecks = checks;
           }
         } catch { /* Missing, outdated or inaccessible reports never carry over from an earlier read. */ }
+      }
+      if (includePairs && includePoints && readsCode && !item.stale && group.messages.some(message => message.kind === 'answer' && message.text.startsWith('COUNTER '))) {
+        const current = readConflict(store.db, projectId, group.id, rules ??= rulesFor(store.db, projectId));
+        if (current) item.conflict = current.conflict;
+        else if (conflictBlocks(store.db, row.cardId)) {
+          item.stale = true;
+          item.state = 'blocked';
+          item.detail = 'Die Karten haben sich geändert. Prüft die Absprache vor dem nächsten Lauf.';
+          delete item.combinedTest;
+          delete item.sharedChecks;
+        }
       }
       groups.push(item);
     }

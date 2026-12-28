@@ -43,7 +43,7 @@ function hostedWithoutRepository(store: StudioStore, projectId: string, path: st
 
 // Resolve the root and commit together so they always describe the same Git
 // repository. A parent's checkout or inherited Git context must never supply HEAD.
-function hostCommit(path: string, commitish = 'HEAD'): string | null {
+export function hostCommit(path: string, commitish = 'HEAD'): string | null {
   try {
     if (!isAbsolute(path) || !lstatSync(path).isDirectory() ||
       lstatSync(join(path, '.git'), { throwIfNoEntry: false })?.isSymbolicLink()) return null;

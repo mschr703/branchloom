@@ -1723,7 +1723,7 @@ export class TeamRemoteClient {
       throw new Error('Invalid team project message.');
     const topic = input.topicCardId === undefined ? '' : `?topic=${encodeURIComponent(input.topicCardId === null ? 'general' : `card:${input.topicCardId}`)}`;
     const index = includeIndex && topic ? '&topics=' + (input.catalogVersion ?? '1') : '';
-    const decided = input.decisions && input.topicCardId === null ? '&decisions=1' : '';
+    const decided = input.decisions && input.topicCardId === null ? '&decisions=1&comparison=1' : '';
     const value = record(await this.discussionRequest(input,
       `/v1/projects/${input.projectId}/discussion/messages${topic}${index}${decided}`, undefined, 15_000, undefined,
       (index ? MAX_RESPONSE + MAX_DISCUSSION_CATALOG_BYTES + MAX_DISCUSSION_CARDS * 40 : MAX_RESPONSE) + (decided ? 640 * 1024 : 0)));
@@ -4078,7 +4078,9 @@ export class TeamRemoteClient {
         method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${connection.credential}`,
           ...(body && (path.endsWith('/member-runs') || path.endsWith('/manager/follow')) ? { 'X-Branchloom-Join-Point': '1' } : {}),
           ...(body && path.endsWith('/manager/coordination') ? { 'X-Branchloom-Manager-Order': '1' } : {}),
-          ...(!body && path.endsWith('/manager/coordination') ? { Accept: MANAGER_CHECKS_ACCEPT, 'X-Branchloom-Join-Point': '1' } : {}),
+          ...(!body && path.endsWith('/manager/coordination') ? {
+            Accept: MANAGER_CHECKS_ACCEPT, 'X-Branchloom-Join-Point': '1', 'X-Branchloom-Comparison': '1',
+          } : {}),
           ...(!body && path.endsWith('/manager/coordination') && includeAreas ? { 'Content-Type': WORK_AREAS_HEADER } : {}),
           ...(body && connection.coordinatorUrl.endsWith('/cloud') && /^\/v1\/projects\/[a-f0-9-]{36}\/invitations$/i.test(path)
             ? { 'X-Branchloom-Invite': 'compact-v1' } : {}),

@@ -287,6 +287,8 @@ export function teamAgentLaunch(group: TeamCoordinationGroup, cardId: string, re
     ? `Later cards wait: at the end leave one short note${codex ? ' (kind=note)' : ''} with exact shared names and limits.`
     : 'Later cards wait. No room for a new handoff note.');
   if (order) handoff.push('Ask none of them. Report missing facts instead of guessing.');
+  if (!order && group.cards.length === 2 && !readOnly && (slots.free || slots.reservedAnswers)) handoff.push(
+    'For competing goals only, ask one question in four lines: CHOICE keep|change|unsure (pick one for whether the approved plan stays), constraint, proposal (60 chars max), impact. Reply ACCEPT only for an allowed detail within the plan, else COUNTER in the same format. Stop disputed work after one round. Preserve manual work. Report actual tests only.');
   if (group.check?.kind === 'join-point') {
     const { check } = group;
     const owner = check.mappingCardId === cardId;
