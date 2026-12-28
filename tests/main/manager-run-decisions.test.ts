@@ -7,9 +7,13 @@ import { AgentCardMetadataBridge } from '../../src/main/agent-card-metadata-brid
 import { requireMemberResultReviews } from '../../src/main/board-reviews';
 import { decisionContext, decisionsPrompt } from '../../src/main/chat-decisions';
 import { decideDecisionDraft, suggestDecisions } from '../../src/main/decisions';
+import { decideDesignGuide } from '../../src/main/design-guide';
+import { addStarterRules, updateReviewRule } from '../../src/main/review-rules';
 import { cardFingerprint } from '../../src/main/integration-queue';
 import { rememberReader } from '../../src/main/run-proof';
-import { decisionDeliveries, exchangeManagerDecisions, managerDecisionBasis, managerDecisionStale, requireCurrentManagerRevision } from '../../src/main/manager-run-decisions';
+import { recordUnstartedSession } from '../../src/main/local-launch-observations';
+import { composeStart, decisionsPart, projectRulePart } from '../../src/main/start-package';
+import { bindDecisionSources, decisionDeliveries, exchangeManagerDecisions, managerDecisionBasis, managerDecisionStale, requireCurrentManagerRevision } from '../../src/main/manager-run-decisions';
 import { recordSessionStartPackage } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 import { wasTaskRevisedDuringSession } from '../../src/main/task-revisions';
@@ -44,7 +48,7 @@ function fixture() {
       method: 'POST', headers: { authorization: 'Bearer ' + env.BRANCHLOOM_AGENT_QUESTION_TOKEN!, 'content-type': 'application/json' },
       body: JSON.stringify(input) });
   };
-  return { file, store, projectId, bridge, menu, checkout, station, run, propose, keep, call };
+  return { file, store, projectId, bridge, card, menu, checkout, station, run, propose, keep, call };
 }
 
 const read = { decisions: 'read' };
@@ -117,6 +121,18 @@ it('rejects outdated acknowledgments, keeps unanswered changes blocked on restar
   } finally { reopened.close(); }
 });
 
+it('never accepts a new decision through an old thread or a denied restart', () => {
+  const { store, menu, run, propose, keep } = fixture();
+  const id = run(menu.id), thread = randomUUID();
+  store.db.prepare('UPDATE sessions SET codex_thread_id=? WHERE id=?').run(thread, id);
+  store.finishSession(id, 'exited', 0);
+  keep(propose('Stop charging for coffee.').id);
+  const retry = run(menu.id);
+  expect(() => bindDecisionSources(store, retry, thread, [])).toThrow('Entscheidung');
+  recordUnstartedSession(store, retry);
+  expect(() => requireCurrentManagerRevision(store, menu.id)).toThrow('decision');
+});
+
 it('separates private and approved team decisions even when the titles match', () => {
   const { store, projectId, menu, run, propose, keep } = fixture();
   const before = run(menu.id);
@@ -179,4 +195,118 @@ it('blocks superseded team results and reservations at the host without sending 
   expect(() => requireMemberResultReviews(store.db, projectId, menu.id, old.runId)).toThrow('team decision');
   expect(() => claimTeamMemberRun(store, queued, true)).toThrow('team decision');
   expect(claimTeamMemberRun(store, independent, true).claimed).toBe(true);
+});
+
+it('checks five concurrent writers separately, including a prerequisite and an uncertain match without a manual link', () => {
+  const { store, projectId, card, run, keep } = fixture();
+  const seats = card('Seats'), camera = card('Camera'), aisle = card('Aisle width between windows');
+  const music = card('Music'), timetable = card('Timetable');
+  store.db.prepare('INSERT INTO card_run_dependencies(child_card_id,prerequisite_card_id,created_at) VALUES (?,?,?)')
+    .run(camera.id, seats.id, new Date().toISOString());
+  const runs = [seats, camera, aisle, music, timetable].map(item => run(item.id));
+  const what = 'Increase carriage width and align windows.';
+  const draft = suggestDecisions(store, projectId, [{ decision: what, reason: '', cards: [seats.id], words: what, replaces: [] }], what)[0]!;
+  expect(runs.map(id => managerDecisionStale(store, id))).toEqual([false, false, false, false, false]);
+  keep(draft.id);
+  expect(runs.map(id => managerDecisionStale(store, id))).toEqual([true, true, true, false, false]);
+  expect(exchangeManagerDecisions(store, runs[0]!, read)).toMatchObject({ decisions: [{ what, via: 'direct' }] });
+  const uncertain = exchangeManagerDecisions(store, runs[2]!, read) as { receipt: string };
+  expect(uncertain).toMatchObject({ decisions: [{ what, via: 'possible' }] });
+  expect(() => exchangeManagerDecisions(store, runs[2]!, reply(uncertain.receipt))).toThrow();
+  exchangeManagerDecisions(store, runs[2]!, reply(uncertain.receipt, 'question'));
+  expect(() => requireCurrentManagerRevision(store, aisle.id)).toThrow('decision');
+  expect(() => requireCurrentManagerRevision(store, camera.id)).toThrow('decision');
+  expect(exchangeManagerDecisions(store, runs[1]!, read)).toMatchObject({ decisions: [{ what, via: 'prerequisite' }] });
+  expect(exchangeManagerDecisions(store, runs[3]!, read)).toEqual({ status: 'unchanged' });
+  expect(() => requireCurrentManagerRevision(store, timetable.id)).not.toThrow();
+});
+
+it('binds receipts and integration evidence to effective project rules and approved design, including withdrawal', () => {
+  const { store, projectId, menu, run } = fixture();
+  const id = run(menu.id);
+  const scope = { projectId, workspaceId: null };
+  decideDesignGuide(store, { ...scope, expectedRevision: 0, action: 'save', draft: { text: 'Use legible headings.', requestScreenshot: false } });
+  expect(managerDecisionStale(store, id)).toBe(false);
+  const rule = addStarterRules(store, { projectId, rules: ['Keep the public API compatible.'] })[0]!;
+  const first = exchangeManagerDecisions(store, id, read) as { receipt: string };
+  expect(first).toMatchObject({ projectRules: [rule.body], design: '' });
+  decideDesignGuide(store, { ...scope, expectedRevision: 1, action: 'approve' });
+  expect(() => exchangeManagerDecisions(store, id, reply(first.receipt))).toThrow('expired');
+  const current = exchangeManagerDecisions(store, id, read) as { receipt: string };
+  expect(current).toMatchObject({ projectRules: [rule.body], design: expect.stringContaining('legible headings'), version: expect.any(String) });
+  exchangeManagerDecisions(store, id, reply(current.receipt));
+  expect(() => requireCurrentManagerRevision(store, menu.id)).not.toThrow();
+  const tested = cardFingerprint(store, menu.id);
+  updateReviewRule(store, { projectId, id: rule.id, enabled: false });
+  expect(cardFingerprint(store, menu.id)).not.toBe(tested);
+  expect(() => requireCurrentManagerRevision(store, menu.id)).toThrow();
+  const change = exchangeManagerDecisions(store, id, read) as { receipt: string };
+  expect(change).toMatchObject({ projectRules: [] });
+  exchangeManagerDecisions(store, id, reply(change.receipt));
+  updateReviewRule(store, { projectId, id: rule.id, body: 'Disabled draft.' });
+  expect(managerDecisionStale(store, id)).toBe(false);
+  decideDesignGuide(store, { ...scope, expectedRevision: 2, action: 'revoke' });
+  expect(managerDecisionStale(store, id)).toBe(true);
+});
+
+it('compares a hosted reservation against released hosted rules exclusively', () => {
+  const { store, projectId, menu } = fixture();
+  const { credential } = createTeamWorkspace(store.db, { workspaceName: 'Cafe team', projectId, ownerName: 'Owner' });
+  changeTeamAgentBase(store, credential, projectId, true, { kind: 'commit', commit: 'a'.repeat(40), expectedRevision: 0 });
+  const { run } = reserveTeamMemberRun(store, { credential, projectId, cardId: menu.id, expectedRevision: 0, deviceId: randomUUID(),
+    mutationId: randomUUID(), coordinationVersion: 1 }, new Date(), true);
+  addStarterRules(store, { projectId, rules: ['Device-only rule.'] });
+  const claim = claimTeamMemberRun(store, { credential, projectId, deviceId: run.deviceId, runId: run.id }, true);
+  expect(claim.claimed).toBe(true);
+  expect(JSON.stringify(claim)).not.toContain('Device-only');
+  store.db.prepare('INSERT INTO team_agent_rules VALUES(?,?,?,?)').run(projectId, 1, JSON.stringify([{ enabled: true, body: 'Use API v2.' }]), new Date().toISOString());
+  expect(() => requireMemberResultReviews(store.db, projectId, menu.id, run.id)).toThrow('team decision');
+});
+
+it('tracks a confirmed label-only decision without treating a topic hit as a binding order', () => {
+  const { store, projectId, menu, station, run } = fixture();
+  store.updateCard({ id: menu.id, labels: ['Preise'] });
+  const note = store.saveNote({ projectId, title: 'Alles in Euro.', body: '', tags: ['entscheidung', 'preise'], links: [] });
+  const affected = run(menu.id), other = run(station.id);
+  store.saveNote({ projectId, id: note.id, title: 'Alles in Franken.', body: '', tags: ['entscheidung', 'preise'], links: [] });
+  expect(managerDecisionStale(store, affected)).toBe(true);
+  expect(managerDecisionStale(store, other)).toBe(false);
+  expect(exchangeManagerDecisions(store, affected, read)).toMatchObject({ decisions: [{ what: 'Alles in Franken.', via: 'possible' }] });
+});
+
+it('retains the identity of a note selected by the private task alone, never the task text', () => {
+  const { store, projectId, station, run } = fixture();
+  const note = store.saveNote({ projectId, title: 'Die Musik ist leise.', body: '', tags: ['entscheidung'], links: [] });
+  const part = decisionsPart(store, station, 'Mach auch die Musik an, aber leise.');
+  expect(part?.decisions).toMatchObject([{ id: note.id }]);
+  const id = run(station.id);
+  bindDecisionSources(store, id, null, part!.decisions!);
+  expect(store.db.prepare('SELECT selected FROM manager_run_decisions WHERE session_id=?').pluck().get(id)).toBe(JSON.stringify([note.id]));
+  expect(managerDecisionStale(store, id)).toBe(false);
+  const tested = cardFingerprint(store, station.id);
+  store.saveNote({ projectId, id: note.id, title: 'Kein Ton.', body: '', tags: ['entscheidung'], links: [] });
+  expect(managerDecisionStale(store, id)).toBe(true);
+  expect(cardFingerprint(store, station.id)).not.toBe(tested);
+});
+
+it('compares exact older rule receipts instead of treating all pre-upgrade results as current or stale', () => {
+  const { store, file, projectId, menu, checkout } = fixture();
+  const rule = addStarterRules(store, { projectId, rules: ['Keep routes private.'] })[0]!;
+  const launch = (cardId: string) => {
+    const session = store.createSession({ cardId, agentId: store.agents()[0]!.id });
+    const { characters, parts, left } = composeStart([projectRulePart(store, projectId)!]);
+    recordSessionStartPackage(store, session.id, { characters, parts, left });
+    store.finishSession(session.id, 'exited', 0);
+    return session.id;
+  };
+  const old = launch(menu.id);
+  updateReviewRule(store, { projectId, id: rule.id, body: 'Keep routes and logs private.' });
+  const current = launch(checkout.id);
+  store.db.exec("UPDATE manager_run_decisions SET original='[]'; ALTER TABLE manager_run_decisions DROP COLUMN selected");
+  store.close();
+  const reopened = new StudioStore(file);
+  try {
+    expect(managerDecisionStale(reopened, old)).toBe(true);
+    expect(managerDecisionStale(reopened, current)).toBe(false);
+  } finally { reopened.close(); }
 });

@@ -166,15 +166,17 @@ describe('preview of a start for a team card', () => {
     expect(started.mock.calls).toEqual([[['split'], undefined], [undefined, undefined]]);
   });
 
-  it('keeps the plain sentence for a team server that cannot tell, for an older app and without an agent', async () => {
+  it('warns about unverifiable rules on older servers or apps only when starting an agent', async () => {
     preview.mockResolvedValue(null);
     await open();
-    expect(host.textContent).toBe('Der Agent bekommt die Beschreibung. Der Entwurf zählt nicht.Start');
+    const notice = 'Ohne vollständige Vorschau lässt sich nicht prüfen, welche Regeln der Agent erhält.';
+    expect(host.textContent).toContain(notice);
+    expect(button().disabled).toBe(false);
     await open({ request: null });
     expect(host.textContent).toBe('Der Agent bekommt die Beschreibung. Der Entwurf zählt nicht.Start');
     vi.stubGlobal('studio', {});
     await open();
-    expect(host.textContent).toBe('Der Agent bekommt die Beschreibung. Der Entwurf zählt nicht.Start');
+    expect(host.textContent).toContain(notice);
     expect(button().disabled).toBe(false);
   });
 

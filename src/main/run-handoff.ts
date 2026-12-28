@@ -1,3 +1,4 @@
+import { runSourceLost } from './run-source-access';
 import { spawnSync } from 'node:child_process';
 import type Database from 'better-sqlite3';
 import { HANDOFF_LIMIT, handoffFields, handoffLength, type EditRunHandoff, type HandoffNotes, type RunHandoff } from '../shared/run-handoff';
@@ -271,7 +272,8 @@ export function handoffText(run: RunHandoff, { path, at, room }: { path: string;
 export const pastRuns = (store: StudioStore, cardId: string, limit: number): RunHandoff[] => rows(store, "s.state <> 'running' AND s.card_id = ?", cardId, limit);
 /** The last run on this card that left something, on this device, on one of the team or before the project moved here. */
 export function previousRun(store: StudioStore, cardId: string): RunHandoff | undefined {
-  return [...pastRuns(store, cardId, 1), ...memberRunHandoffs(store.db, cardId, 1), ...movedRuns(store.db, cardId, 1)].sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+  const run = [...pastRuns(store, cardId, 1), ...memberRunHandoffs(store.db, cardId, 1), ...movedRuns(store.db, cardId, 1)].sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+  return run && !runSourceLost(store.db, run.sessionId, false) && !runSourceLost(store.db, run.sessionId, true) ? run : undefined;
 }
 
 export function previousRunText(store: StudioStore, cardId: string, path: string, room: number): string {

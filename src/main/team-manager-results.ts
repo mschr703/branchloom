@@ -168,11 +168,12 @@ export function managerGroupResult(db: Database.Database, group: TeamCoordinatio
   if (group.check) {
     const mapping = receipts.get(group.check.mappingCardId), records = receipts.get(group.check.recordsCardId);
     if (!mapping || !records) return result('unchecked', 'Feldnachweis fehlt. Nutzt aktuelle Clients und saubere, isolierte Arbeitskopien.');
-    const comparison = compareManagerProofs(mapping, records);
+    const comparison = compareManagerProofs(mapping, records, { check: group.check, groupId: group.id, revision: group.revision });
     if (!comparison.passed) return result('failed', comparison.detail);
     if (!combinedTest && !mixed) return result('passed', comparison.detail);
   }
-  if (mixed) return result('blocked', (group.check ? 'Die Feldnamen und Datentypen stimmen überein. ' : '') +
+  if (mixed) return result('blocked', (group.check?.kind === 'join-point' ? 'Die Messdateien passen zum Anschluss. ' :
+    group.check ? 'Die Feldnamen und Datentypen stimmen überein. ' : '') +
     'Lokale Projektläufe und Mitgliedsläufe lassen sich hier nicht in einer gemeinsamen Git-Kopie prüfen. Ein gemeinsamer Funktionstest fehlt.');
   if (combinedTest) return { ...result(combinedTest.state, combinedTest.detail), combinedTest };
   if (missingChanges) return result('unchecked', 'Für mindestens eine Karte fehlen belegte Dateiänderungen in einer isolierten Arbeitskopie.');

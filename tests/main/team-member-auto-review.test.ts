@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -11,6 +11,8 @@ import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { bootstrapHostedWorkspace, claimHostedTeamInvite } from '../../src/main/team-hosted-accounts';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
+import { collectManagerProof, compareManagerProofs } from '../../src/main/team-manager-check';
+import { joinTarget } from '../../src/shared/team-join-point';
 import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from '../../src/main/team-member-review-route';
 import { checkedMemberRunEvents, TeamRemoteClient } from '../../src/main/team-remote-client';
 import { authenticateTeamMember, changeTeamMemberRole, claimTeamMemberRun, createTeamMemberInvite, createTeamWorkspace,
@@ -219,6 +221,16 @@ it('keeps the project rule owner-only, off by default and bound to the exact boa
   f.assertNoLaunch();
 });
 
+it('keeps a successful report as a draft when the hosted rules have changed', async () => {
+  const f = await fixture();
+  await f.change();
+  const running = await f.prepare(f.a);
+  f.store.db.prepare('INSERT INTO team_agent_rules VALUES(?,?,?,?)')
+    .run(f.scope.projectId, 1, JSON.stringify([{ enabled: true, body: 'Keep exported fields stable.' }]), new Date().toISOString());
+  expect((await running.report()).state).toBe('succeeded');
+  expect(f.stage(f.a)).toEqual(f.executing);
+});
+
 it('advances one exact task once and keeps the original run revision across restart and manual moves', async () => {
   const f = await fixture();
   await f.change();
@@ -376,6 +388,30 @@ it('rechecks the authorizing owner account even when the last authenticated repo
   expect(f.stage(f.a)).toEqual(f.executing);
   expect(f.stage(f.b)).toEqual(f.executing);
   f.assertNoLaunch();
+});
+
+it('keeps both cards in place even when the two measured join points match the approved location', async () => {
+  const f = await fixture();
+  await f.change();
+  const check = { kind: 'join-point' as const, mappingFile: 'left.json', recordsFile: 'right.json', mappingCardId: f.a, recordsCardId: f.b,
+    point: { unit: 'stud' as const, x: 4, y: 1, z: 6, heading: 90, width: 3, height: 5 } };
+  const { group } = await f.owner.saveTeamCoordination({ ...f.scope, cardId: f.a, cardIds: [f.a, f.b], groupId: null,
+    agreement: 'Connect the two rooms.', expectedRevision: 0, expectedCards: { [f.a]: 0, [f.b]: 0 }, expectedMessages: 0, check });
+  const scope = { check, groupId: group!.id, revision: group!.revision };
+  const worktreePath = mkdtempSync(join(tmpdir(), 'branchloom-joined-'));
+  onTestFinished(() => rmSync(worktreePath, { recursive: true, force: true, maxRetries: 3 }));
+  const proof = (cardId: string, file: string, role: 'mapping' | 'records') => {
+    writeFileSync(join(worktreePath, file), JSON.stringify(joinTarget(check, role)));
+    return collectManagerProof({ ...scope, cardId, worktreePath, changedPaths: [file] })!;
+  };
+  const left = proof(f.a, check.mappingFile, 'mapping'), right = proof(f.b, check.recordsFile, 'records');
+  expect(compareManagerProofs(left, right, scope).passed).toBe(true);
+  const a = await f.prepare(f.a, f.developer.client), b = await f.prepare(f.b);
+  await f.developer.client.reportMemberRun({ ...a.success, changedPaths: [check.mappingFile], managerProof: left });
+  await f.owner.reportMemberRun({ ...b.success, changedPaths: [check.recordsFile], managerProof: right });
+  expect(f.stage(f.a)).toEqual(f.executing);
+  expect(f.stage(f.b)).toEqual(f.executing);
+  expect(f.store.db.prepare('SELECT 1 FROM team_member_review_candidates').get()).toBeUndefined();
 });
 
 it('does not silently downgrade an agreement without a field check to individual routing', async () => {

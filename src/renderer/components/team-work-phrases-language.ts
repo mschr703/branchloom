@@ -45,6 +45,7 @@ export const teamWorkText = phraseBook({
   'Offline. Der Teamstand ist nicht erreichbar.': ['Offline. The team state cannot be reached.', 'Hors ligne. L’état de l’équipe est inaccessible.', '离线。无法获取团队状态。', 'Нет связи. Состояние команды недоступно.'],
   'Erneut versuchen': ['Try again', 'Réessayer', '重试', 'Повторить'],
   'Technische Absprache': ['Technical agreement', 'Accord technique', '技术约定', 'Техническая договорённость'],
+  Anschluss: ['Connection', 'Raccord', '连接点', 'Стык'],
   Feldprüfung: ['Field check', 'Vérification des champs', '字段检查', 'Проверка полей'],
   '{0} mit {1}': ['{0} with {1}', '{0} avec {1}', '{0} 与 {1}', '{0} и {1}'],
   'Die Absprache ist veraltet. Prüfe die geänderten Karten und bestätige die Absprache erneut.': ['The agreement is out of date. Check the changed cards and confirm the agreement again.', 'L’accord n’est plus à jour. Vérifiez les cartes modifiées et confirmez-le à nouveau.', '约定已过期。请检查已更改的卡片并重新确认约定。', 'Договорённость устарела. Проверьте изменённые карточки и подтвердите её снова.'],

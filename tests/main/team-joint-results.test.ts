@@ -14,6 +14,20 @@ import { fixture } from './team-joint-fixture';
 const git = (root: string, ...args: string[]) =>
   execFileSync('git', args, { cwd: root, windowsHide: true, encoding: 'utf8' }).trim();
 
+it('rechecks both measured ends at the agreed point in a separate joint copy', async () => {
+  const point = { unit: 'stud' as const, x: 31, y: 1, z: 8, heading: 90, width: 5, height: 6 };
+  const f = await fixture(true, undefined, { point, measure: async (group, id) =>
+    JSON.stringify({ ...point, heading: group.check!.mappingCardId === id ? 90 : 270 }) });
+  const original = await f.checkout();
+  const build = await f.both();
+  const result = await f.owner.local.build(build);
+  expect(result.fieldTest).toMatchObject({ kind: 'join-point', passed: true });
+  expect(result.files.map(file => file.path).sort()).toEqual(['station.json', 'track.json']);
+  expect(existsSync(join(original, 'station.json'))).toBe(false);
+  expect(existsSync(join(original, 'track.json'))).toBe(false);
+  expect((await f.owner.service().build(build)).fieldTest).toEqual(result.fieldTest);
+});
+
 it('assembles two approved files on the exact Git base and reopens the verified snapshot across restart', async () => {
   const f = await fixture();
   const original = await f.checkout();

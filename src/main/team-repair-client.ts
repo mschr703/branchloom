@@ -11,7 +11,7 @@ export function checkedRepairStatus(value: unknown, scope: RepairRequest): Repai
   const r = value as RepairStatus;
   if (!r || r.workspaceId !== scope.workspaceId || r.memberId !== scope.memberId || r.projectId !== scope.projectId ||
     r.cardId !== scope.cardId || !uuid(r.groupId) || !Number.isSafeInteger(r.revision) || r.revision < 1 ||
-    !r.check || !validManagerCheck(r.check, [r.check.mappingCardId, r.check.recordsCardId]) ||
+    !r.check || r.check.kind !== 'json-fields' || !validManagerCheck(r.check, [r.check.mappingCardId, r.check.recordsCardId]) ||
     ![r.check.mappingCardId, r.check.recordsCardId].includes(scope.cardId) || typeof r.canManage !== 'boolean'
     || !hash(r.seal) || !Number.isSafeInteger(r.recordsRevision) || r.recordsRevision < 0 ||
     !['off','ready','spent','revoked','expired','stale','running','stopping','stopped','corrected'].includes(r.phase) ||

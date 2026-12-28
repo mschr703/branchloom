@@ -8,6 +8,8 @@ type Card = CollaborativeTeamBoard['cards'][number];
 const line = (de: string, en: string, fr: string, zh: string, ru: string) => ({ de, en, fr, 'zh-CN': zh, ru });
 const labels = {
   title: line('Abweichung im Prüfbericht', 'Discrepancy in the report', 'Écart dans le rapport', '检查报告存在差异', 'Расхождение в отчёте'),
+  joinOk: line('Die Messwerte stimmen überein.', 'Measurements match.', 'Les mesures concordent.', '测量值一致。', 'Замеры совпадают.'),
+  joinFailed: line('Der Anschluss passt nicht.', 'Connection mismatch.', 'Raccord incompatible.', '连接点不匹配。', 'Стык не совпадает.'),
   passed: line('JSON-Felder stimmen überein.', 'JSON fields match.', 'Les champs JSON concordent.', 'JSON 字段匹配。', 'Поля JSON совпадают.'),
   failed: line('JSON-Felder weichen ab.', 'JSON fields differ.', 'Les champs JSON divergent.', 'JSON 字段不匹配。', 'Поля JSON различаются.'),
   manual: line('Manuelle Probe', 'Manual check', 'Essai manuel', '人工检查', 'Ручная проверка'),
@@ -44,7 +46,8 @@ export function jointDiscrepancy(group: TeamManagerGroupStatus, cards: ReadonlyM
     return n ? [labels[source][language] + ' ' + n + ' ' + labels.count[language]] : [];
   });
   if (!failures.length && checks.outcome !== 'fields-failed') return;
-  const fields = checks.outcome === 'assembled' ? '' : labels[checks.outcome === 'fields-passed' ? 'passed' : 'failed'][language];
+  const fields = checks.outcome === 'assembled' ? '' : group.check?.point
+    ? labels[checks.outcome === 'fields-passed' ? 'joinOk' : 'joinFailed'][language] : labels[checks.outcome === 'fields-passed' ? 'passed' : 'failed'][language];
   const short = checks.commit.slice(0, 10);
   return { title: labels.title[language] + ' · Git ' + short,
     reason: [fields, failures.join(' · ')].filter(Boolean).join(' '),

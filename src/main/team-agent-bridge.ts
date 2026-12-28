@@ -1,5 +1,6 @@
 import { checkedRunHandoff, type TeamRunHandoff } from '../shared/team-run-handoff';
 import { TEAM_LAUNCH_MESSAGE_BUDGET, teamHandoffExcerpt } from '../shared/team-handoff-preview';
+import { joinTarget } from '../shared/team-join-point';
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -286,10 +287,19 @@ export function teamAgentLaunch(group: TeamCoordinationGroup, cardId: string, re
     ? `Later cards wait: at the end leave one short note${codex ? ' (kind=note)' : ''} with exact shared names and limits.`
     : 'Later cards wait. No room for a new handoff note.');
   if (order) handoff.push('Ask none of them. Report missing facts instead of guessing.');
-  if (group.check && order) handoff.push(group.check.mappingCardId === cardId
+  if (group.check?.kind === 'join-point') {
+    const { check } = group;
+    const owner = check.mappingCardId === cardId;
+    handoff.push(owner ? 'Build the transition only on your side.' : 'Meet the transition. Do not duplicate it.',
+      'Measure your actual endpoint in shared world space. Y is up. Outward heading 0 = +Z, 90 = +X.',
+      'Write only your measured values in ' + JSON.stringify(owner ? check.mappingFile : check.recordsFile) +
+      '. Expected JSON: ' + JSON.stringify(joinTarget(check, owner ? 'mapping' : 'records')) +
+      '. Never copy expected values as a substitute for measurement. If uncertain, report a blocker. Never edit the other side.');
+  }
+  if (group.check?.kind === 'json-fields' && order) handoff.push(group.check.mappingCardId === cardId
     ? 'Write only mappingFile, a JSON object mapping labels to exact agreed field names.'
     : 'Write only recordsFile, a nonempty JSON array with consistent non-null fields.');
-  if (group.check && !order) handoff.push(
+  if (group.check?.kind === 'json-fields' && !order) handoff.push(
     group.check.mappingCardId === cardId
       ? 'Own mappingFile only for this check. Write a JSON object mapping labels to the exact field names provided by the records card. Ask if unknown.'
       : 'Own recordsFile only for this check. Share field names with the mapping card early. Write a nonempty JSON array with consistent non-null fields.',

@@ -1,3 +1,4 @@
+import { runSourceLost } from './run-source-access';
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { AgentHandoffPreview, AgentHandoffReceipt, AgentHandoffSelection, HandoffPassage } from '../shared/agent-handoff';
@@ -43,6 +44,7 @@ function checkedSource(store: StudioStore, input: { projectId: string; cardId: s
   if (card.projectId !== input.projectId) throw new Error('Karte gehört nicht zu diesem Projekt.');
   if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
   const source = store.sessionForProject(input.projectId, input.sourceSessionId);
+  if (runSourceLost(store.db, source.id, false)) throw Error('Eine Quelle dieses Laufs ist gesperrt. Starte die Karte ohne Übergabe neu.');
   if (source.cardId !== card.id) throw new Error('Quelllauf gehört nicht zu dieser Karte.');
   if (source.state === 'running') throw new Error('Laufenden Quellagenten zuerst beenden.');
   if (store.interruptedSessions(input.projectId).some((item) => item.sessionId === source.id)) throw new Error('Prüfe den unterbrochenen Lauf zuerst unter „Entscheidungen“.');
@@ -122,7 +124,7 @@ export function startAgentHandoff(store: StudioStore, runner: SessionRunner, inp
       JSON.stringify(input.selected.map((item) => ({ id: item.id, fingerprint: item.fingerprint }))), hash(handoff), createdAt, createdAt);
   if (!inserted.changes) throw new Error('Dieses Kontextpaket wurde bereits verwendet. Bitte den Kartenlauf prüfen.');
   try {
-    const session = runner.start({ cardId: preview.cardId, agentId: preview.targetAgentId, handoff, useWorktree: preview.useWorktree });
+    const session = runner.start({ cardId: preview.cardId, agentId: preview.targetAgentId, handoff, handoffSource: preview.sourceSessionId, useWorktree: preview.useWorktree });
     store.db.prepare("UPDATE agent_handoffs SET target_session_id = ?, state = 'started', updated_at = ? WHERE token = ?")
       .run(session.id, new Date().toISOString(), preview.token);
     return session;

@@ -546,7 +546,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       await bridge.start();
     }
     if (input.follow && !binding) throw new Error('Die Absprache für diesen Folgestart fehlt.');
-    if (input.correction && (!binding || check?.recordsCardId !== run.cardId))
+    if (input.correction && (!binding || check?.kind !== 'json-fields' || check.recordsCardId !== run.cardId))
       throw new Error('Die Absprache für diese Korrektur hat sich geändert.');
     // Cards of an agreement ask their questions there.
     const talks = input.chat === true && !binding;

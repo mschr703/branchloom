@@ -48,6 +48,8 @@ function problem(group: TeamManagerGroupStatus, cards: Card[], language: Languag
       t('Öffne den letzten Lauf auf dem ausführenden Gerät und prüfe den ersten Fehler.'), failed.cardId);
     if (combinedTest?.state === 'failed') return item('failed', t('Gemeinsamer Test fehlgeschlagen'),
       t('Prüfe den ersten Fehler im Bericht für den Stand {0}.', combinedTest.head.slice(0, 10)));
+    if (check?.kind === 'join-point') return item('failed', t('Anschluss passt nicht'),
+      t('Vergleiche Position, Richtung und Maße beider Seiten mit der Absprache.'));
     if (check) return item('failed', t('Feldprüfung fehlgeschlagen'),
       t('Vergleiche die Zuordnung mit den Datensätzen. Auf der Datenkarte kannst du eine begrenzte Nacharbeit prüfen.'),
       check.recordsCardId);
@@ -64,7 +66,7 @@ function problem(group: TeamManagerGroupStatus, cards: Card[], language: Languag
       ...because('Ein Funktionstest des gemeinsamen Stands ist noch nicht belegt.'), results: 'report',
     };
     return {
-      ...item('check', group.check ? t('Felder passen · Funktionstest offen') : t('Gemeinsamer Test nicht belegt'),
+      ...item('check', group.check?.point ? t('Anschluss passt · Funktionstest offen') : group.check ? t('Felder passen · Funktionstest offen') : t('Gemeinsamer Test nicht belegt'),
         t('Vergleiche die Beiträge der Agenten und prüfe, ob sie gemeinsam funktionieren.')),
       results: 'review',
     };

@@ -1,3 +1,4 @@
+import { runSourceLost } from './run-source-access';
 import type { HandoffNotes, RunHandoff } from '../shared/run-handoff';
 import type { MissingPredecessorCode } from '../shared/start-package';
 import { clip, compact } from './memory-passage';
@@ -25,6 +26,8 @@ export interface PredecessorFacts {
   changed: boolean;
   /** The person corrected the report. */
   corrected: boolean;
+  /** Internal provenance of the notes, never included in the agent text. */
+  reports?: string[];
   notes: HandoffNotes | null;
   git: RunHandoff['git'];
   /** The team server names it, so the user of this device may not be the one who finished it. */
@@ -51,9 +54,12 @@ export function cardFacts(store: StudioStore, card: Predecessor, code: Predecess
   if (!last || done === 'user') return { ...known, changed: false, corrected: false, notes: null, git: null };
   // A later step often only looks at the work. What was built comes from the run that built it, what was checked from the latest one.
   const built = [last, ...earlier.filter((run) => run.finished)].find((run) => run.git && (run.git.committed || run.git.fileCount > 0)) ?? last;
+  if ([last, built].some(run => runSourceLost(store.db, run.sessionId, !!run.elsewhere)))
+    return { ...known, changed: true, corrected: false, notes: null, git: null };
   const notes = built === last || !built.notes || !last.notes ? last.notes ?? built.notes
     : { ...built.notes, checked: last.notes.checked || built.notes.checked, open: last.notes.open || built.notes.open };
-  return { ...known, changed: changedSince(store, last, card.revision), corrected: Boolean(last.editedAt || built.editedAt), notes, git: built.git };
+  const reports = notes ? [...new Set([last, built].filter(run => run.notes).map(run => run.sessionId))] : [];
+  return { ...known, ...(reports.length && { reports }), changed: changedSince(store, last, card.revision), corrected: Boolean(last.editedAt || built.editedAt), notes, git: built.git };
 }
 
 /** Cards without a run come last. */

@@ -17,7 +17,10 @@ import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { authenticateTeamMember, createTeamMemberInvite } from '../../src/main/team-workspace';
 import { TeamJointService } from '../../src/main/team-joint-service';
 
-export async function fixture(useCheck = true, inventoryBody = '[{"units":7},{"units":0}]') {
+export async function fixture(useCheck = true, inventoryBody = '[{"units":7},{"units":0}]', connection?: {
+  point: import('../../src/shared/team-join-point').JoinPoint;
+  measure: (group: import('../../src/shared/team-coordination').TeamCoordinationGroup, cardId: string) => Promise<string>;
+}) {
   const root = mkdtempSync(join(tmpdir(), 'bl-joint-'));
   const serverStore = new StudioStore(join(root, 'team.sqlite'));
   const { workspaceId, projectId, credentialFile } = bootstrapHostedWorkspace(serverStore, {
@@ -65,11 +68,12 @@ export async function fixture(useCheck = true, inventoryBody = '[{"units":7},{"u
   if (useCheck) await owner.remote.saveTeamMemberReviewRoute({ ...scope, enabled: true, expectedRevision: 0,
     columns: { sourceColumnId: columnId, targetColumnId: column('Review') } });
   const create = (title: string) => serverStore.createCard({ projectId, title, columnId, description: '' }).id;
-  const a = create('Shop'), b = create('Inventory');
-  const check = { kind: 'json-fields' as const, mappingFile: 'shop.json', recordsFile: 'inventory.json',
-    mappingCardId: a, recordsCardId: b };
+  const a = create(connection ? 'Station' : 'Shop'), b = create(connection ? 'Track' : 'Inventory');
+  const check = connection ? { kind: 'join-point' as const, mappingFile: 'station.json', recordsFile: 'track.json',
+    mappingCardId: a, recordsCardId: b, point: connection.point } : {
+    kind: 'json-fields' as const, mappingFile: 'shop.json', recordsFile: 'inventory.json', mappingCardId: a, recordsCardId: b };
   const { group } = await owner.remote.saveTeamCoordination({ ...project, cardId: a, cardIds: [a, b], groupId: null,
-    agreement: 'Read inventory in the shop.', expectedRevision: 0, expectedCards: { [a]: 0, [b]: 0 },
+    agreement: connection ? 'Station owns the joint. Meet the track at the agreed interface.' : 'Read inventory in the shop.', expectedRevision: 0, expectedCards: { [a]: 0, [b]: 0 },
     expectedMessages: 0, check: useCheck ? check : undefined });
   const request = { ...scope, groupId: group!.id, revision: group!.revision };
   const guestRequest = { ...request, memberId: guestId };
@@ -95,8 +99,8 @@ export async function fixture(useCheck = true, inventoryBody = '[{"units":7},{"u
     };
     return { file, directory, body, run, input, prepare, share: async () => user.local.confirm(await prepare()) };
   }
-  const shop = await complete(owner, a, 'shop.json', '{"field":"units"}');
-  const inventory = await complete(guest, b, 'inventory.json', inventoryBody);
+  const shop = await complete(owner, a, check.mappingFile, connection ? await connection.measure(group!, a) : '{"field":"units"}');
+  const inventory = await complete(guest, b, check.recordsFile, connection ? await connection.measure(group!, b) : inventoryBody);
   async function both() {
     await grant();
     await inventory.share();

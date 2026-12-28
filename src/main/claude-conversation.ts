@@ -68,10 +68,11 @@ export function conversationMessage(store: StudioStore, input: { cardId: string;
   const told = JSON.parse(saved) as Told, now = lastingParts(store, input.cardId, input.drafts);
   const changed = now.filter(part => told[part.id] !== print(part.text));
   const gone = revocable.filter(id => told[id] && !now.some(part => part.id === id));
-  const start = composeStart([...changed, { id: 'own-task', text: `New message from the user on this card:\n${input.message}`, check: [{ field: 'Agentenauftrag', text: input.message }] }]);
+  const reports: string[] = [];
+  const start = composeStart([...changed, { id: 'own-task', text: `New message from the user on this card:\n${input.message}`, check: [{ field: 'Agentenauftrag', text: input.message }] }], [], undefined, reports);
   const text = [input.cutOff && 'Branchloom was closed while you were still working. Check what is already done before you go on.',
     input.moved && 'This folder now holds a newer version of the project. Read files again before you rely on what you remember of them.',
     changed.some(({ id }) => id !== 'corrections') && 'Parts of the task have changed since your last turn and stand here again. Where they differ from before, only this counts.',
     gone.length && `No longer part of the task: ${gone.join(', ')}.`, start.text].filter(Boolean).join('\n\n');
-  return { ...start, text, characters: text.length };
+  return { ...start, text, reports, characters: text.length };
 }

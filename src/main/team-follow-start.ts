@@ -283,7 +283,7 @@ type Result = { status: FollowStatus | null; reservation?: ReturnType<typeof res
 
 /** No scheduler lives on the server. Only a fresh, device-bound request can consume this permit. */
 export function teamFollowStartRequest(store: StudioStore, credential: string, projectId: string,
-  request: FollowRequest, hosted = false, now = new Date()): Result {
+  request: FollowRequest, hosted = false, now = new Date(), joinPoint = false): Result {
   if (!request || projectId !== request.projectId || ![projectId, request.workspaceId, request.memberId,
     request.deviceId, request.cardId].every(uuid) || !['inspect', 'permit', 'reserve', 'stop'].includes(request.action))
     throw new Error(denied);
@@ -295,6 +295,10 @@ export function teamFollowStartRequest(store: StudioStore, credential: string, p
     if (memberId !== actor.id || workspaceId !== actor.workspaceId) throw new Error(denied);
     const admin = (actor.role === 'owner' || actor.role === 'admin')
       && teamMemberHasProjectCapability(db, memberId, projectId, 'manage_task');
+    if (!joinPoint && request.action !== 'stop' && coordinationForCard(store, cardId)?.check?.kind === 'join-point') {
+      if (request.action === 'inspect') return { status: null };
+      throw new Error(denied);
+    }
     const read = () => inspect(store, request, admin, hosted, now);
     if (request.action === 'inspect')
       return { status: admin || teamMemberHasProjectCapability(db, memberId, projectId, 'start_agent') ? read() : null };
@@ -331,7 +335,7 @@ export function teamFollowStartRequest(store: StudioStore, credential: string, p
         if (!current || !current.noteHash) throw new Error(changed);
         db.prepare('UPDATE team_follow_starts SET mutation_id = ? WHERE id = ?').run(request.mutationId, row.id);
         const reservation = reserveTeamMemberRun(store, { credential, projectId, deviceId, cardId,
-          mutationId: request.mutationId, expectedRevision: row.card_revision, coordinationVersion: 1 }, now, hosted);
+          mutationId: request.mutationId, expectedRevision: row.card_revision, coordinationVersion: 1, joinPoint }, now, hosted);
         if (reservation.repeated || reservation.coordination?.id !== row.group_id
           || reservation.coordination.revision !== row.revision || reservation.run.baseCommit !== row.base_commit
           || db.prepare(`UPDATE team_follow_starts SET run_id = ?, note_hash = ?

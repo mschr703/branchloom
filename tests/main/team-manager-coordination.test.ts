@@ -71,6 +71,33 @@ async function fixture() {
   return { scope, host, one, two, store, guest, owner, coordinatorUrl, save, a, b, execute, start, status, git, join: join_ };
 }
 
+it('shares a fixed connection point with both cards, blocking only this pair in a legacy overview', async () => {
+  const { host, coordinatorUrl, owner, scope, save, one, two, a, b, status, join } = await fixture();
+  const point = { x: 12, y: 3, z: 0, heading: 90, width: 4, height: 7, unit: 'm' as const };
+  const check = { ...save.check, kind: 'join-point' as const, point };
+  const saved = await host.saveTeamCoordination({ ...save, check });
+  expect(saved.group?.revision).toBe(1);
+  for (const [member, cardId] of [[one, a], [two, b]] as const) {
+    const data = await member.teamCoordination({ ...scope, cardId });
+    expect(data.group?.check).toEqual(check);
+  }
+  expect((await status()).check).toEqual(check);
+  expect((await join('planner').remote.teamManagerCoordination(scope)).groups[0]!.check).toBeUndefined();
+  const old = await fetch(coordinatorUrl + '/v1/projects/' + scope.projectId + '/manager/coordination', {
+    headers: { Authorization: 'Bearer ' + owner.credential },
+  });
+  const overview = await old.json() as { groups: Record<string, unknown>[] };
+  expect(overview.groups[0]).toMatchObject({ state: 'blocked', locked: true });
+  expect(overview.groups[0]).not.toHaveProperty('check');
+  const reserve = await fetch(coordinatorUrl + '/v1/projects/' + scope.projectId + '/cards/' + a + '/member-runs', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + owner.credential, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ coordinationVersion: 1, expectedRevision: 0, mutationId: randomUUID(), deviceId: randomUUID() }),
+  });
+  expect(reserve.ok).toBe(false);
+  expect((await status()).runs.every(run => run.runId === null)).toBe(true);
+  await expect(host.saveTeamCoordination({ ...save, check, groupId: saved.group!.id })).rejects.toThrow();
+});
+
 it('keeps recommendations read-only and binds paid analysis and approval to distinct live permissions', async () => {
   const { host, one, store, scope, save, b, execute } = await fixture();
   const agent = store.saveAgent({ kind: 'codex', command: process.execPath, name: 'Manager', args: [], enabled: true, model: null });
@@ -244,6 +271,8 @@ it('lets a paused admin change an agreement without seeing, replacing or losing 
   expect(saved.group).toMatchObject({ revision: 2, agreement: change.agreement });
   expect(saved.group).not.toHaveProperty('check');
   expect((await host.teamCoordination({ ...scope, cardId: a })).group).toMatchObject({ revision: 2, check: save.check });
+  await expect(admin.remote.saveTeamCoordination({ ...change, remove: true, cardIds: [], agreement: '',
+    expectedRevision: 2, expectedCards: undefined })).rejects.toThrow('hat sich geändert');
   setTeamMemberCodeAccess(store.db, admin.id, true);
   expect((await admin.remote.teamCoordination({ ...scope, cardId: a })).group).toMatchObject({ check: save.check });
 }, 25_000);

@@ -12,7 +12,7 @@ import { teamReferences, teamRules } from './team-project-context';
 import { earlierTeamRun } from './team-shared-runs';
 import { taskChangeReasons } from './task-revisions';
 
-export function teamCardTask(store: StudioStore, cardId: string, hosted: boolean): TeamCardTask {
+export function teamCardTask(store: StudioStore, cardId: string, hosted: boolean, reports?: string[]): TeamCardTask {
   const card = store.card(cardId);
   const larger = largerCard(store, cardId), rules = teamRules(store, card.projectId, hosted), references = teamReferences(store, cardId, hosted), style = styleContext(store, card.projectId, cardId);
   return { area: card.planningArea ?? '', labels: card.labels, nextStep: card.nextStep ?? '',
@@ -22,7 +22,7 @@ export function teamCardTask(store: StudioStore, cardId: string, hosted: boolean
     reasons: taskChangeReasons(store, cardId).slice(-TASK_REASONS), design: approvedDesignContext(store, card.projectId), ...(style && { style }),
     // Cards of a team agreement already pass their notes on through it.
     ...(!coordinationForCard(store, cardId) && { previous: earlierTeamRun(store, cardId) }), ...(rules && { rules }),
-    ...(references && { references }), predecessors: finishedTeamCards(store, cardId, hosted) };
+    ...(references && { references }), predecessors: finishedTeamCards(store, cardId, hosted, reports) };
 }
 
 /** The design rules have a revision of their own that is fixed with the reservation. */
@@ -37,8 +37,9 @@ export function reserveCardTask(store: StudioStore, cardId: string, hosted: bool
 }
 
 /** Only for the private answers to the device that reserved the run. */
-export function withCardTask<T extends { cardId: string }>(store: StudioStore, run: T, reserved: string | null, hosted: boolean): T & { task: TeamCardTask } {
-  const task = teamCardTask(store, run.cardId, hosted);
+export function withCardTask<T extends { cardId: string }>(store: StudioStore, run: T, reserved: string | null, hosted: boolean, reports?: string[]): T & { task: TeamCardTask } {
+  const task = teamCardTask(store, run.cardId, hosted, reports);
+  if (task.previous) reports?.push(task.previous.runId);
   // Reservations of an older version did not note anything.
   if (reserved && reserved !== digest(task)) throw Error('Card changed. Reload before applying this team action.');
   return { ...run, task };

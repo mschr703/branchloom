@@ -2,6 +2,8 @@ import { phraseBook } from '../phrase-book';
 import { jointMessages } from './joint-message-language';
 
 export const jointText = phraseBook({
+  'Anschluss geprüft': ['Connection checked', 'Raccord vérifié', '已检查连接点', 'Стык проверен'],
+  'Anschluss passt nicht': ['Connection mismatch', 'Raccord incompatible', '连接点不匹配', 'Стык не совпадает'],
   'Freigaben werden geladen …': ['Loading shares…', 'Chargement des partages…', '正在加载共享…', 'Загрузка доступов…'],
   'Dateien werden lokal geprüft …': ['Checking files locally…', 'Vérification locale des fichiers…', '正在本地检查文件…', 'Локальная проверка файлов…'],
   'Dateien werden freigegeben …': ['Sharing files…', 'Partage des fichiers…', '正在共享文件…', 'Передача файлов…'],

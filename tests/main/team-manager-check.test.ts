@@ -43,6 +43,43 @@ function fixture() {
   return { root, check, mapping, records, mappingFile, recordsFile, map, rows, proof };
 }
 
+const point = { x: 8, y: -2, z: 16, heading: 270, width: 3, height: 7, unit: 'stud' as const };
+
+it('checks both measured ends against the agreed point and outward direction, not just against each other', () => {
+  const { check, mapping, records, map, rows } = fixture();
+  Object.assign(check, { kind: 'join-point', point });
+  const a = map(point), b = rows({ ...point, heading: 90 });
+  expect(compareManagerProofs(a, b, mapping).passed).toBe(true);
+  for (const change of [{ x: 12 }, { heading: 91 }, { height: 8 }, { width: 2 }, { unit: 'm' }]) {
+    expect(compareManagerProofs(map({ ...point, ...change }), b, mapping).passed).toBe(false);
+    expect(compareManagerProofs(a, rows({ ...point, heading: 90, ...change }), mapping).passed).toBe(false);
+  }
+  expect(compareManagerProofs(map({ ...point, x: 42 }), rows({ ...point, x: 42, heading: 90 }), mapping).passed).toBe(false);
+  expect(compareManagerProofs(a, b, { ...records, revision: 2 }).passed).toBe(false);
+  expect(compareManagerProofs(a, b, { ...mapping, groupId: randomUUID() }).passed).toBe(false);
+  expect(compareManagerProofs(a, { ...b, digest: a.digest }, mapping).passed).toBe(false);
+  expect(compareManagerProofs(a, { ...a, role: 'records' }, mapping).passed).toBe(false);
+  expect(compareManagerProofs(a, b, { ...mapping, check: { ...check, point: { ...point, z: 77 } } }).passed).toBe(false);
+});
+
+it('bounds all join measurements and disallows unrelated fields, duplicate keys and hidden payloads', () => {
+  const { check, map, mapping, mappingFile, proof } = fixture();
+  const ids = [check.mappingCardId, check.recordsCardId];
+  expect(validManagerCheck({ ...check, point }, ids)).toBe(false);
+  Object.assign(check, { kind: 'join-point', point });
+  expect(validManagerCheck(check, ids)).toBe(true);
+  for (const bad of [{ unit: 'other' }, { width: 0 }, { height: -1 }, { heading: 360 }, { heading: -1 }, { y: 1.2 }, { x: 1e9 }, { extra: 'text' }]) {
+    expect(validManagerCheck({ ...check, point: { ...point, ...bad } }, ids)).toBe(false);
+    expect(map({ ...point, ...bad }).issue).toBe('invalid');
+  }
+  writeFileSync(mappingFile, '{"x":0,' + JSON.stringify(point).slice(1));
+  expect(proof(mapping).issue).toBe('invalid');
+  writeFileSync(mappingFile, JSON.stringify(point).replace('"x":8', '"x":8.0000000000000001'));
+  expect(proof(mapping).issue).toBe('invalid');
+  writeFileSync(mappingFile, ' '.repeat(1024) + JSON.stringify(point));
+  expect(proof(mapping).issue).toBe('invalid');
+});
+
 it('matches only mapped names present in every row, including zero, false and empty strings, without returning data', () => {
   const { map, rows } = fixture();
   const mapping = map({ label: 'display_text', count: 'stückzahl', active: 'isAvailable' });

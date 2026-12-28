@@ -1,3 +1,4 @@
+import { teamDecisionStale } from './manager-run-decisions';
 import { hasSupersededInput } from './team-run-handoff';
 import { needsSupplementReview } from './team-run-supplement-store';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
@@ -31,7 +32,8 @@ function reviewRoute(store: StudioStore, projectId: string, columnId: string): R
 function approvedGroup(store: StudioStore, projectId: string, ownerId: string, group: TeamCoordinationRef) {
   return !!store.db.prepare(`SELECT 1 FROM team_coordination_groups g
     JOIN team_manager_checks c ON c.group_id = g.id AND c.revision = g.revision
-    WHERE g.project_id = ? AND g.id = ? AND g.revision = ? AND g.updated_by = ?`)
+    WHERE g.project_id = ? AND g.id = ? AND g.revision = ? AND g.updated_by = ?
+      AND json_extract(c.check_json,'$.kind') = 'json-fields'`)
     .get(projectId, group.id, group.revision, ownerId);
 }
 
@@ -99,7 +101,8 @@ function eligible(store: StudioStore, reporting: TeamMemberRun, route: Route, gr
     .get({ runId, projectId, alreadyReported: Number(runId !== reporting.id), reportedAt: checkedAt,
       ownerId: route.ownerId, revision: route.revision, ...route.columns,
       groupId: group?.id ?? null, groupRevision: group?.revision ?? null }) as Candidate | undefined;
-  if (!row || needsSupplementReview(store.db, runId) || hasSupersededInput(store.db, runId) || !teamMemberHasProjectCapability(store.db, row.actor_id, projectId, 'start_agent')
+  if (!row || teamDecisionStale(store.db, projectId, row.card_id, runId, true)
+    || needsSupplementReview(store.db, runId) || hasSupersededInput(store.db, runId) || !teamMemberHasProjectCapability(store.db, row.actor_id, projectId, 'start_agent')
     || (!group && !teamMemberHasProjectCapability(store.db, row.actor_id, projectId, 'manage_task'))
     || (store.latestSession(row.card_id)?.id ?? null) !== row.latest_session_id
     || savedCardPlanningContext(store.card(row.card_id)) !== row.card_plan_context) return null;
@@ -121,7 +124,8 @@ export function settleMemberReview(store: StudioStore, run: TeamMemberRun, move:
       const route = reviewRoute(store, projectId, store.card(run.cardId).columnId);
       if (!route) return;
       const group = coordinationForCard(store, run.cardId);
-      if (group && (group.stale || !group.check || !approvedGroup(store, projectId, route.ownerId, group))) return;
+      // Matching measurement files cannot prove the connection works in the scene.
+      if (group && (group.stale || !group.check || group.check.kind === 'join-point' || !approvedGroup(store, projectId, route.ownerId, group))) return;
       const current = eligible(store, run, route, group, run.id, checkedAt);
       if (!current) return;
       db.prepare('UPDATE team_member_review_candidates SET reported = 1 WHERE run_id = ?').run(run.id);

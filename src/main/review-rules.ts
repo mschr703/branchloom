@@ -53,7 +53,11 @@ function checkedBody(value: unknown): string {
 
 export function listReviewRules(store: StudioStore, projectId: string): ReviewRule[] {
   store.project(projectId);
-  return (store.db.prepare('SELECT * FROM review_rules WHERE project_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT ?').all(projectId, MAX_RULES + 1) as RuleRow[]).map(ruleOf);
+  return projectRules(store.db, projectId);
+}
+
+export function projectRules(db: Database.Database, projectId: string): ReviewRule[] {
+  return (db.prepare('SELECT * FROM review_rules WHERE project_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT ?').all(projectId, MAX_RULES + 1) as RuleRow[]).map(ruleOf);
 }
 
 export function createReviewRuleFromComment(store: StudioStore, input: CreateReviewRuleFromComment): ReviewRule {

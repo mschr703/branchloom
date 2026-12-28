@@ -630,7 +630,8 @@ export class TeamCoordinatorHttp {
         if (!UUID.test(follow[1]!) || requestUrl.search) throw new Error('Invalid request body');
         const requestBody = await body(request, 4096);
         return reply(response, 200, teamFollowStartRequest(this.store, actorCredential, follow[1]!,
-          requestBody as import('../shared/team-follow-start').FollowRequest, this.hostedAccountsRequired));
+          requestBody as import('../shared/team-follow-start').FollowRequest, this.hostedAccountsRequired,
+          new Date(), request.headers['x-branchloom-join-point'] === '1'));
       }
       const repair = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/repair$/.exec(path);
       if (repair && request.method === 'POST') {
@@ -1421,7 +1422,8 @@ export class TeamCoordinatorHttp {
           repository: value.repository as RunRepository | undefined, agent: value.agent, access: value.access,
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string,
           stepDigest: value.stepDigest as string | undefined,
-          coordinationVersion: value.coordinationVersion as number | undefined }, new Date(), this.hostedAccountsRequired);
+          coordinationVersion: value.coordinationVersion as number | undefined,
+          joinPoint: request.headers['x-branchloom-join-point'] === '1' }, new Date(), this.hostedAccountsRequired);
         return reply(response, result.repeated ? 200 : 201, result);
       }
       const handoffPreview = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/handoff-preview$/.exec(path);
@@ -1510,7 +1512,7 @@ export class TeamCoordinatorHttp {
         if (request.method === 'GET') return reply(response, 200,
           teamManagerCoordination(this.store, actorCredential, projectId, this.managerExecutor !== null,
             this.hostedAccountsRequired, request.headers.accept === MANAGER_CHECKS_ACCEPT, this.now(),
-            request.headers['content-type'] === WORK_AREAS_HEADER));
+            request.headers['content-type'] === WORK_AREAS_HEADER, request.headers['x-branchloom-join-point'] === '1'));
         const actor = requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
         if (actor.role !== 'owner') return reply(response, 403, { error: 'Team action is not permitted' });
         const value = await body(request);

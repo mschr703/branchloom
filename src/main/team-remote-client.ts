@@ -4076,8 +4076,9 @@ export class TeamRemoteClient {
     try {
       response = await this.guardedRequest(`${connection.coordinatorUrl}${path}`, {
         method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${connection.credential}`,
+          ...(body && (path.endsWith('/member-runs') || path.endsWith('/manager/follow')) ? { 'X-Branchloom-Join-Point': '1' } : {}),
           ...(body && path.endsWith('/manager/coordination') ? { 'X-Branchloom-Manager-Order': '1' } : {}),
-          ...(!body && path.endsWith('/manager/coordination') ? { Accept: MANAGER_CHECKS_ACCEPT } : {}),
+          ...(!body && path.endsWith('/manager/coordination') ? { Accept: MANAGER_CHECKS_ACCEPT, 'X-Branchloom-Join-Point': '1' } : {}),
           ...(!body && path.endsWith('/manager/coordination') && includeAreas ? { 'Content-Type': WORK_AREAS_HEADER } : {}),
           ...(body && connection.coordinatorUrl.endsWith('/cloud') && /^\/v1\/projects\/[a-f0-9-]{36}\/invitations$/i.test(path)
             ? { 'X-Branchloom-Invite': 'compact-v1' } : {}),

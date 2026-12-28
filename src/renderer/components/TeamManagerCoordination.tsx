@@ -19,6 +19,7 @@ import { TeamAreaPanel, useAreaExpiry } from './TeamWorkAreas';
 import { areaText } from './team-work-area-language';
 import { AgentIdentity } from './AgentIdentity';
 import { isAdviceProgram } from '../../shared/advice';
+import { dimensions, type JoinPoint } from '../../shared/team-join-point';
 import { useTeamRunText, type TeamRunPhrase, type TeamRunText } from './team-run-phrases-language';
 import './team-manager-coordination.css';
 
@@ -132,12 +133,15 @@ function GroupEvidence({ group, cards, issue, readsCode }: { group: TeamManagerG
     <details className="manager-evidence">
       <summary>{t('Absprache und Belege')} · {t('Version {0}', group.revision)}</summary>
       <p>{group.agreement}</p>
+      {check?.point && <p><strong>{t('Anschluss')}</strong>{' · '}<bdi>{check.point.x}, {check.point.y}, {check.point.z}</bdi>
+        {' · '}{t('Breite')} {check.point.width} × {t('Höhe')} {check.point.height} {check.point.unit}
+        {' · '}{t('Richtung')} {check.point.heading}° ↔ {(check.point.heading + 180) % 360}°</p>}
       {group.cardIds.map(id => {
         const run = group.runs.find(entry => entry.cardId === id);
         return <div key={id}>
           <strong>{label(t, id, cards)}</strong>
-          {check && (check.mappingCardId === id ? <span>{t('Feldzuordnung')} · {check.mappingFile}</span>
-            : check.recordsCardId === id && <span>{t('Datensätze')} · {check.recordsFile}</span>)}
+          {check && (check.mappingCardId === id ? <span>{t(check.point ? 'Übergang' : 'Feldzuordnung')} · {check.mappingFile}</span>
+            : check.recordsCardId === id && <span>{t(check.point ? 'Gegenseite' : 'Datensätze')} · {check.recordsFile}</span>)}
           <span>{t(run ? runState[run.state] : 'Kein Laufbeleg')}
             {run?.runId && ` · ${t('Lauf #{0}', run.runId.slice(0, 8))}`}
             {run?.at && <time dateTime={run.at}> · {asDate(t, run.at)}</time>}
@@ -147,8 +151,8 @@ function GroupEvidence({ group, cards, issue, readsCode }: { group: TeamManagerG
       })}
       {group.combinedTest ? <p>{t('Gemeinsamer npm-Test')} · <code title={group.combinedTest.head}>{group.combinedTest.head.slice(0, 10)}</code>
         {' · '}<time dateTime={group.combinedTest.at}>{asDate(t, group.combinedTest.at)}</time>
-        {check && ` · ${t('Feldprüfung bestanden')}`}</p>
-        : readsCode && <p>{check ? t('Die Feldprüfung vergleicht Feldnamen und einheitliche Datentypen.') : t('Keine Feldprüfung vereinbart.')}
+        {check && ` · ${t(check.point ? 'Maße stimmen überein' : 'Feldprüfung bestanden')}`}</p>
+        : readsCode && !check?.point && <p>{check ? t('Die Feldprüfung vergleicht Feldnamen und einheitliche Datentypen.') : t('Keine Feldprüfung vereinbart.')}
           {' '}{t('Ob die Funktionen zusammenspielen, muss ein Test zeigen.')}</p>}
     </details>
   </>;
@@ -200,15 +204,26 @@ function CheckEditor({ draft, cards, update }: { draft: Editor; cards: Map<strin
   const { check, item } = draft;
   const { mappingCardId, recordsCardId, mappingFile, recordsFile } = check;
   const change = (patch: Partial<TeamManagerCheck>) => update({ ...draft, check: { ...check, ...patch } });
+  const point = check.point;
+  const choose = (withPoint: boolean) => {
+    const { point: oldPoint, ...rest } = check;
+    update({ ...draft, check: withPoint ? { ...rest, kind: 'join-point', point: oldPoint ?? {
+      unit: 'stud', x: NaN, y: NaN, z: NaN, heading: NaN, width: NaN, height: NaN,
+    } } : { ...rest, kind: 'json-fields' } });
+  };
   const invalidPath = (mappingFile && !validManagerFile(mappingFile)) || (recordsFile && !validManagerFile(recordsFile));
   const same = mappingFile && recordsFile && mappingFile.normalize('NFC').toLowerCase() === recordsFile.normalize('NFC').toLowerCase();
   return <>
     <label className="manager-check-toggle">
       <input type="checkbox" checked={draft.enabled} onChange={event => update({ ...draft, enabled: event.currentTarget.checked })} />
-      {t('Feldnamen in zwei JSON-Dateien prüfen')}
+      {t('Zwei Dateien prüfen')}
     </label>
     {draft.enabled ? <div className="manager-check">
-      <label>{t('Karte für die Feldzuordnung')}
+      <div className="manager-connection-kind">
+        <button type="button" aria-pressed={!point} onClick={() => choose(false)}>{t('Feldnamen')}</button>
+        <button type="button" aria-pressed={!!point} onClick={() => choose(true)}>{t('Anschluss')}</button>
+      </div>
+      <label className="manager-connection-owner">{t(point ? 'Welche Karte baut den Übergang?' : 'Karte für die Feldzuordnung')}
         <select value={mappingCardId} required onChange={event => {
           const id = event.currentTarget.value;
           change({ mappingCardId: id, recordsCardId: id ? item.cardIds.find(other => other !== id)! : '' });
@@ -217,21 +232,39 @@ function CheckEditor({ draft, cards, update }: { draft: Editor; cards: Map<strin
           {item.cardIds.map(id => <option key={id} value={id}>{label(t, id, cards)} · #{id.slice(0, 6)}</option>)}
         </select>
       </label>
-      <label>{t('Feldzuordnung (JSON)')}
-        <input required value={mappingFile} placeholder="shop.json" maxLength={300} spellCheck={false}
+      {point && <>
+        <p>{t('Weltkoordinaten in ganzen Zahlen. Y zeigt nach oben. 0° zeigt nach +Z, 90° nach +X. Die Gegenseite zeigt zurück.')}</p>
+        <div className="manager-connection-values">
+          <label>{t('Einheit')}
+            <select value={point.unit} onChange={event => change({ point: { ...point, unit: event.currentTarget.value as JoinPoint['unit'] } })}>
+              {['stud', 'cm', 'm'].map(unit => <option key={unit}>{unit}</option>)}
+            </select>
+          </label>
+          {dimensions.map(key => <label key={key}>{key === 'heading' ? t('Richtung (°)') : key === 'width' ? t('Breite') :
+            key === 'height' ? t('Höhe') : key.toUpperCase()}
+            <input type="number" step={1} required name={key}
+              min={key === 'width' || key === 'height' ? 1 : key === 'heading' ? 0 : -1000000}
+              max={key === 'heading' ? 359 : 1000000} value={Number.isFinite(point[key]) ? point[key] : ''}
+              onChange={event => change({ point: { ...point, [key]: event.currentTarget.valueAsNumber } })} />
+          </label>)}
+        </div>
+      </>}
+      <label>{t(point ? 'Messdatei für den Übergang' : 'Feldzuordnung (JSON)')}
+        <input required value={mappingFile} placeholder={point ? 'station.json' : 'shop.json'} maxLength={300} spellCheck={false}
           aria-invalid={Boolean(mappingFile && !validManagerFile(mappingFile))} onChange={event => change({ mappingFile: event.currentTarget.value })} />
-        <small>{t('Beispiel für shop.json')} · <code>{'{"Bestand":"stock"}'}</code></small>
+        {!point && <small>{t('Beispiel für shop.json')} · <code>{'{"Bestand":"stock"}'}</code></small>}
       </label>
-      <label>{t('Datei mit Datensätzen')}{recordsCardId && ' · ' + label(t, recordsCardId, cards)}
-        <input required value={recordsFile} placeholder="inventory.json" maxLength={300} spellCheck={false}
+      <label>{t(point ? 'Messdatei der Gegenseite' : 'Datei mit Datensätzen')}{recordsCardId && ' · ' + label(t, recordsCardId, cards)}
+        <input required value={recordsFile} placeholder={point ? 'track.json' : 'inventory.json'} maxLength={300} spellCheck={false}
           aria-invalid={Boolean(recordsFile && !validManagerFile(recordsFile))} onChange={event => change({ recordsFile: event.currentTarget.value })} />
-        <small>{t('Beispiel für inventory.json')} · <code>{'[{"stock":0}]'}</code></small>
+        {!point && <small>{t('Beispiel für inventory.json')} · <code>{'[{"stock":0}]'}</code></small>}
       </label>
       {invalidPath || same ? <p role="alert">{same ? t('Wähle zwei verschiedene Dateien.')
         : t('Gib relative JSON-Pfade mit / an. Private Dateien und Konfigurationsdateien sind ausgeschlossen.')}</p>
+        : point ? <p>{t('Jede Karte liefert eigene Messwerte. Die Prüfung vergleicht beide Dateien mit dieser Vorgabe. Ob der Übergang funktioniert, zeigt erst der Test im Projekt.')}</p>
         : <p>{t('Im Beispiel braucht jeder Datensatz das Feld „stock“. Beide Pfade beginnen im Projektordner.')}</p>}
-      <p>{t('Für die Prüfung brauchen beide Karten einen Lauf mit dieser Absprache. Der Server erhält Hashes der Feldnamen und den Dateifingerabdruck. Die Dateien bleiben lokal.')}</p>
-    </div> : 'groupId' in item && item.check && <p role="status">{t('Die Bestätigung entfernt die bisherige Feldprüfung.')}</p>}
+      {!point && <p>{t('Für die Prüfung brauchen beide Karten einen Lauf mit dieser Absprache. Der Server erhält Hashes der Feldnamen und den Dateifingerabdruck. Die Dateien bleiben lokal.')}</p>}
+    </div> : 'groupId' in item && item.check && <p role="status">{t(item.check.point ? 'Anschlussprüfung entfernen' : 'Die Bestätigung entfernt die bisherige Feldprüfung.')}</p>}
   </>;
 }
 
@@ -445,7 +478,8 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
       group.runs.some(run => run.cardId === id && run.state === 'finished' && run.digest));
     const stateLabel = !ready ? t('Letzter Stand') : stale ? t('Erneut prüfen') :
       group && (group.combinedTest ? group.combinedTest.state === 'passed' ? t('Gemeinsamer Test bestanden') : t('Gemeinsamer Test fehlgeschlagen')
-        : group.state === 'passed' && !matching ? t('Prüfbeleg fehlt') : hiddenResults(group) ? t('Läufe beendet') : t(status[group.state]));
+        : group.state === 'passed' && !matching ? t('Prüfbeleg fehlt') : hiddenResults(group) ? t('Läufe beendet') :
+          group.state === 'passed' && group.check?.point ? t('Maße stimmen überein') : t(status[group.state]));
     const suggestion = 'source' in item && item.source === 'manager' && item.suggestedPredecessorId;
     const advised = suggestion && directions(item, cards).find(pair => pair.before.id === suggestion);
     const fixed = advised && directions(item, cards).some(pair =>
@@ -471,7 +505,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
           {canManage && (!group || (readsCode && item.cardIds.length === 2)) &&
             <button type="button" className="secondary-button small" disabled={!ready || cardEditing || busy || unavailable(item, cards)}
               onClick={() => { setNotice(''); setDraft(startEdit(t, item)); }}>
-              {group ? group.check ? t('Feldprüfung ändern') : t('Feldprüfung einrichten') : t('Vorschlag prüfen')}
+              {group ? group.check ? t(group.check.point ? 'Anschluss ändern' : 'Feldprüfung ändern') : t('Feldprüfung einrichten') : t('Vorschlag prüfen')}
             </button>}
         </div>
       </div>

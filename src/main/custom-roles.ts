@@ -1,3 +1,4 @@
+import { requireCurrentManagerRevision } from './manager-run-decisions';
 import { randomUUID } from 'node:crypto';
 import { requireBoardReviews, requireMemberResultReviews } from './board-reviews';
 import type { StudioStore } from './store';
@@ -140,7 +141,10 @@ export function requireRoleChecks(store: StudioStore, projectId: string, cardId:
   batchTested = false, reviewed: string | null | { runId: string; transferId: string } = source) {
   // The work of a member never lay in the folder of the card on this device. What was approved is the package.
   if (reviewed && typeof reviewed === 'object') requireMemberResultReviews(store.db, projectId, cardId, reviewed.runId, reviewed.transferId);
-  else requireBoardReviews(store.db, projectId, cardId, undefined, reviewed);
+  else {
+    requireCurrentManagerRevision(store, cardId);
+    requireBoardReviews(store.db, projectId, cardId, undefined, reviewed);
+  }
   const required = stored(store,{projectId}).roles.filter(r=>r.mode==='required');
   if (!required.length) return;
   if (!source || store.card(cardId).projectId !== projectId) throw Error('Missing source revision');

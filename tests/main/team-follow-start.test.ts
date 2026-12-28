@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { collectManagerProof } from '../../src/main/team-manager-check';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
@@ -17,7 +18,7 @@ import { acceptTeamMemberInvite, assignTeamCard, cancelTeamMemberRun, changeTeam
   setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
 import { checkedFollowStatus, type FollowRequest } from '../../src/shared/team-follow-start';
 
-function setup(withPeer = false) {
+function setup(withPeer = false, point = false) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-follow-'));
   const file = join(root, 'team.sqlite');
   let store = new StudioStore(file);
@@ -45,15 +46,18 @@ function setup(withPeer = false) {
   const peer = withPeer ? create('Integration') : null;
   const agreement = { credential, workspaceId, projectId, cardId: parent, cardIds: [parent, child, ...(peer ? [peer] : [])],
     groupId: null, expectedRevision: 0, agreement: 'Use JSON.' };
-  const group = saveTeamCoordination(store, agreement).group!;
+  const check = point ? { kind: 'join-point' as const, mappingFile: 'records.json', recordsFile: 'next.json',
+    mappingCardId: parent, recordsCardId: child, point: { x: 0, y: 1, z: 2, heading: 90, height: 7, width: 9, unit: 'm' as const } } : undefined;
+  const group = saveTeamCoordination(store, { ...agreement, ...(check ? { check, expectedMessages: 0,
+    expectedCards: { [parent]: 0, [child]: 1 } } : {}) }).group!;
   const scope = { projectId, workspaceId, cardId: child, memberId: member.member.id, deviceId: randomUUID() };
   const admin = { ...scope, memberId: owner.owner.id, deviceId: randomUUID() };
   const call = (action: FollowRequest, auth = member.credential, now = new Date()) =>
-    teamFollowStartRequest(store, auth, projectId, action, true, now);
+    teamFollowStartRequest(store, auth, projectId, action, true, now, point);
   const inspect = (now = new Date()) => call({ ...scope, action: 'inspect' }, member.credential, now).status;
   const reserveNormal = (cardId: string, stepDigest?: string) => {
     const reservation = reserveTeamMemberRun(store, { credential, projectId, cardId, expectedRevision: cardId === parent ? 0 : 1,
-      coordinationVersion: 1, deviceId: randomUUID(), mutationId: randomUUID(), stepDigest }, new Date(), true);
+      coordinationVersion: 1, joinPoint: point, deviceId: randomUUID(), mutationId: randomUUID(), stepDigest }, new Date(), true);
     return { credential, projectId, runId: reservation.run.id, deviceId: reservation.run.deviceId,
       coordination: reservation.coordination };
   };
@@ -68,7 +72,10 @@ function setup(withPeer = false) {
       kind, text: kind === 'note' ? 'Field quantity is an integer.' : 'What is the key?', mutationId: randomUUID() });
   const finish = (source: ReturnType<typeof begin>, post = true) => {
     if (post) message(source);
-    reportTeamMemberRun(store, { ...source, state: 'succeeded', exitCode: 0, changedPaths: ['records.json'] });
+    if (check) writeFileSync(join(root, 'records.json'), JSON.stringify(check.point));
+    const managerProof = check ? collectManagerProof({ check, cardId: parent, groupId: group.id, revision: group.revision,
+      changedPaths: ['records.json'], worktreePath: root })! : undefined;
+    reportTeamMemberRun(store, { ...source, state: 'succeeded', exitCode: 0, changedPaths: ['records.json'], managerProof });
   };
   const permit = (status = inspect()!) => ({ ...scope, action: 'permit' as const, confirmed: true as const, minutes: 5,
     seal: status.seal, sourceId: status.sourceId });
@@ -97,6 +104,14 @@ function setup(withPeer = false) {
     peer, grant, base, create, call, inspect, reserveNormal, begin, message, finish, permit, arm, ready, reserved,
     restart: () => { store.close(); store = new StudioStore(file); } };
 }
+
+it('reserves an agreed follow-up only for clients able to read a measured connection', () => {
+  const f = setup(false, true);
+  const pending = f.ready();
+  expect(() => teamFollowStartRequest(f.store, f.member.credential, f.projectId, pending.reserve, true)).toThrow();
+  expect(f.inspect()?.phase).toBe('ready');
+  expect(f.call(pending.reserve).status?.phase).toBe('reserved');
+});
 
 it('requires a current running claim and a deliberate short window tied to the exact device and account', () => {
   const f = setup();

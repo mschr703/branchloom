@@ -19,7 +19,7 @@ export interface ReleasedReference { id: string; title: string; description: str
 
 const digest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 /** A release belongs to one text. Column, priority and other details may change without a new review. */
-const textHash = ({ title, description }: { title: string; description: string }) => digest([title, description]);
+export const textHash = ({ title, description }: { title: string; description: string }) => digest([title, description]);
 
 /** The same passage for the review before a release and for the run that receives it. */
 export function knowledgePassage({ title, description }: { title: string; description: string }) {

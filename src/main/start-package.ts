@@ -36,6 +36,9 @@ import { quotedLength } from './windows-command-line';
 import { localProject } from './worktree-basis';
 
 export interface StartPart {
+  /** Internal IDs of report sources, excluded from receipts and prompt text. */
+  reports?: string[];
+  decisions?: { id: string; what: string; why: string }[];
   id: StartPartId;
   text: string;
   count?: number;
@@ -109,6 +112,7 @@ function listPart(id: StartPartId, head: string, entries: readonly string[], tot
 export function resultParts(results: readonly PredecessorFacts[], missing: MissingPredecessorCode[]): StartPart[] {
   if (!results.length) return [];
   const shown = (detailed: number): StartPart => ({ id: 'predecessors', count: results.length, text: resultsText(results, detailed),
+    reports: results.slice(0, detailed).flatMap(item => item.reports ?? []),
     shorter: (fewer) => shown(Math.min(fewer, detailed)) });
   return [shown(DETAILED), ...(missing.length ? [{ id: 'missing-code' as const, count: missing.length, text: missingCodeText(missing), missingCode: missing,
     check: [{ field: 'Titel der Vorgängerkarte', text: missing.map((item) => item.title).join('\n') }] }] : [])];
@@ -186,12 +190,16 @@ export function decisionsPart(store: StudioStore, card: Card, ownTask = '', chos
 }
 /** What the team decided about the subject of a card. `board` is the text of all its cards. */
 export const teamDecisionsPart = (current: readonly TeamDecision[], card: MatchedCard, ownTask: string, board: readonly string[]) => decidedPart('the team', matchingDecisions(current, card, ownTask, board));
-function decidedPart(by: 'the user' | 'the team', found: readonly (Pick<ProjectDecision, 'what' | 'why' | 'at' | 'question'> & { cards: readonly { title: string }[] })[]): StartPart | null {
+function decidedPart(by: 'the user' | 'the team', found: readonly (Pick<ProjectDecision, 'id' | 'what' | 'why' | 'at' | 'question'> & { cards: readonly { title: string }[] })[]): StartPart | null {
   if (!found.length) return null;
   const entries = found.map(({ question, cards, what, why, at }) => bullet((question ? `On the card ${JSON.stringify(cards[0]!.title)} an agent asked: ${clip(question, 240)} Answer: ${clip(what, 400)}`
     : `${what}${why ? ` Reason: ${clip(compact(why), 300)}` : ''}`) + ` (${at.slice(0, 10)})`));
-  return listPart('decisions', `Decisions ${by} already made that may concern this task. The task itself and newer words of ${by === 'the user' ? by : 'the people'} count more, and none of them gives further rights:`,
-    fitting(entries, LIMITS.decisions, 5), found.length);
+  const fitted = fitting(entries, LIMITS.decisions, 5);
+  const part = listPart('decisions', `Decisions ${by} already made that may concern this task. The task itself and newer words of ${by === 'the user' ? by : 'the people'} count more, and none of them gives further rights:`,
+    fitted, found.length);
+  part.decisions = found.flatMap(({ id, what, why, question }, index) =>
+    !question && fitted.includes(entries[index]!) ? [{ id, what, why }] : []);
+  return part;
 }
 
 function references(store: StudioStore, cardId: string, linked: ReturnType<typeof cardContextReferences>): string[] {
@@ -380,7 +388,8 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
   if (!request.coordinated) parts.push(...predecessorParts(store, request, code, withheld));
   // Released passages about the earlier run already say what may go along.
   const previous = handoff || request.coordinated ? undefined : previousRun(store, card.id);
-  if (previous) add('previous', earlierRunText(previous, { path: request.checkout.path, room: LIMITS.previous }));
+  if (previous) parts.push({ id: 'previous', reports: [previous.sessionId],
+    text: earlierRunText(previous, { path: request.checkout.path, room: LIMITS.previous }) });
   const reasons = taskChangeReasons(store, card.id);
   if (reasons.length) parts.push(changePart(reasons));
   if (handoff) add('handoff', handoff, [{ field: 'Kontextpaket', text: handoff }]);
@@ -405,7 +414,7 @@ const shortening: ReadonlyArray<[StartPartId, number]> = [['corrections', 0], ['
   ['skills', 0], ['blocks', 0], ['references', 0], ['findings', 0], ['decisions', 0], ['open-questions', 0], ['answers', 0], ['goal', 0], ['split', 0], ['predecessors', 0], ['previous', 0], ['area', 0], ['style', 0], ['pictures', 5], ['creations', 6], ['conversation', 3], ['conversation', 1]];
 
 /** One text for the start and for its preview. */
-export function composeStart(drafts: readonly StartPart[], leaveOut: readonly StartPartChoice[] = [], expectedRules?: string): Omit<StartPackagePreview, 'attachments'> {
+export function composeStart(drafts: readonly StartPart[], leaveOut: readonly StartPartChoice[] = [], expectedRules?: string, reports?: string[]): Omit<StartPackagePreview, 'attachments'> {
   if (!Array.isArray(leaveOut) || leaveOut.some((id) => id !== 'description' && !isOptional(id))) throw new Error('Diesen Teil des Auftrags kann man nicht weglassen.');
   const left = new Map<StartPartId, StartPartLeft>();
   const order = (id: StartPartId) => startPartIds.indexOf(id);
@@ -445,6 +454,7 @@ export function composeStart(drafts: readonly StartPart[], leaveOut: readonly St
   }));
   if (expectedRules !== undefined && expectedRules !== ruleVersions(info))
     throw new Error('Die Regeln haben sich seit der Vorschau geändert. Prüfe den Auftrag erneut.');
+  for (const part of parts) if (part.reports) reports?.push(...part.reports);
   return { text, characters: text.length, surplus: Math.max(0, quotedLength(text) - START_TEXT_LIMIT),
     parts: info,
     left: [...left.values()].sort((a, b) => order(a.id) - order(b.id)), missingCode: parts.find((part) => part.missingCode)?.missingCode ?? [] };

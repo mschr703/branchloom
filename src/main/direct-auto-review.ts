@@ -1,3 +1,4 @@
+import { managerDecisionStale } from './manager-run-decisions';
 import { basisSessionBlocker } from './worktree-basis-receipts';
 import type Database from 'better-sqlite3';
 import type { Card } from '../shared/types';
@@ -135,7 +136,7 @@ export function settleDirectAutoReview(store: StudioStore, sessionId: string): C
       if (turn?.kind !== 'turn-completed'
         || !store.db.prepare("SELECT 1 FROM codex_observed_events WHERE session_id = ? AND kind = 'turn-started' AND id < ? LIMIT 1").get(sessionId, turn.id)
         || store.db.prepare("SELECT 1 FROM codex_observed_events WHERE session_id = ? AND kind = 'error' LIMIT 1").get(sessionId)) return skip('turn');
-      if (!row.source_column_id) return skip('revision');
+      if (!row.source_column_id || managerDecisionStale(store, sessionId)) return skip('revision');
       const destination = destinationAfterTurn(store, session.projectId, row.source_column_id);
       if (!row.target_column_id || !destination || destination.targetId !== row.target_column_id || destination.revision !== row.route_revision
         || store.projectQueue(session.projectId).state === 'running') return skip('route');

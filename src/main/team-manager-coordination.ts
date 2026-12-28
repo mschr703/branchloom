@@ -41,7 +41,7 @@ function overviewBase(store: StudioStore, projectId: string, hosted: boolean) {
 
 /** Pure read path. No profile invocation, automatic plan changes or access to another person's checkout. */
 export function teamManagerCoordination(store: StudioStore, credential: string, projectId: string,
-  modelAvailable: boolean, hosted = false, includeChecks = false, now = Date.now(), includeAreas = false): TeamManagerCoordinationOverview {
+  modelAvailable: boolean, hosted = false, includeChecks = false, now = Date.now(), includeAreas = false, includePoints = true): TeamManagerCoordinationOverview {
   return store.db.transaction(() => {
     const actor = requireTeamProjectCapability(store.db, credential, projectId, 'read');
     const { workspaceId } = actor;
@@ -69,6 +69,13 @@ export function teamManagerCoordination(store: StudioStore, credential: string, 
       const item: TeamManagerGroupStatus = { groupId: group.id, revision: group.revision, agreement: group.agreement, cardIds,
         expectedCards, expectedMessages: group.messages.length, stale: group.stale,
         locked: busyCards(store.db, new Set(cardIds)), ...(group.check && readsCode ? { check: group.check } : {}), ...status };
+      if (item.check?.kind === 'join-point' && !includePoints) {
+        // Old clients can still read the other pairs without mistaking this one for a JSON field check.
+        const { check: _check, combinedTest: _test, ...safe } = item;
+        groups.push({ ...safe, locked: true, state: 'blocked', detail: 'Aktualisiere Branchloom für diese Anschlussprüfung.',
+          runs: item.runs.map(({ digest: _digest, ...run }) => run) });
+        continue;
+      }
       if (includeChecks && readsCode && row.shared && !item.locked && !item.stale && !status.combinedTest &&
         status.state === (group.check ? 'passed' : 'unchecked')) {
         try {

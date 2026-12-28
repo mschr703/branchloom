@@ -182,13 +182,14 @@ function verifyFields(root: string, overview: JointOverview, files: JointResultF
     changedPaths: files.filter(file => file.cardId === cardId).map(file => file.path) });
   const a = proof(check.mappingCardId), b = proof(check.recordsCardId);
   if (!a || !b) throw Error(INVALID);
-  const comparison = compareManagerProofs(a, b);
+  const comparison = compareManagerProofs(a, b, { check, groupId, revision });
   if (!comparison.passed) return { passed: false, rows: 0, fields: 0, detail: comparison.detail };
   const read = (file: string) => {
     const bytes = readTeamResultFile(root, file);
     if (!Buffer.isBuffer(bytes)) throw Error(INVALID);
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   };
+  if (check.kind === 'join-point') return { kind: 'join-point', passed: true, rows: 2, fields: 7, detail: comparison.detail };
   const fields = Object.values(read(check.mappingFile) as Record<string, string>);
   const rows = read(check.recordsFile) as Array<Record<string, unknown>>;
   const passed = rows.every(row => fields.every(key => Object.hasOwn(row, key) && row[key] != null &&

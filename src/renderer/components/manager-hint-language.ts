@@ -4,6 +4,9 @@ import { teamRunMessages } from './team-run-message-language';
 
 /** The notices of the team manager and the dialog that lists them. */
 export const hintText = phraseBook({
+  'Anschluss passt nicht': ["Connection mismatch","Raccord incompatible","连接点不匹配","Стык не совпадает"],
+  'Vergleiche Position, Richtung und Maße beider Seiten mit der Absprache.': ["Check both sides against the agreed position, heading and dimensions.","Vérifiez la position, la direction et les dimensions prévues des deux côtés.","按照约定检查两侧的位置、方向和尺寸。","Проверьте положение, направление и размеры с обеих сторон по договорённости."],
+  'Anschluss passt · Funktionstest offen': ["Connection matches · Functional test pending","Raccord conforme · Test fonctionnel en attente","连接点匹配 · 待功能测试","Стык совпадает · Нужен функциональный тест"],
   'Lauf ohne aktuelle Bestätigung': ['Run without a recent confirmation', 'Exécution sans confirmation récente', '运行缺少最新确认', 'Запуск без свежего подтверждения'],
   'Prüfe auf dem ausführenden Gerät, ob der Agent noch läuft. Warte damit, die Karte erneut zu starten.': ['Check on the device that runs it whether the agent is still working. Wait before you start the card again.', 'Vérifiez sur l’appareil concerné si l’agent travaille encore. Attendez avant de relancer la carte.', '请在执行设备上检查智能体是否仍在运行。先不要重新启动此卡片。', 'Проверьте на выполняющем устройстве, работает ли ещё агент. Пока не запускайте карточку снова.'],
   'Absprache prüfen': ['Check agreement', 'Vérifier l’accord', '检查约定', 'Проверить договорённость'],

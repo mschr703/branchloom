@@ -1,3 +1,4 @@
+import { validPoint } from './team-join-point';
 import type { TeamManagerCheck, TeamManagerProof } from './team-manager-coordination';
 
 export const MAX_MANAGER_FIELDS = 64;
@@ -24,7 +25,9 @@ export function validManagerFile(value: unknown): value is string {
 }
 
 export function validManagerCheck(value: unknown, cardIds: string[]): value is TeamManagerCheck {
-  if (!exact(value, ['kind', 'mappingCardId', 'mappingFile', 'recordsCardId', 'recordsFile']) || value.kind !== 'json-fields'
+  const point = (value as TeamManagerCheck | null)?.kind === 'join-point';
+  if (!exact(value, ['kind', 'mappingCardId', 'mappingFile', 'recordsCardId', 'recordsFile', ...(point ? ['point'] : [])])
+    || (point ? !validPoint(value.point) : value.kind !== 'json-fields')
     || !Array.isArray(cardIds) || !validManagerId(value.mappingCardId) || !validManagerId(value.recordsCardId)
     || !cardIds.includes(value.mappingCardId) || !cardIds.includes(value.recordsCardId)
     || value.mappingCardId.toLowerCase() === value.recordsCardId.toLowerCase()

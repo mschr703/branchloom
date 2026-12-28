@@ -24,6 +24,8 @@ import { spawn as spawnPty } from './pty-process';
 import { takeProof } from '../shared/run-proof';
 import type { AgentCapability, AgentDetection, AgentPreset, Card, Column, ColumnEffort, Session, SessionEvent } from '../shared/types';
 import type { CardStartRequest, StartPackagePreview, StartPartId } from '../shared/start-package';
+import { bindDecisionSources, managerDecisionStale } from './manager-run-decisions';
+import { assertConversationSources, bindRunSources, runSourceLost } from './run-source-access';
 import { resolveCardMemory } from './card-memory';
 import { assertMemoryCheckout, type MemoryGitInspection } from './card-memory-git';
 import { checkAgentLevel, columnSettings } from '../shared/column-settings';
@@ -87,6 +89,7 @@ export { DONE_MARKER } from './run-markers';
 export interface CardStart extends CardStartRequest, Pick<StartRequest, 'stage' | 'earlier' | 'handoff' | 'review' | 'rework'> {
   readOnly?: boolean; directCardStart?: boolean; memoryGit?: MemoryGitInspection;
   overrides?: { model: string | null; effort: ColumnEffort | null };
+  handoffSource?: string;
   beforeRoundSpawn?: () => void; beforePlanSpawn?: (sessionId: string) => void;
   /**
    * Only for one run of Codex or Claude Code. It keeps its conversation, so that it can go on after a usage limit. With an `id` it goes
@@ -257,6 +260,7 @@ export class SessionRunner {
   private readonly processes = new Map<string, AgentProcess>();
   /** Runs whose stream of events this app reads, and when the last of them came. */
   private readonly streams = new Map<string, { at: number; decoder: ClaudeJsonlOutput | CodexJsonlOutput }>();
+  private readonly sourceChecks = new Map<string, ReturnType<typeof setInterval>>();
   private readonly pendingFirstTurn = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly unsentInput = new Set<string>();
   private readonly submissions = new Map<string, string[]>();
@@ -389,7 +393,7 @@ export class SessionRunner {
       : withoutHelpers ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
     const studio = input.mode === 'one-shot' && !withoutHelpers && usesStudio(this.store, card.id, agent) ? studioPlace(this.store.db, card.projectId) : null;
     checkStudioTarget(input.expectedStudioKey, studio);
-    const context = { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands, filesOnly, studio };
+    const context = { reports: [] as string[], memory, shared, sharedLaunch, directTask, designContext, componentContext, commands, filesOnly, studio };
     if (!hasText) {
       // An empty task opens the program without a word. Its card still must not name credentials.
       assertSafeModelContext([{ field: 'Kartentitel', text: card.title }, { field: 'Kartenbeschreibung', text: card.description }]);
@@ -441,7 +445,7 @@ export class SessionRunner {
     // The hint belongs to the words of this one start.
     const drafts = [...parts, tools];
     if (tools.text || hint) parts.push(hint ? { ...tools, text: (tools.text + hint).trim(), shorter: () => tools } : tools);
-    return { ...context, skillArgs: [...skills?.args ?? [], ...pictures?.args ?? [], ...creations?.args ?? [], ...blocks?.args ?? []], ...composeStart(parts, input.leaveOut, input.expectedRules), drafts, points, material: creations?.part && !onlyReads ? creations.built : null };
+    return { ...context, skillArgs: [...skills?.args ?? [], ...pictures?.args ?? [], ...creations?.args ?? [], ...blocks?.args ?? []], ...composeStart(parts, input.leaveOut, input.expectedRules, context.reports), drafts, points, material: creations?.part && !onlyReads ? creations.built : null };
   }
 
   start(input: CardStart): Session {
@@ -477,8 +481,11 @@ export class SessionRunner {
     if (input.conversation && (!['codex', 'claude'].includes(agent.kind) || input.mode !== 'one-shot' || input.readOnly)) throw new Error('Only a one-shot run of Codex or Claude Code keeps its conversation.');
     const start = this.compose(input, card, agent, onlyReads);
     const { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands, filesOnly, studio } = start;
+    const references = memory?.receipt.filter(source => source.kind === 'reference').map(source => source.id) ?? [];
     const assertCurrent = () => {
       if (!start.text) return;
+      if (references.length && input.memory) resolveCardMemory(this.store,
+        { projectId: card.projectId, cardId: card.id, agentId: agent.id, prompt: input.prompt, useWorktree: input.useWorktree }, input.memory, input.memoryGit);
       if (projectRulePart(this.store, card.projectId)?.text !== start.drafts.find(part => part.id === 'rules')?.text ||
         approvedDesignContext(this.store, card.projectId) !== designContext)
         throw new Error('Die Regeln haben sich seit der Vorschau geändert. Prüfe den Auftrag erneut.');
@@ -491,6 +498,8 @@ export class SessionRunner {
     if (known && !input.conversation!.message) assertConversationRules(this.store, card.id, { threadId: known }, start.drafts);
     const { characters, parts, left, surplus } = goesOn ? { characters: 0, parts: [], left: [], surplus: 0 } : written ?? start;
     refuseSurplus(surplus);
+    const reports = goesOn ? [] : written?.reports ?? start.reports;
+    if (input.handoffSource && parts.some(part => part.id === 'handoff')) reports.push(input.handoffSource);
     const prompt = goesOn ? CONTINUE_MESSAGE : written?.text ?? (known ? CHANGED_TASK + start.text : start.text);
     const taskRevision = prompt && !goesOn && (!written || parts.some((part) => part.id === 'title' || part.id === 'description')) && !input.readOnly && !left.some((part) => part.id === 'description') ? currentTaskRevision(this.store, card.id) : null;
     const preflight = cardRunGate(this.store, card.id, input.useWorktree === true ? undefined : null, studio !== null);
@@ -588,7 +597,12 @@ export class SessionRunner {
       // Worktree preparation can outlast the explicitly authorized window.
       input.beforeRoundSpawn?.();
       input.beforePlanSpawn?.(row.id);
-      assertCurrent();
+      this.store.db.transaction(() => {
+        assertCurrent();
+        bindRunSources(this.store.db, row.id, card.id, known ?? null, references, reports);
+        bindDecisionSources(this.store, row.id, known ?? null, parts.some(part => part.id === 'decisions')
+          ? start.drafts.find(part => part.id === 'decisions')?.decisions ?? [] : []);
+      }).immediate();
       attempted = true;
       child = leavesFinalMessage(agent.kind, input.mode)
         ? new CodexPipeProcess(launcher.executable, args, options)
@@ -654,6 +668,7 @@ export class SessionRunner {
         try {
           if (this.processes.has(row.id)) {
             assertCurrent();
+            if (runSourceLost(this.store.db, row.id, false)) { this.stop(row.id); return; }
             this.submit(row.id, child, prompt);
             recordSessionPromptWrite(this.store, row.id);
             if (taskRevision) {
@@ -694,6 +709,8 @@ export class SessionRunner {
       const design = approvedDesignContext(this.store, card.projectId).trim();
       if (rules) current.push(rules);
       if (design) current.push({ id: 'design', text: design });
+      assertConversationSources(this.store.db, card.id, exactId);
+      if (!exactId && managerDecisionStale(this.store, previous.id)) throw new Error('Die Vorgaben haben sich geändert. Starte die Karte neu.');
       if (!exactId && current.length) throw new Error('Wähle für diese Regeln ein bestätigtes Gespräch oder starte die Karte neu.');
       assertConversationRules(this.store, card.id, { threadId: exactId, sessionId: previous.id }, current);
     };
@@ -718,7 +735,10 @@ export class SessionRunner {
     const row = this.store.db.transaction(() => {
       checkRules();
       assertBasisResume(this.store, previous, !exactId);
-      return reserveCardSession(this.store, { cardId: card.id, agentId: agent.id, worktreePath: worktree?.path, codexThreadId: exactId });
+      const reserved = reserveCardSession(this.store, { cardId: card.id, agentId: agent.id, worktreePath: worktree?.path, codexThreadId: exactId });
+      bindRunSources(this.store.db, reserved.id, card.id, exactId, []);
+      bindDecisionSources(this.store, reserved.id, exactId, []);
+      return reserved;
     }).immediate();
     let child: AgentProcess;
     let attempted = false;
@@ -806,6 +826,19 @@ export class SessionRunner {
     let answer = '';
     if (decoder && !claude) this.store.startCodexRawLog(row.id);
     this.processes.set(row.id, child);
+    if (this.store.db.prepare('SELECT 1 FROM run_reference_access WHERE run_id=? AND member=0').get(row.id)) {
+      const check = setInterval(() => {
+        if (this.disposed || !this.processes.has(row.id)) return;
+        try {
+          if (!runSourceLost(this.store.db, row.id, false)) return;
+          this.store.appendOutput(row.id, '\n[Quelle nicht mehr freigegeben. Stopp angefordert.]\n');
+          this.stop(row.id);
+          clearInterval(check);
+        } catch { /* Retry while we own the process. */ }
+      }, 1_000);
+      check.unref();
+      this.sourceChecks.set(row.id, check);
+    }
     if (decoder) this.streams.set(row.id, { at: Date.now(), decoder });
     // ConPTY can report the process ID only after the first output.
     const spawnedAt = new Date().toISOString();
@@ -857,6 +890,8 @@ export class SessionRunner {
       const pending = this.pendingFirstTurn.get(row.id);
       if (pending) clearTimeout(pending);
       this.pendingFirstTurn.delete(row.id);
+      clearInterval(this.sourceChecks.get(row.id));
+      this.sourceChecks.delete(row.id);
       this.processes.delete(row.id);
       this.streams.delete(row.id);
       this.unsentInput.delete(row.id);
@@ -891,9 +926,10 @@ export class SessionRunner {
           this.store.appendOutput(row.id, data);
           this.emit({ sessionId: row.id, cardId: row.cardId, type: 'output', data });
         }
+        const denied = runSourceLost(this.store.db, row.id, false);
         finished = current.state === 'running'
-          ? this.store.finishSession(row.id, exitCode === 0 && !patchIncomplete ? 'exited' : 'failed', exitCode) : null;
-        if (finished && finalMessage) {
+          ? this.store.finishSession(row.id, exitCode === 0 && !patchIncomplete && !denied ? 'exited' : 'failed', exitCode) : null;
+        if (finished && !denied && finalMessage) {
           // What is missing and the rules come out first, because an agent may name them in the middle of the list of its points.
           const full = claude && claude.report(), report = claude ? full && read(full).rest : said.rest, { claims, rest } = takeProof(said.rest);
           try {
@@ -902,8 +938,8 @@ export class SessionRunner {
             recordFinalReport(this.store, finished, report && (readHandoff(report)?.rest || takeProof(report).rest));
           } catch { /* Missing report must not prevent exit notification or workflow finalization. */ }
         }
-        if (finished && material) reportRun(this.store, finished, { found: [...material.found, ...said.needs].slice(0, NEEDS_FOUND), built: finished.state === 'exited' ? material.built : [] });
-        if (finished && said.rules.length) {
+        if (finished && !denied && material) reportRun(this.store, finished, { found: [...material.found, ...said.needs].slice(0, NEEDS_FOUND), built: finished.state === 'exited' ? material.built : [] });
+        if (finished && !denied && said.rules.length) {
           try { suggestRules(this.store, { projectId: finished.projectId, cardId: finished.cardId, sessionId: finished.id }, said.rules, cardCorrections(this.store, finished.cardId, corrected)); }
           catch { /* A suggestion is an extra. The run has ended either way. */ }
         }
@@ -946,7 +982,7 @@ export class SessionRunner {
           const moved = settleDirectAutoReview(this.store, row.id);
           if (moved) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Card moved to configured Review column' });
         }
-        try { if (!this.disposed && finished) await this.onFinished(finished, finalMessage); }
+        try { if (!this.disposed && finished) await this.onFinished(finished, runSourceLost(this.store.db, row.id, false) ? null : finalMessage); }
         finally {
           this.limits.delete(row.id);
           if (!this.disposed) this.onReleased?.(row.id);
@@ -961,7 +997,7 @@ export class SessionRunner {
 
   writeRaw(input: { sessionId: string; data: string }): void {
     const child = this.processes.get(input.sessionId);
-    if (!child || this.store.session(input.sessionId).state !== 'running') throw new Error('Sitzung läuft nicht mehr.');
+    if (!child || this.store.session(input.sessionId).state !== 'running' || runSourceLost(this.store.db, input.sessionId, false)) throw new Error('Sitzung läuft nicht mehr.');
     if (typeof input.data !== 'string' || !input.data || input.data.length > 4096) throw new Error('Terminaleingabe muss zwischen 1 und 4096 Zeichen lang sein.');
     child.write(input.data);
     const typed = typedText(input.data);
@@ -971,7 +1007,7 @@ export class SessionRunner {
 
   send(input: { sessionId: string; text: string }): void {
     const child = this.processes.get(input.sessionId);
-    if (!child || this.store.session(input.sessionId).state !== 'running') throw new Error('Session is not running');
+    if (!child || this.store.session(input.sessionId).state !== 'running' || runSourceLost(this.store.db, input.sessionId, false)) throw new Error('Session is not running');
     if (!input.text.trim() || input.text.length > 10_000 || /\0/.test(input.text)) throw new Error('Message must be 1-10000 characters');
     refuseDuringSetup(this.store.db, input.sessionId);
     this.submit(input.sessionId, child, input.text);
@@ -985,7 +1021,7 @@ export class SessionRunner {
     if (earlier) { earlier.push(text); return; }
     const queue = [text];
     this.submissions.set(sessionId, queue);
-    const alive = () => this.processes.get(sessionId) === child;
+    const alive = () => this.processes.get(sessionId) === child && !this.stopAwaitingExit.has(sessionId) && !runSourceLost(this.store.db, sessionId, false);
     const next = () => {
       if (!queue.length || !alive()) { this.submissions.delete(sessionId); return; }
       child.write(queue.shift()!);
@@ -1004,7 +1040,7 @@ export class SessionRunner {
       throw new Error('Terminalgröße muss zwischen 20–300 Spalten und 5–100 Zeilen liegen.');
     }
     const child = this.processes.get(input.sessionId);
-    if (!child || this.store.session(input.sessionId).state !== 'running') throw new Error('Sitzung läuft nicht mehr.');
+    if (!child || this.store.session(input.sessionId).state !== 'running' || runSourceLost(this.store.db, input.sessionId, false)) throw new Error('Sitzung läuft nicht mehr.');
     if (child.cols !== input.cols || child.rows !== input.rows) child.resize(input.cols, input.rows);
   }
 
@@ -1079,6 +1115,8 @@ export class SessionRunner {
       const pending = this.pendingFirstTurn.get(sessionId);
       if (pending) clearTimeout(pending);
       this.pendingFirstTurn.delete(sessionId);
+      clearInterval(this.sourceChecks.get(sessionId));
+      this.sourceChecks.delete(sessionId);
       this.processes.delete(sessionId);
       this.streams.delete(sessionId);
       this.metadataBridge?.revoke(sessionId);

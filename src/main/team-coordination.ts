@@ -430,7 +430,8 @@ export function saveTeamCoordination(store: StudioStore, input: TeamCoordination
     const before = teamCoordination(store, input);
     if (!before.canManage) throw new Error(DENIED);
     // Nobody replaces or removes a check they cannot see. Leaving it out keeps the saved one.
-    if (input.check !== undefined && !teamMemberHasProjectCapability(db, actor.id, scope.projectId, 'read_code')) throw new Error(CHANGED);
+    if ((input.check !== undefined || (remove && coordinationForCard(store, scope.cardId)?.check)) &&
+      !teamMemberHasProjectCapability(db, actor.id, scope.projectId, 'read_code')) throw new Error(CHANGED);
     if ((before.group?.id ?? null) !== groupId || (before.group?.revision ?? 0) !== expectedRevision) throw new Error(CHANGED);
     if (input.expectedMessages !== undefined && (before.group?.messages.length ?? 0) !== input.expectedMessages)
       throw new Error(CHANGED);

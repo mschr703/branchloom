@@ -5,6 +5,8 @@ import { MAX_MANAGER_FIELDS, validManagerCheck, validManagerId, validManagerProo
 import { scanModelContext } from './sensitive-content';
 import { containsKnownCredential } from './team-member-content-scan';
 
+import { dimensions, joinTarget, validPoint } from '../shared/team-join-point';
+
 export { validManagerCheck, validManagerProof };
 
 type Role = TeamManagerProof['role'];
@@ -69,6 +71,20 @@ export function checkedManagerFields(bytes: Buffer, role: Role): string[] | Issu
   return names.length && count === entryCount(text) ? names : 'invalid';
 }
 
+type CheckScope = { check: TeamManagerCheck; groupId: string; revision: number };
+
+function joinKey(scope: CheckScope, role: Role, digest: string) {
+  const { check, groupId, revision } = scope;
+  return hash(JSON.stringify([check.kind, groupId, revision, role, check.mappingCardId, check.recordsCardId,
+    check.mappingFile, check.recordsFile, joinTarget(check, role), digest]));
+}
+
+/** A matching pair alone does not establish that either side used the approved target. */
+export function matchesJoin(scope: CheckScope, proof: TeamManagerProof): boolean {
+  return scope.check.kind === 'join-point' && proof.issue === null && !!proof.digest &&
+    proof.keys.length === 1 && proof.keys[0] === joinKey(scope, proof.role, proof.digest);
+}
+
 export function collectManagerProof(input: { check: TeamManagerCheck; groupId: string; revision: number;
   cardId: string; worktreePath: string; changedPaths: string[] }): TeamManagerProof | null {
   const { check, groupId, revision, cardId, worktreePath, changedPaths } = input;
@@ -83,6 +99,19 @@ export function collectManagerProof(input: { check: TeamManagerCheck; groupId: s
   catch (error) { return failed(role, (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unsafe'); }
   if (typeof bytes === 'string') return failed(role, bytes);
   try {
+    if (check.kind === 'join-point') {
+      if (bytes.length > 1024) return failed(role, 'invalid');
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      // Reject exponents and fractional spellings before parsing can round to an agreed integer.
+      if (/:(?!\s*(?:"(?:stud|m|cm)"|-?\d{1,7})\s*[,}])/.test(text)) return failed(role, 'invalid');
+      const measured: unknown = JSON.parse(text);
+      if (!validPoint(measured) || entryCount(text) !== 7) return failed(role, 'invalid');
+      const target = joinTarget(check, role);
+      const digest = hash(bytes);
+      const scope = { check, groupId, revision };
+      const correct = target.unit === measured.unit && dimensions.every(key => measured[key] === target[key]);
+      return { role, issue: null, keys: [correct ? joinKey(scope, role, digest) : hash('different-' + digest)], digest };
+    }
     const names = checkedManagerFields(bytes, role);
     if (typeof names === 'string') return failed(role, names);
     return { role, issue: null, keys: names.map((name) => hash(JSON.stringify([groupId, revision, name]))).sort(),
@@ -90,9 +119,17 @@ export function collectManagerProof(input: { check: TeamManagerCheck; groupId: s
   } catch { return failed(role, 'invalid'); }
 }
 
-export function compareManagerProofs(mapping: TeamManagerProof, records: TeamManagerProof): { passed: boolean; detail: string } {
+export function compareManagerProofs(mapping: TeamManagerProof, records: TeamManagerProof, scope?: CheckScope): { passed: boolean; detail: string } {
   if (!validManagerProof(mapping) || !validManagerProof(records) || mapping.role !== 'mapping' || records.role !== 'records')
     return { passed: false, detail: 'Die Prüfnachweise sind unvollständig oder falsch zugeordnet.' };
+  if (scope?.check.kind === 'join-point') {
+    for (const proof of [mapping, records]) {
+      const file = proof.role === 'mapping' ? 'Übergang' : 'Gegenseite';
+      if (proof.issue) return { passed: false, detail: file + ' · Messdatei fehlt oder ist nicht sicher lesbar.' };
+      if (!matchesJoin(scope, proof)) return { passed: false, detail: file + ' · Maße, Position, Einheit oder Richtung weichen vom vereinbarten Anschluss ab.' };
+    }
+    return { passed: true, detail: 'Beide Messdateien passen zum vereinbarten Anschluss. Ein Test im Projekt steht noch aus.' };
+  }
   for (const proof of [mapping, records]) {
     const file = proof.role === 'mapping' ? 'Zuordnungsdatei' : 'Datensatzdatei';
     if (proof.issue === 'missing') return { passed: false, detail: `Die ${file} fehlt oder wurde nicht als geändert gemeldet.` };

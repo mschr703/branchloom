@@ -94,7 +94,7 @@ function inspect(store: StudioStore, scope: RepairScope, deviceId: string | null
   const { projectId, workspaceId, memberId, cardId } = scope;
   if (store.card(cardId).projectId !== projectId) throw new Error(JOINT_DENIED);
   const group = coordinationForCard(store, cardId);
-  if (!group?.check) return null;
+  if (group?.check?.kind !== 'json-fields') return null;
   const check = group.check;
   const { base, blocked, seal } = sealFor(store, projectId, group, hosted);
   const row = store.db.prepare(`SELECT * FROM team_manager_repairs WHERE project_id = ? AND group_id = ?
@@ -217,7 +217,7 @@ export function checkTeamRepair(store: StudioStore, runId: string, now: Date, re
   const run = store.db.prepare('SELECT card_id, base_revision, state FROM team_member_runs WHERE id = ?')
     .get(runId) as { card_id: string; base_revision: number; state: string };
   const group = coordinationForCard(store, run.card_id);
-  if (!group?.check || group.revision !== row.revision || group.id !== row.group_id || group.check.recordsCardId !== run.card_id)
+  if (group?.check?.kind !== 'json-fields' || group.revision !== row.revision || group.id !== row.group_id || group.check.recordsCardId !== run.card_id)
     throw new Error(JOINT_CHANGED);
   const { seal, blocked, base } = sealFor(store, row.project_id, group, run.base_revision > 0);
   const peer = latest(store, group, group.check.mappingCardId, row.project_id);

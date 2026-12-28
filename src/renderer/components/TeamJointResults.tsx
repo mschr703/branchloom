@@ -536,6 +536,7 @@ function ContributionReview(props: GroupProps & {
       {status.report && !reportHere && !preview && !withdraw && <div className="joint-shared-report" role="status">
         <GitMerge size={17} aria-hidden="true" />
         <div><strong>{t('Vom Owner gemeldet')} · {status.report.outcome === 'assembled' ? t('Dateien zusammengeführt')
+          : status.check?.point ? status.report.outcome === 'fields-passed' ? t('Anschluss geprüft') : t('Anschluss passt nicht')
           : status.report.outcome === 'fields-passed' ? t('JSON-Test bestanden') : t('JSON-Test fehlgeschlagen')}</strong>
           <p>{t('Prüfstand')} <code title={status.report.commit}>{short(status.report.commit)}</code> · {t('geprüft am {0}', date(t, status.report.checkedAt))} · {t('Keine Übernahme ins Projekt')}</p>
         </div></div>}
@@ -644,7 +645,7 @@ function ResultView({ scope, result, open, disabled: blocked, publish, sharedAt,
         <span aria-hidden="true"> → </span>{t('Prüfstand')} <code title={result.commit}>{short(result.commit)}</code></span></div>
       <div><Check size={17} aria-hidden="true" /><span>{t('{0} {0|Dateiänderung stimmt|Dateiänderungen stimmen} mit den Freigaben überein.', result.files.length)}</span></div>
       {test && <div data-failed={!test.passed}>{test.passed && <Check size={17} aria-hidden="true" />}<span>
-        {test.passed ? `${t('JSON-Test bestanden')} · ${t('{0} {0|Datensatz|Datensätze}, {1} {1|zugeordnetes Feld|zugeordnete Felder}', test.rows, test.fields)}` : t.message(test.detail)}
+        {test.passed && test.kind !== 'join-point' ? `${t('JSON-Test bestanden')} · ${t('{0} {0|Datensatz|Datensätze}, {1} {1|zugeordnetes Feld|zugeordnete Felder}', test.rows, test.fields)}` : t.message(test.detail)}
       </span></div>}
     </div>
     <p>{canPreview ? t('Vergleiche die Dateien und statischen Webseiten mit der Git-Basis. Projektskripte bleiben deaktiviert.')

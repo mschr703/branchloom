@@ -405,7 +405,7 @@ function CardCoordination({ discussion, previewGate, workspaceId, projectId, car
         <div className="team-coordination-line"><strong>{t('Technische Absprache')}</strong>
           <time dateTime={group.updatedAt}>{displayTime(t, group.updatedAt)}</time></div>
         <p className="team-coordination-agreement">{shownText(t, group.agreement)}</p>
-        {group.check && <p>{t('Feldprüfung')} · {t.rich('{0} mit {1}', <code>{group.check.mappingFile}</code>, <code>{group.check.recordsFile}</code>)}</p>}
+        {group.check && <p>{t(group.check.point ? 'Anschluss' : 'Feldprüfung')} · {t.rich('{0} mit {1}', <code>{group.check.mappingFile}</code>, <code>{group.check.recordsFile}</code>)}</p>}
         {group.stale && <p className="team-coordination-warning" role="status">{canManage
           ? t('Die Absprache ist veraltet. Prüfe die geänderten Karten und bestätige die Absprache erneut.')
           : t('Die Absprache ist veraltet. Ein Team-Admin muss die geänderten Karten prüfen und die Absprache erneut bestätigen.')}</p>}

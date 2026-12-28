@@ -65,7 +65,7 @@ export function prepareRepair(worktreeBase: string, status: ReadyRepair) {
   const { groupId, revision, check, projectId, evidence } = status;
   const root = localMemberWorktreePath(worktreeBase, projectId, evidence.sourceId);
   const file = check.recordsFile;
-  if (!root || !validManagerFile(file) || status.cardId !== check.recordsCardId) throw new Error(needsReview);
+  if (check.kind !== 'json-fields' || !root || !validManagerFile(file) || status.cardId !== check.recordsCardId) throw new Error(needsReview);
   const paths = collectTeamMemberChangedPaths(root, evidence.base);
   const bytes = readTeamResultFile(root, file);
   if (paths.length !== 1 || paths[0] !== file || !Buffer.isBuffer(bytes) || digest(bytes) !== evidence.digest)

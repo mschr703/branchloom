@@ -11,6 +11,7 @@ import { profileNameKey, validProfileName } from '../shared/team-profile';
 import { validCalendarDate } from '../shared/card-schedule';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { bindManagerRun, recordMemberManagerResult } from './team-manager-results';
+import { inheritReportSources, runSourceLost } from './run-source-access';
 import { rememberMemberDecisions, requireMemberDecisions } from './manager-run-decisions';
 import { validManagerProof } from '../shared/team-manager-check-validation';
 import type { TeamManagerProof } from '../shared/team-manager-coordination';
@@ -732,7 +733,7 @@ function checkRunSource(db: Database.Database, projectId: string, pin: RunReposi
 
 /** A reservation is durable, scoped to one member/device and never starts an agent by itself. */
 export function reserveTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
-  cardId: string; deviceId: string; expectedRevision: number; mutationId: string; coordinationVersion?: number;
+  cardId: string; deviceId: string; expectedRevision: number; mutationId: string; coordinationVersion?: number; joinPoint?: boolean;
   stepDigest?: string; repository?: RunRepository; agent?: unknown; access?: unknown },
   now = new Date(), hosted = false):
   { run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef; stepDigest?: string; repository?: RunRepository } {
@@ -753,7 +754,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       if (card.projectId !== input.projectId) throw new Error('Team card is unavailable.');
       const group = coordinationForCard(store, card.id);
       if (!group) return {};
-      if (input.coordinationVersion !== 1 || group.stale) throw new Error('Team coordination needs review.');
+      if (input.coordinationVersion !== 1 || group.stale || (group.check?.kind === 'join-point' && input.joinPoint !== true)) throw new Error('Team coordination needs review.');
       return { coordination: { id: group.id, revision: group.revision } };
     };
     const previous = store.db.prepare('SELECT * FROM team_member_runs WHERE workspace_id = ? AND mutation_id = ?')
@@ -811,7 +812,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?, ?, ?, ?)`).run(id, actor.workspaceId,
       input.projectId, card.id, actor.id, input.deviceId, input.mutationId, revision.revision,
       base.commit, base.revision, card.title, card.description, planningContext, timestamp, expiresAt, timestamp, agent && JSON.stringify(agent), base.branch, Number(readOnly), taskDigest);
-    rememberMemberDecisions(store.db, input.projectId, card.id, id);
+    rememberMemberDecisions(store.db, input.projectId, card.id, id, hosted);
     recordMemberRunEvent(store.db, { id, project_id: input.projectId, card_id: card.id, actor_id: actor.id },
       'reserved', timestamp);
     const row = store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(id) as TeamMemberRunRow;
@@ -851,6 +852,10 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     const row = ownedMemberRun(store.db, input, false);
     const repository = readRunRepository(store.db, row, () => teamRepositories(store.db, input.credential, input.projectId));
     requireRunRepository(repository, input.repository, row.base_commit);
+    // A withdrawn follow-up must still invalidate its one-time permission even though the
+    // reservation was already cancelled. Ordinary cancellation retries stay idempotent.
+    if (row.state === 'cancelled' && store.db.prepare('SELECT 1 FROM withdrawn_member_access WHERE run_id=?').get(row.id))
+      checkTeamFollowStart(store, row.id, new Date());
     if (row.state !== 'reserved') return { run: memberRun(row), claimed: false, ...(repository && { repository }) };
     requireMemberDecisions(store.db, input.projectId, row.card_id, row.id);
     const step = checkWorkerStep(store.db, row, 'claim');
@@ -893,8 +898,10 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     }
     if (input.knowledge !== undefined) saveRunEvidence(store, row.project_id, row.id, input.knowledge);
     if (group) bindManagerRun(store.db, group, 'member', row.id, row.card_id);
-    return { run: withCardTask(store, withMemberDesign(store, memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow)), row.task_digest, hosted),
-      claimed: true, ...step, ...(repository ? { repository } : captureRunHandoff(store, row.id, gate, group)) };
+    const sources: string[] = [];
+    const run = withCardTask(store, withMemberDesign(store, memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow)), row.task_digest, hosted, sources);
+    inheritReportSources(store.db, row.id, true, sources);
+    return { run, claimed: true, ...step, ...(repository ? { repository } : captureRunHandoff(store, row.id, gate, group)) };
   }).immediate();
 }
 
@@ -920,7 +927,8 @@ export function reportTeamMemberRun(store: StudioStore, input: { credential: str
     if (input.state !== 'failed')
       readRunRepository(store.db, row, () => teamRepositories(store.db, input.credential, input.projectId), input.changedPaths);
     // A device can always report failure after losing repository access. Do not retain its paths.
-    const paths = row.base_revision < 0 && input.state === 'failed' ? [] : input.changedPaths ?? [];
+    const denied = runSourceLost(store.db, row.id, true);
+    const paths = (row.base_revision < 0 || denied) && input.state === 'failed' ? [] : input.changedPaths ?? [];
     if (store.db.prepare('SELECT 1 FROM team_member_run_resolutions WHERE run_id = ?').get(row.id))
       throw new Error('Owner resolved this uncertain member run. Review before reporting again.');
     if (row.state === 'running' || row.state === 'dispatching') {
@@ -967,7 +975,7 @@ export function reportTeamMemberRun(store: StudioStore, input: { credential: str
     if (input.state === 'succeeded') recordMemberManagerResult(store.db, row.id, paths, input.managerProof, false);
     const timestamp = now.toISOString();
     // Only the report that ends the run may bring notes. A repeated one cannot bring back what somebody deleted.
-    const notes = input.state === 'running' || row.base_revision < 0 || coordinationForCard(store, row.card_id) ? null : keptRunNotes(input.handoff);
+    const notes = denied || input.state === 'running' || row.base_revision < 0 || coordinationForCard(store, row.card_id) ? null : keptRunNotes(input.handoff);
     store.db.prepare(`UPDATE team_member_runs SET state = ?, updated_at = ?, exit_code = ?, changed_paths_json = ?, handoff_json = ? WHERE id = ?`)
       .run(input.state, timestamp, input.exitCode ?? null, JSON.stringify(paths), notes, row.id);
     if (input.state === 'failed' && input.stopped === true && !row.stop_requested_at) {
@@ -1716,6 +1724,7 @@ export function changeTeamMemberRole(db: Database.Database, input: {
       .run(role, revision, input.memberId);
     db.prepare('DELETE FROM team_project_capability_grants WHERE member_id = ?').run(input.memberId);
     setPlanningOnly(db, input.memberId, planning);
+    stopAfterAccessChange(db, input.memberId, actor.id);
     db.prepare(`INSERT INTO team_member_role_commands
       (workspace_id, mutation_id, actor_id, member_id, role, base_revision, committed_revision, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -1778,6 +1787,7 @@ export function setTeamCapabilityGrant(db: Database.Database, ownerCredential: s
     else {
       const removed = db.prepare('DELETE FROM team_project_capability_grants WHERE project_id = ? AND member_id = ? AND capability = ?')
         .run(projectId, memberId, capability);
+      if (removed.changes && capability === 'start_agent') stopAfterAccessChange(db, memberId, actor.id, projectId);
       if (removed.changes && (capability === 'start_agent' || capability === 'manage_task'))
         withdrawMemberReview(db, projectId, memberId, capability === 'manage_task');
     }
@@ -1814,6 +1824,26 @@ export function onTeamProjectAccessChange(db: Database.Database, listener: Acces
   return () => { listeners.delete(listener); };
 }
 
+/** Use effective permissions. Removing an unused override or keeping an equivalent role is not a revocation. */
+function stopAfterAccessChange(db: Database.Database, memberId: string, actorId: string, projectId?: string) {
+  const runs = db.prepare(`SELECT * FROM team_member_runs WHERE actor_id=? AND (? IS NULL OR project_id=?)
+    AND state IN ('reserved','dispatching','running')`)
+    .all(memberId, projectId ?? null, projectId ?? null) as TeamMemberRunRow[];
+  const now = new Date().toISOString();
+  for (const row of runs) {
+    if (teamMemberHasProjectCapability(db, memberId, row.project_id, 'start_agent')) continue;
+    db.prepare('INSERT OR IGNORE INTO withdrawn_member_access(run_id) VALUES (?)').run(row.id);
+    if (row.stop_requested_at) continue;
+    if (row.state === 'reserved') {
+      db.prepare("UPDATE team_member_runs SET state='cancelled',updated_at=? WHERE id=?").run(now, row.id);
+      recordMemberRunEvent(db, row, 'cancelled', now, actorId);
+    } else {
+      db.prepare('UPDATE team_member_runs SET stop_requested_at=?,stop_requested_by=? WHERE id=?').run(now, actorId, row.id);
+      recordMemberRunEvent(db, row, 'stop_requested', now, actorId);
+    }
+  }
+}
+
 /** A project override can change the project default but cannot exceed the member's team role. */
 export function setTeamProjectAccess(db: Database.Database, actorCredential: string, projectId: string,
   memberId: string, access: 'none' | 'read' | 'edit' | null): void {
@@ -1832,8 +1862,10 @@ export function setTeamProjectAccess(db: Database.Database, actorCredential: str
       db.prepare(`INSERT INTO team_project_permissions (project_id, member_id, access) VALUES (?, ?, ?)
         ON CONFLICT(project_id, member_id) DO UPDATE SET access = excluded.access`).run(projectId, memberId, access);
     }
-    if (!teamMemberHasProjectCapability(db, memberId, projectId, 'start_agent'))
+    if (!teamMemberHasProjectCapability(db, memberId, projectId, 'start_agent')) {
+      stopAfterAccessChange(db, memberId, actor.id, projectId);
       withdrawMemberReview(db, projectId, memberId);
+    }
   }).immediate();
   // A second change can restore access before the next request.
   for (const listener of projectAccessListeners.get(db) ?? []) listener(projectId, memberId);
@@ -1967,7 +1999,10 @@ export function revokeTeamMember(db: Database.Database, actorCredential: string,
   const actor = authenticateTeamMember(db, actorCredential);
   // Everybody may leave. The owner stays, otherwise nobody could look after the team.
   if (actor.id === memberId ? actor.role === 'owner' : !allowed(actor.role, 'manage_members')) throw new Error('Team member cannot be removed.');
-  const changed = db.prepare("UPDATE team_members SET revoked_at = ? WHERE id = ? AND workspace_id = ? AND role != 'owner' AND revoked_at IS NULL")
-    .run(new Date().toISOString(), memberId, actor.workspaceId);
-  if (changed.changes !== 1) throw new Error('Team member is unavailable.');
+  db.transaction(() => {
+    const changed = db.prepare("UPDATE team_members SET revoked_at = ? WHERE id = ? AND workspace_id = ? AND role != 'owner' AND revoked_at IS NULL")
+      .run(new Date().toISOString(), memberId, actor.workspaceId);
+    if (changed.changes !== 1) throw new Error('Team member is unavailable.');
+    stopAfterAccessChange(db, memberId, actor.id);
+  }).immediate();
 }

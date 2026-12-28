@@ -13,7 +13,7 @@ const sharedCode = ({ commit, reason }: PredecessorCode): TeamFinishedCard['code
   : { commit, reason: reason === 'unknown' ? reason : 'apart' };
 
 /** The finished cards a team card waited for directly, for the agent of a member. Within a team agreement the agreement passes results on. */
-export function finishedTeamCards(store: StudioStore, cardId: string, hosted: boolean): TeamFinishedCard[] {
+export function finishedTeamCards(store: StudioStore, cardId: string, hosted: boolean, reports?: string[]): TeamFinishedCard[] {
   const { projectId } = store.card(cardId);
   const peers = new Set(coordinationForCard(store, cardId)?.cards.map(({ id }) => id));
   const done = teamRunGates(store, projectId, [cardId], hosted).get(cardId)!.dependencies
@@ -24,7 +24,8 @@ export function finishedTeamCards(store: StudioStore, cardId: string, hosted: bo
     const card: Predecessor = { cardId: prerequisiteCardId, title, by: status === 'released' || status === 'approved' ? status : 'workflow',
       revision: store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(prerequisiteCardId) as number };
     const code = base ? codeOf(store, card.cardId, { project: store.project(projectId).path, commit: base, base, own: true }) : null;
-    const { done: end, at, changed, corrected, notes, git } = cardFacts(store, card, code, sharedRuns(store, card.cardId, 5, runId));
+    const { done: end, at, changed, corrected, notes, git, reports: sources } = cardFacts(store, card, code, sharedRuns(store, card.cardId, 5, runId));
+    if (sources) reports?.push(...sources);
     return { cardId: card.cardId, title: sharedTeamTitle(title), done: end, at, changed, corrected, notes, git: sharedGit(git), code: code && sharedCode(code) };
   }));
 }

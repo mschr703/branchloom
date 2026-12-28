@@ -5,6 +5,7 @@ import { supersededInputs } from './team-run-handoff';
 import { needsSupplementReview } from './team-run-supplement-store';
 import { currentRunBase } from './team-review-base';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
+import { matchesJoin } from './team-manager-check';
 import { validManagerProof } from '../shared/team-manager-check-validation';
 import { handCanRelease, withHand } from '../shared/team-card-releases';
 import { TEAM_RUN_BLOCKED, TEAM_RUN_READY, TEAM_RUN_WAITING, type TeamRunDependency, type TeamRunGate } from '../shared/team-run-gate';
@@ -92,6 +93,7 @@ function memberCoordination(store: StudioStore, cardId: string, run: MemberRecei
     let proof: unknown;
     try { proof = JSON.parse(run.proof_json ?? 'null'); } catch { return 'proof'; }
     if (!validManagerProof(proof) || proof.issue !== null ||
+      (group.check.kind === 'join-point' && !matchesJoin({ check: group.check, groupId: group.id, revision: group.revision }, proof)) ||
       proof.role !== (cardId === group.check.mappingCardId ? 'mapping' : 'records')) return 'proof';
   }
   return null;

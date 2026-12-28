@@ -3,7 +3,9 @@ export const MANAGER_CODE_HIDDEN = 'Die Läufe sind beendet. Ergebnisse und Prü
 
 /** Shared projections. Proofs stay between a run and the coordinator. */
 export interface TeamManagerCheck {
-  kind: 'json-fields';
+  kind: 'json-fields' | 'join-point';
+  /** mappingCard owns the seam. recordsCard meets it from the opposite direction. */
+  point?: import('./team-join-point').JoinPoint;
   mappingCardId: string;
   mappingFile: string;
   recordsCardId: string;

@@ -214,7 +214,8 @@ export function sharedGitReport(value: JointOverview, overview: TeamManagerCoord
     value.groupId !== group.groupId || value.revision !== group.revision || value.parts.length !== group.runs.length ||
     !group.runs.every(run => value.parts.some(part => part.cardId === run.cardId && part.runId === run.runId && part.sharedAt)))
     return null;
-  const gitTitle = { 'fields-passed': t.jsonOk, 'fields-failed': t.jsonFailed,
+  const gitTitle = { 'fields-passed': value.check?.point ? t.joinOk : t.jsonOk,
+    'fields-failed': value.check?.point ? t.joinFailed : t.jsonFailed,
     assembled: t.assembled }[report.outcome];
   // The Git report survives a check withdrawal. A missing, malformed or newer summary
   // cannot make the Git result stand for a browser test.

@@ -33,7 +33,7 @@ export function SettledQuestions({ card, revision, language }: { card: AskedStar
 }
 
 /** What the agent of this device gets with a team card, right before the button that starts it.
- * A team server that cannot tell yet leaves the plain sentence in its place. */
+ * An older team server may give us the brief alone. */
 export function TeamCardStart({ request, revision, language, disabled, agreement, fallback, note = '', code, asked, children }: {
   request: MemberStartRequest | null; revision: string; language: LanguagePreference; disabled: boolean;
   /** Belongs to a team agreement, which counts in the version of the start. */
@@ -49,6 +49,7 @@ export function TeamCardStart({ request, revision, language, disabled, agreement
   return <>
     {!before.waits && <CardQuestionNotes view={questions} locked={!asked?.active} note={staysHere(language)} />}
     {view ?? <p className="remote-card-receives">{[fallback, note].filter(Boolean).join(' ')}</p>}
+    {!view && request && <p className="field-help">{startPhrases.text(language, 'Ohne vollständige Vorschau lässt sich nicht prüfen, welche Regeln der Agent erhält.')}</p>}
     {view && note && <p className="field-help">{note}</p>}
     {view && agreement && <p className="field-help">{startPhrases.text(language, 'Die Team-Absprache kommt beim Start dazu.')}</p>}
     {known.length > 0 && <MissingCodeNote missing={known} team={code} />}

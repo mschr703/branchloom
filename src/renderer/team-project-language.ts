@@ -115,6 +115,8 @@ const labels = {
   npmOk: ['Gemeinsamer npm-Test bestanden', 'Joint npm test passed', 'Test npm commun réussi', '共同 npm 测试通过', 'Совместный тест npm пройден'],
   npmFailed: ['Gemeinsamer npm-Test fehlgeschlagen', 'Joint npm test failed', 'Échec du test npm commun', '共同 npm 测试失败', 'Ошибка совместного теста npm'],
   npm: ['Testbeleg am gemeinsamen Git-Stand', 'Test record for the shared Git revision', 'Résultat du test de la révision Git commune', '共同 Git 版本测试记录', 'Результат теста общей ревизии Git'],
+  joinOk: ['Anschluss geprüft', 'Connection checked', 'Raccord vérifié', '已检查连接点', 'Стык проверен'],
+  joinFailed: ['Anschluss passt nicht', 'Connection mismatch', 'Raccord incompatible', '连接点不匹配', 'Стык не совпадает'],
   jsonOk: ['JSON-Test bestanden', 'JSON test passed', 'Test JSON réussi', 'JSON 测试通过', 'Тест JSON пройден'],
   jsonFailed: ['JSON-Test fehlgeschlagen', 'JSON test failed', 'Échec du test JSON', 'JSON 测试失败', 'Ошибка теста JSON'],
   assembled: ['Git-Kopie erstellt', 'Git copy created', 'Copie Git créée', '已创建 Git 副本', 'Создана копия Git'],

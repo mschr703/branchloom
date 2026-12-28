@@ -7,6 +7,10 @@ import { localCardKnowledge } from '../../src/main/card-knowledge';
 import { previewCardMemory, resolveCardMemory } from '../../src/main/card-memory';
 import { localCardReferences } from '../../src/main/card-reference';
 import { localCardTrash } from '../../src/main/card-trash';
+import { assertConversationSources, bindRunSources, runSourceLost } from '../../src/main/run-source-access';
+import { requireCurrentManagerRevision, exchangeManagerDecisions } from '../../src/main/manager-run-decisions';
+import { cardFacts } from '../../src/main/predecessor-results';
+import { recordAgentHandoff, previousRun } from '../../src/main/run-handoff';
 import { SessionRunner } from '../../src/main/cli';
 import { sessionRunEvidence } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
@@ -61,6 +65,59 @@ it('offers a reference to a fitting task only after its release and keeps it tha
   expect(t.offered(work).items).toEqual([]);
 });
 
+it('does not pass on a withdrawn report to a dependent card, even through a second report', () => {
+  const t = project();
+  const coin = t.reference('Münze', 'Eine Münze ist die kleinste Währung.'), work = t.task('Preis in Münzen anzeigen'), next = t.task('Kasse');
+  t.decide('release', coin);
+  const write = (cardId: string, ids: string[], reports: string[]) => {
+    const { id } = t.store.createSession({ cardId, agentId: t.store.agents()[0]!.id });
+    bindRunSources(t.store.db, id, cardId, null, ids, reports);
+    recordAgentHandoff(t.store, id, { new: 'Eine Münze.' });
+    t.store.finishSession(id, 'exited', 0);
+    return id;
+  };
+  const first = write(work, [coin], []);
+  const predecessor = () => cardFacts(t.store, { cardId: work, title: 'Preis', revision: 0, by: 'released' }, null);
+  const sent = predecessor();
+  expect(sent).toMatchObject({ notes: { new: 'Eine Münze.' }, reports: [first] });
+  write(next, [], sent.reports!);
+  expect(previousRun(t.store, next)?.notes?.new).toBe('Eine Münze.');
+  t.decide('withdraw', coin);
+  expect(predecessor()).toMatchObject({ notes: null, changed: true });
+  expect(previousRun(t.store, next)).toBeUndefined();
+  expect(() => requireCurrentManagerRevision(t.store, next)).toThrow();
+});
+
+it('requests a real local stop on withdrawal and keeps that context closed after re-release and restart', async () => {
+  const t = project();
+  const coin = t.reference('Münze', 'Eine Münze ist die kleinste Währung.'), work = t.task('Preis in Münzen anzeigen');
+  t.decide('release', coin);
+  const script = join(t.root, 'wait.cjs');
+  writeFileSync(script, 'setTimeout(() => {}, 30_000);');
+  const agent = t.store.saveAgent({ name: 'Test CLI', kind: 'custom', command: process.execPath, args: [script, '{prompt}'], enabled: true, model: null });
+  const [item] = previewCardMemory(t.store, { projectId: t.projectId, cardId: work, agentId: agent.id }).items;
+  const runner = new SessionRunner(t.store, () => undefined, () => undefined);
+  const thread = randomUUID();
+  try {
+    const session = runner.start({ cardId: work, agentId: agent.id, mode: 'one-shot', directCardStart: true,
+      memory: { query: '', sources: [{ id: item!.id, fingerprint: item!.fingerprint }] } });
+    t.store.db.prepare('UPDATE sessions SET codex_thread_id=? WHERE id=?').run(thread, session.id);
+    t.decide('withdraw', coin);
+    t.decide('release', coin);
+    expect(() => exchangeManagerDecisions(t.store, session.id, { decisions: 'read' })).toThrow('unavailable');
+    expect(() => requireCurrentManagerRevision(t.store, work)).toThrow();
+    await expect.poll(() => t.store.session(session.id).state, { timeout: 8000 }).toBe('stopped');
+    await expect.poll(() => runner.hasLiveProcess(session.id) || runner.hasPendingSessionCapture(session.id), { timeout: 8000 }).toBe(false);
+    expect(previousRun(t.store, work)).toBeUndefined();
+  } finally { runner.dispose(); }
+  t.restart();
+  expect(() => assertConversationSources(t.store.db, work, thread)).toThrow('Quellen');
+  expect(() => assertConversationSources(t.store.db, work, null)).toThrow('Quellen');
+  const session = t.store.createSession({ cardId: work, agentId: agent.id });
+  expect(() => bindRunSources(t.store.db, session.id, work, thread, [])).toThrow('Quellen');
+  expect(() => requireCurrentManagerRevision(t.store, work)).not.toThrow();
+}, 20_000);
+
 it('gives a chosen run exactly the released text and nothing after a withdrawal', () => {
   const t = project();
   const coin = t.reference('Münze', 'Eine Münze ist die\n\nkleinste Währung.'), work = t.task('Preis in Münzen anzeigen');
@@ -93,6 +150,20 @@ it('hands the released text to a real local process and records where it came fr
     expect(readFileSync(captured, 'utf8')).toContain('Eine Münze ist die kleinste Währung.');
     expect(sessionRunEvidence(t.store, { projectId: t.projectId, sessionId: session.id }).launch).toMatchObject({
       sources: ['card-text', 'card-memory'], memory: [{ id: coin, kind: 'reference' }] });
+    const thread = randomUUID();
+    const later = t.store.createSession({ cardId: work, agentId: agent.id });
+    t.store.finishSession(later.id, 'exited', 0);
+    t.store.db.prepare('UPDATE sessions SET codex_thread_id=? WHERE card_id=?').run(thread, work);
+    // Simulate an older installation that kept direct receipts alone. The same card ID was released again.
+    t.store.db.exec(`DROP TRIGGER run_reference_local_deleted; DROP TRIGGER run_reference_member_deleted;
+      DROP TRIGGER withdrawn_run_source; DROP TRIGGER changed_run_source; DROP TRIGGER lost_run_code_access;
+      DROP TRIGGER claimed_run_source; DROP TABLE run_reference_access;`);
+    t.decide('withdraw', coin);
+    t.decide('release', coin);
+    t.restart();
+    expect(runSourceLost(t.store.db, session.id, false)).toBe(true);
+    expect(runSourceLost(t.store.db, later.id, false)).toBe(true);
+    expect(() => assertConversationSources(t.store.db, work, thread)).toThrow('Quellen');
   } finally { runner.dispose(); }
 }, 20_000);
 

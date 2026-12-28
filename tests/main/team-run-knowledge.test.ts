@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
 import { StudioStore } from '../../src/main/store';
+import { requireMemberDecisions } from '../../src/main/manager-run-decisions';
 import { setTeamMemberCodeAccess } from '../../src/main/team-code-access';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { chosenRunKnowledge } from '../../src/main/team-run-knowledge';
-import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace, setTeamCapabilityGrant, teamMemberRunForCard } from '../../src/main/team-workspace';
+import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace, setTeamCapabilityGrant, setTeamProjectAccess, teamMemberRunForCard } from '../../src/main/team-workspace';
 import { RUN_KNOWLEDGE_STALE } from '../../src/shared/run-knowledge';
 
 type Reply = Record<string, unknown>;
@@ -42,6 +43,10 @@ async function team(options: { old?: boolean; answer?: (body: Reply) => void; ru
     return { memberId,
       reserve: async (cardId: string) => (await remote.reserveMemberRun({ ...scope, cardId, deviceId, expectedRevision: 0, mutationId: crypto.randomUUID() })).run,
       claim: (runId: string, knowledge?: { id: string; stamp: string }[]) => remote.claimMemberRun({ workspaceId, projectId, runId, deviceId, knowledge }),
+      fail: (runId: string) => remote.reportMemberRun({ ...scope, runId, deviceId, state: 'failed', exitCode: 1,
+        changedPaths: ['unreleased.ts'], handoff: { notes: { new: 'Was withheld.', use: '', checked: '', open: '' }, git: null } }),
+      finish: (runId: string) => remote.reportMemberRun({ ...scope, runId, deviceId, state: 'succeeded', exitCode: 0,
+        handoff: { notes: { new: 'Farbe Blau.', use: '', checked: '', open: '' }, git: null } }),
       report: (runId: string) => remote.reportMemberRun({ ...scope, runId, deviceId, state: 'running' }),
       run: (cardId: string) => remote.memberRunForCard({ workspaceId, projectId, cardId }),
       find: (cardId: string, query = '', keep: string[] = []) => remote.runKnowledge(scope, { projectId, action: 'find', cardId, query, keep }),
@@ -240,9 +245,12 @@ it('names the references of a claimed run to everyone who reads the project, wit
   t.host.db.prepare('UPDATE cards SET title=? WHERE id=?').run('Taler', coin);
   t.host.db.prepare('DELETE FROM cards WHERE id=?').run(paint);
   await guest.report(run.id);
+  expect((await reader.run(work))!.stopRequestedAt).toEqual(expect.any(String));
+  expect(() => requireMemberDecisions(t.host.db, t.projectId, work, run.id)).toThrow();
   const reopened = new StudioStore(t.file);
   onTestFinished(() => reopened.close());
-  expect(teamMemberRunForCard(reopened.db, t.credential, t.projectId, work)).toMatchObject({ state: 'running', knowledge: evidence });
+  expect(teamMemberRunForCard(reopened.db, t.credential, t.projectId, work)).toMatchObject({ state: 'running', knowledge: evidence, stopRequestedAt: expect.any(String) });
+  expect(() => requireMemberDecisions(reopened.db, t.projectId, work, run.id)).toThrow();
   expect(JSON.stringify(await reader.run(work))).not.toMatch(/Kleinste|Blau/);
 }, 20_000);
 
@@ -301,4 +309,50 @@ it('accepts only complete evidence from the team server', async () => {
     knowledge = wrong;
     await expect(guest.run(work), JSON.stringify(wrong)).rejects.toThrow();
   }
+}, 20_000);
+
+it('asks only the affected device to stop after access is lost, even if it is restored before the next check-in', async () => {
+  const t = await team(), guest = t.join('developer', 'Gast', true), other = t.join('developer', 'Zweiter', true);
+  commit(t.path);
+  const task = t.task('Fenster'), parallel = t.task('Fahrplan');
+  const run = await guest.reserve(task), safe = await other.reserve(parallel);
+  await guest.claim(run.id);
+  await other.claim(safe.id);
+  await guest.report(run.id);
+  await other.report(safe.id);
+  setTeamProjectAccess(t.host.db, t.credential, t.projectId, guest.memberId, 'none');
+  setTeamProjectAccess(t.host.db, t.credential, t.projectId, guest.memberId, null);
+  expect(await guest.report(run.id)).toMatchObject({ stopRequestedAt: expect.any(String) });
+  expect(await other.report(safe.id)).toMatchObject({ stopRequestedAt: null });
+  expect(() => requireMemberDecisions(t.host.db, t.projectId, task, run.id)).toThrow();
+  expect(() => requireMemberDecisions(t.host.db, t.projectId, parallel, safe.id)).not.toThrow();
+  const queued = await guest.reserve(t.task('Reiseplan'));
+  setTeamMemberCodeAccess(t.host.db, guest.memberId, false);
+  setTeamMemberCodeAccess(t.host.db, guest.memberId, true);
+  expect(await guest.claim(queued.id)).toMatchObject({ claimed: false, run: { state: 'cancelled' } });
+  setTeamMemberCodeAccess(t.host.db, other.memberId, false);
+  setTeamMemberCodeAccess(t.host.db, other.memberId, true);
+  expect(await other.report(safe.id)).toMatchObject({ stopRequestedAt: expect.any(String) });
+}, 20_000);
+
+it('tracks an inherited team report without claiming the second worker selected its reference', async () => {
+  const t = await team(), guest = t.join('developer', 'Gast', true);
+  commit(t.path);
+  const paint = t.reference('Farben', 'Alles in Blau.'), work = t.task('Preis anzeigen');
+  await t.boss.decide('release', paint);
+  const chosen = (await guest.find(work, '', [paint]))!.items.filter(item => item.reason === 'chosen');
+  const first = await guest.reserve(work);
+  await guest.claim(first.id, chosen.map(({ id, stamp }) => ({ id, stamp })));
+  await guest.report(first.id);
+  await guest.finish(first.id);
+  const second = await guest.reserve(work);
+  expect((await guest.claim(second.id)).run.task?.previous?.notes?.new).toBe('Farbe Blau.');
+  await guest.report(second.id);
+  await t.boss.decide('withdraw', paint);
+  const result = await guest.run(work);
+  expect(result).not.toHaveProperty('knowledge');
+  expect(result?.stopRequestedAt).toEqual(expect.any(String));
+  await expect(guest.finish(second.id)).rejects.toThrow();
+  expect(await guest.fail(second.id)).toMatchObject({ state: 'failed', changedPaths: [] });
+  expect(t.host.db.prepare('SELECT handoff_json FROM team_member_runs WHERE id=?').pluck().get(second.id)).toBeNull();
 }, 20_000);

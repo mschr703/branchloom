@@ -92,6 +92,10 @@ export function saveDesignExchange(store: StudioStore, source: DesignGuide, ques
 /** A conditional brief avoids guessing visual relevance from a title, e.g. a new game prop. */
 export function approvedDesignContext(store: StudioStore, projectId: string): string {
   const { approved, workspaceId } = designGuide(store, projectId);
+  return designContext(approved, workspaceId);
+}
+
+export function designContext(approved: DesignGuide['approved'], workspaceId: string | null): string {
   if (!approved || approved.workspaceId !== workspaceId) return '';
   const rules = checkedRules(approved);
   return [

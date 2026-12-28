@@ -158,6 +158,27 @@ it('requires two explicit file roles and safe distinct paths before sharing a fi
     cardIds: [shop, stock], expectedCards: proposal.expectedCards, agreement: proposal.agreement, check, expectedMessages: 0 });
 });
 
+it('requires a complete spatial agreement and an explicit choice of transition owner before saving', async () => {
+  const ui = await setup({ ...overview, groups: [group] });
+  await ui.click(ui.toggle());
+  await ui.click(ui.button('Feldprüfung einrichten'));
+  await ui.click(ui.button('Anschluss'));
+  await ui.enter('select', shop);
+  await ui.enter('[placeholder="station.json"]', 'station.json');
+  await ui.enter('[placeholder="track.json"]', 'track.json');
+  expect(ui.button('Absprache bestätigen').disabled).toBe(true);
+  const position = { x: 0, y: -3, z: 12, heading: 350, width: 5, height: 8 };
+  for (const [field, n] of Object.entries(position)) await ui.enter('input[name="' + field + '"]', String(n));
+  await ui.enter('input[name=heading]', '360');
+  expect(ui.button('Absprache bestätigen').disabled).toBe(true);
+  await ui.enter('input[name=heading]', '350');
+  await ui.click(ui.button('Absprache bestätigen'));
+  expect(ui.save).toHaveBeenCalledWith(expect.objectContaining({ check: {
+    kind: 'join-point', mappingCardId: shop, recordsCardId: stock, mappingFile: 'station.json', recordsFile: 'track.json',
+    point: { ...position, unit: 'stud' },
+  } }));
+});
+
 it('offers a check for an existing pair with a history warning and guards its message count', async () => {
   const ui = await setup({ ...overview, groups: [group] });
   await ui.click(ui.toggle());

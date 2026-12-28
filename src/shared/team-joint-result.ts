@@ -94,7 +94,7 @@ export interface JointResult {
   builtAt: string;
   contributions: { cardId: string; runId: string; commit: string }[];
   files: JointResultFile[];
-  fieldTest: null | { passed: boolean; rows: number; fields: number; detail: string };
+  fieldTest: null | { kind?: 'join-point'; passed: boolean; rows: number; fields: number; detail: string };
 }
 export interface JointBranchConsent extends JointTarget {
   selection: string; fingerprint: string; commit: string; expectedRevision: number; grant: boolean; confirmed: true;

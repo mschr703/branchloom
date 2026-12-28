@@ -5,6 +5,12 @@ import { phraseBook } from '../phrase-book';
 export const startPhrases = phraseBook({
   'Der Agent bekommt: {0} · {1} Zeichen': ['The agent receives: {0} · {1} characters', 'L’agent reçoit : {0} · {1} caractères', '智能体将收到：{0} · {1} 个字符', 'Агент получит: {0} · символов: {1}'],
   'Vorschau wird gelesen…': ['Reading the preview…', 'Lecture de l’aperçu…', '正在读取预览…', 'Предпросмотр загружается…'],
+  'Ohne vollständige Vorschau lässt sich nicht prüfen, welche Regeln der Agent erhält.': [
+    'Without a full preview, you cannot verify which rules the agent will receive.',
+    'Sans aperçu complet, impossible de vérifier quelles règles l’agent recevra.',
+    '没有完整预览，无法确认智能体将收到哪些规则。',
+    'Без полного предпросмотра нельзя проверить, какие правила получит агент.',
+  ],
   'Fassung {0}': ['Version {0}', 'Version {0}', '版本 {0}', 'Версия {0}'],
   Auftrag: ['task', 'consignes', '任务', 'задание'],
   '{0} {0|Kriterium|Kriterien}': ['{0} {0|criterion|criteria}', '{0} {0|critère|critères}', '{0} 项标准', '{0} {0|критерий|критерия|критериев}'],

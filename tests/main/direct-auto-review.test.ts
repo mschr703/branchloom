@@ -1,3 +1,4 @@
+import { addStarterRules } from '../../src/main/review-rules';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -99,6 +100,21 @@ describe('explicit automatic Review routing for direct Codex one-shot cards', ()
     const reopened = new StudioStore(join(f.root, 'studio.sqlite'));
     try { expect(directReviewRoute(reopened, f.project.id)).toMatchObject({ enabled: true, targetColumnId: f.columns[3]!.id, revision: 1 }); }
     finally { reopened.close(); }
+  });
+
+  it('leaves the card where it is when project rules change during Git capture', async () => {
+    const f = fixture();
+    try {
+      setDirectReviewRoute(f.store, { projectId: f.project.id, enabled: true, targetColumnId: f.columns[3]!.id, expectedRevision: 0 });
+      const session = reserve(f);
+      launch(f, session.id);
+      reserveDirectAutoReview(f.store, session.id);
+      await finish(f, session.id);
+      addStarterRules(f.store, { projectId: f.project.id, rules: ['Retain the public API.'] });
+      expect(settleDirectAutoReview(f.store, session.id)).toBeNull();
+      expect(directAutoReviewOutcome(f.store, session.id)).toMatchObject({ state: 'skipped', reason: 'revision' });
+      expect(f.store.card(f.card.id).columnId).toBe(f.card.columnId);
+    } finally { f.store.close(); }
   });
 
   it('moves only after a structured final turn, exit 0, real Git result and unchanged card revision', async () => {
