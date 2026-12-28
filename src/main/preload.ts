@@ -939,6 +939,7 @@ const studio: StudioAPI = {
   addCreationFile: (input) => invoke('addCreationFile', input),
   creationContent: (input) => invoke('creationContent', input),
   cardCreations: (input) => invoke('cardCreations', input),
+  previewCreation: (input) => invoke('previewCreation', input),
   saveCreation: (input) => invoke('saveCreation', input),
   buildingBlocks: () => invoke('buildingBlocks'),
   buildingBlock: (id) => invoke('buildingBlock', id),

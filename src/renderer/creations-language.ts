@@ -1,6 +1,12 @@
 import { phraseBook } from './phrase-book';
 
 export const creationPhrases = phraseBook({
+  'In Roblox Studio ansehen': ['View in Roblox Studio', 'Voir dans Roblox Studio', '在 Roblox Studio 中查看', 'Открыть в Roblox Studio'],
+  'Öffnet eine eigene lokale Vorschau. Dein Spiel bleibt unverändert.': ['Opens a separate local preview. Your game stays unchanged.', 'Ouvre un aperçu local séparé sans modifier votre jeu.', '单独打开本地预览。你的游戏保持不变。', 'Откроется отдельное локальное превью. Игра не изменится.'],
+  'Vorschau in Studio angefordert.': ['Studio preview requested.', 'Ouverture demandée dans Studio.', '已请求 Studio 预览。', 'Запрошен просмотр в Studio.'],
+  'Roblox Studio mit MCP wurde nicht gefunden.': ['Roblox Studio with MCP was not found.', 'Roblox Studio avec MCP est introuvable.', '未找到带 MCP 的 Roblox Studio。', 'Не найден Roblox Studio с MCP.'],
+  'Öffne die Fassung erneut und prüfe die Erweiterung.': ['Reopen this version and check the extension.', 'Rouvrez cette version et vérifiez l’extension.', '请重新打开此版本并检查扩展。', 'Откройте версию снова и проверьте расширение.'],
+  'Die Vorschau konnte nicht gestartet werden.': ['Could not start the preview.', 'Impossible d’ouvrir l’aperçu.', '无法启动预览。', 'Не удалось запустить просмотр.'],
   Erstellen: ['Create', 'Créer', '创建', 'Создать'],
   Spielwelt: ['Map', 'Carte de jeu', '游戏地图', 'Игровая карта'],
   Spielwelten: ['Maps', 'Cartes de jeu', '游戏地图', 'Игровые карты'],

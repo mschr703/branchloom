@@ -217,6 +217,8 @@ export interface CardCreations {
   needId?: string;
 }
 export type CreationFormat = 'png' | 'svg' | 'file' | 'glb' | 'rbxmx';
+export type CreationStudioCall = CreationScope & { creationId: string; expectedModel: string };
+export type StudioPreviewResult = 'started' | 'missing' | 'unavailable' | 'changed' | 'failed';
 export type CreationFileCall = CreationScope & { creationId: string; format: CreationFormat };
 /** The person chooses a file. With a card it hangs there right away, with a need it is what was missing. `creationId` puts the same file on this device as well. */
 export type AddCreationFileCall = CreationScope & { kind?: CreationKind; name?: string; cardId?: string; needId?: string; creationId?: string; folderId?: string };

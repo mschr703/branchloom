@@ -180,6 +180,10 @@ it('keeps a chosen model, saves it as a file and hands it to the agent of a card
   await f.call({ action: 'forget', roundId: (await f.call({ action: 'read' })).rounds[0]!.id });
   expect((await f.build({ words: 'höher', basis: creationId }, { models: [stand(6)] })).rounds.at(-1)).toMatchObject({ wish: 'Marktstand 2', change: 'höher' });
 
+  const kept = collection.find(item => item.id === creationId)!;
+  const request = { projectId: f.projectId, creationId, expectedModel: kept.model! };
+  expect(await f.service.studioModel(request)).toEqual({ name: kept.name, model: kept.model });
+  expect(await f.service.studioModel({ ...request, expectedModel: 'old' })).toBeNull();
   const file = (format: string) => f.service.file({ projectId: f.projectId, creationId, format } as never), glb = await file('glb');
   expect(glb.name).toBe('marktstand-2.glb');
   expect(glb.bytes.equals(Buffer.from(modelGlb('Marktstand 2', modelParts(first!.model!))))).toBe(true);

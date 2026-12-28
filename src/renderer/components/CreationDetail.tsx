@@ -10,6 +10,7 @@ import type { useCreations } from '../use-creations';
 import { checkSaid, NotYet } from './CreationChecks';
 import { CreationThing, kindNames, ListenButton } from './CreationThing';
 import { CreationLocation } from './CreationCollection';
+import { useStudioExtension } from '../use-studio-extension';
 import { ModelStage } from './ModelStage';
 
 const size = (bytes: number) => bytes < 1_000_000 ? `${Math.max(1, Math.round(bytes / 1_000))} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`;
@@ -26,6 +27,24 @@ export function useCardChoices({ projectId, team }: CreationScope, here: readonl
     return () => { live = false; };
   }, [asks]);
   return here ?? read;
+}
+
+function StudioPreview({ scope, id, model, busy }: { scope: CreationScope; id: string; model: string; busy: boolean }) {
+  const enabled = useStudioExtension(), t = creationPhrases.useText();
+  const [message, setMessage] = useState(''), [opening, setOpening] = useState(false);
+  if (!enabled || typeof window.studio.previewCreation !== 'function') return null;
+  const preview = async () => {
+    setOpening(true); setMessage('');
+    try {
+      const state = await window.studio.previewCreation({ ...scope, creationId: id, expectedModel: model });
+      setMessage(state === 'started' ? t('Vorschau in Studio angefordert.') : state === 'missing' ? t('Roblox Studio mit MCP wurde nicht gefunden.')
+        : state === 'failed' ? t('Die Vorschau konnte nicht gestartet werden.') : t('Öffne die Fassung erneut und prüfe die Erweiterung.'));
+    } catch { setMessage(t('Die Vorschau konnte nicht gestartet werden.')); }
+    finally { setOpening(false); }
+  };
+  return <><button type="button" className="secondary-button" disabled={busy || opening} onClick={() => void preview()}
+    title={t('Öffnet eine eigene lokale Vorschau. Dein Spiel bleibt unverändert.')}>{t('In Roblox Studio ansehen')}</button>
+    <small className="creation-note" role="status">{message || t('Öffnet eine eigene lokale Vorschau. Dein Spiel bleibt unverändert.')}</small></>;
 }
 
 /** One thing the project keeps: what it is called, which cards get it, and everything else that can be done with it. */
@@ -106,6 +125,7 @@ export function CreationDetail({ scope, item: selected, may: permitted, cards: k
           {returns && <button ref={answer} type="button" className="secondary-button" aria-expanded={back} disabled={busy} onClick={() => setBack(!back)}>{t('Noch nicht')}</button>}
           {!viewing && latest && onImprove && <button type="button" className="secondary-button" onClick={onImprove}>{t('Nachbessern')}</button>}
           {item.roblox && <button type="button" className="secondary-button" disabled={busy} onClick={listen}>{t('Bei Roblox anhören')}</button>}
+          {item.model && <StudioPreview key={item.id} scope={scope} id={item.id} model={item.model} busy={busy} />}
           {formats && <span className="creation-files" role="group" aria-label={t('Als Datei speichern')} title={t('Als Datei speichern')}><Download size={15} aria-hidden />
             {formats.map(format => <button key={format} type="button" className="text-button" disabled={busy} onClick={() => void save(item.id, format)}>{format.toUpperCase()}</button>)}</span>}
           {file && item.here && <button type="button" className="secondary-button" disabled={busy} onClick={() => void save(item.id, 'file')}>{t('Als Datei speichern')}</button>}

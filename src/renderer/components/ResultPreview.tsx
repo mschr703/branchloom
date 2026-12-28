@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useStudioExtension } from '../use-studio-extension';
 import { Plug, X } from 'lucide-react';
 import { studioPathNames, type ModelRequest, type ModelResults, type ModelScope, type StudioTarget } from '../../shared/result-models';
 import type { TeamHistory } from '../team-changelog';
@@ -94,7 +95,7 @@ function useModels(props: Props, draft: ModelRequest['draft'], suggest?: string)
     if (approval && !draft && !suggest) void read(approval.studioId, approval.studioPath, approval.studioCardId);
     else if (delayed) schedule(); else void read();
     const reset = (change: Event) => {
-      if (change instanceof CustomEvent && change.detail !== 'studio-models') return;
+      if (change instanceof CustomEvent && change.detail != null && change.detail !== 'studio-models') return;
       setResults(undefined);
       void read();
     };
@@ -124,29 +125,6 @@ function useModels(props: Props, draft: ModelRequest['draft'], suggest?: string)
     else void read(studioId, studioPath, studioCardId);
   }
   return { scope, results, busy, failed, read, suggested, connect };
-}
-
-function useStudioExtension() {
-  const [enabled, setEnabled] = useState(false);
-  useEffect(() => {
-    let epoch = 0;
-    async function read() {
-      const current = ++epoch;
-      setEnabled(false);
-      if (!window.studio.extensionCatalog) return;
-      try {
-        const entries = await window.studio.extensionCatalog();
-        if (epoch === current) setEnabled(entries.some(entry => entry.id === 'studio-models' && entry.enabled));
-      } catch { /* Optional extensions stay hidden until confirmed. */ }
-    }
-    const refresh = (event: Event) => {
-      if (!(event instanceof CustomEvent) || event.detail === 'studio-models') void read();
-    };
-    void read();
-    window.addEventListener('branchloom:extensions-changed', refresh);
-    return () => { epoch++; window.removeEventListener('branchloom:extensions-changed', refresh); };
-  }, []);
-  return enabled;
 }
 
 // Store only the editable object path in this device profile. A linked local

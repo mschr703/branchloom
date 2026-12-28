@@ -359,6 +359,14 @@ export class CreationService {
     try { const { projectId, team } = this.checked(input), place = { projectId, ...team! }; await this.parts.remote.teamCreations(place, { ...place, action: 'reportNeeds', cardId: input.cardId, found, built }); } catch { /* The card still says what was missing before. */ }
   }
 
+  async studioModel(call: import('../shared/creations').CreationStudioCall) {
+    const scope = this.checked(call);
+    const current = await this.shared(scope);
+    const item = [...current.collection, ...current.past ?? []].find(item => item.id === call.creationId);
+    if (!item?.model || item.model !== call.expectedModel) return null;
+    return { name: item.name, model: item.model };
+  }
+
   async file(call: CreationFileCall): Promise<{ name: string; bytes: Buffer }> {
     const scope = this.checked(call), current = await this.shared(scope), shared = { ...current, collection: [...current.collection, ...current.past ?? []] };
     if (call.format === 'file') {

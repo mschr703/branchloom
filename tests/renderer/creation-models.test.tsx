@@ -141,6 +141,25 @@ it('takes the words in the field along, and gives them back when nothing came of
   expect(button('Ausarbeiten').disabled).toBe(true);
 });
 
+it('opens only the selected saved version through the enabled Studio extension', async () => {
+  view.collection = [kept('k1')];
+  let enabled = false;
+  const previewCreation = vi.fn(async () => 'started');
+  Object.assign(window.studio, { previewCreation, extensionCatalog: async () => [{ id: 'studio-models', enabled }] });
+  await show();
+  await settles(() => expect(node.querySelectorAll('.creation-collection img')).toHaveLength(1));
+  await press('Stand k1');
+  expect(node.textContent).not.toContain('In Roblox Studio ansehen');
+  const changed = () => window.dispatchEvent(new CustomEvent('branchloom:extensions-changed'));
+  await act(async () => { enabled = true; changed(); });
+  await press('In Roblox Studio ansehen');
+  expect(previewCreation).toHaveBeenCalledWith({ projectId: 'p', creationId: 'k1', expectedModel: stand(3) });
+  expect(node.textContent).toContain('Vorschau in Studio angefordert');
+  await act(async () => { enabled = false; changed(); });
+  expect(node.textContent).not.toContain('In Roblox Studio ansehen');
+  expect(previewCreation).toHaveBeenCalledTimes(1);
+});
+
 it('goes on from a model of the collection, wherever its suggestion is', async () => {
   view.collection = [kept('k1'), kept('k2', { ...built('k2', 40) })];
   await show();
