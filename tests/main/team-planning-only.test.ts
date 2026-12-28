@@ -199,9 +199,14 @@ it('reports how a started run ended during a pause but starts nothing new', () =
   setTeamMemberCodeAccess(f.store.db, person.member.id, false);
   expect(() => f.reserve(person.credential, 'New')).toThrow('not permitted');
   expect(() => claimTeamMemberRun(f.store, target(waiting.id))).toThrow('not permitted');
-  expect(reportTeamMemberRun(f.store, { ...target(started.id), state: 'running' }).state).toBe('running');
-  expect(reportTeamMemberRun(f.store, { ...target(started.id), state: 'succeeded', exitCode: 0, changedPaths: ['src/a.ts'] }).state)
-    .toBe('succeeded');
+  expect(reportTeamMemberRun(f.store, { ...target(started.id), state: 'running' }))
+    .toMatchObject({ state: 'running', stopRequestedAt: expect.any(String) });
+  expect(() => reportTeamMemberRun(f.store, { ...target(started.id), state: 'succeeded', exitCode: 0, changedPaths: ['src/a.ts'] }))
+    .toThrow('stop-requested');
+  expect(reportTeamMemberRun(f.store, { ...target(started.id), state: 'failed', stopped: true, changedPaths: ['src/a.ts'] }))
+    .toMatchObject({ state: 'failed', stopRequestedAt: expect.any(String), changedPaths: [] });
+  setTeamMemberCodeAccess(f.store.db, person.member.id, true);
+  expect(claimTeamMemberRun(f.store, target(waiting.id)).claimed).toBe(false);
   // A role without start rights cannot report. That was already the case for every other role change.
   const other = f.join('developer', 'Other');
   f.grant(other.member.id, 'start_agent');

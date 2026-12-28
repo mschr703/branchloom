@@ -7,6 +7,8 @@ import { addCardContextReference } from '../../src/main/card-context';
 import { composeStart } from '../../src/main/start-package';
 import { memberStartParts } from '../../src/main/team-start-package';
 import { listTeamCardRunEvents, setTeamCapabilityGrant } from '../../src/main/team-workspace';
+import { postTeamProjectMessage } from '../../src/main/team-project-discussion';
+import { decisionPost } from '../../src/shared/team-decision';
 import { checkedCardTask, type TeamCardTask } from '../../src/shared/team-card-task';
 import { teamCardFixture } from './team-card-fixture';
 
@@ -60,6 +62,19 @@ it('starts nothing when a rule changed after the reservation', async () => {
   const { run } = await f.client(f.editor).reserveMemberRun({ ...f.target(f.editor), deviceId, mutationId: randomUUID(), coordinationVersion: 1 });
   f.store.db.prepare("UPDATE review_rules SET body = 'Tests danach.'").run();
   await expect(f.client(f.editor).claimMemberRun({ workspaceId: f.scope.workspaceId, projectId: f.projectId, runId: run.id, deviceId })).rejects.toThrow('Reload');
+});
+
+it('refuses a stale team decision on both a repeated reservation and a claim without dispatching', async () => {
+  const f = await fixture(), client = f.client(f.editor), deviceId = randomUUID();
+  const request = { ...f.target(f.editor), deviceId, mutationId: randomUUID(), coordinationVersion: 1 as const };
+  const { run } = await client.reserveMemberRun(request);
+  postTeamProjectMessage(f.store, { credential: f.owner.credential, projectId: f.projectId, mutationId: randomUUID(),
+    topicCardId: null, body: decisionPost({ what: 'Move the entrance.', why: '', cards: [{ id: f.card.id, title: f.card.title }], replaces: [] }) });
+  await expect(client.reserveMemberRun(request)).rejects.toThrow('Reload');
+  await expect(client.claimMemberRun({ workspaceId: f.scope.workspaceId, projectId: f.projectId, runId: run.id, deviceId }))
+    .rejects.toThrow('Reload');
+  expect(f.store.db.prepare('SELECT state FROM team_member_runs WHERE id=?').pluck().get(run.id)).toBe('reserved');
+  expect(f.store.db.prepare("SELECT 1 FROM team_member_run_events WHERE run_id=? AND kind='dispatching'").get(run.id)).toBeUndefined();
 });
 
 it('names the files and folders of a card that every device finds in the commit it starts from', async () => {

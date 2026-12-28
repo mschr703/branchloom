@@ -601,7 +601,7 @@ export class SessionRunner {
         assertCurrent();
         bindRunSources(this.store.db, row.id, card.id, known ?? null, references, reports);
         bindDecisionSources(this.store, row.id, known ?? null, parts.some(part => part.id === 'decisions')
-          ? start.drafts.find(part => part.id === 'decisions')?.decisions ?? [] : []);
+          ? start.drafts.find(part => part.id === 'decisions')?.decisions ?? [] : [], written?.refreshedDecisions);
       }).immediate();
       attempted = true;
       child = leavesFinalMessage(agent.kind, input.mode)

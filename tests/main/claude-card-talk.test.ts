@@ -178,11 +178,25 @@ describe('writing on a card after Claude Code has worked on it', () => {
     // What the person writes now does not take a decision away again.
     await f.write('Turn the music off');
     expect(f.starts()[2]!.prompt).toBe('New message from the user on this card:\nTurn the music off');
-    decide('The harvest day is a date.', [old.id]);
+    const latest = decide('The harvest day is a date.', [old.id]);
     await f.write('Once more');
     expect(f.starts()[3]!.prompt).toContain('Where they differ from before, only this counts.');
     expect(f.starts()[3]!.prompt).toContain('- The harvest day is a date.');
     expect(f.starts()[3]!.prompt).not.toContain('number of days');
+    f.store.deleteNote(latest.id);
+    await f.write('Check the last change');
+    expect(f.starts()[4]!.prompt).toContain('No longer part of the task: decisions.');
+    await f.write('Continue');
+    expect(f.starts()[5]!.prompt).toBe('New message from the user on this card:\nContinue');
+  });
+
+  it('refuses to accept a decision update that did not fit in the message', async () => {
+    const f = board();
+    await f.start();
+    for (let i = 1; i <= 6; i++)
+      keepDecision(f.store, { projectId: f.card.projectId, what: 'Harvest day has rule ' + i + '.', why: '', replaces: [], language: 'en' });
+    await expect(f.write('Go on')).rejects.toThrow('Entscheidung');
+    expect(f.starts()).toHaveLength(1);
   });
 
   it('hears of a style for the project that was chosen, or switched off for this card, in between', async () => {

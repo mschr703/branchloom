@@ -155,7 +155,8 @@ export function rememberManagerDecisions(store: StudioStore, session: Pick<Sessi
 }
 
 /** Keep the IDs of decisions matched only by the user's own task. Never persist the task here. */
-export function bindDecisionSources(store: StudioStore, sessionId: string, thread: string | null, sent: { id: string; what: string; why: string }[]) {
+export function bindDecisionSources(store: StudioStore, sessionId: string, thread: string | null,
+  sent: { id: string; what: string; why: string }[], refreshed?: 'sent' | 'removed') {
   const session = store.session(sessionId);
   const earlier = thread ? store.db.prepare(`SELECT d.* FROM manager_run_decisions d JOIN sessions s ON s.id=d.session_id
     WHERE s.card_id=? AND s.codex_thread_id=? AND s.id<>?
@@ -163,11 +164,15 @@ export function bindDecisionSources(store: StudioStore, sessionId: string, threa
     ORDER BY s.rowid DESC LIMIT 1`).get(session.cardId, thread, session.id) as RecordRow | undefined : undefined;
   const prior = earlier?.selected;
   if (earlier) {
-    // A continuation can carry updated project rules, but never silently accepts a new decision.
+    // A bare resume carries no updates. An explicit message may replace a decision
+    // only with the complete current set, or explicitly withdraw the last decision.
     const current = approved(store, session.projectId)(session.cardId, prior);
     const decisions = (version: string) => (JSON.parse(version) as string[]).filter(key => !/^(rules|design):/.test(key));
+    const complete = refreshed === 'removed' ? current.entries.length === 0 && !sent.length
+      : refreshed === 'sent' && sent.length > 0 && current.entries.every(entry => sent.some(item =>
+        entry.id === item.id && entry.what === item.what && entry.why === item.why && compact(item.why).length <= 300));
     if (earlier.scope !== current.scope || (earlier.offered && earlier.outcome !== 'considered')
-      || hash(decisions(earlier.offered ?? earlier.original)) !== hash(decisions(current.version)))
+      || !complete && hash(decisions(earlier.offered ?? earlier.original)) !== hash(decisions(current.version)))
       throw Error('Eine Entscheidung zum Gespräch hat sich geändert. Prüfe den Auftrag und starte einen neuen Lauf.');
   }
   if (!sent.length && !prior) return;
@@ -207,9 +212,10 @@ export function teamDecisionStale(db: Database.Database, projectId: string, card
   return status !== 'unchanged' && status !== 'considered';
 }
 
+export const MEMBER_REQUIREMENTS_CHANGED = 'A team decision, rule or source permission changed or could not be verified. Start a new run with the current requirements.';
 export function requireMemberDecisions(db: Database.Database, projectId: string, cardId: string, runId: string) {
   if (teamDecisionStale(db, projectId, cardId, runId, true))
-    throw Error('A team decision, rule or source permission changed or could not be verified. Start a new run with the current requirements.');
+    throw Error(MEMBER_REQUIREMENTS_CHANGED);
 }
 
 type Version = ReturnType<ReturnType<typeof approved>>;

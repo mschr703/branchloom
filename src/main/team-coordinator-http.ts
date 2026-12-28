@@ -120,6 +120,7 @@ import { teamDesign } from './team-design';
 import { asksForCreations, teamCreations } from './team-creations';
 import { teamStudioPlacement } from './team-studio-placement';
 import { installTeamStudio } from './team-studio-schema';
+import { MEMBER_REQUIREMENTS_CHANGED } from './manager-run-decisions';
 import { creationAnswers } from '../shared/creations';
 import { createTeamManagerBrief } from './team-manager-brief';
 import { setTeamCardAgent, sharedCardAgents, sharedColumnAgents } from './team-card-agent';
@@ -2011,7 +2012,7 @@ export class TeamCoordinatorHttp {
         reply(response, 400, { error: message });
       } else if (creationAnswers.includes(message)) {
         reply(response, 409, { error: message });
-      } else if (message === 'Design rules changed. Reserve the card again.' ||
+      } else if (message === 'Design rules changed. Reserve the card again.' || message === MEMBER_REQUIREMENTS_CHANGED ||
         message === 'Team member role changed. Reload before applying this team action.') {
         reply(response, 409, { error: message });
       } else if (message === 'Team member color changed. Reload before applying this team action.') {

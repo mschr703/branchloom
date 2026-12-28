@@ -545,6 +545,14 @@ function memberRun(row: TeamMemberRunRow): TeamMemberRun {
     ...(row.base_branch && { baseBranch: row.base_branch }), ...(row.read_only && { readOnly: true as const }) };
 }
 
+/** Preserve specific design and task errors before checking other changes.
+ * Both a reservation retry and a claim must still pass every check in their transaction. */
+function reservedTask(store: StudioStore, row: TeamMemberRunRow, hosted: boolean, sources?: string[]) {
+  const run = withCardTask(store, withMemberDesign(store, memberRun(row)), row.task_digest, hosted, sources);
+  requireMemberDecisions(store.db, row.project_id, row.card_id, row.id);
+  return run;
+}
+
 function assertSafeMemberPrompt(title: string, brief: string, plan: string): void {
   assertSafeModelContext([{ field: 'Team card title', text: title },
     { field: 'Team card brief', text: brief },
@@ -775,7 +783,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
         ? { ...binding(), ...checkWorkerStep(store.db, previous, 'repeat', input.stepDigest) } : {};
       if (previous.state === 'reserved')
         checkRunSource(store.db, input.projectId, repository, !!(context.coordination || context.stepDigest));
-      return { run: previous.state === 'reserved' ? withCardTask(store, withMemberDesign(store, memberRun(previous)), previous.task_digest, hosted) : memberRun(previous),
+      return { run: previous.state === 'reserved' ? reservedTask(store, previous, hosted) : memberRun(previous),
         repeated: true, ...context, ...(repository && { repository }) };
     }
     requirePluginConsent(store.db, input.projectId, actor);
@@ -860,7 +868,6 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     if (row.state === 'cancelled' && store.db.prepare('SELECT 1 FROM withdrawn_member_access WHERE run_id=?').get(row.id))
       checkTeamFollowStart(store, row.id, new Date());
     if (row.state !== 'reserved') return { run: memberRun(row), claimed: false, ...(repository && { repository }) };
-    requireMemberDecisions(store.db, input.projectId, row.card_id, row.id);
     const step = checkWorkerStep(store.db, row, 'claim');
     checkTeamRepair(store, row.id, new Date());
     checkTeamFollowStart(store, row.id, new Date());
@@ -902,7 +909,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     if (input.knowledge !== undefined) saveRunEvidence(store, row.project_id, row.id, input.knowledge);
     if (group) bindManagerRun(store.db, group, 'member', row.id, row.card_id);
     const sources: string[] = [];
-    const run = withCardTask(store, withMemberDesign(store, memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow)), row.task_digest, hosted, sources);
+    const run = reservedTask(store, store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow, hosted, sources);
     inheritReportSources(store.db, row.id, true, sources);
     return { run, claimed: true, ...step, ...(repository ? { repository } : captureRunHandoff(store, row.id, gate, group)) };
   }).immediate();

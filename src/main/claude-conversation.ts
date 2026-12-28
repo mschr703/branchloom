@@ -74,5 +74,8 @@ export function conversationMessage(store: StudioStore, input: { cardId: string;
     input.moved && 'This folder now holds a newer version of the project. Read files again before you rely on what you remember of them.',
     changed.some(({ id }) => id !== 'corrections') && 'Parts of the task have changed since your last turn and stand here again. Where they differ from before, only this counts.',
     gone.length && `No longer part of the task: ${gone.join(', ')}.`, start.text].filter(Boolean).join('\n\n');
-  return { ...start, text, reports, characters: text.length };
+  const refreshedDecisions = gone.includes('decisions') ? 'removed' as const
+    : start.parts.some(item => item.id === 'decisions') && !start.left.some(item => item.id === 'decisions')
+      ? 'sent' as const : undefined;
+  return { ...start, text, reports, characters: text.length, refreshedDecisions };
 }
