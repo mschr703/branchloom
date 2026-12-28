@@ -10,6 +10,12 @@ const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(valu
 function asId(key: string) {
   return [key.slice(0, 8), key.slice(8, 12), '8' + key.slice(13, 16), '8' + key.slice(17, 20), key.slice(20, 32)].join('-');
 }
+// Task keys are generated afresh by some planners. Titles are unique within a plan.
+// Include the original idea IDs, independently of click order and revision. Legacy
+// approvals without source IDs conservatively match the same title in this membership.
+export const transferOrigin = (ids?: string[]) => ids ? hash([...ids].sort()) : '';
+export const transferItem = (place: string[], card: { title: string }) =>
+  hash([place, card.title.trim().normalize('NFKC').toLowerCase()]);
 const invalid = 'Invalid planning section.';
 
 function checked(section: SectionContent): SectionContent {
@@ -24,15 +30,21 @@ function checked(section: SectionContent): SectionContent {
 export function taskSections(store: StudioStore, scope: PlanningScope,
   sources: NonNullable<ProjectPlanningState['taskSources']>, request?: SectionRequest, checkPlan?: SectionContent['plan']) {
   const db = store.db, place = placeOf(scope);
-  const owner = hash(place), taskSelection = hash([place, sources]);
+  const owner = hash(place), taskSelection = hash([place, [...sources].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)]);
   if (request && request.selection !== taskSelection) throw Error(invalid);
   const exists = (name: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
   const identity = (plan: SectionContent['plan']) => asId(hash([taskSelection,
     taskLayers(plan.tasks).flat().filter(task => !task.later)]));
   const link = exists('task_plan_bindings') ? db.prepare(`SELECT 1 FROM task_plan_bindings
     WHERE project_id=? AND workspace_id=? AND member_id=? AND plan_id=?`) : undefined;
-  const transferId = checkPlan && identity(checkedTaskPlan(checkPlan));
-  const taskIdentity = transferId ? { transferId, bound: !!link?.get(...place, transferId) } : undefined;
+  const origin = transferOrigin(sources.map(source => source.id));
+  const item = exists('task_plan_items') ? db.prepare("SELECT 1 FROM task_plan_items WHERE identity=? AND (origin=? OR origin='')") : undefined;
+  function lookup(plan: SectionContent['plan']) {
+    const transferId = identity(plan);
+    const reserved = plan.tasks.filter(task => item?.get(transferItem(place, task), origin)).map(task => task.key);
+    return { transferId, bound: !!link?.get(...place, transferId), reserved };
+  }
+  let taskIdentity = checkPlan && lookup(checkedTaskPlan(checkPlan));
   let taskSavedId: string | undefined;
   if (request?.operation === 'save') {
     if (request.confirmed !== true) throw Error(invalid);
@@ -64,6 +76,7 @@ export function taskSections(store: StudioStore, scope: PlanningScope,
       .get(taskSelection, request.id);
     if (typeof raw !== 'string') throw Error(invalid);
     taskSection = checked(JSON.parse(raw));
+    taskIdentity = lookup(taskSection.plan);
   } else if (request && request.operation !== 'save') throw Error(invalid);
   const otherTaskSections = db.prepare('SELECT COUNT(*) FROM idea_task_sections WHERE owner=? AND selection<>?')
     .pluck().get(owner, taskSelection) as number;

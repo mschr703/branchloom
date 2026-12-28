@@ -2,6 +2,7 @@ import { cardPriority } from '../shared/card-metadata';
 import type { PlanningInventory } from '../shared/project-planning';
 import { projectPlanningData, PLANNING_CHANGED } from './project-planning-store';
 import { projectPauseRequested } from './project-pause';
+import { transferItem, transferOrigin } from './idea-task-sections';
 import { placeOf, TaskPlanRecovery } from './idea-task-plan-recovery';
 import type { TaskTransferRequest } from '../shared/idea-task-plan';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
@@ -33,6 +34,9 @@ const approvalOf = ({ projectId, team, columnId, cards, plan, ordered }: Create)
   if (plan === undefined) return;
   if (!plan || plan.confirmed !== true || typeof plan.id !== 'string' || !UUID.test(plan.id) ||
       ordered !== true || typeof plan.digest !== 'string' || !plan.digest) throw Error(PLANNING_CHANGED);
+  if (plan.sourceIds !== undefined && (!Array.isArray(plan.sourceIds) || plan.sourceIds.length > 80 ||
+      !plan.sourceIds.every(id => typeof id === 'string' && UUID.test(id)) || new Set(plan.sourceIds).size !== plan.sourceIds.length))
+    throw Error(PLANNING_CHANGED);
   return createHash('sha256').update(JSON.stringify([projectId, team, columnId, cards, plan])).digest('hex');
 };
 
@@ -56,6 +60,10 @@ export class StarterPack {
       PRIMARY KEY (project_id, workspace_id, member_id)
     );
     CREATE TABLE IF NOT EXISTS task_plan_receipts (approval TEXT PRIMARY KEY, ids_json TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS task_plan_items (
+      identity TEXT NOT NULL, origin TEXT NOT NULL, approval TEXT NOT NULL, position INTEGER NOT NULL,
+      PRIMARY KEY(identity, origin), UNIQUE(approval, position)
+    );
     CREATE TABLE IF NOT EXISTS task_plan_bindings (
       project_id TEXT NOT NULL, workspace_id TEXT NOT NULL, member_id TEXT NOT NULL, plan_id TEXT NOT NULL, approval TEXT NOT NULL,
       PRIMARY KEY (project_id, workspace_id, member_id, plan_id)
@@ -92,6 +100,16 @@ export class StarterPack {
     const saved = this.parts.store.db.prepare(`INSERT INTO task_plan_bindings (project_id, workspace_id, member_id, plan_id, approval)
       VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`).run(...placeOf(call), call.plan!.id.toLowerCase(), approval);
     if (!saved.changes && (!resume || this.binding(call) !== approval)) throw Error(PLANNING_CHANGED);
+    // Older receipts can be bound on replay. Never re-create reservations outside a new write transaction.
+    if (!saved.changes || resume) return;
+    // The first binding and all item reservations share the creation transaction.
+    const origin = transferOrigin(call.plan!.sourceIds);
+    const add = this.parts.store.db.prepare(`INSERT INTO task_plan_items (identity,origin,approval,position)
+      SELECT @identity,@origin,@approval,@position WHERE NOT EXISTS (
+        SELECT 1 FROM task_plan_items WHERE identity=@identity AND (origin=@origin OR origin='' OR @origin=''))`);
+    for (const [position, card] of call.cards.entries()) {
+      if (!add.run({ identity: transferItem(placeOf(call), card), origin, approval, position }).changes) throw Error(PLANNING_CHANGED);
+    }
   }
 
   private receiptIds(approval: string) {
@@ -127,7 +145,13 @@ export class StarterPack {
       if (call.action === 'read') return { cards: left ? shown(left.cards) : [] };
       if (call.action !== 'drop') throw Error(PLANNING_CHANGED);
       this.parts.store.db.transaction(() => {
-        if (left?.approval) this.transfers.forget(left.approval);
+        if (left?.approval) {
+          this.transfers.forget(left.approval);
+          // The first missing reply may be a committed card. Later commands have never been sent.
+          const uncertain = left.cards.findIndex(card => !card.cardId);
+          if (uncertain >= 0) this.parts.store.db.prepare('DELETE FROM task_plan_items WHERE approval=? AND position>?')
+            .run(left.approval, uncertain);
+        }
         this.save(place, null);
       }).immediate();
       return { cards: [] };
@@ -206,8 +230,15 @@ export class StarterPack {
   private async createInCloud(projectId: string, team: Team, place: string[], work: Work): Promise<StarterCards> {
     const { remote } = this.parts, { workspaceId, expectedMemberId } = team;
     try {
+      let sent = false;
       for (const card of work.cards) {
         if (card.cardId) continue;
+        if (sent && work.approval) {
+          const data = await remote.projectPlanning!({ projectId, ...team }, { action: 'read', source: 'ideas', whole: true });
+          checkDestination(data, work.columnId);
+          if (projectPauseRequested(this.parts.store, projectId)) throw Error(PLANNING_CHANGED);
+        }
+        sent = true;
         card.cardId = (await createManualTeamCard(remote, { workspaceId, projectId, expectedMemberId, columnId: work.columnId, title: card.title, mutationId: card.mutationId,
           details: { description: card.description, priority: card.priority ?? 'none' } })).cardId;
         this.save(place, work);

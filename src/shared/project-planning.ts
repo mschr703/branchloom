@@ -180,7 +180,7 @@ export type ProjectPlanningState = PlanningInventory & {
   taskSavedId?: string;
   taskSections?: TaskSection[];
   otherTaskSections?: number;
-  taskIdentity?: { transferId: string; bound: boolean };
+  taskIdentity?: { transferId: string; bound: boolean; reserved: string[] };
   taskSection?: SectionContent;
   recipients?: Record<string, string>;
   /** Private, device-local suggestions for the unpromoted sources only. */

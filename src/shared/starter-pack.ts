@@ -18,7 +18,7 @@ export interface StarterCards { cards: { key: string; title: string; /** `null`:
   /** The cards are there, but none of them waits for another one. */ unordered?: true;
   /** The folder of the project already holds work, so it is not about its first steps any more. */ filled?: true }
 
-export type TaskApproval = { id: string; digest: string; confirmed: true };
+export type TaskApproval = { id: string; sourceIds?: string[]; digest: string; confirmed: true };
 export type StarterCardsCall = StarterScope & ({ action: 'read' | 'drop' } | { action: 'create'; columnId: string; cards: StarterCard[]; plan?: TaskApproval; /** Each card waits for the ones before it. */ ordered: boolean });
 
 /** Whoever leaves out a card in the middle still wants the others in their order. */

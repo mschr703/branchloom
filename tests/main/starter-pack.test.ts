@@ -424,6 +424,24 @@ it('never reports a competing, pending or already completed team transfer as uns
   expect(f.store.snapshot(f.projectId).sessions).toEqual([]);
 });
 
+it('stops a partial transfer on lost planning rights and frees unsent items on drop', async () => {
+  const f = await cloud();
+  const { digest } = await f.remote.projectPlanning({ projectId: f.projectId, ...f.scope.team }, { action: 'read', source: 'ideas', whole: true });
+  const call = { ...f.create, plan: { id: randomUUID(), confirmed: true as const, digest } };
+  const read = f.remote.projectPlanning.bind(f.remote);
+  const permissions = vi.spyOn(f.remote, 'projectPlanning').mockImplementation(async (...args) => {
+    const data = await read(...args);
+    return f.titles().length ? { ...data, canPlan: false } : data;
+  });
+  const pack = f.pack();
+  expect((await pack.submit(call)).failure).toBeTruthy();
+  expect(f.titles()).toEqual([cards[0]!.title]);
+  permissions.mockRestore();
+  await pack.cards({ ...f.scope, action: 'drop' });
+  expect(f.own.store.db.prepare('SELECT position FROM task_plan_items ORDER BY position').pluck().all()).toEqual([0, 1]);
+  expect(f.titles()).toHaveLength(1);
+});
+
 it('keeps a dropped team transfer from silently issuing fresh card commands under the same plan ID', async () => {
   const f = await cloud();
   const { digest } = await f.remote.projectPlanning({ projectId: f.projectId, ...f.scope.team }, { action: 'read', source: 'ideas', whole: true });

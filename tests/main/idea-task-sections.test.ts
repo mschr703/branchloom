@@ -77,7 +77,7 @@ it('recovers more than one batch after restart, preserves exact receipts and gua
   expect((await prepare()).taskSections!.find(item => item.id === id)?.bound).toBe(true);
   await f.service.handle({ ...base, operation: 'remove', id });
   await expect(open()).rejects.toThrow();
-  expect((await checkPlan()).taskIdentity).toEqual({ transferId, bound: true });
+  expect((await checkPlan()).taskIdentity).toEqual({ transferId, bound: true, reserved: ['seat'] });
   expect((await save(plan)).taskSections?.find(item => item.id === id)?.bound).toBe(true);
   const other = await f.service.handle({ ...base, operation: 'save', id: randomUUID(),
     section: { text: 'Changed source', plan, depth: 'quick' } });
@@ -94,6 +94,59 @@ it('recovers more than one batch after restart, preserves exact receipts and gua
   await expect(f.service.handle({ ...clear, confirmed: false as never })).rejects.toThrow();
   expect((await f.service.handle(clear)).otherTaskSections).toBe(0);
   expect(f.db.snapshot(projectId).cards).toHaveLength(1);
+});
+
+it('keeps six adopted tasks distinct from 44 drafts across restart and overlapping approvals', async () => {
+  const f = setup(), { projectId } = f.scope;
+  const ideaIds = ['Trip', 'Stations'].map(title => saveIdea(f.db,
+    { projectId, title, body: 'From the platform', category: 'idea', turns: [] }).id);
+  const scope = { ...f.scope, ideaIds };
+  const prepare = () => f.service.handle({ ...scope, action: 'prepareTasks' });
+  const first = await prepare(), selection = first.taskSelection!;
+  const request = { ...scope, action: 'taskSection', selection } as const;
+  const batches = Array.from({ length: 5 }, (_, stage) => ({ ...plan, stage: 'Station ' + stage,
+    tasks: Array.from({ length: 10 }, (_, n) => ({ ...plan.tasks[0]!, key: 'task' + n, title: 'Stop ' + stage + ' window ' + n })) }));
+  const ids = [];
+  for (const batch of batches) {
+    const saved = await f.service.handle({ ...request, operation: 'save', confirmed: true, id: randomUUID(),
+      section: { text: 'Rail trip', plan: batch, depth: 'full' } });
+    ids.push(saved.taskSavedId!);
+  }
+  const transfer = async (version: TaskPlan) => {
+    const state = await f.service.handle({ ...scope, action: 'prepareTasks', checkPlan: version });
+    return new StarterPack({ store: f.db, remote: {} as never, boardChanged: () => undefined }).submit({
+      projectId, action: 'create', columnId: state.ideaColumns![0]!.id, ordered: true,
+      plan: { id: state.taskIdentity!.transferId, sourceIds: scope.ideaIds, confirmed: true, digest: state.digest },
+      cards: version.tasks.filter(t => !t.later).map(t => ({ key: t.key, title: t.title, description: t.result, after: [] })),
+    });
+  };
+  const original = batches[0]!;
+  const partial = { ...original, tasks: original.tasks.map((t, i) => ({ ...t, later: i >= 6 })) };
+  const six = await transfer(partial);
+  expect(six.cards).toHaveLength(6);
+  f.reopen();
+  const pack = new StarterPack({ store: f.db, remote: {} as never, boardChanged: () => undefined });
+  const read = await pack.taskTransfer({ action: 'read', projectId });
+  expect(read).toMatchObject({ state: 'complete', cardIds: six.cards.map(t => t.cardId) });
+  await pack.taskTransfer({ action: 'acknowledge', projectId, planId: read!.planId });
+  scope.ideaIds.reverse();
+  expect((await prepare()).taskSelection).toBe(selection);
+  // A stale window tried to send the same items under a different approval, with four new items first.
+  expect(await transfer({ ...original, tasks: [...original.tasks].reverse() })).toMatchObject({ notApplied: true });
+  const renamed = original.tasks.map((t, i) => ({ ...t, key: 'other' + i }));
+  expect(await transfer({ ...original, tasks: renamed })).toMatchObject({ notApplied: true });
+  const unrelated = await f.service.handle({ ...scope, ideaIds: [ideaIds[0]!], action: 'prepareTasks', checkPlan: original });
+  expect(unrelated.taskIdentity?.reserved).toEqual([]);
+  const outstanding = [];
+  for (const id of ids) {
+    const result = await f.service.handle({ ...request, operation: 'open', id });
+    const reserved = result.taskIdentity!.reserved;
+    if (id === ids[0]) expect(reserved).toEqual(six.cards.map(t => t.key));
+    outstanding.push(...result.taskSection!.plan.tasks.filter(t => !reserved.includes(t.key)));
+  }
+  expect(outstanding).toHaveLength(44);
+  expect(f.db.snapshot(projectId).cards).toHaveLength(6);
+  expect(f.db.snapshot(projectId).sessions).toHaveLength(0);
 });
 
 it('withholds private stages across team, identity and access changes', async () => {

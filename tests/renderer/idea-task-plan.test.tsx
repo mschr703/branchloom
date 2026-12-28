@@ -184,6 +184,29 @@ it.each(['remove', 'continue', 'edit', 'next', 'depth'])('keeps saved stage iden
   if (action !== 'edit') expect(f.starterCards).not.toHaveBeenCalled();
 });
 
+it('excludes already transferred items when reopening an overlapping draft and leaves the rest unselected', async () => {
+  const f = await fixture(false, true);
+  await click('Schließen');
+  const id = crypto.randomUUID();
+  const version = { ...f.inventory, taskSelection: 'key', taskSections: [
+    { id, transferId: id, label: 'Etappe 1', count: 4, bound: false },
+  ] };
+  f.projectPlanning.mockImplementation(async (call: ProjectPlanningRequest) => {
+    if (call.action === 'prepareTasks') return { ...version };
+    if (call.action !== 'taskSection') throw Error();
+    return { ...version, taskIdentity: { transferId: id, bound: false, reserved: initial.slice(0, 2).map(t => t.key) },
+      taskSection: { text: 'Ausgangsziel', plan: { concept: 'Im Zug', question: '', tasks: initial }, depth: 'full' } };
+  });
+  await click('Mit dem Teammanager planen');
+  await click('Etappe 1 (4)');
+  expect(host.ownerDocument.body.textContent).toContain('Schon übertragen');
+  expect(button('Ins Kanban übernehmen')).toBeUndefined();
+  await click('Zurückgestellte Aufgaben bearbeiten');
+  expect(document.querySelectorAll('.itp-node')).toHaveLength(2);
+  expect(button('Ins Kanban übernehmen').disabled).toBe(true);
+  expect(f.starterCards).not.toHaveBeenCalled();
+});
+
 it('shows a saved receipt in a fresh window and only acknowledges it when the person acts', async () => {
   const planId = crypto.randomUUID();
   const f = await fixture(false, true, async input => input.action === 'read'

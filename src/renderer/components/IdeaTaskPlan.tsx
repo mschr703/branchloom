@@ -36,7 +36,7 @@ type Approval = Extract<StarterCardsCall, { action: 'create' }>;
 type Draft = {
   source: string; message: string; plan?: TaskPlan; depth?: PlanDepth; sectionId?: string;
   sources: NonNullable<ProjectPlanningState['taskSources']>; changed?: string[];
-  focus: string; columnId: string; approval?: Approval;
+  focus: string; columnId: string; approval?: Approval; reserved?: string[];
 };
 // As with brainstorming, closing the room retains the draft only for this account and window.
 const drafts = new Map<string, Draft>();
@@ -155,7 +155,9 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
   const long = (draft?.source.length ?? 0) > TASK_SOURCE_LIMIT || opening.chosen.length > 80;
   const recipient = data?.recipients?.[agentId];
   const changed = draft?.sources.filter(source => draft.changed?.includes(source.id)) ?? [];
-  const bound = data?.taskSections?.some(section => section.id === draft?.sectionId && section.bound);
+  const reserved = draft?.reserved?.length ? new Set(draft.reserved) : undefined;
+  const bound = !!reserved || data?.taskSections?.some(section => section.id === draft?.sectionId && section.bound);
+  const taken = reserved ? nodes.filter(item => reserved.has(item.key)) : active;
   const depth = draft?.depth ?? 'balanced';
   const combined = [draft?.source, draft?.message].filter(Boolean).join('\n\n');
   const canSend = !!(!bound && combined.length <= TASK_SOURCE_LIMIT && !changed.length && data?.canPlan && agent && recipient && draft && (draft.source.trim() || draft.message.trim()) && (!plan?.tasks.length || draft.message.trim()) && !long && !invalid && !missing);
@@ -208,7 +210,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
         const saved = current.taskSection;
         if (!saved) { fail(p('stale')); return; }
         setDraft({ ...initial(current), depth: saved.depth, source: saved.text, plan: saved.plan,
-          sectionId: id, focus: saved.plan.tasks[0]!.key });
+          sectionId: id, reserved: current.taskIdentity?.reserved, focus: saved.plan.tasks[0]!.key });
         show('list');
       } else if (operation === 'save') {
         if (!current.taskSavedId) throw Error();
@@ -227,13 +229,13 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
   }
   function deferred() {
     if (!plan || !bound) return;
-    const remaining = nodes.filter(item => item.later);
-    const earlier = new Map(active.map(item => [item.key, item.title]));
-    const tasks = remaining.map(item => ({ ...item, after: item.after.filter(key => !earlier.has(key)) }));
+    const earlier = new Map(taken.map(item => [item.key, item.title]));
+    const remaining = nodes.filter(item => !earlier.has(item.key));
+    const tasks = remaining.map(item => ({ ...item, later: true, after: item.after.filter(key => !earlier.has(key)) }));
     const checks = remaining.flatMap(item => item.after.filter(key => earlier.has(key)).map(key =>
       t('prior') + ' · ' + earlier.get(key) + ' → ' + item.title));
     // Keep every deferred card unselected. Cross-stage requirements are visible for review.
-    update({ plan: { ...plan, tasks }, sectionId: undefined, focus: tasks[0]?.key ?? '',
+    update({ plan: { ...plan, tasks }, sectionId: undefined, reserved: undefined, focus: tasks[0]?.key ?? '',
       source: [draft!.source, ...checks].join('\n\n'), message: '' });
     show('talk');
   }
@@ -244,7 +246,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
       ...(plan.assumptions ?? []).map(item => t('assumptions') + ' · ' + item),
       ...(plan.gaps ?? []).map(item => t('gaps') + ' · ' + item),
       t('continue') + ' · ' + label].join('\n\n');
-    update({ source, plan: undefined, sectionId: undefined, message: '', focus: '' });
+    update({ source, plan: undefined, sectionId: undefined, reserved: undefined, message: '', focus: '' });
     show('talk');
   }
   async function apply() {
@@ -257,6 +259,10 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
       if (!call) {
         const fresh = await prepare(plan);
         if (!dialog.current?.open || !review(fresh, draft)) return;
+        if (fresh.taskIdentity?.reserved.length) {
+          update({ reserved: fresh.taskIdentity.reserved });
+          show('talk'); return;
+        }
         let sectionId = draft.sectionId;
         let stored = fresh.taskSections?.find(item => item.id === sectionId);
         if (fresh.taskIdentity?.bound || sectionId && (!stored || stored.bound ||
@@ -267,7 +273,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
         if (!fresh.canApply || !column || column.name !== target?.name) { fail(p('stale')); return; }
         const preserve = !sectionId && !!fresh.taskSelection && (nodes.length > active.length || !!plan?.next?.length);
         if (!window.confirm([active.map(node => node.title).join('\n'), p('target') + ' · ' + column.name,
-          scope.team ? t('team') : '', p('safe'), preserve && t('saveWithApproval'), t('approve')].filter(Boolean).join('\n\n'))) return;
+          scope.team ? t('team') : '', t('onlyNew'), p('safe'), preserve && t('saveWithApproval'), t('approve')].filter(Boolean).join('\n\n'))) return;
         if (preserve) {
           const saved = await window.studio.projectPlanning({ ...props, action: 'taskSection', operation: 'save',
             selection: fresh.taskSelection!, ideaIds: opening.chosen, confirmed: true, id: crypto.randomUUID(),
@@ -283,7 +289,8 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
           if (stored.bound || !saved.canApply || saved.digest !== fresh.digest) { fail(p('stale')); return; }
         }
         call = { ...scope, action: 'create', columnId: column.id, ordered: true,
-          plan: { id: stored?.transferId ?? fresh.taskIdentity?.transferId ?? crypto.randomUUID(), confirmed: true, digest: fresh.digest },
+          plan: { id: stored?.transferId ?? fresh.taskIdentity?.transferId ?? crypto.randomUUID(), confirmed: true, digest: fresh.digest,
+            ...(fresh.taskSelection && { sourceIds: fresh.taskSources?.map(source => source.id) ?? [] }) },
           cards: active.map(({ key, title, result, test, after, priority, role }) => ({
             key, title: title.trim(), after, priority, description: [result.trim(), t('test') + ' · ' + test.trim(),
               role === 'manual' ? t('myself') : p('byRole') + ' · ' + p(role)].join('\n\n'),
@@ -415,10 +422,10 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
           {plan?.concept && <p><strong>{p('concept')}</strong> · {plan.concept}</p>}
           {plan?.question && <p role="status">{plan.question}</p>}
           {bound && <>
-            <p role="status">{t('alreadySent')}</p>
-            <ul>{active.map(node => <li key={node.key}>{node.title}</li>)}</ul>
-            {nodes.some(item => item.later) && <button type="button" className="secondary-button"
-              onClick={deferred}>{t('continueLater')} ({nodes.length - active.length})</button>}
+            <p role="status">{reserved ? t('reserved') : t('alreadySent')}</p>
+            <ul>{taken.map(node => <li key={node.key}>{node.title}</li>)}</ul>
+            {nodes.length > taken.length && <button type="button" className="secondary-button"
+              onClick={deferred}>{t('continueLater')} ({nodes.length - taken.length})</button>}
           </>}
           {plan && (['assumptions', 'gaps'] as const).map(field => plan[field]?.length ?
             <div key={field}><strong>{t(field)}</strong><ul>{plan[field].map(item => <li key={item}>{item}</li>)}</ul></div> : null)}
