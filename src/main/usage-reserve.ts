@@ -24,6 +24,8 @@ export class DeviceReserve {
   private choice: ReserveChoice;
   private reading: ProviderUsage | null = null;
   private pending?: Promise<void>;
+  private draining?: Promise<void>;
+  private another = false;
   private readonly timer: ReturnType<typeof setInterval>;
   constructor(private readonly db: Database.Database, private readonly measure = ownCodexUsage(db),
     private readonly changed = credentialsChangedSince) {
@@ -65,10 +67,24 @@ export class DeviceReserve {
     return this.current();
   }
 
+  /** Re-read after the terminating call, even if a poll began while it was running. */
+  async afterRun() {
+    if (!this.choice.fiveHours && !this.choice.week) return;
+    this.another = true;
+    return this.draining ??= Promise.resolve().then(async () => {
+      if (this.pending) await this.pending;
+      while (this.another && this.db.open) {
+        this.another = false;
+        await this.refresh();
+      }
+    }).finally(() => { this.draining = undefined; });
+  }
+
   assertStart() {
     if (!this.choice.fiveHours && !this.choice.week) return;
     const { blocked } = this.current();
     if (blocked === 'low') throw new ReserveError('Codex-Reserve unterschritten. Prüfe Einstellungen → Agentenläufe.');
+    if (this.pending || this.draining) throw new ReserveError('Codex-Reserve wird aktualisiert. Gleich erneut versuchen.');
     if (blocked) throw new ReserveError('Codex-Reserve ohne aktuellen Messwert. Prüfe Einstellungen → Agentenläufe.');
   }
 

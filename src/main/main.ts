@@ -737,6 +737,9 @@ function installIpc(): void {
     if (event.type === 'state') eventNotices.changed();
     if (event.type === 'state' && event.state !== 'running') { leftoverMonitor?.look(); setupChanged(); }
   }, async (session, finalMessage) => {
+    if (db.db.open && db.db.prepare("SELECT 1 FROM agents WHERE id=? AND kind='codex'").get(session.agentId))
+      await reserve.afterRun();
+    if (!db.db.open) return;
     // Without a saved wait the run is an ordinary failure.
     const waits = await usageLimitMonitor?.runEnded(session).catch(() => false);
     if (!db.db.open) return;
