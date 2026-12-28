@@ -62,7 +62,10 @@ it('opens a folder without forced setup and still allows planning from an option
   await act(async () => button('Mit dem Teammanager planen').click());
   expect(mount.querySelector('.starter-pack')).toBeNull();
   expect(await settle('.ideas-page')).toBeTruthy();
-  expect(document.querySelector<HTMLTextAreaElement>('.itp-talk textarea')?.value).toBe('Webseite\nSpeisekarte für das Café');
+  // The dialog mounts in a portal and waits for both receipt and inventory after the room opens.
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await vi.waitFor(() => expect(document.querySelector<HTMLTextAreaElement>('.itp-talk textarea')?.value)
+    .toBe('Webseite\nSpeisekarte für das Café'));
   expect(window.studio.projectPlanning).toHaveBeenCalledExactlyOnceWith({ action: 'prepareTasks', projectId: 'cafe', ideaIds: [], source: 'ideas' });
   expect(window.studio.createProject).toHaveBeenCalledExactlyOnceWith({ name: 'Café', path: '/synthetic/cafe' });
   expect(window.studio.starterCards).toHaveBeenCalledWith({ projectId: 'cafe', action: 'read' });

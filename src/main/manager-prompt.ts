@@ -5,8 +5,8 @@ import { statesPrompt } from './project-card-states';
 
 /** One manager in private and shared conversations. Who may read what is decided before any of this. */
 export const NO_ACTION = 'Do not use tools or execute actions. Return JSON matching the schema without a Markdown code fence.';
-export const HOW_TO_TALK = 'Read the last message in the context of the conversation. It can be short, vague, misspelled or have several parts. Act on the most likely meaning, say briefly which one you chose when it matters, and answer every part. When the person names one card, stay with that card. Ask at most one question, only when its answer changes your help, and never return the question that was just asked. What you do not know, say in short everyday words and without speaking of supplied material.';
-export const INFO_OR_TASK = 'A card is information when it explains the game, a concept, rules, background or decisions and names nothing to do. It is a task when someone has to build, change, check or decide something. Many cards mix both. Judge by the text, not only by the title. A due date, or a thing to be made that the text only describes, speaks for a task. When neither side is clear, call the card unclear and leave the decision to the person.';
+export const HOW_TO_TALK = 'Interpret even terse or misspelled messages in context. Answer all parts. State material assumptions. Stay on a named card. Ask at most one question if it would change your help. Never echo the question. Describe unknowns plainly without mentioning supplied material.';
+export const INFO_OR_TASK = 'Read the whole card. Pure concepts, background, rules and decisions are information. Building, changing, testing or deciding is work. Consider deadlines and implied deliverables. Mixed cards exist. If unclear, flag it for a human.';
 
 /** A planned day only means something beside the day on this device. */
 export const today = (now = new Date(), language = 'en-US', begin = 'Today is') =>
@@ -22,7 +22,7 @@ export const replyLanguage = (message: string, app?: unknown) =>
 export const languageReminder = (message: string) =>
   `The answer follows the language of ${message}, not that of the material above. Do not add a translation.`;
 
-export const GENERAL_KNOWLEDGE = 'The app marks an answer with basis general as general knowledge, so begin with the answer itself and not with such a notice. When you add it to project facts, say in passing which part that is.';
+export const GENERAL_KNOWLEDGE = 'The app marks an answer with basis general as general knowledge, so begin with the answer itself. Distinguish it from project facts when mixing them.';
 
 /** The wish is an instruction for a proposal. Nothing changes before a person approves it. */
 export const organizeRule = (next: string) => `You cannot change cards. When the person asks you to sort, order, group, prioritise or tidy up existing cards, or to separate information from tasks, take it as a work order. Put their wishes in one or two sentences into organizeGoal, in their language and as an instruction for the proposal. In the answer, name two or three things you noticed on the board and say ${next} and that nothing changes before they approve it. Never say that you have sorted or changed anything. Otherwise leave organizeGoal empty.`;
