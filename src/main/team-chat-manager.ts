@@ -19,6 +19,7 @@ import { validManagerId } from '../shared/team-manager-check-validation';
 import type { ProjectChatInput } from '../shared/project-chat';
 import type { AgentPreset } from '../shared/types';
 import { checkedClaim, privateBoard } from './cloud-private-chat';
+import { MANUAL_CARD_UNSUPPORTED, MANUAL_COLUMN_REQUIRED } from './manual-card-column';
 import { meantDecisions, teamDecisionContext } from './chat-decisions';
 import { correctionFor } from './manager-prompt';
 import { cardReferences } from './chat-card-split';
@@ -289,7 +290,11 @@ export class TeamChatManager {
         // The server answers again. Without news no answer would take the note away.
         if (row.failure === errors.unavailable) this.settled(row.scope);
       }
-    } catch (reason) { this.failed(row, deviceManagerFailure(reason).message, open?.id); }
+    } catch (reason) {
+      const failure = reason instanceof Error && [MANUAL_CARD_UNSUPPORTED, MANUAL_COLUMN_REQUIRED].includes(reason.message)
+        ? reason.message : deviceManagerFailure(reason).message;
+      this.failed(row, failure, open?.id);
+    }
   }
 
   /** What it finds is said like an answer, but no model is asked. */
@@ -547,7 +552,7 @@ export class TeamChatManager {
         if (card.refused) continue;
         await current();
         try {
-          card.cardId = (await this.remote.createCard({ ...target, columnId: card.columnId, title: card.title, mutationId: card.mutationId,
+          card.cardId = (await this.remote.createCard({ ...target, columnId: card.columnId, title: card.title, mutationId: card.mutationId, manualOnly: true,
             details: { description: card.description, priority: 'none' } }, false)).cardId;
         } catch (reason) {
           // People agreed to several cards. One that the server does not want must not cost them the others.

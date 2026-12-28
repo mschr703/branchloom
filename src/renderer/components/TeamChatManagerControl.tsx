@@ -3,6 +3,7 @@ import { Bot } from 'lucide-react';
 import { deviceManagerErrors as codes, type DeviceManagerScope, type DeviceManagerSettings } from '../../shared/device-manager';
 import { DEFAULT_WATCH_HOURS } from '../../shared/manager-watch';
 import type { TeamChatManagerRequest, TeamChatManagerView } from '../../shared/team-chat-manager';
+import { coreFailure } from '../phrase-book';
 import { withProgram } from './AgentIdentity';
 import { privateChatFailure } from './cloud-private-chat-language';
 import { chatManagerText } from './team-chat-manager-language';
@@ -97,7 +98,7 @@ export function TeamChatManagerProblem({ manager }: { manager: ChatManager }) {
     <span>{view.state === 'paused' ? t('Das Projekt ist pausiert. Der Manager antwortet, sobald es weitergeht.')
       : view.state === 'limit' ? t('Der Manager hat heute sehr oft geantwortet und macht eine Pause. Es geht von selbst weiter.')
       : view.state === 'waiting' ? t('Der Teamserver antwortet gerade nicht. Der Manager versucht es von selbst weiter.')
-      : privateChatFailure(t.language, view.failure === codes.changed ? '' : view.failure ?? '', t('Der Manager konnte nicht antworten.'))}</span>
+      : coreFailure(t.language, view.failure ?? '') ?? privateChatFailure(t.language, view.failure === codes.changed ? '' : view.failure ?? '', t('Der Manager konnte nicht antworten.'))}</span>
     {retry && <button type="button" className="text-button" disabled={busy} onClick={() => {
       setBusy(true); void manager.send({ action: 'retry' }).catch(() => undefined).finally(() => setBusy(false)); }}>{t('Noch einmal versuchen')}</button>}
   </p>;

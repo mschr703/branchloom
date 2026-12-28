@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { DeviceManagerService } from '../../src/main/device-manager';
+import { MANUAL_CARD_UNSUPPORTED, MANUAL_COLUMN_REQUIRED } from '../../src/main/manual-card-column';
 import { StudioStore } from '../../src/main/store';
 import { restingColumn } from '../../src/main/team-chat-manager';
 import { checkedChatTurn, type ChatTurn } from '../../src/main/team-chat-prompt';
@@ -94,7 +95,7 @@ it('turns a wish in the chat into a card and says so, without anybody clicking',
   f.say(f.colleague, wish);
   await f.look();
   expect(f.board.cards).toMatchObject([{ title: price.title, columnId: f.columns[0]!.id }]);
-  expect(f.remote.createCard.mock.calls[0]).toMatchObject([{ details: { description: price.description, priority: 'none' } }, false]);
+  expect(f.remote.createCard.mock.calls[0]).toMatchObject([{ manualOnly: true, details: { description: price.description, priority: 'none' } }, false]);
   expect(f.posts()).toMatchObject([{ agent: 'Claude Code', text: 'Die Preisanzeige liegt jetzt auf dem Board.', cards: [{ id: f.board.cards[0]!.id.slice(0, 8), title: price.title }] }]);
   const [, , prompt] = f.model.mock.calls[0]!;
   expect(prompt).toContain(`"id":"N1","author":"Nino","text":"${wish}","mayAddCards":true`);
@@ -171,6 +172,26 @@ it('links the answer to the question of a colleague, so nothing keeps waiting fo
   await f.look();
   expect(f.posts()).toMatchObject([{ text: 'Mache ich.', message: { managerQuestionId: question.id } }]);
   expect(f.remote.postProjectMessage).not.toHaveBeenCalled();
+});
+
+it.each([MANUAL_CARD_UNSUPPORTED, MANUAL_COLUMN_REQUIRED])('keeps the manual command and withholds the success message on %s', async failure => {
+  const f = fixture();
+  await f.on();
+  f.model.mockResolvedValue(says('Die Karte liegt auf dem Board.', { newCards: [price] }));
+  f.say(f.colleague, wish);
+  f.remote.createCard.mockRejectedValueOnce(Error(failure));
+  await f.look();
+  expect(await f.status()).toMatchObject({ state: 'failed', failure });
+  expect(f.board.cards).toEqual([]);
+  expect(f.posts()).toEqual([]);
+  f.restart();
+  f.wait(20_000);
+  await f.look(1);
+  expect(f.remote.createCard.mock.calls[1]).toEqual(f.remote.createCard.mock.calls[0]);
+  expect(f.remote.createCard.mock.calls[1]).toMatchObject([{ manualOnly: true }, false]);
+  expect(f.board.cards).toHaveLength(1);
+  expect(f.posts()).toHaveLength(1);
+  expect(f.model).toHaveBeenCalledOnce();
 });
 
 it('finishes after a restart what it had begun, without a second card, message or question to the model', async () => {

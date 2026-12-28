@@ -856,7 +856,7 @@ export class TeamCoordinatorHttp {
             ...(access === 'paused' ? { codePaused: true } : {}) }, workspaceName: workspace.name,
           ...(hostedAccount ? { accountId: hostedAccount.accountId } : {}),
           protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1, cardReferences: 1, boardReferences: 1, ideaList: 1, ideaTransfer: 1, boardSorting: 1, cardKnowledge: 1, runKnowledge: 1, ideaSorting: 1, planningTexts: 1,
-            taskDraft: 1, ...(this.hostedAccountsRequired && { agentContext: 1 }), ...(this.resultPickup && { memberResults: 1 }) },
+            taskDraft: 1, manualCardCreation: 1, ...(this.hostedAccountsRequired && { agentContext: 1 }), ...(this.resultPickup && { memberResults: 1 }) },
           projects: projects.map((project) => {
           let canEditDraft = true;
           let canManageTask = true;
@@ -1275,10 +1275,13 @@ export class TeamCoordinatorHttp {
       const createCard = /^\/v1\/projects\/([0-9a-f-]{36})\/cards$/.exec(path);
       if (request.method === 'POST' && createCard) {
         const value = await body(request, TEAM_CARD_CREATE_BYTES);
-        if (value.manualOnly !== undefined && typeof value.manualOnly !== 'boolean') throw Error('Invalid request body');
+        // A manual command omits columnId so older coordinators reject it. Keep accepting the previous client format.
+        const manual = value.manualColumnId !== undefined;
+        if (manual && (value.columnId !== undefined || value.manualOnly !== undefined) ||
+            value.manualOnly !== undefined && typeof value.manualOnly !== 'boolean') throw Error('Invalid request body');
         const result = createTeamCard(this.store, { credential: actorCredential, projectId: createCard[1]!,
-          columnId: value.columnId as string, title: value.title as string,
-          mutationId: value.mutationId as string, details: value.details, manualOnly: value.manualOnly === true });
+          columnId: (manual ? value.manualColumnId : value.columnId) as string, title: value.title as string,
+          mutationId: value.mutationId as string, details: value.details, manualOnly: manual || value.manualOnly === true });
         reply(response, 200, result);
         if (!result.repeated) this.liveState.boardChanged?.(createCard[1]!);
         return;

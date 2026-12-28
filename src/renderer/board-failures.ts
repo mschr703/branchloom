@@ -180,6 +180,12 @@ export const boardFailure = {
   'Choose a local project.': ['Wähle ein eigenes Projekt auf diesem Gerät.', 'Choisissez un projet local.', '请选择本地项目。', 'Выберите локальный проект.'],
   'This request has already been used.': ['Diese Anfrage wurde schon verwendet.', 'Cette demande a déjà été utilisée.', '此请求已被使用。', 'Этот запрос уже использован.'],
   'Choose a manual column in the selected project.': ['Wähle in diesem Projekt eine Spalte ohne automatischen Start.', 'Choisissez dans ce projet une colonne sans démarrage automatique.', '请选择所选项目中不自动启动的列。', 'Выберите в этом проекте столбец без автозапуска.'],
+  'Update the team server to create cards without starting agents automatically.': [
+    'Aktualisiere den Teamserver, damit du Karten ohne automatischen Agentenstart anlegen kannst.',
+    'Mettez à jour le serveur d’équipe pour créer des cartes sans démarrer automatiquement les agents.',
+    '请更新团队服务器，以便在创建卡片时不自动启动智能体。',
+    'Обновите сервер команды, чтобы создавать карточки без автоматического запуска агентов.',
+  ],
   'Pause the project queue or workflow round first.': ['Pausiere zuerst die Projekt-Queue oder die Arbeitsrunde.', 'Mettez d’abord en pause la file du projet ou la session de travail.', '请先暂停项目队列或本轮运行。', 'Сначала приостановите очередь проекта или серию задач.'],
   'Choose a local card in the selected project.': ['Wähle eine eigene Karte aus diesem Projekt.', 'Choisissez une carte locale de ce projet.', '请选择所选项目中的本地卡片。', 'Выберите локальную карточку этого проекта.'],
   'Choose a checkout before sending.': ['Wähle vor dem Senden, wo der Agent arbeiten soll.', 'Choisissez avant l’envoi où l’agent doit travailler.', '发送前请选择智能体的工作位置。', 'Перед отправкой выберите, где будет работать агент.'],

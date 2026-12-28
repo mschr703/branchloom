@@ -107,7 +107,7 @@ import { RESULT_ADOPTED, RESULT_GONE, type CardResult, type MemberResult, type M
 import type { TeamCardBrief, TeamCardBriefRequest } from '../shared/team-card-brief';
 import { checkedCardTask } from '../shared/team-card-task';
 import { checkedBriefRequest, checkedCardBrief, withheldCardDescription } from './team-card-brief';
-import { MANUAL_COLUMN_REQUIRED } from './manual-card-column';
+import { MANUAL_CARD_UNSUPPORTED, MANUAL_COLUMN_REQUIRED } from './manual-card-column';
 import { CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE, checkedCardDetails, emptyCardDetails, type TeamCardDetails } from '../shared/new-card';
 import { checkedDescriptionReceipt, checkedDescriptionRequest, checkedDescriptionReview, checkedDescriptionVersion, DESCRIPTION_VERSION,
   type DescriptionAccept, type DescriptionReceipt, type DescriptionRequest, type DescriptionReview, type DescriptionTarget,
@@ -2091,23 +2091,35 @@ export class TeamRemoteClient {
   async createCard(input: { workspaceId: string; projectId: string; expectedMemberId?: string; columnId: string; title: string;
     mutationId: string; details?: TeamCardDetails; manualOnly?: boolean }, /** False: the caller keeps the command itself and repeats it. */ keep = true): Promise<{ cardId: string; repeated: boolean }> {
     // Manual creations keep their own command and recheck the target before each retry.
-    const outbox = keep && !input.manualOnly ? this.cardCreateOutbox : undefined;
+    const manual = input.manualOnly;
     if (![input.projectId, input.columnId, input.mutationId].every((id) => UUID.test(id)) ||
+      (manual !== undefined && typeof manual !== 'boolean') ||
       typeof input.title !== 'string' || !input.title.trim() || input.title.length > 160 ||
       /[\x00-\x1f\x7f]/.test(input.title)) throw new Error('Invalid team card creation.');
+    const outbox = keep && !manual ? this.cardCreateOutbox : undefined;
     const entered = input.details && checkedCardDetails(input.details);
     if (entered && withheldCardDescription(entered.description)) throw Error(CARD_DETAILS_PROTECTED);
     const details = entered && !emptyCardDetails(entered) && { details: entered };
     const session = await this.cardCreationSession(input);
+    const requireManualSupport = async () => {
+      const workspace = record(await this.authenticated(input.workspaceId, '/v1/workspace', undefined, MAX_RESPONSE, session.memberId, 15_000, session));
+      if (record(workspace?.protocolCapabilities)?.manualCardCreation !== 1) throw Error(MANUAL_CARD_UNSUPPORTED);
+    };
+    if (manual) await requireManualSupport();
     const scope = { workspaceId: input.workspaceId, projectId: input.projectId,
       memberId: session.memberId, mutationId: input.mutationId };
     if (outbox) await outbox.enqueue({ ...scope,
       columnId: input.columnId, title: input.title.trim(), cardId: null, ...details });
+    // A coordinator can change after the capability check. Old versions ignore manualOnly but require columnId.
+    const target = manual ? { manualColumnId: input.columnId } : { columnId: input.columnId };
     let response: unknown;
     try { response = await this.authenticated(input.workspaceId,
-      `/v1/projects/${input.projectId}/cards`, { columnId: input.columnId,
-        title: input.title.trim(), mutationId: input.mutationId, ...details, ...(input.manualOnly && { manualOnly: true }) }, MAX_RESPONSE, session.memberId, 15_000, session); }
+      `/v1/projects/${input.projectId}/cards`, { ...target,
+        title: input.title.trim(), mutationId: input.mutationId, ...details }, MAX_RESPONSE, session.memberId, 15_000, session); }
     catch (error) {
+      // On rollback, explain the missing capability without repeating the write.
+      if (manual && error instanceof Error && error.message === 'Coordinator request failed (HTTP 400).')
+        await requireManualSupport();
       // HTTP 400, 413 and a missing label are definitive rejections: the server transaction never created a card.
       if (outbox && error instanceof Error &&
         ['Coordinator request failed (HTTP 400).', CARD_DETAILS_TOO_LARGE, PROJECT_LABEL_REFUSED.changed].includes(error.message))

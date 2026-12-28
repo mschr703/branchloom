@@ -3,6 +3,7 @@ import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 
 export const MANUAL_COLUMN_REQUIRED = 'Choose a manual column in the selected project.';
+export const MANUAL_CARD_UNSUPPORTED = 'Update the team server to create cards without starting agents automatically.';
 
 /** The queue or the column can change while the person chooses a starter pack or a block. Check in the same transaction that creates the cards. */
 export function requireManualColumn(store: StudioStore, projectId: string, columnId: string): void {
@@ -10,7 +11,7 @@ export function requireManualColumn(store: StudioStore, projectId: string, colum
   if (column.projectId !== projectId || column.autoStart || queueTakesFrom(store.projectQueue(projectId).state, column)) throw new Error(MANUAL_COLUMN_REQUIRED);
 }
 
-/** Older servers ignore manualOnly. Check their board before every send as well, including on retries. */
+/** Check the board on each attempt. The coordinator repeats this check in the write transaction. */
 export async function createManualTeamCard(remote: Pick<TeamRemoteClient, 'board' | 'createCard'>, input: Parameters<TeamRemoteClient['createCard']>[0]) {
   const { workspaceId, projectId, expectedMemberId, columnId } = input;
   const board = await remote.board({ workspaceId, projectId, expectedMemberId });

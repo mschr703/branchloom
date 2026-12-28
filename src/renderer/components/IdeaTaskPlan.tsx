@@ -7,6 +7,7 @@ import type { ProjectPlanningState } from '../../shared/project-planning';
 import { isTodoColumn } from '../../shared/queue-route';
 import type { StarterCards, StarterCardsCall } from '../../shared/starter-pack';
 import { boardLabels } from '../board-language';
+import { coreFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { useModalDialog } from '../use-modal-dialog';
 import { levelName } from './AgentSetup';
@@ -177,7 +178,9 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
       }
       const result = await window.studio.starterCards(call);
       if (result.failure || result.unordered || result.cards.length !== call.cards.length || result.cards.some(card => !card.cardId)) {
-        update({ approval: call }); fail(t('incomplete')); return;
+        update({ approval: call });
+        fail((result.failure && coreFailure(language, result.failure)) || t('incomplete'));
+        return;
       }
       update({ receipt: result, approval: undefined });
       try { await onApplied?.(); } catch { fail(p('refreshFailed')); }

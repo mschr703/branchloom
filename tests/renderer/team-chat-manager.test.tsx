@@ -103,6 +103,13 @@ it('still offers a click for a question from before it was switched on', async (
   expect(f.button('Manager antworten lassen')).toBeTruthy();
 });
 
+it('explains why a server upgrade is needed before the chat can add a card', async () => {
+  const f = await show([message('nino', 'Hallo')], { view: { state: 'failed', agentId: 'claude', since: observedAt,
+    failure: 'Update the team server to create cards without starting agents automatically.' } });
+  await f.settle(() => f.button('Noch einmal versuchen'));
+  expect(f.host.querySelector('.team-chat-manager-problem')!.textContent).toContain('Aktualisiere den Teamserver');
+});
+
 it('says why nothing is answered and tries again on a click', async () => {
   const f = await show([message('nino', 'Hallo')], { view: { state: 'failed', agentId: 'claude', since: observedAt, failure: 'unbekannt' } });
   await f.settle(() => f.button('Noch einmal versuchen'));

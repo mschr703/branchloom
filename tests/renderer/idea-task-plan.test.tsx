@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ProjectPlanningRequest } from '../../src/shared/project-planning';
-import type { StarterCardsCall } from '../../src/shared/starter-pack';
+import type { StarterCards, StarterCardsCall } from '../../src/shared/starter-pack';
 import { ConversationPlanProvider } from '../../src/renderer/components/ConversationPlan';
 import { IdeaTaskPlan } from '../../src/renderer/components/IdeaTaskPlan';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
@@ -52,7 +52,7 @@ async function fixture(team: boolean, configured: boolean) {
       const tasks = call.plan?.tasks.map(node => ({ ...node, later: ['coffee', 'cup'].includes(node.key) })) ?? initial;
       return { ...inventory, status: 'ready', taskPlan: { concept: 'Im Zug', question: '', tasks } };
     }),
-    starterCards: vi.fn(async (call: StarterCardsCall) => ({ cards: call.action !== 'create' ? [] :
+    starterCards: vi.fn(async (call: StarterCardsCall): Promise<StarterCards> => ({ cards: call.action !== 'create' ? [] :
       call.cards.map(({ key, title }) => ({ cardId: 'card-' + key, key, title })) })),
     suggestWorkflowPlan: editWorkflow,
   };
@@ -99,6 +99,19 @@ it.each([[false, false], [false, true], [true, false], [true, true]])('reviews, 
   expect(f.onOpenCard).toHaveBeenCalledExactlyOnceWith('card-seat');
   expect(f.open).not.toHaveBeenCalled();
   expect(f.suggestWorkflowPlan).not.toHaveBeenCalled();
+});
+
+it('explains why a legacy team server cannot take the draft and resumes the same approval', async () => {
+  const f = await fixture(true, true);
+  f.starterCards.mockResolvedValueOnce({ cards: [], failure: 'Update the team server to create cards without starting agents automatically.' });
+  await click('Vorschlag anfordern');
+  await click('Ins Kanban übernehmen');
+  expect(document.querySelector('.itp-dialog [role="alert"]')?.textContent).toContain('Aktualisiere den Teamserver');
+  expect(f.onApplied).not.toHaveBeenCalled();
+  await click('Übernahme fortsetzen');
+  expect(f.starterCards.mock.calls[1]).toEqual(f.starterCards.mock.calls[0]);
+  expect(f.confirm).toHaveBeenCalledOnce();
+  expect(f.onApplied).toHaveBeenCalledOnce();
 });
 
 it('defers dependants together, checks a missing prerequisite and keeps workflow creation separate', async () => {

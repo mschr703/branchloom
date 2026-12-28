@@ -36,7 +36,7 @@ function local() {
 }
 
 /** A real team server and client. `answer` can lose or change what comes back over the wire. */
-async function cloud() {
+async function cloud(send = (url: string, init?: RequestInit) => fetch(url, init)) {
   const own = local(), root = mkdtempSync(join(tmpdir(), 'branchloom-starter-team-')), store = new StudioStore(join(root, 'team.sqlite'));
   const { workspaceId, projectId, credentialFile } = bootstrapHostedWorkspace(store, { dataDirectory: root, workspaceName: 'Synthetic', projectName: 'Shop', ownerName: 'Owner' });
   const credential = readFileSync(credentialFile, 'utf8').trim(), { memberId } = requireHostedAccount(store.db, credential);
@@ -44,10 +44,13 @@ async function cloud() {
   onTestFinished(async () => { await server.close(); store.close(); removeFolder(root); });
   let answer = async (_path: string, response: Response) => response;
   const remote = new TeamRemoteClient({ get: async () => ({ workspaceId, projectId, memberId, credential, coordinatorUrl }) } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore,
-    (async (url, init) => answer(new URL(String(url)).pathname, await fetch(url, init))) as typeof fetch);
+    (async (url, init) => answer(new URL(String(url)).pathname, await send(String(url), init))) as typeof fetch);
   const scope = { projectId, team: { workspaceId, expectedMemberId: memberId } }, columnId = store.snapshot(projectId).columns[0]!.id;
   const board = () => store.snapshot(projectId).cards.sort((a, b) => a.position - b.position);
   return { own, store, remote, projectId, columnId, scope, board, titles: () => board().map(({ title }) => title), via(next: typeof answer) { answer = next; },
+    post: (path: string, body: object) => fetch(`${coordinatorUrl}/v1/projects/${projectId}/${path}`, {
+      method: 'POST', headers: { Authorization: `Bearer ${credential}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }),
     pack: () => new StarterPack({ store: own.store, remote, boardChanged: () => undefined }), create: { ...scope, action: 'create', columnId, cards, ordered: true } as Extract<StarterCardsCall, { action: 'create' }>,
     before: (title: string) => teamRunGate(store, projectId, board().find(card => card.title === title)!.id, true).dependencies.map(({ prerequisiteCardId }) => store.card(prerequisiteCardId).title).sort() };
 }
@@ -129,6 +132,92 @@ it('refuses a starter card when the team queue starts after the last board read'
   expect(result.failure).toContain('Choose a manual column');
   expect(f.titles()).toEqual([]);
   expect(f.store.db.prepare('SELECT count(*) FROM team_card_creations').pluck().get()).toBe(0);
+});
+
+it('explains a missing capability before the first write and keeps the remaining cards after restart', async () => {
+  const f = await cloud();
+  let writes = 0;
+  f.via(async (path, response) => {
+    if (path.endsWith('/workspace')) return Response.json({ ...await response.json(), protocolCapabilities: {} });
+    if (path.endsWith('/cards')) writes++;
+    return response;
+  });
+  const result = await f.pack().cards(f.create);
+  expect(result.failure).toContain('Update the team server');
+  expect(writes).toBe(0);
+  expect(f.titles()).toEqual([]);
+  f.own.reopen();
+  expect((await f.pack().cards({ ...f.scope, action: 'read' })).cards).toEqual(result.cards);
+  f.via(async (_, response) => response);
+  expect((await f.pack().cards(f.create)).failure).toBeUndefined();
+  expect(f.titles()).toEqual(cards.map(card => card.title));
+});
+
+it('keeps the approved draft pending if an older server takes over after the capability check', async () => {
+  let legacy = true;
+  const writes: { columnId?: string; manualColumnId?: string; mutationId: string }[] = [];
+  const f = await cloud(async (url, init) => {
+    if (new URL(url).pathname.endsWith('/cards')) {
+      const body = JSON.parse(String(init?.body));
+      writes.push(body);
+      // Old coordinators only forward the original fields. They require columnId and ignore manualOnly.
+      if (legacy) {
+        const { columnId, title, mutationId, details, dataState } = body;
+        return fetch(url, { ...init, body: JSON.stringify({ columnId, title, mutationId, details, dataState }) });
+      }
+    }
+    return fetch(url, init);
+  });
+  const queue = { projectId: f.projectId, templateWorkflowId: null, activeWorkflowId: null, pauseReason: null };
+  const { digest } = await f.remote.projectPlanning({ projectId: f.projectId, ...f.scope.team }, { action: 'read', source: 'ideas', whole: true });
+  const call = { ...f.create, plan: { id: randomUUID(), confirmed: true as const, digest } };
+  f.via(async (path, response) => {
+    if (legacy && path.endsWith('/board')) f.store.saveProjectQueue({ ...queue, state: 'running' });
+    if (legacy && writes.length && path.endsWith('/workspace')) return Response.json({ protocolCapabilities: {} });
+    return response;
+  });
+  const stopped = await f.pack().cards(call);
+  expect(f.titles()).toEqual([]);
+  expect(f.store.db.prepare('SELECT count(*) FROM team_card_creations').pluck().get()).toBe(0);
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ manualColumnId: f.columnId });
+  expect(writes[0]).not.toHaveProperty('columnId');
+  expect(stopped.failure).toContain('Update the team server');
+  expect(stopped.cards.every(card => card.cardId === null)).toBe(true);
+  // An ordinary card is still allowed to enter this running queue in the same session.
+  await f.remote.createCard({ ...f.scope.team, projectId: f.projectId, columnId: f.columnId, title: 'Normal', mutationId: randomUUID() });
+  expect(writes[1]).toMatchObject({ columnId: f.columnId });
+  expect(writes[1]).not.toHaveProperty('manualColumnId');
+  expect(f.titles()).toEqual(['Normal']);
+  legacy = false;
+  f.store.saveProjectQueue({ ...queue, state: 'off' });
+  f.own.reopen();
+  const resumed = await f.pack().cards(call);
+  expect(resumed.failure).toBeUndefined();
+  expect(writes[2]?.mutationId).toBe(writes[0]?.mutationId);
+  expect(await f.pack().cards(call)).toEqual(resumed);
+  expect(f.titles()).toEqual(['Normal', ...cards.map(card => card.title)]);
+  expect(f.store.snapshot(f.projectId).sessions).toEqual([]);
+});
+
+it('rejects ambiguous targets and honors a previous client sending the manualOnly flag', async () => {
+  const f = await cloud();
+  const command = { columnId: f.columnId, title: 'Manuell', mutationId: randomUUID() };
+  const manual = { manualColumnId: f.columnId, title: command.title, mutationId: command.mutationId };
+  const queue = { projectId: f.projectId, templateWorkflowId: null, activeWorkflowId: null, pauseReason: null };
+  expect((await f.post('cards', { ...command, manualColumnId: f.columnId })).status).toBe(400);
+  expect((await f.post('cards', { ...manual, manualOnly: false })).status).toBe(400);
+  f.store.saveProjectQueue({ ...queue, state: 'running' });
+  expect((await f.post('cards', manual)).status).toBe(409);
+  expect((await f.post('cards', { ...command, manualOnly: true })).status).toBe(409);
+  expect(f.titles()).toEqual([]);
+  f.store.saveProjectQueue({ ...queue, state: 'off' });
+  const first = await f.post('cards', { ...command, manualOnly: true });
+  expect(first.status).toBe(200);
+  const { cardId } = await first.json();
+  const retried = await f.remote.createCard({ ...f.scope.team, projectId: f.projectId, ...command, manualOnly: true });
+  expect(retried).toEqual({ cardId, repeated: true });
+  expect(f.titles()).toEqual(['Manuell']);
 });
 
 it('returns an existing receipt and still permits ordinary team cards while the queue runs', async () => {

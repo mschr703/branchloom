@@ -36,7 +36,9 @@ Karten in einem eigenen Projekt entstehen alle zusammen oder gar nicht. In einem
 
 ## Im Cloud-Projekt
 
-Vor jeder neuen Karte aus dem Startpaket oder für einen [Baustein](BUILDING_BLOCKS.md#im-team) prüft die App, ob in der Zielspalte ein Agent von selbst starten würde. Der aktuelle Teamserver prüft das beim Speichern noch einmal. Läuft inzwischen die Warteschlange für **To Do**, hält das Startpaket an. Nach dem Pausieren kannst du den Rest anlegen. Ältere Teamserver kennen nur die Prüfung durch die App. Startet die Warteschlange während der Übertragung, kann sie dort eine neue Karte sofort übernehmen.
+Vor jeder neuen Karte aus dem Startpaket, einem bestätigten Aufgabenplan oder einem [Baustein](BUILDING_BLOCKS.md#im-team) prüft die App, ob in der Zielspalte ein Agent von selbst starten würde. Der Teamserver prüft das beim Speichern noch einmal. Läuft inzwischen die Warteschlange für **To Do**, hält die Übernahme an. Nach dem Pausieren kannst du den Rest anlegen.
+
+Unterstützt ein älterer Teamserver diese sichere Übernahme noch nicht, fordert die App zum Serverupdate auf. Danach kannst du die Übernahme fortsetzen. Bereits angelegte Karten bleiben erhalten. Normale Karten kannst du weiterhin direkt auf dem Board anlegen.
 
 Den Knopf auf dem Board sehen Owner und Admins, die im Projekt Karten anlegen dürfen. Das Fenster sagt bei jedem Teil, was davon nicht geht.
 

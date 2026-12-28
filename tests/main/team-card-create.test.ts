@@ -46,6 +46,26 @@ it('binds drafts, retries and receipts to the displayed member, including a sess
   expect(journal.acknowledge).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, memberId, mutationId: fields.mutationId, cardId });
 });
 
+it('never sends or queues a manual command without an explicit capability from the server', async () => {
+  const workspaceId = randomUUID(), projectId = randomUUID(), memberId = randomUUID();
+  const connection = { workspaceId, memberId, credential: randomUUID(), coordinatorUrl: 'https://team.example.test' };
+  const input = { workspaceId, projectId, expectedMemberId: memberId, columnId: randomUUID(), title: 'Draft', mutationId: randomUUID() };
+  const journal = { enqueue: vi.fn() };
+  const request = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json({}));
+  const client = new TeamRemoteClient({ get: async () => connection } as unknown as TeamConnectionStore,
+    {} as TeamJoinAttemptStore, request as typeof fetch, undefined, undefined, undefined, undefined,
+    journal as unknown as TeamCardCreateOutboxStore);
+  await expect(client.createCard({ ...input, manualOnly: 'true' } as never)).rejects.toThrow('Invalid team card creation');
+  expect(request).not.toHaveBeenCalled();
+  for (const manualCardCreation of [undefined, 0, '1', true, 2]) {
+    request.mockResolvedValueOnce(Response.json({ protocolCapabilities: { manualCardCreation } }));
+    await expect(client.createCard({ ...input, manualOnly: true })).rejects.toThrow('Update the team server');
+    expect(request.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([[`${connection.coordinatorUrl}/v1/workspace`, 'GET']]);
+    request.mockClear();
+  }
+  expect(journal.enqueue).not.toHaveBeenCalled();
+});
+
 it('creates one canonical card for two clients, replays a lost reply after restart, and enforces approval and queue gates', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-create-'));
   const file = join(root, 'team.sqlite');
