@@ -1,3 +1,4 @@
+import { assignDelegation, deadline, delegation, mayDelegate, openTechnical, resolveTechnical, technical, type TopicScope } from './topic-delegation';
 import { position, recommendation, sharedResponsibility } from '../shared/team-conflict';
 import { pairedGroup, readConflict } from './team-conflict';
 import { randomUUID } from 'node:crypto';
@@ -11,7 +12,7 @@ import { safe } from './rule-suggestions';
 import { insertProjectMessage, projectMessage, type MessageRow } from './team-project-discussion';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
 
-type Scope = { credential: string; projectId: string };
+type Scope = TopicScope;
 type Assignment = { id: string; roleRevision: number };
 const changed = () => Error('Team decision changed.');
 const denied = () => Error('Team member is not permitted for this project action.');
@@ -41,8 +42,8 @@ function currentQuestion(db: Database.Database, projectId: string, id: string) {
 }
 
 /** Questions point to the same chat messages used by the manager and the card agents. */
-export function decisionTopics(db: Database.Database, { credential, projectId }: Scope, decisions: TeamProjectMessage[], includePairs = false): DecisionTopics {
-  requireTeamProjectCapability(db, credential, projectId, 'read');
+export function decisionTopics(db: Database.Database, { credential, projectId }: Scope, decisions: TeamProjectMessage[], includePairs = false, details = false, at = Date.now()): DecisionTopics {
+  const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
   // Only open questions have a separate limit. Every visible decision can be reopened.
   const ids = decisions.map(item => item.id);
   const bound = new Set(db.prepare(`SELECT decision FROM team_decision_questions WHERE project_id = ? AND
@@ -65,7 +66,16 @@ export function decisionTopics(db: Database.Database, { credential, projectId }:
       } : 'review';
     }
   }
-  return { rules, questions, bound: ids.filter(id => bound.has(id)) };
+  const canDelegate = details && mayDelegate(db, actor, projectId);
+  if (canDelegate) for (const rule of rules) {
+    const policy = delegation(db, rule.id, actor);
+    if (policy) rule.delegation = policy;
+  }
+  if (details) for (const item of questions) {
+    const status = deadline(db, item.id, at);
+    if (status) item.deadline = status;
+  }
+  return { rules, questions, ...(canDelegate && { canDelegate: true as const }), bound: ids.filter(id => bound.has(id)) };
 }
 
 function checkText(fields: string[]) {
@@ -74,12 +84,21 @@ function checkText(fields: string[]) {
 
 /** No plan, member grant or agent command is part of an answer. One immutable question ID
  * binds the options and the exact assignment. A revision needs the ID of the decision seen. */
-export function changeDecisionTopic(db: Database.Database, { credential, projectId }: Scope, change: unknown) {
+export function changeDecisionTopic(db: Database.Database, scope: Scope, change: unknown) {
+  const { credential, projectId } = scope;
   if (!validTopicChange(change)) throw Error('Invalid team project message.');
   return db.transaction(() => {
     const actor = requireTeamProjectCapability(db, credential, projectId, 'edit_draft');
-    if (change.kind !== 'answer' && actor.role !== 'owner' && actor.role !== 'admin') throw denied();
+    if (change.kind !== 'answer' && change.kind !== 'wait' && actor.role !== 'owner' && actor.role !== 'admin') throw denied();
     const rules = rulesFor(db, projectId);
+    if (change.kind === 'detail') {
+      const id = openTechnical(db, scope, actor, rules, change);
+      if (change.timing === 'now') {
+        const rule = rules.find(r => r.id === change.rule)!;
+        resolveTechnical(db, scope, actor, rule, currentQuestion(db, projectId, id), technical(db, id)!);
+      }
+      return { projectId, id };
+    }
     if (change.kind === 'assign') {
       if (change.topic) checkText([change.topic]);
       const key = topicKey(change.topic), prior = rules.find(rule => topicKey(rule.topic) === key);
@@ -89,6 +108,7 @@ export function changeDecisionTopic(db: Database.Database, { credential, project
       db.prepare(`INSERT INTO team_decision_rules (project_id, topic_key, topic, id, members_json) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(project_id, topic_key) DO UPDATE SET id = excluded.id, members_json = excluded.members_json`)
         .run(projectId, key, prior?.topic ?? change.topic, id, JSON.stringify(change.members));
+      assignDelegation(db, projectId, actor, id, change.delegation);
       return { projectId, id };
     }
     if (change.kind === 'ask') {
@@ -97,7 +117,7 @@ export function changeDecisionTopic(db: Database.Database, { credential, project
       if (!rule?.members.length || rule.id !== change.rule) throw changed();
       const prior = change.previous ? currentQuestion(db, projectId, change.previous.id) : undefined;
       const pair = change.conflict;
-      if (prior && pairedGroup(db, prior.id) !== pair?.groupId) throw changed();
+      if (prior && (technical(db, prior.id) || pairedGroup(db, prior.id) !== pair?.groupId)) throw changed();
       if (pair) {
         requireTeamProjectCapability(db, credential, projectId, 'accept_plan');
         requireTeamProjectCapability(db, credential, projectId, 'read_code');
@@ -130,12 +150,30 @@ export function changeDecisionTopic(db: Database.Database, { credential, project
       return { projectId, id };
     }
     const question = currentQuestion(db, projectId, change.id);
+    if (change.kind === 'retire') {
+      if (!mayDelegate(db, actor, projectId) || !technical(db, question.id) || question.decision) throw denied();
+      db.prepare('UPDATE team_decision_questions SET superseded=1 WHERE project_id=? AND id=?').run(projectId, question.id);
+      return { projectId, id: question.id };
+    }
     const rule = ruleForTopic(rules, question.topic);
     if (rule?.id !== question.rule) throw changed();
+    const detail = technical(db, question.id);
+    if (change.kind === 'wait') {
+      if (!detail || (!rule.members.includes(actor.id) && !mayDelegate(db, actor, projectId))) throw denied();
+      if (!question.decision) db.prepare("UPDATE team_technical_decisions SET state=? WHERE question_id=? AND state='pending'")
+        .run(change.reason, question.id);
+      return { projectId, id: question.id };
+    }
+    if (change.kind === 'settle') {
+      if (!detail) throw changed();
+      resolveTechnical(db, scope, actor, rule, question, detail);
+      return { projectId, id: question.id };
+    }
     if (!rule.members.includes(actor.id)) throw denied();
     const message = (id: string) => projectMessage(db.prepare('SELECT * FROM team_project_messages WHERE project_id = ? AND id = ?')
       .get(projectId, id) as MessageRow, false);
     if (question.decision) return { projectId, id: question.id, winner: message(question.decision) };
+    if (detail) return { projectId, id: question.id, winner: resolveTechnical(db, scope, actor, rule, question, detail, change.option)! };
     const replaces = [];
     if (question.replaces) {
       const old = readDecisionPost(message(question.replaces).body);

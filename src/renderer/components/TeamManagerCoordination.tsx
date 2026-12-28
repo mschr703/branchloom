@@ -9,6 +9,8 @@ import { validManagerCheck, validManagerFile } from '../../shared/team-manager-c
 import type {
   TeamManagerCheck, TeamManagerCoordinationOverview, TeamManagerGroupStatus, TeamManagerProposal, TeamManagerScope,
 } from '../../shared/team-manager-coordination';
+import { testedDetail } from '../../shared/topic-delegation';
+import { TechnicalDecision } from './TechnicalDecision';
 import { TeamConflictComparison } from './TeamConflictComparison';
 import { TeamManagerNextStep } from './TeamManagerNextStep';
 import { TeamJointReview } from './TeamJointResults';
@@ -486,6 +488,8 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
     const fixed = advised && directions(item, cards).some(pair =>
       pair.after.runGate?.dependencies.some(link => link.prerequisiteCardId === pair.before.id));
     const related = advised && report?.proposals.find(p => identity(p) === identity(item) && !unavailable(p, cards));
+    const technical = group && expanded && ready && canManage && readsCode && !cardEditing && !stale &&
+      board.projectPauseState === 'active' && testedDetail(group);
     const inspect = group?.cardIds.find(id => cards.has(id));
     return <li key={group?.groupId ?? identity(item)}>
       <div className="manager-row">
@@ -516,6 +520,9 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
           {t.rich('{0} vor {1}', <bdi>{cardName(advised.before, advised.after)}</bdi>, <bdi>{cardName(advised.after, advised.before)}</bdi>)}
         </p>}
       </> : <GroupEvidence group={item} cards={cards} issue={issue} readsCode={readsCode} />}
+      {group && technical && <TechnicalDecision key={JSON.stringify(technical)} detail={technical}
+        scope={{ workspaceId, projectId, memberId }} areas={group.cardIds.map(id => cards.get(id)?.planningArea ?? '')}
+        reload={() => setRetry(value => value + 1)} />}
       {group?.conflict && ready && readsCode && !stale && <TeamConflictComparison
         key={JSON.stringify([group.conflict.stamp, group.conflict.questionId, group.conflict.state])}
         groupId={group.groupId} conflict={group.conflict} point={group.check?.kind === 'join-point'} tested={group.combinedTest?.state}

@@ -1725,7 +1725,7 @@ export class TeamRemoteClient {
       throw new Error('Invalid team project message.');
     const topic = input.topicCardId === undefined ? '' : `?topic=${encodeURIComponent(input.topicCardId === null ? 'general' : `card:${input.topicCardId}`)}`;
     const index = includeIndex && topic ? '&topics=' + (input.catalogVersion ?? '1') : '';
-    const decided = input.decisions && input.topicCardId === null ? '&decisions=1&comparison=1' : '';
+    const decided = input.decisions && input.topicCardId === null ? '&decisions=1&comparison=1&details=1' : '';
     const value = record(await this.discussionRequest(input,
       `/v1/projects/${input.projectId}/discussion/messages${topic}${index}${decided}`, undefined, 15_000, undefined,
       (index ? MAX_RESPONSE + MAX_DISCUSSION_CATALOG_BYTES + MAX_DISCUSSION_CARDS * 40 : MAX_RESPONSE) + (decided ? 640 * 1024 : 0)));

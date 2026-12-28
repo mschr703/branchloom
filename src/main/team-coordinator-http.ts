@@ -1053,14 +1053,15 @@ export class TeamCoordinatorHttp {
           }),
           ...(topicCardId !== undefined && catalog && listTeamDiscussionTopics(this.store, scope, catalog)),
           ...(decisions && { decisions, decisionTopics: decisionTopics(this.store.db, scope, decisions,
-            requestUrl.searchParams.get('comparison') === '1') }) });
+            requestUrl.searchParams.get('comparison') === '1', requestUrl.searchParams.get('details') === '1', this.now()) }) });
       }
       if (projectMessages && request.method === 'POST') {
         const value = await body(request, 16 * 1024);
         if (Object.hasOwn(value, 'decisionTopic')) {
           if (Object.keys(value).length !== 1 || requestUrl.search) throw Error('Invalid request body');
           return reply(response, 200, changeDecisionTopic(this.store.db,
-            { credential: actorCredential, projectId: projectMessages[1]! }, value.decisionTopic));
+            { credential: actorCredential, projectId: projectMessages[1]!, store: this.store,
+              hosted: this.hostedAccountsRequired, now: () => this.now() }, value.decisionTopic));
         }
         return reply(response, 200, postTeamProjectMessage(this.store, {
           credential: actorCredential, projectId: projectMessages[1]!,

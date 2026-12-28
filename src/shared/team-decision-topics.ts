@@ -1,3 +1,4 @@
+import { validDeadline, validDelegation, validDetailCommand, type Deadline, type Delegation, type DetailCommand } from './topic-delegation';
 import { validStamp, type ConflictRequest } from './team-conflict';
 import { validManagerId as uuid } from './team-manager-check-validation';
 import { MAX_DISCUSSION_DECISIONS, type TeamProjectMessage } from './team-project-discussion';
@@ -5,17 +6,19 @@ import { readDecisionPost } from './team-decision';
 
 /** An empty topic is the project default. An explicit assignment always takes precedence,
  * including when the people it names no longer have permission. */
-export interface DecisionRule { id: string; topic: string; members: string[] }
+export interface DecisionRule { id: string; topic: string; members: string[]; delegation?: Delegation }
 export interface DecisionQuestion {
   id: string; topic: string; rule: string; question: string; options: [string, string];
   /** A question may be reopened while the previous decision still holds. */
   decision: string | null; replaces: string | null;
   /** Present only for questions tied to the same agreement and both assignments. */
+  deadline?: Deadline;
   pair?: 'review' | 'decided' | { impacts: [string, string]; preferred: 0 | 1 | null };
 }
-export interface DecisionTopics { rules: DecisionRule[]; questions: DecisionQuestion[]; bound: string[] }
+export interface DecisionTopics { canDelegate?: true; rules: DecisionRule[]; questions: DecisionQuestion[]; bound: string[] }
 export type DecisionTopicChange =
-  | { kind: 'assign'; topic: string; previous: string | null; members: { id: string; roleRevision: number }[] }
+  | DetailCommand
+  | { kind: 'assign'; delegation?: Delegation; topic: string; previous: string | null; members: { id: string; roleRevision: number }[] }
   | { kind: 'ask'; conflict?: ConflictRequest; topic: string; rule: string; question: string; options: [string, string];
       previous: { id: string; decision: string | null } | null }
   | { kind: 'answer'; id: string; option: 0 | 1 };
@@ -43,7 +46,9 @@ const ids = (items: unknown, max: number) => Array.isArray(items) && items.lengt
 
 export function validTopicChange(input: unknown): input is DecisionTopicChange {
   if (exact(input, 'kind', 'id', 'option') && input.kind === 'answer') return uuid(input.id) && (input.option === 0 || input.option === 1);
-  if (exact(input, 'kind', 'topic', 'previous', 'members') && input.kind === 'assign')
+  if (validDetailCommand(input)) return true;
+  if ((exact(input, 'kind', 'topic', 'previous', 'members') ||
+    exact(input, 'kind', 'topic', 'previous', 'members', 'delegation') && validDelegation(input.delegation) && !!input.topic) && input.kind === 'assign')
     return subject(input.topic) && optionalId(input.previous) && Array.isArray(input.members) && input.members.length > 0 && input.members.length <= 2 &&
       input.members.every(m => exact(m, 'id', 'roleRevision') && uuid(m.id) && typeof m.roleRevision === 'number' && Number.isSafeInteger(m.roleRevision) && m.roleRevision >= 0)
       && new Set(input.members.map(m => m.id)).size === input.members.length;
@@ -58,6 +63,9 @@ export function validTopicChange(input: unknown): input is DecisionTopicChange {
 function questionShape(input: unknown): input is Record<string, unknown> {
   const keys = ['id', 'topic', 'rule', 'question', 'options', 'decision', 'replaces'];
   if (exact(input, ...keys)) return true;
+  if (exact(input, ...keys, 'deadline')) return validDeadline(input.deadline) && Array.isArray(input.options)
+    && input.options[0] === 'Im Entwurf beibehalten' && input.options[1] === 'Anschluss erneut prüfen' &&
+    (input.decision !== null) === ['managed', 'answered'].includes(input.deadline.state);
   if (!exact(input, ...keys, 'pair')) return false;
   const pair = input.pair;
   if (input.decision !== null) return pair === 'decided';
@@ -67,8 +75,10 @@ function questionShape(input: unknown): input is Record<string, unknown> {
 }
 
 function topicShape(input: unknown): input is DecisionTopics {
-  return exact(input, 'rules', 'questions', 'bound') && Array.isArray(input.rules) && input.rules.length <= MAX_RULES &&
-    input.rules.every(rule => exact(rule, 'id', 'topic', 'members') && uuid(rule.id) && subject(rule.topic) && ids(rule.members, 2)) &&
+  return (exact(input, 'rules', 'questions', 'bound') ||
+      exact(input, 'rules', 'questions', 'bound', 'canDelegate') && input.canDelegate === true) && Array.isArray(input.rules) && input.rules.length <= MAX_RULES &&
+    input.rules.every(rule => (exact(rule, 'id', 'topic', 'members') ||
+      exact(rule, 'id', 'topic', 'members', 'delegation') && validDelegation(rule.delegation) && !!rule.topic) && uuid(rule.id) && subject(rule.topic) && ids(rule.members, 2)) &&
     new Set(input.rules.map(rule => topicKey(rule.topic))).size === input.rules.length &&
     Array.isArray(input.questions) && input.questions.length <= MAX_OPEN_QUESTIONS + MAX_DISCUSSION_DECISIONS && input.questions.every(item =>
       questionShape(item) && uuid(item.id) && question(item) &&

@@ -88,7 +88,7 @@ export function TeamDecisionList({ scope, canDecide, members }: {
   const bound = (id: string) => known.topics?.bound.includes(id);
   const revise = (id: string) => {
     const item = known.topics?.questions.find(question => question.decision === id);
-    return item && !item.pair && members && <button type="button" className="text-button" disabled={busy || !!revision} onClick={() => setRevision(item)}>{t('Erneut vorlegen')}</button>;
+    return item && !item.pair && !item.deadline && members && <button type="button" className="text-button" disabled={busy || !!revision} onClick={() => setRevision(item)}>{t('Erneut vorlegen')}</button>;
   };
   const effect = t('Der Manager fragt dann nicht noch einmal, und passende Karten bekommen sie beim Start mit.');
   return <section className="decision-finished own-decisions team-decisions" aria-label={t('Entscheidungen des Teams')}>

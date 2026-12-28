@@ -29,6 +29,15 @@ export function installTeamDecisions(db: Database.Database): void {
   );
   CREATE UNIQUE INDEX IF NOT EXISTS team_decision_question_current
     ON team_decision_questions(project_id, question_key) WHERE superseded = 0;
+  CREATE TABLE IF NOT EXISTS team_topic_delegations (
+    rule_id TEXT PRIMARY KEY REFERENCES team_decision_rules(id) ON UPDATE CASCADE ON DELETE CASCADE,
+    owner_id TEXT NOT NULL, owner_revision INTEGER NOT NULL, immediately INTEGER NOT NULL, minutes INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS team_technical_decisions (
+    question_id TEXT PRIMARY KEY REFERENCES team_decision_questions(id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL, evidence TEXT NOT NULL, members TEXT NOT NULL,
+    opened INTEGER NOT NULL, due INTEGER, state TEXT NOT NULL, UNIQUE(group_id,evidence)
+  );
   CREATE TABLE IF NOT EXISTS team_conflicts (
     group_id TEXT PRIMARY KEY REFERENCES team_coordination_groups(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL, first_id TEXT NOT NULL, second_id TEXT NOT NULL,
