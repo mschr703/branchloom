@@ -833,9 +833,15 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     }
     if (said) {
       const { message, report } = said, card = memberCardText(response.run);
-      // The folder is as the agent left it. A run with an open question is not finished, so it has nothing to show yet.
+      // The handoff includes earlier work. A quote must come from this reply alone.
+      const changes = async () => {
+        if (earlier && !earlier.clean) return null;
+        const found = await folderWork(run.cardId, path, earlier?.head ?? run.baseCommit);
+        return 'missing' in found || found.mixed ? null : found;
+      };
+      let work: ReturnType<typeof changes> | undefined;
       const points = state === 'succeeded' && !report.question && agent && showsPoints({ chat: talks, receive, agentKind: agent.kind, readOnly: input.readOnly, step })
-        ? await lookUpPoints(memberPoints(card), safeClaims(takeProof(message).claims), { files: () => folderWork(run.cardId, path, run.baseCommit).then(found => 'missing' in found ? null : found),
+        ? await lookUpPoints(memberPoints(card), safeClaims(takeProof(message).claims), { files: () => work ??= changes(),
           commands: evidence.runs(), picture: () => false, playtest }).catch(() => []) : [];
       input.onReport?.({ ...report, ...(points.length && { points }) });
     }

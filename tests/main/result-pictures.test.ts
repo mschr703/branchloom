@@ -7,6 +7,7 @@ import { cardLinks } from '../../src/main/card-links';
 import { givePictures } from '../../src/main/card-feedback';
 import { removeFolder } from '../../src/main/remove-folder';
 import { keepStudioPictures, pagePair, resultPicture, resultPictures } from '../../src/main/result-pictures';
+import { cardProof, readClaims, recordClaims, rememberAsked, settleProof } from '../../src/main/run-proof';
 import { StudioStore } from '../../src/main/store';
 import type { ResultPictureScope } from '../../src/shared/result-pictures';
 
@@ -52,6 +53,30 @@ function fixture() {
   };
   return { get store() { return store; }, restart: () => { store.close(); store = new StudioStore(path); }, project, card, run, page, proof, studio, taken, look };
 }
+
+it('credits a picture only when a Studio or design shot belongs to that run, independently of the day view', async () => {
+  const f = fixture(), card = f.card();
+  const claim = async (id: string) => {
+    rememberAsked(f.store, id, []);
+    recordClaims(f.store, id, readClaims(['Shop | shown | picture | Shops with hats']));
+    expect(await settleProof(f.store, id)).toBe(true);
+    return cardProof(f.store, card)?.points[0]?.state;
+  };
+  const old = f.run(card, 1);
+  f.proof(card, old, 2);
+  f.studio(card, old, [null, 3]);
+  const manual = f.run(card, 4);
+  f.page(card, 'manual', 5, { url: 'http://127.0.0.1:4173/unrelated' });
+  expect(f.look(card, manual)?.after).toEqual(['page', 'page manual']);
+  expect(await claim(manual)).toBe('unproven');
+  const studio = f.run(card, 6);
+  f.studio(card, studio, [null, 7]);
+  expect(await claim(studio)).toBe('shown');
+  const design = f.run(card, 8);
+  f.proof(card, design, 9);
+  f.page(card, 'another', 10, { url: 'http://127.0.0.1:4173/unrelated' });
+  expect(await claim(design)).toBe('shown');
+});
 
 it('pairs the page after the run with the same page before it', () => {
   const shot = (id: string, minute: number, { requestedUrl = 'http://127.0.0.1:4173/shop?token=1', viewportWidth = 1280 } = {}) => ({ id, requestedUrl, viewportWidth, viewportHeight: 800, takenAt: at(minute) });

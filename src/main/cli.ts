@@ -910,7 +910,7 @@ export class SessionRunner {
             this.emit({ sessionId: row.id, cardId: row.cardId, type: 'output', data });
           }
           // Hold the same checkout through the last asynchronous read of a quoted line.
-          if (!this.disposed && await settleProof(this.store, row.id, decoder ? evidence.runs() : null).catch(() => false))
+          if (!this.disposed && await settleProof(this.store, row.id, decoder ? evidence.runs() : null, (inStudio?.plays ?? 0) > 0).catch(() => false))
             this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Proof looked up' });
         } finally {
           try { recordGitCaptureSettled(this.store, row.id, captured); }

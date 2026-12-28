@@ -95,6 +95,14 @@ const started = ({ db }: Store, { projectId, team }: ResultPictureScope, cardId:
   ? db.prepare('SELECT started_at FROM local_team_usage WHERE run_id = ? AND card_id = ? AND project_id = ? AND workspace_id = ? AND actor_id = ?').pluck().get(runId, cardId, projectId, team.workspaceId, team.memberId)
   : db.prepare('SELECT started_at FROM sessions WHERE id = ? AND card_id = ? AND project_id = ?').pluck().get(runId, cardId, projectId)) as string | undefined;
 
+/** A manual QA picture can illustrate the day, but only Studio and design shots carry the agent's run ID. */
+export function hasRunPicture(store: Store, projectId: string, cardId: string, runId: string): boolean {
+  const startedAt = started(store, { projectId }, cardId, runId);
+  if (!startedAt) return false;
+  const run = { projectId, cardId, runId, startedAt };
+  return !!(studio(store, run) || proofs(store, run));
+}
+
 /** For each of these runs what was really photographed. A run without a picture of its own is left out, because a lone picture from before says nothing about it. */
 export function resultPictures(store: Store, { projectId, team, runs }: ResultPicturesInput): CardPictures[] {
   return runs.slice(0, RUNS).flatMap(({ cardId, runId }) => {

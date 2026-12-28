@@ -5,8 +5,7 @@ import { cardCriteria } from './card-acceptance';
 import { addedLineContains } from './design-review-material';
 import { finishedRunWork, type FinishedFile, type FinishedWork } from './finished-work';
 import { safeReportText } from './local-session-report';
-import { resultPictures } from './result-pictures';
-import { studioLine } from './roblox-studio';
+import { hasRunPicture } from './result-pictures';
 import type { CommandRun } from './open-commands';
 import type { StudioStore } from './store';
 
@@ -113,18 +112,17 @@ async function lookUp({ state, source, where, words }: ProofClaim, places: Place
 }
 
 /** Looks up what an ended run said about its points. Its folder must still be as the run left it. */
-export async function settleProof(store: StudioStore, sessionId: string, commands: CommandRun[] | null = null): Promise<boolean> {
-  const row = store.db.prepare(`SELECT p.asked_json asked, p.required, p.claims_json claims, s.card_id cardId, s.project_id projectId, s.output, e.mode = 'one-shot' AND e.agent_kind IN ('codex', 'claude') AS tells
+export async function settleProof(store: StudioStore, sessionId: string, commands: CommandRun[] | null = null, playtest = false): Promise<boolean> {
+  const row = store.db.prepare(`SELECT p.asked_json asked, p.required, p.claims_json claims, s.card_id cardId, s.project_id projectId, e.mode = 'one-shot' AND e.agent_kind IN ('codex', 'claude') AS tells
     FROM run_proofs p JOIN sessions s ON s.id = p.session_id LEFT JOIN session_run_evidence e ON e.session_id = s.id WHERE p.session_id = ? AND p.only_reads = 0 AND p.points_json IS NULL AND s.state = 'exited' AND s.exit_code = 0`)
-    .get(sessionId) as { asked: string; required: number; claims: string | null; cardId: string; projectId: string; output: string; tells: number | null } | undefined;
+    .get(sessionId) as { asked: string; required: number; claims: string | null; cardId: string; projectId: string; tells: number | null } | undefined;
   if (!row) return false;
   const asked = JSON.parse(row.asked) as AskedPoint[], claims = JSON.parse(row.claims ?? '[]') as ProofClaim[];
   if (!claims.length && (!asked.length || !row.required)) return false;
   let work: Promise<FinishedWork | null> | undefined;
   const places: Places = {
     files: () => work ??= finishedRunWork(store, sessionId),
-    commands: row.tells ? commands : null, picture: () => resultPictures(store, { projectId: row.projectId, runs: [{ cardId: row.cardId, runId: sessionId }] }).length > 0,
-    playtest: /\d-mal getestet/.test(studioLine(row.output) ?? ''),
+    commands: row.tells ? commands : null, picture: () => hasRunPicture(store, row.projectId, row.cardId, sessionId), playtest,
   };
   const points = await lookUpPoints(asked, claims, places);
   if (!points.length) return false;

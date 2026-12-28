@@ -23,8 +23,8 @@ export interface MemberRework {
   now?: string;
   claimed?: (runId: string) => void;
 }
-/** `tree` also holds what was not committed. */
-export interface PackedWork { head: string; tree: string }
+/** `tree` also holds what was not committed. Only a clean start can prove new lines relative to HEAD. */
+export interface PackedWork { head: string; tree: string; clean: boolean }
 
 const git = async (cwd: string, args: string[], environment: Record<string, string> = {}) => (await execFileAsync('git', ['-c', 'core.fsmonitor=false', ...(process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : []), ...args], {
   cwd, encoding: 'utf8', timeout: DEADLINE_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...environment },
@@ -42,7 +42,9 @@ export async function packEarlierWork(root: string, { folder, base, ownBase }: E
     const index = { GIT_INDEX_FILE: join(home, 'index') };
     copyGitIndex(await git(folder, ['rev-parse', '--path-format=absolute', '--git-path', 'index']), index.GIT_INDEX_FILE);
     await git(folder, ['add', '--sparse', '-A', '--', ':/'], index);
-    return { head, tree: await git(folder, ['write-tree'], index) };
+    const [tree, committed] = await Promise.all([git(folder, ['write-tree'], index),
+      git(folder, ['rev-parse', '--verify', head + '^{tree}']).catch(() => null)]);
+    return { head, tree, clean: tree === committed };
   } catch { throw new Error(REWORK_BASE_MOVED); } finally { await rm(home, { recursive: true, force: true, maxRetries: 5 }); }
 }
 

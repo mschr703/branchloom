@@ -14,6 +14,7 @@ import { seenPredecessorCode } from '../../src/main/team-predecessor-code';
 import { memberStartParts } from '../../src/main/team-start-package';
 import { previewMemberStart } from '../../src/main/team-start-preview';
 import { runLocalMemberProcess, runTeamMemberWorker, type ChatReport } from '../../src/main/team-member-worker';
+import type { MemberRework } from '../../src/main/team-rework';
 import { changeMemberRunNotes } from '../../src/main/team-run-notes';
 import { setTeamCapabilityGrant } from '../../src/main/team-workspace';
 import type { AgentPreset } from '../../src/shared/types';
@@ -37,12 +38,12 @@ async function fixture() {
   const device = new StudioStore(join(root, 'device.sqlite'));
   onTestFinished(() => { device.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
   const received = join(root, 'received.txt'), script = join(root, 'synthetic-agent.cjs');
-  const answers = (text: string, more = '') => writeFileSync(script, `const fs = require('node:fs');
-    fs.writeFileSync(${JSON.stringify(received)}, process.argv.at(-1)); fs.writeFileSync('stops.ts', 'done'); ${more} process.stdout.write(${JSON.stringify(text)});`);
+  const answers = (text: string, more = '', write = true) => writeFileSync(script, `const fs = require('node:fs');
+    fs.writeFileSync(${JSON.stringify(received)}, process.argv.at(-1)); ${write ? "fs.writeFileSync('stops.ts', 'done');" : ''} ${more} process.stdout.write(${JSON.stringify(text)});`);
   answers(report);
   const profile = (kind: AgentPreset['kind']) => device.saveAgent({ name: 'Synthetic', kind, command: process.execPath,
     args: kind === 'custom' ? [script, '{prompt}'] : [script], model: null, enabled: true });
-  const start = async (who: typeof f.editor, more: { kind?: AgentPreset['kind']; leaveOut?: StartPartChoice[]; cardId?: string; beforeClaim?: () => void; chat?: true; creations?: StartPictures } = {}) => {
+  const start = async (who: typeof f.editor, more: { kind?: AgentPreset['kind']; leaveOut?: StartPartChoice[]; cardId?: string; beforeClaim?: () => void; chat?: true; creations?: StartPictures; rework?: MemberRework } = {}) => {
     const remote = f.client(who), agent = profile(more.kind ?? 'claude'), cardId = more.cardId ?? f.card.id;
     const input = { workspaceId: f.scope.workspaceId, projectId: f.projectId, cardId, ...(more.leaveOut && { leaveOut: more.leaveOut }),
       expectedRevision: f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(cardId) as number };
@@ -50,7 +51,7 @@ async function fixture() {
     const said: ChatReport[] = [], missing: FoundNeed[] = [], watched: { runId: string; look: () => RunLook; over: boolean }[] = [];
     const send = vi.spyOn(remote, 'reportMemberRun'), claim = remote.claimMemberRun.bind(remote);
     remote.claimMemberRun = (request) => { more.beforeClaim?.(); return claim(request); };
-    const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent, ...(more.chat && { chat: more.chat }), onReport: value => { said.push(value); }, ...(more.creations && { creations: more.creations, onMissing: (found: FoundNeed[]) => { missing.push(...found); } }), watch: (runId, look) => { watched.push({ runId, look, over: false }); const item = watched.at(-1)!; return () => { item.over = true; }; } });
+    const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent, rework: more.rework, ...(more.chat && { chat: more.chat }), onReport: value => { said.push(value); }, ...(more.creations && { creations: more.creations, onMissing: (found: FoundNeed[]) => { missing.push(...found); } }), watch: (runId, look) => { watched.push({ runId, look, over: false }); const item = watched.at(-1)!; return () => { item.over = true; }; } });
     const task = (await remote.cardBrief({ ...input, expectedMemberId: who.member.id, withTask: true }))!.task!;
     return { result, preview: preview!, text: readFileSync(received, 'utf8'), sent: send.mock.calls.at(-1)![0], left: task.previous, said, missing, watched };
   };
@@ -119,6 +120,23 @@ ${report.slice(report.indexOf('Handoff'))}`);
   expect((await f.start(f.editor, { chat: true })).said).toEqual([{ result: 'Haltestellen stehen auf der Karte.', question: 'Auch die Nachtlinien?' }]);
   // Outside of the chat nobody is asked.
   expect((await f.start(f.editor)).text).not.toContain('This card is done when');
+}, 30_000);
+
+it.each([true, false])('does not credit a chat reply for an unchanged line from the question, committed=%s', async committed => {
+  const f = await fixture(), question = 'Auch die Nachtlinien?';
+  f.store.updateCard({ id: f.card.id, description: 'Haltestellen auf der Karte.\n\nFertig, wenn:\n- Die Haltestellen stehen da.' });
+  f.answers(report + '\nQuestion: ' + question, committed ? `const run = (...args) => require('node:child_process').execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', ...args]);
+    run('add', 'stops.ts'); run('commit', '-qm', 'Haltestellen');` : '');
+  const first = await f.start(f.editor, { chat: true });
+  expect(first.said[0]?.question).toBe(question);
+  const from = { folder: first.result.worktreePath, base: f.git('rev-parse', 'HEAD'), ownBase: false };
+  const rework = { points: [], runId: first.result.runId, from, answer: { question, text: 'Ja.' } };
+  f.answers('Proof\n1 | shown | file stops.ts | done\n\n' + report.slice(report.indexOf('Handoff')), '', false);
+  const next = await f.start(f.editor, { chat: true, rework });
+  expect(next.result.state).toBe('succeeded');
+  expect(next.said[0]?.points).toMatchObject([{ state: 'unproven', source: 'file' }]);
+  expect(next.result.changedPaths).toEqual(['stops.ts']);
+  expect(next.left?.git).toMatchObject({ files: ['stops.ts'], committed, dirty: !committed });
 }, 30_000);
 
 it('tells the next agent whether the commit of the earlier run is in its folder', async () => {

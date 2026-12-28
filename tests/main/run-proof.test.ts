@@ -9,6 +9,7 @@ import { createCardCriterion, deleteCardCriterion, updateCardCriterion } from '.
 import { SessionRunner } from '../../src/main/cli';
 import * as material from '../../src/main/design-review-material';
 import { removeFolder } from '../../src/main/remove-folder';
+import type { RobloxStudioBridge } from '../../src/main/roblox-studio-bridge';
 import { runHandoffs } from '../../src/main/run-handoff';
 import { askedPoints, cardProof, lookUpPoints, proofLines, proofRequest, readClaims, recordClaims, rememberAsked, rememberReader, settleProof } from '../../src/main/run-proof';
 import { StudioStore } from '../../src/main/store';
@@ -53,7 +54,9 @@ function fixture(...works: Work[]) {
   const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Show harvest day' });
   let released = 0;
   const events: string[] = [];
-  let runner = new SessionRunner(store, event => { events.push(event.type); }, undefined, null, null, undefined, null, undefined, () => { released++; });
+  const finish = vi.fn<RobloxStudioBridge['finish']>(async () => null);
+  let runner = new SessionRunner(store, event => { events.push(event.type); }, undefined, null, null, undefined, null, undefined, () => { released++; },
+    { finish } as unknown as RobloxStudioBridge);
   onTestFinished(async () => { runner.dispose(); await new Promise(resolve => setTimeout(resolve, 200)); store.close(); });
   const input = { cardId: card.id, agentId: claude.id, mode: 'one-shot' as const };
   const run = async (more: object = {}) => {
@@ -61,7 +64,7 @@ function fixture(...works: Work[]) {
     await vi.waitFor(() => expect(released).toBeGreaterThan(before), { interval: 50 });
     return store.session(id);
   };
-  return { root, repo, project, card, claude, input, run, events, get runner() { return runner; }, get store() { return store; },
+  return { root, repo, project, card, claude, input, run, events, finish, get runner() { return runner; }, get store() { return store; },
     want: (...texts: string[]) => { for (const text of texts) createCardCriterion(store, { cardId: card.id, text }); },
     points: () => cardProof(store, card.id)?.points, counts: () => store.snapshot(project.id).proofCounts,
     restart: () => { runner.dispose(); store.close(); store = new StudioStore(file); runner = new SessionRunner(store, () => undefined, undefined, null, null, undefined, null, undefined, () => { released++; }); } };
@@ -134,6 +137,18 @@ describe('the points of a card after a run', () => {
     f.want('Tests', 'Lint', 'Other tool', 'Not a separate tool');
     await f.run();
     expect(f.points()?.map(point => point.state)).toEqual(['shown', 'shown', 'unproven', 'unproven']);
+  });
+
+  it('takes playtests from the Studio counter even when a place name itself says it was tested', async () => {
+    const work = { says: proof('1 | shown | playtest | Bought a hat') };
+    const f = fixture(work, work);
+    f.want('Shop');
+    const summary = { place: 'Shop 2-mal getestet', scripts: [], built: false, backup: null, saved: true, playing: false };
+    f.finish.mockResolvedValueOnce({ ...summary, plays: 0 }).mockResolvedValueOnce({ ...summary, plays: 1 });
+    expect((await f.run()).output).toContain('„Shop 2-mal getestet“: nicht im Spiel getestet.');
+    expect(f.points()).toMatchObject([{ source: 'playtest', state: 'unproven' }]);
+    await f.run();
+    expect(f.points()).toMatchObject([{ source: 'playtest', state: 'shown' }]);
   });
 
   it('requires the full command, a successful last attempt and a quote from a single output line', async () => {
