@@ -2,6 +2,14 @@ import { phraseBook } from './phrase-book';
 
 export const creationPhrases = phraseBook({
   'Studio meldet nur den Dateinamen. Prüfe den Ordner im Studio-Fenster.': ['Studio only reports the file name. Check the folder in the Studio window.', 'Studio indique seulement le nom du fichier. Vérifiez le dossier dans Studio.', 'Studio 仅报告文件名。请在 Studio 窗口中检查文件夹。', 'Studio сообщает только имя файла. Проверьте папку в окне Studio.'],
+  'Auf die gewählte Fläche begrenzen': ['Limit to the selected surface', 'Limiter à la surface choisie', '限制在选中表面内', 'В пределах выбранной поверхности'],
+  'Erst die Bodenplatte auswählen. Der rechteckige Bereich über ihr gilt. Bis zu zwölf weitere Teile, Modelle oder Ordner lassen sich aussparen.': ['Select the floor first. The rectangular area above it applies. Select up to twelve more parts, models or folders to keep clear.', 'Choisissez le sol en premier. La limite est le rectangle au-dessus. Excluez jusqu’à douze autres pièces, modèles ou dossiers.', '先选择底板，限制为其上方的矩形区域。最多可排除十二个其他零件、模型或文件夹。', 'Сначала выберите пол. Границей служит прямоугольная область над ним. Исключите до двенадцати других деталей, моделей или папок.'],
+  'Maximale Höhe in Studs': ['Maximum height in studs', 'Hauteur maximale en studs', '最大高度（Stud）', 'Максимальная высота (stud)'],
+  'Das Modell ragt aus dem Bereich. Wähle eine größere Fläche oder passe die Höhe an.': ['The model exceeds this area. Choose a larger surface or adjust the height.', 'Le modèle dépasse la zone. Choisissez une surface plus grande ou ajustez la hauteur.', '模型超出范围。请选择更大的表面或调整高度。', 'Модель выступает за границы. Выберите площадку больше или измените высоту.'],
+  'Das Modell berührt einen geschützten Bereich. Bitte die Position ändern.': ['The model touches a protected area. Change its position.', 'Le modèle touche une zone protégée. Déplacez-le.', '模型接触受保护区域。请调整位置。', 'Модель задевает защищённую область. Измените положение.'],
+  'Ausgenommen · {0}': ['Excluded · {0}', 'Exclus · {0}', '排除 · {0}', 'Исключения · {0}'],
+  'Einmal einfügen bis {0}': ['Insert once by {0}', 'Insérer une fois avant {0}', '仅可插入一次，有效期至 {0}', 'Разовая вставка до {0}'],
+  'Bereich · {0} Studs': ['Area · {0} studs', 'Zone · {0} studs', '区域 · {0} Stud', 'Область · {0} студов'],
   'In Kopie platzieren': ['Place in copy', 'Placer dans la copie', '放入副本', 'Разместить в копии'],
   'In der verbundenen Entwicklungskopie einen Anschlusspunkt oder ein Bauteil auswählen. Für Bauteile gilt die Mitte der Oberseite.': ['Select an attachment or part in the connected development copy. Parts use the center of the top face.', 'Dans la copie de développement liée, sélectionnez un point d’attache ou une pièce. Une pièce est ciblée au centre de sa face supérieure.', '在已连接的开发副本中选择一个连接点或零件。零件取顶面中心。', 'В подключённой копии выберите точку крепления или деталь. Для детали используется центр верхней грани.'],
   'Position prüfen': ['Check position', 'Vérifier la position', '检查位置', 'Проверить положение'],

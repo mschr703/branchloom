@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { StudioPlacement } from '../../src/main/studio-placement';
-import { inspectMount, mountFrom, mountScript } from '../../src/main/studio-placement-script';
+import { inspectArea, inspectMount, mountFrom, mountScript } from '../../src/main/studio-placement-script';
 import { writeModel } from '../../src/shared/block-model';
 import type { RobloxStudio } from '../../src/main/roblox-studio';
 
@@ -12,7 +12,7 @@ function make() {
   const lookup = vi.fn(async () => ({ name: state.name, model: state.model }));
   const placement: RobloxStudio['placement'] = async (_project, _shared, work) =>
     work({ key: 'file:1', name: 'Copy', revision: state.revision, nameOnly: true }, async (code, before) => {
-      if (code === inspectMount) return JSON.stringify(pose);
+      if (code === inspectMount || code === inspectArea) return JSON.stringify(pose);
       if (before) {
         if (!before()) throw new Error('cancelled');
         state.added++;
@@ -43,6 +43,16 @@ it('binds a single confirmation to the account, place grant, version and deadlin
     expect(['changed','unavailable']).toContain(result.status);
     expect(state.added).toBe(0);
   }
+});
+
+it('will not grant more than the chosen footprint and height', async () => {
+  const { state, api } = make();
+  const request = (limitHeight: number) => api.request({ ...call, action: 'inspect', limitHeight });
+  expect(await request(0)).toEqual({ status: 'changed' });
+  expect(await request(2049)).toEqual({ status: 'changed' });
+  expect(await request(2)).toEqual({ status: 'outside' });
+  expect(await request(3)).toMatchObject({ status: 'preview', area: { size: [10,3,10], exclusions: [] } });
+  expect(state.added).toBe(0);
 });
 
 it('permits a read back after a lost response but never repeats the command', async () => {
@@ -80,7 +90,7 @@ it('rejects bad selections and keeps user text out of executable Luau', () => {
   const code = mountScript('a'.repeat(32), { ...pose, name }, model, name, 'add');
   expect(code).not.toContain('ClearAllChildren');
   expect(code).toContain('game.PlaceId ~= 0');
-  expect(code).toContain('same(selected(), data.anchor)');
+  expect(code).toContain('same(selected(data.anchor.excluded ~= nil), data.anchor)');
   expect(code).toContain('obj.Parent = workspace');
   const read = mountScript('a'.repeat(32), pose, model, name, 'verify');
   expect(read).not.toContain('Instance.new');

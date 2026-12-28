@@ -160,6 +160,24 @@ it('opens only the selected saved version through the enabled Studio extension',
   expect(previewCreation).toHaveBeenCalledTimes(1);
 });
 
+it('allows a limited volume and displays exceptions before authorizing an addition', async () => {
+  view.collection = [kept('k1')];
+  const mountCreation = vi.fn(async () => ({ status: 'preview', name: 'West', place: 'Copy', token: 't', at: [1,2,3], parts: 3,
+    expires: Date.now() + 120000, area: { size: [10,24,16], exclusions: ['South platform'] } }));
+  Object.assign(window.studio, { previewCreation: vi.fn(), mountCreation, extensionCatalog: async () => [{ id: 'studio-models', enabled: true }] });
+  await show();
+  await settles(() => expect(node.querySelectorAll('.creation-collection img')).toHaveLength(1));
+  await press('Stand k1');
+  await press('In Kopie platzieren');
+  await act(async () => node.querySelector<HTMLInputElement>('.creation-mount input[type="checkbox"]')!.click());
+  await press('Position prüfen');
+  expect(mountCreation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'inspect', limitHeight: 24 }));
+  expect(node.textContent).toContain('10 × 24 × 16');
+  expect(node.textContent).toContain('Ausgenommen · South platform');
+  await press('Abbrechen');
+  expect(mountCreation).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'cancel', token: 't' }));
+});
+
 it('shows target before confirmation, stops on close and offers only verification after a lost answer', async () => {
   view.collection = [kept('k1')];
   let hold: (value: object) => void = () => undefined;

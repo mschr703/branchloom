@@ -7,6 +7,9 @@
 .creation-studio h3 { font-size: 14px; font-weight: 580; }
 .creation-mount { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
 .creation-mount .creation-note { display: grid; gap: 4px; flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
+.creation-mount fieldset { display: grid; min-width: 0; gap: 8px; padding: 0; margin: 0; border: 0; font-size: 13px; }
+.creation-mount fieldset label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.creation-mount fieldset input[type="number"] { width: 6em; }
 .creation-mount strong { color: var(--text); font-weight: 600; }
 .creation-note { margin: 0; color: var(--muted); font-size: 13px; }
 .creation-words { display: flex; align-items: flex-start; gap: 6px; }

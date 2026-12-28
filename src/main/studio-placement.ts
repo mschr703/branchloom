@@ -3,7 +3,9 @@ import type { MountRequest, MountResult } from '../shared/creations';
 import type { CreationService } from './creation-service';
 import type { RobloxStudio } from './roblox-studio';
 import { modelParts, placed } from '../shared/block-model';
-import { inspectMount, mountFrom, mountScript, type Mount } from './studio-placement-script';
+import { fitsArea, type BuildArea } from '../shared/build-area';
+import { localFrame, worldBoxes } from './studio-area';
+import { inspectArea, inspectMount, mountFrom, mountScript, type Mount } from './studio-placement-script';
 
 interface Plan {
   binding: string;
@@ -11,6 +13,7 @@ interface Plan {
   anchor: Mount;
   id: string;
   expires: number;
+  area?: BuildArea;
   phase: 'ready' | 'checking' | 'sent';
 }
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -51,23 +54,36 @@ export class StudioPlacement {
         if (!this.enabled()) return { status: 'changed' };
         if (call.action === 'inspect') {
           if (this.plans.size >= 64) return { status: 'busy' };
-          const mount = mountFrom(await run(inspectMount));
+          const height = call.limitHeight;
+          if (height !== undefined && (!Number.isInteger(height) || height < 1 || height > 2048)) return { status: 'changed' };
+          const mount = mountFrom(await run(height === undefined ? inspectMount : inspectArea));
           if (!mount) return { status: 'selection' };
           if (this.plans.size >= 64 || !this.enabled()) return { status: 'busy' };
+          let area: BuildArea | undefined;
+          if (height !== undefined) {
+            if (mount.source !== 'BasePart') return { status: 'selection' };
+            area = { inside: { at: [0, height / 2, 0], size: [mount.size[0]!, height, mount.size[2]!] },
+              except: mount.excluded ?? [] };
+            const check = fitsArea(worldBoxes(localFrame, modelParts(current.model)), area);
+            if (check !== 'fits') return { status: check === 'protected' ? 'protected' : 'outside' };
+          } else if (mount.excluded) return { status: 'changed' };
           const token = randomUUID(), expires = this.now() + 120_000;
           // Stable across retries and re-opening a file. A changed artifact never replaces an existing one.
           const id = hash([call.projectId, call.creationId, mount.frame]).slice(0, 32);
-          this.plans.set(token, { binding, place: place.revision, anchor: mount, id, expires, phase: 'ready' });
+          this.plans.set(token, { binding, place: place.revision, anchor: mount, id, expires, area, phase: 'ready' });
           return { status: 'preview', name: mount.name, source: mount.source, place: place.name, nameOnly: place.nameOnly, token, expires,
+            ...(area && { area: { size: area.inside.size, exclusions: mount.excluded?.map(item => item.name) ?? [] } }),
             at: mount.frame.slice(0, 3), parts: placed(modelParts(current.model)).length };
         }
         if (!plan || plan.place !== place.revision || plan.expires <= this.now() || this.plans.get(call.token) !== plan)
           return { status: 'changed' };
-        const script = (mode: 'verify' | 'add') => mountScript(plan.id, plan.anchor, current.model, current.name, mode);
+        const script = (mode: 'verify' | 'add') => mountScript(plan.id, plan.anchor, current.model, current.name, mode, plan.area?.inside.size[1]);
         if (call.action === 'confirm') {
           const latest = await this.service.studioModel(call, true);
           if (!this.enabled() || latest?.model !== current.model || latest.name !== current.name ||
             this.plans.get(call.token) !== plan || this.now() >= plan.expires) return { status: 'changed' };
+          if (plan.area && fitsArea(worldBoxes(localFrame, modelParts(current.model)), plan.area) !== 'fits')
+            return { status: 'changed' };
           const code = script('add');
           const outcome = (await run(code, () => {
             if (plan.phase !== 'checking' || this.plans.get(call.token) !== plan ||
@@ -77,6 +93,8 @@ export class StudioPlacement {
             sent = true;
             return true;
           })).trim();
+          if (outcome === 'OUTSIDE') return { status: 'outside' };
+          if (outcome === 'PROTECTED') return { status: 'protected' };
           if (outcome === 'MOVED') return { status: 'moved' };
           if (outcome === 'BUSY' || outcome === 'BLOCKED') return { status: 'busy' };
           if (outcome === 'INVALID') return { status: 'read-error' };

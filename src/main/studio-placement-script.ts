@@ -1,3 +1,4 @@
+import { workBox, type WorkBox } from '../shared/build-area';
 import { modelParts } from '../shared/block-model';
 import { studioParts } from '../shared/block-model-roblox';
 
@@ -7,14 +8,38 @@ export interface Mount {
   name: string;
   size: number[];
   lineage: string[];
+  excluded?: (WorkBox & { name: string })[];
 }
 
 // Only read one selected point, its position and its parent chain. Never export the map or any source.
 const readAnchor = `
-local function selected()
+-- The first selected floor fixes the frame. Further selections only shrink it.
+local function selectionBox(obj, frame, detached)
+  if not (obj:IsA("BasePart") or obj:IsA("Model") or obj:IsA("Folder")) then return nil end
+  if (not detached and not obj:IsDescendantOf(workspace)) or #obj.Name > 128 then return nil end
+  local low, high
+  local objects = obj:IsA("BasePart") and {obj} or obj:GetDescendants()
+  if #objects > 512 then return nil end
+  for _, part in ipairs(objects) do
+    if part:IsA("Terrain") then return nil end
+    if part:IsA("BasePart") then
+      local rel = frame:ToObjectSpace(part.CFrame)
+      local half = part.Size / 2
+      local radius = rel.RightVector:Abs()*half.X + rel.UpVector:Abs()*half.Y + rel.LookVector:Abs()*half.Z
+      local a, b = rel.Position - radius, rel.Position + radius
+      low = low and low:Min(a) or a
+      high = high and high:Max(b) or b
+    end
+  end
+  if not low then return nil end
+  local at, size = (low+high)*0.5, high-low
+  return {name=obj.Name, at={at.X,at.Y,at.Z}, size={size.X,size.Y,size.Z}}
+end
+local function selected(limited)
   local picked = game:GetService("Selection"):Get()
   local target = picked[1]
-  if #picked ~= 1 or not target or not target:IsDescendantOf(workspace) then return nil end
+  if #picked > 13 or (not limited and #picked ~= 1) or not target or not target:IsDescendantOf(workspace) then return nil end
+  if limited and not target:IsA("BasePart") then return nil end
   local frame, sz, kind
   if target.ClassName == "Attachment" and target.Parent:IsA("BasePart") then
     frame, sz, kind = target.WorldCFrame, target.Parent.Size, "Attachment"
@@ -27,7 +52,16 @@ local function selected()
     table.insert(lineage, parent.ClassName .. ":" .. parent.Name)
     parent = parent.Parent
   end
-  return {frame = {frame:GetComponents()}, source = kind, name = target.Name,
+  local excluded
+  if #picked > 1 then
+    excluded = {}
+    for i=2,#picked do
+      local box = selectionBox(picked[i],frame)
+      if not box then return nil end
+      table.insert(excluded, box)
+    end
+  end
+  return {frame = {frame:GetComponents()}, source = kind, name = target.Name, excluded=excluded,
     size = {sz.X, sz.Y, sz.Z}, lineage = lineage}
 end
 `;
@@ -37,6 +71,8 @@ local anchor = selected()
 if not anchor then return "NO_SELECTION" end
 return game:GetService("HttpService"):JSONEncode(anchor)
 `;
+
+export const inspectArea = inspectMount.replace('local anchor = selected()', 'local anchor = selected(true)');
 
 function numbers(value: unknown, length: number, max: number): value is number[] {
   return Array.isArray(value) && value.length === length && value.every(n => Number.isFinite(n) && Math.abs(n) <= max);
@@ -50,7 +86,17 @@ export function mountFrom(text: string): Mount | null {
     !numbers(a.size, 3, 4096) || !a.size.every(n => n > 0) || a.frame.slice(3).some(n => Math.abs(n) > 1.001) ||
     typeof a.name !== 'string' || a.name.length > 128 || !Array.isArray(a.lineage) || !a.lineage.length ||
     a.lineage.length > 32 || a.lineage.some(p => typeof p !== 'string' || p.length > 192)) return null;
-  return { frame: a.frame, source: a.source, name: a.name, size: a.size, lineage: a.lineage };
+  const excluded: NonNullable<Mount['excluded']> = [];
+  if (a.excluded !== undefined) {
+    if (a.source !== 'BasePart' || !Array.isArray(a.excluded) || !a.excluded.length || a.excluded.length > 12) return null;
+    for (const item of a.excluded) {
+      const box = workBox(item);
+      if (!box || typeof item.name !== 'string' || item.name.length > 128) return null;
+      excluded.push({ ...box, name: item.name });
+    }
+  }
+  return { frame: a.frame, source: a.source, name: a.name, size: a.size, lineage: a.lineage,
+    ...(excluded.length && { excluded }) };
 }
 
 const materials = { plain: 'SmoothPlastic', glow: 'Neon', glass: 'Glass', metal: 'Metal' };
@@ -60,7 +106,9 @@ const shapes = { block: 'Block', wedge: 'Wedge', ball: 'Ball', cylinder: 'Cylind
 const literal = (v: unknown) => '"' + Array.from(Buffer.from(JSON.stringify(v)),
   n => '\\' + String(n).padStart(3, '0')).join('') + '"';
 
-export function mountScript(id: string, anchor: Mount, model: string, name: string, operation: 'add' | 'verify'): string {
+export function mountScript(id: string, anchor: Mount, model: string, name: string, operation: 'add' | 'verify', limitHeight?: number): string {
+  if (limitHeight !== undefined && (!Number.isInteger(limitHeight) || limitHeight < 1 || limitHeight > 2048))
+    throw new Error('Invalid height');
   if (!/^[a-f0-9]{32}$/.test(id) || !mountFrom(JSON.stringify(anchor))) throw new Error('Invalid Studio placement');
   const parts = studioParts(modelParts(model)).map(({ called, shape, size, at, rows, color, look }) => ({
     name: called, shape: shapes[shape], size, frame: [...at, ...rows.flat()], color, material: materials[look],
@@ -68,7 +116,7 @@ export function mountScript(id: string, anchor: Mount, model: string, name: stri
   }));
   const compare = readAnchor + `
 local H = game:GetService("HttpService")
-local data = H:JSONDecode(${literal({ anchor, name, parts })})
+local data = H:JSONDecode(${literal({ anchor, name, parts, limitHeight })})
 local key = "${id}"
 local function same(a, b)
   if type(a) ~= type(b) then return false end
@@ -111,7 +159,7 @@ if existing then return existing.Parent == workspace and matches(existing) and "
   if (operation === 'verify') return compare + 'return "ABSENT"';
   return compare + `
 if game.PlaceId ~= 0 or game.GameId ~= 0 or not game:GetService("RunService"):IsEdit() then return "BLOCKED" end
-if not same(selected(), data.anchor) then return "MOVED" end
+if not same(selected(data.anchor.excluded ~= nil), data.anchor) then return "MOVED" end
 local obj = Instance.new("Model")
 obj.Name = data.name
 obj:SetAttribute("BranchloomPlacement", key)
@@ -126,6 +174,29 @@ for i, spec in ipairs(data.parts) do
   p.Parent = obj
 end
 if not matches(obj) then obj:Destroy() return "INVALID" end
+-- Recheck actual engine values after float conversion. The source selection grants
+-- one additive operation. Its objects are never changed, even for an excluded area.
+if data.limitHeight then
+  local h = data.limitHeight
+  local center, size = {0, h/2, 0}, {data.anchor.size[1], h, data.anchor.size[3]}
+  for _, part in ipairs(obj:GetChildren()) do
+    local actual = selectionBox(part, origin, true)
+    if not actual then obj:Destroy() return "INVALID" end
+    for axis=1,3 do
+      if math.abs(actual.at[axis]-center[axis]) + actual.size[axis]/2 > size[axis]/2 then
+        obj:Destroy()
+        return "OUTSIDE"
+      end
+    end
+    for _, box in ipairs(data.anchor.excluded or {}) do
+      local apart = false
+      for axis=1,3 do
+        if math.abs(actual.at[axis]-box.at[axis]) > (box.size[axis]+actual.size[axis])/2 then apart=true end
+      end
+      if not apart then obj:Destroy() return "PROTECTED" end
+    end
+  end
+end
 local history = game:GetService("ChangeHistoryService")
 -- Studio's Assistant can already have opened the undo recording for this exact tool call.
 -- Never finish someone else's recording. If neither mechanism is available, make no change.
@@ -135,7 +206,7 @@ if not history:IsRecordingInProgress() then
   if not recording then obj:Destroy() return "BUSY" end
 end
 -- Single append, with no yield and no writes to the selected object.
-if not same(selected(), data.anchor) then
+if not same(selected(data.anchor.excluded ~= nil), data.anchor) then
   if recording then history:FinishRecording(recording, Enum.FinishRecordingOperation.Cancel) end
   obj:Destroy()
   return "MOVED"

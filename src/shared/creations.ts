@@ -220,7 +220,7 @@ export type CreationFormat = 'png' | 'svg' | 'file' | 'glb' | 'rbxmx';
 export type CreationStudioCall = CreationScope & { creationId: string; expectedModel: string };
 
 export type MountRequest = CreationStudioCall & (
-  { action: 'inspect' } | { action: 'confirm'; token: string; confirmed: true } |
+  { action: 'inspect'; limitHeight?: number } | { action: 'confirm'; token: string; confirmed: true } |
   { action: 'cancel' | 'verify'; token: string });
 export interface MountPlan {
   status: 'preview';
@@ -228,13 +228,14 @@ export interface MountPlan {
   place: string;
   name: string;
   nameOnly?: boolean;
+  area?: { size: number[]; exclusions: string[] };
   source: 'Attachment' | 'BasePart';
   at: number[];
   parts: number;
   expires: number;
 }
 export type MountResult = MountPlan | { status: 'unavailable' | 'changed' | 'selection' | 'cancelled'
-  | 'busy' | 'read-error' | 'moved' | 'uncertain' | 'edited' | 'present' | 'absent' };
+  | 'outside' | 'protected' | 'busy' | 'read-error' | 'moved' | 'uncertain' | 'edited' | 'present' | 'absent' };
 export type StudioPreviewResult = 'started' | 'missing' | 'unavailable' | 'changed' | 'failed';
 export type CreationFileCall = CreationScope & { creationId: string; format: CreationFormat };
 /** The person chooses a file. With a card it hangs there right away, with a need it is what was missing. `creationId` puts the same file on this device as well. */
