@@ -129,6 +129,7 @@ function TeamIdeas({ starterPlan, workspaceId, projectId, onOpenAgents, onOpenWh
       {writing && <HostedDraftPreview source="manual" {...team} projectId={projectId}
         onDismiss={() => setWriting(false)} onShared={(id, title) => { setReceipt(undefined); setShared({ id, title }); setPublished(id); setWriting(false); }} />}
     </header>}
+    <div className="shared-idea-content"><div className="shared-idea-shelf">
     <TeamIdeaCollection version={[imports, reloads, refreshed, published].join()} {...team} projectId={projectId} onOpenCard={onOpenCard}
       undo={access.plan ? { justTransferred: transferred, disabled: busy || writing || !!proposal, onBusy: setBusy, onUndone: () => setPublished(crypto.randomUUID()) } : undefined}
       choice={access.plan ? { ids: chosen, set: setChosen } : undefined} />
@@ -140,16 +141,19 @@ function TeamIdeas({ starterPlan, workspaceId, projectId, onOpenAgents, onOpenWh
     {onOpenWhiteboard && typeof window.studio.teamWhiteboard === 'function' &&
       <SharedIdeaList key={published} {...team} projectId={projectId} disabled={busy || writing} refreshed={refreshed} onReload={() => setReloads(value => value + 1)}
         onOpenWhiteboard={onOpenWhiteboard} onOpenCard={onOpenCard} />}
+    </div>
+    <aside className="shared-idea-chat" aria-label={t.private}>
     <h2>{t.private}</h2>
     <p>{access.writable ? t.privacy :
       t.readOnly}</p>
-    <BrainstormConversation chat={chat} busy={busy} onOpen={onOpenWhiteboard} canSave={access.writable}
-      canPlan={access.plan && !access.limitation} onOpenCard={onOpenCard} onPlanApplied={() => setPublished(crypto.randomUUID())} onPropose={access.propose ? item => void propose(item) : undefined}>
+    <BrainstormConversation chat={chat} busy={busy} chosen={chosen} planBlocked={writing || !!proposal} onOpen={onOpenWhiteboard} canSave={access.writable}
+      canPlan={access.plan && !access.archived && !access.limitation} onOpenCard={onOpenCard} onPlanApplied={() => setPublished(crypto.randomUUID())} onPropose={access.propose ? item => void propose(item) : undefined}>
       {agents ? <IdeaComposer key={chat.conversation} agents={agents} scope={{ role: 'ideas', projectId, team }} value={message} limit={BRAINSTORM_QUESTION} label={t.message}
         placeholder={t.brainstorm} send={t.askPrivate} busy={busy} onChange={remember} onSend={chat.ask} continues={!!chat.rounds.length} onOpenAgents={onOpenAgents} />
         : <p role="status">{agents === null ? t.agentError : t.loadingAgents}</p>}
     </BrainstormConversation>
     {problem && <p role="alert">{t.missing}</p>}
+    </aside></div>
     {proposal && access.propose && <TeamWhiteboardBatch workspaceId={workspaceId} projectId={projectId}
       memberId={access.memberId} snapshot={proposal.snapshot} ids={[proposal.id]} accept={false} disabled={false}
       onClose={() => setProposal(undefined)} onBusyChange={setBusy} refresh={async () => setPublished(crypto.randomUUID())} />}

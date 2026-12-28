@@ -69,6 +69,37 @@ async function fixture(team: boolean, configured: boolean, recover: (request: Ta
   return { ...api, open, onApplied, onOpenCard, confirm, scope, inventory, render };
 }
 
+it.each([false, true])('previews handoff separately from private discussion and rechecks the selection (team %s)', async team => {
+  const f = await fixture(team, true);
+  await click('Schließen');
+  f.projectPlanning.mockClear();
+  const render = (id: string) => act(async () => root.render(<UiLanguageContext.Provider value="de">
+    <IdeaTaskPlan scope={f.scope} chosen={[id]} inRoom discussion="Nur hier besprochen" />
+  </UiLanguageContext.Provider>));
+  await render('idea');
+  const include = () => host.querySelector<HTMLInputElement>('.idea-plan-entry input')!;
+  expect(include().checked).toBe(false);
+  await click('Mit dem Teammanager planen');
+  const source = () => document.querySelector<HTMLTextAreaElement>('.itp-talk textarea')!.value;
+  expect(source()).toBe('Gewählte Idee');
+  expect(document.querySelector('.itp-recipient')?.textContent).toContain('Lou');
+  await click('Schließen');
+  await act(async () => include().click());
+  await render('other');
+  expect(include().checked).toBe(false);
+  await act(async () => include().click());
+  await click('Mit dem Teammanager planen');
+  expect(source()).toBe('Nur hier besprochen\n\nGewählte Idee');
+  expect(f.projectPlanning.mock.calls.map(([call]) => call.action)).toEqual(['prepareTasks', 'prepareTasks']);
+  await type('.itp-talk textarea', 'Nur der überprüfte Teil');
+  await click('Vorschlag anfordern');
+  expect(f.projectPlanning.mock.calls.at(-1)![0]).toMatchObject({
+    ...f.scope, action: 'draftTasks', ideaIds: ['other'], agentId: 'manager', text: 'Nur der überprüfte Teil',
+  });
+  expect(f.starterCards).not.toHaveBeenCalled();
+  expect(f.suggestWorkflowPlan).not.toHaveBeenCalled();
+});
+
 it('shows a saved receipt in a fresh window and only acknowledges it when the person acts', async () => {
   const planId = crypto.randomUUID();
   const f = await fixture(false, true, async input => input.action === 'read'

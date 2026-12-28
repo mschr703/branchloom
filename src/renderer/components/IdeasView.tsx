@@ -652,8 +652,8 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
             setConversionPreview(null); setJustTransferred(true);
             await Promise.all([reloadIdeas(), onPlanApplied?.()]);
           } : undefined} /></>
-        : !draft.id || contextNote ? <><h3>{t.explore}</h3>
-          <BrainstormConversation chat={brainstorm} onPlanApplied={onPlanApplied} onOpenCard={onOpenCard} canPlan={!snapshot.team} noteTitle={contextNote?.title} busy={busy} onForgetNote={clearIdeaSelection}
+        : !draft.id || contextNote ? <>
+          <BrainstormConversation chat={brainstorm} chosen={selectedIdeaIds} planBlocked={dirty || loading || contextDirty} onPlanApplied={onPlanApplied} onOpenCard={onOpenCard} canPlan={!snapshot.team} noteTitle={contextNote?.title} busy={busy} onForgetNote={clearIdeaSelection}
             onOpen={id => { const item = ideas.find(entry => entry.id === id); if (item) switchTo(item); }}>
             {contextDirty && <p className="ideas-muted">{t.saveFirst}</p>}
             <IdeaComposer key={brainstorm.conversation} {...composer} scope={freeTalk} onSend={brainstorm.ask} continues={!!brainstorm.rounds.length} limit={BRAINSTORM_QUESTION} placeholder={t.brainstorm}

@@ -6,6 +6,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { Trash2, X } from 'lucide-react';
 import { ModelAnswerText } from './ModelAnswerText';
 import { IdeaTaskPlan } from './IdeaTaskPlan';
+import { ConversationPlanButton } from './ConversationPlan';
+import { taskText } from './idea-task-language';
 import { BRAINSTORM_HISTORY, BRAINSTORM_LIMIT, FEATURE_BODY, FEATURE_TITLE,
   type BrainstormInput, type BrainstormReply, type FeatureRequest } from '../../shared/brainstorm';
 import type { DraftTurn } from '../../shared/task-draft';
@@ -97,9 +99,9 @@ export function useBrainstorm(scope: Scope, setBusy: (busy: boolean) => void, sa
     } };
 }
 
-export function BrainstormConversation({ chat, busy, noteTitle, onOpen, canSave = true, canPlan = !chat.team, onOpenCard, onPlanApplied, onPropose, onForgetNote, children }: {
+export function BrainstormConversation({ chat, busy, chosen, planBlocked, noteTitle, onOpen, canSave = true, canPlan = !chat.team, onOpenCard, onPlanApplied, onPropose, onForgetNote, children }: {
   chat: ReturnType<typeof useBrainstorm>; busy: boolean; noteTitle?: string; onOpen?: (id: string) => void; canSave?: boolean;
-  canPlan?: boolean;
+  canPlan?: boolean; chosen?: string[]; planBlocked?: boolean;
   onOpenCard?: (id: string) => unknown;
   onPlanApplied?: () => unknown;
   onPropose?: (draft: FeatureRequest & { savedId: string }) => void;
@@ -109,6 +111,7 @@ export function BrainstormConversation({ chat, busy, noteTitle, onOpen, canSave 
 }) {
   const language = useUiLanguage();
   const t = ideasCopy[language];
+  const role = taskText(language);
   const log = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<string>();
   const goal = chat.rounds.flatMap(round => [round.question, round.reply,
@@ -120,6 +123,9 @@ export function BrainstormConversation({ chat, busy, noteTitle, onOpen, canSave 
   return <div className="brainstorm">
     {noteTitle && <p className="brainstorm-note"><span>{t.withNote.replace('{title}', () => noteTitle)}</span>
       {onForgetNote && <button type="button" className="icon-button" disabled={busy} title={t.clear} aria-label={t.clear} onClick={onForgetNote}><X size={15} aria-hidden="true" /></button>}</p>}
+    {canPlan && <IdeaTaskPlan scope={chat.scope} inRoom chosen={chosen ?? (chat.noteId ? [chat.noteId] : undefined)}
+      disabled={busy || planBlocked} discussion={goal} onOpenCard={onOpenCard} onApplied={onPlanApplied} />}
+    <h3 className="idea-agent-title">{t.explore} · {role('brainstorm')}</h3>
     {chat.rounds.length === 0
       ? !chat.team && !noteTitle && <p className="ideas-muted">{t.localHint}</p>
       : <>
@@ -150,7 +156,7 @@ export function BrainstormConversation({ chat, busy, noteTitle, onOpen, canSave 
           </article>)}
         </div>
         <div className="brainstorm-actions">
-          {canPlan && <IdeaTaskPlan scope={chat.scope} chosen={chat.noteId ? [chat.noteId] : undefined} disabled={busy} goal={goal} onOpenCard={onOpenCard} onApplied={onPlanApplied} />}
+          {canPlan && <ConversationPlanButton scope={chat.scope} goal={goal} disabled={busy} templateLabel={role('workflow')} />}
           <button type="button" className="icon-button" title={t.deleteChat} aria-label={t.deleteChat} disabled={busy} onClick={chat.reset}><Trash2 size={16} aria-hidden="true" /></button>
         </div>
       </>}

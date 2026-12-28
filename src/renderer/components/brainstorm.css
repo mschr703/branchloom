@@ -1,6 +1,27 @@
 .main-area:has(> .view-area > .shared-ideas) { min-height: 0; }
 .shared-ideas { max-width: 1240px; box-sizing: border-box; margin-inline: auto; padding: 24px; font-size: 14px; line-height: 1.5; }
-.shared-ideas > .brainstorm { max-width: 760px; }
+.idea-plan-entry {
+  display: grid; gap: 6px; justify-items: start; padding-block-end: 14px;
+  border-block-end: 1px solid var(--border);
+}
+.idea-plan-entry :is(small, label) { color: var(--muted); line-height: 1.45; font-size: 13px; }
+.idea-plan-entry label { display: flex; align-items: center; gap: 6px; color: var(--text); }
+.idea-plan-entry input { flex: none; margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
+.idea-plan-entry button { text-align: start; white-space: normal; }
+.brainstorm .idea-agent-title { margin: 0; font-size: 15px; font-weight: 600; }
+.itp-recipient { display: grid; gap: 6px; }
+.shared-ideas { container: idea-room / inline-size; }
+.shared-idea-content { display: grid; align-items: start; gap: 20px; }
+.shared-idea-shelf, .shared-idea-chat { min-width: 0; overflow-wrap: anywhere; }
+.shared-idea-chat { max-width: 760px; }
+.shared-idea-chat > p { margin: 0 0 12px; color: var(--muted); }
+@container idea-room (min-width: 932px) {
+  .shared-idea-content { grid-template-columns: minmax(0, 1fr) clamp(340px, 34%, 420px); }
+  .shared-idea-chat {
+    position: sticky; top: 8px; max-height: calc(100dvh - 152px); overflow: auto;
+    border-inline-start: 1px solid var(--border); padding-inline: 20px 6px;
+  }
+}
 .shared-ideas h2 { margin: 0 0 8px; font-size: 21px; font-weight: 580; }
 .shared-ideas > p { max-width: 68ch; margin: 0 0 24px; color: var(--muted); }
 .shared-idea-entry {

@@ -24,6 +24,8 @@ export type StarterPlan = { goal: string; consumed: () => void };
 type Props = {
   scope: RoleScope;
   goal?: string;
+  discussion?: string;
+  inRoom?: boolean;
   chosen?: string[];
   starterPlan?: StarterPlan;
   disabled?: boolean;
@@ -45,19 +47,29 @@ function rememberDraft(key: string, draft: Draft) {
 }
 type Opening = { key: string; context: string; goal: string; chosen: string[] };
 
-export function IdeaTaskPlan({ scope, goal = '', chosen = [], starterPlan, disabled, onApplied, onOpenCard }: Props) {
+export function IdeaTaskPlan({ scope, goal = '', discussion, inRoom, chosen = [], starterPlan, disabled, onApplied, onOpenCard }: Props) {
   const t = taskText(useUiLanguage());
+  const [approved, include] = useState<string>();
   const [opened, setOpened] = useState<Opening>();
   const context = JSON.stringify([scope.projectId, scope.team?.workspaceId, scope.team?.expectedMemberId]);
+  const handoff = discussion ? JSON.stringify([context, chosen, discussion]) : undefined;
+  const included = !!handoff && approved === handoff;
   const open = (source: string, ids: string[]) => setOpened({ key: JSON.stringify([context, source, ids]), context, goal: source, chosen: ids });
   const available = typeof window !== 'undefined' && typeof window.studio?.projectPlanning === 'function' && typeof window.studio?.starterCards === 'function';
   useEffect(() => {
     if (available && starterPlan) { open(starterPlan.goal, []); starterPlan.consumed(); }
   }, [starterPlan, available]);
   if (!available) return null;
-  return <>
-    <button type="button" className="secondary-button small" disabled={disabled} aria-haspopup="dialog" onClick={() => open(goal, chosen)}>
+  const trigger = <button type="button" className="secondary-button small" disabled={disabled} aria-haspopup="dialog"
+      onClick={() => open(included ? discussion! : goal, chosen)}>
       <ListTree size={16} aria-hidden />{t('plan')}</button>
+  return <>
+    {inRoom ? <div className="idea-plan-entry">
+      {discussion && <label><input type="checkbox" disabled={disabled} checked={included}
+        onChange={event => include(event.currentTarget.checked ? handoff : undefined)} />{t('handoff')}</label>}
+      {trigger}
+      <small>{t('preview')}</small>
+    </div> : trigger}
     {!!goal && <ConversationPlanButton scope={scope} goal={goal} disabled={disabled} templateLabel={t('workflow')} />}
     {opened?.context === context && createPortal(<PlanDialog key={opened.key} opening={opened} scope={scope} close={() => setOpened(undefined)}
       onApplied={onApplied} onOpenCard={onOpenCard} />, document.body)}
@@ -274,14 +286,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
               drafts.delete(opening.key); read(reload + 1);
             }}>{t('reset')}</button>
           </div>}
-          <label>{t('source')}<textarea value={draft.source} rows={plan ? 6 : 8} maxLength={TASK_SOURCE_LIMIT}
-            onChange={event => update({ source: event.target.value })} /></label>
-          {long && <small role="alert">{t('tooMuch')}</small>}
-          {plan?.concept && <p><strong>{p('concept')}</strong> · {plan.concept}</p>}
-          {plan?.question && <p role="status">{plan.question}</p>}
-          {plan && <label>{t('change')}<textarea value={draft.message} rows={3} maxLength={TASK_MESSAGE_LIMIT}
-            onChange={event => update({ message: event.target.value })} /></label>}
-          {data.canPlan ? <>
+          {data.canPlan && <div className="itp-recipient">
             <label>{t('recipient')}<select value={agentId} onChange={event => { choose(event.target.value); setRemember(false); }}>
               <option value="">{p('select')}</option>
               {data.agents.map(item => <option key={item.id} value={item.id}>{withProgram(item.name, item.kind, language)}</option>)}
@@ -292,6 +297,15 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
               ? <MemberAgentProfile forManager disabled={busy} onSaved={() => read(reload + 1)} /> : <small>{p('noProfile')}</small>)}
             {agent && !profile && (!data.profile || data.profile.origin === 'saved') &&
               <label className="itp-check"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} />{p('rememberProfile')}</label>}
+          </div>}
+          <label>{t('source')}<textarea value={draft.source} rows={plan ? 6 : 8} maxLength={TASK_SOURCE_LIMIT}
+            onChange={event => update({ source: event.target.value })} /></label>
+          {long && <small role="alert">{t('tooMuch')}</small>}
+          {plan?.concept && <p><strong>{p('concept')}</strong> · {plan.concept}</p>}
+          {plan?.question && <p role="status">{plan.question}</p>}
+          {plan && <label>{t('change')}<textarea value={draft.message} rows={3} maxLength={TASK_MESSAGE_LIMIT}
+            onChange={event => update({ message: event.target.value })} /></label>}
+          {data.canPlan ? <>
             <small>{t('scope')}</small>
             <div className="itp-row">
               <button type="button" className={plan ? 'secondary-button' : 'primary-button'} disabled={!canSend} onClick={() => void ask()}>
