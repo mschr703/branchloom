@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -346,6 +346,96 @@ it('accepts a confirmed draft once in a manual column and rejects missing prereq
   expect(cardRunGate(f.store, last).dependencies).toHaveLength(2);
   expect(f.store.snapshot(projectId).sessions).toEqual([]);
   await expect(f.pack().cards({ ...call, plan: { ...call.plan, id: randomUUID() } })).rejects.toThrow('Reload');
+});
+
+it('distinguishes a rejected local approval from a lost reply after commit and binds the plan across restarts', async () => {
+  const f = local(), projectId = f.project.id;
+  const digest = () => projectPlanningData(f.store, projectId, { action: 'read', source: 'ideas', whole: true }).digest;
+  const call = { action: 'create' as const, projectId, columnId: f.columnId, ordered: true, cards,
+    plan: { id: randomUUID(), confirmed: true as const, digest: digest() } };
+  const pack = f.pack();
+  await expect(pack.submit({ ...call, cards: cards.slice(1) })).resolves.toEqual({ cards: [], notApplied: true });
+  expect(f.titles()).toEqual([]);
+  f.boardChanged.mockImplementationOnce(() => { throw Error('Synthetic private error'); });
+  await expect(pack.submit(call)).rejects.toThrow('Reload');
+  const ids = f.store.snapshot(projectId).cards.map(card => card.id).sort();
+  f.reopen();
+  expect((await f.pack().submit(call)).cards.map(card => card.cardId).sort()).toEqual(ids);
+  const changed = { ...call, plan: { ...call.plan, digest: digest() }, cards: [{ ...cards[0]!, title: 'Revised' }] };
+  await expect(f.pack().submit(changed)).rejects.toThrow('Reload');
+  await expect(f.pack().cards({ ...call, plan: changed.plan })).rejects.toThrow('Reload');
+  expect(f.titles()).toEqual(cards.map(card => card.title));
+  expect(f.boardChanged).toHaveBeenCalledOnce();
+  expect(f.store.snapshot(projectId).sessions).toEqual([]);
+});
+
+it('associates an old receipt on exact replay without storing another copy of the plan', async () => {
+  const f = local(), projectId = f.project.id, columnId = f.columnId, card = cards[0]!;
+  const plan = { id: randomUUID(), confirmed: true as const, digest: 'original' };
+  const call = { action: 'create' as const, projectId, columnId, ordered: true, cards: [card], plan };
+  const approval = createHash('sha256').update(JSON.stringify([projectId, undefined, columnId, [card], plan])).digest('hex');
+  const existing = f.store.createCard({ projectId, columnId, title: card.title });
+  f.store.db.exec('CREATE TABLE task_plan_receipts (approval TEXT PRIMARY KEY, ids_json TEXT NOT NULL)');
+  f.store.db.prepare('INSERT INTO task_plan_receipts VALUES (?, ?)').run(approval, JSON.stringify([existing.id]));
+  f.reopen();
+  expect((await f.pack().cards(call)).cards[0]?.cardId).toBe(existing.id);
+  expect(f.store.db.prepare('SELECT * FROM task_plan_bindings').all()).toEqual([
+    { project_id: projectId, workspace_id: '', member_id: '', plan_id: plan.id, approval },
+  ]);
+  const { digest } = projectPlanningData(f.store, projectId, { action: 'read', source: 'ideas', whole: true });
+  await expect(f.pack().cards({ ...call, plan: { ...plan, digest } })).rejects.toThrow('Reload');
+  expect(f.titles()).toEqual([card.title]);
+});
+
+it('never reports a competing, pending or already completed team transfer as unstarted', async () => {
+  const f = await cloud(), team = f.scope.team, pack = f.pack();
+  const digest = async () => (await f.remote.projectPlanning({ projectId: f.projectId, ...team }, { action: 'read', source: 'ideas', whole: true })).digest;
+  const call = { ...f.create, plan: { id: randomUUID(), confirmed: true as const, digest: await digest() } };
+  expect(await pack.submit({ ...call, plan: { ...call.plan, digest: 'stale' } })).toEqual({ cards: [], notApplied: true });
+  let lose = true;
+  f.via(async (path, response) => {
+    if (lose && path.endsWith('/cards')) { lose = false; throw Error('Lost reply'); }
+    return response;
+  });
+  const first = pack.submit(call);
+  await expect(pack.submit(call)).rejects.toThrow('Reload');
+  expect((await first).failure).toBeTruthy();
+  expect(f.titles()).toEqual([cards[0]!.title]);
+  f.own.reopen();
+  await expect(f.pack().submit({ ...call, cards: cards.slice(0, 1) })).rejects.toThrow('Reload');
+  const done = await f.pack().submit(call);
+  expect(done.cards.map(card => card.cardId)).toEqual(f.board().map(card => card.id));
+  f.own.reopen();
+  expect(await f.pack().submit(call)).toEqual(done);
+  await expect(f.pack().submit({ ...call, plan: { ...call.plan, digest: await digest() },
+    cards: [{ ...cards[0]!, description: 'Revised' }] })).rejects.toThrow('Reload');
+  expect(await f.pack().submit({ ...call, team: { ...team, expectedMemberId: randomUUID() } })).toEqual({ cards: [], notApplied: true });
+  const localProject = f.own.project.id;
+  const localDigest = projectPlanningData(f.own.store, localProject, { action: 'read', source: 'ideas', whole: true }).digest;
+  const localResult = await f.own.pack().submit({ ...call, projectId: localProject, team: undefined, columnId: f.own.columnId,
+    plan: { ...call.plan, digest: localDigest } });
+  expect(localResult.cards).toHaveLength(cards.length);
+  expect(localResult.cards[0]?.cardId).not.toBe(done.cards[0]?.cardId);
+  expect(f.titles()).toEqual(cards.map(card => card.title));
+  expect(f.store.snapshot(f.projectId).sessions).toEqual([]);
+});
+
+it('keeps a dropped team transfer from silently issuing fresh card commands under the same plan ID', async () => {
+  const f = await cloud();
+  const { digest } = await f.remote.projectPlanning({ projectId: f.projectId, ...f.scope.team }, { action: 'read', source: 'ideas', whole: true });
+  const call = { ...f.create, plan: { id: randomUUID(), confirmed: true as const, digest } };
+  f.via(async (path, response) => {
+    if (!path.endsWith('/workspace')) return response;
+    const workspace = await response.json();
+    delete workspace.protocolCapabilities.manualCardCreation;
+    return Response.json(workspace);
+  });
+  expect((await f.pack().submit(call)).failure).toContain('Update the team server');
+  await f.pack().cards({ ...f.scope, action: 'drop' });
+  f.own.reopen();
+  f.via(async (_, response) => response);
+  await expect(f.pack().submit(call)).rejects.toThrow('Reload');
+  expect(f.titles()).toEqual([]);
 });
 
 it('recovers the exact team draft including links after a lost order reply and a restart', async () => {

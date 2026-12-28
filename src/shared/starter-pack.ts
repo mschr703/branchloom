@@ -12,6 +12,8 @@ export interface StarterCard { key: string; title: string; description: string; 
   /** Keys of cards that stand further up and have to be done first. */ after: string[] }
 /** What is on its way to the board. Without cards nothing waits. */
 export interface StarterCards { cards: { key: string; title: string; /** `null`: not there yet. */ cardId: string | null }[];
+  /** This confirmed plan was refused before any effects. It can be edited and confirmed again. */
+  notApplied?: true;
   /** Why the rest could not be created. */ failure?: string;
   /** The cards are there, but none of them waits for another one. */ unordered?: true;
   /** The folder of the project already holds work, so it is not about its first steps any more. */ filled?: true }

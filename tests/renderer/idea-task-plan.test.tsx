@@ -101,6 +101,53 @@ it.each([[false, false], [false, true], [true, false], [true, true]])('reviews, 
   expect(f.suggestWorkflowPlan).not.toHaveBeenCalled();
 });
 
+it.each([false, true])('keeps the original approval across a lost reply and reopening (team %s)', async team => {
+  const f = await fixture(team, true);
+  await click('Vorschlag anfordern');
+  f.starterCards.mockRejectedValueOnce(new Error('Lost reply after commit'));
+  await click('Ins Kanban übernehmen');
+  expect(f.onApplied).not.toHaveBeenCalled();
+  expect(document.querySelector('.itp-dialog [role=alert]')?.textContent).toContain('Übernahme ist offen');
+  expect(document.querySelector<HTMLFieldSetElement>('.itp-main')!.disabled).toBe(true);
+  await act(async () => document.querySelector<HTMLButtonElement>('.itp-dialog header button')!.click());
+  f.inventory.digest = 'after-the-first-write';
+  await click('Mit dem Teammanager planen');
+  await click('Übernahme fortsetzen');
+  expect(f.starterCards.mock.calls[0]![0]).toMatchObject({ plan: { digest: 'stamp' } });
+  expect(f.starterCards.mock.calls[1]).toEqual(f.starterCards.mock.calls[0]);
+  expect(f.confirm).toHaveBeenCalledOnce();
+  expect(f.onApplied).toHaveBeenCalledOnce();
+});
+
+it('waits for a matching receipt and checks permissions again after the room is reopened', async () => {
+  const f = await fixture(true, true);
+  await click('Vorschlag anfordern');
+  f.starterCards.mockImplementationOnce(async call => ({ cards: call.action !== 'create' ? [] :
+    call.cards.map(({ key, title }) => ({ cardId: 'duplicate', key, title })) }));
+  await click('Ins Kanban übernehmen');
+  expect(f.onApplied).not.toHaveBeenCalled();
+  await act(async () => document.querySelector<HTMLButtonElement>('.itp-dialog header button')!.click());
+  f.inventory.canApply = false;
+  await click('Mit dem Teammanager planen');
+  expect(button('Übernahme fortsetzen').disabled).toBe(true);
+  await click('Übernahme fortsetzen');
+  expect(f.starterCards).toHaveBeenCalledOnce();
+});
+
+it('allows editing and requires another confirmation after a definite pre-write refusal', async () => {
+  const f = await fixture(false, true);
+  f.starterCards.mockResolvedValueOnce({ cards: [], notApplied: true });
+  await click('Vorschlag anfordern');
+  await click('Ins Kanban übernehmen');
+  expect(document.querySelector<HTMLFieldSetElement>('.itp-main')!.disabled).toBe(false);
+  expect(f.onApplied).not.toHaveBeenCalled();
+  f.inventory.digest = 'new-board';
+  await click('Ins Kanban übernehmen');
+  expect(f.starterCards.mock.calls[1]![0]).toMatchObject({ plan: { digest: 'new-board' } });
+  expect(f.confirm).toHaveBeenCalledTimes(2);
+  expect(f.onApplied).toHaveBeenCalledOnce();
+});
+
 it('explains why a legacy team server cannot take the draft and resumes the same approval', async () => {
   const f = await fixture(true, true);
   f.starterCards.mockResolvedValueOnce({ cards: [], failure: 'Update the team server to create cards without starting agents automatically.' });

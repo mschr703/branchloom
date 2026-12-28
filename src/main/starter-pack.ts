@@ -27,9 +27,11 @@ const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const shown = (cards: Work['cards']): StarterCards['cards'] => cards.map(({ key, title, cardId }) => ({ key, title, cardId: cardId ?? null }));
 
 type Create = Extract<StarterCardsCall, { action: 'create' }>;
+const placeOf = ({ projectId, team }: StarterScope) => [projectId, team?.workspaceId ?? '', team?.expectedMemberId ?? ''];
 const approvalOf = ({ projectId, team, columnId, cards, plan, ordered }: Create) => {
   if (plan === undefined) return;
-  if (!plan || plan.confirmed !== true || !UUID.test(plan.id) || !ordered || !plan.digest) throw Error(PLANNING_CHANGED);
+  if (!plan || plan.confirmed !== true || typeof plan.id !== 'string' || !UUID.test(plan.id) ||
+      ordered !== true || typeof plan.digest !== 'string' || !plan.digest) throw Error(PLANNING_CHANGED);
   return createHash('sha256').update(JSON.stringify([projectId, team, columnId, cards, plan])).digest('hex');
 };
 
@@ -51,7 +53,41 @@ export class StarterPack {
       project_id TEXT NOT NULL, workspace_id TEXT NOT NULL, member_id TEXT NOT NULL, work_json TEXT NOT NULL,
       PRIMARY KEY (project_id, workspace_id, member_id)
     );
-    CREATE TABLE IF NOT EXISTS task_plan_receipts (approval TEXT PRIMARY KEY, ids_json TEXT NOT NULL)`);
+    CREATE TABLE IF NOT EXISTS task_plan_receipts (approval TEXT PRIMARY KEY, ids_json TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS task_plan_bindings (
+      project_id TEXT NOT NULL, workspace_id TEXT NOT NULL, member_id TEXT NOT NULL, plan_id TEXT NOT NULL, approval TEXT NOT NULL,
+      PRIMARY KEY (project_id, workspace_id, member_id, plan_id)
+    )`);
+  }
+
+  /** Only a known rejection before any effect lets the dialog edit a new approval. */
+  async submit(call: StarterCardsCall): Promise<StarterCards> {
+    try { return await this.cards(call); }
+    catch (reason) {
+      if (call?.action !== 'create' || call.plan?.confirmed !== true) throw reason;
+      try {
+        const place = placeOf(call), approval = approvalOf(call)!;
+        if (!this.creating.has(place.join()) && !this.binding(call) && !this.receiptIds(approval) && (!call.team || !this.work(place)))
+          return { cards: [], notApplied: true };
+      } catch { /* An unreadable record is not proof that nothing happened. */ }
+      throw Error(PLANNING_CHANGED);
+    }
+  }
+
+  private binding(call: Create) {
+    return this.parts.store.db.prepare(`SELECT approval FROM task_plan_bindings
+      WHERE project_id=? AND workspace_id=? AND member_id=? AND plan_id=?`).pluck().get(...placeOf(call), call.plan!.id.toLowerCase());
+  }
+
+  /** A dropped team transfer must not start again under new mutation IDs. */
+  private bind(call: Create, approval: string, resume = false) {
+    const saved = this.parts.store.db.prepare(`INSERT INTO task_plan_bindings (project_id, workspace_id, member_id, plan_id, approval)
+      VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`).run(...placeOf(call), call.plan!.id.toLowerCase(), approval);
+    if (!saved.changes && (!resume || this.binding(call) !== approval)) throw Error(PLANNING_CHANGED);
+  }
+
+  private receiptIds(approval: string) {
+    return this.parts.store.db.prepare('SELECT ids_json FROM task_plan_receipts WHERE approval=?').pluck().get(approval);
   }
 
   async cards(call: StarterCardsCall): Promise<StarterCards> {
@@ -59,9 +95,11 @@ export class StarterPack {
     if (typeof projectId !== 'string' || !UUID.test(projectId) || team !== undefined && (!UUID.test(team?.workspaceId) || !UUID.test(team?.expectedMemberId))) throw new Error('Dieses Projekt gibt es nicht.');
     const approval = call.action === 'create' ? approvalOf(call) : undefined;
     if (approval && call.action === 'create') {
-      const receipt = this.parts.store.db.prepare('SELECT ids_json FROM task_plan_receipts WHERE approval=?').pluck().get(approval);
+      const receipt = this.receiptIds(approval);
       if (typeof receipt === 'string') {
         const ids = JSON.parse(receipt) as string[];
+        // Earlier receipts only know the hash. An exact replay supplies their original identity.
+        this.bind(call, approval, true);
         return { cards: call.cards.map(({ key, title }, i) => ({ key, title, cardId: ids[i]! })) };
       }
     }
@@ -69,7 +107,7 @@ export class StarterPack {
       const { path } = this.parts.store.project(projectId);
       return call.action === 'create' ? this.createHere(projectId, call, approval) : { cards: [], ...(await holdsWork(path) && { filled: true as const }) };
     }
-    const place = [projectId, team.workspaceId, team.expectedMemberId], key = place.join();
+    const place = placeOf(call), key = place.join();
     if (this.creating.has(key)) throw new Error('Die Karten werden gerade angelegt.');
     const left = this.work(place);
     if (call.action !== 'create') {
@@ -89,6 +127,10 @@ export class StarterPack {
         checkDestination(data, work.columnId, left ? undefined : call.plan!.digest);
         if (projectPauseRequested(this.parts.store, projectId)) throw Error(PLANNING_CHANGED);
       }
+      this.parts.store.db.transaction(() => {
+        if (approval) this.bind(call, approval, !!left);
+        this.save(place, work);
+      }).immediate();
       return await this.createInCloud(projectId, team, place, work);
     } finally { this.creating.delete(key); }
   }
@@ -119,12 +161,15 @@ export class StarterPack {
     });
   }
 
-  private createHere(projectId: string, { columnId, cards, ordered, plan }: Create, approval?: string): StarterCards {
+  private createHere(projectId: string, call: Create, approval?: string): StarterCards {
+    const { columnId, cards, ordered, plan } = call;
     const { store, boardChanged } = this.parts, ids = new Map<string, string>();
     const created = store.db.transaction(() => {
       requireManualColumn(store, projectId, columnId);
       if (approval) checkDestination(projectPlanningData(store, projectId, { action: 'read', source: 'ideas', whole: true }), columnId, plan!.digest);
-      const result = this.checked(cards, false, !!approval).map(({ key, title, description, after, priority }) => {
+      const checked = this.checked(cards, false, !!approval);
+      if (approval) this.bind(call, approval);
+      const result = checked.map(({ key, title, description, after, priority }) => {
         const { id: cardId } = store.createCard({ projectId, columnId, title, description, priority });
         ids.set(key, cardId);
         if (ordered && after.length) setCardRunDependencies(store, { cardId, prerequisiteCardIds: after.map(earlier => ids.get(earlier)!) });
@@ -140,7 +185,6 @@ export class StarterPack {
   /** Every card has its own command that is saved before it is sent. So nothing is created twice when the connection breaks. */
   private async createInCloud(projectId: string, team: Team, place: string[], work: Work): Promise<StarterCards> {
     const { remote } = this.parts, { workspaceId, expectedMemberId } = team;
-    this.save(place, work);
     try {
       for (const card of work.cards) {
         if (card.cardId) continue;

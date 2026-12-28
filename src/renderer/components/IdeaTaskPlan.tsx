@@ -38,6 +38,11 @@ type Draft = {
 };
 // As with brainstorming, closing the room retains the draft only for this account and window.
 const drafts = new Map<string, Draft>();
+function rememberDraft(key: string, draft: Draft) {
+  drafts.delete(key);
+  if (drafts.size >= 24) drafts.delete(drafts.keys().next().value!);
+  drafts.set(key, draft);
+}
 type Opening = { key: string; context: string; goal: string; chosen: string[] };
 
 export function IdeaTaskPlan({ scope, goal = '', chosen = [], starterPlan, disabled, onApplied, onOpenCard }: Props) {
@@ -95,12 +100,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     return true;
   }
   const update = (patch: Partial<Draft>) => setDraft(current => ({ ...current!, ...patch }));
-  useEffect(() => {
-    if (!draft) return;
-    drafts.delete(opening.key);
-    if (drafts.size >= 24) drafts.delete(drafts.keys().next().value!);
-    drafts.set(opening.key, draft);
-  }, [draft]);
+  useEffect(() => { if (draft) rememberDraft(opening.key, draft); }, [opening.key, draft]);
   useEffect(() => {
     let current = true;
     setPending('read'); fail('');
@@ -156,12 +156,12 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     finally { request.current = ''; locked.current = false; setPending(undefined); }
   }
   async function apply() {
-    if (locked.current || !draft || !data || receipt || !approval && !canApply) return;
+    if (locked.current || !draft || !data?.canApply || receipt || !approval && !canApply) return;
     locked.current = true;
     setPending('apply'); fail('');
+    let call = approval;
     try {
       // The write checks this full digest again. A retry must retain its exact approval and mutation IDs.
-      let call = approval;
       if (!call) {
         const fresh = await prepare();
         if (!dialog.current?.open || !review(fresh, draft)) return;
@@ -175,16 +175,27 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
             key, title: title.trim(), after, priority, description: [result.trim(), t('test') + ' · ' + test.trim(),
               role === 'manual' ? t('myself') : p('byRole') + ' · ' + p(role)].join('\n\n'),
           })) };
+        // A successful write can lose its reply, even if this dialog unmounts during the request.
+        const confirmed = { ...draft, approval: call };
+        rememberDraft(opening.key, confirmed);
+        setDraft(confirmed);
       }
+      const expected = call.cards;
       const result = await window.studio.starterCards(call);
-      if (result.failure || result.unordered || result.cards.length !== call.cards.length || result.cards.some(card => !card.cardId)) {
-        update({ approval: call });
+      if (result.notApplied && !result.cards.length) {
+        update({ approval: undefined });
+        fail(p('applyFailed'));
+        return;
+      }
+      if (result.failure || result.unordered || result.cards.length !== call.cards.length ||
+        result.cards.some((card, index) => !card.cardId || card.key !== expected[index]?.key) ||
+        new Set(result.cards.map(card => card.cardId)).size !== call.cards.length) {
         fail((result.failure && coreFailure(language, result.failure)) || t('incomplete'));
         return;
       }
       update({ receipt: result, approval: undefined });
       try { await onApplied?.(); } catch { fail(p('refreshFailed')); }
-    } catch { fail(p('applyFailed')); }
+    } catch { fail(call ? t('incomplete') : p('applyFailed')); }
     finally { locked.current = false; setPending(undefined); }
   }
   const done = receipt?.cards[0]?.cardId;
@@ -250,11 +261,12 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
         {plan && <IdeaTaskGraph nodes={nodes} focus={draft.focus} select={key => { update({ focus: key }); show('edit'); }}
           change={tasks => { update({ plan: { ...plan, tasks } }); if (!tasks.length) show('list'); }} />}
       </fieldset>
+      {approval && !busy && !error && <p role="status">{t('incomplete')}</p>}
       {pending === 'draft' ? <footer><span role="status">{t('asking')}</span>
         <button type="button" className="secondary-button" onClick={stop}>{t('stop')}</button></footer> :
         plan && <footer>
           {invalid && <small role="alert">{t('invalid')}</small>}
-          {!changed.length && !approval && !error && !data.canApply && <div className="itp-row">
+          {!changed.length && !error && !data.canApply && <div className="itp-row">
             <small role="status">{p(data.ideaColumns?.length ? 'noWrite' : 'noTarget')}</small>
             <button type="button" className="text-button" disabled={busy} onClick={() => read(reload + 1)}>{b('reload')}</button>
           </div>}
@@ -262,7 +274,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
             {!target && <option value="">{p('select')}</option>}
             {data.ideaColumns?.map(column => <option key={column.id} value={column.id}>{column.name}</option>)}
           </select></label>
-          <button type="button" className="primary-button" disabled={busy || !approval && !canApply} onClick={() => void apply()}>
+          <button type="button" className="primary-button" disabled={busy || !data.canApply || !approval && !canApply} onClick={() => void apply()}>
             <Check size={16} aria-hidden />{approval ? t('retry') : t('confirm')} ({active.length})</button>
         </footer>}
     </>)}
