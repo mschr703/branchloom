@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ProjectPlanningRequest } from '../../src/shared/project-planning';
+import type { TaskTransfer, TaskTransferRequest } from '../../src/shared/idea-task-plan';
 import type { StarterCards, StarterCardsCall } from '../../src/shared/starter-pack';
 import { ConversationPlanProvider } from '../../src/renderer/components/ConversationPlan';
 import { IdeaTaskPlan } from '../../src/renderer/components/IdeaTaskPlan';
@@ -34,7 +35,7 @@ const type = (selector: string, value: string) => act(async () => {
   field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
 });
 
-async function fixture(team: boolean, configured: boolean) {
+async function fixture(team: boolean, configured: boolean, recover: (request: TaskTransferRequest) => Promise<TaskTransfer | null> = async () => null) {
   const scope = { projectId: crypto.randomUUID(), ...(team && { team: { workspaceId: 'w', expectedMemberId: 'm' } }) };
   const pageKey = team ? JSON.stringify(['w', scope.projectId, 'm']) : scope.projectId;
   const open = vi.fn(() => true), editWorkflow = vi.fn(), onOpenCard = vi.fn(), onApplied = vi.fn();
@@ -46,6 +47,7 @@ async function fixture(team: boolean, configured: boolean) {
     ideaColumns: [{ id: 'safe', name: 'To Do' }], taskChanges: undefined as string[] | undefined,
   };
   const api = {
+    taskTransfer: vi.fn(recover),
     projectPlanning: vi.fn(async (call: ProjectPlanningRequest) => {
       if (call.action === 'prepareTasks') return { ...inventory };
       if (call.action !== 'draftTasks') throw Error();
@@ -57,14 +59,80 @@ async function fixture(team: boolean, configured: boolean) {
     suggestWorkflowPlan: editWorkflow,
   };
   vi.stubGlobal('studio', api); vi.stubGlobal('confirm', confirm);
-  await act(async () => root.render(<UiLanguageContext.Provider value="de">
+  const render = (current = scope) => act(async () => root.render(<UiLanguageContext.Provider value="de">
     <ConversationPlanProvider pageKey={pageKey} open={open} workflows={false}>
-      <IdeaTaskPlan scope={scope} chosen={['idea']} goal="Meine Fahrt" onOpenCard={onOpenCard} onApplied={onApplied} />
+      <IdeaTaskPlan scope={current} chosen={['idea']} goal="Meine Fahrt" onOpenCard={onOpenCard} onApplied={onApplied} />
     </ConversationPlanProvider>
   </UiLanguageContext.Provider>));
+  await render();
   await click('Mit dem Teammanager planen');
-  return { ...api, open, onApplied, onOpenCard, confirm, scope, inventory };
+  return { ...api, open, onApplied, onOpenCard, confirm, scope, inventory, render };
 }
+
+it('shows a saved receipt in a fresh window and only acknowledges it when the person acts', async () => {
+  const planId = crypto.randomUUID();
+  const f = await fixture(false, true, async input => input.action === 'read'
+    ? { state: 'complete', planId, cardIds: ['first', 'second'] } : null);
+  expect(f.taskTransfer).toHaveBeenCalledExactlyOnceWith({ ...f.scope, action: 'read' });
+  expect(document.querySelector('.itp-receipt')?.textContent).toContain('Karten angelegt (2)');
+  expect(f.projectPlanning).not.toHaveBeenCalled();
+  expect(f.starterCards).not.toHaveBeenCalled();
+  await click('Erste Aufgabe öffnen');
+  expect(f.taskTransfer).toHaveBeenLastCalledWith({ ...f.scope, action: 'acknowledge', planId });
+  expect(f.onOpenCard).toHaveBeenCalledExactlyOnceWith('first');
+});
+
+it('keeps the result across dismissal, then clears the old approval before starting a new plan', async () => {
+  const f = await fixture(false, true);
+  await click('Vorschlag anfordern');
+  await click('Ins Kanban übernehmen');
+  const submitted = f.starterCards.mock.calls[0]![0];
+  if (submitted.action !== 'create' || !submitted.plan) throw Error();
+  await click('Schließen');
+  expect(f.taskTransfer).toHaveBeenCalledExactlyOnceWith({ ...f.scope, action: 'read' });
+  f.taskTransfer.mockResolvedValueOnce({ state: 'complete', planId: submitted.plan.id, cardIds: ['first'] });
+  await click('Mit dem Teammanager planen');
+  await click('Neuer Entwurf');
+  expect(f.taskTransfer.mock.calls.map(([call]) => call.action)).toEqual(['read', 'read', 'acknowledge', 'read']);
+  expect(document.querySelector('.itp-receipt')).toBeNull();
+  expect(document.querySelector('.itp-list')).toBeNull();
+  expect(button('Vorschlag anfordern').disabled).toBe(false);
+  expect(f.starterCards).toHaveBeenCalledOnce();
+});
+
+it('resumes only the original transfer on a click and hides it if the account loses access', async () => {
+  const planId = crypto.randomUUID();
+  const f = await fixture(true, true, async input => {
+    if (input.action === 'read') return { state: 'pending', planId, titles: ['Original task'] };
+    if (input.action === 'resume') return { state: 'complete', planId, cardIds: ['one'] };
+    throw Error('Synthetic private diagnostic');
+  });
+  expect(f.taskTransfer).toHaveBeenCalledExactlyOnceWith({ ...f.scope, action: 'read' });
+  expect(document.querySelector('.itp-receipt')?.textContent).toContain('Original task');
+  expect(document.querySelector('.itp-main')).toBeNull();
+  await click('Übernahme fortsetzen');
+  expect(f.taskTransfer).toHaveBeenLastCalledWith({ ...f.scope, action: 'resume', planId });
+  expect(f.onApplied).toHaveBeenCalledOnce();
+  await click('Erste Aufgabe öffnen');
+  expect(f.onOpenCard).not.toHaveBeenCalled();
+  expect(document.querySelector('.itp-receipt')).toBeNull();
+  expect(document.querySelector('.itp-dialog')?.textContent).not.toContain('private diagnostic');
+  expect(f.projectPlanning).not.toHaveBeenCalled();
+  expect(f.starterCards).not.toHaveBeenCalled();
+});
+
+it('ignores a late receipt after switching members without acknowledging the old transfer', async () => {
+  let resolve!: (value: StarterCards) => void;
+  const f = await fixture(true, true);
+  await click('Vorschlag anfordern');
+  f.starterCards.mockImplementationOnce(() => new Promise<StarterCards>(done => { resolve = done; }));
+  await click('Ins Kanban übernehmen');
+  await f.render({ ...f.scope, team: { ...f.scope.team!, expectedMemberId: 'other' } });
+  await act(async () => resolve({ cards: initial.map(({ key, title }) => ({ cardId: key, key, title })) }));
+  expect(f.taskTransfer).toHaveBeenCalledExactlyOnceWith({ ...f.scope, action: 'read' });
+  expect(f.onApplied).not.toHaveBeenCalled();
+  expect(document.querySelector('.itp-dialog')).toBeNull();
+});
 
 it.each([[false, false], [false, true], [true, false], [true, true]])('reviews, revises and creates selected tasks once (team %s, manager %s)', async (team, configured) => {
   const f = await fixture(team!, configured!);
@@ -95,7 +163,10 @@ it.each([[false, false], [false, true], [true, false], [true, true]])('reviews, 
     cards: [expect.objectContaining({ title: 'Vom Einstieg zum Sitz', priority: 'high', description: expect.stringContaining('Kurzer Test') }),
       expect.objectContaining({ key: 'ride', after: ['seat'] })] }));
   expect(f.onApplied).toHaveBeenCalledOnce();
+  const submitted = f.starterCards.mock.calls[0]![0];
+  expect(f.taskTransfer.mock.calls.map(([call]) => call.action)).toEqual(['read', 'read']);
   await click('Erste Aufgabe öffnen');
+  expect(f.taskTransfer).toHaveBeenLastCalledWith({ ...f.scope, action: 'acknowledge', planId: submitted.action === 'create' && submitted.plan?.id });
   expect(f.onOpenCard).toHaveBeenCalledExactlyOnceWith('card-seat');
   expect(f.open).not.toHaveBeenCalled();
   expect(f.suggestWorkflowPlan).not.toHaveBeenCalled();

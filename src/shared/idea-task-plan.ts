@@ -1,6 +1,6 @@
 import type { CardPriority } from './types';
 import type { PlanningRole } from './project-planning';
-import { MAX_STARTER_CARDS, STARTER_TITLE } from './starter-pack';
+import { MAX_STARTER_CARDS, STARTER_TITLE, type StarterScope } from './starter-pack';
 import { CARD_PRIORITIES } from './card-metadata';
 
 export const TASK_SOURCE_LIMIT = 32_000;
@@ -13,6 +13,11 @@ export type TaskNode = {
   priority: CardPriority; role: PlanningRole | 'manual'; after: string[]; later: boolean;
 };
 export type TaskPlan = { concept: string; question: string; tasks: TaskNode[] };
+/** The original confirmation stays in the main process. Reading never creates cards. */
+export type TaskTransferRequest = StarterScope & ({ action: 'read' } | { action: 'resume' | 'acknowledge'; planId: string });
+export type TaskTransfer =
+  | { state: 'pending'; planId: string; titles: string[]; failure?: string }
+  | { state: 'complete'; planId: string; cardIds: string[] };
 export type TaskRequest =
   | { action: 'prepareTasks'; source: 'ideas'; ideaIds: string[] }
   | { action: 'draftTasks'; source: 'ideas'; confirmed: true; requestId: string; digest: string; ideaIds: string[];

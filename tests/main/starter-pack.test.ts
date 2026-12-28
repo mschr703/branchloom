@@ -2,7 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import { protectLocalProfile, recoverLocalCopy } from '../../src/main/local-profile-backup';
 import { cardRunGate } from '../../src/main/parallel-runs';
 import { removeFolder } from '../../src/main/remove-folder';
 import { addStarterRules, createReviewRuleFromComment, deleteReviewRule, listReviewRules, reviewRulePromptContext } from '../../src/main/review-rules';
@@ -43,11 +45,13 @@ async function cloud(send = (url: string, init?: RequestInit) => fetch(url, init
   const server = new TeamCoordinatorHttp(store, undefined, Date.now, undefined, null, true), coordinatorUrl = await server.start();
   onTestFinished(async () => { await server.close(); store.close(); removeFolder(root); });
   let answer = async (_path: string, response: Response) => response;
-  const remote = new TeamRemoteClient({ get: async () => ({ workspaceId, projectId, memberId, credential, coordinatorUrl }) } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore,
+  let currentMember = memberId;
+  const remote = new TeamRemoteClient({ get: async () => ({ workspaceId, projectId, memberId: currentMember, credential, coordinatorUrl }) } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore,
     (async (url, init) => answer(new URL(String(url)).pathname, await send(String(url), init))) as typeof fetch);
   const scope = { projectId, team: { workspaceId, expectedMemberId: memberId } }, columnId = store.snapshot(projectId).columns[0]!.id;
   const board = () => store.snapshot(projectId).cards.sort((a, b) => a.position - b.position);
   return { own, store, remote, projectId, columnId, scope, board, titles: () => board().map(({ title }) => title), via(next: typeof answer) { answer = next; },
+    switchMember(next = memberId) { currentMember = next; },
     post: (path: string, body: object) => fetch(`${coordinatorUrl}/v1/projects/${projectId}/${path}`, {
       method: 'POST', headers: { Authorization: `Bearer ${credential}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }),
@@ -434,8 +438,113 @@ it('keeps a dropped team transfer from silently issuing fresh card commands unde
   await f.pack().cards({ ...f.scope, action: 'drop' });
   f.own.reopen();
   f.via(async (_, response) => response);
+  expect(await f.pack().taskTransfer({ ...f.scope, action: 'read' })).toBeNull();
   await expect(f.pack().submit(call)).rejects.toThrow('Reload');
   expect(f.titles()).toEqual([]);
+});
+
+it('finds an unseen local receipt after reopening the database without the original request or any plan text', async () => {
+  const f = local(), projectId = f.project.id, planId = randomUUID();
+  const { digest } = projectPlanningData(f.store, projectId, { action: 'read', source: 'ideas', whole: true });
+  const read = { projectId, action: 'read' as const };
+  const submit = { action: 'create' as const, projectId, columnId: f.columnId, ordered: true, cards,
+    plan: { id: planId, confirmed: true as const, digest } };
+  f.boardChanged.mockImplementationOnce(() => { throw Error('Lost renderer reply'); });
+  await expect(f.pack().submit(submit)).rejects.toThrow('Reload');
+  f.reopen();
+  const cardIds = f.store.snapshot(projectId).cards.sort((a, b) => a.position - b.position).map(card => card.id);
+  const saved = { state: 'complete', planId, cardIds };
+  const pack = f.pack();
+  expect(await pack.taskTransfer(read)).toEqual(saved);
+  expect(f.store.db.prepare('SELECT * FROM task_plan_unseen').all()).toEqual([{ approval: expect.stringMatching(/^[a-f0-9]{64}$/) }]);
+  // The profile backup includes this same committed transfer. Never start the restored copy.
+  await protectLocalProfile(f.project.path, 'next-version');
+  const copy = new Database(recoverLocalCopy(f.project.path)!.database, { readonly: true });
+  try {
+    expect(copy.prepare(`SELECT plan_id, ids_json FROM task_plan_unseen JOIN task_plan_bindings USING (approval)
+      JOIN task_plan_receipts USING (approval)`).all()).toEqual([{ plan_id: planId, ids_json: JSON.stringify(cardIds) }]);
+  } finally { copy.close(); }
+  expect(await pack.taskTransfer({ ...read, projectId: randomUUID() })).toBeNull();
+  await expect(pack.taskTransfer({ projectId, action: 'acknowledge', planId: randomUUID() })).rejects.toThrow('Reload');
+  expect(await pack.taskTransfer({ projectId, action: 'resume', planId })).toEqual(saved);
+  expect(f.boardChanged).toHaveBeenCalledOnce();
+  expect(await pack.taskTransfer({ projectId, action: 'acknowledge', planId })).toBeNull();
+  f.reopen();
+  expect(await f.pack().taskTransfer(read)).toBeNull();
+  expect((await f.pack().submit(submit)).cards.map(card => card.cardId)).toEqual(cardIds);
+  expect(await f.pack().taskTransfer({ projectId, action: 'acknowledge', planId })).toBeNull();
+  expect(await f.pack().taskTransfer(read)).toBeNull();
+  expect(f.titles()).toEqual(cards.map(card => card.title));
+});
+
+it('keeps an unseen receipt until acknowledged and ignores stale acknowledgements of a previous transfer', async () => {
+  const f = local(), projectId = f.project.id, pack = f.pack();
+  const create = (id: string, title: string) => pack.submit({ action: 'create', projectId, columnId: f.columnId, ordered: true,
+    cards: [{ ...cards[0]!, title }], plan: { id, confirmed: true, digest: projectPlanningData(f.store, projectId, { action: 'read', source: 'ideas', whole: true }).digest } });
+  const first = randomUUID(), second = randomUUID(), seen = { projectId, action: 'acknowledge' as const, planId: first };
+  await create(first, 'First');
+  expect(await create(second, 'Second')).toEqual({ cards: [], notApplied: true });
+  expect(f.titles()).toEqual(['First']);
+  await pack.taskTransfer(seen);
+  await create(second, 'Second');
+  await pack.taskTransfer(seen);
+  expect(await pack.taskTransfer({ projectId, action: 'read' })).toMatchObject({ state: 'complete', planId: second });
+  expect(f.titles()).toEqual(['First', 'Second']);
+});
+
+it('checks current team access before showing or resuming a transfer and never sends from a read', async () => {
+  const f = await cloud(), planId = randomUUID(), { projectId } = f;
+  const { digest } = await f.remote.projectPlanning({ projectId, ...f.scope.team }, { action: 'read', source: 'ideas', whole: true });
+  const read = { ...f.scope, action: 'read' as const }, resume = { ...f.scope, action: 'resume' as const, planId };
+  const acknowledge = { ...f.scope, action: 'acknowledge' as const, planId };
+  let writes = 0;
+  f.via(async (path, response) => {
+    if (path.endsWith('/cards') && ++writes === 1) throw Error('Dropped reply');
+    return response;
+  });
+  expect((await f.pack().submit({ ...f.create, plan: { id: planId, confirmed: true, digest } })).failure).toBeTruthy();
+  f.own.reopen();
+  const pack = f.pack();
+  const pending = { state: 'pending', planId, titles: cards.map(card => card.title) };
+  expect(await pack.taskTransfer(read)).toEqual(pending);
+  expect(await pack.taskTransfer({ ...read, team: { ...read.team, expectedMemberId: randomUUID() } })).toBeNull();
+  expect(await pack.taskTransfer({ ...read, team: { ...read.team, workspaceId: randomUUID() } })).toBeNull();
+  await expect(pack.taskTransfer(acknowledge)).rejects.toThrow('Reload');
+  await expect(pack.taskTransfer({ ...resume, planId: randomUUID() })).rejects.toThrow('Reload');
+  f.via(async (path, response) => {
+    if (path.endsWith('/project-planning')) f.switchMember(randomUUID());
+    return response;
+  });
+  await expect(pack.taskTransfer(read)).rejects.toThrow('Reload');
+  await expect(pack.taskTransfer(resume)).rejects.toThrow('Reload');
+  f.switchMember();
+  f.via(async (path, response) => path.endsWith('/project-planning')
+    ? Response.json({ ...await response.json(), canPlan: false, canApply: false }) : response);
+  await expect(pack.taskTransfer(read)).rejects.toThrow('Reload');
+  await expect(pack.taskTransfer(resume)).rejects.toThrow('Reload');
+  await expect(pack.cards(read)).rejects.toThrow('Reload');
+  expect(writes).toBe(1);
+  expect(f.titles()).toEqual([cards[0]!.title]);
+  // A team command created before the marker table existed still has its binding and durable progress.
+  f.own.store.db.exec('DROP TABLE task_plan_unseen');
+  f.own.reopen();
+  f.via(async (path, response) => { if (path.endsWith('/cards')) writes++; return response; });
+  expect(await f.pack().taskTransfer(read)).toEqual(pending);
+  const done = await f.pack().taskTransfer(resume);
+  expect(done).toEqual({ state: 'complete', planId, cardIds: f.board().map(card => card.id) });
+  expect(f.before(cards[2]!.title)).toEqual([cards[1]!.title, cards[0]!.title]);
+  f.own.reopen();
+  f.switchMember(randomUUID());
+  await expect(f.pack().taskTransfer(read)).rejects.toThrow('Reload');
+  await expect(f.pack().taskTransfer(acknowledge)).rejects.toThrow('Reload');
+  f.switchMember();
+  expect(await f.pack().taskTransfer(read)).toEqual(done);
+  expect(await f.pack().taskTransfer(resume)).toEqual(done);
+  expect(writes).toBe(cards.length + 1);
+  expect(await f.pack().taskTransfer(acknowledge)).toBeNull();
+  expect(await f.pack().taskTransfer(read)).toBeNull();
+  expect(f.titles()).toEqual(cards.map(card => card.title));
+  expect(f.store.snapshot(projectId).sessions).toEqual([]);
 });
 
 it('recovers the exact team draft including links after a lost order reply and a restart', async () => {

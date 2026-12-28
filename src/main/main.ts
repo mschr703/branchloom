@@ -2805,6 +2805,7 @@ function installIpc(): void {
   bind('removeCardFeedbackPicture', (input: Parameters<StudioAPI['removeCardFeedbackPicture']>[0]) => feedback!.removeCardPicture(input));
   const starterPack = new StarterPack({ store: db, remote: teamRemoteClient, boardChanged: projectId => queueEngine.onBoardChanged(projectId) });
   bind('starterCards', (input: Parameters<StudioAPI['starterCards']>[0]) => starterPack.submit(input));
+  bind('taskTransfer', (input: Parameters<StudioAPI['taskTransfer']>[0]) => starterPack.taskTransfer(input));
   const goals = new ProjectGoals(db, projectId => queueEngine.onBoardChanged(projectId));
   bind('projectGoals', (call: Parameters<StudioAPI['projectGoals']>[0]) => goals.handle(call));
   bind('cardQuestions', (call: Parameters<StudioAPI['cardQuestions']>[0]) => call.team ? handleTeamCardQuestions(db, teamCardQuestions, teamRemoteClient, { ...call, team: call.team }, undefined, scope => teamDecisionsFor(db.db, teamRemoteClient, scope)) : handleCardQuestions(db, call));

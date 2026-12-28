@@ -1198,6 +1198,7 @@ export interface StudioAPI {
   cardFeedback(input: import('./feedback-round').CardFeedbackScope): Promise<import('./feedback-round').CardFeedbackPicture[]>;
   removeCardFeedbackPicture(input: import('./feedback-round').CardFeedbackScope & { pictureId: string }): Promise<import('./feedback-round').CardFeedbackPicture[]>;
   starterCards(input: import('./starter-pack').StarterCardsCall): Promise<import('./starter-pack').StarterCards>;
+  taskTransfer(input: import('./idea-task-plan').TaskTransferRequest): Promise<import('./idea-task-plan').TaskTransfer | null>;
   /** Goals of an own project. Only a click of the person creates their cards, and that starts no agent. */
   projectGoals(call: import('./project-goal').GoalCall): Promise<import('./project-goal').GoalAnswer>;
   /** What the manager wants to know before an agent begins. Only `ask` reaches a model. */

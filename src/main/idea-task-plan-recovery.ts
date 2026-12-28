@@ -1,0 +1,92 @@
+import type { TaskTransfer, TaskTransferRequest } from '../shared/idea-task-plan';
+import { MAX_STARTER_CARDS, STARTER_TITLE, type StarterCards, type StarterScope } from '../shared/starter-pack';
+import { MANUAL_CARD_UNSUPPORTED, MANUAL_COLUMN_REQUIRED } from './manual-card-column';
+import { PLANNING_CHANGED } from './project-planning-store';
+import type { StarterPackParts } from './starter-pack';
+
+const uuid = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
+export const placeOf = ({ projectId, team }: StarterScope) => [projectId, team?.workspaceId ?? '', team?.expectedMemberId ?? ''];
+type Work = { approval?: string; cards: { title: string }[] };
+type Saved = { planId: string; approval: string; receipt: string | null };
+
+/** One unseen transfer per project and membership. Only the existing approval hash is new on disk. */
+export class TaskPlanRecovery {
+  constructor(private readonly parts: StarterPackParts, private readonly work: (place: string[]) => Work | null,
+    private readonly resume: (scope: StarterScope) => Promise<StarterCards>) {
+    parts.store.db.exec('CREATE TABLE IF NOT EXISTS task_plan_unseen (approval TEXT PRIMARY KEY NOT NULL)');
+  }
+
+  private find(scope: StarterScope, receiptId?: string) {
+    const place = placeOf(scope);
+    // An acknowledgement can lose its own reply. Match only that scoped receipt, even if a newer one now waits.
+    if (receiptId) return this.parts.store.db.prepare(`SELECT b.plan_id AS planId, b.approval, r.ids_json AS receipt
+      FROM task_plan_bindings b JOIN task_plan_receipts r ON r.approval=b.approval
+      WHERE b.project_id=? AND b.workspace_id=? AND b.member_id=? AND b.plan_id=?`)
+      .get(...place, receiptId) as Saved | undefined;
+    // A previous app may have left an unfinished team command before unseen receipts existed.
+    const pending = scope.team && this.work(place)?.approval;
+    return this.parts.store.db.prepare(`SELECT b.plan_id AS planId, b.approval, r.ids_json AS receipt
+      FROM task_plan_bindings b LEFT JOIN task_plan_receipts r ON r.approval=b.approval
+      LEFT JOIN task_plan_unseen u ON u.approval=b.approval
+      WHERE b.project_id=? AND b.workspace_id=? AND b.member_id=? AND (u.approval IS NOT NULL OR b.approval=?)`)
+      .get(...place, pending ?? '') as Saved | undefined;
+  }
+
+  /** Called inside the transaction that creates the local cards or saves the first team command. */
+  remember(scope: StarterScope, approval: string) {
+    const current = this.find(scope);
+    if (current && current.approval !== approval) throw Error(PLANNING_CHANGED);
+    this.parts.store.db.prepare('INSERT OR IGNORE INTO task_plan_unseen (approval) VALUES (?)').run(approval);
+  }
+
+  forget(approval: string) {
+    this.parts.store.db.prepare('DELETE FROM task_plan_unseen WHERE approval=?').run(approval);
+  }
+
+  async requireAccess({ projectId, team }: StarterScope) {
+    if (!team) { this.parts.store.project(projectId); return; }
+    // projectPlanning checks the member and session before and after each network request.
+    const current = await this.parts.remote.projectPlanning!({ projectId, workspaceId: team.workspaceId, expectedMemberId: team.expectedMemberId },
+      { action: 'read', source: 'ideas' });
+    if (!current.canPlan || !current.canApply) throw Error(PLANNING_CHANGED);
+  }
+
+  async handle(input: TaskTransferRequest): Promise<TaskTransfer | null> {
+    try {
+      const { action, projectId, team } = input;
+      if (!uuid(projectId) || team !== undefined && (!uuid(team?.workspaceId) || !uuid(team?.expectedMemberId)) ||
+          !['read', 'resume', 'acknowledge'].includes(action) || action !== 'read' && !uuid(input.planId)) throw Error(PLANNING_CHANGED);
+      const scope = { projectId, team };
+      const receiptId = action === 'acknowledge' ? input.planId : undefined;
+      const entry = this.find(scope, receiptId);
+      if (!entry && action === 'read') return null;
+      if (!entry || !uuid(entry.planId) || action !== 'read' && input.planId !== entry.planId) throw Error(PLANNING_CHANGED);
+      const { planId, approval } = entry;
+      await this.requireAccess(scope);
+      let current = this.find(scope, receiptId);
+      if (current?.approval !== approval) throw Error(PLANNING_CHANGED);
+      let failure: string | undefined;
+      if (action === 'resume' && !current.receipt) {
+        if (!team || this.work(placeOf(scope))?.approval !== approval) throw Error(PLANNING_CHANGED);
+        // No await between checking the original command and claiming it in StarterPack.
+        const result = await this.resume(scope);
+        if (result.failure === MANUAL_CARD_UNSUPPORTED || result.failure === MANUAL_COLUMN_REQUIRED) failure = result.failure;
+        await this.requireAccess(scope);
+        current = this.find(scope);
+        if (current?.approval !== approval) throw Error(PLANNING_CHANGED);
+      }
+      if (current.receipt) {
+        const cardIds: unknown = JSON.parse(current.receipt);
+        if (!Array.isArray(cardIds) || !cardIds.length || cardIds.length > MAX_STARTER_CARDS ||
+            !cardIds.every(uuid) || new Set(cardIds).size !== cardIds.length) throw Error(PLANNING_CHANGED);
+        if (action === 'acknowledge') { this.forget(approval); return null; }
+        return { state: 'complete', planId, cardIds };
+      }
+      const left = this.work(placeOf(scope));
+      if (action === 'acknowledge' || !team || left?.approval !== approval || !left.cards.length ||
+          left.cards.length > MAX_STARTER_CARDS || left.cards.some(card => typeof card.title !== 'string' || card.title.length > STARTER_TITLE))
+        throw Error(PLANNING_CHANGED);
+      return { state: 'pending', planId, titles: left.cards.map(card => card.title), ...(failure && { failure }) };
+    } catch { throw Error(PLANNING_CHANGED); }
+  }
+}

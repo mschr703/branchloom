@@ -953,6 +953,7 @@ const studio: StudioAPI = {
   cardFeedback: (input) => invoke('cardFeedback', input),
   removeCardFeedbackPicture: (input) => invoke('removeCardFeedbackPicture', input),
   starterCards: (input) => invoke('starterCards', input),
+  taskTransfer: (input) => invoke('taskTransfer', input),
   projectGoals: (call) => invoke('projectGoals', call),
   cardQuestions: (call) => invoke('cardQuestions', call),
   onStudioImportsChanged: (callback) => {

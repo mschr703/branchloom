@@ -47,6 +47,7 @@ const labels = {
   approve: line('Ausgewählte Aufgaben mit ihren Abhängigkeiten als neue Karten anlegen?', 'Create new cards for the selected tasks with their dependencies?',
     'Créer des cartes pour les tâches retenues avec leurs dépendances ?', '为选定任务及其依赖项创建新卡片？', 'Создать карточки для выбранных задач со связями?'),
   done: line('Karten angelegt', 'Cards created', 'Cartes créées', '已创建卡片', 'Карточки созданы'),
+  previous: line('Letzte Übernahme ins Kanban', 'Last transfer to Kanban', 'Dernier transfert vers le Kanban', '上次转入看板', 'Последний перенос на канбан'),
   team: line('Nur die ausgewählten Karten werden im Team sichtbar. Das Gespräch bleibt privat.', 'Only the selected cards will be shared. The conversation stays private.',
     'Seules les cartes choisies seront partagées. La conversation reste privée.', '仅共享选定的卡片。对话保持私密。', 'Команда увидит только выбранные карточки. Переписка останется личной.'),
   invalid: line('Jede Aufgabe braucht einen eigenen Titel, ein Ergebnis und einen Test.', 'Each task needs a unique title, an outcome and a test.',

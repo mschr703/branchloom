@@ -2,6 +2,8 @@ import { cardPriority } from '../shared/card-metadata';
 import type { PlanningInventory } from '../shared/project-planning';
 import { projectPlanningData, PLANNING_CHANGED } from './project-planning-store';
 import { projectPauseRequested } from './project-pause';
+import { placeOf, TaskPlanRecovery } from './idea-task-plan-recovery';
+import type { TaskTransferRequest } from '../shared/idea-task-plan';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { createHash, randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
@@ -27,7 +29,6 @@ const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const shown = (cards: Work['cards']): StarterCards['cards'] => cards.map(({ key, title, cardId }) => ({ key, title, cardId: cardId ?? null }));
 
 type Create = Extract<StarterCardsCall, { action: 'create' }>;
-const placeOf = ({ projectId, team }: StarterScope) => [projectId, team?.workspaceId ?? '', team?.expectedMemberId ?? ''];
 const approvalOf = ({ projectId, team, columnId, cards, plan, ordered }: Create) => {
   if (plan === undefined) return;
   if (!plan || plan.confirmed !== true || typeof plan.id !== 'string' || !UUID.test(plan.id) ||
@@ -46,6 +47,7 @@ const holdsWork = (path: string): Promise<boolean> => readdir(path).then(names =
 /** The first cards of a project. Only a click of the person gets here, and no agent starts by it. */
 export class StarterPack {
   private readonly creating = new Set<string>();
+  private readonly transfers: TaskPlanRecovery;
 
   constructor(private readonly parts: StarterPackParts) {
     // Only cards on their way to a team server need this. On this device all of them are created at once or none.
@@ -58,6 +60,12 @@ export class StarterPack {
       project_id TEXT NOT NULL, workspace_id TEXT NOT NULL, member_id TEXT NOT NULL, plan_id TEXT NOT NULL, approval TEXT NOT NULL,
       PRIMARY KEY (project_id, workspace_id, member_id, plan_id)
     )`);
+    this.transfers = new TaskPlanRecovery(parts, place => this.work(place),
+      scope => this.cards({ ...scope, action: 'create', columnId: '', cards: [], ordered: true }));
+  }
+
+  taskTransfer(input: TaskTransferRequest) {
+    return this.transfers.handle(input);
   }
 
   /** Only a known rejection before any effect lets the dialog edit a new approval. */
@@ -97,6 +105,7 @@ export class StarterPack {
     if (approval && call.action === 'create') {
       const receipt = this.receiptIds(approval);
       if (typeof receipt === 'string') {
+        await this.transfers.requireAccess(call);
         const ids = JSON.parse(receipt) as string[];
         // Earlier receipts only know the hash. An exact replay supplies their original identity.
         this.bind(call, approval, true);
@@ -111,9 +120,16 @@ export class StarterPack {
     if (this.creating.has(key)) throw new Error('Die Karten werden gerade angelegt.');
     const left = this.work(place);
     if (call.action !== 'create') {
+      if (left?.approval) {
+        await this.transfers.requireAccess(call);
+        if (this.creating.has(key) || this.work(place)?.approval !== left.approval) throw Error(PLANNING_CHANGED);
+      }
       if (call.action === 'read') return { cards: left ? shown(left.cards) : [] };
       if (call.action !== 'drop') throw Error(PLANNING_CHANGED);
-      this.save(place, null);
+      this.parts.store.db.transaction(() => {
+        if (left?.approval) this.transfers.forget(left.approval);
+        this.save(place, null);
+      }).immediate();
       return { cards: [] };
     }
     // A retry can only resume the exact confirmed plan. The recovery dialog explicitly resumes with no new cards.
@@ -129,6 +145,7 @@ export class StarterPack {
       }
       this.parts.store.db.transaction(() => {
         if (approval) this.bind(call, approval, !!left);
+        if (work.approval) this.transfers.remember(call, work.approval);
         this.save(place, work);
       }).immediate();
       return await this.createInCloud(projectId, team, place, work);
@@ -168,7 +185,10 @@ export class StarterPack {
       requireManualColumn(store, projectId, columnId);
       if (approval) checkDestination(projectPlanningData(store, projectId, { action: 'read', source: 'ideas', whole: true }), columnId, plan!.digest);
       const checked = this.checked(cards, false, !!approval);
-      if (approval) this.bind(call, approval);
+      if (approval) {
+        this.bind(call, approval);
+        this.transfers.remember(call, approval);
+      }
       const result = checked.map(({ key, title, description, after, priority }) => {
         const { id: cardId } = store.createCard({ projectId, columnId, title, description, priority });
         ids.set(key, cardId);
