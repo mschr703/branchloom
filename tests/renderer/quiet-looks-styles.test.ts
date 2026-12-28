@@ -79,8 +79,8 @@ it('leaves the bar of a window to the one rule that spares its round corners', (
 });
 
 it('leaves no white square where the two bars of the board meet', () => {
-  const rules = readFileSync('src/renderer/signals.css', 'utf8');
-  expect(rules).toMatch(/\.board-scroll::-webkit-scrollbar-corner \{ background: transparent; \}/);
+  const rules = readFileSync('src/renderer/scrollbars.css', 'utf8');
+  expect(rules).toMatch(/::-webkit-scrollbar-corner \{ background: transparent; \}/);
 });
 
 it('writes the choices of a column as plainly as every other field, only their names are strong', () => {

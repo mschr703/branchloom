@@ -58,7 +58,6 @@
 .queue-summary[data-state='running'] p { color: var(--text); font-variant-numeric: tabular-nums; }
 .queue-summary button { flex: none; }
 
-@media (max-width: 1180px) { .board-header-tools .queue-switch:not([data-state='running'], [data-state='paused']) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
 @media (max-width: 560px) {
   .queue-switch-dialog > form { padding: 16px 16px 0; }
   .queue-switch-dialog > form > footer { margin: 0 -16px; padding: 12px 16px; }

@@ -1,0 +1,36 @@
+/* Keep the content width steady when a list gains its first overflowing item. */
+:is(.board-column .column-body, .planner-table-view, .team-planner-table, .project-chat-feed, .team-discussion-messages) {
+  scrollbar-gutter: stable;
+}
+@media (min-width: 601px) {
+  .side-nav { scrollbar-gutter: stable; }
+}
+
+@supports selector(::-webkit-scrollbar) {
+  /* Chromium ignores thumb styling when a component sets either standard property.
+     Retain those fallbacks elsewhere and the intentionally hidden bar of the narrow sketch rail.
+     Native dialogs already use auto. */
+  :root[data-theme], :root[data-theme] :not(dialog, .sketch-shortcuts) {
+    scrollbar-width: auto !important;
+    scrollbar-color: auto !important;
+  }
+
+  /* Let the system size and paint its own controls for touch and contrast preferences. */
+  @media (pointer: fine) and (forced-colors: none) and (prefers-contrast: no-preference) {
+    ::-webkit-scrollbar { width: 12px; height: 12px; }
+    ::-webkit-scrollbar-button { display: none; }
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+    /* A slim mark within a full-width draggable track, on both axes. */
+    ::-webkit-scrollbar-thumb {
+      min-width: 32px; min-height: 32px; border: 3px solid transparent; border-radius: 8px;
+      background: color-mix(in srgb, var(--muted) 80%, transparent) padding-box;
+    }
+    ::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
+    ::-webkit-scrollbar-thumb:active { background-color: var(--text); }
+
+    /* Leave the rounded edges of floating panels clear. */
+    :is(.dialog, dialog, .ideas-side, .idea-turns, .notification-panel, .manager-watch, .goals-panel)::-webkit-scrollbar-track {
+      margin-block: 14px;
+    }
+  }
+}

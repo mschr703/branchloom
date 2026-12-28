@@ -1,31 +1,27 @@
 /* The page of the settings. Every subject lies on its own surface with its symbol in the margin,
    so that a glance finds the subject and the lines inside it belong together. */
-.app-settings-page { max-width: 1180px; padding-block: 22px; }
+.app-settings-page { container: settings-page / inline-size; max-width: 1180px; padding-block: 22px; }
 .app-settings-page > .view-header h2 { font-size: 24px; line-height: 1.2; }
 .app-settings-page > .view-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 40px; margin-bottom: 26px; }
 .app-settings-page > .view-header .settings-search { flex: 0 1 420px; margin: 0; }
-.app-settings-layout { grid-template-columns: 212px minmax(0, 1fr); gap: 44px; }
+.app-settings-layout { grid-template-columns: 236px minmax(0, 1fr); gap: 20px; }
 .app-settings-content { max-width: 820px; }
 
 .app-settings-side { top: 12px; max-height: calc(100vh - 76px); }
-.app-settings-navigation { position: relative; gap: 2px; }
+@container settings-page (width > 650px) {
+  .app-settings-side { padding: 4px 10px 6px 8px; scroll-padding-block: 8px; scrollbar-gutter: stable; }
+}
+.app-settings-navigation { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .app-settings-group { padding: 0 12px 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
-button + .app-settings-group { margin-top: 16px; }
+button + .app-settings-group { margin-top: 22px; }
 /* What belongs to the app itself needs no name of its own, a line is enough. */
 button + .app-settings-group:last-of-type { height: 0; margin: 12px; padding: 0; overflow: hidden; border-top: 1px solid var(--border); }
-.app-settings-side button { min-height: 36px; padding: 6px 12px; }
+.app-settings-side button { min-height: 36px; padding: 6px 12px; overflow-wrap: anywhere; }
+.app-settings-side button:focus-visible { outline-offset: 2px; }
 .app-settings-navigation button, .app-settings-side .app-settings-account { display: flex; align-items: center; gap: 11px; line-height: 1.25; }
 .app-settings-side svg { flex: none; color: var(--muted); }
 .app-settings-navigation button[aria-selected='true'] svg { color: var(--text); }
 .app-settings-side .app-settings-account { margin-top: 2px; }
-
-/* One marker for the whole list. It slides to the section that was opened. */
-.app-settings-navigation button[aria-selected='true'] { anchor-name: --settings-here; background: transparent; }
-.app-settings-navigation::before {
-  position: absolute; z-index: -1; position-anchor: --settings-here; inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
-  border-radius: 7px; background: color-mix(in srgb, var(--text) 9%, transparent); content: '';
-}
-.app-settings-navigation { isolation: isolate; }
 
 .app-settings-panel-heading { padding: 0 0 18px; border-bottom: 0; }
 .app-settings-panel-heading h3 { font-size: 20px; line-height: 1.25; }
@@ -73,7 +69,6 @@ button + .app-settings-group:last-of-type { height: 0; margin: 12px; padding: 0;
 .app-info-place { color: var(--muted); font-size: 14px; text-align: right; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .app-settings-navigation::before { transition: inset 200ms cubic-bezier(.2, 0, 0, 1); }
   .app-settings-content > .app-settings-panel:not([hidden]) { animation: settings-section-enter 180ms cubic-bezier(.2, 0, 0, 1); }
 }
 @keyframes settings-section-enter { from { opacity: 0; transform: translateY(5px); } }
@@ -81,7 +76,7 @@ button + .app-settings-group:last-of-type { height: 0; margin: 12px; padding: 0;
 /* A low window shows the whole list too, only closer together. */
 @media (max-height: 880px) {
   .app-settings-side button { min-height: 32px; padding-block: 4px; }
-  button + .app-settings-group { margin-top: 10px; }
+  button + .app-settings-group { margin-top: 16px; }
 }
 @media (max-height: 820px) {
   .app-settings-page { padding-top: 16px; }
@@ -89,11 +84,14 @@ button + .app-settings-group:last-of-type { height: 0; margin: 12px; padding: 0;
   .app-settings-navigation { gap: 1px; }
   .app-settings-side button { min-height: 30px; padding-block: 3px; }
 }
-@media (max-width: 700px) {
+@container settings-page (max-width: 650px) {
   .app-settings-page > .view-header { margin-bottom: 18px; }
   .app-settings-page > .view-header .settings-search { flex: 1 1 100%; }
   .app-settings-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-  .app-settings-side { padding-bottom: 0; }
+  .app-settings-side { display: flex; gap: 10px; position: static; max-height: none; overflow: visible; }
+  .app-settings-navigation { display: none; }
+  .app-settings-jump { display: block; flex: 1; min-width: 0; min-height: 44px; font: inherit; font-size: 14px; }
+  .app-settings-side .app-settings-account { width: auto; min-height: 44px; margin: 0; }
   /* The margin of the symbol would take the room the text needs. */
   .app-settings-content :is(.setting-group, .theme-settings, .board-size-settings, .agent-browser-settings, .team-board-share, .speech-models, .voice-key,
     .voice-send, .voice-try, .shortcut-settings > section, .app-settings-panel > .app-language-settings, .voice-language) { padding-inline: 16px; }
@@ -101,4 +99,5 @@ button + .app-settings-group:last-of-type { height: 0; margin: 12px; padding: 0;
 }
 @media (forced-colors: active) {
   .app-settings-navigation button[aria-selected='true'] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .app-settings-navigation button:focus-visible { outline: 2px dashed ButtonText; outline-offset: 2px; }
 }

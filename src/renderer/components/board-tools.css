@@ -1,6 +1,24 @@
-:root[data-theme] .board-page .board-project-masthead { flex-wrap: wrap; column-gap: 12px; row-gap: 6px; }
+:root[data-theme] .board-page .board-project-masthead {
+  container: board-actions / inline-size; flex-wrap: wrap; column-gap: 12px; row-gap: 6px;
+}
 :root[data-theme] .board-page .board-project-identity { flex: 1 1 150px; }
-:root[data-theme] .board-project-masthead .board-header-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+:root[data-theme] .board-page .board-project-masthead .board-header-tools {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%;
+}
+/* The pause and prompt buttons also live outside the board. Only the board shares this row. */
+.board-header-tools :is(.queue-switch, .project-pause-button) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-width: 36px; min-height: 34px; padding: 5px 9px;
+  font-size: 13px; font-weight: 450; line-height: 18px; white-space: nowrap;
+}
+.board-header-tools :is(.queue-switch, .project-pause-button) > svg { flex: none; width: 16px; height: 16px; }
+/* The open chat can leave only part of the window for these controls. Keep the
+   accessible names, the running count and the paused state when space runs out. */
+@container board-actions (max-width: 570px) {
+  .board-header-tools :is(.queue-switch[data-state='off'], .project-pause-button) > span {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+}
 :root[data-theme] .board-project-masthead .board-more-tools > summary { min-width: 34px; padding-inline: 8px; justify-content: center; }
 .board-more-tools > summary > svg { flex: none; }
 :root[data-theme] .board-project-masthead .board-more-tools-content { width: min(250px, calc(100vw - 32px)); }
@@ -24,4 +42,7 @@
   :root[data-theme] .board-page .board-project-masthead .board-more-tools-content { right: 0; max-width: 100%; }
   :root[data-theme] .board-page .board-filters .board-active-filters { grid-column: 1 / -1; }
   :root[data-theme] .board-project-masthead .board-more-tools > summary { min-height: 40px; }
+}
+@media (max-width: 760px), (pointer: coarse) {
+  :root[data-theme] .board-header-tools :is(.queue-switch, .project-pause-button) { min-width: 40px; min-height: 40px; }
 }

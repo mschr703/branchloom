@@ -57,11 +57,3 @@ button + .app-settings-group { margin-top: 14px; }
 .app-settings-panel > .team-board-share { margin-top: 0; padding-top: 16px; border-top: 0; }
 .app-settings-panel > .secondary-button { margin-top: 18px; }
 .app-settings-update-note { margin: 17px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
-
-@media (max-width: 700px) {
-  .app-settings-layout { grid-template-columns: minmax(0, 1fr); gap: 18px; }
-  .app-settings-side { display: flex; gap: 10px; position: static; max-height: none; overflow: visible; }
-  .app-settings-navigation { display: none; }
-  .app-settings-jump { display: block; flex: 1; min-width: 0; min-height: 44px; font: inherit; font-size: 14px; }
-  .app-settings-side .app-settings-account { width: auto; min-height: 44px; margin: 0; }
-}

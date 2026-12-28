@@ -8,7 +8,7 @@ import { installQuestions } from './questions';
 import { ViewBoundary } from './components/ViewBoundary';
 import '@fontsource-variable/ibm-plex-sans/wght.css';
 import './styles.css';
-import './dialog-scroll.css';
+import './scrollbars.css';
 import './navigation.css';
 import './entry-motion.css';
 
