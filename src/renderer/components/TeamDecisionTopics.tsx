@@ -1,0 +1,103 @@
+import { useId, useState } from 'react';
+import { CHOICE_LIMIT, QUESTION_LIMIT, TOPIC_LIMIT, ruleForTopic, topicKey,
+  type DecisionQuestion, type DecisionRule, type DecisionTopicChange, type DecisionTopics } from '../../shared/team-decision-topics';
+import type { TeamProjectMember } from '../../main/team-remote-client';
+import { decisionRowText } from './decision-row-language';
+
+type Person = Pick<TeamProjectMember, 'id' | 'displayName' | 'role' | 'roleRevision' | 'canEditDraft'>;
+type Send = (change: DecisionTopicChange) => Promise<boolean>;
+interface Props { topics: DecisionTopics; members: Person[]; memberId: string; lead: boolean; busy: boolean; send: Send }
+const clean = (text: string) => text.trim().replace(/\s+/gu, ' ');
+
+function Assignment({ members, previous, close, busy, send }: Pick<Props, 'members' | 'busy' | 'send'> & { previous?: DecisionRule; close: () => void }) {
+  const t = decisionRowText.useText(), [topic, setTopic] = useState(previous?.topic ?? '');
+  const [picked, setPicked] = useState(() => members.filter(m => previous?.members.includes(m.id)));
+  const valid = picked.length > 0 && picked.every(p => members.some(m => m.id === p.id && m.roleRevision === p.roleRevision));
+  return <form className="own-decision" onSubmit={async event => {
+    event.preventDefault();
+    if (valid && !busy && await send({ kind: 'assign', topic: clean(topic), previous: previous?.id ?? null,
+      members: picked.map(({ id, roleRevision }) => ({ id, roleRevision })) })) close();
+  }}>
+    <label>{t('Thema')} <span>{t('Leer lassen für den Projektstandard.')}</span>
+      <input maxLength={TOPIC_LIMIT} value={topic} readOnly={!!previous} onChange={event => setTopic(event.target.value)} /></label>
+    <fieldset disabled={busy}><legend>{t('Eine oder zwei Personen auswählen. Eine Entscheidung reicht.')}</legend>
+      {members.map(person => {
+        const checked = picked.some(p => p.id === person.id);
+        return <label key={person.id}><input type="checkbox" checked={checked} disabled={!checked && picked.length >= 2}
+          onChange={() => setPicked(checked ? picked.filter(p => p.id !== person.id) : [...picked, person])} /><bdi>{person.displayName}</bdi></label>;
+      })}
+    </fieldset>
+    <div><p>{t('Planübernahmen brauchen weiterhin die Freigabe der Projektleitung.')}</p>
+      <button type="button" className="text-button" disabled={busy} onClick={close}>{t('Abbrechen')}</button>
+      <button type="submit" className="secondary-button" disabled={busy || !valid}>{t('Zuständigkeit speichern')}</button></div>
+  </form>;
+}
+
+const names = (rule: DecisionRule | undefined, members: Person[]) => members.filter(m => rule?.members.includes(m.id)).map(m => m.displayName).join(' · ');
+
+function Question({ topics, members, previous, close, busy, send }: Pick<Props, 'topics' | 'members' | 'busy' | 'send'> & { previous?: DecisionQuestion; close: () => void }) {
+  const t = decisionRowText.useText(), list = useId(), [topic, setTopic] = useState(previous?.topic ?? '');
+  const [question, setQuestion] = useState(previous?.question ?? ''), [first, setFirst] = useState(previous?.options[0] ?? ''), [second, setSecond] = useState(previous?.options[1] ?? '');
+  const rule = ruleForTopic(topics.rules, topic), who = names(rule, members);
+  const ready = !!who && clean(topic) && clean(question) && clean(first) && clean(second) && topicKey(first) !== topicKey(second);
+  return <form className="own-decision" onSubmit={async event => {
+    event.preventDefault();
+    if (ready && rule && !busy && await send({ kind: 'ask', topic: clean(topic), question: clean(question), rule: rule.id, options: [clean(first), clean(second)],
+      previous: previous ? { id: previous.id, decision: previous.decision } : null })) close();
+  }}>
+    <label>{t('Thema')}<input autoFocus={!previous} list={list} readOnly={!!previous} maxLength={TOPIC_LIMIT} value={topic} onChange={event => setTopic(event.target.value)} /></label>
+    <datalist id={list}>{topics.rules.map(item => item.topic && <option key={item.id} value={item.topic} />)}</datalist>
+    <p>{who ? t.rich('Zuständig · {0}. Eine Entscheidung reicht.', <bdi>{who}</bdi>) : t('Bitte zuerst die Zuständigkeit klären.')}</p>
+    <label>{t('Frage')}<input autoFocus={!!previous} maxLength={QUESTION_LIMIT} value={question} onChange={event => setQuestion(event.target.value)} /></label>
+    <label>{t('Option A')}<input maxLength={CHOICE_LIMIT} value={first} onChange={event => setFirst(event.target.value)} /></label>
+    <label>{t('Option B')}<input maxLength={CHOICE_LIMIT} value={second} onChange={event => setSecond(event.target.value)} /></label>
+    <div><p>{previous?.decision || previous?.replaces ? t('Der bisherige Beschluss gilt bis zur neuen Entscheidung.') : t('Alle im Projekt sehen Frage und Optionen.')}</p>
+      <button type="button" className="text-button" disabled={busy} onClick={close}>{t('Abbrechen')}</button>
+      <button type="submit" className="secondary-button" disabled={busy || !ready}>{previous ? t('Erneut vorlegen') : t('Frage vorlegen')}</button></div>
+  </form>;
+}
+
+function Pending({ item, topics, members, memberId, send, busy, lead, revise }: Props & { item: DecisionQuestion; revise: () => void }) {
+  const t = decisionRowText.useText(), [choice, setChoice] = useState<0 | 1>(), group = useId();
+  const rule = ruleForTopic(topics.rules, item.topic), active = rule?.id === item.rule ? rule : undefined;
+  const who = names(active, members), canAnswer = active?.members.includes(memberId) && members.some(m => m.id === memberId);
+  return <form className="own-decision decision-question" onSubmit={event => {
+    event.preventDefault();
+    if (canAnswer && !busy && choice !== undefined) void send({ kind: 'answer', id: item.id, option: choice });
+  }}>
+    <strong><bdi>{item.topic}</bdi> · <bdi>{item.question}</bdi></strong>
+    <p>{who ? t.rich('Zuständig · {0}. Eine Entscheidung reicht.', <bdi>{who}</bdi>) : t('Bitte zuerst die Zuständigkeit klären.')}</p>
+    {canAnswer ? <fieldset disabled={busy}><legend>{t('Option wählen')}</legend>
+      {([0, 1] as const).map(index => <label key={index}><input type="radio" name={group}
+        checked={choice === index} onChange={() => setChoice(index)} /><bdi>{item.options[index]}</bdi></label>)}
+    </fieldset> : <p><bdi>{item.options[0]}</bdi> · <bdi>{item.options[1]}</bdi></p>}
+    <div>{canAnswer && <p>{t('Planübernahmen brauchen weiterhin die Freigabe der Projektleitung.')}</p>}
+      {lead && <button type="button" className="text-button" disabled={busy} onClick={revise}>{t('Frage ändern')}</button>}
+      {canAnswer && <button type="submit" className="secondary-button" disabled={busy || choice === undefined}>{t('Verbindlich entscheiden')}</button>}</div>
+  </form>;
+}
+
+export function TeamDecisionTopics(props: Props & { revision?: DecisionQuestion; closeRevision: () => void }) {
+  const t = decisionRowText.useText(), { topics, lead, busy, send, revision, closeRevision } = props;
+  const members = props.members.filter(m => m.canEditDraft && m.role !== 'viewer');
+  const [editing, edit] = useState<{ kind: 'assign'; prior?: DecisionRule } | { kind: 'ask'; prior?: DecisionQuestion }>();
+  const close = () => { edit(undefined); closeRevision(); };
+  const drafting = revision ? { kind: 'ask' as const, prior: revision } : editing;
+  const canManage = lead && members.some(m => m.id === props.memberId && (m.role === 'owner' || m.role === 'admin'));
+  return <>
+    {canManage && !drafting && <>
+      <details><summary>{t('Zuständigkeiten')}</summary>
+        <ul>{topics.rules.map(rule => <li key={rule.id}><div><bdi>{rule.topic || t('Projektstandard')}</bdi>
+          <small><bdi>{names(rule, members) || t('Bitte zuerst die Zuständigkeit klären.')}</bdi></small></div>
+          <button type="button" className="text-button" disabled={busy} onClick={() => edit({ kind: 'assign', prior: rule })}>{t('Ändern')}</button></li>)}</ul>
+        <button type="button" className="text-button" disabled={busy} onClick={() => edit({ kind: 'assign' })}>{t('Zuständigkeit festlegen')}</button>
+      </details>
+      {!!topics.rules.length && <button type="button" className="text-button" disabled={busy} onClick={() => edit({ kind: 'ask' })}>{t('Frage vorlegen')}</button>}
+    </>}
+    {canManage && drafting && <div>{drafting.kind === 'assign'
+      ? <Assignment members={members} previous={drafting.prior} close={close} busy={busy} send={send} />
+      : <Question key={drafting.prior?.id} topics={topics} members={members} previous={drafting.prior} close={close} busy={busy} send={send} />}</div>}
+    {topics.questions.map(item => !item.decision && <Pending key={item.id} {...props} members={members} item={item}
+      lead={canManage && !drafting} revise={() => edit({ kind: 'ask', prior: item })} />)}
+  </>;
+}

@@ -753,7 +753,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
       <TeamPlanBundleInbox {...scoped} board={board} canDecide={selectedProject.canAcceptPlan} focusRequestId={requestId} onOpenNode={openNode} />
       {owner && memberId && <TeamDecisionDrafts scope={{ workspaceId, projectId, memberId }} />}
       {owner && memberId && <RuleSuggestions projectId={projectId} team={{ workspaceId, projectId, memberId }} />}
-      {memberId && <TeamDecisionList scope={{ workspaceId, projectId, memberId }} canDecide={admin && !archived} />}
+      {memberId && <TeamDecisionList key={JSON.stringify([workspaceId, projectId, memberId])} scope={{ workspaceId, projectId, memberId }} canDecide={admin && !archived} members={archived ? undefined : members ?? undefined} />}
     </>}</DecisionParts>
   </div>;
 

@@ -2,7 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Handshake } from 'lucide-react';
 import { DECISION_TEXT } from '../../shared/decisions';
 import { plain } from '../../shared/telling-words';
-import { TEAM_DECISION_REASON, type DecideForTeam, type DecisionPost, type TeamDecision, type TeamDecisionDraft, type TeamDecisionList as Decided, type TeamDecisions, type TeamDecisionScope } from '../../shared/team-decision';
+import { TEAM_DECISION_REASON, type DecideForTeam, type DecisionPost, type TeamDecision, type TeamDecisionDraft, type TeamDecisions, type TeamDecisionScope } from '../../shared/team-decision';
+import type { DecisionQuestion } from '../../shared/team-decision-topics';
+import type { TeamProjectMember } from '../../main/team-remote-client';
+import { TeamDecisionTopics } from './TeamDecisionTopics';
+import { useDecisionPart } from './DecisionParts';
 import { useVisibleInboxRefresh } from '../inbox-refresh';
 import { DECISIONS_CHANGED } from './DecisionDrafts';
 import { decisionRowText } from './decision-row-language';
@@ -42,14 +46,22 @@ function Said({ by, words }: { by: string; words: string }) {
   return decisionRowText.useText().rich('{0} im Team-Chat: {1}', <bdi>{by}</bdi>, <q><bdi>{words}</bdi></q>);
 }
 
-/** What the whole team decided in this project. Everybody in it reads it, owner and admins decide. */
-export function TeamDecisionList({ scope, canDecide }: { scope: TeamDecisionScope; canDecide: boolean }) {
+/** Project leads record general decisions. A named member may answer a particular question. */
+export function TeamDecisionList({ scope, canDecide, members }: {
+  scope: TeamDecisionScope; canDecide: boolean; members?: Pick<TeamProjectMember, 'id' | 'displayName' | 'role' | 'roleRevision' | 'canEditDraft'>[];
+}) {
   const t = decisionRowText.useText(), own = useOwnDecision(JSON.stringify(same(scope)));
-  const [known, setKnown] = useState<Decided>(), [all, setAll] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState<{ by: DecideForTeam['action']; text: string }>();
+  const [known, setKnown] = useState<TeamDecisions>(), [all, setAll] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState<{ by: DecideForTeam['action']; text: string }>();
+  const [revision, setRevision] = useState<DecisionQuestion>(), [outcome, setOutcome] = useState<TeamDecisions['outcome']>();
+  const [unavailable, setUnavailable] = useState(false);
+  const pending = known?.topics?.questions.some(item => !item.decision);
+  useDecisionPart(pending || !known && unavailable ? 'open' : !known && typeof window.studio?.teamDecisions === 'function' ? 'loading' : 'quiet');
   const latest = useRef(0);
   async function look() {
     const turn = ++latest.current, found = await read(scope)?.catch(() => null);
-    if (found && turn === latest.current) setKnown(found);
+    if (turn !== latest.current) return;
+    setUnavailable(found === null);
+    if (found) setKnown(found);
   }
   useEffect(() => {
     const again = () => void look();
@@ -59,32 +71,48 @@ export function TeamDecisionList({ scope, canDecide }: { scope: TeamDecisionScop
   }, same(scope));
   useVisibleInboxRefresh(() => { if (!busy) void look(); });
   async function tell(input: DecideForTeam) {
-    setBusy(true); setError(undefined);
-    try { await decide(input); return true; } catch (reason) { setError({ by: input.action, text: t.message(reason) }); return false; }
+    setBusy(true); setError(undefined); setOutcome(undefined);
+    try {
+      const next = await decide(input);
+      if (input.action === 'topic') { setKnown(next); setOutcome(next.outcome); }
+      return true;
+    } catch (reason) { setError({ by: input.action, text: input.action === 'topic' ? t('Prüfe die aktuelle Frage und die Zuständigkeit vor einem neuen Versuch.') : t.message(reason) }); return false; }
     finally { setBusy(false); window.dispatchEvent(new Event(DECISIONS_CHANGED)); }
   }
-  if (!known || !canDecide && !known.current.length && !known.replaced.length) return null;
+  if (!known) return unavailable ? <section className="decision-finished team-decisions" aria-label={t('Entscheidungen des Teams')}>
+    <p role="alert">{t('Die Teamentscheidungen konnten nicht geladen werden.')}</p>
+    <button type="button" className="text-button" onClick={() => { setUnavailable(false); void look(); }}>{t('Erneut laden')}</button>
+  </section> : null;
+  if (!canDecide && !pending && !known.current.length && !known.replaced.length) return null;
   const { current, replaced } = known, shown = all ? current : current.slice(0, 3), who = ({ by, byId }: TeamDecision) => byId === scope.memberId ? t('Du') : <bdi>{by}</bdi>;
+  const bound = (id: string) => known.topics?.bound.includes(id);
+  const revise = (id: string) => {
+    const item = known.topics?.questions.find(question => question.decision === id);
+    return item && members && <button type="button" className="text-button" disabled={busy || !!revision} onClick={() => setRevision(item)}>{t('Erneut vorlegen')}</button>;
+  };
   const effect = t('Der Manager fragt dann nicht noch einmal, und passende Karten bekommen sie beim Start mit.');
   return <section className="decision-finished own-decisions team-decisions" aria-label={t('Entscheidungen des Teams')}>
     <header><h3 data-glide>{t('Entscheidungen des Teams')}</h3>
       {canDecide && !own.open && <button type="button" className="secondary-button" onClick={() => { setError(undefined); own.start(); }}>{t('Entscheidung festhalten')}</button>}</header>
-    {own.open && canDecide ? <DecisionForm place={JSON.stringify(same(scope))} known={current} longest={TEAM_DECISION_REASON} error={error?.by === 'keep' ? error.text : undefined} onClose={saved => { setError(undefined); own.close(saved); }}
+    {own.open && canDecide ? <DecisionForm place={JSON.stringify(same(scope))} known={current.filter(item => !bound(item.id))} longest={TEAM_DECISION_REASON} error={error?.by === 'keep' ? error.text : undefined} onClose={saved => { setError(undefined); own.close(saved); }}
       hint={`${t('Steht danach für alle im Team-Chat.')} ${effect}`} save={decision => tell({ ...scope, action: 'keep', ...decision })} /> : null}
     {own.saved && <p className="sr-only" role="status">{t('Festgehalten: {0}', own.saved)}</p>}
     {error && error.by !== 'keep' && <p className="inline-error" role="alert">{error.text}</p>}
-    {!current.length && !replaced.length && !own.open && !own.saved && <p>{effect}</p>}
+    {outcome && current.some(item => item.id === outcome.id) && <p role="status">{t('Entschieden')} · <bdi>{outcome.by}</bdi> · <bdi>{outcome.what}</bdi></p>}
+    {!pending && !current.length && !replaced.length && !own.open && !own.saved && <p>{effect}</p>}
+    {known.topics && <TeamDecisionTopics topics={known.topics} members={members ?? []} memberId={scope.memberId} lead={canDecide} busy={busy}
+      revision={revision} closeRevision={() => setRevision(undefined)} send={change => tell({ ...scope, action: 'topic', change })} />}
     {current.length > 0 && <ul>{shown.map(item => <li data-glide key={item.id}>
       <Handshake className="decision-icon" size={17} aria-hidden="true" />
       <div><strong><bdi>{item.what}</bdi></strong>
         {item.why ? <p><bdi>{item.why}</bdi></p> : item.said && <p><Said {...item.said} /></p>}
         <small>{who(item)} · <time dateTime={item.at}>{t.date(item.at, { dateStyle: 'medium' })}</time></small></div>
-      {canDecide && <button type="button" className="text-button" disabled={busy} onClick={() => void tell({ ...scope, action: 'withdraw', id: item.id })}>{t('Gilt nicht mehr')}</button>}
+      {canDecide && (bound(item.id) ? revise(item.id) : <button type="button" className="text-button" disabled={busy} onClick={() => void tell({ ...scope, action: 'withdraw', id: item.id })}>{t('Gilt nicht mehr')}</button>)}
     </li>)}</ul>}
     {current.length > shown.length && <button type="button" className="text-button" onClick={() => setAll(true)}>{t('{0} weitere zeigen', current.length - shown.length)}</button>}
     {replaced.length > 0 && <details><summary>{t('{0} frühere', replaced.length)}</summary><ul>{replaced.map(item => <li key={item.id}>
       <div><s><bdi>{item.what}</bdi></s><small>{item.replaced!.now ? t.rich('Jetzt: {0}', <bdi>{item.replaced!.now.what}</bdi>) : t.rich('Zurückgenommen von {0}', <bdi>{item.replaced!.by}</bdi>)}</small></div>
-      {canDecide && <button type="button" className="text-button" disabled={busy} onClick={() => void tell({ ...scope, action: 'restore', id: item.id })}>{t('Gilt wieder')}</button>}
+      {canDecide && !bound(item.id) && <button type="button" className="text-button" disabled={busy} onClick={() => void tell({ ...scope, action: 'restore', id: item.id })}>{t('Gilt wieder')}</button>}
     </li>)}</ul></details>}
   </section>;
 }

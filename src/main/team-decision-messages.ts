@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { DECISION_STARTS, readDecisionPost } from '../shared/team-decision';
+import { topicKey } from '../shared/team-decision-topics';
 import { MAX_DISCUSSION_DECISIONS, type TeamProjectMessage } from '../shared/team-project-discussion';
 
 /** A decision of the team is a message in its chat, so the server vouches for the person and the time. This device only keeps
@@ -14,7 +15,35 @@ export function installTeamDecisions(db: Database.Database): void {
     replaces_json TEXT NOT NULL, cards_json TEXT NOT NULL,
     state TEXT NOT NULL DEFAULT 'open' CHECK(state IN ('open','kept','dismissed')), created_at TEXT NOT NULL
   );
-  CREATE INDEX IF NOT EXISTS team_decision_drafts_scope ON team_decision_drafts(scope, state)`);
+  CREATE INDEX IF NOT EXISTS team_decision_drafts_scope ON team_decision_drafts(scope, state);
+  CREATE TABLE IF NOT EXISTS team_decision_rules (
+    project_id TEXT NOT NULL REFERENCES team_projects(project_id) ON DELETE CASCADE,
+    topic_key TEXT NOT NULL, topic TEXT NOT NULL, id TEXT NOT NULL UNIQUE, members_json TEXT NOT NULL,
+    PRIMARY KEY (project_id, topic_key)
+  );
+  CREATE TABLE IF NOT EXISTS team_decision_questions (
+    project_id TEXT NOT NULL REFERENCES team_projects(project_id) ON DELETE CASCADE,
+    id TEXT PRIMARY KEY, topic TEXT NOT NULL, rule TEXT NOT NULL, question TEXT NOT NULL, question_key TEXT NOT NULL,
+    options_json TEXT NOT NULL, replaces TEXT, superseded INTEGER NOT NULL DEFAULT 0,
+    decision TEXT UNIQUE REFERENCES team_project_messages(id) ON DELETE CASCADE
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS team_decision_question_current
+    ON team_decision_questions(project_id, question_key) WHERE superseded = 0`);
+}
+
+/** Free-form chat, including earlier clients, cannot take back or replace an assigned decision. */
+export function guardTopicDecision(db: Database.Database, projectId: string, body: string): void {
+  const post = readDecisionPost(body);
+  if (!post) return;
+  if (post.kind === 'decided' && post.what.includes(' · ')) {
+    const text = topicKey(post.what);
+    const rows = db.prepare('SELECT topic, question_key FROM team_decision_questions WHERE project_id = ?')
+      .iterate(projectId) as Iterable<{ topic: string; question_key: string }>;
+    for (const row of rows) if (text.startsWith(topicKey(row.topic) + ' · ' + row.question_key + ' — ')) throw Error('Team decision changed.');
+  }
+  const targets = post.kind === 'withdrawn' ? [post.old] : post.replaces;
+  const bound = db.prepare('SELECT 1 FROM team_decision_questions WHERE project_id = ? AND substr(decision, 1, 8) = ?');
+  if (targets.some(item => bound.get(projectId, item.id))) throw Error('Team decision changed.');
 }
 
 const ROOM = 192 * 1024;

@@ -7,7 +7,8 @@ import { requireTeamProjectCapability } from './team-workspace';
 import { sharedTeamTitle } from './sensitive-content';
 import type { TeamProjectMessage, TeamProjectMessageResult } from '../shared/team-project-discussion';
 import { isManagerQuestion, markedForOwner, MAX_DISCUSSION_CARDS, MAX_DISCUSSION_CATALOG_BYTES } from '../shared/team-project-discussion';
-import { teamDecisionMessages } from './team-decision-messages';
+import { guardTopicDecision, teamDecisionMessages } from './team-decision-messages';
+import { readDecisionPost } from '../shared/team-decision';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const MAX_MESSAGES_PER_PROJECT = 5_000;
@@ -15,7 +16,7 @@ const MAX_VISIBLE_MESSAGES = 100;
 
 export type MessageRow = { id: string; project_id: string; mutation_id: string; author_id: string;
   manager_question_id: string | null; manager_answer_id?: string | null;
-  author_name: string; body: string; protected_body: string | null; topic_card_id: string | null; created_at: string; workspace_id: string };
+  author_name: string; body: string; protected_body: string | null; topic_card_id: string | null; created_at: string; workspace_id: string; decides?: number | null };
 
 /** Stands in the public column of a protected message. An older version and a reader without the right find nothing else. */
 export const PROTECTED_MESSAGE_NOTICE = 'Diese Nachricht wurde mit Kartenbeschreibungen erstellt. ' +
@@ -56,6 +57,7 @@ export function projectMessage(row: MessageRow, allowed: boolean): TeamProjectMe
   return { id: row.id, projectId: row.project_id, mutationId: row.mutation_id,
     authorId: row.author_id, authorName: row.author_name, body: row.body,
     topicCardId: row.topic_card_id, createdAt: row.created_at,
+    ...(row.decides != null && !row.topic_card_id && readDecisionPost(row.body) && { decides: row.decides === 1 }),
     ...(row.protected_body !== null && { usesDescriptions: true as const, ...(allowed && { protectedBody: row.protected_body }) }),
     ...(row.manager_question_id ? { managerQuestionId: row.manager_question_id }
       : isManagerQuestion(row.body) ? { managerAnswerId: row.manager_answer_id ?? null } : {}) };
@@ -135,9 +137,9 @@ export function postTeamProjectMessage(store: StudioStore, input: { credential: 
     (input.topicCardId != null && !UUID.test(input.topicCardId)))
     throw new Error('Invalid team project message.');
   const topicCardId = input.topicCardId ?? null;
-  const { body, protectedBody } = messageText(store, input);
-  const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'edit_draft');
   return store.db.transaction(() => {
+    const { body, protectedBody } = messageText(store, input);
+    const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'edit_draft');
     const old = store.db.prepare(`SELECT m.*, (SELECT a.id FROM team_project_messages a WHERE a.manager_question_id=m.id
         AND a.project_id=m.project_id AND a.workspace_id=m.workspace_id AND a.topic_card_id IS m.topic_card_id) AS manager_answer_id
       FROM team_project_messages m WHERE workspace_id = ? AND mutation_id = ?`)
@@ -150,18 +152,23 @@ export function postTeamProjectMessage(store: StudioStore, input: { credential: 
     }
     if (topicCardId && !store.db.prepare('SELECT 1 FROM cards WHERE id = ? AND project_id = ?')
       .get(topicCardId, input.projectId)) throw new Error('Invalid team project message topic.');
-    const count = (store.db.prepare('SELECT COUNT(*) AS count FROM team_project_messages WHERE project_id = ?')
-      .get(input.projectId) as { count: number }).count;
-    if (count >= MAX_MESSAGES_PER_PROJECT) throw new Error('Team project discussion is full.');
-    const id = randomUUID();
-    const createdAt = new Date().toISOString();
-    store.db.prepare(`INSERT INTO team_project_messages (id, workspace_id, project_id, mutation_id, author_id,
-      author_name, body, protected_body, topic_card_id, created_at, decides) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-      id, actor.workspaceId, input.projectId, input.mutationId, actor.id, actor.displayName, body, protectedBody, topicCardId, createdAt,
-      actor.role === 'owner' || actor.role === 'admin' ? 1 : 0);
-    return { message: { id, projectId: input.projectId, mutationId: input.mutationId,
-      authorId: actor.id, authorName: actor.displayName, body, topicCardId, createdAt,
-      ...(protectedBody !== null && { usesDescriptions: true as const, protectedBody }),
-      ...(isManagerQuestion(body) ? { managerAnswerId: null } : {}) }, repeated: false };
-  })();
+    const decides = actor.role === 'owner' || actor.role === 'admin';
+    if (decides && !topicCardId) guardTopicDecision(store.db, input.projectId, body);
+    return { message: insertProjectMessage(store.db, actor, input.projectId, input.mutationId, body, protectedBody, topicCardId, decides), repeated: false };
+  }).immediate();
+}
+
+/** Called inside the transaction that established the author's rights. */
+export function insertProjectMessage(db: Database.Database, actor: { id: string; workspaceId: string; displayName: string },
+  projectId: string, mutationId: string, body: string, protectedBody: string | null, topicCardId: string | null, decides: boolean): TeamProjectMessage {
+  const count = db.prepare('SELECT COUNT(*) FROM team_project_messages WHERE project_id = ?').pluck().get(projectId) as number;
+  if (count >= MAX_MESSAGES_PER_PROJECT) throw new Error('Team project discussion is full.');
+  const id = randomUUID(), createdAt = new Date().toISOString();
+  db.prepare(`INSERT INTO team_project_messages (id, workspace_id, project_id, mutation_id, author_id,
+    author_name, body, protected_body, topic_card_id, created_at, decides) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    id, actor.workspaceId, projectId, mutationId, actor.id, actor.displayName, body, protectedBody, topicCardId, createdAt, decides ? 1 : 0);
+  return { id, projectId, mutationId, authorId: actor.id, authorName: actor.displayName, body, topicCardId, createdAt,
+    ...(!topicCardId && readDecisionPost(body) && { decides }),
+    ...(protectedBody !== null && { usesDescriptions: true as const, protectedBody }),
+    ...(isManagerQuestion(body) ? { managerAnswerId: null } : {}) };
 }

@@ -154,6 +154,8 @@ import { isManagerQuestion, managerQuestionPageSize, markedForOwner, questionsUn
   discussionCatalogVersion, MAX_DISCUSSION_CARDS, MAX_DISCUSSION_CATALOG_BYTES, MAX_DISCUSSION_DECISIONS, type TeamDiscussionPage,
   sameMessageText, type MessageText, type TeamProjectMessage, type TeamProjectMessageResult, type ManagerQuestionScope,
   type ManagerQuestionPage, type ManagerQuestionQuery, type ManagerQuestionPost } from '../shared/team-project-discussion';
+import { validDecisionTopics, validTopicChange, type DecisionTopicChange } from '../shared/team-decision-topics';
+import { readDecisionPost } from '../shared/team-decision';
 import { readActivity, validPulse, type TypingRequest } from '../shared/team-typing';
 import { checkQuestionGrant, checkQuestionSelect, checkQuestionPost, managerSourceDigest } from './team-manager-questions';
 import type { DeviceManagerService } from './device-manager';
@@ -667,6 +669,7 @@ function checkedTeamProjectMessage(value: unknown, projectId: string): TeamProje
     ['id', 'mutationId', 'authorId'].some((key) => !UUID.test(String(item[key]))) ||
     typeof item.authorName !== 'string' || !item.authorName.trim() || item.authorName.length > 80 ||
     typeof item.body !== 'string' || !item.body.trim() || item.body.length > 2_000 ||
+    (item.decides !== undefined && typeof item.decides !== 'boolean') ||
     (item.managerQuestionId !== undefined && (typeof item.managerQuestionId !== 'string' ||
       !UUID.test(item.managerQuestionId) || item.managerQuestionId === item.id || markedForOwner(item.body))) ||
     (item.managerAnswerId !== undefined && (!isManagerQuestion(item.body) || (item.managerAnswerId !== null &&
@@ -1723,7 +1726,7 @@ export class TeamRemoteClient {
     const decided = input.decisions && input.topicCardId === null ? '&decisions=1' : '';
     const value = record(await this.discussionRequest(input,
       `/v1/projects/${input.projectId}/discussion/messages${topic}${index}${decided}`, undefined, 15_000, undefined,
-      (index ? MAX_RESPONSE + MAX_DISCUSSION_CATALOG_BYTES + MAX_DISCUSSION_CARDS * 40 : MAX_RESPONSE) + (decided ? 200 * 1024 : 0)));
+      (index ? MAX_RESPONSE + MAX_DISCUSSION_CATALOG_BYTES + MAX_DISCUSSION_CARDS * 40 : MAX_RESPONSE) + (decided ? 640 * 1024 : 0)));
     if (!value || !Array.isArray(value.messages) || value.messages.length > 100)
       throw new Error('Coordinator returned invalid team project messages.');
     const messages = value.messages.map((item: unknown) => checkedTeamProjectMessage(item, input.projectId));
@@ -1732,7 +1735,12 @@ export class TeamRemoteClient {
     if (decided && value.decisions !== undefined && (!Array.isArray(value.decisions) || value.decisions.length > MAX_DISCUSSION_DECISIONS))
       throw new Error('Coordinator returned invalid team project messages.');
     const decisions = decided && value.decisions ? (value.decisions as unknown[]).map(item => checkedTeamProjectMessage(item, input.projectId)) : undefined;
-    if (decisions?.some(row => row.topicCardId !== null)) throw new Error('Coordinator returned unrelated team project messages.');
+    if (decisions?.some(row => row.topicCardId !== null || row.decides === false || row.usesDescriptions || row.managerQuestionId ||
+      !readDecisionPost(row.body) || messages.some(message => message.id === row.id && (message.decides === false ||
+        message.body !== row.body || message.authorId !== row.authorId || message.mutationId !== row.mutationId))))
+      throw new Error('Coordinator returned unrelated team project messages.');
+    const decisionTopics = decisions ? value.decisionTopics : undefined;
+    if (decisionTopics !== undefined && !validDecisionTopics(decisionTopics, decisions)) throw Error('Invalid team decision topics.');
     const topics = value.topicCardIds;
     if (topics !== undefined && (!Array.isArray(topics) || topics.length > MAX_DISCUSSION_CARDS ||
       !topics.every(id => typeof id === 'string' && UUID.test(id)) || new Set(topics).size !== topics.length))
@@ -1763,7 +1771,20 @@ export class TeamRemoteClient {
     return { messages, supportsManagerQuestions: value.supportsManagerQuestions === true,
       ...(value.supportsProtectedMessages === true && { supportsProtectedMessages: true as const }),
       ...(activity && { activity }),
-      ...(topics !== undefined && { topicCardIds: topics as string[] }), ...(topicCatalog && { topicCatalog }), ...(decisions && { decisions }) };
+      ...(topics !== undefined && { topicCardIds: topics as string[] }), ...(topicCatalog && { topicCatalog }), ...(decisions && { decisions }), ...(decisionTopics && { decisionTopics }) };
+  }
+
+  async decideTopic(input: { workspaceId: string; projectId: string; expectedMemberId: string }, change: DecisionTopicChange) {
+    if (!UUID.test(input.projectId) || !validTopicChange(change)) throw Error('Invalid team decision.');
+    // No message body or mutation ID. A coordinator without this command cannot publish it as plain text.
+    const result = record(await this.discussionRequest(input, `/v1/projects/${input.projectId}/discussion/messages`, { decisionTopic: change }));
+    if (!result || result.projectId !== input.projectId || typeof result.id !== 'string' || !UUID.test(result.id) ||
+        (change.kind === 'answer' ? result.id !== change.id : result.winner !== undefined)) throw Error('Invalid team decision receipt.');
+    if (change.kind !== 'answer') return;
+    const winner = checkedTeamProjectMessage(result.winner, input.projectId), post = readDecisionPost(winner.body);
+    if (!winner.decides || winner.topicCardId !== null || winner.usesDescriptions || winner.managerQuestionId ||
+        post?.kind !== 'decided') throw Error('Invalid team decision receipt.');
+    return { id: winner.id, by: winner.authorName, what: post.what };
   }
 
   private async questionRequest(scope: ManagerQuestionScope, device: Pick<DeviceManagerService, 'deputy'>,

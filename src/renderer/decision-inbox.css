@@ -132,7 +132,10 @@ label.agent-question-choice { cursor: pointer; }
 .own-decision fieldset { display: grid; gap: 6px; margin: 0 0 8px; padding: 0; border: 0; }
 .own-decision legend { margin-bottom: 6px; padding: 0; color: var(--muted); font-size: 13px; }
 .own-decision fieldset label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px; font-size: 14px; font-weight: 400; line-height: 1.45; overflow-wrap: anywhere; }
-.own-decision input[type=checkbox] { width: 16px; height: 16px; margin: 2px 0 0; padding: 0; accent-color: var(--accent); }
+.own-decision input[type=checkbox], .decision-question input[type=radio] { width: 16px; height: 16px; margin: 2px 0 0; padding: 0; accent-color: var(--accent); }
+.team-decisions .own-decision { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.team-decisions .own-decision fieldset { min-width: 0; }
+.team-decisions .own-decision button { white-space: normal; }
 .own-decision textarea { resize: vertical; min-height: 62px; }
 .own-decision > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .own-decision p { flex: 1 1 320px; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; }

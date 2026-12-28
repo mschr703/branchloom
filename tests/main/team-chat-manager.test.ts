@@ -558,7 +558,7 @@ it('knows what the team decided and what still waits, and may rest its answer on
   const old = f.say(f.colleague, decisionPost({ what: 'Im Laden zahlt man mit Robux.', why: '', replaces: [], cards: [] }));
   f.say(f.scope.memberId, decisionPost({ what: coins.decision, why: coins.reason, replaces: [{ id: old.id, what: 'Im Laden zahlt man mit Robux.' }], cards: [] }));
   // Vera may not decide for the team.
-  f.say(f.viewer, decisionPost({ what: 'Alles kostet nichts.', why: '', replaces: [], cards: [] }));
+  f.say(f.viewer, decisionPost({ what: 'Alles kostet nichts.', why: '', replaces: [], cards: [] }), { decides: false });
   f.model.mockResolvedValue(says('Mit Coins, das steht fest (D1).', { basis: 'project', citedCards: ['D1'], newDecisions: [{ ...coins, decision: 'Der Teich ist rund.', words: 'der Teich ist rund' }] }));
   f.say(f.colleague, 'Womit zahlt man im Laden? Und der Teich ist rund.');
   await f.look();
@@ -566,7 +566,7 @@ it('knows what the team decided and what still waits, and may rest its answer on
   const prompt = f.model.mock.calls[0]![2];
   expect(prompt).toContain('Never ask again about something it settles');
   expect(prompt).toMatch(/Decisions: \{"current":\[\{"id":"D1","decision":"Im Laden zahlt man nur mit Coins\.","reason":"Kinder sollen kein Geld ausgeben\.","at":"2026-12-24","by":"Mara"\}\],"before":\[\{"decision":"Im Laden zahlt man mit Robux\.","replacedBy":"Im Laden zahlt man nur mit Coins\."\}\]\}/);
-  expect(prompt.slice(prompt.indexOf('Decisions: {'), prompt.indexOf('Earlier messages'))).not.toContain('Alles kostet nichts');
+  expect(prompt).not.toContain('Alles kostet nichts');
   expect(f.posts()).toMatchObject([{ text: 'Mit Coins, das steht fest („Im Laden zahlt man nur mit Coins.“).', cards: [] }]);
   f.say(f.colleague, 'Wie groß ist der Teich?');
   await f.look();

@@ -36,7 +36,7 @@ import { decideForTeam, lastTeamDecisions, readTeamDecisions, suggestTeamDecisio
 import { decideTeamRule, installTeamRuleSuggestions, openTeamRules, suggestTeamRules } from './team-rule-suggestions';
 import { scanModelContext } from './sensitive-content';
 
-type Remote = Pick<TeamRemoteClient, 'board' | 'memberRunEvents' | 'projectMembers' | 'discussionPage' | 'createCard' | 'postProjectMessage' | 'listManagerQuestions' | 'answerManagerQuestion' | 'agentRules' | 'setAgentRules' | 'changeTeamRunOrder'>;
+type Remote = Pick<TeamRemoteClient, 'board' | 'memberRunEvents' | 'projectMembers' | 'discussionPage' | 'createCard' | 'postProjectMessage' | 'decideTopic' | 'listManagerQuestions' | 'answerManagerQuestion' | 'agentRules' | 'setAgentRules' | 'changeTeamRunOrder'>;
 /** What the device lets the manager do. Every call checks the account, the role and the pause of the project again. */
 export interface TeamChatDevice {
   /** Refuses everyone who does not speak for the team here. `proof` changes with any right, choice or account. */
@@ -136,6 +136,8 @@ const draftPlace = (messages: readonly TeamProjectMessage[], goals: readonly Cha
 const decides = (message: TeamProjectMessage) => readDecisionPost(message.body) !== null;
 const secret = (text: string) => scanModelContext([{ field: 'chat', text }]).length > 0;
 function line(message: TeamProjectMessage): ChatLine | null {
+  // An unapproved imitation of a decision is not evidence for the manager.
+  if (message.decides === false && decides(message)) return null;
   // The text behind this notice rests on descriptions that not everyone may read.
   if (message.usesDescriptions) return null;
   // Whose agent it was is none of the model's business.

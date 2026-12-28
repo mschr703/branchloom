@@ -16,6 +16,8 @@ export interface TeamProjectMessage {
   /** Public human answers only. A null answer means no explicit link has been saved. */
   managerQuestionId?: string;
   managerAnswerId?: string | null;
+  /** Authority at publication, including a named decision maker for this question only. */
+  decides?: boolean;
 }
 
 export interface TeamProjectMessageResult {
@@ -47,6 +49,7 @@ export interface TeamDiscussionPage {
   topicCatalog?: TeamDiscussionCatalog;
   /** All messages that decided something for the team. Missing on an older server and for everyone who did not ask for them. */
   decisions?: TeamProjectMessage[];
+  decisionTopics?: import('./team-decision-topics').DecisionTopics;
 }
 
 export const markedForOwner = (text: string) => /^@Manager(?:\s|$)/u.test(text);

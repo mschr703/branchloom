@@ -3,6 +3,7 @@ import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { decisionRowText } from '../../src/renderer/components/decision-row-language';
 import { TeamDecisionDrafts, TeamDecisionList, TeamDecisionMessage } from '../../src/renderer/components/TeamDecisions';
+import { DecisionParts } from '../../src/renderer/components/DecisionParts';
 import type { DecideForTeam, TeamDecision, TeamDecisionDraft, TeamDecisions } from '../../src/shared/team-decision';
 import { clearShown, leftInGerman, show } from './shown-language';
 
@@ -114,6 +115,20 @@ it('asks the server once for drafts and list together, and again after a decisio
   expect(host.querySelector('.team-decisions strong')!.textContent).toBe('Im Shop zahlt man mit Coins.');
 });
 
+it('does not claim the inbox is empty while the first read is pending or unavailable and offers a retry', async () => {
+  let reject!: () => void;
+  api.teamDecisions.mockReturnValueOnce(new Promise((_, fail) => { reject = () => fail(Error('offline')); }));
+  const host = await show('de', api, <DecisionParts><TeamDecisionList scope={scope} canDecide={false} /></DecisionParts>);
+  expect(host.querySelector('.decision-wait')).not.toBeNull();
+  expect(host.querySelector('.decision-quiet')).toBeNull();
+  await act(async () => reject());
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('nicht geladen');
+  expect(host.querySelector('.decision-quiet')).toBeNull();
+  await press(named(host, 'Erneut laden'));
+  expect(host.querySelector('[role=alert]')).toBeNull();
+  expect(host.querySelector('.decision-quiet')).not.toBeNull();
+});
+
 it('keeps what is on screen when the server does not answer', async () => {
   known.current = [kept('n', 'Im Shop zahlt man mit Coins.')];
   const host = await show('de', api, <TeamDecisionList scope={scope} canDecide={false} />);
@@ -121,6 +136,78 @@ it('keeps what is on screen when the server does not answer', async () => {
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
   expect(api.teamDecisions).toHaveBeenCalledTimes(2);
   expect(host.querySelector('strong')!.textContent).toBe('Im Shop zahlt man mit Coins.');
+});
+
+const members = [
+  { id: 'mara', displayName: 'Mara', roleRevision: 0, canEditDraft: true, role: 'owner' as const },
+  { id: 'lee', displayName: 'Lee', roleRevision: 3, canEditDraft: true, role: 'developer' as const },
+  { id: 'ada', displayName: 'Ada', roleRevision: 1, canEditDraft: false, role: 'viewer' as const },
+];
+const rule = { id: 'r', topic: '', members: ['mara', 'lee'] };
+const question = { id: 'q', topic: 'Shop', question: 'Payment?', options: ['Coins', 'Stars'] as [string, string], rule: 'r', decision: null, replaces: null };
+
+it('lets the lead set a shared default and asks for a decision with an explicit topic and two options', async () => {
+  known.topics = { rules: [], questions: [], bound: [] };
+  const host = await show('de', api, <TeamDecisionList scope={scope} canDecide members={members} />);
+  await press(host.querySelector('summary')!);
+  await press(named(host, 'Zuständigkeit festlegen'));
+  const people = host.querySelectorAll<HTMLInputElement>('input[type=checkbox]');
+  expect(people).toHaveLength(2);
+  await press(people[0]!); await press(people[1]!);
+  known.topics.rules = [rule];
+  await press(named(host, 'Zuständigkeit speichern'));
+  expect(api.decideForTeam).toHaveBeenLastCalledWith({ ...scope, action: 'topic', change: { kind: 'assign', topic: '', previous: null,
+    members: [{ id: 'mara', roleRevision: 0 }, { id: 'lee', roleRevision: 3 }] } });
+  await press(named(host, 'Frage vorlegen'));
+  for (const [index, value] of ['Shop', 'Payment?', 'Coins', 'Stars'].entries()) {
+    const field = host.querySelectorAll<HTMLInputElement>('form input')[index]!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true })); });
+  }
+  await press(named(host, 'Frage vorlegen'));
+  expect(api.decideForTeam).toHaveBeenLastCalledWith({ ...scope, action: 'topic', change: { kind: 'ask', topic: 'Shop',
+    rule: 'r', question: 'Payment?', options: ['Coins', 'Stars'], previous: null } });
+});
+
+it('shows members the other winner on a race and never offers unassigned or stale decision controls', async () => {
+  known.topics = { rules: [rule], questions: [question], bound: [] };
+  const lee = { ...scope, memberId: 'lee' };
+  const host = await show('de', api, <TeamDecisionList scope={lee} canDecide={false} members={members} />);
+  expect(host.textContent).toContain('Mara · Lee');
+  expect(host.textContent).toContain('Planübernahmen');
+  expect(host.querySelector('summary')).toBeNull();
+  expect(named(host, 'Verbindlich entscheiden').disabled).toBe(true);
+  await press(host.querySelectorAll<HTMLInputElement>('input[type=radio]')[1]!);
+  expect(api.decideForTeam).not.toHaveBeenCalled();
+  const winner = kept('n', 'Shop · Payment? — Coins');
+  known = { ...known, current: [winner], outcome: winner, topics: { rules: [rule], questions: [{ ...question, decision: 'n' }], bound: ['n'] } };
+  await press(named(host, 'Verbindlich entscheiden'));
+  expect(api.decideForTeam).toHaveBeenCalledWith({ ...lee, action: 'topic', change: { kind: 'answer', id: 'q', option: 1 } });
+  expect(host.querySelector('[role=status]')?.textContent).toContain('Mara · Shop · Payment? — Coins');
+  expect(host.querySelector('button')).toBeNull();
+  const earlier = known;
+  known = { ...known, current: [kept('new', 'Shop · Payment? — Stars')], outcome: undefined };
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(host.textContent).not.toContain('Coins');
+  expect(host.textContent).toContain('Stars');
+  known = earlier;
+  await clearShown();
+  const owner = await show('de', api, <TeamDecisionList scope={scope} canDecide members={members} />);
+  expect(owner.textContent).not.toContain('Gilt nicht mehr');
+  await press(named(owner, 'Erneut vorlegen'));
+  expect(owner.textContent).toContain('Der bisherige Beschluss gilt');
+  await clearShown();
+  known = { drafts: [], current: [], replaced: [], topics: { rules: [{ ...rule, id: 'new' }], questions: [question], bound: [] } };
+  const stale = await show('de', api, <TeamDecisionList scope={lee} canDecide={false} members={members} />);
+  expect(stale.querySelector('button')).toBeNull();
+  expect(stale.textContent).toContain('Zuständigkeit klären');
+});
+
+it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('presents the assigned question in %s', async language => {
+  known.topics = { rules: [rule], questions: [question], bound: [] };
+  const host = await show(language, api, <TeamDecisionList scope={scope} canDecide members={members} />);
+  expect(host.querySelectorAll('input[type=radio]')).toHaveLength(2);
+  expect(leftInGerman(host, language, decisionRowText, ['Mara', 'Lee'])).toEqual([]);
 });
 
 it('shows a message that decides something as a decision', async () => {

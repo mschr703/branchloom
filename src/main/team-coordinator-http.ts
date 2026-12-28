@@ -104,6 +104,7 @@ import { flushTeamBoardAutoFill, acceptTeamPlanBundle, acceptTeamWhiteboardPromo
   previewTeamPlanBundle, previewTeamPlanRequest, previewTeamWhiteboardPromotion, readTeamWhiteboard,
   submitTeamPlanBundle, submitTeamPlanRequest } from './team-whiteboard';
 import { listTeamDecisionMessages, listTeamDiscussionTopics, listTeamProjectMessages, postTeamProjectMessage } from './team-project-discussion';
+import { changeDecisionTopic, decisionTopics } from './team-decision-topics';
 import { DiscussionActivityStore } from './team-typing';
 import { validPulse, visibleActivity } from '../shared/team-typing';
 import { answerManagerQuestion, listManagerQuestions } from './team-manager-questions';
@@ -1040,15 +1041,21 @@ export class TeamCoordinatorHttp {
         const topicCardId = topic === null ? undefined : topic === 'general' ? null : topic.startsWith('card:') ? topic.slice(5) : topic;
         const scope = { credential: actorCredential, projectId: projectMessages[1]!, topicCardId };
         const catalog = requestUrl.searchParams.get('topics');
+        const decisions = topicCardId === null && requestUrl.searchParams.get('decisions') === '1' ? listTeamDecisionMessages(this.store, scope) : undefined;
         return reply(response, 200, { supportsManagerQuestions: true, supportsProtectedMessages: true, messages: listTeamProjectMessages(this.store, scope),
           ...(topicCardId !== undefined && catalog && {
             activity: visibleActivity(this.liveState.typing.read(this.store, actorCredential, scope.projectId, topicCardId)),
           }),
           ...(topicCardId !== undefined && catalog && listTeamDiscussionTopics(this.store, scope, catalog)),
-          ...(topicCardId === null && requestUrl.searchParams.get('decisions') === '1' && { decisions: listTeamDecisionMessages(this.store, scope) }) });
+          ...(decisions && { decisions, decisionTopics: decisionTopics(this.store.db, scope, decisions) }) });
       }
       if (projectMessages && request.method === 'POST') {
         const value = await body(request, 16 * 1024);
+        if (Object.hasOwn(value, 'decisionTopic')) {
+          if (Object.keys(value).length !== 1 || requestUrl.search) throw Error('Invalid request body');
+          return reply(response, 200, changeDecisionTopic(this.store.db,
+            { credential: actorCredential, projectId: projectMessages[1]! }, value.decisionTopic));
+        }
         return reply(response, 200, postTeamProjectMessage(this.store, {
           credential: actorCredential, projectId: projectMessages[1]!,
           mutationId: value.mutationId as string, body: value.body, protectedBody: value.protectedBody,
@@ -1940,7 +1947,7 @@ export class TeamCoordinatorHttp {
         reply(response, 409, { error: message });
       } else if (message === 'Invalid team coordination request.' || message === 'Team coordination contains sensitive content.') {
         reply(response, 400, { error: message });
-      } else if (message === 'Team project message mutation already used for another command.') {
+      } else if (message === 'Team project message mutation already used for another command.' || message === 'Team decision changed.') {
         reply(response, 409, { error: message });
       } else if (message === 'Team calendar event changed. Reload before saving.' ||
         message === 'Team calendar mutation already used for another command.' ||

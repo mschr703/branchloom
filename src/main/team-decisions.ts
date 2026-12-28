@@ -6,6 +6,7 @@ import { RULE_WORDS } from '../shared/rule-suggestions';
 import { decisionPost, readDecisionPost, TEAM_DECISION_REASON, teamDecisions, withdrawalPost,
   type DecideForTeam, type DecisionMessage, type DecisionWords, type TeamDecision, type TeamDecisionDraft, type TeamDecisionList, type TeamDecisions, type TeamDecisionScope } from '../shared/team-decision';
 import type { TeamDiscussionPage } from '../shared/team-project-discussion';
+import { validTopicChange } from '../shared/team-decision-topics';
 import type { MatchedCard } from './decisions';
 import { clip, compact, unsafe } from './memory-passage';
 import { bare, provenCorrection, safe, trimSuggestions } from './rule-suggestions';
@@ -14,7 +15,7 @@ import type { TeamProjectMember, TeamRemoteClient } from './team-remote-client';
 import type { ChatCorrection } from './team-rule-suggestions';
 
 type Source = Pick<TeamRemoteClient, 'discussionPage' | 'projectMembers'>;
-type Remote = Source & Pick<TeamRemoteClient, 'postProjectMessage'>;
+type Remote = Source & Pick<TeamRemoteClient, 'postProjectMessage' | 'decideTopic'>;
 
 /** Two people at one computer do not share what they saw. */
 export const teamDecisionScope = ({ workspaceId, projectId, memberId }: TeamDecisionScope) => createHash('sha256').update(JSON.stringify([workspaceId, projectId, memberId])).digest('hex');
@@ -27,14 +28,15 @@ const seen = (db: Database.Database, scope: string) => teamDecisions(db.prepare(
 
 /** What this device knows after a look at the chat. `members` say who may decide where the server does not say it itself. */
 export function noteTeamDecisions(db: Database.Database, scope: string, page: Pick<TeamDiscussionPage, 'messages' | 'decisions'>, members: readonly TeamProjectMember[]): TeamDecisionList {
+  if (page.decisions?.some(row => row.decides === false)) throw Error('Invalid team decision list.');
   return db.transaction(() => {
-    const may = new Set(members.filter(decides).map(({ id }) => id)), rows = page.decisions ?? page.messages;
+    const may = new Set(members.filter(decides).map(({ id }) => id)), rows = page.decisions ?? page.messages.filter(row => row.decides !== false);
     // Where the page reaches back to, it is complete. An older state of the team no longer has what came after it.
     const from = page.decisions || page.messages.length < 100 ? '' : page.messages[0]!.createdAt, there = new Set(rows.map(({ id }) => id));
     const forget = db.prepare('DELETE FROM team_decisions_seen WHERE scope = ? AND message_id = ?');
     for (const id of db.prepare('SELECT message_id FROM team_decisions_seen WHERE scope = ? AND created_at >= ?').pluck().all(scope, from) as string[]) if (!there.has(id)) forget.run(scope, id);
     const add = db.prepare('INSERT OR IGNORE INTO team_decisions_seen (scope, message_id, author_id, author_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?)');
-    for (const { id, authorId, authorName, body, createdAt, topicCardId } of rows) if (topicCardId === null && (page.decisions || may.has(authorId)) && readDecisionPost(body)) add.run(scope, id, authorId, authorName, body, createdAt);
+    for (const { id, authorId, authorName, body, createdAt, topicCardId, decides } of rows) if (topicCardId === null && (page.decisions || (decides ?? may.has(authorId))) && readDecisionPost(body)) add.run(scope, id, authorId, authorName, body, createdAt);
     db.prepare('DELETE FROM team_decisions_seen WHERE rowid IN (SELECT rowid FROM team_decisions_seen WHERE scope = ? ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)').run(scope, SEEN);
     return seen(db, scope);
   }).immediate();
@@ -52,7 +54,10 @@ async function look(db: Database.Database, remote: Source, input: TeamDecisionSc
   return { list: noteTeamDecisions(db, teamDecisionScope(input), page, page.decisions ? [] : await remote.projectMembers(target(input))), page };
 }
 const withDrafts = (db: Database.Database, input: TeamDecisionScope, list: TeamDecisionList): TeamDecisions => ({ ...list, drafts: openTeamDecisionDrafts(db, teamDecisionScope(input), list) });
-export const readTeamDecisions = async (db: Database.Database, remote: Source, input: TeamDecisionScope): Promise<TeamDecisions> => withDrafts(db, input, (await look(db, remote, input)).list);
+export async function readTeamDecisions(db: Database.Database, remote: Source, input: TeamDecisionScope): Promise<TeamDecisions> {
+  const { list, page } = await look(db, remote, input);
+  return { ...withDrafts(db, input, list), ...(page.decisionTopics && { topics: page.decisionTopics }) };
+}
 
 /** Without a look at the server. */
 export const lastTeamDecisions = (db: Database.Database, input: TeamDecisionScope): TeamDecisions => withDrafts(db, input, seen(db, teamDecisionScope(input)));
@@ -72,6 +77,15 @@ async function keep(send: (body: string) => Promise<unknown>, list: TeamDecision
 
 /** Everything a person decides for the team. The list that comes back is the one of the server. */
 export async function decideForTeam(db: Database.Database, remote: Remote, input: DecideForTeam): Promise<TeamDecisions> {
+  if (input?.action === 'topic') {
+    const { change } = input;
+    if (!validTopicChange(change)) throw Error('Ungültige Entscheidung.');
+    const fields = change.kind === 'ask' ? [change.topic, change.question, ...change.options]
+      : change.kind === 'assign' && change.topic ? [change.topic] : [];
+    if (unsafe(fields) || !fields.every(safe)) throw Error('Diese Entscheidung nennt vielleicht Zugangsdaten oder private Pfade. Das ganze Team könnte sie lesen.');
+    const outcome = await remote.decideTopic(target(input), input.change);
+    return { ...await readTeamDecisions(db, remote, input), ...(outcome && { outcome }) };
+  }
   if (!input || input.action !== 'keep' && typeof input.id !== 'string' || input.action === 'keep' && (typeof input.what !== 'string' || typeof input.why !== 'string' || !Array.isArray(input.replaces))
     || input.action === 'draft' && (typeof input.keep !== 'boolean' || input.keep && input.what !== undefined && typeof input.what !== 'string')) throw new Error('Ungültige Entscheidung.');
   const scope = teamDecisionScope(input), settle = (id: string, state: 'kept' | 'dismissed') => db.prepare('UPDATE team_decision_drafts SET state = ? WHERE id = ?').run(state, id);

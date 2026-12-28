@@ -378,7 +378,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   }, [answersHere, topicCardId, loading, workspaceId, projectId, memberId, last?.id]);
   const leads = new Set(people.flatMap(person => person.leads ? [person.id] : []));
   /** What replaced a decision always stands below it, so the messages at hand are enough. */
-  const decided = new Map(teamDecisions(topicCardId ? [] : messages, message => leads.has(message.authorId)).replaced.map(item => [item.id, item.replaced]));
+  const decided = new Map(teamDecisions(topicCardId ? [] : messages, message => message.decides ?? leads.has(message.authorId)).replaced.map(item => [item.id, item.replaced]));
   /** The whole text of the drafts that this device wrote into the chat. */
   const [goalDrafts, setGoalDrafts] = useState<TeamChatGoal[]>([]);
   useEffect(() => {
@@ -1101,7 +1101,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         const agent = !voice && sent && !topicCardId ? readAgentPost(sent.protectedBody ?? sent.body) : null;
         const toAgent = !voice && !agent && sent && !topicCardId ? readAgentAnswer(sent.protectedBody ?? sent.body) : null;
         const agreed = !voice && !agent && sent && !topicCardId ? readGoalAgreement(sent.body) : null, chosen = !voice && !agent && sent && !topicCardId ? readGoalAnswer(sent.body) : null, goalState = goalStates.get(entry.id);
-        const decision = !voice && !agent && sent && !topicCardId && leads.has(sent.authorId) ? readDecisionPost(sent.body) : null;
+        const decision = !voice && !agent && sent && !topicCardId && (sent.decides ?? leads.has(sent.authorId)) ? readDecisionPost(sent.body) : null;
         const compact = entry.kind === 'human' && previous?.kind === 'human' && !newDay && !voice && !agent && !voices.has(previous.id) && !readAgentPost(previous.message.protectedBody ?? previous.message.body) &&
           previous.message.authorId === entry.message.authorId &&
           Date.parse(entry.time) - Date.parse(previous.time) < 5 * 60_000;

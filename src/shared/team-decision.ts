@@ -46,7 +46,7 @@ export interface TeamDecision extends DecisionWords, NamedDecision {
 }
 /** Newest first. */
 export interface TeamDecisionList { current: TeamDecision[]; replaced: TeamDecision[] }
-export interface DecisionMessage { id: string; authorId: string; authorName: string; body: string; createdAt: string }
+export interface DecisionMessage { id: string; authorId: string; authorName: string; body: string; createdAt: string; decides?: boolean }
 
 /** Everything the messages of a team decided, oldest message first. `counts` says who may decide for the team. */
 export function teamDecisions(messages: readonly DecisionMessage[], counts: (message: DecisionMessage) => boolean): TeamDecisionList {
@@ -75,7 +75,13 @@ export interface TeamDecisionDraft extends NamedDecision {
   why: string; words: string; /** Missing when the owner of this device said it. */ author?: string;
   replaces: NamedDecision[]; cards: NamedCard[]; at: string; /** The answer of the manager it stands below. */ answer: string;
 }
-export interface TeamDecisions extends TeamDecisionList { drafts: TeamDecisionDraft[] }
+export interface TeamDecisions extends TeamDecisionList {
+  drafts: TeamDecisionDraft[];
+  topics?: import('./team-decision-topics').DecisionTopics;
+  /** The actual winner, also for a late reply. */
+  outcome?: NamedDecision & { by: string };
+}
 export interface TeamDecisionScope { workspaceId: string; projectId: string; memberId: string }
 export type DecideForTeam = TeamDecisionScope & ({ action: 'keep'; what: string; why: string; replaces: string[] } | { action: 'withdraw' | 'restore'; id: string }
+  | { action: 'topic'; change: import('./team-decision-topics').DecisionTopicChange }
   | ({ action: 'draft'; id: string } & ({ keep: true; what?: string } | { keep: false })));
