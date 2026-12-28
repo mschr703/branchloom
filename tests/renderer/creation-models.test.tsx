@@ -160,6 +160,35 @@ it('opens only the selected saved version through the enabled Studio extension',
   expect(previewCreation).toHaveBeenCalledTimes(1);
 });
 
+it('shows target before confirmation, stops on close and offers only verification after a lost answer', async () => {
+  view.collection = [kept('k1')];
+  let hold: (value: object) => void = () => undefined;
+  const mountCreation = vi.fn(async ({ action }: { action: string }) => {
+    if (action === 'inspect') return { status: 'preview', name: 'West', place: 'Copy', token: 't', at: [1,2,3], parts: 3 };
+    if (action === 'confirm') return { status: 'uncertain' };
+    if (action === 'verify') return { status: 'absent' };
+    return { status: 'cancelled' };
+  });
+  Object.assign(window.studio, { previewCreation: vi.fn(), mountCreation, extensionCatalog: async () => [{ id: 'studio-models', enabled: true }] });
+  await show();
+  await settles(() => expect(node.querySelectorAll('.creation-collection img')).toHaveLength(1));
+  await press('Stand k1');
+  await press('In Kopie platzieren');
+  expect(mountCreation).not.toHaveBeenCalled();
+  await press('Position prüfen');
+  expect(node.textContent).toContain('West');
+  expect(mountCreation).toHaveBeenCalledTimes(1);
+  await press('Einfügen');
+  expect(node.textContent).toContain('Keine Bestätigung');
+  await press('Nur prüfen');
+  await press('Position prüfen');
+  mountCreation.mockImplementationOnce(() => new Promise(resolve => { hold = resolve as typeof hold; }));
+  await press('Einfügen');
+  await press('Schließen');
+  expect(mountCreation.mock.calls.map(([r]) => r.action)).toEqual(['inspect','confirm','verify','inspect','confirm','cancel']);
+  await act(async () => hold({ status: 'changed' }));
+});
+
 it('goes on from a model of the collection, wherever its suggestion is', async () => {
   view.collection = [kept('k1'), kept('k2', { ...built('k2', 40) })];
   await show();

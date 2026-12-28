@@ -421,6 +421,39 @@ it('leaves the test game of a running card alone and says what is missing', asyn
   expect(f.outside.calls()).toEqual([]);
 });
 
+it.each(['switch', 'revoked', 'playing', 'same', 'double', 'unknown', 'misplaced'])('rechecks the selected development copy at placement time (%s)', async kind => {
+  const dir = mkdtempSync(join(tmpdir(), 'bl-local-'));
+  onTestFinished(() => removeFolder(dir));
+  const root = join(dir, 'copies'), original = join(dir, 'Original.rbxlx');
+  writeFileSync(original, 'untouched');
+  const f = fixture([], { developmentFiles: root, writerDirectory: join(dir, 'locks') });
+  const id = f.project.id, path = await createStudioDevelopmentFile(root, id, original);
+  const copy = { id: 'dev', file: basename(path), path, mode: 'Edit', persistedToCloud: false };
+  f.outside.change({ studios: [copy] });
+  await f.studio.look();
+  choose(f, f.studio.project(id).open[0]);
+  const check = vi.fn(() => true);
+  const placing = f.studio.placement(id, false, async (_place, run) => {
+    if (kind === 'switch') f.outside.change({ studios: [{ ...copy, file: 'Original.rbxlx', path: original }] });
+    if (kind === 'playing') f.outside.change({ studios: [{ ...copy, mode: 'Play' }] });
+    if (kind === 'unknown') f.outside.change({ raw: { studios: [{ id: 'dev', file: copy.file, state: 'Current Studio Mode: Play' }] } });
+    if (kind === 'misplaced') f.outside.change({ raw: { studios: [{ ...copy, filePath: join(dir, copy.file) }] } });
+    if (kind === 'revoked') choose(f, null);
+    if (kind === 'double') f.outside.change({ studios: [copy, { ...copy, id: 'second' }] });
+    return run('return "OK"', check);
+  });
+  if (kind === 'same') {
+    await placing;
+    expect(check).toHaveBeenCalledOnce();
+    expect(f.outside.calls()).toContain('execute_luau');
+  } else {
+    await expect(placing).rejects.toThrow('changed');
+    expect(check).not.toHaveBeenCalled();
+    expect(f.outside.calls()).not.toContain('execute_luau');
+  }
+  expect(readFileSync(original, 'utf8')).toBe('untouched');
+});
+
 it('serializes writers across separate profiles through the final save', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'branchloom-studio-writer-'));
   onTestFinished(() => removeFolder(directory));

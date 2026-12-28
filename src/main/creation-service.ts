@@ -50,7 +50,7 @@ export interface CreationParts {
   /** A card of this device may be free to start now. */
   changed?(projectId: string): void;
 }
-type Shared = Pick<CreationsView, 'projectId' | 'may' | 'paused' | 'unsupported' | 'collection' | 'past' | 'folders' | 'needs' | 'checks'> & { name: string; rules: string; style: string };
+type Shared = { canPlace?: boolean } & Pick<CreationsView, 'projectId' | 'may' | 'paused' | 'unsupported' | 'collection' | 'past' | 'folders' | 'needs' | 'checks'> & { name: string; rules: string; style: string };
 type Change = CreationChange | FolderChange | NeedChange | CheckChange;
 type Asking = { stop: AbortController; kind: MadeKind; wish: string; change?: string; finer?: true };
 /** Whoever makes one kind need not be the best for another. */
@@ -122,10 +122,10 @@ export class CreationService {
       needs: projectNeeds(store, projectId).map(({ memberId, ...need }: StoredNeed) => ({ ...need, ...who(memberId) })) };
   }
 
-  private async shared(scope: CreationScope, change?: Change): Promise<Shared> {
+  private async shared(scope: CreationScope, change?: Change, checkPlacement = false): Promise<Shared> {
     const { store, owner } = this.parts, { projectId, team } = scope;
     if (team) {
-      try { return await this.fromTeam(scope, team, change); }
+      try { return await this.fromTeam(scope, team, change, checkPlacement); }
       catch (reason) {
         if (reason instanceof TeamRemoteAccessDeniedError) { this.known.delete(keyOf(scope)); throw new Error(DENIED); }
         throw reason;
@@ -140,7 +140,7 @@ export class CreationService {
       rules: approved?.workspaceId === workspaceId && approved ? checkedRules(approved).text : '', collection, past, folders: projectFolders(store, projectId), needs, checks });
   }
 
-  private async fromTeam(scope: CreationScope, team: NonNullable<CreationScope['team']>, change?: Change): Promise<Shared> {
+  private async fromTeam(scope: CreationScope, team: NonNullable<CreationScope['team']>, change?: Change, checkPlacement = false): Promise<Shared> {
     const { remote } = this.parts, { projectId } = scope, place = { projectId, ...team }, snapshot = await remote.teamStyle(place);
     const about = { projectId, paused: snapshot.paused, name: snapshot.projectName, rules: snapshot.approved?.text ?? '', style: snapshot.style?.card ? styleBrief(snapshot.style.card) : '' };
     if (!snapshot.creations) {
@@ -152,8 +152,8 @@ export class CreationService {
       ? { ...change, action: 'keepCreationVersion' as const, versionOf: change.versionOf }
       : change?.action === 'keepCreation' && change.folderId !== undefined
       ? { ...change, action: 'keepCreationInFolder' as const, folderId: change.folderId }
-      : change ?? { action: 'creations' as const, pictures: [] };
-    const { may, items, needs = [], folders, checks, past } = await remote.teamCreations(place, { ...place, ...command });
+      : change ?? { action: 'creations' as const, pictures: [], ...(checkPlacement && { checkPlacement: true as const }) };
+    const { may, canPlace, items, needs = [], folders, checks, past } = await remote.teamCreations(place, { ...place, ...command });
     if (command.action === 'keepCreationVersion') {
       const previous = [...items, ...past ?? []].find(item => item.id === command.versionOf)?.version;
       const next = items.find(item => item.id === command.creationId)?.version;
@@ -162,7 +162,7 @@ export class CreationService {
     if (command.action === 'keepCreationInFolder' && !folders?.some(folder => folder.id === command.folderId && folder.creationIds.includes(command.creationId))) throw new Error(FOLDER_CHANGED);
     if (change?.action === 'keepCreation' && !('file' in change || 'roblox' in change)) this.desk.copy(scope, change.creationId, 'svg' in change ? change.svg : change.model);
     const material = await this.withPictures(scope, [...items, ...past ?? []]);
-    return this.remember(scope, { ...about, may, collection: material.slice(0, items.length), ...(past && { past: material.slice(items.length) }), needs, ...(folders && { folders }), ...(checks && { checks }) });
+    return this.remember(scope, { ...about, may, ...(canPlace === true && { canPlace }), collection: material.slice(0, items.length), ...(past && { past: material.slice(items.length) }), needs, ...(folders && { folders }), ...(checks && { checks }) });
   }
 
   /** Asks the team server only for pictures that are not here yet. A picture never changes. */
@@ -359,11 +359,14 @@ export class CreationService {
     try { const { projectId, team } = this.checked(input), place = { projectId, ...team! }; await this.parts.remote.teamCreations(place, { ...place, action: 'reportNeeds', cardId: input.cardId, found, built }); } catch { /* The card still says what was missing before. */ }
   }
 
-  async studioModel(call: import('../shared/creations').CreationStudioCall) {
+  async studioModel(call: import('../shared/creations').CreationStudioCall, forPlacement = false) {
     const scope = this.checked(call);
-    const current = await this.shared(scope);
-    const item = [...current.collection, ...current.past ?? []].find(item => item.id === call.creationId);
+    const current = await this.shared(scope, undefined, forPlacement);
+    if (forPlacement && (!current.may || current.paused || current.unsupported || scope.team && !current.canPlace)) return null;
+    const item = (forPlacement ? current.collection : [...current.collection, ...current.past ?? []]).find(item => item.id === call.creationId);
     if (!item?.model || item.model !== call.expectedModel) return null;
+    if (forPlacement && (item.waits || item.notYet !== undefined || item.version && current.collection.some(other =>
+      other.version?.seriesId === item.version!.seriesId && other.version.number > item.version!.number))) return null;
     return { name: item.name, model: item.model };
   }
 

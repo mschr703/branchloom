@@ -1190,6 +1190,7 @@ export interface StudioAPI {
   creations(input: import('./creations').CreationCall): Promise<import('./creations').CreationsView>;
   cardCreations(input: import('./creations').CardCreationsCall): Promise<import('./creations').CardCreations>;
   /** Null when the person closed the file dialog. */
+  mountCreation(input: import('./creations').MountRequest): Promise<import('./creations').MountResult>;
   previewCreation(input: import('./creations').CreationStudioCall): Promise<import('./creations').StudioPreviewResult>;
   saveCreation(input: import('./creations').CreationFileCall): Promise<{ file: string } | null>;
   /** The person chooses the file in a window of the system. Null when they change their mind. */

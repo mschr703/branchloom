@@ -5,6 +5,9 @@
 .creation-stage:has([data-kind='map']) { scroll-margin-block-end: 12px; }
 .creation-studio :is(p, h3) { margin: 0; }
 .creation-studio h3 { font-size: 14px; font-weight: 580; }
+.creation-mount { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
+.creation-mount .creation-note { display: grid; gap: 4px; flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
+.creation-mount strong { color: var(--text); font-weight: 600; }
 .creation-note { margin: 0; color: var(--muted); font-size: 13px; }
 .creation-words { display: flex; align-items: flex-start; gap: 6px; }
 .creation-words textarea { flex: 1; min-width: 0; }

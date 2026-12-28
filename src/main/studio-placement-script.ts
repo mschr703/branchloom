@@ -1,0 +1,148 @@
+import { modelParts } from '../shared/block-model';
+import { studioParts } from '../shared/block-model-roblox';
+
+export interface Mount {
+  frame: number[];
+  source: 'Attachment' | 'BasePart';
+  name: string;
+  size: number[];
+  lineage: string[];
+}
+
+// Only read one selected point, its position and its parent chain. Never export the map or any source.
+const readAnchor = `
+local function selected()
+  local picked = game:GetService("Selection"):Get()
+  local target = picked[1]
+  if #picked ~= 1 or not target or not target:IsDescendantOf(workspace) then return nil end
+  local frame, sz, kind
+  if target.ClassName == "Attachment" and target.Parent:IsA("BasePart") then
+    frame, sz, kind = target.WorldCFrame, target.Parent.Size, "Attachment"
+  elseif target:IsA("BasePart") and not target:IsA("Terrain") then
+    frame, sz, kind = target.CFrame * CFrame.new(0, target.Size.Y / 2, 0), target.Size, "BasePart"
+  else return nil end
+  local lineage, parent = {}, target
+  while parent ~= workspace do
+    if not parent or #lineage >= 32 or #parent.Name > 128 then return nil end
+    table.insert(lineage, parent.ClassName .. ":" .. parent.Name)
+    parent = parent.Parent
+  end
+  return {frame = {frame:GetComponents()}, source = kind, name = target.Name,
+    size = {sz.X, sz.Y, sz.Z}, lineage = lineage}
+end
+`;
+
+export const inspectMount = readAnchor + `
+local anchor = selected()
+if not anchor then return "NO_SELECTION" end
+return game:GetService("HttpService"):JSONEncode(anchor)
+`;
+
+function numbers(value: unknown, length: number, max: number): value is number[] {
+  return Array.isArray(value) && value.length === length && value.every(n => Number.isFinite(n) && Math.abs(n) <= max);
+}
+
+export function mountFrom(text: string): Mount | null {
+  if (text.length > 12_000) return null;
+  let a: Mount;
+  try { a = JSON.parse(text); } catch { return null; }
+  if (!a || !['Attachment', 'BasePart'].includes(a.source) || !numbers(a.frame, 12, 1_000_000) ||
+    !numbers(a.size, 3, 4096) || !a.size.every(n => n > 0) || a.frame.slice(3).some(n => Math.abs(n) > 1.001) ||
+    typeof a.name !== 'string' || a.name.length > 128 || !Array.isArray(a.lineage) || !a.lineage.length ||
+    a.lineage.length > 32 || a.lineage.some(p => typeof p !== 'string' || p.length > 192)) return null;
+  return { frame: a.frame, source: a.source, name: a.name, size: a.size, lineage: a.lineage };
+}
+
+const materials = { plain: 'SmoothPlastic', glow: 'Neon', glass: 'Glass', metal: 'Metal' };
+const shapes = { block: 'Block', wedge: 'Wedge', ball: 'Ball', cylinder: 'Cylinder' };
+
+// Encode as bytes in a Luau string literal. User and agent text can never close the literal.
+const literal = (v: unknown) => '"' + Array.from(Buffer.from(JSON.stringify(v)),
+  n => '\\' + String(n).padStart(3, '0')).join('') + '"';
+
+export function mountScript(id: string, anchor: Mount, model: string, name: string, operation: 'add' | 'verify'): string {
+  if (!/^[a-f0-9]{32}$/.test(id) || !mountFrom(JSON.stringify(anchor))) throw new Error('Invalid Studio placement');
+  const parts = studioParts(modelParts(model)).map(({ called, shape, size, at, rows, color, look }) => ({
+    name: called, shape: shapes[shape], size, frame: [...at, ...rows.flat()], color, material: materials[look],
+    transparency: look === 'glass' ? 0.5 : 0,
+  }));
+  const compare = readAnchor + `
+local H = game:GetService("HttpService")
+local data = H:JSONDecode(${literal({ anchor, name, parts })})
+local key = "${id}"
+local function same(a, b)
+  if type(a) ~= type(b) then return false end
+  if type(a) ~= "table" then return a == b end
+  for k, v in pairs(a) do if not same(v, b[k]) then return false end end
+  for k in pairs(b) do if a[k] == nil then return false end end
+  return true
+end
+local tags = game:GetService("CollectionService")
+local existing
+for _, child in ipairs(tags:GetTagged("BranchloomAddition")) do
+  if child:GetAttribute("BranchloomPlacement") == key then
+    if existing then return "AMBIGUOUS" end
+    existing = child
+  end
+end
+local origin = CFrame.new(table.unpack(data.anchor.frame))
+local function closeColor(a, b)
+  return math.abs(a.R-b.R) < 0.005 and math.abs(a.G-b.G) < 0.005 and math.abs(a.B-b.B) < 0.005
+end
+local function matches(obj)
+  if not obj:IsA("Model") or obj.Name ~= data.name or #obj:GetDescendants() ~= #data.parts then return false end
+  local seen = {}
+  for _, p in ipairs(obj:GetChildren()) do
+    local i = p:GetAttribute("BranchloomPart")
+    local spec = data.parts[i]
+    if not spec or seen[i] or p.ClassName ~= "Part" or not p.Anchored or p.Name ~= spec.name
+      or p.Shape.Name ~= spec.shape or p.Material.Name ~= spec.material or p.Transparency ~= spec.transparency
+      or not closeColor(p.Color,Color3.fromHex(spec.color))
+      or (p.Size - Vector3.new(table.unpack(spec.size))).Magnitude > 0.001 then return false end
+    local dest = origin * CFrame.new(table.unpack(spec.frame))
+    if (p.Position - dest.Position).Magnitude > 0.001 or (p.CFrame.LookVector - dest.LookVector).Magnitude > 0.001
+      or (p.CFrame.UpVector - dest.UpVector).Magnitude > 0.001 then return false end
+    seen[i] = true
+  end
+  return #obj:GetChildren() == #data.parts
+end
+if existing then return existing.Parent == workspace and matches(existing) and "PRESENT" or "EDITED" end
+`;
+  if (operation === 'verify') return compare + 'return "ABSENT"';
+  return compare + `
+if game.PlaceId ~= 0 or game.GameId ~= 0 or not game:GetService("RunService"):IsEdit() then return "BLOCKED" end
+if not same(selected(), data.anchor) then return "MOVED" end
+local obj = Instance.new("Model")
+obj.Name = data.name
+obj:SetAttribute("BranchloomPlacement", key)
+tags:AddTag(obj, "BranchloomAddition")
+for i, spec in ipairs(data.parts) do
+  local p = Instance.new("Part")
+  p.Name, p.Anchored = spec.name, true
+  p.Shape, p.Material = Enum.PartType[spec.shape], Enum.Material[spec.material]
+  p.Size, p.CFrame = Vector3.new(table.unpack(spec.size)), origin * CFrame.new(table.unpack(spec.frame))
+  p.Color, p.Transparency = Color3.fromHex(spec.color), spec.transparency
+  p:SetAttribute("BranchloomPart", i)
+  p.Parent = obj
+end
+if not matches(obj) then obj:Destroy() return "INVALID" end
+local history = game:GetService("ChangeHistoryService")
+-- Studio's Assistant can already have opened the undo recording for this exact tool call.
+-- Never finish someone else's recording. If neither mechanism is available, make no change.
+local recording
+if not history:IsRecordingInProgress() then
+  recording = history:TryBeginRecording("BranchloomPlacement", "Branchloom")
+  if not recording then obj:Destroy() return "BUSY" end
+end
+-- Single append, with no yield and no writes to the selected object.
+if not same(selected(), data.anchor) then
+  if recording then history:FinishRecording(recording, Enum.FinishRecordingOperation.Cancel) end
+  obj:Destroy()
+  return "MOVED"
+end
+local added = pcall(function() obj.Parent = workspace end)
+if recording then history:FinishRecording(recording, added and Enum.FinishRecordingOperation.Commit or Enum.FinishRecordingOperation.Cancel) end
+if not added then return "BLOCKED" end
+return "ADDED"
+`;
+}

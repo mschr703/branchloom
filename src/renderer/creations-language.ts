@@ -1,6 +1,23 @@
 import { phraseBook } from './phrase-book';
 
 export const creationPhrases = phraseBook({
+  'Studio meldet nur den Dateinamen. Prüfe den Ordner im Studio-Fenster.': ['Studio only reports the file name. Check the folder in the Studio window.', 'Studio indique seulement le nom du fichier. Vérifiez le dossier dans Studio.', 'Studio 仅报告文件名。请在 Studio 窗口中检查文件夹。', 'Studio сообщает только имя файла. Проверьте папку в окне Studio.'],
+  'In Kopie platzieren': ['Place in copy', 'Placer dans la copie', '放入副本', 'Разместить в копии'],
+  'In der verbundenen Entwicklungskopie einen Anschlusspunkt oder ein Bauteil auswählen. Für Bauteile gilt die Mitte der Oberseite.': ['Select an attachment or part in the connected development copy. Parts use the center of the top face.', 'Dans la copie de développement liée, sélectionnez un point d’attache ou une pièce. Une pièce est ciblée au centre de sa face supérieure.', '在已连接的开发副本中选择一个连接点或零件。零件取顶面中心。', 'В подключённой копии выберите точку крепления или деталь. Для детали используется центр верхней грани.'],
+  'Position prüfen': ['Check position', 'Vérifier la position', '检查位置', 'Проверить положение'],
+  'Einfügen': ['Insert', 'Insérer', '插入', 'Вставить'],
+  'Nur prüfen': ['Check only', 'Vérifier seulement', '仅检查', 'Только проверить'],
+  'Neues Modell ohne Skripte. Bestehende Teile bleiben erhalten.': ['New model without scripts. Existing parts stay in place.', 'Nouveau modèle sans scripts. Les pièces existantes restent en place.', '仅添加不含脚本的新模型。保留现有零件。', 'Новая модель без скриптов. Существующие детали сохраняются.'],
+  'Erst die lokale Entwicklungskopie in Roblox Studio öffnen und mit dem Projekt verbinden.': ['Open the local development copy in Roblox Studio and connect it to this project first.', 'Ouvrez la copie locale dans Roblox Studio et liez-la au projet.', '请先在 Roblox Studio 中打开本地开发副本并将其连接到项目。', 'Откройте локальную копию в Roblox Studio и подключите её к проекту.'],
+  'Die Vorschau ist nicht mehr aktuell. Bitte erneut prüfen.': ['The preview is out of date. Check again.', 'L’aperçu a expiré. Vérifiez à nouveau.', '预览已过期。请重新检查。', 'Предпросмотр устарел. Проверьте ещё раз.'],
+  'Genau einen Anschlusspunkt oder ein Bauteil auswählen.': ['Select a single attachment or part.', 'Sélectionnez un seul point d’attache ou une seule pièce.', '请选择一个连接点或一个零件。', 'Выберите одну точку крепления или одну деталь.'],
+  'Studio ist belegt. Später erneut prüfen.': ['Studio is busy. Check again later.', 'Studio est occupé. Réessayez plus tard.', 'Studio 正忙，请稍后检查。', 'Studio занят. Повторите проверку позже.'],
+  'Die Maße passen nicht. Es wurde nichts eingefügt.': ['The dimensions do not match. Nothing was added.', 'Les dimensions ne correspondent pas. Aucun ajout.', '尺寸不匹配。未添加任何内容。', 'Размеры не совпадают. Ничего не добавлено.'],
+  'Die Auswahl hat sich geändert. Position erneut prüfen.': ['The selection changed. Check the position again.', 'La sélection a changé. Vérifiez de nouveau la position.', '选择已更改。请重新检查位置。', 'Выбор изменился. Проверьте положение ещё раз.'],
+  'Keine Bestätigung von Studio. Erst prüfen, ob das Modell schon da ist.': ['Studio did not confirm. Check whether the model is already there.', 'Studio n’a pas confirmé. Vérifiez la présence du modèle.', 'Studio 未确认。请检查模型是否已存在。', 'Нет подтверждения от Studio. Проверьте, есть ли модель.'],
+  'Das Modell ist bereits verändert oder mehrfach vorhanden. Nichts ersetzt.': ['The model changed or has duplicates. Nothing was replaced.', 'Le modèle a changé ou existe en double. Aucun remplacement.', '模型已更改或存在多个副本。未替换任何内容。', 'Модель изменена или есть копии. Ничего не заменено.'],
+  'Modell in der Kopie geprüft. Rückgängig in Studio.': ['Verified in the copy. Use Undo in Studio.', 'Modèle vérifié dans la copie. Annulation dans Studio.', '已在副本中验证模型。可在 Studio 中撤销。', 'Модель проверена в копии. Отмена доступна в Studio.'],
+  'In der Kopie wurde kein passendes Modell gefunden.': ['No matching model found in the copy.', 'Aucun modèle correspondant dans la copie.', '在副本中未找到匹配的模型。', 'В копии нет подходящей модели.'],
   'In Roblox Studio ansehen': ['View in Roblox Studio', 'Voir dans Roblox Studio', '在 Roblox Studio 中查看', 'Открыть в Roblox Studio'],
   'Öffnet eine eigene lokale Vorschau. Dein Spiel bleibt unverändert.': ['Opens a separate local preview. Your game stays unchanged.', 'Ouvre un aperçu local séparé sans modifier votre jeu.', '单独打开本地预览。你的游戏保持不变。', 'Откроется отдельное локальное превью. Игра не изменится.'],
   'Vorschau in Studio angefordert.': ['Studio preview requested.', 'Ouverture demandée dans Studio.', '已请求 Studio 预览。', 'Запрошен просмотр в Studio.'],

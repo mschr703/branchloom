@@ -101,6 +101,7 @@ import { CreationService } from './creation-service';
 import { sweepCreationFiles } from './creation-files';
 import { OwnFiles } from './creation-own-files';
 import { previewCreation } from './creation-studio-preview';
+import { StudioPlacement } from './studio-placement';
 import { addCreationFile, saveCreationFile } from './creation-save';
 import { needsMissing, type FoundNeed } from '../shared/creations';
 import { rasterIcon } from './icon-raster';
@@ -2949,6 +2950,8 @@ function installIpc(): void {
   app.once('before-quit', () => creations.dispose());
   bind('creations', (input: Parameters<StudioAPI['creations']>[0]) => creations.handle(input));
   bind('cardCreations', (input: Parameters<StudioAPI['cardCreations']>[0]) => creations.card(input));
+  const placement = new StudioPlacement(robloxStudio, creations, () => extensions.enabled('studio-models'));
+  bind('mountCreation', (input: Parameters<StudioAPI['mountCreation']>[0]) => placement.request(input));
   bind('previewCreation', (input: Parameters<StudioAPI['previewCreation']>[0]) =>
     previewCreation(creations, input, () => extensions.enabled('studio-models')));
   bind('saveCreation', (input: Parameters<StudioAPI['saveCreation']>[0]) => saveCreationFile(creations, input, window, smoke ? smokeDataDirectory : null));

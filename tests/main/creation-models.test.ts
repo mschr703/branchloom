@@ -222,9 +222,17 @@ it('gives a built model to everybody in the team, so that the owner can look at 
     return { scope, service, call: (input: object) => service.handle({ ...scope, ...input } as never) }; };
   const owner = device(boss), [item] = (await owner.call({ action: 'read' })).collection;
   expect(item).toMatchObject({ kind: 'model', built: true, model, waits: true, by: f.editor.member.displayName });
+  const before = { ...owner.scope, creationId, expectedModel: model };
+  expect(await owner.service.studioModel(before)).toEqual({ name: 'Marktstand', model });
+  expect(await owner.service.studioModel(before, true)).toBeNull();
   await owner.call({ action: 'passCreation', creationId });
   const editor = device(f.editor), start = await editor.service.forStart({ ...editor.scope, cardId }, 'codex');
   expect(start.part!.text).toContain('marktstand.rbxmx');
+  const bound = { ...editor.scope, creationId, expectedModel: model };
+  expect(await editor.service.studioModel(bound, true)).toEqual({ name: 'Marktstand', model });
+  setTeamCapabilityGrant(store.db, f.owner.credential, projectId, f.editor.member.id, 'start_agent', false);
+  expect(await editor.service.studioModel(bound, true)).toBeNull();
+  expect(await editor.service.studioModel(bound)).toEqual({ name: 'Marktstand', model });
   // What the server refuses: a model under another kind, one that is none, and a name with a secret in it.
   for (const wrong of [{ kind: 'sound', model }, { kind: 'model', model: '[]' }, { kind: 'model', model: model.replace('Theke', `ghp_${'a1B2'.repeat(9)}`) }])
     await expect(ask(f.editor, { action: 'keepCreation', creationId: randomUUID(), name: 'Tor', ...wrong })).rejects.toThrow();

@@ -57,7 +57,9 @@ export function teamCreations(store: StudioStore, credential: string, projectId:
     const names = db.prepare('SELECT display_name FROM team_members WHERE id = ?').pluck(), who = (memberId: string | null) => { const by = memberId && names.get(memberId) as string | undefined; return by ? { by: sharedTeamTitle(by) } : {}; };
     const checks = projectChecks(store, projectId, actor.id, owner ? creationPeople(db, actor.workspaceId, projectId) : undefined);
     const cardChecks = checksFor === undefined ? undefined : { cardId: checksFor, overrides: cardCheckOverrides(store, projectId, checksFor), editable: owner && may };
-    return { may, checks: { ...checks, may: may && checks.may }, ...(cardChecks && { cardChecks }), items: projectCreations(store, projectId).map(({ memberId, ...item }) => ({ ...item, ...who(memberId), mine: isMine(memberId) })),
+    const canPlace = request.action === 'creations' && request.checkPlacement === true &&
+      teamMemberHasProjectCapability(db, actor.id, projectId, 'start_agent');
+    return { may, ...(canPlace && { canPlace }), checks: { ...checks, may: may && checks.may }, ...(cardChecks && { cardChecks }), items: projectCreations(store, projectId).map(({ memberId, ...item }) => ({ ...item, ...who(memberId), mine: isMine(memberId) })),
       folders: projectFolders(store, projectId, isMine),
       past: projectCreations(store, projectId, true).map(({ memberId, ...item }) => ({ ...item, ...who(memberId), mine: false })),
       needs: projectNeeds(store, projectId).map(({ memberId, ...need }) => ({ ...need, ...who(memberId) })), pictures: creationPictures(store, projectId, pictures) };

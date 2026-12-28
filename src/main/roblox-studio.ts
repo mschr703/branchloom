@@ -139,7 +139,7 @@ type Fields = Record<string, unknown>;
 const first = (fields: Fields, ...names: string[]) => names.map(name => fields[name]).find(value => typeof value === 'string' && value !== '' || typeof value === 'number' && value !== 0);
 
 /** The fields differ between versions of Studio. What cannot be read is no open game. */
-function openPlaces(answer: StudioAnswer): FoundPlace[] {
+function openPlaces(answer: StudioAnswer, requireEdit = false): FoundPlace[] {
   let data: unknown;
   try { data = JSON.parse(answer.content.map(part => part.text ?? '').join('')); } catch { return []; }
   const list = Array.isArray(data) ? data : (data as { studios?: unknown } | null)?.studios;
@@ -158,7 +158,8 @@ function openPlaces(answer: StudioAnswer): FoundPlace[] {
     const sameName = local && localNames.get(basename(local).toLowerCase());
     if (sameName) sameName.twice = true;
     const next = { id: String(id), key, file: local, name: local ? basename(String(name)) : String(name),
-      edits: mode === undefined || /^edit$/i.test(String(mode)), twice: !!sameName || places.has(key),
+      edits: requireEdit ? /^edit$/i.test(String(mode)) && !/Current Studio Mode:\s*(?!Edit\b)\w/i.test(String(item.state)) :
+        mode === undefined || /^edit$/i.test(String(mode)), twice: !!sameName || places.has(key),
       view: /Focused DataModel in the viewport: (\w+)/.exec(String(item.state))?.[1] ?? 'Client',
       saved: place !== undefined || item.persistedToCloud === true || !!local };
     if (local) localNames.set(basename(local).toLowerCase(), next);
@@ -242,6 +243,7 @@ export class RobloxStudio {
   /** A card was told to wait for the next look. */
   private asked = false;
   private disposed = false;
+  private placing = false;
 
   constructor(private readonly db: Database.Database, private readonly options: Options) { services.set(db, this); }
 
@@ -295,7 +297,7 @@ export class RobloxStudio {
       return typeof found === 'string' ? found : 'checking';
     }
     if (this.seen.found) return this.seen.found;
-    if (this.run) return 'busy';
+    if (this.run || this.placing) return 'busy';
     if (!this.seen.places.length) return 'closed';
     const open = this.seen.places.find(item => item.key === place?.key);
     return !open ? 'elsewhere' : open.twice ? 'twice' : open.edits ? 'ready' : 'playing';
@@ -360,6 +362,32 @@ export class RobloxStudio {
     const state = this.state(chosen), open = this.seen?.places.find(({ key }) => key === chosen.key);
     if (state !== 'ready') throw new Error(state === 'playing' ? 'In Roblox Studio läuft gerade das Spiel. Beende es und versuche es noch einmal.' : this.reason(state, chosen));
     return work(this.luau(open!.id));
+  }
+
+  /** A separate, recorded local development copy only. Never target a published game or a
+   * different open window by name. Holding the same device lock as a card prevents a second writer. */
+  async placement<T>(projectId: string, shared: boolean, work: (target: StudioPlace & { revision: string; nameOnly: boolean }, run: (code: string, commit?: () => boolean) => Promise<string>) => Promise<T>): Promise<T> {
+    const grant = this.grant(projectId);
+    await this.look();
+    const status = this.project(projectId), place = status.place;
+    const window = this.seen?.places.find(item => item.key === place?.key);
+    const valid = () => !this.disposed && grant === this.grant(projectId) && !!window?.file &&
+      !!this.developmentFile(projectId, window.file);
+    if (!place || !place.key.startsWith('file:') || status.shared !== shared || status.state !== 'ready'
+      || !window?.file || !this.options.writerDirectory || !valid()) throw Error('A local Studio development copy is required.');
+    const release = reserveStudioWriter(this.options.writerDirectory, 'file:' + basename(window.file));
+    this.placing = true;
+    try {
+      return await work({ ...place, name: basename(window.file), revision: grant, nameOnly: !isAbsolute(window.file) }, async (code, commit) => {
+        // Do not reuse the UI cache. The user can switch files while the project
+        // checks are in flight, even when Studio keeps the same window ID.
+        const list = openPlaces(await this.connection().call('list_roblox_studios', {}), true);
+        const active = list.find(entry => entry.id === window.id);
+        if (!active || active.key !== place.key || active.file !== window.file || active.twice || !active.edits ||
+          !valid() || commit && !commit()) throw Error('Studio copy changed.');
+        return this.luau(window.id)(code);
+      });
+    } finally { this.placing = false; release(); this.options.onChange(); }
   }
 
   private luau(id: string, signal?: AbortSignal): RunLuau {
