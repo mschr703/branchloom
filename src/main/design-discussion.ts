@@ -7,7 +7,7 @@ import { runIsolatedTextReview } from './device-manager-cli';
 import { isTextAdvisor } from './text-advisor';
 import { isVisualReviewer } from './visual-review-cli';
 import { reviewSkillContext, reviewSkills } from './review-skills';
-import { conversationProfile } from './conversation-agent';
+import { conversationProfile, requireDesignLevel } from './conversation-agent';
 import type { ConversationScope } from '../shared/conversation-agent';
 import { checkedRules, currentDesignGuide, saveDesignExchange } from './design-guide';
 import { styleContext } from './project-style';
@@ -49,10 +49,11 @@ export async function proposeDesign(store: StudioStore, input: DesignDiscussion,
   const question = input.question.trim();
   if (containsKnownCredential(question)) throw new Error('Zugangsdaten aus der Designfrage entfernen.');
   const draft = checkedRules(input.draft);
-  const { settings } = conversationProfile(store, { role: 'design', projectId: project.id, team: project.team });
+  const { settings, overrideId } = conversationProfile(store, { role: 'design', projectId: project.id, team: project.team });
   if (!settings.agentId) throw new Error('Wähle ein aktives Profil mit Codex oder Claude Code für Designgespräche.');
   const agent = store.agent(settings.agentId);
   if (!canAdvise(agent)) throw new Error('Wähle ein aktives Profil mit Codex oder Claude Code für Designgespräche.');
+  if (overrideId) requireDesignLevel(agent, settings);
   const launcher = adviceLauncher(agent, 'Codex CLI ist nicht verfügbar.');
   const context = {
     project: project.name, readme: project.readme, ...(project.style && { style: project.style }),
@@ -79,6 +80,12 @@ export async function proposeDesign(store: StudioStore, input: DesignDiscussion,
     JSON.stringify(context),
   ].join('\n');
   const usage: import('../shared/usage').AdvisoryUsage = { name: agent.name, kind: agent.kind, role: 'design' };
+  function requireCurrentRole() {
+    if (reviewSkills(store, scope).revision !== library.revision ||
+      JSON.stringify(settings) !== JSON.stringify(conversationProfile(store, { ...scope, role: 'design' }).settings) ||
+      JSON.stringify(agent) !== JSON.stringify(store.agent(agent.id)))
+      throw new Error('Skill oder Agent wurde geändert. Bitte frage erneut.');
+  }
   if (design || (execute === executePlanner && isVisualReviewer({ ...agent, model: settings.model ?? agent.model }))) {
     // Third-party criteria are only available in the tool-free, fixed-launcher review path.
     const reviewer = { ...agent, model: settings.model ?? agent.model };
@@ -94,10 +101,7 @@ export async function proposeDesign(store: StudioStore, input: DesignDiscussion,
         assertSafeModelContext([{ field: 'Designantwort', text: value.reply }]);
         return { question, reply: value.reply.trim(), draft: checkedRules({ ...draft, text: value.rules.trim() || draft.text }) };
       }, tokens => { usage.tokens = tokens; }, undefined, settings.effort);
-      if (reviewSkills(store, scope).revision !== library.revision ||
-        JSON.stringify(settings) !== JSON.stringify(conversationProfile(store, { ...scope, role: 'design' }).settings) ||
-        JSON.stringify(agent) !== JSON.stringify(store.agent(agent.id)))
-        throw new Error('Skill oder Agent wurde geändert. Bitte frage erneut.');
+      requireCurrentRole();
       return { ...response, usage };
     } finally { active.delete(project.id); }
   }
@@ -106,6 +110,7 @@ export async function proposeDesign(store: StudioStore, input: DesignDiscussion,
   try {
     const call = adviceCall(agent, launcher, cwd, schema, settings);
     await execute({ ...call, stdin: prompt });
+    requireCurrentRole();
     let response: { reply: string; rules: string };
     try {
       const raw = readFileSync(call.outputPath, 'utf8');

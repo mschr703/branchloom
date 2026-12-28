@@ -1,13 +1,13 @@
 import { tunedRoles, type ConversationChoice, type ConversationProfile, type ConversationScope } from '../shared/conversation-agent';
 import { deviceManagerEfforts } from '../shared/device-manager';
-import type { WorkflowAgentSettings } from '../shared/types';
+import type { AgentPreset, WorkflowAgentSettings } from '../shared/types';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 import { resolveAgentLauncher } from './agent-launcher';
 import { canAdvise } from './advice-call';
 import { claudeEnvironment } from './claude-call';
 import { reviewSkills } from './review-skills';
-import { isTextAdvisor } from './text-advisor';
+import { advisorLevels, isTextAdvisor } from './text-advisor';
 import { isolatedReviewerLauncher } from './visual-review-cli';
 
 export const ONLY_CODEX = 'Bilder malt nur Codex. Wähle zuerst einen Agenten mit Codex.';
@@ -49,6 +49,14 @@ function tuning(role: ConversationScope['role'], { model, effort }: Pick<Convers
   if (!own && !level) return null;
   if (!tunedRoles.includes(role) || own.length > 200 || level && !(deviceManagerEfforts as readonly unknown[]).includes(level)) throw new Error('Dieses Modell oder diese Stufe geht hier nicht.');
   return { model: own || null, effort: level };
+}
+
+/** Check the effective model on save and again before dispatch. Old device defaults
+ * still belong to the workflow and are validated by their own selection path. */
+export function requireDesignLevel(agent: AgentPreset, settings: Pick<ConversationChoice, 'model' | 'effort'>) {
+  const effort = settings.effort;
+  if (effort && !advisorLevels()({ kind: agent.kind, model: settings.model ?? agent.model })?.some(level => level === effort))
+    throw new Error('Diese Denkstufe ist für das Modell nicht mehr bestätigt. Prüfe Modell und Stufe.');
 }
 
 /** The coordinator only rechecks project access. The choice lives on this device. */
@@ -94,6 +102,7 @@ export async function conversationAgent(store: StudioStore, remote: TeamRemoteCl
     // model as well as the profile before replacing a working selection.
     if (designSkill && !isTextAdvisor({ ...agent, model: own?.model ?? agent.model }))
       throw new Error('Das Modell ist für den Design-Skill nicht verfügbar.');
+    if (role === 'design' && own) requireDesignLevel(agent, own);
     if (own?.model && /^[\s-]|[\x00-\x1f\x7f]/.test(own.model))
       throw new Error('Dieses Modell oder diese Stufe geht hier nicht.');
     store.db.prepare('INSERT INTO settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json')

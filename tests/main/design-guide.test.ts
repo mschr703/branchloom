@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { discussDesign } from '../../src/main/design-discussion';
 import { conversationAgent } from '../../src/main/conversation-agent';
@@ -13,6 +13,7 @@ import { createTeamWorkspace } from '../../src/main/team-workspace';
 
 const roots: string[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
 });
 function fixture() {
@@ -58,14 +59,19 @@ it('keeps a local profile separate per project and role over restart and explici
 });
 
 it('remembers a project design model and level independently and sends them only to that conversation', async () => {
-  const { db, store, project, key, draft } = fixture();
+  const { db, store, project, key, draft, root } = fixture();
   const fallback = store.workflowAgentSettings();
   const scope = { projectId: project.id, role: 'design' } as const;
   const settings = { model: 'visual', effort: 'high' as const };
+  const catalog = (levels: string[]) => writeFileSync(join(root, 'models_cache.json'), JSON.stringify({
+    fetched_at: new Date().toISOString(), models: [{ slug: settings.model, supported_reasoning_levels: levels.map(effort => ({ effort })) }],
+  }));
+  catalog(['low', 'high']);
+  vi.stubEnv('CODEX_HOME', root);
   try {
     await conversationAgent(store, {} as never, scope, fallback.agentId, settings);
     await expect(conversationAgent(store, {} as never, scope, fallback.agentId, { effort: 'invalid' as never })).rejects.toThrow('Stufe');
-  } finally { store.db.close(); }
+  } finally { store.close(); }
   const reopened = new StudioStore(db);
   try {
     expect((await conversationAgent(reopened, {} as never, scope)).settings).toEqual({ agentId: fallback.agentId, ...settings });
@@ -75,8 +81,26 @@ it('remembers a project design model and level independently and sends them only
       expect(call.args).not.toContain('synthetic');
       writeFileSync(call.outputPath, JSON.stringify({ reply: 'Ruhe.', rules: 'Große Formen.' }));
     });
+    await expect(conversationAgent(reopened, {} as never, scope, fallback.agentId, { ...settings, effort: 'xhigh' })).rejects.toThrow('Stufe');
+    catalog(['low']);
+    const execute = vi.fn();
+    await expect(discussDesign(reopened, { ...key, expectedRevision: 1, draft, question: 'Noch einmal?' }, execute)).rejects.toThrow('Stufe');
+    expect(execute).not.toHaveBeenCalled();
     expect((await conversationAgent(reopened, {} as never, scope, null)).settings).toEqual(fallback);
-  } finally { reopened.db.close(); }
+  } finally { reopened.close(); }
+});
+
+it('discards an in-flight reply when a different design agent is selected', async () => {
+  const { store, key, draft, project } = fixture();
+  try {
+    const next = store.saveAgent({ name: 'Other', kind: 'claude', command: 'claude', args: [], model: null, enabled: true });
+    const input = { ...key, draft, question: 'Welche Richtung?' };
+    await expect(discussDesign(store, input, async call => {
+      await conversationAgent(store, {} as never, { projectId: project.id, role: 'design' }, next.id);
+      writeFileSync(call.outputPath, JSON.stringify({ reply: 'Old reply.', rules: 'Obsolete.' }));
+    })).rejects.toThrow('geändert');
+    expect(designGuide(store, project.id).history).toHaveLength(0);
+  } finally { store.close(); }
 });
 
 it('keeps bounded design dialogue separate from approvals and preserves it on restart', async () => {

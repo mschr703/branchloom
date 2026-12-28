@@ -2,7 +2,7 @@ import { checkedStyleCard, emptyStyle, saysSomething, type CardStyleCall, type C
   type StyleScope } from '../shared/project-style';
 import type { AdvisoryUsage } from '../shared/usage';
 import { canAdvise } from './advice-call';
-import { conversationProfile } from './conversation-agent';
+import { conversationProfile, requireDesignLevel } from './conversation-agent';
 import { checkedRules, designGuide } from './design-guide';
 import { readProjectReadmeContext } from './project-context';
 import { PROJECT_PAUSE_MESSAGE, projectPauseRequested } from './project-pause';
@@ -11,7 +11,7 @@ import type { StudioStore } from './store';
 import { StyleDesks } from './style-desk';
 import { askForStyle, NO_STYLE_AGENT } from './style-proposal';
 import type { TeamRemoteClient } from './team-remote-client';
-import type { PlannerExecutor } from './workflow-planner';
+import { executePlanner, type PlannerExecutor } from './workflow-planner';
 
 export interface StyleParts {
   store: StudioStore;
@@ -106,15 +106,30 @@ export class ProjectStyleService {
     const { store, execute } = this.parts, key = keyOf(scope), { card, pictures } = this.desk(scope, shared.approved);
     if (shared.paused) throw new Error(PROJECT_PAUSE_MESSAGE);
     if (!pictures.length && !card.examples.length && !saysSomething(card)) throw new Error('Zieh zuerst ein Bild hinein oder nenne ein Vorbild.');
-    const { settings } = conversationProfile(store, { role: 'design', projectId: scope.projectId, team: scope.team }), agent = settings.agentId ? store.agent(settings.agentId) : null;
+    const role = { role: 'design' as const, projectId: scope.projectId, team: scope.team };
+    const { settings, overrideId } = conversationProfile(store, role);
+    const agent = settings.agentId ? store.agent(settings.agentId) : null;
     if (!agent || !canAdvise(agent)) throw new Error(NO_STYLE_AGENT);
+    if (overrideId) requireDesignLevel(agent, settings);
     const before: StyleCard = safeStyleCard(card), usage: AdvisoryUsage = { name: agent.name, kind: agent.kind, role: 'design' }, token = Symbol(key);
     this.failures.delete(key);
     this.asking.set(key, token);
     const mine = () => this.asking.get(key) === token;
+    const checkRole = () => {
+      if (!mine() || JSON.stringify(settings) !== JSON.stringify(conversationProfile(store, role).settings) ||
+        JSON.stringify(agent) !== JSON.stringify(store.agent(agent.id)))
+        throw new Error('Der Designagent wurde geändert. Bitte frage erneut.');
+    };
     void askForStyle({ project: { name: shared.name, rules: shared.rules, readme: shared.readme }, card: before, agent, settings, language,
-      pictures: pictures.map(({ id, colours }) => ({ bytes: this.desks.pictureBytes(scope, id), colours })) }, execute)
-      .then(answer => { if (mine()) this.desks.propose(scope, before, answer.card, answer.unknown, usage); })
+      pictures: pictures.map(({ id, colours }) => ({ bytes: this.desks.pictureBytes(scope, id), colours })) }, call => {
+        checkRole();
+        return (execute ?? executePlanner)(call);
+      })
+      .then(answer => {
+        if (!mine()) return;
+        checkRole();
+        this.desks.propose(scope, before, answer.card, answer.unknown, usage);
+      })
       .catch(reason => { if (mine()) this.failures.set(key, reason instanceof Error ? reason.message : String(reason)); })
       .finally(() => { if (mine()) this.asking.delete(key); });
   }

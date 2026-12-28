@@ -30,7 +30,7 @@ it('allows explicit CLI setup and a design question without approving the reply'
       field.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(ask.disabled).toBe(true);
-    await act(async () => { node.querySelector<HTMLButtonElement>('.ideas-agent-controls button')!.click(); });
+    await act(async () => { node.querySelector<HTMLButtonElement>('.ideas-agent-controls > button.secondary-button')!.click(); });
     expect(saveConversationAgent).toHaveBeenCalledWith({ scope: { projectId: 'p', role: 'design' }, agentId: 'planner' });
     expect(setWorkflow).not.toHaveBeenCalled();
     expect(node.querySelector('.conversation-agent summary')?.textContent).toContain('Local Codex');

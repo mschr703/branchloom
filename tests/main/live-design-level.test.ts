@@ -18,7 +18,8 @@ const secure = {
   decryptStringAsync: async (value: Buffer) => ({ result: value.toString(), shouldReEncrypt: false }),
 };
 
-// Explicit opt-in. Sends two synthetic design questions through the signed-in Codex CLI.
+// Set BRANCHLOOM_LIVE_DESIGN=1 and BRANCHLOOM_TEST_MODEL to a local Codex model
+// with low and medium effort. Sends two synthetic design questions.
 it.runIf(process.env.BRANCHLOOM_LIVE_DESIGN === '1')('keeps design settings and proposed answers separate on device and in a team', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-design-level-'));
   const server = new StudioStore(join(root, 'server.sqlite'));
@@ -36,7 +37,8 @@ it.runIf(process.env.BRANCHLOOM_LIVE_DESIGN === '1')('keeps design settings and 
     const local = device.createProject({ name: 'Synthetic shop', path: root });
     const agent = device.saveAgent({ name: 'Designer', kind: 'codex', command: 'codex', args: [], model: null, enabled: true });
     const fallback = device.workflowAgentSettings();
-    const model = process.env.BRANCHLOOM_TEST_MODEL || null;
+    const model = process.env.BRANCHLOOM_TEST_MODEL;
+    if (!model) throw new Error('Set BRANCHLOOM_TEST_MODEL to a Codex model with low and medium effort.');
     const a = { projectId: local.id, role: 'design' as const };
     const b = { projectId: project.id, role: 'design' as const, team };
     await conversationAgent(device, remote, a, agent.id, { model, effort: 'low' });

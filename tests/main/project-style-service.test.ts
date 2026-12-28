@@ -122,6 +122,20 @@ it('lets the design agent fill the card from pictures and examples, without putt
   expect(used.desk).not.toHaveProperty('usage');
 });
 
+it('discards an answer and skips any retry after the design selection changes', async () => {
+  for (const result of [answer, { ...answer, shapes: '' }]) {
+    const f = fixture();
+    await f.call({ action: 'save', card: liked });
+    f.answers.push(async () => {
+      f.store.saveWorkflowAgentSettings({ agentId: f.agent.id, model: 'new-choice', effort: null });
+      return result;
+    });
+    await f.call({ action: 'propose', language: 'de' });
+    expect((await f.settled()).card).toEqual(liked);
+    expect(f.asked).toHaveLength(1);
+  }
+});
+
 it('asks nobody when the rules of the project hold a secret', async () => {
   const f = fixture();
   await f.call({ action: 'save', card: liked }, f.cloud);
