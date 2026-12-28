@@ -1,3 +1,4 @@
+import { ChatStamp, useOwnChatPortrait } from './ChatStamp';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useChatBesideCard } from './useChatPlacement';
 import { WhiteboardChatPanel, useSelectionChat, useSelectionLabels } from './WhiteboardChat';
@@ -54,7 +55,7 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
   const [models, setModels] = useState<string[]>([]);
   const [modelStatus, setModelStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [reply, setReply] = useState<TeamWhiteboardAiReply | null>(null);
-  const [turns, setTurns] = useState<TeamWhiteboardAiTurn[]>([]);
+  const [turns, setTurns] = useState<Array<TeamWhiteboardAiTurn & { askedAt: string; repliedAt: string; agent?: string }>>([]);
   const [shareBody, setShareBody] = useState('');
   const [mutationId, setMutationId] = useState('');
   const [asking, setAsking] = useState(false);
@@ -186,7 +187,9 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
     setReviewRevision(null);
     setAsking(true); setReply(null); setShareBody(''); setMutationId(''); setError(''); setNotice('');
     try {
-      const request = { workspaceId, projectId, nodeIds: [...nodeIds], question: asked, ...(history.length ? { history } : {}) };
+      const askedAt = new Date().toISOString();
+      const request = { workspaceId, projectId, nodeIds: [...nodeIds], question: asked,
+        ...(history.length ? { history: history.map(({ question, reply }) => ({ question, reply })) } : {}) };
       const result = await window.studio.discussTeamWhiteboardSelection(codex
         ? { ...request, provider: 'codex', ...(selectedManager ? { managerKey: selectedManager.key } : { recipientKey: workflow!.key }), ...(current.length && { proposal: current }), consent: { confirmed: true, expectedMemberId: memberId, expectedBoardRevision: snapshot.revision } }
         : { ...request, model: model.trim(), thinkingMode });
@@ -197,7 +200,8 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
         throw new Error('Die Antwort gehört zu einer anderen Team-Auswahl.' satisfies TeamWhiteboardPhrase);
       setReply(result);
       proposal?.review.offer(result.proposal ?? []);
-      setTurns([...history.slice(-3), { question: asked, reply: result }]);
+      setTurns([...history.slice(-3), { question: asked, reply: result, askedAt, repliedAt: new Date().toISOString(),
+        agent: codex ? (selectedManager ?? workflow)?.name : undefined }]);
       setQuestion('');
       if (result.citedNodeIds.length) setShareBody([t('Zu {0}:', result.sources.map((source) => source.title).join(' / ')), result.answer,
         t('Quellen:') + ' ' + result.sources.filter((source) => result.citedNodeIds.includes(source.id)).map((source) => `${source.title} (${t('Revision {0}', source.revision)})`).join(', ')].join('\n'));
@@ -210,6 +214,7 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
   }
 
   const earlierTurns = reply ? turns.slice(0, -1) : turns;
+  const portrait = useOwnChatPortrait(!unavailable && !!turns.length && (!chat.hosted || chat.active), workspaceId, projectId, memberId);
 
   async function share() {
     if (!reply || !canShare || unavailable || sharing || asking || !reply.citedNodeIds.length ||
@@ -281,12 +286,18 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
     </> : null}
     {earlierTurns.length ? <ol className="team-wb-ai-history" aria-label={t('Lokaler Gesprächsverlauf')}>
       {earlierTurns.map((turn, index) => <li key={`${turn.reply.sourceFingerprint}-${index}`}>
-        <p><strong>{t('Du')}</strong> {turn.question}</p><p><strong>{t('AI')}</strong> {turn.reply.answer}</p>
+        <ChatStamp role="user" picture={portrait} name={t('Du')} at={turn.askedAt} before={earlierTurns[index - 1]?.repliedAt} /><p>{turn.question}</p>
+        <ChatStamp role={turn.reply.managerKey ? 'manager' : 'agent'} name={turn.agent || turn.reply.model || t('AI')}
+          at={turn.repliedAt} before={turn.askedAt} /><p>{turn.reply.answer}</p>
       </li>)}
     </ol> : null}
-    {reply && turns.length > 0 && <div className="wb-conversation"><p className="is-user">{turns[turns.length - 1]?.question}</p></div>}
+    {reply && turns.length > 0 && <div className="wb-conversation">
+      <ChatStamp role="user" picture={portrait} name={t('Du')} at={turns.at(-1)?.askedAt} before={turns.at(-2)?.repliedAt} />
+      <p className="is-user">{turns.at(-1)?.question}</p></div>}
     {reply ? <div className="team-wb-ai-answer" aria-label={t('AI-Planantwort')}>
-      <strong>{t('AI-Entwurf')} · {reply.model} · {t('keine Freigabe')}</strong><p>{reply.answer}</p>
+      <ChatStamp role={reply.managerKey ? 'manager' : 'agent'} name={turns.at(-1)?.agent || reply.model || t('AI')}
+        at={turns.at(-1)?.repliedAt} before={turns.at(-1)?.askedAt} />
+      <strong>{t('AI-Entwurf')} · {turns.at(-1)?.agent && <>{reply.model} · </>}{t('keine Freigabe')}</strong><p>{reply.answer}</p>
       <small>{t('Quellen:')} {reply.citedNodeIds.length ? reply.sources.filter((source) => reply.citedNodeIds.includes(source.id))
         .map((source) => `${source.title} · ${t('Revision {0}', source.revision)} · ${source.planState === 'draft' ? t('Entwurf') : t('freigegeben')}`).join('; ') : t('keine belegte Antwort')}</small>
       {canShare && reply.citedNodeIds.length ? <details className="team-wb-ai-share">

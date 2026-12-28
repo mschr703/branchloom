@@ -1,8 +1,8 @@
+import { ChatStamp } from './ChatStamp';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Eye } from 'lucide-react';
 import { DEFAULT_WATCH_HOURS, MAX_WATCH_GOAL, WATCH_HOURS, WATCH_LEVELS, type WatchLevel, type WatchOrder, type WatchOverview, type WatchReport } from '../../shared/manager-watch';
 import { recipientChanged } from '../../shared/project-chat';
-import { BranchloomMark } from './BranchloomMark';
 import { ManagerReport, stillStuck, watchCounts, watchTime } from './ManagerReport';
 import { managerWatchText } from './manager-watch-language';
 import './manager-watch.css';
@@ -84,7 +84,7 @@ const rhythm = (t: Text, hours: number) => hours === 1 ? t('Stündlich') : hours
 
 export function ManagerNews({ watch, turn, label, onOpenCard }: { watch: Watch; turn: number; label: string; onOpenCard?: (cardId: string) => void }) {
   return watch.newsAt(turn).map(report => <article key={`watch-${report.id}`} className="project-chat-turn assistant manager-news" aria-label={label}>
-    <span className="project-chat-avatar" title={label} aria-hidden="true"><BranchloomMark /></span>
+    <ChatStamp role="manager" name={label} at={report.endedAt} />
     <ManagerReport report={report} foot={report.id === watch.foot} onOpenCard={onOpenCard} onStarted={watch.reload} />
   </article>);
 }

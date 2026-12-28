@@ -1,3 +1,6 @@
+import { ChatTime } from './ChatStamp';
+import { chatTime } from '../../shared/chat-time';
+import { BranchloomMark } from './BranchloomMark';
 import { useUiLanguage } from '../ui-language';
 import { sendsMessage } from '../shortcuts';
 import { useKeepsFocus } from '../use-keeps-focus';
@@ -91,12 +94,6 @@ const topicLabels = {
 const ownerMention = '@Manager ';
 const questionOf = (text: string) => forManager(text).slice(ownerMention.length).trim();
 const errorText = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
-
-/** The narrow edge beside a continued message has no room for AM and PM. The full time stays in the tooltip. */
-const clock = (time: string, language: Parameters<typeof languageLocale>[0], narrow: boolean) => {
-  const text = new Date(time).toLocaleTimeString(languageLocale(language), { timeStyle: 'short' });
-  return narrow ? text.replace(/\s?[AP]M$/u, '') : text;
-};
 
 function initials(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
@@ -968,9 +965,9 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const entries = [
     ...messages.map((message) => ({ kind: 'human' as const, id: message.id, time: message.createdAt, message })),
     ...managerReplies.map((reply) => ({ kind: 'manager' as const, id: reply.id, time: reply.createdAt, reply })),
-  ].sort((a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
+  ].sort((a, b) => (a.time ?? '').localeCompare(b.time ?? '') || a.id.localeCompare(b.id));
   const newestReply = managerReplies.at(-1)?.id;
-  const dayOf = (value: string) => new Date(value).toLocaleDateString(languageLocale(language),
+  const dayOf = (value: string) => chatTime(value) && new Date(value).toLocaleDateString(languageLocale(language),
     { weekday: 'long', day: 'numeric', month: 'long' });
   const switchTopic = (next: string | null) => {
     if (cardSearch !== null) closePicker();
@@ -1092,7 +1089,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         const projectGoal = projectPlanning && entry.kind === 'human' && entry.message.projectId === projectId &&
           entry.message.topicCardId === null && entry.message.body.trim();
         const day = dayOf(entry.time);
-        const newDay = !previous || dayOf(previous.time) !== day;
+        const newDay = day && (!previous || dayOf(previous.time) !== day);
         const sent = entry.kind === 'human' ? entry.message : undefined;
         const open = hosted && sent?.managerAnswerId === null && !selfAnswer(sent);
         const addressed = !!sent && sent.authorId !== memberId && ((open && managerRole) ||
@@ -1129,13 +1126,12 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         : <li tabIndex={-1} id={messageId(entry.id)}
           className={`${voice || agent ? 'team-manager-reply' : entry.message.authorId === memberId ? 'is-own' : ''} ${compact ? 'is-compact' : ''} ${open && managerRole && entry.message.authorId !== memberId ? 'team-owner-question' : ''} ${addressed ? 'is-mentioned' : ''}`}>
         <span className="team-discussion-avatar" aria-hidden="true">
-          {voice || agent ? <Bot size={18} /> : image && !compact ? <Portrait value={image} /> : initials(entry.message.authorName)}
+          {voice ? <BranchloomMark /> : agent ? <Bot size={18} /> : image && !compact ? <Portrait value={image} /> : initials(entry.message.authorName)}
         </span>
         <div className="team-discussion-entry"><div className="team-discussion-meta"><strong>{voice ? MANAGER.name : agent ? entry.message.authorId === memberId ? along('Dein Agent') : along('Agent von {0}', entry.message.authorName) : entry.message.authorId === memberId ? t.you : entry.message.authorName}</strong>
           {voice && <span className="team-manager-origin">{along.rich('{0} bei {1}', <bdi>{voice.agent}</bdi>, <bdi>{entry.message.authorName}</bdi>)}</span>}
           {agent && <span className="team-manager-origin"><bdi>{agent.agent}</bdi></span>}
-          <time dateTime={entry.message.createdAt} title={new Date(entry.time).toLocaleString(languageLocale(language))}>
-            {clock(entry.time, language, compact)}</time></div>
+          <ChatTime at={entry.message.createdAt} language={language} narrow={compact} /></div>
           {voice ? <>{voice.text && <p dir="auto"><ModelAnswerText text={voice.text} /></p>}
             {voice.goal && goalState && <ChatGoal goal={voice.goal} state={goalState} whole={goalDrafts.find(({ id, draft }) => id === voice.goal!.id && draft === voice.goal!.draft)} me={memberId}
               mayCreate={canAddCards && canPost} reads={reads || !!readError} later={later} disabled={busy || loading || !!readError || answering || !!pending}

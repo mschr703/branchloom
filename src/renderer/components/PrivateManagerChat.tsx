@@ -1,4 +1,5 @@
 import { useUiLanguage } from '../ui-language';
+import { ChatStamp, ChatTime } from './ChatStamp';
 import { teamManagerText } from './team-manager-language';
 import { planningText } from './team-chat-planning-language';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -8,7 +9,6 @@ import { DeviceTeamManager, type ReplySource } from './DeviceTeamManager';
 import { managerEntry, type ManagerNavigate } from './ManagerNavigation';
 import { questionEvidence, type AgentQuestionSelection, type AgentQuestionEvidence } from '../../shared/manager-agent-question';
 import { agentQuestionLabel } from './agent-question-language';
-import { languageLocale } from '../language';
 
 type Props = {
   workspaceId: string; projectId: string; memberId: string;
@@ -103,14 +103,13 @@ export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, o
     {initialQuestion && !initialRunId && <p className="manager-source-line">{t.fromTeam}</p>}
     {board && initialRunId && <p className="manager-source-line">{planningText(language)('run')} <bdi>#{initialRunId}</bdi></p>}
     {agentQuestion && board && (evidence ? <section className="manager-agent-question" aria-label={label('source')}>
-      <strong><bdi>{evidence.cards.find(card => card.id === evidence.question.cardId)?.title}</bdi>
-        {' · '}{label('source')} #{evidence.question.runId.slice(0, 8)}</strong>
-      <time dateTime={evidence.question.createdAt}>{new Date(evidence.question.createdAt).toLocaleString(languageLocale(language))}</time>
+      <ChatStamp role="agent" name={label('source')} at={evidence.question.createdAt}
+        extra={<bdi>{evidence.cards.find(card => card.id === evidence.question.cardId)?.title} · #{evidence.question.runId.slice(0, 8)}</bdi>} />
       <p><bdi>{evidence.question.text}</bdi></p>
-      <p role="status">{label(evidence.status)}{evidence.answer?.fetchedAt && <time dateTime={evidence.answer.fetchedAt}>
-        {new Date(evidence.answer.fetchedAt).toLocaleString(languageLocale(language))}</time>}</p>
-      {evidence.answer && <p><strong><bdi>{evidence.cards.find(card => card.id === evidence.answer?.cardId)?.title}</bdi>
-        {' · '}#{evidence.answer.runId.slice(0, 8)}</strong> <bdi>{evidence.answer.text}</bdi></p>}
+      {evidence.answer && <><ChatStamp role="agent" at={evidence.answer.createdAt} before={evidence.question.createdAt}
+        name={<>{evidence.cards.find(card => card.id === evidence.answer?.cardId)?.title} · #{evidence.answer.runId.slice(0, 8)}</>} />
+        <p><bdi>{evidence.answer.text}</bdi></p></>}
+      <p role="status">{label(evidence.status)}{evidence.answer?.fetchedAt && <> · <ChatTime at={evidence.answer.fetchedAt} /></>}</p>
       {onOpenCard && evidence.cards.filter(card => card.id !== topicCardId && card.active && !card.changed).map(card =>
         <button type="button" className="text-button" key={card.id} onClick={() => onOpenCard(card.id)}>
           {label('peer')} · <bdi>{card.title}</bdi></button>)}

@@ -1,5 +1,6 @@
+import { ChatStamp } from './ChatStamp';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import { ArrowRight, ArrowUp, LoaderCircle, LockKeyhole, PenTool, RefreshCw, RotateCcw } from 'lucide-react';
+import { ArrowRight, ArrowUp, LoaderCircle, LockKeyhole, RefreshCw, RotateCcw } from 'lucide-react';
 import { DESIGN_HISTORY_LIMIT, DESIGN_QUESTION_LIMIT, type DesignGuide } from '../../shared/design-guide';
 import { shownFailure } from '../phrase-book';
 import { withShortcut } from '../shortcut-language';
@@ -32,10 +33,10 @@ export function DesignConversation({ receipt, active, guide, remote, profile, pa
     if (node && active) node.scrollTop = node.scrollHeight;
   }, [active, guide.history, sending, failure, proposal]);
 
-  const message = (role: 'user' | 'agent', content: ReactNode) =>
+  const message = (role: 'user' | 'agent', content: ReactNode, time?: { at?: string; before?: string }) =>
     <article className={'design-message ' + role} aria-label={role === 'user' ? t('you') : common('agent')}>
-      <div className="design-speaker">{role === 'user' ? t('you') :
-        <><PenTool size={14} aria-hidden />{common('agent')}</>}</div>
+      <ChatStamp role={role === 'user' ? 'user' : 'design'} name={role === 'user' ? t('you') : common('agent')}
+        pending={!time} at={time?.at} before={time?.before} />
       {content}
     </article>;
 
@@ -58,9 +59,9 @@ export function DesignConversation({ receipt, active, guide, remote, profile, pa
         <h2>{t('opening')}</h2><p>{t('hint')}</p>
       </div>}
       {guide.history.map((item, index) => <div key={index} className="design-turn">
-        {message('user', <p>{item.question}</p>)}
+        {message('user', <p>{item.question}</p>, { at: item.askedAt, before: guide.history[index - 1]?.repliedAt })}
         {message('agent', <><p><ModelAnswerText text={item.reply} /></p>
-          {index === guide.history.length - 1 && receipt}</>)}
+          {index === guide.history.length - 1 && receipt}</>, { at: item.repliedAt, before: item.askedAt })}
       </div>)}
       {pending && <div className="design-turn">
         {message('user', <p>{question.trim()}</p>)}

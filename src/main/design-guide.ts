@@ -1,3 +1,5 @@
+import { chatTime } from '../shared/chat-time';
+import type { DesignExchangeTime } from '../shared/design-guide';
 import type Database from 'better-sqlite3';
 import { DESIGN_HISTORY_LIMIT, DESIGN_QUESTION_LIMIT, DESIGN_RULE_LIMIT, type DesignDecision, type DesignGuide, type DesignRules } from '../shared/design-guide';
 import { containsKnownCredential } from './team-member-content-scan';
@@ -76,14 +78,17 @@ export function decideDesignGuide(store: StudioStore, input: DesignDecision): De
   }).immediate();
 }
 
-export function saveDesignExchange(store: StudioStore, source: DesignGuide, question: string, reply: string, draft: DesignRules): DesignGuide {
+export function saveDesignExchange(store: StudioStore, source: DesignGuide, question: string, reply: string, draft: DesignRules,
+  times: DesignExchangeTime = {}): DesignGuide {
   if (typeof question !== 'string' || typeof reply !== 'string' || !question.trim() || !reply.trim()
     || question.length > DESIGN_QUESTION_LIMIT || reply.length > 1800 || /\0/.test(question + reply)
     || containsKnownCredential(question) || containsKnownCredential(reply)) throw new Error('Ungültiger Gesprächsbeitrag.');
   assertSafeModelContext([{ field: 'Designfrage', text: question }, { field: 'Designantwort', text: reply }]);
   return store.db.transaction(() => {
     const guide = currentDesignGuide(store, { ...source, expectedRevision: source.revision });
-    guide.history = [...guide.history, { question, reply }].slice(-DESIGN_HISTORY_LIMIT);
+    const askedAt = chatTime(times.askedAt), repliedAt = chatTime(times.repliedAt);
+    guide.history = [...guide.history, { question, reply, ...(askedAt && { askedAt }), ...(repliedAt && { repliedAt }) }]
+      .slice(-DESIGN_HISTORY_LIMIT);
     guide.draft = checkedRules(draft);
     return persist(store, guide);
   }).immediate();

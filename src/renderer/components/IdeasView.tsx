@@ -420,14 +420,15 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
   async function askNote(text: string) {
     if (busy || !noteChat || !text) return;
     const request = ++noteRequest.current;
-    const question: DraftTurn = { role: 'user', text };
+    const question: DraftTurn = { role: 'user', text, sentAt: new Date().toISOString() };
     const next = [...draft.turns.slice(-10), question];
     while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.shift();
     setBusy(true); clearReports();
     try {
-      const answer = await window.studio.discussIdea({ projectId, ideaId: draft.id, turns: next, title: draft.title, body: draft.body, category: draft.category });
+      const answer = await window.studio.discussIdea({ projectId, ideaId: draft.id, turns: next.map(({ role, text }) => ({ role, text })),
+        title: draft.title, body: draft.body, category: draft.category });
       if (request !== noteRequest.current) return;
-      const kept = answer.turns, turns = kept ?? [...draft.turns, question, { role: 'assistant' as const, text: answer.reply }];
+      const kept = answer.turns, turns = kept ?? [...draft.turns, question, { role: 'assistant' as const, text: answer.reply, sentAt: new Date().toISOString() }];
       setDraft((old) => ({ ...old, turns }));
       // The talk is stored with the note already. Only text that was changed beside it is still unsaved.
       if (kept) {

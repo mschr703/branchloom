@@ -1,0 +1,19 @@
+.chat-new-day, .chat-stamp {
+  display: flex; align-items: center; gap: 7px; color: var(--muted);
+  font-size: 12px; line-height: 1.4; min-width: 0; overflow-wrap: anywhere;
+}
+.chat-new-day { margin: 8px 0 10px; white-space: normal; font-weight: 500; }
+.chat-new-day::before, .chat-new-day::after { content: ""; height: 1px; background: var(--border); flex: 1; }
+.chat-stamp { flex-wrap: wrap; margin-bottom: 5px; text-align: start; white-space: normal; }
+.chat-stamp .chat-face {
+  position: relative; display: inline-grid; place-items: center; flex: none; width: 25px; height: 25px; overflow: hidden;
+  background: var(--surface-3); color: var(--text); font-weight: 650; border-radius: 50%; font-size: 11px;
+}
+.chat-face canvas { width: 100%; height: 100%; }
+.chat-stamp .project-chat-avatar { color: var(--surface); background: var(--accent); }
+.chat-stamp .project-chat-avatar .brand-symbol { width: 15px; height: 15px; }
+.chat-who { min-width: 0; max-width: calc(100% - 32px); color: var(--text); font-size: 13px; font-weight: 600; }
+.chat-clock, .chat-unknown { font-size: 12px; color: var(--muted); font-weight: 450; font-variant-numeric: tabular-nums; }
+.chat-clock:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+.chat-clock:focus-visible::after { display: block; content: attr(title); white-space: normal; color: var(--text); }
+.is-compact .team-discussion-entry .team-discussion-meta:has(.chat-clock:focus-visible) { position: static; }

@@ -29,6 +29,20 @@ const turns: ProjectChatTurn[] = [
 ];
 
 describe('local project conversation history', () => {
+  it('keeps individual send times on restart without dating older messages from the index or thread', () => {
+    const { file, store, project } = fixture();
+    const dates = ['2026-03-01T22:59:37.015Z', '2026-03-01T23:00:02.201Z'];
+    const saved = saveProjectChatThread(store, { projectId: project.id, id: null, turns: [
+      ...turns, ...turns.map((turn, i) => ({ ...turn, sentAt: dates[i] })), ...turns.map(turn => ({ ...turn, sentAt: '2026-02-31T12:00:00.000Z' })),
+    ] });
+    store.close();
+    const reopened = new StudioStore(file);
+    try {
+      const current = getProjectChatThread(reopened, { projectId: project.id, id: saved.id });
+      expect(current.turns.map(turn => turn.sentAt)).toEqual([undefined, undefined, ...dates, undefined, undefined]);
+    } finally { reopened.close(); }
+  });
+
   it('persists project-scoped turns and source references across a database restart without raw excerpts', () => {
     const { file, store, project, other } = fixture();
     const saved = saveProjectChatThread(store, { projectId: project.id, id: null, turns });

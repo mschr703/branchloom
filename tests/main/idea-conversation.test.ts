@@ -21,6 +21,7 @@ afterEach(() => { store.close(); rmSync(root, { recursive: true, force: true });
 const note = (title = 'Water') => saveIdea(store, { projectId, title, body: 'Every day', category: 'idea', turns: [] });
 const saved = (id: string) => listIdeas(store, projectId).find(item => item.id === id)!;
 const user = (text: string): DraftTurn => ({ role: 'user', text }), agent = (text: string): DraftTurn => ({ role: 'assistant', text });
+const stamped = (turn: DraftTurn) => ({ ...turn, sentAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/) });
 /** One question about a note, as it stands in the fields of the person. */
 const ask = (ideaId: string | undefined, text: string, more: { earlier?: DraftTurn[]; reply?: object; meanwhile?: () => void; prompt?: (text: string) => void } = {}) =>
   discussIdea(store, { projectId, ...(ideaId && { ideaId }), title: 'Water the beds', body: 'Not saved yet', category: 'roadmap',
@@ -35,9 +36,9 @@ it('keeps the talk with its note and leaves everything else of the note alone', 
   const idea = saved(id);
   expect(idea.placementDraft).toEqual({ columnId: 'todo' });
   const first = await ask(idea.id, 'How often?');
-  expect(first.turns).toEqual([user('How often?'), agent('Reply to How often?')]);
-  const second = await ask(idea.id, 'And in winter?', { earlier: first.turns });
-  expect(second.turns).toEqual([...first.turns!, user('And in winter?'), agent('Reply to And in winter?')]);
+  expect(first.turns).toEqual([stamped(user('How often?')), stamped(agent('Reply to How often?'))]);
+  const second = await ask(idea.id, 'And in winter?', { earlier: first.turns, prompt: text => expect(text).not.toContain('sentAt') });
+  expect(second.turns).toEqual([...first.turns!, stamped(user('And in winter?')), stamped(agent('Reply to And in winter?'))]);
   // Neither the text in the fields nor the proposal of the agent is saved. The revision stays, so nothing reviewed against it goes stale.
   expect(saved(idea.id)).toEqual({ ...idea, turns: second.turns });
   expect(saved(other.id)).toEqual(other);
@@ -49,7 +50,7 @@ it('keeps a long talk from its first question on, although the agent only reads 
   for (let round = 1; round <= 9; round++)
     turns = (await ask(idea.id, `Question ${round}.`, { earlier: turns.slice(-10), prompt: text => { read = text; } })).turns!;
   expect(turns).toHaveLength(18);
-  expect(turns[0]).toEqual(user('Question 1.'));
+  expect(turns[0]).toEqual(stamped(user('Question 1.')));
   expect(read).not.toContain('Question 1.');
   expect(saved(idea.id).turns).toEqual(turns);
   // The text of the note can still be saved with all of it.
@@ -61,7 +62,7 @@ it('stops growing at two hundred entries and drops the oldest', async () => {
   const idea = note(), long = Array.from({ length: 200 }, (_, index) => index % 2 ? agent('Reply ' + index) : user('Question ' + index));
   saveIdea(store, { projectId, id: idea.id, title: 'Water', body: '', category: 'idea', turns: long });
   const { turns } = await ask(idea.id, 'One more?');
-  expect(turns).toEqual([...long.slice(2), user('One more?'), agent('Reply to One more?')]);
+  expect(turns).toEqual([...long.slice(2), stamped(user('One more?')), stamped(agent('Reply to One more?'))]);
   expect(() => saveIdea(store, { projectId, id: idea.id, title: 'Water', body: '', category: 'idea', turns: [...turns!, user('Too many')] })).toThrow('too long');
   // Every entry is still looked at on its own.
   expect(() => saveIdea(store, { projectId, id: idea.id, title: 'Water', body: '', category: 'idea', turns: [user('Fine'), { role: 'system', text: 'Not fine' } as never] })).toThrow();

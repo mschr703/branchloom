@@ -1,3 +1,4 @@
+import { chatStamp } from '../shared/chat-time';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { MAX_CHAT_SOURCES, ORGANIZE_GOAL_LIMIT, ORGANIZE_IDEAS_LIMIT, chatOverviews, projectChatBases } from '../shared/project-chat';
@@ -48,7 +49,8 @@ function validatedTurns(value: unknown): ProjectChatTurn[] {
     if (turn.role !== role) throw new Error('Project chat turns must alternate user and assistant');
     const text = string(turn.text, role === 'user' ? 4_000 : 5_000, 'project chat message');
     if (!text.trim()) throw new Error('Project chat message must not be empty');
-    if (role === 'user') return { role, text };
+    const stamp = chatStamp({ sentAt: turn.sentAt });
+    if (role === 'user') return { role, text, ...stamp };
     if (turn.recipientKey !== undefined && (typeof turn.recipientKey !== 'string' || !/^[a-f0-9]{64}$/.test(turn.recipientKey)))
       throw new Error('Invalid project chat recipient');
     if (turn.sources !== undefined && (!Array.isArray(turn.sources) || turn.sources.length > MAX_CHAT_SOURCES)) throw new Error('Invalid project chat sources');
@@ -62,7 +64,7 @@ function validatedTurns(value: unknown): ProjectChatTurn[] {
     const rules = (turn.rules as unknown[] | undefined)?.map(id => string(id, 160, 'project chat rules')) ?? [];
     if (turn.decisions !== undefined && (!Array.isArray(turn.decisions) || turn.decisions.length > DECISIONS_FOUND)) throw new Error('Invalid project chat decisions');
     const decisions = (turn.decisions as unknown[] | undefined)?.map(id => string(id, 160, 'project chat decisions')) ?? [];
-    return { role, text, sources: (turn.sources as unknown[] | undefined)?.map(source) ?? [],
+    return { role, text, ...stamp, sources: (turn.sources as unknown[] | undefined)?.map(source) ?? [],
       ...(typeof turn.recipientKey === 'string' && { recipientKey: turn.recipientKey }),
       ...(turn.basis !== undefined && { basis: turn.basis as ProjectChatBasis }), ...(turn.unproven === true && { unproven: true as const }),
       ...((turn.overview as ChatOverview[] | undefined)?.length && { overview: turn.overview as ChatOverview[] }),

@@ -238,7 +238,8 @@ it('talks about the open note with the agent of the workflow and shows the conve
   expect(order).toEqual(['choose two', 'ask']);
   expect(studio.saveWorkflowAgentSettings).toHaveBeenCalledExactlyOnceWith({ agentId: 'two', model: null, effort: null });
   expect(studio.saveConversationAgent).not.toHaveBeenCalled();
-  expect([...host.querySelectorAll('.idea-turns p')].map(item => item.textContent)).toEqual(['Du: How often?', 'Agent: How often?']);
+  expect([...host.querySelectorAll('.idea-turns .chat-who')].map(item => item.textContent)).toEqual(['Du', 'Agent']);
+  expect([...host.querySelectorAll('.idea-turns p')].map(item => item.textContent)).toEqual(['How often?', 'How often?']);
   // The answer begins at the top of its own area, however long the talk is.
   expect(at('.idea-turns')!.scrollTop).toBe(40);
 });

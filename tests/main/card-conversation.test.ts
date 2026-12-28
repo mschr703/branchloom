@@ -155,6 +155,9 @@ describe('local card conversation', () => {
     const restored = cardConversation(next, continued.cli, key);
     expect(restored).toMatchObject({ route: 'continue', latestReply: 'Synthetic final report.', sessionId: running.sessionId,
       turns: [{ text: 'Add a heading.', state: 'exited', reply: 'Synthetic final report.' }] });
+    expect(restored.turns[0]?.createdAt).toBe(running.turns[0]?.createdAt);
+    expect(restored.latestReplyAt).toEqual(next.session(running.sessionId!).endedAt);
+    expect(restored.turns[0]?.replyAt).toEqual(restored.latestReplyAt);
     expect(JSON.stringify(restored)).not.toContain('Untrusted terminal output');
     expect(JSON.stringify(next.exportProjectPackage(projectId))).not.toContain('Add a heading.');
     expect(() => sendCardMessage(next, continued.cli, beforeRestart)).toThrow('changed');

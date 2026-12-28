@@ -1,3 +1,4 @@
+import { ChatStamp, useOwnChatPortrait } from './ChatStamp';
 import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { agentLabels } from './agent-language';
@@ -14,7 +15,7 @@ import type { DraftTurn } from '../../shared/task-draft';
 import './brainstorm.css';
 
 interface FeatureDraft extends FeatureRequest { id: string; savedId?: string }
-interface Exchange { question: string; reply: string; features: FeatureDraft[] }
+interface Exchange { question: string; reply: string; askedAt: string; repliedAt: string; features: FeatureDraft[] }
 type Scope = Pick<BrainstormInput, 'projectId' | 'team' | 'note'>;
 type Save = (feature: FeatureDraft) => Promise<string>;
 type State = { rounds: Exchange[]; includeProject: boolean };
@@ -68,10 +69,11 @@ export function useBrainstorm(scope: Scope, setBusy: (busy: boolean) => void, sa
     pending.current = true;
     setBusy(true); setFailure(undefined);
     try {
+      const askedAt = new Date().toISOString();
       const result: BrainstormReply = await window.studio.brainstormIdeas({ ...scope, includeProject: current.includeProject,
         turns: transcript(current.rounds, question.trim()) });
       if (request !== generation.current) return;
-      const round = { question: question.trim(), reply: result.reply,
+      const round = { question: question.trim(), reply: result.reply, askedAt, repliedAt: new Date().toISOString(),
         features: result.features.map(item => ({ ...item, id: crypto.randomUUID() })) };
       update({ ...current, rounds: [...current.rounds, round].slice(-6) });
     } catch (reason) { if (request === generation.current) return shownFailure(language, messageOf(reason)); }
@@ -118,6 +120,8 @@ export function BrainstormConversation({ chat, busy, chosen, planBlocked, noteTi
   const log = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<string>();
   const goal = chat.handoff.discussion;
+  const { team, projectId } = chat.scope;
+  const portrait = useOwnChatPortrait(!!team && !!chat.rounds.length, team?.workspaceId ?? '', projectId, team?.expectedMemberId ?? '');
   useEffect(() => {
     const node = log.current;
     if (node) node.scrollTop = node.lastElementChild instanceof HTMLElement ? node.lastElementChild.offsetTop : node.scrollHeight;
@@ -133,8 +137,11 @@ export function BrainstormConversation({ chat, busy, chosen, planBlocked, noteTi
       : <>
         <div ref={log} className="idea-turns brainstorm-log" role="log" tabIndex={0} aria-label={t.private}>
           {chat.rounds.map((round, index) => <article key={index}>
-            <p className="idea-question"><strong className="sr-only">{t.you}: </strong>{round.question}</p>
-            <p><strong className="sr-only">{agentLabels(language)('agent')}: </strong><ModelAnswerText text={round.reply} /></p>
+            <div className="idea-question">
+              <ChatStamp role="user" name={t.you} picture={portrait} at={round.askedAt} before={chat.rounds[index - 1]?.repliedAt} />
+              <p>{round.question}</p></div>
+            <div><ChatStamp role="agent" name={agentLabels(language)('agent')} at={round.repliedAt} before={round.askedAt} />
+              <p><ModelAnswerText text={round.reply} /></p></div>
             {round.features.map((feature, number) => <div key={feature.id} className="brainstorm-feature">
               {editing === feature.id && !feature.savedId ? <>
                 <label>{t.title}<input maxLength={FEATURE_TITLE} value={feature.title} disabled={busy}

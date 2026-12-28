@@ -1,3 +1,4 @@
+import { ChatStamp, useOwnChatPortrait } from './ChatStamp';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { LockKeyhole, Send, Square } from 'lucide-react';
 import type { PrivateChatFinding, PrivateChatRequest, PrivateChatView } from '../../shared/cloud-private-chat';
@@ -69,7 +70,7 @@ type Props = DeviceManagerScope & { projectName?: string; initialQuestion?: Ques
   /** Opens an editable team draft only. The team composer owns sending. */
   onPrepareTeamPlan?: (text: string) => boolean;
   /** The conversation waits behind the other tabs or a closed chat. Its text needs a fresh check on return. */ active?: boolean };
-type Pair = { question: string; answer: string; agent: string; card?: string; finding?: PrivateChatFinding };
+type Pair = { question: string; answer: string; askedAt: string; repliedAt: string; agent: string; card?: string; finding?: PrivateChatFinding };
 type Outgoing = { question: string; agentId: string; ticket: string; cardId?: string; card?: string };
 
 export function CloudPrivateChat(props: Props) {
@@ -218,6 +219,7 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
   async function send(command: Extract<PrivateChatRequest, { action: 'open' | 'select' | 'ask' }>, again = false) {
     const version = ++request.current;
     const started = visit.current;
+    const askedAt = new Date().toISOString();
     stopping.current = false; unreached.current = false;
     if (command.action !== 'ask') setOutgoing(undefined);
     if (!again) { setBusy(command.action); setError(''); }
@@ -239,7 +241,8 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
       if (!answer || !agent) throw Error(codes.changed);
       if (stopping.current) { setError(t.cancelled); setQuestion(current => current || command.question); return; }
       setOutgoing(undefined);
-      setHistory(previous => [...previous, { question: command.question, answer, agent: agent.name,
+      const repliedAt = new Date().toISOString();
+      setHistory(previous => [...previous, { question: command.question, answer, askedAt, repliedAt, agent: agent.name,
         card: view?.cards.find(row => row.id === command.cardId)?.title, finding: next.finding }]);
     } catch (reason) {
       if (request.current !== version) return;
@@ -334,6 +337,7 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
     </>;
   }
   const started = !!history.length || !!outgoing;
+  const portrait = useOwnChatPortrait(active && !!view && !paused && started, workspaceId, projectId, memberId);
   return <section className="cloud-private-chat" aria-label={privateLabel}>
     <header>
       {view && <select aria-label={choose} title={phrase('Agent für deine Fragen')} value={agent?.id ?? ''} disabled={!!busy || !!paused || !view.profiles.length}
@@ -359,14 +363,17 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
       </div>}
       {paused && <p role="status">{paused === 'offline' ? offline : t.checkingAccess}</p>}
       {!paused && history.map((pair, i) => <div key={i} className="cloud-private-pair">
-        <strong>{chat.you}{pair.card && <> · <bdi>{pair.card}</bdi></>}</strong><p dir="auto">{pair.question}</p>
-        <strong><bdi>{pair.agent}</bdi></strong><p dir="auto"><ModelAnswerText text={pair.answer} /></p>
+        <ChatStamp role="user" picture={portrait} name={chat.you} extra={pair.card && <bdi>{pair.card}</bdi>} at={pair.askedAt} before={history[i - 1]?.repliedAt} />
+        <p dir="auto">{pair.question}</p>
+        <ChatStamp role="agent" name={pair.agent} at={pair.repliedAt} before={pair.askedAt} />
+        <p dir="auto"><ModelAnswerText text={pair.answer} /></p>
         {pair.finding && evidence(pair.finding, i === history.length - 1)}
         {active && !busy && !outgoing && onPrepareTeamPlan && i === history.length - 1 && asksToSplit(pair.question)
           && <TeamPlanPreview scope={scope} question={pair.question} prepare={onPrepareTeamPlan} />}
       </div>)}
       {!paused && outgoing && <div className="cloud-private-pair">
-        <strong>{chat.you}{outgoing.card && <> · <bdi>{outgoing.card}</bdi></>}</strong><p dir="auto">{outgoing.question}</p>
+        <ChatStamp role="user" picture={portrait} name={chat.you} extra={outgoing.card && <bdi>{outgoing.card}</bdi>} pending />
+        <p dir="auto">{outgoing.question}</p>
         {busy === 'stop' ? <small role="status">{t.stopping}</small> :
           <QuestionStatus error={error} onRetry={() => ask(outgoing.question, outgoing)}
             disabled={!mayAsk || view?.ticket !== outgoing.ticket || agent?.id !== outgoing.agentId || !!outgoing.cardId && !view?.cards.some(row => row.id === outgoing.cardId)} />}

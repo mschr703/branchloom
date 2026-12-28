@@ -1,3 +1,4 @@
+import { ChatTime } from './ChatStamp';
 import { BranchloomMark } from './BranchloomMark';
 import { AgentIdentity } from './AgentIdentity';
 import { ModelAnswerText } from './ModelAnswerText';
@@ -56,8 +57,7 @@ export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, o
     <div className="team-discussion-entry">
       <div className="team-discussion-meta"><strong>{t('manager')} · <AgentIdentity name={reply.agentName} agentId={reply.agentId}
         kind={manager && manager.agentId === reply.agentId ? manager.agentKind : undefined} role="management" /></strong>
-        <time dateTime={reply.createdAt} title={new Date(reply.createdAt).toLocaleString(locale)}>
-          {new Date(reply.createdAt).toLocaleTimeString(locale, { timeStyle: 'short' })}</time></div>
+        <ChatTime at={reply.createdAt} language={language} /></div>
       <p className="team-manager-reply-question">{t('asked')} {reply.question}</p>
       <p>{reply.restricted ? t('restricted') : <ModelAnswerText text={reply.body} />}</p>
       {reply.citedCards?.length ? <ul className="team-manager-card-sources" aria-label={t('cards')}>{reply.citedCards.map(card => {

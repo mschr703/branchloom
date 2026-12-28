@@ -57,10 +57,12 @@ export async function discussTeamDesign(store: StudioStore, remote: TeamRemoteCl
   if (!current.ownerGuide || current.memberId !== input.expectedMemberId) throw new Error('Nur der Owner kann Designregeln vorschlagen lassen.');
   if (current.paused) throw new Error(PROJECT_PAUSE_MESSAGE);
   if (input.expectedRevision !== current.ownerGuide.revision) throw new Error('Die Designregeln haben sich geändert. Bitte neu laden.');
+  const askedAt = new Date().toISOString();
   const result = await proposeDesign(store, input, current.ownerGuide, { id: input.projectId, name: current.projectName, ...(current.style?.card && { style: styleBrief(current.style.card) }),
     team: { workspaceId: input.workspaceId, expectedMemberId: current.memberId } }, execute);
   const updated = await remote.teamDesign(input, { workspaceId: input.workspaceId, projectId: input.projectId,
     expectedMemberId: current.memberId, expectedRevision: current.ownerGuide.revision, action: 'exchange',
+    askedAt, repliedAt: new Date().toISOString(),
     question: result.question, reply: result.reply, draft: input.previewChanges ? current.ownerGuide.draft : result.draft }, session);
   if (!updated.ownerGuide) throw new Error(invalid);
   return { ...updated.ownerGuide, ...(result.usage && { usage: result.usage }),

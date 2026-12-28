@@ -92,9 +92,11 @@ it('keeps bounded design dialogue separate from approvals and preserves it on re
     writeFileSync(call.outputPath, JSON.stringify({ reply: 'Was ist aus der Ferne sichtbar?', rules: 'Große Formen.' }));
   });
   expect(guide.draft).toEqual({ text: 'Große Formen.', requestScreenshot: false });
+  expect(guide.history[0]).toMatchObject({ askedAt: expect.any(String), repliedAt: expect.any(String) });
   expect(approvedDesignContext(store, key.projectId)).toBe('');
   await discussDesign(store, { ...key, expectedRevision: 1, draft: guide.draft, question: 'Helle Dächer.' }, async call => {
     expect(call.stdin).toContain('aus der Ferne');
+    expect(call.stdin).not.toMatch(/askedAt|repliedAt/);
     writeFileSync(call.outputPath, JSON.stringify({ reply: 'Ein heller Dachrand.', rules: 'Große Formen. Helle Dächer.' }));
   });
   decideDesignGuide(store, { ...key, expectedRevision: 2, action: 'approve' });
@@ -104,6 +106,7 @@ it('keeps bounded design dialogue separate from approvals and preserves it on re
   try {
     expect(designGuide(second, key.projectId)).toMatchObject({ revision: 4, draft, approved: { revision: 3 } });
     expect(designGuide(second, key.projectId).history).toHaveLength(2);
+    expect(designGuide(second, key.projectId).history[0]).toEqual(guide.history[0]);
     const context = approvedDesignContext(second, key.projectId);
     expect(context).toContain('Helle Dächer.');
     expect(context).not.toMatch(/Klare Umrisse|Welche Richtung|Warm light|screenshot/);

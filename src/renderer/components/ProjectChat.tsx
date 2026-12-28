@@ -1,3 +1,4 @@
+import { ChatStamp } from './ChatStamp';
 import { useUiLanguage } from '../ui-language';
 import { feedCopy } from './agent-feed-copy';
 import { agentLabels } from './agent-language';
@@ -17,7 +18,6 @@ import { shownFailure } from '../phrase-book';
 import { chatProblemText, type ChatProblem } from './chat-problem';
 import { isQueueTimeCommand, parseQueueDeadline, queueDurationHours } from '../../shared/queue-deadline';
 import { HostedDraftPreview } from './HostedDraftPreview';
-import { BranchloomMark } from './BranchloomMark';
 import { agentSetup } from './AgentSetup';
 import { ChatCardChange } from './ChatCardChange';
 import { ChatCardSplit, splitHeading } from './ChatCardSplit';
@@ -81,7 +81,7 @@ interface ChatIdeaDraft { answer: IdeaReply; title: string; body: string;
 /** The draft of a goal as the person sees it. `goalId` is missing until it was saved for the first time. */
 interface OpenGoal { goalId?: string; proposal: GoalProposal; unsaved?: true }
 interface Proposal { draft: ProjectChatSuggestion; reply: ProjectChatReply; request: string }
-type Outgoing = { text: string; recipientKey?: string; run?: ProjectChatRun; about?: string; idea?: true;
+type Outgoing = { text: string; sentAt: string; recipientKey?: string; run?: ProjectChatRun; about?: string; idea?: true;
   request?: ProjectChatInput; failure?: ChatProblem; restored?: true };
 
 /** Planning and prompts share one owner check. A return to a previous thread needs a fresh result. */
@@ -409,7 +409,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     if (turns.length >= 200) { setProblem({ own: 'full' }); return; }
     if (mentionsBoard(question)) onBoardDiscussion?.();
     const run = retry ? retry.run : runScope;
-    let sent: Outgoing = { text: question, run, about, recipientKey: recipient?.key };
+    let sent: Outgoing = { text: question, sentAt: new Date().toISOString(), run, about, recipientKey: recipient?.key };
     const next: ConversationTurn[] = [...(run ? [] : turns.slice(-10)), { role: 'user', text: question }];
     while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.splice(0, 2);
     const epoch = projectEpoch.current;
@@ -436,8 +436,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
       sent = { ...sent, request };
       const answer = await window.studio.discussProject(request);
       if (epoch !== projectEpoch.current) return;
-      const completed: ConversationTurn[] = [...turns, { role: 'user', text: question },
-        { role: 'assistant', text: answer.answer, sources: answer.sources, indexedAt: answer.index.indexedAt,
+      const completed: ConversationTurn[] = [...turns, { role: 'user', text: question, sentAt: sent.sentAt },
+        { role: 'assistant', text: answer.answer, sentAt: new Date().toISOString(), sources: answer.sources, indexedAt: answer.index.indexedAt,
           ...(answer.basis && { basis: answer.basis }), ...(answer.unproven && { unproven: true }), ...(answer.overview && { overview: answer.overview }), ...(answer.organize && { organize: answer.organize }),
           ...(answer.organizeFrom && { organizeFrom: answer.organizeFrom }), ...(answer.organizeIds && { organizeIds: answer.organizeIds }),
           ...(answer.rules?.length && { rules: answer.rules.map(({ id }) => id) }), ...(answer.decisions?.length && { decisions: answer.decisions.map(({ id }) => id) }),
@@ -493,7 +493,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     if (mentionsBoard(input)) onBoardDiscussion?.();
     const turns: DraftTurn[] = [{ role: 'user', text: input }];
     const epoch = projectEpoch.current;
-    const sent: Outgoing = { text: input, recipientKey: recipient?.key, idea: true };
+    const sent: Outgoing = { text: input, sentAt: new Date().toISOString(), recipientKey: recipient?.key, idea: true };
     beginSend(sent, retry);
     try {
       const answer = await window.studio.discussIdea({ projectId, turns, title: '', body: '', category: 'idea',
@@ -501,7 +501,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
       if (epoch !== projectEpoch.current) return;
       const title = answer.suggestedTitle.trim() || input.split(/\r?\n/).map((line) => line.trim()).find(Boolean)?.slice(0, 100) || '';
       setIdeaDraft({ answer, title, body: answer.suggestedBody.trim() || input,
-        category: answer.suggestedCategory ?? 'idea', turns: [...turns, { role: 'assistant', text: answer.reply }],
+        category: answer.suggestedCategory ?? 'idea', turns: [{ ...turns[0]!, sentAt: sent.sentAt },
+          { role: 'assistant', text: answer.reply, sentAt: new Date().toISOString() }],
         createToken: crypto.randomUUID(), saveAttempted: false });
       setPlacementSaveNotice('');
       setConfirmDelete(false);
@@ -650,9 +651,9 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
           {turns.length ? turns.map((turn, index) => <Fragment key={index}><ManagerNews watch={watch} turn={index} label={t.projectAgent} onOpenCard={onOpenCard} /><article
             className={turn.role === 'user' ? 'project-chat-turn user' : 'project-chat-turn assistant'}
             aria-label={turn.role === 'user' ? t.you : t.projectAgent}>
-            {turn.role === 'assistant' && <span className="project-chat-avatar" title={t.projectAgent} aria-hidden="true">
-              <BranchloomMark />
-            </span>}
+            <ChatStamp role={turn.role === 'user' ? 'user' : 'manager'} name={turn.role === 'user' ? t.you : t.projectAgent}
+              extra={turn.role === 'assistant' && recipient && turn.recipientKey === recipient.key && <bdi>{recipient.name}</bdi>}
+              at={turn.sentAt} before={turns[index - 1]?.sentAt} />
             <p>{turn.role === 'assistant' ? <ModelAnswerText text={turn.text} /> : turn.text}</p>
             {turn.role === 'assistant' && basisNote(turn, t) && <small className="project-chat-basis">{basisNote(turn, t)}</small>}
             {turn.role === 'assistant' && sourceCount(turn) ? <details className="project-chat-turn-sources"><summary>{sourceCount(turn)} {sourceCount(turn) === 1 ? t.source : t.sources} <span className="chat-sr-only">{t.forAnswer}</span></summary><ul>{turn.overview?.map(id => <li key={id}>{overviewName[id]}</li>)}{turn.sources?.map((hit) => <li key={`${hit.kind}:${hit.sourceId}`}>
@@ -692,8 +693,10 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         {(draft || ideaDraft || goalDraft) && <aside className="project-chat-preview" aria-label={t.evidence}>
         {ideaDraft ? <div className="project-chat-idea-draft" aria-label={t.ideaPreview}>
           <div className="project-chat-draft-head"><h3>{t.ideaPreview}</h3><span>{savedIdeaId ? t.saved : t.draft}</span></div>
-          <article className="project-chat-turn user" aria-label={t.you}><p dir="auto">{ideaDraft.turns[0]?.text}</p></article>
-          <p role="status">{t.workflowReply} <ModelAnswerText text={ideaDraft.answer.reply} /></p>
+          <article className="project-chat-turn user" aria-label={t.you}>
+            <ChatStamp role="user" name={t.you} at={ideaDraft.turns[0]?.sentAt} /><p dir="auto">{ideaDraft.turns[0]?.text}</p></article>
+          <ChatStamp role="agent" name={t.workflowReply} at={ideaDraft.turns[1]?.sentAt} before={ideaDraft.turns[0]?.sentAt} />
+          <p role="status"><ModelAnswerText text={ideaDraft.answer.reply} /></p>
           {proposedPlacement ? <p className="project-chat-idea-placement">{proposedAnchor && proposedColumn && proposedOrderCurrent
             ? t.placement.replace(/\{(card|column)\}/g, (_, key) => key === 'card' ? proposedAnchor.title : proposedColumn.name)
             : t.placementOld}</p> : null}
@@ -759,7 +762,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         </DraftReview>}
         </aside>}
         {outgoing && <div className="project-chat-transcript project-chat-outgoing">
-          <article className="project-chat-turn user" aria-label={t.you}><p dir="auto">{outgoing.text}</p></article>
+          <article className="project-chat-turn user" aria-label={t.you}>
+            <ChatStamp role="user" name={t.you} at={outgoing.sentAt} before={turns.at(-1)?.sentAt} /><p dir="auto">{outgoing.text}</p></article>
           <QuestionStatus error={outgoing.failure && chatProblemText(outgoing.failure, language)}
             disabled={busy || !canDiscuss || outgoing.recipientKey !== recipient?.key}
             onRetry={() => outgoing.idea ? void discussCurrentIdea(outgoing) : void ask(outgoing.text, outgoing.about, outgoing)} />

@@ -1,3 +1,4 @@
+import { ChatStamp } from './ChatStamp';
 import { useWorkspaceText, type WorkspacePhrase } from '../workspace-language';
 import { useSketchEditor, NoteText, SketchTextEditor } from './SketchTextEditor';
 import { EdgeAppearancePicker, useWhiteboardConnector, useWhiteboardLabels, whiteboardPorts } from './WhiteboardConnector';
@@ -308,7 +309,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const [revisionParts, setRevisionParts] = useState<WhiteboardRevisionParts>({ title: true, description: true });
   const [ideaSourceCheck, setIdeaSourceCheck] = useState<{ reply: WhiteboardDiscussionReply; states: Record<string, 'current' | 'changed' | 'removed'>; failed: boolean } | null>(null);
   const [ideaSourceCheckBusy, setIdeaSourceCheckBusy] = useState(false);
-  const [areaHistory, setAreaHistory] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([]);
+  const [areaHistory, setAreaHistory] = useState<Array<{ role: 'user' | 'assistant'; text: string; sentAt: string; agent?: string }>>([]);
   const recipient = useWhiteboardRecipient(areaHistory.length > 0);
   const [pendingRevision, setPendingRevision] = useState<StagedWhiteboardRevision | null>(null);
   const [revisionNotice, setRevisionNotice] = useState(false);
@@ -1523,14 +1524,18 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     activeAreaRequest.current = request;
     setAreaBusy(true); setAreaError(''); setAreaReply(null); setAreaFocusId(null); setProposalNotice(null);
     try {
-      const reply = await window.studio.discussWhiteboardSelection({ projectId, nodeIds: ids, question: areaQuestion, recipientKey, draft, history: areaHistory.slice(-6),
+      const askedAt = new Date().toISOString();
+      const reply = await window.studio.discussWhiteboardSelection({ projectId, nodeIds: ids, question: areaQuestion, recipientKey, draft,
+        history: areaHistory.slice(-6).map(({ role, text }) => ({ role, text })),
         ...(review.chosen.length && { proposal: review.chosen }) });
       if (latestProjectId.current === projectId && request === areaRequest.current) {
         setAreaReply(reply);
         review.offer(reply.proposal ?? []);
         setRevisionParts({ title: true, description: true });
         if (selectionChat.active) setAreaQuestion('');
-        setAreaHistory((current) => [...current, { role: 'user' as const, text: areaQuestion.slice(0, 1500) }, { role: 'assistant' as const, text: reply.answer.slice(0, 1500) }].slice(-6));
+        const repliedAt = new Date().toISOString();
+        setAreaHistory((current) => [...current, { role: 'user' as const, text: areaQuestion.slice(0, 1500), sentAt: askedAt },
+          { role: 'assistant' as const, text: reply.answer.slice(0, 1500), sentAt: repliedAt, agent: recipient.recipient?.name }].slice(-6));
       }
     } catch (reason) { if (latestProjectId.current === projectId && request === areaRequest.current) setAreaError(recipient.refused(message(reason)) ?? message(reason)); }
     finally { if (activeAreaRequest.current === request) { activeAreaRequest.current = null; if (latestProjectId.current === projectId) setAreaBusy(false); } }
@@ -1901,9 +1906,14 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
         onShow={showProposed} />;
     const appliedNotice = proposalNotice && <p className="wb-discussion-stale" role="status">{proposalText[proposalNotice]}</p>;
     const conversation = <>
-      {areaHistory.length ? <div className="wb-conversation" aria-label={t('Gesprächsverlauf')}>{(areaReply ? areaHistory.slice(0, selectionChat.active ? -1 : -2) : areaHistory).map((turn, index) => <p key={`${index}-${turn.role}`} className={turn.role === 'user' ? 'is-user' : 'is-agent'}><span>{turn.role === 'user' ? t('Du') : t('Projektagent')}</span>{turn.text}</p>)}</div> : null}
+      {areaHistory.length ? <div className="wb-conversation" aria-label={t('Gesprächsverlauf')}>{(areaReply ? areaHistory.slice(0, selectionChat.active ? -1 : -2) : areaHistory).map((turn, index) =>
+        <div key={`${index}-${turn.role}`}><ChatStamp role={turn.role === 'user' ? 'user' : 'agent'}
+          name={turn.role === 'user' ? t('Du') : turn.agent || t('Projektagent')} at={turn.sentAt} before={areaHistory[index - 1]?.sentAt} />
+          <p className={turn.role === 'user' ? 'is-user' : 'is-agent'}>{turn.text}</p></div>)}</div> : null}
       {areaError ? <p className="wb-impact-error" role="alert">{t.message(areaError)}</p> : null}
-      {areaReply ? <div className="wb-discussion-answer" role="status"><p>{areaReply.answer}</p><div className="wb-cited-sources"><small>{t('Whiteboard-Belege')}</small>{areaReply.citedNodeIds.length ? areaReply.citedNodeIds.map((id) => {
+      {areaReply ? <div className="wb-discussion-answer" role="status">
+        <ChatStamp role="agent" name={areaHistory.at(-1)?.agent || t('Projektagent')} at={areaHistory.at(-1)?.sentAt} before={areaHistory.at(-2)?.sentAt} />
+        <p>{areaReply.answer}</p><div className="wb-cited-sources"><small>{t('Whiteboard-Belege')}</small>{areaReply.citedNodeIds.length ? areaReply.citedNodeIds.map((id) => {
         const state = citedSourceState(id);
         return <button key={id} type="button" className={areaFocusId === id ? 'is-focused' : ''} aria-pressed={areaFocusId === id} onClick={() => focusDiscussionSource(id)} disabled={state === 'removed'} title={t('Box auf der Arbeitsfläche hervorheben')}>{areaReply.sources.find((item) => item.id === id)?.title ?? id}{state !== 'current' ? <small> · {state === 'removed' ? t('Quelle entfernt') : t('Quelle geändert')}</small> : null}</button>;
       }) : <small>{t('Keine Box zitiert')}</small>}</div>

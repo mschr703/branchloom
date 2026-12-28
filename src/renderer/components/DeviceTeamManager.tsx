@@ -1,4 +1,4 @@
-import { BranchloomMark } from './BranchloomMark';
+import { ChatStamp, useOwnChatPortrait } from './ChatStamp';
 import { mentionsBoard } from './chat-board-context';
 import { useUiLanguage } from '../ui-language';
 import { teamManagerText } from './team-manager-language';
@@ -219,9 +219,11 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
   const [question, setQuestion] = useState(defaultQuestion);
   const [questionEdited, setQuestionEdited] = useState(false);
   const [projection, setProjection] = useState<DeviceManagerPreview | null>(null);
-  const [answer, setAnswer] = useState<DeviceManagerAnswer | null>(null);
   // One view, one verified board version. History has no persistence, draft or model handoff.
-  const [history, setHistory] = useState<Array<{ question: string; manager: string; at: string; result: DeviceManagerAnswer }>>([]);
+  type Exchange = { question: string; manager: string; askedAt: string; at: string; result: DeviceManagerAnswer };
+  const [exchange, setExchange] = useState<Exchange | null>(null);
+  const answer = exchange?.result ?? null;
+  const [history, setHistory] = useState<Exchange[]>([]);
   const [approvals, setApprovals] = useState<string[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [automatic, setAutomatic] = useState(false);
@@ -270,7 +272,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
     board.columns.some(column => column.startsAgent === false);
   const quota = settings && settings.attempts >= settings.limit;
   const clear = useCallback(() => {
-    setProjection(null); setApprovals([]); setAutomatic(false); setAnswer(null); setChanged(false); setNotice('');
+    setProjection(null); setApprovals([]); setAutomatic(false); setExchange(null); setChanged(false); setNotice('');
     setPrerequisite(undefined);
     setHistoryOpen(false);
   }, []);
@@ -293,7 +295,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
     ++sourceEpoch.current;
     setHistory([]); setHistoryOpen(false);
     if (projection || answer) {
-      setProjection(null); setApprovals([]); setAutomatic(false); setAnswer(null); setChanged(true);
+      setProjection(null); setApprovals([]); setAutomatic(false); setExchange(null); setChanged(true);
     }
   }, [version, projection, answer]);
 
@@ -389,6 +391,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
       } else if (projection) {
         running.current = true;
         setRequests(1 + (automatic ? projection.specialists?.filter(item => item.automaticReason).length ?? 0 : approvals.length));
+        const askedAt = new Date().toISOString();
         const next = await window.studio.startDeviceManager({ ...scope, question: projection.question, approval: projection.approval,
           ...(projection.runId && { runId: projection.runId }),
           ...((projection.descriptions || projection.descriptionsUnavailable) && { descriptions: true as const }),
@@ -402,11 +405,9 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
           !!next.usesDescriptions !== usesDescriptions(projection.descriptions)) throw new Error(codes.changed);
         setSettings({ ...settings, attempts: next.attempts, limit: next.limit, delegation: next.delegation });
         if (epoch === sourceEpoch.current && version === current.current) {
-          setAnswer(next);
-          if (selected) setHistory(previous => [
-            { question: projection.question, manager: selected.name, at: new Date().toISOString(), result: next },
-            ...previous.slice(0, 4),
-          ]);
+          const entry = { question: projection.question, manager: selected?.name ?? '', askedAt, at: new Date().toISOString(), result: next };
+          setExchange(entry);
+          if (selected) setHistory(previous => [entry, ...previous.slice(0, 4)]);
         } else setChanged(true);
       }
     } catch (reason) {
@@ -459,6 +460,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
   useLayoutEffect(() => { if (onFocusHandoffs) setTools(true); }, [!!onFocusHandoffs]);
   const inFlight = busy === 'run' || busy === 'stop';
   const previous = history.filter(entry => entry.result !== answer);
+  const portrait = useOwnChatPortrait(!offline && !!settings && (!!exchange || !!history.length), workspaceId, projectId, memberId);
   const stageReply = onPrepareReply && settings && answer ? (text: string, usesDescriptions?: true) => {
     const request = generation.current;
     const epoch = sourceEpoch.current;
@@ -642,9 +644,9 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
         {busy === 'history' && <p role="status">{t.checkingAccess}</p>}
         {historyOpen && <>
           <p>{t.ephemeral}</p>
-          {previous.map(({ question, manager, at, result }, index) => <details key={at + index}>
-          <summary><time dateTime={at}>{new Date(at).toLocaleTimeString()}</time> · {question}</summary>
-          <strong>{t.replyFrom} <bdi>{manager}</bdi></strong>
+          {previous.map(({ question, manager, askedAt, at, result }, index) => <details key={at + index}>
+          <summary><ChatStamp role="user" picture={portrait} at={askedAt} before={previous[index - 1]?.at} />{question}</summary>
+          <ChatStamp role="manager" name={t.replyFrom + ' ' + manager} at={at} before={askedAt} />
           <p><ModelAnswerText text={result.answer} /></p>
           {!!result.specialists?.length && <TeamSpecialistResults replies={result.specialists}
             disabled={blocked} onOpenCard={onOpenCard} />}
@@ -655,7 +657,9 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
         </>}
       </section>}
       {answer && <div className="device-manager-answer">
-        <strong className="manager-reply-byline"><span aria-hidden="true"><BranchloomMark /></span>{t.replyFrom} {selected.name}</strong>
+        {exchange && !agentQuestion && <><ChatStamp role="user" picture={portrait} at={exchange.askedAt} /><p dir="auto">{exchange.question}</p></>}
+        <ChatStamp role="manager" name={t.replyFrom + ' ' + (exchange?.manager ?? selected.name)}
+          at={exchange?.at} before={agentQuestion ? undefined : exchange?.askedAt} />
         <p role="status"><ModelAnswerText text={answer.answer} /></p>
         {canPlan &&
           <ConversationPlanButton disabled={blocked} scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }}

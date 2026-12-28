@@ -8,11 +8,13 @@ export interface DesignRules {
   allowOwnerReview?: boolean;
 }
 
+export type DesignExchangeTime = { askedAt?: string; repliedAt?: string };
+
 export interface DesignGuide {
   projectId: string;
   workspaceId: string | null;
   revision: number;
-  history: { question: string; reply: string }[];
+  history: ({ question: string; reply: string } & DesignExchangeTime)[];
   draft: DesignRules;
   approved: (DesignRules & { revision: number; workspaceId: string | null }) | null;
 }
@@ -37,7 +39,7 @@ export type TeamDesignSnapshot = {
 };
 export type TeamDesignDecision = DesignDecision & TeamDesignScope & { expectedMemberId: string };
 export type TeamDesignDiscussion = DesignDiscussion & TeamDesignScope & { expectedMemberId: string };
-export type TeamDesignUpdate = TeamDesignDecision | (TeamDesignDiscussion & { action: 'exchange'; reply: string });
+export type TeamDesignUpdate = TeamDesignDecision | (TeamDesignDiscussion & DesignExchangeTime & { action: 'exchange'; reply: string });
 
 export interface DesignProof {
   sessionId: string; cardId: string; cardTitle: string; capturedAt: string; revision: number;

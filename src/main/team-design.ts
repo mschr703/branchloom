@@ -44,7 +44,7 @@ export function teamDesign(store: StudioStore, credential: string, projectId: st
       try {
         if (input.action === 'exchange') {
           assertProjectCanStart(store, projectId);
-          guide = saveDesignExchange(store, currentDesignGuide(store, input), input.question, input.reply, input.draft);
+          guide = saveDesignExchange(store, currentDesignGuide(store, input), input.question, input.reply, input.draft, input);
         } else guide = decideDesignGuide(store, input);
       } catch {
         throw new Error('Invalid request body');

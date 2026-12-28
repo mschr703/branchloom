@@ -38,6 +38,8 @@ export interface CardConversationTurn {
   /** `interrupted`: the app was closed before the run was finished. */
   state: SessionState | 'interrupted' | null;
   reply: string | null;
+  /** Final message from the confirmed one-shot process exit. */
+  replyAt?: string | null;
   revisionId: string | null;
 }
 
@@ -54,7 +56,8 @@ export interface CardConversation extends CardConversationKey {
   pendingRevisionId: string | null;
   latestReply: string | null;
   /** What the agent answered last before the first message in `turns`. */
-  opening: { text: string; sessionId: string; agentId: string } | null;
+  opening: { text: string; sessionId: string; agentId: string; replyAt?: string | null } | null;
+  latestReplyAt?: string | null;
   /** Claude Code goes on in its saved conversation. Otherwise an agent begins anew with the card and the earlier messages. */
   remembers: boolean;
   /** The app was closed before the last run of Claude Code was finished. The next message starts it again and says so. */

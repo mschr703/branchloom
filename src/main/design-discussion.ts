@@ -31,11 +31,12 @@ export async function discussDesign(store: StudioStore, input: DesignDiscussion,
   const guide = currentDesignGuide(store, input);
   const project = store.project(guide.projectId);
   assertProjectCanStart(store, project.id);
+  const askedAt = new Date().toISOString();
   const proposal = await proposeDesign(store, input, guide, { id: project.id, name: project.name,
     readme: readProjectReadmeContext(project.path), style: styleContext(store, project.id) }, execute);
   assertProjectCanStart(store, project.id);
   const saved = saveDesignExchange(store, guide, proposal.question, proposal.reply,
-    input.previewChanges ? guide.draft : proposal.draft);
+    input.previewChanges ? guide.draft : proposal.draft, { askedAt, repliedAt: new Date().toISOString() });
   return { ...saved, ...(proposal.usage && { usage: proposal.usage }),
     ...(input.previewChanges && { suggestedText: proposal.draft.text }) };
 }
@@ -56,7 +57,7 @@ export async function proposeDesign(store: StudioStore, input: DesignDiscussion,
   const context = {
     project: project.name, readme: project.readme, ...(project.style && { style: project.style }),
     approved: guide.approved?.text ?? '', draft: draft.text,
-    conversation: guide.history.slice(-3), question,
+    conversation: guide.history.slice(-3).map(({ question, reply }) => ({ question, reply })), question,
   };
   assertSafeModelContext([
     { field: 'Projektname', text: context.project }, { field: 'Projekt-README', text: context.readme ?? '' },

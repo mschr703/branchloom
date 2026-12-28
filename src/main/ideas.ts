@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import type { Card, IdeaCardConversionPreview } from '../shared/types';
 import type { DraftTurn } from '../shared/task-draft';
+import { chatStamp } from '../shared/chat-time';
 import { IDEA_NOTES_LIMIT, type Idea, type IdeaCategory, type IdeaPlacementBoardRow, type IdeaPlacementDraft, type IdeaReply,
   type IdeaSelectionPreview, type IdeaSynthesisPreview } from '../shared/ideas';
 import { adviceCall, adviceLauncher, canAdvise } from './advice-call';
@@ -77,7 +78,7 @@ function checkedCategory(value: unknown): IdeaCategory {
 
 function checkedTurns(value: unknown): DraftTurn[] {
   if (!Array.isArray(value) || value.length > MAX_KEPT_TURNS) throw new Error('Task conversation is too long');
-  return value.flatMap((turn) => validateDraftTurns([turn]));
+  return value.map(turn => ({ ...validateDraftTurns([turn])[0]!, ...chatStamp(turn) }));
 }
 
 function checkedPlacementDraft(value: unknown): IdeaPlacementDraft | null {
@@ -327,7 +328,8 @@ function keepTalk(store: StudioStore, projectId: string, ideaId: string, questio
   return store.db.transaction(() => {
     const row = ideaRow(store, projectId, ideaId);
     if (!row || isUsed(store, row)) return undefined;
-    const turns = [...JSON.parse(row.turns_json) as DraftTurn[], question, { role: 'assistant' as const, text: reply }].slice(-MAX_KEPT_TURNS);
+    const turns = [...JSON.parse(row.turns_json) as DraftTurn[], question,
+      { role: 'assistant' as const, text: reply, sentAt: new Date().toISOString() }].slice(-MAX_KEPT_TURNS);
     store.db.prepare('UPDATE ideas SET turns_json = ? WHERE id = ?').run(JSON.stringify(turns), row.id);
     return turns;
   }).immediate();
@@ -554,8 +556,9 @@ export async function discussIdea(
   execute: PlannerExecutor = executePlanner,
 ): Promise<IdeaReply> {
   if (ideaId !== undefined && !ideaRow(store, input.projectId, ideaId)) throw new Error('Idea not found in this project');
+  const sentAt = new Date().toISOString();
   const answer = await askAboutIdeas(store, input, execute);
-  const turns = ideaId && keepTalk(store, input.projectId, ideaId, validateDraftTurns(input.turns).at(-1)!, answer.reply);
+  const turns = ideaId && keepTalk(store, input.projectId, ideaId, { ...validateDraftTurns(input.turns).at(-1)!, sentAt }, answer.reply);
   return turns ? { ...answer, turns } : answer;
 }
 

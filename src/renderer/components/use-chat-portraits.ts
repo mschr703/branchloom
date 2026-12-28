@@ -6,7 +6,7 @@ const noPhotos = new Map<string, MemberProfile>();
 
 /** One revision lookup per visible author, never one full photo per message or chat poll. */
 export function useChatPortraits(active: boolean, workspaceId: string, projectId: string,
-  expectedMemberId: string, messages: TeamProjectMessage[]) {
+  expectedMemberId: string, messages: Pick<TeamProjectMessage, 'authorId'>[]) {
   const members = [...new Set(messages.map(row => row.authorId).reverse())].slice(0, 24).sort();
   const key = JSON.stringify([workspaceId, projectId, expectedMemberId, members]);
   const [images, setImages] = useState<{ key: string; photos: Map<string, MemberProfile> }>();

@@ -1,3 +1,4 @@
+import { ChatStamp } from './ChatStamp';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { ArrowUp } from 'lucide-react';
 import type { ConversationScope } from '../../shared/conversation-agent';
@@ -103,7 +104,7 @@ export function IdeaComposer({ agents, scope, value, limit, placeholder, label, 
   const setup = { agents, popup: true, disabled: waiting, onReadyChange: setReady, onOffer: setOffer, onOpenAgents, onProfile: setProfile };
   return <>
     {outgoing && <div className="idea-turns idea-outgoing" role="log" tabIndex={0} aria-label={label}>
-      <p className="idea-question" dir="auto"><strong className="sr-only">{t.you}: </strong>{outgoing.text}</p>
+      <div className="idea-question"><ChatStamp role="user" name={t.you} pending /><p dir="auto">{outgoing.text}</p></div>
       <QuestionStatus error={outgoing.error} disabled={!canSend || outgoing.profile !== profile} onRetry={() => void ask(true)} />
     </div>}
     {changed && <div role="alert">{chat.checkRecipient}{' '}
@@ -131,7 +132,7 @@ export function IdeaComposer({ agents, scope, value, limit, placeholder, label, 
   </form></>;
 }
 
-/** What was said so far about saved notes. The names are only read aloud, the side of the text shows who spoke. */
+/** Saved notes record the role, not the name of the profile used for an earlier reply. */
 export function IdeaTurns({ turns, label }: { turns: DraftTurn[]; label: string }) {
   const language = useUiLanguage();
   const log = useRef<HTMLDivElement>(null);
@@ -141,6 +142,9 @@ export function IdeaTurns({ turns, label }: { turns: DraftTurn[]; label: string 
     if (last instanceof HTMLElement) log.current!.scrollTop = last.offsetTop;
   }, [turns]);
   return <div className="idea-turns" ref={log} role="log" tabIndex={0} aria-label={label}>{turns.map((turn, index) =>
-    <p key={`${index}-${turn.role}`} className={turn.role === 'user' ? 'idea-question' : undefined}>
-      <strong className="sr-only">{turn.role === 'user' ? ideasCopy[language].you : agentLabels(language)('agent')}: </strong>{turn.text}</p>)}</div>;
+    <article key={`${index}-${turn.role}`} className={turn.role === 'user' ? 'idea-question' : undefined}>
+      <ChatStamp role={turn.role === 'user' ? 'user' : 'agent'} at={turn.sentAt} before={turns[index - 1]?.sentAt}
+        name={turn.role === 'user' ? ideasCopy[language].you : agentLabels(language)('agent')} />
+      <p dir="auto">{turn.text}</p>
+    </article>)}</div>;
 }

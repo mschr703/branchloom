@@ -1,3 +1,4 @@
+import { ChatStamp } from './ChatStamp';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, CircleStop, GitBranch, MessageCircleQuestion, Send, Undo2 } from 'lucide-react';
 import type { Card, ProjectSnapshot } from '../../shared/types';
@@ -263,24 +264,29 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
       {data?.truncated && <small>{t('older')}</small>}
       {data && !data.turns.length && showDescription && !onCardItself && <details>
         <summary>{t('scope')}</summary><p>{card.description}</p></details>}
-      {opening && <div className="work-in"><strong>
-        <AgentIdentity sessionId={data!.opening!.sessionId} agentId={data!.opening!.agentId} kind={kindOf(data!.opening!.agentId)} />
-      </strong><p><ModelAnswerText text={opening} /></p></div>}
-      {data?.turns.map(turn => {
+      {opening && <div className="work-in">
+        <ChatStamp role="agent" runEnd at={data!.opening!.replyAt} name={
+          <AgentIdentity sessionId={data!.opening!.sessionId} agentId={data!.opening!.agentId} kind={kindOf(data!.opening!.agentId)} />} />
+        <p><ModelAnswerText text={opening} /></p></div>}
+      {data?.turns.map((turn, index) => {
         const report = readableCardReply(turn.reply, language);
+        const previous = data.turns[index - 1];
         return <article key={turn.id}>
-          <div className="work-out"><p>{turn.text}</p>
-            <small>{!(report && turn.state === 'exited') && <>{entryLabel(turn,t)} · </>}<time dateTime={turn.createdAt}>{new Date(turn.createdAt).toLocaleString(language,
-              { dateStyle: 'short', timeStyle: 'short' })}</time></small></div>
-          {report && <div className="work-in"><strong>
-            <AgentIdentity agentId={turn.agentId} sessionId={turn.sessionId} kind={kindOf(turn.agentId)} />
-          </strong><p><ModelAnswerText text={report} /></p></div>}
+          <div className="work-out">
+            <ChatStamp role="user" at={turn.createdAt} before={previous?.replyAt ?? previous?.createdAt ?? data.opening?.replyAt} />
+            <p>{turn.text}</p>
+            {!(report && turn.state === 'exited') && <small>{entryLabel(turn,t)}</small>}</div>
+          {report && <div className="work-in">
+            <ChatStamp role="agent" runEnd at={turn.replyAt} before={turn.createdAt} name={
+              <AgentIdentity agentId={turn.agentId} sessionId={turn.sessionId} kind={kindOf(turn.agentId)} />} />
+            <p><ModelAnswerText text={report} /></p></div>}
         </article>;
       })}
-      {lastReport && !hasReport && <div className="work-in"><strong>
-        <AgentIdentity sessionId={data?.sessionId} agentId={matching?.agentId} name={matching?.agentName} kind={kindOf(data?.agentId)} />
-      </strong><p><ModelAnswerText text={lastReport} /></p></div>}
-      {data?.waiting && <article><div className="work-out work-waiting"><p>{data.waiting.text}</p>
+      {lastReport && !hasReport && <div className="work-in">
+        <ChatStamp role="agent" runEnd at={data?.latestReplyAt} before={data?.turns.at(-1)?.createdAt} name={
+          <AgentIdentity sessionId={data?.sessionId} agentId={matching?.agentId} name={matching?.agentName} kind={kindOf(data?.agentId)} />} />
+        <p><ModelAnswerText text={lastReport} /></p></div>}
+      {data?.waiting && <article><div className="work-out work-waiting"><ChatStamp role="user" pending /><p>{data.waiting.text}</p>
         <small>{t(needsReview ? 'reviewWaiting' : goesOut ? 'waits' : 'unsent')} · <button type="button" disabled={busy} onClick={() => void takeBack()}><Undo2 size={13} aria-hidden />{t('takeBack')}</button></small></div></article>}
       {running && recent && <p className="work-observation" role="status">{feed(recent.kind)}
         {recent.fileCount != null && ' · ' + recent.fileCount} · <time dateTime={recent.at}>{new Date(recent.at).toLocaleTimeString(language)}</time></p>}

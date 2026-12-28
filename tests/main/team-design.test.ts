@@ -101,6 +101,7 @@ it('keeps owner dialogue separate from published rules and checks access and rev
     const remoteGuide = (await remote.teamDesign(scope)).ownerGuide;
     expect(remoteGuide?.draft).toEqual({ text: 'Warm light.', requestScreenshot: false });
     expect(remoteGuide?.history.at(-1)?.reply).toBe('Consider blue.');
+    expect(remoteGuide?.history.at(-1)).toMatchObject({ askedAt: expect.any(String), repliedAt: expect.any(String) });
     expect(JSON.stringify(remoteGuide)).not.toMatch(/Cool light|Private edit/);
     expect(JSON.stringify(await (await editor()).json())).not.toMatch(/Cool light|Consider blue|Private edit/);
     revokeTeamMember(server.db, owner.credential, member.member.id);

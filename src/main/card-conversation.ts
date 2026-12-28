@@ -159,6 +159,7 @@ interface Source {
   finalized: string | null;
   interrupted: string | null;
   reply: string | null;
+  replyAt: string | null;
 }
 
 function source(store: StudioStore, key: CardConversationKey, reservedId?: string) {
@@ -166,7 +167,8 @@ function source(store: StudioStore, key: CardConversationKey, reservedId?: strin
   return store.db.prepare(`SELECT s.id, s.agent_id agentId, s.state, s.started_at startedAt,
     s.worktree_path path, s.codex_ephemeral ephemeral, s.codex_thread_id thread,
     o.origin, e.agent_kind kind, e.mode, e.git_scope scope, e.prompt_delivery delivery,
-    e.profile_argument_count profileArgs, c.content_revision revision, f.session_id finalized, s.interrupted_at interrupted, r.message reply
+    e.profile_argument_count profileArgs, c.content_revision revision, f.session_id finalized, s.interrupted_at interrupted, r.message reply,
+    CASE WHEN r.message IS NOT NULL THEN s.ended_at END replyAt
     FROM sessions s LEFT JOIN session_usage_origins o ON o.session_id=s.id
     LEFT JOIN session_run_evidence e ON e.session_id=s.id
     LEFT JOIN session_card_revisions c ON c.session_id=s.id AND c.card_id=s.card_id
@@ -236,7 +238,7 @@ function inspect(store: StudioStore, runner: Runner | null, key: CardConversatio
   const view: Omit<CardConversation, 'turns' | 'truncated' | 'opening'> = {
     projectId, cardId, agentId, sessionId, checkout, pendingRevisionId: pending ?? null,
     access: readOnly || onlyReads && (!live || !terminal && agent?.kind === 'claude') ? 'read-only' : terminal ? 'terminal' : access,
-    latestReply: projectReport(latest?.reply) ?? null, remembers: false, interrupted: false,
+    latestReply: projectReport(latest?.reply) ?? null, latestReplyAt: latest?.replyAt ?? null, remembers: false, interrupted: false,
     waiting: waiting ? { text: waiting.text, createdAt: waiting.createdAt } : null,
     route: !latest ? 'start' : !live ? 'continue' : terminal ? 'interactive' : agent?.kind === 'claude' ? 'wait' : 'prepare',
     blockedCode: null, blockedReason: null, token: '',
@@ -310,7 +312,8 @@ function history(store: StudioStore, view: ReturnType<typeof inspect>['view']) {
       WHEN r.delivery='included' AND s.id IS NOT NULL THEN 'included'
       WHEN r.delivery='submitted' THEN 'submitted'
       WHEN r.delivery IN ('submitting','uncertain') THEN 'uncertain'
-      WHEN r.id=? THEN 'prepared' ELSE 'superseded' END delivery, m.message reply
+      WHEN r.id=? THEN 'prepared' ELSE 'superseded' END delivery, m.message reply,
+    CASE WHEN m.message IS NOT NULL THEN s.ended_at END replyAt
     FROM card_conversation_turns t
     LEFT JOIN task_revisions r ON r.id=t.revision_id AND r.card_id=t.card_id AND r.project_id=t.project_id
     LEFT JOIN sessions s ON s.id=coalesce(t.session_id,r.target_session_id) AND s.card_id=t.card_id AND s.project_id=t.project_id
@@ -323,7 +326,7 @@ function history(store: StudioStore, view: ReturnType<typeof inspect>['view']) {
   if (truncated) turns.pop();
   for (const turn of turns) turn.reply = projectReport(turn.reply) ?? null;
   const first = truncated ? undefined : turns.at(-1)?.sessionId;
-  const opening = first ? store.db.prepare(`SELECT m.message text, s.id sessionId, s.agent_id agentId FROM sessions s JOIN session_local_reports m ON m.session_id=s.id
+  const opening = first ? store.db.prepare(`SELECT m.message text, s.id sessionId, s.agent_id agentId, s.ended_at replyAt FROM sessions s JOIN session_local_reports m ON m.session_id=s.id
     WHERE s.card_id=? AND s.state='exited' AND s.rowid<(SELECT rowid FROM sessions WHERE id=?) AND s.id NOT IN (SELECT session_id FROM queue_review_launches)
     ORDER BY s.rowid DESC LIMIT 1`).get(view.cardId, first) as CardConversation['opening'] | undefined : undefined;
   const text = projectReport(opening?.text);

@@ -56,13 +56,13 @@ export function IdeaSelectionDiscussion({ projectId, ideaIds, ideas, dirtySelect
 
   async function ask() {
     if (busy || dirtySelected || !preview || !message.trim()) return;
-    const question: DraftTurn = { role: 'user', text: message.trim() }, next = [...turns.slice(-10), question];
+    const question: DraftTurn = { role: 'user', text: message.trim(), sentAt: new Date().toISOString() }, next = [...turns.slice(-10), question];
     while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.shift();
     change({ busy: true, error: '' });
     try {
       const answer = await window.studio.discussIdeaSelection({ projectId, ideaIds: reviewed,
-        previewToken: preview.previewToken, turns: next });
-      change({ turns: [...turns, question, { role: 'assistant', text: answer.reply }], message: '', synthesisPreview: null,
+        previewToken: preview.previewToken, turns: next.map(({ role, text }) => ({ role, text })) });
+      change({ turns: [...turns, question, { role: 'assistant', text: answer.reply, sentAt: new Date().toISOString() }], message: '', synthesisPreview: null,
         synthesis: answer.suggestedTitle || answer.suggestedBody ? { title: answer.suggestedTitle, body: answer.suggestedBody,
           category: answer.suggestedCategory ?? 'idea' } : null });
     } catch (reason) {
