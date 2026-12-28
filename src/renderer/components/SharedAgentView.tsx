@@ -87,7 +87,7 @@ async function currentAccess({ workspaceId, projectId, expectedMemberId }: Scope
   return { workspaceId, projectId, memberId, roleRevision: member.roleRevision, owner, canStart, ...manager, board };
 }
 
-function MemberProfileChoice({ workspaceId, projectId, memberId, onNavigate, onCreated }: Access & { onNavigate?: Navigate; onCreated: () => void }) {
+function MemberProfileChoice({ workspaceId, projectId, memberId, onNavigate, onCreated, settingsOnly }: Access & { onNavigate?: Navigate; onCreated: () => void; settingsOnly?: boolean }) {
   const [checkoutReady, setCheckoutReady] = useState(false);
   const trackCheckout = useCallback((path: string | null) => setCheckoutReady(Boolean(path)), []);
   const [profiles, setProfiles] = useState<AgentPreset[] | null>(null);
@@ -118,8 +118,8 @@ function MemberProfileChoice({ workspaceId, projectId, memberId, onNavigate, onC
   const language = useUiLanguage();
   const path = availabilityText(language);
   return <>
-    <TeamAgentSetupPanel workspaceId={workspaceId} projectId={projectId} memberId={memberId}
-      onCheckoutChange={trackCheckout} onOpenTeam={onNavigate && (() => onNavigate('team'))} />
+    {!settingsOnly && <TeamAgentSetupPanel workspaceId={workspaceId} projectId={projectId} memberId={memberId}
+      onCheckoutChange={trackCheckout} onOpenTeam={onNavigate && (() => onNavigate('team'))} />}
     <section className="shared-agent-choice" aria-label={path('cardAgent')}>
       <h3><Laptop size={17} aria-hidden="true" /> {path('cardAgent')}</h3>
       <p>{path('preference')}</p>
@@ -166,9 +166,9 @@ const managerLinks = {
     open: 'Открыть менеджера команды' },
 };
 
-type Props = Scope & { libraryTarget?: LibraryTarget; onOpenConversation?: OpenConversation; onNavigate?: Navigate; onOpenManager?: () => void };
+type Props = Scope & { libraryTarget?: LibraryTarget; onOpenConversation?: OpenConversation; onNavigate?: Navigate; onOpenManager?: () => void; settingsOnly?: boolean };
 
-function ProjectAgents({ libraryTarget, workspaceId, projectId, expectedMemberId, onOpenConversation, onNavigate, onOpenManager }: Props) {
+function ProjectAgents({ libraryTarget, workspaceId, projectId, expectedMemberId, onOpenConversation, onNavigate, onOpenManager, settingsOnly }: Props) {
   const t = useTeamRunText();
   const [profileRevision, setProfileRevision] = useState(0);
   const refreshProfiles = () => setProfileRevision(value => value + 1);
@@ -211,43 +211,43 @@ function ProjectAgents({ libraryTarget, workspaceId, projectId, expectedMemberId
   const managerRole = access?.deviceManager ? (access.owner ? 'owner' : 'deputy') : access?.owner ? 'design-only' : undefined;
   const managerKey = JSON.stringify([managerRole, deputy?.id, deputy?.revision]);
   const automatic = access?.board.columns.filter(column => column.startsAgent) ?? [];
-  return <div className="standard-page agent-overview">
-    <header className="agent-overview-heading"><h2>{t('Agenten')}</h2>
+  return <div className={settingsOnly ? 'agent-overview' : 'standard-page agent-overview'}>
+    {(!settingsOnly || error) && <header className="agent-overview-heading">{!settingsOnly && <h2>{t('Agenten')}</h2>}
       <button className="icon-button" aria-label={t('Teamzugriff aktualisieren')} title={t('Teamzugriff aktualisieren')} type="button"
         onClick={() => { setError(''); setAccess(null); setReload(value => value + 1); }}><RefreshCw size={16} aria-hidden="true" /></button>
-    </header>
+    </header>}
     {error ? <p className="inline-error" role="alert">{t(error)}</p> : !access ? <p role="status">{t('Teamzugriff wird geprüft …')}</p> :
       <div key={JSON.stringify([access.memberId, access.roleRevision])}>
         {((libraryTarget?.panel === 'roles' && !access.canStart && !access.owner) ||
           (libraryTarget?.panel === 'skills' && !managerRole)) && <p role="status">{extensionCopy(language)('limited')}</p>}
         {access.deviceManager ? <DeviceTeamManager key={managerKey} workspaceId={workspaceId} projectId={projectId}
           memberId={access.memberId} board={access.board} profileOnly profileAssignment={deputy} /> :
-          !deputy && <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={access.memberId} isOwner={access.owner} localOwner={false} />}
-        {(access.deviceManager || deputy) && onOpenManager && <div className="shared-agent-next">
+          !settingsOnly && !deputy && <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={access.memberId} isOwner={access.owner} localOwner={false} />}
+        {(access.deviceManager || deputy) && (onOpenManager || deputy && deputy.state !== 'active') && <div className="shared-agent-next">
           {deputy && deputy.state !== 'active' && <p>{link[deputy.state]}</p>}
-          <button type="button" className="text-button" onClick={onOpenManager}>
+          {onOpenManager && <button type="button" className="text-button" onClick={onOpenManager}>
             {link.open} <ArrowRight size={16} aria-hidden="true" />
-          </button>
+          </button>}
         </div>}
         <ConversationAssignments projectId={projectId} team={access} onOpen={onOpenConversation} showPrograms profileRevision={profileRevision} />
         {(access.canStart || access.owner) && <RoleLibraryPanel reveal={libraryTarget?.panel === 'roles' ? libraryTarget : undefined} projectId={projectId} reload={profileRevision}
           owner={access.owner} team={{ workspaceId, expectedMemberId: access.memberId }} />}
-        {managerRole && <ReviewSkills reveal={libraryTarget?.panel === 'skills' ? libraryTarget : undefined} key={'skills-' + managerKey} projectId={projectId} managerRole={managerRole}
+        {!settingsOnly && managerRole && <ReviewSkills reveal={libraryTarget?.panel === 'skills' ? libraryTarget : undefined} key={'skills-' + managerKey} projectId={projectId} managerRole={managerRole}
           assignmentId={managerRole === 'deputy' ? deputy?.id : undefined}
           assignmentRevision={managerRole === 'deputy' ? deputy?.revision : undefined}
           team={{ workspaceId, expectedMemberId: access.memberId }} onDesignChange={refreshProfiles} />}
-        {access.canStart ? <MemberProfileChoice {...access} onNavigate={onNavigate} onCreated={refreshProfiles} /> : <div className="shared-agent-next">
+        {access.canStart ? <MemberProfileChoice {...access} settingsOnly={settingsOnly} onNavigate={onNavigate} onCreated={refreshProfiles} /> : <div className="shared-agent-next">
           <p>{t('Für eigene Agenten brauchst du eine Freigabe. Auf der Teamseite kannst du sie anfragen.')}</p>
           {onNavigate && <button type="button" className="text-button" onClick={() => onNavigate('team')}>
             {t('Team öffnen')} <ArrowRight size={16} aria-hidden="true" />
           </button>}
         </div>}
-        <section className="shared-agent-scope">
+        {!settingsOnly && <section className="shared-agent-scope">
           <h3><Workflow size={17} aria-hidden="true" /> {t('Automatischer Start auf dem Board')}</h3>
           {automatic.length ? <ul>{automatic.map(column => <li key={column.id}>{column.name}</li>)}</ul>
             : <p>{t('Für keine sichtbare Spalte ist ein automatischer Agentenstart gemeldet.')}</p>}
           <p>{t('Die Teamansicht zeigt die freigegebenen Spalten. Die Workflow-Schritte und lokalen Profile anderer Mitglieder bleiben privat.')}</p>
-        </section>
+        </section>}
       </div>}
   </div>;
 }

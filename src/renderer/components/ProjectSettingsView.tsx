@@ -11,7 +11,7 @@ import type { ThemePreference } from '../theme';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { AccountActions } from './AccountEntry';
 import { AppInfo } from './AppInfo';
-import { AgentSettings } from './AgentSettings';
+import { AgentSettings, type LocalAgentRoles } from './AgentSettings';
 import { AgentBrowserSettings } from './AgentBrowserSettings';
 import { DiffSettings } from './DiffSettings';
 import { DesignCheckSettings } from './DesignCheckSettings';
@@ -48,12 +48,13 @@ const icons: Record<SettingsSection, LucideIcon> = {
   app: Palette, board: Columns3, runs: CirclePlay, changes: FileDiff, terminal: SquareTerminal, notices: Bell, shortcuts: Keyboard, voice: Mic, updates: Info,
 };
 
-export function ProjectSettingsView({ project, teamLinked, sharedProject, language = 'de', onLanguageChange, onOpenAgents, onAgentsChanged, onOpenTeam,
+export function ProjectSettingsView({ project, teamLinked, sharedProject, agentRoles, language = 'de', onLanguageChange, onOpenAgents, onAgentsChanged, onOpenTeam,
   onOpenWorkflows, onNavigate, initialSection, initialTarget, theme = 'light', onThemeChange }: {
   project?: Project | null;
   /** This local project is also the source of a team board. */
   teamLinked?: boolean;
   sharedProject?: SharedProjectTarget;
+  agentRoles?: LocalAgentRoles;
   language?: LanguagePreference;
   onLanguageChange?: (language: LanguagePreference) => void;
   onOpenAgents?: () => void;
@@ -89,6 +90,8 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
     else if ('view' in place) onNavigate?.(place.view);
     else account?.open({ page: 'teams' });
   }
+
+  const openChecks = () => openSetting({ section: 'checks', target: '.project-design-check' });
 
   function moveSection(event: KeyboardEvent<HTMLElement>) {
     const currentIndex = sections.indexOf(active);
@@ -169,7 +172,7 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
             aria-labelledby={`settings-tab-${section}`} hidden={active !== section}>
             {active === section && <SharedProjectSettings
               key={JSON.stringify([sharedProject.workspaceId, sharedProject.projectId, sharedProject.expectedMemberId])}
-              project={sharedProject} section={section} language={language} onOpen={destinations[section]} />}
+              project={sharedProject} section={section} language={language} onOpen={destinations[section]} onOpenChecks={openChecks} onNavigate={onNavigate} />}
           </section>) : project ? <>
           {panel('rights', <ProjectAgentRights key={project.id} projectId={project.id} language={language} onOpenAgents={onOpenAgents} />, 'project')}
           {panel('checks', active === 'checks' && <>
@@ -177,7 +180,9 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
             <ProjectDirectReviewRoute key={`direct-review-${project.id}`} projectId={project.id} language={language} />
           </>, 'project')}
           {panel('git', active === 'git' && <ProjectGitDefaults key={project.id} projectId={project.id} language={language} />, 'project')}
-          {panel('agents', active === 'agents' && <AgentSettings language={language} onOpen={onOpenAgents} onChanged={onAgentsChanged} />)}
+          {panel('agents', active === 'agents' && <AgentSettings key={project.id} projectId={project.id} language={language}
+            roles={agentRoles?.snapshot.project.id === project.id ? agentRoles : undefined}
+            onOpen={onOpenAgents} onChanged={onAgentsChanged} onOpenChecks={openChecks} onNavigate={onNavigate} />)}
           <section id="settings-panel-workflows" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-workflows" hidden={active !== 'workflows'}>
             {active === 'workflows' && <LocalWorkflowSettings key={project.id} projectId={project.id} path={project.path} language={language}
               onOpenWorkflows={onNavigate && (() => onNavigate('workflows'))} onOpenBoard={onNavigate && (() => onNavigate('board'))} />}

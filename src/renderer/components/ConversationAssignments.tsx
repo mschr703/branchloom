@@ -20,6 +20,8 @@ type Props = {
   agents?: AgentPreset[];
   detections?: AgentDetection[];
   showPrograms?: boolean;
+  /** Settings names the device default by its use in private project questions. */
+  managerLabel?: string;
   profileRevision?: number;
   team?: { workspaceId: string; memberId: string; owner: boolean };
   onOpen?: OpenConversation;
@@ -34,13 +36,13 @@ export function ConversationAssignments(props: Props) {
 }
 
 /** Device choices only. Never list another member's local profiles. */
-function Assignments({ projectId, agents, team, onOpen, detections, showPrograms, profileRevision }: Props) {
+function Assignments({ projectId, agents, team, onOpen, detections, showPrograms, profileRevision, managerLabel }: Props) {
   const language = useUiLanguage();
   const t = agentLabels(language);
   const rows = {
     ideas: { name: t('ideas'), icon: Lightbulb },
     design: { name: t('design'), icon: Palette },
-    workflows: { name: t('defaultWorkflow'), icon: Workflow },
+    workflows: { name: managerLabel ?? t('defaultWorkflow'), icon: Workflow },
   };
   const [results, setResults] = useState<Results>();
   const [retry, setRetry] = useState(0);
@@ -54,7 +56,8 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
   useEffect(() => {
     if (!window.studio.conversationAgent) return;
     let active = true;
-    const roles: Role[] = team ? team.owner ? ['ideas', 'design'] : ['ideas'] : ['ideas', 'design', 'workflows'];
+    const roles: Role[] = team ? team.owner ? ['ideas', 'design'] : ['ideas']
+      : managerLabel ? ['workflows', 'ideas', 'design'] : ['ideas', 'design', 'workflows'];
     const read = async () => {
       const profiles = supplied ? [] : await window.studio.agents().catch(() => []);
       const items = await Promise.all(roles.map(async (role): Promise<Item> => {
@@ -69,7 +72,7 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
     };
     void read();
     return () => { active = false; };
-  }, [retry, supplied, identity, profileRevision, manualChecks]);
+  }, [retry, supplied, identity, profileRevision, manualChecks, Boolean(managerLabel)]);
 
   const profiles = agents ?? results?.agents ?? [];
   const codex = useCodexModels(Boolean(editor && editor.role !== 'design' && profiles.some(agent => agent.id === editor.choice && agent.kind === 'codex')));
@@ -108,7 +111,7 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
   }
 
   return <section className="conversation-assignments" aria-label={t('conversations')}>
-    <h3>{t('personal')}</h3>
+    {!managerLabel && <h3>{t('personal')}</h3>}
     {results.items.map(({ role, profile }) => {
       const { name, icon: Icon } = rows[role];
       const workflow = role === 'workflows';
@@ -128,19 +131,21 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
         const own = next && next === stored && role !== 'design' ? profile?.settings : undefined;
         return { role, choice: next, model: own?.model ?? '', effort: own?.effort ?? '' };
       };
-      const source = workflow ? t('device') : profile?.overrideId ? t('project') : t('defaultWorkflow');
-      return <div key={role} className="conversation-assignment" data-task={role}>
-        <button className="assignment-target" type="button" disabled={!onOpen || saving}
-          onClick={() => onOpen?.(role)}>
-          <span><Icon size={16} aria-hidden />{name}{onOpen && <ArrowUpRight size={14} aria-hidden />}</span>
+      const source = workflow ? t('device') : profile?.overrideId ? t('project') : managerLabel ?? t('defaultWorkflow');
+      const navigate = workflow && managerLabel ? undefined : onOpen;
+      const summary = <>
+          <span><Icon size={16} aria-hidden />{name}{navigate && <ArrowUpRight size={14} aria-hidden />}</span>
           <span className="assignment-identity">
             {agent ? <><AgentIdentity agent={agent} />
-              <small>{[agentKindName(agent.kind, language), agentRoleName(agent.role, language), profile?.settings.model ?? agent.model,
+              <small>{[agentKindName(agent.kind, language), agent.role && agentRoleName(agent.role, language), profile?.settings.model ?? agent.model,
                 profile?.settings.effort ? levelName(profile.settings.effort, language) : agentSetupText(language)('cliDefault')].filter(Boolean).join(' · ')}</small>
             </> : !profile || id ? t('unavailable') : t('unassigned')}
           </span>
           <small>{source}{problem && ' · ' + t(problem, agent.kind)}</small>
-        </button>
+      </>;
+      return <div key={role} className="conversation-assignment" data-task={role}>
+        {navigate ? <button className="assignment-target" type="button" disabled={saving} onClick={() => navigate(role)}>{summary}</button>
+          : <div className="assignment-target">{summary}</div>}
         {profile ? <>
           <button type="button" className="assignment-edit text-button" aria-expanded={editing}
             aria-label={t('choose') + ' · ' + name} disabled={saving}
@@ -176,7 +181,7 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
         {status?.role === role && status.state === 'saved' && <small className="assignment-feedback" role="status">{t('savedChoice')}</small>}
       </div>;
     })}
-    {team && showPrograms && results.items.some(item => item.profile) && <ConversationPrograms agents={profiles}
+    {showPrograms && results.items.some(item => item.profile) && <ConversationPrograms agents={profiles}
       checks={checks} onChecked={setManualChecks} disabled={saving} />}
   </section>;
 }

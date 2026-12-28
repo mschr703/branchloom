@@ -9,7 +9,7 @@ import { ReviewFollowupProvider } from './components/ReviewFollowups';
 import { Bot, ChevronDown, Cloud, Download, FolderCog, Globe2, MonitorPlay, Moon, PanelsTopLeft, Pause, Play, Plus, Puzzle, RefreshCw, Search, Settings2, Sun, Upload, X } from 'lucide-react';
 import type { Project, ProjectOrganization, ProjectPackagePreview, ProjectSnapshot, Session } from '../shared/types';
 import type { IdeaReply } from '../shared/ideas';
-import { BoardView } from './components/BoardView';
+import { BoardView, ColumnAgentSettings } from './components/BoardView';
 import type { TaskDraftState } from './components/TaskDraftAssistant';
 import { IdeasView } from './components/IdeasView';
 import { AgentView } from './components/AgentView';
@@ -1337,7 +1337,8 @@ export function App() {
       agents: () => <>{taskDraftReturn?.projectId === snapshot.project.id ? <div className="first-run-settings-back"><button className="secondary-button" type="button" onClick={() => setView('board')}>{text.backToDraft}</button></div> : null}<AgentView libraryTarget={libraryTarget} snapshot={snapshot} mutate={mutate} onOpenConversation={target => {
         if (setView(target) && target === 'design') setStartDesignChat(true);
       }} onOpenBrowserSettings={() => openSettings('browser')} /></>,
-      settings: () => <ProjectSettingsView project={snapshot.project} teamLinked={Boolean(localLink?.workspaceId)} language={language} onLanguageChange={setLanguage} key={settingsTarget.key} initialSection={settingsTarget.section} initialTarget={settingsTarget.target} onOpenAgents={() => setView('agents')} onAgentsChanged={() => void refresh().catch(() => undefined)} onNavigate={setView} theme={theme} onThemeChange={setTheme} />,
+      settings: () => <ProjectSettingsView project={snapshot.project} teamLinked={Boolean(localLink?.workspaceId)} language={language} onLanguageChange={setLanguage} key={settingsTarget.key} initialSection={settingsTarget.section} initialTarget={settingsTarget.target} onOpenAgents={() => setView('agents')} onAgentsChanged={() => void refresh().catch(() => undefined)} onNavigate={setView} theme={theme} onThemeChange={setTheme}
+        agentRoles={{ snapshot, editColumn: (column, agents) => <ColumnAgentSettings key={column.id} column={column} agents={agents} mutate={mutate} language={language} /> }} />,
       terminal: () => <CommandTerminalView key={snapshot.project.id} projectId={snapshot.project.id} projectPath={snapshot.project.path} columns={snapshot.columns} onOpenCard={async (card) => { await refresh(); navigateToEntity('card', card.id); }} />,
       design: () => <DesignInspectionView key={snapshot.project.id} projectId={snapshot.project.id} workspaceId={localLink?.workspaceId}
         registerLeaveGuard={register.design} onOpenAgents={() => setView('agents')} active={!resultPage && !creatingProject && !searchOpen} cards={snapshot.cards} startCardId={designCardId} startChat={startDesignChat} onOpenQaSetup={navigateToQaSetup} onOpenQaReport={navigateToQaReport} columns={snapshot.columns} queueState={snapshot.queue.state} onOpenCard={async (id) => { await refresh(); navigateToEntity('card', id); }} onCreated={refresh} />,

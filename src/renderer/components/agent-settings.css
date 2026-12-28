@@ -1,0 +1,25 @@
+/* The same assignment rows live in a narrower area beside the settings tabs. */
+.agent-role-settings .agent-overview { container: agent-overview / inline-size; min-width: 0; }
+.agent-role-settings .conversation-assignments { margin: 8px 0 0; }
+.agent-role-settings .conversation-programs { margin-block: 0; }
+.agent-role-settings .device-manager-profile > label { flex: 1 1 230px; }
+.agent-role-settings .device-manager-profile .device-manager-effort { flex: 1 1 290px; }
+.agent-role-settings .role-library { border-bottom: 0; }
+.agent-role-settings :is(.role-trigger, .role-line, .settings-column-roles summary) {
+  min-height: 44px; font-size: 14px; cursor: pointer; overflow-wrap: anywhere;
+}
+.agent-role-settings :is(.role-trigger, .role-line) > svg { flex: none; }
+.agent-role-settings :is(.role-trigger, .role-line, .settings-column-roles summary):hover { background: var(--surface-2); }
+.agent-role-settings :is(button,input,select,summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.settings-column-roles summary { padding-block: 12px; font-weight: 560; }
+.settings-column-roles > p { margin: 0 0 10px; }
+.settings-column-roles .role-line[aria-expanded=true] > svg { transform: rotate(90deg); }
+.settings-column-roles .role-line .agent-setup { margin-left: auto; }
+.settings-column-roles .role-line .agent-setup span { margin-right: 0; }
+.settings-column-roles .column-settings { max-width: 480px; padding: 2px 0 16px; }
+.settings-column-roles .column-settings label { font-size: 13px; }
+.settings-column-roles .column-settings :is(input, select) { min-height: 38px; font-size: 14px; }
+@container agent-overview (max-width: 500px) {
+  .settings-column-roles .role-line .agent-setup { margin-left: 0; flex-basis: 100%; }
+  .settings-column-roles .column-settings :is(input, select) { min-height: 44px; }
+}

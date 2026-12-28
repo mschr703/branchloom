@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ProjectSettingsView } from '../../src/renderer/components/ProjectSettingsView';
+import { chooseEffort, effortSlider } from './effort-slider';
 
 const scope = { workspaceId: 'workspace-a', projectId: 'project-a', expectedMemberId: 'account-a' };
 const project = { id: scope.projectId, name: 'Shared project', canEditDraft: true, canManageTask: false,
@@ -258,6 +259,56 @@ it('points to existing agent and workflow views and only reports scoped shared s
   expect(api.agents).not.toHaveBeenCalled();
   expect(api.deviceManagerSettings).not.toHaveBeenCalled();
   expect(api.saveTeamManagerSettings).not.toHaveBeenCalled();
+});
+
+it('opens the actual device manager for the confirmed owner and saves the supported level only on this device', async () => {
+  const { api, render } = setup();
+  const owner = { ...roster, role: 'owner', roleRevision: 1, canManageTask: true };
+  const profile = { id: 'planner', kind: 'codex', command: 'codex', enabled: true, model: 'model-a', name: 'Planner', args: [], efforts: ['low', 'high'] };
+  const device = { workspaceId: scope.workspaceId, projectId: scope.projectId, memberId: owner.id };
+  const settings = { ...device, revision: 3, agentId: null, profiles: [profile], attempts: 0, limit: 5 };
+  api.teamWorkspace.mockResolvedValue({ member: owner, projects: [{ ...project, canAcceptPlan: true, canManageTask: true }] });
+  api.teamProjectMembers.mockResolvedValue([owner]);
+  api.teamManagerSettings.mockResolvedValue({ workspaceId: scope.workspaceId, repliesSupported: false });
+  api.teamBoard.mockResolvedValue({ columns: [], cards: [], projectPauseState: 'active' });
+  api.agents.mockResolvedValue([profile]);
+  api.deviceManagerSettings.mockResolvedValue(settings);
+  const saveDeviceManager = vi.fn().mockResolvedValue({ ...settings, revision: 4, agentId: profile.id, effort: 'high' });
+  const conversationAgent = vi.fn().mockResolvedValue({ settings: { agentId: profile.id }, overrideId: profile.id, workflowId: null });
+  Object.assign(api, { supportsDeviceManager: () => true, conversationAgent, saveDeviceManager });
+  await render({ initialSection: 'agents' });
+  expect(api.deviceManagerSettings).not.toHaveBeenCalled();
+  await act(async () => panel().querySelector<HTMLButtonElement>('.agent-role-settings > .role-trigger')!.click());
+  expect(api.deviceManagerSettings).toHaveBeenCalledWith(device);
+  expect(conversationAgent).toHaveBeenCalledWith({ projectId: scope.projectId, role: 'design',
+    team: { workspaceId: scope.workspaceId, expectedMemberId: owner.id } });
+  const picker = panel().querySelector<HTMLSelectElement>('.device-manager-profile select')!;
+  await act(async () => { picker.value = profile.id; picker.dispatchEvent(new Event('change', { bubbles: true })); });
+  await act(async () => chooseEffort(effortSlider(panel()), 'high'));
+  expect(saveDeviceManager).not.toHaveBeenCalled();
+  await act(async () => panel().querySelector<HTMLButtonElement>('.device-manager-profile .secondary-button')!.click());
+  expect(saveDeviceManager).toHaveBeenCalledExactlyOnceWith({ ...device, agentId: profile.id, expectedRevision: 3, effort: 'high', effortModel: profile.model });
+  expect(api.saveTeamManagerSettings).not.toHaveBeenCalled();
+  expect(panel().querySelector('.device-manager-profile')?.textContent).toContain('High');
+  api.teamProjectMembers.mockResolvedValue([]);
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  expect(panel().querySelector('.device-manager-profile')).toBeNull();
+});
+
+it('loads only personal ideas for a reader and keeps manager, implementation and design choices private', async () => {
+  const { api, render } = setup();
+  const reader = { ...roster, role: 'viewer', projectAccess: 'read', canStartAgent: false };
+  api.teamWorkspace.mockResolvedValue({ member: reader, projects: [{ ...project, canStartAgent: false }] });
+  api.teamProjectMembers.mockResolvedValue([reader]);
+  api.agents.mockResolvedValue([]);
+  const conversationAgent = vi.fn().mockResolvedValue({ settings: { agentId: null }, overrideId: null, workflowId: null });
+  Object.assign(api, { supportsDeviceManager: () => true, conversationAgent });
+  await render({ initialSection: 'agents' });
+  await act(async () => panel().querySelector<HTMLButtonElement>('.agent-role-settings > .role-trigger')!.click());
+  expect(conversationAgent).toHaveBeenCalledExactlyOnceWith({ projectId: scope.projectId, role: 'ideas',
+    team: { workspaceId: scope.workspaceId, expectedMemberId: member.id } });
+  expect(panel().querySelector('[data-task=design], .device-manager, .shared-agent-choice, .role-library')).toBeNull();
+  expect(api.deviceManagerSettings).not.toHaveBeenCalled();
 });
 
 it('uses actual read access, verifies the manager workspace and never presents unavailable replies as enabled', async () => {
