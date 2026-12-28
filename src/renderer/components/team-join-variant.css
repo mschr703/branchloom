@@ -1,0 +1,35 @@
+.join-variant {
+  margin-block: 18px;
+  padding-block: 12px;
+  border-block: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.join-variant summary { cursor: pointer; font-weight: 560; }
+.join-variant summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+.join-variant summary + p, .join-variant details, .join-variant [role=status] { margin-top: 10px; }
+.join-variant fieldset { border: 0; padding: 0; min-width: 0; margin: 14px 0 0; }
+.join-variant legend { padding: 0; font-weight: 550; }
+.join-values { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr)); margin-block: 8px 12px; }
+.join-values label { display: grid; min-width: 0; align-content: end; gap: 5px; }
+.join-values :is(input, select) {
+  box-sizing: border-box; min-width: 0; width: 100%; min-height: 38px; padding: 6px 8px;
+  font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+}
+.join-fixed { display: flex; align-items: center; gap: 8px; min-height: 38px; margin-top: 8px; cursor: pointer; }
+.join-fixed input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
+.join-variant button { margin-top: 10px; min-height: 38px; }
+.join-answer { border-top: 1px solid var(--border); padding-top: 14px; }
+.join-answer figure { margin: 10px 0; }
+.join-answer svg {
+  display: block; width: 100%; max-height: 184px; background: var(--surface-2);
+  stroke: var(--text); stroke-width: 2; fill: none; stroke-linecap: round;
+}
+.join-answer :is(.join-end, rect) { fill: var(--text); }
+.join-answer .join-old { stroke: var(--muted); stroke-dasharray: 4 3; }
+.join-answer figcaption { margin-top: 5px; color: var(--muted); font-size: 13px; }
+.join-answer pre { white-space: pre-wrap; user-select: text; padding: 8px 0; }
+@media (max-width: 640px) {
+  .join-variant :is(summary, button, .join-fixed), .join-values :is(input, select) { min-height: 44px; }
+  .join-variant summary { padding-block: 10px; }
+}

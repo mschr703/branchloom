@@ -5,7 +5,7 @@ import { MAX_MANAGER_FIELDS, validManagerCheck, validManagerId, validManagerProo
 import { scanModelContext } from './sensitive-content';
 import { containsKnownCredential } from './team-member-content-scan';
 
-import { dimensions, joinTarget, validPoint } from '../shared/team-join-point';
+import { joinTarget, readJoinPoint, samePoint } from '../shared/team-join-point';
 
 export { validManagerCheck, validManagerProof };
 
@@ -102,14 +102,12 @@ export function collectManagerProof(input: { check: TeamManagerCheck; groupId: s
     if (check.kind === 'join-point') {
       if (bytes.length > 1024) return failed(role, 'invalid');
       const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-      // Reject exponents and fractional spellings before parsing can round to an agreed integer.
-      if (/:(?!\s*(?:"(?:stud|m|cm)"|-?\d{1,7})\s*[,}])/.test(text)) return failed(role, 'invalid');
-      const measured: unknown = JSON.parse(text);
-      if (!validPoint(measured) || entryCount(text) !== 7) return failed(role, 'invalid');
+      const measured = readJoinPoint(text);
+      if (!measured) return failed(role, 'invalid');
       const target = joinTarget(check, role);
       const digest = hash(bytes);
       const scope = { check, groupId, revision };
-      const correct = target.unit === measured.unit && dimensions.every(key => measured[key] === target[key]);
+      const correct = samePoint(target, measured);
       return { role, issue: null, keys: [correct ? joinKey(scope, role, digest) : hash('different-' + digest)], digest };
     }
     const names = checkedManagerFields(bytes, role);

@@ -10,6 +10,7 @@ import { revokeTeamMember, setTeamProjectAccess } from '../../src/main/team-work
 import { checkedJointOverview } from '../../src/main/team-joint-service';
 import { disjointPaths, jointFiles, jointPath } from '../../src/main/team-joint-files';
 import { fixture } from './team-joint-fixture';
+import { joinBasis, joinVariant } from '../../src/shared/team-join-variant';
 
 const git = (root: string, ...args: string[]) =>
   execFileSync('git', args, { cwd: root, windowsHide: true, encoding: 'utf8' }).trim();
@@ -17,7 +18,8 @@ const git = (root: string, ...args: string[]) =>
 it('rechecks both measured ends at the agreed point in a separate joint copy', async () => {
   const point = { unit: 'stud' as const, x: 31, y: 1, z: 8, heading: 90, width: 5, height: 6 };
   const f = await fixture(true, undefined, { point, measure: async (group, id) =>
-    JSON.stringify({ ...point, heading: group.check!.mappingCardId === id ? 90 : 270 }) });
+    (group.check!.mappingCardId === id ? '\uFEFF' : '') +
+      JSON.stringify({ ...point, heading: group.check!.mappingCardId === id ? 90 : 270 }) });
   const original = await f.checkout();
   const build = await f.both();
   const result = await f.owner.local.build(build);
@@ -26,6 +28,27 @@ it('rechecks both measured ends at the agreed point in a separate joint copy', a
   expect(existsSync(join(original, 'station.json'))).toBe(false);
   expect(existsSync(join(original, 'track.json'))).toBe(false);
   expect((await f.owner.service().build(build)).fieldTest).toEqual(result.fieldTest);
+  const basis = joinBasis(f.check, result)!;
+  expect(result.files.find(row => row.path === 'station.json')!.excerpt).toBe(f.shop.body);
+  expect(basis.owner).toEqual(point);
+  expect(joinBasis({ ...f.check, point: { ...point, x: 32 } }, result)).toBeNull();
+  for (const patch of [{ truncated: true }, { deleted: true }, { bytes: 1025 }, { cardId: randomUUID() }]) {
+    const files = result.files.map((file, index) => index ? file : { ...file, ...patch });
+    expect(joinBasis(f.check, { ...result, files })).toBeNull();
+  }
+  expect(joinBasis(f.check, { ...result, files: [...result.files, result.files[0]!] })).toBeNull();
+  const fixed = { ...basis.other, x: 130 };
+  const moved = { ...basis.owner, x: 36, y: 3, z: 12 };
+  const variant = joinVariant(basis, moved, { fixed, maxGrade: 5, minRadius: 10 });
+  expect(variant).toMatchObject({ end: { ...moved, heading: 270 }, curve: { controls: expect.any(Array) } });
+  const verify = { ...build, commit: result.commit, action: 'list' as const };
+  expect(await f.owner.service().check(verify)).toMatchObject({ commit: result.commit, fingerprint: build.fingerprint, history: [] });
+  expect(await f.owner.service().build({ ...build, localOnly: true })).toEqual(result);
+  expect(readFileSync(f.shop.file, 'utf8')).toBe(f.shop.body);
+  expect(readFileSync(f.inventory.file, 'utf8')).toBe(f.inventory.body);
+  expect(existsSync(join(original, 'track.json'))).toBe(false);
+  await f.grant(false);
+  await expect(f.owner.service().check(verify)).rejects.toThrow();
 });
 
 it('assembles two approved files on the exact Git base and reopens the verified snapshot across restart', async () => {

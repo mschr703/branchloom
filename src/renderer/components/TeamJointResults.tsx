@@ -15,6 +15,7 @@ import { TeamJointProject, useJointProject } from './TeamJointProject';
 import { JointCheckSummaryView, type SetChecks } from './JointCheckSummaryView';
 import type { JointCheckStatus, SetJointCheckStatus } from '../../shared/team-joint-check-status';
 import { TeamJointChecks } from './TeamJointChecks';
+import { TeamJoinVariant } from './TeamJoinVariant';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, Check, ChevronDown, Files, FolderOpen, GitMerge, PanelsTopLeft, RefreshCw, X } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
@@ -565,7 +566,7 @@ function ContributionReview(props: GroupProps & {
           </div>
         </div>}
         {result && <ResultView key={String(paused) + result.commit} scope={scope} invalidate={rejectProject}
-          status={reportHere ? status.checkStatus : undefined} changeStatus={changeStatus}
+          status={reportHere ? status.checkStatus : undefined} changeStatus={changeStatus} check={status.check}
           result={result} sharedAt={reportHere?.sharedAt} disabled={!!busy || paused} open={() => void act('opening')}
           publish={!status.report && status.owner && typeof window.studio.publishTeamJointReport === 'function'
             ? () => void act('publishing') : undefined} />}
@@ -622,7 +623,8 @@ function ShareReview({ preview, title, disabled, paused, onSend, onCancel }: {
   </section>;
 }
 
-function ResultView({ scope, result, open, disabled: blocked, publish, sharedAt, invalidate, status, changeStatus }: {
+function ResultView({ scope, result, open, disabled: blocked, publish, sharedAt, invalidate, status, changeStatus, check }: {
+  check?: JointOverview['check'];
   status?: JointCheckStatus; changeStatus?: SetChecks;
   scope: JointScope; invalidate: (reason: unknown) => void;
   result: JointResult; sharedAt?: string; open: () => void; disabled: boolean; publish?: () => void;
@@ -670,9 +672,12 @@ function ResultView({ scope, result, open, disabled: blocked, publish, sharedAt,
         <button className="text-button" type="button" disabled={disabled} onClick={() => setConfirm(false)}>{t('Abbrechen')}</button>
       </div>
     </div>}
+    {check?.kind === 'join-point' && typeof window.studio.checkTeamJointResult === 'function' &&
+      <TeamJoinVariant key={JSON.stringify([scope, result.fingerprint, check])} scope={scope} result={result}
+        check={check} disabled={disabled} onBusy={setChecking} invalidate={invalidate} />}
     {typeof window.studio.checkTeamJointResult === 'function' && <TeamJointChecks scope={scope} result={result}
       status={status} reported={!!sharedAt} changeStatus={changeStatus}
-      disabled={blocked || loading} onBusy={setChecking} invalidate={invalidate} />}
+      disabled={disabled} onBusy={setChecking} invalidate={invalidate} />}
     <div className="joint-files">{result.files.map(file => <details key={file.path}>
       <summary><ChevronDown size={15} aria-hidden="true" /><span>{file.path}</span><small>{cardNumber(file.cardId)} · {file.deleted ? t('Gelöscht') : size(t, file.bytes)}</small></summary>
       <pre>{file.deleted ? t('Gelöscht') : file.excerpt || t('Leere Datei')}</pre>

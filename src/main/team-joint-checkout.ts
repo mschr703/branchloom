@@ -208,7 +208,10 @@ function checkedFiles(root: string, data: JointContribution[], overview: JointOv
     } else {
       const bytes = readTeamResultFile(root, file.path);
       if (!Buffer.isBuffer(bytes) || bytes.toString('base64') !== file.data) throw Error(INVALID);
-      content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      // The local variant checks both measurement excerpts against their full byte count.
+      const measurement = overview.check?.kind === 'join-point' &&
+        (file.path === overview.check.mappingFile || file.path === overview.check.recordsFile);
+      content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: measurement }).decode(bytes);
     }
     return { ...jointInfo(file), cardId: overview.parts[index]!.cardId, excerpt: content.slice(0, 4096),
       truncated: content.length > 4096 };

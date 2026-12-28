@@ -136,6 +136,80 @@ const localChecks = { manualId: 'private-local-id', routeId: 'private-route-id',
 const noChecks = { revision: 0, sharedAt: null, summary: null };
 const sharedChecks = { revision: 1, sharedAt: stamp, summary: localChecks.summary };
 
+async function connection() {
+  const point = { unit: 'm' as const, x: 100, y: 1, z: 0, heading: 270, width: 4, height: 7 };
+  const check = { ...group.check!, kind: 'join-point' as const, point };
+  const status = { ...complete, check };
+  const ui = await setup(status, [{ ...group, check }]);
+  const files = [check.mappingFile, check.recordsFile].map((path, i) => {
+    const excerpt = JSON.stringify({ ...point, heading: i ? 90 : 270 });
+    return { path, excerpt, truncated: false, deleted: false, cardId: id(6 + i), bytes: excerpt.length };
+  });
+  const source = { ...result, files, fieldTest: { kind: 'join-point' as const, passed: true, rows: 2, fields: 7, detail: 'OK' } };
+  ui.api.prepareTeamJointResult.mockResolvedValue(source);
+  const book = { commit: result.commit, fingerprint, history: [], pages: [] };
+  ui.api.checkTeamJointResult.mockResolvedValue(book);
+  await ui.open(); await click(find('.joint-build'));
+  await click(find('.join-variant > summary'));
+  return { ...ui, status, book, source, field: (name: string, value: string) => edit('.join-variant [name="' + name + '"]', value),
+    inspect: () => click(find('.join-variant button[type=submit]')) };
+}
+
+it('keeps moved endpoints local, revalidates the joint copy and removes the variation on a new edit or withdrawal', async () => {
+  const { api, source, status, field, inspect } = await connection();
+  await inspect();
+  expect(text()).toContain('Keine Änderung eingegeben.');
+  await field('x', '115');
+  await field('heading', '275');
+  await inspect();
+  expect(api.checkTeamJointResult).toHaveBeenCalledExactlyOnceWith({ ...scope, memberId: owner, action: 'list',
+    commit: result.commit, fingerprint, confirmed: true });
+  expect(text()).toContain('ΔX 15');
+  expect(find('.join-answer svg')).toBeTruthy();
+  expect(JSON.parse(find('.join-answer pre')!.textContent!)).toMatchObject({ x: 115, heading: 95 });
+  await field('heading', '270');
+  expect(find('.join-answer')).toBeNull();
+  await click(find('.join-fixed input'));
+  for (const [name, value] of Object.entries({ x: 10, y: 1, z: 0, heading: 90, minRadius: 10, maxGrade: 3 }))
+    await field('fixed-' + name, String(value));
+  await inspect();
+  expect(text()).toContain('Abschnitt innerhalb');
+  expect(find('.join-answer rect')).toBeTruthy();
+  expect(source.files[1]?.excerpt).toContain('"x":100');
+  expect(api.publishTeamJointReport).not.toHaveBeenCalled();
+  expect(api.openTeamJointResult).not.toHaveBeenCalled();
+  expect(api.setTeamJointCheckStatus).not.toHaveBeenCalled();
+  expect(api.prepareTeamJointResult).toHaveBeenCalledTimes(1);
+  api.teamJointOverview.mockResolvedValue({ ...status, fingerprint: null });
+  await tick();
+  expect(find('.join-variant')).toBeNull();
+});
+
+it('blocks incompatible dimensions without an IPC call and invalidates a changed checkout before showing a variant', async () => {
+  const { api, book, field, inspect } = await connection();
+  await field('width', '9'); await inspect();
+  expect(text()).toContain('Breite oder Höhe');
+  expect(api.checkTeamJointResult).not.toHaveBeenCalled();
+  await field('width', '4'); await field('z', '4');
+  api.checkTeamJointResult.mockResolvedValueOnce({ ...book, commit: 'e'.repeat(40) });
+  await inspect();
+  expect(find('.join-answer')).toBeNull();
+  expect(find('.join-variant')).toBeNull();
+});
+
+it('drops a late verification if another connection measurement replaces the source selection', async () => {
+  const { api, book, status, field, inspect } = await connection();
+  const waiting = pending<typeof book>();
+  api.checkTeamJointResult.mockImplementationOnce(() => waiting.promise);
+  await field('x', '110'); await inspect();
+  expect(find('.join-variant fieldset:disabled')).toBeTruthy();
+  api.teamJointOverview.mockResolvedValue({ ...status, fingerprint: 'd'.repeat(64) });
+  await tick();
+  await act(async () => { waiting.resolve(book); await waiting.promise; });
+  expect(find('.join-answer')).toBeNull();
+  expect(find('.join-variant')).toBeNull();
+});
+
 it('shares a separate preview only on confirmation and allows withdrawal during a pause without opening files', async () => {
   const overview = { ...complete, report: checkReport };
   const { api, open, render } = await setup({ ...overview, checkStatus: noChecks });
