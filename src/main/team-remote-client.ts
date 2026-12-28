@@ -110,6 +110,7 @@ import type { TeamCardBrief, TeamCardBriefRequest } from '../shared/team-card-br
 import { checkedCardTask } from '../shared/team-card-task';
 import { checkedBriefRequest, checkedCardBrief, withheldCardDescription } from './team-card-brief';
 import { MANUAL_CARD_UNSUPPORTED, MANUAL_COLUMN_REQUIRED } from './manual-card-column';
+import { checkedChatCardSource, type ChatCardSource } from './team-chat-card';
 import { CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE, checkedCardDetails, emptyCardDetails, type TeamCardDetails } from '../shared/new-card';
 import { checkedDescriptionReceipt, checkedDescriptionRequest, checkedDescriptionReview, checkedDescriptionVersion, DESCRIPTION_VERSION,
   type DescriptionAccept, type DescriptionReceipt, type DescriptionRequest, type DescriptionReview, type DescriptionTarget,
@@ -2123,10 +2124,13 @@ export class TeamRemoteClient {
   }
 
   async createCard(input: { workspaceId: string; projectId: string; expectedMemberId?: string; columnId: string; title: string;
-    mutationId: string; details?: TeamCardDetails; manualOnly?: boolean }, /** False: the caller keeps the command itself and repeats it. */ keep = true): Promise<{ cardId: string; repeated: boolean }> {
+    mutationId: string; details?: TeamCardDetails; manualOnly?: boolean; onBehalfOf?: ChatCardSource },
+    /** False: the caller keeps the command itself and repeats it. */ keep = true): Promise<{ cardId: string; repeated: boolean }> {
     // Manual creations keep their own command and recheck the target before each retry.
     const manual = input.manualOnly;
+    const source = input.onBehalfOf === undefined ? undefined : checkedChatCardSource(input.onBehalfOf);
     if (![input.projectId, input.columnId, input.mutationId].every((id) => UUID.test(id)) ||
+      (source && (manual !== true || keep !== false)) ||
       (manual !== undefined && typeof manual !== 'boolean') ||
       typeof input.title !== 'string' || !input.title.trim() || input.title.length > 160 ||
       /[\x00-\x1f\x7f]/.test(input.title)) throw new Error('Invalid team card creation.');
@@ -2137,15 +2141,18 @@ export class TeamRemoteClient {
     const session = await this.cardCreationSession(input);
     const requireManualSupport = async () => {
       const workspace = record(await this.authenticated(input.workspaceId, '/v1/workspace', undefined, MAX_RESPONSE, session.memberId, 15_000, session));
-      if (record(workspace?.protocolCapabilities)?.manualCardCreation !== 1) throw Error(MANUAL_CARD_UNSUPPORTED);
+      const capabilities = record(workspace?.protocolCapabilities);
+      if (capabilities?.manualCardCreation !== 1 || source && capabilities.chatCardCreation !== 1)
+        throw Error(MANUAL_CARD_UNSUPPORTED);
     };
     if (manual) await requireManualSupport();
     const scope = { workspaceId: input.workspaceId, projectId: input.projectId,
       memberId: session.memberId, mutationId: input.mutationId };
     if (outbox) await outbox.enqueue({ ...scope,
       columnId: input.columnId, title: input.title.trim(), cardId: null, ...details });
-    // A coordinator can change after the capability check. Old versions ignore manualOnly but require columnId.
-    const target = manual ? { manualColumnId: input.columnId } : { columnId: input.columnId };
+    // On a downgrade between check and POST a chat command must lack both earlier column fields.
+    const target = source ? { chatColumnId: input.columnId, onBehalfOf: source }
+      : manual ? { manualColumnId: input.columnId } : { columnId: input.columnId };
     let response: unknown;
     try { response = await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards`, { ...target,

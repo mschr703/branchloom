@@ -1,5 +1,6 @@
 import { requireReviewableLaunch, requireShareableBoardReviews } from './board-reviews';
 import { MANUAL_COLUMN_REQUIRED } from './manual-card-column';
+import { chatCardRequest, checkedChatCardSource } from './team-chat-card';
 import { installCardDetails, newCardDetails, newCardFields } from './team-card-details';
 import { hostAgentForEntry, reportedAgent } from './team-card-agent';
 import { memberProviders, providersHidden } from './team-providers';
@@ -1146,7 +1147,8 @@ export function resolveTeamMemberRun(store: StudioStore, input: { credential: st
 
 /** Direct acceptance creates one canonical task. The durable receipt survives a lost HTTP reply. */
 export function createTeamCard(store: StudioStore, input: { credential: string; projectId: string;
-  columnId: string; title: string; mutationId: string; details?: unknown; manualOnly?: boolean }): { cardId: string; repeated: boolean } {
+  columnId: string; title: string; mutationId: string; details?: unknown; manualOnly?: boolean;
+  onBehalfOf?: unknown }): { cardId: string; repeated: boolean } {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   if (!input || ![input.projectId, input.columnId, input.mutationId].every((value) =>
     typeof value === 'string' && uuid.test(value)) || typeof input.title !== 'string' ||
@@ -1157,17 +1159,25 @@ export function createTeamCard(store: StudioStore, input: { credential: string; 
     if (actor.role !== 'owner' && actor.role !== 'admin')
       throw new Error('Direct card creation is not permitted for this role.');
     const title = input.title.trim();
-    const { hash, ...details } = newCardDetails(store.db, input.credential, input.projectId, input.details);
+    const source = input.onBehalfOf === undefined ? undefined : checkedChatCardSource(input.onBehalfOf);
+    if (source && input.manualOnly !== true) throw Error('Invalid team card creation.');
+    const { hash: detailsHash, ...details } = newCardDetails(store.db, input.credential, input.projectId, input.details);
+    const receiptHash = source ? hash(JSON.stringify(['chat', detailsHash, source.memberId, source.messageId])) : detailsHash;
     const previous = store.db.prepare(`SELECT actor_id, project_id, column_id, title, card_id, details_hash
       FROM team_card_creations WHERE workspace_id = ? AND mutation_id = ?`)
       .get(actor.workspaceId, input.mutationId) as { actor_id: string; project_id: string;
         column_id: string; title: string; card_id: string; details_hash: string } | undefined;
     if (previous) {
       if (previous.actor_id !== actor.id || previous.project_id !== input.projectId ||
-        previous.column_id !== input.columnId || previous.title !== title || previous.details_hash !== hash)
+        previous.column_id !== input.columnId || previous.title !== title || previous.details_hash !== receiptHash)
         throw new Error('Team card creation ID was already used for another action.');
       return { cardId: previous.card_id, repeated: true };
     }
+    // The manager can retrieve its exact receipt after the author loses access, but cannot create another card.
+    if (source && (!chatCardRequest(store.db, actor.workspaceId, input.projectId, source) ||
+      !(['edit', 'manage_task', 'accept_plan'] as const).every(capability =>
+        teamMemberHasProjectCapability(store.db, source.memberId, input.projectId, capability))))
+      throw new Error('Team member is not permitted for this project action.');
     const column = store.column(input.columnId);
     if (column.projectId !== input.projectId) throw new Error('Invalid team card creation column.');
     const queued = queueTakesFrom(store.projectQueue(input.projectId).state, column);
@@ -1178,7 +1188,7 @@ export function createTeamCard(store: StudioStore, input: { credential: string; 
     store.db.prepare(`INSERT INTO team_card_creations
       (workspace_id, mutation_id, actor_id, project_id, column_id, title, card_id, details_hash, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(actor.workspaceId, input.mutationId, actor.id,
-        input.projectId, input.columnId, title, card.id, hash, new Date().toISOString());
+        input.projectId, input.columnId, title, card.id, receiptHash, new Date().toISOString());
     return { cardId: card.id, repeated: false };
   }).immediate();
 }

@@ -1,3 +1,5 @@
+import { readGoalAgreement } from './goal-post';
+
 /** Persisted human conversation for one authenticated team project. */
 export interface TeamProjectMessage {
   id: string;
@@ -54,6 +56,10 @@ export interface TeamDiscussionPage {
 
 export const markedForOwner = (text: string) => /^@Manager(?:\s|$)/u.test(text);
 export const isManagerQuestion = (text: string) => markedForOwner(text) && !!text.slice('@Manager'.length).trim();
+
+/** A direct question is never authority to create work. A structured approval can quote a question in the title. */
+export const managerReadOnlyMessage = (body: string) => !readGoalAgreement(body) &&
+  (/^\s*@manager(?!\p{L})/iu.test(body) || /[?？؟]/u.test(body));
 
 export interface ManagerQuestionScope {
   workspaceId: string;

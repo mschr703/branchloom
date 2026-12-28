@@ -322,6 +322,21 @@ it('waits with a yes while the project is paused, and leaves a draft of another 
   expect(g.model).not.toHaveBeenCalled();
 });
 
+it('keeps the existing draft when its requester loses admin rights before the manager replies', async () => {
+  const f = fixture();
+  await f.propose();
+  const before = f.drafts();
+  const members = await f.remote.projectMembers();
+  f.say(f.admin, 'Den Entwurf bitte verwerfen.');
+  f.model.mockImplementationOnce(async () => {
+    f.remote.projectMembers.mockResolvedValue(members.filter(member => member.id !== f.admin));
+    return checkedChatTurn(raw('Entwurf verworfen.', { goalAction: 'drop', goalId: 'G1', goalFrom: 'N1' }));
+  });
+  await f.look();
+  expect(f.drafts()).toEqual(before);
+  expect(f.posts()).toHaveLength(1);
+});
+
 it('drops a draft and notes a goal as reached when an admin says so', async () => {
   const f = fixture(), goal = await f.propose();
   f.say(f.owner, goalAgreement(goal));

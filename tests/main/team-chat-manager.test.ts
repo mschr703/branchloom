@@ -165,6 +165,124 @@ it('adds no card for somebody who could not add one', async () => {
   expect((await f.status()).failure).toBe(errors.invalidAnswer);
 });
 
+it.each(['@Manager Stand bitte', '@manager Stand bitte', '@Manager: Stand bitte', 'Was blockiert uns?', '进度如何？'])('never turns a read-only question into a card even from an admin: %s', async question => {
+  const f = fixture();
+  await f.on();
+  f.say(f.colleague, question);
+  f.model.mockResolvedValueOnce(says('Angelegt.', { newCards: [price] })).mockResolvedValue(says('Ich sehe keine Aufgabe.'));
+  await f.look();
+  expect(f.remote.createCard).not.toHaveBeenCalled();
+  expect(f.model.mock.calls[0]![2]).toContain('"mayAddCards":false');
+  expect(f.posts()).toMatchObject([{ text: 'Ich sehe keine Aufgabe.', cards: [] }]);
+});
+
+it('does not present a cached decision as current after losing access to its source', async () => {
+  const f = fixture();
+  const earlier = f.say(f.scope.memberId, decisionPost({ what: 'Farbe ist Korallenrot.', why: '', replaces: [], cards: [] }));
+  expect((await f.decided()).current[0]?.what).toBe('Farbe ist Korallenrot.');
+  f.messages.splice(f.messages.indexOf(earlier), 1);
+  await f.on();
+  const page = f.remote.discussionPage.getMockImplementation()!;
+  f.remote.discussionPage.mockImplementation(async (request?: { decisions?: boolean }) => {
+    if (request?.decisions) throw Error('Disconnected');
+    return page();
+  });
+  f.say(f.colleague, 'Welche Farbe gilt?');
+  await f.look();
+  expect(f.model).toHaveBeenCalledOnce();
+  expect(f.model.mock.calls[0]![2]).not.toContain('Korallenrot');
+  expect(f.model.mock.calls[0]![2]).toContain('could not be verified');
+});
+
+it.each(['model', 'restart'])('withholds an answer when the cited team decision changes during %s', async timing => {
+  const f = fixture();
+  const old = f.say(f.scope.memberId, decisionPost({ what: 'Farbe ist Korallenrot.', why: '', replaces: [], cards: [] }));
+  const supersede = () => f.say(f.scope.memberId, decisionPost({ what: 'Jetzt blau.', why: '', replaces: [{ id: old.id, what: 'Farbe ist Korallenrot.' }], cards: [] }));
+  await f.on();
+  f.say(f.colleague, 'Welche Farbe gilt?');
+  f.model.mockImplementationOnce(async () => {
+    if (timing === 'model') supersede();
+    return says('Korallenrot gilt. (D1)', { basis: 'project', citedCards: ['D1'] });
+  });
+  if (timing === 'restart') f.remote.postProjectMessage.mockRejectedValueOnce(Error('Disconnected'));
+  await f.look();
+  expect(f.model.mock.calls[0]![2]).toContain('"id":"D1","decision":"Farbe ist Korallenrot."');
+  expect(f.posts()).toEqual([]);
+  if (timing === 'restart') {
+    expect(f.remote.postProjectMessage).toHaveBeenCalledOnce();
+    supersede(); f.restart(); f.wait(60_000); await f.look(2);
+    expect(f.posts()).toEqual([]);
+  }
+});
+
+it('does not post private guidance after the audience loses access', async () => {
+  const f = fixture();
+  await f.on();
+  const members = await f.remote.projectMembers();
+  f.remote.projectMembers.mockResolvedValue(members.map(item => ({ ...item, canStartAgent: true })));
+  f.say(f.colleague, 'Wie sollen Preise angegeben werden?');
+  f.model.mockImplementation(async () => {
+    f.remote.projectMembers.mockResolvedValue(members);
+    return says('Preise in Cent.');
+  });
+  await f.look();
+  expect(f.model.mock.calls[0]![2]).toContain('Preise in Cent.');
+  expect(f.posts()).toEqual([]);
+});
+
+it('stops between two cards when a rule used by the manager is withdrawn', async () => {
+  const f = fixture();
+  await f.on();
+  const members = await f.remote.projectMembers();
+  f.remote.projectMembers.mockResolvedValue(members.map(item => ({ ...item, canStartAgent: true })));
+  f.say(f.colleague, wish);
+  f.model.mockResolvedValue(says('Beide angelegt.', { newCards: [price, { ...price, title: 'Neue Preistafel' }] }));
+  const create = f.remote.createCard.getMockImplementation()!;
+  f.remote.createCard.mockImplementationOnce(async (input, keep) => {
+    const result = await create(input, keep);
+    f.rules.revision++;
+    f.rules.rules = [];
+    return result;
+  });
+  await f.look();
+  f.restart(); f.wait(60_000); await f.look(3);
+  expect(f.board.cards.map(card => card.title)).toEqual([price.title]);
+  expect(f.posts()).toEqual([]);
+});
+
+it('cancels the command when the requesting admin loses edit rights during a manager answer', async () => {
+  const f = fixture();
+  await f.on();
+  const members = await f.remote.projectMembers();
+  f.say(f.colleague, wish);
+  f.model.mockImplementation(async () => {
+    f.remote.projectMembers.mockResolvedValue(members.map(person => person.id === f.colleague ? { ...person, projectAccess: 'read' } : person));
+    return says('Angelegt.', { newCards: [price] });
+  });
+  await f.look();
+  expect(f.remote.createCard).not.toHaveBeenCalled();
+  expect(f.posts()).toEqual([]);
+  f.remote.projectMembers.mockResolvedValue(members);
+  f.restart(); f.wait(60_000); await f.look(3);
+  expect(f.remote.createCard).not.toHaveBeenCalled();
+});
+
+it('rechecks the original requester on recovery and drops the remaining writes after a revocation', async () => {
+  const f = fixture();
+  await f.on();
+  const requested = f.say(f.colleague, wish);
+  f.model.mockResolvedValue(says('Angelegt.', { newCards: [price] }));
+  f.remote.createCard.mockRejectedValueOnce(Error('Disconnected'));
+  await f.look();
+  expect(f.remote.createCard.mock.calls[0]![0]).toMatchObject({ onBehalfOf: { memberId: f.colleague, messageId: requested.id } });
+  const members = await f.remote.projectMembers();
+  f.remote.projectMembers.mockResolvedValue(members.filter(person => person.id !== f.colleague));
+  f.restart(); f.wait(60_000); await f.look(3);
+  expect(f.remote.createCard).toHaveBeenCalledTimes(1);
+  expect(f.posts()).toEqual([]);
+  expect(f.board.cards).toEqual([]);
+});
+
 it('links the answer to the question of a colleague, so nothing keeps waiting for the owner', async () => {
   const f = fixture();
   await f.on();
