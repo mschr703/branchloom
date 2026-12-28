@@ -4,6 +4,7 @@ import { Blob as FileBlob } from 'node:buffer';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { CreationMount } from '../../src/renderer/components/CreationMount';
 import { CardCreations } from '../../src/renderer/components/CardCreations';
 import { CreationStudio } from '../../src/renderer/components/CreationStudio';
 import { writeModel, type ModelPart } from '../../src/shared/block-model';
@@ -158,6 +159,31 @@ it('opens only the selected saved version through the enabled Studio extension',
   await act(async () => { enabled = false; changed(); });
   expect(node.textContent).not.toContain('In Roblox Studio ansehen');
   expect(previewCreation).toHaveBeenCalledTimes(1);
+});
+
+it('requires a separate decision for an actual team addition even after confirming the game', async () => {
+  const request = vi.fn(async ({ action }: { action: string }) => action === 'confirm' ? { status: 'live-present' } : ({
+    status: 'preview', name: 'South', place: 'Test station', token: 'team:id', at: [2,3,4], parts: 4, expires: Date.now() + 120000,
+    area: { size: [10,24,16], exclusions: [] }, live: { gameId: '23', placeId: '456', bind: action === 'inspect' },
+  }));
+  Object.assign(window.studio, { mountCreation: request });
+  await act(async () => root.render(<CreationMount busy={false} call={{ projectId: 'p', creationId: 'c', expectedModel: stand(3),
+    team: { workspaceId: 'w', expectedMemberId: 'm' } }} />));
+  await press('In Studio platzieren');
+  const target = node.querySelector<HTMLSelectElement>('.creation-mount select')!;
+  expect(target.value).toBe('copy');
+  await act(async () => { target.value = 'team'; target.dispatchEvent(new Event('change', { bubbles: true })); });
+  await press('Position prüfen');
+  expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'inspect', live: true, limitHeight: 24 }));
+  expect(node.textContent).toContain('Place ID 456');
+  await press('Als Teamspiel verbinden');
+  expect(button('Ins Teamspiel einfügen').disabled).toBe(true);
+  await press('Ins Teamspiel einfügen');
+  expect(request).toHaveBeenCalledTimes(2);
+  await act(async () => node.querySelector<HTMLInputElement>('.creation-mount input[type="checkbox"]')!.click());
+  await press('Ins Teamspiel einfügen');
+  expect(request.mock.calls.map(([r]) => r.action)).toEqual(['inspect','bind','confirm']);
+  expect(node.textContent).toContain('Team-Synchronisierung noch offen');
 });
 
 it('allows a limited volume and displays exceptions before authorizing an addition', async () => {

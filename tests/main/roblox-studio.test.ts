@@ -454,6 +454,28 @@ it.each(['switch', 'revoked', 'playing', 'same', 'double', 'unknown', 'misplaced
   expect(readFileSync(original, 'utf8')).toBe('untouched');
 });
 
+it('requires a single published editing target and rechecks the same window before a live addition', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'branchloom-studio-writer-'));
+  onTestFinished(() => removeFolder(directory));
+  const game = { id: 'editor', name: 'Synthetic Garden', mode: 'Edit', persistedToCloud: true, placeId: 123 };
+  const f = fixture([game], { writerDirectory: directory });
+  const projectId = 'cda27688-c52d-496f-bc48-3ee2262f4265', dispatched = vi.fn(() => true);
+  f.outside.change({ gameId: '5123456789' });
+  await expect(f.studio.liveAddition(f.project.id, async () => 'no')).rejects.toThrow('team game');
+  await f.studio.liveAddition(projectId, async (target, run) => {
+    expect(target.game).toEqual({ gameId: '5123456789', placeId: '123' });
+    expect(await run('return "OK"', dispatched)).toContain('done in Synthetic Garden');
+    f.outside.change({ studios: [{ ...game, id: 'different' }] });
+    await expect(run('return "NO"', dispatched)).rejects.toThrow('team game');
+  });
+  for (const studios of [[game, { ...game, id: 'second', placeId: 124 }], [{ ...game, mode: 'Play' }], []]) {
+    f.outside.change({ studios });
+    await expect(f.studio.liveAddition(projectId, async () => 'no')).rejects.toThrow('team game');
+  }
+  expect(dispatched).toHaveBeenCalledOnce();
+  expect(f.outside.calls()).toEqual(['execute_luau', 'execute_luau']);
+});
+
 it('serializes writers across separate profiles through the final save', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'branchloom-studio-writer-'));
   onTestFinished(() => removeFolder(directory));

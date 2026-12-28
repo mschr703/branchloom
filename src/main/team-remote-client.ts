@@ -54,6 +54,8 @@ import { PROOF_BODY_LIMIT, PROOF_DENIED, PROOF_UNAVAILABLE, PROOF_MAX, PROOF_TTL
 import type { TeamDesignScope, TeamDesignSnapshot, TeamDesignUpdate } from '../shared/design-guide';
 import type { TeamStyleChange } from '../shared/project-style';
 import { checkedCreations, creationAnswers, type SharedCreations, type TeamCreationsRequest } from '../shared/creations';
+import type { TeamStudioRequest, TeamStudioResult, TeamStudioScope } from '../shared/team-studio-placement';
+import { studioAnswer, studioCommand } from './team-studio-wire';
 import { reviewBaseAction, reviewBaseMessages, type ReviewBaseHistory } from '../shared/team-review-base';
 import type { JointScope, JointShareGrant } from '../shared/team-joint-result';
 import { jointScope, JOINT_MAX_BODY } from './team-joint-files';
@@ -1294,6 +1296,7 @@ async function limitedJson(response: Response, maxBytes = MAX_RESPONSE): Promise
 /** Network calls never follow redirects with a member credential. Pending joins survive uncertain replies. */
 export class TeamRemoteClient {
   private readonly livePublisher = randomUUID();
+  private readonly studioDevice = randomUUID();
   private startingJoin = false;
   private readonly whiteboardSending = new Set<string>();
   private readonly whiteboardDiscarding = new Set<string>();
@@ -3160,6 +3163,18 @@ export class TeamRemoteClient {
       .catch(reason => { throw (reason as Error)?.message?.startsWith('Designregeln abgelehnt') ? new Error('Der Teamserver hat den Eintrag abgelehnt.') : reason; });
     await this.checkoutSession(scope.workspaceId, session);
     return checkedCreations(response);
+  }
+
+  async teamStudioPlacement(scope: TeamStudioScope, request: TeamStudioRequest): Promise<TeamStudioResult> {
+    checkSetupScope(scope);
+    const command = studioCommand({ ...request, projectId: scope.projectId, workspaceId: scope.workspaceId,
+      expectedMemberId: scope.expectedMemberId, device: this.studioDevice, nonce: randomUUID() });
+    const session = await this.checkoutSession(command.workspaceId);
+    if (session.memberId !== command.expectedMemberId) throw new TeamRemoteAccessDeniedError(403);
+    const path = '/v1/projects/' + command.projectId + '/studio-placement';
+    const value = await this.authenticated(command.workspaceId, path, command, 2_048, session.memberId, 15_000, session);
+    await this.checkoutSession(command.workspaceId, session);
+    return studioAnswer(value, command);
   }
 
   async livePreview(scope: LiveScope, command?: LiveCommand, expected?: { memberId: string; fingerprint: string },

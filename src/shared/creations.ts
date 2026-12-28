@@ -220,7 +220,8 @@ export type CreationFormat = 'png' | 'svg' | 'file' | 'glb' | 'rbxmx';
 export type CreationStudioCall = CreationScope & { creationId: string; expectedModel: string };
 
 export type MountRequest = CreationStudioCall & (
-  { action: 'inspect'; limitHeight?: number } | { action: 'confirm'; token: string; confirmed: true } |
+  { action: 'inspect'; limitHeight?: number; live?: true } |
+  { action: 'bind' | 'confirm'; token: string; confirmed: true } |
   { action: 'cancel' | 'verify'; token: string });
 export interface MountPlan {
   status: 'preview';
@@ -228,6 +229,7 @@ export interface MountPlan {
   place: string;
   name: string;
   nameOnly?: boolean;
+  live?: { gameId: string; placeId: string; bind: boolean };
   area?: { size: number[]; exclusions: string[] };
   source: 'Attachment' | 'BasePart';
   at: number[];
@@ -235,6 +237,7 @@ export interface MountPlan {
   expires: number;
 }
 export type MountResult = MountPlan | { status: 'unavailable' | 'changed' | 'selection' | 'cancelled'
+  | 'owner' | 'conflict' | 'blocked' | 'occupied' | 'live-present' | 'live-unknown' | 'live-target'
   | 'outside' | 'protected' | 'busy' | 'read-error' | 'moved' | 'uncertain' | 'edited' | 'present' | 'absent' };
 export type StudioPreviewResult = 'started' | 'missing' | 'unavailable' | 'changed' | 'failed';
 export type CreationFileCall = CreationScope & { creationId: string; format: CreationFormat };

@@ -364,6 +364,38 @@ export class RobloxStudio {
     return work(this.luau(open!.id));
   }
 
+  /** A single live target is only examined on the dedicated adoption path. Card tools
+   * keep their separate development file and never inherit this permission. */
+  async liveAddition<T>(projectId: string, work: (target: StudioPlace & { revision: string; nameOnly: boolean; game: { gameId: string; placeId: string } },
+    run: (code: string, commit?: () => boolean) => Promise<string>) => Promise<T>): Promise<T> {
+    const active = () => !this.disposed && !this.run && claudeCommands(this.db, projectId).shared;
+    const failure = () => Error('One open team game in Edit mode is required.');
+    if (!active() || this.placing || !this.options.writerDirectory) throw failure();
+    this.placing = true;
+    let release: (() => void) | undefined;
+    try {
+      const current = async () => {
+        const open = openPlaces(await this.connection().call('list_roblox_studios', {}), true)
+          .filter(p => /^place:[1-9]\d{0,15}$/.test(p.key));
+        const game = open[0];
+        if (!active() || !game || !game.edits || game.twice || open.length !== 1) throw failure();
+        return game;
+      };
+      const window = await current(), placeId = window.key.slice(6);
+      release = reserveStudioWriter(this.options.writerDirectory, window.key);
+      const gameId = (await this.luau(window.id)(
+        'if game.PlaceId ~= ' + placeId + ' or not game:GetService("RunService"):IsEdit() then return "" end return string.format("%.0f", game.GameId)'
+      )).trim();
+      if (![gameId, placeId].every(value => /^[1-9]\d{0,15}$/.test(value) && Number.isSafeInteger(Number(value)))) throw failure();
+      return await work({ key: window.key, name: window.name, nameOnly: false,
+        revision: JSON.stringify([window.key, window.id, gameId]), game: { gameId, placeId } }, async (code, commit) => {
+        const latest = await current();
+        if (latest.key !== window.key || latest.id !== window.id || commit && !commit()) throw failure();
+        return this.luau(window.id)(code);
+      });
+    } finally { this.placing = false; release?.(); this.options.onChange(); }
+  }
+
   /** A separate, recorded local development copy only. Never target a published game or a
    * different open window by name. Holding the same device lock as a card prevents a second writer. */
   async placement<T>(projectId: string, shared: boolean, work: (target: StudioPlace & { revision: string; nameOnly: boolean }, run: (code: string, commit?: () => boolean) => Promise<string>) => Promise<T>): Promise<T> {

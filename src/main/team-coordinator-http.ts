@@ -118,6 +118,8 @@ import { claudeCause, teamClaudeFailures } from '../shared/claude-failures';
 import { teamManagerFailures } from '../shared/team-manager-failures';
 import { teamDesign } from './team-design';
 import { asksForCreations, teamCreations } from './team-creations';
+import { teamStudioPlacement } from './team-studio-placement';
+import { installTeamStudio } from './team-studio-schema';
 import { creationAnswers } from '../shared/creations';
 import { createTeamManagerBrief } from './team-manager-brief';
 import { setTeamCardAgent, sharedCardAgents, sharedColumnAgents } from './team-card-agent';
@@ -326,6 +328,7 @@ export class TeamCoordinatorHttp {
     this.keptResults = typeof resultPickup === 'object' ? checkedRetention(resultPickup) : null;
     this.memberTransfers = new TeamMemberTransferStore(store.db, dirname(store.worktreeBase));
     installMemberResults(store.db);
+    installTeamStudio(store.db);
   }
 
   /** A request over the network has no local sender. These calls run on this device, so they count for its project here. */
@@ -445,6 +448,7 @@ export class TeamCoordinatorHttp {
       const requestUrl = new URL(request.url ?? '/', `http://${LOOPBACK}`);
       const path = requestUrl.pathname;
       const live = /^\/v1\/projects\/([0-9a-f-]{36})\/live-preview(?:\/([0-9a-f-]{36}))?$/.exec(path);
+      const studio = /^\/v1\/projects\/([0-9a-f-]{36})\/studio-placement$/.exec(path);
       const projectPlanning = /^\/v1\/projects\/([0-9a-f-]{36})\/project-planning$/.exec(path);
       const templates = /^\/v1\/projects\/([0-9a-f-]{36})\/prompt-templates$/.exec(path);
       const agentRules = /^\/v1\/projects\/([0-9a-f-]{36})\/agent-rules$/.exec(path);
@@ -456,7 +460,7 @@ export class TeamCoordinatorHttp {
         if (!target || !this.allowProjectWrite) return;
         const revision = request.headers['x-branchloom-project-revision'];
         try {
-          if (!Array.isArray(revision) && (!(live || projectPlanning || templates || agentRules) || revision?.trim()) &&
+          if (!Array.isArray(revision) && (!(live || studio || projectPlanning || templates || agentRules) || revision?.trim()) &&
             this.allowProjectWrite(target, revision) === true) return revision;
         } catch { /* An unavailable guard cannot authorize a write. */ }
         throw new ProjectWriteDenied();
@@ -680,6 +684,15 @@ export class TeamCoordinatorHttp {
         requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read_code');
         const command = await body(request, PROOF_BODY_LIMIT) as ProofCommand;
         return reply(response, 200, changeSharedProof(this.store, actorCredential, projectId, command, this.now()));
+      }
+      if (studio && request.method === 'POST') {
+        const projectId = studio[1]!;
+        if (!UUID.test(projectId) || requestUrl.search) throw new Error('Invalid request body');
+        const command = await body(request, 2_048);
+        if (!this.address) throw new Error('Invalid request body');
+        if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
+        return reply(response, 200, teamStudioPlacement(this.store, actorCredential, projectId, command,
+          this.now(), this.instance, this.hostedAccountsRequired, projectRevision));
       }
       const design = /^\/v1\/projects\/([0-9a-f-]{36})\/design-guide$/.exec(path);
       if (design && (request.method === 'GET' || request.method === 'POST')) {

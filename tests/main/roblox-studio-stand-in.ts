@@ -9,7 +9,7 @@ import type { StudioCommand } from '../../src/main/roblox-studio-client';
 export interface StandInPlace { id: string; name?: string | null; placeId?: number; file?: string; path?: string; mode?: string; persistedToCloud?: boolean }
 /** `shows`: how many games a fresh connection names in its first answers. */
 /** `console` and `picture` (Base64) are what the test game shows. */
-interface State { studios: StandInPlace[]; save?: string; raw?: unknown; silent?: string[]; shows?: number[]; console?: string; picture?: string; calls: Array<{ name: string; arguments: Record<string, unknown> }>; starts: number }
+interface State { studios: StandInPlace[]; gameId?: string; save?: string; raw?: unknown; silent?: string[]; shows?: number[]; console?: string; picture?: string; calls: Array<{ name: string; arguments: Record<string, unknown> }>; starts: number }
 
 /** Speaks like the connection of Roblox Studio, as recorded in December 2026, and writes down every call. No real Studio takes part. */
 export function studioStandIn(studios: StandInPlace[] = [{ id: 'studio-1', name: 'Synthetic Garden', placeId: 4711, mode: 'Edit', persistedToCloud: true }]) {
@@ -50,6 +50,7 @@ function call(name, args) {
   if (name === 'get_console_output' && state.console !== undefined) return state.console;
   if (name === 'screen_capture' && (!args.datamodel_type || !args.capture_id)) return { error: 'Missing argument.' };
   if (name === 'screen_capture' && state.picture !== undefined) return [{ type: 'text', text: 'Captured the ' + args.datamodel_type + ' view.' }, { type: 'image', data: state.picture, mimeType: 'image/jpeg' }];
+  if (name === 'execute_luau' && state.gameId && args.code.includes('game.GameId')) return state.gameId;
   return name + ' done in ' + place.name;
 }
 let rest = '';

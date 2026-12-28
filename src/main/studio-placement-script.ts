@@ -106,7 +106,11 @@ const shapes = { block: 'Block', wedge: 'Wedge', ball: 'Ball', cylinder: 'Cylind
 const literal = (v: unknown) => '"' + Array.from(Buffer.from(JSON.stringify(v)),
   n => '\\' + String(n).padStart(3, '0')).join('') + '"';
 
-export function mountScript(id: string, anchor: Mount, model: string, name: string, operation: 'add' | 'verify', limitHeight?: number): string {
+export function mountScript(id: string, anchor: Mount, model: string, name: string, operation: 'add' | 'verify' | 'probe', limitHeight?: number,
+  live?: { gameId: string; placeId: string }): string {
+  if (live && (limitHeight === undefined || ![live.gameId, live.placeId].every(value =>
+    typeof value === 'string' && /^[1-9]\d{0,15}$/.test(value) && Number.isSafeInteger(Number(value)))))
+    throw new Error('Invalid team game');
   if (limitHeight !== undefined && (!Number.isInteger(limitHeight) || limitHeight < 1 || limitHeight > 2048))
     throw new Error('Invalid height');
   if (!/^[a-f0-9]{32}$/.test(id) || !mountFrom(JSON.stringify(anchor))) throw new Error('Invalid Studio placement');
@@ -118,6 +122,7 @@ export function mountScript(id: string, anchor: Mount, model: string, name: stri
 local H = game:GetService("HttpService")
 local data = H:JSONDecode(${literal({ anchor, name, parts, limitHeight })})
 local key = "${id}"
+if game.PlaceId ~= ${live?.placeId ?? 0} or game.GameId ~= ${live?.gameId ?? 0} or not game:GetService("RunService"):IsEdit() then return "BLOCKED" end
 local function same(a, b)
   if type(a) ~= type(b) then return false end
   if type(a) ~= "table" then return a == b end
@@ -157,8 +162,7 @@ end
 if existing then return existing.Parent == workspace and matches(existing) and "PRESENT" or "EDITED" end
 `;
   if (operation === 'verify') return compare + 'return "ABSENT"';
-  return compare + `
-if game.PlaceId ~= 0 or game.GameId ~= 0 or not game:GetService("RunService"):IsEdit() then return "BLOCKED" end
+  const prepare = compare + `
 if not same(selected(data.anchor.excluded ~= nil), data.anchor) then return "MOVED" end
 local obj = Instance.new("Model")
 obj.Name = data.name
@@ -198,6 +202,24 @@ if data.limitHeight then
   end
 end
 local history = game:GetService("ChangeHistoryService")
+${live ? `
+-- The preview is never a lock on the world. Check the destination again immediately
+-- before inserting. Existing objects are never deleted or moved by this operation.
+local function clear()
+  local picked = game:GetService("Selection"):Get()[1]
+  if not picked or picked.ClassName ~= "Part" or picked.Shape ~= Enum.PartType.Block or not picked.Anchored then return false end
+  for _, p in ipairs(obj:GetChildren()) do
+    for _, hit in ipairs(workspace:GetPartBoundsInBox(p.CFrame, p.Size)) do
+      if hit ~= picked then return false end
+    end
+  end
+  return true
+end
+if not clear() then obj:Destroy() return "OCCUPIED" end
+` : ''}
+`;
+  if (operation === 'probe') return prepare + 'obj:Destroy() return "CLEAR"';
+  return prepare + `
 -- Studio's Assistant can already have opened the undo recording for this exact tool call.
 -- Never finish someone else's recording. If neither mechanism is available, make no change.
 local recording
@@ -206,7 +228,7 @@ if not history:IsRecordingInProgress() then
   if not recording then obj:Destroy() return "BUSY" end
 end
 -- Single append, with no yield and no writes to the selected object.
-if not same(selected(data.anchor.excluded ~= nil), data.anchor) then
+if not same(selected(data.anchor.excluded ~= nil), data.anchor) ${live ? 'or not clear()' : ''} then
   if recording then history:FinishRecording(recording, Enum.FinishRecordingOperation.Cancel) end
   obj:Destroy()
   return "MOVED"
