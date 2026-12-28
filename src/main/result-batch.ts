@@ -5,7 +5,12 @@ import { lstatSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ResultBatchApproval, ResultBatchCard, ResultBatchPreview, ResultBatchReceipt, ResultBatchSelection } from '../shared/result-batch';
+import type { ResultBatchComparison, ResultTrial, ResultTrialApproval } from '../shared/result-batch';
+import { StaticSite } from './team-joint-project';
+import { beginTrial, collectTrialSite } from './result-trial';
+import { localProject } from './worktree-basis';
 import { saveCardWork } from './card-work-commit';
+import { previewCardDiff } from './diff-review';
 import { reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
 import { integrationScriptDefinition, npmScriptApprovalHash, runNpm } from './integration-evidence';
 import { cardFingerprint, insertLocalIntegration, reconcileIntegration, recoveryGitEnvironment, settleBatchReservation } from './integration-queue';
@@ -29,7 +34,7 @@ const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 function checkProject(store: StudioStore, projectId: string): void {
   store.project(projectId);
   assertProjectCanStart(store, projectId);
-  if (store.db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(projectId))
+  if (!localProject(store, projectId))
     throw Error('Gemeinsame Integration ist nur für lokale Projekte verfügbar.');
   if (store.projectQueue(projectId).state === 'running' ||
     projectRunPause(store, projectId).running.some(item => item.kind === 'agent' || item.kind === 'team-agent') ||
@@ -74,6 +79,13 @@ function source(store: StudioStore, projectId: string, cardId: string) {
     targetHead: review.targetHead, targetPath: review.targetPath };
 }
 
+function openResult(store: StudioStore, cardId: string, run: ReturnType<typeof sourceRun>['run']) {
+  const patch = previewCardDiff(store, cardId);
+  if (!patch?.open || patch.sourceHead !== run.git_head) throw Error(changed);
+  const picked = { sessionId: run.id, fingerprint: patch.fingerprint };
+  return { cardId, picked, token: digest([cardId, cardFingerprint(store, cardId), run.git_head, picked]) };
+}
+
 export function resultBatchCandidates(store: StudioStore, projectId: string): ResultBatchCard[] {
   try { checkProject(store, projectId); } catch { return []; }
   const trees = store.cardWorktreesForProject(projectId);
@@ -93,7 +105,8 @@ export function resultBatchCandidates(store: StudioStore, projectId: string): Re
       const status = git(path, ['status', '--porcelain=v2', '--branch', '--no-ahead-behind', '--untracked-files=all']);
       const clean = '# branch.oid ' + run.git_head + '\n# branch.head ' + branch;
       if (run.open ? !status.startsWith(clean + '\n') || status.trimEnd() === clean : status.trimEnd() !== clean) return [];
-      return [{ cardId, title: card.title, sourceHead: run.git_head }];
+      return [{ cardId, title: card.title, sourceHead: run.git_head,
+        ...(run.open && { openToken: openResult(store, cardId, run).token }) }];
     } catch { return []; }
   });
 }
@@ -154,7 +167,8 @@ function queuePositions(store: StudioStore, scope: Scope) {
 function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = recoveryGitEnvironment(), conflict = false) {
   const result = spawnSync('git', ['-c', 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'),
     '-c', 'core.fsmonitor=false', '-c', 'core.autocrlf=false', ...args], {
-    cwd, encoding: 'utf8', env, timeout: 30_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true,
+    cwd, encoding: 'utf8', env: { ...env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' },
+    timeout: 30_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true,
   });
   if (conflict && result.status === 1)
     throw Error('Konflikt beim Zusammenführen. Prüfe die betroffenen Dateien im Worktree. Das Projekt bleibt unverändert.');
@@ -213,7 +227,8 @@ function prepare(store: StudioStore, input: ResultBatchSelection, path: string) 
   const diff = git(path, ['diff', '--binary', '--full-index', '--no-ext-diff', '--no-textconv', '--no-color', range, '--']);
   if (!diff || diff.length > 100_000 || diff.includes('\uFFFD'))
     throw Error('Der gemeinsame Diff ist leer, zu groß oder nicht vollständig darstellbar. Prüfe die Karten einzeln.');
-  const open = openFiles(scope.targetPath), inTheWay = overlap(scope.targetPath, open, readChanges(git(path, [...CHANGES, range, '--'])));
+  const changes = readChanges(git(path, [...CHANGES, range, '--']));
+  const open = openFiles(scope.targetPath), inTheWay = overlap(scope.targetPath, open, changes);
   if (inTheWay.length) throw Error(overlapReason(inTheWay));
   const packageEntry = git(path, ['ls-tree', resultHead, '--', 'package.json']);
   if (!/^100(644|755) blob /u.test(packageEntry)) throw Error('Dem Ergebnis fehlt eine reguläre package.json.');
@@ -221,14 +236,20 @@ function prepare(store: StudioStore, input: ResultBatchSelection, path: string) 
   const data = { projectId: input.projectId, cardIds: [...input.cardIds], targetBranch, targetHead, resultHead,
     cards: scope.sources.map(s => s.card), diff, script: { name, body, pre, post } };
   const preview: ResultBatchPreview = { ...data, previewToken: digest([data, scope, positions]), ...(open.length > 0 && { openFiles: true }) };
-  return { scope, positions, preview, lifecycleHash };
+  return { scope, positions, preview, lifecycleHash, changes };
 }
 
-export function previewResultBatch(store: StudioStore, input: ResultBatchSelection): ResultBatchPreview {
+export function previewResultBatch(store: StudioStore, input: ResultBatchComparison): ResultBatchPreview {
   checkSelection(store, input);
-  // A preview names commits. Work that is still open becomes one on the branch of its card first, the project stays as it is.
-  const open = input.cardIds.filter(cardId => sourceRun(store, input.projectId, cardId).run.open);
-  for (const cardId of open) saveCardWork(store, { cardId });
+  // Comparing does not authorize committing work that became open since the picker was shown.
+  const open = input.cardIds.flatMap(cardId => {
+    const { run } = sourceRun(store, input.projectId, cardId);
+    return run.open ? [openResult(store, cardId, run)] : [];
+  });
+  if (digest(open.map(item => item.token)) !== digest(input.saveOpenCards ?? [])) throw Error(changed);
+  for (const { cardId, picked } of open) {
+    if (!saveCardWork(store, { cardId }, picked).same) throw Error(changed);
+  }
   const temp = scratch();
   try { return prepare(store, input, temp.path).preview; }
   finally { temp.remove(); }
@@ -336,17 +357,66 @@ function promote(store: StudioStore, plan: Prepared, reservation: Reservation) {
   } finally { temp.remove(); }
 }
 
+function checkout(store: StudioStore, input: ResultBatchApproval | ResultTrialApproval, path: string) {
+  if (typeof input.previewToken !== 'string' || !/^[0-9a-f]{64}$/u.test(input.previewToken)) throw Error(changed);
+  const plan = prepare(store, input, path);
+  if (plan.preview.previewToken !== input.previewToken) throw Error(changed);
+  checkFullCopy(path, plan.preview.resultHead, path, deviceRunCount(store.db));
+  git(path, ['checkout', '--quiet', '--detach', plan.preview.resultHead]);
+  if (npmScriptApprovalHash(path, plan.scope.name) !== plan.lifecycleHash) throw Error(changed);
+  return plan;
+}
+
+function checkTestedCopy(path: string, plan: Prepared) {
+  if (!lstatSync(join(path, '.git')).isDirectory() ||
+    git(path, ['rev-parse', 'HEAD']).trim() !== plan.preview.resultHead ||
+    git(path, ['status', '--porcelain', '--untracked-files=normal']) ||
+    npmScriptApprovalHash(path, plan.scope.name) !== plan.lifecycleHash) throw Error(changed);
+}
+
+/** Rehearse a reviewed combination. No queue reservations, approvals, Git publication or board writes. */
+export async function testResultBatch(store: StudioStore, input: ResultTrialApproval): Promise<ResultTrial> {
+  if (input?.testOnly !== true || 'confirm' in input) throw Error('Bestätige den getrennten Testlauf.');
+  const temp = scratch();
+  try {
+    const plan = checkout(store, input, temp.path);
+    const { scope, preview, positions } = plan;
+    const { projectId, cards, targetBranch, targetHead, resultHead } = preview;
+    const save = beginTrial(store, projectId);
+    const validate = () => {
+      if (digest(selection(store, preview)) !== digest(scope) || digest(queuePositions(store, scope)) !== digest(positions))
+        throw Error(changed);
+    };
+    const index = git(temp.path, ['ls-tree', resultHead, '--', 'index.html']);
+    const site = index ? await collectTrialSite(temp.path, resultHead) : new StaticSite();
+    if (index) {
+      validate();
+      checkTestedCopy(temp.path, plan);
+    }
+    const result = await runNpm(temp.path, scope.name, 180_000);
+    if (result.timedOut || result.exitCode !== 0) throw Error('Der gemeinsame Test ist fehlgeschlagen. Keine Änderungen übernommen.');
+    checkTestedCopy(temp.path, plan);
+    // Reconstruct from the original branches, never from the test script's writable checkout.
+    const fresh = scratch();
+    try {
+      if (prepare(store, preview, fresh.path).preview.previewToken !== preview.previewToken) throw Error(changed);
+    } finally { fresh.remove(); }
+    return save({ projectId, cards, targetBranch, targetHead, resultHead, testedAt: now(), scriptName: scope.name,
+      ...(preview.openFiles && { openFiles: true }), changes: plan.changes.map(({ path, added, object }) =>
+        ({ path, kind: added ? 'added' : object ? 'modified' : 'deleted' })) }, site, () => {
+      validate();
+      for (const card of cards) requireRoleChecks(store, projectId, card.cardId, card.sourceHead, true);
+    });
+  } finally { temp.remove(); }
+}
+
 export async function integrateResultBatch(store: StudioStore, input: ResultBatchApproval): Promise<ResultBatchReceipt> {
-  if (input?.confirm !== true || typeof input.previewToken !== 'string' || !/^[0-9a-f]{64}$/u.test(input.previewToken))
+  if (input?.confirm !== true || 'testOnly' in input || typeof input.previewToken !== 'string' || !/^[0-9a-f]{64}$/u.test(input.previewToken))
     throw Error('Bestätige die angezeigten Änderungen und das konkrete npm-Testskript.');
   const temp = scratch();
   try {
-    const plan = prepare(store, input, temp.path);
+    const plan = checkout(store, input, temp.path);
     const { preview, scope } = plan;
-    if (preview.previewToken !== input.previewToken) throw Error(changed);
-    checkFullCopy(temp.path, preview.resultHead, temp.path, deviceRunCount(store.db));
-    git(temp.path, ['checkout', '--quiet', '--detach', preview.resultHead]);
-    if (npmScriptApprovalHash(temp.path, scope.name) !== plan.lifecycleHash) throw Error(changed);
     const reservation = reserve(store, plan);
     let output = '';
     let exitCode: number | null = null;
@@ -356,10 +426,7 @@ export async function integrateResultBatch(store: StudioStore, input: ResultBatc
       exitCode = result.exitCode;
       if (result.timedOut || exitCode !== 0)
         throw Error('Der gemeinsame Test „npm run ' + scope.name + '“ ist fehlgeschlagen. Keine Änderungen übernommen.');
-      if (!lstatSync(join(temp.path, '.git')).isDirectory() ||
-        git(temp.path, ['rev-parse', 'HEAD']).trim() !== preview.resultHead ||
-        git(temp.path, ['status', '--porcelain', '--untracked-files=normal']) ||
-        npmScriptApprovalHash(temp.path, scope.name) !== plan.lifecycleHash) throw Error(changed);
+      checkTestedCopy(temp.path, plan);
       const testedAt = store.db.transaction(() => finishTests(store, reservation, 'passed', exitCode, output)).immediate();
       for (const card of preview.cards) requireRoleChecks(store, preview.projectId, card.cardId, card.sourceHead, true);
       promote(store, plan, reservation);

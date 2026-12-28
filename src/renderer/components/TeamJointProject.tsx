@@ -115,7 +115,7 @@ function PageLinks({ frame, other, revision }: { frame: JointProjectFrame; other
   </details>;
 }
 
-function ProjectImage({ frame, other, page, revision, disabled, navigate }: {
+export function ProjectImage({ frame, other, page, revision, disabled, navigate }: {
   frame: JointProjectFrame; other: JointProjectFrame; page: string; revision: Revision; disabled: boolean; navigate: (page: string) => void;
 }) {
   const t = useJointText();
@@ -136,6 +136,24 @@ function ProjectImage({ frame, other, page, revision, disabled, navigate }: {
     {frame.incomplete && <p>{t('Die Aufnahme ist unvollständig. Seitenlinks lassen sich hier nicht verlässlich prüfen.')}</p>}
     {frame.clipped && <p>{t('Die Aufnahme zeigt einen Ausschnitt. Prüfe lange oder breite Seiten auch im Projekt.')}</p>}
   </>;
+}
+
+export function ProjectNavigation({ pages, page, viewport, loading, load }: {
+  pages: string[]; page: string; viewport: Viewport; loading: boolean; load: (page: string, viewport: Viewport) => void;
+}) {
+  const t = useJointText();
+  return <div className="joint-web-navigation">
+    {pages.length > 1 ? <select aria-label={t('Projektseite')} value={page} disabled={loading}
+      onChange={event => load(event.currentTarget.value, viewport)}>
+      {pages.map(name => <option value={name} key={name}>{name}</option>)}
+    </select> : <span>{page}</span>}
+    <div role="group" aria-label={t('Ansichtsbreite')}>
+      <button type="button" disabled={loading} onClick={() => { if (viewport !== 'desktop') load(page, 'desktop'); }} aria-pressed={viewport === 'desktop'}
+        title={t('Desktop · 1280 px')} aria-label={t('Desktop · 1280 px')}><Monitor size={17} /></button>
+      <button type="button" disabled={loading} onClick={() => { if (viewport !== 'mobile') load(page, 'mobile'); }} aria-pressed={viewport === 'mobile'}
+        title={t('Mobil · 390 px')} aria-label={t('Mobil · 390 px')}><Smartphone size={17} /></button>
+    </div>
+  </div>;
 }
 
 export function TeamJointProject({ project, loading, load, close, scope }: {
@@ -167,18 +185,7 @@ export function TeamJointProject({ project, loading, load, close, scope }: {
         <button type="button" aria-pressed={view === 'changes'} onClick={() => setView('changes')}>
           {t('Änderungen')} <span>{project.changes.length}</span></button>
       </div>
-      {page && view !== 'changes' && <div className="joint-web-navigation">
-        {pages.length > 1 ? <select aria-label={t('Projektseite')} value={page} disabled={loading}
-          onChange={event => load(event.currentTarget.value, viewport)}>
-          {pages.map(name => <option value={name} key={name}>{name}</option>)}
-        </select> : <span>{page}</span>}
-        <div role="group" aria-label={t('Ansichtsbreite')}>
-          <button type="button" disabled={loading} onClick={() => { if (viewport !== 'desktop') load(page, 'desktop'); }} aria-pressed={viewport === 'desktop'}
-            title={t('Desktop · 1280 px')} aria-label={t('Desktop · 1280 px')}><Monitor size={17} /></button>
-          <button type="button" disabled={loading} onClick={() => { if (viewport !== 'mobile') load(page, 'mobile'); }} aria-pressed={viewport === 'mobile'}
-            title={t('Mobil · 390 px')} aria-label={t('Mobil · 390 px')}><Smartphone size={17} /></button>
-        </div>
-      </div>}
+      {page && view !== 'changes' && <ProjectNavigation {...{ pages, page, viewport, loading, load }} />}
     </div>
     {scope && page && view === 'current' && current.kind === 'image' &&
       <LiveProject projectId={scope.projectId} language={language} remote={{ workspaceId: scope.workspaceId,

@@ -1100,7 +1100,10 @@ export interface StudioAPI {
   integrationResultFolder(projectId: string): Promise<import('./integration-results').IntegrationResultFolder>;
   resultBatchCandidates(projectId: string): Promise<import('./result-batch').ResultBatchCard[]>;
   resultBatchHistory(projectId: string): Promise<import('./result-batch').ResultBatchReceipt[]>;
-  previewResultBatch(input: import('./result-batch').ResultBatchSelection): Promise<import('./result-batch').ResultBatchPreview>;
+  previewResultBatch(input: import('./result-batch').ResultBatchComparison): Promise<import('./result-batch').ResultBatchPreview>;
+  lastResultTrial(projectId: string): Promise<import('./result-batch').ResultTrial | null>;
+  testResultBatch(input: import('./result-batch').ResultTrialApproval): Promise<import('./result-batch').ResultTrial>;
+  resultTrialPage(input: import('./result-batch').ResultTrialPage): Promise<import('./result-batch').ResultTrialView>;
   integrateResultBatch(input: import('./result-batch').ResultBatchApproval): Promise<import('./result-batch').ResultBatchReceipt>;
   livePresentation(input: import('./live-presentation').LiveRequest): Promise<import('./live-presentation').PreviewStatus>;
   liveDevicePage(input: import('./live-presentation').DevicePageRequest): Promise<import('./live-presentation').DevicePage>;

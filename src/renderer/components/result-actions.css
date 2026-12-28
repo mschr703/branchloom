@@ -10,6 +10,13 @@
 .result-action-title[aria-expanded=true] svg:last-child { transform: rotate(90deg); }
 .result-action-title:hover, .live-pages button[aria-pressed=true] { color: var(--accent); text-decoration: underline; }
 .batch-selection { display: grid; gap: 10px; min-width: 0; }
+.batch-trial { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding-top: 12px; border-top: 1px solid var(--border); }
+.batch-trial > button { justify-self: start; white-space: normal; }
+.batch-trial ul { padding: 6px 0 6px 18px; max-height: 18vh; overflow: auto; }
+.batch-trial .batch-target { padding-block: 2px; }
+.batch-trial .joint-project { margin-top: 6px; }
+.batch-trial .joint-project:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.batch-selection .project-result-actions { margin-top: 0; }
 .batch-selection label { cursor: pointer; min-height: 32px; }
 .batch-target bdi, .live-heading bdi { min-width: 0; overflow-wrap: anywhere; }
 .batch-selection input[type=checkbox] { width: 16px; height: 16px; margin: 0 4px 0 0; accent-color: var(--accent); }
@@ -38,5 +45,5 @@
 .live-pages select { max-width: 100%; min-width: 0; flex: 1 1 130px; }
 .joint-project .live-project { padding: 8px 12px; border-bottom: 1px solid var(--border); }
 @media (max-width: 600px) {
-  .batch-results button, .live-project button, .batch-selection label { min-height: 44px; white-space: normal; }
+  .batch-results button:not(.joint-web-link), .live-project button, .batch-selection label { min-height: 44px; white-space: normal; }
 }

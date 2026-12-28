@@ -31,7 +31,8 @@ const subject = (title: string) => title.replace(/[\p{Cc}\s]+/gu, ' ').trim().sl
  * No agent gets more rights by it, and the project stays as it is. `fingerprint` names the comparison somebody looked at. Nothing
  * else is saved then. Without one nobody looked, so a file that may hold credentials waits for a person.
  */
-export function saveCardWork(store: StudioStore, { cardId, fingerprint }: SaveCardWork): SavedCardWork {
+export function saveCardWork(store: StudioStore, { cardId, fingerprint }: SaveCardWork,
+  picked?: { sessionId: string; fingerprint: string }): SavedCardWork {
   const card = store.card(cardId);
   if (card.archivedAt) throw new Error('Archived cards cannot be queued for integration.');
   assertProjectCanStart(store, card.projectId);
@@ -39,6 +40,9 @@ export function saveCardWork(store: StudioStore, { cardId, fingerprint }: SaveCa
   const review = reviewCardWorktree(store, cardId), before = review && cardContent(store, cardId);
   if (!review || !before) throw new Error('A saved worktree with new commits and an active target branch is required.');
   const { path, sourceHead } = review, { files, untracked, open, merge } = before.preview;
+  // The batch picker saw an unsaved result, not the contents of its patch. This check can only restrict a save.
+  if (picked && (!open || picked.fingerprint !== before.preview.fingerprint ||
+    picked.sessionId !== store.latestSession(cardId)?.id)) throw Error('Die offene Kartenfassung hat sich geändert.');
   const unchanged = { saved: false, head: sourceHead, same: fingerprint === undefined || before.preview.fingerprint === fingerprint };
   if (!open || !unchanged.same) return unchanged;
 

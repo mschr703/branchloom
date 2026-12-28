@@ -1,0 +1,86 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
+import type { LanguagePreference } from '../language';
+import type { ResultTrial, ResultTrialPage, ResultTrialView } from '../../shared/result-batch';
+import { ProjectImage, ProjectNavigation } from './TeamJointProject';
+import { useJointText } from './joint-phrases-language';
+import { presentationText } from './presentation-text';
+
+const change = { added: 'Neu', modified: 'Geändert', deleted: 'Gelöscht' } as const;
+
+export function ResultTrialReport({ trial, language, disabled, refresh }: {
+  trial: ResultTrial; language: LanguagePreference; disabled: boolean; refresh: () => void;
+}) {
+  const t = presentationText(language);
+  const label = useJointText();
+  const [view, setView] = useState<ResultTrialView>();
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const ticket = useRef(0);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const { projectId, id, pages } = trial;
+  const close = () => {
+    ticket.current++;
+    setView(undefined);
+    setLoading(false);
+  };
+  useLayoutEffect(() => {
+    const hide = () => { if (document.hidden) close(); };
+    document.addEventListener('visibilitychange', hide);
+    return () => { ticket.current++; document.removeEventListener('visibilitychange', hide); };
+  }, []);
+  useLayoutEffect(() => {
+    if (view && !panel.current?.contains(document.activeElement)) panel.current?.focus({ preventScroll: true });
+    else if (!view && ticket.current) trigger.current?.focus({ preventScroll: true });
+  }, [view]);
+
+  async function load(page: string, viewport: ResultTrialPage['viewport']) {
+    if (disabled || loading) return;
+    const token = ++ticket.current;
+    setLoading(true);
+    setFailed(false);
+    try {
+      const result = await window.studio.resultTrialPage({ projectId, id, page, viewport });
+      if (token !== ticket.current) return;
+      if (result.projectId !== projectId || result.id !== id || result.page !== page || result.viewport !== viewport)
+        throw Error();
+      setView(result);
+    } catch {
+      if (token === ticket.current) {
+        setView(undefined);
+        setFailed(true);
+        refresh();
+      }
+    } finally { if (token === ticket.current) setLoading(false); }
+  }
+  return <div className="batch-trial">
+    <strong role="status">{t('tested')} · <code title={trial.resultHead}>{trial.resultHead.slice(0, 9)}</code></strong>
+    <p>npm run {trial.scriptName} · {new Date(trial.testedAt).toLocaleString(language)}</p>
+    <details className="batch-changes">
+      <summary>{t('report')} · {trial.cards.length}</summary>
+      <div className="batch-target"><bdi>{trial.targetBranch}</bdi><code title={trial.targetHead}>{trial.targetHead.slice(0, 9)}</code></div>
+      {trial.cards.map(card => <div className="batch-target" key={card.cardId}>
+        <bdi>{card.title}</bdi><code title={card.sourceHead}>{card.sourceHead.slice(0, 9)}</code>
+      </div>)}
+      <ul>{trial.changes.map(file => <li key={file.path}>{label(change[file.kind])} · <bdi>{file.path}</bdi></li>)}</ul>
+      {trial.openFiles && <p>{t('ownFiles')}</p>}
+    </details>
+    {view ? <div className="joint-project" ref={panel} tabIndex={-1}>
+      <div className="joint-web-bar">
+        <button type="button" className="text-button" onClick={close}>
+          <ArrowLeft size={16} aria-hidden="true" />{label('Zum Prüfbericht')}</button>
+        <ProjectNavigation pages={pages} page={view.page} viewport={view.viewport} loading={loading || disabled} load={load} />
+      </div>
+      <div className="joint-web-surface" aria-busy={loading}>
+        <ProjectImage key={view.page + view.viewport} frame={view.frame} page={view.page} revision="current"
+          other={{ kind: 'missing' }} disabled={loading || disabled} navigate={page => void load(page, view.viewport)} />
+      </div>
+      <p>{label('Statische Aufnahme mit lokalen Seitenlinks. Projektskripte, Formulare und externe Inhalte sind gesperrt.')}</p>
+    </div> : pages.length ? <button className="secondary-button" ref={trigger} type="button" disabled={loading || disabled}
+      onClick={() => void load('index.html', window.matchMedia?.('(max-width: 640px)').matches ? 'mobile' : 'desktop')}>
+      {t('try')}</button> : <p>{t('noPage')}</p>}
+    {loading && <p role="status">{label('Die Seite wird lokal geprüft und dargestellt …')}</p>}
+    {failed && <p role="alert">{t('trialUnavailable')}</p>}
+  </div>;
+}

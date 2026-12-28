@@ -21,7 +21,7 @@ function staticFile(path: string, mime: string, bytes: Buffer) {
   return valid && !containsKnownCredential(bytes.toString('latin1'));
 }
 
-class StaticSite {
+export class StaticSite {
   readonly files: JointWebFiles = new Map();
   private total = 0;
   incomplete = false;

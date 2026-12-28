@@ -1,11 +1,12 @@
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
-import type { ResultBatchApproval, ResultBatchCard, ResultBatchPreview, ResultBatchReceipt, ResultBatchSelection } from '../shared/result-batch';
+import type { ResultBatchApproval, ResultBatchCard, ResultBatchComparison, ResultBatchPreview, ResultBatchReceipt, ResultTrial, ResultTrialApproval } from '../shared/result-batch';
 import { StudioStore } from './store';
-import { integrateResultBatch, previewResultBatch, resultBatchCandidates } from './result-batch';
+import { integrateResultBatch, previewResultBatch, resultBatchCandidates, testResultBatch } from './result-batch';
 
 type Request = { action: 'list'; projectId: string } |
-  { action: 'preview'; input: ResultBatchSelection } | { action: 'apply'; input: ResultBatchApproval };
-type Value = ResultBatchPreview | ResultBatchCard[] | ResultBatchReceipt;
+  { action: 'preview'; input: ResultBatchComparison } | { action: 'apply'; input: ResultBatchApproval } |
+  { action: 'test'; input: ResultTrialApproval };
+type Value = ResultBatchPreview | ResultBatchCard[] | ResultBatchReceipt | ResultTrial;
 type Reply = { ok: true; value: Value } | { ok: false; message: string };
 
 async function execute(file: string, request: Request): Promise<Value> {
@@ -14,6 +15,7 @@ async function execute(file: string, request: Request): Promise<Value> {
     switch (request.action) {
       case 'list': return resultBatchCandidates(store, request.projectId);
       case 'preview': return previewResultBatch(store, request.input);
+      case 'test': return await testResultBatch(store, request.input);
       case 'apply': return await integrateResultBatch(store, request.input);
     }
   } finally { store.close(); }

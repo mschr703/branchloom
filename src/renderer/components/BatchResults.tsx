@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, GitMerge } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
-import type { ResultBatchApproval, ResultBatchCard, ResultBatchPreview, ResultBatchReceipt } from '../../shared/result-batch';
+import type { ResultBatchCard, ResultBatchPreview, ResultBatchReceipt, ResultTrial } from '../../shared/result-batch';
 import { presentationText } from './presentation-text';
+import { ResultTrialReport } from './ResultTrialReport';
 import './result-actions.css';
 
 // Retain the complete patch for review. Only compact Git's metadata hashes in
@@ -20,19 +21,45 @@ function Patch({ diff }: { diff: string }) {
   })}</pre>;
 }
 
-export function BatchResults({ projectId, language, onIntegrated, version }: {
+interface BatchProps {
   projectId: string; language: LanguagePreference; onIntegrated: () => void; version: number;
-}) {
+}
+
+export function BatchResults(props: BatchProps) {
+  return <BatchPanel key={props.projectId} {...props} />;
+}
+
+function BatchPanel({ projectId, language, onIntegrated, version }: BatchProps) {
   const t = presentationText(language);
   const [expanded, setExpanded] = useState(false);
   const [options, setOptions] = useState<ResultBatchCard[]>();
   const [selected, setSelected] = useState<string[]>([]);
   const [plan, setPlan] = useState<ResultBatchPreview>();
   const [history, setHistory] = useState<ResultBatchReceipt[]>([]);
-  const [busy, setBusy] = useState<'prepare' | 'submit'>();
+  const [busy, setBusy] = useState<'prepare' | 'test' | 'submit'>();
+  const [trial, setTrial] = useState<ResultTrial | null>(null);
+  const [trialFailed, setTrialFailed] = useState(false);
+  const trialRead = useRef(0);
   const [problem, setProblem] = useState('');
   const [attempt, setAttempt] = useState(0);
   const task = useRef(0);
+
+  function readTrial() {
+    if (!window.studio.lastResultTrial) return;
+    const token = ++trialRead.current;
+    void window.studio.lastResultTrial(projectId).then(saved => {
+      if (token !== trialRead.current) return;
+      if (saved && saved.projectId !== projectId) throw Error();
+      setTrial(saved);
+      setTrialFailed(false);
+    }).catch(() => {
+      if (token === trialRead.current) { setTrial(null); setTrialFailed(true); }
+    });
+  }
+  useEffect(() => {
+    readTrial();
+    return () => { trialRead.current++; };
+  }, [projectId, version, expanded]);
 
   useEffect(() => {
     let open = true;
@@ -54,18 +81,31 @@ export function BatchResults({ projectId, language, onIntegrated, version }: {
   }, [projectId, expanded, attempt]);
 
   if (!window.studio.resultBatchCandidates) return null;
-  async function check(approval?: ResultBatchApproval) {
+  const chosen = options?.filter(row => selected.includes(row.cardId)) ?? [];
+  const saveOpenCards = chosen.flatMap(row => row.openToken ? [row.openToken] : []);
+  async function check(action: 'prepare' | 'test' | 'submit') {
     if (busy) return;
     const token = ++task.current;
-    setBusy(approval ? 'submit' : 'prepare');
+    setBusy(action);
     setProblem('');
     try {
-      if (!approval) {
-        const cardIds = options!.filter(row => selected.includes(row.cardId)).map(row => row.cardId);
-        const result = await window.studio.previewResultBatch({ projectId, cardIds });
+      if (action === 'prepare') {
+        const cardIds = chosen.map(row => row.cardId);
+        const result = await window.studio.previewResultBatch({ projectId, cardIds,
+          ...(saveOpenCards.length > 0 && { saveOpenCards }) });
         if (token === task.current && result.projectId === projectId) setPlan(result);
-      } else {
-        const receipt = await window.studio.integrateResultBatch(approval);
+      } else if (plan && action === 'test') {
+        const saved = await window.studio.testResultBatch({ projectId, cardIds: plan.cardIds,
+          previewToken: plan.previewToken, testOnly: true });
+        if (token !== task.current) return;
+        if (saved.projectId !== projectId || saved.resultHead !== plan.resultHead || saved.targetHead !== plan.targetHead ||
+          saved.cards.length !== plan.cards.length || saved.cards.some((row, i) => row.cardId !== plan.cards[i]!.cardId ||
+            row.sourceHead !== plan.cards[i]!.sourceHead)) throw Error(t('trialUnavailable'));
+        trialRead.current++;
+        setTrial(saved); setTrialFailed(false);
+      } else if (plan) {
+        const receipt = await window.studio.integrateResultBatch({ projectId, cardIds: plan.cardIds,
+          previewToken: plan.previewToken, confirm: true });
         if (token !== task.current || receipt.projectId !== projectId) return;
         setHistory(previous => [receipt, ...previous]); setExpanded(false); setPlan(undefined);
         onIntegrated();
@@ -74,6 +114,7 @@ export function BatchResults({ projectId, language, onIntegrated, version }: {
       if (token === task.current) {
         setProblem(error instanceof Error ? error.message : t('fail'));
         setPlan(undefined);
+        if (action === 'test') readTrial();
       }
     } finally { if (token === task.current) setBusy(undefined); }
   }
@@ -94,8 +135,10 @@ export function BatchResults({ projectId, language, onIntegrated, version }: {
           <pre>{[plan.script.pre, plan.script.body, plan.script.post].filter(Boolean).join('\n')}</pre>
           <p>{t('warning')}{plan.openFiles && ` ${t('ownFiles')}`}</p>
           <div className="project-result-actions">
-            <button type="button" className="primary-button" disabled={!!busy} onClick={() => void check({ projectId,
-              cardIds: plan.cardIds, previewToken: plan.previewToken, confirm: true })}>{t(busy ? 'running' : 'accept')}</button>
+            <button type="button" className="primary-button" disabled={!!busy} onClick={() => void check('test')}>
+              {t(busy === 'test' ? 'running' : 'test')}</button>
+            <button type="button" className="secondary-button" disabled={!!busy} onClick={() => void check('submit')}>
+              {t(busy === 'submit' ? 'running' : 'accept')}</button>
             <button type="button" className="text-button" disabled={!!busy} onClick={() => setPlan(undefined)}>{t('edit')}</button>
           </div>
         </> : <>
@@ -103,12 +146,15 @@ export function BatchResults({ projectId, language, onIntegrated, version }: {
           {options.map(row => <label key={row.cardId} className="batch-target">
             <input type="checkbox" checked={selected.includes(row.cardId)} disabled={!!busy || (selected.length >= 20 && !selected.includes(row.cardId))}
               onChange={() => setSelected(ids => ids.includes(row.cardId) ? ids.filter(id => id !== row.cardId) : [...ids, row.cardId])} />
-            <bdi>{row.title}</bdi><code>{row.sourceHead.slice(0, 9)}</code>
+            <bdi>{row.title}</bdi><code>{row.openToken ? t('unsaved') : row.sourceHead.slice(0, 9)}</code>
           </label>)}
+          {saveOpenCards.length > 0 && <p>{t('saveHelp')}</p>}
           <button type="button" className="secondary-button" disabled={!!busy || selected.length < 2}
-            onClick={() => void check()}>{t(busy ? 'wait' : 'compare')} · {selected.length}</button>
+            onClick={() => void check('prepare')}>{t(busy ? 'wait' : saveOpenCards.length ? 'save' : 'compare')} · {selected.length}</button>
         </>}
     </div>}
+    {trial && <ResultTrialReport key={trial.id} trial={trial} language={language} disabled={!!busy} refresh={readTrial} />}
+    {trialFailed && <p role="alert">{t('trialUnavailable')}</p>}
     {history.slice(0, expanded ? 10 : 1).map(row => <p key={row.integratedHead} className="batch-receipt">
       {t('merged')} · {row.targetBranch} · <code>{row.integratedHead.slice(0, 9)}</code> · npm run {row.scriptName}
       {' · '}{new Date(row.integratedAt).toLocaleString(language)}</p>)}

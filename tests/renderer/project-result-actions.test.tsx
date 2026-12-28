@@ -6,6 +6,8 @@ import { BatchResults } from '../../src/renderer/components/BatchResults';
 import { LiveProject } from '../../src/renderer/components/LiveProject';
 import { HeaderTools } from '../../src/renderer/components/HeaderTools';
 import type { LiveRequest, PreviewStatus } from '../../src/shared/live-presentation';
+import type { ResultBatchCard, ResultTrial, ResultTrialPage, ResultTrialView } from '../../src/shared/result-batch';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
 
 const target = { workspaceId: 'w', projectId: 'p', expectedMemberId: 'owner' };
 const source = { kind: 'window', id: 'preview', commit: 'e'.repeat(40) } as const;
@@ -13,6 +15,9 @@ const frame = { streamId: 's', frameId: 'f', remainingMs: 15000, commit: source.
   picture: 'data:image/png;base64,QQ==', presenterId: 'owner', presenterName: 'Alex' };
 const info: PreviewStatus = { ...target, owner: true, canShare: true, presenting: false, stream: null };
 const cards = ['a', 'b'].map(id => ({ cardId: id, title: 'Card ' + id, sourceHead: id.repeat(40) }));
+const trial: ResultTrial = { projectId: 'p', cards, id: 'checked', targetHead: 'd'.repeat(40),
+  targetBranch: 'main', resultHead: source.commit, testedAt: new Date().toISOString(), scriptName: 'check',
+  pages: ['index.html', 'help.html'], changes: [{ path: 'help.html', kind: 'added' }] };
 
 function setup() {
   vi.useFakeTimers();
@@ -20,8 +25,14 @@ function setup() {
   const api = {
     livePresentation: vi.fn(async (request: LiveRequest): Promise<PreviewStatus> =>
       request.action === 'start' || request.action === 'tick' ? { ...info, presenting: true, stream: { ...frame } } : info),
-    resultBatchCandidates: vi.fn(async () => cards),
+    resultBatchCandidates: vi.fn(async (): Promise<ResultBatchCard[]> => cards),
     resultBatchHistory: vi.fn(async () => []),
+    testResultBatch: vi.fn(async () => trial),
+    lastResultTrial: vi.fn(async (): Promise<ResultTrial | null> => null),
+    resultTrialPage: vi.fn(async (request: ResultTrialPage): Promise<ResultTrialView> => ({
+      ...request, frame: { kind: 'image', image: frame.picture, width: 1280, height: 800, incomplete: false, clipped: false,
+        links: [{ page: 'help.html', x: 10, y: 25, width: 30, height: 15 }] },
+    })),
     previewResultBatch: vi.fn(async () => ({ projectId: 'p', cards, cardIds: ['a','b'], targetHead: 'd'.repeat(40),
       targetBranch: 'main', resultHead: source.commit, previewToken: 'issued', diff: '+both',
       script: { name: 'check', pre: 'setup', body: 'verify.js', post: 'done' }, openFiles: true })),
@@ -74,10 +85,75 @@ it('inspects exactly the chosen commits and shows all three scripts before a sin
   expect(el.textContent).toContain('setup\nverify.js\ndone');
   expect(el.textContent).toContain('The test runs without your own changes in the project folder. They stay as they are.');
   expect(api.integrateResultBatch).not.toHaveBeenCalled();
-  await click('.batch-selection .primary-button');
+  await click('.batch-selection .project-result-actions .secondary-button');
   expect(api.integrateResultBatch).toHaveBeenCalledWith({ projectId: 'p', cardIds: ['a','b'], previewToken: 'issued', confirm: true });
   expect(onIntegrated).toHaveBeenCalledOnce();
   expect(el.textContent).toContain('Tested and merged');
+});
+
+it('asks for a separate test, shows the saved copy only on demand and keeps it after a failed retry', async () => {
+  const { api, root, el, click } = setup();
+  const onIntegrated = vi.fn();
+  await act(async () => { root.render(<UiLanguageContext.Provider value="en">
+    <BatchResults projectId="p" version={0} language="en" onIntegrated={onIntegrated} />
+  </UiLanguageContext.Provider>); });
+  await click('.result-action-title');
+  await click('.batch-selection .secondary-button');
+  expect(api.testResultBatch).not.toHaveBeenCalled();
+  await click('.batch-selection .primary-button');
+  expect(api.testResultBatch).toHaveBeenCalledWith({ projectId: 'p', cardIds: ['a','b'], previewToken: 'issued', testOnly: true });
+  expect(el.textContent).toContain('Last passing test');
+  expect(el.textContent).toContain('help.html');
+  expect(api.resultTrialPage).not.toHaveBeenCalled();
+  await click('.batch-trial > button');
+  expect(api.resultTrialPage).toHaveBeenLastCalledWith({ projectId: 'p', id: 'checked', page: 'index.html', viewport: 'desktop' });
+  expect(el.querySelector('img')?.src).toEqual(frame.picture);
+  await click('.joint-web-link');
+  await click('.joint-web-navigation button:last-child');
+  expect(api.resultTrialPage).toHaveBeenLastCalledWith({ projectId: 'p', id: 'checked', page: 'help.html', viewport: 'mobile' });
+  await click('.joint-web-bar > button');
+  expect(el.querySelector('img')).toBeNull();
+  expect(document.activeElement).toBe(el.querySelector('.batch-trial > button'));
+  api.testResultBatch.mockRejectedValueOnce(Error('failed'));
+  api.lastResultTrial.mockResolvedValue(trial);
+  await click('.batch-selection .primary-button');
+  expect(el.querySelector('[role=alert]')).toBeTruthy();
+  expect(el.textContent).toContain('Last passing test');
+  expect(api.integrateResultBatch).not.toHaveBeenCalled();
+  expect(onIntegrated).not.toHaveBeenCalled();
+  expect(api.livePresentation).not.toHaveBeenCalled();
+});
+
+it('recalls a passing trial without candidates and discards late captures on a project switch', async () => {
+  const { api, root, el, click } = setup();
+  api.lastResultTrial.mockResolvedValueOnce(trial);
+  const show = (projectId: string) => act(async () => {
+    root.render(<BatchResults projectId={projectId} version={0} language="en" onIntegrated={vi.fn()} />);
+  });
+  await show('p');
+  let done!: (reply: ResultTrialView) => void;
+  api.resultTrialPage.mockImplementationOnce(() => new Promise(resolve => { done = resolve; }));
+  await click('.batch-trial > button');
+  expect(api.resultBatchCandidates).not.toHaveBeenCalled();
+  await show('other');
+  await act(async () => { done({ projectId: 'p', id: 'checked', page: 'index.html', viewport: 'desktop',
+    frame: { kind: 'image', image: frame.picture, width: 1, height: 1, links: [], incomplete: false, clipped: false } }); });
+  expect(el.querySelector('img')).toBeNull();
+  expect(el.textContent).not.toContain('Card a');
+  expect(api.testResultBatch).not.toHaveBeenCalled();
+});
+
+it('identifies unsaved cards before asking to save their particular branches', async () => {
+  const { api, root, el, click } = setup();
+  api.resultBatchCandidates.mockResolvedValueOnce([{ ...cards[0]!, openToken: 'revision-a' }, cards[1]!]);
+  await act(async () => { root.render(<BatchResults projectId="p" version={0} language="en" onIntegrated={vi.fn()} />); });
+  await click('.result-action-title');
+  expect(el.textContent).toContain('Save cards and compare');
+  expect(api.previewResultBatch).not.toHaveBeenCalled();
+  await click('.batch-selection .secondary-button');
+  expect(api.previewResultBatch).toHaveBeenCalledWith({ projectId: 'p', cardIds: ['a','b'], saveOpenCards: ['revision-a'] });
+  expect(api.testResultBatch).not.toHaveBeenCalled();
+  expect(api.integrateResultBatch).not.toHaveBeenCalled();
 });
 
 it('starts only after confirming and stops a presentation when its view closes', async () => {

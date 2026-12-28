@@ -7,6 +7,12 @@ export interface ResultBatchCard {
   cardId: string;
   title: string;
   sourceHead: string;
+  openToken?: string;
+}
+
+export interface ResultBatchComparison extends ResultBatchSelection {
+  /** One token per selected unsaved result, in card order. Not personal approval of the patch. */
+  saveOpenCards?: string[];
 }
 
 export interface ResultBatchPreview extends ResultBatchSelection {
@@ -33,4 +39,29 @@ export interface ResultBatchReceipt extends ResultBatchSelection {
   scriptName: string;
   testedAt: string;
   integratedAt: string;
+}
+
+export interface ResultTrialApproval extends ResultBatchSelection {
+  previewToken: string;
+  testOnly: true;
+}
+
+/** Successful local test. Never a review, reservation or approval for integration. */
+export interface ResultTrial extends Pick<ResultBatchPreview, 'projectId' | 'targetBranch' | 'targetHead' | 'resultHead' | 'cards' | 'openFiles'> {
+  id: string;
+  testedAt: string;
+  scriptName: string;
+  changes: { path: string; kind: 'added' | 'modified' | 'deleted' }[];
+  pages: string[];
+}
+
+export interface ResultTrialPage {
+  projectId: string;
+  id: string;
+  page: string;
+  viewport: 'desktop' | 'mobile';
+}
+
+export interface ResultTrialView extends ResultTrialPage {
+  frame: import('./team-joint-project').JointProjectFrame;
 }

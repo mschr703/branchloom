@@ -2,14 +2,16 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { enqueueIntegration, integrationQueue } from '../../src/main/integration-queue';
 import { integrationResultFolder } from '../../src/main/integration-results';
 import { reserveCardSession } from '../../src/main/parallel-runs';
 import { setProjectRunPause } from '../../src/main/project-pause';
-import { integrateResultBatch, previewResultBatch, resultBatchCandidates, resultBatchHistory } from '../../src/main/result-batch';
+import { integrateResultBatch, previewResultBatch, resultBatchCandidates, resultBatchHistory, testResultBatch } from '../../src/main/result-batch';
+import { beginTrial, collectTrialSite, lastResultTrial, resultTrialPage } from '../../src/main/result-trial';
+import { StaticSite } from '../../src/main/team-joint-project';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 import { createTeamWorkspace } from '../../src/main/team-workspace';
@@ -18,6 +20,7 @@ import { openWork } from './open-work';
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, windowsHide: true, encoding: 'utf8' }).trim();
 const fixtures: Array<{ root: string; store: StudioStore }> = [];
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const { root, store } of fixtures.splice(0)) {
     if (store.db.open) store.close();
     rmSync(root, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
@@ -64,6 +67,116 @@ async function fixture(conflict = false, script = 'node verify.js') {
     preview: () => previewResultBatch(store, selection),
     apply: (previewToken: string) => integrateResultBatch(store, { ...selection, previewToken, confirm: true }) };
 }
+
+describe('local trial before integration', () => {
+  it('pins local assets to their Git source, rejects unsafe pages and handles superseded saves or deleted cards', async () => {
+    const f = await fixture();
+    const { store, repo, projectId } = f;
+    const head = commit(repo, 'index.html', '<p>Local</p>');
+    vi.stubEnv('GIT_DIR', join(repo, 'elsewhere'));
+    const site = await collectTrialSite(repo, head).finally(() => vi.unstubAllEnvs());
+    expect(site.files.get('index.html')?.bytes.toString()).toBe('<p>Local</p>');
+    const blocked = commit(repo, 'index.html', '<p>password=synthetic</p>');
+    await expect(collectTrialSite(repo, blocked)).rejects.toThrow('nicht sicher');
+    const details = { projectId, cards: resultBatchCandidates(store, projectId), targetBranch: 'main', targetHead: f.base,
+      resultHead: head, testedAt: new Date().toISOString(), scriptName: 'verify', changes: [] };
+    const early = beginTrial(store, projectId);
+    const saved = beginTrial(store, projectId)(details, site, () => undefined);
+    expect(() => early(details, site, () => undefined)).toThrow('geändert');
+    expect(lastResultTrial(store, projectId)).toEqual(saved);
+    store.db.prepare('DELETE FROM cards WHERE id=?').run(f.a.card.id);
+    expect(lastResultTrial(store, projectId)).toBeNull();
+    expect(store.db.prepare('SELECT 1 FROM result_trial_files').get()).toBeUndefined();
+  }, 60_000);
+
+  it('tests a detached copy, keeps committed static bytes after restart and never reserves or applies the cards', async () => {
+    const f = await fixture();
+    const { store, repo, projectId, selection } = f;
+    commit(repo, 'more.html', '<p>More</p>');
+    commit(repo, 'secrets.html', '<p>Private</p>');
+    const start = '<a href="more.html">Read on</a>';
+    const pageCard = await f.finish('Page', 'index.html', start);
+    const picks = { ...selection, cardIds: [...selection.cardIds, pageCard.card.id] };
+    writeFileSync(join(repo, 'draft.txt'), 'my work');
+    const before = git(repo, 'show-ref');
+    const plan = previewResultBatch(store, picks);
+    expect(lastResultTrial(store, projectId)).toBeNull();
+    const trial = await testResultBatch(store, { ...picks, previewToken: plan.previewToken, testOnly: true });
+    expect(trial).toMatchObject({ projectId, targetHead: plan.targetHead, resultHead: plan.resultHead,
+      cards: plan.cards, openFiles: true, scriptName: 'verify', pages: ['index.html', 'more.html'],
+      changes: ['a.txt', 'b.txt', 'index.html'].map(path => ({ path, kind: 'added' })) });
+    expect(git(repo, 'show-ref')).toBe(before);
+    expect(git(repo, 'status', '--porcelain')).toBe('?? draft.txt');
+    expect(store.card(f.a.card.id).columnId).toBe(f.a.card.columnId);
+    expect(integrationQueue(store, projectId)).toEqual([]);
+    expect(resultBatchHistory(store, projectId)).toEqual([]);
+    for (const table of ['integration_batches', 'integration_reviews', 'integration_test_runs'])
+      expect(store.db.prepare('SELECT 1 FROM ' + table).get()).toBeUndefined();
+    store.close();
+    const db = new StudioStore(f.dbPath);
+    try {
+      expect(lastResultTrial(db, projectId)).toEqual(trial);
+      writeFileSync(join(pageCard.path, 'index.html'), 'unapproved');
+      const view = vi.spyOn(StaticSite.prototype, 'frame').mockImplementation(async function (this: StaticSite, page) {
+        expect(this.files.get(page)?.bytes.toString()).toBe(start);
+        expect(this.files.has('secrets.html')).toBe(false);
+        return { kind: 'script-shell' };
+      });
+      const request = { projectId, id: trial.id, page: 'index.html', viewport: 'mobile' } as const;
+      expect(await resultTrialPage(db, request)).toEqual({ ...request, frame: { kind: 'script-shell' } });
+      await expect(resultTrialPage(db, { ...request, id: 'foreign' })).rejects.toThrow();
+      await expect(resultTrialPage(db, { ...request, page: '../index.html' })).rejects.toThrow();
+      await expect(resultTrialPage(db, { ...request, page: 'secrets.html' })).rejects.toThrow();
+      expect(view).toHaveBeenCalledOnce();
+      db.db.prepare("UPDATE result_trial_files SET content=? WHERE path='index.html'").run(Buffer.from('replaced'));
+      await expect(resultTrialPage(db, request)).rejects.toThrow();
+      expect(view).toHaveBeenCalledOnce();
+    } finally { db.close(); }
+  }, 120_000);
+
+  it('preserves the last pass on failed, stale and mixed-consent retries and never promotes it', async () => {
+    const f = await fixture();
+    const { store, repo, projectId, selection } = f;
+    const plan = f.preview();
+    const start = { ...selection, previewToken: plan.previewToken, testOnly: true } as const;
+    const mixed = { ...start, confirm: true };
+    await expect(testResultBatch(store, mixed)).rejects.toThrow('Bestätige');
+    await expect(integrateResultBatch(store, mixed)).rejects.toThrow('Bestätige');
+    await expect(testResultBatch(store, { ...start, cardIds: [...start.cardIds].reverse() })).rejects.toThrow('geändert');
+    const passed = await testResultBatch(store, start);
+    expect(passed.pages).toEqual([]);
+    commit(repo, 'package.json', JSON.stringify({ private: true, scripts: { verify: 'node -e "process.exit(8)"' } }));
+    await expect(testResultBatch(store, start)).rejects.toThrow('geändert');
+    await expect(testResultBatch(store, { ...start, previewToken: f.preview().previewToken })).rejects.toThrow('fehlgeschlagen');
+    expect(lastResultTrial(store, projectId)).toEqual(passed);
+    expect(integrationQueue(store, projectId)).toEqual([]);
+    expect(existsSync(join(repo, 'a.txt'))).toBe(false);
+    store.db.exec('CREATE TABLE project_team_transfers (project_id TEXT)');
+    store.db.prepare('INSERT INTO project_team_transfers VALUES (?)').run(projectId);
+    expect(() => lastResultTrial(store, projectId)).toThrow();
+    expect(f.preview).toThrow('lokale Projekte');
+  }, 120_000);
+
+  it('rejects source changes while testing and a conversion to a team project during capture', async () => {
+    const f = await fixture();
+    const { store, projectId, selection, repo } = f;
+    const pending = testResultBatch(store, { ...selection, previewToken: f.preview().previewToken, testOnly: true });
+    writeFileSync(join(f.a.path, 'a.txt'), 'edited');
+    await expect(pending).rejects.toThrow();
+    expect(lastResultTrial(store, projectId)).toBeNull();
+    writeFileSync(join(f.a.path, 'a.txt'), 'first\n');
+    commit(repo, 'index.html', '<p>Checked</p>');
+    const saved = await testResultBatch(store, { ...selection, previewToken: f.preview().previewToken, testOnly: true });
+    const request = { projectId, id: saved.id, page: 'index.html', viewport: 'desktop' } as const;
+    const capture = vi.spyOn(StaticSite.prototype, 'frame').mockResolvedValue({ kind: 'missing' });
+    const inFlight = resultTrialPage(store, request);
+    createTeamWorkspace(store.db, { workspaceName: 'Synthetic', projectId, ownerName: 'Owner' });
+    await expect(inFlight).rejects.toThrow();
+    await expect(resultTrialPage(store, request)).rejects.toThrow();
+    expect(capture).toHaveBeenCalledOnce();
+    expect(() => lastResultTrial(store, projectId)).toThrow();
+  }, 120_000);
+});
 
 describe('joint local results', () => {
   it('previews without touching refs, tests the combined tree and records a single fast-forward for both cards', async () => {

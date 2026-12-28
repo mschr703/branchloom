@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:http';
 import { extname } from 'node:path';
 import type { ProjectStaticPreview, ProjectStaticPreviewAvailability } from '../shared/project-static-preview';
 import type { StudioStore } from './store';
+import { localGitEnvironment } from './worktree-inspection';
 
 const MAX_FILES = 250;
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
@@ -31,7 +32,7 @@ function git(root: string, args: string[], maxBuffer = 8 * 1024 * 1024, signal?:
   assertNotAborted(signal);
   return new Promise((resolve, reject) => {
     execFile('git', args, { cwd: root, windowsHide: true, timeout: 15_000, maxBuffer,
-      encoding: 'buffer', signal, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (error, stdout) => {
+      encoding: 'buffer', signal, env: localGitEnvironment() }, (error, stdout) => {
       if (signal?.aborted) reject(new Error(signal.reason === 'timeout'
         ? 'Die Vorschauvorbereitung hat das Zeitlimit erreicht.' : 'Vorschauvorbereitung abgebrochen.'));
       else if (error || !Buffer.isBuffer(stdout)) reject(new Error('Der Git-Stand der Projektvorschau konnte nicht geprüft werden.'));

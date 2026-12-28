@@ -205,6 +205,7 @@ import { leftIntegrationPath, leftIntegrations, removeLeftIntegration } from './
 import { integrationResultFolder } from './integration-results';
 import { LivePresentation } from './live-presentation';
 import { resultBatchHistory } from './result-batch';
+import { lastResultTrial, resultTrialPage } from './result-trial';
 import { batchWorker } from './result-batch-worker';
 import { ProjectStaticPreviewManager, staticSnapshot, repositoryHead } from './project-static-preview';
 import { captureJointPage } from './team-joint-project-capture';
@@ -2582,6 +2583,21 @@ function installIpc(): void {
   };
   bind('resultBatchCandidates', async (id: string) => { await localBatch(id); return batchWorker(db, { action: 'list', projectId: id }); });
   bind('resultBatchHistory', async (id: string) => { await localBatch(id); return resultBatchHistory(db, id); });
+  bind('lastResultTrial', async (id: string) => { await localBatch(id); return lastResultTrial(db, id); });
+  bind('testResultBatch', async (input: Parameters<StudioAPI['testResultBatch']>[0]) => {
+    await localBatch(input.projectId);
+    const report = await batchWorker(db, { action: 'test', input });
+    await localBatch(input.projectId);
+    if (!('id' in report) || lastResultTrial(db, input.projectId)?.id !== report.id) throw Error('Prüfstand geändert.');
+    return report;
+  });
+  bind('resultTrialPage', async (input: Parameters<StudioAPI['resultTrialPage']>[0]) => {
+    await localBatch(input.projectId);
+    const result = await resultTrialPage(db, input);
+    await localBatch(input.projectId);
+    if (lastResultTrial(db, input.projectId)?.id !== input.id) throw Error('Prüfstand geändert.');
+    return result;
+  });
   bind('previewResultBatch', async (input: Parameters<StudioAPI['previewResultBatch']>[0]) => {
     await localBatch(input.projectId);
     return batchWorker(db, { action: 'preview', input });

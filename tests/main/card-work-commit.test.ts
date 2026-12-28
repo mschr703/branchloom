@@ -246,12 +246,33 @@ describe('saving the open work of a card', () => {
     expect(changesOf(session)).toMatchObject({ open: true });
   });
 
+  it('keeps unsaved branch selection separate from personal approval of a sensitive patch', async () => {
+    const { path } = await run(cardId, { '.env': 'synthetic\n' });
+    const other = newCard('Second card');
+    await run(other, { 'b.txt': 'b\n' });
+    const heads = resultBatchCandidates(store, projectId);
+    const cardIds = [cardId, other], saveOpenCards = cardIds.map(id => heads.find(row => row.cardId === id)!.openToken!);
+    expect(() => previewResultBatch(store, { projectId, cardIds, saveOpenCards })).toThrow('Zugangsdaten');
+    expect(git(path, 'log', '--format=%s')).toBe('base');
+  });
+
   it('lets several finished cards be looked at together', async () => {
     const other = newCard('Second card');
     await run(cardId, { 'a.txt': 'a\n' }); await run(other, { 'b.txt': 'b\n' });
     const heads = resultBatchCandidates(store, projectId);
     expect(heads.map(row => row.cardId).sort()).toEqual([cardId, other].sort());
-    const preview = previewResultBatch(store, { projectId, cardIds: [cardId, other] });
+    expect(heads.every(row => row.openToken)).toBe(true);
+    const selection = { projectId, cardIds: [cardId, other] };
+    const saveOpenCards = selection.cardIds.map(id => heads.find(row => row.cardId === id)!.openToken!);
+    expect(() => previewResultBatch(store, selection)).toThrow('geändert');
+    expect(() => previewResultBatch(store, { ...selection, saveOpenCards: [other] })).toThrow('geändert');
+    expect(resultBatchCandidates(store, projectId)).toEqual(heads);
+    const path = store.cardWorktree(other)!.path;
+    put(path, 'b.txt', 'revised\n');
+    expect(() => previewResultBatch(store, { ...selection, saveOpenCards })).toThrow('geändert');
+    expect(git(store.cardWorktree(cardId)!.path, 'log', '--format=%s')).toBe('base');
+    put(path, 'b.txt', 'b\n');
+    const preview = previewResultBatch(store, { ...selection, saveOpenCards });
     expect(preview.diff).toContain('+a'); expect(preview.diff).toContain('+b');
     expect(preview.cards.map(row => row.sourceHead)).toEqual([cardId, other].map(id => git(store.cardWorktree(id)!.path, 'rev-parse', 'HEAD')));
     expect(resultBatchCandidates(store, projectId).map(row => row.sourceHead).sort()).toEqual(preview.cards.map(row => row.sourceHead).sort());
