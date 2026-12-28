@@ -196,20 +196,28 @@ export function rememberMemberDecisions(db: Database.Database, projectId: string
   db.prepare('INSERT INTO manager_member_decisions (run_id,original,hosted) VALUES (?,?,?)').run(runId, version, Number(hosted));
 }
 
-export function teamDecisionStale(db: Database.Database, projectId: string, cardId: string, runId: string, member: boolean): boolean {
-  if (conflictBlocks(db, cardId) || runSourceLost(db, runId, member)) return true;
-  if (member) {
-    const row = db.prepare('SELECT original,hosted FROM manager_member_decisions WHERE run_id=?').get(runId) as
-      { original: string; hosted: number | null } | undefined;
-    if (!row) return false;
-    // Older runs did not record the authority. Never deliver either list on that basis.
-    return row.original !== changes(db, projectId, false, row.hosted === 1)(cardId).version ||
-      row.hosted === null && row.original !== changes(db, projectId, false, true)(cardId).version;
-  }
+/** A private run cannot stand in for a team result. With no requirements on either side,
+ * the team can still answer for a card finished by hand after sharing. */
+export function localTeamDecisionState(db: Database.Database, projectId: string, cardId: string, runId: string) {
+  if (conflictBlocks(db, cardId) || runSourceLost(db, runId, false)) return 'stale';
   const row = record(db, runId);
+  if (!row) return 'current';
+  const current = changes(db, projectId, false)(cardId, row.selected);
+  if (row.scope === 'private' && current.scope !== 'closed' && row.original === '[]' && row.selected === '[]'
+    && row.offered === null && current.version === '[]') return 'private';
+  const status = state(row, current);
+  return status === 'unchanged' || status === 'considered' ? 'current' : 'stale';
+}
+
+export function teamDecisionStale(db: Database.Database, projectId: string, cardId: string, runId: string, member: boolean): boolean {
+  if (!member) return localTeamDecisionState(db, projectId, cardId, runId) !== 'current';
+  if (conflictBlocks(db, cardId) || runSourceLost(db, runId, true)) return true;
+  const row = db.prepare('SELECT original,hosted FROM manager_member_decisions WHERE run_id=?').get(runId) as
+    { original: string; hosted: number | null } | undefined;
   if (!row) return false;
-  const status = state(row, changes(db, projectId, false)(cardId, row.selected));
-  return status !== 'unchanged' && status !== 'considered';
+  // Older runs did not record the authority. Never deliver either list on that basis.
+  return row.original !== changes(db, projectId, false, row.hosted === 1)(cardId).version ||
+    row.hosted === null && row.original !== changes(db, projectId, false, true)(cardId).version;
 }
 
 export const MEMBER_REQUIREMENTS_CHANGED = 'A team decision, rule or source permission changed or could not be verified. Start a new run with the current requirements.';

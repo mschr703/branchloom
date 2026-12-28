@@ -1,5 +1,5 @@
 import { conflictBlocks } from './team-conflict';
-import { teamDecisionStale } from './manager-run-decisions';
+import { localTeamDecisionState, teamDecisionStale } from './manager-run-decisions';
 import type Database from 'better-sqlite3';
 import { isCardReference } from './card-reference-lock';
 import { agreementHold, finishedByHand, handFinish } from './card-releases';
@@ -123,8 +123,10 @@ function producerEvidence(store: StudioStore, projectId: string, id: string,
     (local.started_at > run.created_at || run.attributed && local.started_at === run.created_at);
   if (conflictBlocks(store.db, id)) return block('question');
   if (!run || newerLocal) {
-    if (local && teamDecisionStale(store.db, projectId, id, local.id, false)) return block('supplement');
-    return local ? null : block('missing');
+    if (!local) return block('missing');
+    const decision = localTeamDecisionState(store.db, projectId, id, local.id);
+    if (decision === 'private') return block('local');
+    return decision === 'stale' ? block('supplement') : null;
   }
   if (run.stopped || run.state !== 'succeeded' || run.exit_code !== 0) return block('failed');
   if (needsSupplementReview(store.db, run.id) || teamDecisionStale(store.db, projectId, id, run.id, true)) return block('supplement');

@@ -8,6 +8,9 @@ import { ProjectPlanningService } from '../../src/main/project-planning-service'
 import { cardRunGate, reserveCardSession, setCardRunDependencies } from '../../src/main/parallel-runs';
 import { cardWaits, changeCardWait, releaseCardWaits } from '../../src/main/card-waits';
 import { teamRunGate } from '../../src/main/team-run-gate';
+import { createTeamWorkspace } from '../../src/main/team-workspace';
+import { releaseTeamCards } from '../../src/main/team-card-releases';
+import { addStarterRules } from '../../src/main/review-rules';
 import { TEAM_RUN_WAITING } from '../../src/shared/team-run-gate';
 
 const roots: string[] = [];
@@ -259,6 +262,27 @@ describe('a card finished by hand', () => {
     expect(() => release(first.id, next.id)).toThrow('Teamprojekt');
     expect(teamRunGate(store, project.id, next.id)).toMatchObject({ canStart: false,
       dependencies: [{ status: 'blocked', detail: TEAM_RUN_WAITING.local, hand: { releasedAt: null } }] });
+  });
+
+  it.each(['a new team rule', 'withdrawn source access'])('requires the team’s own release and blocks it again on %s', change => {
+    const { store, project, first, next, finish, release, revision, run } = pair();
+    run(first.id);
+    finish(first.id);
+    release(first.id, next.id);
+    const projectId = project.id;
+    const team = createTeamWorkspace(store.db, { workspaceName: 'Arcade', projectId, ownerName: 'Owner' });
+    const gate = () => teamRunGate(store, projectId, next.id);
+    expect(gate()).toMatchObject({ canStart: false, dependencies: [{ hand: { releasedAt: null } }] });
+    const approve = () => releaseTeamCards(store, team.credential, { workspaceId: team.workspaceId, projectId,
+      expectedMemberId: team.owner.id, cardId: first.id, expectedRevision: revision(first.id), cardIds: [next.id], released: true }, false);
+    expect(approve().free).toEqual([next.id]);
+    expect(gate()).toMatchObject({ canStart: true, dependencies: [{ status: 'released', hand: { by: team.owner.id } }] });
+    if (change === 'a new team rule') addStarterRules(store, { projectId, rules: ['Check the display before starting.'] });
+    else store.db.prepare('INSERT INTO run_reference_access (run_id,member,source_id,withdrawn) VALUES (?,0,?,1)')
+      .run(store.latestSession(first.id)!.id, randomUUID());
+    expect(gate()).toMatchObject({ canStart: false, dependencies: [{ detail: TEAM_RUN_WAITING.supplement }] });
+    expect(gate().dependencies[0]).not.toHaveProperty('hand');
+    expect(approve().free).toEqual([]);
   });
 
   it('goes with the card when it is deleted for good', () => {
