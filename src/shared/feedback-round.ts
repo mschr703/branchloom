@@ -78,6 +78,8 @@ export interface FeedbackView {
   readers: FeedbackReader[];
   readerId: string | null;
   /** The game in Roblox Studio whose errors can become cards. */ studio?: string;
+  /** Only on the response to an explicit import, never saved with the round. */
+  notice?: 'no-errors' | 'no-new-errors';
 }
 
 export interface FeedbackVoice { microphone: string; model: SpeechModelId; detect: boolean; language: DictationLanguage }

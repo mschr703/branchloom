@@ -39,9 +39,11 @@ export function checkStudioTarget(expected: string | null | undefined, target: S
 }
 
 /** The game that cards of this project work in on this computer. In a team everybody chooses it for the own computer. */
-export function studioPlace(db: Database.Database, projectId: string): StudioPlace | null {
+export function studioPlace(db: Database.Database, projectId: string, remote = false): StudioPlace | null {
+  const { shared } = claudeCommands(db, projectId);
+  if (remote && !shared) return null;
   return db.prepare('SELECT place_key AS "key", place_name AS name FROM roblox_studio_places WHERE project_id = ? AND shared = ?')
-    .get(projectId, Number(claudeCommands(db, projectId).shared)) as StudioPlace | undefined ?? null;
+    .get(projectId, Number(shared)) as StudioPlace | undefined ?? null;
 }
 
 const words = (value: unknown, limit: number): value is string => typeof value === 'string' && value.trim() !== '' && value.length <= limit;
@@ -336,14 +338,16 @@ export class RobloxStudio {
   }
 
   /** What the test game wrote and how it looks now. It only reads, and only a click of the person may lead here, because a picture is taken. */
-  async playTest(projectId: string): Promise<PlayTest> {
+  async playTest(projectId: string, check?: () => void): Promise<PlayTest> {
     const chosen = studioPlace(this.db, projectId);
     if (!chosen) throw new Error('Für dieses Projekt ist kein Spiel in Roblox Studio gewählt.');
     await this.look();
     const state = this.state(chosen), open = this.seen?.places.find(({ key }) => key === chosen.key);
     if (state !== 'ready' && state !== 'playing') throw new Error(this.reason(state, chosen));
+    check?.();
     const where = { studio_id: open!.id }, console = await this.connection().call('get_console_output', where).catch(() => null);
     if (!console || console.isError) throw new Error('Roblox Studio hat seine Meldungen nicht gegeben. Versuche es noch einmal.');
+    check?.();
     const shown = state === 'ready' ? null : await this.connection().call('screen_capture', { ...where, datamodel_type: open!.view, capture_id: 'ScreenCapture_1' }).catch(() => null);
     return { place: chosen.name, playing: state === 'playing', output: console.content.map(part => part.text ?? '').join('\n'), picture: shown && !shown.isError ? pictureIn(shown) : null };
   }

@@ -43,6 +43,10 @@ function CardMaterial({ projectId, team, host, cardId, title, runs, onCreate, on
   // Without an answer the card stays as it is. The start shows what the agent really gets.
   const look = () => { if (typeof window.studio.cardCreations === 'function') void ask().catch(() => {}); };
   useEffect(() => { live.current = true; look(); return () => { live.current = false; }; }, [runs]);
+  useEffect(() => window.studio.onStudioImportsChanged?.(() => {
+    setMaterial(current => current?.robloxSounds ? { ...current, robloxSounds: undefined } : current);
+    look();
+  }), []);
   const news = team?.workspaceId ?? host;
   useTeamProjectNews(news ?? '', projectId, look, Boolean(news));
   if (!material) return null;
@@ -85,16 +89,16 @@ function CardMaterial({ projectId, team, host, cardId, title, runs, onCreate, on
         </label>;
       })}
     </fieldset>}
-    {adding && adds && <NeedForm busy={busy} onClose={close} onAdd={async (kind, name, wait) => { if (await change({ action: 'addNeed', kind, name, wait })) close(); }}
+    {adding && adds && <NeedForm robloxSounds={!!material.robloxSounds} busy={busy} onClose={close} onAdd={async (kind, name, wait) => { if (await change({ action: 'addNeed', kind, name, wait })) close(); }}
       onFile={async (kind, name) => { if (await choose({ kind, ...(name && { name }) })) close(); }}
       onCreate={onCreate && (async (kind, name, wait) => { const added = await change({ action: 'addNeed', kind, name, wait }); if (added?.needId) { close(); create({ id: added.needId, kind, name }); } })} />}
     {(needs.length > 0 || unseen.length > 0) && <ul className="card-needs">
-      {open.map(need => { const Sign = kindIcons[need.kind], waits = t(need.wait ? 'Agent mit Platzhalter anfangen lassen' : 'Agent warten lassen, bis es da ist'); return <li key={need.id}>
+      {open.map(need => { const Sign = kindIcons[need.kind], canCreate = onCreate && (need.kind !== 'sound' || material.robloxSounds), waits = t(need.wait ? 'Agent mit Platzhalter anfangen lassen' : 'Agent warten lassen, bis es da ist'); return <li key={need.id}>
         <Sign size={16} aria-label={t(kindNames[need.kind])} />
         <span><b>{need.name}</b><small title={need.place}>{need.wait ? t('Der Agent wartet darauf') : need.place ? t('Platzhalter in {0}', need.place) : t('Fehlt noch')}</small></span>
         {adds && <span className="card-need-steps">
-          {onCreate && <button type="button" className="text-button" disabled={busy} onClick={() => create(need)}>{t(need.kind === 'sound' ? 'Suchen' : 'Erstellen')}</button>}
-          {need.kind !== 'map' && (onCreate
+          {canCreate && <button type="button" className="text-button" disabled={busy} onClick={() => create(need)}>{t(need.kind === 'sound' ? 'Suchen' : 'Erstellen')}</button>}
+          {need.kind !== 'map' && (canCreate
             ? <button type="button" className="icon-button" disabled={busy} aria-label={t('Datei für „{0}“ wählen', need.name)} title={t('Datei wählen')} onClick={() => void choose({ kind: need.kind, needId: need.id })}><Upload size={14} aria-hidden /></button>
             : <button type="button" className="text-button" disabled={busy} onClick={() => void choose({ kind: need.kind, needId: need.id })}>{t('Datei wählen')}</button>)}
           <button type="button" className="icon-button" aria-pressed={need.wait} disabled={busy} aria-label={`${need.name}: ${waits}`} title={waits} onClick={() => void change({ action: 'changeNeed', needId: need.id, wait: !need.wait })}><Hourglass size={14} aria-hidden /></button>
@@ -120,7 +124,7 @@ function CardMaterial({ projectId, team, host, cardId, title, runs, onCreate, on
   </section>;
 }
 
-function NeedForm({ busy, onAdd, onFile, onCreate, onClose }: { busy: boolean; onAdd(kind: CreationKind, name: string, wait: boolean): Promise<void>; onFile(kind: CreationKind, name: string): Promise<void>; onCreate?: (kind: CreationKind, name: string, wait: boolean) => Promise<void>; onClose(): void }) {
+function NeedForm({ robloxSounds, busy, onAdd, onFile, onCreate, onClose }: { robloxSounds: boolean; busy: boolean; onAdd(kind: CreationKind, name: string, wait: boolean): Promise<void>; onFile(kind: CreationKind, name: string): Promise<void>; onCreate?: (kind: CreationKind, name: string, wait: boolean) => Promise<void>; onClose(): void }) {
   const t = creationPhrases.useText(), [kind, setKind] = useState<CreationKind>('icon'), [name, setName] = useState(''), [wait, setWait] = useState(false), field = useRef<HTMLInputElement>(null), said = name.trim();
   useEffect(() => { field.current?.focus(); }, []);
   return <form className="card-need-form" aria-label={t('Material hinzufügen')} onSubmit={event => { event.preventDefault(); if (said && !busy) void onAdd(kind, said, wait); }}
@@ -130,7 +134,7 @@ function NeedForm({ busy, onAdd, onFile, onCreate, onClose }: { busy: boolean; o
     <label className="card-need-wait"><input type="checkbox" checked={wait} onChange={event => setWait(event.target.checked)} />{t('Agent wartet, bis es da ist')}</label>
     <div className="card-need-ways">
       <button type="submit" className="primary-button" disabled={busy || !said}>{t('Mache ich selbst')}</button>
-      {onCreate && <button type="button" className="secondary-button" disabled={busy || !said} onClick={() => void onCreate(kind, said, wait)}>{t(ways[kind])}</button>}
+      {onCreate && (kind !== 'sound' || robloxSounds) && <button type="button" className="secondary-button" disabled={busy || !said} onClick={() => void onCreate(kind, said, wait)}>{t(ways[kind])}</button>}
       {kind !== 'map' && <button type="button" className="secondary-button" disabled={busy} onClick={() => void onFile(kind, said)}>{t('Datei wählen')}</button>}
     </div>
   </form>;

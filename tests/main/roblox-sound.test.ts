@@ -6,6 +6,8 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { startCardCreations, startCreations } from '../../src/main/creation-files';
 import { CreationService } from '../../src/main/creation-service';
 import { changeCreations, projectCreations } from '../../src/main/creations';
+import { DeviceExtensions } from '../../src/main/extensions';
+import { setProjectStudio } from '../../src/main/roblox-studio';
 import { removeFolder } from '../../src/main/remove-folder';
 import { StudioStore } from '../../src/main/store';
 import { checkedCreations, type CreationsView } from '../../src/shared/creations';
@@ -16,9 +18,12 @@ function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-roblox-sound-')), store = new StudioStore(join(root, 'studio.sqlite')), opened: string[] = [];
   onTestFinished(() => { store.close(); removeFolder(root); });
   const projectId = store.createProject({ name: 'Beispielprojekt', path: root }).id, scope = { projectId };
-  const service = new CreationService({ store, remote: {} as never, owner: async () => null, raster: async () => Buffer.from('png'), browse: async url => { opened.push(url); } });
+  const extensions = new DeviceExtensions(store);
+  extensions.change({ id: 'studio-models', version: '1.0.0', action: 'install' });
+  setProjectStudio(store.db, { projectId, shared: false, place: { key: 'place:1', name: 'Garden' } });
+  const service = new CreationService({ store, extensions, remote: {} as never, owner: async () => null, raster: async () => Buffer.from('png'), browse: async url => { opened.push(url); } });
   const call = (input: object): Promise<CreationsView> => service.handle({ ...scope, ...input } as never);
-  return { root, store, scope, service, call, opened, card: (title: string) => store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title }).id };
+  return { root, store, scope, extensions, service, call, opened, card: (title: string) => store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title }).id };
 }
 
 it('reads the number of a sound from every address Roblox gives it', () => {
@@ -31,6 +36,25 @@ it('reads the number of a sound from every address Roblox gives it', () => {
   // A game, a person or another website is no sound.
   for (const link of ['', 'Explosion', '12', '0123456', '1'.repeat(20), `https://www.roblox.com/games/${id}/Garden`, `https://www.roblox.com/users/${id}/profile`, `https://roblox.com.example.org/store/asset/${id}`, `https://example.org/?x=create.roblox.com/store/asset/${id}`, `https://notroblox.com/store/asset/${id}`, `https://someone@create.roblox.com/store/asset/${id}`, `ftp://create.roblox.com/store/asset/${id}`, `https://create.roblox.com@example.org/store/asset/${id}`])
     expect(soundInLink(link)).toBeUndefined();
+});
+
+it('only adds or searches with an enabled extension for this game, and keeps saved links usable', async () => {
+  const f = fixture(), cardId = f.card('River');
+  const { collection, robloxSounds } = await f.call({ action: 'addSound', link: '9112854440', cardId });
+  expect(robloxSounds).toBe(true);
+  expect((await f.service.card({ ...f.scope, cardId })).robloxSounds).toBe(true);
+  for (const action of ['disable', 'remove'] as const) {
+    f.extensions.change({ action, id: 'studio-models', version: '1.0.0' });
+    expect((await f.call({ action: 'read' })).robloxSounds).toBeUndefined();
+    expect((await f.service.card({ ...f.scope, cardId })).robloxSounds).toBeUndefined();
+    await expect(f.call({ action: 'searchSounds', words: 'River' })).rejects.toThrow('Studio Models');
+    await expect(f.call({ action: 'addSound', link: '9112854441' })).rejects.toThrow('Studio Models');
+  }
+  f.extensions.change({ action: 'install', id: 'studio-models', version: '1.0.0' });
+  setProjectStudio(f.store.db, { ...f.scope, shared: false, place: null });
+  await expect(f.call({ action: 'searchSounds', words: 'River' })).rejects.toThrow('Studio Models');
+  expect((await f.call({ action: 'openSound', creationId: collection[0]!.id })).collection).toEqual(collection);
+  expect(f.opened).toEqual([robloxPage('9112854440')]);
 });
 
 it('opens the collection of Roblox with the words, and the page of one sound', async () => {

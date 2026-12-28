@@ -112,11 +112,9 @@ export const feedbackPhrases = phraseBook({
   'Deine Änderungen an den Karten verwerfen? Die Karten werden neu geschrieben.': ['Discard your changes to the cards? The cards are written again.', 'Abandonner vos modifications des cartes ? Les cartes seront réécrites.', '放弃你对卡片的修改？卡片将重新生成。', 'Удалить ваши правки карточек? Карточки будут написаны заново.'],
   Schließen: ['Close', 'Fermer', '关闭', 'Закрыть'],
 
-  'Fehler aus dem Testspiel': ['Errors from the play test', 'Erreurs du test de jeu', '试玩中的错误', 'Ошибки из тестовой игры'],
-  'Branchloom liest die Fehler aus „{0}“ und nimmt dabei ein Bild vom Testspiel auf.': ['Branchloom reads the errors of “{0}” and takes a picture of the play test.', 'Branchloom lit les erreurs de « {0} » et prend une image du test de jeu.', 'Branchloom 会读取“{0}”的错误，同时截取一张试玩画面。', 'Branchloom прочитает ошибки «{0}» и сделает снимок тестовой игры.'],
-  'Fehler und Bild holen': ['Get errors and picture', 'Récupérer les erreurs et l’image', '获取错误和画面', 'Получить ошибки и снимок'],
+  'Auf Klick prüft Branchloom die Konsole von „{0}“. Läuft das Testspiel, wird auch ein Bild aufgenommen.': ['Click to check the console for “{0}”. If the play test is running, Branchloom also takes a picture.', 'Cliquez pour consulter la console de « {0} ». Si le test est en cours, Branchloom prend aussi une capture.', '点击后，Branchloom 会检查“{0}”的控制台。如果正在试玩，还会截取一张画面。', 'По нажатию Branchloom проверит консоль «{0}». Если идёт тестовая игра, приложение также сделает снимок.'],
+  'Fehler und Bild aus Testspiel holen': ['Get errors and picture from play test', 'Récupérer les erreurs et l’image du test de jeu', '获取试玩中的错误和画面', 'Получить ошибки и снимок тестовой игры'],
   'Fehler werden geholt …': ['Getting the errors …', 'Récupération des erreurs…', '正在获取错误…', 'Получаем ошибки…'],
-  'Fehler aus dem Testspiel dazuholen': ['Add errors from the play test', 'Ajouter les erreurs du test de jeu', '添加试玩中的错误', 'Добавить ошибки из тестовой игры'],
   'Ohne Bild, weil das Testspiel nicht mehr lief.': ['Without a picture, because the play test was no longer running.', 'Sans image, car le test de jeu était déjà terminé.', '没有画面，因为试玩已经结束。', 'Без снимка: тестовая игра уже не шла.'],
   'Ohne Bild. Roblox Studio hat kein Bild gegeben.': ['Without a picture. Roblox Studio gave none.', 'Sans image. Roblox Studio n’en a pas fourni.', '没有画面。Roblox Studio 未提供。', 'Без снимка: Roblox Studio его не дала.'],
   '{0} weitere Fehler sind nicht dabei. Hole sie danach noch einmal.': ['{0} more {0|error is|errors are} not included. Get them again afterwards.', '{0} {0|autre erreur n’est pas incluse|autres erreurs ne sont pas incluses}. Récupérez-les ensuite.', '还有 {0} 个错误未包含在内，之后请再次获取。', 'Ещё ошибок: {0}. Их здесь нет, получите их потом ещё раз.'],
@@ -144,7 +142,6 @@ export const feedbackPhrases = phraseBook({
   'Wähle ein PNG bis 4 MiB mit höchstens 4096 Pixeln pro Seite.': ['Choose a PNG up to 4 MiB and 4096 pixels per side.', 'Choisissez un PNG de 4 Mio et 4096 pixels par côté maximum.', '请选择不超过 4 MiB 且每边不超过 4096 像素的 PNG 文件。', 'Выберите PNG до 4 МиБ и 4096 пикселей по каждой стороне.'],
   'Ein Bild der Feedback-Runde lässt sich nicht lesen.': ['A picture of the feedback round cannot be read.', 'Une image du tour de retours est illisible.', '无法读取反馈记录中的一张图片。', 'Не удаётся прочитать снимок из сбора отзывов.'],
   'In Roblox Studio steht gerade kein Fehler.': ['Roblox Studio shows no error right now.', 'Roblox Studio n’affiche aucune erreur pour le moment.', 'Roblox Studio 目前没有显示错误。', 'Сейчас в Roblox Studio нет ошибок.'],
-  'In Roblox Studio steht gerade kein Fehler. Starte dort das Testspiel und warte, bis er kommt.': ['Roblox Studio shows no error right now. Start the play test there and wait until it comes up.', 'Roblox Studio n’affiche aucune erreur pour le moment. Lancez-y le test de jeu et attendez qu’elle apparaisse.', 'Roblox Studio 目前没有显示错误。请在那里开始试玩，等错误出现。', 'Сейчас в Roblox Studio нет ошибок. Запустите там тестовую игру и дождитесь ошибки.'],
   'Seit dem letzten Mal ist kein Fehler dazugekommen.': ['No error was added since the last time.', 'Aucune nouvelle erreur depuis la dernière fois.', '自上次以来没有新的错误。', 'С прошлого раза новых ошибок нет.'],
   'Dieses Bild gibt es nicht mehr.': ['This picture no longer exists.', 'Cette image n’existe plus.', '此图片已不存在。', 'Этого снимка больше нет.'],
 });

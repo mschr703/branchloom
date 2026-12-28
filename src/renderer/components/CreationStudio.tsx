@@ -117,7 +117,9 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
   const made = rounds.at(-1)?.icons[0], say = says[kind];
   // Pictures come from one program only. Whoever does not have it is told before writing anything.
   const sounds = kind === 'sound', able = kind !== 'picture' ? agents ?? [] : (agents ?? []).filter(agent => agent.kind === 'codex' && agent.enabled), without = kind === 'picture' && agents !== undefined && !able.length;
-  const text = picked ? change : words, write = picked ? setChange : setWords, free = !busy && !without && !asking && !view.paused && (chosen || Boolean(offer)), ready = Boolean(text.trim()) && (sounds ? !busy : free);
+  const filesOnly = sounds && !view.robloxSounds;
+  const chooseSound = () => void creations.add({ kind: 'sound', ...(aim && { cardId: aim.cardId, needId: aim.needId }) });
+  const text = picked ? change : words, write = picked ? setChange : setWords, free = !busy && !without && !asking && !view.paused && (chosen || Boolean(offer)), ready = !filesOnly && Boolean(text.trim()) && (sounds ? !busy : free);
   /** With `finer` a rough model is worked out. What stands in the field goes along, but it need not say anything. */
   const draw = async (finer?: true) => {
     if (!(finer ? free : ready)) return;
@@ -169,25 +171,26 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
       {onOpenCard && <button type="button" className="text-button" onClick={() => onOpenCard((aim ?? placed)!.cardId)}>{t('Zur Karte')}</button>}
       <button type="button" className="icon-button" aria-label={t(aim ? 'Nicht mehr für diese Karte' : 'Schließen')} title={t(aim ? 'Nicht mehr für diese Karte' : 'Schließen')} onClick={() => { if (aim) aimCreation(undefined); else setPlaced(undefined); }}><X size={14} aria-hidden /></button></p>}
     <form className="ideas-ask creation-ask" onSubmit={event => { event.preventDefault(); void draw(); }}>
-      <div className="creation-words">
+      {!filesOnly && <div className="creation-words">
         {picked && <span className="creation-basis" key={picked.id}>{look(picked)}
           <button type="button" aria-label={t('Auswahl aufheben')} title={t('Auswahl aufheben')} disabled={asking} onClick={() => { setPicked(undefined); field.current?.focus(); }}><X size={12} aria-hidden /></button></span>}
         <textarea ref={field} rows={1} aria-label={question} maxLength={CREATION_WORDS} value={text} disabled={asking}
           placeholder={t(picked ? makes[madeKind(picked)].change : say.example)} onChange={event => write(event.target.value)}
           onKeyDown={event => { if (!sendsMessage(event)) return; event.preventDefault(); if (!event.repeat) void draw(); }} />
-      </div>
+      </div>}
       <div className="ideas-ask-tools">
         <span className="creation-kinds" role="radiogroup" aria-label={t('Was soll entstehen?')}>{creationKinds.map(each => { const Sign = kindIcons[each]; return <label key={each} title={t(kindNames[each])}>
           <input type="radio" name="creation-kind" aria-label={t(kindNames[each])} checked={kind === each} disabled={asking || Boolean(picked)} onChange={() => { setWanted(each); field.current?.focus(); }} /><Sign size={15} aria-hidden /><span>{t(kindNames[each])}</span></label>; })}</span>
         {!without && kind !== 'sound' && <ConversationAgentSetup scope={{ projectId: scope.projectId, role: ROLES[kind], ...(scope.team && { team: scope.team }) }} agents={able} popup disabled={busy || asking} onReadyChange={setChosen} onOffer={setOffer} onOpenAgents={onOpenAgents} />}
         {asking ? <button type="button" className="secondary-button" onClick={() => { wrote.current = false; void run({ action: 'cancel' }); }}>{t('Abbrechen')}</button>
+          : filesOnly ? view.may && !view.unsupported && <button type="button" className="primary-button" disabled={busy} onClick={chooseSound}>{t('Datei wählen')}</button>
           : <button type="submit" className="primary-button" disabled={!ready}>{t(picked ? 'Nachbessern' : say.start)}</button>}
       </div>
     </form>
-    {sounds && view.may && !view.unsupported && <form className="creation-link" onSubmit={event => { event.preventDefault(); void addSound(); }}>
+    {sounds && view.robloxSounds && view.may && !view.unsupported && <form className="creation-link" onSubmit={event => { event.preventDefault(); void addSound(); }}>
       <input ref={linkField} type="text" value={link} maxLength={500} aria-label={t('Link des Sounds')} placeholder={t('Gefunden? Link einfügen')} onChange={event => setLink(event.target.value)} />
       <button type="submit" className="secondary-button" disabled={busy || !link.trim()}>{t(aim ? 'An die Karte hängen' : 'In die Sammlung')}</button></form>}
-    {sounds ? <p className="creation-note">{t('Diese Sounds sind nur für Roblox-Spiele gedacht. Für alles andere nimm eine eigene Datei.')} {view.may && !view.unsupported && <button type="button" className="text-button" disabled={busy} onClick={() => void creations.add({ kind, ...(aim && { cardId: aim.cardId, needId: aim.needId }) })}>{t('Datei wählen')}</button>}</p>
+    {sounds ? view.robloxSounds && <p className="creation-note">{t('Diese Sounds sind nur für Roblox-Spiele gedacht. Für alles andere nimm eine eigene Datei.')} {view.may && !view.unsupported && <button type="button" className="text-button" disabled={busy} onClick={chooseSound}>{t('Datei wählen')}</button>}</p>
       : without ? <p className="creation-note">{t('Bilder malt Codex. Das ist in ChatGPT ab Plus enthalten, mit Claude Code geht es noch nicht.')} {onOpenAgents && <button type="button" className="text-button" onClick={onOpenAgents}>{t('Agenten öffnen')}</button>}</p>
       : kind === 'picture' && !asking && failure === undefined && (!made || madeKind(made) !== 'picture') && <p className="creation-note">{t('Ein Bild verbraucht dein Codex-Limit deutlich schneller als Text.')}</p>}
     {failure !== undefined && !asking && <p role="alert" className="inline-error">{t.message(failure)}</p>}
@@ -225,7 +228,7 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
     {missing.length > 0 && <section className="creation-missing" aria-label={t('Fehlt noch')}><h3>{t('Fehlt noch')}</h3>
       <ul>{(allNeeds ? missing : missing.slice(0, NEEDS_SHOWN)).map(need => { const Sign = kindIcons[need.kind], Maker = makers[need.kind], title = titles.get(need.cardId) ?? ''; return <li key={need.id} data-aimed={need.id === aim?.needId || undefined}>
         <button type="button" title={need.place && t('Platzhalter in {0}', need.place)} disabled={!onOpenCard} onClick={() => onOpenCard?.(need.cardId)}><Sign size={16} aria-hidden /><span><b>{need.name}</b><small>{title}</small></span></button>
-        {view.may && <button type="button" className="icon-button" disabled={asking} aria-label={t(says[need.kind].askFor, need.name)} title={t(says[need.kind].ask)} onClick={() => aimAt(need)}><Maker size={14} aria-hidden /></button>}
+        {view.may && (need.kind !== 'sound' || view.robloxSounds) && <button type="button" className="icon-button" disabled={asking} aria-label={t(says[need.kind].askFor, need.name)} title={t(says[need.kind].ask)} onClick={() => aimAt(need)}><Maker size={14} aria-hidden /></button>}
         {view.may && need.kind !== 'map' && <button type="button" className="icon-button" disabled={busy} aria-label={t('Datei für „{0}“ wählen', need.name)} title={t('Datei wählen')} onClick={() => void creations.add({ kind: need.kind, cardId: need.cardId, needId: need.id })}><Upload size={14} aria-hidden /></button>}</li>; })}</ul>
       {missing.length > NEEDS_SHOWN && !allNeeds && <button type="button" className="text-button" onClick={() => setAllNeeds(true)}>{t('Alle {0} zeigen', missing.length)}</button>}
     </section>}

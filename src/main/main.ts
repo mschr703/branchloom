@@ -715,7 +715,11 @@ function installIpc(): void {
     if (!messageWaitsFor(db, session)) return;
     try { await askStudio(session.cardId); sendWaitingMessage(db, runner!, session); } catch { /* The person decides there. */ }
   };
+  const studioImportsChanged = () => {
+    if (window && !window.isDestroyed()) window.webContents.send('studio:imports-changed');
+  };
   const skillLibrary = new SkillService(db, teamRemoteClient, url => shell.openExternal(url));
+  skillLibrary.onCatalogChanged = studioImportsChanged;
   const extensions = new DeviceExtensions(db, () => [...withdrawnReleases, ...savedSkillCatalog(db.db).catalog.withdrawn.plugins],
     () => savedSkillCatalog(db.db).catalog.releases);
   const projectExtensions = new ProjectExtensions(db, teamRemoteClient, skillLibrary, extensions);
@@ -1895,6 +1899,7 @@ function installIpc(): void {
       .some(choice => choice.saved && choice.key.startsWith('file:') && choice.key === input.place?.key && choice.name === input.place.name))
       throw new Error('Wähle die offene Entwicklungskopie dieses Projekts in Roblox Studio aus.');
     setProjectStudio(db.db, input);
+    studioImportsChanged();
     // Whoever takes the game out again does not want to hear about it.
     if (!input.place) settleSetupHint(db.db, { projectId: input.projectId, kind: 'studio', how: 'dismissed' });
     setupChanged();
@@ -2540,7 +2545,7 @@ function installIpc(): void {
   bind('extensionCatalog', () => extensions.catalog());
   bind('changeExtension', (change: Parameters<StudioAPI['changeExtension']>[0]) => {
     const next = extensions.change(change);
-    if (change.id === 'studio-models') resultModels.clearStudio();
+    if (change.id === 'studio-models') { resultModels.clearStudio(); studioImportsChanged(); }
     return next;
   });
   bind('repositoryReport', (projectId: string) => extensions.report(projectId));
@@ -2792,7 +2797,7 @@ function installIpc(): void {
   const speech = startSpeech({ locked: () => tellWindow('studio:device-locked'), setup: setup => tellWindow('studio:speech-setup', setup) },
     testProfile ? join(app.getPath('userData'), 'speech-models') : undefined);
   app.once('will-quit', () => speech.dispose());
-  feedback = startFeedback({ store: db, remote: teamRemoteClient, studio: robloxStudio, speech, window: () => window, tell: tellWindow, boardChanged: projectId => queueEngine.onBoardChanged(projectId) });
+  feedback = startFeedback({ store: db, remote: teamRemoteClient, extensions, studio: robloxStudio, speech, window: () => window, tell: tellWindow, boardChanged: projectId => queueEngine.onBoardChanged(projectId) });
   bind('feedbackRound', (input: Parameters<StudioAPI['feedbackRound']>[0]) => feedback!.handle(input));
   bind('createFeedbackCards', (input: Parameters<StudioAPI['createFeedbackCards']>[0]) => feedback!.create(input));
   bind('feedbackPicture', (input: Parameters<StudioAPI['feedbackPicture']>[0]) => feedback!.picture(input));
@@ -2804,7 +2809,7 @@ function installIpc(): void {
   bind('projectGoals', (call: Parameters<StudioAPI['projectGoals']>[0]) => goals.handle(call));
   bind('cardQuestions', (call: Parameters<StudioAPI['cardQuestions']>[0]) => call.team ? handleTeamCardQuestions(db, teamCardQuestions, teamRemoteClient, { ...call, team: call.team }, undefined, scope => teamDecisionsFor(db.db, teamRemoteClient, scope)) : handleCardQuestions(db, call));
   sweepBlockFolders(db);
-  const blocks = new BlockDesk({ store: db, remote: teamRemoteClient, studio: robloxStudio, boardChanged: projectId => queueEngine.onBoardChanged(projectId),
+  const blocks = new BlockDesk({ store: db, remote: teamRemoteClient, extensions, studio: robloxStudio, boardChanged: projectId => queueEngine.onBoardChanged(projectId),
     checkout: async ({ projectId, team }) => (await agentSetup.localCheckout({ projectId, ...team })).checkoutPath,
     choose: async (kind, start) => {
       if (!window) throw new Error('Das Hauptfenster ist nicht verfügbar.');
@@ -2913,7 +2918,7 @@ function installIpc(): void {
   bind('projectStyle', (input: Parameters<StudioAPI['projectStyle']>[0]) => projectStyles.handle(input));
   bind('stylePicture', (input: Parameters<StudioAPI['stylePicture']>[0]) => projectStyles.picture(input));
   bind('cardStyle', (input: Parameters<StudioAPI['cardStyle']>[0]) => projectStyles.card(input));
-  const creations = new CreationService({ store: db, remote: teamRemoteClient, owner: projectId => teamLocalService!.hostedProjectOwner(projectId), raster: rasterIcon, browse: url => shell.openExternal(url), changed: projectId => queueEngine.onBoardChanged(projectId) });
+  const creations = new CreationService({ store: db, extensions, remote: teamRemoteClient, owner: projectId => teamLocalService!.hostedProjectOwner(projectId), raster: rasterIcon, browse: url => shell.openExternal(url), changed: projectId => queueEngine.onBoardChanged(projectId) });
   app.once('before-quit', () => creations.dispose());
   bind('creations', (input: Parameters<StudioAPI['creations']>[0]) => creations.handle(input));
   bind('cardCreations', (input: Parameters<StudioAPI['cardCreations']>[0]) => creations.card(input));

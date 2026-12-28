@@ -262,6 +262,25 @@ describe('installing', () => {
     }
   });
 
+  it('notifies open projects when a newer catalogue invalidates the Studio grant without an app update', async () => {
+    const { DeviceExtensions } = await import('../../src/main/extensions');
+    const { setProjectStudio } = await import('../../src/main/roblox-studio');
+    const f = setup(), changes = vi.fn();
+    const extensions = new DeviceExtensions(f.store, () => savedSkillCatalog(f.store.db).catalog.withdrawn.plugins, () => savedSkillCatalog(f.store.db).catalog.releases);
+    extensions.change({ id: 'studio-models', version: '1.0.0', action: 'install' });
+    setProjectStudio(f.store.db, { projectId: f.scope.projectId, shared: false, place: { key: 'demo', name: 'Garden' } });
+    expect(extensions.studioGame(f.scope)?.name).toBe('Garden');
+    f.service.onCatalogChanged = changes;
+    f.web.offer(catalogOf(6, [], { withdrawn: { skills: [], plugins: ['studio-models@1.0.0'] } }));
+    await f.service.daily();
+    expect(extensions.studioGame(f.scope)).toBeNull();
+    f.web.offer(catalogOf(5, []));
+    f.later(12 * 60_000);
+    await f.refresh();
+    expect(changes).toHaveBeenCalledOnce();
+    expect(extensions.studioGame(f.scope)).toBeNull();
+  });
+
   it('stops a skill the catalogue took back, on every device', async () => {
     const f = setup(), entry = f.web.entry('example/skills', 'skills/keyboard');
     f.web.offer(catalogOf(5, [entry]));

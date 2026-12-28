@@ -8,6 +8,7 @@ import { BlockDesk, blockNameFrom, type BlockDeskParts } from '../../src/main/bl
 import { buildingBlocks } from '../../src/main/building-blocks';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { removeFolder } from '../../src/main/remove-folder';
+import { DeviceExtensions } from '../../src/main/extensions';
 import { setProjectStudio } from '../../src/main/roblox-studio';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
@@ -33,7 +34,7 @@ function fixture() {
     columns: store.snapshot(projectId).columns.map(({ id, name, autoStart }) => ({ id, name, startsAgent: autoStart })),
     queueState: store.projectQueue(projectId).state,
   }));
-  const parts = { store, remote: { board, createCard: vi.fn(async () => ({ cardId: randomUUID() })) }, studio: { read: vi.fn(async (_id: string, work: (run: typeof game.run) => Promise<unknown>) => work(game.run)) },
+  const parts = { store, extensions: new DeviceExtensions(store), remote: { board, createCard: vi.fn(async () => ({ cardId: randomUUID() })) }, studio: { read: vi.fn(async (_id: string, work: (run: typeof game.run) => Promise<unknown>) => work(game.run)) },
     choose: vi.fn(async (): Promise<string[] | null> => null), checkout: vi.fn(async (): Promise<string | null> => other), boardChanged: vi.fn() };
   const desk = new BlockDesk(parts as unknown as BlockDeskParts);
   const open = async (cardId?: string) => (await desk.collect({ action: 'open', place: { projectId: project.id }, ...(cardId && { cardId }) }))!;
@@ -120,6 +121,12 @@ it('says when the work of a card is in the game', async () => {
   const f = fixture();
   expect(await f.open(f.card.id)).toMatchObject({ files: [], studio: null });
   setProjectStudio(f.store.db, { projectId: f.project.id, shared: false, place: { key: 'place:4711', name: 'Synthetic Garden' } });
+  const denied = await f.open(f.card.id);
+  expect(denied.studio).toBeNull();
+  expect(denied.inGame).toBeUndefined();
+  await expect(f.desk.collect({ action: 'studio', draftId: denied.id })).rejects.toThrow('Studio Models');
+  expect(f.parts.studio.read).not.toHaveBeenCalled();
+  f.parts.extensions.change({ id: 'studio-models', version: '1.0.0', action: 'install' });
   const draft = await f.open(f.card.id);
   expect(draft).toMatchObject({ files: [], studio: 'Synthetic Garden', inGame: true });
   f.game.game.selected = [{ parent: 'Workspace', object: { name: 'Door', className: 'Model', children: [{ name: 'Open', className: 'Script', source: 'print(1)' }] } }];
@@ -131,6 +138,9 @@ it('says when the work of a card is in the game', async () => {
   // Nothing selected is no reason to lose what is already there.
   f.game.game.selected = [];
   await expect(f.desk.collect({ action: 'studio', draftId: draft.id })).rejects.toThrow('ist nichts ausgewählt');
+  f.parts.extensions.change({ id: 'studio-models', version: '1.0.0', action: 'remove' });
+  expect(await f.desk.collect({ action: 'refresh', draftId: draft.id })).toMatchObject({ studio: null, files: again.files });
+  await expect(f.desk.collect({ action: 'studio', draftId: draft.id })).rejects.toThrow('Studio Models');
   expect(f.desk.save({ draftId: draft.id, name: 'Tor', about: '', paths: again.files.map(({ path }) => path) })).toMatchObject({ saved: { game: { model: true, objects: 1, roots: [{ path: 'Workspace/Gate' }] } } });
 });
 

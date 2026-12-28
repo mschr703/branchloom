@@ -25,7 +25,11 @@ export function useCreations(scope: CreationScope, host?: string) {
   useEffect(() => {
     live.current = true;
     if (makesCreations()) look();
-    return () => { live.current = false; };
+    const off = window.studio.onStudioImportsChanged?.(() => {
+      setView(current => current?.robloxSounds ? { ...current, robloxSounds: undefined } : current);
+      if (makesCreations()) look();
+    });
+    return () => { live.current = false; off?.(); };
   }, []);
   const news = scope.team?.workspaceId ?? host;
   useTeamProjectNews(news ?? '', scope.projectId, look, Boolean(news) && makesCreations());

@@ -5,12 +5,13 @@ import { FEEDBACK_PNG_BYTES, FEEDBACK_TEXT, FEEDBACK_TITLE, MAX_FEEDBACK_CARDS, 
 import { CARD_DETAILS_PROTECTED, checkedCardDetails } from '../shared/new-card';
 import { canAdvise } from './advice-call';
 import { cardPictureBytes, cardPictures, givePictures, removeCardPicture, sweepCardPictures, type GivenPicture } from './card-feedback';
+import { studioImport, type DeviceExtensions } from './extensions';
 import { askForCards, cloudBoard, ownBoard, sortedRound } from './feedback-cards';
 import { foundErrors, joinErrors, studioShot, withErrors, withoutErrors } from './feedback-errors';
 import { FeedbackRecorder, type RoundParts, type RoundWindows } from './feedback-recorder';
 import { FeedbackRounds, type SavedRound, type Shot } from './feedback-rounds';
 import { withModelCalls } from './model-calls';
-import { studioPlace, type RobloxStudio } from './roblox-studio';
+import type { RobloxStudio } from './roblox-studio';
 import type { StudioStore } from './store';
 import { readErrors } from './studio-errors';
 import { withheldCardDescription } from './team-card-brief';
@@ -20,6 +21,7 @@ import type { PlannerExecutor } from './workflow-planner';
 
 export interface FeedbackServiceParts {
   store: StudioStore;
+  extensions: Pick<DeviceExtensions, 'studioGame'>;
   remote: Pick<TeamRemoteClient, 'board' | 'teamIdeas' | 'createCard'>;
   studio: Pick<RobloxStudio, 'playTest'>;
   windows(recorder: () => FeedbackRecorder, rounds: FeedbackRounds): RoundWindows;
@@ -71,7 +73,7 @@ export class FeedbackService {
   view(input: FeedbackScope): FeedbackView {
     const scope = this.checked(input), saved = this.rounds.find(scope), live = this.recorder.current();
     const readers = this.parts.store.agents().filter(canAdvise).map(({ id, name, kind, model }) => ({ id, name, kind, model }));
-    const game = studioPlace(this.parts.store.db, scope.projectId)?.name;
+    const game = this.parts.extensions.studioGame(scope)?.name;
     const usual = this.parts.store.workflowAgentSettings().agentId, known = (id: string | null | undefined) => readers.some(reader => reader.id === id) ? id! : null;
     return { round: saved && this.shown(saved), elsewhere: live && !same(live.scope, scope) ? live.scope.projectId : null, readers,
       readerId: known(saved?.readerId) ?? known(usual) ?? readers[0]?.id ?? null, ...(game && { studio: game }) };
@@ -92,7 +94,10 @@ export class FeedbackService {
       const { voice, look, language, keys, readerId } = call;
       recorder.start(scope, { voice, look, language, keys: Array.isArray(keys) ? keys.slice(0, 2) : [], readerId });
     } else if (call.action === 'write') this.write(scope, call);
-    else if (call.action === 'errors') await this.collect(scope, call.language);
+    else if (call.action === 'errors') {
+      const notice = await this.collect(scope, call.language);
+      return { ...this.view(scope), ...(notice && { notice }) };
+    }
     else if (call.action === 'ask') {
       if (this.own(scope, call.roundId).plan?.written) throw new Error('Diese Feedback-Runde hat sich geändert.');
       void this.ask(call.roundId, call.readerId, call.language);
@@ -143,15 +148,19 @@ export class FeedbackService {
   }
 
   /** Errors of the test game become drafts. Only a click of the person gets here, because Studio takes a picture for it. */
-  private async collect(scope: FeedbackScope, language: string): Promise<void> {
+  private async collect(scope: FeedbackScope, language: string): Promise<FeedbackView['notice']> {
     const { store, studio, remote, changed } = this.parts, { rounds } = this, { projectId, team } = scope;
     this.resting(scope);
-    const test = await studio.playTest(projectId), errors = readErrors(test.output);
-    if (!errors.length) throw new Error(test.playing ? 'In Roblox Studio steht gerade kein Fehler.' : 'In Roblox Studio steht gerade kein Fehler. Starte dort das Testspiel und warte, bis er kommt.');
-    const board = team ? await remote.board({ workspaceId: team.workspaceId, projectId, cards: 'all' }) : store.snapshot(projectId);
+    const check = studioImport(this.parts.extensions, scope);
+    const test = await studio.playTest(projectId, check);
+    check();
+    const errors = readErrors(test.output);
+    if (!errors.length) return 'no-errors';
+    const board = team ? await remote.board({ ...team, projectId, cards: 'all' }) : store.snapshot(projectId);
+    check();
     // Meanwhile somebody may have gone on with the round.
     const round = this.resting(scope), fresh = errors.filter(({ key }) => !round?.errors?.known.includes(key));
-    if (!fresh.length) throw new Error('Seit dem letzten Mal ist kein Fehler dazugekommen.');
+    if (!fresh.length) return 'no-new-errors';
     const id = round?.id ?? rounds.begin(scope, { readerId: null, language }), shot = studioShot(test.picture);
     try {
       if (!round) rounds.end(id);
@@ -245,7 +254,7 @@ export class FeedbackService {
     try {
       for (const card of work.cards) {
         if (card.cardId) continue;
-        const { cardId } = await remote.createCard({ workspaceId, projectId, expectedMemberId: team!.expectedMemberId, columnId: work.columnId, title: card.draft.title, mutationId: card.mutationId,
+        const { cardId } = await remote.createCard({ workspaceId, projectId, expectedMemberId: team!.expectedMemberId, columnId: work.columnId, title: card.draft.title, mutationId: card.mutationId, manualOnly: true,
           details: { description: card.draft.description, priority: 'none' } }, false);
         const place = { cardId, workspaceId };
         if (!cardPictures(store, place).length) givePictures(store, place, given(card.draft));

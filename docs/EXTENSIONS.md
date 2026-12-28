@@ -55,6 +55,14 @@ Vor einer Veröffentlichung übernimmt `node scripts/update-skill-catalog.mjs <l
 
 Plugins sind fest in der App eingebaut und haben feste Zugriffe. Fremde Plugins lassen sich nicht installieren.
 
+**Studio Models** zeigt Modelle in den Ergebnissen. Wenn du auf diesem Gerät auch [ein Spiel in Roblox Studio auswählst](ROBLOX_STUDIO.md#einrichten), stehen dir drei weitere Aktionen zur Verfügung.
+
+- In der [Feedback-Runde](FEEDBACK_ROUND.md) kannst du auf Klick die Konsole lesen und ein Bild aus dem laufenden Testspiel holen.
+- Beim Speichern eines [Bausteins](BUILDING_BLOCKS.md) kannst du die Auswahl aus dem Studio-Explorer übernehmen.
+- In [Erstellen](CREATIONS.md#einen-sound-bei-roblox-finden) und auf Karten kannst du nach Roblox-Sounds suchen und Links hinzufügen.
+
+Die Installation bei einem anderen Teammitglied genügt dafür nicht. Wenn du das Plugin ausschaltest oder entfernst, bleiben gespeicherte Inhalte und die Spielzuordnung erhalten. Die Aktionen verschwinden auch, wenn der Katalog die Version zurückzieht oder eine neue Freigabe verlangt. Die Rechte für Agentenläufe in Studio stellst du getrennt ein.
+
 **Für alle im Projekt** macht ein Plugin zur Pflicht. Trotzdem erlaubt es jeder auf seinem eigenen Gerät selbst. Wer das noch nicht getan hat, kann hier keine Agenten starten. Lesen, Karten bearbeiten und chatten geht weiter. Zur Wahl stehen **Zulassen und installieren** oder **Team verlassen**.
 
 Owner und Admins sehen beim Plugin, wer noch fehlt. Mit **Pflicht zurücknehmen** arbeiten alle sofort weiter. Den Owner selbst betrifft das nie. Verlangt ein Projekt eine neuere Version, müssen alle neu bestätigen.

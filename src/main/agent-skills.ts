@@ -38,7 +38,7 @@ export function savedSkillCatalog(db: Database.Database): Omit<CatalogView, 'fai
   const releases = approvedDescriptors(read.catalog.releases, builtInSkillCatalog.releases);
   return { catalog: { ...catalog, releases }, source: online ? 'online' : 'built-in', checkedAt };
 }
-export function rememberSkillCatalog(db: Database.Database, value: unknown, checkedAt: number): void {
+export function rememberSkillCatalog(db: Database.Database, value: unknown, checkedAt: number): boolean {
   const before = setting(db, CATALOG) as SavedCatalog | undefined, known = readSkillCatalog(before?.value)?.catalog.number ?? 0;
   const next = readSkillCatalog(value);
   // An older copy on the way must not bring back what was taken out.
@@ -48,6 +48,7 @@ export function rememberSkillCatalog(db: Database.Database, value: unknown, chec
     releases: approvedDescriptors(next.catalog.releases, savedSkillCatalog(db).catalog.releases),
   } : before?.value;
   save(db, CATALOG, { value: updated, checkedAt } satisfies SavedCatalog);
+  return !!fresh;
 }
 
 const ownKey = ({ projectId, team }: SkillScope) => `agent-skills/own/${JSON.stringify([projectId, team?.workspaceId, team?.expectedMemberId])}`;

@@ -64,7 +64,7 @@ export interface BlockPlace { projectId: string; team?: { workspaceId: string; e
 export type BlockDraftCall =
   /** `title` and `project` are what the screen shows. A team project only lies on its server, so this device does not know them itself. */
   | { action: 'open'; place?: BlockPlace; cardId?: string; title?: string; project?: string }
-  | { action: 'files' | 'folder' | 'studio' | 'close'; draftId: string };
+  | { action: 'files' | 'folder' | 'studio' | 'refresh' | 'close'; draftId: string };
 export interface SaveBlockInput { draftId: string; name: string; about: string; paths: string[]; /** The saved block this one takes the place of. */ replaces?: string }
 export type SaveBlockAnswer = { saved: BuildingBlock } | { taken: BuildingBlock };
 export type ChangeBlockInput = { action: 'rename'; id: string; name: string; about: string } | { action: 'delete'; id: string };

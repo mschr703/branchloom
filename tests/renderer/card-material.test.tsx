@@ -33,7 +33,7 @@ const cardCreations = vi.fn(async ({ cardId, change }: CardCreationsCall) => {
   if (change?.action === 'removeNeed') view.needs = view.needs.filter(({ id }) => id !== change.needId);
   if (change?.action === 'hangCreation') hang(change.creationId, cardId, change.on, change.needId);
   if (change?.action === 'passCreation') passes(change.creationId);
-  return structuredClone({ may: view.may, ...(view.checks?.may && { passes: true }), ...(unsupported && { unsupported }), items: view.collection.filter(({ cards }) => cards.includes(cardId)), needs: view.needs.filter(item => item.cardId === cardId), ...(needId && { needId }) });
+  return structuredClone({ may: view.may, robloxSounds: view.robloxSounds, ...(view.checks?.may && { passes: true }), ...(unsupported && { unsupported }), items: view.collection.filter(({ cards }) => cards.includes(cardId)), needs: view.needs.filter(item => item.cardId === cardId), ...(needId && { needId }) });
 });
 const creations = vi.fn(async (call: CreationCall) => {
   if (call.action !== 'read') fails();
@@ -55,7 +55,7 @@ const addCreationFile = vi.fn(async ({ cardId, needId, creationId }: AddCreation
 const creationContent = vi.fn(async (_: object) => bytes && { bytes, type: 'audio/ogg' });
 
 beforeEach(() => {
-  view = { projectId: 'p', may: true, paused: false, collection: [], rounds: [], needs: [] }; unsupported = false; refuse = undefined; picks = null; played = []; stopped = 0; bytes = new Uint8Array([1]);
+  view = { projectId: 'p', may: true, robloxSounds: true, paused: false, collection: [], rounds: [], needs: [] }; unsupported = false; refuse = undefined; picks = null; played = []; stopped = 0; bytes = new Uint8Array([1]);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', { cardCreations, creations, addCreationFile, creationContent, saveCreation: vi.fn(async () => ({ file: '/tmp/a' })), agents: async () => [{ id: 'a', kind: 'codex', enabled: true, name: 'Nora', args: [] }],
     conversationAgent: async () => ({ settings: { agentId: 'a' }, overrideId: 'a', workflowId: null }) });
@@ -358,6 +358,44 @@ it('looks for a sound at Roblox and brings it to the card by its address', async
   expect(rows()).toEqual(['ExplosionIst da und kommt beim nächsten Lauf ins Projekt']);
   await press('„Explosion“ bei Roblox anhören');
   expect(steps().at(-1)).toEqual({ projectId: 'p', action: 'openSound', creationId: 'r1' });
+});
+
+it('updates the visible sound controls when the local grant changes', async () => {
+  let refresh!: () => void;
+  window.studio.onStudioImportsChanged = handler => { refresh = handler; return () => undefined; };
+  await studio();
+  await choose('Sound');
+  expect(button('Bei Roblox suchen')).toBeDefined();
+  delete view.robloxSounds;
+  await act(async () => refresh());
+  expect(button('Bei Roblox suchen')).toBeUndefined();
+  expect(button('Datei wählen')).toBeDefined();
+  view.robloxSounds = true;
+  await act(async () => refresh());
+  expect(button('Bei Roblox suchen')).toBeDefined();
+});
+
+it('keeps local audio and saved links available without offering Roblox search or input', async () => {
+  delete view.robloxSounds;
+  view.needs.push(need('n1', { kind: 'sound', name: 'Wind' }));
+  view.collection.push(roblox('r1', 'River', { cards: ['c1'] }));
+  await card({ onCreate: vi.fn() });
+  expect(button('Suchen')).toBeUndefined();
+  expect(button('Datei wählen')).toBeDefined();
+  await press('Material hinzufügen');
+  await choose('Sound');
+  expect(button('Bei Roblox suchen')).toBeUndefined();
+  expect(named('Datei wählen')).toHaveLength(2);
+  await studio();
+  await choose('Sound');
+  expect(node.querySelector('.creation-link, .creation-ask textarea')).toBeNull();
+  expect(button('Bei Roblox suchen')).toBeUndefined();
+  expect(button('„Wind“ bei Roblox suchen')).toBeUndefined();
+  expect(node.textContent).not.toContain('nur für Roblox-Spiele');
+  await press('Datei wählen');
+  expect(addCreationFile).toHaveBeenLastCalledWith({ projectId: 'p', kind: 'sound' });
+  await press('„River“ bei Roblox anhören');
+  expect(creations).toHaveBeenLastCalledWith({ projectId: 'p', action: 'openSound', creationId: 'r1' });
 });
 
 it('takes a sound without a card, or a file instead', async () => {

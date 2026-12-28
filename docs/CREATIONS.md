@@ -76,7 +76,7 @@ Aktualisiert in einem Team zuerst den Teamdienst und die Apps aller Beteiligten.
 
 ## Einen Sound bei Roblox finden
 
-Der Creator Store von Roblox hat viele freie Geräusche und Musikstücke. Sie sind für Roblox-Spiele gedacht. Für alles andere nimm eine eigene Datei.
+Für die Suche im Creator Store und das Hinzufügen von Roblox-Links brauchst du auf diesem Gerät das aktive Plugin [Studio Models](EXTENSIONS.md#plugins) und [ein zugeordnetes Spiel](ROBLOX_STUDIO.md#einrichten). Eine eigene Audiodatei kannst du unabhängig davon wählen. Gespeicherte Roblox-Links kannst du auch nach dem Entfernen des Plugins öffnen.
 
 1. Wähle unter **Erstellen** die Art **Sound**, schreib zum Beispiel „Explosion“ und klicke auf **Bei Roblox suchen**. Dein Browser öffnet die Suche mit diesen Worten.
 2. Hör dir dort Sounds an und kopiere die Adresse von dem, der passt.

@@ -37,7 +37,14 @@ export function SaveBlock({ place, project, card, about = '', onSaved, onClose }
       opened = found.id;
       setDraft(found); setWords(old => ({ ...old, name: old.name || found.name }));
     }, reason => { if (live) setError(reason); });
-    return () => { live = false; if (opened) forget(opened); };
+    const off = window.studio.onStudioImportsChanged?.(() => {
+      if (!opened) return;
+      setDraft(current => current && { ...current, studio: null, inGame: undefined });
+      void window.studio.collectBlock({ action: 'refresh', draftId: opened }).then(next => {
+        if (live && next) setDraft(current => current && { ...current, studio: next.studio, inGame: next.inGame });
+      }, () => { /* Keep the draft and leave Studio hidden. */ });
+    });
+    return () => { live = false; off?.(); if (opened) forget(opened); };
   }, []);
   // The name is the only thing nobody can guess for sure.
   useEffect(() => { if (draft) nameField.current?.select(); }, [draft?.id]);
@@ -49,7 +56,7 @@ export function SaveBlock({ place, project, card, about = '', onSaved, onClose }
   const tooMuch = chosen.length > blockLimits.files || size > blockLimits.totalBytes;
   const say = (next: Partial<typeof words>) => { setWords(old => ({ ...old, ...next })); setTouched(true); setTaken(undefined); setError(undefined); };
 
-  async function add(action: Exclude<BlockDraftCall['action'], 'open' | 'close'>) {
+  async function add(action: Exclude<BlockDraftCall['action'], 'open' | 'close' | 'refresh'>) {
     if (busy || !draft) return;
     setBusy('read'); setError(undefined);
     try {

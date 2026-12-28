@@ -1,9 +1,20 @@
 import { approvedDescriptors, withdrawnReleases, type ExtensionChange, type ExtensionState, type ExtensionId,
   type RepositoryStats } from '../shared/extensions';
+import type { RoleScope } from '../shared/custom-roles';
+import { studioPlace } from './roblox-studio';
 import type { StudioStore } from './store';
 import { git } from './worktree-inspection';
 
 const key = (id: ExtensionId) => 'local.extension.' + id;
+
+/** Recheck before reading Studio and before keeping anything after an asynchronous step. */
+export function studioImport(extensions: Pick<DeviceExtensions, 'studioGame'> | undefined, scope: RoleScope) {
+  const game = extensions?.studioGame(scope);
+  if (!game) throw new Error('Aktiviere Studio Models unter Erweiterungen und wähle für dieses Projekt ein Spiel in Roblox Studio.');
+  return () => {
+    if (extensions?.studioGame(scope)?.key !== game.key) throw new Error('Die Studio-Freigabe oder das Spiel hat sich geändert. Öffne das Projekt erneut.');
+  };
+}
 
 /** Only audited local adapters can be activated. Changes need fresh permission. */
 export class DeviceExtensions {
@@ -28,6 +39,12 @@ export class DeviceExtensions {
 
   enabled(id: ExtensionId) {
     return this.catalog().some(item => item.id === id && item.enabled);
+  }
+
+  /** Shared suggestions and an old game choice cannot enable an import on this device. */
+  studioGame({ projectId, team }: RoleScope) {
+    const game = studioPlace(this.store.db, projectId, !!team);
+    return game && this.enabled('studio-models') ? game : null;
   }
 
   change(input: ExtensionChange) {

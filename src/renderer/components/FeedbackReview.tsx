@@ -11,6 +11,20 @@ export interface FeedbackEdits { of: string; drafts: EditedDraft[]; changed: boo
 export const planKey = (round: FeedbackRound): string => JSON.stringify([round.id, round.plan?.by, round.plan?.drafts]);
 export const freshEdits = (round: FeedbackRound): FeedbackEdits => ({ of: planKey(round), changed: false, drafts: (round.plan?.drafts ?? []).map(draft => ({ ...draft, on: true })) });
 
+export function StudioImport({ view: { studio, notice, round }, t, disabled, collecting, onErrors }: {
+  view: FeedbackView; t: FeedbackText; disabled: boolean; collecting: boolean; onErrors: () => void;
+}) {
+  if (!studio) return null;
+  return <section>
+    {!round?.studio?.only && <h3>Roblox Studio</h3>}
+    <p>{t('Auf Klick prüft Branchloom die Konsole von „{0}“. Läuft das Testspiel, wird auch ein Bild aufgenommen.', studio)}</p>
+    <button type="button" className={round ? 'text-button' : 'secondary-button small'} disabled={disabled} onClick={onErrors}>
+      {collecting ? t('Fehler werden geholt …') : t('Fehler und Bild aus Testspiel holen')}
+    </button>
+    {!collecting && notice && <p role="status">{notice === 'no-errors' ? t.message('In Roblox Studio steht gerade kein Fehler.') : t.message('Seit dem letzten Mal ist kein Fehler dazugekommen.')}</p>}
+  </section>;
+}
+
 export function FeedbackReview({ view, round, edits, onEdits, columns, columnId, onColumn, note, t, busy, error, collecting, create, ask, onErrors, onOpenCard, onContinue, onDiscard, onVoiceSettings }: {
   view: FeedbackView; round: FeedbackRound; edits: FeedbackEdits; onEdits: (edits: FeedbackEdits) => void;
   columns: readonly FeedbackColumn[]; columnId: string; onColumn: (id: string) => void; note?: string; t: FeedbackText; busy: boolean; error: string; /** Roblox Studio is being asked for its errors. */ collecting: boolean;
@@ -74,7 +88,7 @@ export function FeedbackReview({ view, round, edits, onEdits, columns, columnId,
           </div>
           {draft.pictures.length > 0 && <div className="feedback-pictures">{draft.pictures.map(shown => picture(shown, locked ? undefined : () => edit(draft.key, { pictures: draft.pictures.filter(other => other !== shown) })))}</div>}
         </li>; })}</ol> : !nothing && !openPieces.length && !openPictures.length && <p className="feedback-empty">{studio?.only ? t('Für diese Fehler gibt es schon Karten.') : t('Alles davon ist schon geplant oder war kein Wunsch.')}</p>)}
-      {plan && !asking && !!studio?.more && <p>{t('{0} weitere Fehler sind nicht dabei. Hole sie danach noch einmal.', studio.more)}</p>}
+      {view.studio && plan && !asking && !!studio?.more && <p>{t('{0} weitere Fehler sind nicht dabei. Hole sie danach noch einmal.', studio.more)}</p>}
 
       {plan && !asking && (openPieces.length > 0 || openPictures.length > 0) && <section aria-labelledby={id + 'open'}>
         <h3 id={id + 'open'}>{t('Noch ohne Karte')}</h3>
@@ -92,7 +106,7 @@ export function FeedbackReview({ view, round, edits, onEdits, columns, columnId,
       {plan && !asking && withheld.length > 0 && <section aria-labelledby={id + 'withheld'}><h3 id={id + 'withheld'}>{t('Nicht an den Agenten gegeben')}</h3><p>{t('Das sieht nach Zugangsdaten aus.')}</p>{said(withheld)}</section>}
       {folded(t('Alles, was du gesagt hast'), pieces.length, <ol className="feedback-transcript">{pieces.map(piece => <li key={piece.id}><time>{feedbackClock(piece.at)}</time><span>{piece.text ?? <em>{t('Nicht verstanden')}</em>}</span></li>)}</ol>)}
       {plan && plan.by !== null && !asking && !failure && !plan.created && <div>{again(t('Noch einmal lesen lassen'))}</div>}
-      {view.studio && plan && !asking && !plan.created && <div><button type="button" className="text-button" disabled={busy} onClick={onErrors}>{collecting ? t('Fehler werden geholt …') : t('Fehler aus dem Testspiel dazuholen')}</button></div>}
+      {plan && !asking && !plan.created && <StudioImport view={view} t={t} disabled={busy} collecting={collecting} onErrors={onErrors} />}
       {note && <p>{note}</p>}
     </div>
     <footer>

@@ -955,6 +955,11 @@ const studio: StudioAPI = {
   starterCards: (input) => invoke('starterCards', input),
   projectGoals: (call) => invoke('projectGoals', call),
   cardQuestions: (call) => invoke('cardQuestions', call),
+  onStudioImportsChanged: (callback) => {
+    const changed = () => callback();
+    ipcRenderer.on('studio:imports-changed', changed);
+    return () => { ipcRenderer.removeListener('studio:imports-changed', changed); };
+  },
   onFeedbackRound: (callback) => {
     const listener = () => callback();
     ipcRenderer.on('studio:feedback-round', listener);

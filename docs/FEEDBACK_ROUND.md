@@ -33,7 +33,7 @@ Klappt der Agent nicht, zum Beispiel am Nutzungslimit, bleibt die Runde liegen. 
 
 Lies die Texte, bevor du anlegst. Das Sprachmodell verhört sich, vor allem bei Namen. Der Agent gleicht solche Stellen mit den Bildern und dem Board ab, sicher ist das nicht.
 
-Testest du ein Spiel in Roblox Studio, kannst du in demselben Fenster auch [die Fehler aus dem Testspiel holen](ROBLOX_STUDIO.md#fehler-aus-dem-testspiel-als-karten), mit oder ohne Runde.
+Mit dem auf diesem Gerät aktiven Plugin **Studio Models** und einem zugeordneten Spiel siehst du hier **Roblox Studio**. Vor der Runde oder in der Durchsicht kannst du [Fehler und Bild aus dem Testspiel holen](ROBLOX_STUDIO.md#fehler-aus-dem-testspiel-als-karten). Das Öffnen des Fensters liest keine Konsole und nimmt kein Bild auf. Wenn du das Plugin entfernst, bleiben deine Entwürfe und Bilder erhalten.
 
 ## Was der Agent an der Karte bekommt
 

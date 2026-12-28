@@ -16,6 +16,8 @@ const uuid = (value: unknown) => typeof value === 'string' && /^[0-9a-f]{8}-(?:[
 const scopeKey = (scope: SkillScope | null) => scope && JSON.stringify([scope.projectId, scope.team?.workspaceId, scope.team?.expectedMemberId]) || '';
 
 export class SkillService {
+  /** A newer catalogue may invalidate local extension grants, even during the daily check. */
+  onCatalogChanged?: () => void;
   private readonly repositories: SkillRepositories;
   private readonly pending = new Map<string, Pending>();
   private refreshing: Promise<boolean> | null = null;
@@ -80,7 +82,7 @@ export class SkillService {
     }).then(value => {
       // A broken payload must not replace the last usable offline copy.
       if (value !== null && !readSkillCatalog(value)) { this.failedAt = this.now(); return false; }
-      rememberSkillCatalog(this.store.db, value, this.now());
+      if (rememberSkillCatalog(this.store.db, value, this.now())) this.onCatalogChanged?.();
       return true;
     }, () => { this.failedAt = this.now(); return false; }).finally(() => { this.refreshing = null; });
   }

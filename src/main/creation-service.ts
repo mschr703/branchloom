@@ -19,6 +19,7 @@ import { fileName, startCreations, type StartMaterial } from './creation-files';
 import { OwnFiles, readOwnFile, type OwnFile } from './creation-own-files';
 import { changeCreations, creationPictures, projectCreations } from './creations';
 import { checkedRules, designGuide } from './design-guide';
+import { studioImport, type DeviceExtensions } from './extensions';
 import { askForIcons, NO_DRAWING_AGENT } from './icon-proposal';
 import { clip } from './memory-passage';
 import { askForModels, NO_BUILD_AGENT } from './model-proposal';
@@ -35,6 +36,7 @@ import type { PlannerExecutor } from './workflow-planner';
 
 export interface CreationParts {
   store: StudioStore;
+  extensions?: Pick<DeviceExtensions, 'studioGame'>;
   remote: Pick<TeamRemoteClient, 'teamStyle' | 'teamCreations'>;
   /** Refuses a project of this device that belongs to another account. */
   owner(projectId: string): Promise<unknown>;
@@ -148,9 +150,13 @@ export class CreationService {
 
   private remember(scope: CreationScope, shared: Shared): Shared { this.known.set(keyOf(scope), shared); return shared; }
 
+  private sounds(scope: CreationScope) {
+    return this.parts.extensions?.studioGame(scope) ? { robloxSounds: true as const } : {};
+  }
+
   private view(scope: CreationScope, { name: _, rules: __, style: ___, ...shared }: Shared): CreationsView {
     const asking = this.asking.get(keyOf(scope)), failure = this.failures.get(keyOf(scope));
-    return { ...shared, rounds: this.desk.rounds(scope), ...(asking && { asking: { kind: asking.kind, wish: asking.wish, ...(asking.change && { change: asking.change }), ...(asking.finer && { finer: true as const }) } }), ...(failure && { failure }) };
+    return { ...shared, ...this.sounds(scope), rounds: this.desk.rounds(scope), ...(asking && { asking: { kind: asking.kind, wish: asking.wish, ...(asking.change && { change: asking.change }), ...(asking.finer && { finer: true as const }) } }), ...(failure && { failure }) };
   }
 
   /** A suggestion on this device, or something the project keeps. */
@@ -176,8 +182,10 @@ export class CreationService {
 
   async handle(call: CreationCall): Promise<CreationsView> {
     const scope = this.checked(call), key = keyOf(scope);
+    const check = call.action === 'searchSounds' || call.action === 'addSound' ? studioImport(this.parts.extensions, scope) : undefined;
     // The window looks every second while the agent draws. That needs nobody else.
     const shared = (['read', 'cancel', 'forget'].includes(call.action) && this.asking.has(key) && this.known.get(key)) || await this.shared(scope);
+    check?.();
     switch (call.action) {
       case 'read': return this.view(scope, shared);
       case 'cancel': this.asking.get(key)?.stop.abort(); this.asking.delete(key); return this.view(scope, shared);
@@ -271,7 +279,7 @@ export class CreationService {
       : asked.action === 'hangCreation' ? { action: asked.action, creationId: asked.creationId, cardId, on: asked.on, ...(asked.needId !== undefined && { needId: asked.needId }) }
         : asked.action === 'passCreation' ? { action: asked.action, creationId: asked.creationId }
         : asked.action === 'changeNeed' ? { action: asked.action, needId: asked.needId, wait: asked.wait } : { action: 'removeNeed' as const, needId: asked.needId };
-    const only = (collection: readonly Creation[], needs: readonly CardNeed[]) => ({ items: collection.flatMap(({ cards, mine: _, ...item }) => cards.includes(cardId) ? [item] : []), needs: needs.filter(need => need.cardId === cardId), ...(needId && { needId }) });
+    const only = (collection: readonly Creation[], needs: readonly CardNeed[]) => ({ ...this.sounds(scope), items: collection.flatMap(({ cards, mine: _, ...item }) => cards.includes(cardId) ? [item] : []), needs: needs.filter(need => need.cardId === cardId), ...(needId && { needId }) });
     if (!team) {
       await owner(projectId);
       if (change) this.changeHere(projectId, change);

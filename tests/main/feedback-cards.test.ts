@@ -29,7 +29,7 @@ function fixture({ claude = undefined as string | undefined } = {}) {
     cards: [{ id: '55555555-5555-4555-8555-555555555555', columnId: COLUMN, title: 'Musik leiser machen', priority: 'none' }], recentMemberRuns: [] })), teamIdeas: vi.fn(async () => undefined),
   createCard: vi.fn(async (input: typeof created[number]) => { created.push(input); return { cardId: `66666666-6666-4666-8666-${String(created.length).padStart(12, '0')}`, repeated: false }; }) };
   const readPng = vi.fn((_bytes: Buffer) => shot), prepare = vi.fn();
-  const service: FeedbackService = new FeedbackService({ store, remote: remote as unknown as FeedbackServiceParts['remote'], readPng,
+  const service: FeedbackService = new FeedbackService({ store, studio: { playTest: vi.fn() }, extensions: { studioGame: () => null }, remote: remote as unknown as FeedbackServiceParts['remote'], readPng,
     windows: () => ({ open: () => undefined, update: () => undefined, close: () => undefined, drawing: () => false, keepDrawing: async () => undefined, shoot: async () => shot, showPicture: () => undefined }),
     hear: async () => texts.shift() ?? '', prepare, keys: { register: () => true, unregister: () => undefined }, shrink: path => ({ bytes: readFileSync(path), type: 'png' }),
     changed: () => undefined, show: () => undefined, boardChanged: () => undefined, ...(!claude && { execute: async (call: PlannerInvocation) => {
@@ -89,7 +89,7 @@ describe('cards from a feedback round', () => {
     expect(f.service.picture({ roundId: round.id, pictureId: round.pictures[0]!.id })).toEqual(shot.bytes);
     expect(f.created).toEqual([]);
     const { cards } = await f.service.create({ ...f.cloud, roundId: round.id, columnId: COLUMN, drafts: round.plan!.drafts });
-    expect(f.created[0]!.details).toEqual({ description: call.text, priority: 'none' });
+    expect(f.created[0]).toMatchObject({ manualOnly: true, details: { description: call.text, priority: 'none' } });
     expect(f.created[0]).not.toHaveProperty('pictures');
     expect(cardPictures(f.store, { cardId: cards[0]!.cardId, workspaceId: TEAM })).toMatchObject([{ said: '' }]);
     expect(f.asked).toEqual([]);
@@ -224,6 +224,7 @@ describe('cards from a feedback round in a cloud project', () => {
     expect(f.view(f.cloud).plan!.created).toHaveLength(1);
     const again = await f.service.create(input);
     expect(again.cards).toHaveLength(2); expect(again.failure).toBeUndefined();
+    expect(f.remote.createCard.mock.calls.every(([call]) => call.manualOnly === true)).toBe(true);
     const sent = f.remote.createCard.mock.calls.map(([{ title, mutationId }]) => [title, mutationId]);
     expect(sent.map(([title]) => title)).toEqual(['Theke größer machen', 'Boden heller', 'Boden heller']);
     expect(sent[1]![1]).toBe(sent[2]![1]);

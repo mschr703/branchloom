@@ -12,7 +12,7 @@ import { useShortcuts } from '../shortcuts';
 import { scopeKey, useFeedbackRound } from '../use-feedback-round';
 import { useModalDialog } from '../use-modal-dialog';
 import { voiceSettings } from '../voice-settings';
-import { FeedbackReview, freshEdits, planKey, type FeedbackColumn, type FeedbackEdits } from './FeedbackReview';
+import { FeedbackReview, StudioImport, freshEdits, planKey, type FeedbackColumn, type FeedbackEdits } from './FeedbackReview';
 import { SpeechModelOptions, useSpeechSetup } from './SpeechModelSettings';
 import { speechModelText } from './speech-model-language';
 import './feedback-round.css';
@@ -133,12 +133,16 @@ function FeedbackDialog({ scope, columns, view, send, t, clock, edits, onEdits, 
       const next = (await send({ action: 'errors', language: t.language })).round;
       // The new drafts come behind what the person already changed.
       if (next && edits) onEdits({ ...edits, of: planKey(next), drafts: [...edits.drafts, ...freshEdits(next).drafts.filter(({ key }) => !round?.plan?.drafts.some(draft => draft.key === key))] });
+    } catch (reason) {
+      // Keep the draft but drop an outdated game or notice after a failed import.
+      await send({ action: 'read' }).catch(() => undefined);
+      throw reason;
     } finally { setCollecting(false); }
   });
   const running = round && round.state !== 'ended' ? round : null, onlyErrors = !!round?.studio?.only;
   return <dialog ref={dialog} className="feedback-round" data-kind={round && !running ? 'review' : 'small'} aria-labelledby="feedback-round-heading" onCancel={event => { event.preventDefault(); onClose(); }}>
     <header>
-      <h2 id="feedback-round-heading">{onlyErrors ? t('Fehler aus dem Testspiel') : t('Feedback-Runde')}</h2>
+      <h2 id="feedback-round-heading">{onlyErrors && view.studio ? 'Roblox Studio' : t('Feedback-Runde')}</h2>
       {round && !onlyErrors && !round.plan?.written && <small>{running ? clock : feedbackClock(round.spokenMs)}{round.pictures.length ? ` · ${t('{0} {0|Bild|Bilder}', round.pictures.length)}` : ''}</small>}
       <button type="button" className="icon-button" aria-label={t('Schließen')} title={t('Schließen')} onClick={onClose}><X size={18} aria-hidden /></button>
     </header>
@@ -156,14 +160,6 @@ function FeedbackDialog({ scope, columns, view, send, t, clock, edits, onEdits, 
 }
 
 /** Only a click takes the picture, and the words beside it say so. */
-function StudioErrors({ game, t, disabled, collecting, onErrors }: { game: string; t: FeedbackText; disabled: boolean; collecting: boolean; onErrors: () => void }) {
-  return <section>
-    <h3>{t('Fehler aus dem Testspiel')}</h3>
-    <p>{t('Branchloom liest die Fehler aus „{0}“ und nimmt dabei ein Bild vom Testspiel auf.', game)}</p>
-    <button type="button" className="secondary-button small" disabled={disabled} onClick={onErrors}>{collecting ? t('Fehler werden geholt …') : t('Fehler und Bild holen')}</button>
-  </section>;
-}
-
 function Start({ view, board, team, photoKey, t, busy, error, collecting, onErrors, onStart, onVoiceSettings, onWrite, setup, speech }: {
   setup: ReturnType<typeof useSpeechSetup>; speech: boolean; onWrite: (text: string, picture: File | null) => void;
   view: FeedbackView; board: Board | null; team: boolean; photoKey: string | null; t: FeedbackText; busy: boolean; error: string; collecting: boolean; onErrors: () => void; onStart: (readerId: string | null) => void; onVoiceSettings: () => void;
@@ -207,7 +203,7 @@ function Start({ view, board, team, photoKey, t, busy, error, collecting, onErro
         <p className="feedback-lead">{setup ? t('Zum Diktieren brauchst du ein passendes Sprachmodell. Du kannst dein Feedback auch schreiben und ein Bild hinzufügen.') : speechModelText(t.language).unavailable}</p>
         {setup && <div className="speech-models"><SpeechModelOptions setup={setup} language={t.language} dictation={dictationLanguage()} /></div>}
       </>}
-      {view.studio && <StudioErrors game={view.studio} t={t} disabled={busy || denied} collecting={collecting} onErrors={onErrors} />}
+      <StudioImport view={view} t={t} disabled={busy || denied} collecting={collecting} onErrors={onErrors} />
       {error && <p className="feedback-note" role="alert">{error}</p>}
     </div>
     <footer>{!speech && !refused && <button type="button" className="text-button" disabled={busy} onClick={onVoiceSettings}>{t('Alle Sprachmodelle')}</button>}

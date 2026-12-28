@@ -83,6 +83,23 @@ describe('saving a building block', () => {
     expect(api.saveBuildingBlock).toHaveBeenLastCalledWith(expect.objectContaining({ replaces: 'b1' })); expect(onSaved).toHaveBeenCalledOnce();
   });
 
+  it('hides Studio after a grant change without losing the current selection', async () => {
+    let refresh!: () => void;
+    const listen = vi.fn((handler: () => void) => { refresh = handler; return () => undefined; });
+    window.studio = { ...api, onStudioImportsChanged: listen } as never;
+    draft = { ...draft, studio: 'Garden' };
+    await save();
+    await type('Name', 'Shop V2');
+    await press('Mitnehmen: readme.md');
+    expect(find('Auswahl aus Roblox Studio holen')).toBeDefined();
+    draft = { ...draft, studio: null };
+    await act(async () => refresh());
+    expect(find('Auswahl aus Roblox Studio holen')).toBeUndefined();
+    expect(find('Name').value).toBe('Shop V2');
+    expect(find('Mitnehmen: readme.md').checked).toBe(true);
+    expect(api.collectBlock).toHaveBeenLastCalledWith({ action: 'refresh', draftId: 'd1' });
+  });
+
   it('adds files and says why something did not work', async () => {
     draft = { ...draft, name: '', files: [], studio: 'Garden', inGame: true };
     await save();

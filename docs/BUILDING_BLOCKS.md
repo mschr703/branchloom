@@ -44,7 +44,7 @@ Auf einer Teamkarte gilt ein Baustein nur für Läufe auf deinem eigenen Gerät.
 
 ## Roblox
 
-Ist für das Projekt ein Spiel in [Roblox Studio](ROBLOX_STUDIO.md) gewählt, holt **Auswahl aus Roblox Studio holen** alles, was du dort im Explorer markiert hast. Jedes Skript wird eine Textdatei, dazu kommen eine Übersicht und die Objekte mit ihren Eigenschaften. Texte in Objekten und Attributen werden ebenfalls auf Zugangsdaten geprüft.
+Für **Auswahl aus Roblox Studio holen** brauchst du auf diesem Gerät das aktive Plugin [Studio Models](EXTENSIONS.md#plugins) und [ein zugeordnetes Spiel](ROBLOX_STUDIO.md#einrichten). Der Knopf übernimmt alles, was du dort im Explorer markiert hast. Jedes Skript wird eine Textdatei, dazu kommen eine Übersicht und die Objekte mit ihren Eigenschaften. Texte in Objekten und Attributen werden ebenfalls auf Zugangsdaten geprüft.
 
 Beim Einbauen legt der Agent die Objekte in einen Ordner in **ServerStorage**. Dort läuft noch nichts. Von da setzt er sie an ihren Platz. Gibt Studio die Objekte nicht heraus, enthält der Baustein die Skripte und die Übersicht, und der Agent baut den Rest danach neu.
 

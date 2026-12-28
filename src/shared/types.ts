@@ -1212,6 +1212,7 @@ export interface StudioAPI {
   saveBuildingBlock(input: import('./building-blocks').SaveBlockInput): Promise<import('./building-blocks').SaveBlockAnswer>;
   cardBlocks(input: import('./building-blocks').CardBlocksInput): Promise<import('./building-blocks').CardBlocks>;
   useBuildingBlock(input: import('./building-blocks').UseBlockInput): Promise<{ cardId: string }>;
+  onStudioImportsChanged(callback: () => void): () => void;
   onFeedbackRound(callback: () => void): () => void;
   speechSetup(): Promise<import('./speech-models').SpeechSetup>;
   loadSpeechModel(id: import('./speech-models').SpeechModelId): Promise<void>;

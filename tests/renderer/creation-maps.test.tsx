@@ -126,6 +126,7 @@ it('uses the right world from the history and attaches it to the original placeh
 });
 
 it('keeps the map target out of model and sound actions until the user returns to the world', async () => {
+  view.robloxSounds = true;
   view.rounds.push({ id: 'models', wish: 'Boot', icons: [{ id: 'boat', name: 'Boot', model }] },
     { id: 'maps', wish: 'Insel', icons: [{ id: 'port', name: 'Hafen', map: true, model }] });
   aimCreation({ ...card, kind: 'map', needId: island.id, name: island.name });

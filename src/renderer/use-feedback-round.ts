@@ -21,7 +21,8 @@ export function useFeedbackRound(scope: RoleScope | undefined): { view: Feedback
     if (!scope || typeof window.studio.onFeedbackRound !== 'function') return;
     const read = () => void send({ action: 'read' }).catch(() => { /* The button then offers a new round, and starting it says what is wrong. */ });
     read();
-    return window.studio.onFeedbackRound(read);
+    const offRound = window.studio.onFeedbackRound(read), offImports = window.studio.onStudioImportsChanged?.(read);
+    return () => { offRound(); offImports?.(); };
   }, [key, send]);
   return { view: seen?.key === key ? seen.view : null, send };
 }

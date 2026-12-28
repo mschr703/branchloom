@@ -23,12 +23,12 @@ Ist das Projekt erkennbar ein Roblox-Spiel und noch kein Spiel gewählt, [weist 
 
 ## Fehler aus dem Testspiel als Karten
 
-Du testest dein Spiel selbst und es kommt ein Fehler. Lass das Testspiel laufen, klicke in Branchloom oben auf das Symbol mit den Tonwellen und dann auf **Fehler und Bild holen**. Das geht, sobald für das Projekt [ein Spiel gewählt](#einrichten) ist.
+Aktiviere auf diesem Gerät unter [Erweiterungen](EXTENSIONS.md#plugins) das Plugin **Studio Models** und [wähle das Spiel für dieses Projekt](#einrichten). Klicke oben auf das Symbol mit den Tonwellen. Unter **Roblox Studio** kannst du **Fehler und Bild aus Testspiel holen** wählen. Erst dann fragt Branchloom die Konsole ab. Gibt es keine Fehler, siehst du einen Hinweis und es entsteht kein Entwurf.
 
 - **Ein Entwurf je Fehler.** Er nennt das Skript, die ganze Meldung und den Weg dorthin. Kam ein Fehler öfter, steht die Zahl dabei. Erst **Karten anlegen** legt etwas an, und kein Agent startet dadurch, außer du wählst selbst eine Spalte, die Agenten startet.
 - **Ein Bild vom Testspiel.** Es entsteht nur bei deinem Klick und zeigt das Spiel in diesem Moment, nicht im Moment des Fehlers. Du kannst es bei jedem Entwurf entfernen. Läuft das Testspiel nicht mehr, gibt es kein Bild.
 - **Keine zweite Karte.** Steht der Fehler schon in einer offenen Karte, zeigt Branchloom diese unter **Schon geplant**. Kommt er wieder, obwohl die Karte erledigt ist, gibt es einen neuen Entwurf. Auf einem Teamboard erkennt Branchloom vorhandene Karten nur am Titel.
-- **Zusammen mit einer [Feedback-Runde](FEEDBACK_ROUND.md).** In der Durchsicht holt **Fehler aus dem Testspiel dazuholen** die Fehler zu dem, was du gesagt hast.
+- **Zusammen mit einer [Feedback-Runde](FEEDBACK_ROUND.md).** In der Durchsicht kannst du mit derselben Aktion weitere Fehler zu dem holen, was du gesagt hast. Bereits gespeicherte Entwürfe und Bilder bleiben nach dem Entfernen von Studio Models verfügbar.
 
 Im Spiel ändert sich dabei nichts. Solange eine Karte in Studio arbeitet, geht es nicht, denn dann gehört das Testspiel ihrem Agenten. Startest du später einen Agenten an der Karte, bekommt er Meldung und Bild.
 

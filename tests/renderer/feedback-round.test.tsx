@@ -24,6 +24,7 @@ const own: RoleScope = { projectId: 'game' }, shared: RoleScope = { projectId: '
 let view: FeedbackView, tell: () => void, host: HTMLDivElement, root: ReturnType<typeof createRoot>, restore: Array<() => void>;
 const feedbackRound = vi.fn(async (_: FeedbackCall): Promise<FeedbackView> => view), createFeedbackCards = vi.fn(async (_: FeedbackCardsInput): Promise<FeedbackCardsResult> => ({ cards: [{ key: 'C1', cardId: 'k1', title: '' }] }));
 const speechSetup = vi.fn(), teamBoard = vi.fn(), teamWorkspace = vi.fn(), cardFeedback = vi.fn(), removeCardFeedbackPicture = vi.fn(), feedbackPicture = vi.fn();
+let tellImports: () => void;
 let tellSpeech: (setup: SpeechSetup) => void;
 const loadSpeechModel = vi.fn(async () => undefined);
 const onCreated = vi.fn(), onOpenCard = vi.fn(), onVoiceSettings = vi.fn(), confirm = vi.fn(() => true);
@@ -50,7 +51,7 @@ beforeEach(() => {
   teamWorkspace.mockResolvedValue({ member: { role: 'owner' }, projects: [{ id: 'game', canAcceptPlan: true, canStartAgent: true, archived: false }] });
   teamBoard.mockResolvedValue({ queueState: null, columns: [{ id: 'a', name: 'Agent', startsAgent: true }, { id: 'b', name: 'To Do', startsAgent: false }] });
   vi.stubGlobal('studio', { feedbackRound, createFeedbackCards, speechSetup, teamBoard, teamWorkspace, cardFeedback, removeCardFeedbackPicture, feedbackPicture,
-    loadSpeechModel, onSpeechSetup: (notify: typeof tellSpeech) => { tellSpeech = notify; return () => undefined; }, onFeedbackRound: (act: () => void) => { tell = act; return () => undefined; } });
+    loadSpeechModel, onStudioImportsChanged: (notify: () => void) => { tellImports = notify; return () => undefined; }, onSpeechSetup: (notify: typeof tellSpeech) => { tellSpeech = notify; return () => undefined; }, onFeedbackRound: (act: () => void) => { tell = act; return () => undefined; } });
   vi.stubGlobal('confirm', confirm);
   Object.assign(URL, { createObjectURL: () => 'blob:picture', revokeObjectURL: () => undefined });
   restore = (['showModal', 'close'] as const).map(method => {
@@ -362,12 +363,14 @@ describe('errors of the test game', () => {
   it('gets them on a click and says before that a picture is taken', async () => {
     view = { ...view, studio: 'Garden' };
     await show(); await open();
-    expect(dialog()!.textContent).toContain('Branchloom liest die Fehler aus „Garden“ und nimmt dabei ein Bild vom Testspiel auf.');
+    expect(dialog()!.querySelector('h3')!.textContent).toBe('Roblox Studio');
+    expect(dialog()!.textContent).toContain('Auf Klick prüft Branchloom die Konsole von „Garden“. Läuft das Testspiel, wird auch ein Bild aufgenommen.');
+    expect(feedbackRound.mock.calls.every(([call]) => call.action === 'read')).toBe(true);
     feedbackRound.mockImplementationOnce(async () => view = { ...view, round: errors() });
-    await click('Fehler und Bild holen');
+    await click('Fehler und Bild aus Testspiel holen');
     expect(feedbackRound).toHaveBeenLastCalledWith({ projectId: 'game', action: 'errors', language: 'de' });
     expect(titles()).toEqual(['Fehler in Ernte: Kein Korb da']);
-    expect(dialog()!.querySelector('h2')!.textContent).toBe('Fehler aus dem Testspiel');
+    expect(dialog()!.querySelector('h2')!.textContent).toBe('Roblox Studio');
     // Nobody spoke, so there is nothing to read again, no time and nothing to go on with.
     expect(dialog()!.textContent).not.toMatch(/Nach Zeit sortiert|0:00|nichts gesagt|Weiter aufnehmen/);
     await click('1 Karte anlegen');
@@ -376,27 +379,42 @@ describe('errors of the test game', () => {
 
   it('is not there without a game, and stays open with the reason when it fails', async () => {
     await show(); await open();
-    expect(find('Fehler und Bild holen')).toBeUndefined();
+    expect(find('Fehler und Bild aus Testspiel holen')).toBeUndefined();
     await changed({ ...view, studio: 'Garden' });
-    feedbackRound.mockRejectedValueOnce(new Error("Error invoking remote method 'feedbackRound': Error: In Roblox Studio steht gerade kein Fehler."));
-    await click('Fehler und Bild holen');
-    expect(host.querySelector('[role=alert]')!.textContent).toBe('In Roblox Studio steht gerade kein Fehler.');
+    feedbackRound.mockResolvedValueOnce({ ...view, notice: 'no-errors' });
+    await click('Fehler und Bild aus Testspiel holen');
+    expect(host.querySelector('[role=alert]')).toBeNull();
+    expect(host.querySelector('[role=status]')!.textContent).toBe('In Roblox Studio steht gerade kein Fehler.');
+    feedbackRound.mockRejectedValueOnce(new Error('Öffne „Garden“ in Roblox Studio und schalte dort die MCP-Verbindung ein.'));
+    await click('Fehler und Bild aus Testspiel holen');
+    expect(host.querySelector('[role=alert]')!.textContent).toContain('Öffne „Garden“');
+  });
+
+  it('keeps saved drafts in the team review after removal without inviting another import', async () => {
+    view = { ...view, studio: 'Garden', round: errors({ studio: { ...studio, more: 2 } }) };
+    await show(shared); await open();
+    await type(find<HTMLInputElement>('Titel'), 'Korb korrigieren');
+    view = { ...view, studio: undefined };
+    await act(async () => tellImports());
+    expect(dialog()!.textContent).not.toMatch(/Roblox Studio|Hole sie danach|aus Testspiel holen/);
+    expect(titles()).toEqual(['Korb korrigieren']);
+    expect(find('1 Karte anlegen')).toBeDefined();
   });
 
   it('knows of a game that was chosen in the settings since', async () => {
     await show();
     view = { ...view, studio: 'Garden' };
     await open();
-    expect(find('Fehler und Bild holen')).toBeDefined();
+    expect(find('Fehler und Bild aus Testspiel holen')).toBeDefined();
   });
 
   it('needs no speech model, but the right to create such cards', async () => {
     speechSetup.mockResolvedValue(models([])); view = { ...view, studio: 'Garden' };
     await show(); await open();
-    expect(find<HTMLButtonElement>('Fehler und Bild holen').disabled).toBe(false);
+    expect(find<HTMLButtonElement>('Fehler und Bild aus Testspiel holen').disabled).toBe(false);
     teamWorkspace.mockResolvedValue({ member: { role: 'member' }, projects: [{ id: 'game', canAcceptPlan: false, canStartAgent: true, archived: false }] });
     await show(shared);
-    expect(find<HTMLButtonElement>('Fehler und Bild holen').disabled).toBe(true);
+    expect(find<HTMLButtonElement>('Fehler und Bild aus Testspiel holen').disabled).toBe(true);
   });
 
   it('adds them to what was said and keeps the changes of the person', async () => {
@@ -404,14 +422,14 @@ describe('errors of the test game', () => {
     await show(); await open();
     await type(find<HTMLInputElement>('Titel'), 'Theke viel größer');
     feedbackRound.mockImplementationOnce(async () => view = { ...view, round: round({ studio: { ...studio, only: false }, plan: plan({ drafts: [...plan().drafts, card] }) }) });
-    await click('Fehler aus dem Testspiel dazuholen');
+    await click('Fehler und Bild aus Testspiel holen');
     expect(confirm).not.toHaveBeenCalled();
     expect(titles()).toEqual(['Theke viel größer', 'Knopf grün machen', 'Fehler in Ernte: Kein Korb da']);
     expect(dialog()!.querySelector('h2')!.textContent).toBe('Feedback-Runde');
   });
 
   it('says why there is no picture and what did not fit', async () => {
-    view = { ...view, round: errors({ pictures: [], studio: { ...studio, more: 4, noPicture: 'stopped' } }) };
+    view = { ...view, studio: 'Garden', round: errors({ pictures: [], studio: { ...studio, more: 4, noPicture: 'stopped' } }) };
     await show(); await open();
     expect(dialog()!.textContent).toContain('Ohne Bild, weil das Testspiel nicht mehr lief.');
     expect(dialog()!.textContent).toContain('4 weitere Fehler sind nicht dabei. Hole sie danach noch einmal.');

@@ -18,11 +18,12 @@ import { checkedCreations, type CreationKind, type CreationsView } from '../../s
 import { readIcon } from '../../src/shared/icon-svg';
 import { teamCardFixture } from './team-card-fixture';
 
+const extensions = { studioGame: () => ({ key: 'place:1', name: 'Garden' }) };
 const coin = readIcon('<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#e8b04a"/></svg>');
 function alone() {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-creation-checks-')), store = new StudioStore(join(root, 'studio.sqlite')), changed = vi.fn();
   onTestFinished(() => { store.close(); removeFolder(root); });
-  const projectId = store.createProject({ name: 'Beispielprojekt', path: root }).id, service = new CreationService({ store, remote: {} as never, owner: async () => null, raster: async () => Buffer.from('png'), changed });
+  const projectId = store.createProject({ name: 'Beispielprojekt', path: root }).id, service = new CreationService({ store, extensions, remote: {} as never, owner: async () => null, raster: async () => Buffer.from('png'), changed });
   const cardId = store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title: 'Tor bauen' }).id;
   return { store, projectId, cardId, service, changed, call: (input: object): Promise<CreationsView> => service.handle({ projectId, ...input } as never),
     start: (report: 'message' | null = 'message') => startCardCreations(store, { id: cardId, projectId }, 'codex', { report }) };
@@ -136,7 +137,7 @@ it('waits no longer once nobody checks that kind, and asks for another one after
 it('works the same on the device of a member', async () => {
   const f = await team(), root = mkdtempSync(join(tmpdir(), 'branchloom-creation-member-')), store = new StudioStore(join(root, 'studio.sqlite')), needId = randomUUID();
   onTestFinished(() => { store.close(); removeFolder(root); });
-  const member = (who: typeof f.editor) => { const service = new CreationService({ store, remote: f.client(who), owner: async () => null, raster: async () => Buffer.from('png') }), { projectId, workspaceId, expectedMemberId } = f.scopeOf(who), scope = { projectId, team: { workspaceId, expectedMemberId } };
+  const member = (who: typeof f.editor) => { const service = new CreationService({ store, extensions, remote: f.client(who), owner: async () => null, raster: async () => Buffer.from('png') }), { projectId, workspaceId, expectedMemberId } = f.scopeOf(who), scope = { projectId, team: { workspaceId, expectedMemberId } };
     return { service, scope, call: (input: object) => service.handle({ ...scope, ...input } as never) }; };
   const editor = member(f.editor), admin = member(f.admin);
   await f.rules(['sound'], [f.editor.member.id]);

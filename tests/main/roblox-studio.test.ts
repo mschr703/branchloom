@@ -385,6 +385,18 @@ it('reads what the test game wrote and how it looks, and changes nothing', async
     { name: 'screen_capture', arguments: { studio_id: 'studio-1', datamodel_type: 'Client', capture_id: expect.any(String) } }]);
 });
 
+it('stops before the console or the picture if the extension loses its grant', async () => {
+  const f = fixture([{ id: 'studio-1', name: 'Synthetic Garden', placeId: 4711, mode: 'Play' }]);
+  choose(f);
+  f.outside.change({ console: 'Testing' });
+  const denied = () => { throw new Error('revoked'); };
+  await expect(f.studio.playTest(f.project.id, denied)).rejects.toThrow('revoked');
+  expect(f.outside.calls()).toEqual([]);
+  let read = false;
+  await expect(f.studio.playTest(f.project.id, () => { if (read) denied(); read = true; })).rejects.toThrow('revoked');
+  expect(f.outside.calls()).toEqual(['get_console_output']);
+});
+
 it('takes no picture of a game that is only being built, and none does not hide the messages', async () => {
   const f = fixture();
   choose(f);

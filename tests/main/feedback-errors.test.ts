@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { cardPictures, startPictures } from '../../src/main/card-feedback';
+import { DeviceExtensions } from '../../src/main/extensions';
+import { descriptors, type ExtensionChange } from '../../src/shared/extensions';
 import { feedbackFolder, type Shot } from '../../src/main/feedback-rounds';
 import { FeedbackService, type FeedbackServiceParts } from '../../src/main/feedback-service';
 import { removeFolder } from '../../src/main/remove-folder';
@@ -25,6 +27,10 @@ function fixture(output = korb, more: Partial<PlayTest> = {}) {
   const agent = store.saveAgent({ name: 'Nora', kind: 'codex', command: process.execPath, args: [], model: null, enabled: true });
   const game = { key: 'place:4711', name: 'Synthetic Garden' }, texts: string[] = [], asked: PlannerInvocation[] = [];
   setProjectStudio(store.db, { projectId: project.id, shared: false, place: game }); setProjectStudio(store.db, { projectId: CLOUD, shared: true, place: game });
+  const catalog = { version: '1.0.0', withdrawn: [] as string[] };
+  const extensions = new DeviceExtensions(store, () => catalog.withdrawn, () => [{ ...descriptors[0], version: catalog.version }]);
+  const change = (action: ExtensionChange['action']) => extensions.change({ id: 'studio-models', version: catalog.version, action });
+  change('install');
   const test: PlayTest = { place: game.name, playing: true, output, picture, ...more };
   const board = { workspaceId: TEAM, projectId: CLOUD, projectName: 'Garden', observedAt: '2026-12-25T00:00:00.000Z', truncated: false, columns: [{ id: COLUMN, name: 'To Do' }, { id: 'done', name: 'Done' }], recentMemberRuns: [],
     cards: [] as object[] };
@@ -32,7 +38,7 @@ function fixture(output = korb, more: Partial<PlayTest> = {}) {
   const remote = { board: vi.fn(async () => board), teamIdeas: vi.fn(async () => undefined), createCard: vi.fn(async (_: Parameters<FeedbackServiceParts['remote']['createCard']>[0]) => ({ cardId: `66666666-6666-4666-8666-${String(++created).padStart(12, '0')}`, repeated: false })) };
   const playTest = vi.fn(async () => test);
   const open = () => {
-    const service = new FeedbackService({ store, remote: remote as unknown as FeedbackServiceParts['remote'], studio: { playTest }, readPng: () => shot,
+    const service = new FeedbackService({ store, extensions, remote: remote as unknown as FeedbackServiceParts['remote'], studio: { playTest }, readPng: () => shot,
       windows: () => ({ open: () => undefined, update: () => undefined, close: () => undefined, drawing: () => false, keepDrawing: async () => undefined, shoot: async () => shot, showPicture: () => undefined }),
       hear: async () => texts.shift() ?? '', prepare: () => undefined, keys: { register: () => true, unregister: () => undefined }, shrink: path => ({ bytes: readFileSync(path), type: 'png' }),
       changed: () => undefined, show: () => undefined, boardChanged: () => undefined, execute: async call => {
@@ -43,7 +49,7 @@ function fixture(output = korb, more: Partial<PlayTest> = {}) {
     return service;
   };
   const service = open(), own: FeedbackScope = { projectId: project.id }, cloud: FeedbackScope = { projectId: CLOUD, team: { workspaceId: TEAM, expectedMemberId: MEMBER } };
-  return { root, store, project, columns, todo, agent, test, board, remote, playTest, service, open, own, cloud, asked,
+  return { root, store, project, catalog, change, columns, todo, agent, test, board, remote, playTest, service, open, own, cloud, asked,
     files: () => { const folder = join(feedbackFolder(store.worktreeBase), 'rounds'); return existsSync(folder) ? readdirSync(folder) : []; },
     collect: async (scope = own) => (await service.handle({ ...scope, action: 'errors', language: 'de' })).round!,
     async talk(said: string, readerId: string | null) {
@@ -90,9 +96,11 @@ it('plans an error again that somebody had already fixed', async () => {
 
 it('says so when there is no error and leaves nothing behind', async () => {
   const f = fixture('Ernte beginnt');
-  await expect(f.collect()).rejects.toThrow('In Roblox Studio steht gerade kein Fehler.');
-  f.test.playing = false;
-  await expect(f.collect()).rejects.toThrow('In Roblox Studio steht gerade kein Fehler. Starte dort das Testspiel und warte, bis er kommt.');
+  for (const playing of [true, false]) {
+    f.test.playing = playing;
+    expect(await f.service.handle({ ...f.own, action: 'errors', language: 'de' })).toMatchObject({ notice: 'no-errors', round: null });
+    expect(f.service.view(f.own)).not.toHaveProperty('notice');
+  }
   expect(f.service.view(f.own).round).toBeNull(); expect(f.files()).toEqual([]);
 });
 
@@ -103,7 +111,7 @@ it('keeps the errors when there is no picture and says why', async () => {
 
 it('adds only new errors to those that wait already', async () => {
   const f = fixture(), first = await f.collect();
-  await expect(f.collect()).rejects.toThrow('Seit dem letzten Mal ist kein Fehler dazugekommen.');
+  expect(await f.service.handle({ ...f.own, action: 'errors', language: 'de' })).toMatchObject({ notice: 'no-new-errors' });
   expect(f.service.view(f.own).round).toEqual(first);
   f.test.output = `${korb}\n${beet}`;
   const { id, plan, pictures } = await f.collect();
@@ -145,6 +153,65 @@ it('is still there after the app was started again', async () => {
   expect(f.service.view(f.own).round).toBeNull(); expect(f.files()).toEqual([]);
 });
 
+it.each(['own', 'cloud'] as const)('checks the local extension and game again for each %s import, keeping saved drafts', async kind => {
+  const f = fixture(), scope = f[kind];
+  const unavailable = async () => {
+    const calls = f.playTest.mock.calls.length, boards = f.remote.board.mock.calls.length;
+    expect(f.service.view(scope)).not.toHaveProperty('studio');
+    await expect(f.collect(scope)).rejects.toThrow('Studio Models');
+    expect(f.playTest).toHaveBeenCalledTimes(calls);
+    expect(f.remote.board).toHaveBeenCalledTimes(boards);
+  };
+  f.change('remove');
+  await unavailable();
+  f.change('install');
+  expect(f.service.view(scope).studio).toBe('Synthetic Garden');
+  expect(f.playTest).not.toHaveBeenCalled();
+  f.change('disable');
+  await unavailable();
+  f.change('enable');
+  const saved = await f.collect(scope);
+  f.catalog.version = '1.1.0';
+  await unavailable();
+  f.change('install');
+  expect(f.service.view(scope).studio).toBe('Synthetic Garden');
+  f.catalog.withdrawn.push('studio-models@1.1.0');
+  await unavailable();
+  f.change('remove');
+  await unavailable();
+  const restarted = f.open();
+  expect(restarted.view(scope).round).toEqual(saved);
+  expect(Buffer.from(restarted.picture({ roundId: saved.id, pictureId: saved.pictures[0]!.id }))).toEqual(picture);
+  expect(f.remote.createCard).not.toHaveBeenCalled();
+});
+
+it('refuses a local game under a team scope and an unassigned project even on a direct call', async () => {
+  const f = fixture(), wrong = { ...f.cloud, projectId: f.own.projectId };
+  setProjectStudio(f.store.db, { projectId: f.cloud.projectId, shared: true, place: null });
+  for (const scope of [wrong, f.cloud]) {
+    expect(f.service.view(scope)).not.toHaveProperty('studio');
+    await expect(f.collect(scope)).rejects.toThrow('Studio Models');
+  }
+  expect(f.playTest).not.toHaveBeenCalled();
+  expect(f.remote.board).not.toHaveBeenCalled();
+});
+
+it('drops in-flight data if access is lost or the game changes before import', async () => {
+  const f = fixture();
+  f.playTest.mockImplementationOnce(async () => { f.change('disable'); return f.test; });
+  await expect(f.collect(f.cloud)).rejects.toThrow('geändert');
+  expect(f.remote.board).not.toHaveBeenCalled();
+  f.change('enable');
+  f.remote.board.mockImplementationOnce(async () => {
+    setProjectStudio(f.store.db, { projectId: f.cloud.projectId, shared: true, place: { key: 'other', name: 'Another game' } });
+    return f.board;
+  });
+  await expect(f.collect(f.cloud)).rejects.toThrow('geändert');
+  expect(f.remote.board).toHaveBeenCalledWith({ ...f.cloud.team, projectId: f.cloud.projectId, cards: 'all' });
+  expect(f.service.view(f.cloud).round).toBeNull();
+  expect(f.files()).toEqual([]);
+});
+
 it('offers it only where a game of Roblox Studio belongs to the project', async () => {
   const f = fixture();
   expect(f.service.view(f.own).studio).toBe('Synthetic Garden');
@@ -159,6 +226,8 @@ it('knows cards of a team by their title and keeps the picture on this device', 
   const round = await f.collect(f.cloud);
   expect(round.plan).toMatchObject({ planned: [{ id: '55555555-5555-4555-8555-555555555555', place: 'To Do' }], drafts: [{ title: "Fehler in Beete: attempt to index nil with 'Wasser'" }] });
   const { cards } = await f.service.create({ ...f.cloud, roundId: round.id, columnId: COLUMN, drafts: round.plan!.drafts });
-  expect(f.remote.createCard).toHaveBeenCalledOnce(); expect(JSON.stringify(f.remote.createCard.mock.calls)).not.toContain('PNG');
+  expect(f.remote.createCard).toHaveBeenCalledOnce();
+  expect(f.remote.createCard).toHaveBeenCalledWith(expect.objectContaining({ manualOnly: true }), false);
+  expect(JSON.stringify(f.remote.createCard.mock.calls)).not.toContain('PNG');
   expect(cardPictures(f.store, { cardId: cards[0]!.cardId, workspaceId: TEAM })).toHaveLength(1);
 });

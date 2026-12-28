@@ -10,7 +10,8 @@ import { blockFile, blockNamed, buildingBlock, buildingBlocks, cardBlocks, check
 import { finishedWork, type FinishedWork } from './finished-work';
 import { savedGame, takeGame, type DraftBytes } from './game-blocks';
 import { createManualTeamCard, requireManualColumn } from './manual-card-column';
-import { studioPlace, type RobloxStudio } from './roblox-studio';
+import type { RobloxStudio } from './roblox-studio';
+import { studioImport, type DeviceExtensions } from './extensions';
 import type { StudioStore } from './store';
 import { TeamAdoptions } from './team-adoptions';
 import type { TeamRemoteClient } from './team-remote-client';
@@ -20,6 +21,7 @@ export interface BlockDeskParts {
   store: StudioStore;
   remote: Pick<TeamRemoteClient, 'board' | 'createCard'>;
   studio: Pick<RobloxStudio, 'read'>;
+  extensions: Pick<DeviceExtensions, 'studioGame'>;
   /** Asks the person in the window of the operating system. Null when nothing was chosen. */
   choose(kind: 'files' | 'folder', start: string | null): Promise<string[] | null>;
   /** The folder of a team project on this device. */
@@ -77,9 +79,12 @@ export class BlockDesk {
     if (call?.action === 'open') return this.open(placeOf(call.place), call);
     if (call?.action === 'close') { if (this.draft?.id === call.draftId) this.draft = null; return null; }
     const draft = this.current(call?.draftId);
+    if (call.action === 'refresh') return this.shown(draft);
     if (call.action === 'studio') {
       if (!draft.place) throw new Error('Für dieses Projekt ist kein Spiel in Roblox Studio gewählt.');
-      const { files, game } = await this.parts.studio.read(draft.place.projectId, takeGame);
+      const check = studioImport(this.parts.extensions, draft.place);
+      const { files, game } = await this.parts.studio.read(draft.place.projectId, run => takeGame(code => { check(); return run(code); }));
+      check();
       this.current(draft.id);
       // A second look takes the place of the first one, because both would name the same objects.
       for (const [path, { source }] of draft.files) if (source === 'game') draft.files.delete(path);
@@ -101,7 +106,8 @@ export class BlockDesk {
 
   private shown({ id, name, about, from, files, game, inGame, more, place }: Draft): BlockDraft {
     const listed = [...files.values()].map(({ bytes, ...file }): BlockDraftFile => ({ ...file, size: bytes.length }));
-    return { id, name, about, from, game, files: listed, studio: place ? studioPlace(this.parts.store.db, place.projectId)?.name ?? null : null, ...(inGame && { inGame }), ...(more && { more }) };
+    const studio = place && this.parts.extensions.studioGame(place)?.name || null;
+    return { id, name, about, from, game, files: listed, studio, ...(studio && inGame && { inGame }), ...(more && { more }) };
   }
 
   private async open(place: BlockPlace | undefined, { cardId, title, project }: Extract<BlockDraftCall, { action: 'open' }>): Promise<BlockDraft> {
@@ -119,7 +125,7 @@ export class BlockDesk {
       draft.name = blockNameFrom(words(title));
       await this.takeAdopted(draft, { workspaceId: place.team.workspaceId, projectId: place.projectId }, cardId);
     }
-    if (cardId !== undefined && place && !draft.files.size && studioPlace(store.db, place.projectId)) draft.inGame = true;
+    if (cardId !== undefined && place && !draft.files.size) draft.inGame = true;
     return this.shown(draft);
   }
 

@@ -117,6 +117,8 @@ export interface FoundNeed { kind: CreationKind; name: string; place?: string }
 /** What the agent of a run got, as it was at the start. */
 export interface BuiltNeed { needId: string; creationId: string }
 export interface CreationsView {
+  /** Local game selection and extension grant, never a shared project setting. */
+  robloxSounds?: true;
   projectId: string;
   /** Whether this person can put something into the collection and hang it on cards. */
   may: boolean;
@@ -174,6 +176,7 @@ export type CardMaterialChange = { action: 'hangCreation'; creationId: string; o
   | Extract<NeedChange, { action: 'changeNeed' | 'removeNeed' }> | Extract<CheckChange, { action: 'passCreation' }> | CardCheckChange;
 export type CardCreationsCall = CreationScope & { cardId: string; change?: CardMaterialChange };
 export interface CardCreations {
+  robloxSounds?: true;
   /** Whether this person may change what the agent of this card gets. */
   may: boolean;
   /** Whether this person can say that something fits. */
