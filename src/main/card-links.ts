@@ -44,6 +44,8 @@ export function cardLinks(db: Database.Database, projectId: string, cardId: stri
   const groups = local ? countedLocally : counted;
   const links = { discussions: 0, drafts: 0, dependencies: 0, proofs: 0, other: false };
   for (const { name, where } of linkedTables(db)) {
+    // Sharing a project must not disclose a private appointment or lock a shared card on its behalf.
+    if (!local && name === 'local_calendar_events') continue;
     if (own.has(name) || nested.has(name)) continue;
     const kind = (Object.keys(groups) as Counted[]).find(key => groups[key].includes(name));
     if (kind) links[kind] += db.prepare(`SELECT count(*) FROM ${quoted(name)} WHERE ${where}`).pluck().get({ cardId }) as number;

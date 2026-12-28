@@ -162,6 +162,7 @@ import type { DeviceManagerService } from './device-manager';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
 import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarMutationResult, TeamCalendarScope,
   TeamCalendarSnapshot } from '../shared/team-calendar';
+import { validReminderLead } from '../shared/team-reminder-rules';
 import { PROJECT_PAUSE_MESSAGE } from './project-pause';
 import type { CardPriority } from '../shared/types';
 import { validCalendarDate } from '../shared/card-schedule';
@@ -548,6 +549,7 @@ function checkedCoordination(value: unknown, target: TeamCoordinationTarget): Te
 function checkedCalendarEvent(value: unknown, projectId: string): TeamCalendarEvent {
   const item = record(value);
   if (!item || !UUID.test(String(item.id)) || item.projectId !== projectId ||
+    (item.managerLeadMinutes !== undefined && !validReminderLead(item.managerLeadMinutes)) ||
     !['meeting', 'review'].includes(String(item.kind)) ||
     typeof item.title !== 'string' || !item.title || item.title.length > 160 ||
     typeof item.agenda !== 'string' || item.agenda.length > 4_000 ||
@@ -2245,20 +2247,30 @@ export class TeamRemoteClient {
       typeof value.observedAt !== 'string' || !Number.isFinite(Date.parse(value.observedAt)))
       throw new Error('Coordinator returned an invalid team calendar.');
     return { projectId: input.projectId, observedAt: value.observedAt,
+      ...(value.supportsManagerLead === true && { supportsManagerLead: true }),
       truncated: value.truncated, events: value.events.map((item) => checkedCalendarEvent(item, input.projectId)) };
   }
 
   async saveCalendarEvent(input: TeamCalendarScope & TeamCalendarMutationInput): Promise<TeamCalendarMutationResult> {
-    if (!UUID.test(input.mutationId)) throw new Error('Invalid team calendar event.');
+    if (!UUID.test(input.mutationId) || input.managerLeadMinutes != null && !validReminderLead(input.managerLeadMinutes))
+      throw new Error('Invalid team calendar event.');
     const value = record(await this.calendarRequest(input, {
       eventId: input.eventId, expectedRevision: input.expectedRevision, mutationId: input.mutationId,
-      kind: input.kind, title: input.title, startsAt: input.startsAt, endsAt: input.endsAt,
+      // Old servers require kind, so they cannot silently accept the save and drop an explicit reminder.
+      ...(input.managerLeadMinutes === undefined ? { kind: input.kind } :
+        { reminderKind: input.kind, managerLeadMinutes: input.managerLeadMinutes }),
+      title: input.title, startsAt: input.startsAt, endsAt: input.endsAt,
       timeZone: input.timeZone, agenda: input.agenda, participantIds: input.participantIds,
       cardId: input.cardId, cancelled: input.cancelled,
     }));
     if (!value || typeof value.repeated !== 'boolean')
       throw new Error('Coordinator returned an invalid team calendar result.');
-    return { event: checkedCalendarEvent(value.event, input.projectId), repeated: value.repeated };
+    const event = checkedCalendarEvent(value.event, input.projectId);
+    if (input.managerLeadMinutes !== undefined && ((event.managerLeadMinutes ?? null) !== input.managerLeadMinutes ||
+      event.kind !== input.kind || event.startsAt !== input.startsAt || event.endsAt !== input.endsAt ||
+      (input.eventId !== null && event.id !== input.eventId) || event.revision !== input.expectedRevision + 1 ||
+      Boolean(event.cancelledAt) !== input.cancelled)) throw Error('Coordinator returned an invalid team calendar result.');
+    return { event, repeated: value.repeated };
   }
 
   async memberRunEvents(input: { workspaceId: string; expectedMemberId?: string; projectId: string; afterSequence?: number;

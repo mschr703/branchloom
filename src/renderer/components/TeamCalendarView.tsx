@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { CalendarDays, ChevronLeft, ChevronRight, Clock3, Plus, RefreshCw, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, RefreshCw, X } from 'lucide-react';
+import { LEAD_MINUTES, type TeamReminderLeadMinutes } from '../../shared/team-reminder-rules';
+import { appointmentRange, CalendarTime, initialTime, localInput, localTimeInstants, MEETING_MS, savedTime, timeChange,
+  type TimeField, type TimePart } from './CalendarTime';
+import { useAppointmentText } from './appointment-language';
+import { notificationCopy } from './notification-language';
 import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarSnapshot } from '../../shared/team-calendar';
 import { calendarMonthDays, localDateKey } from '../calendar-model';
 import { teamCardCompletions, teamCardPlans, type TeamCalendarCard } from '../team-calendar-progress';
@@ -17,93 +22,25 @@ import './team-calendar-view.css';
 
 type Form = Omit<TeamCalendarMutationInput, 'eventId' | 'expectedRevision' | 'mutationId' | 'startsAt' | 'endsAt' | 'timeZone' | 'cancelled'> &
   { startLocal: string; endLocal: string; startInstant: string | null; endInstant: string | null };
-const MEETING_MS = 30 * 60_000;
-const wallTime = (value: string): number => Date.parse(value + ':00Z');
-const laterBy = (value: string, ms: number): string => new Date(wallTime(value) + ms).toISOString().slice(0, 16);
-/** Today starts with the next full hour, any other day at nine. */
-function firstSlot(day: string): string {
-  const now = new Date();
-  if (day !== localDateKey(now)) return day + 'T09:00';
-  now.setHours(now.getHours() + 1, 0, 0, 0);
-  return localInput(now.toISOString());
-}
 function emptyForm(day?: string): Form {
-  const startLocal = day ? firstSlot(day) : '';
-  return { kind: 'meeting', title: '', startLocal, endLocal: startLocal && laterBy(startLocal, MEETING_MS),
-    startInstant: null, endInstant: null, agenda: '', participantIds: [], cardId: null };
+  return { kind: 'meeting', title: '', ...initialTime(day), agenda: '', participantIds: [], cardId: null };
 }
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 const accessLost = (reason: unknown) => /access was revoked|not permitted|account changed|not saved on this device/i.test(messageOf(reason));
 type CalendarError = string | { key: 'staleLink' | 'reloadFailed' | 'required' | 'gap' | 'repeated' | 'order' | 'invalidParticipants' | 'eventChanged' };
 const STALE_FOCUS_ERROR = { key: 'staleLink' } as const;
-const localInput = (iso: string): string => {
-  const date = new Date(iso);
-  return `${localDateKey(date)}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-};
-
-// Local date and time fields have no offset. Enumerate the device zone's offsets around this
-// wall time, then retain only instants that actually render as the entered time.
-// A spring gap has zero matches; an autumn overlap has two.
-export function localTimeInstants(value: string): string[] {
-  const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
-  if (!parts) return [];
-  const [, yearText, monthText, dayText, hourText, minuteText] = parts;
-  const year = Number(yearText); const month = Number(monthText); const day = Number(dayText);
-  const hour = Number(hourText); const minute = Number(minuteText);
-  const naive = Date.UTC(year, month - 1, day, hour, minute);
-  const check = new Date(naive);
-  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 ||
-      check.getUTCDate() !== day || check.getUTCHours() !== hour || check.getUTCMinutes() !== minute) return [];
-  const offsets = new Set<number>();
-  for (let delta = -24 * 60; delta <= 24 * 60; delta += 30) {
-    offsets.add(new Date(naive + delta * 60_000).getTimezoneOffset());
-  }
-  return [...offsets].map((offset) => new Date(naive + offset * 60_000))
-    .filter((date) => localInput(date.toISOString()) === value)
-    .map((date) => date.toISOString()).sort();
-}
-
-function occurrenceLabel(iso: string, index: number, t: typeof calendarCopy.de): string {
-  const offset = -new Date(iso).getTimezoneOffset();
-  const sign = offset >= 0 ? '+' : '-';
-  const absolute = Math.abs(offset);
-  return `${index === 0 ? t.first : t.second} · UTC${sign}${String(Math.floor(absolute / 60)).padStart(2, '0')}:${String(absolute % 60).padStart(2, '0')}`;
-}
+export { localTimeInstants } from './CalendarTime';
 const fromEvent = (event: TeamCalendarEvent): Form => ({ kind: event.kind, title: event.title,
-  startLocal: localInput(event.startsAt), endLocal: localInput(event.endsAt), agenda: event.agenda,
-  startInstant: event.startsAt, endInstant: event.endsAt,
-  participantIds: event.participantIds, cardId: event.cardId });
+  ...savedTime(event), agenda: event.agenda,
+  participantIds: event.participantIds, cardId: event.cardId, managerLeadMinutes: event.managerLeadMinutes });
 const eventDay = (event: TeamCalendarEvent): string => localDateKey(new Date(event.startsAt));
 
 function proposedForm(proposal?: MeetingProposal): Form {
   if (!proposal) return emptyForm();
   const { original, title, kind, participantIds, cardId, startLocal, endLocal } = proposal;
   if (original && proposal.action === 'cancel') return fromEvent(original);
-  return { ...emptyForm(), title, kind, participantIds, cardId, startLocal, endLocal, agenda: original?.agenda ?? '' };
-}
-
-type TimeField = 'start' | 'end';
-type TimePart = 'date' | 'time';
-function CalendarTime({ label, value, instants, instant, onChange, onOccurrence }: {
-  label: string; value: string; instants: string[]; instant: string | null;
-  onChange: (part: TimePart, value: string) => void; onOccurrence: (value: string | null) => void;
-}) {
-  const language = useUiLanguage();
-  const t = calendarCopy[language];
-  const [day = '', time = ''] = value.split('T');
-  return <div className="calendar-time-row" role="group" aria-label={label}>
-    <span>{label}</span>
-    <label><CalendarDays size={16} aria-hidden="true" />
-      <input type="date" lang={language} aria-label={label + ' – ' + t.date} value={day} onChange={(event) => onChange('date', event.currentTarget.value)} />
-    </label>
-    <label><Clock3 size={16} aria-hidden="true" />
-      <input type="time" lang={language} aria-label={label + ' – ' + t.time} value={time} onChange={(event) => onChange('time', event.currentTarget.value)} />
-    </label>
-    {instants.length > 1 && <select aria-label={label + t.overlap} value={instant ?? ''} onChange={(event) => onOccurrence(event.currentTarget.value || null)}>
-      <option value="">{t.chooseHour}</option>{instants.map((iso, index) => <option key={iso} value={iso}>{occurrenceLabel(iso, index, t)}</option>)}
-    </select>}
-    {day && time && !instants.length && <small role="alert">{t.invalidTime}</small>}
-  </div>;
+  return { ...emptyForm(), title, kind, participantIds, cardId, startLocal, endLocal, agenda: original?.agenda ?? '',
+    managerLeadMinutes: original?.managerLeadMinutes };
 }
 
 function MemberName({ member, current }: { member: TeamProjectMember; current: boolean }) {
@@ -140,6 +77,10 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
   const language = useUiLanguage();
   const t = calendarCopy[language];
   const format = useMemo(() => calendarFormat(language), [language]);
+  const appointment = useAppointmentText();
+  const leadLabel = (minutes: number) => minutes === 0 ? notificationCopy[language].atStart :
+    new Intl.NumberFormat(format.locale, { style: 'unit', unitDisplay: 'long',
+      unit: minutes < 60 ? 'minute' : minutes === 60 ? 'hour' : 'day' }).format(minutes < 60 ? minutes : 1);
   const scope = useMemo(() => ({ workspaceId, projectId, expectedMemberId: currentMemberId }),
     [workspaceId, projectId, currentMemberId]);
   const [snapshot, setSnapshot] = useState<TeamCalendarSnapshot | null>(null);
@@ -312,17 +253,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     setError('');
   }
   function changeTime(field: TimeField, part: TimePart, value: string) {
-    change((current) => {
-      const [date = '', time = ''] = (field === 'start' ? current.startLocal : current.endLocal).split('T');
-      const local = part === 'date' ? value + 'T' + time : date + 'T' + value;
-      if (field === 'end') return { endLocal: local, endInstant: null };
-      // The end follows the start, also after a moment in which the start field was half empty.
-      const before = wallTime(current.startLocal), length = wallTime(current.endLocal) - before;
-      if (length > 0) duration.current = length;
-      const moved = Number.isNaN(wallTime(local)) || Number.isNaN(wallTime(current.endLocal)) ? {}
-        : { endLocal: laterBy(local, duration.current), endInstant: null };
-      return { startLocal: local, startInstant: null, ...moved };
-    });
+    change(current => timeChange(current, field, part, value, duration));
   }
   function reveal(title = false) {
     if (!open) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -347,6 +278,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     const initial = initialForm.current;
     return form.kind !== initial.kind || form.title !== initial.title || form.agenda !== initial.agenda || form.cardId !== initial.cardId ||
       form.startLocal !== initial.startLocal || form.endLocal !== initial.endLocal ||
+      (form.managerLeadMinutes ?? null) !== (initial.managerLeadMinutes ?? null) ||
       (startInstants.length > 1 && form.startInstant !== initial.startInstant) ||
       (endInstants.length > 1 && form.endInstant !== initial.endInstant) ||
       form.participantIds.length !== initial.participantIds.length || form.participantIds.some(id => !initial.participantIds.includes(id));
@@ -390,19 +322,15 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     if (!snapshot || !canManage || busy || stale || conflict || (cancelled && !editing) ||
       (proposal && (!!editing !== !!proposal.original || cancelled !== cancelOnly))) return;
     const epoch = editorEpoch.current;
-    if (!form.title.trim() || [form.startLocal, form.endLocal].some((value) => !value.split('T')[0] || !value.split('T')[1])) {
-      setError({ key: 'required' }); return;
+    if (!form.title.trim()) { setError({ key: 'required' }); return; }
+    const range = cancelled && editing ? { startsAt: editing.startsAt, endsAt: editing.endsAt, timeZone: editing.timeZone }
+      : appointmentRange(form, startInstants, endInstants, zone, editing);
+    if (typeof range === 'string') { setError({ key: range }); return; }
+    const lead = form.participantIds.length ? form.managerLeadMinutes ?? null : null;
+    const changeLead = !cancelled && lead !== (editing?.managerLeadMinutes ?? null);
+    if (changeLead && !snapshot.supportsManagerLead) {
+      setError(appointment('Aktualisiere den Teamserver für Erinnerungen mit eigenem Vorlauf.')); return;
     }
-    if (!startInstants.length || !endInstants.length) {
-      setError({ key: 'gap' }); return;
-    }
-    const startIso = startInstants.length === 1 ? startInstants[0] : form.startInstant;
-    const endIso = endInstants.length === 1 ? endInstants[0] : form.endInstant;
-    if (!startIso || !endIso || !startInstants.includes(startIso) || !endInstants.includes(endIso)) {
-      setError({ key: 'repeated' }); return;
-    }
-    const start = new Date(startIso); const end = new Date(endIso);
-    if (end <= start) { setError({ key: 'order' }); return; }
     setBusy(true); setError(''); setNotice('');
     try {
       mutationId.current ??= crypto.randomUUID();
@@ -411,9 +339,8 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
       const result = await window.studio.saveTeamCalendarEvent({ ...scope,
         eventId: editing?.id ?? null, expectedRevision: editing?.revision ?? 0,
         mutationId: mutationId.current, kind: source.kind, title: source.title,
-        startsAt: cancelOnly && editing ? editing.startsAt : start.toISOString(),
-        endsAt: cancelOnly && editing ? editing.endsAt : end.toISOString(),
-        timeZone: cancelOnly && editing ? editing.timeZone : zone,
+        ...(changeLead && { managerLeadMinutes: lead }),
+        ...range,
         agenda: source.agenda, participantIds: source.participantIds, cardId: source.cardId, cancelled });
       if (epoch !== editorEpoch.current) return;
       if (result.event.projectId !== projectId || (editing && result.event.id !== editing.id) ||
@@ -512,6 +439,16 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
           <small>{t.zone} · {zone}</small>
           <label>{t.agenda}<textarea value={form.agenda} maxLength={4_000} rows={3} onChange={(event) => change({ agenda: event.currentTarget.value })} /></label>
           <label>{t.card}<select value={form.cardId ?? ''} onChange={(event) => change({ cardId: event.currentTarget.value || null })}><option value="">{t.noCard}</option>{form.cardId && !cardNames.has(form.cardId) ? <option value={form.cardId}>{t.cardUnavailable}</option> : null}{cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label>
+          {snapshot.supportsManagerLead && <label>{appointment('Erinnerung durch den Teammanager')}
+            <select aria-label={appointment('Erinnerung durch den Teammanager')} disabled={!form.participantIds.length}
+              value={form.participantIds.length ? form.managerLeadMinutes ?? '' : ''}
+              onChange={event => change({ managerLeadMinutes: event.currentTarget.value === '' ? null :
+                Number(event.currentTarget.value) as TeamReminderLeadMinutes })}>
+              <option value="">{appointment('Persönlicher Vorlauf')}</option>
+              {LEAD_MINUTES.map(minutes => <option key={minutes} value={minutes}>{leadLabel(minutes)}</option>)}
+            </select>
+            <small>{appointment('Nur für eingeladene Personen. Abschaltung und Ruhezeiten gelten weiterhin.')}</small>
+          </label>}
           <fieldset className="team-calendar-participants"><legend>{t.people} · {form.participantIds.length} {t.selected}</legend>
             {!members ? <p>{t.membersLoading}</p> : !members.length ? <p>{t.noMembers}</p> : null}
             {members?.map((member) => <label key={member.id}>

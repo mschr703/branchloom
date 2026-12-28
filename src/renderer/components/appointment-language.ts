@@ -1,0 +1,35 @@
+import { phraseBook } from '../phrase-book';
+
+export const useAppointmentText = phraseBook({
+  'Privater Termin': ['Private event', 'Événement privé', '私人日程', 'Личное событие'],
+  'Nur auf diesem Gerät. Die Angaben bleiben außerhalb des Teams und von Google Kalender.': [
+    'Only on this device. Details stay out of the team and Google Calendar.',
+    'Sur cet appareil uniquement. Les détails restent privés, en dehors de l’équipe et de Google Agenda.',
+    '仅保存在此设备上，不会共享到团队或 Google 日历。',
+    'Сведения хранятся на этом устройстве. Команда и Google Календарь их не получают.'],
+  'Wähle einen Tag, um einen privaten Termin anzulegen.': [
+    'Pick a day to add a private event.', 'Choisissez un jour pour ajouter un événement privé.',
+    '选择一天来创建私人日程。', 'Выберите день, чтобы добавить личное событие.'],
+  'Ort oder Link': ['Location or link', 'Lieu ou lien', '地点或链接', 'Место или ссылка'],
+  'Ein Termin darf höchstens 24 Stunden dauern.': [
+    'An event can last up to 24 hours.', 'Un événement peut durer jusqu’à 24 heures.',
+    '日程最长可持续 24 小时。', 'Продолжительность события не должна превышать 24 часа.'],
+  'Es gibt bereits 500 private Termine. Sage zuerst einen davon ab.': [
+    'There are already 500 private events. Cancel one first.', 'Vous avez déjà 500 événements privés. Annulez-en un avant de continuer.',
+    '已有 500 个私人日程，请先取消其中一个。', 'Достигнут предел в 500 личных событий. Сначала отмените одно из них.'],
+  'Speichern fehlgeschlagen. Prüfe die Eingaben und versuche es erneut.': [
+    'Could not save. Check the details and try again.', 'Échec de l’enregistrement. Vérifiez les informations et réessayez.',
+    '无法保存。请检查内容并重试。', 'Не удалось сохранить. Проверьте данные и повторите попытку.'],
+  'Erinnerung durch den Teammanager': [
+    'Team manager reminder', 'Rappel du responsable d’équipe', '团队管理员提醒', 'Напоминание от менеджера команды'],
+  'Persönlicher Vorlauf': ['Personal lead time', 'Délai personnel', '个人提醒时间', 'Личные настройки времени'],
+  'Nur für eingeladene Personen. Abschaltung und Ruhezeiten gelten weiterhin.': [
+    'Invitees only. Turning off reminders and quiet hours still apply.',
+    'Uniquement pour les invités. La désactivation et les heures de silence restent en vigueur.',
+    '仅提醒受邀人员。个人关闭提醒和免打扰时段仍然有效。',
+    'Только для приглашённых. Учитываются отключение напоминаний и тихие часы.'],
+  'Aktualisiere den Teamserver für Erinnerungen mit eigenem Vorlauf.': [
+    'Update the team server to set a reminder time for this event.',
+    'Mettez à jour le serveur d’équipe pour définir un délai pour cet événement.',
+    '请更新团队服务器以设置此日程的提醒时间。', 'Обновите сервер команды, чтобы выбрать время напоминания для события.'],
+}).useText;

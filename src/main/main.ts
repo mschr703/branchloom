@@ -16,6 +16,7 @@ import { profileForDistribution, resolveCloudAccountOrigin } from './cloud-accou
 import { isTeamJoinLaunch, teamServiceOrigin } from './team-entry';
 import { requestedTestProfile, testProfileDirectory } from './test-profile';
 import { desktopCalendar } from './google-calendar-desktop';
+import { localCalendar } from './local-calendar';
 import { protectLocalProfile, pruneLocalBackups } from './local-profile-backup';
 import { showProfileRecovery } from './local-profile-recovery';
 import { isReminderCheck, type ReminderDesktop } from './background-reminder-desktop';
@@ -1077,6 +1078,7 @@ function installIpc(): void {
   bind('googleCalendarAvailable', () => googleCalendar.available);
   bind('googleCalendar', (input: Parameters<StudioAPI['googleCalendar']>[0]) =>
     cloudAccounts.changingSession && input?.action !== 'close' ? { ok: false, issue: 'busy' } : googleCalendar.run(input));
+  bind('localCalendar', (input: Parameters<StudioAPI['localCalendar']>[0]) => localCalendar(db, input));
   bind('teamCalendarEvents', (input: Parameters<StudioAPI['teamCalendarEvents']>[0]) =>
     teamRemoteClient.calendarEvents(input));
   bind('saveTeamCalendarEvent', async (input: Parameters<StudioAPI['saveTeamCalendarEvent']>[0]) => {

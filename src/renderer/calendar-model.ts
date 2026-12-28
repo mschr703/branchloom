@@ -2,6 +2,7 @@ import { agentCaption, type AgentCaption } from './agent-caption';
 import type { TeamMemberRunEvent } from '../main/team-workspace';
 import type { AgentPreset, Card, Session } from '../shared/types';
 import { validCalendarDate } from '../shared/card-schedule';
+import type { LocalCalendarEvent } from '../shared/local-calendar';
 
 type CalendarCard = Pick<Card, 'id' | 'title' | 'plannedDueDate' | 'completedAt'>;
 export interface CalendarCardEvent { id: string; cardId: string; title: string; date: string; kind: 'planned' | 'completed' }
@@ -11,7 +12,8 @@ export interface CalendarAgendaEvent {
   title: string;
   date: string;
   time: string | null;
-  kind: 'planned' | 'completed' | 'run-started' | 'run-ended';
+  kind: 'planned' | 'completed' | 'run-started' | 'run-ended' | 'event';
+  appointment?: LocalCalendarEvent;
   detail: string;
   agentCaption?: AgentCaption;
 }
@@ -46,6 +48,16 @@ function cardAgendaEvents(cards: CalendarCard[]): CalendarAgendaEvent[] {
 
 function agendaOrder(a: CalendarAgendaEvent, b: CalendarAgendaEvent) {
   return a.date.localeCompare(b.date) || (a.time ?? '').localeCompare(b.time ?? '') || a.title.localeCompare(b.title);
+}
+
+export function withLocalAppointments(entries: CalendarAgendaEvent[], events: LocalCalendarEvent[]) {
+  const privateRows = events.map((appointment): CalendarAgendaEvent => {
+    const at = new Date(appointment.startsAt);
+    return { id: appointment.id, title: appointment.title, date: localDateKey(at),
+      time: at.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), kind: 'event',
+      cardId: appointment.cardId, detail: appointment.location, appointment };
+  });
+  return [...entries, ...privateRows].sort(agendaOrder);
 }
 
 /** Reservations and requests to stop do not prove a start or a result. */

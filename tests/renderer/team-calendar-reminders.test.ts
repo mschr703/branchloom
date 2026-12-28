@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import type { TeamCalendarEvent } from '../../src/shared/team-calendar';
+import { managerReminderIds } from '../../src/renderer/team-manager-calendar';
 import { DEFAULT_TEAM_REMINDER_PREFERENCES, allTeamReminderMarks, clearTeamReminderState, dismissTeamReminder,
   dueTeamReminders, loadTeamReminderState, readTeamReminderPreferences, saveTeamReminderPreferences,
   snoozeTeamReminder, type TeamReminderScope } from '../../src/renderer/team-calendar-reminders';
@@ -20,6 +21,25 @@ const meeting = (patch: Partial<TeamCalendarEvent> = {}): TeamCalendarEvent => (
 });
 
 afterEach(() => window.localStorage.clear());
+
+it('uses the single shared event lead with personal opt-out, quiet hours and dismissal', () => {
+  const state = loadTeamReminderState(window.localStorage, scope, at('2026-12-05T07:00:00.000Z'));
+  const now = at('2026-12-05T09:05:00.000Z');
+  const event = meeting({ managerLeadMinutes: 60 });
+  expect(dueTeamReminders([meeting()], scope, noQuiet, state, now)).toEqual([]);
+  const due = dueTeamReminders([event], scope, noQuiet, state, now);
+  expect(due).toMatchObject([{ dueAt: '2026-12-05T09:00:00.000Z' }]);
+  saveTeamReminderPreferences(window.localStorage, noQuiet);
+  expect(managerReminderIds([event], scope, now)).toEqual([event.id]);
+  dismissTeamReminder(window.localStorage, scope, state, due[0]!.key);
+  expect(managerReminderIds([{ ...event, managerLeadMinutes: 30 }], scope, at('2026-12-05T09:45:00.000Z'))).toEqual([]);
+  expect(dueTeamReminders([event], scope, { ...noQuiet, enabled: false }, state, now)).toEqual([]);
+  const earlier = new Date(now.getTime() - 3_600_000), later = new Date(now.getTime() + 3_600_000);
+  const localClock = (date: Date) => String(date.getHours()).padStart(2, '0') + ':00';
+  expect(dueTeamReminders([event], scope, { ...noQuiet, quietStart: localClock(earlier), quietEnd: localClock(later) }, state, now)).toEqual([]);
+  expect(dueTeamReminders([event], scope, noQuiet, { ...state, dismissed: [due[0]!.key] }, now)).toEqual([]);
+  expect(dueTeamReminders([meeting({ managerLeadMinutes: 0 })], scope, noQuiet, state, at('2026-12-05T09:59:00.000Z'))).toEqual([]);
+});
 
 describe('team calendar reminder state', () => {
   it('validates local settings and keeps one activation baseline per workspace, project and member', () => {

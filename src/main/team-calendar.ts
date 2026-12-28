@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { StudioStore } from './store';
+import { validReminderLead } from '../shared/team-reminder-rules';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
 import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarMutationResult,
   TeamCalendarSnapshot } from '../shared/team-calendar';
@@ -7,7 +8,7 @@ import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarMutation
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type EventRow = { id: string; project_id: string; kind: TeamCalendarEvent['kind']; title: string;
   starts_at: string; ends_at: string; time_zone: string; agenda: string;
-  participant_ids_json: string; card_id: string | null; revision: number;
+  participant_ids_json: string; card_id: string | null; revision: number; manager_lead_minutes: number | null;
   cancelled_at: string | null; created_by: string; created_at: string; updated_at: string };
 
 function event(row: EventRow, activeParticipants?: Set<string>): TeamCalendarEvent {
@@ -15,6 +16,7 @@ function event(row: EventRow, activeParticipants?: Set<string>): TeamCalendarEve
   return { id: row.id, projectId: row.project_id, kind: row.kind, title: row.title,
     startsAt: row.starts_at, endsAt: row.ends_at, timeZone: row.time_zone, agenda: row.agenda,
     participantIds: activeParticipants ? ids.filter((id) => activeParticipants.has(id)) : ids,
+    ...(validReminderLead(row.manager_lead_minutes) && { managerLeadMinutes: row.manager_lead_minutes }),
     cardId: row.card_id, revision: row.revision, cancelledAt: row.cancelled_at,
     createdBy: row.created_by, createdAt: row.created_at, updatedAt: row.updated_at };
 }
@@ -29,7 +31,7 @@ export function listTeamCalendarEvents(store: StudioStore, input: { credential: 
     WHERE linked.project_id = ? AND member.revoked_at IS NULL`).all(input.projectId) as Array<{ id: string }>;
   const activeParticipants = new Set(memberRows.filter((member) =>
     teamMemberHasProjectCapability(store.db, member.id, input.projectId, 'read')).map((member) => member.id));
-  return { projectId: input.projectId, observedAt: new Date().toISOString(),
+  return { projectId: input.projectId, observedAt: new Date().toISOString(), supportsManagerLead: true,
     events: rows.slice(0, 500).map((row) => event(row, activeParticipants)), truncated: rows.length > 500 };
 }
 
@@ -40,12 +42,14 @@ function validated(input: TeamCalendarMutationInput): Omit<TeamCalendarMutationI
     (input.eventId === null ? input.expectedRevision !== 0 : input.expectedRevision < 1) ||
     typeof input.mutationId !== 'string' || !UUID.test(input.mutationId) ||
     !['meeting', 'review'].includes(input.kind) ||
+    (input.managerLeadMinutes != null && !validReminderLead(input.managerLeadMinutes)) ||
     typeof input.title !== 'string' || !input.title.trim() || input.title.trim().length > 160 ||
     /[\x00-\x1f\x7f]/.test(input.title) ||
     typeof input.agenda !== 'string' || input.agenda.length > 4_000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(input.agenda) ||
     typeof input.timeZone !== 'string' || input.timeZone.length > 80 ||
     typeof input.startsAt !== 'string' || typeof input.endsAt !== 'string' ||
     !Array.isArray(input.participantIds) || input.participantIds.length > 20 ||
+    (input.managerLeadMinutes != null && !input.participantIds.length) ||
     input.participantIds.some((id) => typeof id !== 'string' || !UUID.test(id)) ||
     new Set(input.participantIds).size !== input.participantIds.length ||
     (input.cardId !== null && (typeof input.cardId !== 'string' || !UUID.test(input.cardId))) ||
@@ -61,7 +65,8 @@ function validated(input: TeamCalendarMutationInput): Omit<TeamCalendarMutationI
     (input.eventId === null && input.cancelled)) throw new Error('Invalid team calendar event.');
   return { kind: input.kind, title: input.title.trim(), startsAt: input.startsAt,
     endsAt: input.endsAt, timeZone, agenda: input.agenda.trim(),
-    participantIds: [...input.participantIds].sort(), cardId: input.cardId, cancelled: input.cancelled };
+    participantIds: [...input.participantIds].sort(), cardId: input.cardId, cancelled: input.cancelled,
+    ...(input.managerLeadMinutes !== undefined && { managerLeadMinutes: input.managerLeadMinutes }) };
 }
 
 /** A mutation ID survives ambiguous network replies; a stale revision never overwrites another member. */
@@ -113,6 +118,8 @@ export function saveTeamCalendarEvent(store: StudioStore, input: { credential: s
       created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`)
       .run(id, actor.workspaceId, input.projectId, data.kind, data.title, data.startsAt, data.endsAt,
         data.timeZone, data.agenda, JSON.stringify(data.participantIds), data.cardId, revision, actor.id, now, now);
+    if (data.managerLeadMinutes !== undefined) store.db.prepare('UPDATE team_calendar_events SET manager_lead_minutes=? WHERE id=?')
+      .run(data.managerLeadMinutes, id);
     const saved = event(store.db.prepare('SELECT * FROM team_calendar_events WHERE id = ?').get(id) as EventRow);
     store.db.prepare(`INSERT INTO team_calendar_commands (workspace_id, mutation_id, actor_id, payload_hash,
       result_json) VALUES (?, ?, ?, ?, ?)`).run(actor.workspaceId, input.mutationId, actor.id, hash, JSON.stringify(saved));

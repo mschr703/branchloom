@@ -153,6 +153,7 @@ const studio: StudioAPI = {
   googleCalendarAvailable: () => invoke('googleCalendarAvailable'),
   googleCalendar: (input) => invoke('googleCalendar', input),
   teamCalendarEvents: (input) => invoke('teamCalendarEvents', input),
+  localCalendar: (input) => invoke('localCalendar', input),
   saveTeamCalendarEvent: (input) => invoke('saveTeamCalendarEvent', input),
   supportsDeviceManager: () => process.platform === 'win32',
   windowsBuild: () => process.platform === 'win32' ? Number(process.getSystemVersion().split('.')[2]) || null : null,

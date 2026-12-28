@@ -1278,7 +1278,7 @@ export function App() {
       </nav>}
       {selectedWorkspace && !calendarTasks ? collaboration('calendar')
         : shared ? <TeamProjectCalendarView {...shared} onOpenCard={openProjectCard} />
-        : localSnapshot && <ProjectCalendarView snapshot={localSnapshot} onOpenCard={openProjectCard} />}
+        : localSnapshot && <ProjectCalendarView snapshot={localSnapshot} onOpenCard={openProjectCard} registerLeaveGuard={register.calendar} />}
     </>,
   };
 

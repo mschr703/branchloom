@@ -35,24 +35,27 @@ it('keeps shared meetings across restart with guarded revisions and idempotent c
       createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'admin').secret, 'Admin');
     const editor = acceptTeamMemberInvite(store.db,
       createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor').secret, 'Editor');
-    const payload = sample([admin.member.id, editor.member.id], card.id);
+    const payload = { ...sample([admin.member.id, editor.member.id], card.id), managerLeadMinutes: 30 as const };
     const scope = { projectId: project.id, credential: owner.credential };
     const created = saveTeamCalendarEvent(store, { ...scope, ...payload });
     expect(created).toMatchObject({ repeated: false, event: { revision: 1,
       kind: 'meeting', cardId: card.id, participantIds: [admin.member.id, editor.member.id].sort() } });
     expect(saveTeamCalendarEvent(store, { ...scope, ...payload })).toEqual({ event: created.event, repeated: true });
+    expect(created.event.managerLeadMinutes).toBe(30);
+    expect(() => saveTeamCalendarEvent(store, { ...scope, ...payload, managerLeadMinutes: 5 })).toThrow(/mutation already used/);
     expect(() => saveTeamCalendarEvent(store, { ...scope, ...payload,
       title: 'Different command' })).toThrow(/mutation already used/);
     expect(() => saveTeamCalendarEvent(store, { projectId: project.id, credential: editor.credential,
       ...sample([]) })).toThrow(/not permitted/);
     expect(listTeamCalendarEvents(store, { projectId: project.id, credential: editor.credential }).events)
       .toEqual([created.event]);
-    const change = { ...payload, eventId: created.event.id, expectedRevision: 1,
+    const change = { ...payload, managerLeadMinutes: undefined, eventId: created.event.id, expectedRevision: 1,
       mutationId: randomUUID(), startsAt: '2026-12-10T10:00:00.000Z',
       endsAt: '2026-12-10T10:30:00.000Z', kind: 'review' as const };
     const updated = saveTeamCalendarEvent(store, { projectId: project.id,
       credential: admin.credential, ...change });
     expect(updated.event).toMatchObject({ revision: 2, kind: 'review', startsAt: change.startsAt });
+    expect(updated.event.managerLeadMinutes).toBe(30);
     expect(() => saveTeamCalendarEvent(store, { ...scope, ...change,
       mutationId: randomUUID() })).toThrow(/changed/);
     store.close(); store = new StudioStore(database);
@@ -91,6 +94,8 @@ it('rejects foreign cards, inaccessible participants, invalid times, and project
     expect(() => save({ ...sample([]), participantIds: [randomUUID()] })).toThrow(/participant/);
     expect(() => save({ ...sample([]), endsAt: '2026-12-10T08:00:00.000Z' })).toThrow(/Invalid/);
     expect(() => save({ ...sample([]), timeZone: 'Moon/Base' })).toThrow(/Invalid/);
+    expect(() => save({ ...sample([member.member.id]), managerLeadMinutes: 123 as 15 })).toThrow(/Invalid/);
+    expect(() => save({ ...sample([]), managerLeadMinutes: 0 })).toThrow(/Invalid/);
     expect(() => save({ ...sample([]), title: 'bad\u0000title' })).toThrow(/Invalid/);
     setTeamProjectAccess(store.db, owner.credential, project.id, member.member.id, 'none');
     expect(() => listTeamCalendarEvents(store, { projectId: project.id,
@@ -116,10 +121,17 @@ it('serves the same checked event to two clients and denies member writes over H
     const reader = client(viewer.credential, viewer.member.id);
     const scope = { workspaceId: owner.workspaceId, projectId: project.id, expectedMemberId: owner.owner.id };
     const readerScope = { ...scope, expectedMemberId: viewer.member.id };
-    const created = await admin.saveCalendarEvent({ ...scope, ...sample([viewer.member.id]) });
+    expect((await admin.calendarEvents(scope)).supportsManagerLead).toBe(true);
+    const created = await admin.saveCalendarEvent({ ...scope, ...sample([viewer.member.id]), managerLeadMinutes: 0 });
+    expect(created.event.managerLeadMinutes).toBe(0);
     expect(created.event.title).toBe('Review the prototype');
     expect((await reader.calendarEvents(readerScope)).events).toEqual([created.event]);
-    await expect(reader.saveCalendarEvent({ ...readerScope, ...sample([]) })).rejects.toThrow('not permitted');
+    await expect(reader.saveCalendarEvent({ ...readerScope, ...sample([viewer.member.id]), managerLeadMinutes: 60 }))
+      .rejects.toThrow('not permitted');
+    const cleared = await admin.saveCalendarEvent({ ...scope, ...sample([viewer.member.id]),
+      eventId: created.event.id, expectedRevision: 1, managerLeadMinutes: null });
+    expect(cleared.event.managerLeadMinutes).toBeUndefined();
+    expect((await reader.calendarEvents(readerScope)).events).toEqual([cleared.event]);
     const second = await admin.saveCalendarEvent({ ...scope, ...sample([]) });
     expect((await reader.calendarEvents(readerScope)).events).toHaveLength(2);
     expect(second.event.id).not.toBe(created.event.id);
@@ -175,6 +187,28 @@ it.each(['read', 'save'] as const)('pins a calendar %s before dispatch and rejec
     expect(init?.method).toBe('POST');
     expect(JSON.parse(String(init?.body))).toStrictEqual(command);
   }
+});
+
+it('does not silently write a reminder as a regular event to an older server or trust a changed reply', async () => {
+  const memberId = randomUUID(), workspaceId = randomUUID(), projectId = randomUUID();
+  const scope = { projectId, workspaceId, expectedMemberId: memberId };
+  const connection = { workspaceId, memberId, coordinatorUrl: 'https://test.invalid', credential: randomUUID() };
+  const get = async () => connection;
+  const request = vi.fn<typeof fetch>();
+  const client = new TeamRemoteClient({ get } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore, request);
+  const now = new Date().toISOString();
+  request.mockResolvedValueOnce(Response.json({ projectId, events: [], observedAt: now, truncated: false }));
+  expect((await client.calendarEvents(scope)).supportsManagerLead).toBeUndefined();
+  const payload = { ...sample([memberId]), managerLeadMinutes: 5 as const };
+  const event = { ...payload, id: randomUUID(), projectId, createdBy: memberId, revision: 1, cancelledAt: null, createdAt: now, updatedAt: now };
+  request.mockResolvedValueOnce(Response.json({ event: { ...event, managerLeadMinutes: 15 }, repeated: false }));
+  await expect(client.saveCalendarEvent({ ...scope, ...payload })).rejects.toThrow(/invalid/);
+  const body = JSON.parse(String(request.mock.calls[1]![1]?.body));
+  expect(body).toMatchObject({ reminderKind: 'meeting', managerLeadMinutes: 5 });
+  expect(body).not.toHaveProperty('kind');
+  request.mockResolvedValueOnce(Response.json({ projectId, events: [{ ...event, managerLeadMinutes: 999 }],
+    observedAt: now, truncated: false }));
+  await expect(client.calendarEvents(scope)).rejects.toThrow(/invalid/);
 });
 
 it('rejects events beyond the complete visible 500-event project calendar', () => {

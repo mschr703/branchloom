@@ -82,13 +82,13 @@ it('requires an explicit overlap choice and saves the selected UTC instants', as
 
 it('keeps the later occurrence when an existing overlap event is edited', async () => {
   process.env.TZ = 'Europe/Berlin';
-  const saved = { ...event, startsAt: '2026-10-25T01:15:00.000Z', endsAt: '2026-10-25T01:45:00.000Z' };
+  const saved = { ...event, startsAt: '2026-10-25T01:15:25.123Z', endsAt: '2026-10-25T01:45:40.456Z' };
   const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [saved] });
   await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage members={[]} cards={[]} onOpenCard={() => undefined}
     focusEvent={{ id: saved.id, startsAt: saved.startsAt, token: 3 }} />); });
   const startChoice = mount!.querySelector<HTMLSelectElement>('select[aria-label="Anfang bei doppelter Stunde"]');
-  expect(startChoice?.value).toBe(saved.startsAt);
+  expect(startChoice?.value).toBe('2026-10-25T01:15:00.000Z');
   expect(startChoice?.selectedOptions[0].textContent).toContain('Zweite Stunde');
   await act(async () => {
     const input = mount!.querySelector('input[maxlength="160"]') as HTMLInputElement;
@@ -114,6 +114,34 @@ function setup(canManage: boolean, source = snapshot) {
   mount = document.createElement('div'); document.body.append(mount); root = createRoot(mount);
   return { teamCalendarEvents, saveTeamCalendarEvent };
 }
+
+it('offers one manager reminder to the selected invitees and submits its exact lead with the existing save', async () => {
+  process.env.TZ = 'UTC';
+  const selected = { ...event, participantIds: [calendarProps.currentMemberId], timeZone: 'Europe/Berlin',
+    startsAt: event.startsAt.slice(0, 17) + '25.300Z', endsAt: event.startsAt.slice(0, 17) + '45.300Z' };
+  const { saveTeamCalendarEvent } = setup(true, { ...snapshot, supportsManagerLead: true, events: [selected] });
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
+    canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
+  await act(async () => { mount!.querySelector<HTMLButtonElement>('.calendar-day-entry.event')!.click(); });
+  const label = [...mount!.querySelectorAll('label')].find(item => item.textContent?.includes('Erinnerung durch den Teammanager'))!;
+  const select = label.querySelector('select')!;
+  expect(select.value).toBe('');
+  await act(async () => { select.value = '0'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await act(async () => { mount!.querySelector<HTMLButtonElement>('.team-calendar-actions .primary-button')!.click(); });
+  expect(saveTeamCalendarEvent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    eventId: selected.id, managerLeadMinutes: 0, participantIds: [calendarProps.currentMemberId],
+    startsAt: selected.startsAt, endsAt: selected.endsAt, timeZone: 'Europe/Berlin',
+  }));
+});
+
+it('keeps the existing event workflow for older servers without advertising an unsupported reminder', async () => {
+  setup(true);
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
+    canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
+  await openForm();
+  expect(mount?.textContent).not.toContain('Erinnerung durch den Teammanager');
+  expect(mount?.textContent).toContain('Termin anlegen');
+});
 
 it('shows a shared event read-only to a member and opens its agenda detail', async () => {
   setup(false);

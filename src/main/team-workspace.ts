@@ -458,6 +458,9 @@ export function installTeamWorkspaces(db: Database.Database): void {
     result_json TEXT NOT NULL,
     PRIMARY KEY (workspace_id, mutation_id)
   );`);
+  const calendarColumns = db.pragma('table_info(team_calendar_events)') as Array<{ name: string }>;
+  if (!calendarColumns.some(column => column.name === 'manager_lead_minutes'))
+    db.exec('ALTER TABLE team_calendar_events ADD COLUMN manager_lead_minutes INTEGER');
   const inviteColumns = db.pragma('table_info(team_member_invites)') as Array<{ name: string }>;
   if (!inviteColumns.some(column => column.name === 'accepted_name_hash'))
     db.exec('ALTER TABLE team_member_invites ADD COLUMN accepted_name_hash TEXT');

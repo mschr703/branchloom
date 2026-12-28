@@ -361,6 +361,7 @@ export interface StudioAPI {
   googleCalendarAvailable(): Promise<boolean>;
   googleCalendar(input: import('./google-calendar').GoogleCalendarRequest): Promise<import('./google-calendar').GoogleCalendarResult>;
   teamCalendarEvents(input: import('./team-calendar').TeamCalendarScope): Promise<import('./team-calendar').TeamCalendarSnapshot>;
+  localCalendar(input: import('./local-calendar').LocalCalendarRequest): Promise<import('./local-calendar').LocalCalendarSnapshot>;
   saveTeamCalendarEvent(input: import('./team-calendar').TeamCalendarScope &
     import('./team-calendar').TeamCalendarMutationInput): Promise<import('./team-calendar').TeamCalendarMutationResult>;
   teamManagerDeputy(input: import('./device-manager').DeviceManagerScope): Promise<import('./team-manager-deputy').DeviceDeputy>;

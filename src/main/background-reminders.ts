@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { DEFAULT_TEAM_REMINDER_PREFERENCES, canonicalInstant, checkedTeamReminderScope, cleanTeamReminderMarks,
   cleanTeamReminderPreferences, dueTeamReminders, teamReminderDeliveryAt, teamReminderKey, validTeamReminderKey,
-  type TeamReminderPreferences, type TeamReminderScope } from '../shared/team-reminder-rules';
+  validReminderLead, type TeamReminderPreferences, type TeamReminderScope } from '../shared/team-reminder-rules';
 import type { BackgroundReminderChoices, BackgroundReminderStatus, ReminderLanguage, TeamReminderTarget }
   from '../shared/background-reminders';
 import type { TeamCalendarEvent } from '../shared/team-calendar';
@@ -41,7 +41,7 @@ export interface BackgroundReminderDevice {
   wait?(ms: number): Promise<void>;
 }
 
-type PlannedEvent = Pick<TeamCalendarEvent, 'id' | 'startsAt' | 'endsAt'>;
+type PlannedEvent = Pick<TeamCalendarEvent, 'id' | 'startsAt' | 'endsAt' | 'managerLeadMinutes'>;
 interface PlannedScope extends TeamReminderScope { confirmedAt: string; events: PlannedEvent[] }
 interface SavedReminders {
   version: 1;
@@ -90,7 +90,8 @@ function clean(value: unknown): SavedReminders {
     scopes: list(saved.scopes).flatMap((row) => scoped(row, ({ workspaceId, projectId, memberId }) => {
       const confirmedAt = instant(row.confirmedAt);
       return confirmedAt === null ? null : { workspaceId, projectId, memberId, confirmedAt, events: list(row.events)
-        .map(({ id, startsAt, endsAt }) => ({ id, startsAt, endsAt }) as PlannedEvent)
+        .map(({ id, startsAt, endsAt, managerLeadMinutes }) => ({ id, startsAt, endsAt,
+          ...(validReminderLead(managerLeadMinutes) && { managerLeadMinutes }) }) as PlannedEvent)
         .filter((event) => validTeamReminderKey(teamReminderKey(event)) && canonicalInstant(event.endsAt)) };
     })),
     launches: list(saved.launches).flatMap((row) => scoped(row, ({ workspaceId, projectId, memberId }) =>
@@ -277,7 +278,8 @@ export class BackgroundReminders {
       const scope: PlannedScope = { ...account, projectId, confirmedAt: now.toISOString(),
         events: events.filter((event) => event.projectId === projectId && !event.cancelledAt &&
           event.participantIds.includes(account.memberId) && Date.parse(event.endsAt) > now.getTime())
-          .map(({ id, startsAt, endsAt }) => ({ id, startsAt, endsAt })) };
+          .map(({ id, startsAt, endsAt, managerLeadMinutes }) => ({ id, startsAt, endsAt,
+            ...(validReminderLead(managerLeadMinutes) && { managerLeadMinutes }) })) };
       if (previous) fresh.delete(previous);
       state.scopes = [...state.scopes.filter((item) => item !== previous), scope];
       fresh.set(scope, events);
@@ -311,7 +313,9 @@ export class BackgroundReminders {
     attempted: Set<string>, stopped: () => boolean, answered?: Map<PlannedScope, TeamCalendarEvent[]>): Promise<void> {
     while (attempted.size < MAX_TOASTS && !stopped()) {
       // Choices can change while a notification is shown. Evaluate the rest again each time.
-      const next = this.due(state, attempted).find(({ scope }) => fresh ? fresh.has(scope) : !answered?.has(scope));
+      // An organizer's reminder must still have a current invitation. Do not send it from an offline plan.
+      const next = this.due(state, attempted).find(({ scope, event }) => fresh ? fresh.has(scope)
+        : event.managerLeadMinutes === undefined && !answered?.has(scope));
       if (!next) return;
       const source = fresh?.get(next.scope)?.find((event) => event.id === next.event.id);
       attempted.add(next.delivery);
@@ -354,7 +358,7 @@ export class BackgroundReminders {
     const times = state.scopes.flatMap((scope) => scope.events.flatMap((event) => {
       const key = teamReminderKey(event);
       if (state.dismissed.includes(key) || state.delivered.includes(this.delivery(state, key))) return [];
-      const at = teamReminderDeliveryAt(event.startsAt, state.preferences, state.snoozed[key]).getTime();
+      const at = teamReminderDeliveryAt(event.startsAt, state.preferences, state.snoozed[key], event.managerLeadMinutes).getTime();
       return at > now.getTime() && at < Date.parse(event.endsAt) ? [Math.max(at, notBefore?.getTime() ?? 0)] : [];
     }));
     return [...new Set(times)].sort((left, right) => left - right).slice(0, MAX_TIMES).map((time) => new Date(time));

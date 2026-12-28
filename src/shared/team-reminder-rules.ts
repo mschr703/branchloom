@@ -2,11 +2,13 @@ import type { TeamCalendarEvent } from './team-calendar';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-const LEAD_MINUTES = [0, 5, 15, 30, 60, 1440] as const;
+export const LEAD_MINUTES = [0, 5, 15, 30, 60, 1440] as const;
 export const MAX_SAVED_REMINDERS = 500;
 const CATCH_UP_MS = 24 * 60 * 60 * 1000;
 
 export type TeamReminderLeadMinutes = typeof LEAD_MINUTES[number];
+export const validReminderLead = (value: unknown): value is TeamReminderLeadMinutes =>
+  LEAD_MINUTES.includes(value as TeamReminderLeadMinutes);
 export interface TeamReminderScope { workspaceId: string; projectId: string; memberId: string }
 export interface TeamReminderPreferences {
   enabled: boolean;
@@ -20,7 +22,7 @@ export interface TeamReminderState {
   snoozed: Record<string, string>;
 }
 /** The fields that decide whether a reminder is due. Titles and agendas are not needed. */
-export type TeamReminderEvent = Pick<TeamCalendarEvent, 'id' | 'projectId' | 'startsAt' | 'cancelledAt' | 'participantIds'>;
+export type TeamReminderEvent = Pick<TeamCalendarEvent, 'id' | 'projectId' | 'startsAt' | 'cancelledAt' | 'participantIds' | 'managerLeadMinutes'>;
 export interface DueTeamReminder<Event extends TeamReminderEvent = TeamCalendarEvent> {
   key: string;
   event: Event;
@@ -109,8 +111,9 @@ function quietUntil(due: Date, preferences: TeamReminderPreferences): Date {
 
 /** The first allowed moment for this reminder on this device, after lead time, snooze and quiet hours. */
 export function teamReminderDeliveryAt(startsAt: string, preferences: TeamReminderPreferences,
-  snoozedUntil?: string): Date {
-  const initialMs = new Date(startsAt).getTime() - preferences.leadMinutes * 60_000;
+  snoozedUntil?: string, managerLeadMinutes?: TeamReminderLeadMinutes): Date {
+  const lead = validReminderLead(managerLeadMinutes) ? managerLeadMinutes : preferences.leadMinutes;
+  const initialMs = new Date(startsAt).getTime() - lead * 60_000;
   return quietUntil(new Date(snoozedUntil && canonicalInstant(snoozedUntil)
     ? Math.max(initialMs, new Date(snoozedUntil).getTime()) : initialMs), preferences);
 }
@@ -140,7 +143,7 @@ export function dueTeamReminders<Event extends TeamReminderEvent>(events: Event[
     if (startsMs < baselineMs || currentMs >= startsMs + CATCH_UP_MS) continue;
     const key = teamReminderKey(event);
     if (dismissed.has(key)) continue;
-    const deliveryAt = teamReminderDeliveryAt(event.startsAt, selected, state.snoozed[key]);
+    const deliveryAt = teamReminderDeliveryAt(event.startsAt, selected, state.snoozed[key], event.managerLeadMinutes);
     if (currentMs < deliveryAt.getTime()) continue;
     due.push({ key, event, dueAt: deliveryAt.toISOString(), late: currentMs > startsMs });
   }

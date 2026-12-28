@@ -8,6 +8,33 @@
 .project-calendar-month { display: flex; flex-direction: column; min-width: 0; }
 .project-calendar-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 10px; }
 .project-calendar-header h2 { margin: 0; font-size: 20px; font-weight: 630; }
+.project-calendar-header .local-new { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; }
+.project-calendar-event.is-event .project-calendar-event-mark { background: var(--accent); }
+dialog.local-appointment {
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 18px 22px 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--text);
+  background: var(--surface);
+  font-size: 14px;
+  text-align: left;
+}
+.local-appointment::backdrop { background: rgb(21 20 18 / 39%); }
+.local-appointment .team-calendar-detail { padding: 0; border: 0; }
+.local-appointment .team-calendar-actions {
+  position: sticky; bottom: 0; padding-block: 12px; margin-top: 6px;
+  border-top: 1px solid var(--border); background: var(--surface);
+}
+.local-appointment :is(input,textarea,select,button):focus-visible {
+  outline: 2px solid var(--focus); outline-offset: 2px; scroll-margin-block: 8px 84px;
+}
+.local-appointment .team-calendar-detail > [role=alert] { color: var(--danger); }
 .project-calendar-month-controls { display: flex; align-items: center; gap: 8px; }
 .project-calendar-month-controls button:not(.text-button) { display: inline-grid; place-items: center; min-width: 34px; min-height: 34px; padding: 0 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; transition: none; }
 .project-calendar-month-controls button.icon-button { padding: 0; }
@@ -53,12 +80,17 @@
   .project-calendar-agenda { border-left: 0; padding: 0; }
 }
 @container project-calendar (max-width: 650px) {
+  .project-calendar-header .local-new { margin-left: 0; min-height: 44px; }
   .project-calendar-header { gap: 12px; margin-bottom: 12px; }
   .project-calendar-month-controls { flex-wrap: wrap; }
   .project-calendar-month-controls button, .project-calendar-agenda-scope button,
   .project-calendar-agenda-pages button, .project-calendar-event button { min-height: 44px; min-width: 44px; }
   .project-calendar-month-controls .text-button { flex-basis: 100%; }
   .project-calendar-legend { gap: 6px 12px; }
+}
+@media (max-width: 600px) {
+  dialog.local-appointment { padding-inline: 14px; }
+  .local-appointment .team-calendar-detail :is(input:not([type=checkbox]), select, button) { min-height: 44px; }
 }
 .project-calendar-legend .calendar-outcomes {
   display: inline-flex; gap: 6px; align-items: center; min-height: 28px; cursor: pointer; color: var(--text); font-size: 13px;

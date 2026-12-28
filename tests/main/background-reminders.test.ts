@@ -73,6 +73,41 @@ async function enabled(patch: Partial<TeamReminderPreferences> = {}) {
   return { world, start, check: () => start().check() };
 }
 
+it('schedules the event lead across restarts without a second toast, and waits for confirmation when offline', async () => {
+  const { world, check } = await enabled();
+  world.read = confirmed(meeting({ managerLeadMinutes: 60 }));
+  await check();
+  expect(world.scheduled).toEqual(['2026-12-22T09:00:00.000Z']);
+  expect(readFileSync(world.file, 'utf8')).not.toContain('Synthetic planning');
+  world.now = '2026-12-22T09:00:00.000Z';
+  world.read = { state: 'offline' };
+  await check();
+  expect(world.toasts).toEqual([]);
+  world.read = confirmed(meeting({ managerLeadMinutes: 30, revision: 2 }));
+  await check();
+  expect(world.scheduled).toEqual(['2026-12-22T09:30:00.000Z']);
+  world.now = '2026-12-22T09:30:00.000Z';
+  await check(); await check();
+  expect(world.toasts).toHaveLength(1);
+  world.read = confirmed(meeting({ managerLeadMinutes: 0, revision: 3 }));
+  world.now = '2026-12-22T10:00:00.000Z';
+  await check();
+  expect(world.toasts).toHaveLength(1);
+});
+
+it('withdraws a manager reminder when the appointment or attendee is removed', async () => {
+  for (const patch of [{ cancelledAt: '2026-12-22T08:30:00.000Z' }, { participantIds: [] }]) {
+    const { world, check } = await enabled();
+    world.read = confirmed(meeting({ managerLeadMinutes: 60 }));
+    await check();
+    world.now = '2026-12-22T09:00:00.000Z';
+    world.read = confirmed(meeting({ managerLeadMinutes: 60, revision: 2, ...patch }));
+    await check();
+    expect(world.scheduled).toEqual([]);
+    expect(world.toasts).toEqual([]);
+  }
+});
+
 describe('background reminders after Branchloom was closed', () => {
   it('stays off until the person turns it on and then schedules the next reminder', async () => {
     const { world, start } = device();

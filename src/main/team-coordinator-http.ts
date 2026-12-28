@@ -992,10 +992,14 @@ export class TeamCoordinatorHttp {
       }
       if (calendar && request.method === 'POST') {
         const value = await body(request, 24 * 1024);
+        const lead = value.managerLeadMinutes;
+        if (lead !== undefined ? value.kind !== undefined : value.reminderKind !== undefined)
+          throw Error('Invalid team calendar event.');
         return reply(response, 200, saveTeamCalendarEvent(this.store, {
           credential: actorCredential, projectId: calendar[1]!,
           eventId: value.eventId as string | null, expectedRevision: value.expectedRevision as number,
-          mutationId: value.mutationId as string, kind: value.kind as 'meeting' | 'review',
+          mutationId: value.mutationId as string, kind: (lead === undefined ? value.kind : value.reminderKind) as 'meeting' | 'review',
+          ...(lead !== undefined && { managerLeadMinutes: lead as import('../shared/team-calendar').TeamCalendarMutationInput['managerLeadMinutes'] }),
           title: value.title as string, startsAt: value.startsAt as string, endsAt: value.endsAt as string,
           timeZone: value.timeZone as string, agenda: value.agenda as string,
           participantIds: value.participantIds as string[], cardId: value.cardId as string | null,

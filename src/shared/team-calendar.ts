@@ -1,3 +1,5 @@
+import type { TeamReminderLeadMinutes } from './team-reminder-rules';
+
 /** Local request guard. It is not part of the calendar payload sent to the coordinator. */
 export interface TeamCalendarScope {
   workspaceId: string;
@@ -15,6 +17,7 @@ export interface TeamCalendarEvent {
   timeZone: string;
   agenda: string;
   participantIds: string[];
+  managerLeadMinutes?: TeamReminderLeadMinutes;
   cardId: string | null;
   revision: number;
   cancelledAt: string | null;
@@ -25,12 +28,15 @@ export interface TeamCalendarEvent {
 
 export interface TeamCalendarSnapshot {
   projectId: string;
+  supportsManagerLead?: true;
   observedAt: string;
   events: TeamCalendarEvent[];
   truncated: boolean;
 }
 
 export interface TeamCalendarMutationInput {
+  /** Omitted by older clients to keep the current setting. Null explicitly restores personal lead times. */
+  managerLeadMinutes?: TeamReminderLeadMinutes | null;
   eventId: string | null;
   expectedRevision: number;
   mutationId: string;
