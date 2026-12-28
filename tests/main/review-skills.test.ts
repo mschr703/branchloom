@@ -71,7 +71,11 @@ it('gives the criteria of an active design skill to Claude Code when it leads th
   await service.handle({ ...scope, action: 'activate', ticket: draft!.ticket, revision, selected: [0], confirmed: true });
   const ask = (expectedRevision: number) => discussDesign(store, { ...scope, workspaceId: null, expectedRevision, question: 'Welche Farben?', previewChanges: true,
     draft: { text: 'Klare Umrisse.', requestScreenshot: false } });
+  const role = { ...scope, role: 'design' as const };
+  await expect(conversationAgent(store, {} as never, role, claude.id, { model: '--invalid', effort: 'high' })).rejects.toThrow('Design-Skill');
+  await conversationAgent(store, {} as never, role, claude.id, { model: 'sonnet', effort: 'high' });
   expect(await ask(0)).toMatchObject({ suggestedText: 'Dunkle Schrift.', history: [{ reply: 'Mehr Kontrast.' }] });
+  expect(program.starts()[0]!.args).toEqual(expect.arrayContaining(['--model', 'sonnet', '--effort', 'high']));
   expect(program.starts()[0]!.stdin).toContain(reviewSkills(store, scope).active[0]!.criteria[0]);
   store.saveAgent({ ...claude, args: ['--extra'] });
   await expect(ask(1)).rejects.toThrow('Design-Skill');

@@ -146,6 +146,20 @@ it('tunes the current device workflow independently from the project ideas assig
   expect(saveWorkflowAgentSettings).toHaveBeenCalledTimes(1);
 });
 
+it('offers a reasoning level for the project design agent without changing the manager', async () => {
+  const { root, host, click, change, saveConversationAgent, saveWorkflowAgentSettings } = assignments();
+  await act(async () => root.render(<ConversationAssignments projectId="p" agents={profiles} />));
+  await click('[data-task="design"] .assignment-edit');
+  await change('three');
+  await act(async () => chooseEffort(effortSlider(host), 'high'));
+  await click('.assignment-form .secondary-button');
+  expect(saveConversationAgent).toHaveBeenCalledExactlyOnceWith({
+    scope: { projectId: 'p', role: 'design' }, agentId: 'three', model: null, effort: 'high',
+  });
+  expect(saveWorkflowAgentSettings).not.toHaveBeenCalled();
+  expect(host.querySelector('[data-task="workflows"] .assignment-target')!.textContent).toContain('old · Low');
+});
+
 it('keeps named project choices when changing the device default and restores inheritance explicitly', async () => {
   const { root, host, click, change, saveConversationAgent, saveWorkflowAgentSettings } = assignments();
   await act(async () => root.render(<ConversationAssignments projectId="p" agents={profiles} />));

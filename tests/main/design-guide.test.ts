@@ -57,6 +57,28 @@ it('keeps a local profile separate per project and role over restart and explici
   } finally { reopened.close(); }
 });
 
+it('remembers a project design model and level independently and sends them only to that conversation', async () => {
+  const { db, store, project, key, draft } = fixture();
+  const fallback = store.workflowAgentSettings();
+  const scope = { projectId: project.id, role: 'design' } as const;
+  const settings = { model: 'visual', effort: 'high' as const };
+  try {
+    await conversationAgent(store, {} as never, scope, fallback.agentId, settings);
+    await expect(conversationAgent(store, {} as never, scope, fallback.agentId, { effort: 'invalid' as never })).rejects.toThrow('Stufe');
+  } finally { store.db.close(); }
+  const reopened = new StudioStore(db);
+  try {
+    expect((await conversationAgent(reopened, {} as never, scope)).settings).toEqual({ agentId: fallback.agentId, ...settings });
+    expect((await conversationAgent(reopened, {} as never, { ...scope, role: 'ideas' })).settings).toEqual(fallback);
+    await discussDesign(reopened, { ...key, draft, question: 'Welche Richtung?' }, async call => {
+      expect(call.args).toEqual(expect.arrayContaining(['--model', 'visual', 'model_reasoning_effort="high"', 'read-only']));
+      expect(call.args).not.toContain('synthetic');
+      writeFileSync(call.outputPath, JSON.stringify({ reply: 'Ruhe.', rules: 'Große Formen.' }));
+    });
+    expect((await conversationAgent(reopened, {} as never, scope, null)).settings).toEqual(fallback);
+  } finally { reopened.db.close(); }
+});
+
 it('keeps bounded design dialogue separate from approvals and preserves it on restart', async () => {
   const { root, db, store, key, draft } = fixture();
   writeFileSync(join(root, 'README.md'), 'Warm light in the arcade');

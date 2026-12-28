@@ -16,7 +16,7 @@ export type ConversationChoice = {
   effort?: ColumnEffort | null;
 };
 /** These conversations pass their own model and reasoning level to the local launcher. */
-export const tunedRoles: readonly ConversationScope['role'][] = ['ideas', 'create', 'picture', 'build'];
+export const tunedRoles: readonly ConversationScope['role'][] = ['ideas', 'design', 'create', 'picture', 'build'];
 
 export interface ConversationProfile {
   settings: WorkflowAgentSettings;

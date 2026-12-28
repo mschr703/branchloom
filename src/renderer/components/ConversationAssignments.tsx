@@ -75,7 +75,7 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
   }, [retry, supplied, identity, profileRevision, manualChecks, Boolean(managerLabel)]);
 
   const profiles = agents ?? results?.agents ?? [];
-  const codex = useCodexModels(Boolean(editor && editor.role !== 'design' && profiles.some(agent => agent.id === editor.choice && agent.kind === 'codex')));
+  const codex = useCodexModels(Boolean(editor && profiles.some(agent => agent.id === editor.choice && agent.kind === 'codex')));
   if (!results) return null;
   const standard = results.items.find(item => item.profile?.codexStatus ?? item.profile?.claudeStatus)?.profile;
   const checks = detections ?? manualChecks ?? standardProgramChecks(profiles, standard);
@@ -99,7 +99,7 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
       } else {
         const scope = { projectId, role, ...(context && { team: context }) };
         const profile = await window.studio.saveConversationAgent({ scope, agentId: choice || null,
-          ...(role === 'ideas' && choice && (tuning.model || tuning.effort) ? tuning : {}) });
+          ...(choice && (tuning.model || tuning.effort) ? tuning : {}) });
         if (profile.overrideId !== (choice || null)) throw new Error();
         setResults(previous => previous && ({ ...previous, items: previous.items.map(item =>
           item.role === role ? { role, profile } : item) }));
@@ -124,11 +124,11 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
       const choice = editing ? editor.choice : stored;
       const target = profiles.find(item => item.id === (choice || profile?.workflowId));
       const valid = target && !choiceProblem(target, checks, skill, !choice);
-      const editable = editing && role !== 'design' && choice && valid;
+      const editable = editing && choice && valid;
       const changed = stored !== choice || (editable && (editor.model.trim() !== (profile?.settings.model ?? '') || editor.effort !== (profile?.settings.effort ?? '')));
       const unverified = editable && levelNeedsProof(target, editor, profile?.settings, codex.models, deviceManagerEfforts);
       const draft = (next: string): Assignment => {
-        const own = next && next === stored && role !== 'design' ? profile?.settings : undefined;
+        const own = next && next === stored ? profile?.settings : undefined;
         return { role, choice: next, model: own?.model ?? '', effort: own?.effort ?? '' };
       };
       const source = workflow ? t('device') : profile?.overrideId ? t('project') : managerLabel ?? t('defaultWorkflow');

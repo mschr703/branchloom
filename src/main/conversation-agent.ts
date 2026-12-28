@@ -90,6 +90,12 @@ export async function conversationAgent(store: StudioStore, remote: TeamRemoteCl
     if (!agent || !canAdvise(agent)) throw new Error('Wähle ein aktives Profil mit Codex oder Claude Code.');
     if (role === 'picture' && agent.kind !== 'codex') throw new Error(ONLY_CODEX);
     const own = tuning(role, how);
+    // Skill conversations always use the restricted launcher. Validate the final
+    // model as well as the profile before replacing a working selection.
+    if (designSkill && !isTextAdvisor({ ...agent, model: own?.model ?? agent.model }))
+      throw new Error('Das Modell ist für den Design-Skill nicht verfügbar.');
+    if (own?.model && /^[\s-]|[\x00-\x1f\x7f]/.test(own.model))
+      throw new Error('Dieses Modell oder diese Stufe geht hier nicht.');
     store.db.prepare('INSERT INTO settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json')
       .run(id, JSON.stringify(own ? { agentId: agent.id, ...own } : agent.id));
   }
