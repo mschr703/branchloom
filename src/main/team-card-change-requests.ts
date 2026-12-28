@@ -9,6 +9,7 @@ import { TEAM_CHANGE_AUTHOR, TEAM_CHANGE_DECIDED, TEAM_CHANGE_GONE, TEAM_CHANGE_
 import { DESCRIPTION_MAX } from '../shared/team-card-description';
 import type { Card } from '../shared/types';
 import { isCardReference } from './card-reference-lock';
+import { taskAddition } from './idea-task-target';
 import type { StudioStore } from './store';
 import { safeArchiveTitle } from './team-archive-requests';
 import { requireArchiveManager } from './team-card-archive';
@@ -126,13 +127,21 @@ function submit(store: StudioStore, credential: string, input: Submitted, agentS
   const { workspaceId, projectId, replyId, change, reason, expectedRevision, mutationId } = input, { cardId } = change;
   const actor = sameAccount(input.action === 'apply' ? requireArchiveManager(db, credential, projectId)
     : requireTeamProjectCapability(db, credential, projectId, 'propose_plan'), input);
-  const command = JSON.stringify([input.action, projectId, replyId, change, reason, expectedRevision, input.action === 'apply' && input.expectedAutoStart]);
+  const task = input.action === 'apply' ? input.taskTarget : undefined;
+  const command = JSON.stringify([input.action, projectId, replyId, change, reason, expectedRevision,
+    input.action === 'apply' && input.expectedAutoStart, ...(task ? [task] : [])]);
   const prior = saved(db, workspaceId, 'submit_mutation_id', mutationId);
   if (prior) {
     if (prior.author_id !== actor.id || prior.submit_json !== command) throw Error(ARCHIVE_CHANGED);
     return result(db, actor, prior, true);
   }
-  const guarded = replyId !== null && replyProtected(db, actor, projectId, replyId, cardId) || change.old !== undefined;
+  let appended: string | undefined;
+  if (task) {
+    if (task.id !== cardId || task.revision !== expectedRevision || !change.text || Object.keys(change).length !== 2 ||
+        input.action !== 'apply' || input.expectedAutoStart || replyId !== null) throw Error(TEAM_CHANGE_INVALID);
+    appended = taskAddition(store, projectId, task, change.text, credential);
+  }
+  const guarded = !!task || replyId !== null && replyProtected(db, actor, projectId, replyId, cardId) || change.old !== undefined;
   if (guarded && !mayOpenDescriptions(db, actor.id, projectId)) throw Error(DENIED);
   const { card, revision } = openCard(store, projectId, cardId);
   if (revision !== expectedRevision) throw Error(ARCHIVE_CHANGED);
@@ -144,7 +153,7 @@ function submit(store: StudioStore, credential: string, input: Submitted, agentS
   db.prepare(`INSERT INTO team_card_change_requests (id,workspace_id,project_id,card_id,author_id,reply_id,change_json,protected,reason,status,
     created_at,submit_mutation_id,submit_json) VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?,?)`).run(id, workspaceId, projectId, cardId, actor.id, replyId,
     JSON.stringify(change), Number(guarded), reason, new Date().toISOString(), mutationId, command);
-  if (input.action === 'apply') accept(store, credential, actor, saved(db, workspaceId, 'id', id)!, input, command, agentStarterAvailable);
+  if (input.action === 'apply') accept(store, credential, actor, saved(db, workspaceId, 'id', id)!, input, command, agentStarterAvailable, appended);
   return result(db, actor, saved(db, workspaceId, 'id', id)!, false);
 }
 
@@ -156,7 +165,8 @@ function close(db: Database.Database, actor: TeamMember, id: string, status: 'ac
 
 /** Every part goes through the same command that people use for it. The caller holds the transaction, so all of it counts or nothing. */
 function accept(store: StudioStore, credential: string, actor: TeamMember, row: Row,
-  { expectedRevision, expectedAutoStart, mutationId }: Extract<TeamCardChangeCommand, { action: 'apply' | 'accept' }>, command: string, agentStarterAvailable: boolean) {
+  { expectedRevision, expectedAutoStart, mutationId }: Extract<TeamCardChangeCommand, { action: 'apply' | 'accept' }>, command: string,
+  agentStarterAvailable: boolean, appended?: string) {
   const { db } = store, change = JSON.parse(row.change_json) as TeamCardChange;
   const { workspaceId } = actor, { project_id: projectId, card_id: cardId } = row;
   // Nobody approves wording for a description that they may not read.
@@ -169,7 +179,7 @@ function accept(store: StudioStore, credential: string, actor: TeamMember, row: 
   let at = revision;
   const next = () => ({ credential, projectId, cardId, expectedRevision: at, mutationId: randomUUID() });
   if (title !== undefined) at = setTeamCardTitle(store, { ...next(), title }).revision;
-  if (description !== undefined) at = describe(store, actor, card, description, at);
+  if (description !== undefined) at = describe(store, actor, card, appended ?? description, at);
   if (mark) {
     const [preview] = teamCardReferences(store, credential, { action: 'preview', projectId, cardIds: [cardId] }).preview as [ReferencePreview];
     const stamp = mark === 'info' ? preview.stamp : db.prepare('SELECT stamp FROM card_references WHERE id=?').pluck().get(cardId) as string;

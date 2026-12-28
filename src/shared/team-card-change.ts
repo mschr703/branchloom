@@ -1,4 +1,5 @@
 import { MAX_CHANGE_CARDS, type CardChange, type CardPlan } from './card-change';
+import { validTaskTarget, type TaskTarget } from './starter-pack';
 import { CARD_PRIORITIES } from './card-metadata';
 import { validCalendarDate } from './card-schedule';
 import { revision, scopeKeys, time, type ArchiveScope } from './team-card-archive';
@@ -35,7 +36,7 @@ export interface TeamCardChangeProposal extends ArchiveScope {
 }
 export type TeamCardChangeCommand = ({ action: 'list' } & ArchiveScope) | ({ action: 'submit' } & TeamCardChangeProposal)
   /** `expectedAutoStart` is what the person saw about the column that would receive the card. */
-  | ({ action: 'apply'; expectedAutoStart: boolean } & TeamCardChangeProposal)
+  | ({ action: 'apply'; expectedAutoStart: boolean; taskTarget?: TaskTarget } & TeamCardChangeProposal)
   | ({ action: 'accept'; requestId: string; expectedRevision: number; expectedAutoStart: boolean; mutationId: string } & ArchiveScope)
   | ({ action: 'reject'; requestId: string; reason: string; mutationId: string } & ArchiveScope);
 /** What the manager proposes below its answer. `body` is the new wording. */
@@ -126,10 +127,16 @@ export function checkedChangeCommand(value: unknown): TeamCardChangeCommand {
   const base = [...scopeKeys, 'action'];
   if (action === 'list') return { ...scope(fields(value, base)), action };
   if (action === 'submit' || action === 'apply') {
-    const row = fields(value, [...base, 'replyId', 'change', 'reason', 'expectedRevision', 'mutationId', ...(action === 'apply' ? ['expectedAutoStart'] : [])]);
+    const row = fields(value, [...base, 'replyId', 'change', 'reason', 'expectedRevision', 'mutationId', ...(action === 'apply' ? ['expectedAutoStart'] : [])],
+      action === 'apply' ? ['taskTarget'] : []);
     const proposal = { ...scope(row), replyId: maybe(row.replyId, id), change: checkedCardChange(row.change),
       reason: words(TEAM_CHANGE_REASON)(row.reason), expectedRevision: number(row.expectedRevision), mutationId: id(row.mutationId) };
-    return action === 'apply' ? { ...proposal, action, expectedAutoStart: flag(row.expectedAutoStart) } : { ...proposal, action };
+    if (action === 'submit') return { ...proposal, action };
+    const taskTarget = row.taskTarget;
+    if (taskTarget !== undefined && (!validTaskTarget(taskTarget) || taskTarget.id !== proposal.change.cardId ||
+      taskTarget.revision !== proposal.expectedRevision || row.expectedAutoStart !== false || proposal.replyId !== null ||
+      !proposal.change.text || Object.keys(proposal.change).length !== 2)) return refuse();
+    return { ...proposal, action, expectedAutoStart: flag(row.expectedAutoStart), ...(taskTarget && { taskTarget }) };
   }
   if (action === 'accept') {
     const row = fields(value, [...base, 'requestId', 'expectedRevision', 'expectedAutoStart', 'mutationId']);

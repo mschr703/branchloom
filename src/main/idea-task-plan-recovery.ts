@@ -75,18 +75,20 @@ export class TaskPlanRecovery {
         current = this.find(scope);
         if (current?.approval !== approval) throw Error(PLANNING_CHANGED);
       }
+      const appended = this.parts.store.db.prepare('SELECT 1 FROM task_plan_appends WHERE approval=?').get(approval)
+        ? { appended: true as const } : {};
       if (current.receipt) {
         const cardIds: unknown = JSON.parse(current.receipt);
         if (!Array.isArray(cardIds) || !cardIds.length || cardIds.length > MAX_STARTER_CARDS ||
             !cardIds.every(uuid) || new Set(cardIds).size !== cardIds.length) throw Error(PLANNING_CHANGED);
         if (action === 'acknowledge') { this.forget(approval); return null; }
-        return { state: 'complete', planId, cardIds };
+        return { state: 'complete', planId, cardIds, ...appended };
       }
       const left = this.work(placeOf(scope));
       if (action === 'acknowledge' || !team || left?.approval !== approval || !left.cards.length ||
           left.cards.length > MAX_STARTER_CARDS || left.cards.some(card => typeof card.title !== 'string' || card.title.length > STARTER_TITLE))
         throw Error(PLANNING_CHANGED);
-      return { state: 'pending', planId, titles: left.cards.map(card => card.title), ...(failure && { failure }) };
+      return { state: 'pending', planId, titles: left.cards.map(card => card.title), ...appended, ...(failure && { failure }) };
     } catch { throw Error(PLANNING_CHANGED); }
   }
 }

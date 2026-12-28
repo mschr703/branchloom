@@ -2,6 +2,9 @@ import { cardPriority } from '../shared/card-metadata';
 import type { PlanningInventory } from '../shared/project-planning';
 import { projectPlanningData, PLANNING_CHANGED } from './project-planning-store';
 import { projectPauseRequested } from './project-pause';
+import { taskAddition, taskTargets } from './idea-task-target';
+import { ARCHIVE_CHANGED } from '../shared/team-card-archive';
+import { TEAM_CHANGE_REFUSED } from '../shared/team-card-change';
 import { transferItem, transferOrigin } from './idea-task-sections';
 import { placeOf, TaskPlanRecovery } from './idea-task-plan-recovery';
 import type { TaskTransferRequest } from '../shared/idea-task-plan';
@@ -9,7 +12,7 @@ import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { createHash, randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { CARD_DETAILS_PROTECTED, checkedCardDetails } from '../shared/new-card';
-import { MAX_STARTER_CARDS, STARTER_TITLE, type StarterCard, type StarterCards, type StarterCardsCall, type StarterScope } from '../shared/starter-pack';
+import { MAX_STARTER_CARDS, STARTER_TITLE, validTaskTarget, type TaskTarget, type StarterCard, type StarterCards, type StarterCardsCall, type StarterScope } from '../shared/starter-pack';
 import { createManualTeamCard, requireManualColumn } from './manual-card-column';
 import { setCardRunDependencies } from './parallel-runs';
 import type { StudioStore } from './store';
@@ -20,10 +23,10 @@ import type { TeamRemoteClient } from './team-remote-client';
 
 export interface StarterPackParts {
   store: StudioStore;
-  remote: Pick<TeamRemoteClient, 'board' | 'createCard' | 'changeTeamRunOrder'> & Partial<Pick<TeamRemoteClient, 'projectPlanning'>>;
+  remote: Pick<TeamRemoteClient, 'board' | 'createCard' | 'changeTeamRunOrder'> & Partial<Pick<TeamRemoteClient, 'projectPlanning' | 'cardDescription' | 'cardChange'>>;
   boardChanged(projectId: string): void;
 }
-interface Work { attempted?: string | null; approval?: string; columnId: string; ordered: boolean; cards: (StarterCard & { mutationId: string; cardId?: string })[] }
+interface Work { attempted?: string | null; approval?: string; append?: TaskTarget; columnId: string; ordered: boolean; cards: (StarterCard & { mutationId: string; cardId?: string })[] }
 type Team = NonNullable<StarterScope['team']>;
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -37,6 +40,8 @@ const approvalOf = ({ projectId, team, columnId, cards, plan, ordered }: Create)
   if (plan.sourceIds !== undefined && (!Array.isArray(plan.sourceIds) || plan.sourceIds.length > 80 ||
       !plan.sourceIds.every(id => typeof id === 'string' && UUID.test(id)) || new Set(plan.sourceIds).size !== plan.sourceIds.length))
     throw Error(PLANNING_CHANGED);
+  if (plan.append !== undefined && (!validTaskTarget(plan.append) || plan.append.columnId !== columnId ||
+      plan.append.source !== plan.digest || cards.length !== 1 || cards[0]?.after?.length !== 0)) throw Error(PLANNING_CHANGED);
   return createHash('sha256').update(JSON.stringify([projectId, team, columnId, cards, plan])).digest('hex');
 };
 
@@ -60,6 +65,7 @@ export class StarterPack {
       PRIMARY KEY (project_id, workspace_id, member_id)
     );
     CREATE TABLE IF NOT EXISTS task_plan_receipts (approval TEXT PRIMARY KEY, ids_json TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS task_plan_appends (approval TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS task_plan_items (
       identity TEXT NOT NULL, origin TEXT NOT NULL, approval TEXT NOT NULL, position INTEGER NOT NULL,
       PRIMARY KEY(identity, origin), UNIQUE(approval, position)
@@ -102,6 +108,7 @@ export class StarterPack {
     if (!saved.changes && (!resume || this.binding(call) !== approval)) throw Error(PLANNING_CHANGED);
     // Older receipts can be bound on replay. Never re-create reservations outside a new write transaction.
     if (!saved.changes || resume) return;
+    if (call.plan!.append) this.parts.store.db.prepare('INSERT INTO task_plan_appends VALUES (?)').run(approval);
     // The first binding and all item reservations share the creation transaction.
     const origin = transferOrigin(call.plan!.sourceIds);
     const add = this.parts.store.db.prepare(`INSERT INTO task_plan_items (identity,origin,approval,position)
@@ -119,6 +126,7 @@ export class StarterPack {
   async cards(call: StarterCardsCall): Promise<StarterCards> {
     const { projectId, team } = call ?? {};
     if (typeof projectId !== 'string' || !UUID.test(projectId) || team !== undefined && (!UUID.test(team?.workspaceId) || !UUID.test(team?.expectedMemberId))) throw new Error('Dieses Projekt gibt es nicht.');
+    if (call.action === 'targets') return taskTargets(this.parts, call);
     const approval = call.action === 'create' ? approvalOf(call) : undefined;
     if (approval && call.action === 'create') {
       const receipt = this.receiptIds(approval);
@@ -162,13 +170,19 @@ export class StarterPack {
     }
     // A retry can only resume the exact confirmed plan. The recovery dialog explicitly resumes with no new cards.
     if (left && (approval || left.approval && call.cards.length) && approval !== left.approval) throw Error(PLANNING_CHANGED);
-    const work = left ?? { approval, attempted: null, columnId: call.columnId, ordered: call.ordered === true,
+    const work: Work = left ?? { approval, attempted: null, columnId: call.columnId, ordered: call.ordered === true, append: call.plan?.append,
       cards: this.checked(call.cards, true, !!approval).map(card => ({ ...card, mutationId: randomUUID() })) };
     this.creating.add(key);
     try {
       if (work.approval) {
         const data = await this.parts.remote.projectPlanning!({ projectId, ...team }, { action: 'read', source: 'ideas', whole: true });
         checkDestination(data, work.columnId, left ? undefined : call.plan!.digest);
+        if (work.append && !data.taskAppend) throw Error(PLANNING_CHANGED);
+        if (work.append && !left) {
+          if (!this.parts.remote.cardChange) throw Error(PLANNING_CHANGED);
+          const board = await this.parts.remote.projectPlanning!({ projectId, ...team }, { action: 'read', whole: true, sorting: true });
+          if (!board.canPlan || !board.canApply || board.digest !== work.append.board) throw Error(PLANNING_CHANGED);
+        }
         if (projectPauseRequested(this.parts.store, projectId)) throw Error(PLANNING_CHANGED);
       }
       this.parts.store.db.transaction(() => {
@@ -211,13 +225,18 @@ export class StarterPack {
     const { store, boardChanged } = this.parts, ids = new Map<string, string>();
     const created = store.db.transaction(() => {
       requireManualColumn(store, projectId, columnId);
-      if (approval) checkDestination(projectPlanningData(store, projectId, { action: 'read', source: 'ideas', whole: true }), columnId, plan!.digest);
+      if (approval && !plan?.append) checkDestination(projectPlanningData(store, projectId, { action: 'read', source: 'ideas', whole: true }), columnId, plan!.digest);
       const checked = this.checked(cards, false, !!approval);
       if (approval) {
         this.bind(call, approval);
         this.transfers.remember(call, approval);
       }
       const result = checked.map(({ key, title, description, after, priority }) => {
+        if (plan?.append) {
+          const cardId = plan.append.id;
+          store.updateCard({ id: cardId, description: taskAddition(store, projectId, plan.append, description) });
+          return { key, title, cardId };
+        }
         const { id: cardId } = store.createCard({ projectId, columnId, title, description, priority });
         ids.set(key, cardId);
         if (ordered && after.length) setCardRunDependencies(store, { cardId, prerequisiteCardIds: after.map(earlier => ids.get(earlier)!) });
@@ -233,6 +252,7 @@ export class StarterPack {
   /** Every card has its own command that is saved before it is sent. So nothing is created twice when the connection breaks. */
   private async createInCloud(projectId: string, team: Team, place: string[], work: Work): Promise<StarterCards> {
     const { remote } = this.parts, { workspaceId, expectedMemberId } = team;
+    const firstAttempt = work.attempted === null;
     try {
       let sent = false;
       for (const card of work.cards) {
@@ -243,6 +263,21 @@ export class StarterPack {
           if (projectPauseRequested(this.parts.store, projectId)) throw Error(PLANNING_CHANGED);
         }
         sent = true;
+        if (work.append) {
+          if (projectPauseRequested(this.parts.store, projectId)) throw Error(PLANNING_CHANGED);
+          work.attempted = card.mutationId;
+          this.save(place, work);
+          const target = work.append;
+          const result = await remote.cardChange!({ projectId, workspaceId, expectedMemberId, action: 'apply', replyId: null,
+            change: { cardId: target.id, text: card.description }, reason: 'Task plan', expectedAutoStart: false,
+            expectedRevision: target.revision, mutationId: card.mutationId, taskTarget: target });
+          if (result.agentLaunch || result.item.status !== 'accepted' || result.item.cardId !== target.id ||
+            result.item.change?.text !== card.description || result.revision !== target.revision + 1) throw Error(PLANNING_CHANGED);
+          card.cardId = target.id;
+          work.attempted = null;
+          this.save(place, work);
+          continue;
+        }
         card.cardId = (await createManualTeamCard(remote, { workspaceId, projectId, expectedMemberId, columnId: work.columnId, title: card.title, mutationId: card.mutationId,
           details: { description: card.description, priority: card.priority ?? 'none' } }, () => {
           if (!work.approval) return;
@@ -255,10 +290,23 @@ export class StarterPack {
       }
     } catch (reason) {
       // The server does not want this card as it is. Then the person can change what is left. After any other failure the same command goes again.
+      if (work.append && firstAttempt && work.approval && reason instanceof Error &&
+          (reason.message === ARCHIVE_CHANGED || TEAM_CHANGE_REFUSED.includes(reason.message))) {
+        // A definite refusal of the first command left no board change. An unknown
+        // outcome keeps the original mutation ID for an explicit retry.
+        const approval = work.approval;
+        this.parts.store.db.transaction(() => {
+          this.transfers.forget(approval);
+          for (const table of ['task_plan_items', 'task_plan_appends', 'task_plan_bindings'])
+            this.parts.store.db.prepare('DELETE FROM ' + table + ' WHERE approval=?').run(approval);
+          this.save(place, null);
+        }).immediate();
+        return { cards: [], notApplied: true };
+      }
       if (!work.approval && refused(reason)) this.save(place, null);
       return { cards: shown(work.cards), failure: reason instanceof Error ? reason.message : String(reason) };
     }
-    const inOrder = !work.ordered || await this.order(projectId, team, work).then(() => true, () => false);
+    const inOrder = !!work.append || !work.ordered || await this.order(projectId, team, work).then(() => true, () => false);
     if (!inOrder && work.approval) return { cards: shown(work.cards), failure: PLANNING_CHANGED, unordered: true };
     this.parts.store.db.transaction(() => {
       if (work.approval) this.receipt(work.approval, work.cards);

@@ -2731,7 +2731,8 @@ export class TeamRemoteClient {
     const data = await this.projectRead(input, projectPlanningPath(input),
       request.action === 'read' && !request.source && !request.includeDescriptions && !request.sorting && !request.whole ? undefined : request, 30_000, 32 * 1024 * 1024);
     const inventory = checkedPlanningInventory(data, request);
-    return { ...inventory, ...(areas && { areas }), ...(placement && { placement }), ...(cardReferences && { cardReferences }) };
+    return { ...inventory, ...(areas && { areas }), ...(placement && { placement }), ...(cardReferences && { cardReferences }),
+      ...(ideas && command.action === 'read' && capabilities?.taskAppend === 1 && { taskAppend: true as const }) };
   }
 
   /** No answer to a list means that this team server cannot keep references yet. */

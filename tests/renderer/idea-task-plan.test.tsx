@@ -220,6 +220,89 @@ it('shows a saved receipt in a fresh window and only acknowledges it when the pe
   expect(f.onOpenCard).toHaveBeenCalledExactlyOnceWith('first');
 });
 
+it.each([false, true])('previews an addition without disclosing the conversation or changing a card before confirmation (team %s)', async team => {
+  const f = await fixture(team, true), cardId = crypto.randomUUID();
+  f.projectPlanning.mockResolvedValueOnce({ ...f.inventory, status: 'ready',
+    taskPlan: { concept: 'Im Zug', question: '', tasks: [initial[0]!] } });
+  await click('Vorschlag anfordern');
+  const target = { id: cardId, columnId: 'safe', revision: 3, source: 'stamp', board: 'board' };
+  f.starterCards.mockImplementation(async call => {
+    if (call.action === 'targets') return !call.cardId ? { cards: [], targets: [{ id: cardId, column: 'To Do', title: 'Reise' }] }
+      : { cards: [], preview: { title: 'Reise', description: 'Schon geplant', target } };
+    if (call.action !== 'create') throw Error();
+    return { cards: call.cards.map(({ key, title }) => ({ key, title, cardId })) };
+  });
+  await click('Vorhandene Karte ergänzen');
+  expect(document.activeElement).toBe(document.querySelector('.itp-target select'));
+  expect(button('Beschreibung ergänzen').disabled).toBe(true);
+  await type('.itp-target select', cardId);
+  expect(document.querySelector('.itp-existing')?.textContent).toBe('Schon geplant');
+  const addition = document.querySelector('.itp-target ins')?.textContent;
+  expect(addition).toContain('Kurzer Test · Einmal prüfen');
+  expect(JSON.stringify(f.starterCards.mock.calls)).not.toMatch(/Fensterplatz|Meine Fahrt/);
+  f.confirm.mockReturnValueOnce(false);
+  await click('Beschreibung ergänzen');
+  expect(f.confirm).toHaveBeenLastCalledWith(expect.stringContaining('Diesen Text an die Beschreibung'));
+  expect(f.confirm).not.toHaveBeenLastCalledWith(expect.stringContaining('Karten anlegen'));
+  expect(f.starterCards.mock.calls.some(([request]) => request.action === 'create')).toBe(false);
+  await click('Beschreibung ergänzen');
+  expect(f.starterCards.mock.calls.at(-1)?.[0]).toMatchObject({ action: 'create', plan: { append: target, confirmed: true },
+    cards: [{ description: addition }] });
+  expect(JSON.stringify(f.starterCards.mock.calls)).not.toMatch(/Meine Fahrt|Schon geplant/);
+  expect(document.querySelector('#itp-heading')?.textContent).toBe('Beschreibung ergänzt');
+  expect(f.onApplied).toHaveBeenCalledOnce();
+  await click('Karte öffnen');
+  expect(f.onOpenCard).toHaveBeenCalledExactlyOnceWith(cardId);
+});
+
+it('does not present protected text as an empty description or offer to overwrite it', async () => {
+  const f = await fixture(true, true);
+  f.projectPlanning.mockResolvedValueOnce({ ...f.inventory, status: 'ready',
+    taskPlan: { concept: 'Im Zug', question: '', tasks: [initial[0]!] } });
+  await click('Vorschlag anfordern');
+  f.starterCards.mockResolvedValueOnce({ cards: [], unsupported: true });
+  await click('Vorhandene Karte ergänzen');
+  expect(document.querySelector('.itp-target [role="alert"]')?.textContent).toContain('Teamserver');
+  expect(button('Beschreibung ergänzen').disabled).toBe(true);
+  await click('Zurück zum Entwurf');
+  f.starterCards.mockResolvedValueOnce({ cards: [], targets: [{ id: 'one', title: 'Route', column: 'To Do' }] })
+    .mockResolvedValueOnce({ cards: [], protected: true });
+  await click('Vorhandene Karte ergänzen');
+  await type('.itp-target select', 'one');
+  expect(document.querySelector('.itp-target [role="alert"]')?.textContent).toContain('vollständige Beschreibung');
+  expect(document.querySelector('.itp-existing')).toBeNull();
+  expect(button('Beschreibung ergänzen').disabled).toBe(true);
+  await click('Zurück zum Entwurf');
+  expect(document.querySelectorAll('.itp-node')).toHaveLength(1);
+});
+
+it('clears the preview while switching cards and requires another review when the board changes', async () => {
+  const f = await fixture(false, true);
+  f.projectPlanning.mockResolvedValueOnce({ ...f.inventory, status: 'ready',
+    taskPlan: { concept: 'Im Zug', question: '', tasks: [initial[0]!] } });
+  await click('Vorschlag anfordern');
+  const entry = (id: string) => ({ id, title: id, column: 'To Do' });
+  const preview = (id: string) => ({ cards: [], preview: { title: id, description: id + ' note',
+    target: { id, columnId: 'safe', source: 'stamp', board: 'inventory', revision: 1 } } });
+  let resolve!: (value: StarterCards) => void;
+  f.starterCards.mockResolvedValueOnce({ cards: [], targets: [entry('one'), entry('two')] })
+    .mockResolvedValueOnce(preview('one'))
+    .mockImplementationOnce(() => new Promise<StarterCards>(done => { resolve = done; }));
+  await click('Vorhandene Karte ergänzen');
+  await type('.itp-target select', 'one');
+  expect(document.querySelector('.itp-existing')?.textContent).toBe('one note');
+  await type('.itp-target select', 'two');
+  expect(document.querySelector('.itp-existing')).toBeNull();
+  expect(button('Beschreibung ergänzen').disabled).toBe(true);
+  await act(async () => { resolve(preview('two')); });
+  expect(document.querySelector('.itp-existing')?.textContent).toBe('two note');
+  f.projectPlanning.mockResolvedValueOnce({ ...f.inventory, digest: 'changed' });
+  await click('Beschreibung ergänzen');
+  expect(f.confirm).not.toHaveBeenCalled();
+  expect(f.starterCards.mock.calls.some(([request]) => request.action === 'create')).toBe(false);
+  expect(document.querySelector('.itp-existing')).toBeNull();
+});
+
 it('keeps the result across dismissal, then clears the old approval before starting a new plan', async () => {
   const f = await fixture(false, true);
   await click('Vorschlag anfordern');

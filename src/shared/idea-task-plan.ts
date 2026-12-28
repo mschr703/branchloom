@@ -22,9 +22,9 @@ export type TaskSection = { id: string; transferId: string; label: string; count
 export type SectionContent = { text: string; depth: PlanDepth; plan: TaskPlan };
 /** The original confirmation stays in the main process. Reading never creates cards. */
 export type TaskTransferRequest = StarterScope & ({ action: 'read' } | { action: 'resume' | 'acknowledge'; planId: string });
-export type TaskTransfer =
+export type TaskTransfer = { appended?: true } & (
   | { state: 'pending'; planId: string; titles: string[]; failure?: string }
-  | { state: 'complete'; planId: string; cardIds: string[] };
+  | { state: 'complete'; planId: string; cardIds: string[] });
 export type TaskRequest =
   | { action: 'prepareTasks'; source: 'ideas'; ideaIds: string[]; checkPlan?: TaskPlan }
   | { action: 'draftTasks'; source: 'ideas'; confirmed: true; requestId: string; digest: string; ideaIds: string[];

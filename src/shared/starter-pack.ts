@@ -12,14 +12,34 @@ export interface StarterCard { key: string; title: string; description: string; 
   /** Keys of cards that stand further up and have to be done first. */ after: string[] }
 /** What is on its way to the board. Without cards nothing waits. */
 export interface StarterCards { cards: { key: string; title: string; /** `null`: not there yet. */ cardId: string | null }[];
+  /** A target list contains no descriptions. Read only the one explicitly chosen card. */
+  targets?: { id: string; column: string; title: string }[];
+  preview?: TaskAppendPreview;
+  protected?: true;
+  unsupported?: true;
   /** This confirmed plan was refused before any effects. It can be edited and confirmed again. */
   notApplied?: true;
   /** Why the rest could not be created. */ failure?: string;
   /** The cards are there, but none of them waits for another one. */ unordered?: true;
   /** The folder of the project already holds work, so it is not about its first steps any more. */ filled?: true }
 
-export type TaskApproval = { id: string; sourceIds?: string[]; digest: string; confirmed: true };
-export type StarterCardsCall = StarterScope & ({ action: 'read' | 'drop' } | { action: 'create'; columnId: string; cards: StarterCard[]; plan?: TaskApproval; /** Each card waits for the ones before it. */ ordered: boolean });
+export type TaskTarget = { id: string; columnId: string; revision: number; board: string; source: string };
+export type TaskAppendPreview = { title: string; description: string; target: TaskTarget };
+/** Keep the original text byte for byte, including trailing whitespace. */
+export function appendedTaskDescription(description: string, addition: string) {
+  const gap = !description || /(?:\r?\n){2}$/.test(description) ? '' : description.endsWith('\n') ? '\n' : '\n\n';
+  return description + gap + addition.trim();
+}
+export function validTaskTarget(value: unknown): value is TaskTarget {
+  const item = value as TaskTarget;
+  return !!item && typeof item === 'object' && Object.keys(item).length === 5 &&
+    [item.id, item.columnId].every(id => typeof id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) &&
+    Number.isSafeInteger(item.revision) && item.revision >= 0 &&
+    [item.board, item.source].every(hash => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash));
+}
+export type TaskApproval = { id: string; sourceIds?: string[]; digest: string; confirmed: true; append?: TaskTarget };
+export type StarterCardsCall = StarterScope & ({ action: 'read' | 'drop' } | { action: 'targets'; digest: string; cardId?: string }
+  | { action: 'create'; columnId: string; cards: StarterCard[]; plan?: TaskApproval; /** Each card waits for the ones before it. */ ordered: boolean });
 
 /** Whoever leaves out a card in the middle still wants the others in their order. */
 export function chosenCards<Listed extends { key: string; after: string[] }>(cards: readonly Listed[], chosen: (key: string) => boolean): Listed[] {

@@ -30,6 +30,12 @@
 .itp-saved summary { cursor: pointer; }
 .itp-dialog .itp-saved .text-button { flex: 1; text-align: start; overflow-wrap: anywhere; }
 .itp-dialog .itp-stage { display: block; width: 100%; text-align: start; }
+.itp-target { display: grid; gap: 16px; padding: 16px 20px; overflow-y: auto; min-height: 0; }
+.itp-target :is(select, label, div) { min-width: 0; max-width: 100%; }
+.itp-target :is(.itp-existing, ins) { display: block; white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; }
+.itp-existing { max-height: 25dvh; overflow-y: auto; }
+.itp-existing:focus-visible { outline: 2px solid var(--focus, var(--accent)); }
+.itp-target ins { padding-inline-start: 12px; border-inline-start: 3px solid var(--accent); text-decoration: none; }
 .itp-dialog ul { padding-inline-start: 18px; margin-block: 4px; }
 .itp-regions { display: none; }
 .itp-dialog :is(.primary-button,.secondary-button):enabled:active { transform: scale(.97); }

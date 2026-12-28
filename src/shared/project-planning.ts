@@ -80,6 +80,8 @@ export type PlanningInventory = {
   boardColumns?: PlanningColumn[];
   /** Ideas only: the new cards can go to the start of the column, and the answer names them. */
   placement?: true;
+  /** The coordinator can verify an addition to an existing card against the reviewed task and board. */
+  taskAppend?: true;
   /** A new or existing card can be kept as a reference that no agent can start. Missing with an older coordinator. */
   cardReferences?: true;
   created?: number;
