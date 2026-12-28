@@ -56,7 +56,9 @@ describe('model calls beside the runs', () => {
     await render(calls);
     await act(async () => host.querySelector<HTMLButtonElement>('.usage-day[data-day="2026-11-24"]')!.click());
     expect(figures()).toEqual([['Manager', '2', '1.100 Token']]);
-    // A call has no card, agent or model of a run. Next to filtered figures it would look like part of them.
+    // Without model information these calls and runs share the same unknown model.
+    // Selecting a known agent must exclude calls with no agent.
+    await act(async () => host.querySelectorAll<HTMLButtonElement>('.usage-breakdown .usage-tabs button')[1]!.click());
     await act(async () => host.querySelector<HTMLButtonElement>('.usage-breakdown .usage-group')!.click());
     expect(figures()).toEqual([]);
     expect(host.querySelector('.usage-method')!.textContent).not.toContain('Manager');

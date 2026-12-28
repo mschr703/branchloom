@@ -1158,6 +1158,8 @@ it('shows what the agent gets before the start and starts with exactly that choi
     await settle();
     expect(previewTeamMemberStart).toHaveBeenLastCalledWith({ ...start, allowSupplements: true });
     await act(async () => shown().querySelector<HTMLInputElement>('li input')!.click());
+    await settle();
+    expect(previewTeamMemberStart).toHaveBeenLastCalledWith({ ...start, allowSupplements: true, leaveOut: ['split'] });
     await act(async () => view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click());
     expect(view.startTeamMemberAgent).toHaveBeenCalledExactlyOnceWith({ ...start, allowSupplements: true, leaveOut: ['split'] });
   } finally { await view.cleanup(); }

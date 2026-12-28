@@ -374,6 +374,12 @@ describe('card thread scope and delivery', () => {
     await u.click('Weiter');
     expect(u.button('Diesen Lauf stoppen').disabled).toBe(false);
     expect(u.button('Änderung vormerken').disabled).toBe(false);
+    u.cardConversation.mockResolvedValue({ ...running, sessionId: 'replacement', token: 'new-title' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2200); });
+    expect(u.button('Diesen Lauf stoppen').disabled).toBe(false);
+    expect(u.button('Änderung vormerken').disabled).toBe(true);
+    await u.click('Diesen Lauf stoppen');
+    expect(u.stopSession).toHaveBeenCalledExactlyOnceWith('replacement');
   });
 
   it('retains the original agent binding on reopening a draft for a card without a run', async () => {

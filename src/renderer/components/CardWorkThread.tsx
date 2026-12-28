@@ -75,6 +75,7 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
   const [ack, setAck] = useState('');
   const [version, setVersion] = useState(0);
   const [acceptedRun, setAcceptedRun] = useState<string>();
+  const [acceptedStopId, setAcceptedStopId] = useState<string | null>();
   const [loaded, setLoaded] = useState(false);
   const [observedRun, setObservedRun] = useState<string | null>();
   const field = useRef<HTMLTextAreaElement>(null);
@@ -166,6 +167,9 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
     if (draft && !binding && destination) onText(draft, destination);
   }, [draft, binding, destination, onText]);
   const originalRun = expectedRun ?? observedRun;
+  // A fresh delivery token invalidates a draft, but not the stop button for the exact same process.
+  const seenForStop = acceptedStopId === undefined ? originalRun : acceptedStopId;
+  const differentRun = !!data && seenForStop !== undefined && seenForStop !== data.sessionId;
   const changed = !!(data && ((!talk && originalRun !== undefined && originalRun !== data.sessionId && acceptedRun !== data.token)
     || (binding && destination && binding !== destination)));
   const consent = route === 'interactive' ? t('ready') : route === 'prepare' ? t('append')
@@ -204,7 +208,7 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
         useWorktree: now.route === 'start' ? useTree : now.checkout === 'worktree', text: message,
       });
       if (!active.current) return;
-      setData(result); setObservedRun(result.sessionId); onData?.(result);
+      setData(result); setObservedRun(result.sessionId); setAcceptedStopId(result.sessionId); onData?.(result);
       if (result.sessionId) onSubmitted?.(result.sessionId);
     } catch (reason) {
       if (active.current) {
@@ -215,7 +219,7 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
     } finally { sending.current = false; if (active.current) setLooking(false); }
   }
   async function stop() {
-    if (!stopId || stoppingId.current) return;
+    if (!stopId || differentRun || stoppingId.current) return;
     stopGeneration.current++;
     stoppingId.current = stopId; setStopping(true); setError('');
     try { await window.studio.stopSession(stopId); await refresh(); }
@@ -240,7 +244,7 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
   }
   const goesOut = data?.waiting?.matches !== false && (!data?.waiting?.sessionId || data.waiting.sessionId === data.sessionId) &&
     (route === 'wait' || settling(data) && snapshot.sessions.find(row => row.id === data?.sessionId)?.state === 'exited');
-  const stopControl = onCardItself && stopId && <button type="button" disabled={stopping} onClick={() => void stop()}>
+  const stopControl = onCardItself && stopId && <button type="button" disabled={stopping || differentRun} onClick={() => void stop()}>
     <CircleStop size={14} aria-hidden />{t('stop')}</button>;
   const opening = readableCardReply(data?.opening?.text ?? null, language);
   const lastReport = readableCardReply(data?.latestReply ?? null, language);
@@ -253,7 +257,7 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
     {!onCardItself && <header>
       <button type="button" className="icon-button" disabled={busy} aria-label={t('back')} title={t('back')} onClick={onBack}><ArrowLeft size={17} /></button>
       <button type="button" className="work-card-link" onClick={onCard}><small>#{cardId.slice(0, 6)}</small><bdi>{card.title}</bdi><ArrowUpRight size={14} /></button>
-      {stopId && <button type="button" className="icon-button" disabled={stopping} aria-label={t('stop')} title={t('stop')} onClick={() => void stop()}><CircleStop size={17} /></button>}
+      {stopId && <button type="button" className="icon-button" disabled={stopping || differentRun} aria-label={t('stop')} title={t('stop')} onClick={() => void stop()}><CircleStop size={17} /></button>}
     </header>}
     <div className="work-thread-log" role="log" tabIndex={0} ref={box} aria-live="polite">
       {data?.truncated && <small>{t('older')}</small>}
@@ -320,8 +324,9 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
       {talk && data!.interrupted && <div role="status">{t('cutOff')}</div>}
       {talk && route === 'continue' && !data!.remembers && <div role="status">{t('anew')}</div>}
       {invalid && <div role="status">{t('invalid')}</div>}
-      {changed && <div role="status">{t('stale')} <button type="button" disabled={busy || locked} onClick={() => {
+      {(changed || differentRun) && <div role="status">{t('stale')} <button type="button" disabled={busy || locked && !differentRun} onClick={() => {
         setAcceptedRun(data?.token);
+        setAcceptedStopId(data?.sessionId);
         if (draft) onText(draft, destination);
       }}>{t('next')}</button></div>}
       {locked && stopControl}

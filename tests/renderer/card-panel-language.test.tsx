@@ -116,9 +116,11 @@ it('previews and starts with the same request, allows opting out and never saves
     expect(asked.leaveOut).toBeUndefined();
     await act(async () => toggle.click());
     await act(async () => host.querySelector<HTMLInputElement>('.card-start-preview li input')!.click());
+    await settled();
     await act(async () => start().click());
     expect(startSession).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: 'Additional task', leaveOut: ['description', 'references'] }));
     // The choice was for that one start.
+    await settled();
     await act(async () => start().click());
     expect(startSession.mock.lastCall![0].leaveOut).toEqual(['description']);
     // Model and level count for this one start. Untouched, the card, its column or the profile decides.
@@ -126,6 +128,7 @@ it('previews and starts with the same request, allows opting out and never saves
     await act(async () => { host.querySelector<HTMLDetailsElement>('.card-agent-choice')!.open = true; });
     const level = effortSlider(host.querySelector('.card-agent-choice')!);
     await act(async () => chooseEffort(level, 'high'));
+    await settled();
     expect(host.querySelector('.card-agent-choice summary')!.textContent).toContain('High');
     await act(async () => start().click());
     expect(startSession.mock.lastCall![0]).toMatchObject({ effort: 'high' });
@@ -139,6 +142,7 @@ it('previews and starts with the same request, allows opting out and never saves
     const mode = host.querySelector<HTMLSelectElement>('select[name=start-mode]')!;
     await act(async () => { mode.value = 'interactive'; mode.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(host.querySelector('.card-studio-choice')).toBeNull();
+    await settled();
     await act(async () => start().click());
     expect(startSession.mock.lastCall![0]).toMatchObject({ mode: 'interactive' });
     await edit(input, 'X'.repeat(30_001));

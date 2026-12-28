@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -26,7 +27,8 @@ it('lays the icons of a card next to each other and tells its agent where they a
   // Claude Code only reads where it is told, and changes nothing there. Codex reads everywhere.
   expect(args).toEqual([`--add-dir=${folder}`, expect.stringMatching(/^--disallowedTools=Edit\(.*\/\*\*\)$/)]);
   expect(startCreations(f.store, CARD, { items: [coin] }, 'codex').args).toEqual([]);
-  expect(composeStart([part!]).parts).toEqual([{ id: 'creations', count: 2, characters: part!.text.length }]);
+  expect(composeStart([part!]).parts).toEqual([{ id: 'creations', count: 2, characters: part!.text.length,
+    version: createHash('sha256').update(part!.text).digest('hex') }]);
 });
 
 it('leaves only what hangs on the card right now', () => {

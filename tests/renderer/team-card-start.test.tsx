@@ -208,7 +208,7 @@ describe('a card that says little', () => {
     await open();
     await act(async () => host.querySelector<HTMLInputElement>('.card-start-preview input[type="checkbox"]')!.click()); await settle();
     await click('Start'); await click('Am Automaten');
-    expect(started).toHaveBeenCalledExactlyOnceWith(['area']);
+    expect(started).toHaveBeenCalledExactlyOnceWith(['area'], undefined);
   });
 
   it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('speaks %s', async language => {

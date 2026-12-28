@@ -89,7 +89,9 @@ it('refuses the same rule twice and says how many reach an agent', async () => {
   saved.rules = Array.from({ length: 30 }, (_, at) => ({ body: `Regel ${at}`, enabled: true }));
   await show();
   expect(button('Regel hinzufügen')).toBeUndefined();
-  expect(host.textContent).toContain('Agenten bekommen die ersten 10 eingeschalteten Regeln.');
+  expect(host.querySelector('.review-rules-head span')?.textContent).toBe('30 / 30');
+  expect(host.querySelectorAll('.review-rules-list > li')).toHaveLength(30);
+  expect(host.textContent).not.toContain('die ersten 10');
   await press('Bearbeiten');
   await write(' Regel 5 ');
   await press('Speichern');
