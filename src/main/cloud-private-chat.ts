@@ -5,7 +5,7 @@ import { MAX_CHAT_SOURCES, projectChatBases, type ProjectChatBasis, type Project
 import type { MissingSetting } from '../shared/setup-hints';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { AgentPreset, Card } from '../shared/types';
-import { lastTeamDecisions, readTeamDecisions } from './team-decisions';
+import { readTeamDecisions } from './team-decisions';
 import { approvedDescription, cardsToOpen, OpenedCards, type OpenedRow } from './cloud-private-descriptions';
 import { runIsolatedTextReview } from './device-manager-cli';
 import { SETTINGS_SOURCE, settingsPrompt } from './manager-settings';
@@ -99,7 +99,7 @@ function projectPrompt(turns: Turns, board: BoardContext, texts: { access: Descr
     ...(texts.access === 'included' ? boardPrompt(board, 'opened') : boardPrompt(board, false, without[texts.access])),
     ...openedPrompt(texts.access, texts.opened, texts.more),
     ...settingsPrompt(missing, SETTINGS_SOURCE),
-    ...(decided ? decisionsPrompt(decided, true) : []),
+    ...(decided ? decisionsPrompt(decided, true) : ['Current decisions could not be verified. Treat any mention in earlier turns as history only.']),
     ...(selected ? [`Selected card: ${selected}. The person chose it for this message. “It” and “this” mean this card.`] : []),
     `Every statement about this project needs basis project and the IDs behind it in citedCards. Cite "${BOARD_SOURCE}" for a statement about the whole board such as a count. Name cards by title in the answer and never write IDs there. The app displays the links separately. A title or a column proves no implementation. Earlier answers prove nothing. When one card answers the question, answer from it and do not ask which card was meant. Only when several cards fit equally, name them and ask which one.`,
     'If the board does not contain what was asked, use basis missing. Say in your own words what you found, what is missing and what would help. Cite cards that come close.',
@@ -117,12 +117,18 @@ export const privateBoard = (board: Board, question: string, keep: readonly stri
     description: '', archivedAt: null, updatedAt: board.observedAt }) as Card), board.columns, question,
 { keep, describe: () => '', states: boardCardStates(board), olderRuns: (board.recentMemberRuns?.length ?? 0) >= RECENT_RUNS, missing: !board.truncated ? 0 : board.totalCards === undefined ? 'unknown' : Math.max(0, board.totalCards - board.cards.length) });
 
-/** What an answer about this card rests on. */
-const cardFacts = (board: Board, id: string, opened: boolean) => {
-  const card = board.cards.find(item => item.id === id);
-  return card && JSON.stringify([opened && card.revision, card.title, board.columns.find(column => column.id === card.columnId)?.name, card.priority, card.planningArea, card.plannedDueDate, card.completedAt,
-    boardCardStates(board).get(id)?.waits]);
-};
+/** Compare only evidence the answer relies on. An unrelated move must not invalidate
+ * a single-card reply. The freshness of a run can change without a new card revision. */
+function facts(board: Board, wanted: ReadonlySet<string>, opened: OpenedCards, whole: boolean) {
+  const states = boardCardStates(board);
+  const names = new Map(board.columns.map(column => [column.id, column.name]));
+  const rows = board.cards.filter(card => whole || wanted.has(card.id)).map(card => [
+    card.id, opened.has(card.id) ? card.revision : null, card.title, names.get(card.columnId),
+    card.priority, card.planningArea, card.plannedDueDate, card.completedAt, states.get(card.id),
+  ]);
+  return hash([whole && [board.totalCards, board.truncated, board.columns.map(({ id, name, purpose, startsAgent }) =>
+    [id, name, purpose, startsAgent])], rows]);
+}
 
 type Reader = Pick<TeamRemoteClient, 'workspace' | 'board'> & Partial<Pick<TeamRemoteClient, 'cardBrief' | 'discussionPage' | 'projectMembers'>>;
 type Device = {
@@ -205,7 +211,9 @@ export class CloudPrivateChat {
   private async decided(scope: DeviceManagerScope, question: readonly string[]): Promise<DecisionContext | undefined> {
     const { remote, store: { db } } = this;
     if (!remote.discussionPage || !remote.projectMembers) return undefined;
-    return teamDecisionContext({ ...await readTeamDecisions(db, remote as Required<Reader>, scope).catch(() => lastTeamDecisions(db, scope)), drafts: [] }, question);
+    // A cached decision may have been superseded or withdrawn since the last read.
+    const current = await readTeamDecisions(db, remote as Required<Reader>, scope).catch(() => undefined);
+    return current && teamDecisionContext({ ...current, drafts: [] }, question);
   }
 
   /** `offered`: the profile that the person already sees next to the question. */
@@ -304,6 +312,15 @@ export class CloudPrivateChat {
         if (reason instanceof Error && reason.message === errors.changed) cardChanged = true;
         throw reason;
       }));
+      const relied = new Set<string>(cardId ? [cardId] : []);
+      let whole = false;
+      const unchanged = (now: Board, ids: ReadonlySet<string>, all = false) => {
+        if (facts(now, ids, opened, all) !== facts(board, ids, opened, all)) { cardChanged = true; fail(errors.changed); }
+      };
+      const recheckTexts = async () => {
+        const { board: now } = await verify();
+        unchanged(now, new Set(board.cards.filter(card => opened.has(card.id)).map(card => card.id)));
+      };
       const result = await this.device.run(scope, session.view.ticket, connection,
         async () => (await this.access(scope)).proof === session.proof, agent, async ask => {
           const conversation = conversationScope(turns);
@@ -315,27 +332,53 @@ export class CloudPrivateChat {
           }
           const earlier = conversation.questions.slice(-2).join(' ');
           const fitting = cardsToOpen(board.cards, question, earlier, cardId, session.cited ?? []);
-          await opened.open(fitting);
+          const read = await opened.open(fitting);
           const context = privateBoard(board, question, [...(cardId ? [cardId] : []), ...fitting]);
           const selected = [...context.hits].find(([, hit]) => hit.cardId === cardId)?.[0];
           const [missing, decided] = await Promise.all([this.manager ? [] : this.device.settings?.(scope).catch(() => []) ?? [], this.decided(scope, [question, earlier])]);
           const promptWith = (more: boolean) => projectPrompt(turns, context, { access: opened.access, opened: opened.rows([...context.hits].map(([id, hit]) => [id, hit.cardId!] as const), question, earlier), more },
             selected, !!session.view.mayOrder, input.language, chat, missing, decided);
+          if (read || this.remote.discussionPage) await recheckTexts();
           let prompt = promptWith(true);
           const asked = conversation.scope === 'project' || !!cardId;
           let first = await ask(prompt);
-          if (await opened.open(first.openCards.flatMap(id => context.hits.get(id)?.cardId ?? []))) {
-            await verify();
-            prompt = promptWith(false);
-            first = await ask(prompt);
+          if (opened.access === 'included' && first.openCards.length) {
+            // Only IDs from this question are addressable. Check the current profile
+            // and access before asking for anything and before handing anything over.
+            const ids = first.openCards.flatMap(id => context.hits.get(id)?.cardId ?? []);
+            if (ids.some(id => !opened.has(id))) {
+              const { board: now } = await verify();
+              unchanged(now, new Set(ids));
+              if (await opened.open(ids)) {
+                await recheckTexts();
+                prompt = promptWith(false);
+                first = await ask(prompt);
+              }
+            }
           }
-          const checked = checkedClaim(first, context, asked, input.language, missing.length > 0, decided);
-          if (!checked.problem) return checked;
-          await verify();
-          return checkedClaim(await ask(prompt + correctionFor(checked.problem, JSON.stringify(first))), context, asked, input.language, missing.length > 0, decided);
+          const check = (answer: PrivateAnswer) => checkedClaim(answer, context, asked, input.language, missing.length > 0, decided);
+          let checked = check(first);
+          if (checked.problem) {
+            await recheckTexts();
+            first = await ask(prompt + correctionFor(checked.problem, JSON.stringify(first)));
+            checked = check(first);
+          }
+          for (const id of first.citedCards) {
+            if (id === BOARD_SOURCE) whole = true;
+            const source = context.hits.get(id)?.cardId;
+            if (source) relied.add(source);
+          }
+          if (decided && first.citedCards.some(id => decided.ids.has(id))) {
+            const fresh = await this.decided(scope, [question, earlier]);
+            const confirmed = new Set(fresh?.ids.values());
+            const matches = first.citedCards.every(id => !decided.ids.has(id) || confirmed.has(decided.ids.get(id)!));
+            if (!matches) { cardChanged = true; fail(errors.changed); }
+          }
+          return checked;
         });
       const { session: next, fact: latest, board: now } = await verify();
-      if (latest !== fact || result.finding.cards.some(({ id }) => cardFacts(now, id, opened.has(id)) !== cardFacts(board, id, opened.has(id)))) { cardChanged = true; fail(errors.changed); }
+      if (latest !== fact) { cardChanged = true; fail(errors.changed); }
+      if (whole || relied.size) unchanged(now, relied, whole);
       const { answer } = result;
       const finding = { ...result.finding, ...(opened.count > 0 && { opened: opened.count }) };
       next.cited = finding.cards.length ? finding.cards.map(({ id }) => id) : session.cited;

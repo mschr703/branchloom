@@ -209,6 +209,43 @@ it('drops an answer whose opened card was rewritten and keeps one that rests on 
   expect((await rewrite('Musik', 'Inventar')).view.answer).toBe('Es hat 24 Plätze.');
 });
 
+it('does not open a requested card after the identity or profile changed', async () => {
+  const f = fixture();
+  await expect(f.ask('Wie viele Plätze hat unser Inventar?', [prompt => {
+    f.switchOff();
+    return reply('Moment.', { basis: 'missing', openCards: [number(prompt, 'Musik')] });
+  }])).rejects.toThrow(errors.changed);
+  expect(f.read()).not.toContain('Musik');
+  expect(f.run).toHaveBeenCalledOnce();
+});
+
+it('does not send a description to a model if access was withdrawn during a successful read', async () => {
+  const f = fixture();
+  f.remote.cardBrief.mockImplementation(async () => {
+    f.project.canStartAgent = false;
+    return { description: 'Previously readable text' };
+  });
+  await expect(f.ask('Wie viele Plätze hat unser Inventar?', [reply('Stale')])).rejects.toThrow(/DEVICE_MANAGER_(DENIED|CHANGED)/);
+  expect(f.run).not.toHaveBeenCalled();
+});
+
+it('discards a stale claim about the entire board even when it cites no individual card', async () => {
+  const f = fixture();
+  await expect(f.ask('Wie viele Karten haben wir im Projekt?', [() => {
+    f.board.cards.pop();
+    return reply('Vorheriger Stand', { citedCards: ['board'] });
+  }])).rejects.toThrow(errors.changed);
+  expect(f.run).toHaveBeenCalledOnce();
+});
+
+it('discards a cited run whose state changed without a change to the text', async () => {
+  const f = fixture();
+  await expect(f.ask('Was macht das Inventar?', [prompt => {
+    Object.assign(f.card('Inventar'), { runningSince: '2026-03-01T10:00:00Z' });
+    return reply('Nichts läuft.', { citedCards: [number(prompt, 'Inventar')] });
+  }])).rejects.toThrow(errors.changed);
+});
+
 it('asks again after a colleague saved a card between the board and its description', async () => {
   const f = fixture();
   await f.open();

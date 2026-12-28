@@ -299,7 +299,7 @@ function managerPrompt(question: string, { source, messages, replies }: HumanCon
         proposed: proposed(change, reference, catalog), drawn: drawn && { sketchTitle: drawn.title, ...describeSketch(drawn, id => openCard(id, catalog) && reference(id)) } })))}`,
     ] : []),
     ...(board ? [...boardPrompt(board, describes), 'Project cards hold more about the cards that fit the question. boardId names the same card on the board. Every other card on the board can be cited by its short ID.']
-      : [`${today()} plannedDueDate is the planned day of a card and done the day when a person marked it as finished. ${DAYS}`, statesPrompt(cards, false)]),
+      : [`${today()} plannedDueDate is the planned day of a card and done the day when a person marked it as finished. ${DAYS}`, statesPrompt(cards, false, catalog.partial)]),
     ...runsPausedPrompt(catalog.saved),
     ...(catalog.more ? [`${catalog.more} more matching cards only stand on the board, in short. Disclose that limit when the question needs all of them.`] : []),
     ...(catalog.partial ? ['Only a subset of the board fits in this overview. Disclose that limit. Never infer that omitted cards do not exist.'] : []),

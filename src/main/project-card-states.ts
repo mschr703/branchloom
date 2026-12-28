@@ -47,15 +47,16 @@ export function stateFields({ waits = [], run, still, needs = [], result }: Card
 
 const NO_GUESS = 'never derive an order from titles, columns or priorities.';
 /** Only for a conversation that was given the states, so silence about them never looks like proof. */
-export function statesPrompt(rows: readonly StateFields[], olderRuns: boolean): string {
+export function statesPrompt(rows: readonly StateFields[], olderRuns: boolean, partial = false): string {
   const waiting = rows.some(row => row.waitsFor || row.toRelease || row.ready), held = rows.some(row => row.run || row.needs);
   return [waiting ? `waitsFor names the cards that must be finished first, toRelease finished ones that a person still has to release, ready those that no longer hold a card back. “other” is a card outside this list. When asked when a card can go on, name what it waits for. A card without these fields has no recorded prerequisite: say so and ${NO_GUESS}`
+    : partial ? `No prerequisite is shown for the listed cards. Other cards are outside this selection. ${NO_GUESS}`
     : `Nobody recorded that a card waits for another one. Say so when asked and ${NO_GUESS}`,
   held ? 'run is the state of the latest agent run on a card, if it goes on or did not end well. needs is what a person still has to do. Who that is, is not recorded: say so instead of naming a person.'
     : 'No listed card has a running or failed agent run or waits for a person.',
   ...(rows.some(row => row.result) ? ['result says what became of the latest work that a member finished on a card and handed over. Work that waits is not in the project yet, so never call such a card done.'] : []),
   ...(olderRuns ? ['Only the latest runs of the team are known, an older failed run can be missing.'] : []),
-  'When asked what is stuck, name the cards held back like this, overdue ones and those whose text gives a reason, or say that nothing recorded is stuck.'].join(' ');
+  `When asked what is stuck, name the cards held back like this, overdue ones and those whose text gives a reason, or say that ${partial ? 'nothing in the listed cards is recorded as stuck. Never generalize from a subset to the whole project' : 'nothing recorded is stuck'}.`].join(' ');
 }
 
 /** Why nothing starts on any card. */

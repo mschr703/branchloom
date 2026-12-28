@@ -28,7 +28,8 @@ import { withModelCalls, withSpecialistCall } from './model-calls';
 import { projectPauseRequested } from './project-pause';
 import { TeamChatManager } from './team-chat-manager';
 import { chatTurnSchema, checkedChatTurn, type ChatTurn } from './team-chat-prompt';
-import { relevantTitles } from './project-card-context';
+import { managerReadingOrder } from './manager-reading';
+import { boardCardStates } from './project-card-states';
 import { sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
 import type { TeamConnectionStore } from './team-connection-store';
@@ -644,7 +645,7 @@ export class DeviceManagerService {
     if (!focus && projection.cards.length < board.cards.length) {
       // Reorder the authenticated board itself, so specialist offers, targets and the
       // rechecked consent digest refer to exactly the same numbered rows as the preview.
-      board = { ...board, cards: relevantTitles(board.cards, question) };
+      board = { ...board, cards: managerReadingOrder(board.cards, question, boardCardStates(board)) };
       projection = projectCards(board, overview, question, names, false);
     }
     const { cards, targets, truncated, bytes, mask, memory } = projection;

@@ -2,7 +2,8 @@ import type { Card } from '../shared/types';
 import type { EvaluatedCards } from '../shared/project-chat';
 import type { ProjectMemoryHit } from '../shared/project-memory-index';
 import { openPurpose } from './planning-board-columns';
-import { MAX_PLANNING_CONTEXT_CARDS, relevantTitles } from './project-card-context';
+import { MAX_PLANNING_CONTEXT_CARDS } from './project-card-context';
+import { managerReadingOrder } from './manager-reading';
 import { stateFields, type CardStates, type StateFields } from './project-card-states';
 import { visibleText } from './project-memory-index';
 import { redactSensitiveText, scanModelContext, sharedTeamTitle } from './sensitive-content';
@@ -75,10 +76,8 @@ export function boardContext(cards: readonly Card[], columns: readonly { id: str
   const place = new Map(columns.map((column, index) => [column.id, index]));
   const listed = cards.filter(card => archived || !card.archivedAt)
     .sort((a, b) => (place.get(a.columnId) ?? columns.length) - (place.get(b.columnId) ?? columns.length));
-  const first = new Set(keep);
   const kept = new Set((listed.length <= MAX_PLANNING_CONTEXT_CARDS ? listed
-    : relevantTitles([...listed].sort((a, b) => Number(!!a.archivedAt) - Number(!!b.archivedAt)), question)
-      .sort((a, b) => Number(first.has(b.id)) - Number(first.has(a.id)))
+    : managerReadingOrder([...listed].sort((a, b) => Number(!!a.archivedAt) - Number(!!b.archivedAt)), question, states, keep)
       .slice(0, MAX_PLANNING_CONTEXT_CARDS)).map(card => card.id));
   const names = new Map(columns.map(column => [column.id, columnLabel(column.name)]));
   const info = new Set(references);
