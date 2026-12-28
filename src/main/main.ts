@@ -209,6 +209,7 @@ import { integrationResultFolder } from './integration-results';
 import { LivePresentation } from './live-presentation';
 import { resultBatchHistory } from './result-batch';
 import { lastResultTrial, resultTrialPage } from './result-trial';
+import { TrialFeedback } from './result-trial-feedback';
 import { batchWorker } from './result-batch-worker';
 import { ProjectStaticPreviewManager, staticSnapshot, repositoryHead } from './project-static-preview';
 import { captureJointPage } from './team-joint-project-capture';
@@ -2595,12 +2596,16 @@ function installIpc(): void {
     if (!('id' in report) || lastResultTrial(db, input.projectId)?.id !== report.id) throw Error('Prüfstand geändert.');
     return report;
   });
+  const trialFeedback = new TrialFeedback(db, boundedPng);
   bind('resultTrialPage', async (input: Parameters<StudioAPI['resultTrialPage']>[0]) => {
     await localBatch(input.projectId);
     const result = await resultTrialPage(db, input);
     await localBatch(input.projectId);
-    if (lastResultTrial(db, input.projectId)?.id !== input.id) throw Error('Prüfstand geändert.');
-    return result;
+    return trialFeedback.opened(result);
+  });
+  bind('saveTrialFeedback', async (input: Parameters<StudioAPI['saveTrialFeedback']>[0]) => {
+    await localBatch(input.projectId);
+    return trialFeedback.save(input);
   });
   bind('previewResultBatch', async (input: Parameters<StudioAPI['previewResultBatch']>[0]) => {
     await localBatch(input.projectId);

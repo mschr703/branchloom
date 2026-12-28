@@ -4,6 +4,8 @@ import type { Card, Session } from '../../shared/types';
 import type { SessionInputMode } from '../session-input-mode';
 import type { Mutate } from './shared';
 import { useCardText, type CardText } from './card-phrases-language';
+import { TrialRecord } from './ResultTrialFeedback';
+import { useUiLanguage } from '../ui-language';
 import './task-revisions.css';
 
 function deliveryLabel(t: CardText, delivery: string): string {
@@ -36,6 +38,7 @@ export function TaskCleanupPreview({ preview }: { preview: TaskRevisionCleanupPr
 
 export function TaskRevisionPanel({ card, session, inputMode, mutate }: { card: Card; session: Session | null; inputMode: SessionInputMode; mutate: Mutate }) {
   const t = useCardText();
+  const language = useUiLanguage();
   const [open, setOpen] = useState(false);
   const [history, setHistory] = useState<TaskRevisionHistory | null>(null);
   const [cleanup, setCleanup] = useState<TaskRevisionCleanupPreview | null>(null);
@@ -133,6 +136,7 @@ export function TaskRevisionPanel({ card, session, inputMode, mutate }: { card: 
       {history?.revisions.map((item) => <article className="task-revision" key={item.id}>
         <div className="task-revision-heading"><strong>{t('Revision {0}', item.number)}</strong><span>{t.date(item.createdAt)}</span><span>{deliveryLabel(t, item.delivery)}</span></div>
         <p><strong>{t('Grund:')}</strong> {item.reason}</p>
+        {item.trial?.cardId === card.id && item.trial.projectId === card.projectId && <TrialRecord record={item.trial} language={language} />}
         <details><summary>{t('Alter und neuer Umfang')}</summary><div className="task-revision-compare"><div><small>{t('Vorher')}</small><strong>{item.fromTitle}</strong><p>{item.fromDescription || t('Keine Beschreibung')}</p></div><div><small>{t('Jetzt')}</small><strong>{item.toTitle}</strong><p>{item.toDescription || t('Keine Beschreibung')}</p></div></div></details>
         {item.targetSessionId ? <small>{t('Sitzung:')} <code>{item.targetSessionId}</code></small> : null}
         {item.delivery === 'prepared' && item.committedContentRevision !== history.contentRevision ? <p className="inline-note">{t('Diese Revision ist durch eine spätere Kartenänderung überholt.')}</p> : null}

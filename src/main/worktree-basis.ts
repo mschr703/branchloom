@@ -3,7 +3,7 @@ import type { CardWorktree, StudioStore } from './store';
 import { inspectFileLinks } from './project-file-links';
 import { diffPaths, git, head, normalize, observePaths, oid, overlap } from './worktree-inspection';
 
-export function localProject(store: StudioStore, projectId: string): boolean {
+export function localProject(store: Pick<StudioStore, 'db'>, projectId: string): boolean {
   if (store.db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(projectId)) return false;
   // The transfer service installs this table only in desktop stores. A pending
   // transfer and the local backup of a finished transfer are both reserved.

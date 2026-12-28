@@ -53,6 +53,8 @@ export interface ResultTrial extends Pick<ResultBatchPreview, 'projectId' | 'tar
   scriptName: string;
   changes: { path: string; kind: 'added' | 'modified' | 'deleted' }[];
   pages: string[];
+  /** Binds each tested contribution to its session and card contents. Missing on older reports. */
+  feedbackSources?: Record<string, string>;
 }
 
 export interface ResultTrialPage {
@@ -64,4 +66,16 @@ export interface ResultTrialPage {
 
 export interface ResultTrialView extends ResultTrialPage {
   frame: import('./team-joint-project').JointProjectFrame;
+  feedbackId?: string;
+}
+
+export interface TrialFeedbackInput extends ResultTrialPage {
+  feedbackId: string; cardId: string; text: string; withPicture: boolean; confirm: true;
+  language: import('./answer-language').AnswerLanguage;
+}
+
+/** A receipt remains readable on the revision after the next local trial replaces the preview. */
+export interface TrialFeedbackReceipt extends ResultTrialPage {
+  cardId: string; resultHead: string; sourceHead: string; testedAt: string; viewedAt: string;
+  revision: number; withPicture: boolean;
 }

@@ -8,6 +8,8 @@ import { HeaderTools } from '../../src/renderer/components/HeaderTools';
 import type { LiveRequest, PreviewStatus } from '../../src/shared/live-presentation';
 import type { ResultBatchCard, ResultTrial, ResultTrialPage, ResultTrialView } from '../../src/shared/result-batch';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
+import * as voice from '../../src/renderer/voice-recorder';
+import type { TrialFeedbackInput } from '../../src/shared/result-batch';
 
 const target = { workspaceId: 'w', projectId: 'p', expectedMemberId: 'owner' };
 const source = { kind: 'window', id: 'preview', commit: 'e'.repeat(40) } as const;
@@ -23,6 +25,12 @@ function setup() {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const api = {
+    onDeviceLocked: vi.fn(() => () => {}),
+    cancelTranscription: vi.fn(async () => {}),
+    saveTrialFeedback: vi.fn(async (input: TrialFeedbackInput) => ({
+      ...input, resultHead: trial.resultHead, testedAt: trial.testedAt, sourceHead: input.cardId.repeat(40),
+      viewedAt: trial.testedAt, revision: 1,
+    })),
     livePresentation: vi.fn(async (request: LiveRequest): Promise<PreviewStatus> =>
       request.action === 'start' || request.action === 'tick' ? { ...info, presenting: true, stream: { ...frame } } : info),
     resultBatchCandidates: vi.fn(async (): Promise<ResultBatchCard[]> => cards),
@@ -30,7 +38,7 @@ function setup() {
     testResultBatch: vi.fn(async () => trial),
     lastResultTrial: vi.fn(async (): Promise<ResultTrial | null> => null),
     resultTrialPage: vi.fn(async (request: ResultTrialPage): Promise<ResultTrialView> => ({
-      ...request, frame: { kind: 'image', image: frame.picture, width: 1280, height: 800, incomplete: false, clipped: false,
+      ...request, feedbackId: 'shown', frame: { kind: 'image', image: frame.picture, width: 1280, height: 800, incomplete: false, clipped: false,
         links: [{ page: 'help.html', x: 10, y: 25, width: 30, height: 15 }] },
     })),
     previewResultBatch: vi.fn(async () => ({ projectId: 'p', cards, cardIds: ['a','b'], targetHead: 'd'.repeat(40),
@@ -122,6 +130,79 @@ it('asks for a separate test, shows the saved copy only on demand and keeps it a
   expect(api.integrateResultBatch).not.toHaveBeenCalled();
   expect(onIntegrated).not.toHaveBeenCalled();
   expect(api.livePresentation).not.toHaveBeenCalled();
+});
+
+it('lets the person review dictation and an optional image for exactly one shown card before confirming', async () => {
+  const { api, root, el, click } = setup();
+  const onIntegrated = vi.fn(), onOpenCard = vi.fn();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const opened = vi.spyOn(voice, 'openMicrophone').mockResolvedValue({
+    microphone: 'Synthetic', startedAt: 0, live: false, finish: async () => Uint8Array.of(1), soFar: async () => null, discard: vi.fn(),
+  });
+  vi.spyOn(voice, 'recognize').mockResolvedValue('Larger labels');
+  onTestFinished(() => { vi.restoreAllMocks(); });
+  api.lastResultTrial.mockResolvedValue(trial);
+  await act(async () => root.render(<BatchResults projectId="p" version={0} language="en" onIntegrated={onIntegrated} onOpenCard={onOpenCard} />));
+  await click('.batch-trial > button');
+  await click('.joint-web-link');
+  await click('.trial-feedback-start');
+  expect(opened).not.toHaveBeenCalled();
+  const target = el.querySelector<HTMLSelectElement>('.trial-feedback select')!;
+  expect(target.value).toBe('');
+  expect(el.querySelector('.trial-feedback textarea')).toBeNull();
+  await act(async () => { target.value = 'b'; target.dispatchEvent(new Event('change', { bubbles: true })); });
+  const record = '.trial-feedback-buttons button.text-button';
+  await click(record);
+  expect(target.disabled).toBe(true);
+  expect(el.querySelector<HTMLSelectElement>('.joint-web-navigation select')?.disabled).toBe(true);
+  await click(record);
+  expect(el.querySelector<HTMLTextAreaElement>('.trial-feedback textarea')?.value).toBe('Larger labels');
+  expect(el.querySelector<HTMLInputElement>('.trial-feedback input')?.checked).toBe(false);
+  await click('.trial-feedback input');
+  await click('.trial-feedback .primary-button');
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Card b'));
+  expect(api.saveTrialFeedback).not.toHaveBeenCalled();
+  await click('.trial-feedback .primary-button');
+  expect(api.saveTrialFeedback).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', cardId: 'b', id: 'checked', page: 'help.html',
+    viewport: 'desktop', feedbackId: 'shown', language: 'en', text: 'Larger labels', withPicture: true, confirm: true });
+  expect(el.querySelector('.trial-record')?.textContent).toContain(trial.resultHead);
+  await click('.trial-feedback > .text-button');
+  expect(onOpenCard).toHaveBeenCalledWith('b');
+  expect(onIntegrated).not.toHaveBeenCalled();
+  expect(api.integrateResultBatch).not.toHaveBeenCalled();
+  expect(api.livePresentation).not.toHaveBeenCalled();
+});
+
+it('cancels a late voice transcript on project change and never offers to update an unbound older page', async () => {
+  const { api, root, el, click } = setup();
+  const show = (projectId: string) => act(async () => root.render(<BatchResults projectId={projectId}
+    version={0} language="en" onIntegrated={vi.fn()} />));
+  let arrived!: (words: string) => void;
+  vi.spyOn(voice, 'openMicrophone').mockResolvedValue({
+    microphone: 'Synthetic', startedAt: 0, live: false, finish: async () => Uint8Array.of(1), soFar: async () => null, discard: vi.fn(),
+  });
+  vi.spyOn(voice, 'recognize').mockImplementation(() => new Promise(resolve => { arrived = resolve; }));
+  onTestFinished(() => { vi.restoreAllMocks(); });
+  api.lastResultTrial.mockResolvedValueOnce(trial);
+  await show('p');
+  await click('.batch-trial > button');
+  await click('.trial-feedback-start');
+  const target = el.querySelector<HTMLSelectElement>('.trial-feedback select')!;
+  await act(async () => { target.value = 'a'; target.dispatchEvent(new Event('change', { bubbles: true })); });
+  await click('.trial-feedback-buttons button.text-button');
+  await click('.trial-feedback-buttons button.text-button');
+  await show('other');
+  expect(api.cancelTranscription).toHaveBeenCalledOnce();
+  await act(async () => arrived('Private words'));
+  expect(el.textContent).not.toContain('Private words');
+  api.lastResultTrial.mockResolvedValueOnce(trial);
+  api.resultTrialPage.mockImplementationOnce(async input => ({ ...input,
+    frame: { kind: 'image', image: frame.picture, width: 1, height: 1, links: [], incomplete: false, clipped: false } }));
+  await show('p');
+  await click('.batch-trial > button');
+  expect(el.querySelector('.trial-feedback-start')).toBeNull();
+  expect(el.textContent).toContain('Retest');
+  expect(api.saveTrialFeedback).not.toHaveBeenCalled();
 });
 
 it('recalls a passing trial without candidates and discards late captures on a project switch', async () => {

@@ -11,6 +11,9 @@ import { reserveCardSession } from '../../src/main/parallel-runs';
 import { setProjectRunPause } from '../../src/main/project-pause';
 import { integrateResultBatch, previewResultBatch, resultBatchCandidates, resultBatchHistory, testResultBatch } from '../../src/main/result-batch';
 import { beginTrial, collectTrialSite, lastResultTrial, resultTrialPage } from '../../src/main/result-trial';
+import { TrialFeedback } from '../../src/main/result-trial-feedback';
+import { attachTrialPicture, cardPictureBytes, cardPictures, startPictures } from '../../src/main/card-feedback';
+import { taskRevisionHistory } from '../../src/main/task-revisions';
 import { StaticSite } from '../../src/main/team-joint-project';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
@@ -69,6 +72,104 @@ async function fixture(conflict = false, script = 'node verify.js') {
 }
 
 describe('local trial before integration', () => {
+  it('hides a local trial photo from stale card and start requests once project transfer begins', () => {
+    const root = mkdtempSync(join(tmpdir(), 'branchloom-trial-picture-'));
+    const store = new StudioStore(join(root, 'test.sqlite'));
+    fixtures.push({ root, store });
+    const projectId = store.createProject({ name: 'Synthetic transfer', path: root }).id;
+    const card = store.createCard({ projectId, title: 'Page', columnId: store.snapshot(projectId).columns[0]!.id });
+    const key = { cardId: card.id };
+    store.db.transaction(() => attachTrialPicture(store, card.id, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      Buffer.from('local'), 'Local trial', '2026-04-04T10:00:00Z'))();
+    const picture = cardPictures(store, key)[0]!;
+    expect(cardPictureBytes(store, key, picture.id).toString()).toBe('local');
+    store.db.exec('CREATE TABLE project_team_transfers (project_id TEXT)');
+    store.db.prepare('INSERT INTO project_team_transfers VALUES (?)').run(projectId);
+    expect(cardPictures(store, key)).toEqual([]);
+    expect(() => cardPictureBytes(store, key, picture.id)).toThrow();
+    expect(startPictures(store, key, 'claude')).toEqual({ part: null, args: [] });
+  });
+
+  it('attaches only the viewed trial to the chosen existing card, atomically and once, with a durable local receipt', async () => {
+    const f = await fixture(), { store, repo, projectId, selection, a, b } = f;
+    commit(repo, 'index.html', '<p>Checked</p>');
+    const trial = await testResultBatch(store, { ...selection, previewToken: f.preview().previewToken, testOnly: true });
+    const page = { projectId, id: trial.id, page: 'index.html', viewport: 'mobile' } as const;
+    const render = vi.spyOn(StaticSite.prototype, 'frame').mockResolvedValue({ kind: 'image', image: 'data:image/png;base64,QQ==',
+      width: 390, height: 800, clipped: false, incomplete: false, links: [] });
+    const png = vi.fn((bytes: Buffer) => bytes).mockImplementationOnce(() => { throw Error('image failed'); });
+    const feedback = new TrialFeedback(store, png), frame = await resultTrialPage(store, page);
+    const first = feedback.opened(frame);
+    const input = { ...page, feedbackId: first.feedbackId!, cardId: b.card.id, text: 'Move the second label.', withPicture: true,
+      confirm: true, language: 'en' } as const;
+    const history = () => taskRevisionHistory(store, input);
+    expect(() => feedback.save({ ...input, confirm: false as true })).toThrow();
+    expect(() => feedback.save({ ...input, viewport: 'desktop' })).toThrow();
+    expect(() => feedback.save({ ...input, id: 'foreign' })).toThrow();
+    expect(() => feedback.save({ ...input, cardId: 'foreign' })).toThrow();
+    const newer = { ...input, feedbackId: feedback.opened(frame).feedbackId! };
+    expect(() => feedback.save(input)).toThrow();
+    expect(() => feedback.save(newer)).toThrow('TRIAL_FEEDBACK_IMAGE');
+    expect(history().total).toBe(0);
+    expect(store.card(b.card.id).description).toBe(b.card.description);
+    expect(cardPictures(store, input)).toEqual([]);
+    const result = feedback.save(newer);
+    expect(render).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ ...page, sourceHead: b.head, resultHead: trial.resultHead, testedAt: trial.testedAt, withPicture: true, revision: 1 });
+    expect(() => feedback.save(newer)).toThrow();
+    expect(history().revisions[0]).toMatchObject({ delivery: 'prepared', trial: result });
+    expect(store.card(a.card.id).description).toBe(a.card.description);
+    expect(cardPictures(store, { cardId: a.card.id })).toEqual([]);
+    expect(cardPictureBytes(store, input, cardPictures(store, input)[0]!.id).toString()).toBe('A');
+    const pictures = startPictures(store, input, 'codex').part!.text;
+    expect(pictures).toContain('Static preview without project scripts · mobile · index.html');
+    expect(pictures).not.toContain('running app');
+    const { description } = store.card(b.card.id);
+    expect(description).toContain(input.text);
+    expect(description).toContain(trial.resultHead.slice(0, 12));
+    expect(description).not.toContain('data:image');
+    expect(description).not.toContain(repo);
+    expect(store.latestSession(b.card.id)?.id).toBe(b.session.id);
+    expect(integrationQueue(store, projectId)).toEqual([]);
+    store.db.prepare('DELETE FROM result_trials WHERE project_id=?').run(projectId);
+    store.close();
+    const reopened = new StudioStore(f.dbPath);
+    try { expect(taskRevisionHistory(reopened, input).revisions[0]?.trial).toEqual(result); }
+    finally { reopened.close(); }
+  }, 120_000);
+
+  it('rejects changed source, task, trial and access after opening a page, with no silent fallback to a different target', async () => {
+    const f = await fixture(), { store, repo, projectId, selection, a, b } = f;
+    commit(repo, 'index.html', '<p>Checked</p>');
+    const trial = await testResultBatch(store, { ...selection, previewToken: f.preview().previewToken, testOnly: true });
+    const page = { projectId, id: trial.id, page: 'index.html', viewport: 'desktop' } as const;
+    vi.spyOn(StaticSite.prototype, 'frame').mockResolvedValue({ kind: 'image', image: 'data:image/png;base64,QQ==',
+      width: 1280, height: 800, clipped: false, incomplete: false, links: [] });
+    const feedback = new TrialFeedback(store, () => { throw Error('no photo'); });
+    const view = feedback.opened(await resultTrialPage(store, page));
+    const input = { ...page, feedbackId: view.feedbackId!, cardId: a.card.id, text: 'Private note', withPicture: false,
+      confirm: true, language: 'en' } as const;
+    writeFileSync(join(a.path, 'a.txt'), 'edited');
+    expect(() => feedback.save(input)).toThrow();
+    writeFileSync(join(a.path, 'a.txt'), 'first\n');
+    store.updateCard({ id: a.card.id, title: 'Reworded', description: 'New goal' });
+    expect(() => feedback.save(input)).toThrow();
+    const other = { ...input, cardId: b.card.id };
+    store.db.exec('CREATE TABLE project_team_transfers (project_id TEXT)');
+    store.db.prepare('INSERT INTO project_team_transfers VALUES (?)').run(projectId);
+    expect(() => feedback.save(other)).toThrow();
+    store.db.exec('DELETE FROM project_team_transfers');
+    expect(taskRevisionHistory(store, other).total).toBe(0);
+    expect(feedback.save(other)).toMatchObject({ cardId: b.card.id, withPicture: false });
+    expect(cardPictures(store, other)).toEqual([]);
+    expect(store.card(b.card.id).description).toContain(input.text);
+    expect(store.card(a.card.id).description).toBe('New goal');
+    const stale = feedback.opened(await resultTrialPage(store, page));
+    store.db.prepare('DELETE FROM result_trials WHERE project_id=?').run(projectId);
+    expect(() => feedback.save({ ...other, feedbackId: stale.feedbackId! })).toThrow();
+    expect(taskRevisionHistory(store, other).total).toBe(1);
+  }, 120_000);
+
   it('pins local assets to their Git source, rejects unsafe pages and handles superseded saves or deleted cards', async () => {
     const f = await fixture();
     const { store, repo, projectId } = f;

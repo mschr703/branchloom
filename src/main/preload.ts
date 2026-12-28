@@ -872,6 +872,7 @@ const studio: StudioAPI = {
   lastResultTrial: projectId => invoke('lastResultTrial', projectId),
   testResultBatch: input => invoke('testResultBatch', input),
   resultTrialPage: input => invoke('resultTrialPage', input),
+  saveTrialFeedback: input => invoke('saveTrialFeedback', input),
   previewResultBatch: input => invoke('previewResultBatch', input),
   integrateResultBatch: input => invoke('integrateResultBatch', input),
   livePresentation: input => invoke('livePresentation', input),

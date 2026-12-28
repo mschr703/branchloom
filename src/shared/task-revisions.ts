@@ -17,6 +17,7 @@ export interface TaskRevision {
   delivery: TaskRevisionDelivery;
   targetSessionId: string | null;
   deliveredAt: string | null;
+  trial?: import('./result-batch').TrialFeedbackReceipt;
 }
 
 export interface TaskRevisionHistory {

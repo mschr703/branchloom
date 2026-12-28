@@ -82,6 +82,8 @@ it('opens only on demand and binds local links, widths and the plain-text compar
   expect(api.previewTeamJointProject).toHaveBeenCalledExactlyOnceWith(input);
   expect(find('iframe,webview')).toBeNull();
   expect(find('.joint-web-page img')?.getAttribute('src')).toBe('data:image/png;base64,Yg==');
+  expect(find('.joint-project')?.textContent).toContain('Dokumentiere deine Probe lokal im Prüfbericht');
+  expect(find('.trial-feedback-start')).toBeNull();
   await click(button('Git-Basis'));
   expect(find('.joint-web-page img')?.getAttribute('src')).toBe('data:image/png;base64,YQ==');
   await click(button('Änderungen'));

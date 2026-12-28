@@ -79,6 +79,17 @@ function source(store: StudioStore, projectId: string, cardId: string) {
     targetHead: review.targetHead, targetPath: review.targetPath };
 }
 
+/** A new task, session, checkout or target branch invalidates an old feedback destination. */
+export function requireTrialTarget(store: StudioStore, trial: ResultTrial, cardId: string) {
+  checkProject(store, trial.projectId);
+  const card = trial.cards.find(row => row.cardId === cardId);
+  if (!card || !trial.feedbackSources?.[cardId]) throw Error(changed);
+  const current = source(store, trial.projectId, cardId);
+  if (current.card.sourceHead !== card.sourceHead || current.targetHead !== trial.targetHead ||
+    current.targetBranch !== trial.targetBranch || digest(current) !== trial.feedbackSources[cardId]) throw Error(changed);
+  requireRoleChecks(store, trial.projectId, cardId, card.sourceHead, true);
+}
+
 function openResult(store: StudioStore, cardId: string, run: ReturnType<typeof sourceRun>['run']) {
   const patch = previewCardDiff(store, cardId);
   if (!patch?.open || patch.sourceHead !== run.git_head) throw Error(changed);
@@ -402,6 +413,7 @@ export async function testResultBatch(store: StudioStore, input: ResultTrialAppr
       if (prepare(store, preview, fresh.path).preview.previewToken !== preview.previewToken) throw Error(changed);
     } finally { fresh.remove(); }
     return save({ projectId, cards, targetBranch, targetHead, resultHead, testedAt: now(), scriptName: scope.name,
+      feedbackSources: Object.fromEntries(scope.sources.map(item => [item.card.cardId, digest(item)])),
       ...(preview.openFiles && { openFiles: true }), changes: plan.changes.map(({ path, added, object }) =>
         ({ path, kind: added ? 'added' : object ? 'modified' : 'deleted' })) }, site, () => {
       validate();

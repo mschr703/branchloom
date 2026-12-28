@@ -1,6 +1,7 @@
 import { queueWorkflowIds } from '../shared/queue-cards';
 import { queueWidth } from './queue-width';
 import { managerDecisionStale } from './manager-run-decisions';
+import { localProject } from './worktree-basis';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { ConfirmTaskRevisionInput, TaskRevision, TaskRevisionHistory, TaskRevisionDelivery } from '../shared/task-revisions';
@@ -45,7 +46,11 @@ export function installTaskRevisions(db: Database.Database): void {
     target_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL, delivered_at TEXT,
     UNIQUE(card_id, revision_number)
   );
-  CREATE INDEX IF NOT EXISTS idx_task_revisions_card ON task_revisions(card_id, revision_number DESC);`);
+  CREATE INDEX IF NOT EXISTS idx_task_revisions_card ON task_revisions(card_id, revision_number DESC);
+  CREATE TABLE IF NOT EXISTS task_revision_trials (
+    revision_id TEXT PRIMARY KEY REFERENCES task_revisions(id) ON DELETE CASCADE,
+    receipt TEXT NOT NULL
+  );`);
   // A crash between reserving and writing to a PTY has an unknown outcome. Never replay it.
   db.prepare("UPDATE task_revisions SET delivery = 'uncertain' WHERE delivery = 'submitting'").run();
 }
@@ -55,7 +60,16 @@ export function taskRevisionHistory(store: StudioStore, input: { projectId: stri
   if (card.projectId !== input.projectId) throw new Error('Card belongs to another project');
   const rows = store.db.prepare('SELECT * FROM task_revisions WHERE card_id = ? ORDER BY revision_number DESC, id DESC LIMIT 50').all(card.id) as RevisionRow[];
   const total = (store.db.prepare('SELECT COUNT(*) AS total FROM task_revisions WHERE card_id = ?').get(card.id) as { total: number }).total;
-  return { contentRevision: contentRevision(store, card.id), total, revisions: rows.map(revision) };
+  const revisions = rows.map(revision);
+  if (revisions.length && localProject(store, card.projectId)) {
+    const records = store.db.prepare('SELECT revision_id, receipt FROM task_revision_trials WHERE revision_id IN (SELECT value FROM json_each(?))')
+      .all(JSON.stringify(revisions.map(item => item.id))) as { revision_id: string; receipt: string }[];
+    for (const { revision_id, receipt } of records) {
+      const item = revisions.find(r => r.id === revision_id), data = JSON.parse(receipt);
+      if (item && data?.cardId === card.id && data.projectId === card.projectId && data.revision === item.number) item.trial = data;
+    }
+  }
+  return { contentRevision: contentRevision(store, card.id), total, revisions };
 }
 
 export function confirmTaskRevision(store: StudioStore, input: ConfirmTaskRevisionInput): TaskRevisionHistory {

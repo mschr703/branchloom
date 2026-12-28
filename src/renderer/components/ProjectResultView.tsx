@@ -412,7 +412,7 @@ function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
     <LiveProject projectId={projectId} language={props.language}
       source={live && !stale ? { kind: 'window', id: receipt.id, commit: receipt.head } : undefined} />
     </>}>
-    {!snapshot.team && <BatchResults projectId={projectId} language={props.language} version={version}
+    {!snapshot.team && <BatchResults projectId={projectId} language={props.language} version={version} onOpenCard={onOpenCard}
       onIntegrated={() => setVersion(v => v + 1)} />}
     {!snapshot.team && cards.size > 0 && <SavedCaptures key={JSON.stringify([version, ...cards.keys()])}
       projectId={projectId} cards={cards} t={t} onCheck={props.onCheck} />}

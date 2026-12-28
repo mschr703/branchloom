@@ -23,13 +23,14 @@ function Patch({ diff }: { diff: string }) {
 
 interface BatchProps {
   projectId: string; language: LanguagePreference; onIntegrated: () => void; version: number;
+  onOpenCard?: (id: string) => void;
 }
 
 export function BatchResults(props: BatchProps) {
   return <BatchPanel key={props.projectId} {...props} />;
 }
 
-function BatchPanel({ projectId, language, onIntegrated, version }: BatchProps) {
+function BatchPanel({ projectId, language, onIntegrated, onOpenCard, version }: BatchProps) {
   const t = presentationText(language);
   const [expanded, setExpanded] = useState(false);
   const [options, setOptions] = useState<ResultBatchCard[]>();
@@ -38,6 +39,7 @@ function BatchPanel({ projectId, language, onIntegrated, version }: BatchProps) 
   const [history, setHistory] = useState<ResultBatchReceipt[]>([]);
   const [busy, setBusy] = useState<'prepare' | 'test' | 'submit'>();
   const [trial, setTrial] = useState<ResultTrial | null>(null);
+  const [editing, setEditing] = useState(false);
   const [trialFailed, setTrialFailed] = useState(false);
   const trialRead = useRef(0);
   const [problem, setProblem] = useState('');
@@ -84,7 +86,7 @@ function BatchPanel({ projectId, language, onIntegrated, version }: BatchProps) 
   const chosen = options?.filter(row => selected.includes(row.cardId)) ?? [];
   const saveOpenCards = chosen.flatMap(row => row.openToken ? [row.openToken] : []);
   async function check(action: 'prepare' | 'test' | 'submit') {
-    if (busy) return;
+    if (busy || editing) return;
     const token = ++task.current;
     setBusy(action);
     setProblem('');
@@ -121,7 +123,7 @@ function BatchPanel({ projectId, language, onIntegrated, version }: BatchProps) 
   return <section className="batch-results">
     <button className="result-action-title" type="button" aria-expanded={expanded} disabled={!!busy}
       onClick={() => setExpanded(!expanded)}><GitMerge size={16} />{t('merge')}<ChevronRight size={16} /></button>
-    {expanded && <div className="batch-selection">
+    {expanded && <div className="batch-selection" inert={editing}>
       {problem ? <><p role="alert">{shownFailure(language, problem)}</p>
         <button type="button" className="text-button" onClick={() => setAttempt(n => n + 1)}>{t('fail')}</button></>
         : !options ? <p role="status">{t('wait')}</p> : options.length < 2 ? <p>{t('missing')}</p>
@@ -153,7 +155,10 @@ function BatchPanel({ projectId, language, onIntegrated, version }: BatchProps) 
             onClick={() => void check('prepare')}>{t(busy ? 'wait' : saveOpenCards.length ? 'save' : 'compare')} · {selected.length}</button>
         </>}
     </div>}
-    {trial && <ResultTrialReport key={trial.id} trial={trial} language={language} disabled={!!busy} refresh={readTrial} />}
+    {trial && <ResultTrialReport key={trial.id} trial={trial} language={language} disabled={!!busy} refresh={readTrial}
+      editing={editing} onEditing={setEditing} onOpenCard={onOpenCard} onSaved={() => {
+        setPlan(undefined); setAttempt(n => n + 1);
+      }} />}
     {trialFailed && <p role="alert">{t('trialUnavailable')}</p>}
     {history.slice(0, expanded ? 10 : 1).map(row => <p key={row.integratedHead} className="batch-receipt">
       {t('merged')} · {row.targetBranch} · <code>{row.integratedHead.slice(0, 9)}</code> · npm run {row.scriptName}

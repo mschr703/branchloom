@@ -1105,6 +1105,7 @@ export interface StudioAPI {
   lastResultTrial(projectId: string): Promise<import('./result-batch').ResultTrial | null>;
   testResultBatch(input: import('./result-batch').ResultTrialApproval): Promise<import('./result-batch').ResultTrial>;
   resultTrialPage(input: import('./result-batch').ResultTrialPage): Promise<import('./result-batch').ResultTrialView>;
+  saveTrialFeedback(input: import('./result-batch').TrialFeedbackInput): Promise<import('./result-batch').TrialFeedbackReceipt>;
   integrateResultBatch(input: import('./result-batch').ResultBatchApproval): Promise<import('./result-batch').ResultBatchReceipt>;
   livePresentation(input: import('./live-presentation').LiveRequest): Promise<import('./live-presentation').PreviewStatus>;
   liveDevicePage(input: import('./live-presentation').DevicePageRequest): Promise<import('./live-presentation').DevicePage>;

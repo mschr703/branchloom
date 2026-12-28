@@ -4,6 +4,7 @@ import { JOINT_PAGE_LINK_LIMIT, type JointProjectDiff, type JointProjectFrame, t
 import type { JointResult, JointScope } from '../../shared/team-joint-result';
 import { useUiLanguage } from '../ui-language';
 import { LiveProject } from './LiveProject';
+import { trialText } from './trial-feedback-language';
 import { jointMessage } from '../../shared/team-joint-messages';
 import { useJointText, type JointPhrase } from './joint-phrases-language';
 
@@ -200,5 +201,6 @@ export function TeamJointProject({ project, loading, load, close, scope }: {
           navigate={next => load(next, viewport)} />}
     </div>
     {view !== 'changes' && <p>{t('Statische Aufnahme mit lokalen Seitenlinks. Projektskripte, Formulare und externe Inhalte sind gesperrt.')}</p>}
+    {scope && page && view === 'current' && current.kind === 'image' && <p>{trialText(language)('team')}</p>}
   </section>;
 }

@@ -5,11 +5,13 @@ import type { ResultTrial, ResultTrialPage, ResultTrialView } from '../../shared
 import { ProjectImage, ProjectNavigation } from './TeamJointProject';
 import { useJointText } from './joint-phrases-language';
 import { presentationText } from './presentation-text';
+import { ResultTrialFeedback } from './ResultTrialFeedback';
 
 const change = { added: 'Neu', modified: 'Geändert', deleted: 'Gelöscht' } as const;
 
-export function ResultTrialReport({ trial, language, disabled, refresh }: {
+export function ResultTrialReport({ trial, language, disabled, refresh, editing, onEditing, onSaved, onOpenCard }: {
   trial: ResultTrial; language: LanguagePreference; disabled: boolean; refresh: () => void;
+  editing: boolean; onEditing: (value: boolean) => void; onSaved: () => void; onOpenCard?: (id: string) => void;
 }) {
   const t = presentationText(language);
   const label = useJointText();
@@ -36,7 +38,7 @@ export function ResultTrialReport({ trial, language, disabled, refresh }: {
   }, [view]);
 
   async function load(page: string, viewport: ResultTrialPage['viewport']) {
-    if (disabled || loading) return;
+    if (disabled || loading || editing) return;
     const token = ++ticket.current;
     setLoading(true);
     setFailed(false);
@@ -68,15 +70,17 @@ export function ResultTrialReport({ trial, language, disabled, refresh }: {
     </details>
     {view ? <div className="joint-project" ref={panel} tabIndex={-1}>
       <div className="joint-web-bar">
-        <button type="button" className="text-button" onClick={close}>
+        <button type="button" className="text-button" disabled={editing} onClick={close}>
           <ArrowLeft size={16} aria-hidden="true" />{label('Zum Prüfbericht')}</button>
-        <ProjectNavigation pages={pages} page={view.page} viewport={view.viewport} loading={loading || disabled} load={load} />
+        <ProjectNavigation pages={pages} page={view.page} viewport={view.viewport} loading={loading || disabled || editing} load={load} />
       </div>
       <div className="joint-web-surface" aria-busy={loading}>
         <ProjectImage key={view.page + view.viewport} frame={view.frame} page={view.page} revision="current"
-          other={{ kind: 'missing' }} disabled={loading || disabled} navigate={page => void load(page, view.viewport)} />
+          other={{ kind: 'missing' }} disabled={loading || disabled || editing} navigate={page => void load(page, view.viewport)} />
       </div>
       <p>{label('Statische Aufnahme mit lokalen Seitenlinks. Projektskripte, Formulare und externe Inhalte sind gesperrt.')}</p>
+      <ResultTrialFeedback key={view.feedbackId} language={language} trial={trial} view={view} disabled={loading || disabled}
+        onEditing={onEditing} onOpenCard={onOpenCard} onSaved={onSaved} />
     </div> : pages.length ? <button className="secondary-button" ref={trigger} type="button" disabled={loading || disabled}
       onClick={() => void load('index.html', window.matchMedia?.('(max-width: 640px)').matches ? 'mobile' : 'desktop')}>
       {t('try')}</button> : <p>{t('noPage')}</p>}

@@ -70,6 +70,8 @@ describe('task revision entry point', () => {
       baseContentRevision: 1, committedContentRevision: 2,
       fromTitle: card.title, fromDescription: card.description,
       toTitle: 'CSV only', toDescription: 'Build CSV only.', reason: 'PDF is no longer needed.',
+      trial: { projectId: card.projectId, cardId: card.id, id: 'checked-copy', revision: 1, page: 'billing.html', viewport: 'mobile',
+        resultHead: 'b'.repeat(40), sourceHead: 'a'.repeat(40), testedAt: card.createdAt, viewedAt: card.createdAt, withPicture: true },
       createdAt: card.createdAt, sourceSessionId: session.id, delivery: 'prepared',
       targetSessionId: null, deliveredAt: null,
     }] };
@@ -81,6 +83,8 @@ describe('task revision entry point', () => {
       await act(async () => { root.render(<TaskRevisionPanel card={card} session={session} inputMode="interactive" mutate={async () => null} />); });
       await act(async () => { mount.querySelector('summary')!.click(); await new Promise((resolve) => setTimeout(resolve, 0)); });
       expect(mount.textContent).toContain('An diesen laufenden Agenten senden');
+      expect(mount.querySelector('.trial-record')?.textContent).toContain('billing.html');
+      expect(mount.querySelector('.trial-record')?.textContent).toContain('checked-copy');
       await act(async () => { root.render(<TaskRevisionPanel card={card} session={session} inputMode="one-shot" mutate={async () => null} />); });
       expect(mount.textContent).not.toContain('An diesen laufenden Agenten senden');
       await act(async () => { root.render(<TaskRevisionPanel card={card} session={session} inputMode="unknown" mutate={async () => null} />); });
