@@ -5,16 +5,19 @@ import type { ResultCard } from '../use-result-cards';
 const states = ['running', 'passed', 'failed'] as const;
 export interface CardTestResult {
   state: typeof states[number];
-  /** It ran on exactly the work that is there now, or that was adopted. Null when Git cannot tell. */
+  /** It ran on the current work, including the project checkout after adoption. Null when Git cannot tell. */
   current: boolean | null;
   /** A test of the card as it stands now has no fingerprint from the end of the run. */
   cardOnly?: boolean;
+  /** This test belongs to a prior version. It cannot attest to the current project. */
+  historical?: boolean;
 }
-interface Found { state: string; startedAt: string; current: boolean | null; cardOnly?: boolean }
+interface Found extends Omit<CardTestResult, 'state'> { state: string; startedAt: string }
 interface Checks {
   test: CardTestResult | null | undefined;
   /** A person reviewed the prepared diff. This says nothing about trying out the running app. */
   reviewed: boolean;
+  historicalReview?: boolean;
   stale: boolean;
 }
 const pending: Checks = { test: undefined, reviewed: false, stale: false };
@@ -25,7 +28,15 @@ export function useResultChecks({ facts: { row: { item }, result, integration, s
   const [outcome, setOutcome] = useState<Checks & { key: string; run: typeof result; item: typeof integration }>();
   const end = session?.projectId === projectId && session.cardId === cardId && session.id === sessionId && result?.run.id === sessionId
     ? session.endedAt : undefined;
-  const key = JSON.stringify([projectId, source, cardId, sessionId, runId, end]);
+  // Someone may have edited the project in another window while these results stayed open.
+  const [returning, refresh] = useState(0);
+  useEffect(() => {
+    if (source !== 'local' || integration?.state !== 'integrated') return;
+    const check = () => refresh(version => version + 1);
+    window.addEventListener('focus', check);
+    return () => window.removeEventListener('focus', check);
+  }, [source, integration?.state]);
+  const key = JSON.stringify([projectId, source, cardId, sessionId, runId, end, returning]);
   useEffect(() => {
     let current = true;
     const own = result?.tested === true && source === 'local';
@@ -43,24 +54,33 @@ export function useResultChecks({ facts: { row: { item }, result, integration, s
         && record.cardFingerprint === prepared.cardFingerprint && !!end && Date.parse(at) >= Date.parse(end)
         && !!changes && !changes.open && changes.head === prepared.sourceHead;
       const review = evidence?.review, test = evidence?.test;
-      const adopted = prepared?.state === 'integrated' && !!prepared.integratedHead;
-      const reviewed = !!review && belongs(review, review.reviewedAt)
-        && (review.current || (adopted && prepared.reviewMode === 'human'));
+      const adopted = prepared?.state === 'integrated';
+      const applies = (record: IntegrationTestEvidence | IntegrationReviewEvidence) => !adopted ? record.current
+        : prepared.integratedHead !== record.sourceHead ? false : record.adoptedCurrent ?? null;
+      const checked = !!review && belongs(review, review.reviewedAt) && (!adopted || prepared.reviewMode === 'human');
+      const reviewed = checked && applies(review) === true;
+      const historicalReview = adopted && checked && !reviewed;
       const ended = Date.parse(end ?? ''), started = Date.parse(cardTest?.startedAt ?? '');
+      // Even if the source folder still matches, the project may have moved on since adoption.
+      const projectResult = adopted || (!!session?.worktreePath && result?.inProject === true);
       const ownTest = !cardTest ? cardTest : !Number.isFinite(ended) || !Number.isFinite(started) ? undefined
-        : { ...cardTest, cardOnly: true, current: started < ended ? false : cardTest.current };
+        : { ...cardTest, cardOnly: true, historical: projectResult && started >= ended,
+          current: started < ended ? false : projectResult ? null : cardTest.current };
       const unknown = evidence === undefined || ownTest === undefined || (source === 'local' && !result);
+      const matches = !!test && belongs(test, test.startedAt);
+      const currentTest = matches && applies(test);
       const found: (Found | null | undefined)[] = [ownTest, test && { ...test,
-        current: belongs(test, test.startedAt) && (test.current || adopted) }];
+        current: currentTest, historical: matches && adopted && !currentTest }];
       const [last] = found.flatMap(test => {
         const state = states.find(name => name === test?.state);
         return test && state ? [{ ...test, state }] : [];
       }).sort((a, b) => Number(b.current === true) - Number(a.current === true) || Date.parse(b.startedAt) - Date.parse(a.startedAt));
-      setOutcome({ key, run: result, item: integration, reviewed, stale: last ? last.current === false : test?.state === 'stale',
-        test: last ? { state: last.state, current: last.current, cardOnly: last.cardOnly } : unknown ? undefined : null });
+      setOutcome({ key, run: result, item: integration, reviewed, historicalReview,
+        stale: last ? last.current === false || !!last.historical : test?.state === 'stale',
+        test: last ? { state: last.state, current: last.current, cardOnly: last.cardOnly, historical: last.historical } : unknown ? undefined : null });
     });
     return () => { current = false; };
-  }, [key, projectId, cardId, source, end, integration, result]);
+  }, [key, projectId, cardId, source, end, session?.worktreePath, integration, result]);
   return outcome?.key === key && outcome.run === result && outcome.item === integration ? outcome : pending;
 }
 

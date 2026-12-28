@@ -10,6 +10,8 @@ import type { StudioStore } from './store';
 import { latestRunEnd } from './latest-run';
 import { memberReviewPath } from './member-integration-source';
 import { openFiles } from './open-project-files';
+import { repositoryKey } from './git-worktree';
+import { gitIn, names, standingOf } from './project-git';
 import { checkFullCopy, requireFullCopy } from './worktree-space';
 import { deviceRunCount } from './device-runs';
 import { untestedResult } from './untested-result';
@@ -143,11 +145,34 @@ function preparedNow(store: StudioStore, cardId: string): PreparedSnapshot | nul
   catch { return null; }
 }
 
+type EvidenceItem = Omit<ReviewRow, 'reviewed_at'> & { id: number; state: string; source_kind: string;
+  target_branch: string; repository_key: string; integrated_head: string | null };
+
+/** Separate from the readiness check. An ancestor of a merge does not attest to the merged result.
+ * Read the checked-out branch, its HEAD and all pending changes in one Git status. */
+function adoptedVersion(store: StudioStore, projectId: string, item: EvidenceItem): boolean | null {
+  if (!item.preview_token || !item.integrated_head) return null;
+  if (item.integrated_head !== item.source_head) return false;
+  try {
+    if (cardFingerprint(store, item.card_id) !== item.card_fingerprint) return false;
+    // Avoid scanning the working tree for every older card in the list.
+    const path = store.project(projectId).path, here = standingOf(path);
+    if (here.head !== item.integrated_head || here.branch !== item.target_branch || repositoryKey(here.commonDir) !== item.repository_key)
+      return false;
+    // A clean status alone cannot attest to a file that Git was told not to inspect.
+    const git = gitIn(path);
+    if (names(git(['ls-files', '-v', '-z', '--cached']).output).some(line => /^[a-zS]/.test(line))) return null;
+    const lines = names(git(['status', '--porcelain=v2', '--branch', '--no-ahead-behind', '-z',
+      '--untracked-files=all', '--ignore-submodules=none']).output);
+    return lines.includes('# branch.head ' + item.target_branch) && lines.includes('# branch.oid ' + item.integrated_head)
+      && lines.every(line => line.startsWith('# '));
+  } catch { return null; }
+}
+
 function readIntegrationEvidence(store: StudioStore, cardId: string, verified?: PreparedSnapshot): IntegrationEvidence {
   const card = store.card(cardId);
   const config = configuredScript(store, card.projectId);
-  const item = store.db.prepare('SELECT id, state, source_kind, transfer_id, source_head, target_head FROM integration_items WHERE card_id = ?').get(cardId) as
-    { id: number; state: string; source_kind: string; transfer_id: string | null; source_head: string; target_head: string } | undefined;
+  const item = store.db.prepare('SELECT * FROM integration_items WHERE card_id = ?').get(cardId) as EvidenceItem | undefined;
   if (!item) return { configuredScript: config, test: null, review: null };
   let untested: UntestedResult | null = null;
   if (!config && item.state === 'ready') {
@@ -161,12 +186,20 @@ function readIntegrationEvidence(store: StudioStore, cardId: string, verified?: 
   const review = store.db.prepare('SELECT * FROM integration_reviews WHERE item_id = ?').get(item.id) as ReviewRow | undefined;
   // The test and the review are compared with the same moment.
   const prepared = verified ?? (row || review ? preparedNow(store, cardId) : null);
+  const adopted = (row || review) && item.state === 'integrated' && item.source_kind === 'local-run'
+    ? adoptedVersion(store, card.projectId, item) : undefined;
+  const afterAdoption = (record: TestRow | ReviewRow) => adopted === undefined ? {} : {
+    adoptedCurrent: adopted && record.card_id === item.card_id && record.preview_token === item.preview_token &&
+      record.source_head === item.source_head && record.target_head === item.target_head &&
+      record.card_fingerprint === item.card_fingerprint && record.transfer_id === item.transfer_id &&
+      record.manifest_sha256 === item.manifest_sha256 && (!('script_name' in record) || record.script_name === config),
+  };
   const test: IntegrationTestEvidence | null = row && {
     id: row.id, cardId, sourceHead: row.source_head, targetHead: row.target_head,
     cardFingerprint: row.card_fingerprint, scriptName: row.script_name, scriptHash: row.script_hash,
     state: row.state, exitCode: row.exit_code, outputTail: row.output_tail,
     startedAt: row.started_at, endedAt: row.ended_at, queueActivationId: row.queue_activation_id,
-    current: evidenceCurrent(store, row, cardId, config ?? undefined, prepared),
+    current: evidenceCurrent(store, row, cardId, config ?? undefined, prepared), ...afterAdoption(row),
   };
   const folder = item.state === 'ready' && item.source_kind === 'local-run' ? store.cardWorktree(cardId)?.path : undefined;
   const lastRun = folder ? latestRunEnd(store, cardId, folder) : null;
@@ -176,7 +209,7 @@ function readIntegrationEvidence(store: StudioStore, cardId: string, verified?: 
   return { configuredScript: config, test, ...(untested && { untested }), ...(lastRun && lastRun !== 'finished' && { lastRun }), ...(open && { openFiles: true }),
     review: review ? { cardId, sourceHead: review.source_head, targetHead: review.target_head,
       cardFingerprint: review.card_fingerprint, reviewedAt: review.reviewed_at,
-      current: evidenceCurrent(store, review, cardId, undefined, prepared) } : null };
+      current: evidenceCurrent(store, review, cardId, undefined, prepared), ...afterAdoption(review) } : null };
 }
 
 export function integrationEvidence(store: StudioStore, cardId: string): IntegrationEvidence {

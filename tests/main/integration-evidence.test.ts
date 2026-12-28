@@ -176,6 +176,50 @@ describe('commit-bound integration evidence', () => {
     } finally { store.close(); }
   });
 
+  it('distinguishes an exact adoption from manual edits, another branch, a later commit and a merged result', async () => {
+    const { store, project, card, repo, sourceHead } = fixture();
+    try {
+      setIntegrationTestScript(store, { projectId: project.id, scriptName: 'verify' });
+      attestIntegrationReview(store, { cardId: card.id, confirm: true });
+      expect((await runIntegrationTest(store, card.id)).state).toBe('passed');
+      const adopted = approveIntegration(store, { cardId: card.id, confirm: true });
+      expect(adopted.integratedHead).toBe(sourceHead);
+      const check = (adoptedCurrent: boolean | null) => {
+        const evidence = integrationEvidence(store, card.id);
+        expect(evidence.test).toMatchObject({ state: 'passed', current: false, adoptedCurrent });
+        expect(evidence.review).toMatchObject({ current: false, adoptedCurrent });
+      };
+      check(true);
+      for (const flag of ['assume-unchanged', 'skip-worktree']) {
+        git(repo, ['update-index', '--' + flag, 'feature.txt']);
+        writeFileSync(join(repo, 'feature.txt'), 'ignored correction');
+        check(null);
+        git(repo, ['update-index', '--no-' + flag, 'feature.txt']);
+        writeFileSync(join(repo, 'feature.txt'), 'feature');
+        check(true);
+      }
+      writeFileSync(join(repo, 'feature.txt'), 'manual correction');
+      check(false);
+      writeFileSync(join(repo, 'feature.txt'), 'feature');
+      check(true);
+      git(repo, ['checkout', '-qb', 'foreign']);
+      check(false);
+      commit(repo, 'feature.txt', 'other work');
+      git(repo, ['checkout', '-q', adopted.targetBranch]);
+      check(true);
+      writeFileSync(join(repo, 'extra.txt'), 'new file');
+      check(false);
+      commit(repo, 'extra.txt', 'new file');
+      check(false);
+      git(repo, ['-c', 'user.name=Branchloom Test', '-c', 'user.email=branchloom-test@example.invalid',
+        'merge', '-q', '--no-edit', 'foreign']);
+      // A joint adoption can record the merge as integrated_head. The individual test only ran on sourceHead.
+      store.db.prepare('UPDATE integration_items SET integrated_head = ? WHERE id = ?')
+        .run(git(repo, ['rev-parse', 'HEAD']), adopted.id);
+      check(false);
+    } finally { store.close(); }
+  });
+
   it('keeps failed and source-mutating scripts from passing the gate', async () => {
     for (const [script, state] of [
       ['node -e "process.exit(2)"', 'failed'],

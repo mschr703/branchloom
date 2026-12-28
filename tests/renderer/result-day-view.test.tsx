@@ -123,7 +123,7 @@ it('says the same about a test in full as on the card, and names a missing one o
 
 it('knows the test of the line, also after the adoption, and takes the newest that fits', async () => {
   const heads = { cardId: 'hats', sourceHead: 'b', targetHead: 'project', cardFingerprint: 'same-card' };
-  const line = (state: string) => ({ queue: [{ id: 1, projectId, sourceKind: 'local-run', state, integratedHead: state === 'integrated' ? 'merged' : null, ...heads }] as unknown as Props['queue'] });
+  const line = (state: string, head = 'b') => ({ queue: [{ id: 1, projectId, sourceKind: 'local-run', state, integratedHead: state === 'integrated' ? head : null, ...heads }] as unknown as Props['queue'] });
   const proof = (test: object | null) => ({ integrationEvidence: vi.fn(async () => ({ configuredScript: 'check', review: null, test })) });
   const untested = runs.map(({ tested: _, ...run }) => run);
   const shown = async (options: Partial<Props>, api: object, list = untested) => {
@@ -132,8 +132,12 @@ it('knows the test of the line, also after the adoption, and takes the newest th
     return one('.result-proofs').textContent;
   };
   expect(await shown(line('ready'), proof({ state: 'passed', current: true, startedAt: ago(5), ...heads }))).toBe('Test passed');
-  // Git no longer counts the prepared work as current once it is in the project.
-  expect(await shown(line('integrated'), proof({ state: 'passed', current: false, startedAt: ago(5), ...heads }))).toBe('Test passed');
+  const adopted = { state: 'passed', current: false, startedAt: ago(5), ...heads };
+  expect(await shown(line('integrated'), proof({ ...adopted, adoptedCurrent: true }))).toBe('Test passed');
+  const earlier = 'Earlier test passed. Check the current version again.';
+  expect(await shown(line('integrated'), proof(adopted))).toBe(earlier);
+  expect(await shown(line('integrated', 'merged'), proof({ ...adopted, adoptedCurrent: true }))).toBe(earlier);
+  expect(await shown(line('integrated'), proof({ ...adopted, adoptedCurrent: false }), runs)).toBe(earlier);
   expect(await shown(line('integrated'), proof({ state: 'passed', current: false, startedAt: ago(5), ...heads, sourceHead: 'older' }))).toBe('Work changed. Check again.');
   expect(await shown(line('integrated'), proof({ state: 'passed', current: false, startedAt: ago(5), ...heads, cardFingerprint: 'different' }))).toBe('Work changed. Check again.');
   expect(await shown(line('ready'), proof({ state: 'passed', current: true, startedAt: ago(20), ...heads }))).toBe('Work changed. Check again.');
@@ -142,6 +146,29 @@ it('knows the test of the line, also after the adoption, and takes the newest th
   const passed = proof({ state: 'passed', current: true, startedAt: ago(5), ...heads });
   expect(await shown(line('ready'), { ...passed, ...own(ago(2)) }, runs)).toBe('Current card test failed. Version at the end of the run unconfirmed.');
   expect(await shown(line('ready'), { ...passed, ...own(ago(8)) }, runs)).toBe('Test passed');
+});
+
+it('marks a historic test and human review after an edit, even with an unchanged source folder', async () => {
+  const heads = { cardId: 'hats', sourceHead: 'b', targetHead: 'project', cardFingerprint: 'same-card' };
+  const queue = [{ id: 1, projectId, sourceKind: 'local-run', state: 'integrated', integratedHead: 'b', reviewMode: 'human', ...heads }] as unknown as Props['queue'];
+  let adoptedCurrent = true;
+  const { click, one, render } = await mount({ queue }, { integrationEvidence: vi.fn(async () => ({
+    test: { ...heads, state: 'passed', startedAt: ago(3), current: false, adoptedCurrent },
+    review: { ...heads, reviewedAt: ago(4), current: false, adoptedCurrent },
+  })) });
+  await click('[data-card=hats] button', 'Take a look');
+  expect(one('.result-evidence').querySelector('[data-state=passed]')).not.toBeNull();
+  expect(one('.result-evidence').textContent).toContain(resultDayText('en')('reviewedChange'));
+  adoptedCurrent = false;
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  for (const language of ['en', 'de', 'fr', 'ru', 'zh-CN'] as const) {
+    await render({ language });
+    const panel = one('.result-evidence'), text = resultDayText(language);
+    expect(panel.textContent).toContain(text('earlierPass'));
+    expect(panel.textContent).toContain(text('earlierReview'));
+    expect(panel.querySelector('[data-state=passed]')).toBeNull();
+    expect(panel.textContent).not.toContain(text('reviewedChange'));
+  }
 });
 
 it('separates a report, a change, a test, a picture and a human review in every language', async () => {

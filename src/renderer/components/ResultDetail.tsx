@@ -99,7 +99,7 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
   const [saving, setSaving] = useState(false), [saved, setSaved] = useState<string>(), b = blockPhrases.speak(language);
   const title = useId(), adoptButton = useRef<HTMLButtonElement>(null), takeBackButton = useRef<HTMLButtonElement>(null);
   const t = resultReviewText(language), d = resultDayText(language), f = feedCopy(language);
-  const { test, reviewed, stale } = useResultChecks(card, projectId), outcome = cardOutcome(facts, stage);
+  const { test, reviewed, historicalReview, stale } = useResultChecks(card, projectId), outcome = cardOutcome(facts, stage);
   const missing = outcome.question ? [...outcome.open, outcome.question] : outcome.open;
   const run = result?.run, changes = run?.changes, work = run?.work;
   const cost = run && runCost(run);
@@ -172,7 +172,7 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
       <dt>{d('preview')}</dt>
       <dd>{pictures ? d(stale || pictures.after.source === 'page' ? 'unboundPicture' : 'captured') : item.source === 'local' && item.qaReportId ? d('looked') : d('noRecord')}</dd>
       <dt>{d('acceptance')}</dt>
-      <dd>{d(reviewed ? 'reviewedChange' : 'noAcceptance')}</dd>
+      <dd>{d(reviewed ? 'reviewedChange' : historicalReview ? 'earlierReview' : 'noAcceptance')}</dd>
     </dl>
     {proof && proof.sessionId === item.sessionId && card.proof && !proof.outdated && <section>
       <h4>{points('Fertig, wenn')}<span>{points('Fundstellen für {0} von {1}', card.proof.shown, card.proof.of)}</span></h4>

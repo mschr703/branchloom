@@ -54,6 +54,7 @@ const cardWords = { running: 'cardTestRuns', passed: 'cardTestPassed', failed: '
 
 export function testDescription(test: CardTestResult, language: LanguagePreference): string {
   const t = resultDayText(language);
+  if (test.historical) return t(test.state === 'passed' ? 'earlierPass' : test.state === 'failed' ? 'earlierFailure' : 'uncertainTest');
   return test.cardOnly && test.current ? `${t(cardWords[test.state])}. ${t('runVersionUnknown')}` : t(testWords[test.state]);
 }
 /** A test must still match this work before its result can be shown as current. */
@@ -61,7 +62,7 @@ export function TestStamp({ test, language }: { test: CardTestResult; language: 
   const t = resultDayText(language);
   const known = test.current === true;
   return <span className="result-proof" data-state={known && !(test.cardOnly && test.state === 'passed') ? test.state : 'unknown'}><FlaskConical size={15} aria-hidden />
-    {known ? testDescription(test, language) : t(test.current === false ? 'retest' : 'uncertainTest')}</span>;
+    {known || test.historical ? testDescription(test, language) : t(test.current === false ? 'retest' : 'uncertainTest')}</span>;
 }
 
 export function Proofs({ card: { row: { item }, proof }, test, language }: { card: ResultCard; test?: CardTestResult | null; language: LanguagePreference }) {

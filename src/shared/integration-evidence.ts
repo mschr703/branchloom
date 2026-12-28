@@ -14,6 +14,8 @@ export interface IntegrationTestEvidence {
   startedAt: string;
   endedAt: string | null;
   current: boolean;
+  /** After adoption only. The project still contains this exact checkout, including the tested files. */
+  adoptedCurrent?: boolean | null;
   queueActivationId: string | null;
 }
 
@@ -24,6 +26,8 @@ export interface IntegrationReviewEvidence {
   cardFingerprint: string;
   reviewedAt: string;
   current: boolean;
+  /** A review of the adopted version. Null when the current project could not be verified. */
+  adoptedCurrent?: boolean | null;
 }
 
 /** A result out of two joined states in a project without a chosen test. */
