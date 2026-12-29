@@ -34,6 +34,7 @@ const fieldText = (value: string) => value.replace(/ *[\t\r\n]+[ \t\r\n]*/g, ' '
 
 type Props = {
   nodes: TaskNode[];
+  external?: ReadonlySet<string>;
   issue?: TaskFieldIssue;
   issueId?: string;
   focus: string;
@@ -43,7 +44,7 @@ type Props = {
   change: (nodes: TaskNode[], editedTitle?: string) => void;
 };
 
-export function IdeaTaskGraph({ nodes, focus, select, change, issue, issueId, showList, disabled = false }: Props) {
+export function IdeaTaskGraph({ nodes, external, focus, select, change, issue, issueId, showList, disabled = false }: Props) {
   const language = useUiLanguage(), t = taskText(language), p = planningText(language, true), b = boardLabels(language);
   const layers = taskLayers(nodes), tasks = layers.flat(), selected = tasks.find(task => task.key === focus) ?? tasks[0];
   const index = (key: string) => tasks.findIndex(task => task.key === key);
@@ -163,9 +164,13 @@ export function IdeaTaskGraph({ nodes, focus, select, change, issue, issueId, sh
     </aside>;
   }
 
-  function group(heading: string, rows: TaskNode[]) {
-    return rows.length > 0 && <section>
-      <h3>{heading} · {rows.length}</h3>
+  // Match the map columns even when a branch is deferred or a prerequisite is missing.
+  const byLevel = !!external?.size || tasks.length - (layers[0]?.length ?? 0) > 8;
+  const active = layers.map(layer => layer.filter(node => !node.later));
+
+  function group(heading: string, rows: TaskNode[], level?: number) {
+    return rows.length > 0 && <section key={level} className={level ? 'itp-level' : undefined}>
+      <h3>{level ? heading.replace('{n}', String(level)) : heading + ' · ' + rows.length}</h3>
       {rows.map(node => <div key={node.key} className="itp-node" data-link={related(node)} data-later={node.later || undefined}>
         <label><input type="checkbox" data-task={node.key} aria-label={b('select') + ' · ' + label(node.key)} checked={!node.later}
           onChange={event => patch(node, { later: !event.target.checked }, true)} /></label>
@@ -187,8 +192,12 @@ export function IdeaTaskGraph({ nodes, focus, select, change, issue, issueId, sh
         {missing.map(node => <button key={node.key} type="button" className="text-button"
           onClick={() => patch(node, { later: false }, true)}>{label(node.key)}</button>)}
       </div>}
-      {group(t('first'), tasks.filter(task => !task.later && !task.after.length))}
-      {group(t('next'), tasks.filter(task => !task.later && task.after.length > 0))}
+      {byLevel && !external?.size && !missing.length && active.some(rows => rows.length > 1) &&
+        <small className="itp-parallel">{copy('parallel')}</small>}
+      {byLevel ? active.map((rows, i) => group(copy('level'), rows, i + 1)) : <>
+        {group(t('first'), active[0] ?? [])}
+        {group(t('next'), active.slice(1).flat())}
+      </>}
       {group(p('later'), tasks.filter(task => task.later))}
       <button type="button" className="text-button" disabled={tasks.length >= TASK_BATCH_LIMIT} onClick={add}>
         <Plus size={16} aria-hidden />{t('add')}</button>

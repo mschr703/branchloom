@@ -13,6 +13,8 @@
   overflow: hidden;
   font-variant-numeric: tabular-nums;
 }
+.itp-list .itp-level h3 { margin: 0 0 6px; font-size: inherit; font-variant-numeric: tabular-nums; }
+.itp-list .itp-parallel { display: block; color: var(--text); line-height: 1.45; overflow-wrap: anywhere; }
 .itp-main .itp-node strong, .itp-main .itp-check bdi { overflow-wrap: anywhere; }
 .itp-editor > .itp-row strong:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .itp-editor .itp-show-row {

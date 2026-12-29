@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TASK_RESULT_LIMIT, TASK_TEST_LIMIT, type TaskNode } from '../../src/shared/idea-task-plan';
 import { STARTER_TITLE } from '../../src/shared/starter-pack';
 import { IdeaTaskGraph } from '../../src/renderer/components/IdeaTaskGraph';
+import type { LanguagePreference } from '../../src/renderer/language';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 
 // A synthetic graph for the renderer only. No proposal, per-stage validation or transfer.
@@ -19,12 +20,12 @@ const last: TaskNode = {
   result: 'Die Strecke bewegt sich hinter dem Fenster. '.repeat(24).slice(0, TASK_RESULT_LIMIT),
   test: 'Losfahren und am nächsten Halt den Blick aus dem Fenster prüfen. '.repeat(12).slice(0, TASK_TEST_LIMIT),
 };
-function Example() {
+function Example({ language = 'de' }: { language?: LanguagePreference }) {
   const [tasks, change] = useState(() => [
     node('start', 'Einsteigen'), ...branch('ride', 'Strecke'), ...branch('view', 'Fenster'), last,
   ]);
   const [focus, select] = useState('start');
-  return <UiLanguageContext.Provider value="de">
+  return <UiLanguageContext.Provider value={language}>
     <IdeaTaskGraph nodes={tasks} focus={focus} select={select} change={change} />
   </UiLanguageContext.Provider>;
 }
@@ -46,6 +47,47 @@ const row = (title: string) => [...host.querySelectorAll<HTMLElement>('.itp-node
   item.querySelector('strong')?.textContent?.endsWith('. ' + title))!;
 const checkbox = (title: string) => row(title).querySelector('input')!;
 const toggle = (title: string) => act(async () => checkbox(title).click());
+
+it('groups long plans by map column without changing row numbers, selection or focus', async () => {
+  const levels = () => [...host.querySelectorAll('.itp-level')];
+  expect(levels()).toHaveLength(14);
+  expect(levels().map(group => group.querySelectorAll('.itp-node').length)).toEqual([1, ...Array(12).fill(2), 1]);
+  expect(levels()[1]!.textContent).toContain('2. Strecke 1');
+  expect(levels()[1]!.textContent).toContain('3. Fenster 1');
+  expect(row(last.title).textContent).toContain('Wartet auf #24, #25');
+  const target = row('Fenster 1').querySelector('button')!;
+  target.focus();
+  await act(async () => target.click());
+  for (const [language, heading, hint] of [
+    ['de', 'Stufe 2', 'parallel einplanen'],
+    ['en', 'Level 2', 'in parallel'],
+    ['fr', 'Niveau 2', 'en parallèle'],
+    ['zh-CN', '第 2 层', '并行安排'],
+    ['ru', 'Уровень 2', 'параллельно'],
+  ] as const) {
+    await act(async () => root.render(<Example language={language} />));
+    expect(levels()[1]!.querySelector('h3')?.textContent).toBe(heading);
+    expect(host.querySelectorAll('.itp-parallel')).toHaveLength(1);
+    expect(host.querySelector('.itp-parallel')?.textContent).toContain(hint);
+    expect(document.activeElement).toBe(target);
+    expect(target.getAttribute('aria-pressed')).toBe('true');
+  }
+});
+
+it('does not suggest parallel work while a prerequisite is missing or only one branch is selected', async () => {
+  await toggle('Strecke 2');
+  expect(host.querySelector('.itp-parallel')).not.toBeNull();
+  await toggle(last.title);
+  expect(host.querySelector('.itp-missing')).not.toBeNull();
+  expect(host.querySelector('.itp-parallel')).toBeNull();
+  expect(row(last.title).closest('section')?.querySelector('h3')?.textContent).toBe('Stufe 14');
+  await toggle('Strecke 1');
+  expect(host.querySelector('.itp-missing')).toBeNull();
+  expect(host.querySelector('.itp-parallel')).toBeNull();
+  expect(host.querySelectorAll('.itp-level')).toHaveLength(13);
+  expect(row('Strecke 1').closest('section')?.querySelector('h3')?.textContent).toBe('Später · 13');
+  expect(row('Fenster 1').querySelector('strong')?.textContent).toBe('3. Fenster 1');
+});
 
 it('connects both branches to one long task and exposes the same full task in the list and the map', async () => {
   expect(host.querySelectorAll('.itp-node')).toHaveLength(26);
