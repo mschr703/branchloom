@@ -1,12 +1,13 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { agentProbeEnvironment } from '../../src/main/agent-run-environment';
 import { prepareCardFolder } from '../../src/main/card-folder-preparation';
 import { saveCardWork } from '../../src/main/card-work-commit';
-import { resolveExecutable, SessionRunner } from '../../src/main/cli';
+import { codexPackagedArgs, resolveAgentLauncher, resolveExecutable, SessionRunner } from '../../src/main/cli';
 import { previewCardDiff } from '../../src/main/diff-review';
 import * as integration from '../../src/main/integration-evidence';
 import { assertPredecessorCode } from '../../src/main/predecessor-code';
@@ -24,10 +25,10 @@ import { gitOptions, localGitEnvironment } from '../../src/main/worktree-inspect
 // Three billable Codex calls with local login. The test acts as the person approving the round,
 // each reviewed save, the two test-only runs and a text revision followed by a direct card start.
 // No Studio, publication, browser capture, simulated feedback receipt or agent-written scripts.
-const live = process.env.BRANCHLOOM_LIVE_STATION_WORKFLOW === '1' ? it : it.skip;
+const live = process.env.BRANCHLOOM_LIVE_STATION_WORKFLOW === '1' && !process.env.CI && !process.env.GITHUB_ACTIONS ? it : it.skip;
 // Separate opt-in: four billable calls, two rounds and one explicit local integration
 // into the disposable development project. The original is never registered in Branchloom.
-const next = process.env.BRANCHLOOM_LIVE_STATION_NEXT === '1' ? it : it.skip;
+const next = process.env.BRANCHLOOM_LIVE_STATION_NEXT === '1' && !process.env.CI && !process.env.GITHUB_ACTIONS ? it : it.skip;
 const seats = 'index.html', board = 'departures.html';
 const original = {
   [seats]: '<!doctype html><h1>Alder Station</h1><h2>Seating</h2><dl><dt>Platform</dt><dd id="platform">PENDING</dd>' +
@@ -138,16 +139,18 @@ next('starts both new station cards at the explicitly integrated first trial in 
   () => exercise(true), 1_550_000);
 
 async function exercise(followUp: boolean) {
-  if (process.env.BRANCHLOOM_LIVE_STATION_WORKFLOW === '1' && process.env.BRANCHLOOM_LIVE_STATION_NEXT === '1')
+  if (Object.keys(process.env).filter(key => key.startsWith('BRANCHLOOM_LIVE_STATION_') && process.env[key] === '1').length !== 1)
     throw Error('Enable only one live station exercise at a time.');
-  const executable = resolveExecutable('codex');
-  if (!executable) throw Error('Codex CLI unavailable');
-  if (Object.keys(process.env).some(k =>
-    /^GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CONFIG.*)$/i.test(k)))
-    throw Error('Run the live trial without inherited Git overrides.');
+  if (process.env.CODEX_API_KEY || process.env.OPENAI_API_KEY ||
+    Object.keys(process.env).some(k => /^GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CONFIG.*|TEMPLATE_DIR)$/i.test(k)))
+    throw Error('Run locally without API keys or Git overrides.');
+  const env = agentProbeEnvironment('codex');
+  const executable = resolveExecutable('codex', env), cli = executable && resolveAgentLauncher(executable, env);
+  if (!executable || !cli) throw Error('Codex CLI unavailable');
   const root = mkdtempSync(join(tmpdir(), 'branchloom-station-')), db = join(root, 'state.sqlite');
   let active: StudioStore | undefined, runner: SessionRunner | undefined, engine: WorkflowEngine | undefined;
-  let stage = 'create station';
+  const released = new Set<string>();
+  let stage = 'create station', project = '', stopping = false;
   let checkSource: (() => void) | undefined;
   const npm = vi.spyOn(integration, 'runNpm');
   // Observe each real checker separately, including the fresh check before integration.
@@ -162,10 +165,14 @@ async function exercise(followUp: boolean) {
   }
   try {
     const { repo, base, clean } = station(root, followUp ? 'development' : 'main');
+    const login = spawnSync(cli.executable, [...cli.prefixArgs, ...codexPackagedArgs(cli, { kind: 'codex' }), 'login', 'status'],
+      { cwd: repo, env, windowsHide: true, encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'] });
+    if (login.status !== 0 || !/Logged in using ChatGPT/i.test(login.stdout + login.stderr)) throw Error('ChatGPT login required');
     if (followUp) checkSource = protectSource(root, repo);
     const store = new StudioStore(db);
     active = store;
     const projectId = store.createProject({ name: 'Alder Station', path: repo }).id;
+    project = projectId;
     const columnId = store.snapshot(projectId).columns[2]!.id;
     integration.setIntegrationTestScript(store, { projectId, scriptName: 'verify' });
     const tasks = ([[seats, 'Seating', 'P4'], [board, 'Departures', 'NORTH']] as const).map(([file, title, value]) => {
@@ -175,9 +182,9 @@ async function exercise(followUp: boolean) {
       return { id: title.toLowerCase(), title, after: [], description,
         steps: [{ columnId, role: 'coding' as const, agentId: agent.id, useWorktree: true, requireApproval: false, instruction }] };
     });
-    const released = new Set<string>();
-    runner = new SessionRunner(store, () => undefined, (session, message) => engine!.onSessionFinished(session, message),
-      null, null, undefined, null, undefined, id => { released.add(id); });
+    runner = new SessionRunner(store, () => undefined, (session, message) => {
+      if (!stopping) engine!.onSessionFinished(session, message);
+    }, null, null, undefined, null, undefined, id => { released.add(id); });
     engine = new WorkflowEngine(store, runner, () => true);
     const rounds = engine.rounds;
     const agents = tasks.map(task => task.steps[0]!.agentId);
@@ -255,7 +262,7 @@ async function exercise(followUp: boolean) {
       await waitFor(() => {
         const round = store.snapshot(projectId).workflowRound;
         return round?.runId === runId && !!round.endedAt;
-      }, 265_000);
+      }, Math.max(0, Date.parse(limits.endAt) - Date.now()) + 15_000);
       const status = store.snapshot(projectId).workflowRound!;
       const states = store.snapshot(projectId).sessions.map(s => s.state + '/' + s.exitCode);
       expect(status.reason, 'station round ended with ' + states.join(', ')).toBe('complete');
@@ -441,10 +448,17 @@ async function exercise(followUp: boolean) {
     if (error instanceof Error && error.name === 'AssertionError') throw error;
     throw Error('Station exercise stopped during ' + stage);
   } finally {
+    stopping = true;
     npm.mockRestore();
     engine?.rounds.dispose();
+    const sessions = active?.db.open && project ? active.snapshot(project).sessions : [];
+    for (const s of sessions) if (!released.has(s.id) && (s.state === 'running' || s.state === 'stopped')) {
+      try { runner?.stop(s.id); } catch { /* Wait for the process-exit callback below. */ }
+    }
+    const settled = await waitFor(() => sessions.every(s => released.has(s.id)), 15_000).then(() => true, () => false);
     runner?.dispose();
     if (active?.db.open) active.close();
+    if (!settled) throw Error('Station process exit unconfirmed. The temporary fixture was retained.');
     try { checkSource?.(); }
     finally { rmSync(root, { force: true, recursive: true, maxRetries: 10, retryDelay: 200 }); }
   }
