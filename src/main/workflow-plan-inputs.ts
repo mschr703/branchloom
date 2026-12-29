@@ -1,3 +1,4 @@
+import { managerDecisionStale } from './manager-run-decisions';
 import { planInputBlocker } from './workflow-manual-review';
 import type { Workflow } from '../shared/types';
 import type { StudioStore } from './store';
@@ -12,8 +13,8 @@ export function openRoundQuestion(store: StudioStore, sessionId: string): boolea
 /** A done route alone cannot establish that the current task and checkout still match the evidence. */
 function verifyParent(store: StudioStore, parent: Workflow): string {
   const cardId = parent.cardIds[0]!;
-  // Its result came into the project before the last step. The card is finished, as long as nothing happened to it since.
-  if (parent.state === 'done' && adoptionStands(store, parent.id)) return cardId;
+  // Adoption can replace unfinished steps, but never a withdrawn source or a new decision.
+  const adopted = parent.state === 'done' && adoptionStands(store, parent.id);
   const steps = store.db.prepare(`SELECT p.step_index, p.state, p.session_id, s.exit_code, s.state AS session_state,
     s.worktree_path, r.content_revision = c.content_revision AS current
     FROM workflow_progress p JOIN cards c ON c.id = p.card_id
@@ -23,6 +24,16 @@ function verifyParent(store: StudioStore, parent: Workflow): string {
       step_index: number; state: string; session_id: string | null; exit_code: number | null;
       session_state: string | null; worktree_path: string | null; current: number | null;
     }>;
+  const sessions = new Set(steps.flatMap(step => step.session_id ? [step.session_id] : []));
+  if (adopted) {
+    const last = store.latestSession(cardId);
+    if (last) sessions.add(last.id);
+  }
+  for (const id of sessions) {
+    if (managerDecisionStale(store, id))
+      throw new Error('Prüfe „' + parent.name + '“. Eine Vorgabe oder die Freigabe einer Quelle hat sich geändert.');
+  }
+  if (adopted) return cardId;
   const latest = steps.filter(step => step.session_id).at(-1)?.session_id;
   const tree = store.cardWorktree(cardId);
   if (parent.state !== 'done' || parent.currentStep !== parent.steps.length || steps.length !== parent.steps.length

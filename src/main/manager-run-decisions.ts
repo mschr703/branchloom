@@ -118,19 +118,26 @@ function privateChanges(db: Database.Database, projectId: string): Change[] {
 
 const approved = (store: StudioStore, projectId: string) => changes(store.db, projectId, localProject(store, projectId));
 /** Walk upstream only, inside this project, including split, board and workflow edges. */
-function prerequisites(db: Database.Database, projectId: string, cardId: string) {
-  const rows = db.prepare(`WITH RECURSIVE edges(child,parent) AS (
+function prerequisites(db: Database.Database, projectId: string, cardId: string, sessionId?: string) {
+  // Closing a step does not remove its prerequisites from that run. Preserve
+  // completed edges only for the active plan or the session being verified.
+  const rows = db.prepare(`WITH RECURSIVE plans(id) AS (
+    SELECT m.run_id FROM workflow_plan_members m JOIN workflows w ON w.id=m.workflow_id
+    WHERE m.card_id=@card AND w.project_id=@project AND (w.state NOT IN ('done','cancelled') OR
+      w.id=(SELECT workflow_id FROM session_usage_origins WHERE session_id=@session))
+  ), edges(child,parent) AS (
     SELECT child_card_id,depends_on_card_id FROM card_splits WHERE depends_on_card_id IS NOT NULL
     UNION ALL SELECT child_card_id,prerequisite_card_id FROM card_run_dependencies
     UNION ALL SELECT child_card_id,prerequisite_card_id FROM whiteboard_edge_dependencies
     UNION ALL SELECT b.card_id,edge.value FROM team_workflow_bindings b JOIN json_each(b.after_json) edge
     UNION ALL SELECT child.card_id,parent.card_id FROM workflow_plan_members child JOIN json_each(child.after_json) link
-      JOIN workflow_plan_members parent ON parent.workflow_id=link.value
-      JOIN workflows source ON child.workflow_id=source.id AND source.state NOT IN ('done','cancelled')
+      JOIN workflow_plan_members parent ON parent.workflow_id=link.value AND parent.run_id=child.run_id
+      JOIN workflows source ON child.workflow_id=source.id AND source.project_id=@project AND source.state<>'cancelled'
+      WHERE source.state<>'done' OR child.run_id IN (SELECT id FROM plans)
   ), related(id) AS (
-    SELECT ? UNION SELECT edges.parent FROM related JOIN edges ON edges.child=related.id
-      JOIN cards c ON c.id=edges.parent AND c.project_id=?
-  ) SELECT id FROM related`).pluck().all(cardId, projectId) as string[];
+    SELECT @card UNION SELECT edges.parent FROM related JOIN edges ON edges.child=related.id
+      JOIN cards c ON c.id=edges.parent AND c.project_id=@project
+  ) SELECT id FROM related`).pluck().all({ card: cardId, project: projectId, session: sessionId ?? null }) as string[];
   return new Set(rows);
 }
 
@@ -148,7 +155,7 @@ function changes(db: Database.Database, projectId: string, local: boolean, hoste
   const global = [...(rules.length ? ['rules:' + stamp(rulesPart(rules, rules.length, local ? 'from the user' : 'from its owner').text)] : []),
     ...(design ? ['design:' + stamp(design)] : [])];
   let board: string[] | undefined;
-  return (cardId: string, selected = '[]', omitStyle = false) => {
+  return (cardId: string, selected = '[]', omitStyle = false, sessionId?: string) => {
     const style = scope && !omitStyle ? styleContext({ db }, projectId, cardId) : '';
     const sent = new Set(JSON.parse(selected) as string[]);
     const linked = decisions.map(item => ({ ...item, cards: item.cards.flatMap(({ id }) => {
@@ -156,7 +163,7 @@ function changes(db: Database.Database, projectId: string, local: boolean, hoste
       const hits = id.length >= 8 ? cards.filter(key => key.startsWith(id)) : [];
       return hits.length === 1 ? hits : [];
     }) }));
-    const upstream = linked.some(item => !item.cards.includes(cardId)) ? prerequisites(db, projectId, cardId) : new Set([cardId]);
+    const upstream = linked.some(item => !item.cards.includes(cardId)) ? prerequisites(db, projectId, cardId, sessionId) : new Set([cardId]);
     const other = linked.filter(item => !item.cards.some(id => upstream.has(id)));
     const card = other.length ? db.prepare('SELECT title,description,labels_json,planning_area,next_step FROM cards WHERE project_id=? AND id=?')
       .get(projectId, cardId) as { title: string; description: string; labels_json: string; planning_area: string; next_step: string } | undefined : undefined;
@@ -234,7 +241,7 @@ export function conflictBasis(db: Database.Database, projectId: string, cardId: 
   const remote = db.prepare('SELECT original,hosted FROM manager_member_decisions WHERE run_id=?').get(runId) as
     { original: string; hosted: number | null } | undefined;
   const local = record(db, runId);
-  const current = changes(db, projectId, false, remote?.hosted === 1)(cardId, local?.selected, local?.omitStyle);
+  const current = changes(db, projectId, false, remote?.hosted === 1)(cardId, local?.selected, local?.omitStyle, local?.session_id);
   const status = local && state(local, current);
   return { version: current.version, confirmed: member
     ? !!remote && remote.hosted !== null && remote.original === current.version
@@ -254,7 +261,7 @@ export function localTeamDecisionState(db: Database.Database, projectId: string,
   if (conflictBlocks(db, cardId) || runSourceLost(db, runId, false)) return 'stale';
   const row = record(db, runId);
   if (!row) return 'current';
-  const current = changes(db, projectId, false)(cardId, row.selected, row.omitStyle);
+  const current = changes(db, projectId, false)(cardId, row.selected, row.omitStyle, row.session_id);
   if (row.scope === 'private' && current.scope !== 'closed' && row.original === '[]' && row.selected === '[]'
     && row.offered === null && current.version === '[]') return 'private';
   const status = state(row, current);
@@ -298,7 +305,7 @@ export function managerDecisionStale(store: StudioStore, sessionId: string): boo
   if (!row) return false;
   const session = store.session(sessionId);
   if (conflictBlocks(store.db, session.cardId)) return true;
-  const status = state(row, approved(store, session.projectId)(session.cardId, row.selected, row.omitStyle));
+  const status = state(row, approved(store, session.projectId)(session.cardId, row.selected, row.omitStyle, session.id));
   return status !== 'unchanged' && status !== 'considered';
 }
 
@@ -327,7 +334,7 @@ export function requireCurrentManagerRevision(store: StudioStore, cardId: string
 export function managerDecisionBasis(store: StudioStore, cardId: string): string[] {
   const writer = latestWriter(store, cardId);
   const row = writer ? record(store.db, writer) : undefined;
-  const current = approved(store, store.card(cardId).projectId)(cardId, row?.selected, row?.omitStyle);
+  const current = approved(store, store.card(cardId).projectId)(cardId, row?.selected, row?.omitStyle, writer);
   return current.version !== '[]' ? [hash([current.scope, current.version])] : [];
 }
 
@@ -354,7 +361,7 @@ export function decisionDeliveries(store: StudioStore, projectId: string) {
   const forCard = approved(store, projectId);
   return latest.flatMap(row => {
     const item = launchStyle(row);
-    const status = runSourceLost(store.db, item.session_id, false) ? 'blocked' : state(item, forCard(item.card_id, item.selected, item.omitStyle));
+    const status = runSourceLost(store.db, item.session_id, false) ? 'blocked' : state(item, forCard(item.card_id, item.selected, item.omitStyle, item.session_id));
     if (status === 'unchanged' || status === 'unavailable' || unsafe([item.title, item.agent])) return [];
     return [{ card: item.title.slice(0, 100), agent: item.agent.slice(0, 80), running: item.state === 'running', status,
       ...(status !== 'waiting' && { at: item.answered_at ?? item.read_at }) }];
@@ -371,7 +378,7 @@ export function exchangeManagerDecisions(store: StudioStore, sessionId: string, 
       || store.db.prepare('SELECT 1 FROM run_proofs WHERE session_id=? AND only_reads=1').get(sessionId)
       || store.db.prepare('SELECT 1 FROM local_card_trash WHERE card_id=?').get(card.id))
       throw Error('Decision updates unavailable.');
-    const current = approved(store, card.projectId)(card.id, row.selected, row.omitStyle);
+    const current = approved(store, card.projectId)(card.id, row.selected, row.omitStyle, sessionId);
     const status = state(row, current);
     if (status === 'unavailable') throw Error('Decision scope changed.');
     const now = new Date().toISOString();

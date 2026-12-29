@@ -12,6 +12,9 @@ import { answerAgentQuestions, recordAgentQuestion } from '../../src/main/agent-
 import { recordAgentHandoff } from '../../src/main/run-handoff';
 import { cardFingerprint } from '../../src/main/integration-queue';
 import { setIntegrationTestScript } from '../../src/main/integration-evidence';
+import { suggestDecisions, decideDecisionDraft } from '../../src/main/decisions';
+import { addStarterRules } from '../../src/main/review-rules';
+import { managerDecisionStale } from '../../src/main/manager-run-decisions';
 import { WorkflowEngine } from '../../src/main/workflows';
 import { DONE_MARKER, type SessionRunner } from '../../src/main/cli';
 import { CommandTerminalRunner } from '../../src/main/command-terminal';
@@ -683,6 +686,65 @@ describe('explicit local workflow rounds', () => {
     expect(spawned).not.toHaveBeenCalled();
     expect(f.flow('join').state).toBe('paused');
     expect(f.flow('join').startError?.message).toContain('Abschluss');
+    expect(f.status().reason).toBe('changed');
+    expect(f.store.latestSession(f.card('join'))).toBeNull();
+  });
+
+  it('keeps accepted decisions from completed plan ancestors until they actually change', () => {
+    const f = setup();
+    const what = 'Keep three boarding lanes.';
+    const draft = suggestDecisions(f.store, f.projectId,
+      [{ decision: what, reason: '', cards: [f.card('plan')], words: what, replaces: [] }], what)[0]!;
+    const kept = decideDecisionDraft(f.store, { projectId: f.projectId, id: draft.id, keep: true, language: 'en' })!;
+    f.confirm();
+    f.finish();
+    f.finish();
+    const logic = f.finish();
+    expect(managerDecisionStale(f.store, logic.id)).toBe(false);
+    f.finish();
+    expect(f.flow('join').state).toBe('running');
+    const last = f.finish();
+    expect(f.status().reason).toBe('complete');
+    expect(managerDecisionStale(f.store, last.id)).toBe(false);
+    const changed = 'Allow two lanes instead.';
+    const next = suggestDecisions(f.store, f.projectId,
+      [{ decision: changed, reason: '', cards: [f.card('plan')], words: changed, replaces: [kept.id] }], changed)[0]!;
+    decideDecisionDraft(f.store, { projectId: f.projectId, id: next.id, keep: true, language: 'en' });
+    expect(managerDecisionStale(f.store, logic.id)).toBe(true);
+    expect(managerDecisionStale(f.store, last.id)).toBe(true);
+  });
+
+  it.each(['recorded', 'adopted', 'withdrawn source'] as const)('rejects a stale ancestor while preparing the join (%s)', kind => {
+    const f = setup();
+    f.confirm();
+    f.finish();
+    const reviewed = f.finish();
+    f.finish();
+    const spawned = vi.fn();
+    const parent = f.flow('plan');
+    expect(managerDecisionStale(f.store, reviewed.id)).toBe(false);
+    if (kind === 'adopted') {
+      f.store.db.prepare(`INSERT INTO workflow_adoptions(workflow_id, card_id, content_revision, session_id, adopted_at)
+        SELECT ?, id, content_revision, ?, ? FROM cards WHERE id=?`)
+        .run(parent.id, reviewed.id, new Date().toISOString(), f.card('plan'));
+    }
+    f.start.mockImplementationOnce(input => {
+      if (kind === 'withdrawn source' || kind === 'adopted') {
+        f.store.db.prepare('INSERT INTO run_reference_access (run_id,member,source_id,withdrawn) VALUES (?,0,?,1)').run(reviewed.id, randomUUID());
+      } else {
+        addStarterRules(f.store, { projectId: f.projectId, rules: ['Keep routes private.'] });
+      }
+      input.beforeRoundSpawn!();
+      spawned();
+      throw new Error('unexpected');
+    });
+    f.finish();
+    expect(managerDecisionStale(f.store, reviewed.id)).toBe(true);
+    expect(spawned).not.toHaveBeenCalled();
+    expect(f.flow('join').state).toBe('paused');
+    // A project-wide rule already invalidates the first direct parent. A lost
+    // source on the shared ancestor must be caught even if both branches stand.
+    expect(f.flow('join').startError?.message).toContain(kind === 'recorded' ? f.flow('logic').name : parent.name);
     expect(f.status().reason).toBe('changed');
     expect(f.store.latestSession(f.card('join'))).toBeNull();
   });

@@ -1,3 +1,4 @@
+import { closeWorkflowRound } from '../../src/main/workflow-round-ledger';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { DesignCheckSettings } from '../../src/shared/design-check';
 import type { PageProblem, ReviewAnswer } from '../../src/shared/design-review';
@@ -347,6 +348,36 @@ describe('one round of corrections', () => {
     // The person may ask for another round. Branchloom does not.
     expect(starts).toHaveLength(1);
     expect((await view()).correctable).toEqual(['design']);
+  });
+
+  it('cannot spend a new review or rework start when a bounded round closes between exit callbacks', async () => {
+    const { store, cardId, projectId, columnId } = card;
+    const flow = store.createWorkflow({ projectId, name: 'One step', cardIds: [cardId], steps: [
+      { id: 'build', columnId, agentId: store.agents()[0]!.id, requireApproval: false, useWorktree: true }] });
+    store.setWorkflowState(flow.id, 'running');
+    const running = card.begin();
+    store.ensureWorkflowProgress(flow.id, 0, [cardId]);
+    store.beginWorkflowCard(flow.id, 0, cardId, running.id);
+    store.db.prepare("INSERT INTO workflow_rounds (id, project_id, run_id, started_at, limits_json) VALUES ('r', ?, 'x', ?, ?)")
+      .run(projectId, running.startedAt, JSON.stringify({ maxStarts: 1 }));
+    store.db.prepare(`INSERT INTO workflow_round_attempts
+      (activation_id, workflow_id, step_index, approved, started_at, session_id) VALUES ('r', ?, 0, 0, ?, ?)`)
+      .run(flow.id, running.startedAt, running.id);
+    await card.finish(running, larger());
+    const session = store.session(running.id);
+    automation.ending(session);
+    store.finishWorkflowCard(session.id, true);
+    store.advanceWorkflow(flow.id);
+    closeWorkflowRound(store.db, 'r', 'complete');
+    automation.ended(session);
+    expect(pending()).toBeNull();
+    expect(calls).toEqual([]);
+    expect(starts).toEqual([]);
+    await checks.handle({ action: 'review', projectId, cardId, language: 'en' });
+    await answered(improve);
+    expect(starts).toEqual([]);
+    await checks.handle({ action: 'rework', projectId, cardId });
+    expect(starts).toHaveLength(1);
   });
 
   it('also takes the points of a review a person started, but never by itself', async () => {

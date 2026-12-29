@@ -68,8 +68,11 @@ function fixture(options: { cards?: number; steps?: Partial<WorkflowStep>[]; kin
       if (state.spawnFails) throw new AgentSpawnError('Synthetic start failure');
       const agent = store.agent(input.agentId!);
       const worktree = input.useWorktree ? ensureCardWorktree(store, input.cardId) : null;
-      const session = reserveCardSession(store, { cardId: input.cardId, agentId: agent.id, worktreePath: worktree?.path, codexEphemeral: agent.kind === 'codex' || Boolean(input.conversation) });
-      if (agent.kind === 'codex' || input.conversation) store.linkCodexThread(session.id, input.conversation?.id ?? randomUUID());
+      input.beforeRoundSpawn?.();
+      // Claude keeps a thread even when the round didn't ask to continue an existing one.
+      const kept = agent.kind === 'codex' || Boolean(input.conversation) || (agent.kind === 'claude' && !!input.beforeRoundSpawn);
+      const session = reserveCardSession(store, { cardId: input.cardId, agentId: agent.id, worktreePath: worktree?.path, codexEphemeral: kept });
+      if (kept) store.linkCodexThread(session.id, input.conversation?.id ?? randomUUID());
       recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind, mode: 'one-shot',
         configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: [], promptDelivery: 'argv',
         git: { scope: 'project', head: null, dirty: null, checkedAt: new Date(state.now).toISOString() } });
@@ -370,6 +373,41 @@ describe('a workflow after the usage limit', () => {
     expect(f.wait(first)!.ask).toBeNull();
     await f.at(4);
     expect(f.starts.slice(2).map(item => item.conversation?.id).sort()).toEqual([f.thread({ sessionId: first }), f.thread({ sessionId: second })].sort());
+  });
+
+  it.each(['active', 'stopped', 'prior version'] as const)('does not renew a bounded round through a Claude limit wait (%s)', async mode => {
+    const f = fixture({ kind: 'claude' });
+    const projectId = f.project.id;
+    const builder = f.store.saveAgent({ ...f.codex, id: undefined, name: 'Builder', role: 'coding' });
+    const step = { columnId: f.columns[2]!.id, agentId: builder.id, instruction: 'Build it', role: 'coding' as const, requireApproval: false };
+    const plan = saveWorkflowPlan(f.store, { projectId, plan: { name: 'Plan', tasks: [{ id: 'a', title: 'Task', after: [], description: '', steps: [step] }] }, previous: null });
+    const runId = applyWorkflowPlan(f.store, { ...plan, requestId: 'request', bindings: [{ taskId: 'a', card: f.cards[0]! }] });
+    const rounds = f.workflows.rounds;
+    const limits = { maxStarts: 1, continueIndependent: false, approveSteps: false, endAt: new Date(Date.now() + 5 * MINUTE).toISOString() };
+    const preview = rounds.request({ projectId, runId, action: 'preview', limits })!;
+    rounds.request({ projectId, runId, action: 'start', confirmed: true, token: preview.token });
+    const round = f.store.snapshot(projectId).workflowRound!;
+    expect(round.attempts).toHaveLength(1);
+    const first = f.latest().sessionId;
+    expect(round.attempts[0]!.sessionId).toBe(first);
+    expect(f.thread(f.latest())).toBeTruthy();
+    if (mode !== 'active') rounds.request({ projectId, runId, action: 'stop', activationId: round.id });
+    // Reproduce a pending wait written by an older app, which had no guard at run end.
+    if (mode === 'prior version') f.store.db.prepare('UPDATE workflow_round_attempts SET session_id=NULL WHERE session_id=?').run(first);
+    await f.reachLimit();
+    if (mode === 'prior version') {
+      expect(f.wait()).toMatchObject({ program: 'Claude Code' });
+      f.store.db.prepare('UPDATE workflow_round_attempts SET session_id=? WHERE activation_id=?').run(first, round.id);
+    } else {
+      expect(f.wait()).toBeNull();
+      expect(f.store.session(first).state).toBe('failed');
+    }
+    rounds.dispose();
+    f.reopen();
+    await f.at(64);
+    expect(f.starts).toHaveLength(1);
+    expect(f.wait()).toBeNull();
+    expect(f.store.snapshot(projectId).workflowRound?.attempts).toHaveLength(1);
   });
 
   it('does the same for Claude Code, whose limit comes with the end of the run', async () => {
