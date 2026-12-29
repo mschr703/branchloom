@@ -7,11 +7,16 @@ import type { TeamAgentScope, TeamAgentSetup } from '../../shared/team-agent-set
 import { isTeamOutage } from '../../shared/team-outage';
 import { reviewBaseMessage } from '../review-base-message';
 import { failureText, isUnanswered } from '../failure-text';
-import { shownFailure } from '../phrase-book';
+import { validBaseCommit } from '../../shared/team-card-base';
+import { teamTerminalMessages } from '../../shared/team-terminal';
+import type { ReviewBaseLocal } from '../../shared/team-review-base';
+import { phraseBook, shownFailure } from '../phrase-book';
+import { jointMessages } from './joint-message-language';
 import { ChangelogRevision } from './ChangelogInspector';
 import { GitUploadSwitch, TeamStateSwitch } from './GitUpload';
 import './team-agent-setup.css';
 
+const setupMessages = phraseBook({}, jointMessages);
 const updateRequired = 'Bitte den Teamserver aktualisieren.';
 function messageOf(reason: unknown, t = teamPeopleText.de) {
   const message = (reason instanceof Error ? reason.message : String(reason))
@@ -48,10 +53,12 @@ function folderName(path: string) {
   return <strong title={path}>{path.split(/[\\/]/).at(-1) || path}</strong>;
 }
 
-function checkoutStatus(setup: Checkout, manage: boolean, step: Step, compact: boolean, t: typeof teamPeopleText.de) {
+function checkoutStatus(setup: Checkout, manage: boolean, step: Step, compact: boolean, t: typeof teamPeopleText.de,
+  alternate?: ReviewBaseLocal['expectedCheckout']) {
   if (step === 'local' && setup.kind === 'commit') return <>
-    {t.continueOn} <code>{setup.commit?.slice(0, 12)}</code> {t.continueQuestion}
-    {' '}{t.checkoutHint}
+    {alternate && <>{t.localFolder} {folderName(alternate.path)} · <code title={alternate.head}>{alternate.head.slice(0, 12)}</code><br /></>}
+    {t.continueOn} <code title={setup.commit ?? undefined}>{setup.commit?.slice(0, 12)}</code> {t.continueQuestion}
+    {' '}{alternate ? t.separateHint : t.checkoutHint}
   </>;
   if (manage && step === 'empty') return t.emptyHint;
   if (manage && step === 'commit' && setup.kind !== 'legacy') {
@@ -68,7 +75,7 @@ function checkoutStatus(setup: Checkout, manage: boolean, step: Step, compact: b
     <code title={setup.commit}>{setup.commit.slice(0, 10)}</code></small>;
   if (setup.ready && setup.checkoutPath) {
     if (setup.kind === 'empty') return <span title={setup.checkoutPath}>{t.ready}</span>;
-    return <>{t.readyIn} {folderName(setup.checkoutPath)}{version}</>;
+    return <>{t.readyIn} {folderName(setup.checkoutPath)}{version}{alternate && <> {t.distinctHead}</>}</>;
   }
   if (setup.kind === 'empty') return t.needCopy;
   if (setup.kind === 'commit' && setup.checkoutPath && setup.localCommit && setup.localCommit !== setup.commit)
@@ -100,6 +107,12 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
   const manage = Boolean(!required && !connected && canGrant && setup && setup.kind !== 'legacy' && setup.kind !== 'host' && setup.canManage);
   const path = setup && (setup.kind === 'legacy' || (setup.ready && setup.kind !== 'unset')) ? setup.checkoutPath : null;
   const locked = Boolean(disabled || busy);
+  // A run can already use the team's commit even while a different one is open in this folder.
+  const alternate = setup?.kind === 'commit' && setup.ready && !setup.canFetch && !connected && !required
+    && memberId && typeof window.studio.useLocalReviewBase === 'function' && setup.checkoutPath
+    && Number.isSafeInteger(setup.revision) && setup.revision > 0 && validBaseCommit(setup.commit)
+    && validBaseCommit(setup.localCommit) && setup.commit !== setup.localCommit
+    ? { path: setup.checkoutPath, head: setup.localCommit } : undefined;
 
   useLayoutEffect(() => {
     onCheckoutChange?.(busy || error ? null : path);
@@ -204,11 +217,16 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
         <button type="button" className="primary-button team-setup-confirm-local" disabled={locked}
           onClick={() => void run(t.checkingVersion, async () => {
             try {
-              const next = await window.studio.useLocalReviewBase({ ...scope, memberId, commit, expectedRevision: setup.revision, confirmed: true });
+              const next = await window.studio.useLocalReviewBase({ ...scope, memberId, commit, expectedRevision: setup.revision,
+                confirmed: true, ...alternate && { expectedCheckout: alternate } });
               if (!next.ready || !next.checkoutPath || next.commit !== commit || next.localCommit !== commit
-                || next.kind !== 'commit' || next.revision !== setup.revision) throw Error();
+                || next.kind !== 'commit' || next.revision !== setup.revision || next.repositoryRequired || next.repositoryName
+                || alternate && next.checkoutPath === alternate.path) throw Error();
               return next;
-            } catch (reason) { throw Error(reviewBaseMessage(reason)); }
+            } catch (reason) {
+              if (messageOf(reason) === teamTerminalMessages.active) throw Error(t.waitTerminal);
+              throw Error(reviewBaseMessage(reason));
+            }
           })}>{t.useCopy}</button>{cancel}
       </>;
     }
@@ -228,10 +246,10 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
     return <>
       {fetchable && <button type="button" className="secondary-button" disabled={locked}
         onClick={() => void run(t.fetchingState, () => window.studio.fetchTeamProjectState(localScope))}>{t.fetchState}</button>}
-      {!fetchable && setup.kind === 'commit' && setup.commit && !setup.ready && setup.checkoutPath && setup.localCommit && memberId
+      {!fetchable && !required && setup.kind === 'commit' && setup.commit && (!setup.ready || alternate) && setup.checkoutPath && setup.localCommit && memberId
         && typeof window.studio.useLocalReviewBase === 'function' &&
         <button type="button" className="secondary-button team-setup-local" disabled={locked}
-          onClick={() => setStep('local')}>{t.useNew}</button>}
+          onClick={() => setStep('local')}>{alternate ? t.separateCopy : t.useNew}</button>}
       {setup.kind === 'empty' && !path && <button type="button" className="secondary-button" disabled={locked}
         onClick={() => void run(t.creatingCopy, () => window.studio.prepareTeamAgentCheckout(localScope))}>
         {t.createCopy}</button>}
@@ -245,9 +263,9 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
     aria-label={compact ? t.localCopy : t.sharedVersion}>
     <div className="team-agent-summary">
       {!compact && <h3>{t.sharedVersion}</h3>}
-      {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> :
+      {error ? <p className="inline-error" role="alert">{setupMessages.message(language, error)}</p> :
         <p role="status">{busy || (required ? repository('chooseSource')
-          : setup ? checkoutStatus(setup, manage, step, compact, t) : t.checkingBase)}</p>}
+          : setup ? checkoutStatus(setup, manage, step, compact, t, alternate) : t.checkingBase)}</p>}
       {!compact && !busy && step === 'overview' && (setup?.kind === 'commit' || setup?.kind === 'host') && setup.commit && <>
         <div className="team-agent-commit">
           {connected ? <strong>{connected}</strong> : setup.kind === 'host' ? t.hostCommit : t.teamCommit}

@@ -62,13 +62,14 @@ describe('task revision entry point', () => {
   async function editor() {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const history = vi.fn(async (): Promise<TaskRevisionHistory> => ({ contentRevision: 1, total: 0, revisions: [] }));
-    const confirm = vi.fn(async (_input: ConfirmTaskRevisionInput) => null);
+    const confirm = vi.fn(async (_input: ConfirmTaskRevisionInput): Promise<TaskRevisionHistory | null> => null);
+    const onDraft = vi.fn();
     vi.stubGlobal('studio', { taskRevisionHistory: history, confirmTaskRevision: confirm });
     const mount = document.body.appendChild(document.createElement('div'));
     const root = createRoot(mount);
     onTestFinished(async () => { await act(async () => root.unmount()); mount.remove(); vi.unstubAllGlobals(); });
     const show = (value: Card) => act(async () => root.render(<TaskRevisionPanel card={value} session={session}
-      inputMode="interactive" mutate={action => action()} />));
+      inputMode="interactive" onDraft={onDraft} mutate={action => action()} />));
     const toggle = () => act(async () => {
       mount.querySelector('summary')!.click();
       await new Promise(resolve => setTimeout(resolve, 0));
@@ -84,7 +85,7 @@ describe('task revision entry point', () => {
     const send = () => act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     const save = form.querySelector<HTMLButtonElement>('[type=submit]')!;
     const reset = () => act(async () => form.querySelector<HTMLButtonElement>('[type=button]')!.click());
-    return { history, confirm, show, toggle, write, send, save, reset, form, title, scope: scope!, reason: reason! };
+    return { onDraft, history, confirm, show, toggle, write, send, save, reset, form, title, scope: scope!, reason: reason! };
   }
 
   it('uses the saved feedback when the revision opens before the board catches up', async () => {
@@ -104,6 +105,23 @@ describe('task revision entry point', () => {
       title: 'Export files', description: revised.description, reason: 'Shorter title', expectedContentRevision: 2 });
   });
 
+  it('releases the guard when the user undoes an edit or the server confirms the revision', async () => {
+    const e = await editor();
+    await e.toggle();
+    expect(e.onDraft).not.toHaveBeenCalled();
+    await e.write(e.scope, 'New text');
+    expect(e.onDraft).toHaveBeenLastCalledWith(expect.objectContaining({ cardId: card.id }));
+    await e.write(e.scope, card.description);
+    expect(e.onDraft).toHaveBeenLastCalledWith(undefined);
+    await e.write(e.scope, revised.description);
+    await e.write(e.reason, 'Trial feedback');
+    expect(e.onDraft).toHaveBeenLastCalledWith(expect.objectContaining({ cardId: card.id }));
+    e.confirm.mockResolvedValue(feedback);
+    await e.send();
+    expect(e.confirm).toHaveBeenCalledTimes(1);
+    expect(e.onDraft).toHaveBeenLastCalledWith(undefined);
+  });
+
   it('preserves a draft across incoming feedback and refuses even a direct submit until reset', async () => {
     const e = await editor();
     await e.toggle();
@@ -120,7 +138,16 @@ describe('task revision entry point', () => {
     expect(e.save.disabled).toBe(true);
     await e.send();
     expect(e.confirm).not.toHaveBeenCalled();
+    const discard = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal('confirm', discard);
+    e.reason.focus();
+    e.form.querySelector<HTMLButtonElement>('[type=button]')!.focus();
     await e.reset();
+    expect(discard).toHaveBeenCalledExactlyOnceWith('Ungespeicherte Änderungen am Auftrag verwerfen?');
+    expect(document.activeElement).toBe(e.reason);
+    expect([e.title.value, e.scope.value, e.reason.value]).toEqual(['CSV', 'Keep a draft', 'Reduce scope']);
+    await e.reset();
+    expect(discard).toHaveBeenCalledTimes(2);
     expect([e.title.value, e.scope.value, e.reason.value]).toEqual([revised.title, revised.description, '']);
     await e.write(e.title, 'New title');
     await e.write(e.reason, 'After reviewing the feedback');

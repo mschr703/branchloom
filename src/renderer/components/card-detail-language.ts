@@ -2,6 +2,11 @@ import type { LanguagePreference } from '../language';
 
 const copy = {
   backToWorkflow: ['Zurück zum Workflow', 'Back to workflow', 'Retour au workflow', '返回工作流', 'Вернуться к процессу'],
+  discardComment: ['Ungespeicherten Kommentar zur Codezeile verwerfen?', 'Discard the unsaved line comment?',
+    'Abandonner le commentaire de ligne non enregistré ?', '要放弃尚未保存的行内评论吗？', 'Отменить несохранённый комментарий к строке?'],
+  discardRevision: ['Ungespeicherte Änderungen am Auftrag verwerfen?', 'Discard unsaved changes to this task?',
+    'Abandonner les modifications non enregistrées de cette tâche ?', '要放弃对这项任务尚未保存的更改吗？',
+    'Отменить несохранённые изменения задания?'],
   tabs: ['Bereiche der Karte', 'Card sections', 'Sections de la carte', '卡片分区', 'Разделы карточки'],
   details: ['Details', 'Details', 'Détails', '详情', 'Детали'],
   talk: ['Gespräch', 'Discussion', 'Discussion', '讨论', 'Обсуждение'],

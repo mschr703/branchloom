@@ -354,6 +354,143 @@ describe('comments', () => {
     expect(page().querySelector('.review-diff-history')!.textContent).toContain('Why one?');
   });
 
+  it('keeps the guard active while the editor moves or a save fails, then clears it on save or cancel', async () => {
+    const changed = vi.fn();
+    await act(async () => root.render(<ReviewDiffPanel cardId="card" projectId="project" onDraftChange={changed} />));
+    await click(button('neuer Zeile 10'));
+    await type('  ');
+    expect(changed).not.toHaveBeenCalledWith(true);
+    await type('First');
+    await type('First question');
+    expect(changed).toHaveBeenLastCalledWith(true);
+    changed.mockClear();
+    await click(button('Groß öffnen'));
+    create.mockRejectedValueOnce(new Error('Try again'));
+    await click(button('Kommentar speichern'));
+    expect(changed).not.toHaveBeenCalledWith(false);
+    expect(page().querySelector('textarea')!.value).toBe('First question');
+    await click(button('Kommentar speichern'));
+    expect(changed).toHaveBeenLastCalledWith(false);
+    await click(button('neuer Zeile 10'));
+    await type('Second question');
+    expect(changed).toHaveBeenLastCalledWith(true);
+    await click(button('Abbrechen'));
+    expect(changed).toHaveBeenLastCalledWith(false);
+  });
+
+  it('distinguishes a saved comment from a failed refresh without inviting another insert', async () => {
+    const changed = vi.fn(), note = saved();
+    await act(async () => root.render(<ReviewDiffPanel cardId="card" projectId="project" onDraftChange={changed} />));
+    await click(button('neuer Zeile 10')); await type(note.body);
+    expect(changed).toHaveBeenLastCalledWith(true);
+    create.mockResolvedValueOnce(note);
+    comments.mockRejectedValueOnce(new Error('Offline'));
+    await click(button('Kommentar speichern'));
+    expect(page().querySelector('[role="alert"]')?.textContent).toMatch(/Kommentar|geladen|Aktualisier/i);
+    expect(page().querySelector('textarea')).toBeNull();
+    expect(changed).toHaveBeenLastCalledWith(false);
+    comments.mockResolvedValue([note]);
+    await click(button('Aktualisieren'));
+    expect(page().querySelectorAll('.review-diff-comment')).toHaveLength(1);
+    expect(page().querySelector('.review-diff-comment')?.textContent).toContain(note.body);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets an empty editor move but saves a draft only against its original file and line', async () => {
+    await render();
+    await click(button('neuer Zeile 2')); await type('  ');
+    await click(button('neuer Zeile 10')); await type('Check the price');
+    await click(button('neuer Zeile 2'));
+    expect(page().querySelector('.review-diff-form label')?.textContent).toContain('src/app/shop.ts, neuer Zeile 10');
+    expect(page().querySelector('textarea')?.value).toBe('Check the price');
+    await click(button('Kommentar speichern'));
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: 'card',
+      fingerprint: preview().fingerprint, filePath: 'src/app/shop.ts', side: 'new', line: 10, body: 'Check the price' }));
+    await click(button('neuer Zeile 2'));
+    expect(page().querySelector('textarea')?.value).toBe('');
+  });
+
+  it('keeps the original anchor and the copyable draft when the source file disappears until explicitly cancelled', async () => {
+    const changed = vi.fn();
+    await act(async () => root.render(<ReviewDiffPanel cardId="card" projectId="project" onDraftChange={changed} />));
+    await click(button('neuer Zeile 10')); await type('Keep these details');
+    read.mockResolvedValueOnce(preview(undefined, { fingerprint: 'f'.repeat(64), files: [created] }));
+    await click(button('Aktualisieren'));
+    expect(sections()).toEqual(['src/new.css']);
+    await click(button('neuer Zeile 2'));
+    const area = page().querySelector('textarea')!;
+    expect(area.value).toBe('Keep these details');
+    expect(area.disabled).toBe(false);
+    expect(text()).toContain('src/app/shop.ts');
+    expect(text()).toContain('neuer Zeile 10');
+    expect(changed).toHaveBeenLastCalledWith(true);
+    expect(page().querySelector('.review-diff-form button[type=submit]:enabled')).toBeNull();
+    await act(async () => { area.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    expect(create).not.toHaveBeenCalled();
+    await click(button('Abbrechen'));
+    expect(changed).toHaveBeenLastCalledWith(false);
+    await click(button('neuer Zeile 2'));
+    expect(page().querySelector('textarea')?.value).toBe('');
+  });
+
+  it('keeps the active guard when a save from the previous card completes', async () => {
+    const changed = vi.fn();
+    let finish!: (note: ReviewComment) => void;
+    create.mockImplementationOnce(() => new Promise<ReviewComment>(resolve => { finish = resolve; }));
+    read.mockImplementation(async (cardId: string, view: CardDiffView) => preview(view, { cardId }));
+    const show = (cardId: string) => act(async () => root.render(
+      <ReviewDiffPanel key={cardId} cardId={cardId} projectId="project" onDraftChange={changed} />));
+    await show('card');
+    await click(button('neuer Zeile 10')); await type('First card');
+    await click(button('Kommentar speichern'));
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: 'card', body: 'First card' }));
+    await show('other');
+    await click(button('neuer Zeile 10')); await type('Second card');
+    expect(changed).toHaveBeenLastCalledWith(true);
+    changed.mockClear();
+    await act(async () => finish(saved({ body: 'First card' })));
+    expect(changed).not.toHaveBeenCalledWith(false);
+    expect(page().querySelector('textarea')?.value).toBe('Second card');
+    await click(button('Abbrechen'));
+    expect(changed).toHaveBeenLastCalledWith(false);
+  });
+
+  it('lets the author return to the exact comparison and finish the original line comment', async () => {
+    await render();
+    await click(button('neuer Zeile 10'));
+    await type('Which price is correct?');
+    await choose(scope(), 'working');
+    const area = () => page().querySelector('textarea')!;
+    expect(area().value).toBe('Which price is correct?');
+    expect(area().readOnly).toBe(true);
+    await click(button('Kommentar speichern'));
+    expect(create).not.toHaveBeenCalled();
+    await choose(scope(), 'base');
+    expect(area().readOnly).toBe(false);
+    expect(area().value).toBe('Which price is correct?');
+    await click(button('Kommentar speichern'));
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      fingerprint: preview().fingerprint, filePath: long.path, side: 'new', line: 10, body: 'Which price is correct?',
+    }));
+  });
+
+  it('only disables the save action while the current comparison is being checked', async () => {
+    await render();
+    await click(button('neuer Zeile 10'));
+    await type('Keep the comment');
+    let complete!: (result: CardDiffPreview) => void;
+    read.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    await click(button('Aktualisieren'));
+    expect(button('Kommentar speichern').disabled).toBe(true);
+    expect(page().querySelector('textarea')!.disabled).toBe(false);
+    expect(button('Abbrechen').disabled).toBe(false);
+    await type('Keep the edited comment');
+    await act(async () => complete(preview()));
+    expect(button('Kommentar speichern').disabled).toBe(false);
+    await click(button('Kommentar speichern'));
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ body: 'Keep the edited comment' }));
+  });
+
   it('keeps the text after a failed save', async () => {
     create.mockRejectedValue(new Error('Der Diff hat sich seit der Vorschau geändert. Bitte neu laden.'));
     await render();

@@ -1424,6 +1424,7 @@ export function App() {
     return {
       ...common,
       board: () => <BoardView onSourceCard={visitTeamSource} onReturnToWorkflow={id => navigateToEntity('workflow', id)} firstPlan={firstPlan} onOpenAgents={() => setView('agents')} onOpenProjectSettings={() => openSettings('rights')} prompts={quickPrompts(true)} onStarterPack={showStarter} onTeamCardChanged={refresh} teamReviewFocus={teamReviewFocus} key={snapshot.project.id} snapshot={snapshot} mutate={mutate} openCard={navigationTarget?.kind === 'card' ? navigationTarget : null} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onNavigate={setView} onOpenQueue={navigateToQueue} onOpenIdea={(id) => { setIdeaOpenId(id); setView('ideas'); }} onOpenWhiteboard={(nodeId) => { setWhiteboardOpenNodeId(nodeId); setView('whiteboard'); }} onOpenDesignOverview={() => { setDesignCardId(null); setView('design'); }} onOpenDesign={(cardId) => { setDesignCardId(cardId); setView('design'); }} onOpenBrowser={() => setView('browser')} onOpenQaReport={navigateToQaReport} language={language} resumeTaskDraft={taskDraftReturn?.projectId === snapshot.project.id ? taskDraftReturn.draft : null} onResumeTaskDraftConsumed={() => setTaskDraftReturn(null)} onTaskDraftOpenAgents={(draft) => { setTaskDraftReturn({ projectId: snapshot.project.id, draft }); setView('agents'); }}
+        registerLeaveGuard={register.board}
         teamPresence={navigationPresence?.projectId === projectId && navigationPresence.workspaceId === selectedWorkspace ? navigationPresence.members : []}
         onOpenTeamCard={selectedWorkspace ? (id) => openCardChat(id, 'team') : undefined}
         onOpenHistory={openCardHistory}
@@ -1565,7 +1566,10 @@ export function App() {
           {selectedProject && <div className={searchOpen ? 'topbar-search-slot is-open' : 'topbar-search-slot'}>
             <button ref={searchButtonRef} className="search-trigger" type="button" title={ui('searchProject') + (searchKeys[0] ? ` (${comboLabel(searchKeys[0], language)})` : '')}
               aria-label={ui('searchProject')} aria-expanded={searchOpen} disabled={!searchable} onClick={openSearch}>
-              <Search size={16} /><span>{ui('searchPlaceholder')}</span><ShortcutKeys id="search" language={language} />
+              <Search size={16} />
+              <span className="search-full-label">{ui('searchPlaceholder')}</span>
+              <span className="search-compact-label" aria-hidden="true">{ui('searchShort')}</span>
+              <ShortcutKeys id="search" language={language} />
             </button>
             {searchOpen && (shared ? <TeamSearchPalette {...shared} onClose={closeSearch} onOpenWorkflow={showTeamWorkflow}
               onOpenCard={openProjectCard} onOpenWhiteboard={showWhiteboard} onOpenCalendar={showCalendar} />

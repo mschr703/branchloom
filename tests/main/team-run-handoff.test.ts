@@ -116,7 +116,10 @@ it('does not meter a process that never spawned', async () => {
   expect(onUsage).not.toHaveBeenCalled();
 });
 
-it('refuses further reads and posts after a remote ancestor changes only its planned date', async () => {
+it.each([
+  { name: 'refuses a coordinated successor while its outside contribution is still absent', hasFiles: true },
+  { name: 'refuses further reads and posts after a remote ancestor changes only its planned date', hasFiles: false },
+])('$name', async ({ hasFiles }) => {
   const f = await fixture(false);
   const a = f.shop.run.cardId, b = f.inventory.run.cardId;
   const { projectId } = f.project;
@@ -140,7 +143,15 @@ it('refuses further reads and posts after a remote ancestor changes only its pla
     await f.guest.remote.reportMemberRun({ ...target, state: 'running' });
     return target;
   };
-  await f.guest.remote.reportMemberRun({ ...await start(b), state: 'succeeded', exitCode: 0, changedPaths: ['inventory.txt'] });
+  // B and C belong to different agreements. Only a text-only handoff can
+  // reach C on the old base, which the date-change scenario needs to start.
+  await f.guest.remote.reportMemberRun({ ...await start(b), state: 'succeeded', exitCode: 0,
+    changedPaths: hasFiles ? ['inventory.txt'] : [] });
+  if (hasFiles) {
+    await expect(start(c)).rejects.toThrow('Team data changed');
+    expect(f.serverStore.db.prepare('SELECT COUNT(*) FROM team_member_runs WHERE card_id = ?').pluck().get(c)).toBe(0);
+    return;
+  }
   const request = { ...await start(c), cardId: c, groupId: group!.id, revision: group!.revision };
   await f.guest.remote.readTeamRunCoordination(request);
   f.serverStore.updateCard({ id: a, plannedDueDate: '2031-04-04' });

@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { basename, delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
+import { startCardMerge, stopCardMerge } from '../../src/main/card-merge-steps';
 import { changeCardWait, releaseCardWaits } from '../../src/main/card-waits';
 import { saveCardWork } from '../../src/main/card-work-commit';
 import { previewCardDiff } from '../../src/main/diff-review';
@@ -13,7 +14,7 @@ import { pastRuns, recordFinalHandoff } from '../../src/main/run-handoff';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 import { reviewCardBasis } from '../../src/main/worktree-basis-update';
-import { LINK_LOCK, saveFolderExtras } from '../../src/main/worktree-extras';
+import { appliedExtras, LINK_LOCK, saveFolderExtras } from '../../src/main/worktree-extras';
 import { cardFolders, finishRemoval, FolderCleanupSchedule, removeCardFolder, takeAway } from '../../src/main/worktree-removal';
 import type { GitDefaults } from '../../src/shared/git-defaults';
 
@@ -256,6 +257,30 @@ describe('removing a card folder', () => {
     expect(lstatSync(join(back.path, 'packages')).isSymbolicLink()).toBe(true);
     expect(reviewCardWorktree(again, one.id)).toMatchObject({ cardId: one.id });
     expect((await cardFolders(again, project.id)).removed).toEqual([]);
+  });
+
+  it.runIf(process.platform === 'win32' && /^[a-z]:/i.test(tmpdir()))('restores a rebuilt link after a merge stops even when the drive spelling changed', async () => {
+    const { store, path, project, card, extras } = fixture(), cardId = card().id;
+    ensureCardWorktree(store, cardId);
+    expect(await removeCardFolder(store, { projectId: project.id, cardId, token: (await only(store, project.id)).token!, confirmed: true })).toBe('removed');
+    // Simulate an earlier spelling without requiring 8.3 names or a case-insensitive directory.
+    const { sourceRoot } = store.cardWorktree(cardId)!;
+    const former = sourceRoot.replace(/^[a-z](?=:)/i, drive => drive === drive.toLowerCase() ? drive.toUpperCase() : drive.toLowerCase());
+    expect(relative(former, sourceRoot)).toBe('');
+    expect(join(former, 'packages')).not.toBe(join(sourceRoot, 'packages'));
+    store.db.prepare('UPDATE card_worktrees SET source_root = ? WHERE card_id = ?').run(former, cardId);
+
+    extras();
+    const back = ensureCardWorktree(store, cardId), shared = join(back.path, 'packages');
+    expect(lstatSync(shared).isSymbolicLink()).toBe(true);
+    git(path, 'add', '-f', '--', 'packages/tool/index.js');
+    git(path, 'commit', '-qm', 'Track the shared tool in the project');
+    expect(startCardMerge(store, { cardId })).not.toBeNull();
+    expect(lstatSync(shared).isDirectory()).toBe(true);
+    stopCardMerge(store, { cardId });
+    expect(lstatSync(shared).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(shared, 'tool/index.js'), 'utf8')).toBe('shared\n');
+    expect(appliedExtras(store, cardId).links).toEqual([{ path: 'packages', target: join(store.cardWorktree(cardId)!.sourceRoot, 'packages') }]);
   });
 
   it('refuses without a confirmation, with an old look and for another project', async () => {

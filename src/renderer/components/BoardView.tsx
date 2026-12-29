@@ -33,7 +33,7 @@ import { phaseRulesCopy } from './phase-rules-language';
 import { cardAgentCopy } from './card-agent-language';
 import { CardPriorityMark } from './CardPriorityMark';
 import { agentOfCard } from '../../shared/card-agent-choice';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Archive, ArrowDown, ArrowRight, ArrowUp, CircleCheck, CircleHelp, Columns3, FileJson2, GripVertical, ListChecks, MapPin, MessageCircle, Pause, Pencil, Play, Plus, Search, Tag, X } from 'lucide-react';
 import { columnNameKey, type ColumnPlanEntry } from '../../shared/column-plan';
@@ -111,6 +111,7 @@ import { colleagueResult } from './CardColleagueResult';
 import { resultReport } from './team-result-language';
 
 interface Props {
+  registerLeaveGuard?: (guard: () => boolean) => () => void;
   onOpenHistory?: (cardId: string) => void;
   teamReviewFocus?: TeamReviewFocus | null;
   onTeamCardChanged?: () => Promise<void>;
@@ -142,9 +143,18 @@ export function boardEmptyMessage(index: number, hasActiveCards: boolean, filter
 
 const NO_LABELS: readonly ProjectLabel[] = [];
 
-export function BoardView({ snapshot, onSourceCard, prompts, onStarterPack, firstPlan, onOpenAgents, onOpenProjectSettings, onReturnToWorkflow, mutate, language = 'de', openCard, teamReviewFocus, onTeamCardChanged, decisionCount, decisionHasMore, onNavigate, onOpenQueue, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenDesignOverview, onOpenBrowser, onOpenQaReport, teamPresence, onOpenWorkChat, onOpenPrivateChat, onOpenTeamCard, onOpenHistory, resumeTaskDraft, onResumeTaskDraftConsumed, onTaskDraftOpenAgents }: Props) {
+export function BoardView({ snapshot, registerLeaveGuard, onSourceCard, prompts, onStarterPack, firstPlan, onOpenAgents, onOpenProjectSettings, onReturnToWorkflow, mutate, language = 'de', openCard, teamReviewFocus, onTeamCardChanged, decisionCount, decisionHasMore, onNavigate, onOpenQueue, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenDesignOverview, onOpenBrowser, onOpenQaReport, teamPresence, onOpenWorkChat, onOpenPrivateChat, onOpenTeamCard, onOpenHistory, resumeTaskDraft, onResumeTaskDraftConsumed, onTaskDraftOpenAgents }: Props) {
   const t = boardLabels(language);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const revisionGuard = useRef<((nextCard?: string) => boolean) | null>(null);
+  const registerRevisionGuard = useCallback((guard: (nextCard?: string) => boolean) => {
+    revisionGuard.current = guard;
+    const release = registerLeaveGuard?.(() => revisionGuard.current?.() ?? true);
+    return () => {
+      release?.();
+      if (revisionGuard.current === guard) revisionGuard.current = null;
+    };
+  }, [registerLeaveGuard]);
   const [fromWorkflow, setFromWorkflow] = useState<string | null>(null);
   const [reviewTarget, setReviewTarget] = useState<TeamReviewFocus | null>(null);
   const [checkTarget, setCheckTarget] = useState<
@@ -365,9 +375,20 @@ export function BoardView({ snapshot, onSourceCard, prompts, onStarterPack, firs
   }, [snapshot.project.id, workflowEvidenceKey, workflowEvidenceRetry]);
   // A cross-view navigation can arrive before the refreshed snapshot contains
   // a newly created card. Open it when that card becomes available as well.
+  const opened = useRef({ card: '', review: '' });
+  const cardKey = openCard ? JSON.stringify([snapshot.project.id, openCard.id, openCard.token]) : '';
+  const reviewKey = teamReviewFocus ? JSON.stringify([snapshot.project.id, teamReviewFocus.cardId, teamReviewFocus.requestId, teamReviewFocus.token]) : '';
   useEffect(() => {
-    if (!openCard || !requestedCardAvailable) return;
-    openBoardCard(openCard.id);
+    // A hosted review arrives with both targets. Consume the request even when
+    // the person stays on this card, but wait for cards missing from the snapshot.
+    const ordinary = requestedCardAvailable && opened.current.card !== cardKey;
+    const review = requestedTeamCardAvailable && opened.current.review !== reviewKey ? teamReviewFocus : null;
+    if (ordinary || !openCard) opened.current.card = cardKey;
+    if (review || !teamReviewFocus) opened.current.review = reviewKey;
+    const id = review?.cardId ?? (ordinary ? openCard?.id : null);
+    if (!id || !openBoardCard(id)) return;
+    if (review) setReviewTarget(review);
+    if (!ordinary || !openCard || openCard.id !== id) return;
     if (openCard.fromWorkflowId && !snapshot.team) setFromWorkflow(openCard.fromWorkflowId);
     // Closing a results dialog can restore its navigation button before this effect runs.
     // The destination card is the return target for a cross-view request.
@@ -376,12 +397,7 @@ export function BoardView({ snapshot, onSourceCard, prompts, onStarterPack, firs
     else if (openCard.disclosureReviewId) setCheckTarget({ kind: 'disclosure', cardId: openCard.id, id: openCard.disclosureReviewId, token: openCard.token });
     else if (openCard.worktree && (!snapshot.team || openCard.worktree === 'adopt'))
       setCheckTarget({ kind: 'worktree', cardId: openCard.id, target: openCard.worktree, token: openCard.token, draft: openCard.draft });
-  }, [openCard?.id, openCard?.token, snapshot.project.id, requestedCardAvailable]);
-  useEffect(() => {
-    if (!teamReviewFocus || !requestedTeamCardAvailable) return;
-    openBoardCard(teamReviewFocus.cardId);
-    setReviewTarget(teamReviewFocus);
-  }, [teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.token, snapshot.project.id, requestedTeamCardAvailable]);
+  }, [cardKey, reviewKey, requestedCardAvailable, requestedTeamCardAvailable]);
   function cardTrigger(id: string) {
     return document.getElementById(`board-card-${id}`) ??
       [...document.querySelectorAll<HTMLElement>('.planner-table-view tr[data-card-id]')]
@@ -409,6 +425,7 @@ export function BoardView({ snapshot, onSourceCard, prompts, onStarterPack, firs
   }
 
   function openBoardCard(cardId: string, showSession = false, sessionId: string | null = null) {
+    if (revisionGuard.current && !revisionGuard.current(cardId)) return false;
     setReviewTarget(null);
     setCheckTarget(null);
     if (!selectedId) focusBeforeDrawer.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -417,10 +434,11 @@ export function BoardView({ snapshot, onSourceCard, prompts, onStarterPack, firs
     setFromWorkflow(null);
     onSourceCard?.(cardId);
     setSelectedId(cardId);
+    return true;
   }
 
   function openCardWorktree(cardId: string) {
-    openBoardCard(cardId);
+    if (!openBoardCard(cardId)) return;
     setCheckTarget({ kind: 'worktree', cardId, target: 'integration', token: Date.now() });
   }
 
@@ -433,6 +451,8 @@ export function BoardView({ snapshot, onSourceCard, prompts, onStarterPack, firs
   }
 
   function closeBoardCard() {
+    // The drawer already confirmed. Its workflow return can change views before React unmounts it.
+    revisionGuard.current = null;
     setReviewTarget(null);
     setCheckTarget(null);
     // Capture only this board's targets. The next frame may already belong to a different project.
@@ -753,7 +773,7 @@ export function BoardView({ snapshot, onSourceCard, prompts, onStarterPack, firs
       onOpenMemberCard={(cardId) => openBoardCard(cardId)} onShowCard={showBoardCard} onOpenTeamCard={onOpenTeamCard}
       onOpenQaReport={onOpenQaReport} />}
     {selected ? <ViewBoundary about={selected.id} place="card" onCloseCard={closeBoardCard}><CardPanel onOpenAgents={onOpenAgents} onOpenProjectSettings={onOpenProjectSettings} onOpenWorkChat={onOpenWorkChat} onOpenPrivateChat={onOpenPrivateChat} onOpenTeamChat={onOpenTeamCard} coordinationByCard={memberActivity?.coordinationByCard} card={selected} snapshot={snapshot} mutate={mutate}
-      onOpenHistory={onOpenHistory}
+      registerRevisionGuard={registerRevisionGuard} onOpenHistory={onOpenHistory}
       focusDesignReview={checkTarget?.cardId === selected.id && checkTarget.kind === 'design' ? checkTarget : null}
       focusDisclosureReview={checkTarget?.cardId === selected.id && checkTarget.kind === 'disclosure' ? checkTarget : null}
       teamReviewFocus={reviewTarget?.cardId === selected.id ? reviewTarget : null} onTeamCardChanged={onTeamCardChanged}

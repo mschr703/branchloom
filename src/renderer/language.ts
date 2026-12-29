@@ -66,7 +66,7 @@ const copy = {
   de: {
     projects: 'Projekte', project: 'Projekt', projectActions: 'Projektoptionen', addFolder: 'Codeordner hinzufügen', chooseFolder: 'Codeordner auswählen',
     importPackage: 'Branchloom-Paket (.json) importieren', exportProject: 'Projekt sichern', openTeam: 'Team öffnen',
-    searchProject: 'Projekt durchsuchen', searchPlaceholder: 'Projekt durchsuchen…', projectConversation: 'Projektgespräch öffnen',
+    searchProject: 'Projekt durchsuchen', searchShort: 'Suchen', searchPlaceholder: 'Projekt durchsuchen…', projectConversation: 'Projektgespräch öffnen',
     refresh: 'Aktualisieren', settings: 'Einstellungen', start: 'Start',
     pauseProject: 'Sicher anhalten', resumeProject: 'Projekt fortsetzen', pauseRequested: 'Anhalten angefordert',
     lightMode: 'Helles Design aktivieren', darkMode: 'Dunkles Design aktivieren',
@@ -88,7 +88,7 @@ const copy = {
   en: {
     projects: 'Projects', project: 'Project', projectActions: 'Project options', addFolder: 'Add code folder', chooseFolder: 'Choose code folder',
     importPackage: 'Import Branchloom package (.json)', exportProject: 'Back up project', openTeam: 'Open team',
-    searchProject: 'Search project', searchPlaceholder: 'Search project…', projectConversation: 'Open project chat',
+    searchProject: 'Search project', searchShort: 'Search', searchPlaceholder: 'Search project…', projectConversation: 'Open project chat',
     refresh: 'Refresh', settings: 'Settings', start: 'Start',
     pauseProject: 'Pause safely', resumeProject: 'Resume project', pauseRequested: 'Pause requested',
     lightMode: 'Switch to light theme', darkMode: 'Switch to dark theme',
@@ -110,7 +110,7 @@ const copy = {
   fr: {
     projects: 'Projets', project: 'Projet', projectActions: 'Options du projet', addFolder: 'Ajouter un dossier de code', chooseFolder: 'Choisir un dossier de code',
     importPackage: 'Importer un paquet Branchloom (.json)', exportProject: 'Sauvegarder le projet', openTeam: 'Ouvrir l’équipe',
-    searchProject: 'Rechercher dans le projet', searchPlaceholder: 'Rechercher dans le projet…', projectConversation: 'Ouvrir la discussion du projet',
+    searchProject: 'Rechercher dans le projet', searchShort: 'Rechercher', searchPlaceholder: 'Rechercher dans le projet…', projectConversation: 'Ouvrir la discussion du projet',
     refresh: 'Actualiser', settings: 'Paramètres', start: 'Accueil',
     pauseProject: 'Suspendre en toute sécurité', resumeProject: 'Reprendre le projet', pauseRequested: 'Pause demandée',
     lightMode: 'Activer le thème clair', darkMode: 'Activer le thème sombre',
@@ -132,7 +132,7 @@ const copy = {
   'zh-CN': {
     projects: '项目', project: '项目', projectActions: '项目选项', addFolder: '添加代码文件夹', chooseFolder: '选择代码文件夹',
     importPackage: '导入 Branchloom 项目包 (.json)', exportProject: '备份项目', openTeam: '打开团队',
-    searchProject: '搜索项目', searchPlaceholder: '搜索项目…', projectConversation: '打开项目聊天',
+    searchProject: '搜索项目', searchShort: '搜索', searchPlaceholder: '搜索项目…', projectConversation: '打开项目聊天',
     refresh: '刷新', settings: '设置', start: '首页',
     pauseProject: '安全暂停', resumeProject: '恢复项目', pauseRequested: '已请求暂停',
     lightMode: '切换到浅色主题', darkMode: '切换到深色主题',
@@ -154,7 +154,7 @@ const copy = {
   ru: {
     projects: 'Проекты', project: 'Проект', projectActions: 'Параметры проекта', addFolder: 'Добавить папку с кодом', chooseFolder: 'Выбрать папку с кодом',
     importPackage: 'Импортировать пакет Branchloom (.json)', exportProject: 'Создать резервную копию проекта', openTeam: 'Открыть команду',
-    searchProject: 'Поиск по проекту', searchPlaceholder: 'Поиск по проекту…', projectConversation: 'Открыть чат проекта',
+    searchProject: 'Поиск по проекту', searchShort: 'Поиск', searchPlaceholder: 'Поиск по проекту…', projectConversation: 'Открыть чат проекта',
     refresh: 'Обновить', settings: 'Настройки', start: 'Главная',
     pauseProject: 'Безопасная пауза', resumeProject: 'Возобновить проект', pauseRequested: 'Запрошена пауза',
     lightMode: 'Включить светлую тему', darkMode: 'Включить тёмную тему',
