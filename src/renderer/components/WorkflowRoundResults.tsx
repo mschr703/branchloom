@@ -19,6 +19,7 @@ interface Props {
   language: LanguagePreference;
   onSelect: (id: string) => void;
   onOpenCard?: (id: string) => void;
+  onQuestion?: (id: string) => void;
   onOpenSession?: (id: string) => void;
   onOpenWorktree?: (id: string, target: 'basis' | 'integration') => void;
 }
@@ -53,7 +54,7 @@ function Checkout({ row, language, onOpenWorktree }: Pick<Props, 'language' | 'o
   </>;
 }
 
-function ResultList({ snapshot, flows, language, onOpenCard, onOpenSession, onSelect, onOpenWorktree,
+function ResultList({ snapshot, flows, language, onOpenCard, onQuestion, onOpenSession, onSelect, onOpenWorktree,
   report, navigate }: Props & { report: Report; navigate(id: string): void }) {
   const w = workflowLabels(language), t = roundResultLabels(language);
   const r = workflowRoundLabels(language), p = workflowPlanLabels(language);
@@ -75,7 +76,7 @@ function ResultList({ snapshot, flows, language, onOpenCard, onOpenSession, onSe
       }
     }
     const manual = hasManualIssue(snapshot, flow);
-    const open = !!row.currentIssue || manual || (flow.state !== 'done' && flow.state !== 'cancelled')
+    const open = !!row.currentIssue || row.attempts.some(attempt => attempt.questions?.length) || manual || (flow.state !== 'done' && flow.state !== 'cancelled')
       || (!card?.archivedAt && (row.hasWorktree || (!!row.savedIntegration && row.savedIntegration !== 'integrated')));
     const now = row.currentIssue ? t(row.currentIssue)
       : card?.archivedAt ? t('archived')
@@ -121,12 +122,22 @@ function ResultList({ snapshot, flows, language, onOpenCard, onOpenSession, onSe
           {card && onOpenCard && <button className="text-button" type="button" onClick={() => onOpenCard(card.id)}>{card.title}</button>}
         </div>
         {row.attempts.length === 0 && <p>{t('noAttempt')}</p>}
-        {row.attempts.map(attempt => <div className="wf-plan-tools" key={attempt.stepIndex}>
-          <span>{[w('stepFor', attempt.stepIndex + 1), snapshot.columns.find(column => column.id === flow.steps[attempt.stepIndex]?.columnId)?.name]
-            .filter(Boolean).join(' · ')}{attempt.approved && w('approveMark')} · {format(attempt.startedAt)} · {
-            attempt.outcome === 'running' ? w('running') : attempt.outcome === 'stopped' ? r('stopped') : t(attempt.outcome)}</span>
-          {onOpenSession && attempt.sessionId && <button className="text-button" type="button"
-            onClick={() => onOpenSession(attempt.sessionId!)}>{t('session')} · #{attempt.sessionId.slice(0, 8)}</button>}
+        {row.attempts.map(attempt => <div key={attempt.stepIndex}>
+          <div className="wf-plan-tools">
+            <span>{[w('stepFor', attempt.stepIndex + 1), snapshot.columns.find(column => column.id === flow.steps[attempt.stepIndex]?.columnId)?.name]
+              .filter(Boolean).join(' · ')}{attempt.approved && w('approveMark')} · {format(attempt.startedAt)} · {
+              attempt.outcome === 'running' ? w('running') : attempt.outcome === 'stopped' ? r('stopped') : t(attempt.outcome)}</span>
+            {onOpenSession && attempt.sessionId && <button className="text-button" type="button"
+              onClick={() => onOpenSession(attempt.sessionId!)}>{t('session')} · #{attempt.sessionId.slice(0, 8)}</button>}
+          </div>
+          {attempt.sessionId && attempt.questions?.map(question => <div key={question.id} className="wf-plan-tools">
+            <span>{question.text ?? t('hiddenQuestion')}{question.answered && ' · ' + t('unconfirmed')}</span>
+            {question.inbox && onQuestion ? <button className="text-button" type="button"
+              aria-label={t('openQuestion') + ' · ' + (question.text ?? '#' + question.id.slice(0, 8))}
+              onClick={() => onQuestion(question.id)}>{t('openQuestion')}</button>
+              : !question.inbox && <span>{t('olderQuestion')}</span>}
+          </div>)}
+          {attempt.sessionId && attempt.assumptions?.map(value => <p key={value}><strong>{t('assumption')}</strong> · {value}</p>)}
         </div>)}
         <p><strong>{t('current')} · {now}</strong></p>
         {flow.startError && flow.state !== 'cancelled' && flow.state !== 'done' && <p>{shownFailure(language, flow.startError.message)}</p>}
@@ -182,7 +193,10 @@ function ResultsPanel(props: Props) {
 export function WorkflowRoundResults(props: Props) {
   const { snapshot, flows } = props;
   if (snapshot.team || !snapshot.workflowRound?.endedAt || !flows.length) return null;
-  const scope = [snapshot.project.id, snapshot.workflowRound.id, snapshot.workflowRound.attempts, flows.map(flow => {
+  // A referenced card can be edited or withdrawn independently of this round.
+  const refs = new Set(snapshot.references);
+  const versions = snapshot.cards.filter(card => refs.has(card.id)).map(card => [card.id, card.updatedAt, card.archivedAt]);
+  const scope = [snapshot.project.id, snapshot.workflowRound.id, snapshot.workflowRound.attempts, [...refs], versions, flows.map(flow => {
     const card = snapshot.cards.find(item => item.id === flow.cardIds[0]);
     const session = snapshot.sessions.find(item => item.cardId === card?.id);
     return [flow.plan?.runId, flow.id, flow.currentStep, flow.state, flow.updatedAt, flow.startError?.at,

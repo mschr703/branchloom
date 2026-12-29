@@ -1,12 +1,15 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { WorkflowPlanStep } from '../../src/shared/workflow-plan';
 import type { WorkflowRoundLimits } from '../../src/shared/workflow-round';
 import { StudioStore } from '../../src/main/store';
 import { applyWorkflowPlan, saveWorkflowPlan } from '../../src/main/workflow-plan';
 import { workflowRoundResults } from '../../src/main/workflow-round-results';
+import { answerAgentQuestions, recordAgentQuestion } from '../../src/main/agent-questions';
+import { recordAgentHandoff } from '../../src/main/run-handoff';
 import { cardFingerprint } from '../../src/main/integration-queue';
 import { setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { WorkflowEngine } from '../../src/main/workflows';
@@ -103,6 +106,84 @@ describe('explicit local workflow rounds', () => {
     expect(f.start).toHaveBeenCalledTimes(5);
   });
 
+  it('keeps only explicit handoff assumptions from the verified attempt, even after reopening an earlier round', () => {
+    const f = setup();
+    f.confirm(f.preview({ maxStarts: 2 }).token);
+    const first = f.store.activeSessionForProject(f.projectId)!;
+    recordAgentHandoff(f.store, first.id, {
+      use: 'Assumption: Two platforms.\nAnnahme: Zwei Richtungen.\n- Assumption: Two platforms.',
+      open: 'No schedule yet.\nA tentative assumption: maybe later.\nHypothèse : Train court.\n假设：白天。\nДопущение: Лето.',
+      checked: 'Do not quote this check.',
+    });
+    f.store.appendOutput(first.id, 'Assumption: terminal-only data.\n');
+    f.finish(); f.finish();
+    const activationId = f.status().id;
+    f.confirm();
+    f.finish(); f.finish(); f.finish();
+    const read = () => workflowRoundResults(f.store, { ...f.scope, activationId })!;
+    const report = read();
+    expect(report.tasks[0]!.attempts[0]!.assumptions).toEqual(['Two platforms.', 'Zwei Richtungen.', 'Train court.', '白天。', 'Лето.']);
+    expect(report.tasks[0]!.attempts[1]!.assumptions).toBeUndefined();
+    expect(JSON.stringify(report)).not.toMatch(/schedule|tentative|quote this|terminal-only/);
+    expect(JSON.stringify(workflowRoundResults(f.store, f.scope))).not.toContain('Two platforms.');
+    f.store.db.prepare("UPDATE run_handoffs SET edited_at='later' WHERE session_id=?").run(first.id);
+    expect(read().tasks[0]!.attempts[0]!.assumptions).toBeUndefined();
+    f.store.db.prepare("UPDATE run_handoffs SET edited_at=NULL, notes_json='bad' WHERE session_id=?").run(first.id);
+    expect(read().tasks[0]!.attempts[0]!.assumptions).toBeUndefined();
+  });
+
+  it('links unresolved questions to their attempt without exposing answers, private paths or withdrawn sources', () => {
+    const f = setup();
+    f.confirm();
+    const sessionId = f.store.activeSessionForProject(f.projectId)!.id;
+    const ask = (question: string) => recordAgentQuestion(f.store, { sessionId, requestId: randomUUID(), question });
+    const answer = (question: ReturnType<typeof ask>, send: () => void) =>
+      answerAgentQuestions(f.store, { projectId: f.projectId, questionIds: [question.id],
+        expectedRevisions: { [question.id]: question.cardRevision }, answer: 'private answer' }, send);
+    const open = ask('How wide is the door?');
+    const pending = ask('Width in meters?');
+    const testAccount = randomUUID();
+    const hidden = ask(`Use ${posix.join('/home', testAccount, 'private.txt')}?`);
+    answer(ask('Already settled?'), () => {});
+    answer(pending, () => { throw Error('private transport error'); });
+    recordAgentHandoff(f.store, sessionId, { open: 'Annahme: Eine Tür.' });
+    f.engine.rounds.request({ ...f.scope, action: 'stop', activationId: f.status().id });
+    f.finish();
+    const read = () => workflowRoundResults(f.store, f.scope)!;
+    const report = read();
+    expect(report.unanswered).toBe(3);
+    expect(report.tasks[0]!.attempts[0]!.questions).toEqual(expect.arrayContaining([
+      { id: open.id, text: open.question, inbox: true, answered: false },
+      { id: pending.id, text: pending.question, inbox: true, answered: true },
+      { id: hidden.id, text: null, inbox: true, answered: false },
+    ]));
+    expect(JSON.stringify(report)).not.toContain(testAccount);
+    expect(JSON.stringify(report)).not.toMatch(/private|settled/);
+    expect(report.tasks[0]!.attempts[0]!.assumptions).toEqual(['Eine Tür.']);
+    // Fill the inbox from unrelated sessions without losing or misdirecting this older question.
+    const later = new Date(Date.now() + 1000).toISOString();
+    const db = f.store.db;
+    db.prepare(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<5)
+      INSERT INTO sessions(id,project_id,card_id,agent_id,state,started_at,ended_at,exit_code)
+      SELECT 'other-' || i, ?, ?, ?, 'exited', ?, ?, 0 FROM seq`).run(f.projectId, f.card('hud'), f.agent.id, later, later);
+    db.prepare(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<100)
+      INSERT INTO agent_questions(id,project_id,card_id,session_id,request_id,card_revision,question,asked_at)
+      SELECT 'other-' || i, ?, ?, 'other-' || (1 + (i-1)/20), 'req-' || i, 0, 'Unrelated question', ? FROM seq`)
+      .run(f.projectId, f.card('hud'), later);
+    const older = read();
+    expect(older.unanswered).toBe(3);
+    expect(older.tasks[0]!.attempts[0]!.questions?.find(item => item.id === open.id)).toMatchObject({ text: open.question, inbox: false });
+    expect(JSON.stringify(older)).not.toContain('Unrelated question');
+    f.store.db.prepare('INSERT INTO run_reference_access (run_id,member,source_id,withdrawn) VALUES (?,0,?,1)').run(sessionId, randomUUID());
+    const withheld = read();
+    expect(withheld.unanswered).toBe(3);
+    expect(withheld.tasks[0]!.attempts[0]!.questions).toBeUndefined();
+    expect(withheld.tasks[0]!.attempts[0]!.assumptions).toBeUndefined();
+    f.store.db.prepare('DELETE FROM session_usage_origins WHERE session_id=?').run(sessionId);
+    expect(read().unanswered).toBe(0);
+    expect(JSON.stringify(read())).not.toContain(sessionId);
+  });
+
   it('keeps ongoing work visible after a stop and withholds a session without its origin or local scope', () => {
     const f = setup();
     f.confirm();
@@ -162,8 +243,12 @@ describe('explicit local workflow rounds', () => {
     expect(current().savedIntegration).toBe('testFailed');
     db.prepare("UPDATE integration_test_runs SET state='passed',exit_code=0 WHERE script_name='again'").run();
     expect(current().savedIntegration).toBe('ready');
+    db.prepare('INSERT INTO run_reference_access (run_id,member,source_id,withdrawn) VALUES (?,0,?,1)').run(session.id, randomUUID());
+    expect(current()).toMatchObject({ currentIssue: 'changed', savedIntegration: 'stale' });
+    expect(current().attempts[0]?.outcome).toBe('completed');
     db.prepare("UPDATE integration_items SET state='integrated'").run();
     expect(current().savedIntegration).toBe('integrated');
+    db.prepare('DELETE FROM run_reference_access WHERE run_id=?').run(session.id);
     db.prepare(`INSERT INTO worktree_basis_receipts (session_id,branch,worktree_created_at,previous_head,next_head,attempt_id,prepared_at)
       VALUES (?,'branch','now','old','new','attempt','now')`).run(session.id);
     expect(current()).toMatchObject({ currentIssue: 'basis', savedIntegration: 'stale' });

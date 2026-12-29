@@ -43,15 +43,15 @@ function setup() {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', { workflowPlans: vi.fn().mockResolvedValue([]), workflowRound });
   onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
-  const openCard = vi.fn(), openSession = vi.fn(), openWorktree = vi.fn();
+  const openCard = vi.fn(), openSession = vi.fn(), openWorktree = vi.fn(), onQuestion = vi.fn();
   const render = () => act(async () => root.render(<WorkflowPlanLibrary language="en" snapshot={snapshot}
-    onOpenCard={openCard} onOpenSession={openSession} onOpenWorktree={openWorktree}
+    onOpenCard={openCard} onQuestion={onQuestion} onOpenSession={openSession} onOpenWorktree={openWorktree}
     mutate={fn => fn()} pauseCopy={() => ({ action: 'Allow', description: 'Confirm' })} />));
   const button = (name: string) => Array.from(host.querySelectorAll('button')).find(item => item.textContent?.trim() === name);
   const click = (name: string) => act(async () => button(name)!.click());
   const board = (token: number, worktree: 'basis' | 'integration' | 'adopt') => act(async () => root.render(
     <BoardView snapshot={snapshot} mutate={action => action()} openCard={{ id: 'logic', token, worktree }} />));
-  return { host, snapshot, workflowRound, render, click, button, openCard, openSession, openWorktree, board };
+  return { host, snapshot, workflowRound, render, click, button, openCard, onQuestion, openSession, openWorktree, board };
 }
 
 it('keeps approval off, reviews rights explicitly, and invalidates confirmation on every scope change', async () => {
@@ -208,6 +208,42 @@ it('distinguishes the tested copy from current progress and rejects out-of-plan 
   expect(f.workflowRound).not.toHaveBeenCalled();
 });
 
+it('opens the exact question, keeps the handoff tied to its step and distinguishes older and undelivered questions', async () => {
+  const f = ended();
+  const row = f.report.tasks[0]!;
+  row.hasWorktree = false;
+  row.savedIntegration = null;
+  const attempt = row.attempts[0]!;
+  attempt.questions = [
+    { id: 'door', text: 'Door width?', inbox: true, answered: false },
+    { id: 'old', text: 'Use centimeters?', inbox: false, answered: true },
+  ];
+  attempt.assumptions = ['Two platforms.'];
+  f.report.unanswered = 2;
+  await f.render();
+  await f.click('Round results');
+  const panel = f.host.querySelector('.wf-round-results')!;
+  await act(async () => panel.querySelector('input')!.click());
+  const step = panel.querySelector('li')!;
+  expect(step.textContent).toContain('Card logic');
+  expect(step.textContent).toContain('Door width?');
+  expect(step.textContent).toContain('Use centimeters? · Reply delivery unconfirmed');
+  expect(step.textContent).toContain('Assumption from the handoff · Two platforms.');
+  expect(step.querySelectorAll('button[aria-label^="Open question"]')).toHaveLength(1);
+  expect(f.button('Open question')!.getAttribute('aria-label')).toContain('Door width?');
+  expect(f.onQuestion).not.toHaveBeenCalled();
+  await f.click('Open question');
+  expect(f.onQuestion).toHaveBeenCalledExactlyOnceWith('door');
+  expect(f.openSession).not.toHaveBeenCalled();
+  await f.click('Open session · #older-se');
+  expect(f.openSession).toHaveBeenCalledExactlyOnceWith('older-session');
+  f.read.mockResolvedValueOnce({ ...f.report, id: 'previous', tasks: [{ ...row, attempts: [] }, f.report.tasks[1]], unanswered: 0 });
+  await f.click('Previous round');
+  expect(panel.textContent).not.toMatch(/Door width|Two platforms|Assumption from the handoff/);
+  expect(f.button('Open question')).toBeUndefined();
+  expect(f.workflowRound).not.toHaveBeenCalled();
+});
+
 it('navigates older rounds and filters current tasks without manufacturing an integration proof', async () => {
   const f = ended();
   f.report.tasks[0]!.hasWorktree = false;
@@ -262,6 +298,28 @@ it('ignores a late Git response after switching to a different round', async () 
   expect(f.host.textContent).not.toContain('Commits are missing from the project.');
   expect(f.host.textContent).toContain('Checkout not checked yet');
   expect(f.review).toHaveBeenCalledTimes(1);
+});
+
+it('discards an open report and late response when an external reference is edited or withdrawn', async () => {
+  const f = ended();
+  const external = { ...f.snapshot.cards[0]!, id: 'outside' };
+  f.snapshot.cards.push(external);
+  f.snapshot.references = [external.id];
+  f.report.tasks[0]!.attempts[0]!.assumptions = ['Two platforms.'];
+  await f.render();
+  await f.click('Round results');
+  expect(f.host.textContent).toContain('Two platforms.');
+  external.updatedAt = '2026-03-08T17:00:00Z';
+  await f.render();
+  expect(f.host.textContent).not.toContain('Two platforms.');
+  let resolve!: (value: WorkflowRoundResults) => void;
+  f.read.mockImplementationOnce(() => new Promise<WorkflowRoundResults>(done => { resolve = done; }));
+  await f.click('Round results');
+  f.snapshot.references = [];
+  await f.render();
+  await act(async () => resolve(f.report));
+  expect(f.host.textContent).not.toContain('Two platforms.');
+  expect(f.button('Open integration')).toBeUndefined();
 });
 
 it('drops stale data on a task or team change and rejects mismatched card links', async () => {

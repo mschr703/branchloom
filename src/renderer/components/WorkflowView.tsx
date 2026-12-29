@@ -35,7 +35,7 @@ import { parseQueueDeadline, queueDurationHours } from '../../shared/queue-deadl
 import '../queue-preview.css';
 import './workflow-workbench.css';
 
-interface Props { registerLeaveGuard?: (guard: () => boolean) => () => void; snapshot: ProjectSnapshot; mutate: Mutate; openWorkflow?: { id: string; token: number } | null; openPlan?: { id: string; token: number } | null; queueCommand?: { text: string; token: number } | null; onQueueCommandHandled?: () => void; onOpenCard?: (cardId: string) => void; onOpenSession?: (sessionId: string) => void; onOpenWorktree?: (cardId: string, target: 'basis' | 'integration') => void; language?: LanguagePreference }
+interface Props { registerLeaveGuard?: (guard: () => boolean) => () => void; snapshot: ProjectSnapshot; mutate: Mutate; openWorkflow?: { id: string; token: number } | null; openPlan?: { id: string; token: number } | null; queueCommand?: { text: string; token: number } | null; onQueueCommandHandled?: () => void; onOpenCard?: (cardId: string) => void; onQuestion?: (id: string) => void; onOpenSession?: (sessionId: string) => void; onOpenWorktree?: (cardId: string, target: 'basis' | 'integration') => void; language?: LanguagePreference }
 
 export function orderedStepColumns(columns: Column[], selectedIds: string[], previousSteps: WorkflowStep[] = []): Column[] {
   const previous = new Map(previousSteps.map((step, index) => [step.columnId, index]));
@@ -78,7 +78,7 @@ function QueueRule({ short, children, all }: { short: string; children: string; 
   return <details className={all ? 'queue-rule is-general' : 'queue-rule'}><summary>{short}</summary><p>{children}</p></details>;
 }
 
-export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflow, openPlan, queueCommand, onQueueCommandHandled, onOpenCard, onOpenSession, onOpenWorktree, language: preference }: Props) {
+export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflow, openPlan, queueCommand, onQueueCommandHandled, onOpenCard, onQuestion, onOpenSession, onOpenWorktree, language: preference }: Props) {
   const plannerSection = useRef<HTMLDetailsElement>(null);
   const queueSection = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => {
@@ -260,7 +260,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       <button type="button" className="secondary-button" aria-haspopup="dialog" onClick={() => setSwitchOpen(true)}>
         {snapshot.queue.state === 'off' ? <Play size={15} aria-hidden="true" /> : null}{q(snapshot.queue.state === 'off' ? 'Einschalten' : 'Ansehen')}</button>
     </section>} key={snapshot.project.id} snapshot={snapshot} mutate={mutate} language={language}
-      registerLeaveGuard={registerLeaveGuard} onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenWorktree={onOpenWorktree} pauseCopy={flow => ({
+      registerLeaveGuard={registerLeaveGuard} onOpenCard={onOpenCard} onQuestion={onQuestion} onOpenSession={onOpenSession} onOpenWorktree={onOpenWorktree} pauseCopy={flow => ({
         action: workflowPauseAction(flow, language), description: workflowPauseDescription(flow, language),
       })} />
     <details ref={plannerSection} className="wf-planner-disclosure" key={'planner-' + snapshot.project.id}>

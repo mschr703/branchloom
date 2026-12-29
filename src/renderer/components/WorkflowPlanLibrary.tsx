@@ -38,6 +38,7 @@ interface Props {
   mutate: Mutate;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
   onOpenCard?: (id: string) => void;
+  onQuestion?: (id: string) => void;
   onOpenSession?: (id: string) => void;
   onOpenWorktree?: (cardId: string, target: 'basis' | 'integration') => void;
   pauseCopy: (flow: Workflow) => { description: string; action: string };
@@ -216,7 +217,7 @@ function StepAction({ flow, language, disabled, mutate, label, action }: {
     onClick={async () => { await action(); if (check) refresh(value => value + 1); }}>{label}</button>;
 }
 
-function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, onOpenSession, onOpenWorktree, preferred, copy }: Props & {
+function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, onQuestion, onOpenSession, onOpenWorktree, preferred, copy }: Props & {
   preferred: string; copy?: (source: WorkflowPlan, applied: boolean) => void;
 }) {
   const t = workflowPlanLabels(language);
@@ -285,7 +286,7 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, onOpenSess
       language={language} mutate={mutate} profileLabels={profileLabels[language]} onSelect={select} />}
     {!snapshot.team && snapshot.workflowRound?.endedAt && typeof window.studio.workflowRoundResults === 'function' &&
       <WorkflowRoundResults key={'results-' + current.plan!.runId} snapshot={snapshot} flows={flows} language={language}
-        onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenWorktree={onOpenWorktree}
+        onOpenCard={onOpenCard} onQuestion={onQuestion} onOpenSession={onOpenSession} onOpenWorktree={onOpenWorktree}
         onSelect={id => {
           select(id);
           inspector.current?.focus({ preventScroll: true });

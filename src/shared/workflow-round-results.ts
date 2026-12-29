@@ -13,6 +13,10 @@ export interface RoundAttemptResult {
   approved: boolean;
   sessionId: string | null;
   outcome: 'unattached' | 'running' | 'interrupted' | 'stopped' | 'failed' | 'incomplete' | 'completed' | 'missing';
+  /** Only this session's questions without a delivered answer. Older ones may have left the inbox. */
+  questions?: { id: string; text: string | null; inbox: boolean; answered: boolean }[];
+  /** Explicit statements in the original handoff. Never approvals or instructions. */
+  assumptions?: string[];
 }
 
 /** The integration ledger belongs to a card. It does not record a workflow launch ID. */

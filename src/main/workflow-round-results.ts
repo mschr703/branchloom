@@ -3,8 +3,13 @@ import { MAX_ROUND_STARTS } from '../shared/workflow-round';
 import type { RoundAttemptResult, RoundResultRequest, RoundTaskResult, WorkflowRoundResults } from '../shared/workflow-round-results';
 import type { IntegrationState } from '../shared/integration-queue';
 import type { SessionState } from '../shared/types';
+import { HANDOFF_LIMIT, handoffFields } from '../shared/run-handoff';
+import { agentQuestions } from './agent-questions';
 import { cardFingerprint } from './integration-queue';
+import { safeReportText } from './local-session-report';
 import { lastResultTrial } from './result-trial';
+import { runSourceLost } from './run-source-access';
+import { managerDecisionStale } from './manager-run-decisions';
 import { savedRoundLimits } from './workflow-round-ledger';
 import { openRoundQuestion } from './workflow-plan-inputs';
 import { basisSessionBlocker } from './worktree-basis-receipts';
@@ -63,6 +68,7 @@ function currentIssue(store: StudioStore, member: Member): RoundTaskResult['curr
     if (!step.id || step.state === 'running') return 'missing';
     if (step.interrupted_at) return 'interrupted';
     if (basisSessionBlocker(store, step.id)) return 'basis';
+    if (managerDecisionStale(store, step.id)) return 'changed';
     if (openRoundQuestion(store, step.id)) return 'question';
     if (step.progress === 'complete' && (step.state !== 'exited' || step.exit_code !== 0)) return 'missing';
     if (!step.current || !step.checkout || (step === progress[0] && member.lastSession !== step.id)) return 'changed';
@@ -108,6 +114,52 @@ function lastTrial(store: StudioStore, projectId: string, members: Member[]): Wo
       || trial.cards.some(card => !members.some(row => row.cardId === card.cardId))) return;
     return { resultHead: trial.resultHead, testedAt: trial.testedAt, cardIds: trial.cards.map(card => card.cardId) };
   } catch { /* Missing or no longer attributable. Keep the rest of the report readable. */ }
+}
+
+/** Only explicit, self-contained labels in an unedited handoff. Never infer an
+ * assumption from an open item, the original task or terminal output. */
+function statedAssumptions(raw: string): string[] {
+  try {
+    const notes = JSON.parse(raw);
+    const found = new Set<string>();
+    for (const field of handoffFields) {
+      const body = notes?.[field];
+      if (typeof body !== 'string' || !body || body.length > HANDOFF_LIMIT ||
+        body.includes('```') || body.includes('~~~') || safeReportText(body) !== body) continue;
+      for (const line of body.split('\n')) {
+        const value = /^(?:[-*] )?(?:Annahme|Assumption|Hypothèse|假设|Допущение|Предположение)\s*[:：]\s*(\S.*)$/iu.exec(line.trim())?.[1];
+        if (value && !value.endsWith('…')) found.add(value);
+      }
+    }
+    return [...found];
+  } catch { return []; }
+}
+
+/** Attempts already passed the project, workflow, step, card and session checks below.
+ * The inbox is bounded, so count and display older questions independently of it. */
+function roundNotes(store: StudioStore, projectId: string, attempts: RoundAttemptResult[]): number {
+  const sessions = JSON.stringify(attempts.flatMap(item => item.sessionId ? [item.sessionId] : []));
+  const questions = store.db.prepare(`SELECT q.session_id, q.id, q.question, q.answer_id IS NOT NULL AS answered
+    FROM agent_questions q JOIN sessions s ON s.id=q.session_id AND s.card_id=q.card_id
+    WHERE s.project_id=? AND q.project_id=s.project_id AND q.session_id IN (SELECT value FROM json_each(?))
+      AND (q.answer_id IS NULL OR q.delivery <> 'delivered') ORDER BY q.asked_at, q.id`)
+    .all(projectId, sessions) as { session_id: string; id: string; question: string; answered: number }[];
+  const inbox = new Set(questions.length ? agentQuestions(store, projectId).map(item => item.id) : []);
+  const handoffs = store.db.prepare(`SELECT session_id, notes_json FROM run_handoffs
+    WHERE edited_at IS NULL AND session_id IN (SELECT value FROM json_each(?))`)
+    .all(sessions) as { session_id: string; notes_json: string }[];
+  for (const attempt of attempts) {
+    if (!attempt.sessionId) continue;
+    const open = questions.filter(q => q.session_id === attempt.sessionId);
+    const notes = handoffs.find(row => row.session_id === attempt.sessionId);
+    if ((!open.length && !notes) || runSourceLost(store.db, attempt.sessionId, false)) continue;
+    if (open.length) attempt.questions = open.map(({ id, question, answered }) => ({
+      id, text: safeReportText(question) === question ? question : null, inbox: inbox.has(id), answered: !!answered,
+    }));
+    const assumptions = notes && statedAssumptions(notes.notes_json);
+    if (assumptions?.length) attempt.assumptions = assumptions;
+  }
+  return questions.length;
 }
 
 /** One closed activation at a time, independent of the project's latest round
@@ -161,18 +213,19 @@ export function workflowRoundResults(store: StudioStore, input: RoundResultReque
       WHERE a.activation_id=? ORDER BY a.rowid LIMIT ?`).all(runId, projectId, round.id, MAX_ROUND_STARTS + 1) as Attempt[];
     if (rows.length > MAX_ROUND_STARTS || rows.some(row => !members.some(task => task.workflowId === row.workflowId
       && Number.isSafeInteger(row.stepIndex) && row.stepIndex >= 0 && row.stepIndex < task.stepCount))) throw Error(unavailable);
-    const tasks = members.map(member => ({
-      workflowId: member.workflowId, cardId: member.cardId,
-      attempts: rows.filter(row => row.workflowId === member.workflowId).map(result),
-      currentIssue: currentIssue(store, member), hasWorktree: !!member.hasWorktree,
-      savedIntegration: savedIntegration(store, projectId, member.cardId),
-    }));
+    const tasks = members.map((member): RoundTaskResult => {
+      const issue = currentIssue(store, member);
+      const saved = savedIntegration(store, projectId, member.cardId);
+      return {
+        workflowId: member.workflowId, cardId: member.cardId,
+        attempts: rows.filter(row => row.workflowId === member.workflowId).map(result),
+        currentIssue: issue, hasWorktree: !!member.hasWorktree,
+        savedIntegration: issue === 'changed' && saved && ['ready', 'review', 'test'].includes(saved) ? 'stale' : saved,
+      };
+    });
     const limits = savedRoundLimits(limits_json);
     const trial = lastTrial(store, projectId, members);
-    const sessions = tasks.flatMap(task => task.attempts.flatMap(attempt => attempt.sessionId ? [attempt.sessionId] : []));
-    const unanswered = db.prepare(`SELECT count(*) FROM agent_questions q JOIN sessions s ON s.id=q.session_id AND s.card_id=q.card_id
-      WHERE s.project_id=? AND q.project_id=s.project_id AND q.session_id IN (SELECT value FROM json_each(?))
-      AND (q.answer_id IS NULL OR q.delivery <> 'delivered')`).pluck().get(projectId, JSON.stringify(sessions)) as number;
+    const unanswered = roundNotes(store, projectId, tasks.flatMap(task => task.attempts));
     return { projectId, runId, ...round, tasks, unanswered, ...(limits && { limits }), ...(trial && { trial }) };
   })();
 }
