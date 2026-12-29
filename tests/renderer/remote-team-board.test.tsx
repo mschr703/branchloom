@@ -35,14 +35,14 @@ afterEach(() => {
 });
 
 function setup(canManageTask: boolean, canStartAgent = false, canShareResult = false, role = 'viewer',
-  planningRights: { canProposePlan?: boolean; canAcceptPlan?: boolean } = {}) {
+  planningRights: { canProposePlan?: boolean; canAcceptPlan?: boolean; canEditDraft?: boolean } = {}) {
   const teamBoard = vi.fn().mockResolvedValue(board);
   const pendingTeamCardCreate = vi.fn().mockResolvedValue(null);
   const createTeamCard = vi.fn();
   const acknowledgeTeamCardCreate = vi.fn().mockResolvedValue(undefined);
   const teamMemberRunEvents = vi.fn().mockResolvedValue({ events: [], hasMore: false });
   const teamWorkspace = vi.fn().mockResolvedValue({ member: { id: uuid('000000000097'), displayName: 'Sam', role },
-    projects: [{ id: projectId, name: 'Synthetic app', canEditDraft: false, canManageTask,
+    projects: [{ id: projectId, name: 'Synthetic app', canEditDraft: !!planningRights.canEditDraft, canManageTask,
       canStartAgent, canShareResult, canProposePlan: Boolean(planningRights.canProposePlan),
       canAcceptPlan: Boolean(planningRights.canAcceptPlan) }] });
   const setTeamCardPriority = vi.fn().mockResolvedValue({ revision: 1 });
@@ -294,6 +294,31 @@ it.each([['admin', true, true], ['admin without plans', false, false], ['editor'
     expect(onStarterPack).toHaveBeenCalledTimes(offered ? 1 : 0);
     await show(board.cards);
     expect(view.host.querySelector('.starter-offer')).toBeNull(); expect(!!inMenu()).toBe(offered);
+  } finally { await view.cleanup(); }
+});
+
+it.each([
+  ['owner', true, true, true],
+  ['admin', true, false, false],
+  ['admin', false, true, false],
+  ['editor', true, true, false],
+] as const)('separates the private draft from the team chat for %s (accept %s, start %s)', async (role, canAcceptPlan, canStartAgent, plan) => {
+  const view = setup(true, canStartAgent, false, role, { canAcceptPlan, canEditDraft: true });
+  const firstPlan = { openDraft: vi.fn(), discuss: vi.fn() };
+  view.teamBoard.mockResolvedValue({ ...board, cards: [] });
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} firstPlan={firstPlan} />));
+    const buttons = [...view.host.querySelectorAll<HTMLButtonElement>('.board-first-plan button')];
+    const draft = buttons.find(button => button.textContent === 'Mit dem Teammanager planen');
+    expect(!!draft).toBe(plan);
+    await act(async () => draft?.click());
+    expect(firstPlan.openDraft).toHaveBeenCalledTimes(plan ? 1 : 0);
+    expect(firstPlan.discuss).not.toHaveBeenCalled();
+    await act(async () => buttons.find(button => button.textContent === 'Im Team besprechen')!.click());
+    expect(firstPlan.discuss).toHaveBeenCalledExactlyOnceWith('Ich möchte folgendes Projekt planen: ');
+    expect(view.createTeamCard).not.toHaveBeenCalled();
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
   } finally { await view.cleanup(); }
 });
 

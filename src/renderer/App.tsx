@@ -38,6 +38,7 @@ import { TerminalLauncher } from './components/TerminalLauncher';
 import { QuickPrompts, type PromptRun } from './components/QuickPrompts';
 import { FeedbackRound, FeedbackRoundEntry } from './components/FeedbackRound';
 import { StarterPack } from './components/StarterPack';
+import { taskPlanningAvailable } from './components/IdeaTaskPlan';
 import { MilestonesView } from './components/MilestonesView';
 import { SearchPalette, TeamSearchPalette } from './components/SearchPalette';
 import { ActivityView } from './components/ActivityView';
@@ -1264,6 +1265,16 @@ export function App() {
         agent: item.agentName, card: item.cardTitle }))}
     onManager={openPrivatePrompt} onRun={openRunPrompt} /> : null;
   const feedbackScope = remoteBoard ? accessLost ? undefined : extensionProject : localSnapshot ? { projectId: localSnapshot.project.id } : undefined;
+  function openTaskPlan(goal: string) {
+    if (!pageKey || accessLost || !setView('ideas')) return false;
+    setStarterGoal({ page: pageKey, goal });
+    return true;
+  }
+  // An empty board resumes the same unsent draft as the welcome page. Chat remains a separate choice.
+  const firstPlan = {
+    openDraft: taskPlanningAvailable() && (remoteBoard || !localSnapshot?.team) ? () => openTaskPlan('') : undefined,
+    discuss: planFromBoard,
+  };
   const starterPlan = starterGoal && starterGoal.page === pageKey && !accessLost
     ? { goal: starterGoal.goal, firstProject: starterGoal.firstProject, consumed: () => setStarterGoal(undefined) } : undefined;
   const showStarter = feedbackScope && !activeTeamProject?.archived ? () => setStarterPage(pageKey) : undefined;
@@ -1307,7 +1318,7 @@ export function App() {
       ...common,
       board: () => <RemoteTeamBoardView {...target} language={language} prompts={quickPrompts(true)} onStarterPack={showStarter} teamReviewFocus={teamReviewFocus} teamPresence={teammates}
         onRefused={teamProjects.refresh} onOpenHistory={openCardHistory}
-        onPlanWithManager={planFromBoard} onOpenAgents={openAgents} onOpenProjectSettings={() => openSettings('agents')}
+        firstPlan={firstPlan} onOpenAgents={openAgents} onOpenProjectSettings={() => openSettings('agents')}
         registerLeaveGuard={register.board}
         onOpenDesignProofs={!scope.expectedMemberId || accessLost ? undefined : (cardId, memberId) => {
           if (!accessLost && memberId === scope.expectedMemberId && setView('design'))
@@ -1348,7 +1359,7 @@ export function App() {
         openTeamDiscussion({ workspaceId: selectedWorkspace, projectId: snapshot.project.id, memberId, topicCardId: cardId, runId })} />;
     return {
       ...common,
-      board: () => <BoardView onPlanWithManager={openPrivatePrompt} onOpenAgents={() => setView('agents')} onOpenProjectSettings={() => openSettings('rights')} prompts={quickPrompts(true)} onStarterPack={showStarter} onTeamCardChanged={refresh} teamReviewFocus={teamReviewFocus} key={snapshot.project.id} snapshot={snapshot} mutate={mutate} openCard={navigationTarget?.kind === 'card' ? navigationTarget : null} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onNavigate={setView} onOpenQueue={navigateToQueue} onOpenIdea={(id) => { setIdeaOpenId(id); setView('ideas'); }} onOpenWhiteboard={(nodeId) => { setWhiteboardOpenNodeId(nodeId); setView('whiteboard'); }} onOpenDesignOverview={() => { setDesignCardId(null); setView('design'); }} onOpenDesign={(cardId) => { setDesignCardId(cardId); setView('design'); }} onOpenBrowser={() => setView('browser')} onOpenQaReport={navigateToQaReport} language={language} resumeTaskDraft={taskDraftReturn?.projectId === snapshot.project.id ? taskDraftReturn.draft : null} onResumeTaskDraftConsumed={() => setTaskDraftReturn(null)} onTaskDraftOpenAgents={(draft) => { setTaskDraftReturn({ projectId: snapshot.project.id, draft }); setView('agents'); }}
+      board: () => <BoardView firstPlan={firstPlan} onOpenAgents={() => setView('agents')} onOpenProjectSettings={() => openSettings('rights')} prompts={quickPrompts(true)} onStarterPack={showStarter} onTeamCardChanged={refresh} teamReviewFocus={teamReviewFocus} key={snapshot.project.id} snapshot={snapshot} mutate={mutate} openCard={navigationTarget?.kind === 'card' ? navigationTarget : null} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onNavigate={setView} onOpenQueue={navigateToQueue} onOpenIdea={(id) => { setIdeaOpenId(id); setView('ideas'); }} onOpenWhiteboard={(nodeId) => { setWhiteboardOpenNodeId(nodeId); setView('whiteboard'); }} onOpenDesignOverview={() => { setDesignCardId(null); setView('design'); }} onOpenDesign={(cardId) => { setDesignCardId(cardId); setView('design'); }} onOpenBrowser={() => setView('browser')} onOpenQaReport={navigateToQaReport} language={language} resumeTaskDraft={taskDraftReturn?.projectId === snapshot.project.id ? taskDraftReturn.draft : null} onResumeTaskDraftConsumed={() => setTaskDraftReturn(null)} onTaskDraftOpenAgents={(draft) => { setTaskDraftReturn({ projectId: snapshot.project.id, draft }); setView('agents'); }}
         teamPresence={navigationPresence?.projectId === projectId && navigationPresence.workspaceId === selectedWorkspace ? navigationPresence.members : []}
         onOpenTeamCard={selectedWorkspace ? (id) => openCardChat(id, 'team') : undefined}
         onOpenHistory={openCardHistory}
@@ -1525,11 +1536,7 @@ export function App() {
             current={view === 'terminal' && !resultPage} disabled={accessLost} onOpen={() => setView('terminal')} />}
           {feedbackScope && <FeedbackRound key={'feedback:' + pageKey} scope={feedbackScope} columns={feedbackColumns ?? undefined} disabled={teamEntryBusy} open={feedbackOpen} onOpen={setFeedbackOpen} onOpenCard={openFeedCard}
             onVoiceSettings={() => openSettings('voice')} onCreated={message => { setNotice(message); setTeamEpoch(value => value + 1); void refresh().catch(reason => setError(messageOf(reason))); }} />}
-          {feedbackScope && <StarterPack onStudio={() => !accessLost && openSettings(remoteBoard ? 'agents' : 'rights', settingTargets.studio)} onPlanWithManager={goal => {
-            if (!pageKey || accessLost || !setView('ideas')) return false;
-            setStarterGoal({ page: pageKey, goal });
-            return true;
-          }} key={'starter:' + pageKey} scope={feedbackScope} shared={sharedExtensions} open={starterPage === pageKey} onOpen={open => setStarterPage(open ? pageKey : null)}
+          {feedbackScope && <StarterPack onStudio={() => !accessLost && openSettings(remoteBoard ? 'agents' : 'rights', settingTargets.studio)} onPlanWithManager={openTaskPlan} key={'starter:' + pageKey} scope={feedbackScope} shared={sharedExtensions} open={starterPage === pageKey} onOpen={open => setStarterPage(open ? pageKey : null)}
             onExtensions={() => setExtensionsOpen(true)} onChanged={message => { if (message) setNotice(message); setTeamEpoch(value => value + 1); void refresh().catch(reason => setError(messageOf(reason))); }} />}
           {quickPrompts(false)}
           <HeaderTools language={language} active={!!selectedProject}>
@@ -1785,6 +1792,7 @@ export function App() {
           onChange={event => setNewProject(old => ({ ...old, name: event.target.value }))} placeholder={ui('projectNamePlaceholder')} /></label>
         <fieldset className="project-folder-choice" disabled={savingProject}>
           <ProjectFolderField id="new-project-folder" value={newProject.path}
+            label={startIdea ? accountText(language)('folderLabel') : undefined}
             onChange={path => { if (acceptsFolder()) setNewProject(old => ({ ...old, path })); }}
             onSelected={path => { if (acceptsFolder()) setNewProject(old => ({ path, name: old.name || path.split(/[\\/]/).filter(Boolean).at(-1)?.slice(0, 80) || '' })); }}
             onError={message => { if (acceptsFolder()) setError(message); }} />

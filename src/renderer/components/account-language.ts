@@ -20,6 +20,7 @@ const copy = {
     'Aucun compte Branchloom requis en local. Un agent peut ensuite demander une connexion ou un abonnement.',
     '本地使用无需 Branchloom 账号。以后使用智能体时可能需要登录或订阅。',
     'Для локальной работы аккаунт Branchloom не нужен. Позже для агента может понадобиться вход или подписка.'),
+  folderLabel: line('Projektordner', 'Project folder', 'Dossier du projet', '项目目录', 'Папка проекта'),
   projectFolder: line('Ordner für dein Projekt', 'Folder for your project', 'Dossier de votre projet', '项目文件夹', 'Папка проекта'),
   chooseFolder: line('Wähle einen Ordner aus oder erstelle im Auswahlfenster einen neuen. Danach kannst du deine Idee im Ideenraum bearbeiten.',
     'Choose a folder or create one in the folder picker. You can then edit your draft in Ideas.',

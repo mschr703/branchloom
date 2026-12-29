@@ -9,5 +9,10 @@
 }
 
 .board-first-plan strong { font-weight: 550; }
-.board-first-plan .secondary-button { max-width: 100%; white-space: normal; text-wrap: balance; }
+.board-first-plan button { max-width: 100%; min-height: 36px; white-space: normal; text-wrap: balance; }
+.board-first-plan .text-button { display: inline-flex; gap: 6px; align-items: center; justify-content: center; }
+.board-first-plan button:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
+@media (max-width: 560px) {
+  .board-first-plan button { min-height: 44px; }
+}
 .board-first-plan svg { flex: 0 0 auto; }

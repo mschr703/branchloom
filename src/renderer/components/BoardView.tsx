@@ -12,7 +12,7 @@ import { TeamCardArchive } from './TeamCardArchive';
 import { localArchiveText } from './local-archive-language';
 import { cardTrashText } from './card-trash-language';
 import { BoardTools } from './BoardTools';
-import { PlanFromBoard } from './PlanFromBoard';
+import { PlanFromBoard, type BoardPlan } from './PlanFromBoard';
 import { StarterPackButton } from './StarterPack';
 import { useBoardAreaFilter } from './BoardAreaFilter';
 import { BoardReviews, ReviewFilter, ReviewMarks, ReviewRail, ReviewToggle, useReviewTargets } from './BoardReviews';
@@ -116,7 +116,7 @@ interface Props {
   /** The prompt list belongs to the app, its button to the board's own actions. */
   prompts?: ReactNode;
   onStarterPack?: () => void;
-  onPlanWithManager?: (text: string) => void;
+  firstPlan?: BoardPlan;
   onOpenAgents?: () => void;
   onOpenProjectSettings?: () => void;
   snapshot: ProjectSnapshot; mutate: Mutate; language?: LanguagePreference; openCard?: { id: string; token: number; reviewCommentId?: string; qaReportId?: string; designReviewId?: string; disclosureReviewId?: string; qaSetup?: boolean; worktree?: 'basis' | 'integration' | 'adopt'; draft?: string } | null; decisionCount?: number | null; decisionHasMore?: boolean; onNavigate?: (view: 'ideas' | 'workflows' | 'decisions') => void; onOpenQueue?: () => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesignOverview?: () => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; onOpenQaReport?: (cardId: string, reportId: string) => void; teamPresence?: TeamPresenceMember[]; onOpenWorkChat?: (cardId: string) => void; onOpenPrivateChat?: (cardId: string) => void; onOpenTeamCard?: (cardId: string) => void; resumeTaskDraft?: TaskDraftState | null; onResumeTaskDraftConsumed?: () => void; onTaskDraftOpenAgents?: (draft: TaskDraftState) => void
@@ -139,7 +139,7 @@ export function boardEmptyMessage(index: number, hasActiveCards: boolean, filter
 
 const NO_LABELS: readonly ProjectLabel[] = [];
 
-export function BoardView({ snapshot, prompts, onStarterPack, onPlanWithManager, onOpenAgents, onOpenProjectSettings, mutate, language = 'de', openCard, teamReviewFocus, onTeamCardChanged, decisionCount, decisionHasMore, onNavigate, onOpenQueue, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenDesignOverview, onOpenBrowser, onOpenQaReport, teamPresence, onOpenWorkChat, onOpenPrivateChat, onOpenTeamCard, onOpenHistory, resumeTaskDraft, onResumeTaskDraftConsumed, onTaskDraftOpenAgents }: Props) {
+export function BoardView({ snapshot, prompts, onStarterPack, firstPlan, onOpenAgents, onOpenProjectSettings, mutate, language = 'de', openCard, teamReviewFocus, onTeamCardChanged, decisionCount, decisionHasMore, onNavigate, onOpenQueue, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenDesignOverview, onOpenBrowser, onOpenQaReport, teamPresence, onOpenWorkChat, onOpenPrivateChat, onOpenTeamCard, onOpenHistory, resumeTaskDraft, onResumeTaskDraftConsumed, onTaskDraftOpenAgents }: Props) {
   const t = boardLabels(language);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [reviewTarget, setReviewTarget] = useState<TeamReviewFocus | null>(null);
@@ -715,9 +715,9 @@ export function BoardView({ snapshot, prompts, onStarterPack, onPlanWithManager,
         return result?.id === request.id && result.projectId === snapshot.project.id &&
           result.position === columns.find(item => item.id === request.targetColumnId)?.position;
       }}><BoardScroll scrollRef={boardScroll}>
-      {visibleColumns.map((column, index) => <BoardColumn key={column.id} keepOpen={visibleColumns.length === 1 || (!hasActiveCards && index === 0)} show={[selectedId, focusMoved?.cardId, ...placedIds]} reportedRuns={reportedRuns} language={language} coordinationByCard={memberActivity?.coordinationByCard} column={column} columns={columns} cards={visibleCards.filter((card) => card.columnId === column.id).sort(compareCardOrder)} snapshot={snapshot} projectMembers={projectMembers} workflowEvidence={workflowEvidence} emptyMessage={onPlanWithManager && !hasActiveCards && !filtersActive ? null : boardEmptyMessage(index, hasActiveCards, filtersActive, language)}
+      {visibleColumns.map((column, index) => <BoardColumn key={column.id} keepOpen={visibleColumns.length === 1 || (!hasActiveCards && index === 0)} show={[selectedId, focusMoved?.cardId, ...placedIds]} reportedRuns={reportedRuns} language={language} coordinationByCard={memberActivity?.coordinationByCard} column={column} columns={columns} cards={visibleCards.filter((card) => card.columnId === column.id).sort(compareCardOrder)} snapshot={snapshot} projectMembers={projectMembers} workflowEvidence={workflowEvidence} emptyMessage={firstPlan && !hasActiveCards && !filtersActive ? null : boardEmptyMessage(index, hasActiveCards, filtersActive, language)}
         emptyAction={index === 0 && !hasActiveCards && !filtersActive && visibility !== 'archived' ? <>
-          {onPlanWithManager && <PlanFromBoard language={language} onPlan={onPlanWithManager} />}
+          {firstPlan && <PlanFromBoard language={language} {...firstPlan} />}
           {onStarterPack && <StarterPackButton onOpen={onStarterPack} />}</> : null} onSelect={openBoardCard} commands={cardCommands} onMove={moveCard} onReorder={reorderCard} settingsOpen={managedColumn === column.id} onSettings={() => setManagedColumn(column.id)} onDrop={onDrop} onCardDragStart={beginCardDrag} onCardDragEnd={finishCardDrag} onCardPointerDown={beginTouchCardDrag} onCardPointerMove={moveTouchCardDrag} onCardPointerUp={endTouchCardDrag} onCardPointerCancel={cancelTouchCardDrag} cardClickAllowed={cardClickAllowed} draggingCardId={draggingCardId} isDropTarget={dropTargetColumnId === column.id} onCreate={() => { setCreatingIn(column.id); setTitle(''); }} canCreate={visibility !== 'archived'} mutate={mutate} bulkMode={bulkMode} bulkIds={bulkIds} onToggleBulk={toggleBulk}>
         {creatingIn === column.id && visibility !== 'archived' ? <form className="new-card-form" onSubmit={(event) => void addCard(event, column.id)}><input autoFocus required maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} placeholder={t('taskName')} aria-label={t('newCard')} /><div className="inline-actions"><button className="primary-button small" type="submit">{t('addTask')}</button><button className="text-button" type="button" onClick={() => setComposer({ columnId: column.id, title })}>{taskComposerText(language)('more')}</button><button className="icon-button" type="button" onClick={() => setCreatingIn(null)} aria-label={t('cancel')}><X size={15} /></button></div></form> : null}
       </BoardColumn>)}

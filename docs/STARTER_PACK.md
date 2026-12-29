@@ -1,12 +1,18 @@
 # Startpaket für neue Projekte
 
-Ein leeres Projekt braucht oft dieselben Dinge: ein paar erste Karten, Regeln für die Agenten, sinnvolle Einstellungen und passende [Skills](EXTENSIONS.md#skills). Das Startpaket schlägt sie vor. Nichts davon gilt, bevor du es übernimmst.
+Das Startpaket schlägt Regeln für die Agenten, Einstellungen und passende [Skills](EXTENSIONS.md#skills) vor. Du entscheidest, was davon für dein Projekt gilt. Die Beispielkarten sind beim ersten Öffnen abgewählt.
 
 ## Öffnen
 
-Nach dem Anlegen eines Projekts öffnet sich das Fenster von selbst. Später findest du es in der ersten Spalte, solange das Board leer ist (**Startpaket ansehen**), und immer im Menü des Boards (**Startpaket**).
+Beim ersten Start kannst du dein Ziel in einem Satz beschreiben. Wähle **Lokal starten**, einen Projektordner und **Entwurf öffnen**. Im Ideenraum kannst du den Text noch ändern und das Profil des Teammanagers auswählen. Erst **Vorschlag anfordern** sendet deinen Auftrag. Wenn du bereits einen Ordner hast, kannst du auch **Vorhandenes Projekt öffnen** wählen.
 
-Wähle zuerst, was du baust:
+Auf dem leeren Board öffnet **Mit dem Teammanager planen** den Entwurf wieder. Ungesendete Änderungen am ersten Satz bleiben in diesem Fenster erhalten. Mit **Etappe speichern** kannst du einen Aufgabenvorschlag nach einem Neustart weiterbearbeiten. **Im Chat besprechen** und **Im Team besprechen** öffnen ein eigenes Gespräch. Dein Entwurf wird dabei nicht mitgeschickt.
+
+Bei der Übernahme ins Kanban wird der **Kurze Test** auf jeder neuen lokalen Karte als Abnahmekriterium gespeichert. Auf Teamkarten und beim Ergänzen einer bestehenden Karte steht der Test in der Beschreibung.
+
+Für die Einrichtung findest du **Startpaket ansehen** in der ersten Spalte eines leeren Boards und **Startpaket** im Menü des Boards. Du kannst direkt mit der Planung beginnen und die Einrichtung später nachholen.
+
+Die Projektart bestimmt, welche Vorschläge du siehst.
 
 | Auswahl | Vorgeschlagen werden |
 | --- | --- |
@@ -17,14 +23,14 @@ Wähle zuerst, was du baust:
 
 ## Durchsehen und übernehmen
 
-Unter **Worum geht es?** schreibst du einen Satz zum Ziel. Er wird die erste Regel des Projekts, jeder Agent bekommt ihn.
+Unter **Worum geht es?** schreibst du einen Satz zum Ziel. Über **Mit dem Teammanager planen** kannst du die Projektart und dein Ziel im Ideenraum prüfen. Dabei bleiben die Einstellungen des Startpakets unverändert. Erst wenn du das Startpaket übernimmst, wird der Satz zur Projektregel für die Agenten.
 
-- **Erste Karten:** Titel und Beschreibung lassen sich ändern. **Jede Karte wartet auf die Karten davor** legt fest, dass eine Karte erst drankommt, wenn die vorigen fertig sind. Spalten, die von selbst einen Agenten starten, stehen nicht zur Wahl. Durch das Startpaket startet also kein Agent.
+- **Beispielkarten anzeigen** öffnet die optionalen Aufgaben aus der Vorlage. Wähle nur die Beispiele, die wirklich auf dein Board sollen. Du kannst Titel und Beschreibung ändern. Mit **Jede Karte wartet auf die Karten davor** übernimmst du auch die Reihenfolge der Vorlage. Spalten, die von selbst einen Agenten starten, stehen nicht zur Wahl.
 - **Einstellungen:** kurze Erklärungen in den Spalten und ein eigener [Arbeitsordner](WORKTREES.md) für jede Karte. **Test nach jeder Arbeit** und **Ein Agent prüft das Aussehen** sind nicht angehakt, weil danach etwas von selbst läuft. Das Fenster zeigt den genauen Testbefehl.
 - **Regeln:** Sie stehen danach unter **Workflows → Projektregeln** mit der Herkunft **Startpaket** und lassen sich dort ändern, abschalten und entfernen. Siehe [Projektregeln](REVIEW_RULES.md).
 - **Skills:** Ein Klick auf den Namen zeigt den ganzen Text mit Herkunft und Lizenz. Bei **Etwas anderes** ist keiner angehakt.
 
-**Übernehmen** speichert zuerst Einstellungen, Regeln und Skills und legt dann die Karten an. Was es im Projekt schon gibt, trägt **Schon da** und kommt nicht doppelt. Hat das Projekt schon Karten oder Dateien, sind die ersten Karten nicht angehakt.
+**Übernehmen** speichert zuerst Einstellungen, Regeln und Skills und legt dann die ausgewählten Beispielkarten an. Was es im Projekt schon gibt, trägt **Schon da** und kommt nicht doppelt. Ohne Auswahl bleibt das Board unverändert.
 
 Schließt du das Fenster vorher, bleiben Auswahl und Änderungen auf diesem Computer, bis du sie übernimmst.
 
@@ -54,7 +60,7 @@ Arbeitsordner, Tests und Roblox Studio stellt jedes Mitglied für seinen Compute
 ## Grenzen
 
 - Die Vorschläge sind feste Texte in fünf Sprachen. Kein Agent schreibt sie, und sie verbrauchen kein Kontingent.
-- Der eigene Arbeitsordner braucht ein Git-Repository mit mindestens einem Commit. Branchloom richtet Git nicht für dich ein.
+- Für getrennte Arbeitsordner je Karte braucht dein Projekt einen gespeicherten Ausgangsstand in Git. In einem lokalen Ordner ohne Git kannst du über **Git hier einrichten** die Dateiliste prüfen und anschließend **Ersten Stand speichern** wählen. Dabei wird nichts hochgeladen.
 - Roblox Studio muss offen sein, damit du dein Spiel wählen kannst. Mehr dazu steht unter [Roblox Studio](ROBLOX_STUDIO.md).
 - Programme installiert das Startpaket nicht.
 - Geprüft ist der Ablauf unter Linux mit nachgebautem GitHub, Teamserver auf demselben Computer und nachgebautem Roblox Studio. Windows und das echte Studio sind noch nicht geprüft.

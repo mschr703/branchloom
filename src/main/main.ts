@@ -1621,7 +1621,7 @@ function installIpc(): void {
   bind('createProject', (input: { name: string; path: string }) => db.createProject(input));
   const chooseProjectFolder = async () => {
     if (!window || window.isDestroyed()) throw new Error('Das Projektfenster ist nicht verfügbar.');
-    const choice = await dialog.showOpenDialog(window, { title: 'Vorhandenen Codeordner auswählen', properties: ['openDirectory'] });
+    const choice = await dialog.showOpenDialog(window, { properties: ['openDirectory'] });
     return choice.canceled ? null : choice.filePaths[0] ?? null;
   };
   bind('chooseProjectFolder', chooseProjectFolder);

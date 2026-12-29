@@ -1,7 +1,7 @@
 import type { LanguagePreference } from '../language';
 import { AskForAgents } from './AgentRequest';
 import { BoardTools } from './BoardTools';
-import { PlanFromBoard } from './PlanFromBoard';
+import { PlanFromBoard, type BoardPlan } from './PlanFromBoard';
 import { StarterPackButton } from './StarterPack';
 import { ActiveFilters, FilterBar } from './FilterMenu';
 import { boardLabels, boardCount } from '../board-language';
@@ -168,7 +168,7 @@ type CardPart = 'details' | 'changes' | 'talk' | 'review' | 'history';
 const noLabels: TeamLabel[] = [];
 
 interface RemoteTeamBoardProps {
-  onPlanWithManager?: (text: string) => void;
+  firstPlan?: BoardPlan;
   onOpenAgents?: () => void;
   onOpenProjectSettings?: () => void;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
@@ -234,7 +234,7 @@ function RemoteProjectBoard(props: RemoteTeamBoardProps) {
   return <MemberBoard key={session.epoch} {...props} initialCardId={session.cardId} restart={restart} />;
 }
 
-function MemberBoard({ onPlanWithManager, language = 'de', workspaceId, projectId, expectedMemberId: pinnedReader, projectName, onTeam, onOpenChat, talk, onOpenBrowser, onOpenHistory, onOpenWhiteboard, teamPresence, onRefused, onOpenAgents, onOpenProjectSettings,
+function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expectedMemberId: pinnedReader, projectName, onTeam, onOpenChat, talk, onOpenBrowser, onOpenHistory, onOpenWhiteboard, teamPresence, onRefused, onOpenAgents, onOpenProjectSettings,
   focusCardId, focusToken, focusStart, prompts, onStarterPack, teamReviewFocus, initialCardId, restart, registerLeaveGuard, onOpenDesignProofs }: RemoteTeamBoardProps & {
     initialCardId?: string; restart: (cardId?: string) => void;
   }) {
@@ -1149,8 +1149,9 @@ function MemberBoard({ onPlanWithManager, language = 'de', workspaceId, projectI
                 next={canReorder && canSwap(next) ? next : undefined}
                 reorder={(other, direction) => void positions.reorder(card, other, direction, column.name)} />}
           </div>}</ReviewTarget>;
-        }}</ColumnCards>{onPlanWithManager && !filtered && !board.cards.length && column === board.columns[0] && ownMemberId && !offline && rights?.canEditDraft && !rights.archived
-            ? <PlanFromBoard language={language} onPlan={onPlanWithManager} />
+        }}</ColumnCards>{firstPlan && !filtered && !board.cards.length && column === board.columns[0] && ownMemberId && !offline && rights?.canEditDraft && !rights.archived
+            ? <PlanFromBoard language={language} team discuss={firstPlan.discuss}
+              openDraft={planningLimitation(canApplyPlanning, rights) ? undefined : firstPlan.openDraft} />
             : cards.length === 0 && emptyText(column) ? <p className="empty-column">{emptyText(column)}</p> : null}
           {onStarterPack && !filtered && !board.cards.length && column === board.columns[0] && ownMemberId && !offline && rights?.canCreateCard && <StarterPackButton onOpen={onStarterPack} />}</div>
         {showCreate && <footer className="column-footer">

@@ -41,11 +41,22 @@ const type = (field: HTMLInputElement | HTMLTextAreaElement, value: string) => a
 it('offers the starter pack in the empty board and opens it only for a click', async () => {
   const { mount, settle, button } = await app();
   expect(mount.querySelector('.starter-pack')).toBeNull();
-  expect(mount.querySelector('.board-first-plan button')?.textContent).toContain('Mit dem Manager planen');
+  expect(mount.querySelector('.board-first-plan button')?.textContent).toContain('Mit dem Teammanager planen');
   await act(async () => mount.querySelector<HTMLElement>('.starter-offer')!.click());
   expect((await settle('.starter-pack')).textContent).toContain('Was baust du?');
   await act(async () => button('Ohne Startpaket weiter').click());
   expect(mount.querySelector('.starter-pack')).toBeNull();
+});
+
+it('opens an editable plan from an empty board without sending a message or creating cards', async () => {
+  const { mount, settle } = await app();
+  await act(async () => mount.querySelector<HTMLButtonElement>('.board-first-plan button')!.click());
+  expect(await settle('.ideas-page')).toBeTruthy();
+  await vi.waitFor(() => expect(document.querySelector<HTMLTextAreaElement>('.itp-talk textarea')?.value).toBe(''));
+  expect(window.studio.projectPlanning).toHaveBeenCalledExactlyOnceWith({
+    action: 'prepareTasks', projectId: 'garden', ideaIds: [], source: 'ideas',
+  });
+  expect(window.studio.starterCards).not.toHaveBeenCalled();
 });
 
 it('opens a folder without forced setup and still allows planning from an optional starter pack', async () => {
@@ -80,6 +91,7 @@ it('carries one local sentence into an editable, unsent plan that can be reopene
   await act(async () => button('Lokal starten').click());
   expect(mount.querySelector('form.dialog')?.textContent).toContain('Ordner für dein Projekt');
   expect(mount.querySelector('form.dialog')?.textContent).not.toContain('Git');
+  expect(mount.querySelector('label[for="new-project-folder"]')?.textContent).toBe('Projektordner');
   await act(async () => button('Ordner auswählen').click());
   await act(async () => button('Entwurf öffnen').click());
   expect(window.studio.createProject).toHaveBeenCalledExactlyOnceWith({ name: 'cafe', path: '/synthetic/cafe' });
@@ -94,6 +106,12 @@ it('carries one local sentence into an editable, unsent plan that can be reopene
   expect(document.querySelector('.itp-dialog')).toBeNull();
   await act(async () => button('Mit dem Teammanager planen').click());
   expect(draft().value).toBe(idea + ' und Preisen');
+  await act(async () => document.querySelector<HTMLButtonElement>('.itp-dialog header button')!.click());
+  await act(async () => button('Board').click());
+  await settle('.board-first-plan button');
+  await act(async () => mount.querySelector<HTMLButtonElement>('.board-first-plan button')!.click());
+  await settle('.ideas-page');
+  await vi.waitFor(() => expect(draft()?.value).toBe(idea + ' und Preisen'));
   expect(window.studio.projectGitSetup).not.toHaveBeenCalled();
   expect(window.studio.starterCards).not.toHaveBeenCalled();
   expect(vi.mocked(window.studio.projectPlanning).mock.calls.every(([call]) => call.action === 'prepareTasks')).toBe(true);
