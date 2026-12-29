@@ -253,6 +253,22 @@ function templates(role = 'admin') {
 }
 
 
+it('distinguishes a team template from the running workflow with the same name', async () => {
+  const f = templates('editor');
+  const template = { name: 'Kurskalender', id: 'template', active: false, size: 2, revision: 1 };
+  f.plans.mockReset().mockResolvedValue({ ...scope, memberId: f.member.id, selected: null, receipt: null,
+    entries: [template, { ...template, id: 'active', active: true }], supportsConfirmedSteps: true });
+  await f.render();
+  const view = f.host.querySelector('.wf-plan-library')!;
+  expect(view.textContent).toContain('Übernommene Abläufe');
+  expect(view.textContent).toContain('Wiederverwendbare Vorlagen');
+  expect(view.textContent).toContain('Mit Freigabe');
+  const actions = [...view.querySelectorAll('button')].map(button => button.getAttribute('aria-label'));
+  expect(actions).toContain('Ablauf ansehen · Kurskalender');
+  expect(actions).toContain('Vorlage ansehen · Kurskalender');
+  expect(f.button('Vorlage erstellen')).toBeUndefined();
+});
+
 type TeamHandoffMode = 'fresh' | 'stale' | 'resume' | 'uncertain' | 'missing' | 'paused' | 'bound' | 'denied' | 'offline'
   | 'partial' | 'archived' | 'foreign' | 'no-gate' | 'old' | 'discarded' | 'retry' | 'changed' | 'switched';
 async function handoff(mode: TeamHandoffMode, role = 'owner') {
@@ -498,7 +514,7 @@ it('shares the template editor with role selection only and keeps automatic colu
 it('creates a separate shared copy with fresh task IDs and retries its exact save without creating cards', async () => {
   const f = templates();
   await f.render();
-  await f.click('Ablauf ansehen');
+  await f.click('Vorlage ansehen');
   await f.click('Als neue Vorlage');
   expect(f.host.querySelector('.wf-plan-editor')?.textContent).toContain('ohne Karten oder Freigaben');
   expect(f.host.querySelector('.wf-plan-step option[value="run"]')).toBeNull();
@@ -664,7 +680,7 @@ it('explains retained evidence requirements for an existing team edge before app
     { prerequisiteCardId: 'first', source: 'manual', status: 'blocked', detail: 'Existing evidence needed' },
   ] } });
   await f.render();
-  await f.click('Ablauf ansehen');
+  await f.click('Vorlage ansehen');
   await f.click('Karten zuordnen');
   await f.select('.wf-plan-binding select', 'first');
   await f.select('.wf-plan-binding + .wf-plan-binding select', 'next');
@@ -677,7 +693,7 @@ it('explains retained evidence requirements for an existing team edge before app
 it('previews shared assignments, freezes the request on lost reply and retries with the same mutation ID', async () => {
   const f = templates();
   await f.render();
-  await f.click('Ablauf ansehen');
+  await f.click('Vorlage ansehen');
   await f.click('Karten zuordnen');
   await f.select('.wf-plan-binding select', 'first');
   expect(f.host.querySelectorAll<HTMLOptionElement>('.wf-plan-binding option[value="first"]')[1]?.disabled).toBe(true);
@@ -698,7 +714,7 @@ it('previews shared assignments, freezes the request on lost reply and retries w
 it('allows project readers to see a graph without any write controls', async () => {
   const f = templates('developer');
   await f.render();
-  await f.click('Ablauf ansehen');
+  await f.click('Vorlage ansehen');
   expect(f.host.querySelectorAll('.wf-plan-graph .wf-plan-node')).toHaveLength(2);
   expect(f.button('Vorlage erstellen')).toBeUndefined();
   expect(f.button('Aus einem Satz planen')).toBeUndefined();
@@ -712,11 +728,11 @@ it('allows project readers to see a graph without any write controls', async () 
 it('says when descriptions of a shared plan are left out for this member', async () => {
   const f = templates('admin'), note = 'Beschreibungen sehen hier nur Mitglieder, die Agenten starten dürfen.';
   await f.render();
-  await f.click('Ablauf ansehen');
+  await f.click('Vorlage ansehen');
   expect(f.host.querySelector('.wf-plan-library')?.textContent).not.toContain(note);
   await f.click('Vorlagen');
   Object.assign(f.selected, { descriptionsWithheld: true });
-  await f.click('Ablauf ansehen');
+  await f.click('Vorlage ansehen');
   expect(f.host.querySelector('.wf-plan-library [role="note"]')?.textContent).toContain(note);
   await f.click('Bearbeiten');
   expect(f.host.querySelector('.wf-plan-library [role="note"]')?.textContent).toContain('bleiben beim Speichern erhalten');
@@ -791,7 +807,7 @@ it('shows occupied choices and blocks stale existing assignments even without a 
   const f = templates();
   Object.assign(f.board.cards[1]!, { workflowStep: { planId: 'earlier', step: 1 } });
   await f.render();
-  await f.click('Ablauf ansehen');
+  await f.click('Vorlage ansehen');
   await f.click('Karten zuordnen');
   const field = () => f.host.querySelector<HTMLSelectElement>('.wf-plan-binding select')!;
   expect(field().querySelector<HTMLOptionElement>('option[value=next]')!.disabled).toBe(true);

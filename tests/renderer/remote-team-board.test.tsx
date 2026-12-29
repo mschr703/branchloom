@@ -93,6 +93,40 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
       window.localStorage.removeItem(memberAgentPreferenceKey(workspaceId, projectId, uuid('000000000097'))); } };
 }
 
+it.each(['ask', 'waiting', 'denied', 'viewer'] as const)('shows a single agent-permission instruction on the team card (%s)', async mode => {
+  const role = mode === 'viewer' ? 'viewer' : 'editor';
+  const view = setup(false, false, false, role, { canEditDraft: role === 'editor' });
+  const self = { id: uuid('000000000097'), displayName: 'Ada', role, roleRevision: 0, projectAccess: role === 'editor' ? 'edit' : 'read',
+    canEditDraft: role === 'editor', canManageTask: false, canStartAgent: false };
+  view.teamProjectMembers.mockResolvedValue([{ ...self, ...(mode === 'waiting' || mode === 'denied' ?
+    { agentRequest: { askedAt: '2026-03-10T09:00:00Z', declinedAt: mode === 'waiting' ? null : '2026-03-10T09:01:00Z' } } : {}) },
+    { ...self, id: uuid('000000000096'), displayName: 'Sam', role: 'owner' }]);
+  const change = vi.fn(async () => ({ request: { askedAt: '2026-03-10T09:00:00Z' } }));
+  Object.assign(window.studio, { changeAgentRequest: change });
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />));
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.task-card')!.click());
+    const area = () => view.host.querySelector('.remote-card-execution')!;
+    if (mode === 'viewer') {
+      expect(area().querySelector('.team-agent-request')).toBeNull();
+      expect(area().textContent).toContain('Bitte frag die Projektleitung');
+    } else {
+      expect(area().querySelector('.team-agent-request')).not.toBeNull();
+      expect(area().textContent).not.toContain('Bitte frag die Projektleitung');
+      const button = () => area().querySelector<HTMLButtonElement>('.team-agent-request button')!;
+      expect(button().textContent).toBe(mode === 'ask' ? 'Freigabe anfragen' : mode === 'waiting' ? 'Anfrage zurückziehen' : 'Noch einmal anfragen');
+      if (mode === 'ask') {
+        await act(async () => button().click());
+        expect(change).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, memberId: self.id, action: 'ask' });
+        expect(area().textContent).toContain('Freigabe angefragt');
+        expect(area().textContent).not.toContain('Bitte frag die Projektleitung');
+      }
+    }
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
 async function selectLocalProfile(host: HTMLElement) {
   const select = host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')!;
   await act(async () => {

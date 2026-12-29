@@ -511,12 +511,13 @@ export function TeamWorkflowLibrary(props: Props) {
           {[true, false].map(active => {
             const entries = library?.entries.filter(plan => plan.active === active);
             if (!entries?.length) return null;
+            const view = s(active ? 'open' : 'viewTemplate');
             return <div key={String(active)} className="team-plan-content">
-              {active && <strong>{t('applied')}</strong>}
+              {active ? <strong>{t('applied')}</strong> : library?.entries.some(plan => plan.active) && <strong>{s('templates')}</strong>}
               {entries.map(entry => <div key={entry.id} className="wf-plan-tools">
                 <strong>{entry.name}{active && <small> · #{entry.id.slice(0, 6)}</small>}</strong>
-                <button type="button" className="secondary-button" onClick={() => void read(entry.id, 'view')}>
-                  {s('open')} <ArrowUpRight size={14} /></button>
+                <button type="button" className="secondary-button" aria-label={view + ' · ' + entry.name}
+                  onClick={() => void read(entry.id, 'view')}>{view} <ArrowUpRight size={14} /></button>
                 {manage && !active && <button type="button" className="text-button" onClick={() => void read(entry.id, 'edit')}>
                   <Pencil size={14} />{t('edit')}</button>}
                 {manage && <button type="button" className="icon-button" title={active ? s('close') : t('delete')}
