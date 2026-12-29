@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { projectGitSetup } from '../../src/main/project-git-setup';
 import { holdTerminalUntilExit, releaseExitedTerminal } from '../../src/main/local-launch-observations';
 import { holdSessionUntilExit, releaseExitedSession } from '../../src/main/local-session-occupancy';
-import { localSnapshot } from '../../src/main/project-git-snapshot';
+import { localSnapshot, saveEmptyProject, SetupError } from '../../src/main/project-git-snapshot';
 import { npmScriptApprovalHash, setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { saveDevEnvironmentProfile } from '../../src/main/dev-environment';
 import { projectCodexWorkflowAccess, setProjectCodexWorkflowAccess } from '../../src/main/project-agent-rights';
@@ -145,6 +145,76 @@ describe('local project Git setup', () => {
       expect(await setup({ projectId, action: 'inspect' })).not.toHaveProperty('emptyBranch');
       expect(await setup({ projectId, action: 'previewEmpty' })).toEqual({ problem: 'changed' });
     }
+  });
+
+  it('does not mistake trailing Unicode space for the end of the reviewed branch name', async () => {
+    git(path, 'init', '-q', '--template=', '-b', 'start\u00a0');
+    const head = join(path, '.git', 'HEAD'), before = readFileSync(head, 'utf8');
+    expect(before).toContain('refs/heads/start\u00a0');
+    expect(await setup({ projectId, action: 'inspect' })).not.toHaveProperty('emptyBranch');
+    expect(await setup({ projectId, action: 'previewEmpty' })).toEqual({ problem: 'changed' });
+    expect(readFileSync(head, 'utf8')).toBe(before);
+    expect(git(path, 'for-each-ref')).toBe('');
+  });
+
+  it('never falls back to writing objects in a parent if the project repository disappears', async () => {
+    git(home, 'init', '-q', '--template=', '-b', 'parent');
+    git(path, 'init', '-q', '--template=', '-b', 'start');
+    const before = git(home, 'count-objects', '-v'), kept = join(home, 'kept');
+    await expect(saveEmptyProject(path, 'start', () => renameSync(join(path, '.git'), kept)))
+      .rejects.toMatchObject({ problem: 'changed' });
+    expect(git(home, 'count-objects', '-v')).toBe(before);
+    expect(git(home, 'for-each-ref')).toBe('');
+    expect(existsSync(join(kept, 'HEAD'))).toBe(true);
+    expect(readdirSync(path)).toEqual([]);
+  });
+
+  it.each(['branch', 'file', 'index', 'busy'])('aborts a late %s change without leaving a branch or lock', async change => {
+    git(path, 'init', '-q', '--template=', '-b', 'start');
+    const meta = join(path, '.git'), note = join(path, 'local.txt');
+    let checks = 0, index: Buffer | undefined;
+    await expect(saveEmptyProject(path, 'start', () => {
+      // Switch just before the transaction, or introduce other changes while Git holds the locks.
+      if (++checks !== (change === 'branch' ? 2 : 3)) return;
+      if (change === 'busy') throw new SetupError('busy');
+      if (change === 'branch') { git(path, 'symbolic-ref', 'HEAD', 'refs/heads/elsewhere'); return; }
+      writeFileSync(note, 'only mine');
+      if (change === 'index') {
+        git(path, 'add', '--', 'local.txt');
+        index = readFileSync(join(meta, 'index'));
+        renameSync(note, join(home, 'local.txt'));
+      }
+    })).rejects.toMatchObject({ problem: change === 'busy' ? 'busy' : 'changed' });
+    expect(checks).toBe(change === 'branch' ? 2 : 3);
+    expect(git(path, 'symbolic-ref', 'HEAD')).toBe('refs/heads/' + (change === 'branch' ? 'elsewhere' : 'start'));
+    expect(git(path, 'for-each-ref')).toBe('');
+    expect(readdirSync(join(meta, 'refs', 'heads'))).toEqual([]);
+    expect(existsSync(join(meta, 'HEAD.lock'))).toBe(false);
+    if (change === 'file') expect(readFileSync(note, 'utf8')).toBe('only mine');
+    if (change === 'index') expect(readFileSync(join(meta, 'index'))).toEqual(index);
+    if (change === 'busy') {
+      const plan = await setup({ projectId, action: 'previewEmpty' });
+      expect(await apply(plan)).toMatchObject({ status: 'connected', root: path });
+    }
+  });
+
+  it('isolates the chosen initial commit from inherited Git paths and personal identity', async () => {
+    git(path, 'init', '-q', '--template=', '-b', 'start');
+    const other = repository('elsewhere'), meta = join(other, '.git');
+    const before = git(other, 'count-objects', '-v');
+    vi.stubEnv('GIT_DIR', meta);
+    vi.stubEnv('GIT_WORK_TREE', other);
+    vi.stubEnv('GIT_COMMON_DIR', meta);
+    vi.stubEnv('GIT_OBJECT_DIRECTORY', join(meta, 'objects'));
+    vi.stubEnv('GIT_INDEX_FILE', join(meta, 'index'));
+    vi.stubEnv('GIT_AUTHOR_EMAIL', 'other@example.invalid');
+    vi.stubEnv('GIT_COMMITTER_EMAIL', 'other@example.invalid');
+    try { await saveEmptyProject(path, 'start', () => {}); }
+    finally { vi.unstubAllEnvs(); }
+    expect(git(path, 'log', '-1', '--format=%ae %ce')).toBe('local@branchloom.invalid local@branchloom.invalid');
+    expect(git(other, 'count-objects', '-v')).toBe(before);
+    expect(git(other, 'for-each-ref')).toBe('');
+    expect(existsSync(join(meta, 'index'))).toBe(false);
   });
 
   it('does not offer an empty commit from a project in a subfolder of an unborn parent', async () => {
