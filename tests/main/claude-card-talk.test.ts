@@ -211,6 +211,8 @@ describe('writing on a card after Claude Code has worked on it', () => {
     expect(second!.prompt).toContain('A warm toy harbour');
     expect(third!.prompt).toBe('New message from the user on this card:\nGo on');
     expect(last!.prompt).toContain('No longer part of the task: style.');
+    await f.write('Check the mast');
+    expect(f.starts()[4]!.prompt).toBe('New message from the user on this card:\nCheck the mast');
   });
 
   it('hears of a skill that was added or removed in between, once, and may read it in every turn', async () => {

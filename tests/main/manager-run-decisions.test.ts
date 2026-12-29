@@ -160,6 +160,24 @@ it('refuses silent continuation or a stale style at spawn but accepts a confirme
   expect(managerDecisionStale(store, next.id)).toBe(false);
 });
 
+it('requires a delivered withdrawal and does not confuse it with an omitted or replaced style', () => {
+  const { store, menu, choose, start } = styledProject();
+  choose(0, 'No bright flashes');
+  const id = start(menu.id), thread = randomUUID();
+  store.db.prepare('UPDATE sessions SET codex_thread_id=? WHERE id=?').run(thread, id);
+  store.finishSession(id, 'exited', 0);
+  const next = store.createSession({ cardId: menu.id, agentId: store.agents()[0]!.id });
+  const bind = (styleWithdrawn: boolean, left: Array<{ id: 'style'; reason: 'sensitive' | 'size' }> = []) =>
+    bindDecisionSources(store, next.id, thread, [], undefined, { parts: [], left, styleWithdrawn });
+  expect(() => bind(true)).toThrow('Projektstil');
+  expect(() => bind(true, [{ id: 'style', reason: 'sensitive' }])).toThrow('Projektstil');
+  setCardStyle(store, menu.id, false);
+  expect(() => bind(false)).toThrow('Projektstil');
+  expect(() => bind(true, [{ id: 'style', reason: 'size' }])).toThrow('Projektstil');
+  bind(true);
+  expect(managerDecisionStale(store, next.id)).toBe(false);
+});
+
 it('only binds a team-approved style to a member result and never forwards a private palette', () => {
   const { store, projectId, menu, checkout, choose, run } = styledProject();
   choose(0, 'Personal palette');

@@ -182,7 +182,7 @@ export function rememberManagerDecisions(store: StudioStore, session: Pick<Sessi
 
 /** Keep the IDs of decisions matched only by the user's own task. Never persist the task here. */
 export function bindDecisionSources(store: StudioStore, sessionId: string, thread: string | null,
-  sent: { id: string; what: string; why: string }[], refreshed?: 'sent' | 'removed', start?: Pick<StartPackageReceipt, 'parts' | 'left'>) {
+  sent: { id: string; what: string; why: string }[], refreshed?: 'sent' | 'removed', start?: Pick<StartPackageReceipt, 'parts' | 'left'> & { styleWithdrawn?: boolean }) {
   const session = store.session(sessionId);
   const previous = thread ? store.db.prepare(`SELECT d.session_id FROM manager_run_decisions d JOIN sessions s ON s.id=d.session_id
     WHERE s.card_id=? AND s.codex_thread_id=? AND s.id<>?
@@ -196,8 +196,13 @@ export function bindDecisionSources(store: StudioStore, sessionId: string, threa
   const current = forCard(session.cardId, prior, omitted);
   const priorStyle = earlier && styleKey(earlier.offered ?? earlier.original);
   const checksStyle = !!thread || !start || start.parts.length > 0;
-  if (style ? !style.version || 'style:' + style.version !== styleKey(current.version)
-    : checksStyle && priorStyle !== styleKey(current.version))
+  const currentStyle = styleKey(current.version);
+  // Only an explicit withdrawal in the outgoing delta can retire the old instruction.
+  // An omitted or filtered style is not evidence that the project withdrew it.
+  const withdrawn = !!earlier && start?.styleWithdrawn && !omitted && !currentStyle;
+  if (start?.styleWithdrawn ? !withdrawn || !!style
+    : style ? !style.version || 'style:' + style.version !== currentStyle
+    : checksStyle && priorStyle !== currentStyle)
     throw Error('Der Projektstil hat sich geändert. Prüfe den Auftrag und starte einen neuen Lauf.');
   if (earlier) {
     // A bare resume carries no updates. An explicit message may replace a decision

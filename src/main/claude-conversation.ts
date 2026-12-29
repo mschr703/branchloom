@@ -77,5 +77,5 @@ export function conversationMessage(store: StudioStore, input: { cardId: string;
   const refreshedDecisions = gone.includes('decisions') ? 'removed' as const
     : start.parts.some(item => item.id === 'decisions') && !start.left.some(item => item.id === 'decisions')
       ? 'sent' as const : undefined;
-  return { ...start, text, reports, characters: text.length, refreshedDecisions };
+  return { ...start, text, reports, characters: text.length, refreshedDecisions, styleWithdrawn: gone.includes('style') };
 }
