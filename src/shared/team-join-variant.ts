@@ -12,7 +12,7 @@ export type JoinVariant = {
   move: Position & { rotation: number };
   curve?: JoinCurve;
 };
-export type JoinIssue = 'invalid' | 'unchanged' | 'unit' | 'profile' | 'direction' | 'radius' | 'grade' | 'bounds';
+export type JoinIssue = 'invalid' | 'unchanged' | 'unit' | 'profile' | 'direction' | 'radius' | 'grade' | 'bounds' | 'connection';
 
 /** Only the two complete files of a passed, approved joint checkout supply the baseline.
  * Other changed files, including unrelated objects and manual work, are never part of a variant. */
@@ -74,6 +74,32 @@ function curveTo({ fixed, minRadius, maxGrade }: JoinLimit, end: JoinPoint): Joi
   return { controls: [a, b, c, d], minRadius: radius, maxGrade: grade };
 }
 
+/** Replay the proposed change on the original end, then inspect the actual control polygon.
+ * The entered headings constrain the horizontal tangents only. */
+export function fitsJoin(previous: JoinPoint, measured: JoinPoint, { end, move, curve }: JoinVariant, fixed?: JoinPoint) {
+  if (!validPoint(previous) || !validPoint(measured) || !validPoint(end) ||
+      ![move.x, move.y, move.z, move.rotation].every(Number.isSafeInteger) ||
+      move.rotation < -180 || move.rotation >= 180) return false;
+  const applied = { ...previous, x: previous.x + move.x, y: previous.y + move.y, z: previous.z + move.z,
+    heading: (previous.heading + move.rotation + 360) % 360 };
+  if (!samePoint(applied, end) || !samePoint(opposite(end), measured)) return false;
+  if (!fixed || !curve) return !fixed && !curve;
+  if (!validPoint(fixed) || !compatible(fixed, end)) return false;
+  const [a, b, c, d] = curve.controls;
+  const span = Math.hypot(end.x - fixed.x, end.z - fixed.z);
+  const at = (p: Position, target: JoinPoint) => p.x === target.x && p.y === target.y && p.z === target.z;
+  const along = (from: Position, to: Position, heading: number) => {
+    const dir = direction(heading);
+    const x = to.x - from.x, z = to.z - from.z;
+    // Allow roundoff only in the computed control edges. Measurements are exact integers.
+    const epsilon = 32 * Number.EPSILON * 1_000_000;
+    return Math.abs(3 * (x * dir.x + z * dir.z) - span) <= epsilon &&
+      Math.abs(3 * (x * dir.z - z * dir.x)) <= epsilon &&
+      Math.abs(3 * (to.y - from.y) - (end.y - fixed.y)) <= epsilon;
+  };
+  return span > 0 && at(a, fixed) && at(d, end) && along(a, b, fixed.heading) && along(c, d, end.heading);
+}
+
 /** Always derive from the two original readings. Repeating an observation cannot move the end twice. */
 export function joinVariant(basis: JoinBasis, moved: JoinPoint, limit?: JoinLimit): JoinVariant | JoinIssue {
   if (!validPoint(moved) || !validPoint(basis.owner) || !validPoint(basis.other) ||
@@ -85,7 +111,8 @@ export function joinVariant(basis: JoinBasis, moved: JoinPoint, limit?: JoinLimi
   if (samePoint(old, end)) return 'unchanged';
   const move = { x: end.x - old.x, y: end.y - old.y, z: end.z - old.z,
     rotation: (end.heading - old.heading + 540) % 360 - 180 };
-  if (!limit) return { end, move };
-  const curve = curveTo(limit, end);
-  return typeof curve === 'string' ? curve : { end, move, curve };
+  const curve = limit && curveTo(limit, end);
+  if (typeof curve === 'string') return curve;
+  const variant = curve ? { end, move, curve } : { end, move };
+  return fitsJoin(old, moved, variant, limit?.fixed) ? variant : 'connection';
 }
