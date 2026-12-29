@@ -838,6 +838,20 @@ const labels = {
   agentFor: { de: 'Agent für {0}', en: 'Agent for {0}', fr: 'Agent pour {0}', 'zh-CN': '“{0}”的智能体', ru: 'Агент для «{0}»' },
   manualMode: { de: 'Manuell', en: 'Manual', fr: 'Manuel', 'zh-CN': '手动', ru: 'Вручную' },
   stepInProject: { de: 'Ins Projekt übernommen', en: 'In the project', fr: 'Intégrée au projet', 'zh-CN': '已合入项目', ru: 'Включена в проект' },
+  stepReviewOpen: { de: 'Prüfung offen', en: 'Review pending', fr: 'Vérification en attente', 'zh-CN': '待检查', ru: 'Ожидает проверки' },
+  stepReviewHint: {
+    de: 'Die Agenten sind fertig. Prüfe die Änderungen und entscheide, was ins Projekt kommt.',
+    en: 'The agents have finished. Review the changes and decide what to bring into the project.',
+    fr: 'Les agents ont terminé. Vérifiez les modifications et choisissez celles à intégrer au projet.',
+    'zh-CN': '智能体已完成工作。请检查更改并确定要合入项目的内容。',
+    ru: 'Агенты закончили работу. Проверьте изменения и решите, что добавить в проект.',
+  },
+  stepAllInProject: {
+    de: 'Alle Ergebnisse dieses Schritts sind im Projekt.', en: 'All results from this step are in the project.',
+    fr: 'Tous les résultats de cette étape sont intégrés au projet.', 'zh-CN': '此步骤的所有成果均已合入项目。',
+    ru: 'Все результаты этого шага включены в проект.',
+  },
+  stepViewProject: { de: 'Ergebnisse ansehen', en: 'View results', fr: 'Voir les résultats', 'zh-CN': '查看结果', ru: 'Посмотреть результаты' },
   stepCheckInput: {
     de: 'Vorher Änderungen von „{0}“ prüfen', en: 'First review the changes from “{0}”',
     fr: 'Vérifier d’abord les modifications de « {0} »', 'zh-CN': '请先检查“{0}”的更改',

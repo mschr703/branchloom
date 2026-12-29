@@ -32,18 +32,18 @@
 .wf-step-cards .wf-step-state, .wf-step-cards p { color: var(--muted); }
 .wf-step-cards li[data-state="running"] .wf-step-state,
 .wf-step-cards li[data-state="needs_review"] .wf-step-state { color: var(--text); font-weight: 600; }
-.wf-step-cards .secondary-button { justify-self: end; max-width: 100%; white-space: normal; }
+.wf-step-cards :is(.primary-button, .secondary-button) { justify-self: end; max-width: 100%; white-space: normal; }
 .wf-step-cards summary { cursor: pointer; padding: 8px 0; font-weight: 550; }
 .wf-step-cards details p { margin: 0 0 6px; }
 @media (max-width: 900px) {
   .wf-step-cards li { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding-block: 8px; }
   .wf-step-cards .wf-step-title { grid-column: 1; grid-row: 1; }
   .wf-step-cards .wf-step-state { grid-column: 1; grid-row: 2; }
-  .wf-step-cards .secondary-button { grid-column: 2; grid-row: 1 / 3; }
+  .wf-step-cards :is(.primary-button, .secondary-button) { grid-column: 2; grid-row: 1 / 3; }
 }
 @media (max-width: 560px) {
   .wf-step-cards li { display: flex; flex-direction: column; align-items: start; gap: 0; padding: 4px 0 10px; }
   .wf-step-cards .wf-step-state { margin: -2px 0 2px; }
   .wf-step-cards button, .wf-step-cards summary { min-height: 44px; }
-  .wf-step-cards .secondary-button { margin-top: 5px; }
+  .wf-step-cards :is(.primary-button, .secondary-button) { margin-top: 5px; }
 }

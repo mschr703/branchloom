@@ -91,6 +91,52 @@ describe('paused multi-step workflow view', () => {
     expect(liveQueue.indexOf('id="workflow-workflow"')).toBeGreaterThan(liveQueue.indexOf('class="queue-summary"'));
   });
 
+  it('distinguishes a stopped agent from a result actually adopted into this project', () => {
+    const next = { ...snapshot.cards[0]!, id: 'later', title: 'Desserts' };
+    const recent: Workflow = { ...workflow, state: 'done', currentStep: 2, pauseReason: undefined, cardIds: [next.id],
+      stepCards: [{ cardId: 'card', sessionId: 'first', state: 'complete', adoptedAt: at },
+        { cardId: next.id, state: 'complete', sessionId: 'second' }] };
+    const session = { id: 'second', cardId: next.id, projectId: next.projectId, agentId: 'agent', state: 'exited' as const,
+      exitCode: 0, worktreePath: '/synthetic/selection', startedAt: at, endedAt: at, output: '' };
+    const page = (flow: Workflow, finishedId: string) => renderToStaticMarkup(createElement(WorkflowView, {
+      snapshot: { ...snapshot, cards: [...snapshot.cards, next], workflows: [flow], sessions: [session],
+        finishedRuns: { later: { sessionId: finishedId, at } } },
+      mutate, onOpenWorktree: () => undefined, onShowProject: () => undefined }));
+    const waiting = page(recent, 'second');
+    expect(waiting).toContain('Prüfung offen');
+    expect(waiting).toContain('Prüfe die Änderungen und entscheide');
+    expect(waiting).toContain('class="primary-button small wf-step-review"');
+    expect(waiting).not.toContain('Alle Schritte abgeschlossen.');
+    expect(waiting).not.toContain('class="wf-show-project');
+    expect(page(recent, 'outdated')).not.toContain('Prüfung offen');
+    const included = page({ ...recent, stepCards: recent.stepCards!.map(row => ({ ...row, adoptedAt: at })) }, 'second');
+    expect(included).toContain('Alle Ergebnisse dieses Schritts sind im Projekt.');
+    expect(included).toContain('Ergebnisse ansehen');
+    expect(included).not.toContain('Prüfung offen');
+    expect(included).not.toContain('wf-step-review');
+    expect(included.indexOf('id="workflow-workflow"')).toBeLessThan(included.indexOf('class="queue-summary"'));
+  });
+
+  it('highlights a review that releases a waiting card rather than an unrelated parallel result', () => {
+    const card = (id: string) => ({ ...snapshot.cards[0]!, id, title: id });
+    const batch: Workflow = { ...workflow, cardIds: ['filter', 'choices', 'total', 'export'], pauseReason: 'user',
+      startError: { message: 'Karte „total“: Sichere die offenen Änderungen von „choices“ und übernimm sie ins Projekt.', at },
+      stepCards: [{ cardId: 'filter', sessionId: 'filter', state: 'complete' }, { cardId: 'choices', state: 'complete', sessionId: 'choices' },
+        { cardId: 'total', state: 'pending', sessionId: null }, { cardId: 'export', state: 'pending', sessionId: null }] };
+    const wait = (cardId: string, state: 'done' | 'open') => ({ cardId, title: cardId, state, revision: 1, source: 'manual' as const });
+    const html = renderToStaticMarkup(createElement(WorkflowView, {
+      snapshot: { ...snapshot, cards: batch.cardIds.map(card), workflows: [batch],
+        sessions: ['filter', 'choices'].map(id => ({ id, cardId: id, projectId: batch.projectId, agentId: 'agent', state: 'exited' as const,
+          exitCode: 0, worktreePath: '/synthetic/' + id, startedAt: at, endedAt: at, output: '' })),
+        cardWaits: { total: [wait('choices', 'done')], export: [wait('filter', 'done'), wait('total', 'open')] } },
+      mutate, onOpenWorktree: () => undefined }));
+    const first = html.match(/<button[^>]*class="primary-button small wf-step-review"[^>]*>/g);
+    expect(first).toHaveLength(1);
+    expect(first![0]).toContain('Änderungen prüfen · choices');
+    expect(html).toContain('Änderungen prüfen · filter');
+    expect(html).toContain('Fortsetzen');
+  });
+
   it('marks the paused step by name and exposes an explicit resume action', () => {
     const html = renderToStaticMarkup(createElement(WorkflowView, { snapshot, mutate }));
     expect(html).toContain('Executing');

@@ -7,20 +7,20 @@ import { changedSinceCardWait, firstCardWait } from './workflow-pause';
 import './workflow-step-cards.css';
 
 interface Props {
-  snapshot: ProjectSnapshot;
-  workflow: Workflow;
+  progress: NonNullable<ReturnType<typeof workflowStepProgress>>;
   language: LanguagePreference;
   onOpenCard?: (id: string) => void;
   onOpenSession?: (id: string) => void;
   onOpenWorktree?: (id: string, target: 'integration') => void;
 }
 
-export function WorkflowStepCards({ snapshot, workflow, language, onOpenCard, onOpenSession, onOpenWorktree }: Props) {
+/** Use the same persisted step and current session for the badge, instructions
+ * and button. A finished process alone never confirms an adoption. */
+export function workflowStepProgress(snapshot: ProjectSnapshot, workflow: Workflow, canReview: boolean) {
   const { stepCards, cardIds, projectId, state } = workflow;
   if (snapshot.team || projectId !== snapshot.project.id || !stepCards || stepCards.length < 2 ||
       !cardIds.length || workflow.plan || workflow.adoptedAt ||
       (state !== 'running' && state !== 'paused' && state !== 'done')) return null;
-  const t = workflowLabels(language);
   const byId = new Map(stepCards.map(row => [row.cardId, row]));
   const cards = new Map(snapshot.cards.filter(c => !c.archivedAt && c.projectId === projectId).map(c => [c.id, c]));
   const active = new Set(cardIds);
@@ -28,8 +28,11 @@ export function WorkflowStepCards({ snapshot, workflow, language, onOpenCard, on
       stepCards.some(row => !cards.has(row.cardId) || (!active.has(row.cardId) && !row.adoptedAt))) return null;
 
   const complete = stepCards.filter(row => row.state === 'complete').length;
-  const inputs = new Set(stepCards.filter(row => row.state === 'pending')
-    .flatMap(row => (snapshot.cardWaits?.[row.cardId] ?? []).map(wait => wait.cardId)));
+  const dependencies = stepCards.filter(row => row.state === 'pending')
+    .map(row => snapshot.cardWaits?.[row.cardId] ?? []);
+  const inputs = new Set(dependencies.flatMap(group => group.map(wait => wait.cardId)));
+  const readyInputs = new Set(dependencies.filter(group => group.every(wait => wait.state === 'done'))
+    .flatMap(group => group.map(wait => wait.cardId)));
   const rows = stepCards.map(row => {
     const id = row.cardId;
     const session = row.sessionId ? snapshot.sessions.find(item =>
@@ -38,14 +41,28 @@ export function WorkflowStepCards({ snapshot, workflow, language, onOpenCard, on
     // or an unrelated run to the session that completed this step.
     const latest = session && snapshot.sessions.find(item => item.cardId === id && item.projectId === projectId);
     const review = !row.adoptedAt && row.state === 'complete' && session?.worktreePath && session.state === 'exited' &&
-      session.exitCode === 0 && latest === session && !!onOpenWorktree;
+      session.exitCode === 0 && latest === session && canReview;
     const run = session && (row.state === 'running' || row.state === 'needs_review') ? session.id : undefined;
     return { row, review, run, title: cards.get(id)!.title, input: !!review && inputs.has(id) };
   });
+  // A parallel branch can be ready on its own while another branch is
+  // waiting on several inputs. Lead with the review that can unblock work.
+  const next = rows.find(({ row, review }) => review && (
+    state === 'done' ? snapshot.finishedRuns?.[row.cardId]?.sessionId === row.sessionId :
+      state === 'paused' && workflow.startError?.message.startsWith('Karte „') && readyInputs.has(row.cardId)
+  ))?.row.cardId;
   const rank = ({ row, input }: typeof rows[number]) =>
-    row.state === 'needs_review' || row.state === 'manual_wait' ? 0 :
+    row.cardId === next ? -1 : row.state === 'needs_review' || row.state === 'manual_wait' ? 0 :
     row.state === 'running' ? 1 : input && state === 'paused' ? 2 : row.state === 'pending' ? 4 : 3;
   if (rows.length > 5) rows.sort((a, b) => rank(a) - rank(b));
+  const inProject = state === 'done' && rows.every(item => item.row.adoptedAt && item.row.state === 'complete');
+  return { snapshot, workflow, cards, rows, complete, next, inProject, needsReview: state === 'done' && !!next };
+}
+
+export function WorkflowStepCards({ progress, language, onOpenCard, onOpenSession, onOpenWorktree }: Props) {
+  const { snapshot, workflow, rows, complete, cards, next } = progress;
+  const { state } = workflow;
+  const t = workflowLabels(language);
 
   // Finishing a run is enough for its card link to say "done", although the
   // result may still be in another folder. Keep the relevant review visible
@@ -74,7 +91,7 @@ export function WorkflowStepCards({ snapshot, workflow, language, onOpenCard, on
         {onOpenCard ? <button className="text-button wf-step-title" type="button" onClick={() => onOpenCard(row.cardId)}>{title}</button> :
           <span className="wf-step-title">{title}</span>}
         <span className="wf-step-state">{description(row)}</span>
-        {review ? <button className="secondary-button small wf-step-review" type="button"
+        {review ? <button className={row.cardId === next ? 'primary-button small wf-step-review' : 'secondary-button small wf-step-review'} type="button"
           aria-label={t('stepReviewFiles') + ' · ' + title}
           onClick={() => onOpenWorktree?.(row.cardId, 'integration')}>{t('stepReviewFiles')}</button> :
           run && onOpenSession ? <button className="secondary-button small wf-step-run" type="button"
