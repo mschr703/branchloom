@@ -36,6 +36,29 @@ describe('the usage limit of Claude Code', () => {
     expect(read(start, { type: 'rate_limit_event' }, failed)).toBeNull();
   });
 
+  it('retains the parent reset time across helper events and ordinary output before an explicit limit', () => {
+    const turn = { type: 'assistant', session_id: conversation, message: { content: [{ type: 'text', text: 'Reading the file' }] } };
+    const limited = { ...turn, error: 'rate_limit', is_api_error_message: true };
+    const child = { parent_tool_use_id: 'ticket', session_id: 'other' };
+    const helperEvents = [
+      { ...turn, ...child }, { ...limited, ...child }, { ...done, ...child }, { ...failed, ...child },
+      { ...event({ status: 'allowed' }), ...child }, { ...rejected({ resetsAt: inHours(6) }), ...child },
+      { ...start, ...child }, { type: 'user', ...child, message: { content: [] } },
+    ];
+    const expected = [{ usedPercent: 100, minutes: 300, resetsAt: '2027-03-01T12:00:00.000Z' }];
+    for (const helper of helperEvents) {
+      expect(read(start, rejected(), helper, limited, failed)?.windows).toEqual(expected);
+      expect(read(start, rejected(), helper, failed)?.windows).toEqual(expected);
+      expect(read(start, helper, failed)).toBeNull();
+    }
+    expect(read(start, rejected(), turn, ...helperEvents, limited, failed)?.windows).toEqual(expected);
+    expect(read(start, rejected(), turn, failed)).toBeNull();
+    expect(read(start, rejected(), turn, limited, done)).toBeNull();
+    for (const cleared of [start, event({ status: 'allowed' }), event({ status: 'allowed_warning' }),
+      { ...limited, error: 'authentication_failed' }, { ...turn, session_id: 'another' }])
+      expect(read(start, rejected(), turn, cleared, limited, failed)?.windows).toEqual([]);
+  });
+
   it('continues by itself only after a stated time within a day', () => {
     const plan = (info: object) => limitPlan(claudeUsageLimit({ status: 'rejected', ...info }, reached)!, 1);
     expect(plan({ rateLimitType: 'five_hour', resetsAt: inHours(2) })).toEqual({ ask: null, resetsAt: '2027-03-01T12:00:00.000Z', resumeAt: '2027-03-01T12:01:00.000Z' });
