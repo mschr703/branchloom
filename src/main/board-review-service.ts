@@ -5,7 +5,8 @@ import type { BoardReviewChange, BoardReviewRequest, BoardReviewState, BoardRevi
 import type { RoleScope } from '../shared/custom-roles';
 import type { TeamRemoteClient } from './team-remote-client';
 import type { StudioStore } from './store';
-import { checkedRoleLevel, CustomRoles } from './custom-roles';
+import { CustomRoles } from './custom-roles';
+import { checkedRoleLevel } from './custom-role-draft';
 import { boardReviewData, boardRoles } from './board-reviews';
 import { isVisualReviewer } from './visual-review-cli';
 import { canReviewDesign } from './design-review-cli';

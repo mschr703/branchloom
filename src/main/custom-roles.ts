@@ -1,14 +1,8 @@
 import { requireCurrentManagerRevision } from './manager-run-decisions';
-import { randomUUID } from 'node:crypto';
 import { requireBoardReviews, requireMemberResultReviews } from './board-reviews';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
-import { specialistRoles } from '../shared/card-specialists';
-import type { ProjectRole, RoleDraft, RoleRequest, RoleScope, RoleLibrary } from '../shared/custom-roles';
-import type { AgentPreset } from '../shared/types';
-import type { ReviewerLevel } from '../shared/design-review';
-import { isVisualReviewer } from './visual-review-cli';
-import { advisorLevels } from './text-advisor';
+import type { ProjectRole, RoleRequest, RoleScope, RoleLibrary } from '../shared/custom-roles';
 import { assertSafeModelContext } from './sensitive-content';
 import { reviewSkills, reviewSkillContext } from './review-skills';
 import { cardProofReview } from './card-proof-review';
@@ -45,43 +39,13 @@ function stored(store: StudioStore, scope: RoleScope): Pick<RoleLibrary,'revisio
   if (!Number.isSafeInteger(saved?.revision) || !Array.isArray(saved.roles)) throw Error('Invalid role library');
   return saved;
 }
-/** The board asks for a short isolated Codex opinion. Recheck a saved choice against the current profile and catalog at dispatch. */
-export function checkedRoleLevel(agent: AgentPreset, level: ReviewerLevel): ReviewerLevel {
-  if (!level || !isVisualReviewer(agent) ||
-    (level.model !== null && (typeof level.model !== 'string' || !isVisualReviewer({ ...agent, model: level.model }))) ||
-    (level.effort !== null && !advisorLevels()({ kind: agent.kind, model: level.model ?? agent.model })?.includes(level.effort)))
-    throw Error('Check role settings');
-  return { model: level.model, effort: level.effort };
-}
-function checked(store: StudioStore, input: RoleDraft, library: RoleLibrary, shared: boolean, owner: boolean): ProjectRole {
-  if (typeof input?.name !== 'string' || !input.name.trim() || input.name.length > 64 ||
-    typeof input.mission !== 'string' || !input.mission.trim() || input.mission.length > 1400 ||
-    /[\0\r\n]/.test(input.name) || input.mission.includes('\0') ||
-    !library.agents.some(agent => agent.id === input.agentId && (input.level === undefined || !shared && agent.canConsult)) ||
-    !['manual','context','required'].includes(input.mode) || (shared && input.mode === 'required') ||
-    ![null,'design','disclosure'].includes(input.advisor) ||
-    (input.advisor && (!shared || !owner || input.mode !== 'context')) ||
-    !Array.isArray(input.skills) || input.skills.length > specialistRoles.length ||
-    input.skills.some(role => !library.available.includes(role)) ||
-    !Array.isArray(input.tools) || input.tools.length > 2 || (shared && input.tools.length > 0) ||
-    input.tools.some(tool => tool !== 'proof' && tool !== 'replay') ||
-    (input.id !== undefined && !library.roles.some(role => role.id === input.id))) throw Error('Check role settings');
-  if (library.roles.some(role => role.id !== input.id && (role.agentId === input.agentId ||
-    role.name.toLowerCase() === input.name.trim().toLowerCase() || (input.advisor && role.advisor === input.advisor))))
-    throw Error('Duplicate role assignment');
-  assertSafeModelContext([{ field: 'Role', text: input.name + '\n' + input.mission }]);
-  const level = input.level === undefined ? undefined : checkedRoleLevel(store.agent(input.agentId), input.level);
-  return { id: input.id ?? randomUUID(), name: input.name.trim(), mission: input.mission.trim(),
-    ...(level && (level.model || level.effort) && { level }),
-    mode: input.mode, advisor: input.advisor, agentId: input.agentId,
-    tools: [...new Set(input.tools)], skills: [...new Set(input.skills)] };
-}
-
 /** Device-only rules. Remote reads and writes must still match the active member and project. */
 export class CustomRoles {
   constructor(private store: StudioStore, private remote: Pick<TeamRemoteClient, 'workspace'|'checkoutSession'>) {}
   async handle(request: RoleRequest): Promise<RoleLibrary> {
     const id = key(request);
+    // The coordinator reads saved role evidence too, but has no desktop agent launcher.
+    const { checkedRole, isVisualReviewer } = await import('./custom-role-draft.js');
     let owner = true;
     if (request.team) {
       const { workspaceId, expectedMemberId } = request.team;
@@ -104,7 +68,7 @@ export class CustomRoles {
       if (request.action === 'list') return library;
       if (request.revision !== library.revision) throw Error('Stale roles');
       if (request.action === 'save') {
-        const role = checked(this.store, request.role, library, !!request.team, owner);
+        const role = checkedRole(this.store, request.role, library, !!request.team, owner);
         if (request.role.id && !request.team) this.store.db.prepare(
           'UPDATE board_reviews SET content_token=hex(randomblob(16)) WHERE role=? AND project_id=?').run(role.id,request.projectId);
         library.roles = [...library.roles.filter(item => item.id !== role.id), role];
