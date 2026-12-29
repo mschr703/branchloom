@@ -188,6 +188,24 @@ it('keeps an open note and two reviewed selections distinct without changing the
   expect(f.suggestWorkflowPlan).not.toHaveBeenCalled();
 });
 
+it('names the limit instead of a failure when more ideas are chosen than one plan takes', async () => {
+  const f = await fixture(false, true);
+  await click('Schließen');
+  f.projectPlanning.mockClear();
+  const plan = async (count: number) => {
+    await act(async () => root.render(<UiLanguageContext.Provider value="de">
+      <IdeaTaskPlan scope={f.scope} chosen={Array.from({ length: count }, (_, index) => 'idea' + index)} />
+    </UiLanguageContext.Provider>));
+    await click('Mit dem Teammanager planen');
+    return document.querySelector('.itp-dialog [role="alert"]')?.textContent;
+  };
+  expect(await plan(81)).toContain('Bitte kürze die Auswahl oder den Text.');
+  expect(f.projectPlanning).not.toHaveBeenCalled();
+  await click('Schließen');
+  expect(await plan(80)).toBeUndefined();
+  expect(f.projectPlanning).toHaveBeenCalledOnce();
+});
+
 it('keeps the first project goal in the ordinary room on reopen, scoped to this project', async () => {
   const f = await fixture(false, true);
   await click('Schließen');

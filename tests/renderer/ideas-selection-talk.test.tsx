@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { IdeasView } from '../../src/renderer/components/IdeasView';
-import { ideaSelectionText } from '../../src/renderer/components/idea-selection-language';
+import { ideaSelectionCount, ideaSelectionText } from '../../src/renderer/components/idea-selection-language';
 import { ideasCopy } from '../../src/renderer/components/ideas-language';
 import type { Idea, IdeaReply } from '../../src/shared/ideas';
 import type { DraftTurn } from '../../src/shared/task-draft';
@@ -89,6 +89,26 @@ it('keeps the talk about several notes and the edited draft when the person goes
   expect(sent().turns.map(turn => turn.text)).toEqual(['What fits?', 'Reply to What fits?', 'And then?']);
   expect(studio.previewIdeaSelection).toHaveBeenCalledOnce();
   expect(confirm).not.toHaveBeenCalled();
+});
+
+it('lets more notes be planned than one talk takes, and only the talk names its limit', async () => {
+  await away();
+  const names = [...'abcdefg'], limit = s('tooMany', { n: 6 });
+  ideas = names.map(name => ({ ...ideas[0]!, id: name + count, title: 'Idea ' + name }));
+  vi.stubGlobal('studio', { ...studio, projectPlanning: vi.fn(), taskTransfer: vi.fn(), starterCards: vi.fn() });
+  await enter();
+  for (const name of names) await check(name);
+  const review = () => [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === s('review'))!;
+  expect(checked().sort()).toEqual(names);
+  expect(at('.idea-plan-entry [role="status"]')?.textContent).toBe('Ausgewählte Ideen · 7');
+  expect(at<HTMLButtonElement>('.idea-plan-entry .primary-button')!.disabled).toBe(false);
+  expect(review().disabled).toBe(true);
+  expect(host.textContent).toContain(limit);
+  await check('g');
+  expect(host.textContent).not.toContain(limit);
+  await press(s('review'));
+  expect(studio.previewIdeaSelection).toHaveBeenCalledOnce();
+  expect(ideaSelectionCount('ru', 21)).toBe('Выбрана 21 сохранённая идея.');
 });
 
 it('takes in an answer that arrives while the person is elsewhere', async () => {

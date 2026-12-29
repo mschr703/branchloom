@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { ArrowRight, Trash2 } from 'lucide-react';
-import type { Idea, IdeaCategory } from '../../shared/ideas';
+import { IDEA_TALK_LIMIT, type Idea, type IdeaCategory } from '../../shared/ideas';
 import type { DraftTurn } from '../../shared/task-draft';
 import type { AgentPreset } from '../../shared/types';
 import { useSelectionTalk } from '../idea-selection-talks';
@@ -44,6 +44,7 @@ export function IdeaSelectionDiscussion({ projectId, ideaIds, ideas, dirtySelect
   // The preview is valid for the order the notes were reviewed in, not for the order they are checked in now.
   const reviewed = preview?.ideas.map((item) => item.id) ?? ideaIds;
   const pending = busy || !!message.trim();
+  const tooMany = ideaIds.length > IDEA_TALK_LIMIT;
   useLayoutEffect(() => {
     onQuestionState?.(busy ? 'waiting' : pending ? 'editing' : undefined);
     return () => onQuestionState?.(undefined);
@@ -126,9 +127,10 @@ export function IdeaSelectionDiscussion({ projectId, ideaIds, ideas, dirtySelect
 
   return <div className="ideas-selection-discussion">
     <p className="ideas-conversation-subject">{ideaSelectionCount(language, ideaIds.length)} {t('explicit')}</p>
-    {!preview ? <button className="secondary-button" type="button" disabled={busy || dirtySelected}
+    {!preview ? <button className="secondary-button" type="button" disabled={busy || dirtySelected || tooMany}
       onClick={() => void review()}>{t('review')} <ArrowRight size={16} aria-hidden="true" /></button> : null}
     {outdated ? <p className="ideas-muted">{ideaToolProblem(new Error('Eine ausgewählte Idee hat sich seit der Vorschau geändert. Bitte erneut prüfen.'), language)}</p> : null}
+    {tooMany ? <p className="ideas-muted">{t('tooMany', { n: IDEA_TALK_LIMIT })}</p> : null}
     {dirtySelected ? <p className="ideas-muted">{t('saveFirst')}</p> : null}
     {preview ? <section className="ideas-selection-preview" aria-label={t('preview')}>
       <h4>{t('goesOut')}</h4>

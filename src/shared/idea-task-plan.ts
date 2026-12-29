@@ -3,6 +3,7 @@ import type { PlanningRole } from './project-planning';
 import { MAX_STARTER_CARDS, STARTER_TITLE, type StarterScope } from './starter-pack';
 import { CARD_PRIORITIES } from './card-metadata';
 
+export const TASK_IDEA_LIMIT = 80;
 export const TASK_SOURCE_LIMIT = 32_000;
 export const TASK_MESSAGE_LIMIT = 2_000;
 export const TASK_RESULT_LIMIT = 600;

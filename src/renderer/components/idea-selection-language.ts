@@ -8,6 +8,7 @@ const labels = {
   explicit: line('Erst ein gesonderter Klick startet den Agenten.', 'The agent starts only after a separate click.', 'L’agent ne démarre qu’après un clic distinct.', '只有再次点击后才会启动智能体。', 'Агент запускается только отдельным нажатием.'),
   review: line('Auswahl prüfen', 'Review selection', 'Vérifier la sélection', '检查所选内容', 'Проверить выбор'),
   saveFirst: line('Speichere die Änderungen an der ausgewählten Notiz zuerst.', 'Save the changes to the selected note first.', 'Enregistrez d’abord les modifications de la note choisie.', '请先保存所选笔记的更改。', 'Сначала сохраните изменения выбранной заметки.'),
+  tooMany: line('Gemeinsam besprechen lassen sich höchstens {n} Ideen. Wähle dafür einige ab.', 'Up to {n} ideas can be discussed together. Deselect some to do that.', 'Une discussion commune accepte {n} idées au maximum. Désélectionnez-en quelques-unes.', '最多可以一起讨论 {n} 个想法。请先取消选择一些。', 'Вместе можно обсудить не более {n} идей. Снимите выбор с некоторых.'),
   preview: line('Gesprächsvorschau', 'Discussion preview', 'Aperçu de la discussion', '讨论预览', 'Предпросмотр обсуждения'),
   goesOut: line('Diese gespeicherten Quellen gehen an den Agenten', 'These saved sources go to the agent', 'Ces sources enregistrées sont envoyées à l’agent', '以下已保存的来源会发送给智能体', 'Эти сохранённые источники отправляются агенту'),
   noNotes: line('Keine weiteren Notizen.', 'No further notes.', 'Aucune autre note.', '没有其他笔记。', 'Других заметок нет.'),
@@ -42,16 +43,17 @@ const labels = {
   discard: line('Ungesendete Nachricht verwerfen und neue Notiz speichern?', 'Discard the unsent message and save the new note?', 'Abandonner le message non envoyé et enregistrer la nouvelle note ?', '放弃未发送的消息并保存新笔记？', 'Удалить неотправленное сообщение и сохранить новую заметку?'),
 };
 
-/** Two to six notes can be discussed together, so one is never counted here. */
-const chosen: Record<LanguagePreference, readonly [few: string, many?: string]> = {
+/** At least two notes are chosen here. Only Russian has a form of its own for 21, 31 and so on. */
+const chosen: Record<LanguagePreference, readonly [few: string, many?: string, one?: string]> = {
   de: ['{n} gespeicherte Ideen ausgewählt.'], en: ['{n} saved ideas selected.'], fr: ['{n} idées enregistrées sélectionnées.'],
-  'zh-CN': ['已选择 {n} 个已保存的想法。'], ru: ['Выбраны {n} сохранённые идеи.', 'Выбрано {n} сохранённых идей.'],
+  'zh-CN': ['已选择 {n} 个已保存的想法。'], ru: ['Выбраны {n} сохранённые идеи.', 'Выбрано {n} сохранённых идей.', 'Выбрана {n} сохранённая идея.'],
 };
 
 export const ideaSelectionText = (language: LanguagePreference) => (key: keyof typeof labels, values: Record<string, string | number> = {}): string =>
   labels[key][language].replace(/\{(\w+)\}/g, (whole, name: string) => String(values[name] ?? whole));
 
 export function ideaSelectionCount(language: LanguagePreference, n: number): string {
-  const [few, many = few] = chosen[language];
-  return (new Intl.PluralRules(languageLocale(language)).select(n) === 'few' ? few : many).replace('{n}', String(n));
+  const [few, many = few, one = many] = chosen[language];
+  const form = new Intl.PluralRules(languageLocale(language)).select(n);
+  return (form === 'one' ? one : form === 'few' ? few : many).replace('{n}', String(n));
 }

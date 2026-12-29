@@ -1,6 +1,6 @@
 import { taskSections } from './idea-task-sections';
 import { draftTasks, selectedTaskText, taskPrompt, taskRecipient } from './idea-task-plan';
-import type { TaskRequest } from '../shared/idea-task-plan';
+import { TASK_IDEA_LIMIT, type TaskRequest } from '../shared/idea-task-plan';
 import { createHash, randomUUID } from 'node:crypto';
 import { planningProfile, rememberPlanningProfile } from './project-planning-profile';
 import { checkedChoices, finishTransfer, forgetTransfer, heldIdeas, pendingTransfer, rememberTransfer, transferOutcome,
@@ -329,7 +329,7 @@ export class ProjectPlanningService {
       return { ...this.state(await this.inventory(scope)), status: 'stopped' };
     }
     const ids = request.ideaIds;
-    if (!Array.isArray(ids) || ids.length > 80 || new Set(ids).size !== ids.length || ![...ids].every(validId)) throw Error(invalid);
+    if (!Array.isArray(ids) || ids.length > TASK_IDEA_LIMIT || new Set(ids).size !== ids.length || ![...ids].every(validId)) throw Error(invalid);
     const read = () => this.inventory(scope, !!ids.length, true);
     if (request.action === 'prepareTasks' || request.action === 'taskSection') {
       if (request.action === 'taskSection' && (this.drafting || !validId(request.id))) throw Error(invalid);

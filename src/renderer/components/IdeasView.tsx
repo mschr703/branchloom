@@ -397,10 +397,8 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
 
   function toggleIdeaSelection(item: Idea) {
     if (busy || stageOf(item) !== 'open') return;
-    if (!selectedIdeaIds.includes(item.id) && selectedIdeaIds.length >= 6) return;
     if ((message.trim() || selectionMessagePending) && !window.confirm(t.discardMessage)) return;
-    setSelectedIdeaIds((current) => current.includes(item.id) ? current.filter((id) => id !== item.id)
-      : current.length < 6 ? [...current, item.id] : current);
+    setSelectedIdeaIds((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id]);
     setMessage(''); setSuggestion(null);
   }
 
@@ -553,7 +551,7 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
       setDropPlace(null); setDraggingIdeaId(null);
       if (moved) void moveIdea(moved, item, lowerHalf(event));
     }} key={item.id} data-idea={item.id} data-glide><span className="ideas-note-marker" aria-hidden="true" />{stageOf(item) === 'open' ? <GripVertical className="ideas-note-grip" size={15} aria-hidden="true" /> : null}
-    {stageOf(item) === 'open' ? <label className="ideas-note-select" title={t.select}><input type="checkbox" checked={selectedIdeaIds.includes(item.id)} disabled={busy || !selectedIdeaIds.includes(item.id) && selectedIdeaIds.length >= 6} onChange={() => toggleIdeaSelection(item)} aria-label={t.selected.replace('{title}', () => item.title)} /></label> : null}
+    {stageOf(item) === 'open' ? <label className="ideas-note-select" title={t.select}><input type="checkbox" checked={selectedIdeaIds.includes(item.id)} disabled={busy} onChange={() => toggleIdeaSelection(item)} aria-label={t.selected.replace('{title}', () => item.title)} /></label> : null}
     <button className="ideas-note-open" type="button" disabled={busy} aria-current={item.id === draft.id ? 'true' : undefined}
       onClick={() => { if (item.id === draft.id) panel.current?.focus({ preventScroll: true }); else switchTo(item); }}><strong>{item.title}</strong>{knownText(item) ? <em className="ideas-note-known">{knownText(item)}</em> : null}{noteExcerpt(item) ? <span>{noteExcerpt(item)}</span> : null}</button>
     {sort === 'own' && stageOf(item) === 'open' ? <div className="ideas-note-move" onKeyDown={(event) => moveKey(event, item)}>

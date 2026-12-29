@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, Check, ListTree, X } from 'lucide-react';
 import type { RoleScope } from '../../shared/custom-roles';
-import { planDepths, type PlanDepth, type TaskRequest, checkedTaskPlan, missingTasks, TASK_MESSAGE_LIMIT, TASK_SOURCE_LIMIT, taskLayers, type TaskPlan, type TaskTransfer } from '../../shared/idea-task-plan';
+import { planDepths, type PlanDepth, type TaskRequest, checkedTaskPlan, missingTasks, TASK_IDEA_LIMIT, TASK_MESSAGE_LIMIT, TASK_SOURCE_LIMIT, taskLayers, type TaskPlan, type TaskTransfer } from '../../shared/idea-task-plan';
 import type { ProjectPlanningState } from '../../shared/project-planning';
 import { isTodoColumn } from '../../shared/queue-route';
 import type { StarterCardsCall, TaskAppendPreview } from '../../shared/starter-pack';
@@ -146,6 +146,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
       const saved = await window.studio.taskTransfer({ ...scope, action: 'read' });
       if (!current) return;
       if (saved) { setTransfer(saved); return; }
+      if (opening.chosen.length > TASK_IDEA_LIMIT) { fail(t('tooMuch')); return; }
       const response = await prepare();
       if (!current) return;
       review(response, drafts.get(opening.key));
@@ -166,7 +167,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
   const missing = missingTasks(nodes).length > 0;
   let invalid = false;
   try { if (nodes.length) checkedTaskPlan(plan); } catch { invalid = true; }
-  const long = (draft?.source.length ?? 0) > TASK_SOURCE_LIMIT || opening.chosen.length > 80;
+  const long = (draft?.source.length ?? 0) > TASK_SOURCE_LIMIT;
   const recipient = data?.recipients?.[agentId];
   const changed = draft?.sources.filter(source => draft.changed?.includes(source.id)) ?? [];
   const reserved = draft?.reserved?.length ? new Set(draft.reserved) : undefined;
