@@ -1,5 +1,5 @@
-import type { AsideStatus, TaskTransfer, TaskTransferRequest } from '../shared/idea-task-plan';
-import { MAX_STARTER_CARDS, STARTER_TITLE, type StarterCards, type StarterScope } from '../shared/starter-pack';
+import { TASK_BATCH_LIMIT, type AsideStatus, type TaskTransfer, type TaskTransferRequest } from '../shared/idea-task-plan';
+import { STARTER_TITLE, type StarterCards, type StarterScope } from '../shared/starter-pack';
 import { MANUAL_CARD_UNSUPPORTED, MANUAL_COLUMN_REQUIRED } from './manual-card-column';
 import { PLANNING_CHANGED } from './project-planning-store';
 import type { StarterPackParts } from './starter-pack';
@@ -110,14 +110,14 @@ export class TaskPlanRecovery {
       const appended = addition ? { appended: true as const } : {};
       if (current.receipt) {
         const cardIds: unknown = JSON.parse(current.receipt);
-        if (!Array.isArray(cardIds) || !cardIds.length || cardIds.length > MAX_STARTER_CARDS ||
+        if (!Array.isArray(cardIds) || !cardIds.length || cardIds.length > TASK_BATCH_LIMIT ||
             !cardIds.every(uuid) || new Set(cardIds).size !== cardIds.length) throw Error(PLANNING_CHANGED);
         if (action === 'acknowledge') { this.forget(approval); return null; }
         return { state: 'complete', planId, cardIds, ...appended };
       }
       const left = this.work(placeOf(scope));
       if (action === 'acknowledge' || !team || left?.approval !== approval || !left.cards.length ||
-          left.cards.length > MAX_STARTER_CARDS || left.cards.some(card => typeof card.title !== 'string' || card.title.length > STARTER_TITLE))
+          left.cards.length > TASK_BATCH_LIMIT || left.cards.some(card => typeof card.title !== 'string' || card.title.length > STARTER_TITLE))
         throw Error(PLANNING_CHANGED);
       return { state: 'pending', planId, titles: left.cards.map(card => card.title), ...appended, ...(deliveryId && { deliveryId }), ...(failure && { failure }) };
     } catch { throw Error(PLANNING_CHANGED); }

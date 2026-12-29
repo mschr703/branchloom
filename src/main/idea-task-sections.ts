@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { checkedTaskPlan, planDepths, taskLayers, TASK_SOURCE_LIMIT, type SectionContent, type TaskRequest } from '../shared/idea-task-plan';
+import { planDepths, taskLayers, TASK_SOURCE_LIMIT, type SectionContent, type TaskRequest } from '../shared/idea-task-plan';
 import type { PlanningScope, ProjectPlanningState } from '../shared/project-planning';
 import { placeOf } from './idea-task-plan-recovery';
 import { withheldCardDescription } from './team-card-brief';
+import { checkedPlanningDraft } from './idea-task-content';
 import type { StudioStore } from './store';
 
 type SectionRequest = Extract<TaskRequest, { action: 'taskSection' }>;
@@ -21,8 +22,8 @@ const invalid = 'Invalid planning section.';
 function checked(section: SectionContent): SectionContent {
   if (!section || !planDepths.includes(section.depth) || typeof section.text !== 'string' ||
     section.text.length > TASK_SOURCE_LIMIT || section.text.includes('\0')) throw Error(invalid);
-  const plan = checkedTaskPlan(section.plan);
-  if (!plan.tasks.length || withheldCardDescription(section.text) || withheldCardDescription(JSON.stringify(plan))) throw Error(invalid);
+  const plan = checkedPlanningDraft(section.plan);
+  if (!plan.tasks.length || withheldCardDescription(section.text)) throw Error(invalid);
   return { text: section.text, depth: section.depth, plan };
 }
 
@@ -44,7 +45,7 @@ export function taskSections(store: StudioStore, scope: PlanningScope,
     const reserved = plan.tasks.filter(task => item?.get(transferItem(place, task), origin)).map(task => task.key);
     return { transferId, bound: !!link?.get(...place, transferId), reserved };
   }
-  let taskIdentity = checkPlan && lookup(checkedTaskPlan(checkPlan));
+  let taskIdentity = checkPlan && lookup(checkedPlanningDraft(checkPlan));
   let taskSavedId: string | undefined;
   if (request?.operation === 'save') {
     if (request.confirmed !== true) throw Error(invalid);

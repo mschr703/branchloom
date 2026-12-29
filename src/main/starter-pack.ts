@@ -7,7 +7,7 @@ import { ARCHIVE_CHANGED } from '../shared/team-card-archive';
 import { TEAM_CHANGE_REFUSED } from '../shared/team-card-change';
 import { transferItem, transferOrigin } from './idea-task-sections';
 import { placeOf, TaskPlanRecovery } from './idea-task-plan-recovery';
-import { TASK_TEST_LIMIT, type AsideStatus, type TaskTransferRequest } from '../shared/idea-task-plan';
+import { TASK_BATCH_LIMIT, TASK_TEST_LIMIT, type AsideStatus, type TaskTransferRequest } from '../shared/idea-task-plan';
 import { createCardCriterion } from './card-acceptance';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { createHash, randomUUID } from 'node:crypto';
@@ -19,7 +19,7 @@ import { setCardRunDependencies } from './parallel-runs';
 import type { StudioAPI } from '../shared/types';
 import type { StudioStore } from './store';
 import { withheldCardDescription } from './team-card-brief';
-import { linkTeamCards } from './team-card-order';
+import { linkPlannedTeamCards, linkTeamCards, type PlannedTeamOrder } from './team-card-order';
 import { refused } from './team-chat-manager';
 import type { TeamRemoteClient } from './team-remote-client';
 
@@ -29,7 +29,7 @@ export interface StarterPackParts {
     Partial<Pick<TeamRemoteClient, 'projectPlanning' | 'cardDescription' | 'cardChange' | 'stopTaskAppend'>>;
   boardChanged(projectId: string): void;
 }
-interface Work { attempted?: string | null; approval?: string; append?: TaskTarget; columnId: string; ordered: boolean; cards: (StarterCard & { mutationId: string; cardId?: string })[] }
+interface Work { order?: PlannedTeamOrder; attempted?: string | null; approval?: string; append?: TaskTarget; columnId: string; ordered: boolean; cards: (StarterCard & { mutationId: string; cardId?: string })[] }
 type Team = NonNullable<StarterScope['team']>;
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -260,7 +260,7 @@ export class StarterPack {
   }
 
   private checked(input: unknown, team: boolean, plan: boolean): StarterCard[] {
-    if (!Array.isArray(input) || !input.length || input.length > MAX_STARTER_CARDS) throw new Error('Wähle mindestens eine Karte aus.');
+    if (!Array.isArray(input) || !input.length || input.length > (plan ? TASK_BATCH_LIMIT : MAX_STARTER_CARDS)) throw new Error('Wähle mindestens eine Karte aus.');
     const earlier = new Set<string>(), titles = new Set<string>();
     return (input as StarterCard[]).map(card => {
       const key = String(card?.key), title = typeof card?.title === 'string' ? card.title.trim() : '', description = typeof card?.description === 'string' ? card.description.trim() : '';
@@ -382,10 +382,25 @@ export class StarterPack {
     return { cards: shown(work.cards), ...(!inOrder && { unordered: true }) };
   }
 
-  /** The cards are there already. Whoever may not decide about their order keeps them without one. */
-  private async order(projectId: string, { workspaceId, expectedMemberId }: Team, { cards }: Work): Promise<void> {
-    const ids = new Map(cards.map(({ key, cardId }) => [key, cardId!])), links = cards.flatMap(({ key, after }) => after.map(earlier => [ids.get(key)!, ids.get(earlier)!] as const));
-    await linkTeamCards(this.parts.remote, { workspaceId, projectId, expectedMemberId }, links);
+  /** Template cards can stand alone. An approved plan stays pending until the
+   * same prerequisite links are visible on the newly created team cards. */
+  private async order(projectId: string, team: Team, work: Work): Promise<void> {
+    const { workspaceId, expectedMemberId } = team, { cards } = work;
+    const ids = new Map(cards.map(({ key, cardId }) => [key, cardId!]));
+    const links = cards.flatMap(({ key, after }) => after.map(earlier => [ids.get(key)!, ids.get(earlier)!] as const));
+    const scope = { workspaceId, projectId, expectedMemberId };
+    if (!work.approval) return linkTeamCards(this.parts.remote, scope, links);
+    const place = placeOf({ projectId, team });
+    const check = () => {
+      if (projectPauseRequested(this.parts.store, projectId) || this.work(place)?.approval !== work.approval)
+        throw Error(PLANNING_CHANGED);
+    };
+    await linkPlannedTeamCards(this.parts.remote, { ...scope, newCardIds: cards.map(card => card.cardId!) }, links, work.order, commands => {
+      check();
+      work.order = commands;
+      this.save(place, work);
+    }, check);
+    check();
   }
 
   private work(place: string[]): Work | null {

@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { CARD_PRIORITIES } from '../shared/card-metadata';
-import { checkedTaskPlan, TASK_MESSAGE_LIMIT, TASK_SOURCE_LIMIT, TASK_RESULT_LIMIT, TASK_TEST_LIMIT,
+import { TASK_BATCH_LIMIT, TASK_MESSAGE_LIMIT, TASK_SOURCE_LIMIT, TASK_RESULT_LIMIT, TASK_TEST_LIMIT,
   planDepths, taskRoles, type TaskRequest } from '../shared/idea-task-plan';
 import type { PlanningCard, PlanningProfile, PlanningScope } from '../shared/project-planning';
-import { MAX_STARTER_CARDS, STARTER_TITLE } from '../shared/starter-pack';
+import { STARTER_TITLE } from '../shared/starter-pack';
 import type { AgentPreset } from '../shared/types';
 import { planningRows, type PlannerRunner } from './project-planning-model';
 import { withheldCardDescription } from './team-card-brief';
+import { checkedPlanningDraft } from './idea-task-content';
 
 const object = (properties: Record<string, unknown>) => ({
   type: 'object', additionalProperties: false, properties, required: Object.keys(properties),
@@ -16,7 +17,7 @@ const list = { type: 'array', maxItems: 16, items: text(240) };
 const schema = object({
   stage: text(160), next: list, gaps: list, assumptions: list,
   concept: text(TASK_RESULT_LIMIT), question: text(TASK_RESULT_LIMIT),
-  tasks: { type: 'array', maxItems: MAX_STARTER_CARDS, items: object({
+  tasks: { type: 'array', maxItems: TASK_BATCH_LIMIT, items: object({
     key: text(40), title: text(STARTER_TITLE), result: text(TASK_RESULT_LIMIT), test: text(TASK_TEST_LIMIT),
     priority: { type: 'string', enum: CARD_PRIORITIES.map(p => p.value) }, role: { type: 'string', enum: taskRoles },
     after: { type: 'array', maxItems: 8, items: text(40) }, later: { type: 'boolean' },
@@ -63,14 +64,18 @@ const guidance = [
   'All output fields must be single lines.',
 ].join('\n');
 
-function checkTexts(texts: string[]) {
-  if (texts.some(withheldCardDescription)) throw Error('Protected draft.');
-}
-
 const scopeGuidance = {
   quick: 'Quick start: detail only the smallest demonstrable interaction. Defer the remaining requested outcomes in next.',
   balanced: 'Balanced: outline the whole journey, then detail one coherent first milestone with every independently testable result. Cover the rest in next. If this is already a single coherent feature, detail it fully.',
-  full: 'Full: cover all explicit outcomes and their integration checks in detail. In a new project identify the missing pieces needed to deliver the experience from scratch. Split the environment, its interactive objects, their behavior and their integration where each can be built and verified separately. Check for implied prerequisites in the tests that no task delivers. Include concrete work for these, not technical subtasks or invented features. Continue remaining requirements in clearly named stages in next.',
+  full: [
+    'Full: cover all explicit outcomes and their integration checks in detail. Start from the requested experience and work back to the deliverable pieces. Keep genuinely small requests small.',
+    'One builder should be able to implement a card while another works on a sibling. If the result has several independently breakable behaviors, split them. Put the shared behavior once, ahead of the branches. Give tasks only their direct prerequisites, not every earlier task.',
+    'For interactive work inspect the entry state, visible components, actions, rules, feedback, completion, leaving and returning. Separate these when each makes a meaningful observable difference. Cover repeat use and interruptions where state can leak. Do not make a card for every button or a duplicate test of an earlier result.',
+    'For a world or simulation separate the usable setting, viewpoint, visual layers, motion over time, transitions and continuity where relevant. Break each requested activity into the interactions that make it playable, including different outcomes. Keep proposed specifics in assumptions and make them easy to swap.',
+    'Do a final pass from the point of view of someone starting fresh. If a test uses a missing interaction, environment or other building block, add that result before its consumer. Include cross-feature transitions where features stay active together. Keep the tests reproducible and short. Continue excess work as named stages in next.',
+    'Group dependent behavior by real features. If two requested activities share a common entrance or the same control, give the entrance a single home, then deliver each activity separately. Each main path should reach a playable or usable outcome within the proposed plan.',
+    'Read the agreed scope as acceptance tests. Avoid generic implementation advice, invitations to plan later and duplicate review cards. Include concrete work for implied prerequisites in the tests. For any unfinished path name the exact remaining stage in next and any uncovered outcomes in gaps.',
+  ].join(' '),
 };
 
 const milestoneChecks = [
@@ -84,16 +89,13 @@ export function taskPrompt({ text, message, plan, depth = 'balanced' }: Extract<
   if (typeof text !== 'string' || typeof message !== 'string' || !text.trim() && !message.trim() ||
       text.length > TASK_SOURCE_LIMIT || message.length > TASK_MESSAGE_LIMIT || (text + message).includes('\0')) throw Error('Invalid source.');
   if (!planDepths.includes(depth)) throw Error('Invalid planning depth.');
-  const draft = plan === undefined ? undefined : checkedTaskPlan(plan);
-  checkTexts([text, message, JSON.stringify(draft ?? {})]);
+  if ([text, message].some(withheldCardDescription)) throw Error('Protected draft.');
+  const draft = plan === undefined ? undefined : checkedPlanningDraft(plan);
   return [guidance, scopeGuidance[depth], ...(depth === 'quick' ? [] : [milestoneChecks]),
     JSON.stringify({ text, draft, message })].join('\n');
 }
 
 export function draftTasks(run: PlannerRunner, signal: AbortSignal, prompt: string, agent: AgentPreset, profile?: PlanningProfile) {
-  return run(profile ? { ...agent, model: profile.model } : agent, signal, schema, prompt, raw => {
-    const answer = checkedTaskPlan(raw);
-    checkTexts([JSON.stringify(answer)]);
-    return answer;
-  }, undefined, undefined, profile ? profile.effort : 'low', 180_000);
+  return run(profile ? { ...agent, model: profile.model } : agent, signal, schema, prompt,
+    checkedPlanningDraft, undefined, undefined, profile ? profile.effort : 'low', 180_000, undefined, 'task-plan');
 }

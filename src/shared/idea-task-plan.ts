@@ -1,8 +1,10 @@
 import type { CardPriority } from './types';
 import type { PlanningRole } from './project-planning';
-import { MAX_STARTER_CARDS, STARTER_TITLE, type StarterScope } from './starter-pack';
+import { STARTER_TITLE, type StarterScope } from './starter-pack';
 import { CARD_PRIORITIES } from './card-metadata';
 
+/** A single editable response, independent of fixed starter templates. Longer projects continue in saved stages. */
+export const TASK_BATCH_LIMIT = 64;
 export const TASK_SOURCE_LIMIT = 32_000;
 export const TASK_MESSAGE_LIMIT = 2_000;
 export const TASK_RESULT_LIMIT = 600;
@@ -79,7 +81,7 @@ export function checkedTaskPlan(value: unknown): TaskPlan {
     if (!Array.isArray(items) || items.length > 16) throw Error('Invalid task stage.');
     return [...new Set(items.map(item => clean(item, 240)))];
   };
-  if (!Array.isArray(tasks) || tasks.length > MAX_STARTER_CARDS || !tasks.length && !clean(question, TASK_RESULT_LIMIT, true)) invalid();
+  if (!Array.isArray(tasks) || tasks.length > TASK_BATCH_LIMIT || !tasks.length && !clean(question, TASK_RESULT_LIMIT, true)) invalid();
   const names = new Set<string>();
   const nodes = tasks.map(({ key, title, result, test, after, priority, role, later }) => {
     if (typeof key !== 'string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(key) ||

@@ -90,6 +90,36 @@ it('validates stage metadata and leaves mid-brief requirements intact in every p
     expect(() => checkedTaskPlan({ ...plan, ...bad })).toThrow();
 });
 
+it('accepts a whole large stage, reopens it intact and still screens its final task', async () => {
+  const f = setup();
+  const chosen = { ...f.scope, ideaIds: [] as string[] };
+  const key = (i: number) => 't' + String(i).padStart(39, '0');
+  const draft = { ...plan, tasks: Array.from({ length: 64 }, (_, i) => ({
+    ...plan.tasks[0]!, key: key(i), title: ('Gallery ' + i + ' with a new painting'.repeat(6)).slice(0, 120).trim(),
+    result: 'Show the full painting in the gallery. '.repeat(16).slice(0, 600).trim(),
+    test: 'Open the door and look at the painting. '.repeat(11).slice(0, 400).trim(),
+    after: Array.from({ length: Math.min(i, 8) }, (_, n) => key(i - 1 - n)),
+  })) };
+  expect(JSON.stringify(draft).length).toBeGreaterThan(100_000);
+  const revise = (p: TaskPlan) => taskPrompt({ ...chosen, action: 'draftTasks', confirmed: true, agentId: '', recipient: '',
+    digest: '', requestId: '', depth: 'full', text: 'Walk through the museum', message: 'Keep the exhibits', plan: p });
+  expect(revise(draft)).toContain(draft.tasks[63]!.title);
+  const before = await f.service.handle({ ...chosen, action: 'prepareTasks' });
+  const base = { ...chosen, action: 'taskSection', selection: before.taskSelection!, confirmed: true } as const;
+  const save = (p: TaskPlan) => f.service.handle({ ...base, operation: 'save', id: randomUUID(),
+    section: { text: 'Walk through the museum', plan: p, depth: 'full' } });
+  const id = (await save(draft)).taskSavedId!;
+  f.reopen();
+  expect((await f.service.handle({ ...base, operation: 'open', id })).taskSection?.plan).toEqual(draft);
+  expect(() => checkedTaskPlan({ ...draft, tasks: [...draft.tasks,
+    { ...plan.tasks[0]!, key: 'overflow', title: 'The exit' }] })).toThrow();
+  expect(checkedTaskPlan({ ...plan, question: 'Where is the entrance?', tasks: [] }).tasks).toEqual([]);
+  draft.tasks[63]!.test = 'Open /private/local/sample.txt';
+  expect(() => revise(draft)).toThrow('Protected draft.');
+  await expect(save(draft)).rejects.toThrow();
+  expect((await f.service.handle({ ...chosen, action: 'prepareTasks' })).taskSections).toHaveLength(1);
+});
+
 it('recovers more than one batch after restart, preserves exact receipts and guards changed selections', async () => {
   const f = setup(), { projectId } = f.scope;
   const note = saveIdea(f.db, { projectId, title: 'Trip', body: 'From the platform', category: 'idea', turns: [] });

@@ -16,6 +16,7 @@ import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from '../../src/
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { TEAM_RUN_BLOCKED, teamRunGate } from '../../src/main/team-run-gate';
 import { setProjectRunPause } from '../../src/main/project-pause';
+import { linkPlannedTeamCards, type PlannedTeamOrder } from '../../src/main/team-card-order';
 import { changeTeamRunOrder, insertTeamCardBefore, saveOrderedTeamCoordination } from '../../src/main/team-run-order';
 import { TeamCardCreateOutboxStore } from '../../src/main/team-card-create-outbox';
 import { proposeTeamCardPlanning, decideTeamCardPlanning } from '../../src/main/team-card-planning-requests';
@@ -371,6 +372,111 @@ it('round-trips an authenticated hosted command through the client, board and st
   } finally {
     await server.close();
   }
+});
+
+async function plannedOrder() {
+  const f = fixture();
+  const { workspaceId, projectId, memberId, credential, child, parent } = f;
+  const server = new TeamCoordinatorHttp(f.store, undefined, Date.now, undefined, null, true);
+  const coordinatorUrl = await server.start();
+  onTestFinished(async () => { await server.close(); });
+  const remote = new TeamRemoteClient({
+    get: async () => ({ workspaceId, projectId, memberId, credential, coordinatorUrl }),
+  } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore);
+  const scope = { workspaceId, projectId, expectedMemberId: memberId };
+  const send = remote.changeTeamRunOrder.bind(remote);
+  const write = vi.spyOn(remote, 'changeTeamRunOrder');
+  let saved: string | undefined;
+  const save = vi.fn((commands: PlannedTeamOrder) => { saved = JSON.stringify(commands); });
+  const read = () => saved === undefined ? undefined : JSON.parse(saved) as PlannedTeamOrder;
+  const apply = (links: readonly (readonly [string, string])[] = [[child, parent]]) =>
+    linkPlannedTeamCards(remote, scope, links, read(), save);
+  return { ...f, remote, scope, send, write, read, save, apply };
+}
+
+it('journals a new plan before sending and resumes its exact remaining links across both kinds of lost reply', async () => {
+  const f = await plannedOrder();
+  const last = f.create('Last');
+  const links = [[f.child, f.parent], [last, f.child], [last, f.parent]] as const;
+  f.write.mockImplementationOnce(async command => {
+    expect(f.read()?.[0]).toEqual(command);
+    throw Error('Not sent');
+  });
+  await expect(f.apply(links)).rejects.toThrow('Not sent');
+  const commands = f.read()!;
+  expect(new Set(commands.map(c => c.mutationId)).size).toBe(3);
+  expect(commands.map(c => [c.expectedChildRevision, c.expectedPrerequisiteRevision])).toEqual([[0, 0], [0, 1], [1, 0]]);
+  f.write.mockImplementationOnce(async command => { await f.send(command); throw Error('Lost'); });
+  await expect(f.apply(links)).rejects.toThrow('Lost');
+  await f.apply(links);
+  await f.apply(links);
+  expect(f.save).toHaveBeenCalledTimes(1);
+  expect(f.write.mock.calls.map(([command]) => command)).toEqual([commands[0], ...commands]);
+  expect(f.gate(last).dependencies.map(d => d.prerequisiteCardId).sort()).toEqual([f.parent, f.child].sort());
+  expect(f.store.snapshot(f.projectId).sessions).toEqual([]);
+});
+
+it('verifies a waiting card beyond the board limit and never substitutes another card for it', async () => {
+  const f = await plannedOrder();
+  const read = f.remote.board.bind(f.remote);
+  const views = vi.spyOn(f.remote, 'board').mockImplementation(async input => {
+    const board = await read(input);
+    // Keep the real coordinator and receipts. Only shorten the unfiltered page.
+    return input.focusCardId ? board : { ...board, truncated: true, cards: board.cards.filter(card => card.id !== f.child) };
+  });
+  await f.apply();
+  expect(f.gate().dependencies.map(item => item.prerequisiteCardId)).toEqual([f.parent]);
+  const focus = { ...f.scope, focusCardId: f.child };
+  expect(views.mock.calls.filter(([input]) => input.focusCardId)).toEqual([[focus], [focus]]);
+  f.store.setCardArchived({ id: f.child, archived: true });
+  await expect(f.apply()).rejects.toThrow(TEAM_ORDER_CHANGED);
+  expect(views).toHaveBeenLastCalledWith(focus);
+  expect(f.write).toHaveBeenCalledTimes(1);
+});
+
+it('does not trust an old order receipt when the team removed the link before the response arrived', async () => {
+  const f = await plannedOrder();
+  const empty = await f.remote.board(f.scope);
+  f.write.mockImplementationOnce(async command => {
+    const receipt = await f.send(command);
+    f.change(f.request('remove'));
+    return receipt;
+  });
+  await expect(f.apply()).rejects.toThrow(TEAM_ORDER_CHANGED);
+  // Even an out-of-date read cannot turn the retry into a new add.
+  vi.spyOn(f.remote, 'board').mockResolvedValueOnce(empty);
+  await expect(f.apply()).rejects.toThrow(TEAM_ORDER_CHANGED);
+  expect(f.write.mock.calls[1]).toEqual(f.write.mock.calls[0]);
+  expect(f.revision(f.child)).toBe(2);
+  expect(f.gate().dependencies).toEqual([]);
+});
+
+it.each(['remove', 'reverse', 'archive', 'edit'] as const)('leaves a later team decision alone after a lost reply (%s)', async action => {
+  const f = await plannedOrder();
+  f.write.mockImplementationOnce(async command => { await f.send(command); throw Error('Lost'); });
+  await expect(f.apply()).rejects.toThrow('Lost');
+  if (action === 'archive') f.store.setCardArchived({ id: f.parent, archived: true });
+  else if (action === 'edit') f.store.updateCard({ id: f.parent, title: 'Revised' });
+  else {
+    f.change(f.request('remove'));
+    if (action === 'reverse') f.change(f.request('add', f.parent, f.child));
+  }
+  await expect(f.apply()).rejects.toThrow(TEAM_ORDER_CHANGED);
+  // A pre-upgrade work item with no journal cannot revive a removed link either.
+  await expect(linkPlannedTeamCards(f.remote, f.scope, [[f.child, f.parent]], undefined, f.save)).rejects.toThrow(TEAM_ORDER_CHANGED);
+  expect(f.write).toHaveBeenCalledTimes(1);
+  expect(f.save).toHaveBeenCalledTimes(1);
+});
+
+it('sends nothing if persistence fails or the saved scope or direction differs', async () => {
+  const f = await plannedOrder();
+  f.save.mockImplementationOnce(() => { throw Error('Disk full'); });
+  await expect(f.apply()).rejects.toThrow('Disk full');
+  const links = [[f.child, f.parent]] as const;
+  for (const command of [{ ...f.request(), expectedMemberId: randomUUID() }, f.request('remove'), f.request('add', f.parent, f.child)]) {
+    await expect(linkPlannedTeamCards(f.remote, f.scope, links, [command], f.save)).rejects.toThrow(TEAM_ORDER_CHANGED);
+  }
+  expect(f.write).not.toHaveBeenCalled();
 });
 
 function pair(f: ReturnType<typeof fixture>) {

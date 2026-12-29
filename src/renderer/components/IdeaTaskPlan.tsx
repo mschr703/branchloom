@@ -595,7 +595,8 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
           </> : <p>{p(!data.ideaColumns?.length ? 'noTarget' : 'unavailable')}</p>}
           {scope.team && <small>{t('team')}</small>}
         </section>
-        {plan && !bound && <IdeaTaskGraph nodes={nodes} focus={draft.focus} issue={issue} issueId={issueId} select={key => { update({ focus: key }); show('edit'); }}
+        {plan && !bound && <IdeaTaskGraph nodes={nodes} focus={draft.focus} issue={issue} issueId={issueId}
+          disabled={busy || !!approval} showList={() => show('list')} select={key => { update({ focus: key }); show('edit'); }}
           change={(tasks, edited) => { if (edited) setEditedTitle(edited); update({ plan: { ...plan, tasks } }); if (!tasks.length) show('list'); }} />}
       </fieldset>
       {approval && !busy && !error && <p role="status">{incomplete}</p>}
