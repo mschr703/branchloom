@@ -8,7 +8,7 @@ import type { ProjectSnapshot } from '../../src/shared/types';
 
 vi.mock('../../src/renderer/components/BoardView', () => ({ BoardView: ({ openCard }: { openCard?: { id: string } }) => <div data-testid="board-content">{openCard?.id}</div> }));
 vi.mock('../../src/renderer/components/DecisionInbox', () => ({ DecisionInbox: ({ focusQuestion }: { focusQuestion?: string }) => <div data-testid="decisions">{focusQuestion}</div> }));
-vi.mock('../../src/renderer/components/ProjectResultView', () => ({ ProjectResultView: ({ start, onClose }: { start?: object; onClose: () => void }) => <button data-testid="results" onClick={onClose}>{JSON.stringify(start ?? null)}</button> }));
+vi.mock('../../src/renderer/components/ProjectResultView', () => ({ ProjectResultView: ({ start, onClose }: { start?: object; onClose: () => void }) => <button className="project-result-view" data-testid="results" onClick={onClose}>{JSON.stringify(start ?? null)}</button> }));
 vi.mock('../../src/renderer/components/TeamPresenceReporter', () => ({ TeamPresenceReporter: () => null }));
 vi.mock('../../src/renderer/components/NotificationCenter', () => ({ NotificationCenter: () => null }));
 
@@ -67,6 +67,35 @@ it('greets the person after a night with what happened, and leads to every place
   // Opened by its own button, the page begins with today as before.
   await act(async () => mount.querySelector<HTMLElement>('.project-result-launcher')!.click());
   expect((await settle('[data-testid=results]'))!.textContent).toBe('null');
+});
+
+it('returns from results to the opener or the visible navigation button, without moving another choice', async () => {
+  const { mount, settle } = await app(null);
+  const toolbar = mount.querySelector<HTMLButtonElement>('.project-result-launcher')!;
+  const nav = [...mount.querySelectorAll<HTMLButtonElement>('nav.side-nav button')]
+    .find(button => button.querySelector('.nav-label')?.textContent === 'Ergebnisse')!;
+  const open = async (opener: HTMLButtonElement) => {
+    opener.focus();
+    await act(async () => opener.click());
+    (await settle('[data-testid=results]'))!.focus();
+  };
+  const close = () => act(async () => mount.querySelector<HTMLElement>('[data-testid=results]')!.click());
+  await open(nav);
+  await close();
+  expect(document.activeElement).toBe(nav);
+  await open(toolbar);
+  toolbar.hidden = true;
+  await close();
+  expect(document.activeElement).toBe(nav);
+  toolbar.hidden = false;
+  await open(toolbar);
+  await close();
+  expect(document.activeElement).toBe(toolbar);
+  await open(nav);
+  const search = mount.querySelector<HTMLButtonElement>('.topbar .search-trigger')!;
+  search.focus();
+  await close();
+  expect(document.activeElement).toBe(search);
 });
 
 it('says nothing on a first visit or after a short break', async () => {

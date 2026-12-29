@@ -380,6 +380,7 @@ export function App() {
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   const viewAreaRef = useRef<HTMLDivElement>(null);
   const focusBeforeSearch = useRef<HTMLElement | null>(null);
+  const focusBeforeResults = useRef<HTMLElement | null>(null);
 
   function openSettings(section?: SettingsSection, target?: string) {
     const moved = setView('settings');
@@ -1145,13 +1146,25 @@ export function App() {
   }
   function openResults(start?: ResultStart) {
     if (!pageKey || accessLost || resultPage) return;
+    const active = document.activeElement;
+    focusBeforeResults.current = active instanceof HTMLButtonElement ? active : null;
     setResultStart(start); setResultsFor(pageKey);
   }
   const showProject = () => openResults();
   function closeResults() {
     setResultsFor(null);
     if (besideResults && guards.current.chat) setChatDockOpen(true);
-    document.querySelector<HTMLButtonElement>('.project-result-launcher')?.focus();
+    const previous = focusBeforeResults.current;
+    focusBeforeResults.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.closest('.project-result-view, .project-result-launcher')) return;
+    // The toolbar button hides in narrow windows. Results is still the current navigation item until this commit.
+    for (const target of [previous, document.querySelector<HTMLElement>('.project-result-launcher'),
+      document.querySelector<HTMLElement>('nav.side-nav button[aria-current="page"]')]) {
+      if (!target?.isConnected || target.closest('[hidden], [inert]') || target.checkVisibility?.() === false) continue;
+      target.focus();
+      if (document.activeElement === target) break;
+    }
   }
   function discussResults(rows: AgentFeedItem[], overview: boolean) {
     const first = rows[0];

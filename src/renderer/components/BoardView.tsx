@@ -374,12 +374,14 @@ export function BoardView({ snapshot, prompts, onStarterPack, onPlanWithManager,
     openBoardCard(teamReviewFocus.cardId);
     setReviewTarget(teamReviewFocus);
   }, [teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.token, snapshot.project.id, requestedTeamCardAvailable]);
+  function cardTrigger(id: string) {
+    return document.getElementById(`board-card-${id}`) ??
+      [...document.querySelectorAll<HTMLElement>('.planner-table-view tr[data-card-id]')]
+        .find(row => row.dataset.cardId === id)?.querySelector<HTMLElement>('.planner-table-task > button');
+  }
   useEffect(() => {
     if (!focusMoved || snapshot.cards.find((card) => card.id === focusMoved.cardId)?.columnId !== focusMoved.columnId) return;
-    const button = document.getElementById(`board-card-${focusMoved.cardId}`);
-    const tableRow = [...document.querySelectorAll<HTMLElement>('.planner-table-view tr[data-card-id]')]
-      .find((row) => row.dataset.cardId === focusMoved.cardId);
-    const target = button ?? tableRow?.querySelector<HTMLElement>('button');
+    const target = cardTrigger(focusMoved.cardId);
     if (target) { target.focus(); setFocusMoved(null); }
   }, [focusMoved, snapshot.cards, visibleCards, filterColumnId]);
 
@@ -423,15 +425,18 @@ export function BoardView({ snapshot, prompts, onStarterPack, onPlanWithManager,
   function closeBoardCard() {
     setReviewTarget(null);
     setCheckTarget(null);
-    const cardId = selectedId;
-    const previous = focusBeforeDrawer.current;
+    // Capture only this board's targets. The next frame may already belong to a different project.
+    const targets = [focusBeforeDrawer.current, selectedId && cardTrigger(selectedId),
+      document.querySelector<HTMLElement>('.board-search input')];
     focusBeforeDrawer.current = null;
     setSelectedId(null);
     requestAnimationFrame(() => {
-      if (previous?.isConnected) previous.focus();
-      else {
-        const cardButton = cardId ? document.getElementById(`board-card-${cardId}`) : null;
-        (cardButton ?? document.querySelector<HTMLElement>('.board-search input'))?.focus();
+      if (document.activeElement && document.activeElement !== document.body) return;
+      for (const target of targets) {
+        if (!target || target === document.body || !target.isConnected || target.closest('[hidden], [inert]') ||
+          target.checkVisibility?.() === false) continue;
+        target.focus();
+        if (document.activeElement === target) break;
       }
     });
   }
