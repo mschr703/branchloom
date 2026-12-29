@@ -11,6 +11,10 @@ const RESERVE = 256 * MIB;
 const OUTPUT_PER_RUN = 64 * MIB;
 const FREE_MEMORY = 64 * MIB;
 const ROOT_FILES = ['.gitignore', '.gitattributes', 'AGENTS.md'];
+// Left to itself, Git writes one file after the other, and the whole app waits for most new folders.
+const FOUR_AT_A_TIME = ['-c', 'checkout.workers=4'];
+/** Creates a folder with every file of a commit, even in a project whose cards get only a selection. */
+export const addFullCopy = ['-c', 'core.sparseCheckout=false', ...FOUR_AT_A_TIME, 'worktree', 'add'];
 
 export function inCheckoutSelection(selected: readonly string[], path: string): boolean {
   return !selected.length || ROOT_FILES.includes(path) || selected.some(part => path === part || path.startsWith(part + '/'));
@@ -27,7 +31,7 @@ export function checkoutPaths(paths: unknown): string[] {
 
 function git(cwd: string, args: string[], input?: string): string {
   const result = spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', disabledHooks, '-c', 'core.longpaths=true',
-    '-c', 'submodule.recurse=false', '-c', 'maintenance.auto=false', ...args], {
+    '-c', 'submodule.recurse=false', '-c', 'maintenance.auto=false', ...FOUR_AT_A_TIME, ...args], {
     cwd, input, env: localGitEnvironment(), encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 64 * MIB,
   });
   requireCompleteGitPaths(args, result.stderr);

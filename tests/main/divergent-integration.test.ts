@@ -10,6 +10,7 @@ import { divergentIntegration, divergentIntegrationDiff, finishAttempts, joinDiv
 import { leftIntegrationPath, leftIntegrations, removeLeftIntegration } from '../../src/main/left-integration';
 import { attestIntegrationReview, integrationEvidence, runIntegrationTest, setIntegrationTestScript, stopIntegrationTest } from '../../src/main/integration-evidence';
 import { createCardCriterion } from '../../src/main/card-acceptance';
+import { checkoutHelpers } from './checkout-helpers';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -103,6 +104,22 @@ describe('several cards that worked at the same time', () => {
       store.db.prepare("UPDATE integration_items SET state = 'integrating', owner_pid = ? WHERE card_id = ?").run(process.pid, first.id);
       expect(() => adopt(world, third.id)).toThrow('Another card is going into this target branch right now.');
       expect(git(repo, ['rev-parse', 'HEAD'])).toBe(head);
+    } finally { store.close(); }
+  }, 240_000);
+
+  it('lets Git write four files at a time into the folder where a card meets the project', () => {
+    const world = fixture(), { root, repo, store, card, finish } = world;
+    try {
+      mkdirSync(join(repo, 'many'));
+      for (let i = 0; i < 120; i++) writeFileSync(join(repo, 'many', `${i}.txt`), `${i}\n`);
+      git(repo, ['add', '--', 'many']); commit(repo, 'note.txt', 'many files');
+      const first = card('First'), second = card('Second');
+      finish(first.id, 'first.txt', 'first'); finish(second.id, 'second.txt', 'second');
+      adopt(world, first.id);
+      enqueueIntegration(store, second.id); prepareIntegration(store, second.id);
+      const helpers = checkoutHelpers(root);
+      expect(joinDivergentIntegration(store, second.id)).toMatchObject({ state: 'ready', conflicts: [] });
+      expect(helpers()).toBe(4);
     } finally { store.close(); }
   }, 240_000);
 
