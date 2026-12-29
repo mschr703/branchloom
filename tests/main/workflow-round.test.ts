@@ -1011,11 +1011,12 @@ describe('explicit local workflow rounds', () => {
     f.finish();
     f.finish();
     const left = f.card('logic');
+    let ahead = 1;
     vi.spyOn(git, 'reviewCardWorktree').mockImplementation((_store, id) => id === left
-      ? { ahead: 1, sourceStatus: [] } as NonNullable<ReturnType<typeof git.reviewCardWorktree>> : null);
+      ? { cardId: id, ahead, sourceStatus: [] } as NonNullable<ReturnType<typeof git.reviewCardWorktree>> : null);
     const merge = vi.spyOn(git, 'mergeCardWorktree');
     f.finish();
-    expect(f.flow('join').startError?.message).toContain('Worktree');
+    expect(f.flow('join').startError?.message).toContain('Prüfe den Worktree und übernimm');
     expect(f.status().reason).toBe('blocked');
     const step = f.flow('join');
     vi.mocked(git.reviewCardWorktree).mockClear();
@@ -1024,6 +1025,9 @@ describe('explicit local workflow rounds', () => {
     const before = f.store.card(f.card('join')).columnId;
     const run = () => f.engine.setState({ id: step.id, state: 'running' });
     expect(run).toThrow('Worktree');
+    // Even a clean-looking review is not a handoff without the matching checkout record.
+    ahead = 0;
+    expect(run).toThrow('Zuordnung zum Worktree');
     expect(f.store.card(f.card('join')).columnId).toBe(before);
     expect(f.start).toHaveBeenCalledTimes(4);
     // Once the owner has integrated the work, one explicit retry can proceed.

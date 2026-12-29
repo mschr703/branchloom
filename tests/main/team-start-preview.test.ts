@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import * as launchers from '../../src/main/agent-launcher';
-import { saveSharedSkills, saveSkillText, startSkills } from '../../src/main/agent-skills';
+import { saveSharedSkills, saveSkillText, skillsFolder, startSkills } from '../../src/main/agent-skills';
 import { giveBlock, saveBlock, startBlocks } from '../../src/main/building-blocks';
 import { givePictures, startPictures } from '../../src/main/card-feedback';
 import { startCreations } from '../../src/main/creation-files';
@@ -14,6 +14,7 @@ import { MEMBER_COMMANDS_NOTE, setClaudeCommands } from '../../src/main/claude-c
 import { setProjectStudio, studioNote } from '../../src/main/roblox-studio';
 import { decideDesignGuide } from '../../src/main/design-guide';
 import { skillDigest } from '../../src/main/skill-source';
+import { assertSkillAccess, includedFileArgs } from '../../src/main/start-package';
 import { StudioStore } from '../../src/main/store';
 import { teamDecisionsFor } from '../../src/main/team-decisions';
 import { postTeamProjectMessage } from '../../src/main/team-project-discussion';
@@ -92,6 +93,12 @@ it('shows and hands over the skills of the project, for a program that can read 
   expect(shown!.text).toContain('- Contrast: Use when choosing colours. →');
   expect(started.args[started.args.indexOf('-p') + 1]).toBe(shown!.text);
   expect(started.args).toEqual(expect.arrayContaining(skills.args));
+  const folder = join(skillsFolder(f.device.worktreeBase), 'contrast-' + digest.slice(0, 12));
+  expect(started.args.filter(arg => arg.startsWith('--add-dir='))).toEqual(['--add-dir=' + folder]);
+  const skipped = await f.preview({ agentId: claude.id, leaveOut: ['skills'] });
+  expect(includedFileArgs(skipped!.parts, skills)).toEqual([]);
+  saveSharedSkills(f.device.db, scope, []);
+  expect(() => assertSkillAccess(shown!.parts, skills)).toThrow('Skills');
 }, 30_000);
 
 it('shows and hands over the pictures of a feedback round that lie on this device', async () => {

@@ -1,7 +1,48 @@
-import type { WorkflowRunEvidence, WorkflowRunEvidenceRow } from '../shared/workflow-evidence';
+import type { WorkflowRunEvidence, WorkflowRunEvidenceRow, WorkflowStepCard } from '../shared/workflow-evidence';
+import type { Workflow } from '../shared/types';
 import type { StudioStore } from './store';
 
 const MAX_ROWS = 200;
+
+/** Attach only the current multi-card step to a local snapshot. The workflow
+ * engine deliberately removes a card from the route after adoption. Reunite
+ * its recorded result here, without putting its ID back into the runnable set.
+ * A project-wide read avoids one extra history query per saved workflow. */
+export function addStepCards(db: StudioStore['db'], projectId: string, workflows: Workflow[]) {
+  const relevant = workflows.filter(flow => !flow.plan && !flow.adoptedAt &&
+    (flow.state === 'paused' || flow.state === 'running' || flow.state === 'done'));
+  if (!relevant.length) return;
+  const rows = db.prepare(`SELECT w.id AS workflowId, p.card_id AS cardId, p.session_id AS sessionId, p.state,
+      CASE WHEN a.item_id IS NOT NULL AND a.column_id=c.column_id
+        AND c.completed_at IS a.completed_at AND c.updated_at<=a.finished_at
+        AND s.state='exited' AND s.exit_code=0 AND s.ended_at<=a.finished_at
+        AND s.id=(SELECT id FROM sessions WHERE card_id=p.card_id ORDER BY started_at DESC, rowid DESC LIMIT 1)
+      THEN a.finished_at END AS adoptedAt
+    FROM workflows w JOIN workflow_progress p ON p.workflow_id=w.id AND
+      p.step_index=CASE WHEN w.state='done' THEN json_array_length(w.steps_json)-1 ELSE w.current_step END
+    JOIN cards c ON c.id=p.card_id AND c.project_id=w.project_id AND c.archived_at IS NULL
+    LEFT JOIN integration_items i ON i.card_id=p.card_id AND i.project_id=w.project_id
+      AND i.state='integrated' AND p.state='complete'
+    LEFT JOIN card_adoptions a ON a.item_id=i.id AND a.card_id=p.card_id
+    LEFT JOIN sessions s ON a.item_id IS NOT NULL AND s.id=p.session_id AND s.project_id=w.project_id AND s.card_id=p.card_id
+    WHERE w.project_id=@projectId AND w.state IN ('running','paused','done')
+      AND EXISTS (SELECT 1 FROM workflow_progress sibling WHERE sibling.workflow_id=w.id
+        AND sibling.step_index=p.step_index AND sibling.card_id<>p.card_id)
+    ORDER BY p.rowid`).all({ projectId }) as (WorkflowStepCard & { workflowId: string })[];
+
+  const steps = new Map<string, WorkflowStepCard[]>();
+  for (const { workflowId, cardId, sessionId, state, adoptedAt } of rows) {
+    const current = steps.get(workflowId) ?? [];
+    current.push({ cardId, state, sessionId, ...(adoptedAt && { adoptedAt }) });
+    steps.set(workflowId, current);
+  }
+  for (const flow of relevant) {
+    const ids = new Set(flow.cardIds);
+    const cards = steps.get(flow.id)?.filter(item => item.adoptedAt || ids.has(item.cardId));
+    if (!cards || cards.length < 2 || new Set(cards.map(row => row.cardId)).size !== cards.length) continue;
+    if (cards.filter(item => ids.has(item.cardId)).length === ids.size) flow.stepCards = cards;
+  }
+}
 
 interface Row {
   step_index: number;

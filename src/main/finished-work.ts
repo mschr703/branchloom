@@ -31,7 +31,7 @@ export interface FinishedWork {
   head: string;
   /** Also contains work that is not committed yet. */
   open: boolean;
-  /** Work of others is in the same folder and cannot be told apart. */
+  /** The visible changes cannot safely be attributed to this card alone. */
   mixed: boolean;
   /** Earlier runs of this card are left out, because others worked in between or their start is unknown. */
   earlier: boolean;
@@ -41,19 +41,35 @@ export interface FinishedWork {
 }
 
 type RunRow = { id: string; card: string; worktree: string | null; launch: string | null; dirty: number | null;
-  head: string | null; rest: number | null; mixed: number | null };
+  launchScope: string | null; resultScope: string | null; resultHead: string | null; preexisting: number | null;
+  capture: string | null; head: string | null; rest: number | null; mixed: number | null };
 interface Range { scope: FinishedWork['scope']; cwd: string; base: string | null; end: string | null; mixed: boolean; runs: number;
   /** Start of the first run in a folder of its own. */
   first?: string | null }
 
 const runs = `SELECT s.id, s.card_id card, s.worktree_path worktree, e.git_head launch, e.git_dirty dirty, COALESCE(${RUN_SAVE}, g.git_head) head,
-    g.git_dirty AND ${RUN_SAVE} IS NULL rest, l.mixed
+    e.git_scope launchScope, g.git_scope resultScope, g.git_head resultHead, g.preexisting_changes preexisting,
+    f.git_capture_state capture, g.git_dirty AND ${RUN_SAVE} IS NULL rest, l.mixed
   FROM sessions s LEFT JOIN session_run_evidence e ON e.session_id = s.id
-  LEFT JOIN session_run_git_result g ON g.session_id = s.id LEFT JOIN session_run_git_lines l ON l.session_id = s.id`;
+  LEFT JOIN session_run_git_result g ON g.session_id = s.id LEFT JOIN session_run_git_lines l ON l.session_id = s.id
+  LEFT JOIN session_finalizations f ON f.session_id = s.id`;
+
+/** Git can still show a useful diff after a failed scan. That does not establish who made it.
+ * Older launches can have both Git receipts without a separate finalization record. */
+function uncertainRun(row: RunRow, scope: FinishedWork['scope'], previous?: RunRow): boolean {
+  // A clean finish followed by new files or a different commit leaves a gap.
+  // Keep the diff visible, but do not assume the previous agent made those edits.
+  if (previous && (previous.head !== row.launch || (previous.rest === 0 && row.dirty === 1))) return true;
+  return row.launchScope !== scope || row.resultScope !== scope ||
+    !row.launch || !COMMIT.test(row.launch) || !row.resultHead || !COMMIT.test(row.resultHead) ||
+    (row.dirty !== 0 && row.dirty !== 1) || row.preexisting !== row.dirty ||
+    (row.capture !== null && row.capture !== 'captured') || row.mixed === 1;
+}
 
 /** The shared folder holds the work of many cards. Only the last runs in a row belong to this card alone. */
 function projectRange(store: StudioStore, cardId: string, projectId: string): Range | null {
-  const all = store.db.prepare(`${runs} WHERE s.project_id = ? AND s.worktree_path IS NULL ORDER BY s.rowid DESC`).all(projectId) as RunRow[];
+  const all = store.db.prepare(`${runs} WHERE s.project_id = ? AND s.worktree_path IS NULL
+    AND NOT EXISTS (SELECT 1 FROM local_unstarted_sessions u WHERE u.session_id = s.id) ORDER BY s.rowid DESC`).all(projectId) as RunRow[];
   const from = all.findIndex(row => row.card === cardId);
   const after = all.slice(from).findIndex(row => row.card !== cardId);
   const own = after < 0 ? all.slice(from) : all.slice(from, from + after);
@@ -65,21 +81,33 @@ function projectRange(store: StudioStore, cardId: string, projectId: string): Ra
   const others = from > 0;
   if (others && !last.head) return null;
   return { scope: 'project', cwd: store.project(projectId).path, base: first.launch, end: others ? last.head : null,
-    mixed: first.dirty === 1 || known.some(row => row.dirty === null || row.mixed === 1) || (others && last.rest === 1), runs: known.length };
+    mixed: first.dirty === 1 || known.some((row, i) => uncertainRun(row, 'project', known[i + 1])) || (others && last.rest === 1), runs: known.length };
 }
 
 const folderRuns = (store: StudioStore, cardId: string, worktree: string | null) => worktree
-  ? store.db.prepare(`${runs} WHERE s.card_id = ? AND s.worktree_path = ? ORDER BY s.rowid`).all(cardId, worktree) as RunRow[] : [];
+  ? store.db.prepare(`${runs} WHERE s.card_id = ? AND s.worktree_path = ?
+      AND NOT EXISTS (SELECT 1 FROM local_unstarted_sessions u WHERE u.session_id = s.id) ORDER BY s.rowid`).all(cardId, worktree) as RunRow[] : [];
 
 /** A folder of its own counts from the point where its branch left the base branch. */
 function folderRange(store: StudioStore, cardId: string, projectId: string, own: RunRow[]): Range | null {
-  const first = own.find(row => row.launch)?.launch ?? null;
+  // A fresh start on a known clean commit cuts off an unverified stretch.
+  // Never bring the older changes back into that run's diff or fingerprint.
+  let start = 0, mixed = false;
+  for (const [i, row] of own.entries()) {
+    if (uncertainRun(row, 'card-worktree', own[i - 1]) || (i === 0 && row.dirty === 1)) mixed = true;
+    if (mixed && row.dirty === 0 && !uncertainRun(row, 'card-worktree')) {
+      start = i;
+      mixed = false;
+    }
+  }
+  const segment = own.slice(start);
+  const first = segment.find(row => row.launch)?.launch ?? null;
   const path = verifiedCardWorktreePath(store, { projectId, cardId });
-  if (path) return { scope: 'card-worktree', cwd: path, base: null, end: null, mixed: false, runs: own.length, first };
+  if (path) return { scope: 'card-worktree', cwd: path, base: start ? first : null, end: null, mixed, runs: segment.length, first };
   // The folder is gone after a clean take-over. Its commits are still in the repository.
-  const last = [...own].reverse().find(row => row.head);
+  const last = [...segment].reverse().find(row => row.head);
   return first && last?.head && last.rest === 0
-    ? { scope: 'card-worktree', cwd: store.project(projectId).path, base: first, end: last.head, mixed: false, runs: own.length, first } : null;
+    ? { scope: 'card-worktree', cwd: store.project(projectId).path, base: first, end: last.head, mixed, runs: segment.length, first } : null;
 }
 
 type Git = (cwd: string, ...args: string[]) => Promise<string>;
@@ -164,11 +192,13 @@ export async function finishedRunWork(store: StudioStore, sessionId: string): Pr
 export async function finishedWork(store: StudioStore, cardId: string, deadlineMs = DEADLINE_MS): Promise<FinishedWork | { missing: MissingWork }> {
   const card = store.card(cardId);
   if (cardSessionOccupied(store.db, cardId)) return { missing: 'running' };
-  const latest = store.latestSession(cardId);
+  const latest = store.db.prepare(`SELECT worktree_path worktreePath, COUNT(*) OVER () total FROM sessions s
+    WHERE s.card_id = ? AND NOT EXISTS (SELECT 1 FROM local_unstarted_sessions u WHERE u.session_id = s.id)
+    ORDER BY s.rowid DESC LIMIT 1`).get(cardId) as { worktreePath: string | null; total: number } | undefined;
   if (!latest && !store.cardWorktree(cardId)) return { missing: 'no-run' };
   const own = latest?.worktreePath === null ? null : folderRuns(store, cardId, latest?.worktreePath ?? null);
   const shared = own ? null : projectRange(store, cardId, card.projectId);
-  const { total } = store.db.prepare('SELECT COUNT(*) total FROM sessions WHERE card_id = ?').get(cardId) as { total: number };
+  const total = latest?.total ?? 0;
   const signal = AbortSignal.timeout(deadlineMs), read = gitReader(signal);
   try {
     const project = store.project(card.projectId);
@@ -193,7 +223,7 @@ export async function finishedWork(store: StudioStore, cardId: string, deadlineM
       if (own && base === range.first) mixed ||= (await read(root, 'rev-list', '--count', '--min-parents=2', `${base}..${head}`, '--')).trim() !== '0';
     }
     return await changeOf(read, { cardId, scope: range.scope, root, prefix, base, now, end: range.end, mixed, earlier: range.runs < total,
-      ...(own && { unsaved: beforeSaves(store.db, head), known: savedContents(store.db, head) }) }, signal);
+      ...(own && { unsaved: beforeSaves(store.db, head, range.base ?? undefined), known: savedContents(store.db, head) }) }, signal);
   } catch { return { missing: 'unreadable' }; }
 }
 

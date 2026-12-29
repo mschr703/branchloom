@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { CARD_PRIORITIES } from '../shared/card-metadata';
 import { TASK_BATCH_LIMIT, TASK_MESSAGE_LIMIT, TASK_SOURCE_LIMIT, TASK_RESULT_LIMIT, TASK_TEST_LIMIT,
-  planDepths, taskRoles, type TaskRequest } from '../shared/idea-task-plan';
+  planDepths, taskRoles, type PlanDepth, type TaskRequest } from '../shared/idea-task-plan';
 import type { PlanningCard, PlanningProfile, PlanningScope } from '../shared/project-planning';
 import { STARTER_TITLE } from '../shared/starter-pack';
 import type { AgentPreset } from '../shared/types';
@@ -14,15 +14,36 @@ const object = (properties: Record<string, unknown>) => ({
 });
 const text = (maxLength: number) => ({ type: 'string', maxLength });
 const list = { type: 'array', maxItems: 16, items: text(240) };
-const schema = object({
+const outline = {
   stage: text(160), next: list, gaps: list, assumptions: list,
   concept: text(TASK_RESULT_LIMIT), question: text(TASK_RESULT_LIMIT),
-  tasks: { type: 'array', maxItems: TASK_BATCH_LIMIT, items: object({
-    key: text(40), title: text(STARTER_TITLE), result: text(TASK_RESULT_LIMIT), test: text(TASK_TEST_LIMIT),
-    priority: { type: 'string', enum: CARD_PRIORITIES.map(p => p.value) }, role: { type: 'string', enum: taskRoles },
-    after: { type: 'array', maxItems: 8, items: text(40) }, later: { type: 'boolean' },
-  }) },
-});
+};
+const cards = { type: 'array', maxItems: TASK_BATCH_LIMIT, items: object({
+  key: text(40), title: text(STARTER_TITLE), result: text(TASK_RESULT_LIMIT), test: text(TASK_TEST_LIMIT),
+  priority: { type: 'string', enum: CARD_PRIORITIES.map(p => p.value) }, role: { type: 'string', enum: taskRoles },
+  after: { type: 'array', maxItems: 8, items: text(40) }, later: { type: 'boolean' },
+}) };
+const schema = object({ ...outline, tasks: cards });
+const maxGroups = 16;
+const grouped = object({ ...outline, groups: {
+  type: 'array', maxItems: maxGroups, items: object({ name: text(100), cards }),
+} });
+
+/** Ask for distinct deliverables in one model call. Groups only structure generation.
+ * The editor always receives the same checked task graph and one bound for the whole stage. */
+function groupedDraft(value: unknown) {
+  const { groups, ...plan } = (value ?? {}) as Record<string, unknown>;
+  if ('tasks' in plan || !Array.isArray(groups) || groups.length > maxGroups) throw Error('Invalid task groups.');
+  const tasks: unknown[] = [];
+  for (const group of groups) {
+    if (typeof group?.name !== 'string' || group.name.length > 100 || !group.name.trim() ||
+        /[\x00-\x1f\x7f]/.test(group.name) || withheldCardDescription(group.name) ||
+        !Array.isArray(group.cards) || !group.cards.length || tasks.length + group.cards.length > TASK_BATCH_LIMIT)
+      throw Error('Invalid task group.');
+    tasks.push(...group.cards);
+  }
+  return checkedPlanningDraft({ ...plan, tasks });
+}
 
 /** Bind even a one-off manager to this exact account and profile, without exposing its command to the UI. */
 export function taskRecipient(scope: PlanningScope, agent: AgentPreset, profile?: PlanningProfile) {
@@ -68,13 +89,20 @@ const scopeGuidance = {
   quick: 'Quick start: detail only the smallest demonstrable interaction. Defer the remaining requested outcomes in next.',
   balanced: 'Balanced: outline the whole journey, then detail one coherent first milestone with every independently testable result. Cover the rest in next. If this is already a single coherent feature, detail it fully.',
   full: [
-    'Full: cover all explicit outcomes and their integration checks in detail. Start from the requested experience and work back to the deliverable pieces. Keep genuinely small requests small.',
-    'One builder should be able to implement a card while another works on a sibling. If the result has several independently breakable behaviors, split them. Put the shared behavior once, ahead of the branches. Give tasks only their direct prerequisites, not every earlier task.',
-    'For interactive work inspect the entry state, visible components, actions, rules, feedback, completion, leaving and returning. Separate these when each makes a meaningful observable difference. Cover repeat use and interruptions where state can leak. Do not make a card for every button or a duplicate test of an earlier result.',
-    'For a world or simulation separate the usable setting, viewpoint, visual layers, motion over time, transitions and continuity where relevant. Break each requested activity into the interactions that make it playable, including different outcomes. Keep proposed specifics in assumptions and make them easy to swap.',
-    'Do a final pass from the point of view of someone starting fresh. If a test uses a missing interaction, environment or other building block, add that result before its consumer. Include cross-feature transitions where features stay active together. Keep the tests reproducible and short. Continue excess work as named stages in next.',
-    'Group dependent behavior by real features. If two requested activities share a common entrance or the same control, give the entrance a single home, then deliver each activity separately. Each main path should reach a playable or usable outcome within the proposed plan.',
-    'Read the agreed scope as acceptance tests. Avoid generic implementation advice, invitations to plan later and duplicate review cards. Include concrete work for implied prerequisites in the tests. For any unfinished path name the exact remaining stage in next and any uncovered outcomes in gaps.',
+    'Full: deliver the whole requested experience at implementation depth. A first working demo is an early checkpoint. Plan everything necessary to make the rest work as well. Keep a single small request small.',
+    'Map each requested capability and its collaborators. Treat a whole feature, screen, activity or environment as a group, not a single card. Output its independently testable deliverables, not a summary card alongside them.',
+    'Separate results someone could demonstrate at different times. Identify the tangible assets and their placement, what a user sees or controls, the actual behavior or state transitions, and how the outcome is communicated. Reuse shared pieces. Only include parts relevant to this goal.',
+    'Example of sizing: a booking app can show a free slot before it can hold it. Handling two people trying for that slot is another result. Do not copy this example into unrelated work.',
+    'For each interactive activity trace entry, input, reaction from the other side, rule evaluation, visible outcome and reuse. Ask whether each can work while the others are broken. Split independently breakable behaviors that can be built and verified separately. Apply this to every activity without repeating shared interactions. Verify switching between activities explicitly.',
+    'For a simulation or visual experience plan the navigable setting, distinct visible elements, material and lighting goals, viewpoint, relative motion of the layers, and transitions or continuity over time where requested. Replace vague aesthetic adjectives with observable results. Keep assumptions about the content visible.',
+    'Think in distinct experiences and assets a user could inspect side by side or one at a time. If several rooms, screens, environments, characters or tools need different creative choices and can be improved separately, give each its own verifiable result, not a list on one card. Keep identical repetitions and cosmetic variants together. Verify the transition between distinct states and what persists across the transition.',
+    'Where a second actor is involved, name the specific response available before using it. One feature must not require a later one in its test.',
+    'Split material changes that can be built and verified separately. Combine shared outcomes once. No filler, repeated acceptance checks or extra features.',
+    'Walk each test as a first-time user with only that change and its predecessors. Avoid hidden values, lucky outcomes or controls added later. Show observable input and output, cancellation, re-entry and state reset where relevant.',
+    'Preserve visibility and control when features are used together. Reserve urgency for real blockers.',
+    'For a multi-step test with another actor, verify every move against the agreed rules. Prefer a directly checkable example state and one action, not an unverified string of moves. Include a way to reach any special test setup as part of the task.',
+    'Write compact results and short tests. Name overflow in next, unanswered constraints in gaps. When the only possible response is a question, return no groups.',
+    `Organize the work into named capability groups in delivery order. Keep the end-to-end entry separate from later, more specific improvements. Each group consists of its implementation cards. Do not output an umbrella card or a separate review phase. Keys are unique across all groups, and after can refer to any preceding card, including a card in another group. At most ${TASK_BATCH_LIMIT} cards in total over all groups. No mandatory minimum.`,
   ].join(' '),
 };
 
@@ -95,7 +123,9 @@ export function taskPrompt({ text, message, plan, depth = 'balanced' }: Extract<
     JSON.stringify({ text, draft, message })].join('\n');
 }
 
-export function draftTasks(run: PlannerRunner, signal: AbortSignal, prompt: string, agent: AgentPreset, profile?: PlanningProfile) {
-  return run(profile ? { ...agent, model: profile.model } : agent, signal, schema, prompt,
-    checkedPlanningDraft, undefined, undefined, profile ? profile.effort : 'low', 180_000, undefined, 'task-plan');
+export function draftTasks(run: PlannerRunner, signal: AbortSignal, prompt: string, agent: AgentPreset,
+  profile?: PlanningProfile, depth: PlanDepth = 'balanced') {
+  const full = depth === 'full';
+  return run(profile ? { ...agent, model: profile.model } : agent, signal, full ? grouped : schema, prompt,
+    full ? groupedDraft : checkedPlanningDraft, undefined, undefined, profile ? profile.effort : 'low', 180_000, undefined, 'task-plan');
 }

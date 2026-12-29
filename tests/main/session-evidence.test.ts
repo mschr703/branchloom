@@ -217,6 +217,10 @@ describe('per-session launch and QA evidence', () => {
       expect(captureRunGit(root, 'card-worktree')).toMatchObject({ head: launch.head, dirty: null });
       expect(await recordSessionGitResult(store, session.id, root)).toBe(false);
       expect(git('ls-files', '-v')).toMatch(/^[Sh] tracked\.txt$/);
+      writeFileSync(join(root, 'visible.txt'), 'unrelated change');
+      expect(git('status', '--porcelain')).toBe('?? visible.txt');
+      expect(captureRunGit(root, 'card-worktree')).toMatchObject({ head: launch.head, dirty: null });
+      expect(await recordSessionGitResult(store, session.id, root)).toBe(false);
     } finally { store.close(); }
   }, 30_000);
 

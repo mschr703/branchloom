@@ -74,8 +74,22 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
       chip.click();
       await wait(() => !document.querySelector('.project-agent-picker'), 'closed agent choice');
     };
-    // Planning with the team manager stands first. The free conversation opens on request.
-    (await wait(() => document.querySelector('.ideas-conversation .brainstorm-toggle[aria-expanded="false"]'), 'free conversation')).click();
+    // The intake opens on planning. Reach free discussion by its visible
+    // disclosure and exercise a full close / reopen before testing setup.
+    const talk = await wait(() => document.querySelector('.ideas-side button.brainstorm-toggle'), 'free discussion control');
+    if (!(talk instanceof HTMLButtonElement) || talk.disabled || !talk.textContent.trim() || !talk.getClientRects().length)
+      throw new Error('Free discussion cannot be reached from the planning screen.');
+    const panel = document.getElementById(talk.getAttribute('aria-controls') || '');
+    if (!panel || !panel.hidden || talk.getAttribute('aria-expanded') !== 'false')
+      throw new Error('The discussion toggle does not describe the initial state.');
+    for (const expanded of [true, false, true]) {
+      talk.focus();
+      talk.click();
+      await wait(() => talk.getAttribute('aria-expanded') === String(expanded) &&
+        panel.hidden === !expanded && (expanded
+          ? panel.querySelector('.ideas-ask textarea')?.getClientRects().length
+          : panel.getClientRects().length === 0), 'discussion can be shown and hidden');
+    }
     await verifySetup(false);
     const firstNote = [...document.querySelectorAll('.ideas-note')]
       .find((item) => item.textContent?.includes('Review the first screen'));

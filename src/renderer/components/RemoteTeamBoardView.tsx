@@ -815,6 +815,10 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
   const create = useRef<TeamCardCreateHandle>(null);
   const [createReady, setCreateReady] = useState(false);
   const editable = Boolean(board && ownMemberId && rights && !rights.archived && !error);
+  const canAskForAgents = rights?.canStartAgent === false && rights.canEditDraft && !offline && !workerBusy &&
+    board?.projectPauseState === 'active' && members?.some(member => member.id === ownMemberId &&
+      member.projectAccess === 'edit' && member.canEditDraft && member.canStartAgent === false &&
+      (member.role === 'developer' || member.role === 'editor'));
   const visibleAreas = editable && ownMemberId && areasForMember(areas, { workspaceId, projectId, memberId: ownMemberId });
   useAreaExpiry(visibleAreas || undefined);
   const reviews = useBoardReviewData(editable && ownMemberId ?
@@ -1267,17 +1271,15 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
               memberId={ownMemberId} cardId={selected.id} groupId={selected.coordination.id} profile={profile}
               hasCheckout={Boolean(checkoutPath)} offline={offline} disabled={reads || board.projectPauseState !== 'active'}
               onOpenCard={switchDetail} />}
-            {rights.canStartAgent === false && rights.canEditDraft && !offline && !workerBusy && board.projectPauseState === 'active' &&
-              members?.some(member => member.id === ownMemberId && member.projectAccess === 'edit' && member.canEditDraft &&
-                member.canStartAgent === false && (member.role === 'developer' || member.role === 'editor')) &&
-              <AskForAgents scope={{ workspaceId, projectId }} memberId={ownMemberId!} ownerName={members.find(member => member.role === 'owner')?.displayName}
-                request={members.find(member => member.id === ownMemberId)?.agentRequest} />}
+            {canAskForAgents &&
+              <AskForAgents scope={{ workspaceId, projectId }} memberId={ownMemberId!} ownerName={members?.find(member => member.role === 'owner')?.displayName}
+                request={members?.find(member => member.id === ownMemberId)?.agentRequest} />}
             {!rights.canStartAgent && canRequestStop && ownMemberId && selected.coordination &&
               selected.runGate?.dependencies.length === 1 && <TeamFollowStart
                 key={`follow:${ownMemberId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
                 card={selected} cards={board.cards} offline={offline} canStartAgent={false} hasCheckout={false}
                 paused={board.projectPauseState !== 'active'} modelOverride="" />}
-            {!rights.canStartAgent && !rights.archived && !offline && !selected.completedAt && !selected.memberRun && !selected.runningSince &&
+            {!rights.canStartAgent && !canAskForAgents && !rights.archived && !offline && !selected.completedAt && !selected.memberRun && !selected.runningSince &&
               <p className="field-help">{targetText('Auf dieser Karte darfst du keinen Agenten starten. Bitte frag die Projektleitung.')}</p>}
             {rights.canStartAgent ? <section className="remote-member-worker" aria-label={t('ownAgent')}>
               <TeamStartArea key={'start:' + selected.id} working={workerBusy || isActive(visibleMemberRun)} folded={startsAfresh} asked={runJump?.card === selected.id && runJump.start ? runJump : cameToStart?.card === selected.id ? cameToStart : null}

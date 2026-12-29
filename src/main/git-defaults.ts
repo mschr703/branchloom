@@ -21,14 +21,20 @@ export function git(cwd: string, ...args: string[]): string {
 export interface Repository { id: string; root: string; commonDir: string }
 
 /** The same for every project folder and card folder of one repository, but not for a replacement at the same place. */
-export function repositoryOf(path: string): Repository {
+export function findRepository(path: string): Repository | null {
   let root: string, commonDir: string;
   try {
     [root, commonDir] = git(path, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir').split('\n').map(line => realpathSync.native(line.trim())) as [string, string];
-  } catch { throw new Error('Git-Vorgaben brauchen einen Projektordner in einem Git-Repository.'); }
+  } catch { return null; }
   const key = process.platform === 'win32' ? commonDir.toLowerCase() : commonDir;
   const { ino, birthtimeNs } = statSync(commonDir, { bigint: true });
   return { root, commonDir, id: createHash('sha256').update(JSON.stringify([key, String(ino), String(birthtimeNs)])).digest('hex') };
+}
+
+export function repositoryOf(path: string): Repository {
+  const repository = findRepository(path);
+  if (!repository) throw new Error('Git-Vorgaben brauchen einen Projektordner in einem Git-Repository.');
+  return repository;
 }
 
 export function readSetting(store: StudioStore, key: string): unknown {

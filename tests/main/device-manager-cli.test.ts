@@ -338,6 +338,43 @@ describe('with approved descriptions', () => {
 });
 
 describe('device manager response boundary', () => {
+  it('plans several capabilities in one call and validates edges over the combined stage', async () => {
+    const plan = draftTasks(runIsolatedTextReview, input.signal, 'Test', input.agent, undefined, 'full');
+    const [, , { cwd }] = fake.start.mock.calls[0]!;
+    expect(JSON.parse(readFileSync(join(cwd, 'schema.json'), 'utf8'))).toMatchObject({
+      properties: { groups: { maxItems: 16, items: { properties: {
+        cards: { maxItems: TASK_BATCH_LIMIT, items: { properties: { after: { maxItems: 8 } } } },
+      } } } },
+    });
+    const first = { key: 'one', title: 'Preview an image', result: 'A preview appears.', test: 'Choose an image and see it.',
+      role: 'code', after: [], priority: 'high', later: false };
+    const next = { ...first, key: 'two', title: 'Print the image', after: ['one'] };
+    const base = { concept: 'Museum', question: '', stage: 'Show', next: [], assumptions: [], gaps: [] };
+    fake.data(start + message(JSON.stringify({ ...base, groups: [
+      { name: 'Preview', cards: [first] }, { name: 'Printing', cards: [next] },
+    ] })) + end);
+    fake.exit({ exitCode: 0 });
+    await expect(plan).resolves.toEqual({ ...base, tasks: [first, next] });
+    expect(fake.start).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['count', 'key', 'edge', 'empty', 'mixed', 'unsafe'] as const)('rejects invalid full-plan groups (%s)', async mode => {
+    const plan = draftTasks(runIsolatedTextReview, input.signal, 'Test', input.agent, undefined, 'full');
+    const card = (i: number) => ({ key: 'k' + i, title: 'Image ' + i, result: 'Review the print',
+      test: 'Choose the image and see its preview.', role: 'code', after: [] as string[], priority: 'medium', later: false });
+    const last = card(0);
+    if (mode === 'key') last.key = 'k1';
+    if (mode === 'edge') last.after = ['gone'];
+    if (mode === 'unsafe') last.result = ['-----BEGIN', 'PRIVATE', 'KEY-----'].join(' ');
+    const many = Array.from({ length: mode === 'count' ? TASK_BATCH_LIMIT : 1 }, (_, i) => card(i + 1));
+    const reply = { concept: 'Museum', question: '', stage: 'Show', next: [], assumptions: [], gaps: [],
+      ...(mode === 'mixed' && { tasks: [last] }),
+      groups: [{ name: 'Preview', cards: many }, { name: 'Printing', cards: mode === 'empty' ? [] : [last] }] };
+    fake.data(start + message(JSON.stringify(reply)) + end);
+    fake.exit({ exitCode: 0 });
+    await expect(plan).rejects.toThrow();
+  });
+
   it('accepts a full multilingual task-plan reply without widening ordinary messages or diagnostics', async () => {
     const draft = { concept: 'Museum', question: '', stage: 'Exhibition', next: [], assumptions: [], gaps: [],
       tasks: Array.from({ length: TASK_BATCH_LIMIT }, (_, i) => ({

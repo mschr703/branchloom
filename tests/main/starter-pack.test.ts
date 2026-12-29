@@ -6,7 +6,10 @@ import Database from 'better-sqlite3';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { protectLocalProfile, recoverLocalCopy } from '../../src/main/local-profile-backup';
 import { cardCriteria } from '../../src/main/card-acceptance';
+import { localCardReferences } from '../../src/main/card-reference';
+import type { ReferenceRequest } from '../../src/shared/card-reference';
 import { ProjectPlanningService } from '../../src/main/project-planning-service';
+import { taskSections } from '../../src/main/idea-task-sections';
 import { checkedTaskPlan, taskLayers, type TaskNode } from '../../src/shared/idea-task-plan';
 import { cardRunGate } from '../../src/main/parallel-runs';
 import { removeFolder } from '../../src/main/remove-folder';
@@ -61,6 +64,138 @@ async function cloud(send = (url: string, init?: RequestInit) => fetch(url, init
     pack: () => new StarterPack({ store: own.store, remote, boardChanged: () => undefined }), create: { ...scope, action: 'create', columnId, cards, ordered: true } as Extract<StarterCardsCall, { action: 'create' }>,
     before: (title: string) => teamRunGate(store, projectId, board().find(card => card.title === title)!.id, true).dependencies.map(({ prerequisiteCardId }) => store.card(prerequisiteCardId).title).sort() };
 }
+
+async function teamPlanHandoff() {
+  const f = await cloud(), planId = randomUUID();
+  const scope = { projectId: f.projectId, ...f.scope.team };
+  const { digest } = await f.remote.projectPlanning(scope, { action: 'read', source: 'ideas', whole: true });
+  const result = await f.pack().submit({ ...f.create, plan: { id: planId, digest, confirmed: true } });
+  const board = await f.remote.board(scope);
+  const links = result.cards.map(({ cardId }) => ({
+    taskId: randomUUID(), cardId, revision: board.cards.find(item => item.id === cardId)!.revision,
+  }));
+  expect(links).toHaveLength(3);
+  const tasks = cards.map((card, index) => ({
+    id: links[index]!.taskId, title: card.title, description: '',
+    after: (card.after ?? []).map(key => links[cards.findIndex(target => target.key === key)]!.taskId),
+    steps: [{ columnId: f.columnId, role: null, requireApproval: true, instruction: '' }],
+  }));
+  const operation = { action: 'save' as const, confirmed: true as const, mutationId: planId,
+    plan: { name: 'Artikelkatalog', tasks }, previous: null };
+  return { ...f, scope, planId, boardCards: board.cards, links,
+    save: { ...scope, operation, fromTaskPlan: links },
+    read: { projectId: f.projectId, team: f.scope.team, action: 'read' as const } };
+}
+
+it('restores a team template with the original cards and revisions before a separate application', async () => {
+  const f = await teamPlanHandoff();
+  const { planId, links, save, scope } = f;
+  expect(f.boardCards.every(card => card.workflowBound === false)).toBe(true);
+  expect(f.boardCards.find(item => item.id === links[0]!.cardId)!.runGate).toBeUndefined();
+  expect(f.boardCards.find(item => item.id === links[2]!.cardId)!.runGate?.dependencies).toHaveLength(2);
+  const sent = vi.spyOn(f.remote, 'teamWorkflowPlans');
+  const template = await f.pack().teamWorkflowPlans(save);
+  expect(sent).toHaveBeenCalledExactlyOnceWith({ ...scope, operation: save.operation });
+  expect(template.selected?.active).toBe(false);
+  expect(f.titles()).toEqual(cards.map(card => card.title));
+  expect(f.store.snapshot(f.projectId).sessions).toHaveLength(0);
+  const source = { id: template.selected!.id, revision: template.selected!.revision };
+  f.own.reopen();
+  const saved = await f.pack().taskTransfer(f.read);
+  expect(saved).toEqual({ state: 'complete', planId, cardIds: links.map(item => item.cardId),
+    teamDraft: { source, links } });
+  const metadata = JSON.stringify(f.own.store.db.prepare('SELECT * FROM task_plan_team_drafts').all());
+  expect(metadata).not.toContain('Artikelkatalog');
+  expect(metadata).not.toContain(cards[0]!.title);
+  f.switchMember(randomUUID());
+  await expect(f.pack().taskTransfer(f.read)).rejects.toThrow();
+  f.switchMember();
+  const bindings = links.map(({ cardId, revision }) => ({ cardId, revision }));
+  const application = await f.pack().teamWorkflowPlans({ ...scope, operation: {
+    action: 'apply', confirmed: true, mutationId: randomUUID(), source, bindings, columnId: f.columnId } });
+  expect(application.selected?.active).toBe(true);
+  expect(application.selected?.cards.map(item => item.cardId)).toEqual(bindings.map(item => item.cardId));
+  expect(f.before(cards[2]!.title)).toEqual(cards.slice(0, 2).map(card => card.title).sort());
+  expect(f.titles()).toEqual(cards.map(card => card.title));
+  expect(f.store.snapshot(f.projectId).sessions).toHaveLength(0);
+  await f.pack().taskTransfer({ ...f.read, action: 'acknowledge', planId });
+  expect(await f.pack().taskTransfer(f.read)).toBeNull();
+  expect(f.own.store.db.prepare('SELECT * FROM task_plan_team_drafts').all()).toEqual([]);
+  await expect(f.pack().teamWorkflowPlans(save)).rejects.toThrow();
+});
+
+it('limits team handoff saves to selected current cards with a confirmed receipt', async () => {
+  const { pack, save, remote, links, own, scope, store } = await teamPlanHandoff();
+  const sent = vi.spyOn(remote, 'teamWorkflowPlans');
+  for (const change of [
+    { operation: { ...save.operation, mutationId: randomUUID() } },
+    { operation: { ...save.operation, previous: { id: randomUUID(), revision: 1 } } },
+    { fromTaskPlan: [] },
+    { fromTaskPlan: [links[0]!, links[0]!] },
+    { fromTaskPlan: [{ ...links[1]!, cardId: randomUUID() }] },
+    { fromTaskPlan: [{ ...links[1]!, revision: links[1]!.revision + 1 }] },
+    { fromTaskPlan: [{ ...links[1]!, taskId: randomUUID() }] },
+    { expectedMemberId: randomUUID() },
+    { projectId: randomUUID() },
+  ]) await expect(pack().teamWorkflowPlans({ ...save, ...change })).rejects.toThrow();
+  store.db.prepare('UPDATE cards SET content_revision = content_revision + 1 WHERE id = ?').run(links[0]!.cardId);
+  await expect(pack().teamWorkflowPlans(save)).rejects.toThrow();
+  expect(sent).not.toHaveBeenCalled();
+  expect(own.store.db.prepare('SELECT * FROM task_plan_team_drafts').all()).toEqual([]);
+  expect(store.snapshot(scope.projectId).sessions).toHaveLength(0);
+});
+
+it('retains identifiers after a lost team save and reuses the mutation after the device restarts', async () => {
+  const f = await teamPlanHandoff();
+  let first = true;
+  f.via(async (path, response) => {
+    if (path.endsWith('/workflow-plans') && first) { first = false; throw Error('reply lost'); }
+    return response;
+  });
+  await expect(f.pack().teamWorkflowPlans(f.save)).rejects.toThrow();
+  f.own.reopen();
+  const receipt = await f.pack().taskTransfer(f.read);
+  expect(receipt).toMatchObject({ state: 'complete', teamDraft: { links: f.links } });
+  if (receipt?.state !== 'complete') throw Error();
+  expect(receipt.teamDraft?.source).toBeUndefined();
+  const retried = await f.pack().teamWorkflowPlans(f.save);
+  expect(retried.receipt?.repeated).toBe(true);
+  expect(retried.entries).toHaveLength(1);
+  expect(await f.pack().taskTransfer(f.read)).toMatchObject({ teamDraft: {
+    source: { id: retried.selected!.id, revision: 1 }, links: f.links } });
+  expect(f.titles()).toHaveLength(3);
+});
+
+it.each(['before', 'after'] as const)('rechecks card bindings after interruption %s the team saves', async phase => {
+  const f = await teamPlanHandoff(), send = f.remote.teamWorkflowPlans.bind(f.remote);
+  const sent = vi.spyOn(f.remote, 'teamWorkflowPlans').mockImplementationOnce(async input => {
+    if (phase === 'after') await send(input);
+    throw Error('interrupted');
+  });
+  await expect(f.pack().teamWorkflowPlans(f.save)).rejects.toThrow('interrupted');
+  f.own.reopen();
+  f.store.db.prepare('UPDATE cards SET content_revision = content_revision + 1 WHERE id = ?').run(f.links[0]!.cardId);
+  const links = f.links.map((item, i) => i ? item : { ...item, revision: item.revision + 1 });
+  const latest = { ...f.save, fromTaskPlan: links };
+  await expect(f.pack().teamWorkflowPlans(f.save)).rejects.toThrow();
+  await expect(f.pack().teamWorkflowPlans({ ...latest, fromTaskPlan: links.slice(1) })).rejects.toThrow();
+  const swapped = links.map((item, i) => i < 2 ? { ...item, taskId: links[1 - i]!.taskId } : item);
+  await expect(f.pack().teamWorkflowPlans({ ...latest, fromTaskPlan: swapped })).rejects.toThrow();
+  f.switchMember(randomUUID());
+  await expect(f.pack().teamWorkflowPlans(latest)).rejects.toThrow();
+  f.switchMember();
+  expect(sent).toHaveBeenCalledTimes(1);
+  expect(await f.pack().taskTransfer(f.read)).toMatchObject({ state: 'complete', teamDraft: { links: f.links } });
+  const result = await f.pack().teamWorkflowPlans(latest);
+  expect(result.receipt).toEqual({ mutationId: f.planId, repeated: phase === 'after' });
+  expect(result.entries).toHaveLength(1);
+  expect(sent.mock.calls[1]![0]).toEqual(sent.mock.calls[0]![0]);
+  f.own.reopen();
+  expect(await f.pack().taskTransfer(f.read)).toMatchObject({ teamDraft: {
+    links: phase === 'after' ? f.links : links, source: { id: result.selected!.id, revision: 1 } } });
+  expect(f.titles()).toHaveLength(3);
+  expect(f.store.snapshot(f.projectId).sessions).toHaveLength(0);
+});
 
 it('keeps the order when a card in the middle is left out', () => {
   expect(chosenCards(cards, key => key !== 'look').map(({ key, after }) => [key, after])).toEqual([['pages', []], ['home', ['pages']]]);
@@ -617,7 +752,162 @@ it('checks current team access before showing or resuming a transfer and never s
   expect(f.store.snapshot(projectId).sessions).toEqual([]);
 });
 
-it.each(['single', 'archived single', 'archived independent'] as const)(
+it.each([false, true])('links a new stage to the exact earlier cards and receipts only its children (team %s)', async shared => {
+  const team = shared ? await cloud() : undefined;
+  const device = team?.own ?? local(), pack = team?.pack ?? device.pack;
+  const scope = team?.scope ?? { projectId: device.project.id }, { projectId } = scope;
+  const create = { ...scope, action: 'create' as const, columnId: team?.columnId ?? device.columnId, ordered: true };
+  const query = { action: 'read', source: 'ideas', whole: true } as const;
+  const digest = async () => (team ? await team.remote.projectPlanning({ projectId, ...team.scope.team }, query)
+    : projectPlanningData(device.store, projectId, query)).digest;
+  const previous = { id: randomUUID(), confirmed: true as const, digest: await digest() };
+  const earlier = await pack().submit({ ...create, cards: cards.slice(0, 2), plan: previous });
+  const first = earlier.cards[0]!.cardId!, parent = earlier.cards[1]!.cardId!;
+  await pack().taskTransfer({ ...scope, action: 'acknowledge', planId: previous.id });
+  const existing = [{ cardId: parent, revision: 1 }], planId = randomUUID();
+  const next = [
+    { ...cards[0]!, title: 'Build navigation', existing },
+    { ...cards[1]!, title: 'Check the menu', existing },
+  ];
+  await expect(pack().cards({ ...create, cards: next })).rejects.toThrow(); // A template has no such confirmation.
+  const call = { ...create, cards: next, plan: { id: planId, confirmed: true as const, digest: await digest() } };
+  let links = 0;
+  team?.via(async (path, response) => {
+    if (response.ok && path.endsWith('/manager/order') && ++links === 1) throw Error('Lost');
+    return response;
+  });
+  const result = await pack().submit(call);
+  if (team) expect(result.unordered).toBe(true);
+  else expect(result.failure).toBeUndefined();
+  const resume = { ...scope, action: 'resume' as const, planId };
+  const cardIds = result.cards.map(card => card.cardId!);
+  expect(cardIds).toHaveLength(2);
+  device.reopen();
+  if (team) {
+    team.switchMember(randomUUID());
+    await expect(pack().taskTransfer(resume)).rejects.toThrow('Reload');
+    expect(links).toBe(1);
+    team.switchMember();
+    team.via(async (path, response) => path.endsWith('/project-planning')
+      ? Response.json({ ...await response.json(), canApply: false }) : response);
+    await expect(pack().taskTransfer(resume)).rejects.toThrow('Reload');
+    expect(links).toBe(1);
+    team.via(async (path, response) => { if (path.endsWith('/manager/order')) links++; return response; });
+  }
+  expect(await pack().taskTransfer(resume)).toEqual({ state: 'complete', planId, cardIds });
+  expect(await pack().submit(call)).toEqual({ cards: result.cards });
+  await expect(pack().cards({ ...call, cards: next.map(card => ({ ...card, existing: [] })) })).rejects.toThrow('Reload');
+  if (team) expect(links).toBe(3);
+  const store = team?.store ?? device.store;
+  const before = (id: string) => (team ? teamRunGate(store, projectId, id, true) : cardRunGate(store, id))
+    .dependencies.map(item => item.prerequisiteCardId).sort();
+  expect(before(parent)).toEqual([first]);
+  expect(before(cardIds[0]!)).toEqual([parent]);
+  expect(before(cardIds[1]!)).toEqual([parent, cardIds[0]!].sort());
+  expect(store.snapshot(projectId).cards).toHaveLength(4);
+  expect(store.snapshot(projectId).sessions).toEqual([]);
+});
+
+it('rejects invalid existing prerequisites before committing any local part of the plan', async () => {
+  const f = local(), projectId = f.project.id, columnId = f.columnId;
+  const parent = f.store.createCard({ projectId, columnId, title: 'Earlier' });
+  const path = join(f.project.path, 'other');
+  mkdirSync(path);
+  const other = f.store.createProject({ name: 'Other', path });
+  const foreign = f.store.createCard({ projectId: other.id, columnId: f.store.snapshot(other.id).columns[0]!.id, title: 'Earlier' });
+  const ref = { cardId: parent.id, revision: 0 };
+  const check = async (existing: NonNullable<StarterCard['existing']>) => {
+    const { digest } = projectPlanningData(f.store, projectId, { action: 'read', source: 'ideas', whole: true });
+    const result = await f.pack().submit({ projectId, columnId, action: 'create', ordered: true,
+      plan: { id: randomUUID(), confirmed: true, digest }, cards: [cards[0]!, { ...cards[1]!, existing }] });
+    expect(result).toEqual({ cards: [], notApplied: true });
+  };
+  await check([ref, ref]);
+  await check([{ cardId: foreign.id, revision: 0 }]);
+  await check([{ ...ref, revision: -1 }]);
+  await check([{ ...ref, revision: 0.5 }]);
+  await check([{ ...ref, cardId: 'pages' }]);
+  const eight = Array.from({ length: 8 }, (_, i) => ({
+    cardId: f.store.createCard({ projectId, columnId, title: 'Prior ' + i }).id, revision: 0,
+  }));
+  await check(eight); // Plus one new prerequisite.
+  const create = f.store.createCard.bind(f.store);
+  const write = vi.spyOn(f.store, 'createCard').mockImplementationOnce(create)
+    .mockImplementationOnce(() => { throw Error('Interrupted'); });
+  await check([ref]); // The first new card and its pending receipt must roll back with the second.
+  expect(write).toHaveBeenCalledTimes(2);
+  write.mockRestore();
+  f.store.updateCard({ id: parent.id, title: 'Revised' });
+  await check([ref]);
+  f.store.setCardArchived({ id: parent.id, archived: true });
+  const revision = f.store.db.prepare('SELECT content_revision FROM cards WHERE id=?').pluck().get(parent.id) as number;
+  await check([{ ...ref, revision }]);
+  expect(f.store.db.prepare('SELECT count(*) FROM cards WHERE project_id=?').pluck().get(projectId)).toBe(9);
+  expect(f.store.db.prepare('SELECT count(*) FROM task_plan_bindings').pluck().get()).toBe(0);
+  expect(f.boardChanged).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('rejects a newly marked reference without creating any cards and preserves completed receipts (team %s)', async shared => {
+  const team = shared ? await cloud() : undefined;
+  const device = team?.own ?? local(), store = team?.store ?? device.store, pack = team?.pack ?? device.pack;
+  const scope = team?.scope ?? { projectId: device.project.id }, { projectId } = scope;
+  const columnId = team?.columnId ?? device.columnId;
+  const id = store.createCard({ projectId, columnId, title: 'Earlier' }).id;
+  const query = { action: 'read', source: 'ideas', whole: true } as const;
+  const plan = async (title: string) => {
+    const { digest } = team ? await team.remote.projectPlanning({ projectId, ...team.scope.team }, query)
+      : projectPlanningData(store, projectId, query);
+    return { ...scope, columnId, action: 'create' as const, ordered: true,
+      plan: { id: randomUUID(), confirmed: true as const, digest },
+      cards: [{ ...cards[0]!, title, existing: [{ cardId: id, revision: 0 }] }] };
+  };
+  const first = await plan('Already linked'), sent = await pack().submit(first);
+  expect(sent.cards[0]?.cardId).toBeTruthy();
+  await pack().taskTransfer({ ...scope, action: 'acknowledge', planId: first.plan.id });
+  const next = await plan('Not yet linked');
+  if (team) {
+    // An older coordinator cannot attest to the current marker. An exact receipt
+    // remains readable, but the client must not add another link on that basis.
+    const unavailable = vi.spyOn(team.remote, 'cardReferences').mockResolvedValue(undefined);
+    expect((await pack().submit(first)).cards).toEqual(sent.cards);
+    expect(unavailable).not.toHaveBeenCalled();
+    expect(await pack().submit(next)).toEqual({ cards: [], notApplied: true });
+    expect(unavailable).toHaveBeenCalledOnce();
+    unavailable.mockRestore();
+  }
+  const references = (request: ReferenceRequest) => team ? team.remote.cardReferences({ projectId, ...team.scope.team }, request)
+    : localCardReferences(store, request);
+  const preview = await references({ projectId, action: 'preview', cardIds: [id] });
+  await references({ projectId, action: 'convert', confirmed: true, cards: [{ id, stamp: preview!.preview![0]!.stamp }] });
+  expect(store.db.prepare('SELECT content_revision FROM cards WHERE id=?').pluck().get(id)).toBe(0);
+  expect(await pack().submit(next)).toEqual({ cards: [], notApplied: true });
+  expect((await pack().submit(first)).cards).toEqual(sent.cards);
+  expect(store.snapshot(projectId).cards.map(c => c.title).sort()).toEqual(['Already linked', 'Earlier']);
+  expect(store.snapshot(projectId).sessions).toEqual([]);
+});
+
+it('checks the confirmed team revision before creation and again between new cards', async () => {
+  const f = await cloud(), projectId = f.projectId;
+  const { id } = f.store.createCard({ projectId, columnId: f.columnId, title: 'Earlier' });
+  f.store.updateCard({ id, title: 'New name' });
+  const { digest } = await f.remote.projectPlanning({ projectId, ...f.scope.team }, { action: 'read', source: 'ideas', whole: true });
+  const call = (revision: number) => ({ ...f.create, plan: { id: randomUUID(), confirmed: true as const, digest },
+    cards: [cards[0]!, { ...cards[1]!, existing: [{ cardId: id, revision }] }] });
+  const write = vi.spyOn(f.remote, 'createCard');
+  expect(await f.pack().submit(call(0))).toEqual({ cards: [], notApplied: true });
+  expect(write).not.toHaveBeenCalled();
+  f.via(async (path, response) => {
+    if (response.ok && path.endsWith('/cards')) f.store.updateCard({ id, title: 'Updated during transfer' });
+    return response;
+  });
+  const result = await f.pack().submit(call(1));
+  expect(result.failure).toBeTruthy();
+  expect(result.cards[1]!.cardId).toBeNull();
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(f.store.snapshot(projectId).sessions).toEqual([]);
+});
+
+it.each(['single', 'edited single', 'archived single', 'archived independent'] as const)(
   'checks every card after losing the last creation reply, including a plan without any links (%s)', async mode => {
     const f = await cloud(), planId = randomUUID();
     const { digest } = await f.remote.projectPlanning({ projectId: f.projectId, ...f.scope.team }, { action: 'read', source: 'ideas', whole: true });
@@ -632,18 +922,84 @@ it.each(['single', 'archived single', 'archived independent'] as const)(
     expect((await f.pack().submit(call)).failure).toBeTruthy();
     const cardIds = f.board().map(card => card.id);
     expect(cardIds).toHaveLength(batch.length);
-    if (mode !== 'single') f.store.setCardArchived({ id: cardIds.at(-1)!, archived: true });
+    const archived = mode.startsWith('archived');
+    if (archived) f.store.setCardArchived({ id: cardIds.at(-1)!, archived: true });
+    if (mode === 'edited single') await f.remote.setCardTitle({ ...f.scope.team, projectId: f.projectId,
+      cardId: cardIds[0]!, expectedRevision: 0, mutationId: randomUUID(), title: 'Edited in the meantime' });
 
-    // The old record only has creation commands. It has not saved an order yet.
+    // The local work item has not seen the last creation receipt yet.
     f.own.reopen();
     const result = await f.pack().taskTransfer({ ...f.scope, action: 'resume', planId });
-    if (mode === 'single') expect(result).toEqual({ state: 'complete', planId, cardIds });
-    else expect(result).toMatchObject({ state: 'pending', planId });
-    expect(f.own.store.db.prepare('SELECT count(*) FROM task_plan_receipts').pluck().get()).toBe(mode === 'single' ? 1 : 0);
+    if (archived) expect(result).toMatchObject({ state: 'pending', planId });
+    else expect(result).toEqual({ state: 'complete', planId, cardIds });
+    if (mode === 'edited single') expect(f.titles()).toEqual(['Edited in the meantime']);
+    expect(f.own.store.db.prepare('SELECT count(*) FROM task_plan_receipts').pluck().get()).toBe(archived ? 0 : 1);
     expect(f.store.db.prepare('SELECT count(*) FROM team_card_creations').pluck().get()).toBe(batch.length);
     expect(writes).toBe(batch.length + 1);
     expect(link).not.toHaveBeenCalled();
   });
+
+it.each(['keep', 'remove'] as const)('uses the moved card revision before linking and respects a later decision after restart (%s)', async action => {
+  const f = await cloud(), planId = randomUUID(), target = f.store.snapshot(f.projectId).columns.find(c => c.name === 'Executing')!;
+  const { digest } = await f.remote.projectPlanning({ projectId: f.projectId, ...f.scope.team }, { action: 'read', source: 'ideas', whole: true });
+  const call = { ...f.create, plan: { id: planId, confirmed: true as const, digest } };
+  const resume = { ...f.scope, action: 'resume' as const, planId };
+  const links = vi.spyOn(f.remote, 'changeTeamRunOrder');
+  let writes = 0, orders = 0;
+  f.via(async (path, response) => {
+    if (response.ok && path.endsWith('/cards') && ++writes === 2) throw Error('Lost creation response');
+    if (response.ok && path.endsWith('/manager/order') && ++orders === 1) throw Error('Lost link response');
+    return response;
+  });
+  expect((await f.pack().submit(call)).failure).toBeTruthy();
+  expect(f.board()).toHaveLength(2);
+  const partial = await f.pack().taskTransfer({ ...f.scope, action: 'read' });
+  expect(partial).not.toHaveProperty('orderPending');
+  const keep = { ...f.scope, planId, action: 'keepCards' as const, confirmed: true as const, deliveryId: randomUUID() };
+  await expect(f.pack().taskTransfer(keep)).rejects.toThrow();
+  expect(links).not.toHaveBeenCalled();
+  const [first, second] = f.board().map(card => card.id);
+  const move = await f.remote.moveCard({ workspaceId: f.scope.team.workspaceId, projectId: f.projectId,
+    cardId: second!, columnId: target.id, expectedRevision: 0, expectedAutoStart: false, mutationId: randomUUID() });
+  expect(move).toMatchObject({ revision: 1, agentLaunch: null });
+  f.own.reopen();
+  expect(await f.pack().taskTransfer(resume)).toMatchObject({ state: 'pending', planId });
+  expect(links).toHaveBeenCalledTimes(1);
+  const [sent] = links.mock.calls[0]!;
+  expect(sent).toMatchObject({ childCardId: second, prerequisiteCardId: first, expectedChildRevision: 1, expectedPrerequisiteRevision: 0 });
+  expect(f.before(cards[1]!.title)).toEqual([cards[0]!.title]);
+  if (action === 'remove') {
+    await f.remote.changeTeamRunOrder({ ...sent, action: 'remove', expectedChildRevision: 2, mutationId: randomUUID() });
+  }
+  f.own.reopen();
+  const result = await f.pack().taskTransfer(resume);
+  if (action === 'remove') {
+    expect(result).toMatchObject({ state: 'pending', planId, orderPending: true, deliveryId: expect.any(String) });
+    if (result?.state !== 'pending' || !result.deliveryId) throw Error();
+    await expect(f.pack().taskTransfer(keep)).rejects.toThrow();
+    const current = { ...keep, deliveryId: result.deliveryId };
+    await expect(f.pack().taskTransfer({ ...current, confirmed: false as true })).rejects.toThrow();
+    expect(await f.pack().taskTransfer({ ...f.scope, action: 'read' })).toMatchObject({ orderPending: true, deliveryId: result.deliveryId });
+    f.own.reopen();
+    const ids = f.board().map(card => card.id);
+    expect(await f.pack().taskTransfer(current)).toBeNull();
+    f.own.reopen();
+    expect(await f.pack().taskTransfer({ ...f.scope, action: 'read' })).toBeNull();
+    await f.pack().submit(call).catch(() => undefined);
+    expect(f.board().map(card => card.id)).toEqual(ids);
+    expect(links.mock.calls.map(([command]) => command.action)).toEqual(['add', 'remove']);
+    expect(f.before(cards[1]!.title)).toEqual([]);
+    expect(f.before(cards[2]!.title)).toEqual([]);
+  } else {
+    expect(result).toMatchObject({ state: 'complete', planId });
+    expect(links.mock.calls.map(([c]) => [c.expectedChildRevision, c.expectedPrerequisiteRevision])).toEqual([[1, 0], [0, 0], [1, 2]]);
+    expect(f.before(cards[2]!.title)).toEqual([cards[1]!.title, cards[0]!.title]);
+  }
+  expect(f.store.card(second!).columnId).toBe(target.id);
+  expect(f.board()).toHaveLength(3);
+  expect(f.store.snapshot(f.projectId).sessions).toEqual([]);
+});
+
 
 it('recovers the exact team draft including links after a lost order reply and a restart', async () => {
   const f = await cloud();
@@ -746,17 +1102,21 @@ it.each([false, true])('restores one approved graph of 26 tasks and every cross-
     return response;
   });
   const result = await pack().submit(submit);
+  const proof = () => taskSections(device.store, source, [], undefined, plan).taskIdentity?.applied;
   if (team) {
     expect(result.failure).toBeTruthy();
     expect(result.cards.filter(item => item.cardId)).toHaveLength(20);
     const pending = { state: 'pending', planId, titles: planned.map(t => t.title) };
     device.reopen();
+    expect(proof()).toBeUndefined();
     expect(await pack().taskTransfer(read)).toEqual(pending);
     expect([writes, links, board().length]).toEqual([21, 0, 21]);
     const created = board().map(card => card.id);
-    expect(await pack().taskTransfer(resume)).toEqual(pending);
+    const order = await pack().taskTransfer(resume);
+    expect(order).toEqual({ ...pending, orderPending: true, deliveryId: expect.any(String) });
     device.reopen();
-    expect(await pack().taskTransfer(read)).toEqual(pending);
+    expect(await pack().taskTransfer(read)).toEqual(order);
+    expect(proof()).toBeUndefined(); // All cards exist, but the order is still pending.
     expect([writes, links, board().length]).toEqual([27, 21, 26]);
     expect(board().slice(0, 21).map(card => card.id)).toEqual(created);
     expect(team.before(planned[20]!.title)).toEqual([planned[1]!.title, planned[2]!.title].sort());
@@ -779,7 +1139,18 @@ it.each([false, true])('restores one approved graph of 26 tasks and every cross-
   const after = planning();
   const revisited = await after.handle({ ...base, operation: 'open', id: saved.taskSavedId! });
   after.dispose();
-  expect(revisited.taskIdentity).toEqual({ transferId: planId, bound: true, reserved: planned.map(t => t.key) });
+  const pairs = planned.map(({ key }, i) => ({ key, cardId: cardIds[i]! }));
+  const version = store().db.prepare('SELECT content_revision FROM cards WHERE project_id=? AND id=?').pluck();
+  const applied = pairs.map((pair, i) => ({ ...pair, currentTitle: planned[i]!.title, revision: version.get(projectId, pair.cardId) }));
+  expect(revisited.taskIdentity).toEqual({ transferId: planId, bound: true, reserved: planned.map(t => t.key), applied });
+  expect(revisited.taskSection).toEqual(section);
+  expect(proof()).toEqual(pairs); // The receipt alone never supplies a live title or a revision.
+  if (team) {
+    for (const other of [{ expectedMemberId: randomUUID() }, { workspaceId: randomUUID() }]) {
+      const wrong = { ...source, team: { ...team.scope.team, ...other } };
+      expect(taskSections(device.store, wrong, [], undefined, plan).taskIdentity?.applied).toBeUndefined();
+    }
+  }
   expect(board().map(c => c.title)).toEqual(plan.tasks.map(t => t.title));
   const ids = new Map(planned.map((task, i) => [task.key, cardIds[i]!]));
   for (const [i, id] of cardIds.entries()) {
@@ -798,3 +1169,50 @@ it.each([false, true])('restores one approved graph of 26 tasks and every cross-
     expect(team.store.db.prepare('SELECT 1 FROM team_member_runs WHERE project_id=?').get(projectId)).toBeUndefined();
   }
 }, 60_000);
+
+it('reads only the current team receipt cards and rechecks access before showing a title', async () => {
+  const f = await cloud(), service = new ProjectPlanningService(f.own.store, f.remote);
+  onTestFinished(() => service.dispose());
+  const full = workshopPlan(), task = full.tasks[0]!;
+  const request = { ...f.scope, action: 'prepareTasks', source: 'ideas', ideaIds: [] as string[],
+    checkPlan: { ...full, tasks: [task] } } as const;
+  const read = () => service.handle(request);
+  const prepared = await read(), id = prepared.taskIdentity!.transferId;
+  const transferred = await f.pack().submit({ ...f.create, plan: { id, sourceIds: [], confirmed: true, digest: prepared.digest },
+    cards: [{ key: task.key, title: task.title, description: task.result + '\n\nCheck · ' + task.test, after: [], priority: task.priority }] });
+  const cardId = transferred.cards[0]!.cardId!, currentTitle = 'Renamed in the team';
+  const target = { ...f.scope.team, projectId: f.projectId };
+  const revision = f.store.db.prepare('SELECT content_revision FROM cards WHERE id=?').pluck().get(cardId) as number;
+  await f.remote.setCardTitle({ ...target, cardId, expectedRevision: revision, mutationId: randomUUID(), title: currentTitle });
+  const fetchBoard = f.remote.board.bind(f.remote);
+  const board = vi.spyOn(f.remote, 'board').mockImplementationOnce(async input =>
+    ({ ...await fetchBoard(input), cards: [], truncated: true }));
+  expect((await read()).taskIdentity!.applied).toEqual([{ cardId, key: task.key, currentTitle, revision: revision + 1 }]);
+  expect(board).toHaveBeenLastCalledWith({ ...target, focusCardId: cardId });
+
+  board.mockImplementationOnce(async input => {
+    const reply = await fetchBoard(input);
+    f.switchMember(randomUUID());
+    return reply;
+  });
+  await expect(read()).rejects.toThrow();
+  f.switchMember();
+  let revoked = false;
+  f.via(async (path, response) => {
+    if (path.endsWith('/board')) revoked = true;
+    if (revoked && path.endsWith('/project-planning')) return Response.json({ ...await response.json(), canApply: false });
+    return response;
+  });
+  await expect(read()).rejects.toThrow('Reload');
+  expect(revoked).toBe(true);
+  f.via(async (_path, response) => response);
+  board.mockImplementationOnce(async input => {
+    const reply = await fetchBoard(input);
+    f.store.updateCard({ id: cardId, title: 'Another edit' });
+    return reply;
+  });
+  await expect(read()).rejects.toThrow('Reload');
+  f.store.setCardArchived({ id: cardId, archived: true });
+  expect((await read()).taskIdentity!.applied).toEqual([{ cardId, key: task.key }]);
+  expect(f.store.snapshot(f.projectId).sessions).toEqual([]);
+});

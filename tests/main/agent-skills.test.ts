@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, renameSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import * as launchers from '../../src/main/agent-launcher';
 import { projectSkills, rulePath, saveOwnSkills, saveSharedSkills, saveSkillText, skillArgs, skillsFolder, skillsPart, startSkills, writeSkillFiles } from '../../src/main/agent-skills';
@@ -8,8 +8,10 @@ import { SessionRunner } from '../../src/main/cli';
 import * as worktrees from '../../src/main/git-worktree';
 import { removeFolder } from '../../src/main/remove-folder';
 import { skillDigest } from '../../src/main/skill-source';
-import { composeStart } from '../../src/main/start-package';
+import { assertSkillAccess, composeStart, includedFileArgs } from '../../src/main/start-package';
 import { StudioStore } from '../../src/main/store';
+import { commandLineSurplus, quotedLength } from '../../src/main/windows-command-line';
+import { START_TEXT_LIMIT } from '../../src/shared/start-package';
 import { memberLaunchArgs } from '../../src/main/team-member-agent';
 import type { PinnedSkill, SkillFile, SkillScope } from '../../src/shared/skill-library';
 import type { AgentPreset } from '../../src/shared/types';
@@ -20,6 +22,8 @@ const skill = (name: string, files: SkillFile[] = [{ path: 'SKILL.md', text: gui
   skill: { title: name, repository: 'example/skills', revision: 'a'.repeat(40), path: `skills/${name}`, files: files.map(file => file.path), license: 'MIT',
     digest: skillDigest(files.map(({ path, text }) => ({ path, bytes: Buffer.from(text) }))) } });
 
+const folders = (args: string[]) => args.filter(arg => arg.startsWith('--add-dir=')).map(arg => arg.slice('--add-dir='.length));
+
 /** Writes down how it was started. No real program and no model take part. */
 const program = `
 const { writeFileSync } = require('node:fs');
@@ -27,6 +31,11 @@ if (process.argv.includes('--version')) { console.log('2.1.358 (Claude Code)'); 
 writeFileSync(require('node:path').join(__dirname, 'start.json'), JSON.stringify(process.argv.slice(2)));
 console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, session_id: '5a0c0f6e-1111-4111-8111-111111111111', result: 'Done' }));
 `;
+
+vi.mock('node:fs', async original => {
+  const real = await original<typeof import('node:fs')>();
+  return { ...real, renameSync: vi.fn(real.renameSync) };
+});
 
 function board(kind: AgentPreset['kind'] = 'claude', agentChange: Partial<AgentPreset> = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'branchloom-guides-'))), log = join(root, 'start.json'), script = join(root, 'agent.cjs'), checkout = join(root, 'checkout');
@@ -70,7 +79,8 @@ describe('an agent on a card', () => {
     expect(readFileSync(join(f.folder, entry), 'utf8')).toBe(keyboard.files[0]!.text);
     expect(readFileSync(join(f.folder, entry, '..', 'references', 'focus.md'), 'utf8')).toBe('# Focus\n');
     expect(prompt).not.toContain('Check it with the keyboard.');
-    expect(args).toEqual(expect.arrayContaining([`--add-dir=${f.folder}`, expect.stringMatching(/^--disallowedTools=Edit\(\/\/.*agent-skills\/\*\*\)$/)]));
+    expect(folders(args)).toEqual([dirname(join(f.folder, entry))]);
+    expect(args).toContain(`--disallowedTools=Edit(${rulePath(f.folder)}/**)`);
   });
 
   it('gets the guide back as it was shown, whatever an earlier run did to the file', async () => {
@@ -98,9 +108,13 @@ describe('an agent on a card', () => {
     const folder = /- keyboard: .* → ([^\s/\\]+)/.exec(f.preview().text)![1]!;
     mkdirSync(f.folder, { recursive: true });
     writeFileSync(join(f.folder, folder), 'In the way.');
+    const preview = f.preview();
+    expect(preview.left).toContainEqual({ id: 'skills', reason: 'absent', count: 1 });
     const args = await f.start(), prompt = args[args.indexOf('-p') + 1]!;
     expect(prompt).toContain('- contrast:');
     expect(prompt).not.toContain('- keyboard:');
+    expect(prompt).toBe(preview.text);
+    expect(folders(args)).toEqual([expect.stringContaining('contrast-')]);
   });
 
   it('can be started without them for once', async () => {
@@ -109,6 +123,7 @@ describe('an agent on a card', () => {
     expect(f.preview({ leaveOut: ['skills'] })).toMatchObject({ left: [{ id: 'skills', reason: 'chosen' }] });
     const args = await f.start({ leaveOut: ['skills'] });
     expect(args[args.indexOf('-p') + 1]).not.toContain('Skills for this project');
+    expect(folders(args)).toEqual([]);
   });
 
   it('is told nothing of it when the program cannot read them, or when it only looks', async () => {
@@ -138,6 +153,111 @@ describe('an agent on a card', () => {
     const f = board(), args = await f.start();
     expect(f.preview().parts.map(part => part.id)).not.toContain('skills');
     expect(args.join(' ')).not.toMatch(/add-dir|agent-skills/);
+  });
+});
+
+describe('the exact skill folders of a Claude launch', () => {
+  const agent = { kind: 'claude' as const };
+
+  it('previews seventeen guides without writing, then grants only the ten actually left in a shortened task', () => {
+    const f = board(), items = Array.from({ length: 17 }, (_, index) => skill(`guide-${index}`));
+    f.add(...items);
+    const preview = f.preview();
+    expect(preview.parts.find(part => part.id === 'skills')?.count).toBe(17);
+    expect(existsSync(folders(skillArgs('claude', f.store.worktreeBase, [items[0]!.skill]))[0]!)).toBe(false);
+    const start = startSkills(f.store, f.scope, agent, true), part = start.part!;
+    expect(folders(includedFileArgs(preview.parts, start))).toHaveLength(17);
+    const first = items.slice(0, 10).map(item => item.skill), args = skillArgs('claude', f.store.worktreeBase, first);
+    const cost = args.reduce((sum, arg) => sum + quotedLength(arg) + 3, 0);
+    const room = START_TEXT_LIMIT - quotedLength(part.shorter!(10).text) - (process.platform === 'win32' ? cost : 0) - 5;
+    const final = composeStart([{ id: 'description', text: 'a'.repeat(room) }, part]);
+    expect(final.left).toEqual([{ id: 'skills', reason: 'size', count: 7 }]);
+    expect(final.text).toContain('- guide-9:');
+    expect(final.text).not.toContain('- guide-10:');
+    expect(includedFileArgs(final.parts, start)).toEqual(args);
+    expect(commandLineSurplus('claude', [...args, '-p', final.text], 'win32')).toBe(0);
+    expect(includedFileArgs(composeStart([part], ['skills']).parts, start)).toEqual([]);
+    expect(includedFileArgs([{ id: 'skills' }], start)).toEqual([]);
+    const wrong = [{ ...final.parts.find(item => item.id === 'skills')!, count: 11 }];
+    expect(includedFileArgs(wrong, start)).toEqual([]);
+    expect(() => assertSkillAccess(wrong, start)).toThrow('Skills');
+    saveOwnSkills(f.store.db, f.scope, first);
+    expect(() => assertSkillAccess(final.parts, start)).not.toThrow();
+    expect(() => assertSkillAccess(preview.parts, start)).toThrow('Skills');
+    saveOwnSkills(f.store.db, f.scope, []);
+    expect(() => assertSkillAccess(final.parts, start)).toThrow('Skills');
+    expect(() => assertSkillAccess([], start)).not.toThrow();
+  });
+
+  it('counts long folder arguments in the list and still keeps the prompt and the granted paths in sync', () => {
+    const base = join(tmpdir(), 'nested folder '.repeat(24), 'worktrees');
+    const many = Array.from({ length: 40 }, (_, i) => ({ ...skill(`guide-${i}`).skill, description: 'Short.', state: 'ready' as const }));
+    const part = skillsPart(many, base, 'claude')!, shown = composeStart([part]);
+    expect(part.count).toBeGreaterThan(0);
+    expect(part.count).toBeLessThan(40);
+    expect(shown.left).toEqual([{ id: 'skills', reason: 'size', count: 40 - part.count! }]);
+    const args = includedFileArgs(shown.parts, { part, args: ['--add-dir=never'] });
+    expect(args).not.toContain('--add-dir=never');
+    expect(folders(args).length).toBe(part.count);
+    expect(args.reduce((sum, arg) => sum + quotedLength(arg) + 3, 0)).toBeLessThanOrEqual(6_000);
+    expect(args.filter(arg => arg.startsWith('--disallowedTools='))).toHaveLength(1);
+    expect(args).toEqual(skillArgs('claude', base, many.slice(0, part.count)));
+  });
+
+  it('cleans up an interrupted guide write without removing a foreign temporary file', () => {
+    const f = board(), item = skill('contrast');
+    f.add(item);
+    const file = join(folders(skillArgs('claude', f.store.worktreeBase, [item.skill]))[0]!, 'SKILL.md');
+    const write = () => writeSkillFiles(f.store.db, f.store.worktreeBase, item.skill);
+    vi.mocked(renameSync).mockImplementationOnce(() => { throw new Error('in use'); });
+    expect(write).toThrow('in use');
+    expect(existsSync(`${file}.${process.pid}.tmp`)).toBe(false);
+    write();
+    expect(readFileSync(file, 'utf8')).toBe(item.files[0]!.text);
+    writeFileSync(file, 'old');
+    vi.mocked(renameSync).mockImplementationOnce(from => {
+      linkSync(from, join(f.root, 'held'));
+      rmSync(from);
+      writeFileSync(from, 'unrelated');
+      throw new Error('swapped');
+    });
+    expect(write).toThrow('swapped');
+    expect(write).toThrow('Skills');
+    expect(readFileSync(`${file}.${process.pid}.tmp`, 'utf8')).toBe('unrelated');
+    expect(readFileSync(file, 'utf8')).toBe('old');
+  });
+
+  it('refuses late changes, unexpected files and hard links inside an otherwise approved guide', () => {
+    const f = board();
+    f.add(skill('contrast'));
+    const start = startSkills(f.store, f.scope, agent, true), parts = composeStart([start.part!]).parts;
+    const folder = folders(start.args)[0]!, file = join(folder, 'SKILL.md');
+    expect(() => assertSkillAccess(parts, start)).not.toThrow();
+    writeFileSync(file, 'changed');
+    expect(() => assertSkillAccess(parts, start)).toThrow('Skills');
+    startSkills(f.store, f.scope, agent, true);
+    expect(() => assertSkillAccess(parts, start)).not.toThrow();
+    const extra = join(folder, 'unlisted.txt');
+    writeFileSync(extra, 'private');
+    expect(() => assertSkillAccess(parts, start)).toThrow('Skills');
+    expect(f.preview().left).toContainEqual({ id: 'skills', reason: 'absent' });
+    expect(startSkills(f.store, f.scope, agent, true).args).toEqual([]);
+    rmSync(extra);
+    linkSync(file, join(f.root, 'outside.txt'));
+    expect(() => assertSkillAccess(parts, start)).toThrow('Skills');
+    expect(startSkills(f.store, f.scope, agent, true).args).toEqual([]);
+  });
+
+  it('never follows a guide through a junction when previewing or preparing it', () => {
+    const f = board(), item = skill('contrast');
+    f.add(item);
+    const target = join(f.root, 'other');
+    mkdirSync(target);
+    mkdirSync(f.folder, { recursive: true });
+    symlinkSync(target, folders(skillArgs('claude', f.store.worktreeBase, [item.skill]))[0]!, 'junction');
+    expect(f.preview().left).toContainEqual({ id: 'skills', reason: 'absent' });
+    expect(startSkills(f.store, f.scope, agent, true).args).toEqual([]);
+    expect(existsSync(join(target, 'SKILL.md'))).toBe(false);
   });
 });
 
@@ -185,7 +305,7 @@ describe('the list', () => {
     saveSharedSkills(store.db, scope, [item.skill]);
     const preset = (kind: AgentPreset['kind']): AgentPreset => ({ id: kind, name: kind, kind, command: kind, args: [], model: null, enabled: true });
     const launched = (kind: AgentPreset['kind']) => memberLaunchArgs(preset(kind), { executable: kind, prefixArgs: [] }, 'Do it', null, false, '/work', startSkills(store, scope, preset(kind), false).args);
-    expect(launched('claude')).toEqual(expect.arrayContaining(skillArgs('claude', store.worktreeBase)));
+    expect(launched('claude')).toEqual(expect.arrayContaining(skillArgs('claude', store.worktreeBase, [item.skill])));
     expect(launched('codex').join(' ')).not.toContain('agent-skills');
     expect(startSkills(store, scope, preset('codex'), false).part).toMatchObject({ count: 1 });
     expect(startSkills(store, scope, preset('gemini'), false)).toEqual({ part: null, args: [], absent: false });

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { creationKinds, fileEnding, type BuiltNeed, type CardCheckOverrides, type CardNeed, type CreationKind } from '../shared/creations';
@@ -83,7 +84,12 @@ export function startCreations(store: Store, cardId: string, { items, needs = []
   const placeholders = missing.length > 0 || checks.length > 0 || (general && report);
   const introduction = missing.length ? '' : general ? 'If this task needs an icon, picture, sound, 3D model or map that nobody has made yet: ' : 'For the kinds listed above, ';
   const pictures = files.some(({ sort, written }) => sort === 'icon' && written.length > 1);
-  const shown = (count: number): StartPart => ({ id: 'creations', ...(passed.length && { count }), ...(files.length && { folder }), ...(pieces.length > count && { missing: pieces.length - count }), ...(absent && { absent }), shorter: fewer => shown(Math.min(fewer, count)),
+  // A different version can deliberately keep the same visible name and path.
+  // Use the item's own content, also for the preview which writes no files.
+  const revisions = here.map(({ id, svg, model, file, roblox }) =>
+    [id, file?.sha256 ?? (model !== undefined || svg !== undefined ? createHash('sha256').update(model ?? svg!).digest('hex') : roblox)]);
+  const shown = (count: number): StartPart => ({ id: 'creations',
+    ...(count && { revision: createHash('sha256').update(JSON.stringify(revisions.slice(0, count))).digest('hex') }), ...(passed.length && { count }), ...(files.length && { folder }), ...(pieces.length > count && { missing: pieces.length - count }), ...(absent && { absent }), shorter: fewer => shown(Math.min(fewer, count)),
     text: [count > 0 && ['The user chose these for this task:',
       ...pieces.slice(0, count).map(({ name, sort, place, roblox, lies, written }) => `- ${kindWords[sort]} “${name}”: ${roblox ? `rbxassetid://${roblox}` : written.map(({ file }) => join(folder, file)).join(' and ')}${place ? `. It takes the place of the placeholder in: ${place}` : ''}${lies.map(({ path, as }) => `. If “${path}” exists in the project, ${already[as]}`).join('')}`),
       pieces.length > count && (sounds ? `(${pieces.length - count} more did not fit here. Say so at the end.)` : `(${pieces.length - count} more are in the same folder.)`),

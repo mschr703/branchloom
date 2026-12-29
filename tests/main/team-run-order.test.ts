@@ -17,6 +17,7 @@ import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { TEAM_RUN_BLOCKED, teamRunGate } from '../../src/main/team-run-gate';
 import { setProjectRunPause } from '../../src/main/project-pause';
 import { linkPlannedTeamCards, type PlannedTeamOrder } from '../../src/main/team-card-order';
+import { markCardReferences } from '../../src/main/card-reference';
 import { changeTeamRunOrder, insertTeamCardBefore, saveOrderedTeamCoordination } from '../../src/main/team-run-order';
 import { TeamCardCreateOutboxStore } from '../../src/main/team-card-create-outbox';
 import { proposeTeamCardPlanning, decideTeamCardPlanning } from '../../src/main/team-card-planning-requests';
@@ -123,6 +124,24 @@ it('binds retries to actor, command, both revisions and direction without revivi
   expect(() => f.change(f.request('remove'))).toThrow(TEAM_ORDER_CHANGED);
   expect(f.gate().dependencies).toEqual([]);
   expect([f.revision(f.parent), f.revision(f.child)]).toEqual([0, 2]);
+});
+
+it('rechecks the producer at the server after the last client read and permits exact replay and removal', async () => {
+  const f = await plannedOrder(), other = f.create('Already linked');
+  const add = f.request('add', other, f.parent), earlier = f.change(add);
+  const scope = { ...f.scope, newCardIds: [f.child], existing: new Map([[f.parent, 0]]) };
+  const apply = () => linkPlannedTeamCards(f.remote, scope, [[f.child, f.parent]], f.read() ?? [], f.save);
+  f.write.mockImplementationOnce(async command => {
+    markCardReferences(f.store, [f.parent]);
+    return f.send(command);
+  });
+  await expect(apply()).rejects.toThrow(TEAM_ORDER_CHANGED);
+  expect(f.gate().dependencies).toEqual([]);
+  expect(f.revision(f.child)).toBe(0);
+  expect(f.change(add)).toEqual({ ...earlier, repeated: true });
+  expect(f.change(f.request('remove', other, f.parent)).revision).toBe(2);
+  await expect(apply()).rejects.toThrow(TEAM_ORDER_CHANGED);
+  expect(f.write).toHaveBeenCalledOnce();
 });
 
 it('rejects a stale producer, archived endpoints and cards in a different project of the same workspace', () => {
@@ -390,7 +409,7 @@ async function plannedOrder() {
   const save = vi.fn((commands: PlannedTeamOrder) => { saved = JSON.stringify(commands); });
   const read = () => saved === undefined ? undefined : JSON.parse(saved) as PlannedTeamOrder;
   const apply = (links: readonly (readonly [string, string])[] = [[child, parent]]) =>
-    linkPlannedTeamCards(remote, scope, links, read(), save);
+    linkPlannedTeamCards(remote, scope, links, read() ?? [], save);
   return { ...f, remote, scope, send, write, read, save, apply };
 }
 
@@ -451,12 +470,105 @@ it('does not trust an old order receipt when the team removed the link before th
   expect(f.gate().dependencies).toEqual([]);
 });
 
-it.each(['remove', 'reverse', 'archive', 'edit'] as const)('leaves a later team decision alone after a lost reply (%s)', async action => {
+it.each(['edit', 'archive', 'remove', 'done'] as const)(
+  'rechecks earlier cards for every pending write on their child and never restores a lost link (%s)', async action => {
+    const f = await plannedOrder(), another = f.create('Other new task');
+    f.change(f.request('add', f.parent, f.create('First stage')));
+    const scope = { ...f.scope, newCardIds: [f.child, another], existing: new Map([[f.parent, 1]]) };
+    const links = [[f.child, f.parent], [f.child, another]] as const;
+    const apply = () => linkPlannedTeamCards(f.remote, scope, links, f.read() ?? [], f.save);
+    f.write.mockImplementationOnce(async command => {
+      const result = await f.send(command);
+      if (action === 'edit') f.store.updateCard({ id: f.parent, title: 'Revised' });
+      if (action === 'archive') f.store.setCardArchived({ id: f.parent, archived: true });
+      if (action === 'remove') { f.change(f.request('remove')); throw Error('Lost'); }
+      return result;
+    });
+    if (action === 'done') {
+      f.write.mockImplementationOnce(async command => { await f.send(command); throw Error('Lost'); });
+      await expect(apply()).rejects.toThrow('Lost');
+      f.store.updateCard({ id: f.parent, title: 'Revised after completion' });
+      await apply();
+      expect(f.write).toHaveBeenCalledTimes(2);
+      expect(f.gate().dependencies.map(d => d.prerequisiteCardId).sort()).toEqual([f.parent, another].sort());
+    } else {
+      await expect(apply()).rejects.toThrow(action === 'remove' ? 'Lost' : TEAM_ORDER_CHANGED);
+      await expect(apply()).rejects.toThrow(TEAM_ORDER_CHANGED);
+      expect(f.write).toHaveBeenCalledTimes(1);
+      if (action === 'remove') expect(f.gate().dependencies).toEqual([]);
+    }
+    expect(f.read()!.map(c => [c.expectedChildRevision, c.expectedPrerequisiteRevision])).toEqual([[0, 1], [1, 0]]);
+    expect(f.save).toHaveBeenCalledTimes(1);
+  });
+
+it('refuses to turn an earlier card into a child or replace its selected revision in the journal', async () => {
+  const f = await plannedOrder();
+  const scope = { ...f.scope, newCardIds: [f.child], existing: new Map([[f.parent, 0]]) };
+  const links = [[f.child, f.parent]] as const;
+  const invalid = [
+    linkPlannedTeamCards(f.remote, scope, [[f.parent, f.child]], [], f.save),
+    linkPlannedTeamCards(f.remote, scope, [...links, ...links], [], f.save),
+    linkPlannedTeamCards(f.remote, scope, links, undefined, f.save),
+    linkPlannedTeamCards(f.remote, { ...scope, newCardIds: [f.child, f.parent] }, links, [], f.save),
+    linkPlannedTeamCards(f.remote, scope, links, [{ ...f.request(), expectedPrerequisiteRevision: 1 }], f.save),
+  ];
+  await Promise.all(invalid.map(async request => { await expect(request).rejects.toThrow(TEAM_ORDER_CHANGED); }));
+  expect(f.save).not.toHaveBeenCalled();
+  expect(f.write).not.toHaveBeenCalled();
+});
+
+it('accepts a fully visible order after an edit without sending another command', async () => {
+  const f = await plannedOrder();
+  f.write.mockImplementationOnce(async command => { await f.send(command); throw Error('Lost'); });
+  await expect(f.apply()).rejects.toThrow('Lost');
+  f.store.updateCard({ id: f.parent, title: 'Revised' });
+  await f.apply();
+  expect(f.gate().dependencies.map(d => d.prerequisiteCardId)).toEqual([f.parent]);
+  expect(f.write).toHaveBeenCalledTimes(1);
+  expect(f.save).toHaveBeenCalledTimes(1);
+  // No journal in an older version: the higher revision is not a proven starting point.
+  await expect(linkPlannedTeamCards(f.remote, f.scope, [[f.child, f.parent]], undefined, f.save)).rejects.toThrow(TEAM_ORDER_CHANGED);
+});
+
+it.each(['unrelated', 'waiting', 'prerequisite'] as const)(
+  'checks both ends of a pending link after a lost response but allows an unrelated edit (%s)', async edit => {
+    const f = await plannedOrder(), last = f.create('Last'), extra = f.create('Independent');
+    const scope = { ...f.scope, newCardIds: [f.parent, f.child, last, extra] };
+    const links = [[f.child, f.parent], [last, f.child]] as const;
+    const apply = () => linkPlannedTeamCards(f.remote, scope, links, f.read() ?? [], f.save);
+    f.write.mockImplementationOnce(async command => { await f.send(command); throw Error('Lost'); });
+    await expect(apply()).rejects.toThrow('Lost');
+    const id = edit === 'unrelated' ? extra : edit === 'waiting' ? last : f.child;
+    f.store.updateCard({ id, title: 'Revised' });
+    if (edit === 'unrelated') {
+      await apply();
+      expect(f.write.mock.calls.map(([command]) => command)).toEqual(f.read());
+      expect(f.gate(last).dependencies.map(d => d.prerequisiteCardId)).toEqual([f.child]);
+    } else {
+      await expect(apply()).rejects.toThrow(TEAM_ORDER_CHANGED);
+      expect(f.write).toHaveBeenCalledTimes(1);
+      expect(f.gate(last).dependencies).toEqual([]);
+    }
+    expect(f.save).toHaveBeenCalledTimes(1);
+    expect(f.store.card(id).title).toBe('Revised');
+  });
+
+it('does not adopt an existing link as a fresh starting point or reset a legacy command after removal', async () => {
+  const f = await plannedOrder();
+  f.change();
+  await expect(f.apply()).rejects.toThrow(TEAM_ORDER_CHANGED);
+  f.change(f.request('remove'));
+  await expect(linkPlannedTeamCards(f.remote, f.scope, [[f.child, f.parent]], undefined, f.save)).rejects.toThrow(TEAM_ORDER_CHANGED);
+  expect(f.write).not.toHaveBeenCalled();
+  expect(f.save).not.toHaveBeenCalled();
+  expect(f.gate().dependencies).toEqual([]);
+});
+
+it.each(['remove', 'reverse', 'archive'] as const)('leaves a later team decision alone after a lost reply (%s)', async action => {
   const f = await plannedOrder();
   f.write.mockImplementationOnce(async command => { await f.send(command); throw Error('Lost'); });
   await expect(f.apply()).rejects.toThrow('Lost');
   if (action === 'archive') f.store.setCardArchived({ id: f.parent, archived: true });
-  else if (action === 'edit') f.store.updateCard({ id: f.parent, title: 'Revised' });
   else {
     f.change(f.request('remove'));
     if (action === 'reverse') f.change(f.request('add', f.parent, f.child));

@@ -5,7 +5,10 @@ import type { RoleScope } from '../../shared/custom-roles';
 import { planDepths, type PlanDepth, type TaskRequest, checkedTaskPlan, missingTasks, TASK_IDEA_LIMIT, TASK_MESSAGE_LIMIT, TASK_SOURCE_LIMIT, taskLayers, type TaskPlan, type TaskTransfer } from '../../shared/idea-task-plan';
 import type { ProjectPlanningState } from '../../shared/project-planning';
 import { isTodoColumn } from '../../shared/queue-route';
+import { PLAN_LIMITS } from '../../shared/workflow-plan';
 import type { StarterCardsCall, TaskAppendPreview } from '../../shared/starter-pack';
+import { deferSection, type TaskAncestor } from '../../shared/idea-task-ancestors';
+import { IdeaTaskAncestors, taskAncestors } from './IdeaTaskAncestors';
 import { IdeaTaskTarget } from './IdeaTaskTarget';
 import { boardLabels } from '../board-language';
 import { coreFailure } from '../phrase-book';
@@ -41,13 +44,45 @@ type Draft = {
   source: string; message: string; plan?: TaskPlan; depth?: PlanDepth; sectionId?: string;
   sources: NonNullable<ProjectPlanningState['taskSources']>; changed?: string[];
   focus: string; columnId: string; approval?: Approval; reserved?: string[];
+  ancestors?: TaskAncestor[];
+  teamCut?: { keys: string[]; sectionId?: string };
 };
+
+// Prefer a whole dependency layer near an even split. Leave room for all remaining
+// tasks in the other templates and avoid a one-card handoff on either side.
+function firstTeamStage(layers: ReturnType<typeof taskLayers>, count: number) {
+  const limit = PLAN_LIMITS.tasks, stages = Math.ceil(count / limit), target = count / stages;
+  let end = 0, best = 0;
+  for (const layer of layers) {
+    end += layer.filter(task => !task.later).length;
+    if (end > limit || count - end < 2) break;
+    if (end < 2 || count - end > (stages - 1) * limit) continue;
+    if (!best || Math.abs(end - target) < Math.abs(best - target)) best = end;
+  }
+  // A single wide layer may have to be split. Its existing order is stable.
+  return best || Math.round(target);
+}
+
 // As with brainstorming, closing the room retains the draft only for this account and window.
 const drafts = new Map<string, Draft>();
+function withoutCurrent(items: TaskAncestor[]) {
+  return items.map(({ child, key, title, transferId, cardId }) => ({ child, key, title, transferId, ...(cardId && { cardId }) }));
+}
+
+/** Fresh answers may invalidate links, but never silently remove or redirect one. */
+function refreshedLinks(kept: TaskAncestor[], live?: TaskAncestor[]): TaskAncestor[] {
+  return withoutCurrent(kept).map(item => {
+    const matches = live?.filter(row => row.child === item.child && row.key === item.key && row.transferId === item.transferId);
+    const found = matches?.length === 1 && matches[0];
+    return found && found.cardId && found.cardId === item.cardId && found.title === item.title
+      ? { ...item, currentTitle: found.currentTitle, revision: found.revision } : item;
+  });
+}
+
 function rememberDraft(key: string, draft: Draft) {
   drafts.delete(key);
   if (drafts.size >= 24) drafts.delete(drafts.keys().next().value!);
-  drafts.set(key, draft);
+  drafts.set(key, draft.ancestors?.length ? { ...draft, ancestors: withoutCurrent(draft.ancestors) } : draft);
 }
 type Opening = { key: string; context: string; goal: string; chosen: string[] };
 
@@ -100,19 +135,19 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
   const canceled = useRef(''), stopInFlight = useRef(''), focusAfter = useRef(false);
   const [data, setData] = useState<ProjectPlanningState>();
   const [draft, setDraft] = useState<Draft>();
-  const [transfer, setTransfer] = useState<TaskTransfer>();
+  const [transfer, setTransfer] = useState<TaskTransfer | { state: 'kept'; planId: string; appended?: never }>();
   const [targeting, setTargeting] = useState(false);
   const [agentId, choose] = useState(''), [remember, setRemember] = useState(false);
   const [editedTitle, setEditedTitle] = useState<string>();
   const [notice, inform] = useState<'stopped' | 'discarded'>();
-  const issueId = useId();
+  const issueId = useId(), teamSizeId = useId();
   const [repair, setRepair] = useState<TaskFieldIssue | 'message'>();
   const [region, show] = useState<'list' | 'talk' | 'edit'>('list');
-  const [pending, setPending] = useState<'read' | 'draft' | 'stopping' | 'apply' | undefined>('read'), [error, fail] = useState('');
+  const [pending, setPending] = useState<'read' | 'draft' | 'stopping' | 'apply' | 'transferring' | undefined>('read'), [error, fail] = useState('');
   const [reload, read] = useState(0);
   const props = { ...scope, source: 'ideas' as const };
-  const prepare = (checkPlan?: TaskPlan) => window.studio.projectPlanning({ ...props, action: 'prepareTasks', ideaIds: opening.chosen,
-    ...(checkPlan && { checkPlan }) });
+  const prepare = (checkPlan?: TaskPlan, ancestors?: TaskAncestor[]) => window.studio.projectPlanning({ ...props, action: 'prepareTasks', ideaIds: opening.chosen,
+    ...(checkPlan && { checkPlan, ...(ancestors?.length && { checkAncestors: withoutCurrent(ancestors) }) }) });
   const initial = (response: ProjectPlanningState): Draft => {
     const source = [opening.goal, response.taskText].filter(Boolean).join('\n\n');
     return { source, sources: response.taskSources ?? [],
@@ -143,7 +178,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     setDraft(current => {
       if (!current) return current;
       const revised = patch.plan !== undefined || patch.source !== undefined;
-      return { ...current, ...(revised && { sectionId: undefined }), ...patch };
+      return { ...current, ...(revised && { sectionId: undefined, teamCut: undefined }), ...patch };
     });
   }
   useEffect(() => { if (draft) rememberDraft(opening.key, draft); }, [opening.key, draft]);
@@ -156,9 +191,14 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
       if (!current) return;
       if (saved) { setTransfer(saved); return; }
       if (opening.chosen.length > TASK_IDEA_LIMIT) { fail(t('tooMuch')); return; }
-      const response = await prepare();
+      const kept = drafts.get(opening.key);
+      let check = kept?.ancestors?.length || kept?.reserved?.length ? kept?.plan : undefined;
+      // An unfinished edit is still editable, but cannot reuse an old card revision.
+      if (check) try { checkedTaskPlan(check); } catch { check = undefined; }
+      const response = await prepare(check, kept?.ancestors);
       if (!current) return;
-      review(response, drafts.get(opening.key));
+      review(response, kept?.ancestors?.length ? { ...kept,
+        ancestors: refreshedLinks(kept.ancestors, response.taskSection?.ancestors) } : kept);
       choose(response.profile?.agentId ?? ''); setRemember(false);
     }
     void load().catch(() => { if (current) fail(p('unavailable')); }).finally(() => { if (current) setPending(undefined); });
@@ -171,8 +211,13 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
 
   const busy = !!pending, agent = data?.agents.find(item => item.id === agentId);
   const profile = data?.profile?.agentId === agentId ? data.profile : undefined;
-  const plan = draft?.plan, nodes = plan?.tasks ?? [], active = taskLayers(nodes).flat().filter(task => !task.later);
-  const first = active.filter(task => !task.after.length).length, approval = draft?.approval;
+  const plan = draft?.plan, nodes = plan?.tasks ?? [], layers = taskLayers(nodes);
+  const active = layers.flat().filter(task => !task.later);
+  const stageSize = scope.team && active.length > PLAN_LIMITS.tasks ? firstTeamStage(layers, active.length) : 0;
+  const teamLimit = t('teamLimit').replace('{limit}', String(PLAN_LIMITS.tasks));
+  const prior = taskAncestors(active, draft?.ancestors);
+  const external = new Set(prior.rows.map(row => row.key));
+  const first = active.filter(task => !task.after.length && !external.has(task.key)).length, approval = draft?.approval;
   const missing = missingTasks(nodes).length > 0;
   let invalid = false;
   try { if (nodes.length) checkedTaskPlan(plan); } catch { invalid = true; }
@@ -207,21 +252,21 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     if (pending === 'draft') area.querySelector<HTMLButtonElement>('.itp-stop')?.focus();
     if (pending || !focusAfter.current) return;
     focusAfter.current = false;
-    const target = area.querySelector<HTMLElement>('.itp-message') ??
+    const target = area.querySelector<HTMLElement>('.itp-message, .itp-receipt button') ??
       (region === 'list' ? area.querySelector<HTMLElement>('.itp-node button[aria-pressed=true]') : null) ??
       [...area.querySelectorAll<HTMLTextAreaElement>('.itp-talk textarea')].at(-1);
     target?.focus();
-  }, [pending, region, dialog]);
+  }, [pending, region, dialog, transfer]);
   const changed = draft?.sources.filter(source => draft.changed?.includes(source.id)) ?? [];
   const reserved = draft?.reserved?.length ? new Set(draft.reserved) : undefined;
   const bound = !!reserved || data?.taskSections?.some(section => section.id === draft?.sectionId && section.bound);
   const taken = reserved ? nodes.filter(item => reserved.has(item.key)) : active;
-  const depth = draft?.depth ?? 'balanced';
+  const depth = draft?.depth ?? 'full';
   const combined = [draft?.source, draft?.message].filter(Boolean).join('\n\n');
   const canSend = !!(!bound && !unavailable && combined.length <= TASK_SOURCE_LIMIT && !changed.length && data?.canPlan && agent && recipient && draft && (draft.source.trim() || draft.message.trim()) && (!plan?.tasks.length || draft.message.trim()) && !long && !invalid && !missing);
   const target = data?.ideaColumns?.find(column => column.id === draft?.columnId);
-  const canApply = !!(!bound && !changed.length && target && data?.canApply && data.canPlan && active.length && !missing && !invalid && !draft?.message.trim());
-  const single = active.length === 1 && !active[0]!.after.length ? active[0] : undefined;
+  const canApply = !!(prior.valid && !bound && !changed.length && target && data?.canApply && data.canPlan && active.length && !missing && !invalid && !draft?.message.trim());
+  const single = !prior.rows.length && active.length === 1 && !active[0]!.after.length ? active[0] : undefined;
   const addition = single && [single.title.trim(), single.result.trim(), t('test') + ' · ' + single.test.trim()].join('\n\n');
   const compare = targeting && !!addition && canApply && !approval;
   const incomplete = approval?.plan?.append ? t('pendingAppend') : t('incomplete');
@@ -257,7 +302,20 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
       if (result.recipients) { setData(result); setRemember(false); }
       if (result.status === 'stale' || result.error === 'changed') { fail(p('stale')); return; }
       if (!result.taskPlan) { fail(p(result.status === 'stopped' ? 'stopped' : result.error ?? 'agent')); return; }
-      const revision = result.taskPlan;
+      const revision = { ...result.taskPlan, tasks: result.taskPlan.tasks.map(item => ({ ...item })) };
+      // A regenerated key is not a licence to move a live dependency to another task.
+      // Keep the editable draft intact if a rewrite cannot be matched exactly.
+      if (draft.ancestors?.some(edge => {
+        const before = nodes.find(task => task.key === edge.child);
+        const after = revision.tasks.find(task => task.key === edge.child);
+        return !before || !after || before.title.trim() !== after.title.trim();
+      })) { fail(t('keepLinks')); return; }
+      // The manager can revise a proposal, but a person's deferral survives
+      // the rewrite. Ambiguous replacements stay out of the selected set.
+      const savedForLater = nodes.filter(task => task.later);
+      for (const task of revision.tasks) {
+        if (savedForLater.some(before => before.key === task.key || before.title.trim() === task.title.trim())) task.later = true;
+      }
       show(revision.tasks.length && !result.taskChanges?.length ? 'list' : 'talk');
       update({ plan: revision, changed: result.taskChanges, source: combined, message: '',
         focus: revision.tasks.find(task => task.key === draft.focus)?.key ?? revision.tasks[0]?.key ?? '' });
@@ -281,7 +339,8 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     if (!(operation === 'open' && empty) && !window.confirm(t(operation === 'save' ? 'saveHint' : operation === 'open' ? 'replaceStage' : operation === 'clearOthers' ? 'clearStages' : 'discardStage'))) return;
     const base = { action: 'taskSection', source: 'ideas', ideaIds: opening.chosen, selection: data.taskSelection, id } as const;
     const call: Extract<TaskRequest, { action: 'taskSection' }> = operation === 'save'
-      ? { ...base, operation, confirmed: true, section: { plan: plan!, depth, text: draft.source } }
+      ? { ...base, operation, confirmed: true, section: { plan: plan!, depth, text: draft.source,
+          ...(draft.ancestors?.length && { ancestors: withoutCurrent(draft.ancestors) }) } }
       : operation === 'open' ? { ...base, operation } : { ...base, operation, confirmed: true };
     locked.current = true;
     setPending('read'); fail('');
@@ -295,7 +354,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
       if (operation === 'open') {
         const saved = current.taskSection;
         if (!saved) { fail(p('stale')); return; }
-        setDraft({ ...initial(current), depth: saved.depth, source: saved.text, plan: saved.plan,
+        setDraft({ ...initial(current), depth: saved.depth, source: saved.text, plan: saved.plan, ancestors: saved.ancestors,
           sectionId: id, reserved: current.taskIdentity?.reserved, focus: saved.plan.tasks[0]!.key });
         show('list');
       } else if (operation === 'save') {
@@ -313,17 +372,26 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     } catch { fail(p('stale')); }
     finally { locked.current = false; setPending(undefined); }
   }
+  function toggleTeamStage() {
+    if (!scope.team || !draft || !plan || busy || bound || approval || missing || locked.current) return;
+    const undo = draft.teamCut;
+    if (!undo && !stageSize) return;
+    const keys = undo?.keys ?? active.slice(stageSize).map(task => task.key);
+    // Keep the entire draft, including dependencies across the cut and earlier deferrals.
+    const tasks = nodes.map(task => keys.includes(task.key) ? { ...task, later: !undo } : task);
+    update({ plan: { ...plan, tasks }, ...(undo ? { sectionId: undo.sectionId } :
+      { teamCut: { keys, sectionId: draft.sectionId } }) });
+    show('list');
+  }
   function deferred() {
     if (!plan || !bound) return;
-    const earlier = new Map(taken.map(item => [item.key, item.title]));
-    const remaining = nodes.filter(item => !earlier.has(item.key));
-    const tasks = remaining.map(item => ({ ...item, later: true, after: item.after.filter(key => !earlier.has(key)) }));
-    const checks = remaining.flatMap(item => item.after.filter(key => earlier.has(key)).map(key =>
-      t('prior') + ' · ' + earlier.get(key) + ' → ' + item.title));
-    // Keep every deferred card unselected. Cross-stage requirements are visible for review.
-    update({ plan: { ...plan, tasks }, sectionId: undefined, reserved: undefined, focus: tasks[0]?.key ?? '',
-      source: [draft!.source, ...checks].join('\n\n'), message: '' });
-    show('talk');
+    const rest = deferSection(plan, taken, data?.taskIdentity, draft?.ancestors);
+    const checks = rest.ancestors.filter(edge => taken.some(item => item.key === edge.key)).map(edge =>
+      t('prior') + ' · ' + edge.title + ' → ' + rest.plan.tasks.find(item => item.key === edge.child)?.title);
+    const text = [draft!.source, ...checks].join('\n\n');
+    update({ ...rest, sectionId: undefined, reserved: undefined, focus: rest.plan.tasks[0]?.key ?? '',
+      source: text.length <= TASK_SOURCE_LIMIT ? text : draft!.source, message: '' });
+    show('list');
   }
   function startStage(label: string) {
     if (!draft || !plan) return;
@@ -332,9 +400,32 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
       ...(plan.assumptions ?? []).map(item => t('assumptions') + ' · ' + item),
       ...(plan.gaps ?? []).map(item => t('gaps') + ' · ' + item),
       t('continue') + ' · ' + label].join('\n\n');
-    update({ source, plan: undefined, sectionId: undefined, reserved: undefined, message: '', focus: '' });
+    update({ source, plan: undefined, ancestors: undefined, sectionId: undefined, reserved: undefined, message: '', focus: '' });
     show('talk');
   }
+  // A team may have accepted the last card even if the reply was lost.
+  // Read only the original transfer. Never infer its state from a list of returned titles.
+  async function checkTransfer(planId: string, { afterKeep, reason, count }: { afterKeep?: boolean; reason?: string; count?: number }) {
+    if (!dialog.current?.open) return;
+    focusAfter.current = true;
+    try {
+      const current = await window.studio.taskTransfer({ ...scope, action: 'read' });
+      if (!dialog.current?.open) return;
+      if (!current && !afterKeep) { fail(reason || t('incomplete')); return; }
+      if (!current || current.planId !== planId || current.state === 'aside' || current.appended ||
+          current.state === 'complete' && count !== undefined && current.cardIds.length !== count) throw Error();
+      setTransfer(current);
+      if (current.state === 'complete') {
+        try { await onApplied?.(); } catch { fail(p('refreshFailed')); }
+      } else if (afterKeep) fail(t('orderUnknown'));
+      else if (!current.orderPending && reason) fail(reason);
+    } catch {
+      if (!dialog.current?.open) return;
+      setTransfer(undefined); setDraft(undefined); setData(undefined);
+      fail(afterKeep ? t('orderUnknown') : p('unavailable'));
+    }
+  }
+
   async function apply(append?: TaskAppendPreview) {
     if (locked.current || !draft || !data?.canApply || transfer || !approval && !canApply) return;
     if (!approval && (compare !== !!append || append && (!addition || append.target.source !== data.digest))) return;
@@ -344,8 +435,18 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     try {
       // The write checks this full digest again. A retry must retain its exact approval and mutation IDs.
       if (!call) {
-        const fresh = await prepare(plan);
+        const fresh = await prepare(plan, draft.ancestors);
         if (!dialog.current?.open || !review(fresh, draft)) return;
+        if (prior.rows.length) {
+          const links = refreshedLinks(draft.ancestors ?? [], fresh.taskSection?.ancestors);
+          const live = taskAncestors(active, links);
+          if (append || !live.valid || JSON.stringify([...live.existing]) !== JSON.stringify([...prior.existing]) ||
+            JSON.stringify(live.rows) !== JSON.stringify(prior.rows)) {
+            update({ ancestors: links });
+            fail(p('stale'));
+            return;
+          }
+        }
         if (fresh.taskIdentity?.reserved.length) {
           update({ reserved: fresh.taskIdentity.reserved });
           show('talk'); return;
@@ -369,7 +470,8 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
         if (preserve) {
           const saved = await window.studio.projectPlanning({ ...props, action: 'taskSection', operation: 'save',
             selection: fresh.taskSelection!, ideaIds: opening.chosen, confirmed: true, id: crypto.randomUUID(),
-            section: { plan: plan!, depth, text: draft.source } });
+            section: { plan: plan!, depth, text: draft.source,
+              ...(draft.ancestors?.length && { ancestors: withoutCurrent(draft.ancestors) }) } });
           if (!dialog.current?.open) return;
           sectionId = saved.taskSavedId;
           stored = saved.taskSections?.find(item => item.id === sectionId);
@@ -386,6 +488,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
             ...(fresh.taskSelection && { sourceIds: fresh.taskSources?.map(source => source.id) ?? [] }) },
           cards: active.map(({ key, title, result, test, after, priority, role }) => ({
             key, title: title.trim(), after, priority,
+            ...(prior.existing.has(key) && { existing: prior.existing.get(key)! }),
             // A local card has one editable source of truth for its test, including after a review.
             ...(!append && !scope.team && { criterion: test.trim() }),
             description: append ? addition! : [result.trim(), scope.team && t('test') + ' · ' + test.trim(),
@@ -398,6 +501,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
         setTargeting(false);
       }
       const expected = call.cards;
+      if (!call.plan?.append) setPending('transferring');
       const result = await window.studio.starterCards(call);
       if (!dialog.current?.open) return;
       if (result.notApplied && !result.cards.length) {
@@ -409,6 +513,11 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
         call.plan?.append && result.cards[0]?.cardId !== call.plan.append.id ||
         result.cards.some((card, index) => !card.cardId || card.key !== expected[index]?.key) ||
         new Set(result.cards.map(card => card.cardId)).size !== call.cards.length) {
+        if (scope.team && call.plan && !call.plan.append) {
+          const reason = result.failure && coreFailure(language, result.failure);
+          await checkTransfer(call.plan.id, { count: expected.length, reason: reason ?? undefined });
+          return;
+        }
         if (scope.team && call.plan?.append && result.pendingDeliveryId)
           setTransfer({ state: 'pending', planId: call.plan.id, appended: true, deliveryId: result.pendingDeliveryId, titles: expected.map(card => card.title) });
         fail((result.failure && coreFailure(language, result.failure)) || (call.plan?.append ? t('pendingAppend') : t('incomplete')));
@@ -416,21 +525,70 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
       }
       // Only a deliberate action on the receipt acknowledges it. The app may close before it is shown.
       setTransfer({ state: 'complete', planId: call.plan!.id, cardIds: result.cards.map(card => card.cardId!),
+        ...(!call.plan?.append && nodes.length > call.cards.length && (draft.sectionId || data.taskSelection) &&
+          { deferredCount: nodes.length - call.cards.length }),
         ...(call.plan?.append && { appended: true }) });
       try { await onApplied?.(); } catch { fail(p('refreshFailed')); }
-    } catch { fail(call?.plan?.append ? t('pendingAppend') : call ? t('incomplete') : p('applyFailed')); }
+    } catch {
+      if (scope.team && call?.plan && !call.plan.append) await checkTransfer(call.plan.id, { count: call.cards.length });
+      else fail(call?.plan?.append ? t('pendingAppend') : call ? t('incomplete') : p('applyFailed'));
+    }
     finally { locked.current = false; setPending(undefined); }
   }
-  const offerWorkflow = !!openWorkflow && transfer?.state === 'complete' && !transfer.appended && transfer.cardIds.length > 1;
-  async function recover(action: 'resume' | 'acknowledge' | 'setAside' | 'read', destination?: 'first' | 'workflow') {
+  function finishApproval(planId: string, editable: boolean, orderOnly: boolean) {
+    for (const [key, kept] of drafts) {
+      const call = kept.approval;
+      if (!call?.plan || call.plan.id !== planId || orderOnly && call.plan.append || call.projectId !== scope.projectId ||
+          call.team?.workspaceId !== scope.team?.workspaceId || call.team?.expectedMemberId !== scope.team?.expectedMemberId) continue;
+      if (editable) drafts.set(key, { ...kept, approval: undefined });
+      else drafts.delete(key);
+    }
+  }
+  const overLimit = !!scope.team && transfer?.state === 'complete' && !transfer.appended && transfer.cardIds.length > PLAN_LIMITS.tasks;
+  const offerWorkflow = !!openWorkflow && !overLimit && transfer?.state === 'complete' && !transfer.appended && transfer.cardIds.length > 1;
+  const orderPending = !!scope.team && transfer?.state === 'pending' && !transfer.appended &&
+    transfer.orderPending === true && !!transfer.deliveryId;
+  async function continueTransfer() {
+    if (busy || locked.current || transfer?.state !== 'complete' || !transfer.deferredCount || transfer.appended) return;
+    locked.current = true;
+    setPending('read'); fail('');
+    try {
+      const current = await prepare();
+      const matches = current.taskSections?.filter(item => item.transferId === transfer.planId && item.bound &&
+        item.count === transfer.cardIds.length + transfer.deferredCount!);
+      if (!current.canPlan || !current.canApply || !current.taskSelection || matches?.length !== 1) throw Error();
+      const saved = await window.studio.projectPlanning({ ...props, action: 'taskSection', operation: 'open',
+        ideaIds: opening.chosen, selection: current.taskSelection, id: matches[0]!.id });
+      const stage = saved.taskSection, receipt = saved.taskIdentity;
+      if (!dialog.current?.open) return;
+      if (!saved.canPlan || !saved.canApply || saved.taskSelection !== current.taskSelection ||
+          !stage || !receipt?.bound || receipt.transferId !== transfer.planId ||
+          receipt.applied?.length !== transfer.cardIds.length ||
+          receipt.applied.some((row, i) => row.cardId !== transfer.cardIds[i])) throw Error();
+      const selected = taskLayers(stage.plan.tasks).flat().filter(task => !task.later);
+      if (selected.length !== receipt.applied.length || selected.some((item, index) => receipt.applied?.[index]?.key !== item.key))
+        throw Error();
+      const rest = deferSection(stage.plan, selected, receipt, stage.ancestors);
+      if (rest.plan.tasks.length !== transfer.deferredCount) throw Error();
+      const next = await window.studio.taskTransfer({ ...scope, action: 'acknowledge', planId: transfer.planId });
+      if (next !== null || !dialog.current?.open) throw Error();
+      finishApproval(transfer.planId, false, false);
+      setTransfer(undefined); setData(saved);
+      setDraft({ ...initial(saved), ...rest, depth: stage.depth, source: stage.text, focus: rest.plan.tasks[0]?.key ?? '' });
+      choose(saved.profile?.agentId ?? ''); setRemember(false); show('list');
+    } catch { if (dialog.current?.open) fail(p('stale')); }
+    finally { locked.current = false; setPending(undefined); }
+  }
+  async function recover(action: 'resume' | 'acknowledge' | 'setAside' | 'read' | 'keepCards', destination?: 'first' | 'workflow') {
     if (!transfer || locked.current || destination === 'workflow' && !offerWorkflow) return;
     const deliveryId = transfer.state === 'pending' ? transfer.deliveryId : undefined;
     if (action === 'setAside' && (!deliveryId || !transfer.appended || !scope.team ||
       !window.confirm(t('asideAsk')))) return;
+    if (action === 'keepCards' && (!orderPending || !window.confirm(t('keepAsk')))) return;
     locked.current = true;
-    setPending('apply'); fail('');
+    setPending(action === 'resume' && !transfer.appended ? 'transferring' : 'apply'); fail('');
     try {
-      const next = await window.studio.taskTransfer(action === 'read' ? { ...scope, action } : action === 'setAside'
+      const next = await window.studio.taskTransfer(action === 'read' ? { ...scope, action } : action === 'keepCards' || action === 'setAside'
         ? { ...scope, action, planId: transfer.planId, confirmed: true, deliveryId: deliveryId! }
         : { ...scope, action, planId: transfer.planId, ...(deliveryId && { deliveryId }) });
       if (!dialog.current?.open) return;
@@ -439,38 +597,46 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
         if (next?.state !== 'complete' || next.appended || transfer.state !== 'complete' ||
             next.planId !== transfer.planId || next.cardIds.length !== transfer.cardIds.length ||
             next.cardIds.some((id, i) => id !== transfer.cardIds[i])) throw Error();
+      } else if (action === 'keepCards') {
+        if (next !== null) throw Error();
       } else if (action === 'resume' || action === 'setAside') {
-        if (!next || next.planId !== transfer.planId) throw Error();
+        if (!next || next.planId !== transfer.planId || !!next.appended !== !!transfer.appended) throw Error();
         setTransfer(next);
         if (next.state === 'complete') {
           try { await onApplied?.(); } catch { fail(p('refreshFailed')); }
-        } else if (next.state === 'pending' && next.failure) fail(coreFailure(language, next.failure) ?? t('incomplete'));
+        } else if (next.state === 'pending' && next.failure && !next.orderPending) fail(coreFailure(language, next.failure) ?? t('incomplete'));
         if (next.state !== 'aside') return;
       } else if (next || transfer.state !== 'complete') throw Error();
-      for (const [key, kept] of drafts) {
-        const call = kept.approval;
-        if (call?.plan?.id === transfer.planId && call.projectId === scope.projectId &&
-            call.team?.workspaceId === scope.team?.workspaceId && call.team?.expectedMemberId === scope.team?.expectedMemberId) {
-          if (next?.state === 'aside' && next.status === 'stopped') drafts.set(key, { ...kept, approval: undefined });
-          else drafts.delete(key);
-        }
-      }
+      finishApproval(transfer.planId, next?.state === 'aside' && next.status === 'stopped', action === 'keepCards');
       if (next?.state === 'aside') return;
-      if (destination === 'workflow' && openWorkflow && transfer.state === 'complete') {
-        if (openWorkflow(transfer)) close();
+      if (action === 'keepCards') {
+        setDraft(undefined); setData(undefined);
+        focusAfter.current = true;
+        setTransfer({ state: 'kept', planId: transfer.planId });
+        try { await onApplied?.(); } catch { fail(p('refreshFailed')); }
+        return;
+      }
+      if (destination === 'workflow' && openWorkflow && next?.state === 'complete') {
+        if (openWorkflow(next)) close();
         return;
       }
       if (destination === 'first' && onOpenCard && transfer.state === 'complete') { close(); onOpenCard(transfer.cardIds[0]!); }
       else read(reload + 1);
-    } catch { setTransfer(undefined); setDraft(undefined); setData(undefined); fail(p('unavailable')); }
+    } catch {
+      if (action === 'keepCards') {
+        // After an uncertain response only the service may offer this transfer again.
+        finishApproval(transfer.planId, false, true);
+        await checkTransfer(transfer.planId, { afterKeep: true });
+      } else { setTransfer(undefined); setDraft(undefined); setData(undefined); fail(p('unavailable')); }
+    }
     finally { locked.current = false; setPending(undefined); }
   }
   return <dialog ref={dialog} className="itp-dialog" aria-labelledby="itp-heading" data-expanded={!!plan && !bound && !transfer && !compare || undefined}
     onKeyDown={event => event.stopPropagation()} onCancel={event => { event.preventDefault(); if (!busy) close(); }}>
     <header>
-      <div><h2 id="itp-heading">{transfer?.state === 'aside' ? t('asideDone') : transfer ? transfer.appended && transfer.state === 'complete' ? t('appended') :
-        approval ? t('done') : t('previous') : compare ? t('append') : t('heading')}</h2>
-        {!transfer && !compare && !asking && !bound && <small>{plan && first + ' · ' + t('first') + ' · '}{t('pending')}</small>}</div>
+      <div><h2 id="itp-heading">{transfer?.state === 'kept' ? t('keepCards') : transfer?.state === 'aside' ? t('asideDone') : transfer ? transfer.appended && transfer.state === 'complete' ? t('appended') :
+        approval && transfer.state === 'complete' ? t('done') : t('previous') : compare ? t('append') : t('heading')}</h2>
+        {data && !transfer && !approval && !compare && !asking && !bound && <small>{plan && first + ' · ' + t('first') + ' · '}{t('pending')}</small>}</div>
       <button type="button" className="icon-button" disabled={busy} onClick={close} aria-label={r('close')}><X size={18} aria-hidden /></button>
     </header>
     {notice && !error && !busy && <p role="status" tabIndex={-1} className="itp-message">
@@ -479,30 +645,41 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
       {!transfer && !approval && !busy && <button className="text-button" type="button" onClick={() => read(reload + 1)}>{b('reload')}</button>}
     </div>}
     {pending === 'read' && <p role="status">{p('loading')}</p>}
-    {transfer && <div className="itp-receipt">{transfer.state === 'aside' ? <>
+    {pending === 'transferring' && <p role="status">{t('transferring')}</p>}
+    {transfer && <div className="itp-receipt">{transfer.state === 'kept' ? <>
+      <p role="status" tabIndex={-1} className="itp-message">{t('kept')}</p>
+      <button type="button" className="primary-button" disabled={busy} onClick={() => read(reload + 1)}>{t('back')}</button>
+    </> : transfer.state === 'aside' ? <>
       <p role="status">{t(transfer.status === 'stopped' ? 'asideStopped' : transfer.status === 'unsupported' ? 'asideOld' : 'asideUnknown')}</p>
       <button type="button" className="primary-button" disabled={busy} onClick={() => read(reload + 1)}>{t('back')}</button>
     </> : transfer.state === 'pending' ? <>
-      <p role="status">{transfer.appended ? t('pendingAppend') : t('incomplete')}</p>
+      <p role="status" tabIndex={-1} className="itp-message">{transfer.appended ? t('pendingAppend') : orderPending ? t('orderPending') : t('incomplete')}</p>
       <ol>{transfer.titles.map((title, index) => <li key={index}>{title}</li>)}</ol>
       <div className="itp-row">
         {transfer.appended && scope.team && <button type="button" className="text-button" disabled={busy}
           onClick={() => void recover('setAside')}>{t('aside')}</button>}
+        {orderPending && <button type="button" className="text-button" disabled={busy}
+          onClick={() => void recover('keepCards')}>{t('keepCards')}</button>}
         <button type="button" className="primary-button" disabled={busy} onClick={() => void recover('resume')}>{t('retry')}</button>
       </div>
     </> : <>
       {transfer.appended ? <p role="status">{t('unchanged')}</p> : approval ? <>
-        <ol className="itp-created">{approval.cards.map(card => <li key={card.key}>
-          <bdi>{card.title}</bdi>
-          <small>{card.after.length ? t('waits') + ' ' + card.after.map(id =>
-            '#' + (approval.cards.findIndex(item => item.key === id) + 1)).join(', ') : t('first')}</small>
-        </li>)}</ol>
+        <ol className="itp-created">{approval.cards.map(card => {
+          const parents = [...card.after.map(id => '#' + (approval.cards.findIndex(item => item.key === id) + 1)),
+            ...(card.existing ?? []).map(item => draft?.ancestors?.find(link => link.child === card.key &&
+              link.cardId === item.cardId)?.currentTitle ?? '#' + item.cardId.slice(0, 6))];
+          return <li key={card.key}><bdi>{card.title}</bdi>
+            <small>{parents.length ? t('waits') + ' ' + parents.join(', ') : t('first')}</small></li>;
+        })}</ol>
         {!offerWorkflow && <small>{p('safe')}</small>}
       </> : <p role="status">{t('done')} ({transfer.cardIds.length})</p>}
-      {offerWorkflow && <p role="status">{t('workflowHint')}</p>}
+      {overLimit && <p role="status">{teamLimit}</p>}
+      {offerWorkflow && <p role="status">{t(scope.team ? transfer.teamDraft ? 'resumeTeamHint' : 'teamWorkflowHint' : 'workflowHint')}</p>}
       <div className="itp-row itp-complete">
-        {offerWorkflow && <button type="button" className="primary-button" disabled={busy} aria-haspopup="dialog"
-          onClick={() => void recover('read', 'workflow')}>{t('workflowForCards')}<ArrowUpRight size={16} aria-hidden /></button>}
+        {offerWorkflow && <button type="button" className="primary-button" disabled={busy} aria-haspopup={scope.team ? undefined : "dialog"}
+          onClick={() => void recover('read', 'workflow')}>{t(scope.team && transfer.teamDraft ? 'resumeTeam' : 'workflowForCards')}<ArrowUpRight size={16} aria-hidden /></button>}
+        {!!transfer.deferredCount && !transfer.appended && <button type="button" className="secondary-button" disabled={busy}
+          onClick={() => void continueTransfer()}>{t('continueLater')} ({transfer.deferredCount})</button>}
         {onOpenCard && <button type="button" className={offerWorkflow ? 'secondary-button' : 'primary-button'} disabled={busy}
           onClick={() => void recover('acknowledge', 'first')}>
           {transfer.appended ? ideasCopy[language].openCard : p('openFirst')}{!offerWorkflow && <ArrowUpRight size={16} aria-hidden />}</button>}
@@ -596,14 +773,18 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
           </> : <p>{p(!data.ideaColumns?.length ? 'noTarget' : 'unavailable')}</p>}
           {scope.team && <small>{t('team')}</small>}
         </section>
-        {plan && !bound && <IdeaTaskGraph nodes={nodes} focus={draft.focus} issue={issue} issueId={issueId}
+        {plan && !bound && <IdeaTaskGraph nodes={nodes} external={external} focus={draft.focus} issue={issue} issueId={issueId}
           disabled={busy || !!approval} showList={() => show('list')} select={key => { update({ focus: key }); show('edit'); }}
-          change={(tasks, edited) => { if (edited) setEditedTitle(edited); update({ plan: { ...plan, tasks } }); if (!tasks.length) show('list'); }} />}
+          change={(tasks, edited) => { if (edited) setEditedTitle(edited); update({ plan: { ...plan, tasks },
+            ancestors: draft.ancestors?.filter(item => tasks.some(task => task.key === item.child)) }); if (!tasks.length) show('list'); }} />}
       </fieldset>
       {approval && !busy && !error && <p role="status">{incomplete}</p>}
       {asking ? <footer><span role="status">{t(pending === 'stopping' ? 'stopping' : 'asking')}</span>
         <button type="button" className="secondary-button itp-stop" disabled={pending === 'stopping'} onClick={() => void stop()}>{t('stop')}</button></footer> :
         plan && !bound && <footer>
+          {!approval && <IdeaTaskAncestors review={prior} />}
+          {!approval && !prior.valid && <button type="button" className="text-button" disabled={busy}
+            onClick={() => read(reload + 1)}>{b('reload')}</button>}
           {invalid && <small role="alert">{issue
             ? <button id={issueId} className="text-button itp-repair" type="button" disabled={busy || !!approval}
                 onClick={() => { update({ focus: issue.key }); show('edit'); setRepair(issue); }}>
@@ -615,6 +796,14 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
           {!changed.length && !error && !data.canApply && <div className="itp-row">
             <small role="status">{p(data.ideaColumns?.length ? 'noWrite' : 'noTarget')}</small>
             <button type="button" className="text-button" disabled={busy} onClick={() => read(reload + 1)}>{b('reload')}</button>
+          </div>}
+          {!approval && (!!stageSize || draft.teamCut) && <div className="itp-row">
+            <small id={teamSizeId} role="status">{draft.teamCut
+              ? p('later') + ' · ' + (nodes.length - active.length) + ' · ' + t('teamRest')
+              : teamLimit + (canApply ? ' ' + t('teamAll') : '')}</small>
+            <button type="button" className="text-button" aria-describedby={teamSizeId} disabled={busy || missing}
+              onClick={toggleTeamStage}>{draft.teamCut ? t('restoreSelection') + ' (' + (active.length + draft.teamCut.keys.length) + ')'
+                : t('firstTeamStage') + ' (' + stageSize + ')'}</button>
           </div>}
           {single && !approval && <button type="button" className="text-button" disabled={busy || !canApply}
             onClick={() => { fail(''); setTargeting(true); }}>{t('existing')}</button>}

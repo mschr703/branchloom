@@ -73,15 +73,16 @@ const INDEX_BYTES = 8 * 1024 * 1024;
 
 // Outside a sparse checkout a skip-worktree entry can hide a manual edit.
 const sparseConfig = ['config', '--type=bool', '--get', 'core.sparseCheckout'];
-function indexState(output: string): 'regular' | 'sparse' | 'unknown' {
+function indexState(output: string, unmerged: boolean): 'regular' | 'sparse' | 'unknown' {
   if (output.includes('\uFFFD')) return 'unknown';
   let sparse = false;
   for (let start = 0; start < output.length;) {
     const end = output.indexOf('\0', start);
     if (end <= start + 2) return 'unknown';
     if (output.startsWith('S ', start)) sparse = true;
-    // A conflict keeps its entries as M until somebody stages the solution. Git status always names such a file.
-    else if (!output.startsWith('H ', start) && !output.startsWith('M ', start)) return 'unknown';
+    // An unmerged path has one M record per index stage. Keep it visible
+    // for a conflict-resolution run, never as evidence of a clean checkout.
+    else if (!output.startsWith('H ', start) && !(unmerged && output.startsWith('M ', start))) return 'unknown';
     start = end + 1;
   }
   return sparse ? 'sparse' : 'regular';
@@ -113,10 +114,9 @@ export function captureRunGit(cwd: string, scope: RunGitPoint['scope']): RunGitP
     // index check cannot establish a clean launch. It must not authorize adoption.
     try {
       let dirty: boolean | null = rows.some(line => !line.startsWith('# '));
-      if (!dirty) {
-        const index = indexState(read(indexArgs, INDEX_BYTES));
-        if (index === 'unknown' || (index === 'sparse' && read(sparseConfig).trim() !== 'true')) dirty = null;
-      }
+      // A visible change does not rule out additional hidden edits.
+      const index = indexState(read(indexArgs, INDEX_BYTES), rows.some(line => line.startsWith('u ')));
+      if (index === 'unknown' || (index === 'sparse' && read(sparseConfig).trim() !== 'true')) dirty = null;
       if (read(['rev-parse', '--verify', 'HEAD']).trim() !== head) return unknown;
       return { scope, head, dirty, checkedAt };
     } catch { return { ...unknown, head }; }
@@ -188,7 +188,7 @@ export async function recordSessionGitResult(store: StudioStore, sessionId: stri
     run(indexArgs),
   ]);
   if (status === null || trackedPaths === null || untrackedPaths === null || index === null) return false;
-  const state = indexState(index);
+  const state = indexState(index, /^(?:DD|AU|UD|UA|DU|AA|UU) /m.test(status));
   if (state === 'unknown' || (state === 'sparse' && (await run(sparseConfig))?.trim() !== 'true')) return false;
   if ((await run(['rev-parse', '--verify', 'HEAD']))?.trim() !== head || signal.aborted) return false;
   const dirty = Boolean(status.trim());

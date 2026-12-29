@@ -45,7 +45,7 @@ function Workflows(props: Props) {
   const [revision, setRevision] = useState(0);
   const { data, error, refresh, interrupted } = useTeamProjectRead<Plan>(props, async (scope, { member, project }) => {
     const board = await window.studio.teamBoard(scope);
-    const coordinate = (member.role === 'owner' || member.role === 'admin') && project.canAcceptPlan;
+    const coordinate = !project.archived && (member.role === 'owner' || member.role === 'admin') && project.canAcceptPlan;
     return { board, memberId: member.id, coordinate, reorder: coordinate && project.canManageTask,
       readsCode: project.canReadCode !== false,
       rules: !board.supportsAgentContext || !project.canStartAgent || project.archived ? 'none' : member.role === 'owner' ? 'change' : 'read' };

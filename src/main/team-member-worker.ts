@@ -35,7 +35,7 @@ import { publicResultPathsAllowed } from './project-git-local-preview';
 import type { ProjectRepository } from '../shared/project-repositories';
 import type { StartPackageReceipt, StartPartChoice } from '../shared/start-package';
 import { assertSafeModelContext } from './sensitive-content';
-import { composeStart, includedFileArgs } from './start-package';
+import { assertSkillAccess, composeStart, includedFileArgs } from './start-package';
 import { takeProof, type ProofPoint } from '../shared/run-proof';
 import { folderWork } from './finished-work';
 import { memberPoints } from './ready-points';
@@ -742,6 +742,10 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         }
         // The bridge to the team adds to the line, so the whole of it is only known here.
         if (args && launcher && !startError && commandLineSurplus(launcher.executable, args)) startError = AGREEMENT_TOO_LONG;
+        if (args && launcher && !startError) {
+          try { assertSkillAccess(start.parts, input.skills); }
+          catch { startError = 'Die Skills für diesen Auftrag haben sich geändert oder sind nicht mehr lesbar. Prüfe den Auftrag erneut.'; }
+        }
         if (args && launcher && !startError && start.parts.some(part => part.id === 'pictures')) {
           try { input.pictures?.assertCurrent?.(); }
           catch { startError = 'Die Bilder dieser Aufgabe haben sich geändert. Prüfe den Auftrag erneut.'; }

@@ -6,6 +6,12 @@ function line(de: string, en: string, fr: string, zh: string, ru: string) {
 
 const labels = {
   map: line('Abhängigkeiten', 'Dependencies', 'Dépendances', '依赖关系', 'Зависимости'),
+  level: line('Stufe {n}', 'Level {n}', 'Niveau {n}', '第 {n} 层', 'Уровень {n}'),
+  parallel: line('Aufgaben derselben Stufe kannst du parallel einplanen. Beachte dabei ihre Voraussetzungen.',
+    'You can plan tasks on the same level in parallel. Check the prerequisites for each task.',
+    'Vous pouvez prévoir en parallèle les tâches du même niveau. Vérifiez les prérequis de chacune.',
+    '同一层的任务可以并行安排。请先确认各自的前置任务。',
+    'Задачи одного уровня можно планировать параллельно. Учитывайте, от каких задач зависит каждая из них.'),
   keys: line('Links und rechts folgen den Verbindungen. Oben und unten blättern durch die Aufgaben. Eingabe öffnet die Aufgabe.',
     'Left and right follow links. Up and down move through tasks. Enter opens a task.',
     'Gauche et droite suivent les liens. Haut et bas parcourent les tâches. Entrée ouvre la tâche.',

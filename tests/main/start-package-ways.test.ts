@@ -188,9 +188,9 @@ describe('one text for every way to start a card', () => {
     expect(reported((await f.settled(2))[1]!)).toBe(1);
   }, 60_000);
 
-  it('blocks chat until missing code is acknowledged and tells both the chat and workflow agents', async () => {
+  it('keeps the chat exception for missing code out of the workflow and resumes after the merge', async () => {
     const f = fixture();
-    const { before } = await finishedBefore(f);
+    const { before, commit, merge } = await finishedBefore(f);
     const key = { projectId: f.project.id, cardId: f.card.id, agentId: f.codex.id };
     const { token, route, checkout } = cardConversation(f.store, f.runner, key);
     const send = () => sendCardMessage(f.store, f.runner, { ...key, token, route, text: 'Beginne mit Beet 1.', useWorktree: checkout === 'worktree' });
@@ -199,15 +199,24 @@ describe('one text for every way to start a card', () => {
     // The card window records the person's decision for this exact predecessor revision.
     assertPredecessorCode(f.store, f.card.id, checkout === 'worktree', [before.id]);
     send();
-    await f.settled(2);
+    const chat = (await f.settled(2))[1]!;
+    expect(reported(chat)).toBe(1);
+    expect(chat).toContain('- Beete planen: not merged into the project yet');
+    const column = f.store.card(f.card.id).columnId;
     const engine = f.useEngine(new WorkflowEngine(f.store, f.runner));
     const flow = f.store.createWorkflow({ projectId: f.project.id, name: 'Garden route', cardIds: [f.card.id],
       steps: [{ id: 'write', columnId: f.columns[2]!.id, agentId: f.codex.id, requireApproval: false }] });
-    engine.setState({ id: flow.id, state: 'running' });
-    for (const text of (await f.settled(3)).slice(1)) {
-      expect(reported(text)).toBe(1);
-      expect(text).toContain('- Beete planen: not merged into the project yet');
-    }
+    const resume = () => engine.setState({ id: flow.id, state: 'running' });
+    expect(resume()).toMatchObject({ state: 'paused', startError: { message: expect.stringContaining('Übernimm zuerst') } });
+    expect(f.store.card(f.card.id).columnId).toBe(column);
+    expect(f.delivered()).toHaveLength(2);
+    expect(f.inputs).toHaveLength(2);
+    merge();
+    expect(resume().state).toBe('running');
+    const workflow = (await f.settled(3))[2]!;
+    expect(reported(workflow)).toBe(1);
+    expect(workflow).toContain(`commit ${commit.slice(0, 10)}, included in this folder.`);
+    expect(workflow).not.toContain('not merged into the project yet');
   }, 180_000);
 
   it('workflow step and independent review: stage for the worker, evidence without its report for the reviewer', async () => {

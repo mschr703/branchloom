@@ -44,7 +44,7 @@ import { claudeCommands, commandAgent, COMMANDS_NOTE, lacksCommands, SHARED_COMM
 import { checkStudioTarget, studioNote, studioPlace, studioReport, usesStudio } from './roblox-studio';
 import { NO_STUDIO_ACCESS, studioCodexArgs, studioCodexProfile, type RobloxStudioBridge } from './roblox-studio-bridge';
 import type { CodexUsageLimit } from './codex-usage-limit';
-import { assertConversationRules, conversationMessage, recordTold } from './claude-conversation';
+import { assertConversationRules, conversationFileParts, conversationMessage, recordTold } from './claude-conversation';
 import { noteClaudeRun } from './setup-hints';
 import { ClaudeJsonlOutput, claudeStreamArgs, keepsClaudeConversation, streamsClaude } from './claude-jsonl';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
@@ -62,11 +62,11 @@ import { CodexPipeProcess, type AgentProcess } from './codex-pipe-process';
 import { codexReadOnlyArgs, codexWithoutHelpers, readOnlyAgent, readOnlyNote } from './phase-access';
 import { phaseRules } from './phase-rules';
 import { approvedCardWireframeContext } from './card-wireframe';
-import { approvedDesignContext } from './design-guide';
+import { approvedDesignContext, launchDesign } from './design-guide';
 import { styleContext } from './project-style';
 import type { DesignProofCollector } from './design-proofs';
 import { predecessorCode } from './predecessor-code';
-import { cardStartParts, composeStart, includedFileArgs, openFindings, projectRulePart, type StartPart, type StartRequest } from './start-package';
+import { assertSkillAccess, cardStartParts, composeStart, includedFileArgs, openFindings, projectRulePart, type StartPart, type StartRequest } from './start-package';
 import { assertCardComponentChoiceResume, cardComponentChoiceContext, recordSessionComponentChoices } from './card-component-choice';
 import { assertCardApiContractResume, cardApiContractContext, recordSessionApiContract } from './api-contract';
 import { assertCardWireframeReady } from './card-wireframe-gate';
@@ -376,7 +376,9 @@ export class SessionRunner {
       throw new Error('Memory braucht einen direkten Kartenstart mit unterstützter Auftragsübergabe.');
     const memory = input.memory === undefined ? null : resolveCardMemory(this.store,
       { projectId: card.projectId, cardId: card.id, agentId: agent.id, prompt: input.prompt, useWorktree: input.useWorktree }, input.memory, input.memoryGit);
-    const designContext = hasText ? approvedDesignContext(this.store, card.projectId) : '';
+    const guide = hasText ? launchDesign(this.store, card.projectId) : null;
+    const designContext = guide?.text ?? '';
+    const canAttachPicture = !!(guide?.pictures && this.proofs && !withoutHelpers && !input.previewApproval);
     const wireframeContext = input.readOnly ? '' : approvedCardWireframeContext(this.store, { projectId: card.projectId, cardId: card.id });
     const componentContext = input.readOnly ? '' : cardComponentChoiceContext(this.store, card.id, project.path);
     const apiContractContext = input.readOnly ? '' : cardApiContractContext(this.store, card.id);
@@ -401,7 +403,7 @@ export class SessionRunner {
       assertSafeModelContext([{ field: 'Kartentitel', text: card.title }, { field: 'Kartenbeschreibung', text: card.description }]);
       return { ...context, pictures: null, fileSources: [], text: '', characters: 0, surplus: 0, parts: [], left: [], missingCode: [], drafts: [], points: null, material: null };
     }
-    const proofInstructions = !input.previewApproval && browserInstructions && designContext.includes('BRANCHLOOM_DESIGN_SCREENSHOT')
+    const proofInstructions = canAttachPicture && browserInstructions
       ? '\nFor a real screenshot of a visible change, use the approved browser GET with &proof=1 on the final route. The last capture is saved locally with this card.' : '';
     const roleContext = input.readOnly || input.previewApproval ? ''
       : cardRoleContext(this.store, { projectId: card.projectId }, agent.id, card.id, directTask);
@@ -436,7 +438,10 @@ export class SessionRunner {
     const way = shared || input.readOnly ? null : leavesFinalMessage(agent.kind, input.mode) ? 'message' : metadataInstructions ? 'tool' : null;
     // Points of its own make no sense for a mere message, a design preview or a run that only reads.
     const asked = way && !input.previewApproval && !onlyReads ? askedPoints(this.store, card.id) : [], points = asked.length || way && !input.previewApproval && !onlyReads && !input.earlier ? asked : null;
-    const request = way ? [points && proofRequest(points, { tool: way === 'tool', studio: studio !== null }), handoffRequests[way]].filter(Boolean).join('\n\n') : '';
+    const request = way ? [points && proofRequest(points, {
+      tool: way === 'tool', studio: studio !== null, pictures: canAttachPicture,
+      commands: input.mode === 'one-shot' && !filesOnly && (agent.kind === 'codex' || agent.kind === 'claude'),
+    }), handoffRequests[way]].filter(Boolean).join('\n\n') : '';
     // Only a run that begins with a correction, and only the words of the person themselves. Points of a review are not theirs.
     const corrects = way && !input.stage && !input.review && !input.rework && (!input.conversation || input.conversation.message) && !onlyReads && !input.previewApproval && startCorrects(this.store, card.id, { own: Boolean(ownTask) && input.directCardStart === true, parts });
     if (corrects) add('corrections', ruleRequests[way]);
@@ -489,7 +494,8 @@ export class SessionRunner {
     const { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands, filesOnly, studio } = start;
     const references = memory?.receipt.filter(source => source.kind === 'reference').map(source => source.id) ?? [];
     const assertCurrent = () => {
-      if (readable.some(part => part.id === 'pictures')) start.pictures?.assertCurrent?.();
+      assertSkillAccess(readable, start.fileSources.find(source => source?.part?.id === 'skills'));
+      if (parts.some(part => part.id === 'pictures')) start.pictures?.assertCurrent?.();
       if (!start.text) return;
       if (references.length && input.memory) resolveCardMemory(this.store,
         { projectId: card.projectId, cardId: card.id, agentId: agent.id, prompt: input.prompt, useWorktree: input.useWorktree }, input.memory, input.memoryGit);
@@ -504,9 +510,9 @@ export class SessionRunner {
     const goesOn = Boolean(known) && !input.conversation!.changed && !input.conversation!.message;
     if (known && !input.conversation!.message) assertConversationRules(this.store, card.id, { threadId: known }, start.drafts);
     const { characters, parts, left, surplus } = goesOn ? { characters: 0, parts: [], left: [], surplus: 0 } : written ?? start;
-    // A later turn repeats only what is new. The agent may still read every folder that belongs to the task now.
-    const readable = [...start.parts, ...parts];
     refuseSurplus(surplus);
+    const readable = agent.kind === 'claude' && known && (goesOn || written)
+      ? conversationFileParts(this.store, card.id, agent.id, known, start, parts, left) : parts;
     const reports = goesOn ? [] : written?.reports ?? start.reports;
     if (input.handoffSource && parts.some(part => part.id === 'handoff')) reports.push(input.handoffSource);
     const prompt = goesOn ? CONTINUE_MESSAGE : written?.text ?? (known ? CHANGED_TASK + start.text : start.text);
@@ -664,7 +670,7 @@ export class SessionRunner {
         profileArgumentCount: agent.args.length, sources, ...(memory ? { memory: memory.receipt } : {}), promptDelivery, git: runGit });
       if (prompt && !goesOn) {
         recordSessionStartPackage(this.store, row.id, { characters, parts, left });
-        if (conversation) recordTold(this.store, row.id, card.id, start.drafts);
+        if (conversation) recordTold(this.store, row.id, card.id, start.drafts, readable, left);
       }
       if (withoutHelpers) rememberReader(this.store, row.id);
       else if (prompt && start.points && !left.some(part => part.id === 'tools')) rememberAsked(this.store, row.id, start.points, goesOn || !written && !input.earlier);

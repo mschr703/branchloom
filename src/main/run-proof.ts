@@ -29,15 +29,19 @@ const compact = (text: string) => text.replace(/\s+/g, ' ').trim();
 const safe = (text: string) => { const clean = compact(text); return clean && compact(safeReportText(clean) ?? '') === clean ? clean : ''; };
 const example = ['1 | shown | file src/shop.ts | one line of your change, copied exactly', '2 | shown | command npm test | one line it printed, copied exactly', '3 | open | what is missing or could not be checked'];
 /** The points have to be settled before the work, so this stands in the task and not only at its end. */
-export function proofRequest(asked: readonly AskedPoint[], { tool = false, studio = false, pictures = true } = {}): string {
+export function proofRequest(asked: readonly AskedPoint[], { tool = false, studio = false, pictures = false, commands = true } = {}): string {
   const own = !asked.length, listed = asked.length && asked[0]!.criterionId === null;
-  const lines = own ? example.map(line => line.replace(/^\d/, 'the point in one short sentence')) : example;
-  const seen = studio ? 'playtest | what you saw in the play test' : pictures && 'picture | what your screenshot shows';
+  const formats = commands ? example : example.filter(line => !line.includes('| command '));
+  const lines = own ? formats.map(line => line.replace(/^\d/, 'the point in one short sentence')) : formats;
+  const seen = studio ? 'playtest | what you saw in the play test' : pictures && 'picture | what the screenshot saved with this run shows';
   const rows = [...lines, ...(seen ? [`${own ? 'another point' : '4'} | shown | ${seen}`] : [])];
   return [own ? `Nobody has written down when this card is done. Before you start, settle on one to ${MAX_OWN_POINTS} points that follow from the task alone and that a person can see or test, in everyday words and in the task's language.`
     : listed ? ['This card is done when:', ...asked.map(({ text }, index) => `${index + 1}. ${compact(text)}`)].join('\n') : '',
   `${own ? 'At the end show' : 'Show'} for ${own ? 'each of them' : `every point ${listed ? 'of this list' : 'under "Done when"'}`} that it is done, one line each${tool ? '. Send the lines as "proof" (a list of texts) beside "handoff" in the same request' : ', right above the handoff'}:`,
   tool ? rows.join('\n') : ['Proof', ...rows].join('\n'),
+  'Use the actual point numbers or wording. Choose only one format per point. For file evidence quote an exact line you added and its path relative to the project.',
+  commands && 'For a command use its exact name and output from a successful run. Do not copy secrets.',
+  !studio && pictures && 'Use picture only after you saved the screenshot through BRANCHLOOM_DESIGN_SCREENSHOT or the approved browser capture for this run. An unrelated local file cannot be verified.',
   'Branchloom looks up every line itself. Write open where nothing shows the point.'].filter(Boolean).join('\n');
 }
 

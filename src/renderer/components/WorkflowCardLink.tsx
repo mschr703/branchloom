@@ -20,7 +20,7 @@ type Props<C extends Choice> = {
   registerLeaveGuard?: (guard: () => boolean) => () => void;
 };
 const caption = (card: Choice) => '#' + card.id.slice(0, 6) + ' · ' + card.title;
-const compact = (s: string, limit: number) => {
+export const compactCardTitle = (s: string, limit: number) => {
   const clean = s.replace(/\s+/gu, ' ').trim();
   if (clean.length <= limit) return clean;
   return clean.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + '…';
@@ -63,12 +63,12 @@ export function WorkflowCardLink<C extends Choice>(props: Props<C>) {
   function draft() {
     if (!first || !next || disabled || !canPlan) return;
     const task = (card: C, after: string[]): WorkflowPlanTask => ({
-      id: crypto.randomUUID(), title: compact(card.title, PLAN_LIMITS.title), description: '', after,
+      id: crypto.randomUUID(), title: compactCardTitle(card.title, PLAN_LIMITS.title), description: '', after,
       steps: [{ columnId: (columns.find(c => c.id === card.columnId) ?? columns[0]!).id,
         role: null, requireApproval: true, instruction: '' }],
     });
     const a = task(first, []), b = task(next, [a.id]);
-    props.onPlan({ name: compact(a.title, 42) + ' → ' + compact(b.title, 42), tasks: [a, b] },
+    props.onPlan({ name: compactCardTitle(a.title, 42) + ' → ' + compactCardTitle(b.title, 42), tasks: [a, b] },
       new Map([[a.id, first], [b.id, next]]));
   }
   async function connect() {

@@ -1192,7 +1192,6 @@ function installIpc(): void {
   bind('setJointBranchConsent', (input: Parameters<StudioAPI['setJointBranchConsent']>[0]) => jointResults.branchConsent(input));
   bind('prepareJointBranch', (input: Parameters<StudioAPI['prepareJointBranch']>[0]) => jointResults.prepareBranch(input));
   bind('createJointBranch', (input: Parameters<StudioAPI['createJointBranch']>[0]) => jointResults.createBranch(input));
-  bind('teamWorkflowPlans', (input: Parameters<StudioAPI['teamWorkflowPlans']>[0]) => teamRemoteClient.teamWorkflowPlans(input));
   bind('releaseTeamCards', (input: Parameters<StudioAPI['releaseTeamCards']>[0]) => teamRemoteClient.releaseTeamCards(input));
   bind('changeTeamRunOrder', (input: Parameters<StudioAPI['changeTeamRunOrder']>[0]) => teamRemoteClient.changeTeamRunOrder(input));
   bind('teamFollowView', (input: Parameters<StudioAPI['teamFollowView']>[0]) => followPilot.read(input));
@@ -2453,12 +2452,14 @@ function installIpc(): void {
   bind('folderExtras', (projectId: string) => folderExtras(db, projectId));
   bind('previewFolderExtra', (input: Parameters<StudioAPI['previewFolderExtra']>[0]) => previewFolderExtra(db, input));
   bind('saveFolderExtras', (input: Parameters<StudioAPI['saveFolderExtras']>[0]) => saveFolderExtras(db, input));
-  const uploadFolder = ({ projectId, workspaceId, memberId }: GitUploadScope): string => {
-    const path = workspaceId === undefined ? db.project(projectId).path : teamMemberDevice.checkout(workspaceId, projectId, memberId);
+  const currentUploadFolder = ({ projectId, workspaceId, memberId }: GitUploadScope) =>
+    workspaceId === undefined ? db.project(projectId).path : teamMemberDevice.checkout(workspaceId, projectId, memberId);
+  const uploadFolder = (scope: GitUploadScope): string => {
+    const path = currentUploadFolder(scope);
     if (!path) throw new Error('Choose the project folder on this device first.');
     return path;
   };
-  bind('gitUpload', (input: Parameters<StudioAPI['gitUpload']>[0]) => input.notice ? gitUploads.news(uploadFolder(input)) : gitUploads.view(uploadFolder(input), input.look === true));
+  bind('gitUpload', (input: Parameters<StudioAPI['gitUpload']>[0]) => input.notice ? gitUploads.news(currentUploadFolder(input)) : gitUploads.view(uploadFolder(input), input.look === true));
   bind('setGitUpload', (input: Parameters<StudioAPI['setGitUpload']>[0]) => gitUploads.set(uploadFolder(input), input.on, input.place));
   bind('uploadGitNow', (input: Parameters<StudioAPI['uploadGitNow']>[0]) => gitUploads.upload(uploadFolder(input), input.own === true));
   bind('fetchGitRemote', async (projectId: string) => { await fetchRemote(db, projectId); return gitDefaults(db, projectId); });
@@ -2856,6 +2857,7 @@ function installIpc(): void {
   const starterPack = new StarterPack({ store: db, remote: teamRemoteClient, boardChanged: projectId => queueEngine.onBoardChanged(projectId) });
   bind('createWorkflow', (input: Parameters<StudioAPI['createWorkflow']>[0]) => starterPack.createWorkflow(input));
   bind('starterCards', (input: Parameters<StudioAPI['starterCards']>[0]) => starterPack.submit(input));
+  bind('teamWorkflowPlans', (input: Parameters<StudioAPI['teamWorkflowPlans']>[0]) => starterPack.teamWorkflowPlans(input));
   bind('taskTransfer', (input: Parameters<StudioAPI['taskTransfer']>[0]) => starterPack.taskTransfer(input));
   const goals = new ProjectGoals(db, projectId => queueEngine.onBoardChanged(projectId));
   bind('projectGoals', (call: Parameters<StudioAPI['projectGoals']>[0]) => goals.handle(call));

@@ -36,6 +36,8 @@ import { quotedLength } from './windows-command-line';
 import { localProject } from './worktree-basis';
 
 export interface StartPart {
+  /** Local content identity of an attachment, never text or another directory grant. */
+  revision?: string;
   /** Internal IDs of report sources, excluded from receipts and prompt text. */
   reports?: string[];
   decisions?: { id: string; what: string; why: string }[];
@@ -50,6 +52,8 @@ export interface StartPart {
   absent?: number;
   /** A folder of Branchloom the text names. The agent sees such paths anyway, so this one alone does not count as private. */
   folder?: string;
+  /** Local to the selected list. Never part of IPC, a receipt or the model text. */
+  skillAccess?: { args: string[]; length: number; assertCurrent?: () => void };
   /** What to check for credentials. Parts without it were checked by their own source. */
   check?: ModelContextField[];
   /** Only of `missing-code`: what the person decides about before a single start. */
@@ -415,11 +419,36 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
 const shortening: ReadonlyArray<[StartPartId, number]> = [['corrections', 0], ['tools', 0], ['report', 0], ['whiteboard', 0], ['skills', 10], ['predecessors', 1], ['references', 10], ['findings', 5],
   ['skills', 0], ['blocks', 0], ['references', 0], ['findings', 0], ['decisions', 0], ['open-questions', 0], ['answers', 0], ['goal', 0], ['split', 0], ['predecessors', 0], ['previous', 0], ['area', 0], ['style', 0], ['pictures', 5], ['creations', 6], ['conversation', 3], ['conversation', 1]];
 
+type FilePart = { id: StartPartId; count?: number; version?: string };
+type FileSource = { part: StartPart | null; args: string[] } | null | undefined;
+const textVersion = (text: string) => createHash('sha256').update(text).digest('hex');
+
+/** A shortened or inherited list grants only its own entries. Never recover directories by parsing prompt text. */
+function skillAccess(sent: FilePart, original: StartPart) {
+  if (!sent.version || !sent.count || !Number.isSafeInteger(sent.count) || sent.count < 1) return;
+  const shown = sent.count === original.count ? original : original.shorter?.(sent.count);
+  if (shown?.count === sent.count && textVersion(shown.text) === sent.version) return shown.skillAccess;
+}
+
+/** Recheck only the actual grant after worktree setup and the team claim. */
+export function assertSkillAccess(parts: readonly FilePart[], source: FileSource): void {
+  if (source?.part?.id !== 'skills' || (!source.part.skillAccess && !source.args.length)) return;
+  const sent = parts.find(part => part.id === 'skills');
+  if (!sent) return;
+  const check = skillAccess(sent, source.part)?.assertCurrent;
+  if (!check) throw new Error('Die Skills für diesen Auftrag konnten nicht bestätigt werden. Prüfe den Auftrag erneut.');
+  check();
+}
+
 /** Derive CLI folder access from the final package, including after chat or team context was recomputed. */
-export function includedFileArgs(parts: ReadonlyArray<{ id: StartPartId }>,
-  ...sources: Array<{ part: StartPart | null; args: string[] } | null | undefined>): string[] {
-  const included = new Set(parts.map(part => part.id));
-  return sources.flatMap(source => source?.part && included.has(source.part.id) ? source.args : []);
+export function includedFileArgs(parts: readonly FilePart[], ...sources: FileSource[]): string[] {
+  return sources.flatMap(source => {
+    const original = source?.part;
+    if (!source || !original) return [];
+    const sent = parts.find(part => part.id === original.id);
+    if (!sent) return [];
+    return sent.id === 'skills' ? skillAccess(sent, original)?.args ?? [] : source.args;
+  });
 }
 
 /** One text for the start and for its preview. */
@@ -445,8 +474,10 @@ export function composeStart(drafts: readonly StartPart[], leaveOut: readonly St
       + (gone.length ? `\n\nLeft out because this task was too long: ${gone.join(', ')}.` : '');
   };
   let text = write();
+  // Reserve the Windows cost of the named folders here as well as checking the complete launch line later.
+  const length = () => quotedLength(text) + (process.platform === 'win32' ? parts.find(part => part.id === 'skills')?.skillAccess?.length ?? 0 : 0);
   for (const [id, entries] of shortening) {
-    if (quotedLength(text) <= START_TEXT_LIMIT) break;
+    if (length() <= START_TEXT_LIMIT) break;
     const part = parts.find((item) => item.id === id);
     if (!part || (!part.shorter && !isOptional(id)) || (entries > 0 && (part.count ?? 0) <= entries)) continue;
     const next = part.shorter?.(entries);
@@ -459,12 +490,12 @@ export function composeStart(drafts: readonly StartPart[], leaveOut: readonly St
   // Stamp only the exact text that survived selection. Never store the original words in a receipt.
   const info = parts.map(({ id, count, text }) => ({
     id, characters: text.length, ...(count !== undefined && { count }),
-    ...(!['tools', 'report', 'corrections'].includes(id) && { version: createHash('sha256').update(text).digest('hex') }),
+    ...(!['tools', 'report', 'corrections'].includes(id) && { version: textVersion(text) }),
   }));
   if (expectedRules !== undefined && expectedRules !== ruleVersions(info))
     throw new Error('Die Regeln haben sich seit der Vorschau geändert. Prüfe den Auftrag erneut.');
   for (const part of parts) if (part.reports) reports?.push(...part.reports);
-  return { text, characters: text.length, surplus: Math.max(0, quotedLength(text) - START_TEXT_LIMIT),
+  return { text, characters: text.length, surplus: Math.max(0, length() - START_TEXT_LIMIT),
     parts: info,
     left: [...left.values()].sort((a, b) => order(a.id) - order(b.id)), missingCode: parts.find((part) => part.missingCode)?.missingCode ?? [] };
 }

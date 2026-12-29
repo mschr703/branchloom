@@ -61,6 +61,19 @@ function fixture() {
 }
 
 describe('uploading adopted work', () => {
+  it('has no background upload news in a plain folder but keeps explicit Git commands strict', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'branchloom-no-git-'));
+    roots.push(folder);
+    const store = new StudioStore(join(folder, 'studio.sqlite'));
+    stores.push(store);
+    const changed = vi.fn(), uploads = new GitUploads(store, changed);
+    await expect(uploads.news(null)).resolves.toBeNull();
+    await expect(uploads.news(folder)).resolves.toBeNull();
+    await expect(uploads.view(folder)).rejects.toThrow('Git-Repository');
+    await expect(uploads.set(folder, true)).rejects.toThrow('Git-Repository');
+    expect(changed).not.toHaveBeenCalled();
+  });
+
   it('uploads nothing until somebody switches it on, and then also what was adopted right before', async () => {
     const { path, uploads, adopt, on, there } = fixture(), start = there();
     const after = adopt();

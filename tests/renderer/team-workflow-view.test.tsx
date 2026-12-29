@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import './native-dialog';
+import { IdeaTaskPlan } from '../../src/renderer/components/IdeaTaskPlan';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -251,6 +253,192 @@ function templates(role = 'admin') {
 }
 
 
+it('distinguishes a team template from the running workflow with the same name', async () => {
+  const f = templates('editor');
+  const template = { name: 'Kurskalender', id: 'template', active: false, size: 2, revision: 1 };
+  f.plans.mockReset().mockResolvedValue({ ...scope, memberId: f.member.id, selected: null, receipt: null,
+    entries: [template, { ...template, id: 'active', active: true }], supportsConfirmedSteps: true });
+  await f.render();
+  const view = f.host.querySelector('.wf-plan-library')!;
+  expect(view.textContent).toContain('Übernommene Abläufe');
+  expect(view.textContent).toContain('Wiederverwendbare Vorlagen');
+  expect(view.textContent).toContain('Mit Freigabe');
+  const actions = [...view.querySelectorAll('button')].map(button => button.getAttribute('aria-label'));
+  expect(actions).toContain('Ablauf ansehen · Kurskalender');
+  expect(actions).toContain('Vorlage ansehen · Kurskalender');
+  expect(f.button('Vorlage erstellen')).toBeUndefined();
+});
+
+type TeamHandoffMode = 'fresh' | 'stale' | 'resume' | 'uncertain' | 'missing' | 'paused' | 'bound' | 'denied' | 'offline'
+  | 'partial' | 'archived' | 'foreign' | 'no-gate' | 'old' | 'discarded' | 'retry' | 'changed' | 'switched';
+async function handoff(mode: TeamHandoffMode, role = 'owner', restored?: 'new' | 'repeated') {
+  const f = templates(role);
+  Object.assign(f.board, { projectName: 'Kurskalender' });
+  const links = [{ taskId: 'one', cardId: 'first', revision: 2 }, { taskId: 'two', cardId: 'next', revision: 3 }];
+  const source = { id: 'template', revision: 1 };
+  const saved = ['resume', 'uncertain', 'stale', 'discarded'].includes(mode);
+  const receipt = { state: 'complete', planId: 'agreed', cardIds: ['first', 'next'],
+    ...(saved && { teamDraft: { links, ...(mode !== 'uncertain' && { source }) } }) };
+  const transfer = vi.fn(async request => request.action === 'read' ? receipt : null);
+  const suggest = vi.fn(), create = vi.fn(), cards = vi.fn(), planner = vi.fn();
+  const launch = vi.fn(() => mode !== 'denied');
+  Object.assign(f.api, { taskTransfer: transfer, starterCards: cards, projectPlanning: planner, createWorkflow: create,
+    suggestWorkflowPlan: suggest });
+  Object.assign(f.board.cards[0]!, { columnId: 'planning', description: 'Private details',
+    workflowBound: mode === 'no-gate' ? undefined : mode === 'bound' });
+  Object.assign(f.board.cards[1]!, { columnId: 'planning', workflowBound: false, revision: mode === 'stale' || restored ? 8 : 3,
+    runGate: { dependencies: [{ source: 'manual', prerequisiteCardId: mode === 'foreign' ? 'unknown' : 'first' }] } });
+  if (mode === 'missing') f.board.cards.pop();
+  if (mode === 'partial') Object.assign(f.board, { truncated: true });
+  if (mode === 'paused') f.board.projectPauseState = 'paused';
+  if (mode === 'archived') Object.assign(f.project, { archived: true });
+  const reply = { ...scope, memberId: f.member.id, entries: [f.selected], selected: null, receipt: null,
+    supportsConfirmedSteps: mode !== 'old' };
+  let draft = f.selected;
+  let attempt = 0;
+  f.plans.mockReset().mockImplementation(async ({ operation: op }) => {
+    if (mode === 'offline') throw Error('Coordinator is unavailable.');
+    if (op.action === 'read') return { ...reply, selected: op.select ?
+      { ...draft, revision: mode === 'discarded' ? 2 : 1 } : null };
+    if (op.action === 'save') {
+      if (mode === 'retry' && !attempt++) throw Error('Reply lost');
+      draft = { ...draft, plan: op.plan };
+    }
+    const selected = op.action === 'apply' ? { ...draft, active: true,
+      cards: links.map(item => ({ cardId: item.cardId, step: 0 })) } : draft;
+    return { ...reply, selected, receipt: { mutationId: op.mutationId,
+      repeated: mode === 'retry' || restored === 'repeated' && op.action === 'save' } };
+  });
+  function Manager() {
+    const [workflows, show] = useState(false);
+    const team = { workspaceId: scope.workspaceId, expectedMemberId: scope.expectedMemberId };
+    return <ConversationPlanProvider workflows={workflows}
+      open={() => { if (!launch()) return false; show(true); return true; }}
+      pageKey={JSON.stringify([scope.workspaceId, scope.projectId, scope.expectedMemberId])}>
+      {workflows ? <TeamWorkflowView {...scope} onOpenCard={f.open} onOpenAgents={vi.fn()} onOpenDecisions={vi.fn()} /> :
+        <IdeaTaskPlan scope={{ projectId: scope.projectId, team }} goal="Private discussion" />}
+    </ConversationPlanProvider>;
+  }
+  await act(async () => f.root.render(<Manager />));
+  await f.click('Mit dem Teammanager planen');
+  if (mode === 'changed') transfer.mockResolvedValueOnce({ ...receipt, cardIds: ['other', 'next'] });
+  if (mode === 'switched') transfer.mockRejectedValueOnce(Error('Team account changed'));
+  const cta = document.querySelector<HTMLButtonElement>('.itp-receipt button.primary-button')!;
+  expect(cta.textContent).toContain(saved ? 'Zuordnung prüfen' : 'Workflow planen');
+  expect(cta.hasAttribute('aria-haspopup')).toBe(false);
+  await act(async () => cta.click());
+  expect(planner).not.toHaveBeenCalled();
+  expect(cards).not.toHaveBeenCalled();
+  expect(create).not.toHaveBeenCalled();
+  expect(suggest).not.toHaveBeenCalled();
+  expect(f.api.startTeamFollow).not.toHaveBeenCalled();
+  expect(f.api.changeTeamRunOrder).not.toHaveBeenCalled();
+  expect(transfer.mock.calls.every(([call]) => call.action === 'read')).toBe(true);
+  expect(f.plans.mock.calls.every(([request]) => request.operation.action === 'read')).toBe(true);
+  return { ...f, transfer, launch, links, cards, create, suggest, bindings: () =>
+    Array.from(f.host.querySelectorAll<HTMLSelectElement>('.wf-plan-binding select'), select => select.value) };
+}
+
+it.each(['owner', 'admin'])('opens a reversible team workflow from the exact accepted cards (%s)', async role => {
+  const f = await handoff('fresh', role);
+  expect(f.host.querySelectorAll('.wf-plan-node')).toHaveLength(2);
+  await f.click('Vorlage speichern und prüfen');
+  const sent = f.plans.mock.calls.at(-1)![0];
+  const [first, next] = sent.operation.plan.tasks;
+  expect(sent.operation.plan.name).toBe('Kurskalender');
+  expect(sent).toMatchObject({ ...scope, operation: { action: 'save', confirmed: true, mutationId: 'agreed', previous: null },
+    fromTaskPlan: [{ taskId: first.id, cardId: 'first', revision: 2 }, { taskId: next.id, cardId: 'next', revision: 3 }] });
+  expect(first).toMatchObject({ title: 'Preis festlegen', description: '', after: [],
+    steps: [{ columnId: 'planning', role: null, requireApproval: true, instruction: '' }] });
+  expect(next).toMatchObject({ title: 'Anzeige', after: [first.id] });
+  expect(JSON.stringify(sent)).not.toContain('Private');
+  expect(f.bindings()).toEqual(['first', 'next']);
+  const assignment = f.host.querySelector('.team-plan-assign')!;
+  expect(document.activeElement).toBe(assignment.querySelector('h3'));
+  expect(assignment.querySelector('select')?.getAttribute('aria-label')).toBe('Karte auf dem Board · Preis festlegen');
+  expect(assignment.textContent).not.toContain('Mögliche bestehende Karte');
+  expect(assignment.textContent?.match(/bisherigen Nachweis/g)).toHaveLength(1);
+  expect(f.transfer.mock.calls).toHaveLength(2);
+  await f.click('Karten und Ablauf übernehmen');
+  expect(f.plans.mock.calls.find(([call]) => call.operation.action === 'apply')?.[0].operation.bindings)
+    .toEqual([{ cardId: 'first', revision: 2 }, { cardId: 'next', revision: 3 }]);
+  expect(f.transfer).toHaveBeenLastCalledWith({ projectId: scope.projectId, team: { workspaceId: scope.workspaceId,
+    expectedMemberId: scope.expectedMemberId }, action: 'acknowledge', planId: 'agreed' });
+  expect(f.cards).not.toHaveBeenCalled();
+  expect(f.create).not.toHaveBeenCalled();
+  expect(f.api.startTeamFollow).not.toHaveBeenCalled();
+});
+
+it('cancels the existing team card route without consuming the receipt', async () => {
+  const f = await handoff('fresh');
+  await f.click('Abbrechen');
+  expect(f.host.querySelector('.wf-plan-editor')).toBeNull();
+  expect(f.transfer.mock.calls).toHaveLength(2);
+  expect(f.plans.mock.calls.every(([call]) => call.operation.action === 'read')).toBe(true);
+});
+
+it.each(['resume', 'uncertain', 'stale'] as const)('recovers the stored team card IDs and their original revisions (%s)', async mode => {
+  const f = await handoff(mode);
+  if (mode === 'uncertain') {
+    expect(f.host.textContent).toContain('Antwort beim Speichern fehlt');
+    await f.click('Neue Seite');
+  }
+  expect(f.host.querySelector('.wf-plan-editor')).toBeNull();
+  expect(f.bindings()).toEqual(['first', 'next']);
+  expect(f.button('Karten und Ablauf übernehmen')?.disabled).toBe(mode === 'stale');
+  if (mode === 'stale') {
+    await f.click('Aktuellen Stand verwenden');
+    expect(document.activeElement).toBe(f.host.querySelectorAll('.wf-plan-binding select')[1]);
+    expect(f.bindings()).toEqual(['first', 'next']);
+    expect(f.button('Karten und Ablauf übernehmen')?.disabled).toBe(false);
+  }
+  expect(f.plans.mock.calls.every(([call]) => call.operation.action === 'read')).toBe(true);
+  expect(f.transfer.mock.calls).toHaveLength(2);
+});
+
+it.each(['new', 'repeated'] as const)('checks the right card revisions after a %s team draft save', async state => {
+  const f = await handoff('uncertain', 'owner', state);
+  await f.click('Entwurf aus Karten öffnen');
+  await f.click('Vorlage speichern und prüfen');
+  expect(f.plans.mock.calls.at(-1)![0]).toMatchObject({ operation: { action: 'save', mutationId: 'agreed' },
+    fromTaskPlan: [f.links[0], { ...f.links[1]!, revision: 8 }] });
+  expect(f.bindings()).toEqual(['first', 'next']);
+  expect(f.button('Karten und Ablauf übernehmen')?.disabled).toBe(state === 'repeated');
+  if (state === 'repeated') await f.click('Aktuellen Stand verwenden');
+  expect(f.button('Karten und Ablauf übernehmen')?.disabled).toBe(false);
+  expect(f.plans.mock.calls.some(([request]) => request.operation.action === 'apply')).toBe(false);
+});
+
+it('unlocks the editor when a card changed before retrying an uncertain team save', async () => {
+  const f = await handoff('retry');
+  await f.click('Vorlage speichern und prüfen');
+  const fieldset = f.host.querySelector<HTMLFieldSetElement>('.team-plan-content')!;
+  expect(fieldset.disabled).toBe(true);
+  f.board.cards[1] = { ...f.board.cards[1]!, revision: 8 };
+  await act(async () => f.host.querySelector<HTMLButtonElement>('.wf-plan-library [role=alert] button')!.click());
+  expect(f.plans.mock.calls.filter(([call]) => call.operation.action === 'save')).toHaveLength(1);
+  expect(fieldset.disabled).toBe(false);
+  expect(f.host.querySelector('.wf-plan-editor')).toBeTruthy();
+});
+
+it('retries an uncertain team template save with the exact request before showing the assignment', async () => {
+  const f = await handoff('retry');
+  await f.click('Vorlage speichern und prüfen');
+  const sent = f.plans.mock.calls.at(-1)![0];
+  await act(async () => f.host.querySelector<HTMLButtonElement>('.wf-plan-library [role=alert] button')!.click());
+  expect(f.plans.mock.calls.at(-1)![0]).toEqual(sent);
+  expect(f.bindings()).toEqual(['first', 'next']);
+  expect(document.activeElement).toBe(f.host.querySelector('.team-plan-assign h3'));
+  expect(f.transfer.mock.calls).toHaveLength(2);
+});
+
+it.each(['missing', 'paused', 'bound', 'denied', 'offline', 'partial', 'archived', 'foreign', 'no-gate', 'old',
+  'discarded', 'changed', 'switched', 'member'] as const)('does not open a stale or inaccessible team assignment (%s)', async mode => {
+  const f = mode === 'member' ? await handoff('fresh', 'member') : await handoff(mode);
+  expect(f.host.querySelector('.wf-plan-editor, .wf-plan-binding')).toBeNull();
+  if (mode === 'changed' || mode === 'switched') expect(f.launch).not.toHaveBeenCalled();
+});
+
 it.each([false, true])('transfers a manager goal with an optional private answer to the team plan editor (%s)', async answered => {
   const f = templates('owner');
   const managerScope = { workspaceId: scope.workspaceId, projectId: scope.projectId, memberId: scope.expectedMemberId };
@@ -352,7 +540,7 @@ it('shares the template editor with role selection only and keeps automatic colu
 it('creates a separate shared copy with fresh task IDs and retries its exact save without creating cards', async () => {
   const f = templates();
   await f.render();
-  await f.click('Ablauf ansehen');
+  await f.click('Vorlage ansehen');
   await f.click('Als neue Vorlage');
   expect(f.host.querySelector('.wf-plan-editor')?.textContent).toContain('ohne Karten oder Freigaben');
   expect(f.host.querySelector('.wf-plan-step option[value="run"]')).toBeNull();
@@ -518,7 +706,7 @@ it('explains retained evidence requirements for an existing team edge before app
     { prerequisiteCardId: 'first', source: 'manual', status: 'blocked', detail: 'Existing evidence needed' },
   ] } });
   await f.render();
-  await f.click('Ablauf ansehen');
+  await f.click('Vorlage ansehen');
   await f.click('Karten zuordnen');
   await f.select('.wf-plan-binding select', 'first');
   await f.select('.wf-plan-binding + .wf-plan-binding select', 'next');
@@ -531,7 +719,7 @@ it('explains retained evidence requirements for an existing team edge before app
 it('previews shared assignments, freezes the request on lost reply and retries with the same mutation ID', async () => {
   const f = templates();
   await f.render();
-  await f.click('Ablauf ansehen');
+  await f.click('Vorlage ansehen');
   await f.click('Karten zuordnen');
   await f.select('.wf-plan-binding select', 'first');
   expect(f.host.querySelectorAll<HTMLOptionElement>('.wf-plan-binding option[value="first"]')[1]?.disabled).toBe(true);
@@ -552,7 +740,7 @@ it('previews shared assignments, freezes the request on lost reply and retries w
 it('allows project readers to see a graph without any write controls', async () => {
   const f = templates('developer');
   await f.render();
-  await f.click('Ablauf ansehen');
+  await f.click('Vorlage ansehen');
   expect(f.host.querySelectorAll('.wf-plan-graph .wf-plan-node')).toHaveLength(2);
   expect(f.button('Vorlage erstellen')).toBeUndefined();
   expect(f.button('Aus einem Satz planen')).toBeUndefined();
@@ -566,11 +754,11 @@ it('allows project readers to see a graph without any write controls', async () 
 it('says when descriptions of a shared plan are left out for this member', async () => {
   const f = templates('admin'), note = 'Beschreibungen sehen hier nur Mitglieder, die Agenten starten dürfen.';
   await f.render();
-  await f.click('Ablauf ansehen');
+  await f.click('Vorlage ansehen');
   expect(f.host.querySelector('.wf-plan-library')?.textContent).not.toContain(note);
   await f.click('Vorlagen');
   Object.assign(f.selected, { descriptionsWithheld: true });
-  await f.click('Ablauf ansehen');
+  await f.click('Vorlage ansehen');
   expect(f.host.querySelector('.wf-plan-library [role="note"]')?.textContent).toContain(note);
   await f.click('Bearbeiten');
   expect(f.host.querySelector('.wf-plan-library [role="note"]')?.textContent).toContain('bleiben beim Speichern erhalten');
@@ -645,7 +833,7 @@ it('shows occupied choices and blocks stale existing assignments even without a 
   const f = templates();
   Object.assign(f.board.cards[1]!, { workflowStep: { planId: 'earlier', step: 1 } });
   await f.render();
-  await f.click('Ablauf ansehen');
+  await f.click('Vorlage ansehen');
   await f.click('Karten zuordnen');
   const field = () => f.host.querySelector<HTMLSelectElement>('.wf-plan-binding select')!;
   expect(field().querySelector<HTMLOptionElement>('option[value=next]')!.disabled).toBe(true);

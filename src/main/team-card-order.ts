@@ -18,56 +18,99 @@ export async function linkTeamCards(remote: Pick<TeamRemoteClient, 'board' | 'ch
 }
 
 export type PlannedTeamOrder = TeamRunOrderChange[];
-type OrderScope = Pick<TeamRunOrderChange, 'workspaceId' | 'projectId' | 'expectedMemberId'> & { newCardIds?: readonly string[] };
+type OrderTarget = Pick<TeamRunOrderChange, 'workspaceId' | 'projectId' | 'expectedMemberId'>;
+type OrderReader = Pick<TeamRemoteClient, 'board'> & Partial<Pick<TeamRemoteClient, 'cardReferences'>>;
+type OrderScope = OrderTarget & { newCardIds?: readonly string[]; existing?: ReadonlyMap<string, number> };
+const changed = (): never => { throw Error(TEAM_ORDER_CHANGED); };
 
-/** Only for the new cards of one accepted plan. They start at revision zero. Adding
- * each prerequisite increments just the waiting card, including when that card
- * is itself a prerequisite later. Never rebase an uncertain order on a later edit. */
-export async function linkPlannedTeamCards(remote: Pick<TeamRemoteClient, 'board' | 'changeTeamRunOrder'>,
-  { workspaceId, projectId, expectedMemberId, newCardIds = [] }: OrderScope, links: readonly (readonly [string, string])[],
+async function activeOrderCards(remote: Pick<TeamRemoteClient, 'board'>, scope: OrderTarget, ids: Iterable<string>) {
+  const board = await remote.board({ ...scope, cards: 'all' });
+  const cards = new Map(board.cards.map(card => [card.id, card]));
+  for (const id of ids) {
+    if (cards.has(id)) continue;
+    if (!board.truncated) changed();
+    const focused = await remote.board({ ...scope, focusCardId: id });
+    cards.set(id, focused.cards.find(card => card.id === id) ?? changed());
+  }
+  return cards;
+}
+
+export async function requireExistingTeamCards(remote: OrderReader, scope: OrderTarget,
+  existing: ReadonlyMap<string, number>): Promise<void> {
+  if (!existing.size) return;
+  const cards = await activeOrderCards(remote, scope, existing.keys());
+  for (const [id, revision] of existing) if (cards.get(id)!.revision !== revision) changed();
+  // Converting an earlier task to a reference does not change its content revision.
+  // Read only for a new handoff, never to reinterpret a completed receipt.
+  const refs = await remote.cardReferences?.(scope, { projectId: scope.projectId, action: 'list' });
+  if (!refs || refs.projectId !== scope.projectId || refs.items.some(item => existing.has(item.id))) changed();
+}
+
+/** Only for the new cards of one accepted plan. An empty journal means no order was sent.
+ * A missing journal can be an older app's interrupted transfer. Never give it fresh revisions. */
+export async function linkPlannedTeamCards(remote: OrderReader & Pick<TeamRemoteClient, 'changeTeamRunOrder'>,
+  { workspaceId, projectId, expectedMemberId, newCardIds = [], existing = new Map<string, number>() }: OrderScope,
+  links: readonly (readonly [string, string])[],
   saved: PlannedTeamOrder | undefined, save: (commands: PlannedTeamOrder) => void | Promise<void>,
   beforeWrite?: () => void | Promise<void>): Promise<void> {
-  const changed = (): never => { throw Error(TEAM_ORDER_CHANGED); };
-  if (saved !== undefined && (!Array.isArray(saved) || saved.length !== links.length)) changed();
-  if (!links.length && !newCardIds.length) return;
-  const scope = { workspaceId, projectId, expectedMemberId };
-  const expected = new Map<string, number>(), pairs = new Set<string>(), mutations = new Set<string>();
-  // A repeated creation returns its original ID, even when that card has since
-  // been archived. Check every new card, including a plan with no links.
-  for (const id of newCardIds) {
-    if (!validManagerId(id) || expected.has(id)) changed();
-    expected.set(id, 0);
+  if (saved !== undefined && (!Array.isArray(saved) || saved.length !== 0 && saved.length !== links.length)) changed();
+  const ids = new Set(newCardIds);
+  if (ids.size !== newCardIds.length || (existing.size && (!ids.size || saved === undefined))) changed();
+  for (const [id, revision] of existing) {
+    if (!validManagerId(id) || !Number.isSafeInteger(revision) || revision < 0 || ids.has(id)) changed();
   }
+  // Only new cards can acquire dependencies. Never replace or count an earlier
+  // card's own dependencies, even when it is shared by several new children.
+  const priorByChild = new Map<string, Map<string, number>>();
+  const used = new Set<string>();
+  for (const [child, parent] of links) {
+    if (newCardIds.length && !ids.has(child)) changed();
+    ids.add(child);
+    if (existing.has(parent)) {
+      const prior = priorByChild.get(child) ?? new Map<string, number>();
+      prior.set(parent, existing.get(parent)!);
+      priorByChild.set(child, prior);
+      used.add(parent);
+    } else {
+      if (newCardIds.length && !ids.has(parent)) changed();
+      ids.add(parent);
+    }
+  }
+  if (used.size !== existing.size) changed();
+  if (!ids.size) return;
+  for (const id of ids) if (!validManagerId(id)) changed();
+  const scope = { workspaceId, projectId, expectedMemberId };
+  const readCards = () => activeOrderCards(remote, scope, [...ids, ...existing.keys()]);
+  // A repeated creation returns its original ID even after archival. Check active membership
+  // for every new card, but a plan with no links has no order left to enforce.
+  const first = await readCards();
+  if (!links.length) return;
+  const fresh = saved?.length === 0;
+  if (fresh && [...ids].some(id => first.get(id)!.runGate?.dependencies.length)) changed();
+  const initial = new Map<string, number>(existing), added = new Map<string, number>();
+  const revision = (id: string, recorded?: number) => {
+    if (!initial.has(id)) initial.set(id, recorded ?? (fresh ? first.get(id)!.revision : 0));
+    return initial.get(id)! + (added.get(id) ?? 0);
+  };
+  const pairs = new Set<string>(), mutations = new Set<string>();
   const commands = links.map(([childCardId, prerequisiteCardId], index) => {
-    const old = saved && checkedTeamRunOrderChange(saved[index]);
+    const old = saved?.length ? checkedTeamRunOrderChange(saved[index]) : undefined;
     const command = checkedTeamRunOrderChange({ ...scope, childCardId, prerequisiteCardId,
       action: 'add', confirmed: true, mutationId: old ? old.mutationId : randomUUID(),
-      expectedChildRevision: expected.get(childCardId) ?? 0,
-      expectedPrerequisiteRevision: expected.get(prerequisiteCardId) ?? 0 });
+      expectedChildRevision: revision(childCardId, old?.expectedChildRevision),
+      expectedPrerequisiteRevision: revision(prerequisiteCardId, old?.expectedPrerequisiteRevision) });
     if (old && JSON.stringify(old) !== JSON.stringify(command)) changed();
     const pair = [childCardId, prerequisiteCardId].sort().join('/');
     if (pairs.has(pair) || mutations.has(command.mutationId)) changed();
     pairs.add(pair);
     mutations.add(command.mutationId);
-    expected.set(childCardId, command.expectedChildRevision + 1);
-    expected.set(prerequisiteCardId, command.expectedPrerequisiteRevision);
+    added.set(childCardId, (added.get(childCardId) ?? 0) + 1);
     return command;
   });
 
   // Even an exact repeat returns the original receipt after a teammate removed
-  // the link. Only a visible prefix with matching endpoint revisions can resume.
-  const progress = async () => {
-    const board = await remote.board({ ...scope, cards: 'all' });
-    const cards = new Map(board.cards.map(card => [card.id, card]));
-    // Even the full board has a limit. A focused read includes the requested
-    // active card beyond that limit, never an archived card.
-    if (board.truncated) {
-      for (const id of expected.keys()) {
-        if (cards.has(id)) continue;
-        const focused = await remote.board({ ...scope, focusCardId: id });
-        cards.set(id, focused.cards.find(card => card.id === id) ?? changed());
-      }
-    }
+  // the link. Verify the actual prefix before retrying and again after the last write.
+  const progress = (cards: typeof first) => {
     const applied = new Map<string, number>();
     let count = 0;
     for (const [index, command] of commands.entries()) {
@@ -75,24 +118,42 @@ export async function linkPlannedTeamCards(remote: Pick<TeamRemoteClient, 'board
         item => item.prerequisiteCardId === command.prerequisiteCardId);
       if (!edge) continue;
       if (edge.source !== 'manual' || index !== count) changed();
-      applied.set(command.childCardId, command.expectedChildRevision + 1);
+      applied.set(command.childCardId, (applied.get(command.childCardId) ?? 0) + 1);
       count++;
     }
-    for (const id of expected.keys()) {
-      const card = cards.get(id), revision = applied.get(id) ?? 0;
-      if (!card || card.revision !== revision || (card.runGate?.dependencies.length ?? 0) !== revision) changed();
+    const pending = new Set(commands.slice(count).flatMap(c => [c.childCardId, c.prerequisiteCardId]));
+    const pendingChildren = new Set(commands.slice(count).map(c => c.childCardId));
+    for (const [child, prior] of priorByChild) {
+      for (const [id, revision] of prior) {
+        const current = cards.get(id)!.revision;
+        if (!Number.isSafeInteger(current) || (pendingChildren.has(child) ? current !== revision : current < revision)) changed();
+      }
+    }
+    for (const id of ids) {
+      const card = cards.get(id)!, done = applied.get(id) ?? 0;
+      if ((card.runGate?.dependencies.length ?? 0) !== done) changed();
+      const base = initial.get(id);
+      if (base === undefined) continue;
+      // A title edit does not undo a visible link. Where a write remains possible,
+      // both endpoints must still match exactly, even after a lost response.
+      const exact = pending.has(id) || saved === undefined;
+      if (exact ? card.revision !== base + done : card.revision < base + done) changed();
     }
     return count;
   };
 
-  const start = await progress();
+  const start = progress(first);
   if (start === commands.length) return;
-  if (!saved) await save(commands.map(command => ({ ...command })));
+  if (!saved?.length) await save(commands.map(command => ({ ...command })));
   for (let i = start; i < commands.length; i++) {
     const command = commands[i]!;
+    // The server checks both endpoints of this one command. Also recheck the
+    // earlier cards of this child before adding another link to it.
+    const prior = priorByChild.get(command.childCardId);
+    if (prior) await requireExistingTeamCards(remote, scope, prior);
     if (beforeWrite) await beforeWrite();
     const receipt = checkedTeamRunOrderResult(await remote.changeTeamRunOrder(command), command);
-    if (receipt.repeated && i + 1 < commands.length && await progress() !== i + 1) changed();
+    if (receipt.repeated && i + 1 < commands.length && progress(await readCards()) !== i + 1) changed();
   }
-  if (await progress() !== commands.length) changed();
+  if (progress(await readCards()) !== commands.length) changed();
 }

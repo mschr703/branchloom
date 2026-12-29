@@ -35,10 +35,27 @@ const icon = (row: Element) => /lucide-([a-z-]+)/.exec(row.querySelector('svg')!
 afterEach(clearShown);
 
 describe('what an agent showed for the points of a card', () => {
+  it('distinguishes a missing attachment from a failed check and keeps the count once', async () => {
+    const { host, rows, summary } = await shown(['Offers'], proofOf([
+      point('Offers', { state: 'unproven', source: 'picture', where: '', words: 'Four prices visible' }),
+    ]));
+    await vi.waitFor(() => expect(host.querySelectorAll('.point-proof')).toHaveLength(1));
+    expect(rows()[0]?.dataset.state).toBe('unproven');
+    expect(host.textContent).toContain('Für diesen Lauf ist in Branchloom kein Bild gespeichert.');
+    expect(host.textContent).toContain('Four prices visible');
+    expect(host.textContent?.match(/Fundstellen für 0 von 1/g)).toHaveLength(1);
+    expect(host.textContent).not.toContain('fehlgeschlagen');
+    const panel = host.querySelector<HTMLDetailsElement>('.card-acceptance')!;
+    await act(async () => { panel.open = false; panel.dispatchEvent(new Event('toggle')); });
+    expect(summary()).toBe('Fertig, wenn … (Fundstellen für 0 von 1)');
+    await act(async () => { panel.open = true; panel.dispatchEvent(new Event('toggle')); });
+    expect(summary()).toBe('Fertig, wenn … (1)');
+  });
+
   it('stands under each point with the place, and never looks like a check of the manager', async () => {
     const { host, rows, summary } = await shown(['A', 'E', 'K'], proofOf([point('A'), point('E', { state: 'unproven' }), point('K', { state: 'open', source: null, where: '', words: 'no phone here' })]));
     await vi.waitFor(() => expect(host.querySelectorAll('.point-proof')).toHaveLength(3));
-    expect(summary()).toBe('Fertig, wenn … (Fundstellen für 1 von 3)');
+    expect(summary()).toBe('Fertig, wenn … (3)');
     expect(host.querySelector('.point-proof-head')!.textContent).toMatch(/^Fundstellen für 1 von 3 Mira, /);
     expect(rows().map(row => row.querySelector('.point-proof')!.textContent)).toEqual(['Stelle in src/till.ts gefundenconst till = 1;', 'Nicht belegt. In src/till.ts ist die Stelle nicht zu findenconst till = 1;', 'Noch offen, sagt der Agent: no phone here']);
     expect(rows().map(row => row.dataset.state)).toEqual(['shown', 'unproven', 'open']);
@@ -78,7 +95,7 @@ describe('what an agent showed for the points of a card', () => {
       point('A', { criterionId: 'removed' }), point('A', { criterionId: null }),
     ]), { more: { cardCriteria: async () => criteria } });
     await vi.waitFor(() => expect(rows().map(row => row.dataset.state)).toEqual(['shown', 'open', undefined]));
-    expect(summary()).toBe('Fertig, wenn … (Fundstellen für 1 von 3)');
+    expect(summary()).toBe('Fertig, wenn … (3)');
   });
 
   it('offers only agent-defined points and takes over their wording without inherited proof', async () => {

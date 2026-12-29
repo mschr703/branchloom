@@ -2,6 +2,7 @@ import type { TeamCoordinationSave } from '../shared/team-coordination';
 import { checkedAgreementOrder, checkedTeamRunOrderChange, TEAM_ORDER_CHANGED, TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID,
   TEAM_ORDER_LOCKED, type TeamRunOrderChange, type TeamRunOrderResult } from '../shared/team-run-order';
 import { insertManualRunDependency, validateCardRunDependencyAddition } from './parallel-runs';
+import { isCardReference } from './card-reference-lock';
 import type { StudioStore } from './store';
 import { busyCards, saveTeamCoordination, teamCoordination } from './team-coordination';
 import { projectPauseRequested } from './project-pause';
@@ -39,6 +40,9 @@ function changeEdge(store: StudioStore, change: TeamRunOrderChange): void {
           WHERE child_card_id = @child AND prerequisite_card_id = @prerequisite)`).run({ child, prerequisite });
     if (removed.changes !== 1) throw new Error(TEAM_ORDER_CHANGED);
   } else {
+    // A reference cannot deliver a result. Check in the write transaction after
+    // the receipt lookup so an existing link can still be replayed or removed.
+    if (isCardReference(db, prerequisite)) throw new Error(TEAM_ORDER_CHANGED);
     try {
       validateCardRunDependencyAddition(store, child, prerequisite);
     } catch (error) {

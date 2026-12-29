@@ -10,6 +10,8 @@ Für ein weiteres Projekt öffne die Projektauswahl und wähle **Neues Projekt p
 
 Auf dem leeren Board öffnet **Mit dem Teammanager planen** den Entwurf wieder. Ungesendete Änderungen am ersten Satz bleiben in diesem Fenster erhalten. Mit **Etappe speichern** kannst du einen Aufgabenvorschlag nach einem Neustart weiterbearbeiten. **Im Chat besprechen** und **Im Team besprechen** öffnen ein eigenes Gespräch. Dein Entwurf wird dabei nicht mitgeschickt.
 
+Wenn du eine Anfrage stoppst, wartet Branchloom auf die Rückmeldung. Deine bisherigen Änderungen und deine Nachricht bleiben erhalten. **Nachricht senden oder leeren** führt zur offenen Nachricht. Sende den Änderungswunsch mit **Entwurf ändern**, oder lösche den Text, um den vorhandenen Vorschlag zu übernehmen.
+
 Bei der Übernahme ins Kanban wird der **Kurze Test** auf jeder neuen lokalen Karte als Abnahmekriterium gespeichert. Auf Teamkarten und beim Ergänzen einer bestehenden Karte steht der Test in der Beschreibung.
 
 ### Mit den übernommenen Karten weiterarbeiten
@@ -19,6 +21,8 @@ Nach der Übernahme von mindestens zwei neuen lokalen Karten öffnet **Workflow 
 1. Wähle die Spalte für den Arbeitsschritt, zum Beispiel **Executing** für die Umsetzung. Bei **Manuell** wartet der Workflow auf dich. Für einen Agenten wählst du sein Profil.
 2. Sollen unabhängige Karten gleichzeitig bearbeitet werden, wähle **Eigene Arbeitskopie** und **Karten parallel**. Wenn Git im Projektordner noch fehlt, kannst du dort den ersten lokalen Stand prüfen und speichern. Kontrolliere die vorgeschlagenen Dateien vor der Bestätigung.
 3. **Workflow anlegen** speichert nur den Entwurf. Prüfe die Schritte unter **Workflows** und starte ihn dort bewusst.
+
+Unter **Gespeicherte Workflows** führt **Workflow für vorhandene Karten** auch ohne Aufgabenplan zur Kartenauswahl. Fehlt bei einem gespeicherten Ablauf die Git-Grundlage, kannst du sie dort einrichten. **Noch einmal prüfen** liest den aktuellen Stand. Weder die Prüfung noch das Einrichten startet Agenten.
 
 Behalte vor einer Folgeaufgabe den gemeinsamen Projektstand im Blick. Änderungen aus einer eigenen Arbeitskopie müssen erst geprüft und ins Projekt übernommen werden. Ein erfolgreicher Programmlauf allein bringt die Dateien noch nicht ins Projekt.
 
@@ -56,6 +60,16 @@ Karten in einem eigenen Projekt entstehen alle zusammen oder gar nicht. In einem
 
 ## Im Cloud-Projekt
 
+### Die übernommenen Karten im Team zuordnen
+
+Nach der Übernahme von mindestens zwei neuen Teamkarten kannst du mit **Workflow planen** ihre Titel und Reihenfolge prüfen. Das private Gespräch bleibt außerhalb der Vorlage. Wähle die Schritte und bei Bedarf Rollen. **Vorlage speichern und prüfen** macht die Vorlage für dein Team sichtbar. Kontrolliere die Kartennamen und die Zahl der neu anzulegenden Karten, bevor du **Karten und Ablauf übernehmen** wählst. Bei unveränderter Auswahl werden die vorhandenen Karten verknüpft. Es startet kein Agent.
+
+Wenn du nach dem Speichern unterbrichst, öffne auf demselben Gerät mit demselben Teamkonto wieder **Ideenraum → Mit dem Teammanager planen → Zuordnung prüfen**. Fehlt die Antwort vom Server, wähle die gespeicherte Vorlage zur Prüfung. Branchloom vergleicht die Aufgaben mit den ursprünglichen Zuordnungen. Bei geänderten Karten musst du die aktuelle Fassung prüfen. Hast du die Übergabe im Aufgabenplan bereits geschlossen, findest du gespeicherte Vorlagen unter **Workflows**.
+
+Für diesen Weg brauchst du als Owner oder Admin die Rechte zum Annehmen von Plänen und zum Verwalten der Karten. Das Projekt muss aktiv sein. Die Karten müssen vollständig sichtbar, verfügbar und frei von anderen Workflows sein. Liegen Voraussetzungen außerhalb deiner Auswahl oder läuft die Automatik, prüfe die Abhängigkeiten zuerst auf dem Board.
+
+### Karten im Team anlegen
+
 Vor jeder neuen Karte aus dem Startpaket, einem bestätigten Aufgabenplan oder einem [Baustein](BUILDING_BLOCKS.md#im-team) prüft die App, ob in der Zielspalte ein Agent von selbst starten würde. Der Teamserver prüft das beim Speichern noch einmal. Läuft inzwischen die Warteschlange für **To Do**, hält die Übernahme an. Nach dem Pausieren kannst du den Rest anlegen.
 
 Unterstützt ein älterer Teamserver diese sichere Übernahme noch nicht, fordert die App zum Serverupdate auf. Danach kannst du die Übernahme fortsetzen. Bereits angelegte Karten bleiben erhalten. Normale Karten kannst du weiterhin direkt auf dem Board anlegen.
@@ -77,4 +91,4 @@ Arbeitsordner, Tests und Roblox Studio stellt jedes Mitglied für seinen Compute
 - Für getrennte Arbeitsordner je Karte braucht dein Projekt einen gespeicherten Ausgangsstand in Git. In einem lokalen Ordner ohne Git kannst du über **Git hier einrichten** die Dateiliste prüfen und anschließend **Ersten Stand speichern** wählen. Dabei wird nichts hochgeladen.
 - Roblox Studio muss offen sein, damit du dein Spiel wählen kannst. Mehr dazu steht unter [Roblox Studio](ROBLOX_STUDIO.md).
 - Programme installiert das Startpaket nicht.
-- Geprüft ist der Ablauf unter Linux mit nachgebautem GitHub, Teamserver auf demselben Computer und nachgebautem Roblox Studio. Windows und das echte Studio sind noch nicht geprüft.
+- Geprüft ist der Ablauf unter Linux mit nachgebautem GitHub, Teamserver auf demselben Computer und nachgebautem Roblox Studio. Unter Windows sind die lokale Planung, der Stopp einer Anfrage und die Übergabe an einen gespeicherten Workflow geprüft. Der vollständige Startpaket-Test mit echtem Roblox Studio bleibt offen.

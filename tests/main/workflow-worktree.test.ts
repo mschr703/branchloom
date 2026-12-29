@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DONE_MARKER, SessionRunner } from '../../src/main/cli';
@@ -149,9 +149,16 @@ describe('optional card worktree in workflow steps', () => {
         const committed = mode === 'clean' || mode === 'later-save';
         if (committed) git(path, ['-c', 'user.name=Studio Test', '-c', 'user.email=synthetic@example.invalid',
           '-c', 'commit.gpgSign=false', 'commit', '-qam', 'Station']);
+        // The simulated agent writes and exits in the same tick. The Windows file
+        // clock can be ahead of Date.now(). Keep the production cutoff strict.
+        const stat = statSync(join(path, 'tracked.txt'));
+        await waitFor(() => Date.now() > Math.floor(Math.max(stat.ctimeMs, stat.mtimeMs)));
         recordProcessExited(store, session.id, 0);
         const finished = store.finishSession(session.id, 'exited', 0);
         expect(await recordSessionGitResult(store, session.id, path)).toBe(true);
+        const proof = () => store.db.prepare('SELECT digest, verified_digest FROM session_run_save_proofs WHERE session_id=?').get(session.id);
+        if (mode === 'direct' || mode === 'approval' || mode === 'edited')
+          expect(proof()).toEqual({ digest: expect.stringMatching(/^[a-f0-9]{64}$/), verified_digest: null });
         recordGitCaptureSettled(store, session.id, true);
         engine.onSessionFinished(finished, DONE_MARKER);
 
@@ -188,6 +195,7 @@ describe('optional card worktree in workflow steps', () => {
           expect(proceed).toThrow('offenen Änderungen');
           expect(saveCardWork(store, { cardId: card.id }).saved).toBe(true);
           expect(store.db.prepare('SELECT follows_run FROM session_run_saves WHERE session_id=?').pluck().get(session.id)).toBe(1);
+          if (mode === 'edited') expect(proof()).toMatchObject({ verified_digest: null });
           expect(proceed).toThrow('nicht eindeutig');
           expect(store.workflowProgress(id, 1)[0]?.state).toBe('manual_wait');
           expect(starts).toBe(1);
@@ -197,6 +205,7 @@ describe('optional card worktree in workflow steps', () => {
           expect(proceed).toThrow('offenen Änderungen');
           expect(store.workflowProgress(id, 1)[0]?.state).toBe('manual_wait');
           expect(saveCardWork(store, { cardId: card.id }).saved).toBe(true);
+          expect(proof()).toMatchObject({ verified_digest: expect.stringMatching(/^[a-f0-9]{64}$/) });
         }
         if (mode === 'direct') {
           // The card's queue action saves and enqueues it before the human decision.
@@ -497,6 +506,11 @@ describe('optional card worktree in workflow steps', () => {
       const run = () => engine.setState({ id, state: 'running' });
       expect(run().state).toBe('running');
       expect(launched).toHaveLength(1);
+      const stepCards = () => store.snapshot(project.id).workflows.find(flow => flow.id === id)?.stepCards;
+      expect(stepCards()).toEqual([
+        { cardId: card.id, state: 'running', sessionId: store.latestSession(card.id)!.id },
+        { cardId: dependent.id, state: 'pending', sessionId: null },
+      ]);
       const first = launched[0]!;
       writeFileSync(join(first, 'tracked.txt'), 'Menu with prices');
       const session = store.latestSession(card.id)!;
@@ -505,6 +519,10 @@ describe('optional card worktree in workflow steps', () => {
       expect(launched).toHaveLength(1);
       expect(store.workflow(id).state).toBe('paused');
       expect(store.card(dependent.id).columnId).toBe(card.columnId);
+      expect(stepCards()).toEqual([
+        { cardId: card.id, state: 'complete', sessionId: session.id },
+        { cardId: dependent.id, state: 'pending', sessionId: null },
+      ]);
       expect(store.latestSession(dependent.id)).toBeNull();
       expect(store.cardWorktree(dependent.id)).toBeFalsy();
       git(first, ['-c', 'user.name=Studio Test', '-c', 'user.email=synthetic@example.invalid',

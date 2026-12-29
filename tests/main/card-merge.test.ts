@@ -82,6 +82,8 @@ describe('merging the project into a card', () => {
     expect(git(path, 'rev-parse', 'HEAD')).toBe(before);
 
     const session = await run({ 'prices.txt': 'a\nboat 50, crab 5\nc\n' });
+    expect(git(path, 'ls-files', '-v', '--', 'prices.txt')).toMatch(/^M prices\.txt/m);
+    expect(captureRunGit(path, 'card-worktree')).toMatchObject({ head: before, dirty: true });
     const solved = shown();
     expect(solved).toMatchObject({ open: true, merge: { open: [], whole: [], worked: true } });
     expect(solved.files.map(file => [file.path, file.status])).toEqual([['prices.txt', 'modified'], ['sale.txt', 'added']]);
