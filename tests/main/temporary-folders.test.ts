@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
@@ -40,7 +41,7 @@ beforeEach(() => {
 function folder(): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'branchloom-temporary-ü-')));
   if (process.platform !== 'win32') chmodSync(root, 0o700);
-  onTestFinished(() => { real.rmSync(root, { recursive: true, force: true, maxRetries: 3 }); });
+  onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
   return root;
 }
 const inside = (root: string, name: string) => { const path = join(root, name); mkdirSync(path, { mode: 0o700 }); return path; };

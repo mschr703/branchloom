@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { removeProfileAfter } from './smoke-profile.mjs';
 
 const require = createRequire(import.meta.url);
 const outputDirectory = process.env.BRANCHLOOM_BOARD_ACTUAL_OUTPUT ?? mkdtempSync(join(tmpdir(), 'branchloom-board-actual-'));
@@ -14,6 +15,7 @@ const child = spawn(require('electron'), ['.', '--studio-smoke-board-actual',
   env: { ...process.env, JARVIS_STUDIO_DEV_SERVER: '0', BRANCHLOOM_BOARD_ACTUAL_OUTPUT: outputDirectory },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
+void removeProfileAfter(child);
 let output = '';
 let errors = '';
 const timeout = setTimeout(() => { child.kill(); errors += '\nActual Board smoke timed out.'; }, 120_000);
