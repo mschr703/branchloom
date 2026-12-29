@@ -69,6 +69,28 @@ it('discovers Studio only on request, binds an existing path and a card, and kee
   expect(node('.result-studio-connect')).toBeNull();
 });
 
+it.each([
+  ['incomplete', 'In diesem Bild können Inhalte fehlen.'],
+  ['clipped', 'Das Bild zeigt nur einen Ausschnitt.'],
+  ['script-shell', 'Diese Seite braucht JavaScript.'],
+] as const)('explains %s at the screenshot without suggesting lost test evidence', async (kind, hint) => {
+  const frame = { kind: 'image', image: png, width: 1024, height: 768, clipped: false, incomplete: false };
+  const api = Object.assign(studio(), {
+    resultWebsiteFrame: vi.fn().mockResolvedValueOnce(kind === 'script-shell' ? { kind } : { ...frame, [kind]: true })
+      .mockResolvedValueOnce(frame),
+  });
+  await mount(api);
+  await tab('project');
+  const message = () => node('.result-site [role=status]')?.textContent;
+  expect(message()).toContain(hint);
+  expect(message()).not.toContain('Nachweise');
+  expect(Boolean(node('.result-site-image img'))).toBe(kind !== 'script-shell');
+  await act(async () => node('.result-site button:last-child')!.click());
+  expect(message()).toBeUndefined();
+  expect(node('.result-site-image img')).toBeTruthy();
+  expect(api.resultWebsiteFrame).toHaveBeenLastCalledWith({ projectId, head, mobile: true });
+});
+
 it('accepts one complete Workspace literal and never extracts a prefix from invalid or ambiguous text', () => {
   expect(reportedStudioPath('Studio: Workspace/Dock/Crane')).toBe('Workspace/Dock/Crane');
   expect(reportedStudioPath('Revised `Workspace/Port β/Crane 2`.')).toBe('Workspace/Port β/Crane 2');

@@ -1165,6 +1165,7 @@ export function App() {
     setResultStart(start); setResultsFor(pageKey);
   }
   const showProject = () => openResults();
+  const resultReturn = useRef<{ key: typeof pageKey; opener: HTMLElement | null; nav: HTMLElement | null } | null>(null);
   function closeResults() {
     setResultsFor(null);
     if (besideResults && guards.current.chat) setChatDockOpen(true);
@@ -1172,14 +1173,24 @@ export function App() {
     focusBeforeResults.current = null;
     const active = document.activeElement;
     if (active && active !== document.body && !active.closest('.project-result-view, .project-result-launcher')) return;
-    // The toolbar button hides in narrow windows. Results is still the current navigation item until this commit.
-    for (const target of [previous, document.querySelector<HTMLElement>('.project-result-launcher'),
-      document.querySelector<HTMLElement>('nav.side-nav button[aria-current="page"]')]) {
+    // The active navigation item changes when results close. Its button is still a fallback on small screens.
+    resultReturn.current = { key: pageKey, opener: previous,
+      nav: document.querySelector<HTMLElement>('nav.side-nav button[aria-current="page"]') };
+  }
+  useLayoutEffect(() => {
+    // The inline dialog hides the opener in .view-area until React has removed the dialog.
+    const pending = resultReturn.current;
+    if (resultPage || !pending) return;
+    resultReturn.current = null;
+    if (pending.key !== pageKey || accessLost) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.closest('.project-result-launcher')) return;
+    for (const target of [pending.opener, document.querySelector<HTMLElement>('.project-result-launcher'), pending.nav]) {
       if (!target?.isConnected || target.closest('[hidden], [inert]') || target.checkVisibility?.() === false) continue;
       target.focus();
       if (document.activeElement === target) break;
     }
-  }
+  }, [resultPage, pageKey, accessLost]);
   function discussResults(rows: AgentFeedItem[], overview: boolean) {
     const first = rows[0];
     if (!first || first.projectId !== selectedProject) return;

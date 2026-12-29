@@ -30,11 +30,15 @@ export function ResultSite({ active, head, language, projectId }: {
         {phone ? <><Smartphone size={15} />{t('mobile')}</> : <><Monitor size={15} />Desktop</>}
       </button>)}
     </div>
-    {!frame ? <p role="status">{t('wait')}</p> : frame.kind !== 'image' ? <p role="status">{copy.previewError}</p> : <>
+    {!frame ? <p role="status">{t('wait')}</p> : frame.kind === 'script-shell' ?
+      <p role="status">{copy.needsScript} {copy.checkRunning}</p> : frame.kind !== 'image' ? <p role="status">{copy.previewError}</p> : <>
       <div className="result-site-image" tabIndex={0} role="region" aria-label="index.html">
         <img src={frame.image} width={frame.width} height={frame.height} alt={'index.html · ' + head.slice(0, 12)} />
       </div>
-      {(frame.incomplete || frame.clipped) && <p role="status">{copy.partial}</p>}
+      {(frame.incomplete || frame.clipped) && <p role="status">
+        {frame.incomplete && <>{copy.stillIncomplete} {copy.checkRunning}</>}
+        {frame.clipped && <>{frame.incomplete && ' '}{copy.stillClipped}</>}
+      </p>}
     </>}
   </div>;
 }
