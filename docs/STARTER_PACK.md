@@ -91,6 +91,7 @@ Arbeitsordner, Tests und Roblox Studio stellt jedes Mitglied für seinen Compute
 
 - Die Vorschläge sind feste Texte in fünf Sprachen. Kein Agent schreibt sie, und sie verbrauchen kein Kontingent.
 - Für getrennte Arbeitsordner je Karte braucht dein Projekt einen gespeicherten Ausgangsstand in Git. In einem lokalen Ordner ohne Git kannst du über **Git hier einrichten** die Dateiliste prüfen und anschließend **Ersten Stand speichern** wählen. Dabei wird nichts hochgeladen.
+- Ist Git schon eingerichtet und der Ordner noch ganz leer, kannst du im lokalen Workflow **Ersten Stand vorbereiten** wählen. Prüfe den Ordner und den Namen des Branches, wähle **Ersten Stand speichern** und bestätige. Dadurch wird der gemeinsame Ausgangspunkt gespeichert. Starte den Workflow anschließend selbst. Liegen bereits Dateien, vorgemerkte Änderungen oder andere Branches vor, speichere den ersten Commit in deinem Git-Programm. Klicke danach auf **Noch einmal prüfen**.
 - Roblox Studio muss offen sein, damit du dein Spiel wählen kannst. Mehr dazu steht unter [Roblox Studio](ROBLOX_STUDIO.md).
 - Programme installiert das Startpaket nicht.
 - Geprüft ist der Ablauf unter Linux mit nachgebautem GitHub, Teamserver auf demselben Computer und nachgebautem Roblox Studio. Unter Windows sind die lokale Planung, der Stopp einer Anfrage und die Übergabe an einen gespeicherten Workflow geprüft. Der vollständige Startpaket-Test mit echtem Roblox Studio bleibt offen.

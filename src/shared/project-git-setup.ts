@@ -2,12 +2,13 @@ export const WORKTREE_REPOSITORY_REQUIRED = 'Für einen isolierten Worktree muss
 
 /** Only the main process chooses a directory and retains the reviewed operation. */
 export type ProjectGitSetupCall = { projectId: string } & (
-  | { action: 'read' | 'inspect' | 'choose' | 'preview' | 'restore' }
+  | { action: 'read' | 'choose' | 'preview' | 'previewEmpty' | 'restore' }
+  | { action: 'inspect'; discardPreview?: string }
   | { action: 'apply'; token: string }
 );
 
 export type GitSetupPreview = { token: string } & (
-  | { kind: 'create'; included: string[]; excluded: string[] }
+  | { kind: 'create'; included: string[]; excluded: string[]; emptyBranch?: string }
   | { kind: 'connect' | 'restore'; path: string; root: string | null }
 );
 
@@ -17,6 +18,8 @@ export interface ProjectGitLocation {
   status: 'plain' | 'connected' | 'unavailable' | 'noGit' | 'team';
   /** Only a passive worktree readiness check asks about HEAD. */
   missingCommit?: true;
+  /** Already initialized, with no files, index or refs. */
+  emptyBranch?: string;
   previous?: string;
   preview?: GitSetupPreview;
 }

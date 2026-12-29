@@ -58,6 +58,72 @@ describe('local project Git setup', () => {
     expect(await inspect()).not.toHaveProperty('missingCommit');
   });
 
+  it('creates only the explicitly reviewed empty branch tip without changing files, the index or a remote', async () => {
+    git(path, 'init', '-q', '--template=', '-b', 'my/start');
+    git(path, 'remote', 'add', 'origin', 'https://example.invalid/unused');
+    git(path, 'config', 'commit.gpgSign', 'true');
+    const before = readFileSync(join(path, '.git', 'config'));
+    const inspect = () => setup({ projectId, action: 'inspect' });
+    const empty = () => setup({ projectId, action: 'previewEmpty' });
+    expect(await inspect()).toMatchObject({ missingCommit: true, emptyBranch: 'my/start' });
+    const cancelled = await empty();
+    expect(cancelled).toMatchObject({ preview: { kind: 'create', emptyBranch: 'my/start', included: [], excluded: [] } });
+    expect(git(path, 'for-each-ref')).toBe('');
+    if (!('preview' in cancelled) || !cancelled.preview) throw Error('Expected a cancellable preview');
+    await setup({ projectId, action: 'inspect', discardPreview: cancelled.preview.token });
+    expect(await apply(cancelled)).toEqual({ problem: 'changed' });
+    const plan = await empty();
+    expect(await inspect()).toMatchObject({ missingCommit: true });
+    expect(await apply(plan)).toMatchObject({ status: 'connected', root: path });
+    expect(await inspect()).not.toHaveProperty('missingCommit');
+    expect(git(path, 'symbolic-ref', 'HEAD')).toBe('refs/heads/my/start');
+    expect(git(path, 'log', '--format=%s')).toBe('Initial local snapshot');
+    expect(git(path, 'ls-tree', '-r', 'HEAD')).toBe('');
+    expect(existsSync(join(path, '.git', 'index'))).toBe(false);
+    expect(readFileSync(join(path, '.git', 'config'))).toEqual(before);
+    expect(await apply(plan)).toEqual({ problem: 'changed' });
+    expect(await empty()).toEqual({ problem: 'changed' });
+    expect(store.snapshot(projectId).sessions).toEqual([]);
+  });
+
+  it.each(['file', 'index', 'branch', 'busy', 'other history', 'replacement'])('refuses a stale empty preview after %s', async reason => {
+    git(path, 'init', '-q', '--template=', '-b', 'start');
+    const plan = await setup({ projectId, action: 'previewEmpty' });
+    const index = join(path, '.git', 'index'), note = join(path, 'draft.txt');
+    if (reason === 'branch') git(path, 'symbolic-ref', 'HEAD', 'refs/heads/changed');
+    if (reason === 'file' || reason === 'index') writeFileSync(note, 'only mine');
+    if (reason === 'index') {
+      git(path, 'add', '--', 'draft.txt');
+      renameSync(note, join(home, 'elsewhere.txt'));
+    }
+    if (reason === 'busy') store.db.prepare("INSERT INTO command_terminals(id,project_id,shell,state,started_at) VALUES ('t',?,'shell','running','now')").run(projectId);
+    if (reason === 'other history') {
+      git(path, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgSign=false', 'commit', '-qm', 'mine', '--allow-empty');
+      git(path, 'symbolic-ref', 'HEAD', 'refs/heads/new');
+    }
+    if (reason === 'replacement') {
+      renameSync(join(path, '.git'), join(home, 'previous'));
+      git(path, 'init', '-q', '--template=', '-b', 'start');
+    }
+    const before = git(path, 'for-each-ref'), earlier = existsSync(index) ? readFileSync(index) : null;
+    expect(await apply(plan)).toEqual({ problem: reason === 'busy' ? 'busy' : 'changed' });
+    expect(git(path, 'for-each-ref')).toBe(before);
+    expect(existsSync(index) ? readFileSync(index) : null).toEqual(earlier);
+    if (reason === 'file') expect(readFileSync(note, 'utf8')).toBe('only mine');
+    if (reason === 'file' || reason === 'index' || reason === 'other history') {
+      expect(await setup({ projectId, action: 'inspect' })).not.toHaveProperty('emptyBranch');
+      expect(await setup({ projectId, action: 'previewEmpty' })).toEqual({ problem: 'changed' });
+    }
+  });
+
+  it('does not offer an empty commit from a project in a subfolder of an unborn parent', async () => {
+    git(home, 'init', '-q', '--template=', '-b', 'top');
+    expect(await setup({ projectId, action: 'inspect' })).toMatchObject({ missingCommit: true });
+    expect(await setup({ projectId, action: 'inspect' })).not.toHaveProperty('emptyBranch');
+    expect(await setup({ projectId, action: 'previewEmpty' })).toEqual({ problem: 'changed' });
+    expect(git(home, 'for-each-ref')).toBe('');
+  });
+
   it('reports an unborn checkout separately, leaving existing Git metadata untouched', async () => {
     git(path, 'init', '-q', '--template=', '-b', 'trunk');
     const before = git(path, 'symbolic-ref', 'HEAD');

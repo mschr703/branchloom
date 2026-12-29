@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { constants, lstatSync, realpathSync, renameSync } from 'node:fs';
+import { constants, lstatSync, readdirSync, realpathSync, renameSync } from 'node:fs';
 import { access, lstat, mkdir, mkdtemp, open, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
@@ -99,6 +99,42 @@ async function firstCommit(scratch: string, files: Entry[], excluded: string[]) 
     const patterns = excluded.map(name => '/' + name.replace(/[[\]*?\\ ]/g, '\\$&'));
     await writeFile(join(info, 'exclude'), patterns.join('\n') + '\n', { flag: 'wx' });
   }
+}
+
+/** The one existing repository we can prepare without deciding which of a person's
+ * files to commit. Use only its own root and a fresh, unborn branch. An index,
+ * history, a linked checkout or a checkout in progress needs a person's review. */
+export async function emptyProjectBranch(root: string): Promise<string | undefined> {
+  const meta = join(root, '.git');
+  try {
+    if (!directoryIdentity(meta) || readdirSync(root).length !== 1 ||
+        readdirSync(meta, { withFileTypes: true }).some(entry => entry.isSymbolicLink() ||
+          !['HEAD', 'config', 'description', 'hooks', 'info', 'objects', 'refs', 'packed-refs'].includes(entry.name)) ||
+        !directoryIdentity(join(meta, 'objects')) || !directoryIdentity(join(meta, 'refs')) ||
+        !directoryIdentity(join(meta, 'refs', 'heads')) || readdirSync(join(meta, 'refs', 'heads')).length ||
+        readdirSync(join(meta, 'objects'), { withFileTypes: true }).some(entry => entry.isSymbolicLink())) return;
+    const prefix = 'refs/heads/';
+    const ref = (await run(root, ['symbolic-ref', '--no-recurse', 'HEAD'])).trim();
+    if (!ref.startsWith(prefix) || /[\p{Cc}\p{Cf}]/u.test(ref) ||
+        (await run(root, ['for-each-ref', '--count=1', '--format=%(refname)'])).trim()) return;
+    return ref.slice(prefix.length) || undefined;
+  } catch { return; }
+}
+
+/** No add, checkout, signing, hook, or remote. Publish only by creating the exact
+ * reviewed ref. If somebody has written it in the meantime, Git refuses. */
+export async function saveEmptyProject(root: string, branch: string, check: () => void) {
+  async function verify() {
+    if (await emptyProjectBranch(root) !== branch) throw new SetupError('changed');
+    check();
+  }
+  await verify();
+  const identity = ['-c', 'user.name=Branchloom', '-c', 'user.email=local@branchloom.invalid'];
+  const tree = (await run(root, ['hash-object', '-t', 'tree', '-w', '--stdin'], Buffer.alloc(0))).trim();
+  const commit = (await run(root, [...identity, 'commit-tree', '--no-gpg-sign', tree, '-m', 'Initial local snapshot'])).trim();
+  await verify();
+  await run(root, [...identity, 'update-ref', '--no-deref', 'refs/heads/' + branch, commit, '0'.repeat(commit.length)]);
+  if ((await run(root, ['rev-parse', '--verify', 'HEAD^{commit}'])).trim() !== commit) throw new SetupError('changed');
 }
 
 function directoryIdentity(path: string): string | null {
