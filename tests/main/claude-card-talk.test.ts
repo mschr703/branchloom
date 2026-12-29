@@ -222,13 +222,16 @@ describe('writing on a card after Claude Code has worked on it', () => {
     saveSkillText(f.store.db, digest, files);
     saveOwnSkills(f.store.db, scope, [{ title: 'Contrast', repository: 'example/skills', revision: 'a'.repeat(40), path: 'contrast', files: ['SKILL.md'], license: 'MIT', digest }]);
     await f.write('Check the colours');
-    await f.write('Go on');
+    const { codexThreadId: id } = await f.write('Go on');
+    // Without a message, as after a usage limit.
+    await f.ended(f.runner.start({ cardId: f.card.id, agentId: f.agent.id, mode: 'one-shot', useWorktree: true, conversation: { id } }).id);
     saveOwnSkills(f.store.db, scope, []);
     await f.write('Finish it');
-    const [, second, third, last] = f.starts(), reads = (args: string[]) => args.some(arg => arg.startsWith('--add-dir='));
+    const [, second, third, alone, last] = f.starts(), reads = (args: string[]) => args.some(arg => arg.startsWith('--add-dir='));
     expect(second!.prompt).toContain('- Contrast: Use when choosing colours. →');
     expect(third!.prompt).toBe('New message from the user on this card:\nGo on');
-    expect([second!, third!, last!].map(({ args }) => reads(args))).toEqual([true, true, false]);
+    expect(alone).toMatchObject({ resumed: id, prompt: expect.stringContaining('Continue where you left off') });
+    expect([second!, third!, alone!, last!].map(({ args }) => reads(args))).toEqual([true, true, true, false]);
     expect(last!.prompt).toContain('No longer part of the task: skills.');
   });
 

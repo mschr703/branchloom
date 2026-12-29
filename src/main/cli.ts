@@ -485,7 +485,7 @@ export class SessionRunner {
     const { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands, filesOnly, studio } = start;
     const references = memory?.receipt.filter(source => source.kind === 'reference').map(source => source.id) ?? [];
     const assertCurrent = () => {
-      if (parts.some(part => part.id === 'pictures')) start.pictures?.assertCurrent?.();
+      if (readable.some(part => part.id === 'pictures')) start.pictures?.assertCurrent?.();
       if (!start.text) return;
       if (references.length && input.memory) resolveCardMemory(this.store,
         { projectId: card.projectId, cardId: card.id, agentId: agent.id, prompt: input.prompt, useWorktree: input.useWorktree }, input.memory, input.memoryGit);
@@ -500,6 +500,8 @@ export class SessionRunner {
     const goesOn = Boolean(known) && !input.conversation!.changed && !input.conversation!.message;
     if (known && !input.conversation!.message) assertConversationRules(this.store, card.id, { threadId: known }, start.drafts);
     const { characters, parts, left, surplus } = goesOn ? { characters: 0, parts: [], left: [], surplus: 0 } : written ?? start;
+    // A later turn repeats only what is new. The agent may still read every folder that belongs to the task now.
+    const readable = [...start.parts, ...parts];
     refuseSurplus(surplus);
     const reports = goesOn ? [] : written?.reports ?? start.reports;
     if (input.handoffSource && parts.some(part => part.id === 'handoff')) reports.push(input.handoffSource);
@@ -563,7 +565,7 @@ export class SessionRunner {
       const codexAccess = input.mode === 'one-shot' && agent.kind === 'codex'
         ? projectCodexWorkflowAccess(this.store, project.id).mode : 'workspace';
       args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow,
-        ...includedFileArgs(parts, ...start.fileSources),
+        ...includedFileArgs(readable, ...start.fileSources),
         ...(studio && agent.kind === 'codex' ? studioCodexArgs(studioEnv) : []),
         ...(teamEnv.BRANCHLOOM_TEAM_URL && agent.kind === 'codex' ? teamCodexArgs(teamEnv) : []),
         ...(onlyReads && !finalFile
