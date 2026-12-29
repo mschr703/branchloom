@@ -31,21 +31,21 @@ export function ReviewComments({ comments, rules, locale, t, place, onPromote }:
 }
 
 /** Keeps its own text while typing, so that a long comparison is not drawn again for every letter. */
-export function ReviewCommentForm({ anchor, draft, busy, t, onSave, onCancel, onDraftChange }: {
-  onDraftChange?: (dirty: boolean) => void;
+export function ReviewCommentForm({ anchor, draft, busy, stale = false, t, onSave, onCancel, onDraftChange }: {
+  stale?: boolean; onDraftChange?: (dirty: boolean) => void;
   anchor: DiffAnchor; draft: RefObject<string>; busy: boolean; t: ReviewDiffCopy; onSave: (body: string) => void; onCancel: () => void;
 }) {
   const [body, setBody] = useState(draft.current);
-  return <form className="review-diff-form" onSubmit={event => { event.preventDefault(); if (body.trim() && !busy) onSave(body.trim()); }}>
+  return <form className="review-diff-form" onSubmit={event => { event.preventDefault(); if (body.trim() && !busy && !stale) onSave(body.trim()); }}>
     <label>{t(anchor.side === 'new' ? 'commentNew' : 'commentOld', anchor.filePath, String(anchor.line))}
-      <textarea autoFocus rows={3} maxLength={2_000} value={body} disabled={busy} placeholder={t('placeholder')}
+      <textarea autoFocus readOnly={stale} rows={3} maxLength={2_000} value={body} disabled={busy} placeholder={t('placeholder')}
         onChange={event => {
           const value = event.target.value;
           if (!!value.trim() !== !!draft.current.trim()) onDraftChange?.(!!value.trim());
           draft.current = value; setBody(value);
         }} /></label>
     <div><button className="secondary-button" type="button" disabled={busy} onClick={onCancel}>{t('cancel')}</button>
-      <button className="primary-button" type="submit" disabled={busy || !body.trim()}>{t('save')}</button></div>
+      <button className="primary-button" type="submit" disabled={busy || stale || !body.trim()}>{t('save')}</button></div>
   </form>;
 }
 

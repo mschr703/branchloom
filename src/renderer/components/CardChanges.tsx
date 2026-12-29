@@ -50,7 +50,7 @@ export function CardChanges({ onCommentDraft, card, snapshot, round, running, fo
     {(adoption.step.kind === 'done' || taking === 'taken') && <GitUpload scope={{ projectId: card.projectId }} fresh={adopted || taking === 'taken'} />}
     {notice}
     <Suspense fallback={<p role="status">{loading}</p>}>
-      <ReviewDiffPanel onDraftChange={onCommentDraft} ref={diff} key={`${round}-${again}`} cardId={card.id} projectId={card.projectId} round={finished} focusComment={focusComment} onShown={setShown} />
+      <ReviewDiffPanel onDraftChange={onCommentDraft} ref={diff} key={card.id} cardId={card.id} projectId={card.projectId} round={`${round}-${again}-${finished}`} focusComment={focusComment} onShown={setShown} />
     </Suspense>
     <div className="card-detail-groups">
       <IntegrationQueuePanel card={card} cards={snapshot.cards} queueState={snapshot.queue.state} revision={line}
