@@ -10,7 +10,10 @@ import { JointProjectSnapshot } from './team-joint-project';
 import { validJointCheckStatus, validJointCheckSummary, type JointCheckSummary, type SetJointCheckStatus } from '../shared/team-joint-check-status';
 import { inspectJointCheck, jointCheckHistory, localCheckSelection } from './team-joint-checks';
 import type { JointCheckRequest, JointChecks } from '../shared/team-joint-checks';
-import type { JointProjectRequest, JointProjectPreview } from '../shared/team-joint-project';
+import { type JointNote, type JointNoteResult, type JointProjectRequest,
+  type JointProjectPreview } from '../shared/team-joint-project';
+import { answerLanguage } from '../shared/answer-language';
+import { mentionsJointFile, safeJointNote } from './team-joint-note';
 import type { JointProject, JointWatchRequest, JointCancelWatch, JointBranchConsent, JointBranchCreate,
   JointBranchPreview, JointBranchCreated } from '../shared/team-joint-result';
 import type Database from 'better-sqlite3';
@@ -65,6 +68,7 @@ export function checkedJointOverview(raw: unknown, scope: JointScope): JointOver
   if (raw.fingerprint !== fingerprint || (raw.check !== undefined && (parts.length !== 2 ||
     !validManagerCheck(raw.check, [...cards])))) throw Error(INVALID);
   const view: JointOverview = { ...scope, selection: raw.selection, baseCommit: raw.baseCommit, parts, owner: raw.owner,
+    ...(raw.owner && raw.noteVersion === 1 ? { noteVersion: 1 as const } : {}),
     fingerprint, ...(raw.check ? { check: raw.check } : {}) };
   if (raw.report !== undefined) {
     const report = raw.report;
@@ -136,6 +140,7 @@ export class TeamJointService {
   private readonly branchApprovals = new Map<string, { key: string; expires: number }>();
   private readonly baseApprovals = new Map<string, { key: string; expires: number }>();
   private rendering = false;
+  private readonly noteSession = randomUUID();
 
   constructor(private readonly db: Database.Database, private readonly remote: Remote,
     private readonly device: Device, private readonly worktreeBase: string, private readonly appData: string,
@@ -408,10 +413,45 @@ export class TeamJointService {
     if (this.rendering) throw Error(jointMessage.busy);
     this.rendering = true;
     try {
-      const { preview } = await this.verified(input, true);
+      const { preview, scope, actor, receipt, overview } = await this.verified(input, true);
       if (!preview) throw Error(NOT_READY);
+      if (preview.page && preview.current.kind === 'image' && overview.noteVersion === 1)
+        preview.noteViewId = this.noteView(scope, actor, receipt);
       return preview;
     } finally { this.rendering = false; }
+  }
+
+  private noteView(scope: JointScope, actor: Actor, receipt: JointReceipt) {
+    return jointHash([this.noteSession, scope, actor.fingerprint, receipt.fingerprint, receipt.commit, receipt.checkoutHash]);
+  }
+
+  async sendNote(request: JointNote): Promise<JointNoteResult> {
+    const input = { ...request };
+    if (input.confirmed !== true || input.localOnly !== undefined || !validHash(input.viewId) ||
+      !validManagerId(input.cardId) || !validManagerId(input.runId) || !validManagerId(input.mutationId) ||
+      answerLanguage(input.language) !== input.language) return 'changed';
+    if (!safeJointNote(input.text)) return 'unsafe';
+    const { cardId, runId, mutationId, commit, text, language } = input;
+    let current: { scope: JointScope; actor: Actor; overview: JointOverview };
+    try {
+      const check = { ...jointScope(input), commit, fingerprint: input.fingerprint,
+        confirmed: true as const, action: 'list' as const };
+      const { receipt, scope, actor, overview } = await this.verified(check, false, check);
+      if (overview.noteVersion !== 1 || input.viewId !== this.noteView(scope, actor, receipt) ||
+          !receipt.contributions.some(part => part.cardId === cardId && part.runId === runId))
+        return 'changed';
+      if (mentionsJointFile(text, receipt.paths?.flat() ?? [])) return 'unsafe';
+      current = { scope, actor, overview };
+    } catch { return 'changed'; }
+    try {
+      // No outbox or general chat fallback. Retry this mutation explicitly after reverifying the copy.
+      const { scope, actor, overview } = current;
+      const ack = await this.remote.jointResult(scope, { action: 'card-note', selection: overview.selection,
+        fingerprint: overview.fingerprint, cardId, runId, commit, language, text, mutationId, confirmed: true }, actor);
+      return object(ack) && ack.projectId === scope.projectId && ack.authorId === actor.memberId &&
+        ack.cardId === cardId && ack.runId === runId && ack.mutationId === mutationId && ack.commit === commit &&
+        ack.protected === true && ack.fingerprint === overview.fingerprint ? 'sent' : 'uncertain';
+    } catch { return 'uncertain'; }
   }
 
   async publish(input: JointOpen) {

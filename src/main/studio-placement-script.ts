@@ -213,9 +213,27 @@ ${live ? `
 local function clear()
   local picked = game:GetService("Selection"):Get()[1]
   if not picked or picked.ClassName ~= "Part" or picked.Shape ~= Enum.PartType.Block or not picked.Anchored then return false end
-  for _, p in ipairs(obj:GetChildren()) do
-    for _, hit in ipairs(workspace:GetPartBoundsInBox(p.CFrame, p.Size)) do
-      if hit ~= picked then return false end
+  -- In Edit mode even a visible wall can have CanQuery off or a collision group
+  -- invisible to Default. Inspect bounds locally, once per attempt, not once per
+  -- inserted part. No scene objects or their names leave Studio.
+  local frame, size = obj:GetBoundingBox()
+  local center, reach = frame.Position, size.Magnitude * 0.5
+  local proposed = obj:GetChildren()
+  local checks = 0
+  for _, hit in ipairs(workspace:GetDescendants()) do
+    if hit ~= picked and hit:IsA("BasePart") and not hit:IsA("Terrain") then
+      local distance = (hit.Position - center).Magnitude
+      if not (distance > reach + hit.Size.Magnitude * 0.5) then
+        for _, part in ipairs(proposed) do
+          checks += 1
+          if checks > 65536 then return false end
+          local rel = part.CFrame:ToObjectSpace(hit.CFrame)
+          local half = hit.Size * 0.5
+          local radius = rel.RightVector:Abs()*half.X + rel.UpVector:Abs()*half.Y + rel.LookVector:Abs()*half.Z
+          local gap = rel.Position:Abs() - radius - part.Size * 0.5
+          if not (gap.X > 0 or gap.Y > 0 or gap.Z > 0) then return false end
+        end
+      end
     end
   end
   return true

@@ -39,6 +39,11 @@ export function revokeWorkflowRounds(db: Database.Database, projectId: string): 
   if (current) closeWorkflowRound(db, current, 'stopped');
 }
 
+/** A finished round cannot grant further starts to independent background schedulers. */
+export function workflowRoundAttempt(db: Database.Database, sessionId: string): boolean {
+  return !!db.prepare('SELECT 1 FROM workflow_round_attempts WHERE session_id=?').get(sessionId);
+}
+
 export function openWorkflowRound(db: Database.Database, projectId: string): string | undefined {
   return db.prepare('SELECT id FROM workflow_rounds WHERE project_id = ? AND ended_at IS NULL')
     .pluck().get(projectId) as string | undefined;

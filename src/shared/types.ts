@@ -193,6 +193,7 @@ export interface StudioAPI {
   setTeamJointCheckStatus(input: import('./team-joint-check-status').SetJointCheckStatus): Promise<import('./team-joint-result').JointOverview>;
   checkTeamJointResult(input: import('./team-joint-checks').JointCheckRequest): Promise<import('./team-joint-checks').JointChecks>;
   previewTeamJointProject(input: import('./team-joint-project').JointProjectRequest): Promise<import('./team-joint-project').JointProjectPreview>;
+  sendTeamJointNote(input: import('./team-joint-project').JointNote): Promise<import('./team-joint-project').JointNoteResult>;
   cardSpecialists(cardId: string): Promise<import('./card-specialists').CardSpecialistPreview>;
   setCardSpecialists(input: import('./card-specialists').SetCardSpecialists): Promise<import('./card-specialists').CardSpecialistPreview>;
   startCardSpecialists(input: import('./card-specialists').StartCardSpecialists): Promise<import('./card-specialists').CardSpecialistPreview>;

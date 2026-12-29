@@ -1,3 +1,7 @@
+import { answerLanguage } from '../shared/answer-language';
+import { jointNoteBody } from '../shared/team-joint-project';
+import { mentionsJointFile, safeJointNote } from './team-joint-note';
+import { postTeamProjectMessage } from './team-project-discussion';
 import { jointCheckStatus } from './team-joint-check-status';
 import { createHash } from 'node:crypto';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
@@ -66,16 +70,18 @@ export function jointResultRequest(store: StudioStore, credential: string, proje
   if (managerRead && action !== 'status') throw Error(JOINT_INVALID);
   const review = reviewBaseAction(action);
   const checks = action === 'share-checks' || action === 'withdraw-checks';
-  if (!review && !checks && action !== 'status' && action !== 'verify' && action !== 'publish' && action !== 'share'
-    && action !== 'collect' && action !== 'withdraw' && action !== 'branch-consent')
+  const note = action === 'card-note';
+  const ownerAction = note || action === 'collect' || action === 'verify' || action === 'publish';
+  if (!review && !checks && !ownerAction && action !== 'status' && action !== 'share'
+    && action !== 'withdraw' && action !== 'branch-consent')
     throw Error(JOINT_INVALID);
   const db = store.db;
   return db.transaction(() => {
     const actor = requireTeamProjectCapability(db, credential, projectId, 'read_code');
     if (actor.workspaceId !== scope.workspaceId || actor.id !== scope.memberId ||
-      ((checks || action === 'collect' || action === 'verify' || action === 'publish') && actor.role !== 'owner')) throw Error(JOINT_DENIED);
+      ((checks || ownerAction) && actor.role !== 'owner')) throw Error(JOINT_DENIED);
     if (action === 'review-base-active') return activeReviewBase(store, credential, hosted, scope, input);
-    if (action === 'share-checks' || action === 'share' || action === 'collect' || action === 'verify' || action === 'publish') assertProjectCanStart(store, projectId);
+    if (action === 'share-checks' || action === 'share' || ownerAction) assertProjectCanStart(store, projectId);
     const link = db.prepare(`SELECT c.card_id FROM team_coordination_groups g
       JOIN team_coordination_cards c ON c.group_id = g.id
       WHERE g.id = ? AND g.workspace_id = ? AND g.project_id = ? AND g.revision = ? LIMIT 1`)
@@ -155,6 +161,7 @@ export function jointResultRequest(store: StudioStore, credential: string, proje
     }
     const fingerprint = parts.every(p => p.digest) ? jointHash([selection, parts.map(p => [p.generation, p.digest])]) : null;
     const overview: JointOverview = { ...scope, selection, baseCommit, owner: actor.role === 'owner', parts,
+      ...(actor.role === 'owner' ? { noteVersion: 1 as const } : {}),
       fingerprint, ...(group.check ? { check: group.check } : {}) };
     if (action === 'publish') {
       const { commit, checkedAt, outcome } = input;
@@ -214,6 +221,26 @@ export function jointResultRequest(store: StudioStore, credential: string, proje
         (run_id, fingerprint, result_commit, revision, granted) VALUES (?, ?, ?, ?, ?)`)
         .run(part.runId, fingerprint, overview.report.commit, revision, Number(input.grant));
       part.branchConsent = { revision, granted: input.grant };
+    }
+    if (note) {
+      // The service only attests the selected inputs. Without a published report the
+      // commit identifies the owner's local test, not an accepted team result.
+      const { cardId, runId, mutationId, text, commit } = input;
+      const language = answerLanguage(input.language);
+      if (!validManagerId(mutationId) || !validManagerId(cardId) || !validManagerId(runId) ||
+        typeof commit !== 'string' || !COMMIT.test(commit) || commit.length !== baseCommit.length ||
+        commit === baseCommit || !safeJointNote(text) || language !== input.language ||
+        mentionsJointFile(text, runs.flatMap(run => run.changedPaths))) throw Error(JOINT_INVALID);
+      if (!fingerprint || fingerprint !== input.fingerprint || input.confirmed !== true ||
+        (overview.report && overview.report.commit !== commit) ||
+        !parts.some(part => part.cardId === cardId && part.runId === runId) ||
+        !db.prepare('SELECT 1 FROM cards WHERE id = ? AND project_id = ? AND archived_at IS NULL')
+          .get(cardId, projectId)) throw Error(JOINT_CHANGED);
+      // The rights check and insert share the transaction with the live contribution checks.
+      const { message } = postTeamProjectMessage(store, { credential, projectId, topicCardId: cardId, mutationId,
+        protectedBody: jointNoteBody({ language, commit, text }) });
+      return { cardId: message.topicCardId, mutationId: message.mutationId, authorId: message.authorId,
+        projectId: message.projectId, fingerprint, commit, runId, protected: true };
     }
     if (!review && action !== 'collect') return overview;
     if (!fingerprint || fingerprint !== input.fingerprint || input.confirmed !== true) throw Error(JOINT_CHANGED);

@@ -1,4 +1,5 @@
 import type { Session } from '../shared/types';
+import { workflowRoundAttempt } from './workflow-round-ledger';
 import { queueAtLimit, type LimitProgram } from '../shared/usage-limit';
 import { continueCodexSession, resumeObstacle } from './answer-pause';
 import type { SessionRunner } from './cli';
@@ -89,7 +90,7 @@ export class UsageLimitMonitor {
     const session = this.store.session(sessionId);
     const since = session.lastOutputAt ?? session.startedAt;
     return session.state === 'running' && this.now() - Date.parse(since) >= SILENCE
-      && !resumeObstacle(this.store, session) && !this.runner.hasUnsentInput(sessionId) ? { session, since } : null;
+      && !workflowRoundAttempt(this.store.db, sessionId) && !resumeObstacle(this.store, session) && !this.runner.hasUnsentInput(sessionId) ? { session, since } : null;
   }
 
   private async look(sessionId: string): Promise<void> {
@@ -121,7 +122,7 @@ export class UsageLimitMonitor {
    */
   async runEnded(session: Session): Promise<boolean> {
     const { db } = this.store;
-    if (session.state !== 'failed' || !session.codexThreadId || !session.codexEphemeral || !limitContinueEnabled(db)
+    if (session.state !== 'failed' || !session.codexThreadId || !session.codexEphemeral || !limitContinueEnabled(db) || workflowRoundAttempt(db, session.id)
       || !db.prepare("SELECT 1 FROM workflow_progress WHERE session_id = ? AND state = 'running'").get(session.id)) return false;
     const { kind } = this.store.agent(session.agentId);
     const limit = kind === 'claude' ? this.runner.usageLimit(session.id)

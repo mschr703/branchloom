@@ -1,3 +1,4 @@
+import { claudeConversationOption } from '../shared/agent-run-rights';
 import { STUDIO_SERVER } from '../shared/roblox-studio';
 import { codexTokenUsage, type CodexTokenUsage, type RunReceipt, type RunWorkCounts } from '../shared/usage';
 import type { CodexEventBatch } from './codex-observed-events';
@@ -21,10 +22,9 @@ export const claudeStreamArgs = (args: readonly string[]): string[] =>
 export const streamsClaude = (args: readonly string[]): boolean =>
   args[args.indexOf(FORMAT) + 1] === 'stream-json' && args.includes(FORMAT) || args.includes(FORMAT + '=stream-json');
 
-const OWN_CONVERSATION = /^(?:--(?:session-id|resume|continue|fork-session|no-session-persistence)(?:=|$)|-[cr]$)/;
-/** Claude Code saves every conversation. A profile that decides about it itself, or prints in another form, cannot go on in the same one. */
+/** A profile without persistence or structured output can start, but cannot supply a conversation ID. */
 export const keepsClaudeConversation = (args: readonly string[]): boolean =>
-  streamsClaude(claudeStreamArgs(args)) && !args.some(arg => OWN_CONVERSATION.test(arg));
+  streamsClaude(claudeStreamArgs(args)) && !claudeConversationOption(args) && !args.some(arg => /^--no-session-persistence(?:=|$)/.test(arg));
 
 type Fields = Record<string, unknown>;
 const fields = (value: unknown): Fields | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : null;

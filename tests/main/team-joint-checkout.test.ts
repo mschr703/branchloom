@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import { readRojoSelection } from '../../src/main/rojo-preview';
 import { confirmedJointFolder, prepareJointCheckout } from '../../src/main/team-joint-checkout';
 import { jointDigest, jointFiles, jointHash, type JointContribution } from '../../src/main/team-joint-files';
 import type { JointOverview } from '../../src/shared/team-joint-result';
@@ -39,7 +40,7 @@ const mappingText = '\uFEFF{"count":"quantity"}\r\n';
 const recordsText = '[{"name":"Käse","quantity":7},{"name":"Tee","quantity":0}]\r\n';
 const file = (path: string, text: string) => ({ path, data: Buffer.from(text).toString('base64') });
 
-function fixture(secondPath = records) {
+function fixture(input: string | [ReturnType<typeof file>, ReturnType<typeof file>] = records) {
   const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'bl-joint-tree-'));
   onTestFinished(() => rmSync(root, { force: true, recursive: true, maxRetries: 5 }));
   const checkout = join(root, 'owner checkout'), appData = join(root, 'profile');
@@ -65,10 +66,10 @@ function fixture(secondPath = records) {
   writeFileSync(join(checkout, 'ignored.txt'), 'ignored local file\n');
 
   const scope = { workspaceId: randomUUID(), projectId: randomUUID(), memberId: randomUUID(), groupId: randomUUID(), revision: 1 };
-  const data: JointContribution[] = [
+  const data: JointContribution[] = typeof input === 'string' ? [
     { runId: randomUUID(), files: jointFiles([file(mapping, mappingText), { path: retired, data: null }]) },
-    { runId: randomUUID(), files: jointFiles([file(secondPath, recordsText)]) },
-  ];
+    { runId: randomUUID(), files: jointFiles([file(input, recordsText)]) },
+  ] : input.map(module => ({ runId: randomUUID(), files: jointFiles([module]) }));
   const parts = data.map(({ runId, files }, index) => {
     const actorId = index ? randomUUID() : scope.memberId, cardId = randomUUID();
     return { runId, cardId, actorId, generation: 0, canShare: true, fileCount: files.length,
@@ -77,7 +78,7 @@ function fixture(secondPath = records) {
   const selection = jointHash([scope, baseCommit, parts.map(p => p.runId)]);
   const overview: JointOverview = { ...scope, selection, owner: true, baseCommit, parts,
     fingerprint: jointHash([selection, parts.map(p => [p.generation, p.digest])]),
-    ...(secondPath === records && { check: { kind: 'json-fields' as const, mappingFile: mapping, recordsFile: records,
+    ...(input === records && { check: { kind: 'json-fields' as const, mappingFile: mapping, recordsFile: records,
       mappingCardId: parts[0]!.cardId, recordsCardId: parts[1]!.cardId } }) };
   return { checkout, appData, data, overview, revalidate: vi.fn(async () => {}) };
 }
@@ -119,6 +120,43 @@ it('builds two independent parent commits on a nonempty base, excluding the dirt
     deleted: true, bytes: 0, cardId: f.overview.parts[0]!.cardId });
   expect(git(path, 'status', '--porcelain', '--ignored')).toBe('');
   expect(git(path, 'remote')).toBe('');
+}, 60_000);
+
+it('reads two Luau modules from one verified Git copy and preserves a same-size edit without certifying it', async () => {
+  const price = 'Shared/Price.luau', stock = 'Shared/Stock.luau';
+  const priceText = 'return function(stock) return stock.units * 3 end\r\n', stockText = 'return { units = 7 }\n';
+  const f = fixture([file(price, priceText), file(stock, stockText)]);
+  mkdirSync(join(f.checkout, 'Shared'));
+  writeFileSync(join(f.checkout, stock), 'return { units = 2 }\n');
+  const before = sourceState(f.checkout);
+
+  const { receipt, result } = await prepareJointCheckout(f);
+  const folder = await confirmedJointFolder(f.appData, receipt);
+  expect(receipt.outcome).toBe('assembled');
+  expect(result.fieldTest).toBeNull();
+  expect(result.files.map(row => [row.path, row.cardId])).toEqual([[price, f.overview.parts[0]!.cardId], [stock, f.overview.parts[1]!.cardId]]);
+  const parents = git(folder, 'show', '-s', '--format=%P', result.commit).trim().split(' ');
+  expect(parents).toEqual(result.contributions.map(row => row.commit));
+  expect(parents.map(parent => git(folder, 'diff-tree', '--no-commit-id', '-r', '--name-only', result.baseCommit, parent).trim()))
+    .toEqual([price, stock]);
+  expect(git(folder, 'show', parents[0] + ':' + price)).toBe(priceText);
+  expect(git(folder, 'show', parents[1] + ':' + stock)).toBe(stockText);
+  // Only the selection reader is needed. No Rojo service, editor or script execution.
+  const modules = await readRojoSelection(result.files.map(row => join(folder, row.path)));
+  expect([...modules]).toEqual([['Price', priceText], ['Stock', stockText]]);
+  const reopen = () => prepareJointCheckout({ ...f, previous: receipt, localOnly: true });
+  expect((await reopen()).result.commit).toBe(result.commit);
+
+  // The paths, sizes and Git HEAD still match. The actual content no longer does.
+  const edited = stockText.replace('7', '9');
+  writeFileSync(join(folder, stock), edited);
+  expect(readFileSync(join(folder, '.git', 'HEAD'), 'utf8').trim()).toBe(result.commit);
+  await expect(confirmedJointFolder(f.appData, receipt)).rejects.toThrow('verändert');
+  await expect(reopen()).rejects.toThrow('verändert');
+  expect(readdirSync(join(f.appData, 'joint-previews'))).toEqual([receipt.directory]);
+  expect(readFileSync(join(folder, stock), 'utf8')).toBe(edited);
+  expect(readFileSync(join(folder, price), 'utf8')).toBe(priceText);
+  expect(sourceState(f.checkout)).toEqual(before);
 }, 60_000);
 
 it.each([mapping, 'SRC/mapping.json', 'notes.txt/nested.json'])(

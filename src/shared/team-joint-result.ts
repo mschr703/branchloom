@@ -42,6 +42,8 @@ export interface JointOverview extends JointScope {
   checkStatus?: import('./team-joint-check-status').JointCheckStatus;
   baseCommit: string;
   owner: boolean;
+  /** A coordinator that checks the selected contributions when saving a protected note. */
+  noteVersion?: 1;
   parts: JointPart[];
   /** A change of run or accepted plan invalidates the entire selection. */
   selection: string;

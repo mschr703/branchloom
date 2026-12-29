@@ -36,7 +36,8 @@ type Rows = ReturnType<StudioStore['workflowProgress']>;
 /** The step a one-shot run belongs to, as long as only this step can go on with its conversation. */
 export function limitedStep(store: StudioStore, session: Session): { workflow: Workflow; rows: Rows } | null {
   const id = store.db.prepare(`SELECT w.id FROM session_usage_origins o JOIN workflows w ON w.id = o.workflow_id
-    WHERE o.session_id = ? AND w.state IN ('paused', 'running')`).pluck().get(session.id) as string | undefined;
+    WHERE o.session_id = ? AND w.state IN ('paused', 'running')
+      AND NOT EXISTS (SELECT 1 FROM workflow_round_attempts a WHERE a.session_id = o.session_id)`).pluck().get(session.id) as string | undefined;
   if (!id) return null;
   const workflow = store.workflow(id);
   const rows = store.workflowProgress(id, workflow.currentStep);

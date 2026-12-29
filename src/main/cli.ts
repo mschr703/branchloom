@@ -38,7 +38,7 @@ import { cardRunGate, reserveCardSession } from './parallel-runs';
 import { buildAntigravityArgs } from './antigravity';
 import { codexWorkflowProfileArgs, projectCodexWorkflowAccess } from './project-agent-rights';
 import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
-import { claudeRunArgs, runRights } from '../shared/agent-run-rights';
+import { assertClaudeCardProfile, claudeRunArgs, runRights } from '../shared/agent-run-rights';
 import { refuseDuringSetup } from './claude-terminal';
 import { claudeCommands, commandAgent, COMMANDS_NOTE, lacksCommands, SHARED_COMMANDS_NOTE, sharedFoldersNote, withoutPush } from './claude-commands';
 import { checkStudioTarget, studioNote, studioPlace, studioReport, usesStudio } from './roblox-studio';
@@ -362,6 +362,8 @@ export class SessionRunner {
 
   /** The one place that decides what an agent receives. Every start and its preview come through here. */
   private compose(input: CardStart, card: Card, agent: AgentPreset, onlyReads: boolean, preview = false) {
+    // Automatic column entry can also open a terminal. Only an explicit interactive start may use the profile's conversation.
+    if (agent.kind === 'claude' && !(input.directCardStart === true && input.mode === 'interactive')) assertClaudeCardProfile(agent.args);
     const project = this.store.project(card.projectId);
     const ownTask = input.prompt?.trim() ?? '';
     const hasText = input.prompt === undefined || Boolean(ownTask);

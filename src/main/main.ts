@@ -1178,6 +1178,7 @@ function installIpc(): void {
   bind('setTeamJointCheckStatus', (input: Parameters<StudioAPI['setTeamJointCheckStatus']>[0]) => jointResults.setCheckStatus(input));
   bind('checkTeamJointResult', (input: Parameters<StudioAPI['checkTeamJointResult']>[0]) => jointResults.check(input));
   bind('previewTeamJointProject', (input: Parameters<StudioAPI['previewTeamJointProject']>[0]) => jointResults.projectPreview(input));
+  bind('sendTeamJointNote', (input: Parameters<StudioAPI['sendTeamJointNote']>[0]) => jointResults.sendNote(input));
   bind('cardSpecialists', (cardId: string) => specialists.preview(cardId));
   bind('setCardSpecialists', (input: Parameters<StudioAPI['setCardSpecialists']>[0]) => specialists.setRoles(input));
   bind('startCardSpecialists', (input: Parameters<StudioAPI['startCardSpecialists']>[0]) => specialists.start(input));

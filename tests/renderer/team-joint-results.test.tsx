@@ -165,6 +165,8 @@ it('keeps moved endpoints local, revalidates the joint copy and removes the vari
   expect(api.checkTeamJointResult).toHaveBeenCalledExactlyOnceWith({ ...scope, memberId: owner, action: 'list',
     commit: result.commit, fingerprint, confirmed: true });
   expect(text()).toContain('ΔX 15');
+  expect(find('.join-answer')?.textContent).toContain('275° ↔ 95°');
+  expect(text()).toContain('Ohne festen Punkt bleibt der Verlauf ungeprüft.');
   expect(find('.join-answer svg')).toBeTruthy();
   expect(JSON.parse(find('.join-answer pre')!.textContent!)).toMatchObject({ x: 115, heading: 95 });
   await field('heading', '270');
@@ -174,6 +176,9 @@ it('keeps moved endpoints local, revalidates the joint copy and removes the vari
     await field('fixed-' + name, String(value));
   await inspect();
   expect(text()).toContain('Abschnitt innerhalb');
+  expect(find('.join-answer')?.textContent).toContain('270° ↔ 90°');
+  expect(text()).toContain('Die Kurve trifft beide Punkte mit passender Richtung.');
+  expect(text()).toContain('Kollisionen und Funktion in der Testkopie prüfen.');
   expect(find('.join-answer rect')).toBeTruthy();
   expect(source.files[1]?.excerpt).toContain('"x":100');
   expect(api.publishTeamJointReport).not.toHaveBeenCalled();

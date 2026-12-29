@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { readJoinPoint } from '../../src/shared/team-join-point';
-import { joinVariant, type JoinBasis } from '../../src/shared/team-join-variant';
+import { fitsJoin, joinVariant, type JoinBasis } from '../../src/shared/team-join-variant';
 
 const owner = { unit: 'stud' as const, x: 100, y: 0, z: 0, width: 4, height: 7, heading: 270 };
 const other = { ...owner, heading: 90 };
@@ -35,6 +35,37 @@ it('bounds only the remaining span, leaves the fixed point unchanged and checks 
   expect(joinVariant(pair, { ...owner, x: 130 }, limits)).toMatchObject({ curve: { minRadius: null, maxGrade: 0 } });
   expect(joinVariant(pair, { ...owner, x: 900100, y: 3 }, { ...limits, fixed: { ...fixed, x: 900000 } }))
     .toMatchObject({ curve: { minRadius: null, maxGrade: 3 } });
+});
+
+it('replays the displacement on the original end and checks both tangents of the proposed section', () => {
+  const variant = joinVariant(pair, moved, limits);
+  if (typeof variant === 'string' || !variant.curve) throw Error('Missing curve');
+  const { curve } = variant;
+  const [a, b, c, d] = curve.controls;
+  const fits = (controls: typeof curve.controls) => fitsJoin(other, moved, { ...variant, curve: { ...curve, controls } }, fixed);
+  expect(fits(curve.controls)).toBe(true);
+  expect(fitsJoin(moved, other, variant, fixed)).toBe(false);
+  expect(fitsJoin(other, { ...moved, heading: 90 }, variant, fixed)).toBe(false);
+  expect(fitsJoin(other, { ...moved, width: 5 }, variant, fixed)).toBe(false);
+  expect(fitsJoin(other, moved, { ...variant, move: { ...variant.move, y: 0 } }, fixed)).toBe(false);
+  expect(fitsJoin(other, moved, { end: variant.end, move: variant.move }, fixed)).toBe(false);
+  expect(fitsJoin(other, moved, variant)).toBe(false);
+  expect(fits([{ ...a, x: a.x + 1 }, b, c, d])).toBe(false);
+  expect(fits([a, b, c, { ...d, y: d.y + 1 }])).toBe(false);
+  expect(fits([a, { ...b, x: b.x + 1 }, c, d])).toBe(false);
+  expect(fits([a, { ...b, z: b.z + 0.000001 }, c, d])).toBe(false);
+  expect(fits([a, b, { ...c, x: d.x + 1 }, d])).toBe(false);
+  expect(fits([a, b, { ...c, y: d.y }, d])).toBe(false);
+});
+
+it('allows roundoff on oblique control edges near the coordinate limit, never on a measured endpoint', () => {
+  const start = { ...fixed, x: 999900, y: 999900, z: 999900, heading: 37 };
+  const entry = { ...owner, x: 999930, y: 999901, z: 999940, heading: 217 };
+  const variant = joinVariant(pair, entry, { ...limits, fixed: start });
+  if (typeof variant === 'string' || !variant.curve) throw Error('Missing curve');
+  expect(fitsJoin(other, entry, variant, start)).toBe(true);
+  variant.curve.controls[3].x += 1e-9;
+  expect(fitsJoin(other, entry, variant, start)).toBe(false);
 });
 
 it('rejects uncertain profiles, ambiguous readings, reversals, steep or tight segments and invalid limits', () => {

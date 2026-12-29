@@ -16,6 +16,7 @@ const errors = {
   grade: 'Die Steigung ist nicht gesichert. Prüfe einen weiter entfernten Ausgangspunkt.',
   radius: 'Der Mindestradius ist nicht gesichert. Prüfe einen früheren Ausgangspunkt oder eine andere Richtung.',
   bounds: 'Die Kurve liegt außerhalb des zulässigen Bereichs.',
+  connection: 'Lage oder Richtung des Anschlusses stimmt nach der Anpassung nicht.',
 } as const satisfies Record<JoinIssue, string>;
 
 function Geometry({ previous, variant }: { previous: JoinPoint; variant: JoinVariant }) {
@@ -64,7 +65,7 @@ export function TeamJoinVariant({ check, scope, result, disabled, onBusy, invali
   const basis = useMemo(() => joinBasis(check, result), [check, result]);
   const [fixed, setFixed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [answer, setAnswer] = useState<JoinIssue | JoinVariant>();
+  const [answer, setAnswer] = useState<JoinIssue | (JoinVariant & { measured: JoinPoint })>();
   const request = useRef(0);
   const revision = useRef(0);
   const pending = useRef(false);
@@ -101,7 +102,7 @@ export function TeamJoinVariant({ check, scope, result, disabled, onBusy, invali
       const current = await window.studio.checkTeamJointResult({ ...scope, action: 'list', commit, fingerprint, confirmed: true });
       if (token !== request.current) return;
       if (current.commit !== commit || current.fingerprint !== fingerprint) throw Error(jointMessage.changed);
-      if (edit === revision.current) setAnswer(variant);
+      if (edit === revision.current) setAnswer({ ...variant, measured: moved });
     } catch (reason) { if (token === request.current) invalidate(reason); }
     finally { if (token === request.current) { pending.current = false; setBusy(false); onBusy(false); } }
   }
@@ -137,12 +138,15 @@ export function TeamJoinVariant({ check, scope, result, disabled, onBusy, invali
     {typeof answer === 'string' ? <p role="status">{t(errors[answer])}</p> : answer &&
       <div className="join-answer" role="status">
         <strong>{answer.curve ? t('Abschnitt innerhalb der angegebenen Grenzen') : t('Freies Ende passt rechnerisch')} · <bdi>{otherFile}</bdi></strong>
+        <p>{t('Gleiche Lage und Maße am Anschluss')} · {answer.measured.width} × {answer.measured.height} {answer.measured.unit}
+          {' · '}{answer.measured.heading}° ↔ {answer.end.heading}°</p>
         <p>{other.x}, {other.y}, {other.z} · {other.heading}° → {answer.end.x}, {answer.end.y}, {answer.end.z} {other.unit} · {answer.end.heading}°</p>
         <p>ΔX {answer.move.x} · ΔY {answer.move.y} · ΔZ {answer.move.z} {answer.end.unit} · {answer.move.rotation}°</p>
         <Geometry previous={other} variant={answer} />
         {answer.curve && <p>{t('Max. Steigung (%)')} ≤ {Math.ceil(answer.curve.maxGrade * 100) / 100}
           {' · '}{answer.curve.minRadius === null ? t('Gerade') : t('Mindestradius') + ' ≥ ' + Math.floor(answer.curve.minRadius * 100) / 100 + ' ' + answer.end.unit}</p>}
-        <p>{t('Getrennte Vorschau. Hindernisse und Funktion im Projekt noch prüfen.')}</p>
+        <p>{answer.curve ? t('Die Kurve trifft beide Punkte mit passender Richtung.') : t('Ohne festen Punkt bleibt der Verlauf ungeprüft.')}</p>
+        <p>{t('Getrennte Vorschau. Kollisionen und Funktion in der Testkopie prüfen.')}</p>
         <details><summary>{t('Koordinaten der Variante')}</summary>
           <pre>{JSON.stringify(answer.end, null, 2)}</pre>
           {answer.curve && <><p>{t('Kontrollpunkte der kubischen Bézierkurve')}</p>

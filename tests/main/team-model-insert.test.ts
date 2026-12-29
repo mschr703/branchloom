@@ -109,7 +109,16 @@ it('validates the live game identifiers and only appends in the final check', ()
   const script = mountScript('a'.repeat(32), anchor, model, 'Bench', 'add', 8, game);
   expect(script).toContain('game.PlaceId ~= ' + game.placeId);
   expect(script).toContain('game.GameId ~= ' + game.gameId);
+  // Default spatial queries ignore parts with CanQuery off and whole collision groups.
+  // Both the read-only probe and the last check must inspect those objects too.
+  for (const code of [script, mountScript('a'.repeat(32), anchor, model, 'Bench', 'probe', 8, game)]) {
+    expect(code).toContain('workspace:GetDescendants()');
+    expect(code).toContain('part.CFrame:ToObjectSpace(hit.CFrame)');
+    expect(code).not.toContain('workspace:GetPartBoundsInBox(');
+    expect(code).toContain('return "OCCUPIED"');
+  }
   expect(script).toContain('or not clear()');
+  expect(script.lastIndexOf('or not clear()')).toBeLessThan(script.indexOf('obj.Parent = workspace'));
   expect(script).toContain('obj.Parent = workspace');
   expect(() => mountScript('a'.repeat(32), anchor, model, 'Bench', 'add', 8, { ...game, gameId: '0' })).toThrow();
   expect(() => mountScript('a'.repeat(32), anchor, model, 'Bench', 'add', undefined, game)).toThrow();

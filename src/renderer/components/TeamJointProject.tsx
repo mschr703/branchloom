@@ -5,6 +5,8 @@ import type { JointResult, JointScope } from '../../shared/team-joint-result';
 import { useUiLanguage } from '../ui-language';
 import { LiveProject } from './LiveProject';
 import { trialText } from './trial-feedback-language';
+import { jointNoteBody, JOINT_NOTE_LIMIT, type JointNote, type JointNoteResult } from '../../shared/team-joint-project';
+import './result-trial-feedback.css';
 import { jointMessage } from '../../shared/team-joint-messages';
 import { useJointText, type JointPhrase } from './joint-phrases-language';
 
@@ -157,15 +159,168 @@ export function ProjectNavigation({ pages, page, viewport, loading, load }: {
   </div>;
 }
 
-export function TeamJointProject({ project, loading, load, close, scope }: {
+type Recipient = { cardId: string; runId: string; label: string };
+type Draft = Omit<JointNote, 'confirmed'>;
+
+/** Confirmed sends belong to the verified result, even while the user is browsing another page.
+ * Unsent drafts still belong only to the individual capture. */
+export function useJointDelivery(recipients: Recipient[], disabled: boolean, project: JointProjectPreview | null,
+  trigger: { current: HTMLButtonElement | null }) {
+  const t = trialText(useUiLanguage());
+  const pending = useRef(false);
+  type Delivery = { status: 'changed' | 'unsafe' } | { draft: Draft; label: string; status: 'sending' | 'sent' | 'uncertain' };
+  const [delivery, setDelivery] = useState<Delivery>();
+  const statusTarget = useRef<HTMLParagraphElement>(null);
+  const action = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const follow = useRef(false);
+  const missing = delivery && 'draft' in delivery &&
+    !recipients.some(card => card.cardId === delivery.draft.cardId && card.runId === delivery.draft.runId);
+  useLayoutEffect(() => {
+    if (missing) setDelivery({ status: 'changed' });
+  }, [missing]);
+  useLayoutEffect(() => {
+    if (project?.noteViewId && project.current.kind === 'image')
+      setDelivery(current => current?.status === 'changed' ? undefined : current);
+  }, [project]);
+  useLayoutEffect(() => {
+    if (!follow.current) return;
+    follow.current = false;
+    if (document.activeElement !== document.body) return;
+    const target = delivery ? action.current ?? statusTarget.current : opener.current ?? back.current ?? trigger.current;
+    target?.focus();
+  }, [delivery]);
+
+  async function send(draft: Draft, label: string, button: HTMLButtonElement, editing?: () => boolean): Promise<JointNoteResult | undefined> {
+    if (pending.current || disabled || (delivery && (delivery.status !== 'uncertain' || delivery.draft !== draft))) return;
+    pending.current = true;
+    follow.current = document.activeElement === button;
+    const sending = { draft, label, status: 'sending' as const };
+    setDelivery(sending);
+    let status: JointNoteResult;
+    try { status = await window.studio.sendTeamJointNote({ ...draft, confirmed: true }); }
+    catch { status = 'uncertain'; }
+    finally { pending.current = false; }
+    if (statusTarget.current) follow.current = document.activeElement === statusTarget.current;
+    // Keep rejected text only in the original editor. Losing access must release the entire payload.
+    const next: Delivery | undefined = status === 'unsafe' ? (editing?.() ? undefined : { status })
+      : status === 'changed' ? { status } : { draft, label, status };
+    setDelivery(current => current === sending ? next : current);
+    return status;
+  }
+
+  function receipt() {
+    if (!delivery) return null;
+    if (missing || delivery.status === 'changed')
+      return <p className="joint-observation" role="alert" tabIndex={-1} ref={statusTarget}>{t('noteChanged')}</p>;
+    const done = <button type="button" className="text-button" ref={action} onClick={event => {
+      follow.current = document.activeElement === event.currentTarget;
+      setDelivery(undefined);
+    }}>{t('noteDone')}</button>;
+    if (!('draft' in delivery)) return <div className="joint-observation trial-feedback">
+      <p role="alert">{t('noteUnsafe')}</p>{done}
+    </div>;
+    const { draft, label, status } = delivery;
+    return <div className="joint-observation trial-feedback">
+      <p>{t('noteTo')} · <strong><bdi>{label}</bdi></strong></p>
+      <p className="joint-note-body">{jointNoteBody(draft)}</p>
+      {status === 'sending' ? <p key="sending" role="status" tabIndex={-1} ref={statusTarget}>{t('noteSending')}</p>
+        : status === 'sent' ? <>
+          <p role="status">{t('noteSent')}</p>{done}
+        </> : <>
+          <p role="alert">{t('noteUncertain')}</p>
+          <button type="button" className="primary-button" disabled={disabled} ref={action}
+            onClick={event => void send(draft, label, event.currentTarget)}>{t('noteRetry')}</button>
+        </>}
+    </div>;
+  }
+  return { send, receipt: receipt(), opener, back };
+}
+
+function JointObservation({ scope, project, recipients, loading, delivery }: {
+  scope: JointScope; project: JointProjectPreview; recipients: Recipient[]; loading: boolean;
+  delivery: ReturnType<typeof useJointDelivery>;
+}) {
+  const language = useUiLanguage(), t = trialText(language);
+  const [cardId, setCardId] = useState('');
+  const [text, setText] = useState('');
+  const [draft, setDraft] = useState<Draft>();
+  const [unsafe, setUnsafe] = useState(false);
+  const prompt = useRef<HTMLParagraphElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const selected = recipients.find(card => card.cardId === cardId);
+  const canEdit = useRef(false);
+  useLayoutEffect(() => {
+    canEdit.current = !loading;
+    return () => { canEdit.current = false; };
+  }, [loading]);
+  useLayoutEffect(() => {
+    if (draft) prompt.current?.focus();
+    else if (text) {
+      field.current?.closest('details')?.setAttribute('open', '');
+      if (!unsafe || document.activeElement === document.body) field.current?.focus();
+    }
+  }, [draft]);
+
+  function review() {
+    if (!selected || !text.trim() || !project.noteViewId || loading) return;
+    setUnsafe(false);
+    setDraft({ ...scope, cardId, runId: selected.runId, text: text.trim(), language,
+      mutationId: crypto.randomUUID(), viewId: project.noteViewId, commit: project.commit, fingerprint: project.fingerprint });
+  }
+
+  async function send(button: HTMLButtonElement) {
+    if (!draft || !selected || loading) return;
+    const status = await delivery.send(draft, selected.label, button, () => canEdit.current);
+    if (!status) return;
+    setDraft(undefined);
+    if (status === 'unsafe' && canEdit.current) setUnsafe(true);
+    else { setText(''); setCardId(''); }
+  }
+
+  if (delivery.receipt) return null;
+  return <details className="joint-observation">
+    <summary ref={delivery.opener}>{t('start')}</summary>
+    <div className="trial-feedback">
+      {draft ? <>
+        <p tabIndex={-1} ref={prompt}>{t('noteTo')} · <strong><bdi>{selected?.label}</bdi></strong></p>
+        <p className="joint-note-body">{jointNoteBody(draft)}</p>
+        <p>{t('noteShared')}</p>
+        <div className="trial-feedback-buttons">
+          <button type="button" className="primary-button" disabled={loading} onClick={event => void send(event.currentTarget)}>{t('noteSend')}</button>
+          <button type="button" className="text-button" onClick={() => setDraft(undefined)}>{t('noteEdit')}</button>
+        </div>
+      </> : <>
+        <label>{t('target')}<select value={cardId} disabled={loading} onChange={event => setCardId(event.currentTarget.value)}>
+          <option value="">{t('choose')}</option>
+          {recipients.map(card => <option key={card.cardId} value={card.cardId}>{card.label}</option>)}
+        </select></label>
+        <label>{t('noteText')}<textarea ref={field} rows={3} maxLength={JOINT_NOTE_LIMIT} value={text}
+          disabled={loading} onChange={event => { setText(event.currentTarget.value); setUnsafe(false); }} /></label>
+        {unsafe && <p role="alert">{t('noteUnsafe')}</p>}
+        <button type="button" className="secondary-button" disabled={loading || !selected || !text.trim()}
+          onClick={review}>{t('notePreview')}</button>
+      </>}
+    </div>
+  </details>;
+}
+
+export function TeamJointProject({ project, loading, load, close, scope, recipients, delivery }: {
   scope?: JointScope;
+  recipients?: Recipient[];
+  delivery?: ReturnType<typeof useJointDelivery>;
   project: JointProjectPreview; loading: boolean; load: Navigate; close: () => void;
 }) {
   const t = useJointText();
   const language = useUiLanguage();
   const { current, base, page, pages, viewport, commit, baseCommit } = project;
   const [view, setView] = useState<View>(page ? 'current' : 'changes');
-  const back = useRef<HTMLButtonElement>(null);
+  const [scriptsOnly, setScriptsOnly] = useState(false);
+  const scripts = project.changes.filter(file => /\.luau?$/i.test(file.path));
+  const canFilter = scripts.length > 0 && scripts.length < project.changes.length;
+  const fallback = useRef<HTMLButtonElement>(null);
+  const back = delivery?.back ?? fallback;
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { back.current?.focus(); }, []);
   useLayoutEffect(() => {
@@ -187,20 +342,31 @@ export function TeamJointProject({ project, loading, load, close, scope }: {
           {t('Änderungen')} <span>{project.changes.length}</span></button>
       </div>
       {page && view !== 'changes' && <ProjectNavigation {...{ pages, page, viewport, loading, load }} />}
+      {view === 'changes' && canFilter && <label className="joint-consent">
+        <input type="checkbox" checked={scriptsOnly} disabled={loading} onChange={event => setScriptsOnly(event.currentTarget.checked)} />
+        <span>{t('Nur Skripte ({0})', scripts.length)}</span>
+      </label>}
     </div>
     {scope && page && view === 'current' && current.kind === 'image' &&
       <LiveProject projectId={scope.projectId} language={language} remote={{ workspaceId: scope.workspaceId,
         projectId: scope.projectId, expectedMemberId: scope.memberId }} source={{ kind: 'joint', group: scope,
         fingerprint: project.fingerprint, commit, page, viewport }} />}
-    {!page && <p className="joint-web-hint">{t('Keine geeignete HTML-Seite gefunden. Für eine Webvorschau braucht die Kopie eine statische HTML-Datei mit lokalen Ressourcen. Prüfe hier die Änderungen oder öffne den Ordner im Prüfbericht.')}</p>}
+    {view === 'changes' && scripts.length > 0
+      ? <p className="joint-web-hint">{t('Die Vorschau vergleicht Lua- und Luau-Dateien als Text. Sie führt keine Skripte aus.')}</p>
+      : !page && <p className="joint-web-hint">{t('Keine geeignete HTML-Seite gefunden. Für eine Webvorschau braucht die Kopie eine statische HTML-Datei mit lokalen Ressourcen. Prüfe hier die Änderungen oder öffne den Ordner im Prüfbericht.')}</p>}
     {loading && <p role="status">{t('Die Seite wird lokal geprüft und dargestellt …')}</p>}
     <div className="joint-web-surface" aria-busy={loading} tabIndex={-1} ref={panel}>
-      {view === 'changes' || !page ? <ProjectDiff files={project.changes} />
+      {view === 'changes' || !page ? <ProjectDiff files={scriptsOnly && canFilter ? scripts : project.changes} />
         : <ProjectImage key={page + viewport} frame={project[view]} other={view === 'current' ? base : current}
           revision={view} page={page} disabled={loading}
           navigate={next => load(next, viewport)} />}
     </div>
     {view !== 'changes' && <p>{t('Statische Aufnahme mit lokalen Seitenlinks. Projektskripte, Formulare und externe Inhalte sind gesperrt.')}</p>}
-    {scope && page && view === 'current' && current.kind === 'image' && <p>{trialText(language)('team')}</p>}
+    {scope && page && view === 'current' && current.kind === 'image' && (
+      delivery && project.noteViewId && current.image.startsWith('data:image/png;base64,') && recipients?.length &&
+      typeof window.studio.sendTeamJointNote === 'function'
+        ? <JointObservation key={JSON.stringify([scope, project.noteViewId, page, viewport, language, recipients])}
+          scope={scope} project={project} recipients={recipients} loading={loading} delivery={delivery} />
+        : <p>{trialText(language)('team')}</p>)}
   </section>;
 }

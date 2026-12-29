@@ -15,7 +15,7 @@ import { watchPendingReviews } from './pending-reviews';
 import { phaseRules } from './phase-rules';
 import { projectPauseRequested } from './project-pause';
 import type { StudioStore } from './store';
-import { openWorkflowRound } from './workflow-round-ledger';
+import { openWorkflowRound, workflowRoundAttempt } from './workflow-round-ledger';
 
 export const POINTS_GONE = 'Die Punkte dieser Prüfung lassen sich nicht mehr übergeben. Prüfe die Karte neu.';
 
@@ -217,6 +217,9 @@ export class DesignAutomation {
 
   /** The first step that is wanted waits for its place. */
   private line(cardId: string, { session, outcome, points, follows, tested, mixed }: Waiting, kinds = inOrder): Stage | null {
+    // The final step may close its round between ending() and ended(). A review
+    // or a correction of that step would spend an extra, unauthorised start.
+    if (workflowRoundAttempt(this.store.db, session)) return null;
     const next = kinds.map((kind): Stage => ({ kind, session, running: false, outcome, points, follows, tested, mixed })).find(stage => this.allowed(cardId, stage));
     if (!next) return null;
     this.open.set(cardId, next);

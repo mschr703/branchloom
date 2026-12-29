@@ -20,7 +20,7 @@ import { TeamJointService } from '../../src/main/team-joint-service';
 export async function fixture(useCheck = true, inventoryBody = '[{"units":7},{"units":0}]', connection?: {
   point: import('../../src/shared/team-join-point').JoinPoint;
   measure: (group: import('../../src/shared/team-coordination').TeamCoordinationGroup, cardId: string) => Promise<string>;
-}) {
+}, inventoryFile?: string) {
   const root = mkdtempSync(join(tmpdir(), 'bl-joint-'));
   const serverStore = new StudioStore(join(root, 'team.sqlite'));
   const { workspaceId, projectId, credentialFile } = bootstrapHostedWorkspace(serverStore, {
@@ -100,7 +100,7 @@ export async function fixture(useCheck = true, inventoryBody = '[{"units":7},{"u
     return { file, directory, body, run, input, prepare, share: async () => user.local.confirm(await prepare()) };
   }
   const shop = await complete(owner, a, check.mappingFile, connection ? await connection.measure(group!, a) : '{"field":"units"}');
-  const inventory = await complete(guest, b, check.recordsFile, connection ? await connection.measure(group!, b) : inventoryBody);
+  const inventory = await complete(guest, b, inventoryFile ?? check.recordsFile, connection ? await connection.measure(group!, b) : inventoryBody);
   async function both() {
     await grant();
     await inventory.share();

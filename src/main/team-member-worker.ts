@@ -6,7 +6,7 @@ import { memberWorktreeDestination } from './team-member-device';
 import { createCheckout } from './worktree-space';
 import { endRun, markRun } from './git-bash-processes';
 import { StringDecoder } from 'node:string_decoder';
-import { claudeRunArgs, runRights } from '../shared/agent-run-rights';
+import { assertClaudeCardProfile, claudeRunArgs, runRights } from '../shared/agent-run-rights';
 import { commandAgent, withoutPush } from './claude-commands';
 import { studioReport } from './roblox-studio';
 import { NO_STUDIO_ACCESS, studioCodexArgs, studioCodexProfile, type MemberStudio } from './roblox-studio-bridge';
@@ -469,6 +469,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   if (step && automatic) throw Error(STEP_CHANGED);
   if (step) assertSafeModelContext([{ field: 'Workflow step', text: step.instruction }]);
   const stepDigest = step && workflowStepDigest(step);
+  if (input.agent?.kind === 'claude') assertClaudeCardProfile(input.agent.args);
   const commands = input.commands === true && !input.readOnly && input.agent !== null && runRights(input.agent, true).type === 'commands';
   const studio = commands || (!input.readOnly && input.agent?.kind === 'codex') ? input.studio : undefined;
   const agent = commands ? commandAgent(input.agent!, { allowed: true, shared: true }, input.worktreeBase, { studio: studio !== undefined }) : input.agent;
