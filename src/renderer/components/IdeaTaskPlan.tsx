@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ArrowUpRight, Check, ListTree, X } from 'lucide-react';
 import type { RoleScope } from '../../shared/custom-roles';
 import { planDepths, type PlanDepth, type TaskRequest, checkedTaskPlan, missingTasks, TASK_IDEA_LIMIT, TASK_MESSAGE_LIMIT, TASK_SOURCE_LIMIT, taskLayers, type TaskPlan, type TaskTransfer } from '../../shared/idea-task-plan';
+import { claudeFailures } from '../../shared/claude-failures';
 import type { ProjectPlanningState } from '../../shared/project-planning';
 import { isTodoColumn } from '../../shared/queue-route';
 import { PLAN_LIMITS } from '../../shared/workflow-plan';
@@ -11,7 +12,7 @@ import { deferSection, type TaskAncestor } from '../../shared/idea-task-ancestor
 import { IdeaTaskAncestors, taskAncestors } from './IdeaTaskAncestors';
 import { IdeaTaskTarget } from './IdeaTaskTarget';
 import { boardLabels } from '../board-language';
-import { coreFailure } from '../phrase-book';
+import { coreFailure, shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { useModalDialog } from '../use-modal-dialog';
 import { levelName } from './AgentSetup';
@@ -315,7 +316,10 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
       }
       if (result.recipients) { setData(result); setRemember(false); }
       if (result.status === 'stale' || result.error === 'changed') { fail(p('stale')); return; }
-      if (!result.taskPlan) { fail(p(result.status === 'stopped' ? 'stopped' : result.error ?? 'agent')); return; }
+      if (!result.taskPlan) {
+        fail(result.cause ? shownFailure(language, claudeFailures[result.cause]) : p(result.status === 'stopped' ? 'stopped' : result.error ?? 'agent'));
+        return;
+      }
       const revision = { ...result.taskPlan, tasks: result.taskPlan.tasks.map(item => ({ ...item })) };
       // A regenerated key is not a licence to move a live dependency to another task.
       // Keep the editable draft intact if a rewrite cannot be matched exactly.

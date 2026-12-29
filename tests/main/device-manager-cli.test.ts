@@ -358,7 +358,7 @@ describe('device manager response boundary', () => {
     expect(fake.start).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['count', 'key', 'edge', 'empty', 'mixed', 'unsafe'] as const)('rejects invalid full-plan groups (%s)', async mode => {
+  it.each(['key', 'edge', 'mixed', 'unsafe'] as const)('rejects invalid full-plan groups (%s)', async mode => {
     const plan = draftTasks(runIsolatedTextReview, input.signal, 'Test', input.agent, undefined, 'full');
     const card = (i: number) => ({ key: 'k' + i, title: 'Image ' + i, result: 'Review the print',
       test: 'Choose the image and see its preview.', role: 'code', after: [] as string[], priority: 'medium', later: false });
@@ -366,13 +366,12 @@ describe('device manager response boundary', () => {
     if (mode === 'key') last.key = 'k1';
     if (mode === 'edge') last.after = ['gone'];
     if (mode === 'unsafe') last.result = ['-----BEGIN', 'PRIVATE', 'KEY-----'].join(' ');
-    const many = Array.from({ length: mode === 'count' ? TASK_BATCH_LIMIT : 1 }, (_, i) => card(i + 1));
     const reply = { concept: 'Museum', question: '', stage: 'Show', next: [], assumptions: [], gaps: [],
       ...(mode === 'mixed' && { tasks: [last] }),
-      groups: [{ name: 'Preview', cards: many }, { name: 'Printing', cards: mode === 'empty' ? [] : [last] }] };
+      groups: [{ name: 'Preview', cards: [card(1)] }, { name: 'Printing', cards: [last] }] };
     fake.data(start + message(JSON.stringify(reply)) + end);
     fake.exit({ exitCode: 0 });
-    await expect(plan).rejects.toThrow();
+    await expect(plan).rejects.toThrow('DEVICE_MANAGER_INVALID_ANSWER');
   });
 
   it('accepts a full multilingual task-plan reply without widening ordinary messages or diagnostics', async () => {

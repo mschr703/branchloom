@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { claudeFailures } from '../../src/shared/claude-failures';
-import type { DeviceManagerSettings } from '../../src/shared/device-manager';
+import { deviceManagerErrors, type DeviceManagerSettings } from '../../src/shared/device-manager';
 import type { PlanningInventory } from '../../src/shared/project-planning';
 import type { PlannerRunner } from '../../src/main/project-planning-model';
 import { saveIdea } from '../../src/main/ideas';
@@ -16,6 +16,7 @@ import { TeamRemoteAccessDeniedError } from '../../src/main/team-remote-client';
 import { StudioStore } from '../../src/main/store';
 import { saveTeamManagerSettings } from '../../src/main/team-manager-settings';
 import { createTeamWorkspace } from '../../src/main/team-workspace';
+import { ReserveError } from '../../src/main/usage-reserve';
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'planning-profile-'));
@@ -146,6 +147,26 @@ it('says why Claude Code could not plan and names nothing else', async () => {
   };
   expect(await outcome(claudeFailures.login)).toEqual({ error: 'agent', cause: 'login' });
   expect(await outcome('Something private')).toEqual({ error: 'agent', cause: undefined });
+});
+
+it.each([
+  [new Error(deviceManagerErrors.timeout), { error: 'timeout' }],
+  [new Error(deviceManagerErrors.invalidAnswer), { error: 'answer' }],
+  [new ReserveError('Reserve reached'), { error: 'reserve' }],
+  [new Error(claudeFailures.limit), { error: 'agent', cause: 'limit' }],
+  [new Error('Something private'), { error: 'agent' }],
+] as const)('says why a draft is missing and names nothing else (%s)', async (reason, expected) => {
+  const { store, scope, agent, remote } = fixture();
+  const planner = new ProjectPlanningService(store, remote, undefined, async () => { throw reason; });
+  onTestFinished(() => planner.dispose());
+  const selection = { ...scope, source: 'ideas' as const, ideaIds: [] };
+  const before = await planner.handle({ ...selection, action: 'prepareTasks' });
+  const state = await planner.handle({ ...selection, action: 'draftTasks', confirmed: true, requestId: randomUUID(),
+    digest: before.digest, agentId: agent.id, recipient: before.recipients![agent.id]!, text: 'Museum', message: '' });
+  expect(state.status).toBe('failed');
+  expect({ error: state.error, cause: state.cause }).toEqual({ cause: undefined, ...expected });
+  expect(JSON.stringify(state)).not.toContain(reason.message);
+  expect(planner.busy).toBe(false);
 });
 
 it('rejects a manager running an unsupported provider, without substituting a lone Codex profile', async () => {

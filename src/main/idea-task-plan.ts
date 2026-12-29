@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { CARD_PRIORITIES } from '../shared/card-metadata';
 import { titleFromNote } from '../shared/ideas';
 import { TASK_BATCH_LIMIT, TASK_MESSAGE_LIMIT, TASK_SOURCE_LIMIT, TASK_RESULT_LIMIT, TASK_TEST_LIMIT,
-  planDepths, taskRoles, type PlanDepth, type TaskRequest } from '../shared/idea-task-plan';
+  planDepths, taskRoles, taskTitleKey, type PlanDepth, type TaskRequest } from '../shared/idea-task-plan';
 import type { PlanningCard, PlanningProfile, PlanningScope } from '../shared/project-planning';
 import { STARTER_TITLE } from '../shared/starter-pack';
 import type { AgentPreset } from '../shared/types';
@@ -14,7 +14,8 @@ const object = (properties: Record<string, unknown>) => ({
   type: 'object', additionalProperties: false, properties, required: Object.keys(properties),
 });
 const text = (maxLength: number) => ({ type: 'string', maxLength });
-const list = { type: 'array', maxItems: 16, items: text(240) };
+const lineLimit = 240;
+const list = { type: 'array', maxItems: 16, items: text(lineLimit) };
 const outline = {
   stage: text(160), next: list, gaps: list, assumptions: list,
   concept: text(TASK_RESULT_LIMIT), question: text(TASK_RESULT_LIMIT),
@@ -30,21 +31,51 @@ const grouped = object({ ...outline, groups: {
   type: 'array', maxItems: maxGroups, items: object({ name: text(100), cards }),
 } });
 
+/** Two groups can contain the same step. The group tells them apart, and a person can still rename either. */
+function distinctTitle(title: unknown, group: string, taken: Set<string>) {
+  if (typeof title !== 'string' || !title.trim()) throw Error('Invalid task title.');
+  const own = title.trim();
+  const free = [own, `${own} (${group})`, `${own} (2)`, `${own} (3)`]
+    .find(name => name.length <= STARTER_TITLE && !taken.has(taskTitleKey(name))) ?? own;
+  taken.add(taskTitleKey(free));
+  return free;
+}
+
+/** One stage holds a limited number of tasks. The others stay visible as the goals of the next stages. */
+function nextStages(rest: { group: string; title: string }[]) {
+  const lines: string[] = [];
+  rest.forEach(({ group, title }, index) => {
+    const longer = `${lines.at(-1)}, ${title}`;
+    if (index && rest[index - 1]!.group === group && longer.length <= lineLimit) lines[lines.length - 1] = longer;
+    else lines.push(`${group}: ${title}`);
+  });
+  return lines;
+}
+
 /** Ask for distinct deliverables in one model call. Groups only structure generation.
- * The editor always receives the same checked task graph and one bound for the whole stage. */
+ * The editor always receives the same checked task graph and one bound for the whole stage.
+ * Such an answer takes minutes, so what can be settled here without guessing does not discard it. */
 function groupedDraft(value: unknown) {
   const { groups, ...plan } = (value ?? {}) as Record<string, unknown>;
   if ('tasks' in plan || !Array.isArray(groups) || groups.length > maxGroups) throw Error('Invalid task groups.');
-  const tasks: unknown[] = [];
+  const tasks: unknown[] = [], rest: Parameters<typeof nextStages>[0] = [], titles = new Set<string>();
   for (const group of groups) {
+    if (Array.isArray(group?.cards) && !group.cards.length) continue;
     if (typeof group?.name !== 'string' || group.name.length > 100 || !group.name.trim() ||
-        /[\x00-\x1f\x7f]/.test(group.name) || withheldCardDescription(group.name) ||
-        !Array.isArray(group.cards) || !group.cards.length || tasks.length + group.cards.length > TASK_BATCH_LIMIT)
+        /[\x00-\x1f\x7f]/.test(group.name) || withheldCardDescription(group.name) || !Array.isArray(group.cards))
       throw Error('Invalid task group.');
-    tasks.push(...group.cards);
+    const name = group.name.trim();
+    for (const card of group.cards) {
+      const title = distinctTitle(card?.title, name, titles);
+      if (tasks.length < TASK_BATCH_LIMIT) tasks.push({ ...card, title });
+      else rest.push({ group: name, title });
+    }
   }
-  return checkedPlanningDraft({ ...plan, tasks });
+  return checkedPlanningDraft({ ...plan, tasks, ...(rest.length && { next: [...nextStages(rest), ...plan.next as string[]] }) });
 }
+
+/** A whole project in one answer takes longer than advice. The person can stop it at any time. */
+const draftTime = (effort: PlanningProfile['effort']) => effort === 'xhigh' ? 600_000 : 300_000;
 
 /** Bind even a one-off manager to this exact account and profile, without exposing its command to the UI. */
 export function taskRecipient(scope: PlanningScope, agent: AgentPreset, profile?: PlanningProfile) {
@@ -128,7 +159,7 @@ export function taskPrompt({ text, message, plan, depth = 'balanced' }: Extract<
 
 export function draftTasks(run: PlannerRunner, signal: AbortSignal, prompt: string, agent: AgentPreset,
   profile?: PlanningProfile, depth: PlanDepth = 'balanced') {
-  const full = depth === 'full';
+  const full = depth === 'full', effort = profile ? profile.effort : 'low';
   return run(profile ? { ...agent, model: profile.model } : agent, signal, full ? grouped : schema, prompt,
-    full ? groupedDraft : checkedPlanningDraft, undefined, undefined, profile ? profile.effort : 'low', 180_000, undefined, 'task-plan');
+    full ? groupedDraft : checkedPlanningDraft, undefined, undefined, effort, draftTime(effort), undefined, 'task-plan');
 }
