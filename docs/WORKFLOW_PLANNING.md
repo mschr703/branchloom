@@ -60,6 +60,8 @@ Unter **Übernommene Abläufe** kannst du für einen frischen Ablauf **Arbeitsru
 2. **Diese Runde starten** beginnt mit den ausführbaren Schritten. Die Runde bearbeitet die Zweige nacheinander. Gemeinsame Folgeaufgaben warten auf belegte Ergebnisse aller Vorgänger. Änderungen in getrennten Arbeitsverzeichnissen müssen erst im Zielstand vorliegen.
 3. **Weitere Starts stoppen** verhindert neue Aufträge. Laufende Programme können weiterarbeiten und Kosten verursachen. Zum Beenden eines einzelnen Prozesses verwende den Stopp in seiner Sitzung und warte auf den Exit-Beleg.
 
+Übernimmst du während der Runde eine fertige Karte, geht es mit dem neuen Stand weiter. Ein anderer Commit oder ein Wechsel des Branches im Projektordner beendet die Runde.
+
 Die Freigabe erlischt bei Projektpause, Offline-Unterbrechung oder Neustart. Die Runde führt keine automatischen Git-Übernahmen, Veröffentlichungen oder zusätzlichen Testskripte aus. Die lokale Warteschlange und eine Arbeitsrunde können im selben Projekt nicht gleichzeitig laufen.
 
 ## Offene Schritte eines begonnenen Ablaufs abbrechen

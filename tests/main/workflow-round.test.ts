@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { gitOptions, localGitEnvironment } from '../../src/main/worktree-inspection';
 import { saveCardWorkspace } from '../../src/main/card-workspace';
@@ -15,8 +15,8 @@ import { applyWorkflowPlan, saveWorkflowPlan } from '../../src/main/workflow-pla
 import { workflowRoundResults } from '../../src/main/workflow-round-results';
 import { answerAgentQuestions, recordAgentQuestion } from '../../src/main/agent-questions';
 import { recordAgentHandoff } from '../../src/main/run-handoff';
-import { cardFingerprint } from '../../src/main/integration-queue';
-import { setIntegrationTestScript } from '../../src/main/integration-evidence';
+import { approveIntegration, cardFingerprint, enqueueIntegration, prepareIntegration } from '../../src/main/integration-queue';
+import { attestIntegrationReview, setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { suggestDecisions, decideDecisionDraft } from '../../src/main/decisions';
 import { addStarterRules } from '../../src/main/review-rules';
 import { managerDecisionStale } from '../../src/main/manager-run-decisions';
@@ -39,7 +39,7 @@ import { StaticSite } from '../../src/main/team-joint-project';
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-function setup(mode: 'normal' | 'manual' | 'approval' | 'independent' = 'normal', checkout?: 'project' | 'own' | 'switch') {
+function setup(mode: 'normal' | 'manual' | 'approval' | 'independent' | 'pairs' = 'normal', checkout?: 'project' | 'own' | 'switch') {
   const root = mkdtempSync(join(tmpdir(), 'workflow-round-'));
   const file = join(root, 'test.sqlite');
   const store = new StudioStore(file);
@@ -58,6 +58,7 @@ function setup(mode: 'normal' | 'manual' | 'approval' | 'independent' = 'normal'
   const task = (id: string, after: string[], steps: WorkflowPlanStep[] = [build]) =>
     ({ id, title: id, description: 'Sample', after, steps });
   const tasks = mode === 'independent' ? Array.from({ length: 10 }, (_, i) => task('part-' + i, []))
+    : mode === 'pairs' ? ['one', 'two', 'three'].map(id => task(id, [], [build, review]))
     : [task('plan', [], [mode === 'approval' ? review : build, review]),
     task('logic', ['plan']), task('hud', ['plan']), task('join', ['logic', 'hud'])];
   const saved = saveWorkflowPlan(store, { projectId, plan: { name: 'Game', tasks }, previous: null });
@@ -91,7 +92,7 @@ function setup(mode: 'normal' | 'manual' | 'approval' | 'independent' = 'normal'
   return { store, engine, file, agent, projectId, scope, status, flow, card, preview, confirm, finish, start };
 }
 
-function gitRound(mode: 'project' | 'own' | 'switch', steps: 'independent' | 'normal' = 'independent') {
+function gitRound(mode: 'project' | 'own' | 'switch', steps: 'independent' | 'normal' | 'pairs' = 'independent') {
   const f = setup(steps, mode);
   const repo = f.store.project(f.projectId).path;
   const command = (cwd: string, ...args: string[]) => execFileSync('git', [...gitOptions, '-c', 'user.name=Round test',
@@ -123,6 +124,26 @@ async function finishGitStep(f: ReturnType<typeof gitRound>, path: string, edit:
   recordGitCaptureSettled(f.store, session.id, captured);
   afterCapture?.();
   f.engine.onSessionFinished(ended);
+}
+
+/** The agent commits in the folder of its card. */
+function finishOwnStep(f: ReturnType<typeof gitRound>, name: string) {
+  const folder = f.store.cardWorktree(f.card(name))!.path;
+  return finishGitStep(f, folder, () => {
+    appendFileSync(join(folder, name + '.txt'), 'done\n');
+    f.command(folder, 'add', '--', name + '.txt');
+    f.command(folder, 'commit', '-qm', name);
+  });
+}
+
+/** A person looks at a finished card and adopts it. Returns the new commit of the project. */
+function adopt(f: ReturnType<typeof gitRound>, name: string) {
+  const cardId = f.card(name);
+  enqueueIntegration(f.store, cardId);
+  expect(prepareIntegration(f.store, cardId).state).toBe('ready');
+  attestIntegrationReview(f.store, { cardId, confirm: true });
+  expect(approveIntegration(f.store, { cardId, confirm: true, withoutTest: true }).state).toBe('integrated');
+  return f.run('rev-parse', 'HEAD');
 }
 
 function evidence(f: ReturnType<typeof setup>, a: ReturnType<typeof f.finish>, b: ReturnType<typeof f.finish>,
@@ -678,6 +699,45 @@ describe('explicit local workflow rounds', () => {
     f.confirm();
     expect(f.start).toHaveBeenCalledTimes(2);
   }, 90_000);
+
+  it('goes on after a person adopts a finished card, also with a card that begins later and commits its own work', async () => {
+    const f = gitRound('own', 'pairs');
+    f.confirm(f.preview({ maxStarts: 10 }).token);
+    await finishOwnStep(f, 'one');
+    await finishOwnStep(f, 'one');
+    // The second card already works in a folder from before the adoption.
+    const adopted = adopt(f, 'one');
+    expect(adopted).not.toBe(f.first);
+    await finishOwnStep(f, 'two');
+    await finishOwnStep(f, 'two');
+    expect(f.command(f.store.cardWorktree(f.card('three'))!.path, 'rev-parse', 'HEAD')).toBe(adopted);
+    await finishOwnStep(f, 'three');
+    await finishOwnStep(f, 'three');
+    expect(f.start).toHaveBeenCalledTimes(6);
+    expect(f.status().reason).toBe('complete');
+  }, 180_000);
+
+  it('still ends the round when another commit follows the adoption', async () => {
+    const f = gitRound('own');
+    f.confirm();
+    await finishOwnStep(f, 'part-0');
+    adopt(f, 'part-0');
+    f.commit('by hand');
+    await finishOwnStep(f, 'part-1');
+    expect(f.start).toHaveBeenCalledTimes(2);
+    expect(f.status().reason).toBe('changed');
+  }, 120_000);
+
+  it.each([[true, 3, null], [false, 2, 'changed']] as const)('follows cards adopted together only once that is recorded (%s)', async (recorded, starts, reason) => {
+    const f = gitRound('own'), at = new Date().toISOString();
+    f.confirm();
+    await finishOwnStep(f, 'part-0');
+    f.store.db.prepare(`INSERT INTO integration_batches (id,project_id,first_item_id,item_ids,cards,target_branch,target_head,result_head,script_name,tested_at,integrated_at)
+      VALUES ('together',?,1,'[]','[]','development',?,?,'test',?,?)`).run(f.projectId, f.first, f.commit('two cards'), at, recorded ? at : null);
+    await finishOwnStep(f, 'part-1');
+    expect(f.start).toHaveBeenCalledTimes(starts);
+    expect(f.status().reason).toBe(reason);
+  }, 120_000);
 
   it('blocks remaining work at another commit after restart and permits the original basis after review', () => {
     // The old process's timer cannot outlive a real restart.
