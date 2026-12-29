@@ -421,13 +421,69 @@ it('leaves the test game of a running card alone and says what is missing', asyn
   expect(f.outside.calls()).toEqual([]);
 });
 
+it('keeps the original and team copies out of personal placement, even after sharing the project', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bl-personal-'));
+  onTestFinished(() => removeFolder(dir));
+  const root = join(dir, 'copies'), original = join(dir, 'Original.rbxlx');
+  writeFileSync(original, 'untouched');
+  const f = fixture([], { developmentFiles: root, writerDirectory: join(dir, 'locks') });
+  const id = f.project.id;
+  const personal = await createStudioDevelopmentFile(root, id, original, { shared: false });
+  const team = await createStudioDevelopmentFile(root, id, original);
+  f.outside.change({ studios: [original, personal, team].map(path => ({
+    id: basename(path), file: basename(path), path, mode: 'Edit', persistedToCloud: false,
+  })) });
+  await f.studio.look();
+  const game = (path: string) => f.studio.project(id).open.find(item => item.name === basename(path))!;
+  const work = vi.fn(async () => 'checked');
+  expect(studioPlace(f.store.db, id)).toBeNull();
+  for (const path of [original, team]) {
+    choose(f, game(path));
+    await expect(f.studio.placement(id, false, work)).rejects.toThrow('development copy');
+  }
+  choose(f, game(personal));
+  await expect(f.studio.placement(id, true, work)).rejects.toThrow('development copy');
+  expect(work).not.toHaveBeenCalled();
+  await expect(f.studio.placement(id, false, work)).resolves.toBe('checked');
+  expect(f.studio.project(id).codex).toBeUndefined();
+  f.store.db.pragma('foreign_keys = OFF');
+  f.store.db.prepare("INSERT INTO team_projects (project_id, workspace_id, added_at) VALUES (?, 'w', '2026-01-01')").run(id);
+  expect(f.studio.project(id).place).toBeNull();
+  expect(f.studio.project(id).open.map(item => item.name)).toEqual([basename(team)]);
+  setProjectStudio(f.store.db, { projectId: id, shared: true, place: game(team) });
+  await expect(f.studio.placement(id, true, work)).resolves.toBe('checked');
+  expect(work).toHaveBeenCalledTimes(2);
+  const before = vi.fn(() => true);
+  const edit = (authorize?: () => Promise<boolean>) =>
+    f.studio.placement(id, true, async (_place, run) => run('return "OK"', before, authorize));
+  await expect(edit()).rejects.toThrow('changed');
+  await expect(edit(async () => false)).rejects.toThrow('changed');
+  await expect(edit(async () => {
+    setProjectStudio(f.store.db, { projectId: id, shared: true, place: null });
+    return true;
+  })).rejects.toThrow('changed');
+  setProjectStudio(f.store.db, { projectId: id, shared: true, place: game(team) });
+  await expect(edit(async () => {
+    f.outside.change({ studios: [{ id: basename(team), file: basename(original), path: original, mode: 'Edit', persistedToCloud: false }] });
+    await f.studio.look();
+    return true;
+  })).rejects.toThrow('changed');
+  expect(before).not.toHaveBeenCalled();
+  expect(f.outside.calls()).not.toContain('execute_luau');
+  f.outside.change({ studios: [{ id: basename(team), file: basename(team), path: team, mode: 'Edit', persistedToCloud: false }] });
+  await edit(async () => true);
+  expect(before).toHaveBeenCalledOnce();
+  expect(f.outside.calls().filter(call => call === 'execute_luau')).toHaveLength(1);
+  expect(readFileSync(original, 'utf8')).toBe('untouched');
+});
+
 it.each(['switch', 'revoked', 'playing', 'same', 'double', 'unknown', 'misplaced'])('rechecks the selected development copy at placement time (%s)', async kind => {
   const dir = mkdtempSync(join(tmpdir(), 'bl-local-'));
   onTestFinished(() => removeFolder(dir));
   const root = join(dir, 'copies'), original = join(dir, 'Original.rbxlx');
   writeFileSync(original, 'untouched');
   const f = fixture([], { developmentFiles: root, writerDirectory: join(dir, 'locks') });
-  const id = f.project.id, path = await createStudioDevelopmentFile(root, id, original);
+  const id = f.project.id, path = await createStudioDevelopmentFile(root, id, original, { shared: false });
   const copy = { id: 'dev', file: basename(path), path, mode: 'Edit', persistedToCloud: false };
   f.outside.change({ studios: [copy] });
   await f.studio.look();

@@ -16,13 +16,14 @@ interface Pending {
   anchor: Mount;
   height: number;
   seal: string;
-  stage: 'waiting' | 'checking' | 'reserved';
+  stage: 'waiting' | 'checking' | 'binding' | 'reserved';
 }
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const subject = (call: CreationStudioCall, name: string) => hash([call.team?.workspaceId, call.projectId,
   call.team?.expectedMemberId, call.creationId, call.expectedModel, name]);
 const unknown = { status: 'live-unknown' } as const;
+const bindingUnknown = { status: 'bind-unknown' } as const;
 
 export class TeamModelInsert {
   private pending = new Map<string, Pending>();
@@ -32,12 +33,13 @@ export class TeamModelInsert {
     private readonly enabled: () => boolean, private readonly now = Date.now) {}
 
   async request(call: MountRequest): Promise<MountResult> {
-    for (const [id, p] of this.pending) if (p.preview.expires <= this.now() && p.stage !== 'checking') this.pending.delete(id);
+    for (const [id, p] of this.pending) if (p.preview.expires <= this.now() && p.stage !== 'checking' && p.stage !== 'binding') this.pending.delete(id);
     if (!call?.team || typeof call.expectedModel !== 'string' || call.expectedModel.length > 18000) return { status: 'changed' };
     const plan = call.action !== 'inspect' ? this.pending.get(call.token) : undefined;
     if (call.action === 'cancel') {
       this.pending.delete(call.token);
       if (plan?.stage === 'reserved') return unknown;
+      if (plan?.stage === 'binding') return bindingUnknown;
       return { status: 'cancelled' };
     }
     if (!this.enabled()) return { status: 'blocked' };
@@ -99,10 +101,12 @@ export class TeamModelInsert {
         const fresh = await this.service.studioModel(call, true);
         if (!current() || fresh?.name !== item.name || fresh.model !== item.model) return { status: 'changed' };
         const bind = call.action === 'bind';
-        if (!bind) plan.stage = 'reserved';
+        // The server can persist the target before its reply or the final session check reaches us.
+        plan.stage = bind ? 'binding' : 'reserved';
         const result = await ask({ ...fields, action: bind ? 'bind' : 'deliver', seal: plan.seal, confirmed: true });
         if (result.status === 'verify') return verify(result.id);
-        if (result.status === 'ready' && bind && current()) {
+        if (result.status === 'ready' && bind) {
+          if (!current()) return bindingUnknown;
           plan.stage = 'waiting';
           plan.seal = result.seal;
           plan.preview = { ...plan.preview, live: { ...place.game, bind: false } };
@@ -116,7 +120,10 @@ export class TeamModelInsert {
       });
     } catch (reason) {
       if (plan?.stage === 'reserved') return unknown;
+      if (plan?.stage === 'binding') return bindingUnknown;
       return { status: reason instanceof TeamRemoteAccessDeniedError ? 'blocked' : 'live-target' };
-    } finally { if (plan?.stage === 'checking') this.pending.delete(plan.preview.token); }
+    } finally {
+      if (plan?.stage === 'checking' || plan?.stage === 'binding') this.pending.delete(plan.preview.token);
+    }
   }
 }

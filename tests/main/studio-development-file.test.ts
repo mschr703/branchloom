@@ -51,6 +51,42 @@ it.each(['Café Garden.rbxl', 'Café Garden.RBXLX'])('makes independent copies o
   expect(readFileSync(second)).toEqual(original);
 });
 
+it('binds personal copies to their project and keeps older team receipts separate', async () => {
+  const { root, create, source, original } = fixture();
+  const personal = await createStudioDevelopmentFile(root, 'game', source, { shared: false });
+  const team = await create();
+  for (const id of [personal, basename(personal)]) {
+    expect(studioDevelopmentFile(root, 'game', id, false)).toBe(personal);
+    expect(studioDevelopmentFile(root, 'game', id)).toBeNull();
+    expect(studioDevelopmentFile(root, 'other', id, false)).toBeNull();
+  }
+  expect(studioDevelopmentFile(root, 'game', team, false)).toBeNull();
+  expect(studioDevelopmentFile(root, 'game', team)).toBe(team);
+  expect(studioDevelopmentFile(root, 'game', source, false)).toBeNull();
+  writeFileSync(personal, 'independent changes');
+  expect(readFileSync(source)).toEqual(original);
+  expect(readFileSync(team)).toEqual(original);
+});
+
+it('does not issue a receipt if the project changes during the picker or file copy', async () => {
+  const { root, source, original } = fixture();
+  let active = false, candidate = '';
+  const make = () => createStudioDevelopmentFile(root, 'game', source, { shared: false, current: () => active });
+  await expect(make()).rejects.toThrow();
+  expect(existsSync(root)).toBe(false);
+  active = true;
+  vi.mocked(copyFile).mockImplementationOnce(async (from, to, flags) => {
+    candidate = String(to);
+    copyFileSync(from, to, flags);
+    active = false;
+  });
+  await expect(make()).rejects.toThrow();
+  expect(candidate).not.toBe('');
+  expect(studioDevelopmentFile(root, 'game', candidate, false)).toBeNull();
+  expect(studioDevelopmentFile(root, 'game', candidate)).toBeNull();
+  expect(readFileSync(source)).toEqual(original);
+});
+
 it('binds the project and the complete path without interpreting project IDs or searching by basename', async () => {
   const { dir, root, create, find } = fixture();
   const project = '../../elsewhere', copy = await create(project), name = basename(copy);

@@ -184,7 +184,36 @@ it('requires a separate decision for an actual team addition even after confirmi
   await press('Ins Teamspiel einfügen');
   expect(request.mock.calls.map(([r]) => r.action)).toEqual(['inspect','bind','confirm']);
   expect(node.textContent).toContain('Team-Synchronisierung noch offen');
+  expect(node.textContent).not.toContain('Speichere die Entwicklungskopie');
   expect(node.textContent).toContain('Prüfe vor dem Rückgängigmachen den letzten Schritt in Studio');
+});
+
+it.each(['cancel', 'lost'])('warns about a possible team connection when the binding reply is unclear on %s', async reason => {
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  const request = vi.fn(async ({ action }: { action: string }) => {
+    if (action === 'cancel') return { status: 'cancelled' };
+    if (action === 'bind') {
+      if (reason === 'cancel') await waiting;
+      throw new Error('missing reply');
+    }
+    return { status: 'preview', name: 'South', place: 'Test station', token: 'team:id', at: [2,3,4], parts: 4,
+      expires: Date.now() + 120000, live: { gameId: '23', placeId: '456', bind: true } };
+  });
+  Object.assign(window.studio, { mountCreation: request });
+  await act(async () => root.render(<CreationMount busy={false} call={{ projectId: 'p', creationId: 'c', expectedModel: stand(3),
+    team: { workspaceId: 'w', expectedMemberId: 'm' } }} />));
+  await press('In Studio platzieren');
+  const target = node.querySelector<HTMLSelectElement>('.creation-mount select')!;
+  await act(async () => { target.value = 'team'; target.dispatchEvent(new Event('change', { bubbles: true })); });
+  await press('Position prüfen');
+  await press('Als Teamspiel verbinden');
+  if (reason === 'cancel') await press('Abbrechen');
+  await act(async () => { finish(); });
+  expect(node.querySelector('[role="status"]')?.textContent).toContain('Das Teamspiel ist möglicherweise schon verbunden.');
+  expect(button('Position prüfen').disabled).toBe(false);
+  expect(node.textContent).not.toContain('Ins Teamspiel einfügen');
+  expect(request.mock.calls.map(([r]) => r.action)).toEqual(reason === 'cancel' ? ['inspect','bind','cancel'] : ['inspect','bind']);
 });
 
 it('distinguishes an unconfirmed Studio target from a denied team action', async () => {
@@ -205,13 +234,19 @@ it('distinguishes an unconfirmed Studio target from a denied team action', async
 });
 
 it('asks to check the last Studio step when a model already exists in the copy', async () => {
-  const request = vi.fn().mockResolvedValue({ status: 'present' });
+  const request = vi.fn().mockResolvedValueOnce({ status: 'preview', name: 'West', place: 'Copy.rbxlx',
+    at: [1,2,3], parts: 3, token: 't', expires: Date.now() + 120000 }).mockResolvedValueOnce({ status: 'present' });
   Object.assign(window.studio, { mountCreation: request });
   await act(async () => root.render(<CreationMount busy={false} call={{ projectId: 'p', creationId: 'c', expectedModel: stand(3) }} />));
   await press('In Kopie platzieren');
   await press('Position prüfen');
-  expect(node.textContent).toContain('Prüfe vor dem Rückgängigmachen den letzten Schritt in Studio');
   expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'inspect' }));
+  expect(node.textContent).not.toContain('Speichere die Entwicklungskopie');
+  await press('Einfügen');
+  expect(node.querySelector('.creation-mount [role=status]')?.textContent).toContain('Speichere die Entwicklungskopie lokal');
+  expect(node.textContent).toContain('Prüfe vor dem Rückgängigmachen den letzten Schritt in Studio');
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'confirm', token: 't', confirmed: true }));
 });
 
 it('allows a limited volume and displays exceptions before authorizing an addition', async () => {
@@ -252,6 +287,7 @@ it('shows target before confirmation, stops on close and offers only verificatio
   expect(mountCreation).toHaveBeenCalledTimes(1);
   await press('Einfügen');
   expect(node.textContent).toContain('Keine Bestätigung');
+  expect(node.textContent).not.toContain('Speichere die Entwicklungskopie');
   await press('Nur prüfen');
   await press('Position prüfen');
   mountCreation.mockImplementationOnce(() => new Promise(resolve => { hold = resolve as typeof hold; }));

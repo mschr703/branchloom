@@ -6,6 +6,10 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { conversationAgent } from '../../src/main/conversation-agent';
 import { startCardCreations } from '../../src/main/creation-files';
 import { CreationService, type CreationParts } from '../../src/main/creation-service';
+import { changeCreations } from '../../src/main/creations';
+import { StudioPlacement } from '../../src/main/studio-placement';
+import { inspectMount } from '../../src/main/studio-placement-script';
+import { writeModel } from '../../src/shared/block-model';
 import { SessionRunner } from '../../src/main/cli';
 import { decideDesignGuide } from '../../src/main/design-guide';
 import { protectLocalProfile, recoverLocalCopy } from '../../src/main/local-profile-backup';
@@ -22,6 +26,8 @@ import type { PlannerInvocation } from '../../src/main/workflow-planner';
 import { CREATION_ROUNDS, type CardNeed, type Creation, type CreationScope, type CreationsView, type SharedCreations } from '../../src/shared/creations';
 import { readIcon } from '../../src/shared/icon-svg';
 import { emptyStyle } from '../../src/shared/project-style';
+import { setTeamCapabilityGrant } from '../../src/main/team-workspace';
+import { teamCardFixture } from './team-card-fixture';
 
 const TEAM = '11111111-1111-4111-8111-111111111111', CLOUD = '22222222-2222-4222-8222-222222222222', MEMBER = '33333333-3333-4333-8333-333333333333', CARD = '44444444-4444-4444-8444-444444444444';
 const drawing = (radius: number) => `<svg viewBox="0 0 512 512"><circle cx="256" cy="256" r="${radius}" fill="#e8b04a"/></svg>`;
@@ -81,6 +87,114 @@ function fixture() {
     async draw(words: string, scope = own, more: object = {}) { await call({ action: 'draw', words, language: 'de', ...more }, scope); return this.settled(scope); },
     restart() { store.close(); store = new StudioStore(file); service = make(); } };
 }
+
+it.each(['unchanged', 'pause', 'removed', 'renamed', 'version', 'cancel'])('rechecks the personal model after Studio lists its windows on %s', async reason => {
+  const f = fixture(), { projectId } = f.own, creationId = randomUUID();
+  const model = (width: number) => writeModel([{ name: 'Seat', shape: 'block', size: [width, 1, 2], at: [0, .5, 0],
+    turn: [0, 0, 0], color: '#004477', look: 'plain', mirror: false }]);
+  const call = { projectId, creationId, expectedModel: model(3) };
+  changeCreations(f.store, projectId, { action: 'keepCreation', kind: 'model', creationId, name: 'Bench', model: call.expectedModel });
+  let added = 0, checked = 0, token = '';
+  const api: StudioPlacement = new StudioPlacement({
+    placement: async (_project, _shared, work) => work({ key: 'file:1', name: 'Copy', revision: '1', nameOnly: false }, async (code, before) => {
+      if (code === inspectMount) return JSON.stringify({ name: 'West', lineage: ['Part:West'], source: 'BasePart',
+        frame: [1,2,3,1,0,0,0,1,0,0,0,1], size: [10,1,10] });
+      if (!before) return 'PRESENT';
+      // Between the asynchronous collection check and the synchronous dispatch decision.
+      await Promise.resolve();
+      if (reason === 'pause') setProjectRunPause(f.store, { projectId, paused: true });
+      if (reason === 'removed') changeCreations(f.store, projectId, { action: 'removeCreation', creationId });
+      if (reason === 'renamed') changeCreations(f.store, projectId, { action: 'renameCreation', creationId, name: 'New name' });
+      if (reason === 'version') changeCreations(f.store, projectId, { action: 'keepCreation', kind: 'model',
+        creationId: randomUUID(), versionOf: creationId, name: 'Bench', model: model(4) });
+      if (reason === 'cancel') await api.request({ ...call, action: 'cancel', token });
+      checked++;
+      if (!before()) throw new Error('Studio copy changed.');
+      added++;
+      return 'ADDED';
+    }),
+  }, f.service, () => true);
+  const preview = await api.request({ ...call, action: 'inspect' });
+  if (preview.status !== 'preview') throw new Error(preview.status);
+  token = preview.token;
+  const confirm = { ...call, action: 'confirm' as const, confirmed: true as const, token };
+  expect((await api.request(confirm)).status).toBe(reason === 'unchanged' ? 'present' : 'changed');
+  expect(checked).toBe(1);
+  expect((await api.request(confirm)).status).toBe('changed');
+  expect(added).toBe(reason === 'unchanged' ? 1 : 0);
+});
+
+it.each(['unchanged', 'permission', 'pause', 'moved', 'replaced', 'denied', 'cancel', 'local'])(
+  'checks a team model for a development copy after the final Studio inventory (%s)', async reason => {
+    const f = await teamCardFixture(), { projectId } = f, client = f.client(f.editor);
+    const team = { workspaceId: f.owner.workspaceId, expectedMemberId: f.editor.member.id }, place = { projectId, ...team };
+    const grant = (right: 'start_agent' | 'manage_task', on: boolean) =>
+      setTeamCapabilityGrant(f.store.db, f.owner.credential, projectId, team.expectedMemberId, right, on);
+    grant('start_agent', true);
+    grant('manage_task', true);
+    const creationId = randomUUID(), folderId = randomUUID();
+    const model = (width: number) => writeModel([{ name: 'Seat', shape: 'block', size: [width, 1, 2], at: [0, .5, 0],
+      turn: [0, 0, 0], color: '#004477', look: 'plain', mirror: false }]);
+    const call = { team, projectId, creationId, expectedModel: model(3) };
+    const keep = { ...place, action: 'keepCreation' as const, creationId, name: 'Bench', kind: 'model' as const, model: call.expectedModel };
+    await client.teamCreations(place, keep);
+    const owner = vi.fn(async () => null), replies: SharedCreations[] = [];
+    let listed = false, added = 0, token = '';
+    const service = new CreationService({ store: f.store, owner, raster: async () => Buffer.alloc(0), remote: {
+      teamStyle: scope => client.teamStyle(scope),
+      teamCreations: async (scope, request) => {
+        if (listed && reason === 'denied') throw new TeamRemoteAccessDeniedError(403);
+        // Pause after the style read but before the collection's own transaction.
+        if (listed && reason === 'pause') setProjectRunPause(f.store, { projectId, paused: true });
+        const reply = await client.teamCreations(scope, request);
+        if (listed) {
+          replies.push(reply);
+          if (reason === 'cancel') await api.request({ ...call, action: 'cancel', token });
+        }
+        return reply;
+      },
+    } });
+    const api: StudioPlacement = new StudioPlacement({
+      placement: async (_project, _shared, work) => work({ key: 'file:1', name: 'Copy', revision: '1', nameOnly: false }, async (code, before, authorize) => {
+        if (code === inspectMount) return JSON.stringify({ name: 'West', lineage: ['Part:West'], source: 'BasePart',
+          frame: [1,2,3,1,0,0,0,1,0,0,0,1], size: [10,1,10] });
+        if (!before) return 'PRESENT';
+        if (reason === 'permission') grant('start_agent', false);
+        if (reason === 'moved') {
+          await client.teamCreations(place, { ...place, action: 'addCreationFolder', folderId, parentId: null, name: 'Platform' });
+          await client.teamCreations(place, { ...place, action: 'moveCreation', creationId, from: null, folderId, expectedRevision: 0 });
+        }
+        if (reason === 'replaced') {
+          await client.teamCreations(place, { ...place, action: 'removeCreation', creationId });
+          await client.teamCreations(place, { ...keep, model: model(4) });
+        }
+        listed = true;
+        if (!authorize || !await authorize() || !before()) throw Error('Studio copy changed.');
+        added++;
+        return 'ADDED';
+      }),
+    }, service, () => true);
+    if (reason === 'replaced') {
+      const shown = await service.handle({ team, projectId, action: 'read' });
+      expect(shown.collection[0]?.model).toBe(call.expectedModel);
+    }
+    const preview = await api.request({ ...call, action: 'inspect' });
+    if (preview.status !== 'preview') throw Error(preview.status);
+    token = preview.token;
+    const confirm = { ...call, action: 'confirm' as const, token, confirmed: true as const };
+    const result = await api.request(reason === 'local'
+      ? { projectId, creationId, expectedModel: call.expectedModel, action: 'confirm', token, confirmed: true } : confirm);
+    expect(result.status).toBe(reason === 'unchanged' ? 'present' : 'changed');
+    expect(listed).toBe(reason !== 'local');
+    expect(added).toBe(reason === 'unchanged' ? 1 : 0);
+    if (reason === 'permission' || reason === 'pause') {
+      expect(replies[0]?.may).toBe(true);
+      expect(replies[0]?.canPlace).toBeUndefined();
+    }
+    if (reason === 'replaced') expect(replies[0]?.pictures[0]?.model).toBe(model(4));
+    expect((await api.request(confirm)).status).toBe('changed');
+    expect(owner).not.toHaveBeenCalled();
+  });
 
 it('cannot fall back to a flat keep if the host becomes older after the collection was read', async () => {
   const f = fixture(), folderId = randomUUID(), path = join(f.root, 'Stern.svg');

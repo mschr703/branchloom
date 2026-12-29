@@ -306,8 +306,8 @@ export class RobloxStudio {
     return !open ? 'elsewhere' : open.twice ? 'twice' : open.edits ? 'ready' : 'playing';
   }
 
-  private developmentFile(projectId: string, file?: string): string | null {
-    return file && this.options.developmentFiles ? studioDevelopmentFile(this.options.developmentFiles, projectId, file) : null;
+  private developmentFile(projectId: string, file?: string, shared = true): string | null {
+    return file && this.options.developmentFiles ? studioDevelopmentFile(this.options.developmentFiles, projectId, file, shared) : null;
   }
 
   project(projectId: string): ProjectStudio {
@@ -401,33 +401,43 @@ export class RobloxStudio {
 
   /** A separate, recorded local development copy only. Never target a published game or a
    * different open window by name. Holding the same device lock as a card prevents a second writer. */
-  async placement<T>(projectId: string, shared: boolean, work: (target: StudioPlace & { revision: string; nameOnly: boolean }, run: (code: string, commit?: () => boolean) => Promise<string>) => Promise<T>): Promise<T> {
+  async placement<T>(projectId: string, shared: boolean, work: (target: StudioPlace & { revision: string; nameOnly: boolean },
+    run: (code: string, commit?: () => boolean, authorize?: () => Promise<boolean>) => Promise<string>) => Promise<T>): Promise<T> {
     const grant = this.grant(projectId);
     await this.look();
     const status = this.project(projectId), place = status.place;
     const window = this.seen?.places.find(item => item.key === place?.key);
     const valid = () => !this.disposed && grant === this.grant(projectId) && !!window?.file &&
-      !!this.developmentFile(projectId, window.file);
+      !!this.developmentFile(projectId, window.file, shared);
     if (!place || !place.key.startsWith('file:') || status.shared !== shared || status.state !== 'ready'
       || !window?.file || !this.options.writerDirectory || !valid()) throw Error('A local Studio development copy is required.');
     const release = reserveStudioWriter(this.options.writerDirectory, 'file:' + basename(window.file));
     this.placing = true;
     try {
-      return await work({ ...place, name: basename(window.file), revision: grant, nameOnly: !isAbsolute(window.file) }, async (code, commit) => {
+      const sameWindow = (list: FoundPlace[]) => {
+        const active = list.find(entry => entry.id === window.id);
+        return active && active.key === place.key && active.file === window.file && !active.twice && active.edits;
+      };
+      return await work({ ...place, name: basename(window.file), revision: grant, nameOnly: !isAbsolute(window.file) }, async (code, commit, authorize) => {
         // Do not reuse the UI cache. The user can switch files while the project
         // checks are in flight, even when Studio keeps the same window ID.
-        const list = openPlaces(await this.connection().call('list_roblox_studios', {}), true);
-        const active = list.find(entry => entry.id === window.id);
-        if (!active || active.key !== place.key || active.file !== window.file || active.twice || !active.edits ||
-          !valid() || commit && !commit()) throw Error('Studio copy changed.');
-        return this.luau(window.id)(code);
+        const client = this.connection();
+        const list = openPlaces(await client.call('list_roblox_studios', {}), true);
+        if (!sameWindow(list) || !valid()) throw Error('Studio copy changed.');
+        // Only a team edit has to ask the coordinator after the window check.
+        // Never reconnect to a different Studio instance while that reply is in flight.
+        if (shared && commit && (!authorize || !await authorize())) throw Error('Studio copy changed.');
+        if (client !== this.client || !client.open) throw Error('Studio copy changed.');
+        return this.luau(window.id, undefined, () => client === this.client && client.open && valid() &&
+          Boolean(sameWindow(this.seen?.places ?? [])) && (!commit || commit()))(code);
       });
     } finally { this.placing = false; release(); this.options.onChange(); }
   }
 
-  private luau(id: string, signal?: AbortSignal): RunLuau {
+  private luau(id: string, signal?: AbortSignal, beforeSend?: () => boolean): RunLuau {
     return async code => {
-      const answer = await this.connection().call('execute_luau', { studio_id: id, datamodel_type: 'Edit', code }, 60_000, signal), text = answer.content.map(part => part.text ?? '').join('');
+      const answer = await this.connection().call('execute_luau', { studio_id: id, datamodel_type: 'Edit', code }, 60_000, signal, beforeSend);
+      const text = answer.content.map(part => part.text ?? '').join('');
       if (answer.isError) throw new Error(text.slice(0, 300) || 'Roblox Studio is not available.');
       return text;
     };

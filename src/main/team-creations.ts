@@ -4,6 +4,7 @@ import { changeNeeds, projectNeeds } from './card-needs';
 import { cardCheckOverrides, changeChecks, mayPass, projectChecks } from './creation-checks';
 import { changeCreations, creationPictures, projectCreations } from './creations';
 import { changeFolders, FOLDER_DENIED as NOT_PERMITTED, projectFolders } from './creation-folders';
+import { projectPauseRequested } from './project-pause';
 import { sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
@@ -58,7 +59,7 @@ export function teamCreations(store: StudioStore, credential: string, projectId:
     const checks = projectChecks(store, projectId, actor.id, owner ? creationPeople(db, actor.workspaceId, projectId) : undefined);
     const cardChecks = checksFor === undefined ? undefined : { cardId: checksFor, overrides: cardCheckOverrides(store, projectId, checksFor), editable: owner && may };
     const canPlace = request.action === 'creations' && request.checkPlacement === true &&
-      teamMemberHasProjectCapability(db, actor.id, projectId, 'start_agent');
+      !projectPauseRequested(store, projectId) && teamMemberHasProjectCapability(db, actor.id, projectId, 'start_agent');
     return { may, ...(canPlace && { canPlace }), checks: { ...checks, may: may && checks.may }, ...(cardChecks && { cardChecks }), items: projectCreations(store, projectId).map(({ memberId, ...item }) => ({ ...item, ...who(memberId), mine: isMine(memberId) })),
       folders: projectFolders(store, projectId, isMine),
       past: projectCreations(store, projectId, true).map(({ memberId, ...item }) => ({ ...item, ...who(memberId), mine: false })),

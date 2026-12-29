@@ -73,8 +73,9 @@ export class StudioClient {
     return found;
   }
 
-  async call(name: string, args: Record<string, unknown>, timeout = 30_000, signal?: AbortSignal): Promise<StudioAnswer> {
+  async call(name: string, args: Record<string, unknown>, timeout = 30_000, signal?: AbortSignal, beforeSend?: () => boolean): Promise<StudioAnswer> {
     await this.ready;
+    if (beforeSend && !beforeSend()) throw new Error('Studio copy changed.');
     const answer = await this.request('tools/call', { name, arguments: args }, timeout, signal) as StudioAnswer;
     if (!Array.isArray(answer?.content)) throw new Error('Unexpected answer from Roblox Studio.');
     return answer;
