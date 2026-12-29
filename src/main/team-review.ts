@@ -6,7 +6,8 @@ import type { StudioStore } from './store';
 import { qaGitPoint } from './qa-git-evidence';
 
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
-const MAX_ROOMS_PER_PROJECT = 30;
+/** Closed rooms stay readable on their card and take no place. */
+const MAX_OPEN_ROOMS = 30;
 const MAX_COMMENTS_PER_ROOM = 300;
 const PNG_SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex');
 
@@ -92,8 +93,8 @@ export function createTeamReviewRoom(store: StudioStore, input: { projectId: str
   if (!scenario || scenario.length > 120 || scenario.includes('\0') || !reviewerName || reviewerName.length > 80 || reviewerName.includes('\0')) throw new Error('Scenario and reviewer name are required and must be short.');
   const card = store.card(input.cardId);
   if (card.projectId !== input.projectId) throw new Error('Card belongs to another project.');
-  const count = store.db.prepare('SELECT COUNT(*) AS count FROM team_review_rooms WHERE project_id = ?').get(input.projectId) as { count: number };
-  if (count.count >= MAX_ROOMS_PER_PROJECT) throw new Error('Maximum number of review rooms reached for this project.');
+  const count = store.db.prepare('SELECT COUNT(*) AS count FROM team_review_rooms WHERE project_id = ? AND closed_at IS NULL').get(input.projectId) as { count: number };
+  if (count.count >= MAX_OPEN_ROOMS) throw new Error(`This project already has ${MAX_OPEN_ROOMS} open review rooms. Close one first.`);
   const report = store.db.prepare('SELECT screenshot_png, git_evidence_json FROM card_qa_reports WHERE id = ? AND card_id = ? AND project_id = ?')
     .get(input.qaReportId, input.cardId, input.projectId) as { screenshot_png: Buffer | null; git_evidence_json: string } | undefined;
   if (!report?.screenshot_png) throw new Error('A saved QA screenshot is required for a shared review.');
@@ -153,7 +154,7 @@ export function createTeamReviewInvite(store: StudioStore, input: { roomId: stri
 
 export function teamReviewRooms(store: StudioStore, cardId: string): TeamReviewRoom[] {
   store.card(cardId);
-  return (store.db.prepare('SELECT * FROM team_review_rooms WHERE card_id = ? ORDER BY created_at DESC, id DESC LIMIT ?').all(cardId, MAX_ROOMS_PER_PROJECT) as RoomRow[]).map(asRoom);
+  return (store.db.prepare('SELECT * FROM team_review_rooms WHERE card_id = ? ORDER BY closed_at IS NOT NULL, created_at DESC, id DESC LIMIT ?').all(cardId, MAX_OPEN_ROOMS) as RoomRow[]).map(asRoom);
 }
 
 export function teamReviewInvites(store: StudioStore, roomId: string): TeamReviewInvite[] {
