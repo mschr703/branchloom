@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { gitPathOptions } from './git-long-paths';
 import { randomBytes } from 'node:crypto';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { join, sep } from 'node:path';
@@ -45,7 +46,7 @@ export interface ReviewMaterial extends ReviewTask {
 
 /** Reads the change of one file, never through a link. Null means that there is no text to show. */
 async function changeOf(work: FinishedWork, file: FinishedFile, previousGitPath?: string): Promise<string | null> {
-  const git = async (...args: string[]) => (await execFileAsync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '--literal-pathspecs', ...args], {
+  const git = async (...args: string[]) => (await execFileAsync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '--literal-pathspecs', ...args], {
     cwd: work.root, encoding: 'utf8', timeout: 10_000, maxBuffer: MAX_READ, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
   })).stdout;
   try {

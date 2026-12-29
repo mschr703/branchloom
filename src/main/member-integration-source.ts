@@ -1,3 +1,4 @@
+import { gitPathOptions } from './git-long-paths';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
@@ -32,7 +33,7 @@ export interface MemberIntegrationSource {
 }
 
 function git(cwd: string, hooks: string, args: string[], allowNonzero = false): { status: number; output: string } {
-  const result = spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false',
+  const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false',
     '-c', `core.attributesFile=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`,
     '-c', `core.hooksPath=${hooks}`, ...args], {
     cwd, encoding: 'utf8', windowsHide: true, timeout: 60_000, maxBuffer: 1024 * 1024,

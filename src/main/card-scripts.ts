@@ -8,6 +8,7 @@ import { letGoOnceStopped } from './stopped-output';
 import type { StudioStore } from './store';
 import { CHECK_BUDGET_MS, gitOptions, localGitEnvironment, verifiedCardWorktree } from './worktree-inspection';
 import { agentProbeEnvironment } from './agent-run-environment';
+import { gitPathEnvironment } from './git-long-paths';
 
 const MAX_TEXT = 4_000, MAX_STEPS = 20, MAX_FILES = 20, MAX_FILE = 256 * 1024, MAX_OUTPUT = 4_000, LIMIT_MINUTES = 15;
 
@@ -179,7 +180,7 @@ function endTree(child: ChildProcess): void {
   else try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
 }
 function environment(): NodeJS.ProcessEnv {
-  return { ...agentProbeEnvironment('custom'), GIT_TERMINAL_PROMPT: '0', NoDefaultCurrentDirectoryInExePath: '1' };
+  return { ...agentProbeEnvironment('custom'), ...gitPathEnvironment, GIT_TERMINAL_PROMPT: '0', NoDefaultCurrentDirectoryInExePath: '1' };
 }
 function start(step: string, cwd: string): ChildProcess {
   const options = { cwd, env: environment(), stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'], windowsHide: true };

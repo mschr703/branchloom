@@ -1,3 +1,4 @@
+import { gitPathOptions } from './git-long-paths';
 import { latestRunEnd } from './latest-run';
 import { basisFingerprint } from './worktree-basis-receipts';
 import { spawnSync } from 'node:child_process';
@@ -29,7 +30,7 @@ const sha = (value: unknown) => createHash('sha256').update(JSON.stringify(value
 const commitHash = /^[a-f0-9]{40,64}$/u;
 
 function git(cwd: string, args: string[], acceptConflict = false, raw = false, env: NodeJS.ProcessEnv = {}): { output: string; status: number } {
-  const result = spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'rerere.enabled=false', ...args], {
+  const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', 'rerere.enabled=false', ...args], {
     cwd, encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 16 * 1024 * 1024,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env },
   });

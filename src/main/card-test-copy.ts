@@ -1,3 +1,4 @@
+import { gitPathOptions } from './git-long-paths';
 import { execFile } from 'node:child_process';
 import { existsSync, mkdtempSync, realpathSync } from 'node:fs';
 import { readdir, realpath, rm } from 'node:fs/promises';
@@ -20,7 +21,7 @@ const PREFIX = 'branchloom-card-test-', named = new RegExp(`^${PREFIX}(\\d+)-`),
 /** Without blocking the app, and never through a link into the packages of the project. */
 const clear = (folder: string) => rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 
-const git = async (cwd: string, args: string[], environment: Record<string, string> = {}) => (await execFileAsync('git', ['-c', 'core.fsmonitor=false', '-c', disabledHooks, ...args], {
+const git = async (cwd: string, args: string[], environment: Record<string, string> = {}) => (await execFileAsync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', disabledHooks, ...args], {
   cwd, encoding: 'utf8', timeout: DEADLINE_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true, env: { ...localGitEnvironment(), ...environment },
 })).stdout.trim();
 

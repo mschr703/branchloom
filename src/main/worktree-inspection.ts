@@ -1,3 +1,4 @@
+import { gitPathOptions } from './git-long-paths';
 import { execFile } from 'node:child_process';
 import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -22,7 +23,7 @@ export const localGitEnvironment = () => gitEnvironment(agentProbeEnvironment('c
 // Git LFS installs hooks at core.hooksPath during clean/smudge. On Windows it treats
 // /dev/null as a directory inside the checkout. Even a temporary empty folder is writable.
 export const disabledHooks = 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null');
-export const gitOptions = ['-c', 'core.fsmonitor=false', '-c', disabledHooks,
+export const gitOptions = [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', disabledHooks,
   '-c', 'submodule.recurse=false', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0',
   '-c', 'filter.lfs.clean=', '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.process=', '-c', 'filter.lfs.required=false'];
 

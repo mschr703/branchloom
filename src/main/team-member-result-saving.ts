@@ -1,3 +1,5 @@
+import { gitPathOptions, requireCompleteGitPaths } from './git-long-paths';
+import { checkStagedPaths, snapshotDiff } from './git-delete-check';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,9 +16,11 @@ import type { TeamMemberRunSummary } from './team-workspace';
 export const RESULT_CHANGED = 'The local result changed after inspection. Inspect it again before sharing.';
 
 function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): string | null {
-  const result = spawnSync('git', ['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', timeout: 60_000, maxBuffer: 1024 * 1024,
+  const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', timeout: 60_000, maxBuffer: 1024 * 1024,
     windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1', ...env } });
-  return result.error || result.status !== 0 ? null : result.stdout.trim();
+  requireCompleteGitPaths(args, result.stderr);
+  if (result.error || result.status !== 0) return null;
+  return args.includes('-z') ? result.stdout : result.stdout.trim();
 }
 
 /**
@@ -40,6 +44,7 @@ export function saveOpenMemberResult({ run, worktreeBase, headCommit, seen }: { 
       copyGitIndex(step(['rev-parse', '--path-format=absolute', '--git-path', 'index']), index.GIT_INDEX_FILE);
       step(['add', '--sparse', '--all', '--', ':/'], index);
       if (step(['write-tree'], index) !== seen) throw new Error(RESULT_CHANGED);
+      if (process.platform === 'win32') checkStagedPaths(path, step([...snapshotDiff, headCommit, seen, '--']));
 
       // Without a name in Git nobody could commit, but this commit is made by Branchloom anyway.
       const named = quiet(['var', 'GIT_AUTHOR_IDENT']) !== null && quiet(['var', 'GIT_COMMITTER_IDENT']) !== null;

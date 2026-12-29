@@ -1,3 +1,4 @@
+import { gitPathOptions } from './git-long-paths';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { isAbsolute, join, relative, resolve } from 'node:path';
@@ -126,7 +127,7 @@ const canonical = (path: string): string => process.platform === 'win32' ? path.
 
 function git(cwd: string, hooks: string, args: string[], maxBuffer = 4096,
   allowNonzero = false): { output: string; status: number } {
-  const result = spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false',
+  const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false',
     '-c', `core.hooksPath=${hooks}`, ...args], {
     cwd, encoding: 'utf8', windowsHide: true, timeout: 30_000, maxBuffer,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0',

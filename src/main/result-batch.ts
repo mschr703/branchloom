@@ -1,3 +1,4 @@
+import { gitPathOptions } from './git-long-paths';
 import { requireRoleChecks } from './custom-roles';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -216,7 +217,7 @@ function queuePositions(store: StudioStore, scope: Scope) {
 }
 
 function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = recoveryGitEnvironment(), conflict = false) {
-  const result = spawnSync('git', ['-c', 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'),
+  const result = spawnSync('git', [...gitPathOptions, '-c', 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'),
     '-c', 'core.fsmonitor=false', '-c', 'core.autocrlf=false', ...args], {
     cwd, encoding: 'utf8', env: { ...env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' },
     timeout: 30_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true,

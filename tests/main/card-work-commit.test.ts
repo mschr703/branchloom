@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -8,7 +8,8 @@ import { saveCardWork } from '../../src/main/card-work-commit';
 import { previewCardDiff } from '../../src/main/diff-review';
 import { joinDivergentIntegration, reviewedCommit } from '../../src/main/divergent-integration';
 import { finishedWork } from '../../src/main/finished-work';
-import { writeSetting } from '../../src/main/git-defaults';
+import { repositoryOf, writeSetting } from '../../src/main/git-defaults';
+import { checkStagedPaths } from '../../src/main/git-delete-check';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { attestIntegrationReview, runIntegrationTest, setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { approveIntegration, enqueueIntegration, prepareIntegration } from '../../src/main/integration-queue';
@@ -68,6 +69,101 @@ describe('saving the open work of a card', () => {
     Object.assign(process.env, saved);
     store.close(); removeFolder(root);
   });
+
+  it.runIf(process.platform === 'win32')('protects a long path from a previous card commit in a sparse checkout and permits a real deletion', async () => {
+    const folder = 'routes/' + 's'.repeat(75) + '/' + 'a'.repeat(70);
+    const file = folder + '/late.txt';
+    put(repo, 'routes/index.txt', 'one\n');
+    git(repo, 'add', 'routes/index.txt');
+    git(repo, 'commit', '-qm', 'route');
+    writeSetting(store, `git_checkout:${repositoryOf(repo).id}`, ['routes']);
+    const path = ensureCardWorktree(store, cardId).path;
+    expect(existsSync(join(path, 'page.css'))).toBe(false);
+    expect(join(path, file).length).toBeGreaterThan(260);
+    put(path, file, 'kept\n');
+    const longGit = (...args: string[]) => git(path, '-c', 'core.longpaths=true', ...args);
+    expect(existsSync(join(path, file))).toBe(true);
+    longGit('add', '--sparse', '--all', '--', '.');
+    longGit('commit', '-qm', 'agent added a station');
+    const before = longGit('rev-parse', 'HEAD');
+    await run(cardId, { 'routes/index.txt': 'two\n' });
+    expect(saveCardWork(store, { cardId })).toMatchObject({ saved: true });
+    expect(longGit('diff', '--name-only', before, 'HEAD')).toBe('routes/index.txt');
+    expect(longGit('cat-file', 'blob', 'HEAD:' + file)).toBe('kept');
+    expect(longGit('cat-file', 'blob', 'HEAD:page.css')).toBe('one\ntwo');
+    unlinkSync(join(path, file));
+    expect(saveCardWork(store, { cardId, fingerprint: seen() })).toMatchObject({ saved: true });
+    expect(longGit('diff', '--name-status', 'HEAD^', 'HEAD')).toBe('D\t' + file);
+  }, 120_000);
+
+  it.runIf(process.platform === 'win32')('never saves just the short neighbour if Git skips a deep folder with a warning', async () => {
+    const folder = 'routes/' + 's'.repeat(75) + '/' + 'a'.repeat(70);
+    const file = folder + '/late.txt';
+    put(repo, 'routes/index.txt', 'one\n');
+    git(repo, 'add', 'routes/index.txt');
+    git(repo, 'commit', '-qm', 'route');
+    git(repo, 'config', 'core.longpaths', 'false');
+    writeSetting(store, `git_checkout:${repositoryOf(repo).id}`, ['routes']);
+    const { path } = await run(cardId, { 'routes/index.txt': 'two\n', [file]: 'new\n' });
+    expect(join(path, folder).length).toBeGreaterThan(260);
+    const head = git(path, 'rev-parse', 'HEAD');
+    const index = git(path, 'rev-parse', '--path-format=absolute', '--git-path', 'index');
+    const previous = readFileSync(index);
+    // Some releases read the repo setting before the command-line option when
+    // opening config.worktree. Both full visibility and safe refusal are valid.
+    const probe = spawnSync('git', ['-c', 'core.longpaths=true', 'status', '--porcelain=v1', '-uall'],
+      { cwd: path, windowsHide: true, encoding: 'utf8', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+    if (probe.status || probe.stderr || !probe.stdout.includes(file)) {
+      expect(() => saveCardWork(store, { cardId })).toThrow();
+      expect(git(path, 'rev-parse', 'HEAD')).toBe(head);
+      expect(readFileSync(index).equals(previous)).toBe(true);
+    } else {
+      expect(saveCardWork(store, { cardId })).toMatchObject({ saved: true });
+      expect(git(path, 'diff', '--name-only', head, 'HEAD').split('\n').sort()).toEqual(['routes/index.txt', file].sort());
+    }
+    expect(readFileSync(join(path, file), 'utf8')).toBe('new\n');
+    expect(readFileSync(join(path, 'routes/index.txt'), 'utf8')).toBe('two\n');
+    expect(git(repo, 'config', '--local', 'core.longpaths')).toBe('false');
+  }, 120_000);
+
+  it('only accepts genuine staged deletions, including names with spaces', () => {
+    put(repo, ' station.txt', 'kept');
+    expect(() => checkStagedPaths(repo, 'D\0 station.txt\0')).toThrow('Löschung');
+    expect(() => checkStagedPaths(repo, 'M\0page.css\0D\0gone.txt\0')).not.toThrow();
+    for (const rows of ['D\0../escape\0', 'D\0bad\ufffd\0', 'D\0cut', 'D\0', 'D\0\0', 'R100\0name\0'])
+      expect(() => checkStagedPaths(repo, rows)).toThrow('Löschung');
+  });
+
+  it.runIf(process.platform === 'win32')('keeps an untouched long path through a Windows card save and integration', async () => {
+    const filename = 'routes/' + 'p'.repeat(69) + '/' + 's'.repeat(70) + '/station.txt';
+    // The same file is short enough in the project and beyond MAX_PATH on the card.
+    expect(join(repo, filename).length).toBeLessThan(260);
+    git(repo, 'config', 'core.longpaths', 'false');
+    put(repo, filename, 'kept\n');
+    git(repo, 'add', '--', filename);
+    git(repo, 'commit', '-qm', 'route');
+    const before = git(repo, 'rev-parse', 'HEAD');
+    const folder = ensureCardWorktree(store, cardId).path;
+    expect(join(folder, filename).length).toBeGreaterThan(260);
+    expect(existsSync(join(folder, filename))).toBe(true);
+    // Reuse the same checkout, including one made before this version.
+    const { path } = await run(cardId, { 'page.css': 'three\n' });
+    expect(path).toBe(folder);
+    const diff = previewCardDiff(store, cardId)!;
+    expect(diff.files.map(file => file.path)).toEqual(['page.css']);
+    const result = saveCardWork(store, { cardId });
+    expect(result).toMatchObject({ saved: true, same: true });
+    expect(git(path, 'diff', '--name-only', before, 'HEAD')).toBe('page.css');
+    expect(git(path, '-c', 'core.longpaths=true', 'cat-file', 'blob', 'HEAD:' + filename)).toBe('kept');
+    expect(captureRunGit(path, 'card-worktree')).toMatchObject({ head: result.head, dirty: false });
+    enqueueIntegration(store, cardId);
+    expect(prepareIntegration(store, cardId)).toMatchObject({ state: 'ready' });
+    attestIntegrationReview(store, { cardId, confirm: true });
+    expect(approveIntegration(store, { cardId, confirm: true })).toMatchObject({ state: 'integrated', integratedHead: result.head });
+    expect(git(repo, 'show', 'HEAD:' + filename)).toBe('kept');
+    expect(existsSync(join(repo, filename))).toBe(true);
+    expect(git(repo, 'config', '--local', 'core.longpaths')).toBe('false');
+  }, 120_000);
 
   it('makes a commit of its own out of it, so that the card can go into the project', async () => {
     for (const hook of ['pre-commit', 'commit-msg', 'post-commit']) writeFileSync(join(repo, '.git', 'hooks', hook), '#!/bin/sh\nprintf hook > hook-called\nexit 1\n', { mode: 0o755 });

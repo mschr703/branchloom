@@ -1,3 +1,4 @@
+import { gitPathOptions } from './git-long-paths';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,7 +20,7 @@ export const cardMergeRow = (db: Database.Database, cardId: string) =>
   db.prepare('SELECT * FROM card_merges WHERE card_id = ?').get(cardId) as CardMergeRow | undefined;
 
 function git(cwd: string, args: string[]): { output: string; status: number } {
-  const result = spawnSync('git', ['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', timeout: 30_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true,
+  const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', timeout: 30_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' } });
   if (result.error) throw new Error(`Git-Worktree: ${result.error.message}`);
   return { output: result.stdout, status: result.status! };

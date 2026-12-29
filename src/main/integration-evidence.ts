@@ -1,3 +1,4 @@
+import { gitPathOptions } from './git-long-paths';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, statSync } from 'node:fs';
@@ -241,7 +242,7 @@ export function attestIntegrationReview(store: StudioStore, input: { cardId: str
 }
 
 function git(cwd: string, args: string[]): string {
-  const result = spawnSync('git', ['-c', disabledHooks, '-c', 'core.fsmonitor=false',
+  const result = spawnSync('git', [...gitPathOptions, '-c', disabledHooks, '-c', 'core.fsmonitor=false',
     '-c', `core.attributesFile=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`, ...args], {
     cwd, encoding: 'utf8', windowsHide: true, timeout: 30_000,
     env: { ...localGitEnvironment(),

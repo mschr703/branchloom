@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { requireCompleteGitPaths } from './git-long-paths';
 import { existsSync, statfsSync, statSync } from 'node:fs';
 import { freemem } from 'node:os';
 import { dirname } from 'node:path';
@@ -29,6 +30,7 @@ function git(cwd: string, args: string[], input?: string): string {
     '-c', 'submodule.recurse=false', '-c', 'maintenance.auto=false', ...args], {
     cwd, input, env: localGitEnvironment(), encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 64 * MIB,
   });
+  requireCompleteGitPaths(args, result.stderr);
   if (result.error || result.status !== 0 || result.stdout.includes('\ufffd'))
     throw new Error('Git konnte die Arbeitskopie nicht vollständig vorbereiten. Prüfe den lokalen Ausgangsstand und die Git-Vorgaben.');
   return result.stdout;

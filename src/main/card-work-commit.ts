@@ -1,7 +1,9 @@
+import { gitPathOptions, requireCompleteGitPaths } from './git-long-paths';
+import { checkStagedPaths, snapshotDiff } from './git-delete-check';
 import { spawnSync } from 'node:child_process';
 import type { SaveCardWork, SavedCardWork } from '../shared/integration-queue';
 import { mayHoldSecrets } from '../shared/worktree-extras';
-import { recoverCardMerge } from './card-merge-steps';
+import { forgetCardMerge, recoverCardMerge } from './card-merge-steps';
 import { cardContent, cardSaveSnapshot, MAX_NEW_FILES } from './diff-review';
 import { withoutHooks } from './divergent-integration';
 import { filesInFolder } from './finished-work';
@@ -15,8 +17,9 @@ import { appliedExtras } from './worktree-extras';
 const RUNNING = 'Auf dieser Karte oder im Ziel-Checkout läuft noch ein Agent.';
 
 function git(cwd: string, args: string[], answers: readonly number[] = [0]): { output: string; status: number } {
-  const result = spawnSync('git', ['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, timeout: 120_000,
+  const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, timeout: 120_000,
     maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  requireCompleteGitPaths(args, result.stderr);
   if (result.error || !answers.includes(result.status ?? -1))
     throw new Error(`Git-Worktree: ${String(result.stderr || result.error?.message || 'Git-Aufruf fehlgeschlagen').trim().slice(0, 500)}`);
   return { output: args.includes('-z') ? result.stdout : result.stdout.trim(), status: result.status! };
@@ -62,16 +65,22 @@ export function saveCardWork(store: StudioStore, { cardId, fingerprint }: SaveCa
   const secret = fingerprint === undefined && added.find(mayHoldSecrets);
   if (secret) throw new Error(`„${secret}“ kann Zugangsdaten enthalten. Sieh dir die Änderungen an und übernimm die Karte selbst.`);
 
+  if (process.platform === 'win32' && !merge)
+    checkStagedPaths(path, git(path, [...snapshotDiff, sourceHead, '--']).output);
   withoutHooks(options => {
     git(path, [...options, 'add', '--sparse', '--all', '--', '.']);
-    if (!merge && !git(path, ['diff', '--cached', '--quiet'], [0, 1]).status) return;
+    if (process.platform === 'win32') {
+      const changes = git(path, [...snapshotDiff, '--cached', sourceHead, '--']).output;
+      checkStagedPaths(path, changes);
+      if (!merge && !changes) return;
+    } else if (!merge && !git(path, ['diff', '--cached', '--quiet'], [0, 1]).status) return;
     // Without a name in Git nobody could commit, but this commit is made by Branchloom anyway.
     let author: string[] = [];
     try { git(path, ['var', 'GIT_AUTHOR_IDENT']); git(path, ['var', 'GIT_COMMITTER_IDENT']); }
     catch { author = ['-c', 'user.name=Branchloom', '-c', 'user.email=integration@branchloom.invalid']; }
     git(path, [...options, ...author, 'commit', '--quiet', '-m', merge ? `Merge ${merge.branch} into ${subject(card.title)}` : subject(card.title)]);
   });
-  if (merge) store.db.prepare('DELETE FROM card_merges WHERE card_id = ?').run(cardId);
+  if (merge) forgetCardMerge(store, cardId);
   const head = git(path, ['rev-parse', '--verify', 'HEAD']).output;
   if (head === sourceHead) return unchanged;
   const run = store.latestSession(cardId);

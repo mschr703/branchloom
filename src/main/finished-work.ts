@@ -1,3 +1,4 @@
+import { gitPathOptions, requireCompleteGitPaths } from './git-long-paths';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readlinkSync } from 'node:fs';
@@ -130,9 +131,13 @@ function folderRange(store: StudioStore, cardId: string, projectId: string, own:
 
 type Git = (cwd: string, ...args: string[]) => Promise<string>;
 function gitReader(signal: AbortSignal): Git {
-  return async (cwd, ...args) => (await execFileAsync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', ...args], {
-    cwd, encoding: 'utf8', signal, maxBuffer: MAX_OUTPUT, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
-  })).stdout;
+  return async (cwd, ...args) => {
+    const { stdout, stderr } = await execFileAsync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', ...args], {
+      cwd, encoding: 'utf8', signal, maxBuffer: MAX_OUTPUT, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
+    });
+    requireCompleteGitPaths(args, stderr);
+    return stdout;
+  };
 }
 async function revision(read: Git, cwd: string, ...args: string[]): Promise<string> {
   const id = (await read(cwd, ...args)).trim();

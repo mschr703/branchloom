@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { requireCompleteGitPaths } from './git-long-paths';
 import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, statSync, symlinkSync, unlinkSync, type Dirent } from 'node:fs';
 import { readdir, rm } from 'node:fs/promises';
@@ -26,6 +27,7 @@ function present(path: string): boolean {
 const MAX_INDEX = 64 * 1024 * 1024;
 function gitNow(cwd: string, ...args: string[]): string {
   const result = spawnSync('git', [...gitOptions, ...args], { cwd, env: gitEnvironment(), encoding: 'utf8', timeout: 60_000, maxBuffer: MAX_INDEX, windowsHide: true });
+  requireCompleteGitPaths(args, result.stderr);
   if (result.error || result.status !== 0 || (args[0] === 'status' && result.stderr.trim())) throw new Error('Git konnte den Arbeitsordner nicht prüfen oder verschieben. Vielleicht benutzt ihn noch ein Programm.');
   return result.stdout.trimEnd();
 }

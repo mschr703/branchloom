@@ -1,3 +1,4 @@
+import { gitPathOptions, requireCompleteGitPaths } from './git-long-paths';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
@@ -17,7 +18,7 @@ import { disabledHooks, localGitEnvironment } from './worktree-inspection';
 import { finishRemoval, folderIsBack, removedFolder } from './worktree-removal';
 
 function git(cwd: string, args: string[], timeout = 30_000, env: NodeJS.ProcessEnv = localGitEnvironment()): string {
-  const result = spawnSync('git', ['-c', disabledHooks, ...args], {
+  const result = spawnSync('git', [...gitPathOptions, '-c', disabledHooks, ...args], {
     cwd,
     encoding: 'utf8',
     timeout,
@@ -25,6 +26,7 @@ function git(cwd: string, args: string[], timeout = 30_000, env: NodeJS.ProcessE
     windowsHide: true,
     env,
   });
+  requireCompleteGitPaths(args, result.stderr);
   if (result.error || result.status !== 0) {
     const detail = String(result.stderr || result.error?.message || 'Git-Aufruf fehlgeschlagen').trim().slice(0, 500);
     throw new Error(`Git-Worktree: ${detail}`);
