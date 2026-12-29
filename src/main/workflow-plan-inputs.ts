@@ -222,18 +222,6 @@ export function checkPlanInputs(store: StudioStore, flow: Workflow, isolated: bo
   let fromWorktree = false;
   for (const id of parents) {
     const review = reviewCardWorktree(store, id);
-    if (id !== cardId) {
-      // A predecessor may have worked directly in the project folder. Switching
-      // branches between tasks can otherwise lose its files even in a clean tree.
-      const head = parentResult(store, flow.projectId, id, null);
-      if (head) recorded.add(head);
-      if (store.cardWorktree(id)) fromWorktree = true;
-    }
-    if (review && id !== cardId) {
-      const expected = parentResult(store, flow.projectId, id, store.cardWorktree(id)!.path);
-      if (expected && expected !== review.sourceHead) recorded.add(expected);
-    }
-    if (!review && id !== cardId) checkRemovedParent(store, flow.projectId, id);
     const previous = flow.steps[flow.currentStep - 1];
     if (!isolated && id === cardId && reviewWorkflowId === flow.id && flow.cardIds.length === 1
       && flow.currentStep === flow.steps.length - 1 && !flow.steps[flow.currentStep]!.agentId
@@ -243,6 +231,22 @@ export function checkPlanInputs(store: StudioStore, flow: Workflow, isolated: bo
     }
     if (review && (review.ahead > 0 || review.sourceStatus.length))
       throw new Error('Öffne „' + store.card(id).title + '“. Prüfe den Worktree und übernimm seine Änderungen ins Projekt, bevor du fortfährst.');
+    if (id !== cardId) {
+      // A predecessor may have worked directly in the project folder. Switching
+      // branches between tasks can otherwise lose its files even in a clean tree.
+      const head = parentResult(store, flow.projectId, id, null);
+      if (head) recorded.add(head);
+      const tree = store.cardWorktree(id);
+      if (tree) fromWorktree = true;
+      if (!review) checkRemovedParent(store, flow.projectId, id);
+      else {
+        if (!tree || tree.projectId !== flow.projectId || review.cardId !== id ||
+            tree.path !== review.path || tree.branch !== review.branch)
+          throw Error('Prüfe die Zuordnung zum Worktree der Vorgängerkarte „' + store.card(id).title + '“ erneut.');
+        const expected = parentResult(store, flow.projectId, id, tree.path);
+        if (expected && expected !== review.sourceHead) recorded.add(expected);
+      }
+    }
   }
   const project = store.project(flow.projectId).path;
   if (recorded.size && git(project, 'rev-list', '--max-count=1', ...recorded, '^HEAD', '--'))
