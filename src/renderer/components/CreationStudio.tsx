@@ -12,6 +12,7 @@ import { useCreations } from '../use-creations';
 import { ConversationAgentSetup } from './ConversationAgentSetup';
 import { CheckRules, Unchecked } from './CreationChecks';
 import { CreationDetail, useCardChoices, type CardChoice } from './CreationDetail';
+import { LeftCopies } from './CreationProjectCopy';
 import { CreationThing, kindIcons, kindNames } from './CreationThing';
 import { CreationCollection } from './CreationCollection';
 import type { AgentOffer } from './IdeaAgentSetup';
@@ -127,7 +128,7 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
     tile.animate([{ transform: `translate(${current.from.left - to.left}px, ${current.from.top - to.top}px) scale(${current.from.width / to.width})`, transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }], { duration: 240, easing: 'cubic-bezier(.2, 0, 0, 1)' });
   }, [collection.length]);
 
-  if (!view) return error ? <p role="alert" className="inline-error">{t.message(error)}</p> : null;
+  if (!view) return error || creations.left ? <div className="creation-studio">{error !== undefined && <p role="alert" className="inline-error">{t.message(error)}</p>}<LeftCopies creations={creations} /></div> : null;
   const made = rounds.at(-1)?.icons[0], say = says[kind];
   // Pictures come from one program only. Whoever does not have it is told before writing anything.
   const sounds = kind === 'sound', able = kind !== 'picture' ? agents ?? [] : (agents ?? []).filter(agent => agent.kind === 'codex' && agent.enabled), without = kind === 'picture' && agents !== undefined && !able.length;
@@ -256,8 +257,9 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
     </section>}
     {view.checks && <CheckRules checks={view.checks} busy={busy} onChange={(kinds, people) => void run({ action: 'setChecks', kinds, people })} />}
     <CreationCollection {...{ scope, view, creations, current }} onLocation={setFolder} onOpen={setOpen} onError={setPlayError} />
+    <LeftCopies creations={creations} />
     </div></div>
-    {detail && <CreationDetail key={detail.id} onLocation={setFolder} onOpen={setOpen} {...{ scope, cards, needs: missing, creations, returnTo, onOpenCard }} item={detail} may={view.may} onPass={view.checks?.may ? () => void pass(detail.id) : undefined} onReturn={view.checks?.may ? say => void run({ action: 'returnCreation', creationId: detail.id, ...(say && { say }) }) : undefined} onClose={() => { setOpen(undefined); setRemoved(undefined); }} onImprove={improvable(detail) && (() => improve(improvable(detail)!, detail.notYet))} />}
+    {detail && <CreationDetail key={detail.id} host={Boolean(host)} onLocation={setFolder} onOpen={setOpen} {...{ scope, cards, needs: missing, creations, returnTo, onOpenCard }} item={detail} may={view.may} onPass={view.checks?.may ? () => void pass(detail.id) : undefined} onReturn={view.checks?.may ? say => void run({ action: 'returnCreation', creationId: detail.id, ...(say && { say }) }) : undefined} onClose={() => { setOpen(undefined); setRemoved(undefined); }} onImprove={improvable(detail) && (() => improve(improvable(detail)!, detail.notYet))} />}
   </section>;
 }
 

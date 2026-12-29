@@ -2970,7 +2970,8 @@ function installIpc(): void {
   bind('projectStyle', (input: Parameters<StudioAPI['projectStyle']>[0]) => projectStyles.handle(input));
   bind('stylePicture', (input: Parameters<StudioAPI['stylePicture']>[0]) => projectStyles.picture(input));
   bind('cardStyle', (input: Parameters<StudioAPI['cardStyle']>[0]) => projectStyles.card(input));
-  const creations = new CreationService({ store: db, extensions, remote: teamRemoteClient, owner: projectId => teamLocalService!.hostedProjectOwner(projectId), raster: rasterIcon, browse: url => shell.openExternal(url), changed: projectId => queueEngine.onBoardChanged(projectId) });
+  const creations = new CreationService({ store: db, extensions, remote: teamRemoteClient, owner: projectId => teamLocalService!.hostedProjectOwner(projectId), raster: rasterIcon, browse: url => shell.openExternal(url), changed: projectId => queueEngine.onBoardChanged(projectId),
+    committed: (root, before, after) => gitUploads.note(root, before, after) });
   app.once('before-quit', () => creations.dispose());
   bind('creations', (input: Parameters<StudioAPI['creations']>[0]) => creations.handle(input));
   bind('cardCreations', (input: Parameters<StudioAPI['cardCreations']>[0]) => creations.card(input));

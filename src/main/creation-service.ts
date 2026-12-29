@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
-import { canFollow, checkActions, COLLECTION_WRONG, currentVersion, nextEndings, seriesOf, VERSION_CHANGED, VERSION_SAME, VERSION_UNSUPPORTED, CREATION_DENIED as DENIED, FOLDER_CHANGED, isFolderChange, type FolderChange, CREATION_GONE, CREATION_NAME, CREATION_WORDS, creationLine, CREATIONS_AT_ONCE, fileEnding, fitsNeed, madeKind, NEED_OTHER, needActions, type AddCreationFileCall, type BuiltNeed, type CardCreations, type CardCreationsCall, type CardNeed, type CheckChange, type Creation, type CreationCall,
+import { canFollow, checkActions, COLLECTION_WRONG, creationFormats, currentVersion, nextEndings, seriesOf, VERSION_CHANGED, VERSION_SAME, VERSION_UNSUPPORTED, CREATION_DENIED as DENIED, FOLDER_CHANGED, isFolderChange, type FolderChange, CREATION_GONE, CREATION_NAME, CREATION_WORDS, creationLine, CREATIONS_AT_ONCE, fileEnding, fitsNeed, madeKind, NEED_OTHER, needActions, type AddCreationFileCall, type BuiltNeed, type CardCreations, type CardCreationsCall, type CardNeed, type CheckChange, type Creation, type CreationCall,
   type CreationChange, type CreationFile, type CreationFileCall, type CreationFormat, type CreationQuestion, type CreationScope, type CreationsView, type FoundNeed, type MadeKind, type NeedChange, type SharedCreations, type Suggestion } from '../shared/creations';
 import { modelParts } from '../shared/block-model';
 import { modelGlb } from '../shared/block-model-glb';
@@ -18,6 +18,8 @@ import { changeFolders, projectFolders } from './creation-folders';
 import { changeNeeds, projectNeeds, type StoredNeed } from './card-needs';
 import { fileName, startCreations, type StartMaterial } from './creation-files';
 import { OwnFiles, readOwnFile, type OwnFile } from './creation-own-files';
+import { COPY_MOVED, findPlace, ProjectCopies, type CopyPiece } from './creation-project-copy';
+import { placeWish, projectFolder } from './creation-project-folder';
 import { changeCreations, creationPictures, projectCreations } from './creations';
 import { checkedRules, designGuide } from './design-guide';
 import { studioImport, type DeviceExtensions } from './extensions';
@@ -49,6 +51,8 @@ export interface CreationParts {
   browse?(url: string): Promise<void>;
   /** A card of this device may be free to start now. */
   changed?(projectId: string): void;
+  /** A commit in a project folder that the person agreed to here. It is uploaded like an adoption. */
+  committed?: (root: string, before: string, after: string) => void;
 }
 type Shared = { canPlace?: boolean } & Pick<CreationsView, 'projectId' | 'may' | 'paused' | 'unsupported' | 'collection' | 'past' | 'folders' | 'needs' | 'checks'> & { name: string; rules: string; style: string };
 type Change = CreationChange | FolderChange | NeedChange | CheckChange;
@@ -80,6 +84,7 @@ const keyOf = ({ projectId, team }: CreationScope) => JSON.stringify([projectId,
 export class CreationService {
   private readonly desk: CreationDesk;
   private readonly files: OwnFiles;
+  private readonly copies: ProjectCopies;
   /** Questions on their way. Whoever calls one off does not get its late answer. */
   private readonly asking = new Map<string, Asking>();
   private readonly failures = new Map<string, { failure: string; unanswered?: CreationQuestion }>();
@@ -96,8 +101,8 @@ export class CreationService {
   private readonly tried = new Map<string, string>();
 
   constructor(private readonly parts: CreationParts) {
-    this.desk = new CreationDesk(parts.store); this.files = new OwnFiles(parts.store);
-    this.desk.sweep();
+    this.desk = new CreationDesk(parts.store); this.files = new OwnFiles(parts.store); this.copies = new ProjectCopies(parts.store, parts.committed);
+    this.desk.sweep(); this.copies.tidy();
     for (const { scope, question } of this.desk.interrupted()) this.failures.set(keyOf(scope), { failure: CLOSED, unanswered: question });
   }
 
@@ -114,6 +119,7 @@ export class CreationService {
     const ids = [...items.map(({ id }) => id), ...this.coming.get(keyOf(scope)) ?? []];
     this.desk.keepOnly(scope, ids);
     this.files.keepOnly(scope, ids);
+    this.copies.keepOnly(scope, ids);
   }
   private store(scope: CreationScope, id: string, own: OwnFile): void { this.files.keep(scope, id, own); this.arrived++; }
   /** What the team server says, and whether nothing came in here since it was asked. */
@@ -207,9 +213,15 @@ export class CreationService {
   }
 
   private view(scope: CreationScope, current: Shared): CreationsView {
-    const key = keyOf(scope), { name: _, rules: __, style: ___, ...shared } = current, asking = this.asking.get(key);
+    const key = keyOf(scope), { name: _, rules: __, style: ___, ...shared } = current, asking = this.asking.get(key), copies = this.copies.list(scope, projectFolder(this.parts.store, scope).root ?? null);
     this.shown.set(key, current);
-    return { ...shared, ...this.sounds(scope), rounds: this.desk.rounds(scope), ...(asking && { asking: { kind: asking.kind, wish: asking.wish, ...(asking.change && { change: asking.change }), ...(asking.finer && { finer: true as const }) } }), ...this.failures.get(key) };
+    return { ...shared, ...this.sounds(scope), ...(copies.length && { copies }), rounds: this.desk.rounds(scope), ...(asking && { asking: { kind: asking.kind, wish: asking.wish, ...(asking.change && { change: asking.change }), ...(asking.finer && { finer: true as const }) } }), ...this.failures.get(key) };
+  }
+
+  /** Without a word from the team server. A file of their own is the business of the person alone, so there is always a way to it. */
+  private alone({ projectId, team }: CreationScope): CreationsView {
+    const scope = { projectId, team }, copies = this.copies.list(scope, projectFolder(this.parts.store, scope).root ?? null);
+    return { projectId, may: false, paused: false, collection: [], needs: [], rounds: [], ...(copies.length && { copies }), alone: true };
   }
 
   /** A suggestion on this device, or something the project keeps. */
@@ -244,10 +256,19 @@ export class CreationService {
 
   async handle(call: CreationCall): Promise<CreationsView> {
     const scope = this.checked(call), key = keyOf(scope);
+    if (call.action === 'listCopies') return this.alone(scope);
     const off = call.action === 'cancel' ? this.asking.get(key) : undefined;
     if (off) { off.stop.abort(); this.asking.delete(key); this.desk.answered(scope); }
     const check = call.action === 'searchSounds' || call.action === 'addSound' ? studioImport(this.parts.extensions, scope) : undefined;
-    const shown = this.shown.get(key), shared = await this.shared(scope);
+    // A file of their own is the business of the person alone. It comes back without the team, and also for somebody who may not change anything there any more.
+    const own = call.action === 'undoCopy' || call.action === 'forgetCopy', shown = this.shown.get(key);
+    const { stays }: { stays?: true } = call.action === 'undoCopy' ? await this.copies.undo(scope, this.folder(scope), call.path, { git: !scope.team }) : {};
+    if (call.action === 'forgetCopy') this.copies.forget(scope, call.path);
+    const shared = await this.shared(scope).catch((reason: unknown) => {
+      if (!own) throw reason;
+      return this.known.get(key);
+    });
+    if (!shared) return this.alone(scope);
     check?.();
     switch (call.action) {
       case 'read': return this.view(scope, shared);
@@ -291,6 +312,20 @@ export class CreationService {
       case 'setChecks': return this.view(scope, await this.change(scope, shared, { action: call.action, kinds: call.kinds, people: call.people }));
       case 'passCreation': return this.view(scope, await this.change(scope, shared, { action: call.action, creationId: call.creationId }));
       case 'returnCreation': return this.view(scope, await this.change(scope, shared, { action: call.action, creationId: call.creationId, ...(call.say !== undefined && { say: call.say }) }));
+      case 'planCopy': {
+        const { root, item, piece } = await this.ready(scope, shared, String(call.creationId), call.format), items = [...shared.collection, ...shared.past ?? []];
+        const found = call.path === undefined ? await findPlace(root, placeWish(item, piece.ending, { items, needs: shared.needs, copies: this.copies.list(scope, root), known: this.copies.known(scope, root, piece) })) : undefined;
+        const plan = await this.copies.plan(scope, root, piece, found?.path ?? call.path!, { git: !scope.team });
+        return { ...this.view(scope, shared), plan: { ...plan, ...(found && { from: found.from }), ...(found?.cardId && { cardId: found.cardId }) }, ...(found && { places: found.places }) };
+      }
+      case 'putCopy': {
+        if (call.confirmed !== true) throw new Error(COLLECTION_WRONG);
+        const { root, piece } = await this.ready(scope, shared, String(call.creationId), call.format);
+        const plan = await this.copies.put(scope, root, piece, { path: call.path, token: call.token, ...(call.replace === true && { replace: true }), ...(call.commit === true && { commit: true }) }, { git: !scope.team });
+        return { ...this.view(scope, shared), plan };
+      }
+      case 'takeCopy': return this.view(scope, await this.takeCopy(scope, shared, call.path));
+      case 'undoCopy': case 'forgetCopy': return { ...this.view(scope, shared), ...(stays && { stays }) };
       default: throw new Error(COLLECTION_WRONG);
     }
   }
@@ -302,6 +337,39 @@ export class CreationService {
     const next = await this.shared(scope, change), hung = change.action === 'hangCreation' && change.on && next.collection.find(({ id }) => id === change.creationId);
     if (hung && hung.svg) await this.picture(scope, hung.id, hung.svg);
     return next;
+  }
+
+  private folder(scope: CreationScope): string {
+    const folder = projectFolder(this.parts.store, scope);
+    if (folder.root === undefined) throw new Error(folder.why);
+    return folder.root;
+  }
+  /** The project folder of this device, for somebody who may put something there right now. */
+  private target(scope: CreationScope, { unsupported, may, paused }: Shared): string {
+    if (unsupported) throw new Error(OLDER);
+    if (!may) throw new Error(DENIED);
+    if (paused) throw new Error(PROJECT_PAUSE_MESSAGE);
+    return this.folder(scope);
+  }
+  /** One version as a file, once nothing speaks against having it in the project. */
+  private async ready(scope: CreationScope, shared: Shared, id: string, format: CreationFormat): Promise<{ root: string; item: Creation; piece: CopyPiece }> {
+    const root = this.target(scope, shared), item = [...shared.collection, ...shared.past ?? []].find(item => item.id === id);
+    if (!item || !creationFormats(item).includes(format)) throw new Error(item?.file && !item.here ? ELSEWHERE : CREATION_GONE);
+    // Whether an earlier version was ever passed is not kept anywhere.
+    if (item.waits || !shared.collection.includes(item) && shared.checks?.kinds.includes(item.kind) && !shared.checks.may) throw new Error(UNSEEN);
+    const { name, bytes } = await this.written(scope, shared, id, format), series = seriesOf(item, [...shared.collection, ...shared.past ?? []]).map(({ id }) => id);
+    return { root, item, piece: { creationId: id, series, ...(item.version && { number: item.version.number }), format, ending: fileEnding(name), name: item.name, bytes } };
+  }
+  /** Somebody went on with the file in the project. It becomes the next version and stays where it is. */
+  private async takeCopy(scope: CreationScope, shared: Shared, path: string): Promise<Shared> {
+    const root = this.target(scope, shared), { creationId, file, sha256 } = await this.copies.changed(scope, root, path);
+    const from = [...shared.collection, ...shared.past ?? []].find(({ id }) => id === creationId), [latest] = from ? seriesOf(from, shared.collection) : [];
+    if (!latest) throw new Error(CREATION_GONE);
+    // Somebody may have brought in the same file another way. Then only the note is behind.
+    const there = latest.kind === 'icon' ? fileEnding(file) === 'svg' && latest.svg === await readDrawing(file) : latest.file?.sha256 === sha256;
+    const next = there ? latest.id : await this.follow(scope, shared, latest, file, sha256), current = there ? shared : await this.shared(scope), number = current.collection.find(({ id }) => id === next)?.version?.number;
+    await this.copies.note(scope, root, path, { creationId: next, ...(number && { number }), format: latest.kind === 'icon' ? 'svg' : 'file', sha256 });
+    return current;
   }
 
   /** An agent rarely can turn a drawing into a picture itself, so it is there before one starts. Without it the drawing goes alone. */
@@ -413,6 +481,10 @@ export class CreationService {
 
   async file(call: CreationFileCall): Promise<{ name: string; bytes: Buffer }> {
     const scope = this.checked(call);
+    if ('original' in call) {
+      if (!scope.team) await this.parts.owner(scope.projectId);
+      return this.copies.original(scope, call.original);
+    }
     return this.written(scope, await this.shared(scope), String(call.creationId), call.format);
   }
   private async written(scope: CreationScope, current: Shared, id: string, format: CreationFormat): Promise<{ name: string; bytes: Buffer }> {
@@ -467,11 +539,12 @@ export class CreationService {
   }
 
   /** A file that somebody worked on becomes the next version of what it came from. The earlier ones stay. */
-  private async follow(scope: CreationScope, shared: Shared, item: Creation, path: string): Promise<string> {
+  private async follow(scope: CreationScope, shared: Shared, item: Creation, path: string, expected?: string): Promise<string> {
     const { id, kind, name, notYet } = item;
     if (!shared.past) throw new Error(VERSION_UNSUPPORTED);
     if (!nextEndings(kind).includes(fileEnding(path))) throw new Error(OTHER_KIND);
     const svg = kind === 'icon' ? await readDrawing(path) : undefined, own = svg === undefined ? await readOwnFile(path) : undefined, first = seriesOf(item, [...shared.collection, ...shared.past]).at(-1)!;
+    if (own && expected !== undefined && own.file.sha256 !== expected) throw new Error(COPY_MOVED);
     return this.once([keyOf(scope), first.id, svg ?? own!.file.sha256], shared, async (creationId, there) => {
       if (there) return;
       if (!shared.collection.includes(item)) throw new Error(VERSION_CHANGED);

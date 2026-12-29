@@ -141,6 +141,48 @@ export const VERSION_SAME = 'Diese Datei ist schon die neueste Fassung.';
 export const VERSION_UNSUPPORTED = 'Für Fassungen muss der Teamserver aktualisiert werden.';
 export const FOLDER_TAKEN = 'Diesen Ordnernamen gibt es hier schon.';
 export const FOLDER_FULL = 'Hier kannst du keinen weiteren Ordner anlegen.';
+export const COPY_NO_FOLDER = 'Wähle zuerst den Ordner, in dem dein Projekt liegt.';
+/** A path inside of the project folder. Short enough for every system. */
+export const COPY_PATH = 200;
+/** What lies at the place of a copy right now: exactly what was put there, something else, or nothing. With `away` the project folder itself is out of reach. */
+export type CopyState = 'same' | 'changed' | 'gone' | 'away';
+/** A version that somebody put into the project folder of this device. The note about it never leaves the device. */
+export interface ProjectCopy {
+  /** From the project folder on, with forward slashes. */
+  path: string;
+  creationId: string;
+  format: CreationFormat;
+  /** Which version it was. Missing when there was only one at that time. */
+  number?: number;
+  at: string;
+  state: CopyState;
+  /** Back to what was there before anything came from here: nothing, or a file of the person. */
+  undo?: 'remove' | 'restore';
+  /** A file of the person is still kept for it, also when there is no way back right now. It goes with this note. */
+  keeps?: true;
+}
+/** What would happen in the project folder. Nothing is written until the person agrees to exactly this. */
+export interface CopyPlan {
+  creationId: string;
+  format: CreationFormat;
+  path: string;
+  /** Stands for everything that this plan says and for what lies there now. */
+  token: string;
+  /** Nothing lies there, another version of the same thing that nobody has touched, exactly this version, or anything else. */
+  step: 'new' | 'update' | 'same' | 'replace';
+  /** What lies there came from here. Somebody may have changed it since. */
+  was?: { creationId: string; number?: number; edited?: true };
+  there?: { size: number; at: string; /** Only for a picture, so that both can be compared. */ type?: string; bytes?: Uint8Array };
+  size: number;
+  /** This folder is made for it. */
+  folder?: string;
+  /** The branch that can get this one file as a commit, or why it cannot. Missing without Git and in a team. */
+  git?: { branch: string; /** The last commit has it exactly like this. */ saved?: true; /** So many cards were checked against the state before it and have to be checked again. */ ready?: number } | { stop: 'busy' | 'no-branch' | 'ignored' | 'staged' };
+  /** Why this place was suggested. Missing when the person chose it. */
+  from?: 'copy' | 'card' | 'alike' | 'free';
+  /** The card that names the place. */
+  cardId?: string;
+}
 export interface CreationsView {
   /** Local game selection and extension grant, never a shared project setting. */
   robloxSounds?: true;
@@ -163,6 +205,15 @@ export interface CreationsView {
   failure?: string;
   /** What somebody asked for and got no answer to, so that nobody has to write it again. */
   unanswered?: CreationQuestion;
+  /** What came from here into the project folder of this device. */
+  copies?: ProjectCopy[];
+  /** The team server did not answer, so only `copies` is known here. */
+  alone?: true;
+  /** Only in the answer to `undoCopy`: the last commit still has the version that came from here. */
+  stays?: true;
+  /** Only in the answer to a question about it, with the folders to choose from. */
+  plan?: CopyPlan;
+  places?: string[];
 }
 type Kept<A extends 'keepCreation' | 'keepCreationInFolder' | 'keepCreationVersion' = 'keepCreation'> = { action: A; creationId: string; name: string; folderId?: string; versionOf?: string; /** The version that somebody gave back and that this one replaces, on its cards as well. */ instead?: string }
   & ({ kind: 'icon'; svg: string } | { kind: FileKind; file: CreationFile } | { kind: 'model' | 'map'; model: string } | { kind: 'sound'; roblox: string });
@@ -202,7 +253,22 @@ export type CreationCall = CreationScope & (
   /** With a card it hangs there right away, with a need it is what was missing. */
   | { action: 'addSound'; link: string; name?: string; cardId?: string; needId?: string; folderId?: string }
   | Exclude<CreationChange, { action: 'keepCreation' }>
-  | Exclude<CheckChange, { action: 'setCardCheck' }>);
+  | Exclude<CheckChange, { action: 'setCardCheck' }>
+  | CopyCall);
+/** All of these are about the project folder of this device. */
+export type CopyCall =
+  /** What came from here, without asking the team server for anything. */
+  | { action: 'listCopies' }
+  /** Only looks. Without a path it suggests one. */
+  | { action: 'planCopy'; creationId: string; format: CreationFormat; path?: string }
+  /** The person agreed to this plan. `replace` gives up what lies there and did not come from here like that. */
+  | { action: 'putCopy'; creationId: string; format: CreationFormat; path: string; token: string; confirmed: true; replace?: true; commit?: true }
+  /** Brings back what was there before anything came from here. */
+  | { action: 'undoCopy'; path: string }
+  /** Somebody changed the copy. This makes it the next version of what it came from. */
+  | { action: 'takeCopy'; path: string }
+  /** Only the note goes. The file stays as it is. */
+  | { action: 'forgetCopy'; path: string };
 export type CardMaterialChange = { action: 'hangCreation'; creationId: string; on: boolean; needId?: string } | { action: 'addNeed'; kind: CreationKind; name: string; wait: boolean }
   | Extract<NeedChange, { action: 'changeNeed' | 'removeNeed' }> | Extract<CheckChange, { action: 'passCreation' }> | CardCheckChange;
 export type CardCreationsCall = CreationScope & { cardId: string; change?: CardMaterialChange };
@@ -245,7 +311,7 @@ export type MountResult = MountPlan | { status: 'unavailable' | 'changed' | 'sel
   | 'owner' | 'conflict' | 'blocked' | 'occupied' | 'live-present' | 'live-unknown' | 'live-target'
   | 'outside' | 'protected' | 'busy' | 'read-error' | 'moved' | 'uncertain' | 'edited' | 'present' | 'absent' };
 export type StudioPreviewResult = 'started' | 'missing' | 'unavailable' | 'changed' | 'failed';
-export type CreationFileCall = CreationScope & { creationId: string; format: CreationFormat };
+export type CreationFileCall = CreationScope & ({ creationId: string; format: CreationFormat } | { /** Its place in the project: the file of the person that gave way there to something from here. */ original: string });
 /** The person chooses a file. With a card it hangs there right away, with a need it is what was missing. `creationId` puts the same file on this device as well, `versionOf` makes it the next version. */
 export type AddCreationFileCall = CreationScope & { kind?: CreationKind; name?: string; cardId?: string; needId?: string; creationId?: string; folderId?: string; versionOf?: string };
 
