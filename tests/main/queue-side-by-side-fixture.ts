@@ -73,9 +73,11 @@ export function board(options: BoardOptions = {}) {
       const folder = input.useWorktree ? ensureCardWorktree(store, input.cardId).path : null;
       const session = reserveCardSession(store, { cardId: input.cardId, agentId: agent.id, worktreePath: folder ?? undefined, codexEphemeral: agent.kind === 'codex' });
       if (agent.kind === 'codex') store.linkCodexThread(session.id, input.conversation?.id ?? randomUUID());
+      // A folder of its own stays the work of its card even if nobody could check its start. The shared one needs a clean start.
+      const dirty = folder || options.git === false ? null : git(path, 'status', '--porcelain') !== '';
       recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind, mode: 'one-shot',
         configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: [], promptDelivery: 'argv',
-        git: { scope: 'project', head: options.git === false ? null : git(folder ?? path, 'rev-parse', 'HEAD'), dirty: null, checkedAt: new Date(state.now).toISOString() } });
+        git: { scope: 'project', head: options.git === false ? null : git(folder ?? path, 'rev-parse', 'HEAD'), dirty, checkedAt: new Date(state.now).toISOString() } });
       starts.push({ ...input, sessionId: session.id, title: store.card(input.cardId).title, folder });
       return store.session(session.id);
     },
