@@ -7,7 +7,7 @@ import { dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import type { FinishedWork } from './finished-work';
 import type { StudioStore } from './store';
-import { checkoutSize, requireFullCopy, reserveCopy } from './worktree-space';
+import { addFullCopy, checkoutSize, requireFullCopy, reserveCopy } from './worktree-space';
 import { deviceRunCount } from './device-runs';
 import { copyGitIndex } from './git-index-copy';
 import { disabledHooks, localGitEnvironment } from './worktree-inspection';
@@ -61,7 +61,7 @@ export async function withWorkCopy<T>(store: StudioStore, work: FinishedWork, jo
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), `${PREFIX}${process.pid}-`))), copy = join(home, 'copy'), packages: string[] = [];
   try {
     const release = reserveCopy(home, checkoutSize(work.root, work.head), deviceRunCount(store.db));
-    try { await git(work.root, ['-c', 'core.sparseCheckout=false', 'worktree', 'add', '--detach', '--', copy, work.head]); }
+    try { await git(work.root, [...addFullCopy, '--detach', '--', copy, work.head]); }
     finally { release(); }
     requireFullCopy(copy);
     if (work.open) {

@@ -13,7 +13,7 @@ import { memberReviewPath } from './member-integration-source';
 import { openFiles } from './open-project-files';
 import { repositoryKey } from './git-worktree';
 import { gitIn, names, standingOf } from './project-git';
-import { checkFullCopy, requireFullCopy } from './worktree-space';
+import { addFullCopy, checkFullCopy, requireFullCopy } from './worktree-space';
 import { deviceRunCount } from './device-runs';
 import { untestedResult } from './untested-result';
 import { assertProjectCanStart } from './project-pause';
@@ -452,7 +452,7 @@ async function testPrepared(store: StudioStore, cardId: string, timeoutMs: numbe
   let testId: number | null = null;
   try {
     checkFullCopy(prepared.worktreePath, prepared.item.sourceHead, root, deviceRunCount(store.db));
-    git(prepared.worktreePath, ['-c', 'core.sparseCheckout=false', 'worktree', 'add', '--detach', '--', checkout, prepared.item.sourceHead]);
+    git(prepared.worktreePath, [...addFullCopy, '--detach', '--', checkout, prepared.item.sourceHead]);
     worktreeAdded = true;
     requireFullCopy(checkout);
     const script = scriptDefinition(checkout, scriptName);

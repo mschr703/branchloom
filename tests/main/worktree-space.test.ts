@@ -15,6 +15,7 @@ import { folderExtras, saveFolderExtras } from '../../src/main/worktree-extras';
 import { checkoutPaths, checkoutSize, createCheckout, requireSpace, resources, storageNeed } from '../../src/main/worktree-space';
 import { withWorkCopy } from '../../src/main/card-test-copy';
 import { WorkflowEngine } from '../../src/main/workflows';
+import { checkoutHelpers } from './checkout-helpers';
 
 const roots: string[] = [], stores: StudioStore[] = [];
 const start = (db: string) => { const store = new StudioStore(db); stores.push(store); return store; };
@@ -164,6 +165,28 @@ describe('bounded isolated worktrees', () => {
     expect(() => reserveCardSession(store, { cardId: blocked.id, agentId: store.agents()[0]!.id })).toThrow(/eigene Arbeitskopie/);
     expect(store.latestSession(blocked.id)).toBeNull();
     expect(git(path, 'status', '--porcelain')).toBe('');
+  }, 90_000);
+
+  it('lets Git write four files at a time into every new folder, because the app waits for it', async () => {
+    const { path, store, card, save, root } = world();
+    mkdirSync(join(path, 'many'));
+    for (let i = 0; i < 120; i++) writeFileSync(join(path, 'many', i + '.txt'), i + '\n');
+    git(path, 'add', '--all'); git(path, 'commit', '-qm', 'Many files');
+    const helpers = checkoutHelpers(root), whole = card('Whole project');
+    const folder = ensureCardWorktree(store, whole.id).path;
+    expect(helpers()).toBe(4);
+    save(['many']);
+    const part = ensureCardWorktree(store, card('Chosen files').id).path;
+    expect(helpers()).toBe(4);
+    const head = git(path, 'rev-parse', 'HEAD');
+    await withWorkCopy(store, { cardId: whole.id, root: folder, head, open: false, base: head,
+      scope: 'card-worktree', mixed: false, earlier: false, files: [], fingerprint: 'synthetic' }, async copy => {
+      expect(helpers()).toBe(4);
+      for (const place of [folder, part, copy]) {
+        expect(git(place, 'status', '--porcelain')).toBe('');
+        expect(readFileSync(join(place, 'many', '119.txt'), 'utf8')).toBe('119\n');
+      }
+    });
   }, 90_000);
 
   it('reserves the entire package tree before even the first copy-on-write attempt', async () => {

@@ -13,7 +13,7 @@ import { lookAtCard, repositoryKey, reviewCardWorktree, type CardLook } from './
 import { dropLinks, linkedFolders } from './linked-folders';
 import { changesBetween, moveForward, openFiles, overlap, overlapReason } from './open-project-files';
 import { gitIn, namedBy, standingOf, type Standing } from './project-git';
-import { checkFullCopy, requireFullCopy } from './worktree-space';
+import { addFullCopy, checkFullCopy, requireFullCopy } from './worktree-space';
 import { disabledHooks } from './worktree-inspection';
 import { deviceRunCount } from './device-runs';
 import { assertProjectCanStart } from './project-pause';
@@ -219,7 +219,7 @@ function createAttempt(store: StudioStore, queued: QueuedCard, cardId: string, r
     queued.target_head, queued.target_branch, queued.repository_key, queued.card_fingerprint, new Date().toISOString());
   // The row is durable before Git writes. A crash cannot silently create a second attempt.
   withoutHooks(options => {
-    git(review.targetPath, [...options, '-c', 'core.sparseCheckout=false', 'worktree', 'add', '-b', branch, '--', path, queued.target_head]);
+    git(review.targetPath, [...options, ...addFullCopy, '-b', branch, '--', path, queued.target_head]);
     requireFullCopy(path);
     startMerge(path, queued.source_head, options);
   });
