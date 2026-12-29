@@ -25,6 +25,8 @@ import { teamPlanText } from './team-plan-language';
 
 type Props = PlanScope & {
   initialPlanId?: string;
+  initialCardId?: string;
+  onOpenWorkflowCard?: (cardId: string, planId: string) => void;
   board: CollaborativeTeamBoard; manage: boolean; disabled: boolean; offline: boolean;
   onAccessDenied: () => void; onOpenCard: (id: string) => void; reload: () => void;
   onEditing: (value: boolean) => void; onSaving: (value: boolean) => void;
@@ -160,13 +162,26 @@ function Assign({ board, detail, apply, back, linked, suggestions, handoff }: Pi
   </div>;
 }
 
-function View({ board, detail, apply, manage, onOpenCard, review }: Pick<Props, 'board' | 'manage' | 'onOpenCard'> & {
+function View({ board, detail, apply, manage, onOpenCard, initialCardId, onOpenWorkflowCard, review }:
+  Pick<Props, 'board' | 'manage' | 'onOpenCard' | 'initialCardId' | 'onOpenWorkflowCard'> & {
   detail: PlanDetail; apply: Apply; review: () => void;
 }) {
   const language = useUiLanguage();
   const t = workflowPlanLabels(language), w = workflowLabels(language), s = teamPlanText(language);
   const { tasks } = detail.plan;
-  const [selected, select] = useState(tasks[0]!.id);
+  // Match a return by the server's current card binding, never by title or old position.
+  const [selected, select] = useState(() => {
+    if (!initialCardId) return tasks[0]!.id;
+    if (detail.active && board.cards.some(card => card.id === initialCardId && card.workflowBound))
+      return tasks[detail.cards.findIndex(link => link.cardId === initialCardId)]?.id;
+  });
+  const inspector = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!initialCardId) return;
+    inspector.current?.focus({ preventScroll: true });
+    inspector.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [initialCardId]);
+  if (!selected) return <div ref={inspector} tabIndex={-1} role="status">{t('missing')}</div>;
   const index = Math.max(0, tasks.findIndex(item => item.id === selected));
   const task = tasks[index]!;
   const link = detail.cards[index];
@@ -204,6 +219,15 @@ function View({ board, detail, apply, manage, onOpenCard, review }: Pick<Props, 
     return t('step') + ' ' + pos + ' · ' + (active.role ? agentRoleName(active.role, language) : w('manualMode'));
   };
   const state = situation(task);
+  const waiting = card && card.runGate?.cardId === card.id && !card.runGate.canStart &&
+    state !== 'legacy' && state !== 'refresh' && state !== 'stale'
+    ? card.runGate.dependencies.flatMap(dep => {
+      if (dep.status !== 'blocked') return [];
+      const before = board.cards.find(item => item.id === dep.prerequisiteCardId);
+      if (!before) return [];
+      const parent = tasks[detail.cards.findIndex(item => item.cardId === before.id)];
+      return [{ before, parent }];
+    }) : [];
   const progress = link?.progress;
   const aligned = state === 'selected' || state === 'confirmed';
   const step = state === 'waiting' || state === 'confirmed' ? task.steps[link?.step ?? -1] : undefined;
@@ -223,13 +247,23 @@ function View({ board, detail, apply, manage, onOpenCard, review }: Pick<Props, 
           return situation(item) === 'confirmed' && !blocked(item) ? s('confirmed') : info;
         } : undefined} onSelect={select} />
     </div>
-    <div className="wf-plan-inspector">
+    <div className="wf-plan-inspector" ref={inspector} tabIndex={-1} role="group" aria-label={card?.title ?? task.title}>
       <strong>{card ? card.title + ' · #' + card.id.slice(0, 6) : task.title}</strong>
-      {detail.active && <small>{status(task)}</small>}
+      {detail.active && (waiting.length ? <div className="team-plan-waits">
+        <span>{t('after')} </span>
+        {waiting.map(({ before, parent }) => parent && before.workflowBound
+          ? <button type="button" className="text-button" key={before.id} onClick={() => {
+            select(parent.id);
+            inspector.current?.focus({ preventScroll: true });
+            inspector.current?.scrollIntoView?.({ block: 'nearest' });
+          }}>{before.title} <ArrowRight size={14} aria-hidden /></button>
+          : <span key={before.id}>{before.title}</span>)}
+      </div> : <small>{status(task)}</small>)}
       {card && card.title !== task.title && <small>{t('title')} · {task.title}</small>}
       {!detail.active && task.description && <p>{task.description}</p>}
       <WorkflowPlanRoute language={language} columns={board.columns} task={task} current={link && aligned ? link.step - 1 : undefined} />
-      {card && <button type="button" className="text-button" onClick={() => onOpenCard(card.id)}>
+      {card && <button type="button" className="text-button" onClick={() => detail.active && card.workflowBound && onOpenWorkflowCard
+        ? onOpenWorkflowCard(card.id, detail.id) : onOpenCard(card.id)}>
         {w('goToCard')} <ArrowUpRight size={15} /></button>}
       {manage && !detail.active && <button type="button" className="primary-button" onClick={review}>{t('review')}</button>}
       {manage && card && link && progress && available(card) && <>
@@ -266,6 +300,7 @@ export function TeamWorkflowLibrary(props: Props) {
   const [recovery, setRecovery] = useState<'conflict' | 'recovered'>();
   const [linked, setLinked] = useState<Linked>();
   const [handoff, setHandoff] = useState<TaskCardSelection>();
+  const [returnCard, setReturnCard] = useState(props.initialCardId);
   const [mode, setMode] = useState<Mode>(props.initialPlanId ? 'view' : 'list');
   const [alert, setAlert] = useState('');
   const [retry, setRetry] = useState<Change>();
@@ -480,6 +515,7 @@ export function TeamWorkflowLibrary(props: Props) {
     }
   }
   const back = () => {
+    setReturnCard(undefined);
     setHandoff(undefined); setExample(undefined);
     setConversation(undefined); setSuggestions(undefined);
     setRecovery(undefined); setCopied(false); setLinked(undefined); setAlert(''); setMode('list'); void read(null, 'list');
@@ -540,6 +576,8 @@ export function TeamWorkflowLibrary(props: Props) {
           </div>
           {!library?.supportsConfirmedSteps && !detail.active && <p role="status">{s('oldServer')}</p>}
           <View key={detail.id} board={board} detail={detail} apply={apply} manage={manage && !!library?.supportsConfirmedSteps} onOpenCard={props.onOpenCard}
+            initialCardId={props.initialPlanId === detail.id ? returnCard : undefined}
+            onOpenWorkflowCard={props.offline ? undefined : props.onOpenWorkflowCard}
             review={() => enter('review')} />
         </> : <>
           {manage ? <WorkflowPlanStart language={language} columns={columns} disabled={!library}
@@ -557,7 +595,7 @@ export function TeamWorkflowLibrary(props: Props) {
             const view = s(active ? 'open' : 'viewTemplate');
             return <div key={String(active)} className="team-plan-content">
               {active ? <strong>{t('applied')}</strong> : library?.entries.some(plan => plan.active) && <strong>{s('templates')}</strong>}
-              {entries.map(entry => <div key={entry.id} className="wf-plan-tools">
+              {entries.map(entry => <div key={entry.id} className="wf-plan-tools team-plan-row">
                 <strong>{entry.name}{active && <small> · #{entry.id.slice(0, 6)}</small>}</strong>
                 <button type="button" className="secondary-button" aria-label={view + ' · ' + entry.name}
                   onClick={() => void read(entry.id, 'view')}>{view} <ArrowUpRight size={14} /></button>

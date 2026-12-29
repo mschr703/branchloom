@@ -3,6 +3,9 @@
   padding-bottom: 0;
   margin-bottom: 10px;
 }
+.remote-team-card-detail > header .return-to-workflow {
+  display: flex; padding-inline: 0; width: fit-content; max-width: 100%; white-space: normal; text-align: left;
+}
 .remote-team-card-detail > header h3 { font-size: 20px; font-weight: 600; }
 .remote-team-card-detail :is(.remote-card-evidence button, .remote-card-part-action) {
   display: inline-flex;
@@ -79,5 +82,9 @@
 .remote-team-card-detail .team-card-presence-state[data-state="live"] { font-size: 0; gap: 0; }
 .remote-team-card-detail .team-card-presence:has(> [data-state="live"]:only-child) { position: absolute; clip-path: inset(50%); }
 @media (max-width: 650px) {
+  .remote-team-card-detail .remote-card-head-actions .icon-button { min-width: 44px; min-height: 44px; }
+  .remote-team-card-detail :is(.team-card-title-row, .team-card-planning) :is(input, button),
+  .remote-team-card-detail .remote-card-execution .team-agent-request button,
+  .remote-team-card-detail > header .return-to-workflow { min-height: 44px; }
   .remote-team-card-detail :is(.remote-card-evidence button, .remote-card-part-action, .remote-open-card-run button) { min-height: 44px; }
 }

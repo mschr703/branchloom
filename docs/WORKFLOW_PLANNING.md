@@ -70,6 +70,8 @@ Unter **Übernommene Abläufe** kannst du **Ablauf beenden …** wählen, etwa w
 
 ## Einen Ablauf im Team verwenden
 
+Wähle unter **Übernommene Abläufe** den Eintrag **Ablauf ansehen**. Bei einer wartenden Aufgabe nennt **Wartet auf** die noch offenen, sichtbaren Vorgängerkarten. Gehört eine davon zum selben Ablauf, kannst du ihren Titel wählen, um sie im Diagramm anzusehen. Über **Zur Karte** öffnest du die gemeinsame Karte. **Zurück zum Workflow** bringt dich zur selben Aufgabe, solange sie noch zu diesem Ablauf gehört. Bei ungespeicherten Eingaben kannst du auf der Karte bleiben. Die Navigation startet keinen Agenten.
+
 Ein aktueller Teamserver stellt die gemeinsamen Vorlagen im selben Bereich bereit. Mitglieder mit Lesezugriff können einen Ablauf samt Schritten und Kartenzuordnung öffnen. Die Beschreibungen der Aufgaben sehen nur Mitglieder, die im Projekt Agenten starten dürfen, genau wie bei den Karten. Projekt-Admins mit Aufgabenverwaltung und Planfreigabe können ihn bearbeiten und übernehmen. Das Team sieht die Rollen. Profile und Zugänge bleiben auf dem jeweiligen Gerät.
 
 1. Speichere die Vorlage. Ihre Texte sind für die Projektmitglieder sichtbar.

@@ -17,6 +17,8 @@ import './team-workflows.css';
 
 interface Props extends TeamReadScope {
   initialPlanId?: string;
+  initialCardId?: string;
+  onOpenWorkflowCard?: (cardId: string, planId: string) => void;
   onOpenCard: (id: string) => void;
   onOpenAgents: () => void;
   onOpenDecisions: () => void;
@@ -81,7 +83,7 @@ function Workflows(props: Props) {
   </div>;
 }
 
-function PlanEditor({ workspaceId, projectId, memberId, initialPlanId, coordinate, reorder, readsCode, rules, board, onOpenCard,
+function PlanEditor({ workspaceId, projectId, memberId, initialPlanId, initialCardId, onOpenWorkflowCard, coordinate, reorder, readsCode, rules, board, onOpenCard,
   registerLeaveGuard, onAccessDenied, revision, reload, offline }: Props & Plan & {
     offline: boolean; onAccessDenied: () => void; revision: number; reload: () => void;
   }) {
@@ -119,6 +121,7 @@ function PlanEditor({ workspaceId, projectId, memberId, initialPlanId, coordinat
     {board.supportsWorkflowPlans ? <TeamWorkflowLibrary workspaceId={workspaceId} projectId={projectId} initialPlanId={initialPlanId}
       expectedMemberId={memberId} board={board} manage={reorder} onEditing={setPlanEditing} onSaving={setSaving}
       disabled={orderEditing || agreementEditing || managerEditing || unlinking} offline={offline} reload={reload}
+      initialCardId={initialCardId} onOpenWorkflowCard={onOpenWorkflowCard}
       onOpenCard={onOpenCard} onAccessDenied={onAccessDenied} />
       : reorder && <p className="team-workspace-muted">{teamPlanText(language)('update')}</p>}
     {!planEditing && <>

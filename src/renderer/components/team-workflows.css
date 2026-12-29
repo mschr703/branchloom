@@ -22,6 +22,8 @@
 .team-workflows .workflow-plan details { margin-top: 12px; }
 @media (max-width: 640px) {
   .team-workflows .view-header h2 { width: 100%; }
+  .team-workflows .team-plan-row > strong { flex-basis: 100%; }
+  .team-workflows .team-plan-row .icon-button { margin-left: auto; min-width: 44px; }
   .team-workflows .view-header { flex-direction: row; justify-content: flex-start; }
   .team-workflows .view-header .text-button { width: auto; }
   .team-workflows .view-header .icon-button { margin-left: auto; }
@@ -30,6 +32,21 @@
 .team-plan-content { display: grid; min-width: 0; gap: 12px; margin: 0; padding: 0; border: 0; }
 .team-plan-content :is(h3, strong, p) { overflow-wrap: anywhere; }
 .team-plan-content > .wf-plan-tools > strong small { font-weight: 400; color: var(--muted); }
+.team-plan-content .wf-plan-inspector > .text-button { min-height: 36px; }
+@media (max-width: 650px) {
+  .team-plan-content .wf-plan-inspector > .text-button { min-height: 44px; }
+}
+.team-plan-content .wf-plan-inspector:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 3px; }
+.team-plan-waits { display: grid; justify-items: start; gap: 2px; min-width: 0; font-size: 13px; }
+.team-plan-waits > span:first-child { color: var(--muted); }
+.team-plan-waits .text-button {
+  max-width: 100%; min-height: 36px; padding-inline: 0;
+  white-space: normal; text-align: left; overflow-wrap: anywhere;
+}
+.team-plan-waits .text-button svg { flex: none; }
+@media (max-width: 650px) {
+  .team-plan-waits .text-button { min-height: 44px; }
+}
 .team-plan-content .wf-plan-inspector [aria-current="step"] { font-weight: 600; }
 
 .team-plan-assign h3 { margin: 0; overflow-wrap: anywhere; scroll-margin-block: 16px; }

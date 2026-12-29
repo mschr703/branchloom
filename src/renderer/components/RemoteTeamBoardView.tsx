@@ -185,6 +185,7 @@ interface RemoteTeamBoardProps {
   talk?: (cardId: string, active: boolean, openChat?: (cardId: string | null, draft?: string) => void | false) => ReactNode;
   onOpenBrowser?: () => void;
   onOpenHistory?: (cardId: string) => void;
+  onReturnToWorkflow?: (cardId: string) => void;
   onOpenDesignProofs?: (cardId: string, memberId: string) => void;
   onTeam: (nodeId?: string) => void; onOpenWhiteboard?: () => void;
   focusCardId?: string; focusToken?: number; /** Leads to the start of an agent on that card. */ focusStart?: boolean;
@@ -236,7 +237,7 @@ function RemoteProjectBoard(props: RemoteTeamBoardProps) {
 }
 
 function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expectedMemberId: pinnedReader, projectName, onTeam, onOpenChat, talk, onOpenBrowser, onOpenHistory, onOpenWhiteboard, teamPresence, onRefused, onOpenAgents, onOpenProjectSettings,
-  focusCardId, focusToken, focusStart, onSourceCard, prompts, onStarterPack, teamReviewFocus, initialCardId, restart, registerLeaveGuard, onOpenDesignProofs }: RemoteTeamBoardProps & {
+  focusCardId, focusToken, focusStart, onReturnToWorkflow, onSourceCard, prompts, onStarterPack, teamReviewFocus, initialCardId, restart, registerLeaveGuard, onOpenDesignProofs }: RemoteTeamBoardProps & {
     initialCardId?: string; restart: (cardId?: string) => void;
   }) {
   const t = boardLabels(language), detailText = cardDetailLabels(language);
@@ -308,6 +309,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
   const [notice, setNotice] = useState('');
   const [reloadToken, setReloadToken] = useState(0);
 
+  const [workflowCard, setWorkflowCard] = useState<string>();
   const focusedCard = useRef(initialCardId);
   const sessionMember = useRef<string | null>(pinnedReader ?? null);
   const boardRead = useRef(0);
@@ -321,6 +323,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
   const [focusNotice, setFocusNotice] = useState('');
   const selectCard = useCallback((id: string | null) => {
     onSourceCard?.(id);
+    setWorkflowCard(undefined);
     focusedCard.current = id ?? undefined;
     setSelectedId(id); setProposalFocusCardId(null); setReviewFocus(null); setChosenPart(undefined);
     setFocusNotice(''); setNotice('');
@@ -330,6 +333,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
     const target = teamReviewFocus?.cardId ?? focusCardId;
     if (!target) return;
     selectCard(target);
+    if (focusCardId && !teamReviewFocus && onReturnToWorkflow) setWorkflowCard(focusCardId);
     if (teamReviewFocus) setReviewFocus(teamReviewFocus);
     else setRunJump(focusStart ? { card: target, start: true } : null);
   }, [focusToken, focusCardId, teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.token, selectCard]);
@@ -1192,7 +1196,11 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
       onMouseDown={(event) => { if (event.target === event.currentTarget) closeDetails(); }}>
       {preview.pane}
       <aside className="remote-team-card-detail">
-      <header><div><small>{t('sharedId')}{teamCardNumbers(board.cards).get(selected.id)?.slice(1)}{!matching.includes(selected) && t('outside')} · {board.columns.find(column => column.id === selected.columnId)?.name}
+      <header><div>
+        {onReturnToWorkflow && workflowCard === selected.id && selected.workflowBound && !offline &&
+          ownMemberId && pinnedReader === ownMemberId && <button type="button" className="text-button return-to-workflow"
+            onClick={() => onReturnToWorkflow(selected.id)}>{detailText('backToWorkflow')}</button>}
+        <small>{t('sharedId')}{teamCardNumbers(board.cards).get(selected.id)?.slice(1)}{!matching.includes(selected) && t('outside')} · {board.columns.find(column => column.id === selected.columnId)?.name}
         {selected.assigneeMemberId && memberNames[selected.assigneeMemberId] && <> · <bdi>{memberNames[selected.assigneeMemberId]}</bdi></>}</small><h3 ref={detailTitle} tabIndex={-1}>{shownText(language, selected.title)}</h3>
         <div className="remote-card-headline">{preview.tools}
           <OpenCardPeople language={language} people={presence.get(selected.id)} members={members} /></div>
