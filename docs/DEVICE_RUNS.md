@@ -59,8 +59,9 @@ Ein interaktiver Lauf mit Claude Code wartet selbst. Ab Version 2.1.234 macht Cl
 
 Ein Schritt mit Codex oder Claude Code in einem Workflow oder in der Warteschlange geht genauso weiter: im selben Gespräch und mit demselben kurzen Satz. Der Workflow pausiert bis dahin und zeigt die Uhrzeit. Die Karte bleibt in der Warteschlange und gibt ihren Platz so lange ab. Neue Karten mit demselben Anbieter beginnen erst nach dem Limit, andere laufen weiter. Warten nur noch Karten am Limit, hält die Warteschlange mit ihnen an und geht danach mit ihnen weiter. Eine geplante Fortsetzung gilt nicht als Fehler und steht nicht unter Entscheidungen.
 
+- Eine [Arbeitsrunde](WORKFLOW_PLANNING.md#lokale-arbeitsrunde-starten) wartet nicht. Sie endet am Limit und geht danach nicht von selbst weiter.
 - Damit ein Schritt weitergehen kann, behält das Programm sein Gespräch auf diesem Computer. Ist das automatische Fortsetzen ausgeschaltet, setzt Branchloom keines davon fort, und Codex speichert für neue Schritte keines.
-- Claude Code nennt Limit und Uhrzeit am Ende seines Laufs. Branchloom merkt sich dazu die Kennung des Gesprächs und ruft danach `claude --resume <ID> -p` mit denselben Rechten, demselben Modell und derselben Denkstufe auf. Das geht nur, wenn das Profil nicht selbst über das Gespräch oder das Ausgabeformat bestimmt, zum Beispiel mit `--no-session-persistence`, `--session-id`, `--continue` oder `--output-format text`.
+- Claude Code nennt Limit und Uhrzeit am Ende seines Laufs. Branchloom merkt sich dazu die Kennung des Gesprächs und ruft danach `claude --resume <ID> -p` mit denselben Rechten, demselben Modell und derselben Denkstufe auf. Das geht nicht mit `--no-session-persistence` oder `--output-format text` im Profil. Gibt das Profil selbst ein Gespräch vor, zum Beispiel mit `--session-id` oder `--continue`, startet der Schritt gar nicht, und Branchloom nennt die Option, die du entfernen musst.
 - Hat sich die Beschreibung geändert und du setzt den Schritt fort, bekommt dasselbe Gespräch den neuen Auftrag vollständig. Hat sich der Arbeitsordner geändert, beginnt ein neues Gespräch.
 - Endet die Warteschlange vor dem Ende des Limits oder sollte sie ihren Agenten zur Endzeit stoppen, fragt Branchloom. Hast du den Ablauf oder die Warteschlange inzwischen selbst angehalten, bleibt es dabei.
 - Nach **Nicht fortsetzen** beginnt **Schritt erneut starten** ein neues Gespräch mit dem ganzen Auftrag.
@@ -68,7 +69,7 @@ Ein Schritt mit Codex oder Claude Code in einem Workflow oder in der Warteschlan
 
 ### Was noch nicht von selbst weitergeht
 
-Branchloom liest Limit und Uhrzeit nur aus der lokalen Codex-Aufzeichnung dieses Laufs oder aus der Ausgabe von Claude Code und fragt kein Konto ab. Ein interaktiver Codex-Lauf muss dafür mindestens zehn Sekunden still sein, und sein Gespräch muss wie bei der Pause eindeutig feststehen. Andere Agenten, Karten mit Team-Absprache, unabhängige Reviews, Nacharbeitsrunden und einzelne Läufe aus einem Gespräch setzt Branchloom nach einem Limit nicht von selbst fort. Für sie gilt weiter, was die CLI meldet.
+Branchloom liest Limit und Uhrzeit nur aus der lokalen Codex-Aufzeichnung dieses Laufs oder aus der Ausgabe von Claude Code und fragt kein Konto ab. Ein interaktiver Codex-Lauf muss dafür mindestens zehn Sekunden still sein, und sein Gespräch muss wie bei der Pause eindeutig feststehen. Andere Agenten, Karten mit Team-Absprache, unabhängige Reviews, Nacharbeitsrunden, Schritte einer Arbeitsrunde und einzelne Läufe aus einem Gespräch setzt Branchloom nach einem Limit nicht von selbst fort. Für sie gilt weiter, was die CLI meldet.
 
 ## Übrig nach dem Lauf
 
