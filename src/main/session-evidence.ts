@@ -80,7 +80,8 @@ function indexState(output: string): 'regular' | 'sparse' | 'unknown' {
     const end = output.indexOf('\0', start);
     if (end <= start + 2) return 'unknown';
     if (output.startsWith('S ', start)) sparse = true;
-    else if (!output.startsWith('H ', start)) return 'unknown';
+    // A conflict keeps its entries as M until somebody stages the solution. Git status always names such a file.
+    else if (!output.startsWith('H ', start) && !output.startsWith('M ', start)) return 'unknown';
     start = end + 1;
   }
   return sparse ? 'sparse' : 'regular';
