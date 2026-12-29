@@ -80,6 +80,36 @@ it('records only bounded Git paths from the exact checkout after a real local CL
   }
 }, 20_000);
 
+it('keeps a file observation but no clean-start proof when the initial index was unknown', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-uncertain-index-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  try {
+    const { id: projectId } = store.createProject({ name: 'Synthetic', path: root });
+    const task = store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title: 'After a slow start' });
+    const agent = store.agents()[0]!, head = 'a'.repeat(40);
+    const { id: sessionId } = store.createSession({ cardId: task.id, agentId: agent.id, worktreePath: root });
+    recordSessionLaunch(store, { sessionId, agentName: agent.name, agentKind: agent.kind, mode: 'one-shot',
+      configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: ['card-text'],
+      promptDelivery: 'argv', git: { scope: 'card-worktree', head, dirty: null, checkedAt: new Date().toISOString() } });
+    const command = vi.fn(async (_cwd: string, [name, flag]: string[]) => {
+      if (name === 'rev-parse') return head;
+      if (name === 'cat-file') return 'commit';
+      if (name === 'ls-files') return flag === '--cached' ? 'H item.txt\0' : '';
+      if (name === 'status') return ' M item.txt';
+      if (name === 'diff' && flag === '--name-only') return 'item.txt\0';
+      return null;
+    });
+    expect(await recordSessionGitResult(store, sessionId, root, { command })).toBe(true);
+    expect(sessionRunEvidence(store, { projectId, sessionId }).gitResult)
+      .toMatchObject({ files: ['item.txt'], preexistingChanges: null, git: { dirty: true, head } });
+    expect(store.db.prepare('SELECT 1 FROM session_run_git_result WHERE session_id=? AND preexisting_changes=0').get(sessionId)).toBeUndefined();
+    expect(store.db.prepare('SELECT 1 FROM session_run_save_proofs WHERE session_id=?').get(sessionId)).toBeUndefined();
+    command.mockClear();
+    expect(await recordSessionGitResult(store, sessionId, root, { command })).toBe(false);
+    expect(command).not.toHaveBeenCalled();
+  } finally { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
+});
+
 it('rejects a checkout that advances while collecting result paths and keeps independent reads concurrent', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-run-git-move-'));
   const store = new StudioStore(join(root, 'studio.sqlite'));

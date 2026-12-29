@@ -71,15 +71,19 @@ const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 const indexArgs = ['ls-files', '--cached', '-v', '-z', '--full-name', '--', ':/'];
 const INDEX_BYTES = 8 * 1024 * 1024;
 
-// Status and diff can silently omit edits to skip-worktree or assume-unchanged files.
-// Only ordinary tracked entries ("H path") support a clean-worktree receipt.
-function observableIndex(output: string): boolean {
+// Outside a sparse checkout a skip-worktree entry can hide a manual edit.
+const sparseConfig = ['config', '--type=bool', '--get', 'core.sparseCheckout'];
+function indexState(output: string): 'regular' | 'sparse' | 'unknown' {
+  if (output.includes('\uFFFD')) return 'unknown';
+  let sparse = false;
   for (let start = 0; start < output.length;) {
     const end = output.indexOf('\0', start);
-    if (!output.startsWith('H ', start) || end <= start + 2) return false;
+    if (end <= start + 2) return 'unknown';
+    if (output.startsWith('S ', start)) sparse = true;
+    else if (!output.startsWith('H ', start)) return 'unknown';
     start = end + 1;
   }
-  return !output.includes('\uFFFD');
+  return sparse ? 'sparse' : 'regular';
 }
 
 /** Bound the complete launch check, including the second HEAD read, to one deadline. */
@@ -104,10 +108,17 @@ export function captureRunGit(cwd: string, scope: RunGitPoint['scope']): RunGitP
     const revisions = rows.filter(line => line.startsWith('# branch.oid '));
     const head = revisions[0]?.slice('# branch.oid '.length);
     if (revisions.length !== 1 || !head || !oid.test(head)) return unknown;
-    const dirty = rows.some(line => !line.startsWith('# ')) ? true
-      : observableIndex(read(indexArgs, INDEX_BYTES)) ? false : null;
-    if (read(['rev-parse', '--verify', 'HEAD']).trim() !== head) return unknown;
-    return { scope, head, dirty, checkedAt };
+    // The branch line is still an observed baseline if a slow or incomplete
+    // index check cannot establish a clean launch. It must not authorize adoption.
+    try {
+      let dirty: boolean | null = rows.some(line => !line.startsWith('# '));
+      if (!dirty) {
+        const index = indexState(read(indexArgs, INDEX_BYTES));
+        if (index === 'unknown' || (index === 'sparse' && read(sparseConfig).trim() !== 'true')) dirty = null;
+      }
+      if (read(['rev-parse', '--verify', 'HEAD']).trim() !== head) return unknown;
+      return { scope, head, dirty, checkedAt };
+    } catch { return { ...unknown, head }; }
   } catch { return unknown; }
 }
 
@@ -134,9 +145,10 @@ async function gitResultCommand(cwd: string, args: string[], signal: AbortSignal
 export async function recordSessionGitResult(store: StudioStore, sessionId: string, cwd: string,
   options: { deadlineMs?: number; command?: GitResultCommand } = {}): Promise<boolean> {
   const session = store.session(sessionId);
-  const launch = store.db.prepare('SELECT git_scope, git_head, git_dirty FROM session_run_evidence WHERE session_id = ?')
+  const launch = store.db.prepare(`SELECT git_scope, git_head, git_dirty FROM session_run_evidence e WHERE e.session_id = ?
+    AND NOT EXISTS (SELECT 1 FROM session_run_git_result g WHERE g.session_id=e.session_id)`)
     .get(sessionId) as Pick<LaunchRow, 'git_scope' | 'git_head' | 'git_dirty'> | undefined;
-  if (!launch?.git_head || launch.git_dirty === null) return false;
+  if (!launch?.git_head) return false;
   const expected = session.worktreePath ?? store.project(session.projectId).path;
   const samePath = process.platform === 'win32' ? resolve(cwd).toLowerCase() === resolve(expected).toLowerCase() : resolve(cwd) === resolve(expected);
   if (!samePath || launch.git_scope !== (session.worktreePath ? 'card-worktree' : 'project')) return false;
@@ -174,7 +186,9 @@ export async function recordSessionGitResult(store: StudioStore, sessionId: stri
     run(['ls-files', '--others', '--exclude-standard', '-z', '--']),
     run(indexArgs),
   ]);
-  if (status === null || trackedPaths === null || untrackedPaths === null || index === null || !observableIndex(index)) return false;
+  if (status === null || trackedPaths === null || untrackedPaths === null || index === null) return false;
+  const state = indexState(index);
+  if (state === 'unknown' || (state === 'sparse' && (await run(sparseConfig))?.trim() !== 'true')) return false;
   if ((await run(['rev-parse', '--verify', 'HEAD']))?.trim() !== head || signal.aborted) return false;
   const dirty = Boolean(status.trim());
   if (!dirty && (untrackedPaths || (head === launch.git_head && trackedPaths))) return false;
@@ -187,10 +201,12 @@ export async function recordSessionGitResult(store: StudioStore, sessionId: stri
     dirty && launch.git_scope === 'card-worktree' && launch.git_dirty === 0 && head === launch.git_head
       ? readSaveProof(store.db, sessionId, cwd, head, paths, signal).catch(() => undefined) : undefined,
   ]);
+  // Existing aggregate queries only accept 0 as a verified clean start. Keep
+  // an unknown baseline mixed there and recover the distinction from the launch.
   const saved = store.db.prepare(`INSERT OR IGNORE INTO session_run_git_result
     (session_id, git_scope, git_head, git_dirty, git_checked_at, files_json, file_count, truncated, preexisting_changes)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(sessionId, point.scope, point.head, Number(point.dirty),
-    point.checkedAt, JSON.stringify(paths.slice(0, 8)), paths.length, Number(paths.length > 8), Number(launch.git_dirty === 1));
+    point.checkedAt, JSON.stringify(paths.slice(0, 8)), paths.length, Number(paths.length > 8), Number(launch.git_dirty !== 0));
   if (saved.changes && launch.git_scope === 'card-worktree' && launch.git_dirty === 0) {
     try { recordLocalManagerResult(store.db, sessionId, cwd, paths); }
     catch { /* Missing manager evidence keeps the agreement pending. Keep the Git receipt. */ }
@@ -286,7 +302,7 @@ export function sessionRunEvidence(store: StudioStore, input: { projectId: strin
       git: { scope: gitResultRow.git_scope, head: gitResultRow.git_head,
         dirty: gitResultRow.git_dirty === 1, checkedAt: gitResultRow.git_checked_at },
       files: JSON.parse(gitResultRow.files_json) as string[], fileCount: gitResultRow.file_count,
-      truncated: gitResultRow.truncated === 1, preexistingChanges: gitResultRow.preexisting_changes === 1,
+      truncated: gitResultRow.truncated === 1, preexistingChanges: row?.git_dirty === null ? null : gitResultRow.preexisting_changes === 1,
     } satisfies RunGitResult : null,
     linkedQa: qa.map((item) => ({ reportId: item.report_id, linkedAt: item.linked_at, status: item.status,
       startedAt: item.started_at, endedAt: item.ended_at, requestedUrl: item.requested_url,

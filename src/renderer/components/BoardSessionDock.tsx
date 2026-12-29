@@ -215,7 +215,7 @@ export function BoardSessionDock({ language = 'de', snapshot, onOpenSession, mem
                 : t('observedFiles', boardCount(language, 'paths', gitResult.fileCount), t(gitResult.git.scope === 'card-worktree' ? 'cardTree' : 'checkout'))}</p>
               {gitResult.files.length ? <ul>{gitResult.files.map((file) => <li key={file}><code title={file}>{file}</code></li>)}</ul> : null}
               {gitResult.truncated ? <small>{t('morePaths')}</small> : null}
-              <small>{t('asOf')} <time dateTime={gitResult.git.checkedAt}>{new Date(gitResult.git.checkedAt).toLocaleString(languageLocale(language))}</time>. {gitResult.preexistingChanges ? t('preexisting') : ''}{t('snapshotHint')}</small>
+              <small>{t('asOf')} <time dateTime={gitResult.git.checkedAt}>{new Date(gitResult.git.checkedAt).toLocaleString(languageLocale(language))}</time>. {gitResult.preexistingChanges === null ? t('initialStateUnknown') + ' ' : gitResult.preexistingChanges ? t('preexisting') : ''}{t('snapshotHint')}</small>
               {selectedCard ? <button type="button" onClick={() => onOpenSession(selectedCard.id, selected.id)}>{t('openDiff')}</button> : null}
             </div> : null}
             {fetchedRunEvidence?.value?.linkedQa.length ? <div className="board-session-linked-qa">

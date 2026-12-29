@@ -152,6 +152,14 @@ describe('what a card really changed', () => {
     expect(work).toMatchObject({ mixed: false, open: false });
   });
 
+  it('keeps the file list mixed if the starting revision is known but its index is not', async () => {
+    const id = await run(cardId, repo, () => put(repo, 'extra.css', lines(4)));
+    store.db.prepare('UPDATE session_run_evidence SET git_dirty=NULL WHERE session_id=?').run(id);
+    const work = await read();
+    expect(work).toMatchObject({ mixed: true, open: true });
+    expect(short(work)).toEqual([['extra.css', 'added', 4, 0]]);
+  }, 45_000);
+
   it('says when foreign changes cannot be told apart', async () => {
     put(repo, 'page.css', lines(20));
     await run(cardId, repo, () => put(repo, 'mine.css', lines(2)));

@@ -6,6 +6,7 @@ import { limitNext } from './components/UsageLimit';
 import { standstillLine, standstillName } from './components/standstill-language';
 import { usageLimitCopy } from './components/usage-limit-language';
 import type { LanguagePreference } from './language';
+import { boardLabels } from './board-language';
 
 const copy = {
   de: {
@@ -94,7 +95,7 @@ function linkedChecks(rows: RunLinkedQa[], startedAt: string, t: Copy) {
   return { checks: checks.join(' · '), qaReportId: selected.reportId, qaReportIds, checkFailed: selected.status !== 'passed' };
 }
 
-function gitObservation(session: Session, receipt: SessionRunEvidence | undefined, t: Copy) {
+function gitObservation(session: Session, receipt: SessionRunEvidence | undefined, t: Copy, language: LanguagePreference) {
   const start = receipt?.launch?.git, result = receipt?.gitResult;
   const hash = /^(?!0+$)(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
   if (!session.endedAt || !start?.head || !result?.git.head || start.scope !== result.git.scope
@@ -104,7 +105,8 @@ function gitObservation(session: Session, receipt: SessionRunEvidence | undefine
     || !(Date.parse(result.git.checkedAt) >= Date.parse(session.endedAt))) return;
   // The snapshot includes pre-existing differences and cannot identify the author of a commit.
   const notes = [t.files + ' ' + result.fileCount];
-  if (result.preexistingChanges || start.dirty) notes.push(t.before);
+  if (start.dirty === null || result.preexistingChanges === null) notes.push(boardLabels(language)('initialStateUnknown'));
+  else if (result.preexistingChanges || start.dirty) notes.push(t.before);
   if (result.git.dirty) notes.push(t.dirty);
   return { commit: result.git.head, notes };
 }
@@ -143,7 +145,7 @@ export function agentRunReports(snapshot: ProjectSnapshot, language: LanguagePre
     const receipt = saved?.cardId === cardId ? saved : undefined;
     const launch = receipt?.launch;
     const end = !running && endedAt && Date.parse(endedAt) >= Date.parse(startedAt) ? endedAt : undefined;
-    const git = end ? gitObservation(session, receipt, t) : undefined;
+    const git = end ? gitObservation(session, receipt, t, language) : undefined;
     const report = end && state === 'exited' && exitCode === 0 && launch?.mode === 'one-shot' && ['codex', 'claude'].includes(launch.agentKind)
       ? finalReport(receipt?.finalMessage, t) : undefined;
     const notes = git?.notes ?? [];

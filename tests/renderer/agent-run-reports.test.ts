@@ -62,6 +62,15 @@ it('keeps saved answers separate from observed Git and linked QA, even for an al
   expect(JSON.stringify(entry)).not.toContain('DO-NOT-SHOW');
 });
 
+it('labels uncertain prior work without claiming the user changed a file', () => {
+  const [entry] = agentRunReports(snapshot, 'de', [{ ...receipt,
+    launch: { ...receipt.launch!, git: { ...receipt.launch!.git, dirty: null } },
+    gitResult: { git: { scope: 'project', head: 'a'.repeat(40), dirty: true, checkedAt: endedAt },
+      files: ['DO-NOT-SHOW'], fileCount: 1, truncated: false, preexistingChanges: null } }]);
+  expect(entry?.detail).toContain('Änderungen vor dem Start sind unbekannt.');
+  expect(entry?.detail).not.toContain('Änderungen schon vor dem Start');
+});
+
 it('preserves every valid QA identity in stable order while the original error remains actionable', () => {
   const project = (linkedQa: RunLinkedQa[]) => agentRunReports(snapshot, 'en', [{ ...receipt, linkedQa }])[0]!;
   const pass: RunLinkedQa = { ...qa, reportId: 'another', status: 'passed', endedAt };

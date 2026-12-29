@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SessionRunner } from '../../src/main/cli';
+import { captureRunGit, recordSessionGitResult, recordSessionLaunch, sessionRunEvidence } from '../../src/main/session-evidence';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { projectRunCapacity, reserveCardSession, setProjectRunCapacity } from '../../src/main/parallel-runs';
 import { removeFolder } from '../../src/main/remove-folder';
@@ -51,6 +52,29 @@ function world() {
 const selected = ['src', 'shared/rules.ts', 'package.json'];
 
 describe('bounded isolated worktrees', () => {
+  it('records selected changes without counting excluded assets as deletions or ignoring a restored asset', async () => {
+    const { path, head, projectId, store, card, root } = world();
+    const folder = join(root, 'menu-only');
+    createCheckout({ root: path, path: folder, branch: 'selected', commit: head, selected: ['src'], running: 0 });
+    expect(existsSync(join(folder, 'menu.rbxl'))).toBe(false);
+    expect(git(folder, 'ls-files', '-v', '--', 'menu.rbxl')).toBe('S menu.rbxl');
+    const before = captureRunGit(folder, 'card-worktree');
+    expect(before).toMatchObject({ head, dirty: false });
+    const agent = store.agents()[0]!;
+    const session = store.createSession({ cardId: card('Build menu').id, agentId: agent.id, worktreePath: folder });
+    recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind,
+      mode: 'one-shot', configuredModel: null, configuredEffort: null, profileArgumentCount: 0,
+      sources: ['card-text'], promptDelivery: 'argv', git: before });
+    writeFileSync(join(folder, 'src', 'menu.ts'), 'export const menu = "Play";\n');
+    expect(await recordSessionGitResult(store, session.id, folder)).toBe(true);
+    expect(sessionRunEvidence(store, { projectId, sessionId: session.id }).gitResult)
+      .toMatchObject({ files: ['src/menu.ts'], fileCount: 1, preexistingChanges: false, git: { dirty: true, head } });
+    git(folder, 'restore', '--', 'src/menu.ts');
+    writeFileSync(join(folder, 'menu.rbxl'), 'a local edit\n');
+    expect(captureRunGit(folder, 'card-worktree').dirty).not.toBe(false);
+    expect(readFileSync(join(folder, 'menu.rbxl'), 'utf8')).toBe('a local edit\n');
+  }, 90_000);
+
   it('runs five real isolated processes, keeps the full snapshot for tests and preserves unfinished work across a restart', async () => {
     const { path, db, head, projectId, store, card, save } = world();
     const view = save(selected);
