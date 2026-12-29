@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TeamCalendarView, localTimeInstants } from '../../src/renderer/components/TeamCalendarView';
 import { ProjectCalendarView } from '../../src/renderer/components/ProjectCalendarView';
+import { localDateKey } from '../../src/renderer/calendar-model';
 import { loadTeamReminderState, newTeamEventChanges } from '../../src/renderer/team-calendar-reminders';
 import type { TeamCalendarEvent, TeamCalendarSnapshot } from '../../src/shared/team-calendar';
 import type { ProjectSnapshot } from '../../src/shared/types';
@@ -27,8 +28,11 @@ const snapshot: TeamCalendarSnapshot = { projectId, observedAt: new Date().toISO
 let mount: HTMLDivElement | null = null;
 let root: ReturnType<typeof createRoot> | null = null;
 const originalTimeZone = process.env.TZ;
+/** A new appointment starts with the next full hour, so late in the evening it ends on the next day. */
+const setClock = (hour: number, minute = 0) => vi.useFakeTimers({ toFake: ['Date'], now: new Date().setHours(hour, minute, 0, 0) });
 afterEach(async () => {
   await act(async () => { root?.unmount(); });
+  vi.useRealTimers();
   mount?.remove(); mount = null; root = null;
   Reflect.deleteProperty(window, 'studio');
   window.localStorage.clear();
@@ -495,7 +499,20 @@ it('prefills the chosen day, identifies the signed-in account and saves only exp
   }));
 });
 
+it('proposes the last half hour of today late in the evening', async () => {
+  setClock(23, 10);
+  setup(true);
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
+    canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
+  await act(async () => { mount!.querySelector<HTMLButtonElement>('.team-calendar-today')!.click(); });
+  await openForm();
+  const today = new Date(), tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  expect([...mount!.querySelectorAll<HTMLInputElement>('.team-calendar-time input')].map(field => field.value))
+    .toEqual([localDateKey(today), '23:30', localDateKey(tomorrow), '00:00']);
+});
+
 it('replaces an untouched day with today but keeps dates and times once the user edits them', async () => {
+  setClock(12);
   setup(true);
   await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
@@ -724,6 +741,7 @@ it('explains an invalid participant without discarding the unsent event form', a
 });
 
 it('names the limits for length and people before it sends anything', async () => {
+  setClock(12);
   const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [] });
   const members = Array.from({ length: 21 }, (_, index) => ({ id: `member-${index}`, displayName: `Member ${index}`, role: 'editor' as const,
     roleRevision: 1, projectAccess: 'edit' as const, canEditDraft: true, canManageTask: false, canStartAgent: false }));
