@@ -126,6 +126,33 @@ describe('saving the open work of a card', () => {
     expect(git(repo, 'config', '--local', 'core.longpaths')).toBe('false');
   }, 120_000);
 
+  it.runIf(process.platform === 'win32')('accepts a former file replaced with a directory on a card', async () => {
+    const { path } = await run(cardId, {});
+    unlinkSync(join(path, 'page.css'));
+    put(path, 'page.css/main.css', 'layout\n');
+    const before = seen();
+    expect(saveCardWork(store, { cardId, fingerprint: before })).toMatchObject({ saved: true });
+    expect(git(path, 'show', 'HEAD:page.css/main.css')).toBe('layout');
+  }, 60_000);
+
+  it.runIf(process.platform === 'win32')('accepts a case-only rename in the same card worktree', async () => {
+    const { path } = await run(cardId, {});
+    git(path, 'mv', 'page.css', 'Page.css');
+    expect(saveCardWork(store, { cardId, fingerprint: seen() })).toMatchObject({ saved: true });
+    const files = git(path, 'ls-tree', '--name-only', 'HEAD').split('\n');
+    expect(files).toContain('Page.css');
+    expect(files).not.toContain('page.css');
+    expect(git(path, 'show', 'HEAD:Page.css')).toBe('one\ntwo');
+  }, 60_000);
+
+  it.runIf(process.platform === 'win32')('accepts an explicitly untracked and ignored file and keeps its working copy', async () => {
+    const { path } = await run(cardId, { '.gitignore': 'node_modules/\npage.css\n' });
+    git(path, 'rm', '--cached', '--', 'page.css');
+    expect(saveCardWork(store, { cardId, fingerprint: seen() })).toMatchObject({ saved: true });
+    expect(git(path, 'ls-tree', '--name-only', 'HEAD').split('\n')).not.toContain('page.css');
+    expect(readFileSync(join(path, 'page.css'), 'utf8')).toBe('one\ntwo\n');
+  }, 60_000);
+
   it('only accepts genuine staged deletions, including names with spaces', () => {
     put(repo, ' station.txt', 'kept');
     expect(() => checkStagedPaths(repo, 'D\0 station.txt\0')).toThrow('Löschung');
