@@ -3360,20 +3360,33 @@ export class TeamRemoteClient {
     }
   }
 
-  /** The own membership ends for the whole team. The gateway of a hosted team answers "denied" as soon as it is over, so that counts as done if the account is refused as well. */
-  async leaveTeam(input: { workspaceId: string; expectedMemberId: string }): Promise<void> {
-    if (![input.workspaceId, input.expectedMemberId].every(id => UUID.test(id))) throw new Error('Invalid team member.');
+  /** Never replay a leave request. A gateway may refuse the very reply that ended membership.
+   * Check uncertain outcomes only with the original session, including for a new login by the same member. */
+  async leaveTeam(input: { workspaceId: string; expectedMemberId: string }, options?: { removeLocal: true }): Promise<void> {
+    const { workspaceId, expectedMemberId } = input;
+    if (![workspaceId, expectedMemberId].every(id => typeof id === 'string' && UUID.test(id))) throw new Error('Invalid team member.');
+    const connection = await this.connections.get(workspaceId);
+    if (!connection) throw new TeamRemoteAccessDeniedError(401);
+    if (connection.memberId !== expectedMemberId) throw new TeamRemoteAccessDeniedError(403);
+    const session = { memberId: expectedMemberId, fingerprint: sessionFingerprint(connection) };
+    const { credential } = connection;
     try {
-      const value = record(await this.projectRead(input, `/v1/workspace/members/${input.expectedMemberId}/revoke`, {}));
+      const value = record(await this.authenticated(workspaceId, `/v1/workspace/members/${expectedMemberId}/revoke`,
+        {}, MAX_RESPONSE, expectedMemberId, 15_000, session));
       if (value?.revoked !== true) throw new Error('Coordinator did not confirm member revocation.');
     } catch (reason) {
-      if (!(reason instanceof TeamRemoteAccessDeniedError)) throw reason;
-      const still = await this.workspace(input.workspaceId).then(() => true, (error: unknown) => {
+      // A transport failure or an expired login cannot confirm a departure.
+      if (!(reason instanceof TeamRemoteAccessDeniedError) || reason.status !== 403) throw reason;
+      const still = await this.workspace(workspaceId, session).then(() => true, (error: unknown) => {
         if (error instanceof Error && error.message === 'Team access was revoked or is unavailable.') return false;
         throw error;
       });
       if (still) throw reason;
+    } finally {
+      await this.checkoutSession(workspaceId, session);
     }
+    // The store compares the credential inside the same serialized operation that removes it.
+    if (options?.removeLocal) await this.connections.remove(workspaceId, credential);
   }
 
   async projectProfile(input: ProjectProfileInput) {
@@ -4129,7 +4142,7 @@ export class TeamRemoteClient {
             ? { 'X-Branchloom-Invite': 'compact-v1' } : {}),
           ...(body ? { 'Content-Type': 'application/json' } : {}) },
         body: body ? this.namedState(workspaceId, body) : undefined, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
-      }, expectedSession && path.endsWith('/prompt-templates') ? async () => {
+      }, expectedSession && (path.endsWith('/prompt-templates') || path === `/v1/workspace/members/${expectedMemberId}/revoke`) ? async () => {
         await this.checkoutSession(workspaceId, expectedSession);
         if (current && !current()) throw new TeamRemoteAccessDeniedError(403);
       } : undefined);

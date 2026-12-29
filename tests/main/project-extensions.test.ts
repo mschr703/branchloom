@@ -8,7 +8,7 @@ import { DeviceExtensions } from '../../src/main/extensions';
 import { ProjectExtensions } from '../../src/main/project-extensions';
 import { SkillService } from '../../src/main/skill-service';
 import { StudioStore } from '../../src/main/store';
-import type { TeamConnectionStore } from '../../src/main/team-connection-store';
+import { TeamConnectionStore } from '../../src/main/team-connection-store';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { claimTeamMemberRun, reserveTeamMemberRun } from '../../src/main/team-workspace';
@@ -259,4 +259,76 @@ it('believes a refusal only when the account is really out', async () => {
   });
   await expect(leaves.leaveTeam(f.scope(f.developer))).resolves.toBeUndefined();
   await expect(f.client(f.developer).workspace(f.workspaceId)).rejects.toThrow('Team access was revoked');
+});
+
+/** A fresh login may keep both the workspace and the member ID. Use the actual serialized store. */
+async function leaveDevice() {
+  const root = mkdtempSync(join(tmpdir(), 'leave-team-'));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  const connections = new TeamConnectionStore(root, {
+    isAsyncEncryptionAvailable: async () => true,
+    encryptStringAsync: async value => Buffer.from(value),
+    decryptStringAsync: async value => ({ result: value.toString(), shouldReEncrypt: false }),
+  });
+  const workspaceId = randomUUID(), memberId = randomUUID(), coordinatorUrl = 'https://team.example.invalid/cloud';
+  const original = { workspaceId, memberId, coordinatorUrl, displayName: 'Member', role: 'developer' as const, credential: 'a'.repeat(43) };
+  await connections.save(original);
+  const rotate = () => connections.save({ ...original, credential: 'b'.repeat(43) });
+  const calls: string[] = [];
+  const leave = (reply: (post: boolean) => Promise<Response>) => {
+    const client = new TeamRemoteClient(connections, {} as TeamJoinAttemptStore, async (url, init) => {
+      const post = init?.method === 'POST';
+      const endpoint = coordinatorUrl + '/v1/workspace' + (post ? '/members/' + memberId + '/revoke' : '');
+      calls.push(String(url) === endpoint && new Headers(init?.headers).get('authorization') === 'Bearer ' + original.credential
+        ? init?.method ?? '' : 'unexpected session or address');
+      return reply(post);
+    });
+    return client.leaveTeam({ workspaceId, expectedMemberId: memberId }, { removeLocal: true });
+  };
+  const member = { id: memberId, workspaceId, displayName: 'Member', role: 'developer', revokedAt: null };
+  return { connections, rotate, calls, leave, workspace: { member, projects: [] }, saved: () => connections.get(workspaceId) };
+}
+
+it.each(['confirmed', 'denied'])('removes only a confirmed departing session after a %s reply', async mode => {
+  const f = await leaveDevice();
+  await expect(f.leave(async post => {
+    if (post && mode === 'confirmed') return Response.json({ revoked: true });
+    return new Response(null, { status: 403 });
+  })).resolves.toBeUndefined();
+  expect(f.calls).toEqual(mode === 'confirmed' ? ['POST'] : ['POST', 'GET']);
+  expect(await f.saved()).toBeNull();
+});
+
+it.each(['before', 'confirmed', 'denied', 'lost', 'probe', 'remove'])('preserves a replacement login during leave (%s)', async when => {
+  const f = await leaveDevice();
+  if (when === 'before') {
+    const first = await f.saved();
+    vi.spyOn(f.connections, 'get').mockImplementationOnce(async () => { await f.rotate(); return first; });
+  }
+  if (when === 'remove') {
+    const remove = f.connections.remove.bind(f.connections);
+    vi.spyOn(f.connections, 'remove').mockImplementationOnce(async (...args) => { await f.rotate(); return remove(...args); });
+  }
+  await expect(f.leave(async post => {
+    if (when === 'probe' ? !post : post && when !== 'remove') await f.rotate();
+    if (when === 'lost') throw Error('reply lost');
+    if (when === 'probe' || when === 'denied') return new Response(null, { status: 403 });
+    return Response.json({ revoked: true });
+  })).rejects.toThrow();
+  expect(f.calls).toEqual(when === 'before' ? [] : when === 'probe' ? ['POST', 'GET'] : ['POST']);
+  expect((await f.saved())?.credential === 'b'.repeat(43)).toBe(true);
+});
+
+it.each(['outage', 'expired', 'active', 'unconfirmed', 'server error'])('keeps the saved connection on unresolved leave (%s)', async mode => {
+  const f = await leaveDevice();
+  await expect(f.leave(async post => {
+    if (mode === 'active' && !post) return Response.json(f.workspace);
+    if (mode === 'expired') return new Response(null, { status: 401 });
+    if (mode === 'active') return new Response(null, { status: 403 });
+    if (mode === 'outage') { if (post) throw Error('unreachable'); return new Response(null, { status: 401 }); }
+    if (mode === 'unconfirmed') return Response.json({ revoked: false });
+    return new Response(null, { status: 500 });
+  })).rejects.toThrow();
+  expect(f.calls).toEqual(mode === 'active' ? ['POST', 'GET'] : ['POST']);
+  expect(await f.saved()).not.toBeNull();
 });

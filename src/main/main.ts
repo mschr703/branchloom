@@ -1036,11 +1036,10 @@ function installIpc(): void {
   bind('revokeHostedMember', (input: Parameters<StudioAPI['revokeHostedMember']>[0]) => teamRemoteClient.revokeHostedMember(input));
   bind('leaveTeam', async (input: Parameters<StudioAPI['leaveTeam']>[0]) => {
     if ([...memberWorkerControllers.keys()].some(key => key.startsWith(input.workspaceId + ':'))) throw new Error('Stoppe zuerst deine laufenden Agenten in diesem Team.');
-    await teamRemoteClient.leaveTeam(input);
+    await teamRemoteClient.leaveTeam(input, { removeLocal: true });
     clearTeamSessions();
     deviceManager.cancel(input.workspaceId);
     teamTerminal.cancel(input.workspaceId);
-    await teamConnections.remove(input.workspaceId);
   });
   bind('resumeTeamJoin', () => teamRemoteClient.resumeJoin());
   bind('cancelTeamJoin', () => teamRemoteClient.cancelPendingJoin());
