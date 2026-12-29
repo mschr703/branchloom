@@ -1,10 +1,10 @@
 import type { Session } from '../shared/types';
-import { workflowRoundAttempt } from './workflow-round-ledger';
+import { recordRoundLimit, workflowRoundAttempt } from './workflow-round-ledger';
 import { queueAtLimit, type LimitProgram } from '../shared/usage-limit';
 import { continueCodexSession, resumeObstacle } from './answer-pause';
 import type { SessionRunner } from './cli';
 import { recordedCodexConversation, type CodexRun } from './codex-conversation-record';
-import { codexUsageLimit, type CodexUsageLimit } from './codex-usage-limit';
+import { codexUsageLimit, limitPlan, type CodexUsageLimit } from './codex-usage-limit';
 import { cardRunGate } from './parallel-runs';
 import { usesStudio } from './roblox-studio';
 import { sessionProcess } from './session-processes';
@@ -122,7 +122,22 @@ export class UsageLimitMonitor {
    */
   async runEnded(session: Session): Promise<boolean> {
     const { db } = this.store;
-    if (session.state !== 'failed' || !session.codexThreadId || !session.codexEphemeral || !limitContinueEnabled(db) || workflowRoundAttempt(db, session.id)
+    if (session.state !== 'failed' || !db.open) return false;
+    if (workflowRoundAttempt(db, session.id)) {
+      // Use the launch receipt, not the current editable profile. No wait entry and no automatic restart.
+      const kind = db.prepare('SELECT agent_kind FROM session_run_evidence WHERE session_id=?').pluck().get(session.id);
+      if (kind !== 'codex' && kind !== 'claude') return false;
+      const live = this.runner.usageLimit?.(session.id);
+      const limit = live ?? (kind === 'codex' && session.codexThreadId && session.codexEphemeral
+        ? await (this.options.limitOf ?? codexUsageLimit)({ conversation: session.codexThreadId, since: session.startedAt }).catch(() => null)
+        : null);
+      if (limit && db.open && Date.parse(limit.reachedAt) >= Date.parse(session.startedAt)
+        && this.store.latestSession(session.cardId)?.id === session.id) {
+        recordRoundLimit(db, session.id, { program: limitProgram(kind), resetsAt: limitPlan(limit, 1).resetsAt });
+      }
+      return false;
+    }
+    if (!session.codexThreadId || !session.codexEphemeral || !limitContinueEnabled(db)
       || !db.prepare("SELECT 1 FROM workflow_progress WHERE session_id = ? AND state = 'running'").get(session.id)) return false;
     const { kind } = this.store.agent(session.agentId);
     const limit = kind === 'claude' ? this.runner.usageLimit(session.id)

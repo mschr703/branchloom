@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Workflow, Session } from '../shared/types';
 import type { WorkflowRoundEnd, WorkflowRoundLimits, WorkflowRoundPreview, WorkflowRoundRequest } from '../shared/workflow-round';
-import { assertNoWorkflowRound, closeWorkflowRound, openWorkflowRound } from './workflow-round-ledger';
+import { runSourceLost } from './run-source-access';
+import { assertNoWorkflowRound, closeWorkflowRound, openWorkflowRound, waitingForProvider } from './workflow-round-ledger';
 import { checkPlanInputs } from './workflow-plan-inputs';
 import { checkRoundInputs, checkRoundProject, checkRoundTests, digest, draftEvidence, openRoundQuestion, reviewRemaining,
   reviewRound, roundLimits, roundReceipt, taskScope } from './workflow-round-review';
@@ -46,6 +47,11 @@ export class WorkflowRounds {
         ? reviewRemaining(this.store, projectId, runId, input.activationId)
         : reviewRound(this.store, projectId, runId, roundLimits(input.limits)))();
       const token = randomUUID();
+      const usageLimit = waitingForProvider(db, projectId, runId, preview);
+      if (usageLimit) {
+        this.pending.delete(projectId);
+        return { ...preview, token, usageLimit };
+      }
       this.pending.set(projectId, { token, seal, limits: preview.limits, expires: Date.now() + 10 * 60_000,
         ...(input.action === 'remaining' && { remaining: input.activationId }) });
       return { ...preview, token };
@@ -59,7 +65,8 @@ export class WorkflowRounds {
       assertNoWorkflowRound(db, projectId);
       const value = pending.remaining ? reviewRemaining(this.store, projectId, runId, pending.remaining)
         : reviewRound(this.store, projectId, runId, roundLimits(pending.limits));
-      if (value.seal !== pending.seal || !value.preview.tasks.some(task => task.steps.length)) throw new Error(change);
+      if (value.seal !== pending.seal || waitingForProvider(db, projectId, runId, value.preview)
+        || !value.preview.tasks.some(task => task.steps.length)) throw new Error(change);
       db.prepare(`INSERT INTO workflow_rounds (id, project_id, run_id, started_at, limits_json, remainder_json)
         VALUES (?, ?, ?, ?, ?, ?)`).run(id, projectId, runId, new Date().toISOString(), JSON.stringify(value.preview.limits),
         roundReceipt(this.store, projectId, runId, id, value));
@@ -232,7 +239,13 @@ export class WorkflowRounds {
 
   record(flow: Workflow, session: Session, completed: boolean): boolean {
     const db = this.store.db;
-    if (!db.prepare('SELECT 1 FROM workflow_round_attempts WHERE session_id = ?').get(session.id)) return completed;
+    const activation = db.prepare('SELECT activation_id FROM workflow_round_attempts WHERE session_id = ?')
+      .pluck().get(session.id) as string | undefined;
+    if (!activation) return completed;
+    if (runSourceLost(db, session.id, false)) {
+      closeWorkflowRound(db, activation, 'changed');
+      completed = false;
+    }
     if (session.state === 'stopped') this.stopFor(flow);
     const reviewed = this.live(flow.projectId)?.state.get(flow.id);
     if (completed && ((reviewed && taskScope(this.store, flow) !== reviewed.scope)

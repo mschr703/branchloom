@@ -1,4 +1,5 @@
-import type { LanguagePreference } from '../language';
+import type { WorkflowRoundStatus } from '../../shared/workflow-round';
+import { languageLocale, type LanguagePreference } from '../language';
 
 function line(de: string, en: string, fr: string, zh: string, ru: string) {
   return { de, en, fr, 'zh-CN': zh, ru };
@@ -22,13 +23,28 @@ const labels = {
   stopBlocked: line('Halt bei Blockaden', 'Stop when blocked', 'Arrêt en cas de blocage', '遇到阻碍时暂停', 'Остановка при блокировке'),
   unanswered: line('Rückfragen ohne bestätigte Antwort', 'Questions with no confirmed answer',
     'Questions sans réponse confirmée', '尚未确认已答复的问题', 'Вопросы без подтверждённого ответа'),
-  trial: line('Letzter erfolgreicher Prüfstand für Karten dieses Ablaufs', 'Last successful separate test of cards in this workflow',
-    'Dernier test isolé réussi pour les cartes de ce flux', '此流程中的卡片最近通过的独立测试', 'Последняя успешная отдельная проверка карточек процесса'),
-  trialHint: line('Gilt nur für diese getestete Kopie. Der heutige Projektstand kann abweichen.',
-    'This applies only to the tested copy. The current project may differ.',
-    'Seule cette copie a été testée. Le projet actuel peut être différent.',
-    '此结果仅适用于该测试副本。当前项目可能已有变化。',
-    'Результат относится только к проверенной копии. Текущее состояние проекта может отличаться.'),
+  trial: line('Geprüfte Kopie dieser Runde', 'Tested copy from this round', 'Copie testée lors de cette session',
+    '本轮已测试的副本', 'Копия, проверенная в этой серии'),
+  trialHint: line('Die Prüfung galt nur für diese Kopie. Sie gibt den heutigen Projektstand nicht frei.',
+    'The current project may differ. This test did not approve the current version.',
+    'Le test ne concerne que cette copie. Il ne valide pas la version actuelle du projet.',
+    '测试仅针对当时的副本，不代表当前项目版本已获批准。',
+    'Проверка касалась только этой копии. Она не подтверждает текущую версию проекта.'),
+  noTrial: line('Für diese Runde ist keine geprüfte Kopie belegt.', 'No tested copy is recorded for this round.',
+    'Aucune copie testée n’est enregistrée pour cette session.', '本轮没有测试副本记录。', 'Для этой серии нет записи о проверенной копии.'),
+  noImage: line('Für diese Kopie ist keine lokale Ansicht verfügbar.', 'No local preview is available for this copy.',
+    'Aucun aperçu local disponible pour cette copie.', '此副本没有可用的本地预览。', 'Для этой копии нет локального просмотра.'),
+  showImage: line('Statische Ansicht öffnen', 'Open static preview', 'Ouvrir l’aperçu statique', '打开静态预览', 'Открыть статический просмотр'),
+  hideImage: line('Ansicht schließen', 'Close preview', 'Fermer l’aperçu', '关闭预览', 'Закрыть просмотр'),
+  page: line('Seite', 'Page', 'Page', '页面', 'Страница'),
+  width: line('Ansicht', 'View', 'Affichage', '视图', 'Вид'),
+  image: line('Statische Ansicht der geprüften Kopie', 'Static preview of the tested copy', 'Aperçu statique de la copie testée',
+    '测试副本的静态预览', 'Статический вид проверенной копии'),
+  loadingImage: line('Lade Ansicht …', 'Loading preview…', 'Chargement de l’aperçu…', '正在加载预览…', 'Загрузка изображения…'),
+  imageError: line('Diese Seite der geprüften Kopie lässt sich nicht anzeigen.', 'This page of the tested copy is unavailable.',
+    'Impossible d’afficher cette page de la copie testée.', '无法显示测试副本中的此页。', 'Не удалось показать эту страницу проверенной копии.'),
+  partialImage: line('Die Ansicht zeigt nur einen Teil der Seite.', 'The preview shows only part of the page.',
+    'L’aperçu ne montre qu’une partie de la page.', '预览仅显示部分页面内容。', 'Виден только фрагмент страницы.'),
   round: line('Arbeitsrunde', 'Work round', 'Session de travail', '本轮运行', 'Серия задач'),
   preview: line('Umfang prüfen', 'Review scope', 'Vérifier le périmètre', '检查范围', 'Проверить объём'),
   start: line('Diese Runde starten', 'Start this round', 'Lancer cette session', '开始本轮运行', 'Начать серию'),
@@ -71,8 +87,47 @@ const labels = {
   stopped: line('Gestoppt', 'Stopped', 'Arrêtée', '已停止', 'Остановлено'),
   expired: line('Frist erreicht', 'Deadline reached', 'Échéance atteinte', '已到期', 'Срок истёк'),
   budget: line('Startlimit erreicht', 'Launch limit reached', 'Limite de lancements atteinte', '已达启动上限', 'Лимит запусков достигнут'),
+  usageLimit: line('Nutzungsgrenze erreicht', 'Usage limit reached', 'Limite d’utilisation atteinte', '已达到用量上限', 'Достигнут лимит использования'),
+  resetTime: line('Gemeldete Rücksetzung', 'Reported reset', 'Réinitialisation annoncée', '提供方报告的重置时间', 'Заявленное время сброса'),
+  noReset: line('Zeitpunkt der Rücksetzung unbekannt.', 'The reset time is unknown.', 'Heure de réinitialisation inconnue.',
+    '重置时间未知。', 'Время сброса неизвестно.'),
+  limitEnd: line('Die Freigabe ist erloschen. Diese Runde geht nicht automatisch weiter.',
+    'Approval has expired. This round will not resume automatically.',
+    'L’autorisation a expiré. Cette session ne reprendra pas automatiquement.',
+    '授权已失效。本轮不会自动继续。', 'Разрешение истекло. Эта серия не продолжится автоматически.'),
+  limitPreview: line('„Rest prüfen“ öffnet nur eine Vorschau. Weitere Starts brauchen eine neue Freigabe.',
+    '“Review remaining work” opens a preview only. Further launches need new approval.',
+    '« Vérifier le travail restant » ouvre un aperçu. Une nouvelle autorisation est nécessaire pour lancer la suite.',
+    '“检查剩余工作”只会打开预览。继续启动需要重新批准。',
+    '«Проверить оставшиеся задачи» откроет только предварительный просмотр. Для запуска нужно новое разрешение.'),
+  waitToReview: line('Warte bis zur gemeldeten Rücksetzung und prüfe den Umfang dann erneut.',
+    'Wait until the reported reset, then review the scope again.',
+    'Attendez la réinitialisation annoncée, puis vérifiez de nouveau le périmètre.',
+    '请等到提供方报告的重置时间，再次检查范围。', 'Дождитесь указанного времени сброса и снова проверьте объём работ.'),
+  refreshLimit: line('Prüfe den Umfang vor einem neuen Start erneut.', 'Review the scope again before starting.',
+    'Vérifiez de nouveau le périmètre avant de lancer la suite.', '再次启动前，请重新检查范围。',
+    'Перед запуском снова проверьте объём работ.'),
+  reviewAgain: line('Erneut prüfen', 'Review again', 'Vérifier à nouveau', '重新检查', 'Проверить снова'),
   offline: line('Verbindung unterbrochen', 'Connection lost', 'Connexion interrompue', '连接中断', 'Связь прервана'),
   restart: line('Durch Neustart beendet', 'Ended on restart', 'Arrêtée au redémarrage', '重启时已结束', 'Остановлено при перезапуске'),
   changed: line('Freigabe nicht mehr gültig', 'Approval no longer valid', 'Autorisation expirée', '批准已失效', 'Разрешение недействительно'),
 };
 export const workflowRoundLabels = (language: LanguagePreference) => (key: keyof typeof labels) => labels[key][language];
+
+/** A past round has its own receipt. A current profile or a different session cannot supply a missing reset. */
+export function roundLimit(language: LanguagePreference, round?: Pick<WorkflowRoundStatus, 'reason' | 'usageLimit'>) {
+  // A process can report its limit after this round has already stopped for another reason.
+  if (!round?.reason) return;
+  const t = workflowRoundLabels(language);
+  const data = round.usageLimit;
+  const program = data?.program === 'Codex' || data?.program === 'Claude Code' ? data.program : null;
+  if (round.reason !== 'usageLimit' && !program) return;
+  const raw = program && typeof data?.resetsAt === 'string' ? data.resetsAt : '';
+  const time = Date.parse(raw);
+  const valid = Number.isFinite(time) && new Date(time).toISOString() === raw.replace(/(:\d\d)Z$/, '$1.000Z');
+  const reset = valid ? t('resetTime') + ' · ' + new Date(time).toLocaleString(languageLocale(language),
+    { dateStyle: 'medium', timeStyle: 'long' }) : t('noReset');
+  const message = program ? program + ' · ' + reset : reset;
+  return { kind: program === 'Codex' ? 'codex' : program === 'Claude Code' ? 'claude' : null,
+    until: valid ? time : null, message: round.reason === 'usageLimit' ? message : t('usageLimit') + ' · ' + message };
+}

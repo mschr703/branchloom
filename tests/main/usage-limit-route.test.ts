@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { Session, WorkflowStep } from '../../src/shared/types';
 import { queueLimitPause } from '../../src/shared/usage-limit';
 import { AgentSpawnError, DONE_MARKER, type CardStart, type SessionRunner } from '../../src/main/cli';
+import { workflowRoundResults } from '../../src/main/workflow-round-results';
 import type { CodexUsageLimit } from '../../src/main/codex-usage-limit';
 import { deviceRunOverview } from '../../src/main/device-run-overview';
 import { setDeviceRunLimit } from '../../src/main/device-runs';
@@ -17,6 +18,7 @@ import { reserveCardSession, setProjectRunCapacity } from '../../src/main/parall
 import { ProjectQueueEngine } from '../../src/main/queue';
 import { queueResults } from '../../src/main/queue-results';
 import { queueStartPreview, startReviewedProjectQueue } from '../../src/main/queue-start-review';
+import { SessionRecoveryMonitor } from '../../src/main/session-recovery';
 import { recordSessionLaunch } from '../../src/main/session-evidence';
 import { recordProcessExited } from '../../src/main/session-finalization';
 import { StudioStore } from '../../src/main/store';
@@ -373,6 +375,64 @@ describe('a workflow after the usage limit', () => {
     expect(f.wait(first)!.ask).toBeNull();
     await f.at(4);
     expect(f.starts.slice(2).map(item => item.conversation?.id).sort()).toEqual([f.thread({ sessionId: first }), f.thread({ sessionId: second })].sort());
+  });
+
+  it.each(['claude', 'codex', 'offline', 'withdrawn'] as const)('leaves independent tasks untouched after a %s interruption', async mode => {
+    const kind = mode === 'codex' ? mode : 'claude';
+    const f = fixture({ kind, cards: 2 });
+    const projectId = f.project.id;
+    const builder = f.store.saveAgent({ ...f.codex, id: undefined, name: 'Builder', role: 'coding' });
+    const step = { columnId: f.columns[2]!.id, agentId: builder.id, instruction: 'Build it', role: 'coding' as const, requireApproval: false };
+    const plan = saveWorkflowPlan(f.store, { projectId, plan: { name: 'Plan', tasks: ['a', 'b'].map(id =>
+      ({ id, title: 'Task ' + id, after: [], description: '', steps: [step] })) }, previous: null });
+    const runId = applyWorkflowPlan(f.store, { ...plan, requestId: 'limit-test', bindings:
+      [{ taskId: 'a', card: f.cards[0]! }, { taskId: 'b', card: f.cards[1]! }] });
+    const scope = { projectId, runId };
+    const limits = { maxStarts: 2, continueIndependent: true, approveSteps: false, endAt: new Date(Date.now() + 10 * MINUTE).toISOString() };
+    const request = () => f.workflows.rounds.request({ ...scope, action: 'preview', limits })!;
+    const start = (token: string) => f.workflows.rounds.request({ ...scope, action: 'start', confirmed: true, token });
+    start(request().token);
+    const first = f.latest().sessionId;
+    if (mode === 'withdrawn') {
+      f.store.db.prepare("INSERT INTO run_reference_access(run_id, member, source_id, withdrawn) VALUES (?,0,'ref',1)").run(first);
+      await f.fail();
+      expect(f.store.snapshot(projectId).workflowRound).toMatchObject({ reason: 'changed', attempts: [{ completed: false }] });
+      expect(f.starts).toHaveLength(1);
+      return;
+    }
+    const reason = mode === 'offline' ? 'offline' : 'usageLimit';
+    if (mode === 'offline') new SessionRecoveryMonitor(f.store, () => false, () => true, () => {}).poll();
+    await f.reachLimit(3);
+    const usageLimit = { program: kind === 'codex' ? 'Codex' : 'Claude Code', resetsAt: new Date(f.state.now + 3 * MINUTE).toISOString() };
+    const status = f.store.snapshot(projectId).workflowRound!;
+    expect(status).toMatchObject({ reason, usageLimit, canReviewRemaining: true });
+    expect(status.attempts).toHaveLength(1);
+    expect(f.wait(first)).toBeNull();
+    expect(f.store.session(first).state).toBe('failed');
+    expect(f.starts).toHaveLength(1);
+    f.workflows.rounds.dispose();
+    f.reopen();
+    expect(workflowRoundResults(f.store, scope)).toMatchObject({ reason, usageLimit });
+    const remaining = () => f.workflows.rounds.request({ ...scope, action: 'remaining', activationId: status.id })!;
+    expect(() => start(request().token)).toThrow();
+    const beforeReset = remaining();
+    expect(beforeReset.usageLimit).toEqual(usageLimit);
+    expect(beforeReset.limits).toEqual({ ...limits, maxStarts: 1 });
+    expect(beforeReset.tasks.filter(t => t.steps.length).map(t => t.cardId)).toEqual([f.cards[1]!.id]);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(f.state.now + 4 * MINUTE);
+    try {
+      await f.at(4);
+      expect(f.starts).toHaveLength(1);
+      expect(() => start(beforeReset.token)).toThrow();
+      const reviewed = remaining();
+      expect(reviewed.usageLimit).toBeUndefined();
+      expect(f.starts).toHaveLength(1);
+      start(reviewed.token);
+      expect(f.starts).toHaveLength(2);
+      expect(f.latest().cardId).toBe(f.cards[1]!.id);
+      await f.succeed();
+      expect(f.starts).toHaveLength(2);
+    } finally { now.mockRestore(); }
   });
 
   it.each(['active', 'stopped', 'prior version'] as const)('does not renew a bounded round through a Claude limit wait (%s)', async mode => {
