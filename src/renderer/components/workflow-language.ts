@@ -523,6 +523,29 @@ const labels = {
     'zh-CN': '并行处理时每张卡片都需要独立的工作副本。仍有未满足前置条件的卡片会继续等待。',
     ru: 'Для параллельной работы каждой карточке нужна отдельная рабочая копия. Карточки с невыполненными условиями продолжат ждать.',
   },
+  chooseName: {
+    de: 'Gib dem Workflow einen Namen.', en: 'Enter a name for the workflow.', fr: 'Donnez un nom au flux.',
+    'zh-CN': '请为工作流命名。', ru: 'Укажите название процесса.',
+  },
+  reviewLast: {
+    de: 'Nur der letzte Schritt kann eine unabhängige Prüfung sein.',
+    en: 'Only the last step can be an independent review.',
+    fr: 'Seule la dernière étape peut être une revue indépendante.',
+    'zh-CN': '只有最后一步可以是独立审查。', ru: 'Независимая проверка возможна только на последнем шаге.',
+  },
+  reviewAfterWork: {
+    de: 'Was soll geprüft werden? Wähle vorher einen Schritt mit Agent oder entferne das Häkchen bei „Unabhängiger Review“.',
+    en: 'Choose an earlier agent step to produce the work, or clear “Independent review”.',
+    fr: 'Ajoutez une étape avec un agent avant la revue ou décochez « Revue indépendante ».',
+    'zh-CN': '请先添加由智能体执行的步骤，或取消勾选“独立审查”。',
+    ru: 'Добавьте предыдущий шаг с агентом или снимите флажок независимой проверки.',
+  },
+  reviewSeparate: {
+    de: 'Wähle für die Prüfung ein anderes Codex-Profil als für die Umsetzung.',
+    en: 'Choose a different Codex profile for the review than for the earlier steps.',
+    fr: 'Choisissez pour la revue un profil Codex différent de celui des étapes précédentes.',
+    'zh-CN': '请为审查选择一个未用于之前步骤的 Codex 配置。', ru: 'Для проверки выберите другой профиль Codex, который не использовался на предыдущих шагах.',
+  },
   saveDraftFailed: {
     de: 'Der Entwurf konnte nicht bestätigt werden. Prüfe die Meldung im Projekt.',
     en: 'Could not confirm the draft. Check the message in the project.',
@@ -588,10 +611,10 @@ const labels = {
     'zh-CN': '也可按照看板顺序自行选择步骤。', ru: 'Или выберите шаги вручную в порядке столбцов доски.',
   },
   quickOrManual: {
-    de: 'Wähle ein Profil für parallele Arbeit oder stelle die Schritte selbst zusammen.',
-    en: 'Choose a profile for parallel work or set up your own steps.',
-    fr: 'Choisissez un profil pour travailler en parallèle ou définissez les étapes vous-même.',
-    'zh-CN': '选择用于并行执行的配置，或自行设置步骤。', ru: 'Выберите профиль для параллельной работы или настройте шаги вручную.',
+    de: '„Parallel vorbereiten“ trägt den Schritt ein. Du kannst ihn vor dem Speichern ändern.',
+    en: '“Set up parallel work” adds a step you can edit before saving.',
+    fr: '« Préparer le travail en parallèle » ajoute une étape que vous pouvez modifier avant de sauvegarder.',
+    'zh-CN': '“准备并行执行”会添加一个步骤，你可以在保存前修改。', ru: 'Кнопка «Настроить параллельную работу» добавит шаг. Его можно изменить перед сохранением.',
   },
   implementationStep: {
     de: 'Für die Umsetzung reicht „{0}“. Wähle die Spalte und dann einen Agenten. Bei „Manuell“ bist du selbst dran.',

@@ -330,6 +330,65 @@ it.each(['working folder', 'missing', 'review'] as const)('protects the %s choic
   expect(f.api.setWorkflowState).not.toHaveBeenCalled();
 });
 
+it('explains an invalid review before saving and keeps any save error inside the draft', async () => {
+  const f = setup();
+  f.snapshot.agents = ['Writer', 'Reviewer'].map(name => ({
+    ...agents[0]!, id: name, name, kind: 'codex' as const, command: 'codex',
+  }));
+  const create = vi.fn()
+    .mockRejectedValueOnce(new Error("Error invoking remote method 'studio:createWorkflow': Error: Example card was moved"))
+    .mockResolvedValueOnce({ id: 'draft' });
+  Object.assign(f.api, {
+    workflowAgentSettings: vi.fn().mockResolvedValue({ agentId: '', model: '', effort: '' }),
+    projectGitSetup: vi.fn().mockResolvedValue({ path: 'example', status: 'connected' }),
+    reviewedPlans: vi.fn().mockResolvedValue([]), reviewRules: vi.fn().mockResolvedValue([]),
+    queueOutlook: vi.fn().mockResolvedValue(null), queueResults: vi.fn().mockResolvedValue(null), createWorkflow: create,
+  });
+  const globalError = vi.fn();
+  await act(async () => f.root.render(<UiLanguageContext.Provider value="en">
+    <WorkflowView snapshot={f.snapshot} mutate={fn => fn().catch(error => { globalError(error); return null; })} />
+  </UiLanguageContext.Provider>));
+  await f.click('Workflow for existing cards');
+  const dialog = f.host.querySelector<HTMLDialogElement>('.workflow-draft-modal')!;
+  const submit = dialog.querySelector<HTMLButtonElement>('button[type=submit]')!;
+  const feedback = () => dialog.querySelector<HTMLElement>('.dialog-actions small')!;
+  const click = (selector: string) => act(async () => dialog.querySelector<HTMLInputElement>(selector)!.click());
+  const first = '.workflow-step-row:nth-child(1)', second = '.workflow-step-row:nth-child(2)', third = '.workflow-step-row:nth-child(3)';
+  await f.change('.wf-draft-body > label input', 'Build');
+  await click('.option-grid input');
+  await click(second + ' .step-main input');
+  await f.change(second + ' select', 'Reviewer');
+  await click(second + ' .approval-check:nth-child(3) input');
+  await click(second + ' .approval-check:nth-child(5) input');
+  expect(submit.disabled).toBe(true);
+  expect(feedback().textContent).toContain('earlier agent step');
+  await click(first + ' .step-main input');
+  await f.change(first + ' select', 'Reviewer');
+  expect(submit.disabled).toBe(true);
+  expect(feedback().textContent).toContain('different Codex profile');
+  await f.change(first + ' select', 'Writer');
+  expect(submit.disabled).toBe(false);
+  await click(third + ' .step-main input');
+  expect(submit.disabled).toBe(true);
+  expect(feedback().textContent).toContain('last step');
+  await click(third + ' .step-main input');
+  expect(create).not.toHaveBeenCalled();
+  await click('button[type=submit]');
+  expect(create).toHaveBeenCalledOnce();
+  expect(globalError).not.toHaveBeenCalled();
+  expect(feedback().textContent).toBe('Example card was moved');
+  expect(feedback().getAttribute('role')).toBe('alert');
+  expect(document.activeElement).toBe(feedback());
+  expect(dialog.querySelectorAll('.workflow-step-row[data-selected]')).toHaveLength(2);
+  await f.change('.wf-draft-body > label input', 'Try again');
+  expect(feedback().textContent).not.toContain('Example card was moved');
+  expect(submit.disabled).toBe(false);
+  await click('button[type=submit]');
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(f.host.querySelector('.workflow-draft-modal')).toBeNull();
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
 it.each(['running', 'paused', 'done', 'stale', 'archived', 'team', 'other-project'] as const)(
   'shows the real multi-card step and opens only a matching session or its review (%s)', async mode => {
     const f = setup();

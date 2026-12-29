@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { LanguagePreference } from '../language';
 import { useModalDialog } from '../use-modal-dialog';
+import { failureMessage } from '../failure-message';
 import { AgentAvailability, type useAgentAvailability } from './AgentAvailability';
 import { ProjectGitSetup } from './ProjectGitSetup';
 import { workflowLabels } from './workflow-language';
@@ -20,6 +21,7 @@ interface Props {
   onPrepareParallel: (columnId: string, agentId: string) => void;
   steps: number;
   needsProof: boolean;
+  reviewProblem?: string;
   programs: ReturnType<typeof useAgentAvailability>;
   unavailable?: string;
   withCopies: boolean;
@@ -47,7 +49,8 @@ function ParallelSetup({ snapshot, language, column, onPrepareParallel, programs
           {agents.map(agent => <option key={agent.id} value={agent.id}>{lookup.label(agent)}</option>)}
         </select>
       </label>
-      <button className="secondary-button" type="button" disabled={!selected || lookup.blocked(selected)}
+      <button className={selected && !lookup.blocked(selected) ? 'primary-button' : 'secondary-button'}
+        type="button" disabled={!selected || lookup.blocked(selected)}
         onClick={() => { if (selected && !lookup.blocked(selected)) onPrepareParallel(column.id, selected.id); }}>
         {t('prepareParallel')}
       </button>
@@ -58,14 +61,15 @@ function ParallelSetup({ snapshot, language, column, onPrepareParallel, programs
 
 /** All entries edit an unsent draft. Starting it remains a separate action on the saved workflow. */
 export function WorkflowDraftDialog({ snapshot, language, editing, fromPlan, name, onName, cardIds,
-  onCards, steps, needsProof, withCopies, onPrepareParallel, programs, unavailable, onSave, onClose, children }: Props) {
+  onCards, steps, needsProof, reviewProblem, withCopies, onPrepareParallel, programs, unavailable, onSave, onClose, children }: Props) {
   const t = workflowLabels(language);
   const title = useId(), help = useId();
   const dialog = useModalDialog();
   const inFlight = useRef(false);
   const [saving, setSaving] = useState(false);
   const [preparing, setPreparing] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState('');
+  const feedback = useRef<HTMLElement>(null);
   const busy = saving || preparing;
   const cards = snapshot.cards.filter(card => !card.archivedAt || editing && cardIds.includes(card.id));
   const cardSet = new Set(cards.map(card => card.id));
@@ -76,7 +80,7 @@ export function WorkflowDraftDialog({ snapshot, language, editing, fromPlan, nam
   const missing = cardIds.filter(id => !cardSet.has(id));
   const quick = untouched && !steps && !missing.length && cardIds.length > 1 && suggested && !suggested.autoStart &&
     !suggested.agentId && !suggested.model && !suggested.effort && snapshot.agents.some(agent => agent.enabled);
-  const ready = !!name.trim() && cardIds.length > 0 && !missing.length && steps > 0 && !needsProof;
+  const ready = !!name.trim() && cardIds.length > 0 && !missing.length && steps > 0 && !needsProof && !reviewProblem;
   useLayoutEffect(() => {
     dialog.current?.querySelector('input')?.focus({ preventScroll: true });
   }, [dialog]);
@@ -91,21 +95,26 @@ export function WorkflowDraftDialog({ snapshot, language, editing, fromPlan, nam
     row?.scrollIntoView?.({ block: 'nearest' });
   }, [steps, dialog]);
 
+  useLayoutEffect(() => {
+    if (failure && !busy) feedback.current?.focus({ preventScroll: true });
+  }, [failure, busy]);
+
   const close = () => { if (!busy && !inFlight.current) onClose(); };
   async function save() {
     if (busy || !ready || inFlight.current) return;
     inFlight.current = true;
-    setSaving(true); setFailed(false);
+    setSaving(true); setFailure('');
     try {
-      if (!await onSave()) setFailed(true);
-    } catch { setFailed(true); }
+      if (!await onSave()) setFailure(t('saveDraftFailed'));
+    } catch (reason) { setFailure(failureMessage(reason, language) || t('saveDraftFailed')); }
     finally { inFlight.current = false; setSaving(false); }
   }
 
   return <dialog ref={dialog} className="workflow-draft-modal" aria-labelledby={title}
     onKeyDown={event => event.stopPropagation()} onCancel={event => { event.preventDefault(); close(); }}
     onMouseDown={event => { if (event.target === event.currentTarget) close(); }}>
-    <form className="dialog wide" aria-busy={busy} onSubmit={event => { event.preventDefault(); void save(); }}>
+    <form className="dialog wide" aria-busy={busy} onChangeCapture={() => { if (failure) setFailure(''); }}
+      onSubmit={event => { event.preventDefault(); void save(); }}>
       <div className="dialog-heading">
         <h2 id={title}>{editing ? t('editWorkflow') : t('createTitle')}</h2>
         <button className="icon-button" type="button" disabled={busy} onClick={close} aria-label={t('close')}><X size={18} aria-hidden /></button>
@@ -140,9 +149,11 @@ export function WorkflowDraftDialog({ snapshot, language, editing, fromPlan, nam
       </fieldset>
       </div>
       <div className="dialog-actions">
-        <small id={help} role={failed ? 'alert' : 'status'}>{failed ? t('saveDraftFailed') :
-          !cardIds.length ? t('selectCards') : quick ? t('quickOrManual') : !steps ? t('chooseStep') : needsProof ? t('checkModel') :
-          unavailable ? t('draftProgramMissing', unavailable) : t('draftOnly')}</small>
+        <small id={help} ref={feedback} tabIndex={-1} role={failure ? 'alert' : 'status'}>
+          {failure || reviewProblem || (!name.trim() ? t('chooseName') : !cardIds.length ? t('selectCards') :
+            quick ? t('quickOrManual') : !steps ? t('chooseStep') : needsProof ? t('checkModel') :
+              unavailable ? t('draftProgramMissing', unavailable) : t('draftOnly'))}
+        </small>
         <button className="secondary-button" type="button" onClick={close} disabled={busy}>{t('cancel')}</button>
         <button className="primary-button" type="submit" disabled={busy || !ready} aria-describedby={help}>{editing ? t('save') : t('add')}</button>
       </div>

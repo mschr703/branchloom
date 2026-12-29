@@ -33,11 +33,16 @@
 .workflow-draft-modal .dialog-actions small {
   margin-inline-end: auto;
   flex: 1 1 180px;
+  overflow-wrap: anywhere;
+  max-height: min(9em, 24vh);
+  overflow-y: auto;
   min-width: 0;
   color: var(--muted);
   font-size: 13px;
   line-height: 1.45;
 }
+.workflow-draft-modal .dialog-actions small[role="alert"] { color: var(--danger, var(--text)); }
+.workflow-draft-modal .dialog-actions small:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 3px; }
 .workflow-draft-modal .wf-draft-scroll {
   min-height: 0;
   overflow: auto;
@@ -98,6 +103,7 @@
   .workflow-draft-modal .dialog-actions,
   .workflow-draft-modal .wf-draft-body { padding: 12px 14px; }
   .workflow-draft-modal .dialog-actions small { flex: 1 0 100%; }
+  .workflow-draft-modal .dialog-heading .icon-button { min-width: 44px; }
   .workflow-draft-modal :is(input:not([type=checkbox]),select,button,.step-main,.approval-check) { min-height: 44px; }
   .workflow-draft-modal .workflow-step-row-head { gap: 2px; }
   .workflow-draft-modal .workflow-step-row-settings { grid-template-columns: minmax(0, 1fr); }

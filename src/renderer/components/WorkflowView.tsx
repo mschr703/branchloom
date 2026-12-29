@@ -244,13 +244,28 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       saved && { agentId: saved.agentId, model: saved.model ?? null, effort: saved.effort ?? null }, codex.models, 'card-run', stepColumn(column, agentId));
   });
 
+  const previousSteps = editingWorkflowId ? snapshot.workflows.find(flow => flow.id === editingWorkflowId)?.steps ?? [] : [];
+  const order = showForm ? orderedStepColumns(columns, stepIds, previousSteps) : [];
+  const reviewer = order.find(column => reviewIds.includes(column.id));
+  const precedingAgents = reviewer ? order.slice(0, -1).map(column => stepAgentId(column, agentByColumn)).filter(Boolean) : [];
+  const reviewProblem = !reviewer ? undefined : reviewer !== order.at(-1) ? t('reviewLast') :
+    !precedingAgents.length ? t('reviewAfterWork') : precedingAgents.includes(stepAgentId(reviewer, agentByColumn)) ? t('reviewSeparate') : undefined;
+
   async function create() {
-    const previousSteps = snapshot.workflows.find((workflow) => workflow.id === editingWorkflowId)?.steps ?? [];
     const steps = stepsFromForm(columns, stepIds, previousSteps, agentByColumn, modelByColumn, effortByColumn, approvalIds, worktreeIds, parallelIds, reviewIds);
-    const created = editingWorkflowId
-      ? await mutate(() => window.studio.updateDraftWorkflow({ id: editingWorkflowId, name: name.trim(), cardIds, steps }))
-      : await mutate(() => window.studio.createWorkflow({ projectId: snapshot.project.id, name: name.trim(), cardIds, steps,
-        ...(fromPlan?.cardIds.some(id => cardIds.includes(id)) && { taskPlanId: fromPlan.planId }) }));
+    // Keep the refresh, but deliver a rejected save to the open form. A
+    // separate app banner would cover its controls on short screens.
+    const result = await mutate(async () => {
+      try {
+        const created = editingWorkflowId
+          ? await window.studio.updateDraftWorkflow({ id: editingWorkflowId, name: name.trim(), cardIds, steps })
+          : await window.studio.createWorkflow({ projectId: snapshot.project.id, name: name.trim(), cardIds, steps,
+            ...(fromPlan?.cardIds.some(id => cardIds.includes(id)) && { taskPlanId: fromPlan.planId }) });
+        return { created };
+      } catch (reason) { return { reason }; }
+    });
+    if (result && 'reason' in result) throw result.reason;
+    const created = result?.created;
     if (created?.id) { git.select(created.id); setSavedDraft({ projectId: snapshot.project.id, id: created.id }); }
     if (created) { setShowForm(false); setEditingWorkflowId(null); setName(''); setCardIds([]); setStepIds([]); setApprovalIds([]); setWorktreeIds([]); setParallelIds([]); setReviewIds([]); setAgentByColumn({}); setModelByColumn({}); setEffortByColumn({}); }
     return !!created;
@@ -393,10 +408,10 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     </div>
     {remaining.length > 0 && <div className="workflow-list">{remaining.map(renderWorkflow)}</div>}
 
-    {showForm && <WorkflowDraftDialog key={snapshot.project.id} snapshot={snapshot} editing={!!editingWorkflowId}
+    {showForm && <WorkflowDraftDialog key={'draft-' + snapshot.project.id} snapshot={snapshot} editing={!!editingWorkflowId}
       language={language} name={name} onName={setName} cardIds={cardIds} onCards={setCardIds}
       fromPlan={!!fromPlan && fromPlan.cardIds.length === cardIds.length && fromPlan.cardIds.every(id => cardIds.includes(id))}
-      steps={stepIds.length} needsProof={unprovenStep} programs={programs} unavailable={unavailable?.name}
+      steps={stepIds.length} needsProof={unprovenStep} reviewProblem={reviewProblem} programs={programs} unavailable={unavailable?.name}
       onPrepareParallel={(id, agentId) => {
         setStepIds([id]);
         setAgentByColumn({ [id]: agentId });
@@ -405,8 +420,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       }}
       withCopies={stepIds.some(id => worktreeIds.includes(id))} onClose={() => setShowForm(false)} onSave={create}>
       {editingWorkflowId && stepIds.length > 0 && <p className="inline-note">{t('order')} {
-        orderedStepColumns(columns, stepIds, snapshot.workflows.find(workflow => workflow.id === editingWorkflowId)?.steps)
-          .map(column => column.name).join(' → ')}</p>}
+        order.map(column => column.name).join(' → ')}</p>}
       <WorkflowStepRows language={language} columns={columns} agents={snapshot.agents} programs={programs}
         selectedIds={stepIds} approvalIds={approvalIds} worktreeIds={worktreeIds} parallelIds={parallelIds} reviewIds={reviewIds} agentByColumn={agentByColumn} modelByColumn={modelByColumn} effortByColumn={effortByColumn}
         codex={codex} toggleStep={(id) => toggle(id, stepIds, setStepIds)}
