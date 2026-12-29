@@ -42,6 +42,7 @@ function fixture() {
   const review = { id: 'report', projectId, sourceId: 'card', sourceTitle: 'Interface', createdAt, location: '390 × 844 px' };
   vi.stubGlobal('studio', {
     hostedTeamMemberActivity: async () => null,
+    cardRunGate: async (cardId: string) => ({ projectId, cardId, dependencies: [] }),
     startVisualCheck: start, dismissDesignInvitation: dismiss, acknowledgeQaInboxReport: ack,
     reviewInboxItems: async () => ({ items: [
       { ...review, kind: 'qa', body: 'Testfehler', qaStatus: 'failed' },
