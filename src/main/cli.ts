@@ -30,7 +30,7 @@ import { resolveCardMemory } from './card-memory';
 import { assertMemoryCheckout, type MemoryGitInspection } from './card-memory-git';
 import { checkAgentLevel, columnSettings } from '../shared/column-settings';
 import { StudioStore } from './store';
-import { ensureCardWorktree } from './git-worktree';
+import { ensureCardWorktree, requireWorktreeRepository } from './git-worktree';
 import { sharedFolders } from './worktree-extras';
 import { assertBasisResume } from './worktree-basis-receipts';
 import { assertNoWorkflowRound } from './workflow-round-ledger';
@@ -448,6 +448,10 @@ export class SessionRunner {
     const drafts = [...parts, tools];
     if (tools.text || hint) parts.push(hint ? { ...tools, text: (tools.text + hint).trim(), shorter: () => tools } : tools);
     return { ...context, pictures, fileSources: [skills, creations, blocks, pictures], ...composeStart(parts, input.leaveOut, input.expectedRules, context.reports), drafts, points, material: creations?.part && !onlyReads ? creations.built : null };
+  }
+
+  checkWorktreeBase(projectId: string): void {
+    requireWorktreeRepository(this.store.project(projectId).path);
   }
 
   start(input: CardStart): Session {

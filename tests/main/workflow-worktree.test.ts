@@ -248,6 +248,30 @@ describe('optional card worktree in workflow steps', () => {
     } finally { runner.dispose(); store.close(); }
   }, 30_000);
 
+  it('keeps parallel cards in their columns when there is no project commit to copy', () => {
+    const { repository, store, project, card, column, agent } = fixture(false);
+    const runner = new SessionRunner(store, () => undefined, () => undefined);
+    try {
+      const second = store.createCard({ projectId: project.id, columnId: card.columnId, title: 'Preview' });
+      const id = store.createWorkflow({ projectId: project.id, name: 'Parallel tasks', cardIds: [card.id, second.id],
+        steps: [{ id: 'run', columnId: column.id, agentId: agent.id, requireApproval: false, useWorktree: true, parallel: true }] }).id;
+      const engine = new WorkflowEngine(store, runner);
+      const check = () => {
+        expect(() => engine.setState({ id, state: 'running' })).toThrow();
+        expect(store.workflow(id)).toMatchObject({ state: 'paused', currentStep: 0 });
+        for (const task of [card, second]) {
+          expect(store.card(task.id).columnId).toBe(task.columnId);
+          expect(store.latestSession(task.id)).toBeNull();
+          expect(store.cardWorktree(task.id)).toBeNull();
+        }
+      };
+      check();
+      expect(existsSync(join(repository, '.git'))).toBe(false);
+      git(repository, ['init', '-q']);
+      check();
+    } finally { runner.dispose(); store.close(); }
+  }, 35_000);
+
   it('persists a prelaunch Git error for review, then clears it only after a deliberate successful resume', async () => {
     const { repository, dbPath, store, project, column, card, agent } = fixture(false);
     const template = store.createWorkflow({ projectId: project.id, name: 'Queue route', cardIds: [card.id], steps: [
@@ -264,11 +288,13 @@ describe('optional card worktree in workflow steps', () => {
       expect(store.workflow(cloned.id).state).toBe('paused');
       expect(store.workflow(cloned.id).startError?.message).toContain('Git-Repository');
       expect(globalInboxItems(store, { query: 'Git-Repository' }).items.some((item) => item.sourceId === cloned.id && item.detail.includes('Workflow-Start fehlgeschlagen'))).toBe(true);
+      expect(store.card(cloneCard.id).columnId).toBe(cloneCard.columnId);
       expect(store.latestSession(cloneCard.id)).toBeNull();
       expect(store.cardWorktree(cloneCard.id)).toBeNull();
     } finally { runner.dispose(); store.close(); }
     const reopened = new StudioStore(dbPath);
     expect(reopened.workflow(cloned.id).startError?.message).toContain('Git-Repository');
+    expect(reopened.card(cloneCard.id).columnId).toBe(cloneCard.columnId);
     git(repository, ['init', '-q']);
     writeFileSync(join(repository, 'tracked.txt'), 'original\n');
     git(repository, ['add', 'tracked.txt']);

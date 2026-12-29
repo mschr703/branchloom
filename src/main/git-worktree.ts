@@ -78,6 +78,11 @@ function verifyExisting(record: CardWorktree, project: Standing, expectedPath: s
   return folder;
 }
 
+/** Read only. A workflow must not move cards before Git can supply their starting files. */
+export function requireWorktreeRepository(path: string): void {
+  standingIn(path);
+}
+
 /** Create or reuse an isolated, per-card checkout. Never remove a worktree or reset its branch. */
 export function ensureCardWorktree(store: StudioStore, cardId: string): { path: string; cwd: string; branch: string } {
   const card = store.card(cardId);

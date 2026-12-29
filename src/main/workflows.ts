@@ -60,6 +60,9 @@ function queueRouteStepPreapproved(store: StudioStore, workflow: Workflow, stepI
 type WorkflowCommand = { id: string; state: 'running' | 'paused';
   expected?: Pick<Workflow, 'state' | 'currentStep' | 'pauseReason' | 'updatedAt'> & { cardStamp?: string } };
 
+/** Runners managing their own checkout can refuse a move before a session exists. */
+type WorkflowRunner = Pick<SessionRunner, 'start' | 'stop'> & Partial<Pick<SessionRunner, 'checkWorktreeBase'>>;
+
 /** Durable per-card route. Only a live agent's final gated result advances automatically. */
 export class WorkflowEngine {
   private readonly pumping = new Set<string>();
@@ -69,7 +72,7 @@ export class WorkflowEngine {
   /** Workflows whose planned continuation has not found a slot yet. Every other start was asked for by a person. */
   private readonly plannedContinues = new Set<string>();
   readonly rounds: WorkflowRounds;
-  constructor(private readonly store: StudioStore, private readonly runner: SessionRunner, private readonly deviceOnline: () => boolean = () => true) {
+  constructor(private readonly store: StudioStore, private readonly runner: WorkflowRunner, private readonly deviceOnline: () => boolean = () => true) {
     this.rounds = new WorkflowRounds(store, deviceOnline, draft => {
       this.claim({ id: draft.id, state: 'running', expected: draft });
     });
@@ -380,6 +383,16 @@ export class WorkflowEngine {
               blocked.push(`Karte „${card.title}“: ${gate.blockers.join(' ')}`);
               if (gate.dependency?.status === 'blocked' && gate.running.some((session) => session.cardId === gate.dependency?.prerequisiteCardId)) waitingForPrerequisite = true;
               continue;
+            }
+          }
+          // Check before spending an attempt or changing the column. The runner still
+          // validates the actual checkout at launch. Never create it during this read.
+          if (step.agentId && card.columnId !== step.columnId && this.inOwnFolder(workflow, card.id)) {
+            try { this.runner.checkWorktreeBase?.(workflow.projectId); }
+            catch (error) {
+              this.pauseAfterError(id, error);
+              if (workflow.plan) return;
+              throw error;
             }
           }
           let attempt: ReturnType<WorkflowRounds['reserve']>;
