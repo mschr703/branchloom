@@ -114,6 +114,9 @@ export function projectAgendaEvents(cards: Card[], sessions: Session[], agents: 
   return entries.sort(agendaOrder);
 }
 
+/** The middle of a month. Its first midnight belongs to the month before as soon as the device moves west. */
+export const calendarMonth = (date: Date, shift = 0): Date => new Date(date.getFullYear(), date.getMonth() + shift, 15);
+
 export function calendarMonthDays(year: number, monthIndex: number): Array<{ date: string; day: number; inMonth: boolean }> {
   const first = new Date(year, monthIndex, 1);
   const start = (first.getDay() + 6) % 7;

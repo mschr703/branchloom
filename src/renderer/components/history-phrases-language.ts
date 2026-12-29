@@ -1,7 +1,7 @@
 import { phraseBook } from '../phrase-book';
 import { checkMessages } from './check-message-language';
 import { historyMessages } from './history-message-language';
-import { queueMessages } from './queue-message-language';
+import { savedQueueMessages } from './queue-message-language';
 import { studioMessages } from './studio-message-language';
 
 export const historyText = phraseBook({
@@ -403,7 +403,7 @@ export const historyText = phraseBook({
   bestanden: ['passed', 'réussi', '已通过', 'пройден'],
   unterbrochen: ['interrupted', 'interrompu', '已中断', 'прерван'],
   veraltet: ['outdated', 'obsolète', '已过时', 'устарело'],
-}, { ...checkMessages, ...queueMessages, ...studioMessages, ...historyMessages });
+}, { ...checkMessages, ...savedQueueMessages, ...studioMessages, ...historyMessages });
 
 export const { speak: historyIn, useText: useHistoryText } = historyText;
 export type HistoryText = ReturnType<typeof useHistoryText>;

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReminderDesktop, claimProfile, isReminderCheck, runReminderCheck } from '../../src/main/background-reminder-desktop';
 import type { BackgroundReminders } from '../../src/main/background-reminders';
 import type { BackgroundReminderStatus, TeamReminderTarget } from '../../src/shared/background-reminders';
+import type { TeamCalendarEvent } from '../../src/shared/team-calendar';
 import { DEFAULT_TEAM_REMINDER_PREFERENCES } from '../../src/shared/team-reminder-rules';
 
 let marker = '';
@@ -90,12 +91,13 @@ describe('check without a window', () => {
 
 describe('open desktop', () => {
   const on: BackgroundReminderStatus = { supported: true, enabled: true, scheduled: true, startedByWindowsAt: null, lastCheck: null, problem: null };
-  const choices = { preferences: DEFAULT_TEAM_REMINDER_PREFERENCES, language: 'de' as const, dismissed: [], snoozed: {} };
+  const choices = { preferences: DEFAULT_TEAM_REMINDER_PREFERENCES, language: 'de' as const, dismissed: [], snoozed: {}, heard: [] };
   const target: TeamReminderTarget = { workspaceId: 'w', projectId: 'p', memberId: 'm', eventId: 'e', startsAt: 's' };
+  const event = { id: 'e', revision: 2 } as TeamCalendarEvent;
 
   function desktop(status = on, next: Date | null = null, quiet: () => boolean | null = () => null) {
     const reminders = { status: vi.fn(async () => status), save: vi.fn(async () => status), check: vi.fn(async () => undefined),
-      startedByWindows: vi.fn(async () => undefined), next: vi.fn(async () => next), pause: vi.fn(async () => undefined),
+      startedByWindows: vi.fn(async () => undefined), next: vi.fn(async () => next), pause: vi.fn(async () => undefined), saved: vi.fn(async () => undefined),
       target: vi.fn(async (value: string) => value === 'known' ? target : null) };
     const sent: TeamReminderTarget[] = [];
     const startNow = vi.fn(async () => undefined);
@@ -129,7 +131,7 @@ describe('open desktop', () => {
     vi.useFakeTimers();
     const { service, reminders } = desktop({ ...on, enabled: false });
     service.start();
-    service.changed();
+    service.changed(event);
     await vi.advanceTimersByTimeAsync(30 * 60_000);
     expect(reminders.check).not.toHaveBeenCalled();
     service.dispose();
@@ -176,8 +178,13 @@ describe('open desktop', () => {
   it('collects several calendar changes into one check', async () => {
     vi.useFakeTimers();
     const { service, reminders } = desktop();
-    service.changed(); service.changed();
+    // The person changed it here, so nobody has to tell them. A problem with that stops no check.
+    reminders.saved.mockRejectedValueOnce(new Error('Synthetic disk is full.'));
+    const complaint = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    service.changed(event); service.changed({ ...event, revision: 3 });
+    expect(reminders.saved.mock.calls).toEqual([[event], [{ ...event, revision: 3 }]]);
     await vi.advanceTimersByTimeAsync(2_000);
+    complaint.mockRestore();
     expect(reminders.check).toHaveBeenCalledTimes(1);
     service.dispose();
   });

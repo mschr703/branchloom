@@ -483,6 +483,7 @@ const labels = {
     'zh-CN': '删除待办列前，请先关闭队列',
     ru: 'Отключите очередь перед удалением столбца «К выполнению»',
   },
+  goToColumn: { de: 'Zu „{0}“', en: 'Go to “{0}”', fr: 'Aller à « {0} »', 'zh-CN': '前往“{0}”', ru: 'К столбцу «{0}»' },
   columnTitle: { de: 'Spalte {0}', en: 'Column {0}', fr: 'Colonne {0}', 'zh-CN': '列“{0}”', ru: 'Столбец «{0}»' },
   auto: {
     de: 'Agent startet automatisch',
@@ -691,6 +692,8 @@ const labels = {
   done: { de: 'Abgeschlossen', en: 'Completed', fr: 'Terminée', 'zh-CN': '已完成', ru: 'Завершено' },
   noRun: { de: 'Kein Agent läuft', en: 'No agent is running', fr: 'Aucun agent en cours', 'zh-CN': '没有智能体在运行', ru: 'Агенты не работают' },
   memberAgent: { de: 'Agent von {0}', en: 'Agent for {0}', fr: 'Agent de {0}', 'zh-CN': '{0} 的智能体', ru: 'Агент участника {0}' },
+  runAdopted: { de: 'Ins Projekt übernommen', en: 'Adopted into the project', fr: 'Intégré au projet', 'zh-CN': '已集成到项目', ru: 'Перенесено в проект' },
+  runEnded: { de: 'Lauf beendet', en: 'Run ended', fr: 'Exécution terminée', 'zh-CN': '运行已结束', ru: 'Запуск завершён' },
   runDone: { de: 'Fertig', en: 'Finished', fr: 'Terminé', 'zh-CN': '已完成', ru: 'Готово' },
   hostReport: { de: 'Hostlauf gemeldet', en: 'Host run reported', fr: 'Exécution signalée sur l’hôte', 'zh-CN': '已上报主机运行', ru: 'Получен отчёт о запуске на хосте' },
   last: { de: 'Letzter Stand', en: 'Last known status', fr: 'Dernier état connu', 'zh-CN': '上次状态', ru: 'Последний статус' },

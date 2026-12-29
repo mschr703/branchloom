@@ -5,11 +5,13 @@ import type { MissingPredecessorCode } from '../shared/start-package';
 import { cardBase, commitOf, git } from './git-defaults';
 import { cardRunGate } from './parallel-runs';
 import { includes, pastRuns } from './run-handoff';
-import type { StudioStore } from './store';
+import { RUN_SAVE } from './run-saves';
+import type { CardWorktree, StudioStore } from './store';
 import { coordinationForCard } from './team-coordination';
 import { memberCode } from './team-member-code';
 import { cleanStatus } from './worktree-basis-guards';
 import { standingExtras } from './worktree-extras';
+import { oid } from './worktree-inspection';
 
 export function installPredecessorCode(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS missing_code_confirmations (
@@ -72,6 +74,29 @@ function startPlace(store: StudioStore, cardId: string, ownFolder: boolean): Pla
 
 const literal = (path: string) => [`:(top,literal)${path}`, `:(literal)${path}`];
 
+/** The branch may be deleted after cleanup. Even with it, a final note without
+ * edits can hide an earlier save made by Branchloom after the writer exited. */
+function recordedCode(store: StudioStore, tree: CardWorktree, place: Place): PredecessorCode {
+  const commit = store.db.prepare(`SELECT result FROM (
+    SELECT coalesce(${RUN_SAVE}, CASE WHEN g.git_dirty=0 AND g.git_head<>e.git_head THEN g.git_head END) AS result,
+      s.started_at, s.rowid AS sequence
+    FROM sessions s JOIN session_run_evidence e ON e.session_id=s.id AND e.git_scope='card-worktree'
+    JOIN session_run_git_result g ON g.session_id=s.id AND g.git_scope=e.git_scope AND g.file_count>0
+    WHERE s.project_id=? AND s.card_id=? AND s.worktree_path=? AND s.ended_at IS NOT NULL
+      AND ((s.state='exited' AND s.exit_code=0) OR s.state='stopped')
+      AND NOT EXISTS (SELECT 1 FROM session_start_packages p, json_each(p.parts_json) part
+        WHERE p.session_id=s.id AND json_extract(part.value, '$.id')='review')
+  ) WHERE result IS NOT NULL ORDER BY started_at DESC, sequence DESC LIMIT 1`)
+    .pluck().get(tree.projectId, tree.cardId, tree.path) as string | undefined;
+  if (!commit) return { commit: null, reason: null };
+  if (!oid.test(commit)) return { commit: null, reason: 'unknown' };
+  const missing = (target: string) => git(place.project, 'rev-list', '--max-count=1', commit, '^' + target, '--');
+  try {
+    if (!missing(place.commit)) return { commit, reason: null };
+    return { commit, reason: place.commit !== place.base && !missing(place.base) ? 'behind' : 'apart' };
+  } catch { return { commit, reason: 'unknown' }; }
+}
+
 export function codeOf(store: StudioStore, cardId: string, place: Place): PredecessorCode {
   const elsewhere = memberCode(store, cardId, place);
   if (elsewhere) return elsewhere;
@@ -82,10 +107,10 @@ export function codeOf(store: StudioStore, cardId: string, place: Place): Predec
   if (there === null) return { commit, reason: 'unknown' };
   if (!there) return { commit, reason: place.commit !== place.base && includes(place.project, commit!, place.base) ? 'behind' : 'apart' };
   if (tree) {
-    // Without its folder nothing is left that could still be taken over.
-    if (!existsSync(tree.path)) return { commit, reason: null };
-    try { return { commit, reason: git(tree.path, ...cleanStatus('project', standingExtras(store, cardId, tree.path))) ? 'uncommitted' : null }; }
-    catch { return { commit, reason: 'unknown' }; }
+    const code = commit ? { commit, reason: null } : recordedCode(store, tree, place);
+    if (code.reason || !existsSync(tree.path)) return code;
+    try { return { commit: code.commit, reason: git(tree.path, ...cleanStatus('project', standingExtras(store, cardId, tree.path))) ? 'uncommitted' : null }; }
+    catch { return { commit: code.commit, reason: 'unknown' }; }
   }
   if (!last?.dirty) return { commit, reason: null };
   // It worked in the project folder. A folder of its own starts from a commit and has none of those changes.

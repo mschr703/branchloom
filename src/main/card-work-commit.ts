@@ -81,7 +81,9 @@ export function saveCardWork(store: StudioStore, { cardId, fingerprint }: SaveCa
     const now = new Set(changed), earlier = savedContents(store.db, sourceHead);
     const known = new Map([...earlier].filter(([file]) => !now.has(file)));
     const files = base === sourceHead ? changed : names(base);
-    recordRunSave(store.db, { sessionId: run.id, parent: sourceHead, head, merge: !!merge, contents: filesInFolder(path, files, known) });
+    const lineFeeds = new Map<string, string>();
+    const contents = filesInFolder(path, files, known, lineFeeds);
+    recordRunSave(store.db, { sessionId: run.id, parent: sourceHead, head, merge: !!merge, contents, lineFeeds });
   }
   // Somebody may have written into the folder in this very moment. Then the comparison has to be looked at again.
   return { saved: true, head, same: cardContent(store, cardId)?.content === before.content };

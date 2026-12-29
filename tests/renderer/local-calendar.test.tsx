@@ -116,6 +116,46 @@ it('preserves the original seconds and zone when editing only the title', async 
     startsAt: saved.startsAt, endsAt: saved.endsAt, timeZone: saved.timeZone }));
 });
 
+it('names the limit of one day before it saves', async () => {
+  const { render, click, input, localCalendar, el } = fixture();
+  await render(); await click('.local-new');
+  await input('dialog input[maxlength="160"]', 'Synthetic night train');
+  await input('dialog [aria-label="Anfang – Datum"]', '2027-01-12');
+  await input('dialog [aria-label="Ende – Datum"]', '2027-01-14');
+  await click('dialog button[type="submit"]');
+  expect(el.querySelector('[role=alert]')?.textContent).toBe('Ein Termin darf höchstens 24 Stunden dauern.');
+  expect(localCalendar).toHaveBeenCalledTimes(1);
+});
+
+it('shows the same moments again instead of saving other ones when the device moves to another timezone', async () => {
+  const { render, click, input, localCalendar, el } = fixture();
+  const oldZone = process.env.TZ;
+  process.env.TZ = 'Europe/Berlin';
+  onTestFinished(() => { if (oldZone === undefined) delete process.env.TZ; else process.env.TZ = oldZone; });
+  await render(); await click('.local-new');
+  await input('dialog input[maxlength="160"]', 'Synthetic train ride');
+  await input('dialog input[type="date"]', '2027-01-12');
+  await input('dialog input[type="time"]', '03:00');
+  const times = () => [...el.querySelectorAll<HTMLInputElement>('dialog input[type="date"], dialog input[type="time"]')].map((field) => field.value);
+  const [, , , end] = times();
+  const month = () => [el.querySelector('.project-calendar-month-controls strong'), el.querySelector('.calendar-day-pick')]
+    .map((item) => item!.getAttribute('aria-label') ?? item!.textContent), before = month();
+  process.env.TZ = 'America/New_York';
+  await click('dialog button[type="submit"]');
+  expect(month()).toEqual(before);
+  expect(el.querySelector('[role=alert]')?.textContent).toContain('Die Zeitzone dieses Geräts hat sich geändert');
+  expect(localCalendar).toHaveBeenCalledTimes(1);
+  expect(times().slice(0, 2)).toEqual(['2027-01-11', '21:00']);
+  // A time typed right after another move still belongs to the old zone. It is dropped and the moments stay.
+  process.env.TZ = 'Europe/Berlin';
+  await input('dialog input[type="time"]', '22:00');
+  expect(times()).toEqual(['2027-01-12', '03:00', '2027-01-12', end]);
+  expect(el.querySelector('[role=alert]')?.textContent).toContain('Die Zeitzone dieses Geräts hat sich geändert');
+  await click('dialog button[type="submit"]');
+  expect(localCalendar).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'save', timeZone: 'Europe/Berlin',
+    startsAt: '2027-01-12T02:00:00.000Z', endsAt: `2027-01-12T02:${end!.slice(3)}:00.000Z` }));
+});
+
 it('retains the unsent draft when another editor saved first and reloads the current event on close', async () => {
   const { render, click, input, localCalendar, el } = fixture();
   vi.stubGlobal('confirm', vi.fn(() => true));

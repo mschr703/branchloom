@@ -6,6 +6,7 @@ import { CardTests } from '../../src/main/card-tests';
 import type { CardStart } from '../../src/main/cli';
 import { DesignAutomation } from '../../src/main/design-automation';
 import { DesignReviews } from '../../src/main/design-reviews';
+import { finishedWork } from '../../src/main/finished-work';
 import { globalInboxItems } from '../../src/main/global-inbox';
 import { localCardStates } from '../../src/main/local-card-states';
 import { ManagerWatch } from '../../src/main/manager-watch';
@@ -17,7 +18,7 @@ import { RobloxStudio, setProjectStudio } from '../../src/main/roblox-studio';
 import { repeatedError } from '../../src/main/stuck-runs';
 import { WATCH_LEVELS, type WatchRequest } from '../../src/shared/manager-watch';
 import { setProjectRunCapacity } from '../../src/main/parallel-runs';
-import { finishedCard, put } from './finished-card';
+import { commit, finishedCard, put } from './finished-card';
 import { studioStandIn } from './roblox-studio-stand-in';
 
 const HOUR = 3_600_000;
@@ -197,6 +198,32 @@ describe('work that misses something', () => {
     expect(latest()).toMatchObject({ kept: {}, actions: [{ kind: 'card', title: 'Knopf nach unten setzen' }] });
     expect(inbox().map(item => item.title)).not.toContain('Kasse');
   });
+
+  it('starts neither rework nor a substitute card for an unproven gap after a clean restart', async () => {
+    await card.run(page, { own: false });
+    commit(card.repo);
+    await card.run(cwd => put(cwd, 'label.txt', 'Bezahlen\n'), { own: false });
+    answers = [{ gaps: ['Der Knopf ist grün.'], newCards: [{ title: 'Knopf grün färben' }] }];
+    watch.save({ projectId: card.projectId, goal: 'Prüfe die Kasse.', everyHours: 3, language: 'de', recipientKey: recipientKey(), level: 'auto' });
+    await vi.waitFor(() => expect(view().reports[0]?.state).toBe('done'), { timeout: 15_000 });
+    expect(prompts[0]).toContain('+Bezahlen');
+    expect(prompts[0]).not.toContain('color: green');
+    expect(latest()).toMatchObject({ cards: [{ state: 'unproven', points: [{ state: 'unproven', source: null, quote: '' }] }], actions: [] });
+    expect(starts).toEqual([]);
+    expect(mine()).toEqual({});
+
+    // A failed test on the visible change still counts. Only that failure should reach the agent.
+    const { store, cardId, projectId } = card, work = await finishedWork(store, cardId);
+    if ('missing' in work) throw new Error(work.missing);
+    expect(work).toMatchObject({ earlier: true, mixed: false });
+    const at = new Date(now).toISOString();
+    store.db.prepare(`INSERT INTO card_test_runs (id, card_id, project_id, origin, script, work, state, exit_code, started_at, finished_at)
+      VALUES ('current-test', ?, ?, 'person', 'test', ?, 'failed', 1, ?, ?)`).run(cardId, projectId, work.fingerprint, at, at);
+    answers = [{ gaps: ['Der Knopf ist grün.'] }];
+    await next();
+    expect(latest()).toMatchObject({ cards: [{ state: 'gaps', testFailed: true, points: [{ state: 'unproven' }] }] });
+    expect(starts).toMatchObject([{ cardId, rework: [{ command: 'npm run test', points: [{ text: '"npm run test" fails on this work.' }] }] }]);
+  }, 60_000);
 
   it('is left to the person when the folder also holds work of others', async () => {
     put(card.repo, 'other.css', 'someone else\n');

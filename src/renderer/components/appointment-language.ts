@@ -14,6 +14,9 @@ export const useAppointmentText = phraseBook({
   'Ein Termin darf höchstens 24 Stunden dauern.': [
     'An event can last up to 24 hours.', 'Un événement peut durer jusqu’à 24 heures.',
     '日程最长可持续 24 小时。', 'Продолжительность события не должна превышать 24 часа.'],
+  'Ein Teamtermin darf höchstens 20 Personen haben.': [
+    'A team event can have up to 20 people.', 'Un rendez-vous d’équipe peut réunir jusqu’à 20 personnes.',
+    '团队日程最多可包含 20 人。', 'В событии команды может участвовать не более 20 человек.'],
   'Es gibt bereits 500 private Termine. Sage zuerst einen davon ab.': [
     'There are already 500 private events. Cancel one first.', 'Vous avez déjà 500 événements privés. Annulez-en un avant de continuer.',
     '已有 500 个私人日程，请先取消其中一个。', 'Достигнут предел в 500 личных событий. Сначала отмените одно из них.'],

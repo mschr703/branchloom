@@ -69,6 +69,53 @@ it('says the report inside a report, but never a name in quotes', () => {
   expect(coreFailure('en', 'Workflow wartet auf eine ausdrückliche Schrittfreigabe.')).toBe('The workflow is waiting for a step to be approved.');
 });
 
+it('translates a workflow pause and the prerequisite inside it without changing either card title', () => {
+  const wait = 'Karte „$& · Menü öffnen“: Sichere die offenen Änderungen von „Project not found“ und übernimm sie ins Projekt.';
+  const versions = languages.map(language => book.message(language, wait));
+  expect(versions[0]).toBe(wait);
+  expect(versions[1]).toBe('Card “$& · Menü öffnen”: Save the pending changes for “Project not found” and apply them to the project.');
+  for (const version of versions.slice(1)) {
+    expect(version).toContain('$& · Menü öffnen');
+    expect(version).toContain('Project not found');
+    expect(version).not.toMatch(/Sichere die offenen|Karte „/);
+  }
+  expect(coreFailure('en', 'Karte „Total“: Vorgänger „Items“ ist noch nicht fertig. Er braucht ein belegtes Ergebnis oder eine QA-Freigabe.'))
+    .toContain('Card “Total”: Prerequisite “Items” is not finished');
+  expect(book.message('en', 'Karte „Total“: fatal: bad object HEAD')).toBe('Card “Total”: fatal: bad object HEAD');
+});
+
+it('keeps actionable workflow input checks in all languages, also in a joined historical wait', () => {
+  const examples = [
+    'Prüfe „Menü“. Nach dem Aufräumen ist der Stand dieser Karte im aktuellen Projekt nicht belegt.',
+    'Prüfe die offenen Änderungen im Zielordner der Folgekarte. Sichere sie vor dem ersten Start.',
+    'Der Code einer Vorgängerkarte fehlt im Arbeitsordner. Prüfe die Änderungen vor dem Fortsetzen.',
+    'Übernimm zuerst die Änderungen der Vorgängerkarten ins Projekt.',
+    'Aktualisiere den Arbeitsordner oder die gewählte Basis der Folgekarte auf den gemeinsamen Projektstand.',
+    'Prüfe „Menü“. Eine Vorgabe oder die Freigabe einer Quelle hat sich geändert.',
+    'Prüfe den aktuellen Abschluss von „Menü“. Öffne die Vorgängerkarte und prüfe Änderungen, offene Fragen und den letzten Lauf.',
+    'Schließe zuerst den offenen Ablauf von „Menü“ ab, bevor du die Ergebnisse gemeinsam übernimmst.',
+    'Prüfe den letzten Lauf und den Worktree dieser Karte vor dem manuellen Abschluss erneut.',
+    'Prüfe die offenen Änderungen. Sichere sie unter „Änderungen“ mit „Diese Karte vormerken“, bevor du bestätigst.',
+    'Der gesicherte Stand lässt sich dem letzten Lauf nicht eindeutig zuordnen. Prüfe die Änderungen erneut.',
+    'Der gesicherte Stand lässt sich dem letzten Lauf nicht eindeutig zuordnen. Prüfe die Änderungen und übernimm diese Karte bei Bedarf einzeln ins Projekt.',
+    'Öffne „Menü“. Prüfe den Worktree und übernimm seine Änderungen ins Projekt, bevor du fortfährst.',
+    'Prüfe die Zuordnung zum Worktree der Vorgängerkarte „Menü“ erneut.',
+    'Der gesicherte Abschluss einer Vorgängerkarte fehlt im Projekt. Prüfe den übernommenen Stand.',
+    'Aktualisiere die gewählte Basis der Folgekarte auf den gemeinsamen Projektstand.',
+    'Karte „Menü“ wartet auf die aktuelle Wireframe-Freigabe.',
+    'Prüfe den Stand der Vorgängerkarten.',
+  ];
+  for (const example of examples) {
+    const versions = languages.map(language => book.message(language, example));
+    expect(versions[0]).toBe(example);
+    expect(new Set(versions).size, example).toBe(5);
+    if (example.includes('Menü')) for (const line of versions) expect(line).toContain('Menü');
+  }
+  const both = book.message('en', 'Karte „Sum“: ' + examples[3] + ' Karte „Orders“: ' + examples[0]);
+  expect(both).toContain('Card “Sum”: Apply the changes');
+  expect(both).toContain('Card “Orders”: Review “Menü”.');
+});
+
 it('translates the known parts of a joined message', () => {
   expect(book.message('de', 'The card is archived. · fatal: bad object HEAD')).toBe('Die Karte ist archiviert. · fatal: bad object HEAD');
 });

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import './native-dialog';
 import { chooseEffort, effortSlider } from './effort-slider';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -69,7 +70,9 @@ it.each([false, true])('opens the manager entry without fetching or sending and 
   else await local(agents, { snapshot: { ...snapshot(agents), project: { ...snapshot(agents).project, id: project } } });
   const manager = at<HTMLButtonElement>('.idea-plan-entry .primary-button')!;
   expect(manager.textContent).toBe('Mit dem Teammanager planen');
+  expect([...host.querySelectorAll('button')].filter(item => item.textContent === manager.textContent)).toEqual([manager]);
   expect(manager.getAttribute('aria-haspopup')).toBe('dialog');
+  expect(document.getElementById(manager.getAttribute('aria-describedby')!)?.textContent).toContain('Ein Satz reicht.');
   expect(at('.pp-open')?.textContent).toBe('Ideen fürs Board auswählen');
   expect(at('.idea-plan-entry [role="status"]')?.textContent).toBe('Keine Idee ausgewählt');
   if (!team) {
@@ -97,18 +100,71 @@ it.each([false, true])('opens the manager entry without fetching or sending and 
   const planning = () => [...host.querySelectorAll('button')]
     .filter(button => button.textContent === 'Mit dem Teammanager planen' || button.classList.contains('pp-open'))
     .map(button => button.disabled);
-  expect(planning()).toEqual([true, true, true]);
+  // Only the local case selected a note and has a planning shortcut next to the selection.
+  expect(planning()).toEqual(team ? [true, true] : [true, true, true]);
   expect(at<HTMLInputElement>('.idea-plan-entry input')?.disabled).toBe(true);
   expect(at('.brainstorm-compose')!.hidden).toBe(true);
+  expect(at('.idea-plan-entry')!.textContent).toContain('Nachricht im Ideenchat');
   expect(at('.brainstorm-log')?.textContent).toContain('Private question');
   await act(async () => toggle.click());
   expect(field().value).toBe('Not sent');
   await type('');
-  expect(planning()).toEqual([false, false, false]);
+  expect(planning()).toEqual(team ? [false, false] : [false, false, false]);
   expect(studio.conversationAgent).toHaveBeenCalledOnce();
   expect(studio.workflowAgentSettings).not.toHaveBeenCalled();
   expect(projectPlanning).not.toHaveBeenCalled();
   expect(taskTransfer).not.toHaveBeenCalled();
+  expect(starterCards).not.toHaveBeenCalled();
+});
+
+it.each(['ok', 'failed', 'missing', 'changed', 'switched'])('saves one new local note and prepares only its own preview (%s)', async outcome => {
+  const project = crypto.randomUUID(), body = 'Schichtplan für drei Helfer', saved = { ...idea, projectId: project, id: crypto.randomUUID(), title: body, body };
+  const existing = { ...idea, projectId: project };
+  const ideas = vi.fn(async () => [existing]);
+  const pending = Promise.withResolvers<Idea>();
+  const saveIdea = vi.fn(() => pending.promise);
+  const projectPlanning = vi.fn(async () => ({ status: 'idle', taskText: body, taskSources: [{ id: saved.id, text: body }],
+    canPlan: true, canApply: true, digest: 'stamp', agents: [], ideaColumns: [] }));
+  const starterCards = vi.fn(), taskTransfer = vi.fn(async () => null);
+  const studio = api({ ideas, projectPlanning, starterCards, taskTransfer, saveIdea });
+  const render = (id: string) => local([one], { snapshot: { ...snapshot([one]), project: { ...snapshot([one]).project, id } } });
+  await render(project);
+  const text = at<HTMLTextAreaElement>('.ideas-note-field textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, body);
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const manager = at<HTMLButtonElement>('.idea-plan-entry .primary-button')!;
+  expect(manager.textContent).toBe('Notiz speichern und planen');
+  expect(manager.disabled).toBe(false);
+  expect(saveIdea).not.toHaveBeenCalled();
+  await act(async () => { manager.click(); manager.click(); });
+  expect(saveIdea).toHaveBeenCalledOnce();
+  expect(saveIdea).toHaveBeenCalledWith(expect.objectContaining({ projectId: project, body }));
+  expect(manager.disabled).toBe(true);
+  expect(projectPlanning).not.toHaveBeenCalled();
+  if (outcome === 'switched') await render(crypto.randomUUID());
+  if (outcome !== 'missing') ideas.mockResolvedValue([existing, { ...saved, body: outcome === 'changed' ? 'Other task' : body }]);
+  await act(async () => {
+    if (outcome === 'failed') pending.reject(Error('Storage unavailable'));
+    else pending.resolve(saved);
+  });
+  if (outcome === 'ok') {
+    expect(projectPlanning).toHaveBeenCalledOnce();
+    expect(projectPlanning).toHaveBeenCalledWith(expect.objectContaining({ action: 'prepareTasks', projectId: project, ideaIds: [saved.id] }));
+    expect(at<HTMLTextAreaElement>('.itp-dialog textarea')?.value).toBe(body);
+    expect(at('.idea-plan-entry [role="status"]')?.textContent).toBe('Ausgewählte Ideen · 1');
+  } else {
+    expect(projectPlanning).not.toHaveBeenCalled();
+    expect(taskTransfer).not.toHaveBeenCalled();
+    expect(at('.itp-dialog')).toBeNull();
+    if (outcome === 'failed') {
+      expect(text.value).toBe(body);
+      expect(manager.disabled).toBe(false);
+    }
+    if (outcome === 'switched') expect(host.textContent).not.toContain(body);
+  }
+  expect(studio.brainstormIdeas).not.toHaveBeenCalled();
   expect(starterCards).not.toHaveBeenCalled();
 });
 

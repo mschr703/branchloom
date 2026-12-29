@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { startCardMerge } from '../../src/main/card-merge-steps';
+import { saveCardWork } from '../../src/main/card-work-commit';
 import { addedLineContains } from '../../src/main/design-review-material';
 import { finishedWork, folderWork, type FinishedWork } from '../../src/main/finished-work';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
@@ -126,6 +128,85 @@ describe('what a card really changed', () => {
     expect(work).toMatchObject({ scope: 'project', open: true, mixed: false });
     expect(short(work)).toEqual([['extra.css', 'added', 3, 0], ['page.css', 'modified', 4, 0]]);
   });
+
+  it('starts a new project range after a person commits between runs of the same card', async () => {
+    await run(cardId, repo, () => put(repo, 'first.css', lines(4)));
+    put(repo, 'other-work.css', lines(2));
+    commit(repo, 'saved by a person');
+    const base = git(repo, 'rev-parse', 'HEAD');
+    const latest = await run(cardId, repo, () => put(repo, 'next.css', lines(3)));
+    const work = await read();
+    expect(work).toMatchObject({ scope: 'project', base, mixed: false, earlier: true, open: true });
+    expect(short(work)).toEqual([['next.css', 'added', 3, 0]]);
+    // A clean launch by itself is insufficient if that new scan failed.
+    store.db.prepare("UPDATE session_finalizations SET git_capture_state='failed' WHERE session_id=?").run(latest);
+    expect((await read()).mixed).toBe(true);
+  }, 45_000);
+
+  it('keeps interrupted project work mixed across a dirty restart until a verified clean run', async () => {
+    const session = store.createSession({ cardId, agentId: store.agents()[0]!.id, worktreePath: null });
+    recordSessionLaunch(store, { sessionId: session.id, agentName: 'Synthetic', agentKind: 'codex', mode: 'one-shot',
+      configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: ['card-text'],
+      promptDelivery: 'argv', git: captureRunGit(repo, 'project') });
+    put(repo, 'unfinished.css', lines(2));
+    store.close();
+    store = new StudioStore(join(root, 'data', 'studio.sqlite'));
+    expect(store.session(session.id).state).toBe('failed');
+    await run(cardId, repo, () => put(repo, 'second.css', lines(3)));
+    const dirty = await read();
+    expect(dirty.mixed).toBe(true);
+    expect(dirty.files.map(file => file.path)).toEqual(['second.css', 'unfinished.css']);
+    commit(repo);
+    const base = git(repo, 'rev-parse', 'HEAD');
+    await run(cardId, repo, () => put(repo, 'last.css', lines(4)));
+    const work = await read();
+    expect(work).toMatchObject({ scope: 'project', base, mixed: false, earlier: true });
+    expect(short(work)).toEqual([['last.css', 'added', 4, 0]]);
+  }, 60_000);
+
+  it.each(['clean', 'dirty', 'branch-change'] as const)('keeps both card runs across a saved project merge with a %s restart', async state => {
+    git(repo, 'config', 'commit.gpgSign', 'false');
+    const other = await run(otherId, repo, () => {});
+    const { path } = ensureCardWorktree(store, cardId);
+    const first = await run(cardId, path, () => put(path, 'first.css', lines(2)), 'card-worktree');
+    const saved = saveCardWork(store, { cardId });
+    expect(saved.saved).toBe(true);
+    if (state === 'branch-change') {
+      put(repo, 'first-on-main.css', lines(1));
+      commit(repo, 'different base');
+      git(repo, 'branch', 'other-project-base');
+    }
+    put(repo, 'main-only.css', lines(5));
+    commit(repo, 'project changes');
+    const target = git(repo, 'rev-parse', 'HEAD');
+    expect(startCardMerge(store, { cardId })).toMatchObject({ open: [] });
+    const merged = saveCardWork(store, { cardId });
+    expect(merged.saved).toBe(true);
+    expect(store.db.prepare('SELECT parent, session_id, follows_run FROM session_run_saves WHERE head=?').get(merged.head))
+      .toEqual({ parent: saved.head, session_id: first, follows_run: 0 });
+    put(repo, 'later-on-main.css', lines(2));
+    commit(repo, 'project advanced again');
+    put(repo, 'not-in-the-card.css', lines(1));
+    if (state === 'dirty') put(path, 'between.css', lines(1));
+    await run(cardId, path, () => put(path, 'next.css', lines(3)), 'card-worktree');
+    const work = await read();
+    expect(work).toMatchObject({ scope: 'card-worktree', base: target, mixed: state === 'dirty', earlier: false });
+    expect(work.files.map(file => file.path)).toEqual(state === 'dirty'
+      ? ['between.css', 'first.css', 'next.css'] : ['first.css', 'next.css']);
+    if (state === 'dirty') return;
+    if (state === 'branch-change') {
+      git(repo, 'switch', '-q', 'other-project-base');
+      const earlier = await read();
+      expect(earlier.files.map(f => f.path)).toContain('main-only.css');
+      expect(earlier.mixed).toBe(true);
+      return;
+    }
+    // The same parent alone does not establish a merge by this card's previous run.
+    store.db.prepare('UPDATE session_run_saves SET session_id=? WHERE head=?').run(other, merged.head);
+    const separate = await read();
+    expect(separate).toMatchObject({ base: merged.head, mixed: false, earlier: true });
+    expect(short(separate)).toEqual([['next.css', 'added', 3, 0]]);
+  }, 90_000);
 
   it('keeps the work of an earlier card out', async () => {
     await run(otherId, repo, () => { put(repo, 'other.css', lines(40)); commit(repo); });

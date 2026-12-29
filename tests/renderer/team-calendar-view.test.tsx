@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TeamCalendarView, localTimeInstants } from '../../src/renderer/components/TeamCalendarView';
 import { ProjectCalendarView } from '../../src/renderer/components/ProjectCalendarView';
+import { loadTeamReminderState, newTeamEventChanges } from '../../src/renderer/team-calendar-reminders';
 import type { TeamCalendarEvent, TeamCalendarSnapshot } from '../../src/shared/team-calendar';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
@@ -30,6 +31,7 @@ afterEach(async () => {
   await act(async () => { root?.unmount(); });
   mount?.remove(); mount = null; root = null;
   Reflect.deleteProperty(window, 'studio');
+  window.localStorage.clear();
   if (originalTimeZone === undefined) delete process.env.TZ;
   else process.env.TZ = originalTimeZone;
 });
@@ -102,6 +104,13 @@ it('keeps the later occurrence when an existing overlap event is edited', async 
   }));
 });
 
+const write = (selector: string, value: string) => act(async () => {
+  const field = mount!.querySelector<HTMLInputElement>(selector)!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+});
+const submitForm = () => act(async () => { mount!.querySelector<HTMLButtonElement>('.team-calendar-actions .primary-button')!.click(); });
+const alertText = () => mount!.querySelector('[role=alert]')?.textContent;
 /** The form stays away until someone plans an appointment. */
 const openForm = () => act(async () => { mount!.querySelector<HTMLButtonElement>('[aria-label="Neuer Termin"]')!.click(); });
 
@@ -132,6 +141,29 @@ it('offers one manager reminder to the selected invitees and submits its exact l
     eventId: selected.id, managerLeadMinutes: 0, participantIds: [calendarProps.currentMemberId],
     startsAt: selected.startsAt, endsAt: selected.endsAt, timeZone: 'Europe/Berlin',
   }));
+});
+
+it.each(['moved', 'cancelled'] as const)('has no news in the bell for the person who %s an event here', async (how) => {
+  const hours = (count: number) => new Date(Date.now() + count * 3_600_000).toISOString();
+  const memberId = event.createdBy, invited = { ...event, participantIds: [memberId], startsAt: hours(24), endsAt: hours(25) };
+  const changed = { ...invited, revision: 2, ...(how === 'moved' ? { startsAt: hours(26), endsAt: hours(27) } : { cancelledAt: hours(0) }) };
+  const scope = { workspaceId, projectId, memberId }, storage = window.localStorage, told = vi.fn();
+  const news = (events: TeamCalendarEvent[]) => newTeamEventChanges(storage, scope, loadTeamReminderState(storage, scope), events, new Date());
+  const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [invited] });
+  saveTeamCalendarEvent.mockResolvedValue({ event: changed, repeated: false });
+  expect(news([invited])).toEqual([]);
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps} currentMemberId={memberId}
+    canManage members={[]} cards={[]} onOpenCard={() => undefined}
+    focusEvent={{ id: invited.id, startsAt: invited.startsAt, token: 4 }} />); });
+  window.addEventListener('branchloom:calendar-reminders-changed', told, { once: true });
+  const press = (text: string) => act(async () => { [...mount!.querySelectorAll('button')].find((item) => item.textContent === text)!.click(); });
+  if (how === 'moved') await press('Änderungen speichern');
+  else { await press('Absagen'); await press('Absage bestätigen'); }
+  expect(saveTeamCalendarEvent).toHaveBeenCalledOnce();
+  expect(told).toHaveBeenCalledOnce();
+  expect(news([changed])).toEqual([]);
+  // What a colleague does after that is news again.
+  expect(news([{ ...invited, revision: 3, startsAt: hours(30), endsAt: hours(31) }])).toHaveLength(1);
 });
 
 it('keeps the existing event workflow for older servers without advertising an unsupported reminder', async () => {
@@ -689,6 +721,60 @@ it('explains an invalid participant without discarding the unsent event form', a
   await act(async () => { save.click(); });
   expect(field.value).toBe('Review with a colleague');
   expect(mount?.textContent).toContain('Mitglieder aktualisieren und den Termin erneut auswählen');
+});
+
+it('names the limits for length and people before it sends anything', async () => {
+  const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [] });
+  const members = Array.from({ length: 21 }, (_, index) => ({ id: `member-${index}`, displayName: `Member ${index}`, role: 'editor' as const,
+    roleRevision: 1, projectAccess: 'edit' as const, canEditDraft: true, canManageTask: false, canStartAgent: false }));
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps} canManage members={members} cards={[]} onOpenCard={() => undefined} />); });
+  await openForm();
+  await write('input[maxlength="160"]', 'Synthetic workshop');
+  await write('[aria-label="Anfang – Datum"]', '2027-01-12');
+  await write('[aria-label="Ende – Datum"]', '2027-01-13');
+  await write('[aria-label="Ende – Uhrzeit"]', '23:30');
+  await submitForm();
+  // In a small window the top of the page is out of sight here.
+  expect(mount!.querySelector('.team-calendar-actions [role=alert]')?.textContent).toBe('Ein Termin darf höchstens 24 Stunden dauern.');
+  expect(mount!.querySelectorAll('[role=alert]')).toHaveLength(1);
+  await write('[aria-label="Ende – Datum"]', '2027-01-12');
+  const boxes = [...mount!.querySelectorAll<HTMLInputElement>('.team-calendar-participants input')];
+  for (const box of boxes) await act(async () => { box.click(); });
+  await submitForm();
+  expect(alertText()).toBe('Ein Teamtermin darf höchstens 20 Personen haben.');
+  expect(saveTeamCalendarEvent).not.toHaveBeenCalled();
+  await act(async () => { boxes[0]!.click(); });
+  await submitForm();
+  expect(saveTeamCalendarEvent).toHaveBeenCalledOnce();
+});
+
+it('shows the same moments again instead of saving other ones when the device moves to another timezone', async () => {
+  process.env.TZ = 'Europe/Berlin';
+  const saved = { ...event, startsAt: '2027-01-12T09:00:25.000Z', endsAt: '2027-01-12T10:00:25.000Z', timeZone: 'Europe/Berlin' };
+  const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [saved] });
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps} canManage members={[]} cards={[]} onOpenCard={() => undefined}
+    focusEvent={{ id: saved.id, startsAt: saved.startsAt, token: 5 }} />); });
+  const fields = () => [...mount!.querySelectorAll<HTMLInputElement>('.team-calendar-time input')].map((field) => field.value);
+  const month = () => [mount!.querySelector('.team-calendar-month strong')!.textContent,
+    ...[...mount!.querySelectorAll('.calendar-day-pick')].map((day) => day.getAttribute('aria-label'))], before = month();
+  await write('[aria-label="Ende – Uhrzeit"]', '12:00');
+  process.env.TZ = 'America/New_York';
+  await submitForm();
+  expect(month()).toEqual(before);
+  expect(saveTeamCalendarEvent).not.toHaveBeenCalled();
+  expect(alertText()).toContain('Die Zeitzone dieses Geräts hat sich geändert');
+  expect(fields()).toEqual(['2027-01-12', '04:00', '2027-01-12', '06:00']);
+  expect(mount!.querySelector('.team-calendar-detail')!.textContent).toContain('America/New_York');
+  // What somebody types right after another move still belongs to the old zone. It is dropped and the moments stay.
+  process.env.TZ = 'Europe/Berlin';
+  await write('[aria-label="Ende – Uhrzeit"]', '07:00');
+  expect(fields()).toEqual(['2027-01-12', '10:00', '2027-01-12', '12:00']);
+  expect(alertText()).toContain('Die Zeitzone dieses Geräts hat sich geändert');
+  await write('[aria-label="Ende – Uhrzeit"]', '12:30');
+  expect(alertText()).toBeUndefined();
+  await submitForm();
+  expect(saveTeamCalendarEvent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    startsAt: saved.startsAt, endsAt: '2027-01-12T11:30:00.000Z', timeZone: 'Europe/Berlin' }));
 });
 
 it('names appointments, planned and finished cards on their days and closes the panel again', async () => {

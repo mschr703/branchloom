@@ -11,7 +11,7 @@ import { failureText } from '../failure-text';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowDownToLine, ArrowRight, ArrowUp, GripVertical, X } from 'lucide-react';
 import type { DraftTurn } from '../../shared/task-draft';
-import { compareIdeas, currentIdeaPlacement, IDEA_NOTES_LIMIT, ideaText, ideaTextParts, type Idea, type IdeaCategory, type IdeaReply, type IdeaSort } from '../../shared/ideas';
+import { compareIdeas, currentIdeaPlacement, IDEA_NOTES_LIMIT, ideaText, ideaTextParts, titleFromNote, type Idea, type IdeaCategory, type IdeaReply, type IdeaSort } from '../../shared/ideas';
 import type { IdeaCardConversionPreview, ProjectSnapshot } from '../../shared/types';
 import { languageLocale, type LanguagePreference } from '../language';
 import type { Mutate } from './shared';
@@ -67,11 +67,7 @@ function synthesisSourceOutcome(source: NonNullable<IdeaCardConversionPreview['s
     ? t.withCard : t.changed;
 }
 
-/** A note can be captured in one field while the existing titled idea format stays intact. */
-export function titleFromNote(body: string): string {
-  const firstLine = body.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? '';
-  return firstLine.replace(/\s+/g, ' ').slice(0, 100);
-}
+export { titleFromNote };
 
 export function noteExcerpt(item: Pick<Idea, 'title' | 'body' | 'trelloList'>): string {
   const body = ideaText(item).trim();
@@ -189,6 +185,10 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
     ? { ...brainstorm.handoff, discussion: noteChat ? noteDiscussion : review?.discussion ?? '' }
     : !draft.id || contextNote ? brainstorm.handoff : undefined;
   const planBlocked = busy || dirty || loading || !!selectionQuestion || !!message.trim();
+  const canSaveAndPlan = !snapshot.team && !draft.id && !selectedIdeaIds.length && dirty && !loading && !selectionQuestion &&
+    !message.trim() && Boolean(draft.body.trim() || draft.title.trim());
+  const savingNote = useRef<symbol | undefined>(undefined);
+  useLayoutEffect(() => () => { savingNote.current = undefined; }, [projectId]);
   async function refreshTransfer() {
     setConversionPreview(null); setJustTransferred(true);
     await Promise.all([reloadIdeas(), onPlanApplied?.()]);
@@ -417,21 +417,40 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
     if (item) openDiscussion(item);
   }
 
-  async function save(event: React.FormEvent<HTMLFormElement>) {
+  function submitNote(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || selectedLocked || !draft.title.trim() && !draft.body.trim()) return;
+    void save();
+  }
+
+  async function save(forPlan = false) {
+    if (busy || savingNote.current || selectedLocked || !draft.title.trim() && !draft.body.trim()) return;
+    if (forPlan && !canSaveAndPlan) return;
     if (selectionMessagePending && !window.confirm(t.discardMessage)) return;
+    const token = savingNote.current = Symbol();
     setBusy(true); clearReports(); setConversionPreview(null);
     try {
       const saved = await window.studio.saveIdea({ projectId, id: draft.id || undefined, title: draft.title.trim() || titleFromNote(draft.body), body: draft.body, category: draft.category, turns: draft.turns });
+      if (savingNote.current !== token || saved.projectId !== projectId) return;
       const next: Draft = { id: saved.id, title: saved.title, body: saved.body, category: saved.category, turns: saved.turns, cardId: saved.cardId };
       if (draft.id) { setDraft(next); setBaseline(signature(next)); }
       else { const blank = emptyDraft(); setDraft(blank); setBaseline(signature(blank)); }
       setSavedNotice(t.savedLocal);
-      setIdeas(await window.studio.ideas(projectId));
-      setSelectedIdeaIds([]);
-    } catch (reason) { setError(failureText(reason)); }
-    finally { setBusy(false); }
+      const refreshed = await window.studio.ideas(projectId);
+      if (savingNote.current !== token) return;
+      setIdeas(refreshed);
+      if (!forPlan) { setSelectedIdeaIds([]); return; }
+      const entry = refreshed.find(item => item.id === saved.id && item.projectId === projectId);
+      if (!entry || stageOf(entry) !== 'open' || entry.updatedAt !== saved.updatedAt ||
+          entry.title !== saved.title || entry.body !== saved.body) {
+        setError(taskText(language)('noteChanged'));
+        return;
+      }
+      setSelectedIdeaIds([entry.id]);
+      return entry.id;
+    } catch (reason) { if (savingNote.current === token) setError(failureText(reason)); }
+    finally {
+      if (savingNote.current === token) { savingNote.current = undefined; setBusy(false); }
+    }
   }
 
   async function askNote(text: string) {
@@ -575,7 +594,7 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
     {notice ? <p role="status" className="ideas-feedback">{notice}</p> : null}</>;
   const openNote = draft.id ? <section className="ideas-open" aria-label={selectedIdea?.title ?? draft.title} ref={panel} tabIndex={-1}
     onKeyDown={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); switchTo(undefined, false); } }}>
-    <form className="ideas-editor" onSubmit={(event) => void save(event)}>
+    <form className="ideas-editor" onSubmit={submitNote}>
       <div className="ideas-editor-head"><h3 className={selectedLocked ? undefined : 'sr-only'}>{selectedLocked ? t.usedNote : t.edit}</h3>{areaChoice}
         <button className="icon-button ideas-open-close" type="button" disabled={busy} title={t.closeNote} aria-label={t.closeNote} onClick={() => switchTo(undefined, false)}><X size={17} aria-hidden="true" /></button></div>
       <input className="ideas-open-title" aria-label={t.title} maxLength={160} value={draft.title} disabled={busy || selectedLocked} placeholder={t.firstLine}
@@ -624,6 +643,7 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
         <button className="text-button ideas-trello-entry" type="button" aria-haspopup="dialog" onClick={() => setShowTrelloImport(true)}
           disabled={busy || dirty} title={dirty ? t.saveTrello : t.importTrello}><ArrowDownToLine size={15} aria-hidden="true" /> {t.trello}</button>
         {!snapshot.team && <IdeaTaskPlan scope={{ projectId }} chosen={planIds} handoff={handoff} starterPlan={starterPlan}
+          roomHasEntry={!draft.id && !selectedIdeaIds.length}
           disabled={planBlocked} onApplied={afterPlanning} onOpenCard={onOpenCard} />}
         {!snapshot.team && <ProjectPlanningButton scope={{ projectId, source: 'ideas' }} ideaPicker language={language} className="text-button" chosen={selectedIdeaIds}
           disabled={planBlocked}
@@ -633,7 +653,7 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
     <div className="ideas-flow">
     <div className="ideas-main">
     {draft.id ? <button type="button" className="ideas-capture" disabled={busy} onClick={() => switchTo()}>{t.placeholder}</button>
-    : <form className={'ideas-editor' + (compact ? ' compact' : '')} onSubmit={(event) => void save(event)}>
+    : <form className={'ideas-editor' + (compact ? ' compact' : '')} onSubmit={submitNote}>
       <div className="ideas-editor-head"><h3>{t.newNote}</h3><div className="ideas-editor-meta"><label>{t.area} {areaChoice}</label></div></div>
       <label className="ideas-note-field"><span className="sr-only">{t.note}</span><textarea ref={noteField} rows={compact ? 1 : 3} maxLength={IDEA_NOTES_LIMIT} value={draft.body} disabled={busy}
         onFocus={() => setWriting(true)} onKeyDown={event => { if (event.key === 'Escape' && blank) setWriting(false); }} onChange={(event) => setDraft((old) => ({ ...old, body: event.target.value }))} placeholder={t.placeholder} /></label>
@@ -668,7 +688,8 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
           ideaIds={selectedIdeaIds} ideas={ideas} dirtySelected={dirty && selectedIdeaIds.includes(draft.id)} onQuestionState={setSelectionQuestion} onClear={clearIdeaSelection} onSynthesisSaved={openSynthesisDraft}
           onPlanApplied={!snapshot.team ? refreshTransfer : undefined} /></>
         : !draft.id || contextNote ? <>
-          <BrainstormConversation chat={brainstorm} hasQuestion={!!message.trim()} chosen={selectedIdeaIds} planBlocked={planBlocked} onPlanApplied={onPlanApplied} onOpenCard={onOpenCard} canPlan={!snapshot.team} noteTitle={contextNote?.title} busy={busy} onForgetNote={clearIdeaSelection}
+          <BrainstormConversation chat={brainstorm} hasQuestion={!!message.trim()} chosen={selectedIdeaIds}
+            planBlocked={planBlocked && !canSaveAndPlan} saveForPlan={canSaveAndPlan ? () => save(true) : undefined} onPlanApplied={onPlanApplied} onOpenCard={onOpenCard} canPlan={!snapshot.team} noteTitle={contextNote?.title} busy={busy} onForgetNote={clearIdeaSelection}
             onOpen={id => { const item = ideas.find(entry => entry.id === id); if (item) switchTo(item); }}>
             {contextDirty && <p className="ideas-muted">{t.saveFirst}</p>}
             <IdeaComposer key={brainstorm.conversation} {...composer} scope={freeTalk} onSend={brainstorm.ask} continues={!!brainstorm.rounds.length} limit={BRAINSTORM_QUESTION} placeholder={t.brainstorm}

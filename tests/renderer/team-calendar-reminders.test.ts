@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { TeamCalendarEvent } from '../../src/shared/team-calendar';
 import { managerReminderIds } from '../../src/renderer/team-manager-calendar';
 import { DEFAULT_TEAM_REMINDER_PREFERENCES, allTeamReminderMarks, clearTeamReminderState, dismissTeamReminder,
-  dueTeamReminders, loadTeamReminderState, readTeamReminderPreferences, saveTeamReminderPreferences,
-  snoozeTeamReminder, type TeamReminderScope } from '../../src/renderer/team-calendar-reminders';
+  dueTeamReminders, loadTeamReminderState, readTeamEvent, readTeamReminderPreferences, saveTeamReminderPreferences,
+  settleTeamEvent, snoozeTeamReminder, type TeamReminderScope } from '../../src/renderer/team-calendar-reminders';
 
 const scope: TeamReminderScope = { workspaceId: '11111111-1111-4111-8111-111111111111',
   projectId: '22222222-2222-4222-8222-222222222222', memberId: '33333333-3333-4333-8333-333333333333' };
@@ -184,6 +184,21 @@ describe('team calendar reminder state', () => {
     expect(new Date(due[0]!.dueAt).getDate()).toBe(29);
   });
 
+  it('settles what is due about an opened event, but not a later reminder or the decision about a card', () => {
+    const early = at('2026-12-05T08:00:00.000Z'), due = at('2026-12-05T09:50:00.000Z');
+    const read = () => loadTeamReminderState(window.localStorage, scope);
+    loadTeamReminderState(window.localStorage, scope, early);
+    settleTeamEvent(window.localStorage, scope, meeting({ revision: 2 }), noQuiet, early);
+    expect(read()).toMatchObject({ dismissed: [], heard: [{ id: meeting().id, revision: 2 }] });
+    const review = meeting({ id: '66666666-6666-4666-8666-666666666666', kind: 'review', cardId: '77777777-7777-4777-8777-777777777777' });
+    for (const event of [meeting({ revision: 2 }), review, { ...review, id: '88888888-8888-4888-8888-888888888888', cardId: null }])
+      settleTeamEvent(window.localStorage, scope, event, noQuiet, due);
+    expect(read().heard).toHaveLength(3);
+    expect(dueTeamReminders([meeting(), review], scope, noQuiet, read(), due).map(({ event }) => event.id)).toEqual([review.id]);
+    expect(read().dismissed).toHaveLength(2);
+    expect(() => settleTeamEvent(null, scope, meeting(), noQuiet, due)).not.toThrow();
+  });
+
   it('collects finished reminders of every team even if one saved entry is damaged', () => {
     const other = { ...scope, workspaceId: '66666666-6666-4666-8666-666666666666' };
     const first = `${meeting().id}@${meeting().startsAt}`;
@@ -192,12 +207,15 @@ describe('team calendar reminder state', () => {
     dismissTeamReminder(window.localStorage, scope, loadTeamReminderState(window.localStorage, scope), first);
     window.localStorage.setItem('branchloom:team-calendar-reminders:v1:damaged', '{');
     snoozeTeamReminder(window.localStorage, other, loadTeamReminderState(window.localStorage, other), second, at('2026-12-05T10:30:00.000Z'));
+    // Windows neither repeats what the person settled nor what stood in the open bell.
+    readTeamEvent(window.localStorage, other, meeting({ revision: 2 }));
+    const { id, startsAt, endsAt } = meeting();
     for (const order of [0, 1]) {
       const keys = Array.from({ length: window.localStorage.length }, (_, index) => window.localStorage.key(index)!);
       if (order) keys.reverse();
       expect(allTeamReminderMarks({ length: keys.length, key: (index) => keys[index] ?? null,
-        getItem: (key) => window.localStorage.getItem(key) })).toEqual({ dismissed: [first], snoozed: { [second]: '2026-12-05T10:30:00.000Z' } });
+        getItem: (key) => window.localStorage.getItem(key) })).toEqual({ dismissed: [first], snoozed: { [second]: '2026-12-05T10:30:00.000Z' }, heard: [{ id, startsAt, endsAt, revision: 2 }] });
     }
-    expect(allTeamReminderMarks(null)).toEqual({ dismissed: [], snoozed: {} });
+    expect(allTeamReminderMarks(null)).toEqual({ dismissed: [], snoozed: {}, heard: [] });
   });
 });

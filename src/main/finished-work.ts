@@ -11,6 +11,7 @@ import { verifiedCardWorktreePath } from './git-worktree';
 import { cardSessionOccupied } from './local-session-occupancy';
 import { countNewLines, readNumstat } from './run-git-lines';
 import { BEFORE_FOLDER_SAVE, beforeSaves, RUN_SAVE, savedContents } from './run-saves';
+import { gitLineFeedDigest } from './run-save-proof';
 import type { StudioStore } from './store';
 
 const execFileAsync = promisify(execFile);
@@ -42,28 +43,53 @@ export interface FinishedWork {
 
 type RunRow = { id: string; card: string; worktree: string | null; launch: string | null; dirty: number | null;
   launchScope: string | null; resultScope: string | null; resultHead: string | null; preexisting: number | null;
-  capture: string | null; head: string | null; rest: number | null; mixed: number | null };
+  capture: string | null; head: string | null; rest: number | null; mixed: number | null;
+  joinedSession: string | null; joinedParent: string | null };
 interface Range { scope: FinishedWork['scope']; cwd: string; base: string | null; end: string | null; mixed: boolean; runs: number;
   /** Start of the first run in a folder of its own. */
-  first?: string | null }
+  first?: string | null;
+  /** Card merges whose project parents must be excluded from this diff. */
+  mergedFrom?: string[] }
 
 const runs = `SELECT s.id, s.card_id card, s.worktree_path worktree, e.git_head launch, e.git_dirty dirty, COALESCE(${RUN_SAVE}, g.git_head) head,
     e.git_scope launchScope, g.git_scope resultScope, g.git_head resultHead, g.preexisting_changes preexisting,
-    f.git_capture_state capture, g.git_dirty AND ${RUN_SAVE} IS NULL rest, l.mixed
+    f.git_capture_state capture, g.git_dirty AND ${RUN_SAVE} IS NULL rest, l.mixed,
+    joined.session_id joinedSession, joined.parent joinedParent
   FROM sessions s LEFT JOIN session_run_evidence e ON e.session_id = s.id
   LEFT JOIN session_run_git_result g ON g.session_id = s.id LEFT JOIN session_run_git_lines l ON l.session_id = s.id
-  LEFT JOIN session_finalizations f ON f.session_id = s.id`;
+  LEFT JOIN session_finalizations f ON f.session_id = s.id
+  LEFT JOIN session_run_saves joined ON s.worktree_path IS NOT NULL AND joined.head=e.git_head AND joined.follows_run=0`;
 
 /** Git can still show a useful diff after a failed scan. That does not establish who made it.
  * Older launches can have both Git receipts without a separate finalization record. */
-function uncertainRun(row: RunRow, scope: FinishedWork['scope'], previous?: RunRow): boolean {
-  // A clean finish followed by new files or a different commit leaves a gap.
-  // Keep the diff visible, but do not assume the previous agent made those edits.
-  if (previous && (previous.head !== row.launch || (previous.rest === 0 && row.dirty === 1))) return true;
+function uncertainRun(row: RunRow, scope: FinishedWork['scope']): boolean {
   return row.launchScope !== scope || row.resultScope !== scope ||
     !row.launch || !COMMIT.test(row.launch) || !row.resultHead || !COMMIT.test(row.resultHead) ||
     (row.dirty !== 0 && row.dirty !== 1) || row.preexisting !== row.dirty ||
     (row.capture !== null && row.capture !== 'captured') || row.mixed === 1;
+}
+
+/** Read consecutive runs oldest first. Only the next verified clean launch can
+ * leave an uncertain stretch and its files behind. */
+function runSegment(own: RunRow[], scope: FinishedWork['scope']) {
+  let start = 0, mixed = false;
+  const mergedFrom: string[] = [];
+  for (const [i, row] of own.entries()) {
+    const previous = own[i - 1];
+    // A project merge saved on this very card by Branchloom is deliberately
+    // not a run result. The ordinary merge base excludes the imported files.
+    // After a cut, our fixed launch base cannot exclude them, so start afresh.
+    const joined = scope === 'card-worktree' && !start && previous?.rest === 0 && row.dirty === 0 &&
+      row.joinedSession === previous.id && row.joinedParent === previous.head;
+    const gap = previous && previous.head !== row.launch && !joined;
+    const foreign = row.dirty === 1 && (!previous || previous.rest === 0);
+    if (uncertainRun(row, scope)) mixed = true;
+    else if (mixed || gap || foreign) {
+      mixed = row.dirty !== 0;
+      if (!mixed) start = i;
+    } else if (joined && row.launch) mergedFrom.push(row.launch);
+  }
+  return { segment: own.slice(start), start, mixed, mergedFrom: start ? [] : mergedFrom };
 }
 
 /** The shared folder holds the work of many cards. Only the last runs in a row belong to this card alone. */
@@ -71,17 +97,19 @@ function projectRange(store: StudioStore, cardId: string, projectId: string): Ra
   const all = store.db.prepare(`${runs} WHERE s.project_id = ? AND s.worktree_path IS NULL
     AND NOT EXISTS (SELECT 1 FROM local_unstarted_sessions u WHERE u.session_id = s.id) ORDER BY s.rowid DESC`).all(projectId) as RunRow[];
   const from = all.findIndex(row => row.card === cardId);
+  if (from < 0) return null;
   const after = all.slice(from).findIndex(row => row.card !== cardId);
   const own = after < 0 ? all.slice(from) : all.slice(from, from + after);
   // A run without a receipt says nothing about its start, so the change begins after it.
   const gap = own.findIndex(row => !row.launch);
   const known = gap < 0 ? own : own.slice(0, gap);
-  const first = known.at(-1), last = known[0];
+  const { segment, mixed } = runSegment(known.reverse(), 'project');
+  const first = segment[0], last = segment.at(-1);
   if (!first?.launch || !last) return null;
   const others = from > 0;
   if (others && !last.head) return null;
   return { scope: 'project', cwd: store.project(projectId).path, base: first.launch, end: others ? last.head : null,
-    mixed: first.dirty === 1 || known.some((row, i) => uncertainRun(row, 'project', known[i + 1])) || (others && last.rest === 1), runs: known.length };
+    mixed: mixed || (others && last.rest === 1), runs: segment.length };
 }
 
 const folderRuns = (store: StudioStore, cardId: string, worktree: string | null) => worktree
@@ -90,24 +118,14 @@ const folderRuns = (store: StudioStore, cardId: string, worktree: string | null)
 
 /** A folder of its own counts from the point where its branch left the base branch. */
 function folderRange(store: StudioStore, cardId: string, projectId: string, own: RunRow[]): Range | null {
-  // A fresh start on a known clean commit cuts off an unverified stretch.
-  // Never bring the older changes back into that run's diff or fingerprint.
-  let start = 0, mixed = false;
-  for (const [i, row] of own.entries()) {
-    if (uncertainRun(row, 'card-worktree', own[i - 1]) || (i === 0 && row.dirty === 1)) mixed = true;
-    if (mixed && row.dirty === 0 && !uncertainRun(row, 'card-worktree')) {
-      start = i;
-      mixed = false;
-    }
-  }
-  const segment = own.slice(start);
+  const { segment, start, mixed, mergedFrom } = runSegment(own, 'card-worktree');
   const first = segment.find(row => row.launch)?.launch ?? null;
   const path = verifiedCardWorktreePath(store, { projectId, cardId });
-  if (path) return { scope: 'card-worktree', cwd: path, base: start ? first : null, end: null, mixed, runs: segment.length, first };
+  if (path) return { scope: 'card-worktree', cwd: path, base: start ? first : null, end: null, mixed, runs: segment.length, first, mergedFrom };
   // The folder is gone after a clean take-over. Its commits are still in the repository.
   const last = [...segment].reverse().find(row => row.head);
   return first && last?.head && last.rest === 0
-    ? { scope: 'card-worktree', cwd: store.project(projectId).path, base: first, end: last.head, mixed, runs: segment.length, first } : null;
+    ? { scope: 'card-worktree', cwd: store.project(projectId).path, base: first, end: last.head, mixed, runs: segment.length, first, mergedFrom } : null;
 }
 
 type Git = (cwd: string, ...args: string[]) => Promise<string>;
@@ -217,6 +235,13 @@ export async function finishedWork(store: StudioStore, cardId: string, deadlineM
       // After a take-over both branches meet at the end. The start of the first run still tells the change.
       if (base === head && range.first) base = range.first;
     }
+    if (!mixed && range.mergedFrom?.length) {
+      // Moving the project back to another branch may reintroduce a project-only
+      // file into this comparison. Never assign those changes to this card.
+      const parents = range.mergedFrom.map(id => id + '^2');
+      mixed = parents.length > 64 || (await read(root, 'rev-list', '--max-count=1', ...parents,
+        '--not', base, '--').catch(() => 'unknown')).trim() !== '';
+    }
     if (base !== head) {
       if (!joined) await read(root, 'merge-base', '--is-ancestor', base, head);
       // A merge brings in work of others.
@@ -277,7 +302,8 @@ async function openContents(root: string, paths: string[], known: Map<string, st
 }
 
 /** The same words for the same files right when they are saved, because nothing may change in between. */
-export function filesInFolder(root: string, paths: string[], known: Map<string, string>): Record<string, string> {
+export function filesInFolder(root: string, paths: string[], known: Map<string, string>,
+  lineFeeds?: Map<string, string>): Record<string, string> {
   let bytes = MAX_HASHED_BYTES;
   return Object.fromEntries(paths.sort().map(path => {
     if (known.has(path)) return [path, known.get(path)!];
@@ -285,7 +311,12 @@ export function filesInFolder(root: string, paths: string[], known: Map<string, 
     if (info?.isSymbolicLink()) return [path, 'link ' + readlinkSync(file)];
     if (!info?.isFile() || info.size > bytes) return [path, info ? `${info.size} ${info.mtimeMs}` : 'gone'];
     bytes -= info.size;
-    return [path, createHash('sha256').update(readFileSync(file)).digest('hex')];
+    const raw = readFileSync(file);
+    // Compare the working file with its exit receipt byte for byte. The optional
+    // counterpart is only for Git's normalized blob, never for a later checkout.
+    const lf = lineFeeds && gitLineFeedDigest(raw);
+    if (lf && lineFeeds) lineFeeds.set(path, lf);
+    return [path, createHash('sha256').update(raw).digest('hex')];
   }));
 }
 

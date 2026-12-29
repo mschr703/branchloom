@@ -1,4 +1,6 @@
 import { useUiLanguage } from '../ui-language';
+import { boardLabels } from '../board-language';
+import { finishedCardRun } from '../finished-card-run';
 import { AgentIdentity } from './AgentIdentity';
 import { ResumePausedRun } from './AnswerPause';
 import { answerPauseCopy } from './answer-pause-language';
@@ -6,7 +8,7 @@ import { standstillLine } from './standstill-language';
 import { heldRunLabel, LimitWaitPanel } from './UsageLimit';
 import { usageLimitCopy } from './usage-limit-language';
 import { ApprovedText } from './TeamCardBrief';
-import type { AgentPreset, Card, Column, Session } from '../../shared/types';
+import type { AgentPreset, Card, Column, ProjectSnapshot, Session } from '../../shared/types';
 import type { ReactNode } from 'react';
 import { ArrowRight, Pencil } from 'lucide-react';
 import { cardDetailLabels } from './card-detail-language';
@@ -21,6 +23,7 @@ interface Props {
   /** The agent belongs to this card and not to its column. */
   agentFixed?: boolean;
   latestSession: Session | null;
+  snapshot?: ProjectSnapshot;
   /** Opens the text of the card for editing. */
   onEdit?: () => void;
   /** Takes the place of the text while it is being edited. */
@@ -38,19 +41,20 @@ interface Props {
   onResumed?: () => void | Promise<void>;
 }
 
-export function CardOverview({ card, column, columnAgent, agentFixed, latestSession, onEdit, editor, editing, assigneeContent, reviewerContent, whiteboardContent, sourceContent, pictures, onStep, onResumed }: Props) {
+export function CardOverview({ snapshot, card, column, columnAgent, agentFixed, latestSession, onEdit, editor, editing, assigneeContent, reviewerContent, whiteboardContent, sourceContent, pictures, onStep, onResumed }: Props) {
   const t = useCardText();
   const language = useUiLanguage();
   const stage = column?.name ?? t('Spalte unbekannt');
   const pause = latestSession?.answerPausedAt ? answerPauseCopy(language) : null;
   const limit = latestSession?.limitWait;
+  const outcome = finishedCardRun(snapshot, card, latestSession, column?.name);
   const runState = latestSession && heldRunLabel(language, latestSession) ? heldRunLabel(language, latestSession) : latestSession?.state === 'running' ? t('Agent läuft')
     : latestSession?.state === 'failed' ? t('Letzter Lauf fehlgeschlagen')
       : latestSession?.state === 'stopped' ? t('Letzter Lauf gestoppt')
-        : latestSession?.state === 'exited' && !card.completedAt ? t('Fertig, wartet auf dich') : null;
+        : outcome ? boardLabels(language)(outcome) : null;
   const finished = latestSession?.state === 'exited';
   const step = card.archivedAt || pause || limit ? null
-    : latestSession?.state === 'running' ? t('Agent ansehen') : card.completedAt ? null
+    : latestSession?.state === 'running' ? t('Agent ansehen') : card.completedAt && outcome !== 'finishedWaits' ? null
       : latestSession?.state === 'failed' ? t('Nachsehen, was schiefging')
         : latestSession?.state === 'stopped' ? t('Gestoppten Lauf ansehen')
           : finished ? t('Ergebnis ansehen') : startTargetText.text(language, 'Start vorbereiten');

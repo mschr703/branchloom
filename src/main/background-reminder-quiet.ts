@@ -19,22 +19,33 @@ const run: Run = (file, args) => new Promise((resolve) => {
 /** Reads whether Do Not Disturb keeps notifications off the screen. It never changes the setting. */
 export class WindowsQuietMode {
   private last: { at: number; quiet: boolean | null } | null = null;
-  private reading = false;
+  private reading: Promise<void> | null = null;
 
   constructor(private readonly options: { systemRoot: string; run?: Run; now?: () => number }) {}
 
   private now(): number { return this.options.now?.() ?? performance.now(); }
 
+  private age(): number { return this.last ? this.now() - this.last.at : Infinity; }
+  private outdated(): boolean { return this.age() >= (this.last?.quiet === null ? UNKNOWN_MS : FRESH_MS); }
+
   /** The last answer, or null while Windows has not given a clear one. Starts a new read when needed and never waits for it. */
   current(): boolean | null {
-    const age = this.last ? this.now() - this.last.at : Infinity;
-    if (age >= (this.last?.quiet === null ? UNKNOWN_MS : FRESH_MS)) void this.read();
+    const age = this.age();
+    if (this.outdated()) void this.read();
     return age < VALID_MS ? this.last!.quiet : null;
   }
 
-  private async read(): Promise<void> {
-    if (this.reading) return;
-    this.reading = true;
+  /** Waits for Windows when the last answer is not recent. */
+  async ask(): Promise<boolean | null> {
+    if (this.outdated()) await this.read();
+    return this.last!.quiet;
+  }
+
+  private read(): Promise<void> {
+    return this.reading ??= this.look().finally(() => { this.reading = null; });
+  }
+
+  private async look(): Promise<void> {
     let quiet: boolean | null = null;
     try {
       const { code, output } = await (this.options.run ?? run)(
@@ -45,6 +56,5 @@ export class WindowsQuietMode {
       else if (mode === 'PriorityOnly' || mode === 'AlarmsOnly') quiet = true;
     } catch { /* No answer means unknown. */ }
     this.last = { at: this.now(), quiet };
-    this.reading = false;
   }
 }

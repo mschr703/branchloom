@@ -19,6 +19,7 @@ import { BoardReviews, ReviewFilter, ReviewMarks, ReviewRail, ReviewToggle, useR
 import { useBoardReviewData } from './useBoardReviewData';
 import { useBoardCardDrag } from '../use-board-card-drag';
 import { boardLabels, boardCount } from '../board-language';
+import { finishedCardRun } from '../finished-card-run';
 import { BoardGlide } from './BoardGlide';
 import { BoardViewGlide } from './BoardViewGlide';
 import { ColumnCards } from './ColumnCards';
@@ -119,7 +120,8 @@ interface Props {
   firstPlan?: BoardPlan;
   onOpenAgents?: () => void;
   onOpenProjectSettings?: () => void;
-  snapshot: ProjectSnapshot; mutate: Mutate; language?: LanguagePreference; openCard?: { id: string; token: number; reviewCommentId?: string; qaReportId?: string; designReviewId?: string; disclosureReviewId?: string; qaSetup?: boolean; worktree?: 'basis' | 'integration' | 'adopt'; draft?: string } | null; decisionCount?: number | null; decisionHasMore?: boolean; onNavigate?: (view: 'ideas' | 'workflows' | 'decisions') => void; onOpenQueue?: () => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesignOverview?: () => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; onOpenQaReport?: (cardId: string, reportId: string) => void; teamPresence?: TeamPresenceMember[]; onOpenWorkChat?: (cardId: string) => void; onOpenPrivateChat?: (cardId: string) => void; onOpenTeamCard?: (cardId: string) => void; resumeTaskDraft?: TaskDraftState | null; onResumeTaskDraftConsumed?: () => void; onTaskDraftOpenAgents?: (draft: TaskDraftState) => void
+  onReturnToWorkflow?: (id: string) => void;
+  snapshot: ProjectSnapshot; mutate: Mutate; language?: LanguagePreference; openCard?: { id: string; token: number; reviewCommentId?: string; qaReportId?: string; designReviewId?: string; disclosureReviewId?: string; qaSetup?: boolean; worktree?: 'basis' | 'integration' | 'adopt'; draft?: string; fromWorkflowId?: string } | null; decisionCount?: number | null; decisionHasMore?: boolean; onNavigate?: (view: 'ideas' | 'workflows' | 'decisions') => void; onOpenQueue?: () => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesignOverview?: () => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; onOpenQaReport?: (cardId: string, reportId: string) => void; teamPresence?: TeamPresenceMember[]; onOpenWorkChat?: (cardId: string) => void; onOpenPrivateChat?: (cardId: string) => void; onOpenTeamCard?: (cardId: string) => void; resumeTaskDraft?: TaskDraftState | null; onResumeTaskDraftConsumed?: () => void; onTaskDraftOpenAgents?: (draft: TaskDraftState) => void
 }
 
 export function isMoveShortcut(event: Pick<React.KeyboardEvent, 'key' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>): boolean {
@@ -139,9 +141,10 @@ export function boardEmptyMessage(index: number, hasActiveCards: boolean, filter
 
 const NO_LABELS: readonly ProjectLabel[] = [];
 
-export function BoardView({ snapshot, prompts, onStarterPack, firstPlan, onOpenAgents, onOpenProjectSettings, mutate, language = 'de', openCard, teamReviewFocus, onTeamCardChanged, decisionCount, decisionHasMore, onNavigate, onOpenQueue, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenDesignOverview, onOpenBrowser, onOpenQaReport, teamPresence, onOpenWorkChat, onOpenPrivateChat, onOpenTeamCard, onOpenHistory, resumeTaskDraft, onResumeTaskDraftConsumed, onTaskDraftOpenAgents }: Props) {
+export function BoardView({ snapshot, prompts, onStarterPack, firstPlan, onOpenAgents, onOpenProjectSettings, onReturnToWorkflow, mutate, language = 'de', openCard, teamReviewFocus, onTeamCardChanged, decisionCount, decisionHasMore, onNavigate, onOpenQueue, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenDesignOverview, onOpenBrowser, onOpenQaReport, teamPresence, onOpenWorkChat, onOpenPrivateChat, onOpenTeamCard, onOpenHistory, resumeTaskDraft, onResumeTaskDraftConsumed, onTaskDraftOpenAgents }: Props) {
   const t = boardLabels(language);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [fromWorkflow, setFromWorkflow] = useState<string | null>(null);
   const [reviewTarget, setReviewTarget] = useState<TeamReviewFocus | null>(null);
   const [checkTarget, setCheckTarget] = useState<
     { kind: 'design' | 'disclosure'; cardId: string; id: string; token: number }
@@ -364,6 +367,7 @@ export function BoardView({ snapshot, prompts, onStarterPack, firstPlan, onOpenA
   useEffect(() => {
     if (!openCard || !requestedCardAvailable) return;
     openBoardCard(openCard.id);
+    if (openCard.fromWorkflowId && !snapshot.team) setFromWorkflow(openCard.fromWorkflowId);
     // Closing a results dialog can restore its navigation button before this effect runs.
     // The destination card is the return target for a cross-view request.
     focusBeforeDrawer.current = cardTrigger(openCard.id) ?? null;
@@ -409,6 +413,7 @@ export function BoardView({ snapshot, prompts, onStarterPack, firstPlan, onOpenA
     if (!selectedId) focusBeforeDrawer.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setFocusSession(showSession);
     setFocusSessionId(sessionId);
+    setFromWorkflow(null);
     setSelectedId(cardId);
   }
 
@@ -432,6 +437,7 @@ export function BoardView({ snapshot, prompts, onStarterPack, firstPlan, onOpenA
     const targets = [focusBeforeDrawer.current, selectedId && cardTrigger(selectedId),
       document.querySelector<HTMLElement>('.board-search input')];
     focusBeforeDrawer.current = null;
+    setFromWorkflow(null);
     setSelectedId(null);
     requestAnimationFrame(() => {
       if (document.activeElement && document.activeElement !== document.body) return;
@@ -717,7 +723,7 @@ export function BoardView({ snapshot, prompts, onStarterPack, firstPlan, onOpenA
           workspaceId: snapshot.team?.workspaceId ?? null }));
         return result?.id === request.id && result.projectId === snapshot.project.id &&
           result.position === columns.find(item => item.id === request.targetColumnId)?.position;
-      }}><BoardScroll scrollRef={boardScroll}>
+      }}><BoardScroll language={language} scrollRef={boardScroll}>
       {visibleColumns.map((column, index) => <BoardColumn key={column.id} keepOpen={visibleColumns.length === 1 || (!hasActiveCards && index === 0)} show={[selectedId, focusMoved?.cardId, ...placedIds]} reportedRuns={reportedRuns} language={language} coordinationByCard={memberActivity?.coordinationByCard} column={column} columns={columns} cards={visibleCards.filter((card) => card.columnId === column.id).sort(compareCardOrder)} snapshot={snapshot} projectMembers={projectMembers} workflowEvidence={workflowEvidence} emptyMessage={firstPlan && !hasActiveCards && !filtersActive ? null : boardEmptyMessage(index, hasActiveCards, filtersActive, language)}
         emptyAction={index === 0 && !hasActiveCards && !filtersActive && visibility !== 'archived' ? <>
           {firstPlan && <PlanFromBoard language={language} {...firstPlan} />}
@@ -745,6 +751,8 @@ export function BoardView({ snapshot, prompts, onStarterPack, firstPlan, onOpenA
       focusDisclosureReview={checkTarget?.cardId === selected.id && checkTarget.kind === 'disclosure' ? checkTarget : null}
       teamReviewFocus={reviewTarget?.cardId === selected.id ? reviewTarget : null} onTeamCardChanged={onTeamCardChanged}
       ownerMemberId={memberActivity?.ownerMemberId}
+      onBackToWorkflow={fromWorkflow && onReturnToWorkflow && !snapshot.team && snapshot.workflows.some(flow =>
+        flow.id === fromWorkflow && flow.projectId === snapshot.project.id) ? () => onReturnToWorkflow(fromWorkflow) : undefined}
       onClose={closeBoardCard} onOpenCard={openBoardCard} onOpenWorktree={openCardWorktree} onOpenIdea={onOpenIdea} onOpenWhiteboard={onOpenWhiteboard} onOpenDesign={onOpenDesign} onOpenDesignOverview={onOpenDesignOverview} onOpenBrowser={onOpenBrowser} focusSession={focusSession} focusSessionId={focusSessionId} focusReviewComment={openCard?.id === selected.id && openCard.reviewCommentId ? { id: openCard.reviewCommentId, token: openCard.token } : null}
       focusWorktree={checkTarget?.cardId === selected.id && checkTarget.kind === 'worktree' && (!snapshot.team || checkTarget.target === 'adopt') && !selected.archivedAt
         ? checkTarget : undefined}
@@ -816,7 +824,7 @@ function BoardColumn({ keepOpen, show, reportedRuns, coordinationByCard, languag
   const columnAgent = snapshot.agents.find((item) => item.id === column.agentId);
   return <ColumnFrame column={column} language={language} dropTarget={isDropTarget} dragging={!!draggingCardId}
     empty={!cards.length && !activeOrder.length} keepOpen={settingsOpen || !!children || keepOpen}
-    data-column-id={column.id} data-tint={column.tint ?? 'default'} data-run-mode={column.agentId ? column.autoStart ? 'automatic' : 'manual-agent' : 'manual'} onDragOver={(event) => { if (event.dataTransfer.types.includes('text/card-id')) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } }} onDrop={(event) => onDrop(event, column.id)} aria-label={t('columnTitle', column.name)}>
+    data-column-id={column.id} data-board-count={cards.length || undefined} data-tint={column.tint ?? 'default'} data-run-mode={column.agentId ? column.autoStart ? 'automatic' : 'manual-agent' : 'manual'} onDragOver={(event) => { if (event.dataTransfer.types.includes('text/card-id')) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } }} onDrop={(event) => onDrop(event, column.id)} aria-label={t('columnTitle', column.name)}>
     <header className="column-header"><div className="column-heading"><div className="column-title"><ColumnGrip column={column} /><ColumnIndicator symbol={column.symbol} agent={columnAgent && (column.autoStart ? 'automatic' : 'manual')} label={columnAgent ? column.autoStart ? t('auto') : t('onDemand') : t('noColumnAgent')} /><h3 title={column.purpose}>{column.name}</h3><PhaseMark language={language} rules={snapshot.phaseRules?.[column.id]} /><span className="count-pill">{cards.length}</span></div>{columnAgent ? <span className="column-run-summary"><AgentIdentity agent={columnAgent} /> · {column.autoStart ? t('onMove') : t('manual')}</span> : null}</div><div className="column-header-actions"><button className="column-settings-trigger" type="button" aria-label={t('configure', column.name)} aria-haspopup="dialog" aria-expanded={settingsOpen} title={t('configureColumn')} onClick={onSettings}><Pencil size={16} aria-hidden="true" /></button>{canCreate ? <button className="column-header-add" type="button" aria-label={t('newCardIn', column.name)} title={t('newCard')} onClick={onCreate}><Plus size={16} aria-hidden="true" /></button> : null}</div></header>
     <div className="column-body">
       <ColumnCards cards={cards} show={show} language={language}>{card => {
@@ -905,8 +913,8 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
   const manager = snapshot.managerCards?.[card.id], watchText = managerWatchText.useText(), points = snapshot.criteriaCounts?.[card.id], proof = snapshot.proofCounts?.[card.id], asks = snapshot.cardQuestions?.[card.id], cardWords = useCardText(), proofWords = pointProofText.useText();
   const hasRunLine = reference ? active || sessions.length > 0 : sessions.length > 0 ||
     Boolean(assignedAgent || reportedRun || snapshot.phaseWaits?.[card.id] || manager?.held) || cardAgent?.problem === 'unreleased';
-  // Nobody else has its turn on this card, so the finished work waits for a person.
-  const finished = latestSession?.state === 'exited' && (!assignedAgent || assignedAgent.id === latestSession.agentId);
+  const finished = !assignedAgent || assignedAgent.id === latestSession?.agentId
+    ? finishedCardRun(snapshot, card, latestSession, column.name) : undefined;
   const destination = destinations.find((item) => item.id === destinationId);
   const onEntry = destination ? agentOfCard(snapshot, card, destination.id) : null;
   const starts = Boolean(destination?.autoStart && destination.agentId) && !reference;
@@ -986,7 +994,8 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
           : manager?.held ? watchText('wartet auf deinen Start')
           : latestSession?.state === 'failed' || latestSession?.state === 'stopped'
             ? <>{latestAgent ? <AgentIdentity agent={latestAgent} /> : t('agent')} · {latestSession.state === 'failed' ? t('failed') : t('stopped')}</>
-            : finished && !card.completedAt ? <span className="task-card-finished"><CircleCheck size={13} aria-hidden="true" />{t('finishedWaits')}</span>
+            : finished === 'finishedWaits' ? <span className="task-card-finished"><CircleCheck size={13} aria-hidden="true" />{t(finished)}</span>
+            : finished ? t(finished)
             : cardAgent?.problem === 'unreleased' ? `${agentKindName(cardAgent.kind!, language)} · ${cardAgentCopy(language)('unreleasedShort')}`
             : assignedAgent ? <><AgentIdentity agent={assignedAgent} /> {cardAgent?.source === 'card' ? '· ' + cardAgentCopy(language)(cardAgent.problem ? 'unavailable' : 'fixedShort') : column.autoStart ? '· ' + t('onMove') : '· ' + t('ready')}</>
               : t('runDone')}</span></span>

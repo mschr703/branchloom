@@ -10,6 +10,8 @@ Für ein weiteres Projekt öffne die Projektauswahl und wähle **Neues Projekt p
 
 Auf dem leeren Board öffnet **Mit dem Teammanager planen** den Entwurf wieder. Ungesendete Änderungen am ersten Satz bleiben in diesem Fenster erhalten. Mit **Etappe speichern** kannst du einen Aufgabenvorschlag nach einem Neustart weiterbearbeiten. **Im Chat besprechen** und **Im Team besprechen** öffnen ein eigenes Gespräch. Dein Entwurf wird dabei nicht mitgeschickt.
 
+Für eine neue lokale Notiz im **Ideenraum** gibt es **Notiz speichern und planen**. Das speichert die Notiz und öffnet ihren Text im Entwurf. Ein automatisch erzeugter Titel erscheint dort nur einmal. Vor dem Senden kannst du den Text und das Profil prüfen. Nach einem Neustart wählst du die gespeicherte Notiz aus und öffnest **Mit dem Teammanager planen**.
+
 Wenn du eine Anfrage stoppst, wartet Branchloom auf die Rückmeldung. Deine bisherigen Änderungen und deine Nachricht bleiben erhalten. **Nachricht senden oder leeren** führt zur offenen Nachricht. Sende den Änderungswunsch mit **Entwurf ändern**, oder lösche den Text, um den vorhandenen Vorschlag zu übernehmen.
 
 Bei der Übernahme ins Kanban wird der **Kurze Test** auf jeder neuen lokalen Karte als Abnahmekriterium gespeichert. Auf Teamkarten und beim Ergänzen einer bestehenden Karte steht der Test in der Beschreibung.

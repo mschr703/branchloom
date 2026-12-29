@@ -103,9 +103,9 @@ export function useBrainstorm(scope: Scope, setBusy: (busy: boolean) => void, sa
     } };
 }
 
-export function BrainstormConversation({ chat, busy, chosen, planBlocked, noteTitle, onOpen, canSave = true, canPlan = !chat.team, onOpenCard, onPlanApplied, onPropose, onForgetNote, hasQuestion, children }: {
+export function BrainstormConversation({ chat, busy, chosen, planBlocked, saveForPlan, noteTitle, onOpen, canSave = true, canPlan = !chat.team, onOpenCard, onPlanApplied, onPropose, onForgetNote, hasQuestion, children }: {
   chat: ReturnType<typeof useBrainstorm>; busy: boolean; noteTitle?: string; onOpen?: (id: string) => void; canSave?: boolean;
-  canPlan?: boolean; chosen?: string[]; planBlocked?: boolean;
+  canPlan?: boolean; chosen?: string[]; planBlocked?: boolean; saveForPlan?: () => Promise<string | undefined>;
   onOpenCard?: (id: string) => unknown;
   onPlanApplied?: () => unknown;
   onPropose?: (draft: FeatureRequest & { savedId: string }) => void;
@@ -131,7 +131,7 @@ export function BrainstormConversation({ chat, busy, chosen, planBlocked, noteTi
     {noteTitle && <p className="brainstorm-note"><span>{t.withNote.replace('{title}', () => noteTitle)}</span>
       {onForgetNote && <button type="button" className="icon-button" disabled={busy} title={t.clear} aria-label={t.clear} onClick={onForgetNote}><X size={15} aria-hidden="true" /></button>}</p>}
     {planning && <IdeaTaskPlan scope={chat.scope} inRoom chosen={chosen ?? (chat.noteId ? [chat.noteId] : undefined)}
-      disabled={busy || planBlocked || hasQuestion} handoff={chat.handoff} onOpenCard={onOpenCard} onApplied={onPlanApplied} />}
+      saveForPlan={saveForPlan} hasQuestion={hasQuestion} disabled={busy || planBlocked || hasQuestion} handoff={chat.handoff} onOpenCard={onOpenCard} onApplied={onPlanApplied} />}
     {!planning && <h3 className="idea-agent-title">{t.explore} · {role('brainstorm')}</h3>}
     {chat.rounds.length > 0 && <>
         <div ref={log} className="idea-turns brainstorm-log" role="log" tabIndex={0} aria-label={t.private}>

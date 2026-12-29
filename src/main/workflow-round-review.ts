@@ -1,4 +1,8 @@
 import { createHash } from 'node:crypto';
+import { existsSync, realpathSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { cardBases, git } from './git-defaults';
+import { oid } from './worktree-inspection';
 import type { Workflow } from '../shared/types';
 import { MAX_ROUND_STARTS, type WorkflowRoundLimits, type WorkflowRoundTask } from '../shared/workflow-round';
 import { validateQueueDeadline } from '../shared/queue-deadline';
@@ -8,6 +12,7 @@ import { profileReader } from './workflow-plan';
 import { latestWorkflowRound, workflowRoundGeneration } from './workflow-round-ledger';
 import { savedIntegration } from './workflow-round-results';
 import { studioPlace } from './roblox-studio';
+import { terminalOccupied } from './local-launch-observations';
 import { localProject } from './worktree-basis';
 import { stepNeedsApproval } from './phase-rules';
 import { planInputBlocker } from './workflow-manual-review';
@@ -36,8 +41,7 @@ export function checkRoundProject(store: StudioStore, projectId: string): void {
     throw new Error('Für Projekte mit Roblox Studio sind automatische Arbeitsrunden gesperrt.');
   if (store.projectQueue(projectId).state !== 'off') throw new Error('Schalte zuerst die Projektwarteschlange aus.');
   const pause = projectRunPause(store, projectId);
-  if (pause.state !== 'active' || pause.running.length || db.prepare(
-    "SELECT 1 FROM command_terminals WHERE project_id = ? AND state = 'running'").get(projectId))
+  if (pause.state !== 'active' || pause.running.length || terminalOccupied(db, projectId))
     throw new Error('Das Projekt ist pausiert oder noch beschäftigt.');
   if (store.interruptedSessions(projectId).length) throw new Error('Prüfe zuerst die unterbrochenen Sitzungen.');
 }
@@ -68,6 +72,87 @@ export function draftEvidence(store: StudioStore, cardId: string) {
   return digest([last, store.cardWorktree(cardId)]);
 }
 
+const changedBase = 'Die Git-Basis hat sich geändert oder ist nicht lesbar. Prüfe den Projektstand und plane die Arbeitsrunde neu.';
+
+/** A Git project may be a subfolder or a linked checkout. Do not treat an
+ * unreadable Git marker as an ordinary folder or persist paths in receipts. */
+function checkout(path: string) {
+  let dir = realpathSync.native(path);
+  while (!existsSync(join(dir, '.git'))) {
+    const parent = dirname(dir);
+    if (parent === dir) return;
+    dir = parent;
+  }
+  const [root, common, head, branch, extra] = git(path, 'rev-parse', '--path-format=absolute', '--show-toplevel',
+    '--git-common-dir', 'HEAD^{commit}', '--symbolic-full-name', 'HEAD').split(/\r?\n/);
+  if (!root || !common || !head || !oid.test(head) || !branch || extra !== undefined) throw Error(changedBase);
+  const stat = statSync(common, { bigint: true });
+  const repository = digest([realpathSync.native(common), String(stat.dev), String(stat.ino), String(stat.birthtimeNs)]);
+  return { repository, root: realpathSync.native(root), folder: realpathSync.native(path), head, branch };
+}
+
+type RoundBase = NonNullable<ReturnType<typeof checkout>> & { fixed: string | null };
+
+/** Read the project once per review. Existing card branches, including a branch
+ * kept after cleanup, take precedence over the choice for a new checkout. */
+function roundBases(store: StudioStore, projectId: string) {
+  const path = store.project(projectId).path, project = checkout(path), chosen = cardBases(store, projectId);
+  let kept: Map<string, string> | undefined;
+  return (cardId: string, isolated: boolean): RoundBase | undefined => {
+    if (!project) return;
+    let fixed: string | null = null;
+    if (isolated) {
+      if (store.cardWorktree(cardId)) {
+        kept ??= new Map(git(path, 'for-each-ref', '--format=%(refname)%09%(objectname)', 'refs/heads/jarvis/card-*')
+          .split(/\r?\n/).filter(Boolean).map(line => {
+            const [ref, head] = line.split('\t');
+            if (!ref || !head || !oid.test(head)) throw Error(changedBase);
+            return [ref, head] as const;
+          }));
+        fixed = kept.get('refs/heads/jarvis/card-' + cardId) ?? null;
+      }
+      fixed ??= chosen(cardId)?.commit ?? null;
+    }
+    return { ...project, fixed };
+  };
+}
+
+/** Advance only this card's next step, using the revision observed by the
+ * launcher at exit. Never adopt the live HEAD at the time of the next start. */
+export function continuedRoundBase(store: StudioStore, sessionId: string, expected: RoundBase): RoundBase {
+  const result = store.db.prepare(`SELECT e.git_scope AS scope, e.git_head AS before, r.git_head AS after
+    FROM session_run_evidence e JOIN session_run_git_result r ON r.session_id=e.session_id AND r.git_scope=e.git_scope
+    WHERE e.session_id=?`).get(sessionId) as { scope: string; before: string | null; after: string | null } | undefined;
+  if (!result?.after || !oid.test(result.after)) return expected;
+  if (result.scope === 'project' && result.before === expected.head) return { ...expected, head: result.after };
+  if (result.scope === 'card-worktree' && result.before === (expected.fixed ?? expected.head))
+    return { ...expected, fixed: result.after };
+  return expected;
+}
+
+/** A successful exit cannot identify the author of an intervening commit.
+ * An approved adoption followed by a fresh preview binds the new baseline. */
+export function checkRoundBase(store: StudioStore, flow: Workflow, expected: RoundBase | undefined, prepared: boolean) {
+  const cardId = flow.cardIds[0]!, index = flow.currentStep;
+  const isolated = !!flow.steps[index]!.useWorktree;
+  if (!prepared && index === 0) {
+    const next = roundBases(store, flow.projectId)(cardId, flow.steps.some(step => step.useWorktree));
+    if (digest(next ?? null) !== digest(expected ?? null)) throw Error(changedBase);
+    return;
+  }
+  const project = checkout(store.project(flow.projectId).path);
+  if (!expected && !project) return;
+  if (!expected || !project || expected.repository !== project.repository || expected.root !== project.root ||
+      expected.folder !== project.folder || expected.branch !== project.branch || expected.head !== project.head)
+    throw Error(changedBase);
+  const workedInCopy = flow.steps.slice(0, index).some(step => step.useWorktree);
+  if (isolated && (prepared || workedInCopy)) {
+    const tree = store.cardWorktree(cardId), actual = tree && checkout(tree.path);
+    if (!actual || actual.repository !== project.repository || actual.branch !== 'refs/heads/jarvis/card-' + cardId ||
+        actual.head !== (expected.fixed ?? expected.head)) throw Error(changedBase);
+  }
+}
+
 export function reviewRound(store: StudioStore, projectId: string, runId: string, limits: WorkflowRoundLimits) {
   checkRoundProject(store, projectId);
   if (store.db.prepare("SELECT 1 FROM workflows WHERE project_id = ? AND state = 'running'").get(projectId))
@@ -77,8 +162,9 @@ export function reviewRound(store: StudioStore, projectId: string, runId: string
   if (!rows.length) throw new Error('Wähle einen übernommenen Ablauf.');
   const readProfile = profileReader(store, projectId);
   const tasks: WorkflowRoundTask[] = [];
-  const state = new Map<string, { scope: string; columnId: string; updatedAt: string; cardUpdatedAt: string; evidence: string }>();
+  const state = new Map<string, { scope: string; columnId: string; updatedAt: string; cardUpdatedAt: string; evidence: string; basis?: RoundBase }>();
   const bindings = store.db.prepare('SELECT digest FROM workflow_plan_step_profiles WHERE workflow_id = ? AND step_index = ?').pluck();
+  const basis = roundBases(store, projectId);
   let stopping = false;
   for (const row of rows) {
     const flow = store.workflow(row.workflow_id);
@@ -111,10 +197,14 @@ export function reviewRound(store: StudioStore, projectId: string, runId: string
         useWorktree: !!step.useWorktree, requireApproval });
       if (flow.haltpoint?.afterStepIndex === index) { task.boundary = 'haltpoint'; break; }
     }
+    if (task.steps.length) state.get(flow.id)!.basis = basis(card.id, flow.steps.some(step => step.useWorktree));
     if (task.boundary === 'haltpoint' || (!limits.continueIndependent && task.boundary && task.boundary !== 'done')) stopping = true;
   }
   const preview = { name: store.workflow(rows[0]!.workflow_id).plan!.name, path: store.project(projectId).path, tasks, limits };
-  return { preview, state, seal: digest([projectId, runId, workflowRoundGeneration(store.db, projectId), preview, [...state]]) };
+  // A command between checks may also have changed uncommitted inputs.
+  const terminal = store.db.prepare('SELECT id FROM command_terminals WHERE project_id=? ORDER BY rowid DESC LIMIT 1')
+    .pluck().get(projectId) as string | undefined;
+  return { preview, state, terminal, seal: digest([projectId, runId, workflowRoundGeneration(store.db, projectId), preview, [...state], terminal]) };
 }
 
 type Review = ReturnType<typeof reviewRound>;
@@ -127,7 +217,7 @@ function draftScope(review: Review, task: WorkflowRoundTask) {
 function receiptScope(store: StudioStore, projectId: string, runId: string, id: string, review: Review,
   limits: WorkflowRoundLimits, drafts: string[]) {
   return digest([id, projectId, runId, workflowRoundGeneration(store.db, projectId), review.preview.path,
-    limits, drafts, [...review.state].map(([key, task]) => [key, task.scope])]);
+    limits, drafts, ...(review.terminal ? [review.terminal] : []), [...review.state].map(([key, task]) => [key, task.scope])]);
 }
 
 export function roundReceipt(store: StudioStore, projectId: string, runId: string, id: string, review: Review) {

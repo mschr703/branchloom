@@ -80,6 +80,8 @@ it('returns from results to the opener or the visible navigation button, without
     (await settle('[data-testid=results]'))!.focus();
   };
   const close = () => act(async () => mount.querySelector<HTMLElement>('[data-testid=results]')!.click());
+  // A control inside .view-area becomes visible only after the open results dialog has unmounted.
+  Object.defineProperty(nav, 'checkVisibility', { configurable: true, value: () => !mount.querySelector('[data-testid=results]') });
   await open(nav);
   await close();
   expect(document.activeElement).toBe(nav);

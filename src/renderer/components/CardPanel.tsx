@@ -30,7 +30,7 @@ import { flushSync } from 'react-dom';
 import { useChatBesideCard } from './useChatPlacement';
 import { useEscapeWithoutFocus } from '../use-escape';
 import { useKeptFocus } from '../use-kept-focus';
-import { AlignLeft, Archive, Bot, CircleStop, FlaskConical, GitBranch, LockKeyhole, Mic, MicOff, Play, RotateCcw, Send, Terminal, Trash2, UsersRound, X } from 'lucide-react';
+import { AlignLeft, Archive, ArrowLeft, Bot, CircleStop, FlaskConical, GitBranch, LockKeyhole, Mic, MicOff, Play, RotateCcw, Send, Terminal, Trash2, UsersRound, X } from 'lucide-react';
 import type { Card, CardPriority, ProjectSnapshot, Session, WorktreeReview } from '../../shared/types';
 import type { WorktreeCleanupPreview } from '../../shared/worktree-cleanup';
 import type { ConflictRadarResult } from '../../shared/conflict-radar';
@@ -115,6 +115,7 @@ import { ManagerCardNotice } from './ManagerCardNotice';
 import './card-panel.css';
 
 interface Props {
+  onBackToWorkflow?: () => void;
   onOpenAgents?: () => void;
   onOpenProjectSettings?: () => void;
   focusDisclosureReview?: { id: string; token: number } | null;
@@ -164,7 +165,7 @@ function showGitArea(area: HTMLElement | null) {
   area?.scrollIntoView?.({ block: 'start' });
 }
 
-export function CardPanel({ onOpenAgents, onOpenProjectSettings, onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, onOpenHistory, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenWorktree = onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged, ownerMemberId }: Props) {
+export function CardPanel({ onBackToWorkflow, onOpenAgents, onOpenProjectSettings, onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, onOpenHistory, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenWorktree = onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged, ownerMemberId }: Props) {
   const language = useUiLanguage();
   const targetText = startTargetText.speak(language);
   const t = cardPanelCopy[language];
@@ -748,7 +749,11 @@ export function CardPanel({ onOpenAgents, onOpenProjectSettings, onOpenWorkChat,
       if (!first || !last) return;
       if (event.shiftKey && (document.activeElement === first || document.activeElement === event.currentTarget)) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    }}><header className="drawer-header"><div><small title={card.id}>{t.card} #{card.id.slice(0, 6)} · {snapshot.columns.find((column) => column.id === card.columnId)?.name}{card.archivedAt ? ` · ${t.archived}` : ''}</small><h2 id={`card-dialog-title-${card.id}`}>{card.title}</h2><div className="card-header-tools">
+    }}><header className="drawer-header"><div>
+          {onBackToWorkflow && <button type="button" className="text-button return-to-workflow" onClick={() => {
+            if (closePanel()) onBackToWorkflow();
+          }}><ArrowLeft size={15} aria-hidden />{d('backToWorkflow')}</button>}
+          <small title={card.id}>{t.card} #{card.id.slice(0, 6)} · {snapshot.columns.find((column) => column.id === card.columnId)?.name}{card.archivedAt ? ` · ${t.archived}` : ''}</small><h2 id={`card-dialog-title-${card.id}`}>{card.title}</h2><div className="card-header-tools">
           <CardConversationActions card={card} onOpenWorkChat={onOpenWorkChat} onOpenPrivateChat={onOpenPrivateChat} onOpenTeamChat={onOpenTeamChat} />
           </div></div><span className="card-header-actions">{preview.button}<button ref={closeButtonRef} className="icon-button" type="button" aria-label={t.close} onClick={closePanel}><X size={19} /></button></span></header>
       <div className="drawer-content">
@@ -759,7 +764,7 @@ export function CardPanel({ onOpenAgents, onOpenProjectSettings, onOpenWorkChat,
           ownerMemberId={ownerMemberId} onTeamChange={() => { void onTeamCardChanged?.().catch(() => undefined); }} />
         <CardStateSource cardId={card.id} sources={snapshot.stateSources} language={language} />
         <ManagerCardNotice key={'manager-' + card.id} snapshot={snapshot} card={card} blocked={asked || hasRunningSession} onStarted={() => mutate(async () => null)} />
-        <CardOverview card={card} pictures={overviewSession && overviewSession.state !== 'running' && <CardPictures key={overviewSession.id} scope={{ projectId: card.projectId }} cardId={card.id} runId={overviewSession.id} language={language} />} onEdit={card.archivedAt || textOpen ? undefined : editText} editor={textEditor} editing={textOpen} column={cardColumn} columnAgent={defaultAgent ?? undefined} agentFixed={cardAgent?.source === 'card'} latestSession={overviewSession} onStep={overviewSession || !memberRun && !asked && startsHere(snapshot, card) ? followStep : undefined} onResumed={async () => { await mutate(async () => null); }}
+        <CardOverview snapshot={snapshot} card={card} pictures={overviewSession && overviewSession.state !== 'running' && <CardPictures key={overviewSession.id} scope={{ projectId: card.projectId }} cardId={card.id} runId={overviewSession.id} language={language} />} onEdit={card.archivedAt || textOpen ? undefined : editText} editor={textEditor} editing={textOpen} column={cardColumn} columnAgent={defaultAgent ?? undefined} agentFixed={cardAgent?.source === 'card'} latestSession={overviewSession} onStep={overviewSession || !memberRun && !asked && startsHere(snapshot, card) ? followStep : undefined} onResumed={async () => { await mutate(async () => null); }}
           assigneeContent={(workspaceId !== null || snapshot.team || card.assigneeMemberId) && <HostedCardAssigneeControl key={card.id} projectId={card.projectId} cardId={card.id} assigneeMemberId={card.assigneeMemberId}
             updatedAt={card.updatedAt} onRevision={recordRevision} />}
           reviewerContent={!card.archivedAt && <ReviewCardLink id={card.id} asFact>

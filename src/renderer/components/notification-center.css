@@ -10,7 +10,8 @@
 .notification-reminder-open:hover { color: var(--accent); }
 .notification-reminder-open:focus-visible, .notification-reminder-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .notification-reminder-open > svg { position: absolute; right: 3px; top: 26px; color: var(--muted); }
-.notification-reminder-open strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
+.notification-reminder-told { display: grid; gap: 3px; padding-right: 22px; cursor: default; }
+.notification-reminder-open strong, .notification-reminder-told strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
 .notification-reminder-actions { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 6px; }
 .notification-reminder-actions button { padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; }
 .notification-reminder-actions button:hover { text-decoration: underline; }
@@ -23,7 +24,7 @@
 .notification-loading { margin-top: 13px; animation: notification-loading 120ms 150ms ease-out both; }
 @keyframes notification-loading { from { opacity: 0; } }
 .notification-error { color: var(--danger); }
-.notification-item { position: relative; display: grid; gap: 3px; width: 100%; min-height: 78px; padding: 9px 24px 9px 0; border: 0; border-top: 1px solid var(--border); background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.notification-item { position: relative; display: grid; flex: none; gap: 3px; width: 100%; min-height: 78px; padding: 9px 24px 9px 0; border: 0; border-top: 1px solid var(--border); background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
 .notification-item:hover { background: var(--surface-2); }
 .notification-item > svg { position: absolute; right: 3px; top: 30px; color: var(--muted); }
 .notification-item strong, .notification-item-detail { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }

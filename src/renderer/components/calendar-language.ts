@@ -72,6 +72,7 @@ const de = {
   gap: 'Eine Uhrzeit liegt in einer Zeitumstellungslücke oder ist ungültig. Bitte eine andere Uhrzeit wählen.',
   repeated: 'Diese Uhrzeit kommt zweimal vor. Bitte für Anfang und Ende die erste oder zweite Stunde wählen.',
   order: 'Das Ende muss nach dem Anfang liegen.',
+  zoneChanged: 'Die Zeitzone dieses Geräts hat sich geändert. Anfang und Ende sind umgerechnet. Bitte prüfen und noch einmal speichern.',
   cancelledEvent: 'Termin abgesagt.',
   alreadySaved: 'Termin bereits gespeichert.',
   saved: 'Termin gespeichert.',
@@ -190,6 +191,7 @@ export const calendarCopy = {
     gap: 'A time is invalid or skipped by a clock change. Choose another time.',
     repeated: 'This time occurs twice. Choose the first or second occurrence for the start and end.',
     order: 'The end must be after the start.',
+    zoneChanged: 'The timezone of this device has changed. Start and end were converted. Check them and save again.',
     cancelledEvent: 'Event cancelled.',
     alreadySaved: 'Event already saved.',
     saved: 'Event saved.',
@@ -305,6 +307,7 @@ export const calendarCopy = {
     gap: 'Une heure est invalide ou n’existe pas à cause du changement d’heure. Choisissez une autre heure.',
     repeated: 'Cette heure se présente deux fois. Pour le début et la fin, choisissez la première ou la deuxième occurrence.',
     order: 'La fin doit être postérieure au début.',
+    zoneChanged: 'Le fuseau horaire de cet appareil a changé. Le début et la fin ont été convertis. Vérifiez-les, puis enregistrez à nouveau.',
     cancelledEvent: 'Événement annulé.',
     alreadySaved: 'Événement déjà enregistré.',
     saved: 'Événement enregistré.',
@@ -420,6 +423,7 @@ export const calendarCopy = {
     gap: '某个时间无效或因时钟调整而不存在。请选择其他时间。',
     repeated: '此时间出现两次。请为开始和结束时间分别选择第一次或第二次出现的时段。',
     order: '结束时间必须晚于开始时间。',
+    zoneChanged: '此设备的时区已更改，开始和结束时间已换算。请检查后再次保存。',
     cancelledEvent: '日程已取消。',
     alreadySaved: '日程已保存过。',
     saved: '日程已保存。',
@@ -535,6 +539,7 @@ export const calendarCopy = {
     gap: 'Время указано неверно или пропущено при переводе часов. Выберите другое время.',
     repeated: 'Это время повторяется. Укажите первый или второй час для начала и конца.',
     order: 'Конец должен быть позже начала.',
+    zoneChanged: 'Часовой пояс этого устройства изменился. Начало и конец пересчитаны. Проверьте их и сохраните ещё раз.',
     cancelledEvent: 'Событие отменено.',
     alreadySaved: 'Событие уже сохранено.',
     saved: 'Событие сохранено.',
@@ -593,15 +598,16 @@ export function calendarFormat(language: LanguagePreference) {
   const locale = languageLocale(language);
   const plurals = new Intl.PluralRules(locale);
   const weekday = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' });
-  const month = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' });
-  const full = new Intl.DateTimeFormat(locale, { dateStyle: 'full' });
+  // A formatter keeps the zone in which it was made. These name a day of the calendar, not a moment.
+  const month = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const full = new Intl.DateTimeFormat(locale, { dateStyle: 'full', timeZone: 'UTC' });
   const clock = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
   return {
     locale,
     // Both grids start on Monday. These dates are ISO week 1 of 2024.
     weekdays: Array.from({ length: 7 }, (_, index) => weekday.format(Date.UTC(2024, 0, index + 1))),
-    month: (date: Date) => month.format(date),
-    day: (date: string) => full.format(new Date(date + 'T12:00:00')),
+    month: (date: Date) => month.format(Date.UTC(date.getFullYear(), date.getMonth())),
+    day: (date: string) => full.format(new Date(date + 'T12:00:00Z')),
     // The agenda model already supplies local wall time. Format it without a second timezone conversion.
     time: (value: string) => clock.format(new Date('2000-01-01T' + value + ':00Z')),
     count: (unit: keyof typeof units, count: number) => {

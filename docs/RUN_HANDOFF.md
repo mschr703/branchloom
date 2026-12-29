@@ -39,7 +39,11 @@ Wartet eine Karte auf andere (siehe [Wartet auf](PARALLEL_RUNS.md#wartet-auf)), 
 
 Ist die Arbeit einer Vorgängerkarte noch nicht im Arbeitsordner dieser Karte, fragt das Kartenfenster vor dem Start. **Erst übernehmen** öffnet die Vorgängerkarte dort, wo du ihren Ordner in das Projekt übernimmst. Ist nur der Arbeitsordner dieser Karte älter als das Projekt, führt **Erst aktualisieren** zu seiner Aktualisierung. **Trotzdem starten** geht auch, dann erfährt der Agent, welcher Code fehlt und dass er ihn nicht noch einmal bauen soll. Das gilt, bis sich an der Vorgängerkarte etwas ändert.
 
-Ziehst du die Karte in eine Spalte, die sofort startet, oder klickst du auf **Freigeben und starten**, startet in diesem Fall nichts, die Karte bleibt, wo sie ist, und eine Meldung nennt den Grund. Im Kartengespräch, bei einem Agentenwechsel und in einem Workflow fragt Branchloom nicht nach, der Agent erfährt es aber. Karten mit einer Team-Absprache sind ausgenommen, dort regelt die Absprache die Reihenfolge.
+Im Kartengespräch gilt deine Entscheidung aus dem Kartenfenster. Solange du dort noch nicht entschieden hast, startet bei fehlendem Code auch aus dem Gespräch kein Agent. Beim Wechsel des Agenten bekommt der neue Agent einen Hinweis.
+
+Für einen lokalen Workflow müssen die Änderungen der Vorgängerkarte im Projekt und im verwendeten Arbeitsordner angekommen sein. **Trotzdem starten** gilt nur für die einzelne Karte. Bleibt ein Workflow stehen, übernimm zuerst den Vorgänger und aktualisiere bei Bedarf die Arbeitskopie der nächsten Karte. Danach kannst du den Ablauf fortsetzen.
+
+Auch beim Ziehen in eine Spalte mit automatischem Start und bei **Freigeben und starten** bleibt die Karte an ihrem Platz, wenn der Code fehlt. Die Meldung erklärt den Grund. Bei Karten mit einer Teamabsprache gilt deren Reihenfolge.
 
 ### Vorgängerkarten im Team
 

@@ -32,6 +32,27 @@ export function rejectedBeforeLaunch(error: unknown): boolean {
     && ['ENOENT','EACCES','ENOEXEC','ENOTDIR','E2BIG','ENAMETOOLONG'].includes(err.code ?? '');
 }
 
+// The stopped row records a request. This PTY still owns its folder until
+// onExit, even if another connection has opened the database in the meantime.
+// Old receipts are not process handles and must not permanently lock a project.
+const closingTerminals = new Set<string>();
+export function holdTerminalUntilExit(id: string) { closingTerminals.add(id); }
+export function releaseExitedTerminal(id: string) { closingTerminals.delete(id); }
+/** A stop request only blocks the folder it came from. A round can use
+ * several folders, so its project-wide check stays separate. */
+export function requireExitedTerminal(db: Database.Database, projectId: string, cardId?: string | null) {
+  if (closingTerminals.size && db.prepare(`SELECT 1 FROM command_terminals
+    WHERE project_id=? AND card_id IS ? AND id IN (SELECT value FROM json_each(?)) LIMIT 1`)
+    .get(projectId, cardId ?? null, JSON.stringify([...closingTerminals]))) {
+    throw new Error('Das Prozessende ist noch nicht bestätigt.');
+  }
+}
+export function terminalOccupied(db: Database.Database, projectId: string): boolean {
+  return !!db.prepare(`SELECT 1 FROM command_terminals WHERE project_id=? AND
+    (state='running' OR id IN (SELECT value FROM json_each(?))) LIMIT 1`)
+    .get(projectId, JSON.stringify([...closingTerminals]));
+}
+
 export function recordTerminalObservation(store: StudioStore, id: string, type: 'unstarted' | 'exited', exitCode: number | null) {
   const db = store.db;
   if (!db.open) return;

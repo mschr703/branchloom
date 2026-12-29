@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { StudioStore } from './store';
 import { validReminderLead } from '../shared/team-reminder-rules';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
-import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarMutationResult,
-  TeamCalendarSnapshot } from '../shared/team-calendar';
+import { MAX_EVENT_MS, MAX_EVENT_PEOPLE, type TeamCalendarEvent, type TeamCalendarMutationInput,
+  type TeamCalendarMutationResult, type TeamCalendarSnapshot } from '../shared/team-calendar';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type EventRow = { id: string; project_id: string; kind: TeamCalendarEvent['kind']; title: string;
@@ -48,7 +48,7 @@ function validated(input: TeamCalendarMutationInput): Omit<TeamCalendarMutationI
     typeof input.agenda !== 'string' || input.agenda.length > 4_000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(input.agenda) ||
     typeof input.timeZone !== 'string' || input.timeZone.length > 80 ||
     typeof input.startsAt !== 'string' || typeof input.endsAt !== 'string' ||
-    !Array.isArray(input.participantIds) || input.participantIds.length > 20 ||
+    !Array.isArray(input.participantIds) || input.participantIds.length > MAX_EVENT_PEOPLE ||
     (input.managerLeadMinutes != null && !input.participantIds.length) ||
     input.participantIds.some((id) => typeof id !== 'string' || !UUID.test(id)) ||
     new Set(input.participantIds).size !== input.participantIds.length ||
@@ -61,7 +61,7 @@ function validated(input: TeamCalendarMutationInput): Omit<TeamCalendarMutationI
   const end = new Date(input.endsAt);
   if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) ||
     start.toISOString() !== input.startsAt || end.toISOString() !== input.endsAt ||
-    end.getTime() <= start.getTime() || end.getTime() - start.getTime() > 24 * 60 * 60 * 1_000 ||
+    end.getTime() <= start.getTime() || end.getTime() - start.getTime() > MAX_EVENT_MS ||
     (input.eventId === null && input.cancelled)) throw new Error('Invalid team calendar event.');
   return { kind: input.kind, title: input.title.trim(), startsAt: input.startsAt,
     endsAt: input.endsAt, timeZone, agenda: input.agenda.trim(),
@@ -101,10 +101,13 @@ export function saveTeamCalendarEvent(store: StudioStore, input: { credential: s
       if (!linkedCard || (linkedCard.archived_at && data.cardId !== old?.card_id))
         throw new Error('Invalid team calendar card.');
     }
-    for (const id of data.participantIds) {
-      if (!teamMemberHasProjectCapability(store.db, id, input.projectId, 'read'))
-        throw new Error('Invalid team calendar participant.');
-    }
+    const invited = old ? JSON.parse(old.participant_ids_json) as string[] : [];
+    const participantIds = data.participantIds.filter((id) => {
+      if (teamMemberHasProjectCapability(store.db, id, input.projectId, 'read')) return true;
+      // An invited person can leave while this form is open. Like in every read, they are left out then.
+      if (invited.includes(id)) return false;
+      throw new Error('Invalid team calendar participant.');
+    });
     const now = new Date().toISOString();
     const id = old?.id ?? randomUUID();
     const revision = (old?.revision ?? 0) + 1;
@@ -112,12 +115,12 @@ export function saveTeamCalendarEvent(store: StudioStore, input: { credential: s
     if (old) store.db.prepare(`UPDATE team_calendar_events SET kind = ?, title = ?, starts_at = ?, ends_at = ?,
       time_zone = ?, agenda = ?, participant_ids_json = ?, card_id = ?, revision = ?, cancelled_at = ?,
       updated_at = ? WHERE id = ?`).run(data.kind, data.title, data.startsAt, data.endsAt, data.timeZone,
-      data.agenda, JSON.stringify(data.participantIds), data.cardId, revision, cancelledAt, now, id);
+      data.agenda, JSON.stringify(participantIds), data.cardId, revision, cancelledAt, now, id);
     else store.db.prepare(`INSERT INTO team_calendar_events (id, workspace_id, project_id, kind, title,
       starts_at, ends_at, time_zone, agenda, participant_ids_json, card_id, revision, cancelled_at,
       created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`)
       .run(id, actor.workspaceId, input.projectId, data.kind, data.title, data.startsAt, data.endsAt,
-        data.timeZone, data.agenda, JSON.stringify(data.participantIds), data.cardId, revision, actor.id, now, now);
+        data.timeZone, data.agenda, JSON.stringify(participantIds), data.cardId, revision, actor.id, now, now);
     if (data.managerLeadMinutes !== undefined) store.db.prepare('UPDATE team_calendar_events SET manager_lead_minutes=? WHERE id=?')
       .run(data.managerLeadMinutes, id);
     const saved = event(store.db.prepare('SELECT * FROM team_calendar_events WHERE id = ?').get(id) as EventRow);

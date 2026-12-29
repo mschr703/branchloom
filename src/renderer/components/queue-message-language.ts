@@ -2,6 +2,64 @@ import type { Phrases } from '../phrase-book';
 
 /** Why the queue paused or waits, as saved with its start. Several sentences can follow each other. Keep the German wording in step with src/main/queue.ts. */
 export const queueMessages = {
+  // Pauses saved by workflows.ts and workflow-plan-inputs.ts, before a dependent card can start.
+  'Prüfe „{0}“. Nach dem Aufräumen ist der Stand dieser Karte im aktuellen Projekt nicht belegt.': [
+    'Review “{0}”. After cleanup, its result can no longer be verified in the current project.', 'Vérifiez « {0} ». Après le nettoyage, le résultat de cette carte ne peut plus être vérifié dans le projet actuel.',
+    '请检查“{0}”。清理后，无法在当前项目中确认这张卡片的成果。', 'Проверьте «{0}». После очистки нельзя подтвердить наличие результата этой карточки в текущем проекте.'],
+  'Prüfe die offenen Änderungen im Zielordner der Folgekarte. Sichere sie vor dem ersten Start.': [
+    'Check the pending changes in the next card’s target folder. Save them before the first run.', 'Vérifiez les modifications en attente dans le dossier cible de la carte suivante. Enregistrez-les avant le premier lancement.',
+    '请检查下一张卡片目标文件夹中待处理的更改，并在首次运行前保存。', 'Проверьте несохранённые изменения в целевой папке следующей карточки. Сохраните их перед первым запуском.'],
+  'Sichere die offenen Änderungen von „{0}“ und übernimm sie ins Projekt.': [
+    'Save the pending changes for “{0}” and apply them to the project.', 'Enregistrez les modifications en attente de « {0} » et intégrez-les au projet.',
+    '请保存“{0}”待处理的更改并将其合入项目。', 'Сохраните изменения для «{0}» и примените их к проекту.'],
+  'Der Code einer Vorgängerkarte fehlt im Arbeitsordner. Prüfe die Änderungen vor dem Fortsetzen.': [
+    'The working folder is missing code from an earlier card. Review the changes before resuming.', 'Le dossier de travail ne contient pas le code d’une carte précédente. Vérifiez les modifications avant de reprendre.',
+    '工作文件夹中缺少前置卡片的代码。请先检查更改，再继续。', 'В рабочей папке не хватает кода предыдущей карточки. Проверьте изменения перед возобновлением.'],
+  'Übernimm zuerst die Änderungen der Vorgängerkarten ins Projekt.': [
+    'Apply the changes from the preceding cards to the project first.', 'Intégrez d’abord au projet les modifications des cartes précédentes.',
+    '请先将前置卡片的更改合入项目。', 'Сначала примените к проекту изменения из предыдущих карточек.'],
+  'Aktualisiere den Arbeitsordner oder die gewählte Basis der Folgekarte auf den gemeinsamen Projektstand.': [
+    'Update the next card’s working folder or its selected base to the shared project revision.', 'Mettez à jour le dossier de travail ou la base choisie pour la carte suivante à partir de la version commune du projet.',
+    '请将下一张卡片的工作文件夹或选定的基础版本更新到项目的共享版本。', 'Обновите рабочую папку или выбранную основу следующей карточки до общей версии проекта.'],
+  'Prüfe „{0}“. Eine Vorgabe oder die Freigabe einer Quelle hat sich geändert.': [
+    'Review “{0}”. A requirement or a source approval has changed.', 'Vérifiez « {0} ». Une consigne ou l’autorisation d’utiliser une source a changé.',
+    '请检查“{0}”。要求或来源授权已变更。', 'Проверьте «{0}». Изменилось требование или разрешение на использование источника.'],
+  'Prüfe den aktuellen Abschluss von „{0}“. Öffne die Vorgängerkarte und prüfe Änderungen, offene Fragen und den letzten Lauf.': [
+    'Check whether “{0}” is complete. Open the preceding card and review its changes, unanswered questions and latest run.', 'Vérifiez si « {0} » est terminée. Ouvrez la carte précédente et vérifiez les modifications, les questions en suspens et la dernière exécution.',
+    '请检查“{0}”是否已完成。打开前置卡片，查看更改、未解答的问题和最近一次运行。', 'Проверьте, завершена ли «{0}». Откройте предыдущую карточку и проверьте изменения, открытые вопросы и последний запуск.'],
+  'Schließe zuerst den offenen Ablauf von „{0}“ ab, bevor du die Ergebnisse gemeinsam übernimmst.': [
+    'Finish the open workflow for “{0}” before applying the results together.', 'Terminez le flux de travail en cours de « {0} » avant d’intégrer les résultats ensemble.',
+    '请先完成“{0}”正在进行的工作流，再一起合入结果。', 'Завершите открытый процесс для «{0}», прежде чем применить результаты вместе.'],
+  'Prüfe den letzten Lauf und den Worktree dieser Karte vor dem manuellen Abschluss erneut.': [
+    'Review this card’s last run and working copy again before marking it complete manually.', 'Vérifiez de nouveau la dernière exécution et la copie de travail de cette carte avant de la marquer comme terminée.',
+    '手动标记完成前，请重新检查本卡片的上次运行和工作副本。', 'Прежде чем вручную завершить карточку, ещё раз проверьте последний запуск и её рабочую копию.'],
+  'Prüfe die offenen Änderungen. Sichere sie unter „Änderungen“ mit „Diese Karte vormerken“, bevor du bestätigst.': [
+    'Review the pending changes. In “Changes”, choose “Queue this card” to save them before confirming.', 'Vérifiez les modifications en attente. Dans « Modifications », choisissez « Ajouter cette carte à la file » pour les enregistrer avant de confirmer.',
+    '请检查待处理的更改。在“更改”中选择“加入此卡片”保存更改，再确认。', 'Проверьте изменения. Перед подтверждением сохраните их, выбрав «Добавить эту карточку» в разделе «Изменения».'],
+  'Der gesicherte Stand lässt sich dem letzten Lauf nicht eindeutig zuordnen. Prüfe die Änderungen und übernimm diese Karte bei Bedarf einzeln ins Projekt.': [
+    'The saved revision cannot be linked reliably to the last run. Review the changes, then apply this card individually if needed.', 'Impossible d’associer avec certitude la version enregistrée à la dernière exécution. Vérifiez les modifications et intégrez cette carte séparément si nécessaire.',
+    '无法确认已保存的版本是否对应上次运行。请检查更改，必要时将这张卡片单独合入项目。', 'Не удалось однозначно связать сохранённую версию с последним запуском. Проверьте изменения и при необходимости перенесите эту карточку в проект отдельно.'],
+  'Öffne „{0}“. Prüfe den Worktree und übernimm seine Änderungen ins Projekt, bevor du fortfährst.': [
+    'Open “{0}”. Review its working copy and apply the changes to the project before continuing.', 'Ouvrez « {0} ». Vérifiez la copie de travail et intégrez ses modifications au projet avant de continuer.',
+    '打开“{0}”。请检查其工作副本并将更改合入项目，再继续。', 'Откройте «{0}». Проверьте рабочую копию и примените её изменения к проекту, прежде чем продолжить.'],
+  'Prüfe die Zuordnung zum Worktree der Vorgängerkarte „{0}“ erneut.': [
+    'Check which working copy is linked to the preceding card “{0}”.', 'Vérifiez quelle copie de travail est associée à la carte précédente « {0} ».',
+    '请重新检查前置卡片“{0}”所关联的工作副本。', 'Проверьте, какая рабочая копия связана с предыдущей карточкой «{0}».'],
+  'Der gesicherte Abschluss einer Vorgängerkarte fehlt im Projekt. Prüfe den übernommenen Stand.': [
+    'The project is missing the saved result of an earlier card. Check the revision that was applied.', 'Le résultat enregistré d’une carte précédente manque dans le projet. Vérifiez la version intégrée.',
+    '项目中缺少前置卡片保存的成果。请检查合入的版本。', 'В проекте нет сохранённого результата предыдущей карточки. Проверьте применённую версию.'],
+  'Aktualisiere die gewählte Basis der Folgekarte auf den gemeinsamen Projektstand.': [
+    'Update the selected base of the next card to the shared project revision.', 'Mettez à jour la base choisie pour la carte suivante à partir de la version commune du projet.',
+    '请将下一张卡片选定的基础版本更新到项目的共享版本。', 'Обновите выбранную основу следующей карточки до общей версии проекта.'],
+  'Karte „{0}“: {1}': [
+    'Card “{0}”: {1}', 'Carte « {0} » : {1}',
+    '卡片“{0}”：{1}', 'Карточка «{0}»: {1}'],
+  'Karte „{0}“ wartet auf die aktuelle Wireframe-Freigabe.': [
+    'Card “{0}” is waiting for approval of the current wireframe.', 'La carte « {0} » attend la validation de la maquette actuelle.',
+    '卡片“{0}”正在等待当前线框图的审批。', 'Карточка «{0}» ждёт утверждения текущего макета.'],
+  'Prüfe den Stand der Vorgängerkarten.': [
+    'Check the status of the preceding cards.', 'Vérifiez l’état des cartes précédentes.',
+    '请检查前置卡片的状态。', 'Проверьте состояние предыдущих карточек.'],
   'App neu gestartet: ruhende Queue darf innerhalb ihrer Frist fortfahren.': ['App restarted: the idle queue may continue within its time limit.', 'Application redémarrée : la file inactive peut continuer dans son délai.', '应用已重启：空闲队列可在其期限内继续。', 'Приложение перезапущено: ожидающая очередь может продолжить в пределах своего срока.'],
   'Gerät meldete offline. Die ruhende Queue kann nach Rückkehr innerhalb ihrer Frist ohne erneut gesendeten Auftrag fortfahren.': ['The device was offline. Once it is back, the idle queue can continue within its time limit without sending the task again.', 'L’appareil était hors ligne. À son retour, la file inactive peut continuer dans son délai sans renvoyer la tâche.', '设备曾处于离线状态。恢复后，空闲队列可在其期限内继续，无需重新发送任务。', 'Устройство было не в сети. После возвращения ожидающая очередь может продолжить в пределах срока, не отправляя задание повторно.'],
   'Auftragsrevision bestätigt: laufenden Kartenstand und Ergebnis vor Fortsetzung prüfen.': ['Task revision confirmed: check the card’s current state and result before continuing.', 'Révision de la tâche confirmée : vérifiez l’état actuel de la carte et le résultat avant de continuer.', '任务修订已确认：继续前请检查卡片的当前状态和结果。', 'Версия задания подтверждена: перед продолжением проверьте текущее состояние карточки и результат.'],
@@ -145,4 +203,13 @@ export const queueMessages = {
   'In der Team-Absprache sind noch Fragen offen.': ['The team agreement still has open questions.', 'L’accord d’équipe comporte encore des questions ouvertes.', '团队约定中仍有未解决的问题。', 'В командной договорённости ещё есть открытые вопросы.'],
   'Es ist nicht belegt, dass der fragende Lauf die Antwort im Team-Memory abgerufen hat. Prüfe das Ergebnis vor der Freigabe.': ['There is no evidence that the asking run read the answer in the team memory. Check the result before you approve it.', 'Rien ne prouve que l’exécution qui a posé la question a lu la réponse dans la mémoire d’équipe. Vérifiez le résultat avant de l’approuver.', '没有证据表明提问的运行已读取团队记忆中的答案。批准之前请检查结果。', 'Нет подтверждения, что запуск, задавший вопрос, прочитал ответ в памяти команды. Проверьте результат перед одобрением.'],
   'Die Feldprüfung belegt nicht diesen Git-Stand. Prüft die Integration manuell.': ['The field check does not cover this Git state. Check the integration by hand.', 'La vérification des champs ne porte pas sur cet état Git. Vérifiez l’intégration manuellement.', '字段检查不能证明此 Git 状态。请手动检查集成。', 'Проверка полей не подтверждает это состояние Git. Проверьте интеграцию вручную.'],
+} as const satisfies Phrases;
+
+
+// Pauses persist across upgrades. Old runs may still carry the earlier instruction.
+export const savedQueueMessages = {
+  ...queueMessages,
+  'Der gesicherte Stand lässt sich dem letzten Lauf nicht eindeutig zuordnen. Prüfe die Änderungen erneut.': [
+    'The saved revision cannot be linked reliably to the last run. Review the changes again.', 'Impossible d’associer avec certitude la version enregistrée à la dernière exécution. Revérifiez les modifications.',
+    '无法确认已保存的版本是否对应上次运行。请重新检查更改。', 'Не удалось однозначно связать сохранённую версию с последним запуском. Проверьте изменения ещё раз.'],
 } as const satisfies Phrases;

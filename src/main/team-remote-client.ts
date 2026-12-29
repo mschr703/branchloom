@@ -238,6 +238,8 @@ const ASSIGNABLE_ROLES: readonly AssignableTeamRole[] = ['admin', 'editor', 'dev
 const MAX_RESPONSE = 768 * 1024;
 /** Fifty results, each with up to a hundred paths. */
 const MAX_RESULT_LIST = 2 * 1024 * 1024;
+/** Five hundred events, each with an agenda of up to 4,000 characters. */
+const MAX_CALENDAR = 8 * 1024 * 1024;
 /** Enough for the largest result on a slow line. */
 const PACKAGE_TIME = 300_000;
 const INVALID_RESULTS = 'Coordinator returned an invalid list of results.';
@@ -2255,7 +2257,7 @@ export class TeamRemoteClient {
     // IPC callers must never fall back to the currently saved account for another member's calendar.
     if (!UUID.test(scope.workspaceId) || !UUID.test(scope.expectedMemberId)) throw new TeamRemoteAccessDeniedError(403);
     if (!UUID.test(scope.projectId)) throw new Error('Invalid team calendar project.');
-    return this.projectRead(scope, `/v1/projects/${scope.projectId}/calendar/events`, body);
+    return this.projectRead(scope, `/v1/projects/${scope.projectId}/calendar/events`, body, undefined, MAX_CALENDAR);
   }
 
   async calendarEvents(input: TeamCalendarScope): Promise<TeamCalendarSnapshot> {

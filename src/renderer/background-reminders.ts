@@ -7,6 +7,11 @@ const SYNC_MS = 500;
 const HOST_WAITS = 5;
 const HOST_WAIT_MS = 1_000;
 
+/** What the person already saw in Windows. Without an answer, the bell tells everything itself. */
+export async function seenInWindows(): Promise<BackgroundReminderStatus['seen']> {
+  try { return (await window.studio.backgroundReminders?.())?.seen; } catch { return undefined; }
+}
+
 /** Keeps the copy for closed windows current. Without the switch, nothing leaves this window. */
 export function useBackgroundReminders(storage: () => Storage | null, preferences: TeamReminderPreferences,
   language: LanguagePreference) {

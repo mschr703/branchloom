@@ -9,6 +9,12 @@ export const IDEA_NOTES_LIMIT = 30_000;
 /** Notes that fit into one joint conversation. Planning takes more of them. */
 export const IDEA_TALK_LIMIT = 6;
 
+/** A note can be captured in one field while the existing titled idea format stays intact. */
+export function titleFromNote(body: string): string {
+  const firstLine = body.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? '';
+  return firstLine.replace(/\s+/g, ' ').slice(0, 100);
+}
+
 export interface IdeaPlacementBoardRow {
   id: string;
   title: string;

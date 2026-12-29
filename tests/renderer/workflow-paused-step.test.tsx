@@ -41,7 +41,8 @@ describe('paused multi-step workflow view', () => {
     expect(html).toContain('Ins Projekt übernommen');
     expect(html).toContain('<summary>Letzter Startversuch</summary>');
     expect(html).toContain('Übernimm zuerst das Ergebnis.');
-    const buttons = html.slice(html.lastIndexOf('class="workflow-actions"'));
+    const article = html.slice(html.indexOf('id="workflow-workflow"')).split('</article>')[0]!;
+    const buttons = article.slice(article.indexOf('class="workflow-actions"'));
     expect(buttons).toContain('Beim Fortsetzen prüft Branchloom');
     expect(buttons).not.toContain('Übernimm zuerst das Ergebnis.');
     expect(html).not.toContain('wf-step-review');
@@ -70,6 +71,70 @@ describe('paused multi-step workflow view', () => {
     expect(render({ ...paused, state: 'running', startError: undefined })).not.toContain('Vorher Änderungen');
     expect(render({ ...paused, cardIds: [next.id], stepCards: paused.stepCards!.map(row =>
       row.cardId === link.id ? { ...row, adoptedAt: '2026-11-24T06:00:00.000Z' } : row) })).not.toContain('Vorher Änderungen');
+  });
+
+  it('puts the active local workflow before an unrelated automatic queue switch without duplicating cards', () => {
+    const next = { ...snapshot.cards[0]!, id: 'later', title: 'Desserts' };
+    const recent: Workflow = { ...workflow, cardIds: ['card', next.id],
+      stepCards: [{ cardId: 'card', sessionId: 'first', state: 'complete' }, { cardId: next.id, state: 'pending', sessionId: null }] };
+    const other: Workflow = { ...workflow, id: 'history', state: 'done' };
+    const page = (state: 'off' | 'paused') => renderToStaticMarkup(createElement(WorkflowView, {
+      snapshot: { ...snapshot, cards: [...snapshot.cards, next], workflows: [other, recent], queue: { ...snapshot.queue, state } }, mutate }));
+    const saved = page('off'), liveQueue = page('paused');
+    for (const html of [saved, liveQueue]) {
+      expect(html.match(/id="workflow-workflow"/g)).toHaveLength(1);
+      expect(html.match(/id="workflow-history"/g)).toHaveLength(1);
+      expect(html).toContain('class="queue-summary"');
+    }
+    expect(saved.indexOf('id="workflow-workflow"')).toBeLessThan(saved.indexOf('class="queue-summary"'));
+    expect(saved.indexOf('id="workflow-history"')).toBeGreaterThan(saved.indexOf('class="queue-summary"'));
+    expect(liveQueue.indexOf('id="workflow-workflow"')).toBeGreaterThan(liveQueue.indexOf('class="queue-summary"'));
+  });
+
+  it('distinguishes a stopped agent from a result actually adopted into this project', () => {
+    const next = { ...snapshot.cards[0]!, id: 'later', title: 'Desserts' };
+    const recent: Workflow = { ...workflow, state: 'done', currentStep: 2, pauseReason: undefined, cardIds: [next.id],
+      stepCards: [{ cardId: 'card', sessionId: 'first', state: 'complete', adoptedAt: at },
+        { cardId: next.id, state: 'complete', sessionId: 'second' }] };
+    const session = { id: 'second', cardId: next.id, projectId: next.projectId, agentId: 'agent', state: 'exited' as const,
+      exitCode: 0, worktreePath: '/synthetic/selection', startedAt: at, endedAt: at, output: '' };
+    const page = (flow: Workflow, finishedId: string) => renderToStaticMarkup(createElement(WorkflowView, {
+      snapshot: { ...snapshot, cards: [...snapshot.cards, next], workflows: [flow], sessions: [session],
+        finishedRuns: { later: { sessionId: finishedId, at } } },
+      mutate, onOpenWorktree: () => undefined, onShowProject: () => undefined }));
+    const waiting = page(recent, 'second');
+    expect(waiting).toContain('Prüfung offen');
+    expect(waiting).toContain('Prüfe die Änderungen und entscheide');
+    expect(waiting).toContain('class="primary-button small wf-step-review"');
+    expect(waiting).not.toContain('Alle Schritte abgeschlossen.');
+    expect(waiting).not.toContain('class="wf-show-project');
+    expect(page(recent, 'outdated')).not.toContain('Prüfung offen');
+    const included = page({ ...recent, stepCards: recent.stepCards!.map(row => ({ ...row, adoptedAt: at })) }, 'second');
+    expect(included).toContain('Alle Ergebnisse dieses Schritts sind im Projekt.');
+    expect(included).toContain('Ergebnisse ansehen');
+    expect(included).not.toContain('Prüfung offen');
+    expect(included).not.toContain('wf-step-review');
+    expect(included.indexOf('id="workflow-workflow"')).toBeLessThan(included.indexOf('class="queue-summary"'));
+  });
+
+  it('highlights a review that releases a waiting card rather than an unrelated parallel result', () => {
+    const card = (id: string) => ({ ...snapshot.cards[0]!, id, title: id });
+    const batch: Workflow = { ...workflow, cardIds: ['filter', 'choices', 'total', 'export'], pauseReason: 'user',
+      startError: { message: 'Karte „total“: Sichere die offenen Änderungen von „choices“ und übernimm sie ins Projekt.', at },
+      stepCards: [{ cardId: 'filter', sessionId: 'filter', state: 'complete' }, { cardId: 'choices', state: 'complete', sessionId: 'choices' },
+        { cardId: 'total', state: 'pending', sessionId: null }, { cardId: 'export', state: 'pending', sessionId: null }] };
+    const wait = (cardId: string, state: 'done' | 'open') => ({ cardId, title: cardId, state, revision: 1, source: 'manual' as const });
+    const html = renderToStaticMarkup(createElement(WorkflowView, {
+      snapshot: { ...snapshot, cards: batch.cardIds.map(card), workflows: [batch],
+        sessions: ['filter', 'choices'].map(id => ({ id, cardId: id, projectId: batch.projectId, agentId: 'agent', state: 'exited' as const,
+          exitCode: 0, worktreePath: '/synthetic/' + id, startedAt: at, endedAt: at, output: '' })),
+        cardWaits: { total: [wait('choices', 'done')], export: [wait('filter', 'done'), wait('total', 'open')] } },
+      mutate, onOpenWorktree: () => undefined }));
+    const first = html.match(/<button[^>]*class="primary-button small wf-step-review"[^>]*>/g);
+    expect(first).toHaveLength(1);
+    expect(first![0]).toContain('Änderungen prüfen · choices');
+    expect(html).toContain('Änderungen prüfen · filter');
+    expect(html).toContain('Fortsetzen');
   });
 
   it('marks the paused step by name and exposes an explicit resume action', () => {
@@ -113,7 +178,8 @@ describe('paused multi-step workflow view', () => {
     expect(html).toContain('1 von 2 Karten bearbeitet');
     expect(html).toContain('<summary>Letzter Startversuch</summary>');
     expect(html).toContain(message);
-    const buttons = html.slice(html.lastIndexOf('class="workflow-actions"'));
+    const article = html.slice(html.indexOf('id="workflow-workflow"')).split('</article>')[0]!;
+    const buttons = article.slice(article.indexOf('class="workflow-actions"'));
     expect(buttons).toContain('Übernimm zuerst das Ergebnis.');
     expect(buttons).not.toContain('Die Preise fehlen noch.');
     expect(buttons).not.toContain('Prüfe Git');

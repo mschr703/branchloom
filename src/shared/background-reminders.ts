@@ -1,7 +1,14 @@
-import type { TeamReminderPreferences } from './team-reminder-rules';
+import type { KnownTeamEvent, TeamReminderPreferences } from './team-reminder-rules';
 
 /** Every language Branchloom offers. The renderer list stays the source for labels. */
 export type ReminderLanguage = 'de' | 'en' | 'fr' | 'zh-CN' | 'ru';
+
+/** What Windows put on the screen while somebody used this device. The bell does not announce it a second time. */
+export interface SeenReminders {
+  /** Named by `teamReminderDelivery`. */
+  reminders: string[];
+  changes: KnownTeamEvent[];
+}
 
 export interface BackgroundReminderStatus {
   /** Only an installed Windows app can start its own check after the user quits it. */
@@ -15,6 +22,8 @@ export interface BackgroundReminderStatus {
   problem: 'schedule' | 'notification' | 'connections' | null;
   /** Windows said that Do Not Disturb is on. Missing when it is off or unknown. */
   quiet?: true;
+  /** By member, because another person can use this device later. Missing until there is something. */
+  seen?: Record<string, SeenReminders>;
 }
 
 /** Choices made in this window. The main process validates and stores a copy without event text. */
@@ -25,6 +34,7 @@ export interface BackgroundReminderChoices {
   language: ReminderLanguage;
   dismissed: string[];
   snoozed: Record<string, string>;
+  heard: KnownTeamEvent[];
 }
 
 export interface TeamReminderTarget {

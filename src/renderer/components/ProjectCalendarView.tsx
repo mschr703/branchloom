@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { LocalAppointment, useLocalAppointments, type CalendarCards, type CalendarGuard } from './LocalAppointment';
 import { useAppointmentText } from './appointment-language';
 import type { ProjectSnapshot } from '../../shared/types';
-import { calendarMonthDays, localDateKey, projectAgendaEvents, teamAgendaEvents, withLocalAppointments, type CalendarAgendaEvent } from '../calendar-model';
+import { calendarMonth, calendarMonthDays, localDateKey, projectAgendaEvents, teamAgendaEvents, withLocalAppointments, type CalendarAgendaEvent } from '../calendar-model';
 import { useTeamProjectRead, type TeamReadScope } from './useTeamProjectRead';
 import { useUiLanguage } from '../ui-language';
 import { CalendarDay, useDayLines } from './CalendarDay';
@@ -74,7 +74,7 @@ function CalendarAgenda({ agendaEvents: source, onOpenCard, team, limits, teamWo
     ? withLocalAppointments(source, privateCalendar.events) : source, [source, privateCalendar.events]);
   const format = useMemo(() => calendarFormat(language), [language]);
   const today = localDateKey(new Date());
-  const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  const [month, setMonth] = useState(() => calendarMonth(new Date()));
   const [selected, setSelected] = useState(today);
   const [agendaScope, setAgendaScope] = useState<'month' | 'day'>('month');
   const [agendaPage, setAgendaPage] = useState(1);
@@ -97,16 +97,16 @@ function CalendarAgenda({ agendaEvents: source, onOpenCard, team, limits, teamWo
   for (const event of agendaEvents) if (event.kind === 'run-started') runStartsByDate.set(event.date, (runStartsByDate.get(event.date) ?? 0) + 1);
 
   function shiftMonth(step: number) {
-    const next = new Date(month.getFullYear(), month.getMonth() + step, 1);
+    const next = calendarMonth(month, step);
     setMonth(next);
-    setSelected(localDateKey(next));
+    setSelected(localDateKey(next).slice(0, 8) + '01');
     setAgendaScope('month');
     setAgendaPage(1);
   }
 
   function showDay(day: (typeof days)[number]) {
     setSelected(day.date); setAgendaScope('day'); setAgendaPage(1);
-    if (!day.inMonth) setMonth(new Date(`${day.date}T12:00:00`));
+    if (!day.inMonth) setMonth(calendarMonth(new Date(`${day.date}T12:00:00`)));
   }
 
   function openEntry(event: CalendarAgendaEvent) {
@@ -116,7 +116,7 @@ function CalendarAgenda({ agendaEvents: source, onOpenCard, team, limits, teamWo
 
   return <section className="project-calendar standard-page" aria-label={t.projectCalendar}>
     <header className="project-calendar-header"><h2>{t.calendar}</h2>
-      <div className="project-calendar-month-controls">{teamWorkspaceId && onOpenTeamCalendar ? <button type="button" className="text-button" onClick={() => onOpenTeamCalendar(teamWorkspaceId)}>{t.openTeam}</button> : null}<button type="button" className="icon-button" aria-label={t.previous} onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button><strong>{format.month(month)}</strong><button type="button" className="icon-button" aria-label={t.nextMonth} onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button><button type="button" className="secondary-button small" onClick={() => { const now = new Date(); setMonth(new Date(now.getFullYear(), now.getMonth(), 1)); setSelected(localDateKey(now)); setAgendaScope('day'); setAgendaPage(1); }}>{t.today}</button></div>
+      <div className="project-calendar-month-controls">{teamWorkspaceId && onOpenTeamCalendar ? <button type="button" className="text-button" onClick={() => onOpenTeamCalendar(teamWorkspaceId)}>{t.openTeam}</button> : null}<button type="button" className="icon-button" aria-label={t.previous} onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button><strong>{format.month(month)}</strong><button type="button" className="icon-button" aria-label={t.nextMonth} onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button><button type="button" className="secondary-button small" onClick={() => { const now = new Date(); setMonth(calendarMonth(now)); setSelected(localDateKey(now)); setAgendaScope('day'); setAgendaPage(1); }}>{t.today}</button></div>
       {privateCalendar.open && <button className="primary-button small local-new" type="button"
         onClick={() => privateCalendar.open?.(selected)}><Plus size={16} aria-hidden="true" />{t.newEvent}</button>}
     </header>
@@ -177,7 +177,7 @@ function CalendarAgenda({ agendaEvents: source, onOpenCard, team, limits, teamWo
     {projectId && privateCalendar.editor && <LocalAppointment editor={privateCalendar.editor}
       projectId={projectId} cards={cards ?? []} save={privateCalendar.save} close={privateCalendar.close}
       registerLeaveGuard={registerLeaveGuard} showDay={date => {
-        setSelected(date); setMonth(new Date(date + 'T12:00:00')); setAgendaScope('day'); setAgendaPage(1);
+        setSelected(date); setMonth(calendarMonth(new Date(date + 'T12:00:00'))); setAgendaScope('day'); setAgendaPage(1);
       }} />}
   </section>;
 }

@@ -31,6 +31,24 @@ const plan: TaskPlan = {
     role: 'design', later: false, after: [] }],
 };
 
+it('shows a captured first line once and keeps distinct titles and the full source across a restart', async () => {
+  const f = setup(), { projectId } = f.scope;
+  const long = 'Erste Anforderung '.repeat(8).trim();
+  const lines = [
+    ['Café in der Stadt', 'Café in der Stadt', 'Café in der Stadt'],
+    ['Drei Helfer', 'Drei Helfer\nJeder übernimmt eine Schicht.', 'Drei Helfer\nJeder übernimmt eine Schicht.'],
+    ['Küche', 'Gerichte filtern', 'Küche\nGerichte filtern'],
+    [long.slice(0, 100), long, long],
+  ] as const;
+  const ids = lines.map(([title, body]) => saveIdea(f.db, { projectId, title, body, category: 'idea', turns: [] }).id);
+  const read = () => f.service.handle({ ...f.scope, action: 'prepareTasks', ideaIds: ids });
+  const first = await read();
+  expect(first.taskSources).toEqual(lines.map(([, , text], i) => ({ id: ids[i], text })));
+  expect(first.taskText).toBe(lines.map(([, , text]) => text).join('\n\n'));
+  f.reopen();
+  expect((await read()).taskSources).toEqual(first.taskSources);
+});
+
 it('keeps the approved test on each new local card, including a retry after a restart', async () => {
   const f = setup(), { projectId } = f.scope;
   const prepared = await f.service.handle({ ...f.scope, action: 'prepareTasks', ideaIds: [] });

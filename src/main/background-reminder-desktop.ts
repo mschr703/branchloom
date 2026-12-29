@@ -1,5 +1,6 @@
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import type { BackgroundReminderChoices, BackgroundReminderStatus, TeamReminderTarget } from '../shared/background-reminders';
+import type { TeamCalendarEvent } from '../shared/team-calendar';
 import type { BackgroundReminders } from './background-reminders';
 
 /** Windows starts Branchloom with this argument to look for due reminders without a window. */
@@ -120,7 +121,8 @@ export class ReminderDesktop {
   }
 
   /** The person saved a calendar event in this window. */
-  changed(): void {
+  changed(event: TeamCalendarEvent): void {
+    void this.reminders.saved(event).catch(() => console.error('[Branchloom] reminder could not be saved'));
     if (this.change || this.disposed) return;
     this.change = setTimeout(() => { this.change = null; void this.look(); }, CHANGE_MS);
     this.change.unref();

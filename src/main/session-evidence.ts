@@ -200,7 +200,9 @@ export async function recordSessionGitResult(store: StudioStore, sessionId: stri
   const [lines, proof] = await Promise.all([
     readRunGitLines({ cwd, base: launch.git_head, head, untracked, signal, run }).catch(() => null),
     dirty && launch.git_scope === 'card-worktree' && launch.git_dirty === 0 && head === launch.git_head
-      ? readSaveProof(store.db, sessionId, cwd, head, paths, signal).catch(() => undefined) : undefined,
+      ? readSaveProof(store.db, sessionId, cwd, head, paths, signal, () =>
+        run(['diff', '--name-only', '-z', '--diff-filter=D', '--no-renames', '--no-ext-diff', '--no-textconv', head, '--']))
+        .catch(() => undefined) : undefined,
   ]);
   // Existing aggregate queries only accept 0 as a verified clean start. Keep
   // an unknown baseline mixed there and recover the distinction from the launch.

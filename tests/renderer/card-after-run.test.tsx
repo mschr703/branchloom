@@ -68,11 +68,33 @@ it('leads from the details to the start, to the agent and to its result', async 
   expect(step()!.textContent).toBe('Nachsehen, was schiefging');
   await show({ snapshot: withRun(session('stopped')) });
   expect(step()!.textContent).toBe('Gestoppten Lauf ansehen');
-  await show({ snapshot: withRun(session('exited')) });
+  await show({ snapshot: { ...withRun(session('exited')), finishedRuns: { card: { sessionId: 'run', at: stamp } } } });
   expect(step()!.textContent).toBe('Ergebnis ansehen');
   expect(host.querySelector('.card-overview-facts')!.textContent).toContain('To Do · Fertig, wartet auf dich');
   await act(async () => step()!.click());
   expect(openTab()).toBe('Änderungen');
+});
+
+it('lets a person inspect an adopted result again without asking for another decision', async () => {
+  const view = withRun(session('exited'));
+  view.columns = [{ ...snapshot.columns[0], name: 'Done' }];
+  view.workflows = [{ id: 'w', projectId: 'p', name: 'Menu', cardIds: ['other'], steps: [], state: 'done', currentStep: 1,
+    createdAt: stamp, updatedAt: stamp, stepCards: [
+      { cardId: 'card', sessionId: 'run', state: 'complete', adoptedAt: stamp },
+      { cardId: 'other', sessionId: 'r2', state: 'complete' },
+    ] }];
+  await show({ snapshot: view });
+  expect(host.querySelector('.card-overview-facts')!.textContent).toContain('Done · Ins Projekt übernommen');
+  expect(step()!.textContent).toBe('Ergebnis ansehen');
+  await act(async () => step()!.click());
+  expect(openTab()).toBe('Änderungen');
+});
+
+it('opens a result that still waits after an older completion', async () => {
+  const view = { ...withRun(session('exited')), finishedRuns: { card: { sessionId: 'run', at: stamp } } };
+  await show({ snapshot: view, card: { ...card, completedAt: '2026-01-01T10:00:00Z' } });
+  expect(host.querySelector('.card-overview-facts')!.textContent).toContain('wartet auf dich');
+  expect(step()!.textContent).toBe('Ergebnis ansehen');
 });
 
 it('keeps the keyboard in the card when the button that led on is gone', async () => {

@@ -33,6 +33,10 @@ type Props = {
   goal?: string;
   handoff?: { discussion: string; approved?: string; include: (key?: string) => void };
   inRoom?: boolean;
+  /** Keep a plan opened from the board mounted even when the room already has the primary button. */
+  roomHasEntry?: boolean;
+  saveForPlan?: () => Promise<string | undefined>;
+  hasQuestion?: boolean;
   chosen?: string[];
   starterPlan?: StarterPlan;
   disabled?: boolean;
@@ -90,10 +94,11 @@ export function taskPlanningAvailable() {
   return typeof window !== 'undefined' && typeof window.studio?.projectPlanning === 'function' && typeof window.studio?.starterCards === 'function';
 }
 
-export function IdeaTaskPlan({ scope, goal = '', handoff, inRoom, chosen = [], starterPlan, disabled, onApplied, onOpenCard }: Props) {
+export function IdeaTaskPlan({ scope, goal = '', handoff, inRoom, roomHasEntry, saveForPlan, hasQuestion, chosen = [], starterPlan, disabled, onApplied, onOpenCard }: Props) {
   const t = taskText(useUiLanguage());
   const previewId = useId();
-  const discussion = handoff?.discussion;
+  const newNote = !scope.team && !chosen.length ? saveForPlan : undefined;
+  const discussion = newNote ? undefined : handoff?.discussion;
   const [opened, setOpened] = useState<Opening>();
   const context = JSON.stringify([scope.projectId, scope.team?.workspaceId, scope.team?.expectedMemberId]);
   const fingerprint = discussion ? JSON.stringify([context, chosen, discussion]) : undefined;
@@ -108,17 +113,21 @@ export function IdeaTaskPlan({ scope, goal = '', handoff, inRoom, chosen = [], s
     if (available && starterPlan) { open(starterPlan.goal, [], starterPlan.firstProject ? '' : starterPlan.goal); starterPlan.consumed(); }
   }, [starterPlan, available]);
   if (!available) return null;
-  const trigger = <button type="button" className={inRoom ? 'primary-button' : 'secondary-button small'} disabled={disabled} aria-haspopup="dialog"
+  const trigger = !roomHasEntry && <button type="button" className={inRoom ? 'primary-button' : 'secondary-button small'} disabled={disabled} aria-haspopup="dialog"
       aria-describedby={inRoom ? previewId : undefined}
-      onClick={() => open(included ? discussion! : goal, chosen)}>
-      <ListTree size={16} aria-hidden />{t('plan')}</button>;
+      onClick={async () => {
+        if (!newNote) return open(included ? discussion! : goal, chosen);
+        const id = await newNote();
+        if (id) open('', [id]);
+      }}>
+      <ListTree size={16} aria-hidden />{t(newNote ? 'saveAndPlan' : 'plan')}</button>;
   return <>
-    {inRoom ? <div className="idea-plan-entry">
-      <small role="status">{chosen.length ? t('selectedIdeas') + ' · ' + chosen.length : t('noSelection')}</small>
+    {inRoom ? <div className="idea-plan-entry" data-start={!chosen.length || undefined}>
+      <small role="status">{newNote ? t('noteContext') : chosen.length ? t('selectedIdeas') + ' · ' + chosen.length : t('noSelection')}</small>
       {discussion && <label><input type="checkbox" disabled={disabled} checked={included}
         onChange={event => handoff?.include(event.currentTarget.checked ? fingerprint : undefined)} />{t('handoff')}</label>}
       {trigger}
-      <small id={previewId}>{t('preview')}</small>
+      <small id={previewId}>{t(hasQuestion ? 'openQuestion' : newNote ? 'notePreview' : chosen.length || discussion ? 'preview' : 'startPreview')}</small>
     </div> : trigger}
     {!!goal && <ConversationPlanButton scope={scope} goal={goal} disabled={disabled} templateLabel={t('workflow')} />}
     {opened?.context === context && createPortal(<PlanDialog key={opened.key} opening={opened} scope={scope} close={() => setOpened(undefined)}

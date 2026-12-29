@@ -1087,7 +1087,7 @@ function installIpc(): void {
     teamRemoteClient.calendarEvents(input));
   bind('saveTeamCalendarEvent', async (input: Parameters<StudioAPI['saveTeamCalendarEvent']>[0]) => {
     const result = await teamRemoteClient.saveCalendarEvent(input);
-    reminders.changed();
+    reminders.changed(result.event);
     return result;
   });
   bind('backgroundReminders', () => reminders.status());
