@@ -3,11 +3,16 @@ export interface ResultBatchSelection {
   cardIds: string[];
 }
 
+/** Older workers report this condition without identifying a card. */
+export const BATCH_QUEUE_WAIT = 'Prüfe zuerst den wartenden Eintrag der Integrationswarteschlange für diesen Zielbranch.';
+
 export interface ResultBatchCard {
   cardId: string;
   title: string;
   sourceHead: string;
   openToken?: string;
+  /** A local single-card review is already in progress. Only supplied by the chooser. */
+  individualPending?: true;
 }
 
 export interface ResultBatchComparison extends ResultBatchSelection {
@@ -55,6 +60,8 @@ export interface ResultTrial extends Pick<ResultBatchPreview, 'projectId' | 'tar
   pages: string[];
   /** Binds each tested contribution to its session and card contents. Missing on older reports. */
   feedbackSources?: Record<string, string>;
+  /** Issued in the main process for this report only. Never part of the stored trial. */
+  reportFeedbackId?: string;
 }
 
 export interface ResultTrialPage {
@@ -69,13 +76,30 @@ export interface ResultTrialView extends ResultTrialPage {
   feedbackId?: string;
 }
 
-export interface TrialFeedbackInput extends ResultTrialPage {
-  feedbackId: string; cardId: string; text: string; withPicture: boolean; confirm: true;
-  language: import('./answer-language').AnswerLanguage;
+/** Provenance of an optional round comment. The normal receipt still identifies
+ * the current target. Its id is independent of the round's saved copy. */
+export interface TrialFeedbackRound {
+  runId: string; activationId: string; id: string; resultHead: string; testedAt: string;
+  kind: 'current' | 'historical';
 }
 
-/** A receipt remains readable on the revision after the next local trial replaces the preview. */
-export interface TrialFeedbackReceipt extends ResultTrialPage {
-  cardId: string; resultHead: string; sourceHead: string; testedAt: string; viewedAt: string;
-  revision: number; withPicture: boolean;
-}
+export type RoundFeedbackTarget = Pick<ResultTrial, 'projectId' | 'id' | 'resultHead' | 'testedAt'> & {
+  round: TrialFeedbackRound;
+  cards: (ResultBatchCard & { roundHead: string })[];
+};
+
+type ViewedTrial = ResultTrialPage & { source?: never; withPicture: boolean };
+type ReportTrial = {
+  source: 'report'; projectId: string; id: string; withPicture: false; page?: never; viewport?: never;
+};
+
+export type TrialFeedbackInput = (ViewedTrial | (ReportTrial & { round?: TrialFeedbackRound })) & {
+  feedbackId: string; cardId: string; text: string; confirm: true;
+  language: import('./answer-language').AnswerLanguage;
+};
+
+/** Older receipts describe a viewed page even when no picture was saved. */
+export type TrialFeedbackReceipt = ((ViewedTrial & { viewedAt: string })
+  | (ReportTrial & { recordedAt: string; viewedAt?: never; round?: TrialFeedbackRound & { sourceHead: string } })) & {
+  cardId: string; resultHead: string; sourceHead: string; testedAt: string; revision: number;
+};

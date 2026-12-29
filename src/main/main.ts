@@ -208,7 +208,7 @@ import { leftIntegrationPath, leftIntegrations, removeLeftIntegration } from './
 import { integrationResultFolder } from './integration-results';
 import { LivePresentation } from './live-presentation';
 import { resultBatchHistory } from './result-batch';
-import { lastResultTrial, resultTrialPage } from './result-trial';
+import { resultTrialPage } from './result-trial';
 import { TrialFeedback } from './result-trial-feedback';
 import { TrialApps } from './trial-app';
 import { batchWorker } from './result-batch-worker';
@@ -2282,7 +2282,6 @@ function installIpc(): void {
   bind('startAgentHandoff', (input: Parameters<StudioAPI['startAgentHandoff']>[0]) => { if (!runner) throw new Error('Agentenlauf ist nicht verfügbar.'); return startAgentHandoff(db, runner, input); });
   bind('agentHandoffReceipt', (input: Parameters<StudioAPI['agentHandoffReceipt']>[0]) => agentHandoffReceipt(db, input));
   bind('workflowPlans', (projectId: string) => workflowPlans(db, projectId));
-  bind('workflowRoundResults', (input: Parameters<StudioAPI['workflowRoundResults']>[0]) => workflowRoundResults(db, input));
   bind('workflowRound', (input: Parameters<StudioAPI['workflowRound']>[0]) => workflowEngine.rounds.request(input));
   bind('saveWorkflowPlan', (input: Parameters<StudioAPI['saveWorkflowPlan']>[0]) => saveWorkflowPlan(db, input));
   bind('deleteWorkflowPlan', (input: Parameters<StudioAPI['deleteWorkflowPlan']>[0]) => deleteWorkflowPlan(db, input));
@@ -2548,17 +2547,23 @@ function installIpc(): void {
   app.once('before-quit', () => deviceTools.close());
   bind('deviceTools', async (request: Parameters<StudioAPI['deviceTools']>[0]) => {
     if (request?.action !== 'copyStudio') return deviceTools.handle(request);
+    // Older copy requests came only from the team settings.
+    const { projectId, shared = true } = request, parent = window;
     const report = await deviceTools.handle({ action: 'inspect' });
-    const projectId = request.projectId;
-    if (!window || window.isDestroyed() || typeof projectId !== 'string' || !projectId || projectId.length > 100 ||
-      !claudeCommands(db.db, projectId).shared) return { ...report, failure: 'failed' as const };
+    if (!parent || typeof projectId !== 'string' || !projectId.trim() || projectId.length > 100 ||
+      typeof shared !== 'boolean') return { ...report, failure: 'failed' as const };
+    const current = () => window === parent && !parent.isDestroyed() &&
+      claudeCommands(db.db, projectId).shared === shared && (shared || localProject(db, projectId));
     try {
-      const pick = await dialog.showOpenDialog(window, {
+      if (!current()) return { ...report, failure: 'changed' as const };
+      const pick = await dialog.showOpenDialog(parent, {
         title: app.getLocale().startsWith('de') ? 'Gespeichertes Spiel für die Entwicklungskopie wählen' : 'Choose a saved game to make a development copy',
         filters: [{ name: 'Roblox Studio', extensions: ['rbxl', 'rbxlx'] }], properties: ['openFile'],
       });
       if (pick.canceled || !pick.filePaths[0]) return { ...report, failure: 'cancelled' as const };
-      const path = await createStudioDevelopmentFile(developmentFiles, projectId, pick.filePaths[0]);
+      if (!current()) return { ...report, failure: 'changed' as const };
+      const path = await createStudioDevelopmentFile(developmentFiles, projectId, pick.filePaths[0], { shared, current });
+      if (!current()) return { ...report, failure: 'changed' as const };
       shell.showItemInFolder(path);
       return { ...report, studioCopy: basename(path) };
     } catch { return { ...report, failure: 'failed' as const }; }
@@ -2605,19 +2610,32 @@ function installIpc(): void {
     await localBatch(input.projectId);
     return page;
   });
-  bind('lastResultTrial', async (id: string) => { await localBatch(id); return lastResultTrial(db, id); });
+  const trialFeedback = new TrialFeedback(db, boundedPng);
+  bind('workflowRoundResults', async (input: Parameters<StudioAPI['workflowRoundResults']>[0]) => {
+    const read = trialFeedback.requestRound(input.projectId);
+    const report = workflowRoundResults(db, input);
+    if (!report?.trial?.id) return report;
+    await localBatch(input.projectId);
+    return read(workflowRoundResults(db, { ...input, activationId: report.id }));
+  });
+  bind('lastResultTrial', async (id: string) => {
+    const read = trialFeedback.requestReport(id);
+    await localBatch(id);
+    return read();
+  });
   bind('testResultBatch', async (input: Parameters<StudioAPI['testResultBatch']>[0]) => {
+    const read = trialFeedback.requestReport(input.projectId);
     await localBatch(input.projectId);
     const report = await batchWorker(db, { action: 'test', input });
     await localBatch(input.projectId);
-    if (!('id' in report) || lastResultTrial(db, input.projectId)?.id !== report.id) throw Error('Prüfstand geändert.');
-    return report;
+    const current = read();
+    if (!('id' in report) || !current || current.id !== report.id) throw Error('Prüfstand geändert.');
+    return current;
   });
   const trialApps = new TrialApps(db, localBatch, () => window);
   app.once('before-quit', () => trialApps.cancel());
   bind('trialAppAvailable', (input: Parameters<StudioAPI['trialAppAvailable']>[0]) => trialApps.available(input));
   bind('openTrialApp', (input: Parameters<StudioAPI['openTrialApp']>[0]) => trialApps.open(input));
-  const trialFeedback = new TrialFeedback(db, boundedPng);
   bind('resultTrialPage', async (input: Parameters<StudioAPI['resultTrialPage']>[0]) => {
     await localBatch(input.projectId);
     const result = await resultTrialPage(db, input);
@@ -7123,28 +7141,45 @@ function createWindow(): void {
               await window.studio.writeCommandTerminal({ terminalId: terminal.id, data: 'cd\\r' });
               let output = '';
               for (let attempt = 0; attempt < 100; attempt++) {
-                output = (await window.studio.commandTerminals(${JSON.stringify(milestoneProjectId)}))[0]?.output ?? '';
+                output = (await window.studio.commandTerminals(${JSON.stringify(milestoneProjectId)})).find(item => item.id === terminal.id)?.output ?? '';
                 if (output.includes(${JSON.stringify(cleanupWorktree.cwd)})) break;
                 await new Promise((resolve) => setTimeout(resolve, 50));
               }
               await window.studio.stopCommandTerminal(terminal.id);
               if (!output.includes(${JSON.stringify(cleanupWorktree.cwd)})) throw new Error('Terminal-PTY meldete nicht den gespeicherten Worktree als Arbeitsordner.');
               if (!document.querySelector('.command-terminal-history')?.textContent?.includes('Worktree-Aufräumprüfung Smoke')) throw new Error('Terminal-Verlauf zeigt die Kartenherkunft nicht.');
-              const nextStart = [...document.querySelectorAll('.command-terminal-start button')].find((button) => button.textContent?.includes('Terminal starten'));
-              for (let attempt = 0; attempt < 100 && nextStart?.disabled; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              // A stop request only closes the UI session. Wait for this exact
+              // PTY before trying the same worktree and before later cleanup.
+              async function confirmedExit(id) {
+                for (let attempt = 0; attempt < 600; attempt++) {
+                  const row = (await window.studio.commandTerminals(${JSON.stringify(milestoneProjectId)})).find(item => item.id === id);
+                  if (row?.state === 'stopped' && !row.exitPending && Number.isInteger(row.exitCode)) return;
+                  await new Promise(resolve => setTimeout(resolve, 50));
+                }
+                throw new Error('Das Karten-Terminal hat sein Prozessende nicht bestätigt.');
+              }
+              await confirmedExit(terminal.id);
+              let nextStart;
+              for (let attempt = 0; attempt < 100; attempt++) {
+                nextStart = [...document.querySelectorAll('.command-terminal-start button')].find((button) => button.textContent?.includes('Terminal starten'));
+                if (nextStart && !nextStart.disabled) break;
+                await new Promise(resolve => setTimeout(resolve, 50));
+              }
               if (!(nextStart instanceof HTMLButtonElement) || nextStart.disabled) throw new Error('Terminal-Start blieb nach Stop gesperrt.');
               nextStart.click();
               setter.call(select, ${JSON.stringify(smokeProject.id)}); select.dispatchEvent(new Event('change', { bubbles: true }));
               let delayed;
               for (let attempt = 0; attempt < 100; attempt++) {
-                delayed = (await window.studio.commandTerminals(${JSON.stringify(milestoneProjectId)}))[0];
-                if (delayed?.id !== terminal.id && delayed?.state === 'running') break;
+                delayed = (await window.studio.commandTerminals(${JSON.stringify(milestoneProjectId)})).find(item => item.id !== terminal.id && item.state === 'running');
+                if (delayed) break;
                 await new Promise((resolve) => setTimeout(resolve, 50));
               }
               if (!delayed || delayed.id === terminal.id || delayed.state !== 'running') throw new Error('Verzögerter Terminal-Start für Projekt A fehlt.');
+              if (delayed.cardId !== ${JSON.stringify(cleanupCard.id)} || delayed.worktreePath !== ${JSON.stringify(cleanupWorktree.path)} || delayed.shell !== terminal.shell) throw new Error('Das zweite Terminal hat den gewählten Kartenordner oder die Shell gewechselt.');
               for (let attempt = 0; attempt < 100 && document.querySelector('#project-select')?.value !== ${JSON.stringify(smokeProject.id)}; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (document.querySelector('#project-select')?.value !== ${JSON.stringify(smokeProject.id)} || document.querySelector('.command-terminal-history')?.textContent?.includes('Worktree-Aufräumprüfung Smoke')) throw new Error('Terminal aus Projekt A erschien nach Projektwechsel in Projekt B.');
               await window.studio.stopCommandTerminal(delayed.id);
+              await confirmedExit(delayed.id);
               return true;
             })()`);
             await new Promise<void>((resolve) => { smokeWindow.webContents.once('did-finish-load', () => resolve()); smokeWindow.webContents.reload(); });

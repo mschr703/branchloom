@@ -31,6 +31,9 @@ import * as git from '../../src/main/git-worktree';
 import { teamRunGate, TEAM_RUN_BLOCKED } from '../../src/main/team-run-gate';
 import { setProjectStudio } from '../../src/main/roblox-studio';
 import { saveRoundTrial, workflowRoundTrialPage } from '../../src/main/workflow-round-trial';
+import { digest } from '../../src/main/workflow-round-review';
+import { TrialFeedback } from '../../src/main/result-trial-feedback';
+import { taskRevisionHistory } from '../../src/main/task-revisions';
 import { beginTrial, lastResultTrial } from '../../src/main/result-trial';
 import { StaticSite } from '../../src/main/team-joint-project';
 
@@ -677,6 +680,8 @@ describe('explicit local workflow rounds', () => {
   }, 90_000);
 
   it('blocks remaining work at another commit after restart and permits the original basis after review', () => {
+    // The old process's timer cannot outlive a real restart.
+    vi.useFakeTimers();
     const f = gitRound('project');
     f.confirm(f.preview({ continueIndependent: true, maxStarts: 2 }).token);
     const activationId = f.status().id, sessionId = f.store.activeSessionForProject(f.projectId)!.id;
@@ -1065,6 +1070,127 @@ describe('explicit local workflow rounds', () => {
     expect(db.prepare('SELECT COUNT(*) FROM workflow_round_trials').pluck().get()).toBe(0);
     expect(db.prepare('SELECT COUNT(*) FROM workflow_round_trial_files').pluck().get()).toBe(0);
     expect(lastResultTrial(f.store, f.projectId)?.resultHead).toBe('f'.repeat(40));
+  });
+
+  // Use the real round database with synthetic Git receipts and checkout observations.
+  function roundFeedbackFixture() {
+    const f = setup('independent');
+    f.confirm(f.preview({ maxStarts: 4 }).token);
+    const sessions = [f.finish(), f.finish(), f.finish(), f.finish()];
+    const { projectId, store } = f, { db } = store;
+    const targetHead = 'a'.repeat(40), targetBranch = 'main', targetPath = store.project(projectId).path;
+    const testedAt = new Date().toISOString(), resultHead = 'd'.repeat(40);
+    const sources = [...evidence(f, sessions[0]!, sessions[1]!, targetHead, testedAt),
+      ...evidence(f, sessions[2]!, sessions[3]!, targetHead, testedAt, 2)];
+    const original = sources.slice(0, 2), scope = { ...f.scope, activationId: f.status().id };
+    const site = new StaticSite();
+    site.put('index.html', 'text/html', Buffer.from('<p>Original</p>'));
+    const path = (cardId: string) => join(targetPath, cardId);
+    for (const { id, cardId } of sessions) {
+      db.prepare('UPDATE sessions SET worktree_path=? WHERE id=?').run(path(cardId!), id);
+      db.prepare(`INSERT OR REPLACE INTO session_run_git_lines
+        (session_id, added, removed, uncounted, mixed, keys_json) VALUES (?,1,0,0,0,'[]')`).run(id);
+      db.prepare('INSERT INTO run_reference_access (run_id,member,source_id) VALUES (?,0,?)').run(id, randomUUID());
+    }
+    vi.spyOn(git, 'reviewCardWorktree').mockImplementation((_store, cardId) => ({
+      cardId, path: path(cardId), targetBranch, targetHead, targetPath, ahead: 1, blockers: [], sourceStatus: [],
+      sourceHead: sources.find(row => row.card.cardId === cardId)!.card.sourceHead,
+    } as NonNullable<ReturnType<typeof git.reviewCardWorktree>>));
+    const publish = (indices: number[], time = testedAt, head = resultHead) => {
+      const rows = indices.map(i => {
+        const { sessionId, card } = sources[i]!;
+        return { card: { cardId: card.cardId, title: store.card(card.cardId).title, sourceHead: card.sourceHead },
+          sessionId, endedAt: store.session(sessionId).endedAt, fingerprint: cardFingerprint(store, card.cardId),
+          targetBranch, targetHead, targetPath };
+      });
+      return beginTrial(store, projectId, rows.map(item => item.sessionId))({
+        projectId, targetBranch, targetHead, resultHead: head, testedAt: time, cards: rows.map(item => item.card),
+        scriptName: 'sample', changes: [], feedbackSources: Object.fromEntries(rows.map(row =>
+          [row.card.cardId, digest(row)])),
+      }, site, () => {});
+    };
+    db.transaction(() => saveRoundTrial(store, { projectId, targetHead, resultHead, testedAt, sources: original },
+      site, original.map(item => item.sessionId))).immediate();
+    const png = vi.fn((bytes: Buffer) => bytes), feedback = new TrialFeedback(store, png);
+    const report = () => workflowRoundResults(store, scope)!;
+    const read = () => feedback.requestRound(projectId)(report())!.trial!.feedback;
+    const offer = () => {
+      const value = read();
+      if (!value || typeof value === 'string') throw Error('Expected a verified feedback target.');
+      return value;
+    };
+    const next = new Date(Date.parse(testedAt) + 1_000).toISOString();
+    return { f, store, projectId, db, sessions, sources, publish, next, read, offer, report, png, feedback };
+  }
+
+  it('distinguishes the same test from a later test of the same commit, and names a missing intersection', () => {
+    const { publish, next, read, offer, report, feedback, projectId } = roundFeedbackFixture();
+    const saved = report().trial!;
+    expect(read()).toBe('unavailable');
+    const current = publish([0, 1]);
+    expect(current.id).not.toBe(saved.id);
+    expect(offer().round.kind).toBe('current');
+    publish([0, 1], next);
+    const repeat = offer();
+    expect(repeat.round).toMatchObject({ kind: 'historical', resultHead: current.resultHead, testedAt: current.testedAt });
+    expect(repeat.testedAt).toBe(next);
+    const late = feedback.requestRound(projectId);
+    publish([2, 3], next);
+    expect(read()).toBe('unrelated');
+    expect(late(report())!.trial).toEqual(saved);
+    expect(report().trial).toEqual(saved);
+  });
+
+  it('comments once on the earlier copy, using only the verified common card and no old image or launch grant', () => {
+    const { f, db, store, projectId, sessions, publish, next, offer, report, feedback, png } = roundFeedbackFixture();
+    const saved = report().trial!, [a, b, c] = sessions;
+    const bytes = () => db.prepare('SELECT * FROM workflow_round_trial_files').all();
+    const before = bytes();
+    expect(before).toHaveLength(1);
+    const current = publish([1, 2], next, 'e'.repeat(40));
+    const early = offer(), grant = offer();
+    const cardId = b!.cardId!;
+    expect(grant.cards.map(row => row.cardId)).toEqual([cardId]);
+    const input = { source: 'report', round: grant.round, id: current.id, projectId, feedbackId: grant.reportFeedbackId,
+      cardId, text: 'Keep the earlier ticket label.', confirm: true, withPicture: false, language: 'en' } as const;
+    const normal = feedback.requestReport(projectId)()!.reportFeedbackId;
+    for (const change of [{ id: saved.id }, { cardId: a!.cardId }, { cardId: c!.cardId }, { feedbackId: early.reportFeedbackId },
+      { feedbackId: normal }, { withPicture: true }, { page: 'index.html' }, { confirm: false }, { round: undefined },
+      { round: { ...grant.round, kind: 'current' } }, { round: { ...grant.round, activationId: 'other' } }])
+      expect(() => feedback.save({ ...input, ...change } as typeof input)).toThrow('TRIAL_FEEDBACK_CHANGED');
+    const history = () => taskRevisionHistory(store, input);
+    const reject = (change: () => void) => {
+      expect(() => db.transaction(() => { change(); feedback.save(input); })()).toThrow('TRIAL_FEEDBACK_CHANGED');
+      expect(history().total).toBe(0);
+    };
+    // A occurs only in the earlier report. C occurs only in the current one.
+    for (const contributor of [a!, c!])
+      reject(() => db.prepare('UPDATE run_reference_access SET withdrawn=1 WHERE run_id=?').run(contributor.id));
+    reject(() => db.prepare("UPDATE workflow_round_trials SET manifest='other'").run());
+    reject(() => publish([1, 2], next, 'f'.repeat(40)));
+    reject(() => store.updateCard({ id: cardId, description: 'Intervening edit' }));
+    reject(() => {
+      db.exec('CREATE TABLE project_team_transfers (project_id TEXT)');
+      db.prepare('INSERT INTO project_team_transfers VALUES (?)').run(projectId);
+    });
+    reject(() => store.setCardArchived({ id: cardId, archived: true }));
+    reject(() => db.exec("CREATE TEMP TRIGGER fail_round BEFORE INSERT ON task_revision_trials BEGIN SELECT RAISE(ABORT,'full'); END;"));
+    const receipt = feedback.save(input);
+    expect(receipt).toEqual({ source: 'report', id: current.id, projectId, resultHead: current.resultHead, testedAt: next,
+      sourceHead: current.cards[0]!.sourceHead, cardId, revision: 1, recordedAt: history().revisions[0]!.createdAt, withPicture: false,
+      round: { ...grant.round, kind: 'historical', id: saved.id, sourceHead: grant.cards[0]!.roundHead } });
+    expect(history().revisions[0]).toMatchObject({ trial: receipt, delivery: 'prepared', sourceSessionId: null, targetSessionId: null });
+    expect(store.card(cardId).description).toContain('Feedback on an earlier round test');
+    expect(store.card(cardId).description).toContain(saved.testedAt);
+    expect(JSON.stringify(history())).not.toContain(grant.reportFeedbackId);
+    expect(() => feedback.save(input)).toThrow('TRIAL_FEEDBACK_CHANGED');
+    expect(history().total).toBe(1);
+    expect(report().trial).toEqual(saved);
+    expect(bytes()).toEqual(before);
+    expect(lastResultTrial(store, projectId)).toEqual(current);
+    expect(png).not.toHaveBeenCalled();
+    expect(f.start).toHaveBeenCalledTimes(4);
+    expect(store.latestSession(cardId)?.id).toBe(b!.id);
   });
 
   it('removes the general static snapshot on withdrawal even before a new project trial', () => {

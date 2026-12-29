@@ -23,6 +23,7 @@ import type { SuggestedCard } from '../../shared/workflow-plan';
 import { useConversationPlan, type ConversationGoal } from './ConversationPlan';
 import { useCardChoices } from './workflow-card-choice';
 import { WorkflowPlanGraph } from './WorkflowPlanGraph';
+import { canLeaveFeedback } from '../trial-feedback-leave';
 import { WorkflowRound } from './WorkflowRound';
 import { WorkflowRoundResults } from './WorkflowRoundResults';
 import { WorkflowPlanEnd } from './WorkflowPlanEnd';
@@ -114,7 +115,7 @@ function Review({ language, snapshot, plan, onCancel, onApplied, mutate, registe
       || (step.agentId && !snapshot.agents.some(agent => agent.id === step.agentId && workflowPlanAgentReady(agent) && (agent.role ?? null) === step.role))));
   useLayoutEffect(() => registerLeaveGuard?.(() => !applying), [registerLeaveGuard, applying]);
   async function apply() {
-    if (applying || stale || needsConfirmation || decision.unresolved) return;
+    if (applying || stale || needsConfirmation || decision.unresolved || !canLeaveFeedback()) return;
     setApplying(true);
     const run = await mutate(() => window.studio.applyWorkflowPlan({ projectId: snapshot.project.id, id: plan.id,
       revision: plan.revision, requestId, bindings, ...(links.length ? { reuseLinks: links, confirmReuse: true as const } : {}) }));
@@ -233,6 +234,7 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, onQuestion
   const inspector = useRef<HTMLDivElement>(null);
   const [selection, select] = useState('');
   const [busy, setBusy] = useState(false);
+  const [commenting, setCommenting] = useState(false);
   const activeRun = snapshot.workflowRound?.endedAt === null ? snapshot.workflowRound.runId : undefined;
   const flows = groups.get(activeRun ?? runId) ?? groups.values().next().value;
   if (!flows?.length) return null;
@@ -251,7 +253,7 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, onQuestion
   const pause = pauseCopy(current);
   const active = current.state === 'running';
   async function action() {
-    if (busy) return;
+    if (busy || (!active && !canLeaveFeedback())) return;
     setBusy(true);
     select(current.id);
     try {
@@ -261,7 +263,7 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, onQuestion
   }
   const removeAllowed = snapshot.queue.state === 'off' && flows.every(flow => flow.state === 'draft');
   async function remove() {
-    if (busy || !window.confirm(t('clearQuestion'))) return;
+    if (busy || !window.confirm(t('clearQuestion')) || !canLeaveFeedback()) return;
     setBusy(true);
     try { await mutate(() => window.studio.discardWorkflowPlanRun({ projectId: snapshot.project.id, runId: current.plan!.runId })); }
     finally { setBusy(false); }
@@ -269,7 +271,8 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, onQuestion
 
   return <section className="wf-plan-view" aria-label={t('applied')}>
     <div className="wf-plan-tools">
-      <label>{t('applied')}<select value={current.plan!.runId} disabled={busy || !!activeRun} onChange={event => { setRunId(event.target.value); select(''); }}>
+      <label>{t('applied')}<select value={current.plan!.runId} disabled={busy || !!activeRun || commenting}
+        onChange={event => { if (!commenting) { setRunId(event.target.value); select(''); } }}>
         {[...groups].map(([id, items]) => <option key={id} value={id}>
           {items[0]!.plan!.name} · {new Date(items[0]!.createdAt).toLocaleString(languageLocale(language))} · #{id.slice(0, 6)}
         </option>)}
@@ -287,7 +290,7 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, onQuestion
       language={language} mutate={mutate} profileLabels={profileLabels[language]} onSelect={select} />}
     {!snapshot.team && snapshot.workflowRound?.endedAt && typeof window.studio.workflowRoundResults === 'function' &&
       <WorkflowRoundResults key={'results-' + current.plan!.runId} snapshot={snapshot} flows={flows} language={language}
-        onOpenCard={onOpenCard} onQuestion={onQuestion} onOpenSession={onOpenSession} onOpenWorktree={onOpenWorktree}
+        onCommenting={setCommenting} onOpenCard={onOpenCard} onQuestion={onQuestion} onOpenSession={onOpenSession} onOpenWorktree={onOpenWorktree}
         onSelect={id => {
           select(id);
           inspector.current?.focus({ preventScroll: true });
@@ -307,7 +310,7 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, onQuestion
         }} />
       <div className="wf-plan-inspector" ref={inspector} tabIndex={-1}>
         <strong>{task.title}</strong>
-        {card && onOpenCard && <button type="button" className="text-button" onClick={() => onOpenCard(card.id)}>
+        {card && onOpenCard && <button type="button" disabled={commenting} className="text-button" onClick={() => onOpenCard(card.id)}>
           {card.title} <ArrowUpRight size={14} /></button>}
         <WorkflowPlanRoute columns={snapshot.columns} agents={snapshot.agents} language={language} task={task} current={ended || current.state === 'done' ? undefined : current.currentStep} />
         <p role="status">{waiting.length ? [t('after'), ...waiting.map(id => flows.find(row => row.id === id)?.plan?.task)].join(' · ')

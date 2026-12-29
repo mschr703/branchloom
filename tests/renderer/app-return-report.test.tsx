@@ -8,7 +8,12 @@ import type { ProjectSnapshot } from '../../src/shared/types';
 
 vi.mock('../../src/renderer/components/BoardView', () => ({ BoardView: ({ openCard }: { openCard?: { id: string } }) => <div data-testid="board-content">{openCard?.id}</div> }));
 vi.mock('../../src/renderer/components/DecisionInbox', () => ({ DecisionInbox: ({ focusQuestion }: { focusQuestion?: string }) => <div data-testid="decisions">{focusQuestion}</div> }));
-vi.mock('../../src/renderer/components/ProjectResultView', () => ({ ProjectResultView: ({ start, onClose }: { start?: object; onClose: () => void }) => <button className="project-result-view" data-testid="results" onClick={onClose}>{JSON.stringify(start ?? null)}</button> }));
+vi.mock('../../src/renderer/components/ProjectResultView', () => ({ ProjectResultView: ({ start, onClose, onCheck }: {
+  start?: object; onClose: () => void; onCheck: (id: string, report: string) => void;
+}) => <dialog open className="project-result-view">
+  <button data-testid="results" onClick={onClose}>{JSON.stringify(start ?? null)}</button>
+  <button data-testid="check" onClick={() => onCheck('rain', 'report')}>QA</button>
+</dialog> }));
 vi.mock('../../src/renderer/components/TeamPresenceReporter', () => ({ TeamPresenceReporter: () => null }));
 vi.mock('../../src/renderer/components/NotificationCenter', () => ({ NotificationCenter: () => null }));
 
@@ -67,6 +72,45 @@ it('greets the person after a night with what happened, and leads to every place
   // Opened by its own button, the page begins with today as before.
   await act(async () => mount.querySelector<HTMLElement>('.project-result-launcher')!.click());
   expect((await settle('[data-testid=results]'))!.textContent).toBe('null');
+});
+
+it('respects cancelled feedback navigation through the toolbar, sidebar and a link back to the current board', async () => {
+  const { mount, settle } = await app(null);
+  const ask = vi.fn(() => false);
+  vi.stubGlobal('confirm', ask);
+  const click = (selector: string) => act(async () => mount.querySelector<HTMLElement>(selector)!.click());
+  await click('.project-result-launcher');
+  const draft = (await settle('[data-testid=results]'))!;
+  draft.dataset.feedbackDiscard = 'Discard?';
+  await click('.project-result-launcher');
+  await click('.side-nav button[aria-label="Ideenraum"]');
+  await click('[data-testid=check]');
+  expect(ask).toHaveBeenCalledTimes(3);
+  expect(draft.isConnected).toBe(true);
+  expect(mount.querySelector('[data-testid=board-content]')!.textContent).toBe('');
+  ask.mockReturnValueOnce(true);
+  await click('[data-testid=check]');
+  expect(ask).toHaveBeenCalledTimes(4);
+  expect(draft.isConnected).toBe(false);
+  expect(mount.querySelector('[data-testid=board-content]')!.textContent).toBe('rain');
+});
+
+it('focuses an open round editor instead of fetching the same report behind its back', async () => {
+  const { mount, settle } = await app(null);
+  const toolbar = mount.querySelector<HTMLButtonElement>('.project-result-launcher')!;
+  const panel = document.createElement('section');
+  panel.className = 'wf-round-results';
+  panel.innerHTML = '<div data-feedback-editor><select disabled></select><textarea></textarea></div>';
+  mount.querySelector('[data-testid=board-content]')!.append(panel);
+  const field = panel.querySelector('textarea')!;
+  field.value = 'Wrong platform';
+  await act(async () => toolbar.click());
+  expect(mount.querySelector('[data-testid=results]')).toBeNull();
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe('Wrong platform');
+  panel.remove();
+  await act(async () => toolbar.click());
+  expect(await settle('[data-testid=results]')).not.toBeNull();
 });
 
 it('returns from results to the opener or the visible navigation button, without moving another choice', async () => {

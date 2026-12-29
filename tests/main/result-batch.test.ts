@@ -2,12 +2,14 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { saveCardWork } from '../../src/main/card-work-commit';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
-import { setIntegrationTestScript } from '../../src/main/integration-evidence';
-import { enqueueIntegration, integrationQueue } from '../../src/main/integration-queue';
+import { attestIntegrationReview, setIntegrationTestScript } from '../../src/main/integration-evidence';
+import { enqueueIntegration, integrationQueue, prepareIntegration, withdrawIntegration } from '../../src/main/integration-queue';
 import { integrationResultFolder } from '../../src/main/integration-results';
+import { batchTerminalBoundary, holdTerminalUntilExit, observeWorkerTerminals, recordTerminalObservation, releaseExitedTerminal, terminalOccupied } from '../../src/main/local-launch-observations';
 import { reserveCardSession } from '../../src/main/parallel-runs';
 import { setProjectRunPause } from '../../src/main/project-pause';
 import { exportTrialApp, scratch as trialScratch, integrateResultBatch, previewResultBatch, resultBatchCandidates, resultBatchHistory, testResultBatch } from '../../src/main/result-batch';
@@ -125,6 +127,72 @@ describe('local trial before integration', () => {
     expect(startPictures(store, key, 'claude')).toEqual({ part: null, args: [] });
   });
 
+  it('records report feedback once on a completed card without a page, picture, or automatic restart', async () => {
+    const f = await fixture(), { store, projectId, selection, a, b } = f;
+    const finished = store.setCardCompleted({ id: b.card.id, completed: true });
+    store.db.prepare('INSERT INTO run_reference_access(run_id,member,source_id) VALUES (?,0,?)').run(a.session.id, 'contributor');
+    const trial = await testResultBatch(store, { ...selection, previewToken: f.preview().previewToken, testOnly: true });
+    expect(trial.pages).toEqual([]);
+    const png = vi.fn((bytes: Buffer) => bytes), feedback = new TrialFeedback(store, png);
+    const read = () => feedback.requestReport(projectId)()!.reportFeedbackId!;
+    const early = read(), late = feedback.requestReport(projectId);
+    expect(read()).toBe(early);
+    const path = f.dbPath + '.other';
+    mkdirSync(path);
+    expect(feedback.requestReport(store.createProject({ name: 'Other', path }).id)()).toBeNull();
+    const feedbackId = read();
+    expect(feedbackId).toBeTruthy();
+    expect(feedbackId).not.toBe(early);
+    expect(late()?.reportFeedbackId).toBeUndefined();
+    expect(read()).toBe(feedbackId);
+    const input = { projectId, id: trial.id, source: 'report', feedbackId, cardId: b.card.id, text: 'Change the second label.',
+      withPicture: false, language: 'en', confirm: true } as const;
+    const history = () => taskRevisionHistory(store, input);
+    for (const invalid of [{ feedbackId: early }, { id: 'foreign' }, { cardId: 'foreign' }, { confirm: false }, { source: 'unknown' },
+      { withPicture: true }, { page: 'index.html' }, { viewport: 'mobile' }, { viewedAt: trial.testedAt }, { recordedAt: trial.testedAt }])
+      expect(() => feedback.save({ ...input, ...invalid } as typeof input)).toThrow('TRIAL_FEEDBACK_CHANGED');
+    expect(() => feedback.save({ ...input, text: '  ' })).toThrow('TRIAL_FEEDBACK_TEXT');
+
+    // Each refusal rolls back the intervening change so the very same grant can be retried.
+    const rejected = (change: () => void) => {
+      expect(() => store.db.transaction(() => { change(); feedback.save(input); })()).toThrow('TRIAL_FEEDBACK_CHANGED');
+      expect(history().total).toBe(0);
+    };
+    rejected(() => store.setCardArchived({ id: b.card.id, archived: true }));
+    rejected(() => store.createSession({ cardId: b.card.id, agentId: store.agents()[0]!.id }));
+    rejected(() => {
+      store.db.exec('CREATE TABLE project_team_transfers (project_id TEXT)');
+      store.db.prepare('INSERT INTO project_team_transfers VALUES (?)').run(projectId);
+    });
+    rejected(() => store.db.prepare('UPDATE run_reference_access SET withdrawn=1 WHERE run_id=?').run(a.session.id));
+    rejected(() => store.db.exec("CREATE TEMP TRIGGER no_receipt BEFORE INSERT ON task_revision_trials BEGIN SELECT RAISE(ABORT,'full'); END;"));
+
+    const result = feedback.save(input);
+    const saved = history().revisions[0]!;
+    expect(result).toEqual({ projectId, cardId: b.card.id, id: trial.id, source: 'report', sourceHead: b.head,
+      resultHead: trial.resultHead, testedAt: trial.testedAt, withPicture: false, recordedAt: saved.createdAt, revision: 1 });
+    expect(saved).toMatchObject({ trial: result, delivery: 'prepared', sourceSessionId: null, targetSessionId: null });
+    expect(store.card(b.card.id)).toMatchObject({ completedAt: finished.completedAt, columnId: b.card.columnId,
+      description: expect.stringContaining(input.text) });
+    expect(store.latestSession(b.card.id)?.id).toBe(b.session.id);
+    expect(integrationQueue(store, projectId)).toEqual([]);
+    expect(cardPictures(store, input)).toEqual([]);
+    expect(png).not.toHaveBeenCalled();
+    // A remains current. B's changed task alone would not prove single use.
+    expect(() => feedback.save({ ...input, cardId: a.card.id })).toThrow('TRIAL_FEEDBACK_CHANGED');
+    expect(taskRevisionHistory(store, { projectId, cardId: a.card.id }).total).toBe(0);
+    const next = read();
+    expect(next).not.toBe(feedbackId);
+    expect(feedback.save({ ...input, feedbackId: next, cardId: a.card.id })).toMatchObject({ cardId: a.card.id, sourceHead: a.head });
+    expect(lastResultTrial(store, projectId)).toEqual(trial);
+    expect(JSON.stringify(saved)).not.toContain(feedbackId);
+    store.db.prepare('DELETE FROM result_trials WHERE project_id=?').run(projectId);
+    store.close();
+    const reopened = new StudioStore(f.dbPath);
+    try { expect(taskRevisionHistory(reopened, input).revisions[0]?.trial).toEqual(result); }
+    finally { reopened.close(); }
+  }, 120_000);
+
   it('attaches only the viewed trial to the chosen existing card, atomically and once, with a durable local receipt', async () => {
     const f = await fixture(), { store, repo, projectId, selection, a, b } = f;
     commit(repo, 'index.html', '<p>Checked</p>');
@@ -143,6 +211,10 @@ describe('local trial before integration', () => {
     expect(() => feedback.save({ ...input, id: 'foreign' })).toThrow();
     expect(() => feedback.save({ ...input, cardId: 'foreign' })).toThrow();
     const newer = { ...input, feedbackId: feedback.opened(frame).feedbackId! };
+    const reportId = feedback.requestReport(projectId)()!.reportFeedbackId!;
+    expect(() => feedback.save({ ...newer, feedbackId: reportId })).toThrow('TRIAL_FEEDBACK_CHANGED');
+    expect(() => feedback.save({ projectId, id: trial.id, cardId: b.card.id, source: 'report', feedbackId: newer.feedbackId,
+      withPicture: false, confirm: true, text: input.text, language: 'en' })).toThrow('TRIAL_FEEDBACK_CHANGED');
     expect(() => feedback.save(input)).toThrow();
     expect(() => feedback.save(newer)).toThrow('TRIAL_FEEDBACK_IMAGE');
     expect(history().total).toBe(0);
@@ -465,6 +537,22 @@ describe('joint local results', () => {
     expect(f.preview).toThrow('geändert');
   }, 120_000);
 
+  it('identifies only the card with a separate review and keeps that review until explicitly withdrawn', async () => {
+    const f = await fixture(), { store, projectId, b } = f;
+    const pending = () => resultBatchCandidates(store, projectId).filter(card => card.individualPending).map(card => card.cardId);
+    enqueueIntegration(store, b.card.id);
+    expect(prepareIntegration(store, b.card.id).state).toBe('ready');
+    expect(pending()).toEqual([]);
+    attestIntegrationReview(store, { cardId: b.card.id, confirm: true });
+    expect(pending()).toEqual([b.card.id]);
+    expect(f.preview).toThrow('Integrationswarteschlange');
+    expect(integrationQueue(store, projectId).map(row => row.cardId)).toEqual([b.card.id]);
+    expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(f.base);
+    withdrawIntegration(store, b.card.id);
+    expect(pending()).toEqual([]);
+    expect(f.preview().cardIds).toEqual(f.selection.cardIds);
+  }, 90_000);
+
   it('previews without touching refs, tests the combined tree and records a single fast-forward for both cards', async () => {
     const f = await fixture();
     const before = git(f.repo, 'show-ref');
@@ -521,6 +609,49 @@ describe('joint local results', () => {
     expect(readFileSync(join(f.b.path, 'a.txt'), 'utf8')).toBe('second\n');
     expect(integrationQueue(f.store, f.projectId)).toHaveLength(0);
   });
+
+  it('holds saves per card and trials per project until closing terminals actually exit', async () => {
+    const f = await fixture(), { store, projectId, a, b } = f;
+    const { previewToken } = f.preview();
+    const cardShell = store.createCommandTerminal({ projectId, shell: 'cmd', cardId: a.card.id, worktreePath: a.path });
+    store.finishCommandTerminal(cardShell.id, 'stopped', null);
+    holdTerminalUntilExit(cardShell.id);
+    try {
+      expect(batchTerminalBoundary(store.db, projectId)).toBeUndefined();
+      expect(f.preview).toThrow('laufenden Arbeiten');
+      await expect(testResultBatch(store, { ...f.selection, previewToken, testOnly: true })).rejects.toThrow('laufenden Arbeiten');
+      expect(lastResultTrial(store, projectId)).toBeNull();
+      writeFileSync(join(a.path, 'a.txt'), 'pending A\n');
+      writeFileSync(join(b.path, 'b.txt'), 'independent B\n');
+      expect(() => saveCardWork(store, { cardId: a.card.id })).toThrow('Prozessende');
+      expect(git(a.path, 'rev-parse', 'HEAD')).toBe(a.head);
+      expect(saveCardWork(store, { cardId: b.card.id }).saved).toBe(true);
+      const projectShell = store.createCommandTerminal({ projectId, shell: 'cmd' });
+      store.finishCommandTerminal(projectShell.id, 'stopped', null);
+      holdTerminalUntilExit(projectShell.id);
+      try {
+        releaseExitedTerminal(cardShell.id);
+        expect(saveCardWork(store, { cardId: a.card.id }).saved).toBe(true);
+        expect(f.preview).toThrow('laufenden Arbeiten');
+      } finally { releaseExitedTerminal(projectShell.id); }
+      // The fixture can run on the main thread. A separate SQLite connection
+      // observes the same later commits as a worker at the dispatch boundary.
+      const worker = new Database(f.dbPath, { fileMustExist: true, readonly: true });
+      try {
+        const since = batchTerminalBoundary(store.db, projectId);
+        expect(since).toBeDefined();
+        observeWorkerTerminals(worker, since!);
+        expect(terminalOccupied(worker, projectId)).toBe(false);
+        const later = store.createCommandTerminal({ projectId, shell: 'cmd' });
+        store.finishCommandTerminal(later.id, 'stopped', null);
+        expect(terminalOccupied(worker, projectId)).toBe(true);
+        recordTerminalObservation(store, later.id, 'exited', null);
+        expect(terminalOccupied(worker, projectId)).toBe(false);
+        expect(f.preview().targetHead).toBe(f.base);
+      } finally { worker.close(); }
+      expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(f.base);
+    } finally { releaseExitedTerminal(cardShell.id); }
+  }, 90_000);
 
   it('rejects a stale selection, missing consent, a paused project, team work, failed QA and dirty sources', async () => {
     const f = await fixture();

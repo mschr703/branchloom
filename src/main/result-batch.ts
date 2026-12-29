@@ -6,7 +6,7 @@ import { lstatSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ResultBatchApproval, ResultBatchCard, ResultBatchPreview, ResultBatchReceipt, ResultBatchSelection } from '../shared/result-batch';
-import type { ResultBatchComparison, ResultTrial, ResultTrialApproval } from '../shared/result-batch';
+import { BATCH_QUEUE_WAIT, type ResultBatchComparison, type ResultTrial, type ResultTrialApproval } from '../shared/result-batch';
 import { StaticSite } from './team-joint-project';
 import { saveRoundTrial } from './workflow-round-trial';
 import { beginTrial, collectTrialSite, lastResultTrial } from './result-trial';
@@ -17,6 +17,7 @@ import { previewCardDiff } from './diff-review';
 import { reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
 import { integrationScriptDefinition, npmScriptApprovalHash, runNpm } from './integration-evidence';
 import { cardFingerprint, insertLocalIntegration, reconcileIntegration, recoveryGitEnvironment, settleBatchReservation } from './integration-queue';
+import { terminalOccupied } from './local-launch-observations';
 import { CHANGES, moveForward, OPEN_OVERLAP, openFiles, overlap, overlapReason, projectStamp, readChanges } from './open-project-files';
 import { standingOf } from './project-git';
 import { checkFullCopy } from './worktree-space';
@@ -43,7 +44,7 @@ function checkProject(store: StudioStore, projectId: string): void {
   if (store.projectQueue(projectId).state === 'running' ||
     projectRunPause(store, projectId).running.some(item => item.kind === 'agent' || item.kind === 'team-agent') ||
     store.db.prepare("SELECT 1 FROM workflows WHERE project_id=? AND state='running'").get(projectId) ||
-    store.db.prepare("SELECT 1 FROM command_terminals WHERE project_id=? AND state='running'").get(projectId))
+    terminalOccupied(store.db, projectId))
     throw Error('Warte, bis die laufenden Arbeiten im Projekt beendet sind.');
 }
 
@@ -102,6 +103,18 @@ function openResult(store: StudioStore, cardId: string, run: ReturnType<typeof s
   return { cardId, picked, token: digest([cardId, cardFingerprint(store, cardId), run.git_head, picked]) };
 }
 
+/** A plain queue reservation can still join the batch. Reviews, tests and merges
+ * already started for one card stay there. A failed batch has its own retry. */
+function individualPending(store: StudioStore, projectId: string, cardId: string): boolean {
+  return !!store.db.prepare(`SELECT 1 FROM integration_items i
+    WHERE i.project_id=? AND i.card_id=? AND i.source_kind='local-run'
+      AND i.state IN ('queued','ready','blocked')
+      AND NOT EXISTS (SELECT 1 FROM integration_batches WHERE id=i.preview_token)
+      AND (i.state='blocked' OR EXISTS (SELECT 1 FROM integration_reviews WHERE item_id=i.id)
+        OR EXISTS (SELECT 1 FROM integration_test_runs WHERE item_id=i.id)
+        OR EXISTS (SELECT 1 FROM divergent_integration_attempts WHERE item_id=i.id))`).get(projectId, cardId);
+}
+
 export function resultBatchCandidates(store: StudioStore, projectId: string): ResultBatchCard[] {
   try { checkProject(store, projectId); } catch { return []; }
   const trees = store.cardWorktreesForProject(projectId);
@@ -122,6 +135,7 @@ export function resultBatchCandidates(store: StudioStore, projectId: string): Re
       const clean = '# branch.oid ' + run.git_head + '\n# branch.head ' + branch;
       if (run.open ? !status.startsWith(clean + '\n') || status.trimEnd() === clean : status.trimEnd() !== clean) return [];
       return [{ cardId, title: card.title, sourceHead: run.git_head,
+        ...(individualPending(store, projectId, cardId) && { individualPending: true as const }),
         ...(run.open && { openToken: openResult(store, cardId, run).token }) }];
     } catch { return []; }
   });
@@ -211,7 +225,7 @@ function queuePositions(store: StudioStore, scope: Scope) {
       row.target_head !== scope.targetHead || row.source_kind !== 'local-run' || row.divergent ||
       row.card_fingerprint !== s.fingerprint || (!retry && (row.reviewed || row.tested || row.source_head !== s.card.sourceHead ||
         !['queued', 'ready'].includes(row.state))))
-      throw Error('Prüfe zuerst den wartenden Eintrag der Integrationswarteschlange für diesen Zielbranch.');
+      throw Error(BATCH_QUEUE_WAIT);
   }
   return entries;
 }
@@ -296,6 +310,9 @@ function prepare(store: StudioStore, input: ResultBatchSelection, path: string) 
 
 export function previewResultBatch(store: StudioStore, input: ResultBatchComparison): ResultBatchPreview {
   checkSelection(store, input);
+  // A review may have started since the picker opened. Refuse before even saving
+  // a sibling's open edits. queuePositions still validates the full live selection.
+  if (input.cardIds.some(id => individualPending(store, input.projectId, id))) throw Error(BATCH_QUEUE_WAIT);
   // Comparing does not authorize committing work that became open since the picker was shown.
   const open = input.cardIds.flatMap(cardId => {
     const { run } = sourceRun(store, input.projectId, cardId);

@@ -2,6 +2,8 @@ import { phraseBook } from '../phrase-book';
 import { jointMessages } from './joint-message-language';
 
 export const jointText = phraseBook({
+  'Beitrag von {0}': ['Contribution by {0}', 'Contribution de {0}', '贡献者为{0}', 'Автор изменений — {0}'],
+  'Kürze die Nachricht auf höchstens {0} Zeichen.': ['Shorten your message to {0} characters or fewer.', 'Limitez le message à {0} caractères.', '请将消息缩短至 {0} 个字符以内。', 'Сократите сообщение до {0} символов.'],
   'Anschluss geprüft': ['Connection checked', 'Raccord vérifié', '已检查连接点', 'Стык проверен'],
   'Anschluss passt nicht': ['Connection mismatch', 'Raccord incompatible', '连接点不匹配', 'Стык не совпадает'],
   'Freigaben werden geladen …': ['Loading shares…', 'Chargement des partages…', '正在加载共享…', 'Загрузка доступов…'],

@@ -22,6 +22,12 @@ function device(rows: CommandTerminal[]) {
     commandTerminals: vi.fn(async (project: string) => rows.filter(row => row.projectId === project).map(row => ({ ...row }))),
     commandTerminalTargets: async () => [], previewOutputErrors: () => new Promise(() => {}), startCommandTerminal: vi.fn(), stopCommandTerminal: vi.fn(), writeCommandTerminal: vi.fn(async () => undefined),
     onCommandTerminalEvent: (listener: (event: CommandTerminalEvent) => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    stopped(id: string, exitPending: boolean) {
+      const row = rows.find(item => item.id === id)!;
+      row.state = 'stopped'; row.exitPending = exitPending; row.exitCode = exitPending ? null : 143;
+      listeners.forEach(listener => listener({ terminalId: id, projectId: row.projectId, type: 'state',
+        state: 'stopped', data: '', exitPending }));
+    },
     print(id: string, data: string) {
       const row = rows.find(item => item.id === id)!;
       row.output += data;
@@ -64,6 +70,87 @@ it('returns to the same running shell after another view and another project', a
   expect(studio.stopCommandTerminal).not.toHaveBeenCalled();
   expect(studio.startCommandTerminal).not.toHaveBeenCalled();
 });
+
+const target = { cardId: 'card', cardTitle: 'Station', path: 'fixture/station', branch: 'station' };
+
+it('waits for the shell in this folder, allows a different folder and ignores a late stop snapshot', async () => {
+  const rows = [terminal({})];
+  const studio = device(rows);
+  studio.stopCommandTerminal.mockImplementationOnce(async (id: string) => studio.stopped(id, true));
+  studio.startCommandTerminal.mockImplementationOnce(async () => {
+    const next = terminal({ id: 'two' });
+    rows.unshift(next);
+    return next;
+  });
+  const { host, open } = await mount({ ...studio, commandTerminalTargets: async () => [target] });
+  await open('island');
+  const start = () => host.querySelector<HTMLButtonElement>('.command-terminal-start button')!;
+  const folder = host.querySelector<HTMLSelectElement>('.command-terminal-start select')!;
+  const choose = (id: string) => act(() => {
+    folder.value = id; folder.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  let answer!: (rows: CommandTerminal[]) => void;
+  studio.commandTerminals.mockImplementationOnce(() => new Promise<CommandTerminal[]>(resolve => { answer = resolve; }));
+  await act(async () => host.querySelector<HTMLButtonElement>('.command-terminal-screen-header button')!.click());
+  expect(studio.stopCommandTerminal).toHaveBeenCalledExactlyOnceWith('one');
+  const late = rows.map(row => ({ ...row }));
+  expect(start().disabled).toBe(true);
+  expect(host.querySelector('.command-terminal-history')?.textContent).toContain('Terminal wird beendet');
+  expect(host.querySelector('.command-terminal-screen-header button')).toBeNull();
+  expect(folder.disabled).toBe(false);
+  choose('card');
+  expect(start().disabled).toBe(false);
+  choose('');
+  expect(start().disabled).toBe(true);
+  await act(async () => studio.stopped('one', false));
+  expect(start().disabled).toBe(false);
+  await act(async () => answer(late));
+  expect(start().disabled).toBe(false);
+  expect(host.querySelector('.command-terminal-screen-header')?.textContent).toContain('Exit-Code 143');
+  expect(studio.startCommandTerminal).not.toHaveBeenCalled();
+  await act(async () => start().click());
+  expect(studio.startCommandTerminal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectId: 'island', cardId: null }));
+  expect(host.querySelector('[data-terminal=two]')).toBeTruthy();
+});
+
+it('allows an explicit restart after an immediate exit without a pending flag', async () => {
+  const row = terminal({});
+  const studio = device([row]);
+  studio.stopCommandTerminal.mockImplementationOnce(async () => { row.state = 'stopped'; row.exitCode = 0; });
+  const { host, open } = await mount(studio);
+  await open('island');
+  await act(async () => host.querySelector<HTMLButtonElement>('.command-terminal-screen-header button')!.click());
+  expect(host.querySelector<HTMLButtonElement>('.command-terminal-start button')!.disabled).toBe(false);
+  expect(host.querySelector('#command-terminal-wait')).toBeNull();
+  expect(studio.startCommandTerminal).not.toHaveBeenCalled();
+});
+
+it.each([['de', 'anderen Arbeitsordner'], ['en', 'another working folder'], ['fr', 'autre dossier de travail'],
+  ['zh-CN', '其他工作文件夹'], ['ru', 'другую рабочую папку']] as const)(
+  'locks only a closing worktree across project switches, never a legacy stop (%s)', async (language, hint) => {
+    const studio = device([terminal({ state: 'stopped', cardId: target.cardId, worktreePath: target.path, exitPending: true }),
+      terminal({ id: 'legacy', state: 'stopped', exitCode: null })]);
+    const { host, open } = await mount({ ...studio, commandTerminalTargets: async () => [target] });
+    const start = () => host.querySelector<HTMLButtonElement>('.command-terminal-start button')!;
+    const choose = () => act(() => {
+      const select = host.querySelector<HTMLSelectElement>('.command-terminal-start select')!;
+      select.value = target.cardId; select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await open('island', language);
+    expect(start().disabled).toBe(false);
+    choose();
+    expect(start().disabled).toBe(true);
+    expect(host.querySelector('#command-terminal-wait')?.textContent).toContain(hint);
+    await open('other', language);
+    expect(start().disabled).toBe(false);
+    await act(async () => studio.stopped('one', false));
+    expect(host.querySelector('.command-terminal-history')).toBeNull();
+    await open('island', language);
+    choose();
+    expect(start().disabled).toBe(false);
+    expect(host.querySelector('#command-terminal-wait')).toBeNull();
+    expect(studio.startCommandTerminal).not.toHaveBeenCalled();
+  });
 
 it.each([['de', 'Zum laufenden Terminal', 'Pausiere'], ['en', 'Go to the running terminal', 'Pause the project queue'],
   ['fr', 'Aller au terminal en cours', 'Suspendez la file'], ['zh-CN', '前往正在运行的终端', '请先暂停项目队列'],

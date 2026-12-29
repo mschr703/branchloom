@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { StudioStore } from './store';
 import type { RoundTrialPage, RoundTrialView, WorkflowRoundResults } from '../shared/workflow-round-results';
+import type { ResultTrial, RoundFeedbackTarget } from '../shared/result-batch';
 import type { StaticSite } from './team-joint-project';
 import { readTrialSite, trialPages, trialSiteFingerprint } from './result-trial';
 import { localProject } from './worktree-basis';
@@ -148,6 +149,32 @@ export function roundTrial(store: StudioStore, scope: Scope): WorkflowRoundResul
       .get(scope.activationId);
     return { id: saved.id, resultHead, testedAt, cardIds: sources.map(s => s.cardId), pages: retained ? pages : [] };
   } catch { /* A missing or unreadable snapshot must not hide the rest of the report. */ }
+}
+
+/** The two receipts use different ids even when written by the very same test.
+ * Only identical evidence identifies that test. A later repeat of a commit
+ * still gets its own date and target. No page or file is read for a comment. */
+export function roundFeedbackTarget(store: StudioStore, scope: Scope, id: string, trial: ResultTrial):
+  RoundFeedbackTarget | 'unavailable' | 'unrelated' {
+  const saved = load(store, scope);
+  if (!saved || saved.id !== id || scope.projectId !== trial.projectId || !trial.feedbackSources) return 'unavailable';
+  const { sources, resultHead, testedAt, targetHead } = saved.proof;
+  const cards = trial.cards.flatMap(({ cardId, title, sourceHead }) => {
+    const original = sources.find(item => item.cardId === cardId);
+    return original && trial.feedbackSources?.[cardId] ? [{ cardId, title, sourceHead, roundHead: original.head }] : [];
+  });
+  if (!cards.length) return trial.cards.some(card => sources.some(s => s.cardId === card.cardId)) ? 'unavailable' : 'unrelated';
+  const same = resultHead === trial.resultHead && testedAt === trial.testedAt && targetHead === trial.targetHead &&
+    trial.cards.length === sources.length && cards.length === sources.length &&
+    cards.every(card => card.sourceHead === card.roundHead) && store.db.prepare(`SELECT 1 FROM result_trials t
+      WHERE project_id=? AND id=? AND manifest=? AND incomplete=? AND
+      (SELECT count(*) FROM result_trial_sources s WHERE s.project_id=t.project_id)=? AND NOT EXISTS (
+        SELECT 1 FROM result_trial_sources s WHERE s.project_id=t.project_id
+          AND s.session_id NOT IN (SELECT value FROM json_each(?)))`)
+      .get(scope.projectId, trial.id, saved.manifest, Number(saved.incomplete), sources.length,
+        JSON.stringify(sources.map(item => item.sessionId)));
+  return { projectId: scope.projectId, id: trial.id, resultHead: trial.resultHead, testedAt: trial.testedAt, cards,
+    round: { runId: scope.runId, activationId: scope.activationId, id, resultHead, testedAt, kind: same ? 'current' : 'historical' } };
 }
 
 // One local capture plus at most the most recent request. A quick change of width

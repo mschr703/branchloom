@@ -25,6 +25,8 @@ import './project-result-view.css';
 import { TeamJointResults } from './TeamJointResults';
 import { LiveProject } from './LiveProject';
 import { BatchResults } from './BatchResults';
+import { canLeaveFeedback } from '../trial-feedback-leave';
+import { TrialFeedbackGroup } from './ResultTrialFeedback';
 import { ProjectRoundResults } from './WorkflowRoundResults';
 
 interface Props {
@@ -46,6 +48,8 @@ interface Props {
   onFeed: () => void;
   onDesign?: () => void;
   onWorktree?: (cardId: string, draft?: string) => void;
+  /** Inspect only. Opening a pending adoption must not request the next step. */
+  onShowChanges?: (cardId: string) => void;
   start?: ResultStart;
 }
 
@@ -77,6 +81,9 @@ function Dialog({ props, refresh, busy, children, showLinks = true }: {
   const { t, projectName, onClose, onFeed, onChanges, onDesign, onBrowser } = props;
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  function close() {
+    if (canLeaveFeedback(dialog.current)) onClose();
+  }
   useLayoutEffect(() => {
     const node = dialog.current!;
     if (props.inline) node.show(); else node.showModal();
@@ -85,16 +92,20 @@ function Dialog({ props, refresh, busy, children, showLinks = true }: {
   }, []);
   return <dialog ref={dialog} className="project-result-view" aria-modal={!props.inline} aria-labelledby={title}
     onKeyDown={e => {
-      if (props.inline && e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog:modal')) {
-        e.preventDefault(); e.stopPropagation(); onClose();
+      if (props.inline && e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing &&
+          e.target instanceof Element && e.target.closest('dialog') === e.currentTarget && !document.querySelector('dialog:modal')) {
+        e.preventDefault(); e.stopPropagation(); close();
       }
     }}
-    onCancel={event => { event.preventDefault(); onClose(); }}>
+    onCancel={event => {
+      if (event.target !== event.currentTarget || event.defaultPrevented) return;
+      event.preventDefault(); close();
+    }}>
     <header>
       <h2 tabIndex={-1} id={title}><bdi title={projectName}>{projectName}</bdi><span>/</span>{resultPreviewCopy(props.language)('title')}</h2>
       {refresh && <button className="icon-button project-result-refresh" type="button" title={t.refresh}
         aria-label={t.refresh} disabled={busy} onClick={refresh}><RefreshCw size={16} aria-hidden="true" /></button>}
-      <button className="icon-button project-result-close" type="button" aria-label={t.close} onClick={onClose}>
+      <button className="icon-button project-result-close" type="button" aria-label={t.close} onClick={close}>
         <X size={19} aria-hidden="true" />
       </button>
     </header>
@@ -415,11 +426,15 @@ function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
     <LiveProject projectId={projectId} language={props.language}
       source={live && !stale ? { kind: 'window', id: receipt.id, commit: receipt.head } : undefined} />
     </>}>
-    {!snapshot.team && <BatchResults projectId={projectId} language={props.language} version={version} onOpenCard={onOpenCard}
-      referenceKey={referenceKey} onIntegrated={() => setVersion(v => v + 1)} />}
-    {!snapshot.team && snapshot.workflowRound?.endedAt &&
-      <ProjectRoundResults key={snapshot.workflowRound.id} snapshot={snapshot} language={props.language}
-        onOpenCard={onOpenCard} onQuestion={props.onQuestion} />}
+    <TrialFeedbackGroup>
+      {!snapshot.team && <BatchResults projectId={projectId} language={props.language} version={version} onOpenCard={onOpenCard}
+        changesFor={id => props.onShowChanges && snapshot.project.id === projectId && cards.has(id) &&
+          pending.get(id)?.sourceKind === 'local-run' ? () => props.onShowChanges?.(id) : undefined}
+        referenceKey={referenceKey} onIntegrated={() => setVersion(v => v + 1)} />}
+      {!snapshot.team && snapshot.workflowRound?.endedAt &&
+        <ProjectRoundResults key={snapshot.workflowRound.id} snapshot={snapshot} language={props.language}
+          onOpenCard={onOpenCard} onQuestion={props.onQuestion} />}
+    </TrialFeedbackGroup>
     {!snapshot.team && cards.size > 0 && <SavedCaptures key={JSON.stringify([version, ...cards.keys()])}
       projectId={projectId} cards={cards} t={t} onCheck={props.onCheck} />}
     <section>

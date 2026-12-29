@@ -46,7 +46,11 @@ export interface WorkflowRoundResults {
   newerId: string | null;
   limits?: WorkflowRoundLimits;
   /** A successful local rehearsal traced to the commits of this specific closed activation. */
-  trial?: { resultHead: string; testedAt: string; cardIds: string[]; id?: string; pages?: string[] };
+  trial?: {
+    resultHead: string; testedAt: string; cardIds: string[]; id?: string; pages?: string[];
+    /** A fresh, text-only offer. Never stored in the immutable trial. */
+    feedback?: 'unavailable' | 'unrelated' | (import('./result-batch').RoundFeedbackTarget & { reportFeedbackId: string });
+  };
   unanswered?: number;
   tasks: RoundTaskResult[];
 }

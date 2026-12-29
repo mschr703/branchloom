@@ -155,6 +155,34 @@ it('checks at once, shows the whole comparison and adopts only after a second an
   expect(onAdopted).toHaveBeenCalledOnce();
 });
 
+it('does not reuse a cancelled adoption for the next visible result or when the original returns', async () => {
+  const { snapshot, evidence, results } = garden();
+  results[2]!.inProject = false;
+  results[2]!.run.changes = changes({ head: base, open: true });
+  const saveCardWork = vi.fn(async () => ({ saved: true, same: true, head }));
+  const items = agentRunReports(snapshot, 'en', evidence).filter(entry => entry.cardId !== 'Pump');
+  const view = await mount({ runResults: vi.fn(async () => results), saveCardWork,
+    previewCardDiff: vi.fn(async (cardId: string) => diff({ cardId, open: cardId === 'Fence' })) }, { items });
+  const refresh = (shown: Props['items']) => act(async () => view.root.render(<UiLanguageContext value="en">
+    <ResultOverview projectId={projectId} snapshot={snapshot} language="en" items={shown}
+      feed={{ evidence } as Props['feed']} onOpenCard={view.onOpenCard} />
+  </UiLanguageContext>));
+  await act(async () => view.host.querySelector<HTMLButtonElement>('[data-card="Beds"] .result-day-actions .primary-button')!.click());
+  expect(view.studio.enqueueIntegration).toHaveBeenCalledExactlyOnceWith('Beds');
+  await view.click('Cancel');
+  expect(bar(view.host)).toBeNull();
+
+  await refresh(items.filter(entry => entry.cardId === 'Fence'));
+  expect(view.host.querySelector('.result-detail h3')?.textContent).toBe('Fence');
+  expect(view.host.querySelector('.result-overview-actions')?.textContent).toContain('Adopt');
+  expect(bar(view.host)).toBeNull();
+  expect(saveCardWork).not.toHaveBeenCalled();
+  await refresh(items);
+  expect(view.host.querySelector('.result-detail h3')?.textContent).toBe('Beds');
+  expect(bar(view.host)).toBeNull();
+  expect(view.calls).toEqual(['enqueue', 'prepare', 'withdraw']);
+});
+
 it('offers the upload right below the adoption', async () => {
   const upload = { repositoryId: 'r1', on: false, target: { place: 'here', address: 'github.com/mara/shop', branch: 'main' }, open: false, busy: false, problem: null, own: 0, waiting: true, lastSuccessAt: null, nextAt: null };
   const gitUpload = vi.fn(async () => upload), { host, click, answer } = await mount({ gitUpload, onGitUpload: () => () => undefined });

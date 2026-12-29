@@ -1,8 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, ChevronDown, Monitor, Smartphone } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Mic, Monitor, Smartphone, Square } from 'lucide-react';
 import { JOINT_PAGE_LINK_LIMIT, type JointProjectDiff, type JointProjectFrame, type JointProjectPreview } from '../../shared/team-joint-project';
 import type { JointResult, JointScope } from '../../shared/team-joint-result';
 import { useUiLanguage } from '../ui-language';
+import { canLeaveFeedback } from '../trial-feedback-leave';
+import { useVoiceClip } from '../use-voice-clip';
+import { voiceText } from '../voice-language';
 import { LiveProject } from './LiveProject';
 import { trialText } from './trial-feedback-language';
 import { hasJointTextChange, jointNoteBody, JOINT_NOTE_LIMIT, type JointNote, type JointNoteResult } from '../../shared/team-joint-project';
@@ -166,25 +169,26 @@ export function ProjectNavigation({ pages, page, viewport, loading, load }: {
   </div>;
 }
 
-type Recipient = { cardId: string; runId: string; label: string };
+type Recipient = { cardId: string; runId: string; label: string; actorId: string; title: string };
 type NoteRecipient = Recipient & { viewId: string };
 type Draft = Omit<JointNote, 'confirmed'>;
 
 /** Confirmed sends belong to the verified result, even while the user is browsing another page.
  * Unsent drafts belong to the displayed image or filter. */
 export function useJointDelivery(recipients: Recipient[], disabled: boolean, project: JointProjectPreview | null,
-  trigger: { current: HTMLButtonElement | null }) {
+  trigger: { current: HTMLButtonElement | null }, onCard?: (cardId: string) => void) {
   const t = trialText(useUiLanguage());
   const pending = useRef(false);
-  type Delivery = { status: 'changed' | 'unsafe' } | { draft: Draft; label: string; status: 'sending' | 'sent' | 'uncertain' };
+  type Delivery = { status: 'changed' | 'unsafe' } | { draft: Draft; status: 'sending' | 'sent' | 'uncertain' };
   const [delivery, setDelivery] = useState<Delivery>();
   const statusTarget = useRef<HTMLParagraphElement>(null);
   const action = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const follow = useRef(false);
-  const missing = delivery && 'draft' in delivery &&
-    !recipients.some(card => card.cardId === delivery.draft.cardId && card.runId === delivery.draft.runId);
+  const recipient = delivery && 'draft' in delivery
+    ? recipients.find(card => card.cardId === delivery.draft.cardId && card.runId === delivery.draft.runId) : undefined;
+  const missing = delivery && 'draft' in delivery && !recipient;
   useLayoutEffect(() => {
     if (missing) setDelivery({ status: 'changed' });
   }, [missing]);
@@ -201,11 +205,11 @@ export function useJointDelivery(recipients: Recipient[], disabled: boolean, pro
     target?.focus();
   }, [delivery]);
 
-  async function send(draft: Draft, label: string, button: HTMLButtonElement, editing?: () => boolean): Promise<JointNoteResult | undefined> {
+  async function send(draft: Draft, button: HTMLButtonElement, editing?: () => boolean): Promise<JointNoteResult | undefined> {
     if (pending.current || disabled || (delivery && (delivery.status !== 'uncertain' || delivery.draft !== draft))) return;
     pending.current = true;
     follow.current = document.activeElement === button;
-    const sending = { draft, label, status: 'sending' as const };
+    const sending = { draft, status: 'sending' as const };
     setDelivery(sending);
     let status: JointNoteResult;
     try { status = await window.studio.sendTeamJointNote({ ...draft, confirmed: true }); }
@@ -214,7 +218,7 @@ export function useJointDelivery(recipients: Recipient[], disabled: boolean, pro
     if (statusTarget.current) follow.current = document.activeElement === statusTarget.current;
     // Keep rejected text only in the original editor. Losing access must release the entire payload.
     const next: Delivery | undefined = status === 'unsafe' ? (editing?.() ? undefined : { status })
-      : status === 'changed' ? { status } : { draft, label, status };
+      : status === 'changed' ? { status } : { draft, status };
     setDelivery(current => current === sending ? next : current);
     return status;
   }
@@ -230,17 +234,24 @@ export function useJointDelivery(recipients: Recipient[], disabled: boolean, pro
     if (!('draft' in delivery)) return <div className="joint-observation trial-feedback">
       <p role="alert">{t('noteUnsafe')}</p>{done}
     </div>;
-    const { draft, label, status } = delivery;
-    return <div className="joint-observation trial-feedback">
+    const { draft, status } = delivery;
+    const label = recipient!.label;
+    const open = onCard && <button type="button" className="secondary-button" disabled={disabled}
+      aria-label={t('open') + ' · ' + label} onClick={() => onCard(draft.cardId)}>{t('open')}</button>;
+    return <div className="joint-observation trial-feedback" data-feedback-saving={status === 'sending' || undefined}>
       <p>{t('noteTo')} · <strong><bdi>{label}</bdi></strong></p>
       <p className="joint-note-body">{jointNoteBody(draft)}</p>
       {status === 'sending' ? <p key="sending" role="status" tabIndex={-1} ref={statusTarget}>{t('noteSending')}</p>
         : status === 'sent' ? <>
-          <p role="status">{t('noteSent')}</p>{done}
+          <p role="status">{t('noteSent')}</p>
+          <div className="trial-feedback-buttons">{done}{open}</div>
         </> : <>
-          <p role="alert">{t('noteUncertain')}</p>
-          <button type="button" className="primary-button" disabled={disabled} ref={action}
-            onClick={event => void send(draft, label, event.currentTarget)}>{t('noteRetry')}</button>
+          <p role="alert">{t(onCard ? 'noteCheckCard' : 'noteUncertain')}</p>
+          <div className="trial-feedback-buttons">
+            <button type="button" className="primary-button" disabled={disabled} ref={action}
+              onClick={event => void send(draft, event.currentTarget)}>{t('noteRetry')}</button>
+            {open}
+          </div>
         </>}
     </div>;
   }
@@ -262,6 +273,17 @@ function JointObservation({ scope, project, recipients, loading, delivery, compa
   const selected = recipients.find(card => card.cardId === cardId);
   const prefix = comparison ? t(comparison) + '\n' : '';
   const canEdit = useRef(false);
+  const joint = useJointText(), limit = JOINT_NOTE_LIMIT - prefix.length;
+  const voice = useVoiceClip(words => {
+    if (!canEdit.current || !field.current?.closest('details')?.open || !words) return;
+    setText(value => value && !value.endsWith('\n') ? value + '\n' + words : value + words);
+    setUnsafe(false);
+  }, language);
+  const speaking = voice.state !== 'idle';
+  const canDictate = typeof window.studio.transcribe === 'function' && typeof window.studio.prepareTranscription === 'function' &&
+    typeof window.studio.cancelTranscription === 'function' && typeof window.studio.onDeviceLocked === 'function';
+  const blocked = loading || speaking || !selected || !text.trim() || text.length > limit;
+  useLayoutEffect(() => { if (loading && speaking) voice.cancel(); }, [loading, speaking]);
   useLayoutEffect(() => {
     canEdit.current = !loading;
     return () => { canEdit.current = false; };
@@ -275,7 +297,7 @@ function JointObservation({ scope, project, recipients, loading, delivery, compa
   }, [draft]);
 
   function review() {
-    if (!selected || !text.trim() || loading) return;
+    if (!selected || blocked) return;
     setUnsafe(false);
     setDraft({ ...scope, cardId, runId: selected.runId, text: prefix + text.trim(), language,
       mutationId: crypto.randomUUID(), viewId: selected.viewId, commit: project.commit, fingerprint: project.fingerprint });
@@ -283,7 +305,7 @@ function JointObservation({ scope, project, recipients, loading, delivery, compa
 
   async function send(button: HTMLButtonElement) {
     if (!draft || !selected || loading) return;
-    const status = await delivery.send(draft, selected.label, button, () => canEdit.current);
+    const status = await delivery.send(draft, button, () => canEdit.current);
     if (!status) return;
     setDraft(undefined);
     if (status === 'unsafe' && canEdit.current) setUnsafe(true);
@@ -291,7 +313,8 @@ function JointObservation({ scope, project, recipients, loading, delivery, compa
   }
 
   if (delivery.receipt) return null;
-  return <details className="joint-observation">
+  return <details className="joint-observation" data-feedback-discard={text || speaking ? t('discard') : undefined}
+    onToggle={event => { if (!event.currentTarget.open && speaking) voice.cancel(); }}>
     <summary ref={delivery.opener}>{t(comparison ? 'diffStart' : 'start')}</summary>
     <div className="trial-feedback">
       {draft ? <>
@@ -303,14 +326,25 @@ function JointObservation({ scope, project, recipients, loading, delivery, compa
           <button type="button" className="text-button" onClick={() => setDraft(undefined)}>{t('noteEdit')}</button>
         </div>
       </> : <>
-        <label>{t('target')}<select value={cardId} disabled={loading} onChange={event => setCardId(event.currentTarget.value)}>
+        <label>{t('target')}<select value={cardId} disabled={loading || speaking} onChange={event => setCardId(event.currentTarget.value)}>
           <option value="">{t('choose')}</option>
           {recipients.map(card => <option key={card.cardId} value={card.cardId}>{card.label}</option>)}
         </select></label>
-        <label>{t('noteText')}<textarea ref={field} rows={3} maxLength={JOINT_NOTE_LIMIT - prefix.length} value={text}
-          disabled={loading} onChange={event => { setText(event.currentTarget.value); setUnsafe(false); }} /></label>
+        <label>{t('noteText')}<textarea ref={field} rows={3} maxLength={limit} value={text}
+          disabled={loading || speaking} onChange={event => { setText(event.currentTarget.value); setUnsafe(false); }} /></label>
+        {canDictate && <div className="trial-feedback-buttons">
+          <button type="button" className="text-button" onClick={voice.toggle}
+            disabled={!selected || loading || voice.state === 'opening' || voice.state === 'working'}>
+            {voice.state === 'recording' ? <Square size={14} aria-hidden /> : <Mic size={16} aria-hidden />}
+            <span aria-live="polite">{voice.state === 'opening' ? voiceText(language).opening
+              : t(voice.state === 'recording' ? 'stop' : voice.state === 'working' ? 'working' : 'voice')}</span>
+          </button>
+          {speaking && <button type="button" className="text-button" onClick={voice.cancel}>{t('cancelVoice')}</button>}
+        </div>}
+        {voice.error && <p role="alert">{voice.error}</p>}
+        {text.length > limit && <p role="alert">{joint('Kürze die Nachricht auf höchstens {0} Zeichen.', limit)}</p>}
         {unsafe && <p role="alert">{t('noteUnsafe')}</p>}
-        <button type="button" className="secondary-button" disabled={loading || !selected || !text.trim()}
+        <button type="button" className="secondary-button" disabled={blocked}
           onClick={review}>{t('notePreview')}</button>
       </>}
     </div>
@@ -341,31 +375,38 @@ export function TeamJointProject({ project, loading, load, close, scope, recipie
       : imageViewId;
     return viewId ? [{ ...card, viewId }] : [];
   });
+  // Names in recent activity may disappear on refresh. They never decide which card gets a note.
+  const context = targets?.map(target => [target.cardId, target.runId, target.actorId, target.title, target.viewId]);
   const fallback = useRef<HTMLButtonElement>(null);
   const back = delivery?.back ?? fallback;
   const panel = useRef<HTMLDivElement>(null);
+  const section = useRef<HTMLElement>(null);
+  // A pending delivery lives outside this preview and survives internal navigation.
+  const leave = () => canLeaveFeedback(section.current);
+  const switchTo = (next: View) => { if (next !== view && leave()) setView(next); };
+  const navigate: Navigate = (next, size) => { if (leave()) load(next, size); };
   useLayoutEffect(() => { back.current?.focus(); }, []);
   useLayoutEffect(() => {
     if (panel.current && !panel.current.contains(document.activeElement)) panel.current.focus({ preventScroll: true });
   }, [project]);
-  return <section className="joint-project" aria-label={t('Projektvorschau')}>
+  return <section ref={section} className="joint-project" aria-label={t('Projektvorschau')}>
     <div className="joint-web-title">
-      <button className="text-button" type="button" ref={back} onClick={close}>
+      <button className="text-button" type="button" ref={back} onClick={() => { if (leave()) close(); }}>
         <ArrowLeft size={16} aria-hidden="true" />{t('Zum Prüfbericht')}</button>
       <span>{t('Lokale Vorschau')} · {t('Keine Übernahme ins Projekt')}</span>
     </div>
     <div className="joint-web-bar">
       <div role="group" aria-label={t('Vergleich')} className="joint-web-views">
-        <button type="button" aria-pressed={view === 'current'} onClick={() => setView('current')} disabled={!page}>
+        <button type="button" aria-pressed={view === 'current'} onClick={() => switchTo('current')} disabled={!page}>
           {t('Prüfstand')} <code title={commit}>{commit.slice(0, 8)}</code></button>
-        <button type="button" aria-pressed={view === 'base'} onClick={() => setView('base')} disabled={!page}>
+        <button type="button" aria-pressed={view === 'base'} onClick={() => switchTo('base')} disabled={!page}>
           {t('Git-Basis')} <code title={baseCommit}>{baseCommit.slice(0, 8)}</code></button>
-        <button type="button" aria-pressed={view === 'changes'} onClick={() => setView('changes')}>
+        <button type="button" aria-pressed={view === 'changes'} onClick={() => switchTo('changes')}>
           {t('Änderungen')} <span>{project.changes.length}</span></button>
       </div>
-      {page && view !== 'changes' && <ProjectNavigation {...{ pages, page, viewport, loading, load }} />}
+      {page && view !== 'changes' && <ProjectNavigation {...{ pages, page, viewport, loading }} load={navigate} />}
       {view === 'changes' && canFilter && <label className="joint-consent">
-        <input type="checkbox" checked={scriptsOnly} disabled={loading} onChange={event => setScriptsOnly(event.currentTarget.checked)} />
+        <input type="checkbox" checked={scriptsOnly} disabled={loading} onChange={event => { if (leave()) setScriptsOnly(event.currentTarget.checked); }} />
         <span>{t('Nur Skripte ({0})', scripts.length)}</span>
       </label>}
     </div>
@@ -381,12 +422,12 @@ export function TeamJointProject({ project, loading, load, close, scope, recipie
       {view === 'changes' || !page ? <ProjectDiff files={files} recipients={recipients} />
         : <ProjectImage key={page + viewport} frame={project[view]} other={view === 'current' ? base : current}
           revision={view} page={page} disabled={loading}
-          navigate={next => load(next, viewport)} />}
+          navigate={next => navigate(next, viewport)} />}
     </div>
     {view !== 'changes' && <p>{t('Statische Aufnahme mit lokalen Seitenlinks. Projektskripte, Formulare und externe Inhalte sind gesperrt.')}</p>}
     {scope && (image || comparison) && (
       delivery && targets?.length && typeof window.studio.sendTeamJointNote === 'function'
-        ? <JointObservation key={JSON.stringify([scope, page, viewport, language, view, filtered, targets])}
+        ? <JointObservation key={JSON.stringify([scope, page, viewport, language, view, filtered, context])}
           scope={scope} project={project} recipients={targets} loading={loading} delivery={delivery}
           comparison={comparison ? (filtered ? 'scriptDiff' : 'diff') : undefined} />
         : <p>{trialText(language)('team')}</p>)}

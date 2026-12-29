@@ -260,6 +260,35 @@ describe('project command terminal', () => {
     store.close();
   });
 
+  it.skipIf(process.platform !== 'win32').each([false, true])('exposes stop requests until the exact shell exits (synchronous %s)', sync => {
+    const { store, project } = fixture();
+    let exit!: (e: { exitCode: number }) => void;
+    const stopped = () => exit({ exitCode: 143 });
+    const spawn = vi.fn(() => ({ onData: vi.fn(), onExit: vi.fn(fn => { exit = fn; }), kill: vi.fn(() => { if (sync) stopped(); }) }));
+    const events: Array<boolean | undefined> = [];
+    const shells = new CommandTerminalRunner(store, event => {
+      if (event.state === 'stopped') events.push(event.exitPending);
+    }, spawn as unknown as typeof pty.spawn);
+    try {
+      const earlier = store.createCommandTerminal({ projectId: project.id, shell: 'cmd' });
+      store.finishCommandTerminal(earlier.id, 'stopped', null);
+      const here = { projectId: project.id, shell: 'cmd' as const };
+      const row = shells.start(here);
+      const pending = () => store.commandTerminals(project.id).filter(item => item.exitPending).map(item => item.id);
+      shells.stop(row.id);
+      if (!sync) {
+        expect(events).toEqual([true]);
+        expect(pending()).toEqual([row.id]);
+        expect(() => shells.start(here)).toThrow('Prozessende');
+        stopped();
+      }
+      expect(events).toEqual(sync ? [false] : [true, false]);
+      expect(pending()).toEqual([]);
+      expect(store.commandTerminal(row.id)).toMatchObject({ state: 'stopped', exitCode: 143 });
+      expect(store.commandTerminal(earlier.id).exitPending).toBeFalsy();
+    } finally { shells.dispose(); store.close(); }
+  });
+
   it.skipIf(process.platform !== 'win32')('protects just the closing shell folder until its own exit arrives', () => {
     const { store, project, card } = gitFixture();
     ensureCardWorktree(store, card.id);

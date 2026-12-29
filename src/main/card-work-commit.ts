@@ -8,6 +8,7 @@ import { cardContent, cardSaveSnapshot, MAX_NEW_FILES } from './diff-review';
 import { withoutHooks } from './divergent-integration';
 import { filesInFolder } from './finished-work';
 import { latestRunEnd } from './latest-run';
+import { requireExitedTerminal } from './local-launch-observations';
 import { cardSessionOccupied } from './local-session-occupancy';
 import { assertProjectCanStart } from './project-pause';
 import { beforeSaves, recordRunSave, savedContents } from './run-saves';
@@ -38,6 +39,7 @@ export function saveCardWork(store: StudioStore, { cardId, fingerprint }: SaveCa
   const card = store.card(cardId);
   if (card.archivedAt) throw new Error('Archived cards cannot be queued for integration.');
   assertProjectCanStart(store, card.projectId);
+  requireExitedTerminal(store.db, card.projectId, cardId);
   recoverCardMerge(store, cardId);
   const before = cardSaveSnapshot(store, cardId);
   if (!before) throw new Error('A saved worktree with new commits and an active target branch is required.');

@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi, onTestFinished } from 'vitest';
+import { canLeaveFeedback } from '../../src/renderer/trial-feedback-leave';
 import { BatchResults } from '../../src/renderer/components/BatchResults';
 import { LiveProject } from '../../src/renderer/components/LiveProject';
 import { HeaderTools } from '../../src/renderer/components/HeaderTools';
@@ -9,7 +10,7 @@ import type { LiveRequest, PreviewStatus } from '../../src/shared/live-presentat
 import type { ResultBatchCard, ResultTrial, ResultTrialPage, ResultTrialView } from '../../src/shared/result-batch';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import * as voice from '../../src/renderer/voice-recorder';
-import type { TrialFeedbackInput } from '../../src/shared/result-batch';
+import type { TrialFeedbackInput, TrialFeedbackReceipt } from '../../src/shared/result-batch';
 
 const target = { workspaceId: 'w', projectId: 'p', expectedMemberId: 'owner' };
 const source = { kind: 'window', id: 'preview', commit: 'e'.repeat(40) } as const;
@@ -21,16 +22,22 @@ const trial: ResultTrial = { projectId: 'p', cards, id: 'checked', targetHead: '
   targetBranch: 'main', resultHead: source.commit, testedAt: new Date().toISOString(), scriptName: 'check',
   pages: ['index.html', 'help.html'], changes: [{ path: 'help.html', kind: 'added' }] };
 
+const recordedAt = new Date(Date.parse(trial.testedAt) + 1000).toISOString();
+function savedFeedback(input: TrialFeedbackInput, sourceHead = input.cardId.repeat(40)): TrialFeedbackReceipt {
+  const receipt = { projectId: input.projectId, id: input.id, cardId: input.cardId, resultHead: trial.resultHead,
+    testedAt: trial.testedAt, sourceHead, revision: 1 };
+  return input.source === 'report'
+    ? { ...receipt, source: 'report', withPicture: false, recordedAt }
+    : { ...receipt, page: input.page, viewport: input.viewport, withPicture: input.withPicture, viewedAt: trial.testedAt };
+}
+
 function setup() {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const api = {
     onDeviceLocked: vi.fn(() => () => {}),
     cancelTranscription: vi.fn(async () => {}),
-    saveTrialFeedback: vi.fn(async (input: TrialFeedbackInput) => ({
-      ...input, resultHead: trial.resultHead, testedAt: trial.testedAt, sourceHead: input.cardId.repeat(40),
-      viewedAt: trial.testedAt, revision: 1,
-    })),
+    saveTrialFeedback: vi.fn(async (input: TrialFeedbackInput) => savedFeedback(input)),
     livePresentation: vi.fn(async (request: LiveRequest): Promise<PreviewStatus> =>
       request.action === 'start' || request.action === 'tick' ? { ...info, presenting: true, stream: { ...frame } } : info),
     resultBatchCandidates: vi.fn(async (): Promise<ResultBatchCard[]> => cards),
@@ -160,6 +167,40 @@ it('keeps unsent feedback when a previous refresh finishes and the dialog refres
   expect(api.saveTrialFeedback).not.toHaveBeenCalled();
 });
 
+it('keeps a local picture comment across a focus switch and waits for an explicit save to finish', async () => {
+  const { api, root, el, click } = setup();
+  const ask = vi.fn(() => false);
+  vi.stubGlobal('confirm', ask);
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  onTestFinished(() => { hidden.mockRestore(); });
+  let finish!: () => void;
+  api.saveTrialFeedback.mockImplementationOnce(input => new Promise(resolve => { finish = () => resolve(savedFeedback(input)); }));
+  api.lastResultTrial.mockResolvedValue(trial);
+  await act(async () => root.render(<BatchResults projectId="p" version={0} language="en" onIntegrated={vi.fn()} />));
+  await click('.batch-trial > button');
+  await click('.trial-feedback-start');
+  expect(canLeaveFeedback()).toBe(true);
+  const target = el.querySelector<HTMLSelectElement>('.trial-feedback select')!;
+  await act(async () => { target.value = 'b'; target.dispatchEvent(new Event('change', { bubbles: true })); });
+  await click('.trial-feedback input');
+  for (const value of [true, false]) await act(async () => {
+    hidden.mockReturnValue(value);
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  expect(ask).not.toHaveBeenCalled();
+  expect(target.isConnected && target.value).toBe('b');
+  expect(el.querySelector<HTMLInputElement>('.trial-feedback input')?.checked).toBe(true);
+  expect(canLeaveFeedback()).toBe(false);
+  expect(api.saveTrialFeedback).not.toHaveBeenCalled();
+  ask.mockReturnValueOnce(true);
+  await click('.trial-feedback .primary-button');
+  expect(canLeaveFeedback()).toBe(false);
+  expect(ask).toHaveBeenCalledTimes(2);
+  await act(async () => finish());
+  expect(canLeaveFeedback()).toBe(true);
+  expect(api.saveTrialFeedback).toHaveBeenCalledOnce();
+});
+
 it('asks for a separate test, shows the saved copy only on demand and keeps it after a failed retry', async () => {
   const { api, root, el, click } = setup();
   const onIntegrated = vi.fn();
@@ -191,6 +232,113 @@ it('asks for a separate test, shows the saved copy only on demand and keeps it a
   expect(api.integrateResultBatch).not.toHaveBeenCalled();
   expect(onIntegrated).not.toHaveBeenCalled();
   expect(api.livePresentation).not.toHaveBeenCalled();
+});
+
+async function writeTrialText(el: HTMLElement, value: string) {
+  const field = el.querySelector<HTMLTextAreaElement>('.trial-feedback textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+it('updates only card B after explicit confirmation from a report with no page or picture', async () => {
+  const { api, root, el, click } = setup();
+  const onIntegrated = vi.fn(), onOpenCard = vi.fn();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  onTestFinished(() => { confirm.mockRestore(); });
+  api.lastResultTrial.mockResolvedValue({ ...trial, reportFeedbackId: 'report-id', pages: [], changes: [] });
+  api.trialAppAvailable.mockResolvedValue(true);
+  await act(async () => root.render(<BatchResults projectId="p" version={0} language="en"
+    onIntegrated={onIntegrated} onOpenCard={onOpenCard} />));
+  expect(el.querySelector('.trial-feedback-start')?.textContent).toBe('Give feedback on this test');
+  await click('.trial-feedback-start');
+  expect(el.querySelector<HTMLButtonElement>('.trial-app')?.disabled).toBe(true);
+  const target = el.querySelector<HTMLSelectElement>('.trial-feedback select')!;
+  expect(document.activeElement).toBe(target);
+  expect(target.value).toBe('');
+  await act(async () => { target.value = 'b'; target.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(el.querySelector('.trial-feedback input[type=checkbox], .batch-trial img')).toBeNull();
+  const submit = '.trial-feedback .primary-button';
+  expect(el.querySelector<HTMLButtonElement>(submit)?.disabled).toBe(true);
+  await writeTrialText(el, '  Check the second label.  ');
+  expect(target.disabled).toBe(true);
+  await click(submit);
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(
+    'Update card · #b · Card b\n\n' + trial.resultHead.slice(0, 12) + ' · Test report\n\nCheck the second label.'));
+  expect(api.saveTrialFeedback).not.toHaveBeenCalled();
+  expect(el.querySelector<HTMLTextAreaElement>('.trial-feedback textarea')?.value.trim()).toBe('Check the second label.');
+  await click(submit);
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(api.saveTrialFeedback).toHaveBeenCalledExactlyOnceWith({
+    projectId: 'p', id: trial.id, source: 'report', cardId: 'b', feedbackId: 'report-id',
+    language: 'en', text: 'Check the second label.', withPicture: false, confirm: true,
+  });
+  const receipt = el.querySelector('.trial-record')!;
+  expect(receipt.textContent).toContain('Added from the test report');
+  expect(receipt.textContent).toContain(cards[1]!.sourceHead);
+  expect(receipt.textContent).not.toMatch(/Viewed|Saved with image|Desktop|Mobile/);
+  expect([...receipt.querySelectorAll('time')].map(t => t.dateTime)).toEqual([trial.testedAt, recordedAt]);
+  expect(el.querySelector('.trial-feedback [role=status]')?.textContent).toContain('#b · Card b');
+  await click('.trial-feedback > .text-button');
+  expect(onOpenCard).toHaveBeenCalledExactlyOnceWith('b');
+  api.lastResultTrial.mockResolvedValue({ ...trial, reportFeedbackId: 'second-offer', pages: [], changes: [] });
+  await act(async () => root.render(<BatchResults projectId="p" version={1} language="en" onIntegrated={onIntegrated} />));
+  expect(el.querySelector('.trial-record')?.textContent).toContain(cards[1]!.sourceHead);
+  await click('.trial-feedback-start');
+  expect(el.querySelector<HTMLSelectElement>('.trial-feedback select')!.value).toBe('');
+  expect(el.querySelector('.trial-feedback textarea')).toBeNull();
+  expect(api.saveTrialFeedback).toHaveBeenCalledOnce();
+  api.lastResultTrial.mockResolvedValue(null);
+  await act(async () => root.render(<BatchResults projectId="p" version={2} referenceKey="changed" language="en" onIntegrated={onIntegrated} />));
+  expect(el.querySelector('.trial-feedback, .trial-record')).toBeNull();
+  for (const action of [api.resultTrialPage, api.openTrialApp, api.livePresentation, api.testResultBatch,
+    api.integrateResultBatch, onIntegrated]) expect(action).not.toHaveBeenCalled();
+});
+
+it('keeps the consumed report receipt separate from feedback on a subsequently opened page', async () => {
+  const { api, root, el, click } = setup();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  onTestFinished(() => { confirm.mockRestore(); });
+  api.lastResultTrial.mockResolvedValue({ ...trial, reportFeedbackId: 'report-id' });
+  await act(async () => root.render(<BatchResults projectId="p" version={0} language="en" onIntegrated={vi.fn()} />));
+  await click('.trial-feedback-start');
+  const target = el.querySelector<HTMLSelectElement>('.trial-feedback select')!;
+  await act(async () => { target.value = 'b'; target.dispatchEvent(new Event('change', { bubbles: true })); });
+  const open = '.batch-trial > button:not(.trial-feedback-start)';
+  expect(el.querySelector<HTMLButtonElement>(open)?.disabled).toBe(true);
+  await writeTrialText(el, 'Change the label.');
+  await click('.trial-feedback .primary-button');
+  await click(open);
+  expect(el.querySelector('.trial-record')).toBeNull();
+  expect(el.querySelector('.trial-feedback-start')?.textContent).toBe('Give feedback on this view');
+  await click('.joint-web-bar > button');
+  expect(el.querySelector('.trial-feedback-start')).toBeNull();
+  expect(el.querySelector('.trial-record')?.textContent).toContain('Added from the test report');
+  expect(api.saveTrialFeedback).toHaveBeenCalledOnce();
+});
+
+it('keeps duplicate card titles distinguishable through the selection, confirmation and receipt', async () => {
+  const { api, root, el, click } = setup();
+  const pair = cards.map((row, i) => ({ ...row, title: 'Menu', cardId: '12345678-a' + i + '-more' }));
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  onTestFinished(() => { confirm.mockRestore(); });
+  api.lastResultTrial.mockResolvedValue({ ...trial, cards: pair });
+  api.saveTrialFeedback.mockImplementationOnce(async input => savedFeedback(input, pair[1]!.sourceHead));
+  await act(async () => root.render(<BatchResults projectId="p" version={0} language="en" onIntegrated={vi.fn()} />));
+  await click('.batch-trial > button');
+  await click('.trial-feedback-start');
+  const target = el.querySelector<HTMLSelectElement>('.trial-feedback select')!;
+  const label = '#12345678-a1 · Menu';
+  const labels = ['#12345678-a0 · Menu', label];
+  expect([...el.querySelectorAll('.batch-changes .batch-target bdi')].slice(1).map(n => n.textContent)).toEqual(labels);
+  expect([...target.options].slice(1).map(o => o.textContent)).toEqual(labels);
+  await act(async () => { target.value = pair[1]!.cardId; target.dispatchEvent(new Event('change', { bubbles: true })); });
+  await click('.trial-feedback input');
+  await click('.trial-feedback .primary-button');
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining(label));
+  expect(api.saveTrialFeedback).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: pair[1]!.cardId }));
+  expect(el.querySelector('.trial-feedback [role=status]')?.textContent).toContain(label);
 });
 
 it('lets the person review dictation and an optional image for exactly one shown card before confirming', async () => {

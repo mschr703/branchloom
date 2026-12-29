@@ -16,7 +16,8 @@ import { JointCheckSummaryView, type SetChecks } from './JointCheckSummaryView';
 import type { JointCheckStatus, SetJointCheckStatus } from '../../shared/team-joint-check-status';
 import { TeamJointChecks } from './TeamJointChecks';
 import { TeamJoinVariant } from './TeamJoinVariant';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
+import { canLeaveFeedback } from '../trial-feedback-leave';
 import { ArrowUpRight, Check, ChevronDown, Files, FolderOpen, GitMerge, PanelsTopLeft, RefreshCw, X } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { JointOverview, JointPart, JointProject, JointResult, JointScope, JointSharePreview, JointWatchState } from '../../shared/team-joint-result';
@@ -212,7 +213,7 @@ export function TeamJointResults(props: Props) {
 /** Open a particular agreement from a manager hint without a second trigger or a project-wide default. */
 export function TeamJointReview(props: Props & { groupId: string; close: () => void }) {
   const monitoring = useWatch(props, props.members?.some(m => m.id === props.memberId && m.role === 'owner') === true);
-  return createPortal(<ResultsDialog key={props.groupId} {...props} {...monitoring} />, document.body);
+  return createPortal(<ResultsDialog key={[props.workspaceId, props.projectId, props.memberId, props.groupId].join('/')} {...props} {...monitoring} />, document.body);
 }
 
 type DialogProps = Props & WatchProps & { latest?: string; close: () => void };
@@ -221,6 +222,8 @@ function ResultsDialog(props: DialogProps) {
   const t = useJointText();
   const { workspaceId, projectId, memberId, close, board } = props;
   const ref = useRef<HTMLDialogElement>(null);
+  const leave = () => canLeaveFeedback(ref.current);
+  const dismiss = () => { if (leave()) close(); };
   const heading = useId();
   const [groups, setGroups] = useState<TeamManagerGroupStatus[] | null>(null);
   const [selected, setSelected] = useState(props.groupId ?? props.watch?.groupId ?? props.latest);
@@ -285,15 +288,16 @@ function ResultsDialog(props: DialogProps) {
     ...group.cardIds.map(id => group.expectedCards[id]),
     ...props.members?.filter(m => m.id === memberId).map(m => [m.roleRevision, m.canShareResult].join(':')) ?? []].join('/');
   return <dialog ref={ref} className="joint-sheet" aria-labelledby={heading} onCancel={event => {
-    event.preventDefault(); close();
+    if (event.target !== event.currentTarget || event.defaultPrevented) return;
+    event.preventDefault(); event.stopPropagation(); dismiss();
   }} onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}>
     <div className="joint-head">
       <div><h2 id={heading}>{activity.jointResults}</h2><p>{board.projectName}</p></div>
-      <button className="icon-button" aria-label={activity.closeResults} type="button" onClick={close}><X size={19} /></button>
+      <button className="icon-button" aria-label={activity.closeResults} type="button" onClick={dismiss}><X size={19} /></button>
     </div>
     <div className="joint-body">
       {props.watch && <JointNotice key={props.watch.id} {...props}
-        showGroup={watched && watched.groupId !== selected ? () => setSelected(watched.groupId) : undefined} />}
+        showGroup={watched && watched.groupId !== selected ? () => { if (leave()) setSelected(watched.groupId); } : undefined} />}
       {failure ? <div role="alert">{t.message(failure)} <button type="button" className="text-button"
         onClick={() => setReload(x => x + 1)}>{t('Neu laden')}</button></div>
         : promotion.pending ? <p role="status">{t('Projektstand wird gewechselt und auf diesem Gerät geprüft …')}</p>
@@ -313,7 +317,7 @@ function ResultsDialog(props: DialogProps) {
         </section> : !groups ? <p role="status">{t('Absprachen werden geladen …')}</p>
         : !groups.length ? <p>{t('Aktuell gibt es keine bestätigte Absprache im Projekt.')}</p> : <>
           {(groups.length > 1 || !group) && <label className="joint-choice">{t('Absprache')}
-            <select value={selected ?? ''} onChange={event => { clearWait(); setSelected(event.target.value); }}>
+            <select value={selected ?? ''} onChange={event => { if (leave()) { clearWait(); setSelected(event.target.value); } }}>
               {!group && <option value={selected ?? ''}>{t('Absprache nicht mehr verfügbar')}</option>}
               {groups.map(g => <option key={g.groupId} value={g.groupId}>
                 {g.cardIds.map(label).join(' · ')} — {ready(g) && reported.has(g.groupId) ? t('Prüfbericht geteilt') : t(resultLabel(g))}
@@ -337,6 +341,16 @@ function ResultsDialog(props: DialogProps) {
   </dialog>;
 }
 
+function contributor(board: CollaborativeTeamBoard, members: Props['members'], part: JointPart) {
+  const name = members?.find(m => m.id === part.actorId)?.displayName;
+  if (name) return name;
+  const match = (run: NonNullable<CollaborativeTeamBoard['cards'][number]['lastMemberRun']>) =>
+    run.runId === part.runId && run.actorId === part.actorId && run.state === 'succeeded' && run.exitCode === 0 && !run.stopRequestedAt;
+  const last = board.cards.find(c => c.id === part.cardId)?.lastMemberRun;
+  if (last && match(last)) return last.actorName;
+  return board.recentMemberRuns.find(run => run.cardId === part.cardId && match(run))?.actorName;
+}
+
 type GroupProps = DialogProps & { group: TeamManagerGroupStatus };
 function CardRows({ group, board, members, close, onCard, status, result, action }: GroupProps & {
   status?: JointOverview | null; result?: JointResult | null; action?: (part: JointPart) => React.ReactNode;
@@ -346,15 +360,18 @@ function CardRows({ group, board, members, close, onCard, status, result, action
   const numbers = teamCardNumbers(board.cards);
   return <ol className="joint-rows">{group.runs.map(run => {
     const card = board.cards.find(row => row.id === run.cardId);
-    const part = status?.parts.find(row => row.runId === run.runId);
-    const actor = members?.find(item => item.id === part?.actorId)?.displayName ??
-      board.recentMemberRuns.find(item => item.runId === run.runId)?.actorName;
-    const commit = result?.contributions.find(item => item.runId === run.runId)?.commit;
+    const part = status?.parts.find(row => row.cardId === run.cardId && row.runId === run.runId);
+    const actor = part ? contributor(board, members, part)
+      : board.recentMemberRuns.find(item => item.cardId === run.cardId && item.runId === run.runId)?.actorName;
+    const commit = result?.contributions.find(item => item.cardId === run.cardId && item.runId === run.runId)?.commit;
     const number = numbers.get(run.cardId) ?? cardNumber(run.cardId);
     const title = card?.title || t('Karte {0}', number);
     return <li key={run.cardId}>
-      <div>{card && onCard ? <button className="joint-link" type="button" aria-label={activity.openCard + ' · ' + title + ' · ' + number} onClick={() => {
-        close(); onCard(run.cardId);
+      <div>{card && onCard ? <button className="joint-link" type="button" aria-label={activity.openCard + ' · ' + title + ' · ' + number} onClick={event => {
+        if (!canLeaveFeedback(event.currentTarget.closest('dialog'))) return;
+        // Remove the confirmed editor before the app checks other panes.
+        flushSync(close);
+        onCard(run.cardId);
       }}>{title} <ArrowUpRight size={14} aria-hidden="true" /></button> : <strong>{title}</strong>}
         <div className="joint-meta">
           <span title={run.cardId}>{number}</span>
@@ -525,6 +542,10 @@ function ContributionReview(props: GroupProps & {
     status.report.checkedAt === result.builtAt && status.report.outcome ===
       (result.fieldTest ? (result.fieldTest.passed ? 'fields-passed' : 'fields-failed') : 'assembled')
     ? status.report : null;
+  const canOpenReceipt = props.onCard && result && status?.owner &&
+    status.workspaceId === workspaceId && status.projectId === projectId && status.memberId === memberId &&
+    status.groupId === groupId && status.revision === revision &&
+    status.fingerprint === result.fingerprint && status.baseCommit === result.baseCommit;
   return <>
     {error && <div role="alert" className="joint-error">{t.message(error)}
       {error === jointMessage.conflict && !actionError.current &&
@@ -565,8 +586,10 @@ function ContributionReview(props: GroupProps & {
             <button type="button" className="text-button" disabled={!!busy} onClick={() => setWithdraw(null)}>{t('Abbrechen')}</button>
           </div>
         </div>}
-        {result && <ResultView key={JSON.stringify([scope, paused, result.commit, result.fingerprint, result.contributions])}
-          scope={scope} board={props.board} invalidate={rejectProject}
+        {result && <ResultView key={JSON.stringify([scope, paused, result.commit, result.fingerprint, result.contributions, status.parts.map(p => p.actorId)])}
+          onCard={canOpenReceipt ? id => { props.close(); props.onCard?.(id); } : undefined}
+          scope={scope} board={props.board} members={props.members} overview={status} revisions={group.expectedCards}
+          invalidate={rejectProject}
           status={reportHere ? status.checkStatus : undefined} changeStatus={changeStatus} check={status.check}
           result={result} sharedAt={reportHere?.sharedAt} disabled={!!busy || paused} open={() => void act('opening')}
           publish={!status.report && status.owner && typeof window.studio.publishTeamJointReport === 'function'
@@ -581,7 +604,10 @@ function ContributionReview(props: GroupProps & {
           return <div className="joint-part-status">
             <span title={part.digest}><Check size={14} aria-hidden="true" />{part.sharedAt ? t('Geteilt {0}', date(t, part.sharedAt)) : t('Geteilt')}</span>
             {mine && <button type="button" className="text-button" disabled={!!busy}
-              onClick={() => { setResult(null); setWithdraw({ ...part, selection: status.selection }); }}>{t('Zurückziehen')}</button>}
+              onClick={event => {
+                if (!canLeaveFeedback(event.currentTarget.closest('dialog'))) return;
+                setResult(null); setWithdraw({ ...part, selection: status.selection });
+              }}>{t('Zurückziehen')}</button>}
           </div>;
         }} />
         <JointBranchActions status={status} scope={scope} paused={paused} disabled={!!busy}
@@ -624,8 +650,10 @@ function ShareReview({ preview, title, disabled, paused, onSend, onCancel }: {
   </section>;
 }
 
-function ResultView({ scope, board, result, open, disabled: blocked, publish, sharedAt, invalidate, status, changeStatus, check }: {
-  board: CollaborativeTeamBoard;
+function ResultView({ scope, board, members, overview, revisions, result, open, onCard, disabled: blocked, publish, sharedAt, invalidate, status, changeStatus, check }: {
+  board: CollaborativeTeamBoard; members: Props['members']; overview: JointOverview;
+  revisions: TeamManagerGroupStatus['expectedCards'];
+  onCard?: Props['onCard'];
   check?: JointOverview['check'];
   status?: JointCheckStatus; changeStatus?: SetChecks;
   scope: JointScope; invalidate: (reason: unknown) => void;
@@ -641,12 +669,20 @@ function ResultView({ scope, board, result, open, disabled: blocked, publish, sh
   const numbers = teamCardNumbers(board.cards);
   const recipients = result.contributions.flatMap(({ cardId, runId }) => {
     const card = board.cards.find(item => item.id === cardId);
-    return card ? [{ cardId, runId, label: numbers.get(cardId) + ' · ' + card.title }] : [];
+    const part = overview.parts.find(p => p.cardId === cardId && p.runId === runId);
+    if (!card || card.revision !== revisions[cardId] || card.memberRun || !part?.digest || !part.canShare) return [];
+    const actor = contributor(board, members, part);
+    const label = numbers.get(cardId) + ' · ' + card.title + (actor ? ' · ' + t('Beitrag von {0}', actor) : '');
+    return [{ cardId, runId, actorId: part.actorId, title: card.title, label }];
   });
-  const delivery = useJointDelivery(recipients, disabled, project, trigger);
+  // A prior image cannot authorize sending after withdrawal or a downgrade.
+  const canNote = overview.owner && overview.noteVersion === 1 && (!overview.report || overview.report.commit === result.commit) &&
+    overview.parts.length === result.contributions.length && overview.parts.every(part =>
+      result.contributions.some(item => item.cardId === part.cardId && item.runId === part.runId));
+  const delivery = useJointDelivery(canNote ? recipients : [], disabled, project, trigger, onCard);
   if (project) return <>
     <TeamJointProject scope={scope} recipients={recipients} project={project} loading={disabled}
-      load={load} close={close} delivery={delivery} />
+      load={load} close={close} delivery={canNote ? delivery : undefined} />
     {delivery.receipt}
   </>;
   return <section className="joint-result">

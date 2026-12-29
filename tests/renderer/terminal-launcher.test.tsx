@@ -51,15 +51,32 @@ it('shows a running project terminal until its process ends, also after visiting
   expect(button().querySelector('.terminal-running')).toBeTruthy();
 });
 
+it('keeps the running marker when the previous folder finishes closing', async () => {
+  let listener!: (event: CommandTerminalEvent) => void;
+  const { button } = await mount({
+    commandTerminals: async () => [{ id: 'one', state: 'running' }],
+    onCommandTerminalEvent: (next: typeof listener) => { listener = next; return () => {}; },
+  }, { projectId: 'island', language: 'en' });
+  const stop = (exitPending: boolean) => act(() => listener({ terminalId: 'one', projectId: 'island',
+    type: 'state', data: '', state: 'stopped', exitPending }));
+  stop(true);
+  expect(button().title).toContain('Ending terminal');
+  expect(button().querySelector('.terminal-running')).toBeNull();
+  act(() => listener({ terminalId: 'two', projectId: 'island', type: 'state', data: '', state: 'running' }));
+  stop(false);
+  expect(button().getAttribute('aria-label')).toBe('Project terminal, running');
+  expect(button().querySelector('.terminal-running')).toBeTruthy();
+});
+
 it('does not let a slow first answer replace a newer event', async () => {
-  let answer!: (rows: { state: string }[]) => void;
+  let answer!: (rows: { id: string; state: string }[]) => void;
   let listener!: (event: CommandTerminalEvent) => void;
   const { button } = await mount({
     commandTerminals: () => new Promise(done => { answer = done; }),
     onCommandTerminalEvent: (next: typeof listener) => { listener = next; return () => {}; },
   }, { projectId: 'island' });
   await act(async () => listener({ terminalId: 'one', projectId: 'island', type: 'state', data: '', state: 'exited' }));
-  await act(async () => answer([{ state: 'running' }]));
+  await act(async () => answer([{ id: 'one', state: 'running' }]));
   expect(button().querySelector('.terminal-running')).toBeNull();
 });
 

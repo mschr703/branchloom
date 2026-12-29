@@ -264,7 +264,8 @@ export function CardPanel({ onBackToWorkflow, onOpenAgents, onOpenProjectSetting
   const [staysInFolder, setStaysInFolder] = useState<string | null>(null);
   const stayInFolder = () => setStaysInFolder(card.id);
   /** Somebody began to adopt the result elsewhere, so the card says at once what is still in the way. */
-  const [adopting, setAdopting] = useState(false);
+  const adoption = focusWorktree?.target === 'adopt' && !focusWorktree.draft
+    ? JSON.stringify([card.projectId, card.id, focusWorktree.token]) : undefined;
   useEffect(() => {
     if (staysInFolder !== card.id || !workspace.view || workspace.saving) return;
     setStaysInFolder(null);
@@ -338,7 +339,6 @@ export function CardPanel({ onBackToWorkflow, onOpenAgents, onOpenProjectSetting
   useEffect(() => {
     if (focusWorktree?.draft) { draftPrompt(focusWorktree.draft); stayInFolder(); }
     else if (focusWorktree) {
-      setAdopting(focusWorktree.target === 'adopt');
       showGitArea(focusWorktree.target === 'basis' ? basisRef.current : integrationRef.current);
     } else if (focusQaSetup !== undefined) {
       const field = drawerRef.current?.querySelector<HTMLInputElement>('.card-qa input[type="url"]');
@@ -357,6 +357,13 @@ export function CardPanel({ onBackToWorkflow, onOpenAgents, onOpenProjectSetting
   const session = sessions.find((item) => item.id === sessionChoice) ?? sessions.find((item) => item.state === 'running') ?? sessions[0] ?? null;
   const basisRestriction = session && snapshot.basisRestrictions?.[session.id];
   const hasRunningSession = sessions.some((item) => item.state === 'running');
+  // Bind the incoming click before the comparison arrives. A hidden tab still reloads after a run.
+  const newest = sessions[0];
+  const adoptionSource = adoption && shownPart === 'changes' && !hasRunningSession && !colleague && !card.archivedAt
+    ? JSON.stringify([newest?.id, newest?.startedAt, newest?.endedAt, newest?.state, newest?.worktreePath]) : null;
+  const [pendingAdoption, setPendingAdoption] = useState<{ key: string; source: string | null }>();
+  if (adoption && pendingAdoption?.key !== adoption) setPendingAdoption({ key: adoption, source: adoptionSource });
+  else if (pendingAdoption?.source && pendingAdoption.source !== adoptionSource) setPendingAdoption({ ...pendingAdoption, source: null });
   const workflowHaltpoints = snapshot.workflows.filter((flow) => flow.cardIds.includes(card.id) && flow.haltpoint);
   useEffect(() => {
     // A drawer can stay open across periodic snapshots. Check at most once per
@@ -799,6 +806,7 @@ export function CardPanel({ onBackToWorkflow, onOpenAgents, onOpenProjectSetting
                   card={{ id: card.id, priority: card.priority, revision }} onReload={refreshTeamCard}
                   onSaved={() => setTeamNotice({ cardId: card.id, text: 'prioritySaved' })} />
                 <TeamCardColumnControl canStartAgent key={`${card.id}:${card.columnId}`} workspaceId={workspaceId} projectId={card.projectId}
+                  expectedMemberId={async () => ownerMemberId ?? (await window.studio.hostedTeamMemberActivity(card.projectId))?.ownerMemberId}
                   card={{ id: card.id, columnId: card.columnId, revision }}
                   columns={snapshot.columns.map((item) => ({ id: item.id, name: item.name, startsAgent: item.autoStart }))}
                   onReload={refreshTeamCard} onSaved={(state) => setTeamNotice({ cardId: card.id, text: state === 'started'
@@ -884,7 +892,9 @@ export function CardPanel({ onBackToWorkflow, onOpenAgents, onOpenProjectSetting
           </div> },
           { id: 'changes', label: s('changes'), icon: GitBranch, content: <div className="card-part">
         {colleague ? <CardColleagueResult key={colleague.transferId} snapshot={snapshot} card={card} result={colleague} ownerMemberId={ownerMemberId} active={shownPart === 'changes'}
-          onChanged={() => void mutate(async () => null)} onOpenCard={onOpenCard} /> : diffCard === card.id ? <CardChanges key={card.id} card={card} snapshot={snapshot} round={diffRound} running={hasRunningSession} areaRef={integrationRef} goOn={adopting} onGoingOn={() => setAdopting(false)}
+          onChanged={() => void mutate(async () => null)} onOpenCard={onOpenCard} /> : diffCard === card.id ? <CardChanges key={card.id} card={card} snapshot={snapshot} round={diffRound} running={hasRunningSession} areaRef={integrationRef}
+          goOn={!!adoptionSource && pendingAdoption?.key === adoption && pendingAdoption?.source === adoptionSource}
+          onGoingOn={() => setPendingAdoption(current => current && current.key === adoption ? { ...current, source: null } : current)}
           focusComment={criterionReviewFocus ?? focusReviewComment} onAdopted={() => void reviewWorktree()} onOpenCard={onOpenWorktree}
           loading={t.loadingDiff} onOpenPart={(id) => { if (id === 'test') openPart(id); else { jumpTo('prompt'); stayInFolder(); } }} onDraft={(text) => { draftPrompt(text); stayInFolder(); }}
           notice={conflictRadar?.state === 'overlap' ? <ConflictRadarNotice result={conflictRadar} /> : null}>

@@ -42,6 +42,7 @@ export interface ResultDetailActions {
   onOpenCard: () => void;
   onCheck?: () => void;
   onRevise?: () => void;
+  batch?: ReactNode;
   next?: ReactNode;
   onPreview?: () => void;
   /** Adoption can also go on at the card, where the agent is. A draft waits there in the prompt. */
@@ -130,6 +131,7 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
     </header>
     <div className="result-overview-actions">
       {adoptable && !adoption && !taking && <button type="button" className="primary-button" ref={adoptButton} onClick={() => setAdoption('open')}><GitMerge size={16} aria-hidden />{t('adopt')}</button>}
+      {adoptable && !adoption && !taking && actions.batch}
       {actions.onReceive && <button type="button" className="primary-button" onClick={actions.onReceive}><GitMerge size={16} aria-hidden />{t('adopt')}</button>}
       {actions.onPreview && <button type="button" className="secondary-button" onClick={actions.onPreview}>
         <PanelsTopLeft size={16} aria-hidden />{t('preview')}</button>}

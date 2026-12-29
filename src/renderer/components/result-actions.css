@@ -9,7 +9,18 @@
 .result-action-title svg:last-child, .batch-target code, .live-heading button { margin-left: auto; }
 .result-action-title[aria-expanded=true] svg:last-child { transform: rotate(90deg); }
 .result-action-title:hover, .live-pages button[aria-pressed=true] { color: var(--accent); text-decoration: underline; }
+.result-day-heading:has(.result-batch-link) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin-bottom: 8px; }
+.project-result-content .result-day-heading:has(.result-batch-link) h4 { margin: 0; }
+.project-result-content .result-batch-link {
+  min-width: 0; max-width: 100%; color: var(--text); white-space: normal; overflow-wrap: anywhere;
+  text-align: start; text-decoration: underline; text-underline-offset: 3px;
+}
+.result-batch-link:focus-visible, .batch-results .result-action-title:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@container result-page (max-width: 560px) {
+  .project-result-content .result-batch-link, .batch-results .result-action-title { min-height: 44px; }
+}
 .batch-selection { display: grid; gap: 10px; min-width: 0; }
+.batch-individual { display: grid; gap: 4px; justify-items: start; min-width: 0; overflow-wrap: anywhere; }
 .batch-trial { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding-top: 12px; border-top: 1px solid var(--border); }
 .batch-trial > button { justify-self: start; white-space: normal; }
 .batch-trial ul { padding: 6px 0 6px 18px; max-height: 18vh; overflow: auto; }

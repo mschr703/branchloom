@@ -54,6 +54,12 @@ const copy = {
   cancel: row('Abbrechen', 'Cancel', 'Annuler', '取消', 'Отмена'),
   checkingAgain: row('Arbeitskopie wird nochmals geprüft…', 'Checking the working copy again…', 'Nouvelle vérification de la copie de travail…', '正在再次检查工作副本…', 'Повторная проверка рабочей копии…'),
   stopping: row('Terminal wird beendet…', 'Ending terminal…', 'Fermeture du terminal…', '正在结束终端…', 'Завершение терминала…'),
+  waitForExit: row(
+    'Warte, bis das Terminal beendet ist, oder wähle einen anderen Arbeitsordner.',
+    'Wait for the terminal to close or choose another working folder.',
+    'Attendez la fermeture du terminal ou choisissez un autre dossier de travail.',
+    '请等待终端关闭，或选择其他工作文件夹。',
+    'Дождитесь закрытия терминала или выберите другую рабочую папку.'),
   stopFailed: row('Stopp nicht bestätigt. Bitte erneut stoppen.', 'Stop not confirmed. Please try again.', 'Arrêt non confirmé. Veuillez réessayer.', '尚未确认停止，请重试。', 'Остановка не подтверждена. Повторите попытку.'),
   recheck: row('Erneut prüfen', 'Check again', 'Vérifier à nouveau', '重新检查', 'Проверить снова'),
   openTeam: row('Team öffnen', 'Open team', 'Ouvrir l’équipe', '打开团队', 'Открыть команду'),
