@@ -6,7 +6,8 @@ import { createWhiteboardNode, updateWhiteboardNode, whiteboardSnapshot } from '
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 export { MAX_WHITEBOARD_IMAGE_SOURCE_BYTES };
 export const MAX_WHITEBOARD_IMAGE_BYTES = 1_000_000;
-export const MAX_WHITEBOARD_IMAGES_PER_PROJECT = 20;
+/** The canvas holds the pictures of the open whiteboard, so every whiteboard has a limit of its own. */
+const MAX_IMAGES_PER_WHITEBOARD = 20, MAX_IMAGES_PER_PROJECT = 100;
 export const MAX_WHITEBOARD_IMAGE_SIDE = 4096;
 
 /** The renderer supplies only bytes from a drop or paste, never a path for the host to open. */
@@ -60,9 +61,11 @@ export function createWhiteboardImage(store: StudioStore, input: {
 }): WhiteboardNode {
   checkedWhiteboardPng(input.png, MAX_WHITEBOARD_IMAGE_BYTES);
   return store.db.transaction(() => {
-    const count = store.db.prepare('SELECT COUNT(*) AS count FROM whiteboard_images WHERE project_id = ?')
-      .get(input.projectId) as { count: number };
-    if (count.count >= MAX_WHITEBOARD_IMAGES_PER_PROJECT) throw new Error('This project has reached its limit of 20 Whiteboard images.');
+    const saved = store.db.prepare(`SELECT count(*) AS project, total(n.board_id IS ?) AS whiteboard FROM whiteboard_images i
+      JOIN whiteboard_nodes n ON n.id = i.node_id WHERE i.project_id = ?`)
+      .get(input.boardId ?? null, input.projectId) as { project: number; whiteboard: number };
+    if (saved.project >= MAX_IMAGES_PER_PROJECT) throw new Error(`This project already has ${MAX_IMAGES_PER_PROJECT} images on its whiteboards. Delete one first.`);
+    if (saved.whiteboard >= MAX_IMAGES_PER_WHITEBOARD) throw new Error(`This whiteboard already has ${MAX_IMAGES_PER_WHITEBOARD} images. Add a whiteboard inside it for more.`);
     // Join the section once the real image dimensions apply, still inside this transaction.
     const draft = createWhiteboardNode(store, { projectId: input.projectId, title: input.title, x: input.x, y: input.y,
       shape: 'note', planState: 'draft', boardId: input.boardId });
