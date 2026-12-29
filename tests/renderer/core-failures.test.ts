@@ -138,6 +138,33 @@ it('says in every language why a card gets no folder of its own', () => {
   expect(coreFailure('en', space)).toBe('There is not enough free disk space for a separate working copy with a reserve. Free up space or choose fewer files.');
 });
 
+it('says in every language why a card does not start or its result is not taken over', () => {
+  const files = ['agent-handoff', 'card-reference-lock', 'git-delete-check', 'result-batch', 'result-batch-worker', 'result-trial', 'run-source-access', 'start-package', 'start-waits',
+    'studio-writer', 'trial-app', 'trial-process', 'usage-reserve', 'workflow-card-review', 'workflow-manual-review', 'workflow-plan-dependencies', 'workflow-plan-end',
+    'workflow-round-results', 'workflow-round-trial'];
+  const reasons = files.flatMap(name => [...readFileSync(resolve('src/main', `${name}.ts`), 'utf8').matchAll(/(?:Error\(|const \w+ = )'(\p{Lu}[^'\n]+\.)'/gu)].map(match => match[1]!));
+  expect(reasons).toContain('Codex-Reserve unterschritten. Prüfe Einstellungen → Agentenläufe.');
+  expect(reasons).toContain('Der gemeinsame Test ist fehlgeschlagen. Keine Änderungen übernommen.');
+  const examples = [
+    'Git konnte den gemeinsamen Stand nicht sicher prüfen (merge-tree).', 'Der gemeinsame Test „npm run test:e2e“ ist fehlgeschlagen. Keine Änderungen übernommen.',
+    'Die Skills für diesen Auftrag haben sich geändert oder sind nicht mehr lesbar. Prüfe den Auftrag erneut.', 'Die Vorgaben haben sich geändert. Starte die Karte neu.',
+    'Für diesen Lauf gibt es kein gespeichertes Codex-Gespräch. Wähle das Gespräch selbst aus.', 'Diese Karte wartet bereits auf einen freien Platz. Prüfe den Start in der Karte.',
+    'Der Agent hat keinen Zugriff auf Roblox Studio. Prüfe die Agentenwahl oder schalte Studio für diese Karte aus.',
+    'Das Spiel oder die Studio-Freigabe hat sich geändert. Prüfe das Ziel auf der Karte vor dem Start.',
+    'Die Skriptfreigabe oder der Arbeitsordner hat sich geändert. Prüfe die Git-Vorgaben des Projekts.', 'Die Bilder dieser Aufgabe haben sich geändert. Prüfe den Auftrag erneut.',
+    'Für die gewählten Dateien ist eine eigene Arbeitskopie nötig. Starte die Karte in einem eigenen Ordner.', 'Dieses Modell oder diese Stufe geht hier nicht.',
+    'Das Claude-Code-Profil darf das Gespräch der Karte nicht vorgeben. Entferne „--resume“ unter „Agenten“.',
+    'Lege zwei getrennte Abläufe an. Prüfe zuerst „Menü“ und übernimm das Ergebnis ins Projekt. Erst dann kann „Speichern“ mit eigener Prüfung darauf aufbauen.',
+    'Der Projektstil hat sich geändert. Prüfe den Auftrag und starte einen neuen Lauf.', 'Der Platz für die Verknüpfung ist belegt. Prüfe den Eintrag im Kartenordner und verschiebe ihn vor dem nächsten Versuch.',
+    '„node_modules“ enthält ein eigenes Git-Repository. Der Arbeitsordner ist noch nicht fertig. Prüfe die Auswahl in den Git-Vorgaben des Projekts und starte die Karte dann noch einmal.',
+    // Here the German interface was the one with a sentence in another language.
+    'Resolve the open question on this card before automatic integration.', 'A linked project source is unavailable. Review the card context before automatic integration.',
+    'A related project source changed during this run. Check the current interface before automatic integration.',
+  ];
+  expect([...new Set([...reasons, ...examples])].filter(reason => new Set(languages.map(language => book.message(language, reason))).size < languages.length)).toEqual([]);
+  expect(coreFailure('de', 'Resolve the open question on this card before automatic integration.')).toBe('Kläre zuerst die offene Rückfrage an dieser Karte. Erst danach ist die automatische Übernahme möglich.');
+});
+
 it('translates the known parts of a joined message', () => {
   expect(book.message('de', 'The card is archived. · fatal: bad object HEAD')).toBe('Die Karte ist archiviert. · fatal: bad object HEAD');
 });
