@@ -57,6 +57,8 @@ it('uses the clock of the person and names a date only when it is not today or n
   expect(changeText('de', { ...change, event: tomorrow }).body).toBe('Verschoben: Review, 23. Dez., 05:00 Uhr statt heute, 11:00 Uhr');
   expect(changeText('de', { ...change, event: { ...tomorrow, startsAt: '2026-12-23T09:00:00.000Z' }, was: '2026-12-23T08:00:00.000Z' }).body)
     .toBe('Verschoben: Review, 23. Dez., 10:00 Uhr statt 09:00 Uhr');
+  expect(changeText('de', { ...change, event: { ...event, startsAt: '2027-12-23T10:00:00.000Z' }, was: '2026-12-23T10:00:00.000Z' }).body)
+    .toBe('Verschoben: Review, 23. Dez. 2027, 11:00 Uhr statt 23. Dez. 2026, 11:00 Uhr');
   process.env.TZ = 'America/New_York';
   // The same instants are still the evening before in New York.
   expect(changeText('de', { ...change, event: tomorrow }).body).toBe('Verschoben: Review, heute, 23:00 Uhr statt 05:00 Uhr');

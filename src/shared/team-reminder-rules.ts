@@ -22,8 +22,10 @@ export interface TeamReminderState {
   activatedAt: string;
   dismissed: string[];
   snoozed: Record<string, string>;
-  /** Events that the person saw or saved here, as they were at that moment. */
+  /** Events that the person settled or saved here, as they were at that moment. */
   heard: KnownTeamEvent[];
+  /** Events as they stood in the open bell. A change stays in the list after that, but it is no news any more. */
+  read: KnownTeamEvent[];
   known: KnownTeamEvent[];
 }
 /** The fields that decide whether a reminder is due. Titles and agendas are not needed. */
@@ -170,6 +172,9 @@ export function teamEventChanges(events: TeamCalendarEvent[], scope: TeamReminde
       changes.some(({ event }) => event.id === id)),
     changes };
 }
+
+/** Names one promised reminder. Postponing asks for exactly one more. */
+export const teamReminderDelivery = (key: string, snoozedUntil?: string): string => snoozedUntil ? key + '#' + snoozedUntil : key;
 
 /** Evaluate only a freshly authorized event list. No source text is stored in reminder state. */
 export function dueTeamReminders<Event extends TeamReminderEvent>(events: Event[], scope: TeamReminderScope,

@@ -8,7 +8,7 @@ import { notificationCopy } from './notification-language';
 import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarSnapshot } from '../../shared/team-calendar';
 import { calendarMonthDays, localDateKey } from '../calendar-model';
 import { teamCardCompletions, teamCardPlans, type TeamCalendarCard } from '../team-calendar-progress';
-import { hearTeamEvent } from '../team-calendar-reminders';
+import { hearTeamEvent, readTeamReminderPreferences, settleTeamEvent } from '../team-calendar-reminders';
 import type { MeetingProposal } from '../meeting-proposal';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import { memberColor } from '../../shared/team-member-color';
@@ -180,13 +180,19 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
   // A user can edit the open form while the linked source is being checked.
   const openConfirmedEvent = useEffectEvent((target: TeamCalendarEvent) => {
     if (busy) return;
-    if (editing?.id === target.id && editing.revision === target.revision && hasEdits()) { reveal(); return; }
-    if (!mayLeave()) return;
-    const start = new Date(target.startsAt);
-    setMonth(new Date(start.getFullYear(), start.getMonth(), 1));
-    setSelectedDay(eventDay(target));
-    resetEditor(target); reveal();
-    setNotice('opened'); setError('');
+    if (editing?.id !== target.id || editing.revision !== target.revision || !hasEdits()) {
+      if (!mayLeave()) return;
+      const start = new Date(target.startsAt);
+      setMonth(new Date(start.getFullYear(), start.getMonth(), 1));
+      setSelectedDay(eventDay(target));
+      resetEditor(target);
+      setNotice('opened'); setError('');
+    }
+    reveal();
+    // Not earlier: whoever stays with an unsaved draft still needs the notice that led here.
+    settleTeamEvent(window.localStorage, { workspaceId, projectId, memberId: currentMemberId }, target,
+      readTeamReminderPreferences(window.localStorage));
+    window.dispatchEvent(new Event('branchloom:calendar-reminders-changed'));
   });
   useEffect(() => {
     if (!focusEvent || busy) return;

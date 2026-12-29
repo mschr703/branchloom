@@ -1,6 +1,6 @@
 import type { TeamCalendarEvent } from '../shared/team-calendar';
 import { DEFAULT_TEAM_REMINDER_PREFERENCES, MAX_SAVED_REMINDERS, canonicalInstant, checkedTeamReminderScope,
-  cleanKnownTeamEvents, cleanTeamReminderMarks, cleanTeamReminderPreferences, hearEvent, teamEventChanges,
+  cleanKnownTeamEvents, cleanTeamReminderMarks, cleanTeamReminderPreferences, dueTeamReminders, hearEvent, teamEventChanges,
   validTeamReminderKey, type KnownTeamEvent, type TeamEventChange, type TeamReminderPreferences, type TeamReminderScope,
   type TeamReminderState } from '../shared/team-reminder-rules';
 
@@ -33,7 +33,8 @@ export function saveTeamReminderPreferences(storage: Pick<Storage, 'setItem'> | 
 function cleanState(value: unknown, now: Date): TeamReminderState {
   const saved = value && typeof value === 'object' ? value as Record<string, unknown> : {};
   return { activatedAt: canonicalInstant(saved.activatedAt) && new Date(saved.activatedAt) <= now
-    ? saved.activatedAt : now.toISOString(), ...cleanTeamReminderMarks(saved), known: cleanKnownTeamEvents(saved.known) };
+    ? saved.activatedAt : now.toISOString(), ...cleanTeamReminderMarks(saved),
+    read: cleanKnownTeamEvents(saved.read).slice(-MAX_SAVED_REMINDERS), known: cleanKnownTeamEvents(saved.known) };
 }
 
 /** A first authorized read establishes a baseline so old meetings do not create new badges. */
@@ -54,12 +55,13 @@ export function allTeamReminderMarks(storage: Pick<Storage, 'getItem' | 'key' | 
   for (let index = 0; index < (storage?.length ?? 0); index++) {
     const key = storage!.key(index);
     if (!key?.startsWith(STATE_PREFIX)) continue;
-    let saved: unknown;
+    let saved: { read?: unknown } | null;
     try { saved = JSON.parse(storage!.getItem(key) ?? 'null'); } catch { continue; }
     const { dismissed, snoozed, heard } = cleanTeamReminderMarks(saved);
     marks.dismissed.push(...dismissed);
     Object.assign(marks.snoozed, snoozed);
-    marks.heard.push(...heard);
+    // Windows does not have to tell what stood in the open bell.
+    marks.heard.push(...heard, ...cleanKnownTeamEvents(saved?.read));
   }
   return marks;
 }
@@ -81,21 +83,45 @@ export function dismissTeamReminder(storage: Pick<Storage, 'setItem'> | null, sc
   return next;
 }
 
-/** Moves and cancellations that the person has not heard of in this window. The first read only sets the baseline. */
-export function newTeamEventChanges(storage: Pick<Storage, 'setItem'> | null, scope: TeamReminderScope,
-  state: TeamReminderState, events: TeamCalendarEvent[], now: Date): TeamEventChange[] {
+/** Moves and cancellations that the person has not settled in this window. The first read only sets the baseline.
+ * `shown` is what they had on the screen in Windows. Like in the open bell, that ends the news, but not the entry. */
+export function newTeamEventChanges(storage: Pick<Storage, 'setItem'> | null, scope: TeamReminderScope, state: TeamReminderState,
+  events: TeamCalendarEvent[], now: Date, shown: KnownTeamEvent[] = []): Array<TeamEventChange & { seen?: true }> {
   const { known, changes } = teamEventChanges(events, scope, state.known, state.heard, now);
   try { storage?.setItem(storageKey(scope), JSON.stringify({ ...state, known })); } catch { /* The next read compares again. */ }
-  return changes;
+  const last = shown.reduce(hearEvent, state.read), seen = ({ event }: TeamEventChange) => last.some(({ id }) => id === event.id);
+  // Whoever saw a move also has to hear that the event moved back.
+  const news = teamEventChanges(events, scope, last, state.heard, now).changes.filter(seen);
+  return [...news, ...changes.filter(({ event }) => !news.some((change) => change.event.id === event.id))
+    .map((change) => seen(change) ? { ...change, seen: true as const } : change)];
 }
 
-/** The person saw this event in the bell or saved it here. Neither the bell nor Windows tells them again. */
-export function hearTeamEvent(storage: Pick<Storage, 'getItem' | 'setItem'> | null, scope: TeamReminderScope,
-  event: KnownTeamEvent): void {
+function mark(storage: Pick<Storage, 'getItem' | 'setItem'> | null, scope: TeamReminderScope, event: KnownTeamEvent,
+  list: 'heard' | 'read'): void {
   try {
     const state = loadTeamReminderState(storage, scope);
-    storage?.setItem(storageKey(scope), JSON.stringify({ ...state, heard: hearEvent(state.heard, event) }));
+    storage?.setItem(storageKey(scope), JSON.stringify({ ...state, [list]: hearEvent(state[list], event) }));
   } catch { /* The notice can appear once more. */ }
+}
+
+/** The person settled this event in the bell or saved it here. Neither the bell nor Windows tells them again. */
+export const hearTeamEvent = (storage: Pick<Storage, 'getItem' | 'setItem'> | null, scope: TeamReminderScope,
+  event: KnownTeamEvent): void => mark(storage, scope, event, 'heard');
+
+/** The change of this event stood in the open bell. */
+export const readTeamEvent = (storage: Pick<Storage, 'getItem' | 'setItem'> | null, scope: TeamReminderScope,
+  event: KnownTeamEvent): void => mark(storage, scope, event, 'read');
+
+/** The person came from the bell or from Windows and has this event open now. What was new or due about it is settled. */
+export function settleTeamEvent(storage: Pick<Storage, 'getItem' | 'setItem'> | null, scope: TeamReminderScope,
+  event: TeamCalendarEvent, preferences: TeamReminderPreferences, now = new Date()): void {
+  hearTeamEvent(storage, scope, event);
+  // After the end of a review with a card, the same reminder leads to the decision.
+  if (event.kind === 'review' && event.cardId) return;
+  try {
+    const state = loadTeamReminderState(storage, scope, now);
+    for (const { key } of dueTeamReminders([event], scope, preferences, state, now)) dismissTeamReminder(storage, scope, state, key);
+  } catch { /* The reminder can appear once more. */ }
 }
 
 export function snoozeTeamReminder(storage: Pick<Storage, 'setItem'> | null, scope: TeamReminderScope,

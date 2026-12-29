@@ -75,20 +75,22 @@ function create(connections: TeamConnectionStore, remote: TeamRemoteClient, data
     app.setAppUserModelId(identity.id);
     app.setToastActivatorCLSID(identity.activator);
   }
+  const quiet = process.platform === 'win32' ? new WindowsQuietMode({ systemRoot: process.env.SystemRoot ?? 'C:\\Windows' }) : null;
   const reminders = new BackgroundReminders({
     file: join(app.getPath('userData'), 'background-reminders.json'), schedule: task, deliver,
     accounts: () => connections.list(), read: reminderReader(connections, remote, database),
     // 'unknown' counts as locked. A title must never reach a lock screen by mistake.
     locked: () => !['active', 'idle'].includes(powerMonitor.getSystemIdleState(60)),
+    // Somebody used this device within the last minute, and Do Not Disturb did not keep the notification off the screen.
+    seen: async () => powerMonitor.getSystemIdleState(60) === 'active' && await quiet?.ask() === false,
   });
-  return { reminders, task };
+  return { reminders, task, quiet };
 }
 
 /** `ownProfile` is false for smoke tests, test profiles and separate team builds. They must not touch the task of the installed app. */
 export function createReminderDesktop(connections: TeamConnectionStore, remote: TeamRemoteClient, database: Database.Database,
   ownProfile: boolean, show: (target: TeamReminderTarget) => boolean): ReminderDesktop {
-  const { reminders, task } = create(connections, remote, () => database, ownProfile);
-  const quiet = process.platform === 'win32' ? new WindowsQuietMode({ systemRoot: process.env.SystemRoot ?? 'C:\\Windows' }) : null;
+  const { reminders, task, quiet } = create(connections, remote, () => database, ownProfile);
   const desktop = new ReminderDesktop(reminders, async () => { await task?.startNow(); }, show, () => {
     // Also receives the click that started Branchloom, and clicks on notifications from an earlier check.
     if (process.platform === 'win32') Notification.handleActivation((details) => {

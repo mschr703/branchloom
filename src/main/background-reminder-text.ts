@@ -74,14 +74,15 @@ export interface ReminderFacts {
 
 const clock = (language: ReminderLanguage) => ({
   time: (value: Date) => value.toLocaleTimeString(locales[language], { hour: '2-digit', minute: '2-digit' }),
-  date: (value: Date) => value.toLocaleDateString(locales[language], { day: 'numeric', month: 'short' }),
+  date: (value: Date, year = false) => value.toLocaleDateString(locales[language], { day: 'numeric', month: 'short', ...(year && { year: 'numeric' }) }),
 });
 
 /** Only a current, authorized read leads to this text. A locked screen shows no title. */
 export function changeText(language: ReminderLanguage, { event, was, now, locked }: TeamEventChange & { now: Date; locked: boolean }):
   { title: string; body: string } {
   const text = copy[language], { time, date } = clock(language), before = new Date(was), start = new Date(event.startsAt);
-  const at = (value: Date) => text.moment(value.toDateString() === now.toDateString() ? text.day : date(value), time(value));
+  const year = before.getFullYear() !== start.getFullYear();
+  const at = (value: Date) => text.moment(value.toDateString() === now.toDateString() ? text.day : date(value, year), time(value));
   const kind = locked ? text.event : text[event.kind];
   const change = event.cancelledAt ? text.cancelled(kind, at(before)) : text.moved(kind, at(start),
     before.toDateString() === start.toDateString() ? text.moment(null, time(before)) : at(before));

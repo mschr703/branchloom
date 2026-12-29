@@ -142,13 +142,13 @@ it.each(['moved', 'cancelled'] as const)('has no news in the bell for the person
   const changed = { ...invited, revision: 2, ...(how === 'moved' ? { startsAt: hours(26), endsAt: hours(27) } : { cancelledAt: hours(0) }) };
   const scope = { workspaceId, projectId, memberId }, storage = window.localStorage, told = vi.fn();
   const news = (events: TeamCalendarEvent[]) => newTeamEventChanges(storage, scope, loadTeamReminderState(storage, scope), events, new Date());
-  window.addEventListener('branchloom:calendar-reminders-changed', told, { once: true });
   const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [invited] });
   saveTeamCalendarEvent.mockResolvedValue({ event: changed, repeated: false });
   expect(news([invited])).toEqual([]);
   await act(async () => { root!.render(<TeamCalendarView {...calendarProps} currentMemberId={memberId}
     canManage members={[]} cards={[]} onOpenCard={() => undefined}
     focusEvent={{ id: invited.id, startsAt: invited.startsAt, token: 4 }} />); });
+  window.addEventListener('branchloom:calendar-reminders-changed', told, { once: true });
   const press = (text: string) => act(async () => { [...mount!.querySelectorAll('button')].find((item) => item.textContent === text)!.click(); });
   if (how === 'moved') await press('Änderungen speichern');
   else { await press('Absagen'); await press('Absage bestätigen'); }
