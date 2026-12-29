@@ -52,6 +52,13 @@
 .itp-dialog .itp-row strong { margin-right: auto; }
 .itp-dialog fieldset { border: 0; padding: 0; }
 .itp-main { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+/* A fieldset's anonymous content box can paint under the buttons when shrunk. */
+.itp-fields { display: contents; }
+.itp-fields[data-initial] { display: block; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.itp-fields[data-initial] .itp-talk textarea { height: clamp(100px, 14dvh, 156px); scroll-margin-block: 28px 8px; }
+.itp-dialog > .itp-first-actions[hidden] { display: none; }
+.itp-first-actions > :first-child { flex: 1 1 210px; }
+.itp-first-actions > :first-child .text-button { padding-inline: 0; }
 .itp-dialog[data-expanded] .itp-main { flex: 1; grid-template-columns: minmax(240px, 1fr) minmax(260px, 1.3fr) minmax(260px, 1fr); }
 .itp-main > * { padding: 20px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
 .itp-main > * + * { border-left: 1px solid var(--border); }
@@ -100,9 +107,14 @@
 }
 @media (max-width: 560px) {
   .itp-dialog > :is(header,footer) { padding: 12px 16px; }
+  .itp-fields[data-initial] .itp-talk textarea { field-sizing: content; height: auto; min-height: 104px; max-height: 40dvh; }
   .itp-dialog > footer label { width: 100%; }
   .itp-dialog > footer select { flex: 1; }
   .itp-dialog > footer button { width: 100%; }
+  .itp-dialog > .itp-first-actions button { width: auto; }
+  .itp-first-actions .itp-row { width: 100%; }
+  .itp-first-actions .itp-row .primary-button { flex: 3; }
+  .itp-first-actions .itp-row .text-button { flex: 2; }
   .itp-dialog .icon-button { min-width: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {

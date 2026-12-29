@@ -4,7 +4,9 @@ Das Startpaket schlägt Regeln für die Agenten, Einstellungen und passende [Ski
 
 ## Öffnen
 
-Beim ersten Start kannst du dein Ziel in einem Satz beschreiben. Wähle **Lokal starten**, einen Projektordner und **Entwurf öffnen**. Im Ideenraum kannst du den Text noch ändern und das Profil des Teammanagers auswählen. Erst **Vorschlag anfordern** sendet deinen Auftrag. Wenn du bereits einen Ordner hast, kannst du auch **Vorhandenes Projekt öffnen** wählen.
+Beim ersten Start kannst du dein Ziel in einem Satz beschreiben. Wähle **Lokal starten**, einen Projektordner und **Entwurf öffnen**. Wenn du bereits einen Ordner hast, kannst du auch **Vorhandenes Projekt öffnen** wählen.
+
+Im Ideenraum kannst du den Text noch ändern. Wähle **Profil auswählen** und prüfe unten, welcher Teammanager deinen Text erhält. Erst **Vorschlag anfordern** sendet deinen Auftrag. Mit **Selbst planen** kannst du die Aufgaben auch ohne Modellaufruf eintragen.
 
 Für ein weiteres Projekt öffne die Projektauswahl und wähle **Neues Projekt planen**. Gib dein Ziel ein und wähle einen eigenen Ordner.
 

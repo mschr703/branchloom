@@ -150,7 +150,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
   const [agentId, choose] = useState(''), [remember, setRemember] = useState(false);
   const [editedTitle, setEditedTitle] = useState<string>();
   const [notice, inform] = useState<'stopped' | 'discarded'>();
-  const issueId = useId(), teamSizeId = useId();
+  const issueId = useId(), teamSizeId = useId(), requestInfoId = useId();
   const [repair, setRepair] = useState<TaskFieldIssue | 'message'>();
   const [region, show] = useState<'list' | 'talk' | 'edit'>('list');
   const [pending, setPending] = useState<'read' | 'draft' | 'stopping' | 'apply' | 'transferring' | undefined>('read'), [error, fail] = useState('');
@@ -651,6 +651,20 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     }
     finally { locked.current = false; setPending(undefined); }
   }
+  const actions = !bound && data?.canPlan && <>
+    <div id={requestInfoId}>
+      {agent ? <p className="itp-address" role="status">{t('recipient')} · <bdi>{withProgram(agent.name, agent.kind, language)}</bdi></p>
+        : !plan && !!data.agents.length && <button type="button" className="text-button" disabled={busy || !!approval}
+            onClick={() => dialog.current?.querySelector<HTMLSelectElement>('.itp-recipient select')?.focus()}>{p('select')}</button>}
+      <small>{t(plan ? 'scope' : 'firstScope')}</small>
+    </div>
+    <div className="itp-row">
+      <button type="button" className={plan ? 'secondary-button' : 'primary-button'} aria-describedby={requestInfoId}
+        disabled={busy || !!approval || !canSend} onClick={() => void ask()}>{plan ? t('revise') : t('send')}</button>
+      {!plan && <button type="button" className="text-button" disabled={busy || !!approval}
+        onClick={() => update({ plan: { concept: '', question: '', tasks: [] } })}>{t('manual')}</button>}
+    </div>
+  </>;
   return <dialog ref={dialog} className="itp-dialog" aria-labelledby="itp-heading" data-expanded={!!plan && !bound && !transfer && !compare || undefined}
     onKeyDown={event => event.stopPropagation()} onCancel={event => { event.preventDefault(); if (!busy) close(); }}>
     <header>
@@ -714,6 +728,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
         {(['list', 'talk', 'edit'] as const).map(item => <button key={item} type="button" className="text-button"
           aria-pressed={region === item} disabled={item === 'edit' && !nodes.length} onClick={() => show(item)}>{t(item)}</button>)}
       </div>}
+      <div className="itp-fields" data-initial={!plan && !bound || undefined}>
       <fieldset className="itp-main" disabled={busy || !!approval} data-region={plan && !bound ? region : 'talk'}>
         <section className="itp-talk">
           {!!changed.length && <div className="itp-missing">
@@ -760,6 +775,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
           </select></label>
           <small>{t(depth === 'quick' ? 'firstOnly' : depth === 'balanced' ? 'outline' : 'detail')}</small>
           <label>{t('source')}<textarea readOnly={bound} value={draft.source} rows={plan ? 6 : 8} maxLength={TASK_SOURCE_LIMIT}
+            onFocus={event => { if (!plan && !bound) event.currentTarget.scrollIntoView?.({ block: 'nearest' }); }}
             onChange={event => update({ source: event.target.value })} /></label>
           {(long || combined.length > TASK_SOURCE_LIMIT) && <small role="alert">{t('tooMuch')}</small>}
           {plan?.stage && <strong>{plan.stage}</strong>}
@@ -784,15 +800,8 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
           </div>}
           {plan && !bound && <label>{t('change')}<textarea className="itp-change" value={draft.message} rows={3} maxLength={TASK_MESSAGE_LIMIT}
             onChange={event => update({ message: event.target.value })} /></label>}
-          {bound ? null : data.canPlan ? <>
-            <small>{t('scope')}</small>
-            {agent && <p className="itp-address" role="status">{t('recipient')} · <bdi>{withProgram(agent.name, agent.kind, language)}</bdi></p>}
-            <div className="itp-row">
-              <button type="button" className={plan ? 'secondary-button' : 'primary-button'} disabled={!canSend} onClick={() => void ask()}>
-                {plan ? t('revise') : t('send')}</button>
-              {!plan && <button type="button" className="text-button" onClick={() => update({ plan: { concept: '', question: '', tasks: [] } })}>{t('manual')}</button>}
-            </div>
-          </> : <p>{p(!data.ideaColumns?.length ? 'noTarget' : 'unavailable')}</p>}
+          {plan && actions}
+          {!bound && !data.canPlan && <p>{p(!data.ideaColumns?.length ? 'noTarget' : 'unavailable')}</p>}
           {scope.team && <small>{t('team')}</small>}
         </section>
         {plan && !bound && <IdeaTaskGraph nodes={nodes} external={external} focus={draft.focus} issue={issue} issueId={issueId}
@@ -800,7 +809,9 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
           change={(tasks, edited) => { if (edited) setEditedTitle(edited); update({ plan: { ...plan, tasks },
             ancestors: draft.ancestors?.filter(item => tasks.some(task => task.key === item.child)) }); if (!tasks.length) show('list'); }} />}
       </fieldset>
+      </div>
       {approval && !busy && !error && <p role="status">{incomplete}</p>}
+      {!plan && actions && <footer className="itp-first-actions" hidden={asking}>{actions}</footer>}
       {asking ? <footer><span role="status">{t(pending === 'stopping' ? 'stopping' : 'asking')}</span>
         <button type="button" className="secondary-button itp-stop" disabled={pending === 'stopping'} onClick={() => void stop()}>{t('stop')}</button></footer> :
         plan && !bound && <footer>

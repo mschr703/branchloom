@@ -71,6 +71,33 @@ async function fixture(team: boolean, configured: boolean, recover: (request: Ta
   return { ...api, open, onApplied, onOpenCard, confirm, scope, inventory, render };
 }
 
+it.each([false, true])('keeps the first decision and the model recipient outside the scrolling fields (team %s)', async team => {
+  const f = await fixture(team, false);
+  const footer = document.querySelector('.itp-dialog > footer');
+  const start = button('Vorschlag anfordern');
+  expect(footer).not.toBeNull();
+  expect(footer).toBe(start.closest('footer'));
+  const source = document.querySelector<HTMLTextAreaElement>('.itp-dialog > .itp-fields[data-initial] > fieldset .itp-talk textarea')!;
+  source.scrollIntoView = vi.fn();
+  await act(async () => source.focus());
+  expect(source.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+  expect(button('Selbst planen').closest('footer')).toBe(footer);
+  expect(start.disabled).toBe(true);
+  await click('Profil auswählen');
+  expect(document.activeElement).toBe(document.querySelector('.itp-recipient select'));
+  await type('.itp-recipient select', 'manager');
+  const recipient = document.getElementById(start.getAttribute('aria-describedby')!);
+  expect(recipient?.textContent).toContain('Teammanager · Lou · Codex');
+  expect(recipient?.textContent).toContain('Ein Modellaufruf mit deinem Text');
+  expect(start.disabled).toBe(false);
+  await click('Selbst planen');
+  expect(document.querySelector('.itp-first-actions')).toBeNull();
+  expect(document.querySelector('.itp-talk')?.textContent).toContain('Bei Änderungen');
+  expect(button('Entwurf ändern').closest('.itp-talk')).not.toBeNull();
+  expect(f.projectPlanning).toHaveBeenCalledTimes(1);
+  expect(f.starterCards).not.toHaveBeenCalled();
+});
+
 it.each([false, true])('checks program paths locally without running the manager or losing a draft (team %s)', async team => {
   const f = await fixture(team, true);
   await click('Schließen');
@@ -108,6 +135,8 @@ it.each(['confirmed', 'retry', 'late'] as const)('waits for the manager to stop,
   await type('.itp-talk textarea', 'Bitte bewahren');
   await click('Vorschlag anfordern');
   expect(document.activeElement).toBe(button('Anfrage stoppen'));
+  expect(button('Vorschlag anfordern').closest('[hidden]')).not.toBeNull();
+  expect(button('Selbst planen').matches(':disabled')).toBe(true);
   expect(document.querySelector('.itp-dialog header')?.textContent).not.toContain('Noch nichts gestartet');
   const call = f.projectPlanning.mock.calls.at(-1)![0];
   if (call.action !== 'draftTasks') throw Error();

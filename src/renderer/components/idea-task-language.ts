@@ -122,6 +122,8 @@ const labels = {
     'Abandonner ce brouillon et recommencer avec les sources à jour ?',
     '放弃此草稿并使用最新资料重新开始？', 'Удалить черновик и начать заново с актуальными источниками?'),
   send: line('Vorschlag anfordern', 'Request proposal', 'Demander une proposition', '请求建议', 'Запросить план'),
+  firstScope: line('Ein Modellaufruf mit deinem Text.', 'One model call with your text.', 'Un appel au modèle avec votre texte.',
+    '使用您的文本调用一次模型。', 'Один вызов модели с вашим текстом.'),
   scope: line('Ein Modellaufruf mit dem angezeigten Text. Bei Änderungen gehen auch der Entwurf und deine Nachricht mit.',
     'One model call with the text shown. Revisions also include the draft and your message.',
     'Un appel au modèle avec le texte affiché. Pour une révision, le brouillon et le message sont inclus.',
