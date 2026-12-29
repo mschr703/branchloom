@@ -50,10 +50,46 @@ function lastingParts(store: StudioStore, cardId: string, drafts: readonly Start
     ...drafts.filter(part => lasting.includes(part.id) && part.text)];
 }
 
+// Only these two sources belong to the conversation. Pictures and material
+// from Create have a separate, single-run approval and are never inherited.
+type FileReads = Partial<Record<'skills' | 'blocks', string>>;
+const lastingFile = (id: StartPartId): id is keyof FileReads => id === 'skills' || id === 'blocks';
+
+function recordedReads(parts: readonly StartPartInfo[], left: readonly StartPartLeft[]): FileReads {
+  const reads: FileReads = {};
+  for (const { id, version } of parts) {
+    if (lastingFile(id) && version && !left.some(item => item.id === id)) reads[id] = version;
+  }
+  return reads;
+}
+
+/** Carry a read grant across a message-only turn only if the previous
+ * delivery, the current selection and the same conversation all agree. */
+export function conversationFileParts(store: StudioStore, cardId: string, agentId: string, thread: string,
+  current: { parts: readonly StartPartInfo[]; left: readonly StartPartLeft[] },
+  parts: readonly StartPartInfo[], left: readonly StartPartLeft[]): readonly StartPartInfo[] {
+  const candidates = current.parts.filter(({ id, version }) => lastingFile(id) && version &&
+    !parts.some(item => item.id === id) && !left.some(item => item.id === id) &&
+    !current.left.some(item => item.id === id));
+  if (!candidates.length) return parts;
+  const prior = store.db.prepare(`SELECT s.agent_id AS agentId, p.parts_json AS parts, p.left_json AS omitted, p.told_json AS told
+    FROM session_start_packages p JOIN sessions s ON s.id = p.session_id
+    WHERE s.card_id = ? AND s.codex_thread_id = ? ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1`)
+    .get(cardId, thread) as { agentId: string; parts: string; omitted: string; told: string | null } | undefined;
+  if (!prior || prior.agentId !== agentId) return parts;
+  // Older receipts can prove a full delivery, never an omitted item or
+  // a previous delta. The general told stamps include unselected drafts.
+  const reads: FileReads = (prior.told ? JSON.parse(prior.told)?.fileReads : undefined) ??
+    recordedReads(JSON.parse(prior.parts), JSON.parse(prior.omitted));
+  return [...parts, ...candidates.filter(({ id, version }) => lastingFile(id) && reads[id] === version)];
+}
+
 /** Fingerprints of what an agent was told with this start. Never the text, it can hold private words of the card. */
-export function recordTold(store: StudioStore, sessionId: string, cardId: string, drafts: readonly StartPart[]): void {
+export function recordTold(store: StudioStore, sessionId: string, cardId: string, drafts: readonly StartPart[],
+  readable: readonly StartPartInfo[], left: readonly StartPartLeft[]): void {
+  const told = Object.fromEntries(lastingParts(store, cardId, drafts).map(part => [part.id, print(part.text)]));
   store.db.prepare('UPDATE session_start_packages SET told_json = ? WHERE session_id = ?')
-    .run(JSON.stringify(Object.fromEntries(lastingParts(store, cardId, drafts).map(part => [part.id, print(part.text)]))), sessionId);
+    .run(JSON.stringify({ ...told, fileReads: recordedReads(readable, left) }), sessionId);
 }
 
 /**

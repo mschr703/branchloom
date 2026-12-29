@@ -44,7 +44,7 @@ import { claudeCommands, commandAgent, COMMANDS_NOTE, lacksCommands, SHARED_COMM
 import { checkStudioTarget, studioNote, studioPlace, studioReport, usesStudio } from './roblox-studio';
 import { NO_STUDIO_ACCESS, studioCodexArgs, studioCodexProfile, type RobloxStudioBridge } from './roblox-studio-bridge';
 import type { CodexUsageLimit } from './codex-usage-limit';
-import { assertConversationRules, conversationMessage, recordTold } from './claude-conversation';
+import { assertConversationRules, conversationFileParts, conversationMessage, recordTold } from './claude-conversation';
 import { noteClaudeRun } from './setup-hints';
 import { ClaudeJsonlOutput, claudeStreamArgs, keepsClaudeConversation, streamsClaude } from './claude-jsonl';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
@@ -66,7 +66,7 @@ import { approvedDesignContext } from './design-guide';
 import { styleContext } from './project-style';
 import type { DesignProofCollector } from './design-proofs';
 import { predecessorCode } from './predecessor-code';
-import { cardStartParts, composeStart, includedFileArgs, openFindings, projectRulePart, type StartPart, type StartRequest } from './start-package';
+import { assertSkillAccess, cardStartParts, composeStart, includedFileArgs, openFindings, projectRulePart, type StartPart, type StartRequest } from './start-package';
 import { assertCardComponentChoiceResume, cardComponentChoiceContext, recordSessionComponentChoices } from './card-component-choice';
 import { assertCardApiContractResume, cardApiContractContext, recordSessionApiContract } from './api-contract';
 import { assertCardWireframeReady } from './card-wireframe-gate';
@@ -489,6 +489,7 @@ export class SessionRunner {
     const { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands, filesOnly, studio } = start;
     const references = memory?.receipt.filter(source => source.kind === 'reference').map(source => source.id) ?? [];
     const assertCurrent = () => {
+      assertSkillAccess(readable, start.fileSources.find(source => source?.part?.id === 'skills'));
       if (parts.some(part => part.id === 'pictures')) start.pictures?.assertCurrent?.();
       if (!start.text) return;
       if (references.length && input.memory) resolveCardMemory(this.store,
@@ -505,6 +506,8 @@ export class SessionRunner {
     if (known && !input.conversation!.message) assertConversationRules(this.store, card.id, { threadId: known }, start.drafts);
     const { characters, parts, left, surplus } = goesOn ? { characters: 0, parts: [], left: [], surplus: 0 } : written ?? start;
     refuseSurplus(surplus);
+    const readable = agent.kind === 'claude' && known && (goesOn || written)
+      ? conversationFileParts(this.store, card.id, agent.id, known, start, parts, left) : parts;
     const reports = goesOn ? [] : written?.reports ?? start.reports;
     if (input.handoffSource && parts.some(part => part.id === 'handoff')) reports.push(input.handoffSource);
     const prompt = goesOn ? CONTINUE_MESSAGE : written?.text ?? (known ? CHANGED_TASK + start.text : start.text);
@@ -567,7 +570,7 @@ export class SessionRunner {
       const codexAccess = input.mode === 'one-shot' && agent.kind === 'codex'
         ? projectCodexWorkflowAccess(this.store, project.id).mode : 'workspace';
       args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow,
-        ...includedFileArgs(parts, ...start.fileSources),
+        ...includedFileArgs(readable, ...start.fileSources),
         ...(studio && agent.kind === 'codex' ? studioCodexArgs(studioEnv) : []),
         ...(teamEnv.BRANCHLOOM_TEAM_URL && agent.kind === 'codex' ? teamCodexArgs(teamEnv) : []),
         ...(onlyReads && !finalFile
@@ -662,7 +665,7 @@ export class SessionRunner {
         profileArgumentCount: agent.args.length, sources, ...(memory ? { memory: memory.receipt } : {}), promptDelivery, git: runGit });
       if (prompt && !goesOn) {
         recordSessionStartPackage(this.store, row.id, { characters, parts, left });
-        if (conversation) recordTold(this.store, row.id, card.id, start.drafts);
+        if (conversation) recordTold(this.store, row.id, card.id, start.drafts, readable, left);
       }
       if (withoutHelpers) rememberReader(this.store, row.id);
       else if (prompt && start.points && !left.some(part => part.id === 'tools')) rememberAsked(this.store, row.id, start.points, goesOn || !written && !input.earlier);

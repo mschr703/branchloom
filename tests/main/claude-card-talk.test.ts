@@ -96,7 +96,7 @@ function board(agentChange: Partial<AgentPreset> = {}) {
     get store() { return store; }, get runner() { return runner; },
     starts: () => readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line) as { args: string[]; prompt: string; resumed: string | null; cwd: string }),
     /** The button on the card. */
-    start: async (more: { prompt?: string; model?: string; effort?: ColumnEffort } = {}) =>
+    start: async (more: { prompt?: string; model?: string; effort?: ColumnEffort; leaveOut?: 'skills'[] } = {}) =>
       ended(runner.start({ cardId: card.id, agentId: agent.id, mode: 'one-shot', useWorktree: true, directCardStart: true, ...more }).id),
     write: async (text: string) => ended(sendCardMessage(store, runner, input(view(), text)).sessionId!),
     restart: () => {
@@ -230,6 +230,60 @@ describe('writing on a card after Claude Code has worked on it', () => {
     expect(third!.prompt).toBe('New message from the user on this card:\nGo on');
     expect([second!, third!, last!].map(({ args }) => reads(args))).toEqual([true, true, false]);
     expect(last!.prompt).toContain('No longer part of the task: skills.');
+  });
+
+  it('keeps a deselected guide out of chat and a silent continuation, even with matching draft stamps', async () => {
+    const f = board(), files = [{ path: 'SKILL.md', text: '---\nname: shapes\ndescription: Check silhouettes.\n---\n' }];
+    const digest = skillDigest(files.map(({ path, text }) => ({ path, bytes: Buffer.from(text) })));
+    saveSkillText(f.store.db, digest, files);
+    saveOwnSkills(f.store.db, { projectId: f.project.id }, [{ title: 'Shapes', repository: 'example/skills',
+      revision: 'a'.repeat(40), path: 'shapes', files: ['SKILL.md'], license: 'MIT', digest }]);
+    const first = await f.start({ leaveOut: ['skills'] });
+    await f.write('Go on');
+    f.restart();
+    await f.write('Check the labels');
+    await f.ended(f.runner.start({ cardId: f.card.id, agentId: f.agent.id, useWorktree: true, mode: 'one-shot',
+      conversation: { id: first.codexThreadId! } }).id);
+    const starts = f.starts();
+    expect(starts).toHaveLength(4);
+    for (const turn of starts) {
+      expect(turn.args.some(a => a.startsWith('--add-dir='))).toBe(false);
+      expect(turn.prompt).not.toContain('Check silhouettes');
+    }
+  });
+
+  it('carries only an unchanged delivered guide across restarts and never grants a replacement on a silent resume', async () => {
+    const f = board();
+    function select(name: string) {
+      const files = [{ path: 'SKILL.md', text: '---\nname: ' + name + '\ndescription: Check ' + name + '.\n---\n' }];
+      const digest = skillDigest(files.map(({ path, text }) => ({ path, bytes: Buffer.from(text) })));
+      saveSkillText(f.store.db, digest, files);
+      saveOwnSkills(f.store.db, { projectId: f.project.id }, [{ title: name, repository: 'example/skills',
+        revision: 'a'.repeat(40), path: name, files: ['SKILL.md'], license: 'MIT', digest }]);
+    }
+    select('labels');
+    const first = await f.start();
+    await f.write('Check the title');
+    f.restart();
+    await f.write('Look at the numbers');
+    const resume = () => f.ended(f.runner.start({ cardId: f.card.id, agentId: f.agent.id, useWorktree: true,
+      mode: 'one-shot', conversation: { id: first.codexThreadId! } }).id);
+    await resume();
+    select('shapes');
+    await resume();
+    const starts = f.starts();
+    expect(starts.map(turn => turn.args.some(a => a.startsWith('--add-dir=')))).toEqual([true, true, true, true, false]);
+    expect(starts.slice(1).every(turn => turn.resumed === first.codexThreadId)).toBe(true);
+    expect(starts[4]!.prompt).not.toContain('shapes');
+    await f.write('Check the shape');
+    const next = f.starts()[5]!;
+    expect(next.prompt).toContain('Check shapes.');
+    expect(next.args.some(a => a.startsWith('--add-dir='))).toBe(true);
+    saveOwnSkills(f.store.db, { projectId: f.project.id }, []);
+    await resume();
+    await f.write('Try again');
+    expect(f.starts()[7]!.prompt).toContain('No longer part of the task: skills.');
+    expect(f.starts().slice(6).every(turn => turn.args.every(a => !a.startsWith('--add-dir=')))).toBe(true);
   });
 
   it('starts every run with the rights that hold then, and says so when they are others', async () => {
