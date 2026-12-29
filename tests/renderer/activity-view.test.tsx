@@ -320,11 +320,21 @@ describe('activity data', () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { exportedName = this.download; });
     const button = (label: string) => [...mount.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(label))!;
     try {
-      await act(async () => { root.render(createElement(ActivityView, { snapshot, openSession: { id: 'failed', token: 1 }, onOpenCard: () => undefined, onOpenWorkflow: () => undefined })); });
+      const fromWorkflow = { id: 'failed', token: 1, fromWorkflowId: 'w' };
+      const transcript = (data: ProjectSnapshot) => createElement(ActivityView, {
+        snapshot: data, openSession: fromWorkflow, onOpenCard: () => undefined, onOpenWorkflow: () => undefined,
+      });
+      const back = () => mount.querySelector('.activity-transcript-dialog .return-to-workflow');
+      await act(async () => { root.render(transcript(snapshot)); });
+      expect(back()?.textContent).toContain('Zurück zum Workflow');
+      await act(async () => { root.render(transcript({ ...snapshot, workflows: [] })); });
+      expect(back()).toBeNull();
+      await act(async () => { root.render(transcript(snapshot)); });
       expect(sessionRawLog).not.toHaveBeenCalled();
       await act(async () => { button('Codex-Rohereignisse').click(); });
       expect(sessionRawLog).toHaveBeenCalledWith({ projectId: 'p', cardId: 'c1', sessionId: 'failed' });
       await act(async () => { root.render(createElement(ActivityView, { snapshot, openSession: { id: 'running', token: 2 }, onOpenCard: () => undefined, onOpenWorkflow: () => undefined })); });
+      expect(back()).toBeNull();
       await act(async () => { resolveOld({ projectId: 'p', cardId: 'c1', sessionId: 'failed', format: 'codex-jsonl', text: 'old private raw event', truncatedCharacters: 0 }); await oldRequest; });
       expect(mount.textContent).not.toContain('old private raw event');
       expect(sessionRawLog).toHaveBeenCalledTimes(1);

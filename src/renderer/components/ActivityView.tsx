@@ -2,9 +2,10 @@ import { useUiLanguage } from '../ui-language';
 import { languageLocale, type LanguagePreference } from '../language';
 import { activityFormats, activityLabel, activityText, countLabel, displayActivity, displayDuration, groupTitle } from './activity-language';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { cardDetailLabels } from './card-detail-language';
 import { AgentCaption } from './AgentCaption';
 import { AGENT_KIND_NAMES, AgentIdentity, agentRoleName } from './AgentIdentity';
-import { ArrowUpRight, BrainCircuit, Clock3, Download, GitBranch, Search, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, BrainCircuit, Clock3, Download, GitBranch, Search, X } from 'lucide-react';
 import type { ProjectSnapshot, Session, SessionRawLog } from '../../shared/types';
 import { activityGroups, activityItems, formatDuration, sessionDuration, sessionStatus,
   type ActivityItem, type ActivityKindFilter, type ActivityStatusFilter } from '../activity-data';
@@ -17,7 +18,7 @@ import '../activity.css';
 interface Props { snapshot: ProjectSnapshot;
   /** Both sections belong to one view, so an open run and its filters survive the change. */
   section?: 'activity' | 'usage'; onSection?: (section: 'activity' | 'usage') => void;
-  openSession?: { id: string; token: number } | null; onSessionClosed?: () => void; onOpenCard: (id: string) => void; onOpenWorkflow: (id: string) => void; onSaveSessionAsNote?: (session: Session) => Promise<void>;
+  openSession?: { id: string; token: number; fromWorkflowId?: string } | null; onSessionClosed?: () => void; onOpenCard: (id: string) => void; onOpenWorkflow: (id: string) => void; onSaveSessionAsNote?: (session: Session) => Promise<void>;
   /** The team this project is shared with. */
   workspaceId?: string; onOpenTeamRun?: OpenTeamRun }
 
@@ -164,6 +165,9 @@ export function ActivityView({ snapshot, section = 'activity', onSection, openSe
   const transcriptDialog = useRef<HTMLElement | null>(null);
   const transcriptOpener = useRef<HTMLElement | null>(null);
   const activitySearch = useRef<HTMLInputElement | null>(null);
+  const sourceWorkflow = !snapshot.team && openSession?.fromWorkflowId && openSession.id === selectedSessionId &&
+    snapshot.workflows.some(flow => flow.projectId === snapshot.project.id && flow.id === openSession.fromWorkflowId)
+    ? openSession.fromWorkflowId : undefined;
   const selectedInSnapshot = Boolean(selectedSessionId && snapshot.sessions.some((item) => item.id === selectedSessionId));
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(timer); }, []);
   useEffect(() => { setAgentFilter(null); setSelectedSessionId(null); setExternalSession(null); setTerminalSnapshot(null); transcriptOpener.current = null; }, [snapshot.project.id]);
@@ -372,7 +376,10 @@ export function ActivityView({ snapshot, section = 'activity', onSection, openSe
     </div>}
     {selectedSessionId ? <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeTranscript(); }}>
       <section ref={transcriptDialog} className="dialog wide activity-transcript-dialog" role="dialog" aria-modal="true" aria-labelledby="activity-transcript-title" tabIndex={-1} onKeyDown={keepFocusInTranscript}>
-        <div className="dialog-heading"><div><small>{t.agentRun}</small><h2 id="activity-transcript-title">{selectedSession ? snapshot.cards.find((card) => card.id === selectedSession.cardId)?.title ?? t.removedCard : t.agentHistory}</h2></div><button className="icon-button" type="button" autoFocus aria-label={t.closeHistory} onClick={closeTranscript}><X size={18} /></button></div>
+        <div className="dialog-heading"><div>
+          {sourceWorkflow ? <button type="button" className="text-button return-to-workflow" onClick={() => onOpenWorkflow(sourceWorkflow)}>
+            <ArrowLeft size={15} aria-hidden />{cardDetailLabels(language)('backToWorkflow')}</button> : <small>{t.agentRun}</small>}
+          <h2 id="activity-transcript-title">{selectedSession ? snapshot.cards.find((card) => card.id === selectedSession.cardId)?.title ?? t.removedCard : t.agentHistory}</h2></div><button className="icon-button" type="button" autoFocus aria-label={t.closeHistory} onClick={closeTranscript}><X size={18} /></button></div>
         {selectedSession ? <div className="activity-transcript-meta">
           {selectedAgent ? <AgentIdentity agent={selectedAgent} /> : t.removedAgent}
           <span>#{selectedSession.cardId.slice(0, 6)}</span>

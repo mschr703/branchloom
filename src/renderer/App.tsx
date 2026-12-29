@@ -741,10 +741,10 @@ export function App() {
     requestAnimationFrame(() => (previous?.isConnected ? previous : searchButtonRef.current)?.focus());
   }
 
-  function navigateToEntity(kind: SearchKind, id: string): boolean {
+  function navigateToEntity(kind: SearchKind, id: string, fromWorkflowId?: string): boolean {
     if (!setView(viewForSearchKind(kind))) return false;
     setTeamReviewFocus(null);
-    setNavigationTarget((old) => ({ kind, id, token: (old?.token ?? 0) + 1 }));
+    setNavigationTarget((old) => ({ kind, id, token: (old?.token ?? 0) + 1, fromWorkflowId }));
     return true;
   }
 
@@ -847,15 +847,18 @@ export function App() {
     if (saved) navigateToEntity('note', saved.id);
   }
 
-  async function openSessionFromMemory(sessionId: string) {
+  async function openSessionFromMemory(sessionId: string, fromWorkflowId?: string) {
     if (!snapshot) return;
     try {
       setError('');
       const found = await window.studio.sessionForProject({ projectId: snapshot.project.id, sessionId });
-      if (activeProjectId.current !== snapshot.project.id || found.projectId !== snapshot.project.id) return false;
+      if (activeProjectId.current !== snapshot.project.id || found.projectId !== snapshot.project.id || found.id !== sessionId ||
+        (fromWorkflowId && currentView.current !== 'workflows')) return false;
+      // A lookup can fetch an older run outside the recent history window.
+      // Keep newer sessions first for card status and review links.
       setSnapshot((old) => old && old.project.id === found.projectId && !old.sessions.some((item) => item.id === found.id)
-        ? { ...old, sessions: [found, ...old.sessions] } : old);
-      return navigateToEntity('session', sessionId);
+        ? { ...old, sessions: [...old.sessions, found].sort((a, b) => b.startedAt.localeCompare(a.startedAt)) } : old);
+      return navigateToEntity('session', sessionId, fromWorkflowId);
     } catch {
       if (activeProjectId.current === snapshot.project.id) setError(text.missingSession);
       return false;
@@ -1416,6 +1419,7 @@ export function App() {
       changelog: () => <ChangelogView key={snapshot.project.id} projectId={snapshot.project.id} cardTitles={snapshot.cards} cardId={historyCardId}
         onOpenCard={(id) => navigateToEntity('card', id)} onOpenQaReport={navigateToQaReport} onOpenSession={(id) => void openSessionFromMemory(id)} />,
       workflows: () => <WorkflowView snapshot={snapshot} mutate={mutate} onOpenWorktree={openCardTarget} onShowProject={accessLost ? undefined : showProject}
+        onOpenStepSession={(id, workflowId) => void openSessionFromMemory(id, workflowId)}
         onOpenStepCard={(id, workflowId, target) => openCardTarget(id, target, undefined, workflowId)} onQuestion={openFeedQuestion} registerLeaveGuard={register.workflows} openWorkflow={navigationTarget?.kind === 'workflow' ? navigationTarget : null} openPlan={openPlan} queueCommand={queueCommand?.projectId === snapshot.project.id ? queueCommand : null} onQueueCommandHandled={() => setQueueCommand(null)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenSession={(id) => void openSessionFromMemory(id)} language={language} />,
       decisions: () => <DecisionInbox mutate={mutate} onOpenNote={(id) => navigateToEntity('note', id)} onOpenRules={navigateToQueue} focusQuestion={feedQuestion?.projectId === snapshot.project.id ? feedQuestion.id : undefined} onFocusConsumed={() => setFeedQuestion(undefined)} teamReviews={selectedWorkspace && collaboration('reviews')} snapshot={snapshot} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onOpenQueue={() => setView('board')} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenDiffComment={navigateToDiffComment} onOpenQaReport={navigateToQaReport} onOpenPlan={(id) => { if (setView('workflows')) setOpenPlan((old) => ({ id, token: (old?.token ?? 0) + 1 })); }} onAcknowledgeSession={(id) => void acknowledgeInterruptedSession(id)} onRetryQueueCard={(input) => mutate(() => window.studio.retryQueueCard(input))} onOpenGlobalItem={openGlobalItem} onOpenTeamPlanRequest={async (target) => { if (await openTeamTarget(target, 'decisions')) setTeamFocusRequest(target); }} />,
       whiteboard: () => <WhiteboardView snapshot={snapshot} mutate={mutate} openNodeId={whiteboardOpenNodeId} sketch={sketchHandoff.sketch} onSketchClosed={sketchHandoff.close} onOpenCard={(id) => navigateToEntity('card', id)} onOpenIdea={(id) => { if (setView('ideas')) setIdeaOpenId(id); }} onOpenAgents={() => setView('agents')} registerLeaveGuard={register.whiteboard} />,

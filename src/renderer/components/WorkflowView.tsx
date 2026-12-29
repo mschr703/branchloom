@@ -41,6 +41,7 @@ import './workflow-workbench.css';
 
 interface Props { registerLeaveGuard?: (guard: () => boolean) => () => void; snapshot: ProjectSnapshot; mutate: Mutate; openWorkflow?: { id: string; token: number } | null; openPlan?: { id: string; token: number } | null; queueCommand?: { text: string; token: number } | null; onQueueCommandHandled?: () => void; onOpenCard?: (cardId: string) => void; onQuestion?: (id: string) => void; onOpenSession?: (sessionId: string) => void; onOpenWorktree?: (cardId: string, target: 'basis' | 'integration') => void;
   onShowProject?: () => void;
+  onOpenStepSession?: (sessionId: string, workflowId: string) => void;
   onOpenStepCard?: (cardId: string, workflowId: string, target?: 'integration') => void; language?: LanguagePreference }
 
 export function orderedStepColumns(columns: Column[], selectedIds: string[], previousSteps: WorkflowStep[] = []): Column[] {
@@ -84,7 +85,7 @@ function QueueRule({ short, children, all }: { short: string; children: string; 
   return <details className={all ? 'queue-rule is-general' : 'queue-rule'}><summary>{short}</summary><p>{children}</p></details>;
 }
 
-export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflow, openPlan, queueCommand, onQueueCommandHandled, onOpenCard, onQuestion, onOpenSession, onOpenWorktree, onOpenStepCard, onShowProject, language: preference }: Props) {
+export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflow, openPlan, queueCommand, onQueueCommandHandled, onOpenCard, onQuestion, onOpenSession, onOpenWorktree, onOpenStepCard, onOpenStepSession, onShowProject, language: preference }: Props) {
   const plannerSection = useRef<HTMLDetailsElement>(null);
   const queueSection = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => {
@@ -303,6 +304,11 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
   const remaining = current ? sorted.filter(flow => flow.id !== current.id) : sorted;
 
   function renderWorkflow(workflow: Workflow) {
+    const stepSession = onOpenStepSession ? (id: string) => onOpenStepSession(id, workflow.id) : onOpenSession;
+    const stepCard = onOpenStepCard ? (id: string) => {
+      if (snapshot.cards.some(card => card.id === id && !card.archivedAt)) onOpenStepCard(id, workflow.id);
+      else onOpenCard?.(id);
+    } : onOpenCard;
     const progress = workflowStepProgress(snapshot, workflow, !!(onOpenStepCard || onOpenWorktree));
     const completed = progress?.needsReview ? t('stepReviewHint') : progress?.inProject ? t('stepAllInProject')
       : t(workflow.adoptedAt ? 'adoptedHint' : 'completeHint');
@@ -315,13 +321,13 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     {workflow.plan && (workflow.state === 'draft' || workflow.state === 'paused') &&
       <WorkflowManualReview snapshot={snapshot} flow={workflow} language={language} mutate={mutate} />}
     {git.panel(workflow)}
-    {progress && <WorkflowStepCards progress={progress} language={language} onOpenSession={onOpenSession}
-      onOpenCard={onOpenStepCard ? id => onOpenStepCard(id, workflow.id) : onOpenCard}
+    {progress && <WorkflowStepCards progress={progress} language={language} onOpenSession={stepSession}
+      onOpenCard={stepCard}
       onOpenWorktree={onOpenStepCard ? (id, target) => onOpenStepCard(id, workflow.id, target) : onOpenWorktree} />}
     <div className="workflow-actions"><span>{git.blocked(workflow) ? git.hint(workflow) : git.readyAfterSetup(workflow) ? <span role="status">{t('gitFound')}</span> : workflow.state === 'cancelled' ? t('cancelled') + ' · ' + new Date(workflow.updatedAt).toLocaleString(languageLocale(language)) : workflow.queueSkip ? t('skippedAt', new Date(workflow.queueSkip.at).toLocaleString(languageLocale(language)), workflow.queueSkip.reason) : workflow.queueReturned ? queueCardsText.text(language, 'Die Automatik beginnt diese Karte von vorn, sobald sie an der Reihe ist.') : workflow.queueHold ? shownFailure(language, workflow.queueHold.reason) : workflow.state === 'paused' ? workflowPauseDescription(workflow, language) : workflow.state === 'draft' ? hasManualIssue(snapshot, workflow) || waitingForTasks(workflow, snapshot.workflows).length ? workflowPlanLabels(language)('blocked') : t('ready') : workflow.state === 'running' ? (workflow.slotWait ? `${deviceRunCopy(language).reasons[workflow.slotWait]} · ` : '') + t('workflowProgress', Math.min(workflow.currentStep + 1, workflow.steps.length), workflow.steps.length) : completed}</span>
       {progress?.inProject && onShowProject && <button className="wf-show-project primary-button small" type="button" onClick={onShowProject}>
         {t('stepViewProject')}<ArrowRight size={14} aria-hidden /></button>}
-      {workflow.state === 'running' ? <button className="secondary-button small" type="button" onClick={() => void mutate(() => window.studio.setWorkflowState({ id: workflow.id, state: 'paused' }))}><Pause size={14} /> {t('pause')}</button> : (workflow.state === 'draft' || workflow.state === 'paused') && !workflow.queueSkip ? <button key={workflow.cardReview?.stamp} className={progress?.next ? 'secondary-button small' : 'primary-button small'} type="button" disabled={workflow.waitingForExit || git.blocked(workflow) || hasManualIssue(snapshot, workflow) || waitingForTasks(workflow, snapshot.workflows).length > 0} onClick={() => void mutate(() => window.studio.setWorkflowState({ id: workflow.id, state: 'running', expected: reviewedStep(workflow) }))}><Play size={14} /> {workflow.state === 'paused' ? workflowPauseAction(workflow, language) : t('start')}</button> : null}{workflow.state === 'draft' && !workflow.plan ? <button className="secondary-button small" type="button" disabled={git.saving} onClick={() => editDraft(workflow)}><Pencil size={14} /> {t('edit')}</button> : null}{workflow.state === 'draft' && !workflow.plan ? <button className="secondary-button small" type="button" disabled={git.saving} onClick={() => setDeleteWorkflowId(workflow.id)}><Trash2 size={14} /> {t('delete')}</button> : null}</div><WorkflowStepHaltpointControl workflow={workflow} columns={columns} mutate={mutate} /><WorkflowRunEvidencePanel projectId={snapshot.project.id} workflow={workflow} columns={columns} onOpenCard={onOpenCard} onOpenSession={onOpenSession} /></article>;
+      {workflow.state === 'running' ? <button className="secondary-button small" type="button" onClick={() => void mutate(() => window.studio.setWorkflowState({ id: workflow.id, state: 'paused' }))}><Pause size={14} /> {t('pause')}</button> : (workflow.state === 'draft' || workflow.state === 'paused') && !workflow.queueSkip ? <button key={workflow.cardReview?.stamp} className={progress?.next ? 'secondary-button small' : 'primary-button small'} type="button" disabled={workflow.waitingForExit || git.blocked(workflow) || hasManualIssue(snapshot, workflow) || waitingForTasks(workflow, snapshot.workflows).length > 0} onClick={() => void mutate(() => window.studio.setWorkflowState({ id: workflow.id, state: 'running', expected: reviewedStep(workflow) }))}><Play size={14} /> {workflow.state === 'paused' ? workflowPauseAction(workflow, language) : t('start')}</button> : null}{workflow.state === 'draft' && !workflow.plan ? <button className="secondary-button small" type="button" disabled={git.saving} onClick={() => editDraft(workflow)}><Pencil size={14} /> {t('edit')}</button> : null}{workflow.state === 'draft' && !workflow.plan ? <button className="secondary-button small" type="button" disabled={git.saving} onClick={() => setDeleteWorkflowId(workflow.id)}><Trash2 size={14} /> {t('delete')}</button> : null}</div><WorkflowStepHaltpointControl workflow={workflow} columns={columns} mutate={mutate} /><WorkflowRunEvidencePanel projectId={snapshot.project.id} workflow={workflow} columns={columns} onOpenCard={stepCard} onOpenSession={stepSession} /></article>;
   }
 
   return <div className="standard-page workflow-workbench">

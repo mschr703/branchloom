@@ -273,6 +273,10 @@
 }
 .activity-transcript-dialog :is(.dialog-heading, .dialog-actions, .activity-transcript-meta) { margin: 0; }
 .activity-transcript-dialog .dialog-heading > div { min-width: 0; }
+.activity-transcript-dialog .return-to-workflow {
+  display: inline-flex; gap: 6px; align-items: center; padding-inline: 0; min-height: 32px;
+  white-space: normal; text-align: start;
+}
 .activity-transcript-meta{display:flex;flex-wrap:wrap;gap:8px 15px;color:#91a5b7;font-size:12px;margin:12px 0}
 .activity-transcript-output{min-height:150px;max-height:55vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#0d1a29;border:1px solid #344b60;border-radius:7px;padding:16px;color:#d3e5ee;font-size:13px;line-height:1.6}
 .activity-terminal-output {
@@ -300,6 +304,8 @@
 .activity-transcript-dialog .dialog-actions button { min-width: 0; white-space: normal; }
 .activity-transcript-dialog .dialog-actions svg { flex: none; }
 @media (max-width: 560px) {
+  .activity-transcript-dialog :is(.return-to-workflow, .activity-transcript-switch button, .dialog-heading .icon-button) { min-height: 44px; }
+  .activity-transcript-dialog .dialog-heading .icon-button { min-width: 44px; }
   .activity-transcript-dialog .dialog-actions button { flex: 1 1 145px; min-height: 44px; }
   .activity-transcript-dialog .dialog-actions .primary-button { flex-basis: 100%; }
 }
