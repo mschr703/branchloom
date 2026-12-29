@@ -70,6 +70,20 @@ it('adds only new text after the saved output was shortened at the front', async
   expect(screens[0]!.text.match(/more 7\r/g)).toHaveLength(1);
 });
 
+it('stays as it is when the saved output reaches further back than the shown one', async () => {
+  const { sent, show } = await mount();
+  // The window keeps the last 100,000 characters of a run, the database 200,000. Every refresh brings the longer text.
+  const saved = 'start\x1b[c' + Array.from({ length: 120 }, (_, line) => `line ${line}\r\n`).join('');
+  const shown = saved.slice(-800);
+  await show(shown);
+  await show(saved);
+  await show(saved + 'next\r\n');
+  await show((shown + 'next\r\nlast\r\n').slice(-800));
+  expect(sent).not.toHaveBeenCalled();
+  expect(screens).toHaveLength(1);
+  expect(screens[0]!.text).toBe(shown + 'next\r\nlast\r\n');
+});
+
 it('starts over for unrelated text and names a failed input in the app language', async () => {
   const { host, sent, show } = await mount();
   await show('first session text');
@@ -89,5 +103,9 @@ it('finds the new part without long searches', () => {
   const started = performance.now();
   expect(newOutput(repeated, repeated.slice(1) + '!')).toBe('!');
   expect(newOutput(repeated + 'c', repeated.slice(0, 90_000) + 'other')).toBeNull();
+  expect(newOutput(repeated.slice(0, 50_000), 'start' + repeated)).toBe('');
+  // Nobody shortens a text this short. What is shown is not the end of the other one, although it occurs there.
+  expect(newOutput('ab', 'start' + repeated)).toBeNull();
+  expect(newOutput(repeated.slice(0, 50_000) + 'c', repeated + 'other')).toBeNull();
   expect(performance.now() - started).toBeLessThan(1_000);
 });
