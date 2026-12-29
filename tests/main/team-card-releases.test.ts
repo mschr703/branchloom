@@ -195,7 +195,7 @@ it('asks again after a change, a reopened card, a new run or a new link', async 
   await f.release();
   // Who takes care of a finished card, its place and its priority say nothing about the work.
   await f.client(f.developer).assignCard({ workspaceId: f.workspaceId, projectId: f.projectId, cardId: f.first, assigneeMemberId: f.developer.id,
-    expectedRevision: f.revision(f.first), mutationId: randomUUID() });
+    expectedMemberId: f.developer.id, expectedRevision: f.revision(f.first), mutationId: randomUUID() });
   expect((await f.link())!.status).toBe('released');
   f.store.updateCard({ id: f.first, title: 'Build a longer counter' });
   await lapsed();

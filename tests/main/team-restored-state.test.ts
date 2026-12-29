@@ -18,10 +18,10 @@ const revision = async (f: Fixture, client: ReturnType<Fixture['client']>) =>
 async function restored(f: Fixture, restore: () => Promise<string>) {
   const owner = f.client(), other = f.client(f.admin), start = await revision(f, owner);
   const file = await restore();
-  await owner.moveCard(move(f, 1, start));
+  await owner.moveCard({ ...move(f, 1, start), expectedMemberId: f.scope.expectedMemberId });
   const known = await revision(f, other);
   await f.restart(file);
-  await owner.moveCard(move(f, 2, await revision(f, owner)));
+  await owner.moveCard({ ...move(f, 2, await revision(f, owner)), expectedMemberId: f.scope.expectedMemberId });
   expect((await revision(f, owner))).toBe(known);
   return { owner, other, known };
 }
@@ -34,10 +34,10 @@ const officialRestore = (f: Fixture) => async () => {
 
 it('refuses a move that was prepared before the team was restored, even when the card number fits again', async () => {
   const f = await teamCardFixture(), { other, known } = await restored(f, officialRestore(f));
-  await expect(other.moveCard(move(f, 3, known))).rejects.toThrow('Team data changed. Reload before retrying.');
+  await expect(other.moveCard({ ...move(f, 3, known), expectedMemberId: f.admin.member.id })).rejects.toThrow('Team data changed. Reload before retrying.');
   expect(place(f)).toBe(2);
   // After reading the board again the same person can move the card.
-  await other.moveCard(move(f, 3, await revision(f, other)));
+  await other.moveCard({ ...move(f, 3, await revision(f, other)), expectedMemberId: f.admin.member.id });
   expect(place(f)).toBe(3);
 });
 
@@ -48,7 +48,7 @@ it('notices a team file that was put back by hand', async () => {
     copyFileSync(join(f.root, 'team.sqlite'), copy);
     return copy;
   });
-  await expect(other.moveCard(move(f, 3, known))).rejects.toThrow('Team data changed. Reload before retrying.');
+  await expect(other.moveCard({ ...move(f, 3, known), expectedMemberId: f.admin.member.id })).rejects.toThrow('Team data changed. Reload before retrying.');
   expect(place(f)).toBe(2);
 });
 
@@ -62,14 +62,14 @@ it('covers the other changes that name the number they were made for', async () 
 it('keeps what was prepared before an ordinary restart', async () => {
   const f = await teamCardFixture(), other = f.client(f.admin), known = await revision(f, other);
   await f.restart();
-  await other.moveCard(move(f, 3, known));
+  await other.moveCard({ ...move(f, 3, known), expectedMemberId: f.admin.member.id });
   expect(place(f)).toBe(3);
 });
 
 it('lets the next attempt through once the refusal was seen, also where no board is read', async () => {
   const f = await teamCardFixture(), { other, known } = await restored(f, officialRestore(f));
-  await expect(other.moveCard(move(f, 3, known))).rejects.toThrow('Team data changed.');
-  await other.moveCard(move(f, 3, f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(f.card.id) as number));
+  await expect(other.moveCard({ ...move(f, 3, known), expectedMemberId: f.admin.member.id })).rejects.toThrow('Team data changed.');
+  await other.moveCard({ ...move(f, 3, f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(f.card.id) as number), expectedMemberId: f.admin.member.id });
   expect(place(f)).toBe(3);
 });
 
@@ -84,10 +84,10 @@ it('names the state only for changes with a number, and only to a team server th
     return Response.json(older);
   });
   const client = f.client(undefined, send as typeof fetch), scope = { workspaceId: f.scope.workspaceId, projectId: f.projectId };
-  await client.moveCard(move(f, 1, await revision(f, client)));
+  await client.moveCard({ ...move(f, 1, await revision(f, client)), expectedMemberId: f.scope.expectedMemberId });
   expect(sent.splice(0).join()).not.toContain('dataState');
   hidden = false;
-  await client.moveCard(move(f, 2, await revision(f, client)));
+  await client.moveCard({ ...move(f, 2, await revision(f, client)), expectedMemberId: f.scope.expectedMemberId });
   expect(JSON.parse(sent.splice(0)[0]!)).toMatchObject({ dataState: (await (await f.raw('/board')).json() as { dataState: string }).dataState });
   await client.createCard({ ...scope, columnId: columns(f)[0]!, title: 'Next stop', mutationId: randomUUID() });
   expect(sent.splice(0).join()).not.toContain('dataState');

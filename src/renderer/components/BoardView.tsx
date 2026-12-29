@@ -488,10 +488,14 @@ export function BoardView({ snapshot, onSourceCard, prompts, onStarterPack, firs
     if (!destination) return false;
     setPlacedIds([card.id]);
     const team = snapshot.team;
-    const moved = team ? await mutate(() => window.studio.moveTeamCard({
-      workspaceId: team.workspaceId, projectId: snapshot.project.id, cardId: card.id, columnId,
-      mutationId: crypto.randomUUID(), expectedRevision: team.revisions[card.id]!, expectedAutoStart: destination.autoStart, ...(approval && { approval: { runId: approval.sessionId } }),
-    })) : await mutate(() => window.studio.moveCard({ id: card.id, columnId, approval }));
+    const moved = team ? await mutate(async () => {
+      const expectedMemberId = memberActivity?.ownerMemberId ?? (await window.studio.hostedTeamMemberActivity(snapshot.project.id))?.ownerMemberId;
+      if (!expectedMemberId) return null;
+      return window.studio.moveTeamCard({
+        workspaceId: team.workspaceId, projectId: snapshot.project.id, expectedMemberId, cardId: card.id, columnId,
+        mutationId: crypto.randomUUID(), expectedRevision: team.revisions[card.id]!, expectedAutoStart: destination.autoStart, ...(approval && { approval: { runId: approval.sessionId } }),
+      });
+    }) : await mutate(() => window.studio.moveCard({ id: card.id, columnId, approval }));
     if (!moved) { setAnnouncement(t('cannotMove', card.title)); return false; }
     setMovedCardId(card.id);
     const launch = 'agentLaunch' in moved ? moved.agentLaunch?.state : destination.autoStart && destination.agentId ? 'started' : null;

@@ -325,7 +325,7 @@ it.each(['kanban', 'table'] as const)('moves a card from the %s and from its det
   };
   await f.click(f.host.querySelector(`[data-card-id="${shop}"] .card-quick-trigger`));
   await choose();
-  expect(f.moveTeamCard).toHaveBeenLastCalledWith(expect.objectContaining({ cardId: shop, columnId: done, expectedRevision: 2, expectedAutoStart: false }));
+  expect(f.moveTeamCard).toHaveBeenLastCalledWith(expect.objectContaining({ cardId: shop, expectedMemberId: memberId, columnId: done, expectedRevision: 2, expectedAutoStart: false }));
   await f.openCard(price);
   await f.click(f.sheet().querySelector('header .card-quick-trigger'));
   await choose();

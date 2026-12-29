@@ -14,7 +14,7 @@ it('sends a revisioned team move and exposes a stale-card conflict', async () =>
   const reload = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(window, 'studio', { configurable: true, value: { moveTeamCard: move } });
   try {
-    await act(async () => { root.render(<TeamCardColumnControl workspaceId="workspace" projectId="project" canStartAgent={false}
+    await act(async () => { root.render(<TeamCardColumnControl expectedMemberId="member" workspaceId="workspace" projectId="project" canStartAgent={false}
       card={{ id: 'card', columnId: 'todo', revision: 4 }} columns={[{ id: 'todo', name: 'To Do' },
         { id: 'review', name: 'Review' }]} onReload={reload} />); });
     const select = host.querySelector<HTMLSelectElement>('select')!;
@@ -49,7 +49,7 @@ it('shows the host agent consequence and reports a confirmed launch', async () =
   const saved = vi.fn();
   Object.defineProperty(window, 'studio', { configurable: true, value: { moveTeamCard: move } });
   try {
-    await act(async () => { root.render(<TeamCardColumnControl workspaceId="workspace" projectId="project" canStartAgent
+    await act(async () => { root.render(<TeamCardColumnControl expectedMemberId="member" workspaceId="workspace" projectId="project" canStartAgent
       card={{ id: 'card', columnId: 'todo', revision: 4 }} columns={[{ id: 'todo', name: 'To Do' },
         { id: 'run', name: 'Team run', startsAgent: true }]} onReload={async () => undefined} onSaved={saved} />); });
     const select = host.querySelector<HTMLSelectElement>('select')!;
@@ -82,7 +82,7 @@ it('reuses the move ID after a lost coordinator response', async () => {
   const saved = vi.fn();
   Object.defineProperty(window, 'studio', { configurable: true, value: { moveTeamCard: move } });
   try {
-    await act(async () => { root.render(<TeamCardColumnControl workspaceId="workspace" projectId="project" canStartAgent
+    await act(async () => { root.render(<TeamCardColumnControl expectedMemberId="member" workspaceId="workspace" projectId="project" canStartAgent
       card={{ id: 'card', columnId: 'todo', revision: 4 }} columns={[{ id: 'todo', name: 'To Do' },
         { id: 'run', name: 'Run', startsAgent: true }]} onReload={async () => undefined} onSaved={saved} />); });
     const select = host.querySelector<HTMLSelectElement>('select')!;
@@ -106,7 +106,7 @@ it('reuses the move ID after a lost coordinator response', async () => {
   }
 });
 
-it.each(['revoked', 'auto-start enabled', 'disabled', 'removed', 'new revision'] as const)(
+it.each(['other member', 'revoked', 'auto-start enabled', 'disabled', 'removed', 'new revision'] as const)(
   'requires a fresh choice after a live update (%s)', async (change) => {
     const host = document.createElement('div');
     const root = createRoot(host);
@@ -115,7 +115,7 @@ it.each(['revoked', 'auto-start enabled', 'disabled', 'removed', 'new revision']
     vi.stubGlobal('studio', { moveTeamCard: move });
     const render = (updated: boolean) => {
       const target = { id: 'target', name: 'Target', startsAgent: ['revoked', 'new revision'].includes(change) || (updated && change === 'auto-start enabled') };
-      act(() => root.render(<TeamCardColumnControl workspaceId="workspace" projectId="project"
+      act(() => root.render(<TeamCardColumnControl expectedMemberId={updated && change === 'other member' ? 'other' : 'member'} workspaceId="workspace" projectId="project"
         card={{ id: 'card', columnId: 'todo', revision: updated && change === 'new revision' ? 5 : 4 }}
         columns={[{ id: 'todo', name: 'To do' }, { id: 'manual', name: 'Review' },
           ...(updated && change === 'removed' ? [] : [target])]}
@@ -152,6 +152,7 @@ it.each(['revoked', 'auto-start enabled', 'disabled', 'removed', 'new revision']
       const again = button()!;
       await act(async () => { again.click(); again.click(); });
       expect(move).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        expectedMemberId: change === 'other member' ? 'other' : 'member',
         columnId: auto ? 'target' : 'manual', expectedAutoStart: auto, expectedRevision: change === 'new revision' ? 5 : 4,
       }));
     } finally {
@@ -165,7 +166,7 @@ function mountControl(move: ReturnType<typeof vi.fn>, onReload = async () => und
   const host = document.createElement('div'), root = createRoot(host);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', { moveTeamCard: move });
-  const render = ({ revision, columnId = 'todo' }: Shown) => act(async () => root.render(<TeamCardColumnControl workspaceId="workspace" projectId="project"
+  const render = ({ revision, columnId = 'todo' }: Shown) => act(async () => root.render(<TeamCardColumnControl expectedMemberId="member" workspaceId="workspace" projectId="project"
     canStartAgent card={{ id: 'card', columnId, revision }} columns={[{ id: 'todo', name: 'To do' }, { id: 'review', name: 'Review' }, { id: 'done', name: 'Done' }]}
     onReload={onReload} />));
   return { host, render, select: () => host.querySelector('select')!, button: () => host.querySelector<HTMLButtonElement>('.secondary-button')!,
@@ -183,7 +184,7 @@ it('keeps a chosen column when somebody else changes the title, and moves the ca
     expect(view.select().value).toBe('review');
     expect(view.host.querySelector('[role]')).toBeNull();
     await act(async () => view.button().click());
-    expect(move).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace', projectId: 'project', cardId: 'card', columnId: 'review',
+    expect(move).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace', expectedMemberId: 'member', projectId: 'project', cardId: 'card', columnId: 'review',
       expectedAutoStart: false, expectedRevision: 5, mutationId: expect.any(String) });
   } finally { view.end(); }
 });

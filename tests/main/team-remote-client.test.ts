@@ -65,6 +65,84 @@ it.each([['https://team.example.org', 'Coordinator is unavailable.'], ['https://
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+it.each(['same', 'signed out', 'new login'] as const)(
+  'rechecks the session before a card note leaves the device after the tailnet check (%s)', async mode => {
+    const scope = { workspaceId: randomUUID(), memberId: randomUUID(), projectId: randomUUID(), groupId: randomUUID(), revision: 1 };
+    const original = { workspaceId: scope.workspaceId, memberId: scope.memberId,
+      coordinatorUrl: 'http://100.64.1.2:4567', credential: randomBytes(32).toString('base64url') };
+    let saved: typeof original | null = original;
+    const connections = { get: async () => saved } as unknown as TeamConnectionStore;
+    let checks = 0, requests = 0;
+    const client = new TeamRemoteClient(connections, {} as TeamJoinAttemptStore, async () => {
+      requests++;
+      return Response.json({ accepted: true });
+    }, undefined, async () => {
+      checks++;
+      if (mode === 'signed out') saved = null;
+      // The member ID alone would still match a fresh login to the same account.
+      if (mode === 'new login') saved = { ...original, credential: randomBytes(32).toString('base64url') };
+      return '100.64.1.1';
+    });
+    const actor = await client.checkoutSession(scope.workspaceId);
+    const posting = client.jointResult(scope, { action: 'card-note', selection: '1'.repeat(64), fingerprint: '2'.repeat(64),
+      cardId: randomUUID(), runId: randomUUID(), mutationId: randomUUID(), commit: 'a'.repeat(40),
+      text: 'Check the sign.', language: 'en', confirmed: true }, actor);
+    if (mode === 'same') await expect(posting).resolves.toEqual({ accepted: true });
+    else await expect(posting).rejects.toMatchObject({ name: 'TeamRemoteAccessDeniedError', status: mode === 'signed out' ? 401 : 403 });
+    expect(checks).toBe(1);
+    expect(requests).toBe(mode === 'same' ? 1 : 0);
+  });
+
+it.each(['same', 'missing actor', 'other member', 'new login', 'changed after send'] as const)(
+  'binds an assignment to the member who chose it and checks the session around delivery (%s)', async mode => {
+    const original = { workspaceId: randomUUID(), memberId: randomUUID(),
+      coordinatorUrl: 'http://100.64.1.2:4567', credential: randomBytes(32).toString('base64url') };
+    const replacement = { ...original, memberId: randomUUID(), credential: randomBytes(32).toString('base64url') };
+    let saved = mode === 'other member' ? replacement : original;
+    const connections = { get: async () => saved } as unknown as TeamConnectionStore;
+    const body = { assigneeMemberId: randomUUID(), expectedRevision: 4, mutationId: randomUUID() };
+    const command = { workspaceId: original.workspaceId, expectedMemberId: original.memberId, projectId: randomUUID(), cardId: randomUUID(), ...body };
+    if (mode === 'missing actor') Reflect.deleteProperty(command, 'expectedMemberId');
+    const receipt = { cardId: command.cardId, assigneeMemberId: body.assigneeMemberId, revision: 5, repeated: false };
+    const sent: unknown[] = [];
+    const client = new TeamRemoteClient(connections, {} as TeamJoinAttemptStore, async (_target, init) => {
+      sent.push(JSON.parse(String(init?.body)));
+      if (mode === 'changed after send') saved = replacement;
+      return Response.json(receipt);
+    }, undefined, async () => {
+      if (mode === 'new login') saved = { ...original, credential: replacement.credential };
+      return '100.64.1.1';
+    });
+    const sending = client.assignCard(command);
+    if (mode === 'same') await expect(sending).resolves.toEqual(receipt);
+    else await expect(sending).rejects.toMatchObject({ name: 'TeamRemoteAccessDeniedError', status: 403 });
+    expect(sent).toEqual(mode === 'same' || mode === 'changed after send' ? [body] : []);
+  });
+
+it.each(['same', 'missing actor', 'other member', 'new login', 'changed after send'] as const)(
+  'checks who confirmed a move before sending an auto-start or approval (%s)', async mode => {
+    const actor = { workspaceId: randomUUID(), memberId: randomUUID(), coordinatorUrl: 'http://100.64.1.2:4567',
+      credential: randomBytes(32).toString('base64url') };
+    let saved = mode === 'other member' ? { ...actor, memberId: randomUUID() } : actor;
+    const connections = { get: async () => saved } as unknown as TeamConnectionStore;
+    const body = { columnId: randomUUID(), expectedRevision: 3, mutationId: randomUUID(), expectedAutoStart: true, approval: { runId: randomUUID() } };
+    const command = { workspaceId: actor.workspaceId, expectedMemberId: actor.memberId, projectId: randomUUID(), cardId: randomUUID(), ...body };
+    if (mode === 'missing actor') Reflect.deleteProperty(command, 'expectedMemberId');
+    const sent: unknown[] = [];
+    const client = new TeamRemoteClient(connections, {} as TeamJoinAttemptStore, async (_target, init) => {
+      sent.push(JSON.parse(String(init?.body)));
+      if (mode === 'changed after send') saved = { ...actor, memberId: randomUUID() };
+      return Response.json({ cardId: command.cardId, columnId: body.columnId, revision: 4, repeated: false, agentLaunch: null });
+    }, undefined, async () => {
+      if (mode === 'new login') saved = { ...actor, credential: randomBytes(32).toString('base64url') };
+      return '100.64.1.1';
+    });
+    const sending = client.moveCard(command);
+    if (mode === 'same') await expect(sending).resolves.toMatchObject({ revision: 4 });
+    else await expect(sending).rejects.toMatchObject({ name: 'TeamRemoteAccessDeniedError', status: 403 });
+    expect(sent).toEqual(mode === 'same' || mode === 'changed after send' ? [body] : []);
+  });
+
 it('resumes a lost invitation reply with the same credential and recognizes later revocation', async () => {
   const hostRoot = mkdtempSync(join(tmpdir(), 'branchloom-team-host-'));
   const memberRoot = mkdtempSync(join(tmpdir(), 'branchloom-team-member-'));
@@ -151,6 +229,7 @@ it('merges two authenticated clients on one card draft and reconnects after host
     expect(forbiddenAction).toMatchObject({ status: 403,
       message: expect.stringContaining('not permitted') });
     const ownerClient = new TeamRemoteClient(hostConnections, new TeamJoinAttemptStore(hostRoot, secure));
+    const ownerId = workspace.members.find(member => member.role === 'owner')!.id;
     const roleMutation = randomUUID();
     expect(await ownerClient.changeMemberRole({ workspaceId: workspace.workspaceId, memberId: firstJoined.memberId,
       role: 'developer', expectedRevision: 0, mutationId: roleMutation })).toMatchObject({ revision: 1, repeated: false });
@@ -189,15 +268,15 @@ it('merges two authenticated clients on one card draft and reconnects after host
       if (event.type === 'card') cardChanged(event.revision);
     }, streamAbort.signal);
     await readyEvent;
-    await expect(first.moveCard({ workspaceId: workspace.workspaceId, projectId: project.id,
+    await expect(first.moveCard({ workspaceId: workspace.workspaceId, expectedMemberId: firstJoined.memberId, projectId: project.id,
       cardId: card.id, columnId: nextColumn.id, expectedRevision: 1, mutationId: randomUUID() }))
       .rejects.toThrow('not permitted');
-    expect((await ownerClient.moveCard({ workspaceId: workspace.workspaceId, projectId: project.id,
+    expect((await ownerClient.moveCard({ workspaceId: workspace.workspaceId, expectedMemberId: ownerId, projectId: project.id,
       cardId: card.id, columnId: nextColumn.id, expectedRevision: 1, mutationId: randomUUID() })).revision).toBe(2);
     expect(await changedEvent).toBe(2);
     expect((await second.board({ workspaceId: workspace.workspaceId, projectId: project.id })).cards[0])
       .toMatchObject({ columnId: nextColumn.id, revision: 2 });
-    await expect(ownerClient.moveCard({ workspaceId: workspace.workspaceId, projectId: project.id,
+    await expect(ownerClient.moveCard({ workspaceId: workspace.workspaceId, expectedMemberId: ownerId, projectId: project.id,
       cardId: card.id, columnId: store.snapshot(project.id).columns[0]!.id,
       expectedRevision: 1, mutationId: randomUUID() })).rejects.toThrow('changed');
     const alex = new Y.Doc(); const sam = new Y.Doc();

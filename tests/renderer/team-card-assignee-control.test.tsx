@@ -18,7 +18,7 @@ it('does not send a member again after access disappears from the current roster
     role: 'developer', roleRevision: 0, projectAccess: 'edit', canEditDraft: true,
     canManageTask: false, canStartAgent: true };
   const card = { id: '00000000-0000-4000-8000-000000000002', revision: 3, assigneeMemberId: null };
-  const props = { workspaceId: 'workspace', projectId: 'project', card, rosterError: '',
+  const props = { workspaceId: 'workspace', expectedMemberId: 'reader', projectId: 'project', card, rosterError: '',
     canManageTask: true, onReload: vi.fn().mockResolvedValue(undefined) };
   try {
     await act(async () => { root.render(<TeamCardAssigneeControl {...props} members={[member]} />); });

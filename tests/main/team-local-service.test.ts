@@ -91,7 +91,7 @@ it('preserves an offline owner assignment when an invited member retries a stale
     await host.setCapabilityGrant(project.id, member.memberId, 'manage_task', true);
     const scope = { projectId: project.id, workspaceId: workspace.workspaceId };
     const before = (await guest.board(scope)).cards.find((item) => item.id === card.id)!;
-    const move = { ...scope, cardId: card.id, columnId: columns[1]!.id, expectedRevision: before.revision, mutationId: randomUUID() };
+    const move = { ...scope, expectedMemberId: member.memberId, cardId: card.id, columnId: columns[1]!.id, expectedRevision: before.revision, mutationId: randomUUID() };
     await host.close();
     const assignment = await host.assignHostedCard({ projectId: project.id, cardId: card.id,
       assigneeMemberId: member.memberId, expectedRevision: before.revision, mutationId: randomUUID() });

@@ -826,7 +826,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
   const beforeGuestMove = (await guest.board({ workspaceId: result.workspaceId, projectId: project.id }))
     .cards.find((item) => item.id === card.id);
   if (!beforeGuestMove) throw new Error('Guest cannot see the team card before moving it.');
-  const guestMove = await guest.moveCard({ workspaceId: result.workspaceId, projectId: project.id, cardId: card.id,
+  const guestMove = await guest.moveCard({ workspaceId: result.workspaceId, expectedMemberId: joined.memberId, projectId: project.id, cardId: card.id,
     columnId: returnColumn, expectedRevision: beforeGuestMove.revision, mutationId: randomUUID() });
   await window.webContents.executeJavaScript(`(async () => {
     // A card event can arrive before the POST resolves. The board and the

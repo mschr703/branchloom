@@ -147,7 +147,7 @@ it('lets the team name the agent of a column where no device runs the project', 
   const column = (await board()).columns.find(item => item.id === plan.id)!;
   expect(column).toMatchObject({ revision: saved.revision, agent: saved.agent, rules: { start: 'ask', access: 'read-only', by: 'Owner' } });
 
-  const move = async (columnId: string, approval?: { runId: string | null }) => mira.moveCard({ workspaceId, projectId, cardId: card.id, columnId, mutationId: randomUUID(),
+  const move = async (columnId: string, approval?: { runId: string | null }) => mira.moveCard({ workspaceId, projectId, expectedMemberId: member.id, cardId: card.id, columnId, mutationId: randomUUID(),
     expectedRevision: (await board()).cards[0]!.revision, ...(approval && { approval }) });
   const run = async (changedPaths: string[], access?: 'read-only') => {
     const target = { workspaceId, projectId, deviceId: randomUUID() };

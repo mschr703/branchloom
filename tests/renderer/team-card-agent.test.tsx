@@ -109,7 +109,7 @@ it('suggests the own profile that fits and never puts another program in its pla
 
 it('says before a move which agent the fixed one replaces and blocks a start the owner has not released', async () => {
   const lanes = [...columns, { id: 'auto', name: 'Automatik', startsAgent: true, agent: { kind: 'codex' as const, model: null, effort: null } }];
-  const render = (hostReady: boolean) => act(async () => root.render(<UiLanguageContext.Provider value="de"><TeamCardColumnControl workspaceId="w1" projectId="p1"
+  const render = (hostReady: boolean) => act(async () => root.render(<UiLanguageContext.Provider value="de"><TeamCardColumnControl expectedMemberId="m1" workspaceId="w1" projectId="p1"
     card={card({ columnId: 'plan', agent: { ...fixed, hostReady } }) as never} columns={lanes as never} canStartAgent onReload={async () => {}} /></UiLanguageContext.Provider>));
   await render(true);
   await change('Spalte', 'build');

@@ -449,7 +449,7 @@ it('takes the card to the finished ones, and lets go what waits for it once the 
   const more = { board: vi.fn(async () => ({ columns, cards: [card, waiting] })), moveCard: vi.fn(), releaseTeamCards: vi.fn() };
   Object.assign(f.remote, more);
   expect(await f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true })).toMatchObject({ told: true, column: 'Done' });
-  expect(more.moveCard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: f.cardId, columnId: columns[1]!.id, expectedRevision: 3 }));
+  expect(more.moveCard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: f.cardId, expectedMemberId: f.mara, columnId: columns[1]!.id, expectedRevision: 3 }));
   expect(more.releaseTeamCards).not.toHaveBeenCalled();
   await f.adoption.shared({ workspaceId: f.workspaceId, projectId: f.projectId });
   expect(more.releaseTeamCards).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expectedMemberId: f.mara, cardId: f.cardId, cardIds: [next], released: true }));

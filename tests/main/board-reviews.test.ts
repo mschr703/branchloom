@@ -117,7 +117,7 @@ it('round trips the same assignments between two profiles, rejects guest changes
     const admin=new TeamRemoteClient({get:async()=>({coordinatorUrl,credential:owner.credential,memberId:owner.owner.id})} as never,{} as never);
     const columnId=store.snapshot(projectId).columns.at(-1)!.id;
     const expectedRevision=Number(store.db.prepare('SELECT content_revision FROM cards WHERE id=?').pluck().get(a));
-    const move={workspaceId,projectId,cardId:a,columnId,expectedRevision,mutationId:randomUUID()};
+    const move={workspaceId,projectId,expectedMemberId:owner.owner.id,cardId:a,columnId,expectedRevision,mutationId:randomUUID()};
     await expect(admin.moveCard({...move,expectedRevision:expectedRevision+1})).rejects.toThrow('Team data changed');
     await expect(admin.moveCard(move)).rejects.toThrow('Pflichtprüfung');
     expect(store.card(a).columnId).not.toBe(columnId);

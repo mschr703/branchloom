@@ -1237,10 +1237,11 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
             <h4>{detailCopy(language)('next')}</h4><bdi>{shownText(language, selected.nextStep)}</bdi>
           </div>}
           <div className="team-card-fields">
-            <TeamCardAssigneeControl key={`assignee:${selected.id}`} workspaceId={workspaceId} projectId={projectId}
-              card={selected} members={members} rosterError={offline || members ? '' : rosterError} canManageTask={rights.canManageTask && !offline} onReload={reload} />
-            {rights.canManageTask && !offline ? <><TeamCardPriorityControl key={`priority:${selected.id}`} workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId ?? undefined} card={selected} onReload={reload} onSaved={() => setNotice(t('savedPriority'))} />
-              <TeamCardColumnControl canStartAgent={!!rights.canStartAgent}
+            {ownMemberId && <TeamCardAssigneeControl key={`assignee:${ownMemberId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId}
+              expectedMemberId={ownMemberId} card={selected} members={members} rosterError={offline || members ? '' : rosterError}
+              canManageTask={rights.canManageTask && !offline} onReload={reload} />}
+            {ownMemberId && rights.canManageTask && !offline ? <><TeamCardPriorityControl key={`priority:${selected.id}`} workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId ?? undefined} card={selected} onReload={reload} onSaved={() => setNotice(t('savedPriority'))} />
+              <TeamCardColumnControl expectedMemberId={ownMemberId} canStartAgent={!!rights.canStartAgent}
                 disabled={!canManage || !!selected.runningSince || !!selected.memberRun || workerBusy || moving || positions.busy}
                 key={`column:${selected.id}`} workspaceId={workspaceId} projectId={projectId} card={selected} columns={board.columns.filter(column => column.id === selected.columnId || rights.canStartAgent || !queueTakesFrom(board.queueState, column))} onReload={reload} onSaved={(state) => setNotice(state === 'started' ? t('columnStarted') : state ? t('columnCheck') : t('columnSaved'))} /></> : selected.priority !== 'none' && <dl className="team-card-fact">
               <dt>{t('priority')}</dt><dd>{t(selected.priority)}</dd></dl>}
