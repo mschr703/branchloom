@@ -49,16 +49,17 @@ type Draft = {
   sources: NonNullable<ProjectPlanningState['taskSources']>; changed?: string[];
   focus: string; columnId: string; approval?: Approval; reserved?: string[];
   ancestors?: TaskAncestor[];
-  teamCut?: { keys: string[]; sectionId?: string };
+  teamCut?: { keys: string[]; adding: boolean; sectionId?: string };
 };
 
 // Prefer a whole dependency layer near an even split. Leave room for all remaining
 // tasks in the other templates and avoid a one-card handoff on either side.
-function firstTeamStage(layers: ReturnType<typeof taskLayers>, count: number) {
+function firstTeamStage(layers: ReturnType<typeof taskLayers>, count: number, includeLater = false) {
   const limit = PLAN_LIMITS.tasks, stages = Math.ceil(count / limit), target = count / stages;
+  if (count <= limit) return count;
   let end = 0, best = 0;
   for (const layer of layers) {
-    end += layer.filter(task => !task.later).length;
+    end += includeLater ? layer.length : layer.filter(task => !task.later).length;
     if (end > limit || count - end < 2) break;
     if (end < 2 || count - end > (stages - 1) * limit) continue;
     if (!best || Math.abs(end - target) < Math.abs(best - target)) best = end;
@@ -221,7 +222,11 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
   const profile = data?.profile?.agentId === agentId ? data.profile : undefined;
   const plan = draft?.plan, nodes = plan?.tasks ?? [], layers = taskLayers(nodes);
   const active = layers.flat().filter(task => !task.later);
-  const stageSize = scope.team && active.length > PLAN_LIMITS.tasks ? firstTeamStage(layers, active.length) : 0;
+  // deferSection returns an explicit list of earlier links, even for an independent continuation.
+  // Never grow a partial selection or turn an ordinary parked draft into a team stage.
+  const nextStage = !!scope.team && !!draft?.ancestors && !active.length && !!nodes.length;
+  const stageSize = nextStage ? firstTeamStage(layers, nodes.length, true) :
+    scope.team && active.length > PLAN_LIMITS.tasks ? firstTeamStage(layers, active.length) : 0;
   const teamLimit = t('teamLimit').replace('{limit}', String(PLAN_LIMITS.tasks));
   const prior = taskAncestors(active, draft?.ancestors);
   const external = new Set(prior.rows.map(row => row.key));
@@ -384,11 +389,14 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     if (!scope.team || !draft || !plan || busy || bound || approval || missing || locked.current) return;
     const undo = draft.teamCut;
     if (!undo && !stageSize) return;
-    const keys = undo?.keys ?? active.slice(stageSize).map(task => task.key);
-    // Keep the entire draft, including dependencies across the cut and earlier deferrals.
-    const tasks = nodes.map(task => keys.includes(task.key) ? { ...task, later: !undo } : task);
+    const adding = undo?.adding ?? nextStage;
+    const keys = undo?.keys ?? (adding ? layers.flat().slice(0, stageSize) : active.slice(stageSize)).map(task => task.key);
+    // Only the topological prefix changes. Earlier card links are still reviewed on the selected children.
+    const later = adding ? !!undo : !undo;
+    const tasks = nodes.map(task => keys.includes(task.key) ? { ...task, later } : task);
+    if (missingTasks(tasks).length) return;
     update({ plan: { ...plan, tasks }, ...(undo ? { sectionId: undo.sectionId } :
-      { teamCut: { keys, sectionId: draft.sectionId } }) });
+      { teamCut: { keys, adding, sectionId: draft.sectionId } }) });
     show('list');
   }
   function deferred() {
@@ -472,7 +480,8 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
         const preserve = !sectionId && !!fresh.taskSelection && (nodes.length > active.length || !!plan?.next?.length);
         const confirmation = append ? [column.name + ' · ' + append.title, addition, scope.team && t('shareAppend'),
           t('unchanged'), preserve && t('saveWithApproval'), t('appendAsk')] :
-          [active.map(node => node.title).join('\n'), p('target') + ' · ' + column.name,
+          [scope.team && active.length > PLAN_LIMITS.tasks && teamLimit + ' ' + t('teamAll'),
+            active.map(node => node.title).join('\n'), p('target') + ' · ' + column.name,
             scope.team ? t('team') : t('localCriteria'), t('onlyNew'), p('safe'), preserve && t('saveWithApproval'), t('approve')];
         if (!window.confirm(confirmation.filter(Boolean).join('\n\n'))) return;
         if (preserve) {
@@ -554,6 +563,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
   }
   const overLimit = !!scope.team && transfer?.state === 'complete' && !transfer.appended && transfer.cardIds.length > PLAN_LIMITS.tasks;
   const offerWorkflow = !!openWorkflow && !overLimit && transfer?.state === 'complete' && !transfer.appended && transfer.cardIds.length > 1;
+  const mayLeaveWorkflow = () => !scope.team || !offerWorkflow || window.confirm(t('leaveWorkflow'));
   const orderPending = !!scope.team && transfer?.state === 'pending' && !transfer.appended &&
     transfer.orderPending === true && !!transfer.deliveryId;
   async function continueTransfer() {
@@ -578,6 +588,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
         throw Error();
       const rest = deferSection(stage.plan, selected, receipt, stage.ancestors);
       if (rest.plan.tasks.length !== transfer.deferredCount) throw Error();
+      if (!mayLeaveWorkflow()) return;
       const next = await window.studio.taskTransfer({ ...scope, action: 'acknowledge', planId: transfer.planId });
       if (next !== null || !dialog.current?.open) throw Error();
       finishApproval(transfer.planId, false, false);
@@ -593,6 +604,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     if (action === 'setAside' && (!deliveryId || !transfer.appended || !scope.team ||
       !window.confirm(t('asideAsk')))) return;
     if (action === 'keepCards' && (!orderPending || !window.confirm(t('keepAsk')))) return;
+    if (action === 'acknowledge' && !mayLeaveWorkflow()) return;
     locked.current = true;
     setPending(action === 'resume' && !transfer.appended ? 'transferring' : 'apply'); fail('');
     try {
@@ -683,6 +695,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
       </> : <p role="status">{t('done')} ({transfer.cardIds.length})</p>}
       {overLimit && <p role="status">{teamLimit}</p>}
       {offerWorkflow && <p role="status">{t(scope.team ? transfer.teamDraft ? 'resumeTeamHint' : 'teamWorkflowHint' : 'workflowHint')}</p>}
+      {offerWorkflow && scope.team && !!transfer.deferredCount && <p>{t('returnToStage')}</p>}
       <div className="itp-row itp-complete">
         {offerWorkflow && <button type="button" className="primary-button" disabled={busy} aria-haspopup={scope.team ? undefined : "dialog"}
           onClick={() => void recover('read', 'workflow')}>{t(scope.team && transfer.teamDraft ? 'resumeTeam' : 'workflowForCards')}<ArrowUpRight size={16} aria-hidden /></button>}
@@ -711,7 +724,8 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
               drafts.delete(opening.key); read(reload + 1);
             }}>{t('reset')}</button>
           </div>}
-          {!!data.taskSections && (!!data.taskSections.length || !!data.otherTaskSections) && <details className="itp-saved" open={!plan && !draft.source.trim() || undefined}>
+          {!!data.taskSections && (!!data.taskSections.length || !!data.otherTaskSections) && <details className="itp-saved"
+            open={!plan && (!draft.source.trim() || scope.team && data.taskSections.some(item => item.bound)) || undefined}>
             <summary>{t('savedStage')} · {data.taskSections.length}</summary>
             {data.taskSections.map(item => <div key={item.id} className="itp-row">
               <button type="button" className="text-button" disabled={!!changed.length} title={t('openStage')}
@@ -806,12 +820,13 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
             <button type="button" className="text-button" disabled={busy} onClick={() => read(reload + 1)}>{b('reload')}</button>
           </div>}
           {!approval && (!!stageSize || draft.teamCut) && <div className="itp-row">
-            <small id={teamSizeId} role="status">{draft.teamCut
+            <small id={teamSizeId} role="status">{nextStage || draft.teamCut?.adding ? t('nextTeamHint') : draft.teamCut
               ? p('later') + ' · ' + (nodes.length - active.length) + ' · ' + t('teamRest')
               : teamLimit + (canApply ? ' ' + t('teamAll') : '')}</small>
             <button type="button" className="text-button" aria-describedby={teamSizeId} disabled={busy || missing}
-              onClick={toggleTeamStage}>{draft.teamCut ? t('restoreSelection') + ' (' + (active.length + draft.teamCut.keys.length) + ')'
-                : t('firstTeamStage') + ' (' + stageSize + ')'}</button>
+              onClick={toggleTeamStage}>{draft.teamCut?.adding ? t('undoNextTeamStage') :
+                draft.teamCut ? t('restoreSelection') + ' (' + (active.length + draft.teamCut.keys.length) + ')'
+                  : t(nextStage ? 'nextTeamStage' : 'firstTeamStage') + ' (' + stageSize + ')'}</button>
           </div>}
           {single && !approval && <button type="button" className="text-button" disabled={busy || !canApply}
             onClick={() => { fail(''); setTargeting(true); }}>{t('existing')}</button>}

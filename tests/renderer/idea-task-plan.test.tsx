@@ -412,6 +412,13 @@ it.each([{ team: true, count: 31 }, { team: true, count: 30 }, { team: false, co
     await click('Vorschlag anfordern');
     const over = team && count > 30;
     expect(!!button('Erste Etappe auswählen')).toBe(over);
+    if (over) {
+      f.confirm.mockReturnValueOnce(false);
+      await click('Ins Kanban übernehmen (' + count + ')');
+      expect(f.confirm).toHaveBeenLastCalledWith(expect.stringContaining('entfällt die direkte Zuordnung zum Workflow'));
+      expect(f.starterCards).not.toHaveBeenCalled();
+      expect(button('Erste Etappe auswählen')).toBeDefined();
+    }
     await click('Ins Kanban übernehmen (' + count + ')');
     expect(f.starterCards.mock.calls[0]?.[0]).toMatchObject({ cards: tasks.map(({ key }) => ({ key })) });
     expect(!!button('Workflow planen')).toBe(!over);
@@ -676,6 +683,55 @@ async function splitReceipt(restarted = true) {
   }
   return { ...f, planId, id, cardId, page, opened, checked, refs, live };
 }
+
+it('selects only a bounded prefix of a wide team continuation and leaves internal prerequisites in place', async () => {
+  const f = await fixture(true, true);
+  await click('Schließen');
+  const id = crypto.randomUUID(), transferId = crypto.randomUUID();
+  const early = Array.from({ length: 21 }, (_, i) => card('s' + i, 'Bahnhof ' + i));
+  const later = Array.from({ length: 43 }, (_, i) => ({ ...card('r' + i, 'Reise ' + i, i ? ['r0'] : []), later: true }));
+  const page = { ...f.inventory, taskSelection: 'key', taskSections: [
+    { id, transferId, label: 'Bahnhöfe', count: 64, bound: true },
+  ] };
+  f.projectPlanning.mockImplementation(async call => {
+    if (call.action === 'prepareTasks') return page;
+    if (call.action !== 'taskSection' || call.operation !== 'open') throw Error();
+    return { ...page, taskIdentity: { transferId, bound: true, reserved: early.map(row => row.key),
+      applied: early.map(({ key }) => ({ key, cardId: crypto.randomUUID() })) },
+      taskSection: { text: 'Zug', plan: { concept: 'Fahrt', question: '', tasks: [...early, ...later] }, depth: 'full' } };
+  });
+  await click('Mit dem Teammanager planen');
+  await click('Bahnhöfe (64)');
+  await click('Zurückgestellte Aufgaben bearbeiten (43)');
+  const next = button('Nächste Etappe auswählen (22)');
+  next.focus();
+  await click('Nächste Etappe auswählen');
+  expect(document.activeElement).toBe(button('Auswahl aufheben'));
+  expect(document.querySelectorAll('.itp-node input:checked')).toHaveLength(22);
+  expect(restBox('r0').checked).toBe(true);
+  expect(restBox('r21').checked).toBe(true);
+  expect(restBox('r22').checked).toBe(false);
+  expect(button('Ins Kanban übernehmen (22)').disabled).toBe(false);
+  await click('Auswahl aufheben');
+  await selectRest('r21');
+  expect(button('Ins Kanban übernehmen (1)').disabled).toBe(true);
+  expect(button('Nächste Etappe auswählen')).toBeUndefined();
+  expect(f.starterCards).not.toHaveBeenCalled();
+  expect(f.taskTransfer.mock.calls.every(([call]) => call.action === 'read')).toBe(true);
+});
+
+it('rechecks earlier card access after selecting a complete continuation', async () => {
+  const f = await splitReceipt();
+  await click(restButton);
+  await click('Nächste Etappe auswählen (2)');
+  expect(button('Ins Kanban übernehmen (2)').disabled).toBe(false);
+  f.checked.ancestors = f.refs;
+  await click('Ins Kanban übernehmen (2)');
+  expect(document.querySelector('.itp-ancestors [role=alert]')).not.toBeNull();
+  expect(button('Ins Kanban übernehmen').disabled).toBe(true);
+  expect(f.confirm).not.toHaveBeenCalled();
+  expect(f.starterCards).not.toHaveBeenCalled();
+});
 
 it.each([false, true])('continues the exact receipt without selecting or duplicating cards (fresh window %s)', async restarted => {
   const f = await splitReceipt(restarted);
