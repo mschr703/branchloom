@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
 import { StudioStore } from '../../src/main/store';
-import { addTeamReviewComment, closeTeamReviewRoom, createTeamReviewInvite, createTeamReviewRoom, resolveTeamReviewInvite, revokeTeamReviewInvite, teamReviewComments, teamReviewImage, teamReviewInvites, teamReviewRoom } from '../../src/main/team-review';
+import { addTeamReviewComment, closeTeamReviewRoom, createTeamReviewInvite, createTeamReviewRoom, resolveTeamReviewInvite, revokeTeamReviewInvite, teamReviewComments, teamReviewImage, teamReviewInvites, teamReviewRoom, teamReviewRooms } from '../../src/main/team-review';
 import { TeamReviewHttp } from '../../src/main/team-review-http';
 import { teamReviewHtml, teamReviewJs } from '../../src/main/team-review-page';
+import { coreFailure } from '../../src/renderer/phrase-book';
 
 const roots: string[] = [];
 const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/GxQAAAAASUVORK5CYII=', 'base64');
@@ -54,6 +55,21 @@ it('deduplicates a reconnect retry, binds comments to the card and image, and re
   expect(first).toMatchObject({ cardId: card.id, imageSha256: created.room.imageSha256, displayName: 'Alex' });
   expect(() => addTeamReviewComment(store, { ...input, body: 'Different text' })).toThrow('already used');
   expect(() => addTeamReviewComment(store, { ...input, clientMutationId: 'review-click-002', x: 1.1 })).toThrow('invalid');
+  store.close();
+});
+
+it('counts only open rooms towards the limit of a project and lists an open one before closed ones', () => {
+  const { store, project, card, reportId } = fixture();
+  const add = () => createTeamReviewRoom(store, { projectId: project.id, cardId: card.id, qaReportId: reportId, scenario: 'Signed out settings', reviewerName: 'Alex' }).room.id;
+  const rooms = Array.from({ length: 30 }, add);
+  let refusal = '';
+  try { add(); } catch (error) { refusal = coreFailure('de', (error as Error).message) ?? ''; }
+  expect(refusal).toBe('In diesem Projekt sind schon 30 Reviewstände offen. Schließe zuerst einen.');
+  for (const id of rooms.slice(1)) closeTeamReviewRoom(store, id);
+  for (let index = 0; index < 5; index++) closeTeamReviewRoom(store, add());
+  const shown = teamReviewRooms(store, card.id);
+  expect(shown).toHaveLength(30);
+  expect(shown[0]).toMatchObject({ id: rooms[0], closedAt: null });
   store.close();
 });
 

@@ -20,4 +20,4 @@ Guest access is limited to one room's screenshot and comments. A guest cannot st
 
 This is still a bounded review feature, not full team mode. Named reviewers are labels chosen by the host, not verified Branchloom accounts. Boards, worktrees, agent execution, and roles are not synchronized across devices. A QA checkout hash is only a local observation; the app has not proven the served code revision. Markers are positions on an immutable screenshot, not live DOM-element identities. No remote peer outside the host device was available for the current tests.
 
-The database retains up to 30 rooms per project, 20 invitations per room, and 300 comments per room. These are protective limits for this preview, not team-scale storage guarantees.
+A project can have 30 open rooms at a time. Closed rooms do not count. A card lists up to 30 of its rooms, open ones first. A room takes 20 invitations and 300 comments. These are protective limits for this preview, not team-scale storage guarantees.
