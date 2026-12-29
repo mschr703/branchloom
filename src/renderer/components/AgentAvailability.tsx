@@ -9,14 +9,13 @@ import { programLabels } from './agent-program-language';
 type State = 'pending' | 'missing' | 'unresolved' | 'found' | 'customPrompt';
 type Check = { key: string; results: AgentDetection[] };
 
+type DeviceProgram = Pick<AgentPreset, 'id' | 'kind'> & Partial<Pick<AgentPreset, 'command'>>;
+
 /** Look up existing device IDs only. No project, checkout, credential or team data is sent. */
-export function useAgentAvailability(agents: AgentPreset[], scope: string, team = false) {
-  const language = useUiLanguage();
-  const t = availabilityText(language);
+export function useDevicePrograms(enabled: readonly DeviceProgram[], scope: string) {
   const [check, setCheck] = useState<Check>();
   const [refresh, setRefresh] = useState(0);
   const lastRefresh = useRef(0);
-  const enabled = agents.filter(agent => agent.enabled);
   const supported = typeof window !== 'undefined' && typeof window.studio?.locateAgents === 'function';
   const key = JSON.stringify([scope, refresh, enabled.map(agent => [agent.id, agent.kind, agent.command])]);
   useEffect(() => {
@@ -30,14 +29,26 @@ export function useAgentAvailability(agents: AgentPreset[], scope: string, team 
     return () => { active = false; };
   }, [key, supported]);
 
-  const status = (agent?: AgentPreset): State | null => {
-    if (!agent) return null;
-    if (team && agent.kind === 'custom' && !agent.args?.some(value => value.includes('{prompt}'))) return 'customPrompt';
-    if (!supported) return null;
+  const status = (agent?: DeviceProgram): State | null => {
+    if (!agent || !supported) return null;
     if (check?.key !== key) return 'pending';
-    const result = check.results.find(item => item.profileId === agent.id && item.command === agent.command && item.kind === agent.kind);
+    // The planning view receives IDs and kinds only. Full device profiles also pin the exact command.
+    const result = check.results.find(item => item.profileId === agent.id && item.kind === agent.kind &&
+      (!('command' in agent) || item.command === agent.command));
     if (result?.status === 'found' && result.available) return 'found';
     return result?.status === 'missing' ? 'missing' : 'unresolved';
+  };
+  return { status, refresh: () => setRefresh(previous => previous + 1) };
+}
+
+export function useAgentAvailability(agents: AgentPreset[], scope: string, team = false) {
+  const language = useUiLanguage();
+  const t = availabilityText(language);
+  const enabled = agents.filter(agent => agent.enabled);
+  const lookup = useDevicePrograms(enabled, scope);
+  const status = (agent?: AgentPreset): State | null => {
+    if (team && agent?.kind === 'custom' && !agent.args?.some(value => value.includes('{prompt}'))) return 'customPrompt';
+    return lookup.status(agent);
   };
   const names = enabled.map(agent => agentOptionLabel(agent, agent.role, language));
   return {
@@ -54,22 +65,27 @@ export function useAgentAvailability(agents: AgentPreset[], scope: string, team 
       return [label, duplicate && agent.model && !label.includes(agent.model) && agent.model, duplicate && '#' + agent.id.slice(-6),
         current && current !== 'pending' && t(current)].filter(Boolean).join(' · ');
     },
-    refresh: () => setRefresh(previous => previous + 1),
+    refresh: lookup.refresh,
   };
 }
 
 export function AgentAvailability({ agent, lookup, team, disabled }: {
   agent?: AgentPreset; lookup: ReturnType<typeof useAgentAvailability>; team?: boolean; disabled?: boolean;
 }) {
+  return <ProgramStatus state={lookup.status(agent) ?? (lookup.noneFound ? 'noneFound' : null)} kind={agent?.kind}
+    refresh={lookup.refresh} team={team} disabled={disabled} />;
+}
+
+export function ProgramStatus({ state, kind, refresh, team, disabled }: {
+  state: State | 'noneFound' | null; kind?: AgentPreset['kind']; refresh: () => void; team?: boolean; disabled?: boolean;
+}) {
   const language = useUiLanguage();
   const t = availabilityText(language);
   const programs = programLabels(language);
   const [failed, setFailed] = useState(false);
-  const state = lookup.status(agent) ?? (lookup.noneFound ? 'noneFound' : null);
   if (!state) return null;
   if (state === 'pending' || state === 'customPrompt') return <p className="field-help" role="status">{t(state)}</p>;
   const missing = state !== 'found';
-  const kind = agent?.kind;
   return <div className="field-help agent-availability">
     <span role="status">{t(state)} · {t(missing ? team ? 'teamRepair' : 'repair' : 'scope')}</span>{' '}
     {missing && kind && kind !== 'custom' && typeof window.studio?.agentProgramAction === 'function' && <>
@@ -81,7 +97,7 @@ export function AgentAvailability({ agent, lookup, team, disabled }: {
         }}>{agentPrograms[kind].provider} · {programs('guide')}</button>{' '}
     </>}
     <button type="button" className="text-button" disabled={disabled}
-      onClick={() => { setFailed(false); lookup.refresh(); }}>{t('recheck')}</button>
+      onClick={() => { setFailed(false); refresh(); }}>{t('recheck')}</button>
     {failed && <small className="inline-error" role="alert">{programs('failed')}</small>}
   </div>;
 }

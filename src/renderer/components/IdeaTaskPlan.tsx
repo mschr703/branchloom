@@ -13,9 +13,11 @@ import { useUiLanguage } from '../ui-language';
 import { useModalDialog } from '../use-modal-dialog';
 import { levelName } from './AgentSetup';
 import { withProgram } from './AgentIdentity';
+import { ProgramStatus, useDevicePrograms } from './AgentAvailability';
+import { availabilityText } from './agent-availability-language';
 import { reviewCopy } from './board-review-language';
 import { ConversationPlanButton, useTaskWorkflow } from './ConversationPlan';
-import { IdeaTaskGraph } from './IdeaTaskGraph';
+import { IdeaTaskGraph, taskFieldIssue, type TaskFieldIssue } from './IdeaTaskGraph';
 import { taskText } from './idea-task-language';
 import { ideasCopy } from './ideas-language';
 import { MemberAgentProfile } from './MemberAgentProfile';
@@ -95,13 +97,18 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
   const language = useUiLanguage(), t = taskText(language), p = planningText(language, true), b = boardLabels(language), r = reviewCopy(language);
   const openWorkflow = useTaskWorkflow(scope);
   const dialog = useModalDialog(), request = useRef(''), locked = useRef(false);
+  const canceled = useRef(''), stopInFlight = useRef(''), focusAfter = useRef(false);
   const [data, setData] = useState<ProjectPlanningState>();
   const [draft, setDraft] = useState<Draft>();
   const [transfer, setTransfer] = useState<TaskTransfer>();
   const [targeting, setTargeting] = useState(false);
   const [agentId, choose] = useState(''), [remember, setRemember] = useState(false);
+  const [editedTitle, setEditedTitle] = useState<string>();
+  const [notice, inform] = useState<'stopped' | 'discarded'>();
+  const issueId = useId();
+  const [repair, setRepair] = useState<TaskFieldIssue | 'message'>();
   const [region, show] = useState<'list' | 'talk' | 'edit'>('list');
-  const [pending, setPending] = useState<'read' | 'draft' | 'apply' | undefined>('read'), [error, fail] = useState('');
+  const [pending, setPending] = useState<'read' | 'draft' | 'stopping' | 'apply' | undefined>('read'), [error, fail] = useState('');
   const [reload, read] = useState(0);
   const props = { ...scope, source: 'ideas' as const };
   const prepare = (checkPlan?: TaskPlan) => window.studio.projectPlanning({ ...props, action: 'prepareTasks', ideaIds: opening.chosen,
@@ -132,6 +139,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     return true;
   }
   function update(patch: Partial<Draft>) {
+    inform(undefined);
     setDraft(current => {
       if (!current) return current;
       const revised = patch.plan !== undefined || patch.source !== undefined;
@@ -167,37 +175,84 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
   const missing = missingTasks(nodes).length > 0;
   let invalid = false;
   try { if (nodes.length) checkedTaskPlan(plan); } catch { invalid = true; }
+  const issue = invalid ? taskFieldIssue(nodes, editedTitle) : undefined;
+  useEffect(() => {
+    if (repair === 'message') {
+      if (region !== 'talk') return;
+      dialog.current?.querySelector<HTMLTextAreaElement>('.itp-change')?.focus();
+      setRepair(undefined);
+      return;
+    }
+    if (!repair || region !== 'edit' || draft?.focus !== repair.key) return;
+    dialog.current?.querySelector<HTMLTextAreaElement>('.itp-editor [data-field=' + repair.field + ']')?.focus();
+    setRepair(undefined);
+  }, [repair, region, draft?.focus, dialog]);
   const long = (draft?.source.length ?? 0) > TASK_SOURCE_LIMIT || opening.chosen.length > 80;
   const recipient = data?.recipients?.[agentId];
+  const choices = !transfer && !approval && data?.canPlan ? data.agents : [];
+  const programs = useDevicePrograms(choices, JSON.stringify([opening.context, reload, data?.recipients]));
+  const program = availabilityText(language);
+  const detected = programs.status(agent);
+  const unavailable = detected !== null && detected !== 'found';
+  const absent = !!choices.length && choices.every(item => {
+    const state = programs.status(item);
+    return state === 'missing' || state === 'unresolved';
+  });
+  useEffect(() => { if (pending) inform(undefined); }, [pending]);
+  const asking = pending === 'draft' || pending === 'stopping';
+  useEffect(() => {
+    const area = dialog.current;
+    if (!area?.open) return;
+    if (pending === 'draft') area.querySelector<HTMLButtonElement>('.itp-stop')?.focus();
+    if (pending || !focusAfter.current) return;
+    focusAfter.current = false;
+    const target = area.querySelector<HTMLElement>('.itp-message') ??
+      (region === 'list' ? area.querySelector<HTMLElement>('.itp-node button[aria-pressed=true]') : null) ??
+      [...area.querySelectorAll<HTMLTextAreaElement>('.itp-talk textarea')].at(-1);
+    target?.focus();
+  }, [pending, region, dialog]);
   const changed = draft?.sources.filter(source => draft.changed?.includes(source.id)) ?? [];
   const reserved = draft?.reserved?.length ? new Set(draft.reserved) : undefined;
   const bound = !!reserved || data?.taskSections?.some(section => section.id === draft?.sectionId && section.bound);
   const taken = reserved ? nodes.filter(item => reserved.has(item.key)) : active;
   const depth = draft?.depth ?? 'balanced';
   const combined = [draft?.source, draft?.message].filter(Boolean).join('\n\n');
-  const canSend = !!(!bound && combined.length <= TASK_SOURCE_LIMIT && !changed.length && data?.canPlan && agent && recipient && draft && (draft.source.trim() || draft.message.trim()) && (!plan?.tasks.length || draft.message.trim()) && !long && !invalid && !missing);
+  const canSend = !!(!bound && !unavailable && combined.length <= TASK_SOURCE_LIMIT && !changed.length && data?.canPlan && agent && recipient && draft && (draft.source.trim() || draft.message.trim()) && (!plan?.tasks.length || draft.message.trim()) && !long && !invalid && !missing);
   const target = data?.ideaColumns?.find(column => column.id === draft?.columnId);
   const canApply = !!(!bound && !changed.length && target && data?.canApply && data.canPlan && active.length && !missing && !invalid && !draft?.message.trim());
   const single = active.length === 1 && !active[0]!.after.length ? active[0] : undefined;
   const addition = single && [single.title.trim(), single.result.trim(), t('test') + ' · ' + single.test.trim()].join('\n\n');
   const compare = targeting && !!addition && canApply && !approval;
   const incomplete = approval?.plan?.append ? t('pendingAppend') : t('incomplete');
-  const stop = () => {
-    if (!request.current) return;
+  async function stop() {
     const requestId = request.current;
-    request.current = '';
-    fail(p('stopped'));
-    void window.studio.projectPlanning({ ...props, action: 'stopTasks', requestId }).catch(() => fail(p('unavailable')));
-  };
+    if (!requestId || stopInFlight.current === requestId) return;
+    // The request may still deliver a proposal while cancellation travels back to the device.
+    canceled.current = stopInFlight.current = requestId;
+    setPending('stopping'); fail('');
+    try {
+      const result = await window.studio.projectPlanning({ ...props, action: 'stopTasks', requestId });
+      if (result.status !== 'stopped') throw Error();
+    } catch {
+      if (request.current !== requestId) return;
+      stopInFlight.current = '';
+      setPending('draft'); fail(t('stopFailed'));
+    }
+  }
   async function ask() {
     if (locked.current || !canSend || !draft || !recipient || !data) return;
     locked.current = true;
     const requestId = request.current = crypto.randomUUID();
+    focusAfter.current = true;
     setPending('draft'); fail('');
     try {
       const result = await window.studio.projectPlanning({ ...props, action: 'draftTasks', confirmed: true, requestId, ideaIds: opening.chosen,
         digest: data.digest, agentId, recipient, depth, text: draft.source, message: draft.message, plan: plan?.tasks.length || plan?.question ? plan : undefined, ...(remember && { remember: true as const }) });
       if (request.current !== requestId) return;
+      if (canceled.current === requestId) {
+        fail(''); inform(result.status === 'stopped' ? 'stopped' : 'discarded');
+        return;
+      }
       if (result.recipients) { setData(result); setRemember(false); }
       if (result.status === 'stale' || result.error === 'changed') { fail(p('stale')); return; }
       if (!result.taskPlan) { fail(p(result.status === 'stopped' ? 'stopped' : result.error ?? 'agent')); return; }
@@ -205,13 +260,24 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
       show(revision.tasks.length && !result.taskChanges?.length ? 'list' : 'talk');
       update({ plan: revision, changed: result.taskChanges, source: combined, message: '',
         focus: revision.tasks.find(task => task.key === draft.focus)?.key ?? revision.tasks[0]?.key ?? '' });
-    } catch { if (request.current === requestId) fail(p('stale')); }
-    finally { request.current = ''; locked.current = false; setPending(undefined); }
+    } catch {
+      if (request.current === requestId) {
+        if (canceled.current === requestId) { fail(''); inform('discarded'); }
+        else fail(p('stale'));
+      }
+    }
+    finally {
+      if (request.current === requestId) {
+        request.current = canceled.current = stopInFlight.current = '';
+        locked.current = false; setPending(undefined);
+      }
+    }
   }
   async function section(operation: 'save' | 'open' | 'remove' | 'clearOthers', id: string, next?: string) {
     if (!data?.taskSelection || !draft || busy || locked.current || changed.length || approval) return;
     if (operation === 'save' && (!plan || !nodes.length || invalid || missing || long || draft.message.trim())) return;
-    if (!window.confirm(t(operation === 'save' ? 'saveHint' : operation === 'open' ? 'replaceStage' : operation === 'clearOthers' ? 'clearStages' : 'discardStage'))) return;
+    const empty = !plan && !draft.source.trim() && !draft.message.trim();
+    if (!(operation === 'open' && empty) && !window.confirm(t(operation === 'save' ? 'saveHint' : operation === 'open' ? 'replaceStage' : operation === 'clearOthers' ? 'clearStages' : 'discardStage'))) return;
     const base = { action: 'taskSection', source: 'ideas', ideaIds: opening.chosen, selection: data.taskSelection, id } as const;
     const call: Extract<TaskRequest, { action: 'taskSection' }> = operation === 'save'
       ? { ...base, operation, confirmed: true, section: { plan: plan!, depth, text: draft.source } }
@@ -403,11 +469,13 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     <header>
       <div><h2 id="itp-heading">{transfer?.state === 'aside' ? t('asideDone') : transfer ? transfer.appended && transfer.state === 'complete' ? t('appended') :
         approval ? t('done') : t('previous') : compare ? t('append') : t('heading')}</h2>
-        {!transfer && !compare && <small>{plan && first + ' · ' + t('first') + ' · '}{t('pending')}</small>}</div>
+        {!transfer && !compare && !asking && !bound && <small>{plan && first + ' · ' + t('first') + ' · '}{t('pending')}</small>}</div>
       <button type="button" className="icon-button" disabled={busy} onClick={close} aria-label={r('close')}><X size={18} aria-hidden /></button>
     </header>
-    {error && <div role="alert" className="itp-row">{error}
-      {!transfer && !approval && <button className="text-button" type="button" disabled={busy} onClick={() => read(reload + 1)}>{b('reload')}</button>}
+    {notice && !error && !busy && <p role="status" tabIndex={-1} className="itp-message">
+      {notice === 'stopped' ? p('stopped') : t('discarded')}</p>}
+    {error && <div role="alert" tabIndex={-1} className="itp-row itp-message">{error}
+      {!transfer && !approval && !busy && <button className="text-button" type="button" onClick={() => read(reload + 1)}>{b('reload')}</button>}
     </div>}
     {pending === 'read' && <p role="status">{p('loading')}</p>}
     {transfer && <div className="itp-receipt">{transfer.state === 'aside' ? <>
@@ -457,7 +525,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
               drafts.delete(opening.key); read(reload + 1);
             }}>{t('reset')}</button>
           </div>}
-          {!!data.taskSections && (!!data.taskSections.length || !!data.otherTaskSections) && <details className="itp-saved">
+          {!!data.taskSections && (!!data.taskSections.length || !!data.otherTaskSections) && <details className="itp-saved" open={!plan && !draft.source.trim() || undefined}>
             <summary>{t('savedStage')} · {data.taskSections.length}</summary>
             {data.taskSections.map(item => <div key={item.id} className="itp-row">
               <button type="button" className="text-button" disabled={!!changed.length} title={t('openStage')}
@@ -471,9 +539,15 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
           {data.canPlan && <div className="itp-recipient">
             <label>{t('recipient')}<select value={agentId} onChange={event => { choose(event.target.value); setRemember(false); }}>
               <option value="">{p('select')}</option>
-              {data.agents.map(item => <option key={item.id} value={item.id}>{withProgram(item.name, item.kind, language)}</option>)}
+              {data.agents.map(item => {
+                const state = programs.status(item);
+                return <option key={item.id} value={item.id}>{withProgram(item.name, item.kind, language)}
+                  {state && state !== 'pending' && ' · ' + program(state)}</option>;
+              })}
             </select></label>
             {agent && <small>{profile?.model ?? agent.model ?? agent.kind} · {profile && !profile.effort ? '–' : levelName(profile?.effort ?? 'low', language)}</small>}
+            <ProgramStatus key={agentId} state={detected ?? (absent ? 'noneFound' : null)}
+              kind={agent?.kind} refresh={programs.refresh} team={!!scope.team} disabled={busy} />
             {data.profileUnavailable && <small>{p('profileUnavailable')}</small>}
             {!data.agents.length && (typeof window.studio.saveAgent === 'function'
               ? <MemberAgentProfile forManager disabled={busy} onSaved={() => read(reload + 1)} /> : <small>{p('noProfile')}</small>)}
@@ -508,7 +582,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
               onClick={() => draft.sectionId ? startStage(label) : void section('save', crypto.randomUUID(), label)}>
               {label} <ArrowUpRight size={14} aria-hidden /></button>)}
           </div>}
-          {plan && !bound && <label>{t('change')}<textarea value={draft.message} rows={3} maxLength={TASK_MESSAGE_LIMIT}
+          {plan && !bound && <label>{t('change')}<textarea className="itp-change" value={draft.message} rows={3} maxLength={TASK_MESSAGE_LIMIT}
             onChange={event => update({ message: event.target.value })} /></label>}
           {bound ? null : data.canPlan ? <>
             <small>{t('scope')}</small>
@@ -521,14 +595,21 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
           </> : <p>{p(!data.ideaColumns?.length ? 'noTarget' : 'unavailable')}</p>}
           {scope.team && <small>{t('team')}</small>}
         </section>
-        {plan && !bound && <IdeaTaskGraph nodes={nodes} focus={draft.focus} select={key => { update({ focus: key }); show('edit'); }}
-          change={tasks => { update({ plan: { ...plan, tasks } }); if (!tasks.length) show('list'); }} />}
+        {plan && !bound && <IdeaTaskGraph nodes={nodes} focus={draft.focus} issue={issue} issueId={issueId} select={key => { update({ focus: key }); show('edit'); }}
+          change={(tasks, edited) => { if (edited) setEditedTitle(edited); update({ plan: { ...plan, tasks } }); if (!tasks.length) show('list'); }} />}
       </fieldset>
       {approval && !busy && !error && <p role="status">{incomplete}</p>}
-      {pending === 'draft' ? <footer><span role="status">{t('asking')}</span>
-        <button type="button" className="secondary-button" onClick={stop}>{t('stop')}</button></footer> :
+      {asking ? <footer><span role="status">{t(pending === 'stopping' ? 'stopping' : 'asking')}</span>
+        <button type="button" className="secondary-button itp-stop" disabled={pending === 'stopping'} onClick={() => void stop()}>{t('stop')}</button></footer> :
         plan && !bound && <footer>
-          {invalid && <small role="alert">{t('invalid')}</small>}
+          {invalid && <small role="alert">{issue
+            ? <button id={issueId} className="text-button itp-repair" type="button" disabled={busy || !!approval}
+                onClick={() => { update({ focus: issue.key }); show('edit'); setRepair(issue); }}>
+                <ArrowUpRight size={14} aria-hidden />#{issue.number} · {issue.duplicate ? t('duplicateTitle') : t(issue.field) + ' · ' + t('fillField')}</button>
+            : t('invalid')}</small>}
+          {!invalid && !approval && !!draft.message.trim() && <button type="button" className="text-button itp-repair"
+            disabled={busy} onClick={() => { show('talk'); setRepair('message'); }}>
+            <ArrowUpRight size={14} aria-hidden />{t('pendingChange')}</button>}
           {!changed.length && !error && !data.canApply && <div className="itp-row">
             <small role="status">{p(data.ideaColumns?.length ? 'noWrite' : 'noTarget')}</small>
             <button type="button" className="text-button" disabled={busy} onClick={() => read(reload + 1)}>{b('reload')}</button>

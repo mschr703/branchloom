@@ -64,6 +64,10 @@ export function missingTasks(tasks: TaskNode[]): TaskNode[] {
   return tasks.filter(task => task.later && needed.has(task.key));
 }
 
+export function taskTitleKey(title: string): string {
+  return title.trim().normalize('NFKC').toLowerCase();
+}
+
 export function checkedTaskPlan(value: unknown): TaskPlan {
   const invalid = () => { throw Error('Invalid task draft.'); };
   const clean = (s: string, limit: number, optional = false) => {
@@ -82,7 +86,7 @@ export function checkedTaskPlan(value: unknown): TaskPlan {
         !taskRoles.includes(role) || !CARD_PRIORITIES.some(p => p.value === priority) ||
         !Array.isArray(after) || after.length > 8 || new Set(after).size !== after.length ||
         typeof later !== 'boolean') invalid();
-    const name = clean(title, STARTER_TITLE).normalize('NFKC').toLowerCase();
+    const name = taskTitleKey(clean(title, STARTER_TITLE));
     if (names.has(name)) invalid();
     names.add(name);
     return { key, title: title.trim(), result: clean(result, TASK_RESULT_LIMIT), test: clean(test, TASK_TEST_LIMIT),
