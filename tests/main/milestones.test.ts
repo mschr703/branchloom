@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import Database from 'better-sqlite3';
 import { StudioStore } from '../../src/main/store';
 import { checkoutMilestone, compareMilestone, createMilestone, createMilestoneWithPreview, listMilestones, milestonePreviewImage } from '../../src/main/milestones';
 import { normalizeMilestonePreviewUrl } from '../../src/main/milestone-preview';
+import { checkoutHelpers } from './checkout-helpers';
 
 const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL/nAAAAABJRU5ErkJggg==', 'base64');
 const localUrl = 'http://127.0.0.1:5173/preview?token=synthetic';
@@ -86,6 +87,41 @@ describe('manual Git milestones', () => {
     expect(() => createMilestone(store, { projectId: other.id, label: 'Nested' })).toThrow('Repository-Stamm');
     store.close();
   });
+});
+
+describe('the folder of a saved state', () => {
+  /** Saves what is in the project now and opens it. */
+  const open = ({ store, project, git }: ReturnType<typeof setup>) => {
+    git('add', '--all');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'State');
+    const { id: milestoneId } = createMilestone(store, { projectId: project.id, label: 'State' });
+    return checkoutMilestone(store, { projectId: project.id, milestoneId, confirm: true });
+  };
+
+  it('gets four files at a time', () => {
+    const made = setup(), helpers = checkoutHelpers(made.root);
+    for (let i = 0; i < 120; i++) writeFileSync(join(made.projectPath, `${i}.txt`), `${i}\n`);
+    expect(open(made)).toMatchObject({ reused: false, workingTreeClean: true });
+    expect(helpers()).toBe(4);
+  }, 60_000);
+
+  it('may take longer than ten seconds, as in a large project', () => {
+    const made = setup();
+    made.git('config', 'filter.slow.smudge', 'sleep 11 && cat');
+    writeFileSync(join(made.projectPath, '.gitattributes'), 'slow.txt filter=slow\n');
+    writeFileSync(join(made.projectPath, 'slow.txt'), 'slow\n');
+    expect(open(made)).toMatchObject({ reused: false, workingTreeClean: true });
+  }, 60_000);
+
+  it.runIf(process.platform === 'win32')('takes a file whose path is too long for Windows only there', () => {
+    const made = setup(), folder = 'x'.repeat(60), file = join(folder, 'y'.repeat(239 - join(made.projectPath, folder).length));
+    mkdirSync(join(made.projectPath, folder));
+    writeFileSync(join(made.projectPath, file), 'deep\n');
+    const { path, workingTreeClean } = open(made);
+    expect(join(path, file).length).toBeGreaterThan(260);
+    expect(readFileSync(join(path, file), 'utf8').trim()).toBe('deep');
+    expect(workingTreeClean).toBe(true);
+  }, 60_000);
 });
 
 describe('optional local milestone screenshots', () => {

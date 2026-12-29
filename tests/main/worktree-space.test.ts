@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -188,6 +188,12 @@ describe('bounded isolated worktrees', () => {
       }
     });
   }, 90_000);
+
+  it('is the only place that tells Git how to create a folder from a commit', () => {
+    const others = readdirSync('src/main').filter(name => /^(?!smoke-|worktree-space).*\.ts$/.test(name))
+      .filter(name => readFileSync('src/main/' + name, 'utf8').includes("'worktree', 'add'"));
+    expect(others).toEqual([]);
+  });
 
   it('reserves the entire package tree before even the first copy-on-write attempt', async () => {
     const root = mkdtempSync(join(tmpdir(), 'branchloom-package-budget-'));

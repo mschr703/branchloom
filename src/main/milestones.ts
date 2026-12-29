@@ -5,9 +5,11 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import type Database from 'better-sqlite3';
 import type { MilestoneCheckout, MilestoneComparison, ProjectMilestone } from '../shared/milestones';
 import { diagnosticSource } from './browser-policy';
+import { gitPathOptions } from './git-long-paths';
 import { captureLocalMilestonePreview, normalizeMilestonePreviewUrl, type MilestonePreviewImage } from './milestone-preview';
 import type { StudioStore } from './store';
 import { disabledHooks } from './worktree-inspection';
+import { addFullCopy } from './worktree-space';
 
 type Row = { id: string; project_id: string; label: string; repository: string; branch: string | null; commit_hash: string; created_at: string; preview_available: number; preview_source: string | null; preview_captured_at: string | null };
 const rowColumns = 'id, project_id, label, repository, branch, commit_hash, created_at, preview_source, preview_captured_at, CASE WHEN preview_png IS NOT NULL THEN 1 ELSE 0 END AS preview_available';
@@ -38,7 +40,9 @@ export function installMilestones(db: Database.Database): void {
 }
 
 function git(cwd: string, ...args: string[]): string {
-  try { return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 10_000, maxBuffer: 2_000_000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
+  // A new folder takes as long as its files need. Given up halfway, it would later look like one with changes.
+  const timeout = args.includes('worktree') ? 120_000 : 10_000;
+  try { return execFileSync('git', [...gitPathOptions, ...args], { cwd, encoding: 'utf8', timeout, maxBuffer: 2_000_000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
   catch { throw new Error('Git-Abfrage fehlgeschlagen. Repository und Git-Installation prüfen.'); }
 }
 
@@ -170,7 +174,7 @@ export function checkoutMilestone(store: StudioStore, input: { projectId: string
     if (head(path) !== item.commit) throw new Error('Das bestehende separate Checkout wurde auf einen anderen Commit verschoben.');
     return { path, commit: item.commit, reused: true, workingTreeClean: clean(path) };
   }
-  git(root, '-c', disabledHooks, 'worktree', 'add', '--detach', path, item.commit);
+  git(root, '-c', disabledHooks, ...addFullCopy, '--detach', path, item.commit);
   if (!within(resolvedBase, realpathSync(path)) || !sameDirectory(commonDir(path), commonDir(root)) || head(path) !== item.commit) throw new Error('Das isolierte Checkout konnte nicht verifiziert werden.');
   return { path, commit: item.commit, reused: false, workingTreeClean: clean(path) };
 }
