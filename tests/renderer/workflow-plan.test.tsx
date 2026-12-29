@@ -319,8 +319,14 @@ it.each(['plain', 'missing', 'connected', 'direct', 'paused'] as const)('checks 
     expect(f.host.querySelector('.workflow-list')?.textContent).not.toContain('Ready for the first run');
     expect(buttons().every(button => button.disabled)).toBe(true);
     expect(f.host.querySelectorAll('.workflow-list .project-git-setup')).toHaveLength(1);
+    const article = f.host.querySelector<HTMLElement>('#workflow-one')!;
+    const scroll = vi.fn();
+    article.scrollIntoView = scroll;
+    f.host.querySelector<HTMLButtonElement>('.workflow-list .project-git-setup button:last-child')?.focus();
     await f.click('Check again');
     expect(check).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(article);
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
   }
   expect(buttons().every(button => !button.disabled)).toBe(true);
   if (mode === 'paused') {

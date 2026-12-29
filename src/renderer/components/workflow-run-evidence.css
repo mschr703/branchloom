@@ -11,4 +11,7 @@
 .workflow-evidence-row-head span { font-size: 11px; color: var(--muted); }
 .workflow-evidence-list p { margin: 5px 0; overflow-wrap: anywhere; }
 .workflow-evidence-links { justify-content: flex-start; margin-top: 8px; }
+@media (max-width: 700px) {
+  .workflow-evidence .secondary-button.small { min-height: 44px; height: auto; white-space: normal; }
+}
 @media (max-width: 600px) { .workflow-evidence-head { flex-direction: column; } .workflow-evidence-list { max-height: none; } }

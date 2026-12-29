@@ -36,7 +36,9 @@ export function useWorkflowGit(snapshot: ProjectSnapshot, listed: Workflow[], ed
     if (ok && before.current === key) {
       const panel = holder.current;
       if (panel && (document.activeElement === document.body || panel.contains(document.activeElement))) {
-        panel.closest('article')?.focus({ preventScroll: true });
+        const row = panel.closest('article');
+        row?.focus({ preventScroll: true });
+        row?.scrollIntoView?.({ block: 'nearest' });
       }
     }
     before.current = !ok && checked?.key === key && !checked.ok ? key : undefined;
