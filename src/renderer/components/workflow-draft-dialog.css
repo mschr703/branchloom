@@ -89,3 +89,19 @@
   .workflow-draft-modal .workflow-step-row-settings { grid-template-columns: minmax(0, 1fr); }
   .workflow-draft-modal .dialog-actions button { min-width: 0; white-space: normal; }
 }
+
+.workflow-git-check:not([hidden]) {
+  margin-block: 12px;
+  padding-block: 8px;
+  border-block: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.workflow-git-check h3 { scroll-margin-block: 20px; }
+.workflow-card[tabindex="-1"]:focus-visible {
+  outline: 2px solid var(--focus, var(--accent));
+  outline-offset: -2px;
+}
+@media (max-width: 620px) {
+  .workflow-list .workflow-actions button,
+  .workflow-git-check button { min-height: 44px; min-width: 0; white-space: normal; }
+}

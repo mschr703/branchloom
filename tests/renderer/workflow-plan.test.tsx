@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import './native-dialog';
+import { WORKTREE_REPOSITORY_REQUIRED } from '../../src/shared/project-git-setup';
 import { act, useState } from 'react';
 import { IdeaTaskPlan } from '../../src/renderer/components/IdeaTaskPlan';
 import { WorkflowView } from '../../src/renderer/components/WorkflowView';
@@ -199,18 +200,72 @@ it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel'] a
     expect([...form.querySelectorAll('.option-grid input:checked')].map(e => e.parentElement!.textContent)).toEqual(['Board card', 'Preview']);
     await f.change('.workflow-step-row[data-selected] select', 'builder');
     await act(async () => form.querySelector<HTMLInputElement>('.workflow-step-row[data-selected] .approval-check:nth-child(3) input')!.click());
-    expect(git).toHaveBeenCalledExactlyOnceWith({ action: 'read', projectId });
-    expect(form.querySelectorAll('.project-git-setup button')).toHaveLength(1);
+    expect(git).toHaveBeenCalledExactlyOnceWith({ action: 'inspect', projectId });
+    expect([...form.querySelectorAll('.project-git-setup button')].map(button => button.textContent)).toEqual(['Set up Git here', 'Check again']);
     expect(submit.disabled).toBe(false);
     await act(async () => { submit.click(); submit.click(); });
     expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'Atlas', projectId, taskPlanId: receipt.planId, cardIds: ['existing', 'later'],
       steps: [expect.objectContaining({ columnId: 'step1', agentId: 'builder', useWorktree: true, parallel: false })] }));
     expect(submit.disabled).toBe(true);
+    f.snapshot.workflows.push({ id: 'draft', projectId, name: 'Atlas', cardIds: ['existing', 'later'], state: 'draft',
+      currentStep: 0, createdAt: time, updatedAt: time, steps: [{ id: 'build-step', columnId: 'step1',
+        agentId: 'builder', requireApproval: false, useWorktree: true }] });
     await act(async () => { pending.resolve({ id: 'draft' }); });
     expect(f.host.querySelector('.workflow-draft-modal')).toBeNull();
+    expect(document.activeElement?.id).toBe('workflow-draft');
+    expect(f.host.querySelector<HTMLButtonElement>('#workflow-draft .workflow-actions .primary-button')?.disabled).toBe(true);
     expect(f.api.setWorkflowState).not.toHaveBeenCalled();
     expect(starterCards).not.toHaveBeenCalled();
   });
+
+it.each(['plain', 'missing', 'connected', 'direct', 'paused'] as const)('checks the project once before showing a runnable checkout (%s)', async mode => {
+  const f = setup();
+  const gate = Promise.withResolvers<unknown>();
+  const check = vi.fn().mockReturnValueOnce(gate.promise).mockResolvedValue({ path: 'example', root: 'example', status: 'connected' });
+  Object.assign(f.api, {
+    workflowAgentSettings: vi.fn().mockResolvedValue({ agentId: '', model: '', effort: '' }),
+    projectGitSetup: check, reviewedPlans: vi.fn().mockResolvedValue([]), reviewRules: vi.fn().mockResolvedValue([]),
+    queueOutlook: vi.fn().mockResolvedValue(null), queueResults: vi.fn().mockResolvedValue(null),
+  });
+  const draft: Workflow = { id: 'one', projectId, name: 'Checkout', cardIds: ['existing'], state: mode === 'paused' ? 'paused' : 'draft',
+    ...(mode === 'paused' && { startError: { at: time, message: WORKTREE_REPOSITORY_REQUIRED } }),
+    currentStep: 0, createdAt: time, updatedAt: time, steps: [{ id: 'do', columnId: 'step1', agentId: 'builder',
+      useWorktree: mode !== 'direct', requireApproval: false }] };
+  f.snapshot.workflows = [draft, { ...draft, id: 'two',
+    ...(mode === 'paused' && { startError: { at: time, message: 'A different start problem' } }) }];
+  const render = () => act(async () => f.root.render(<UiLanguageContext.Provider value="en">
+    <WorkflowView snapshot={{ ...f.snapshot }} mutate={fn => fn()} />
+  </UiLanguageContext.Provider>));
+  const buttons = () => [...f.host.querySelectorAll<HTMLButtonElement>('.workflow-list .workflow-actions button.primary-button')];
+  await render();
+  if (mode === 'direct') {
+    expect(check).not.toHaveBeenCalled();
+    expect(buttons().every(button => !button.disabled)).toBe(true);
+    return;
+  }
+  expect(check).toHaveBeenCalledExactlyOnceWith({ projectId, action: 'inspect' });
+  expect(buttons().every(button => button.disabled)).toBe(true);
+  await act(async () => gate.resolve({ path: 'example', root: null, status: mode === 'plain' || mode === 'paused' ? 'plain' : 'connected',
+    ...(mode === 'missing' && { missingCommit: true }) }));
+  await render();
+  expect(check).toHaveBeenCalledOnce();
+  expect(buttons()).toHaveLength(2);
+  if (mode !== 'connected') {
+    expect(f.host.querySelector('.workflow-list')?.textContent).not.toContain('Ready for the first run');
+    expect(buttons().every(button => button.disabled)).toBe(true);
+    expect(f.host.querySelectorAll('.workflow-list .project-git-setup')).toHaveLength(1);
+    await f.click('Check again');
+    expect(check).toHaveBeenCalledTimes(2);
+  }
+  expect(buttons().every(button => !button.disabled)).toBe(true);
+  if (mode === 'paused') {
+    expect(f.host.querySelector('#workflow-one')?.textContent).toContain('Git starting point found');
+    expect(f.host.querySelector('#workflow-one')?.textContent).not.toContain(WORKTREE_REPOSITORY_REQUIRED);
+    expect(f.host.querySelector('#workflow-two')?.textContent).toContain('A different start problem');
+    expect(draft.startError?.message).toBe(WORKTREE_REPOSITORY_REQUIRED);
+  }
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
 
 it('edits a conversation before sending and requires a deliberate match before creating any draft', async () => {
   const f = setup();

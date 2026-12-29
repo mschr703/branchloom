@@ -37,6 +37,7 @@ export function WorkflowDraftDialog({ snapshot, language, editing, fromPlan, nam
   const busy = saving || preparing;
   const cards = snapshot.cards.filter(card => !card.archivedAt || editing && cardIds.includes(card.id));
   const cardSet = new Set(cards.map(card => card.id));
+  const suggested = fromPlan && !editing && snapshot.columns.find(column => column.name.trim().toLowerCase() === 'executing');
   const missing = cardIds.filter(id => !cardSet.has(id));
   const ready = !!name.trim() && cardIds.length > 0 && !missing.length && steps > 0 && !needsProof;
   useLayoutEffect(() => {
@@ -77,7 +78,7 @@ export function WorkflowDraftDialog({ snapshot, language, editing, fromPlan, nam
         </section>
         <section className="form-section">
           <h3>{t('steps')} · {steps}</h3>
-          <p>{t('stepHelp')} {editing ? t('append') : t('initialOrder')}</p>
+          <p>{suggested ? t('implementationStep', suggested.name) : t('stepHelp')} {editing ? t('append') : t('initialOrder')}</p>
           {children}
           {withCopies && <>
             <p>{t('parallelHelp')}</p>

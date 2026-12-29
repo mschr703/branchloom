@@ -28,6 +28,6 @@ export function workflowPauseDescription(workflow: Workflow, language: LanguageP
   if (workflow.startError && (workflow.pauseReason === 'review' || workflow.pauseReason === 'manual'))
     return shownFailure(language, workflow.startError.message);
   return workflow.startError
-    ? t('startError', shownFailure(language, workflow.startError.message))
+    ? t('startError', shownFailure(language, workflow.startError.message).trimEnd().replace(/[.。]$/, ''))
     : workflowPauseCopy(workflow.pauseReason, language).description;
 }

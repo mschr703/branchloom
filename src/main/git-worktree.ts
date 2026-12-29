@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
+import { WORKTREE_REPOSITORY_REQUIRED } from '../shared/project-git-setup';
 import type { WorktreeReview } from '../shared/types';
 import type { WorktreeCleanupPreview } from '../shared/worktree-cleanup';
 import { cardMergeRow, committedConflicts } from './card-merge';
@@ -39,7 +40,7 @@ function within(parent: string, child: string): boolean {
 
 function gitRoot(path: string): string {
   try { return realpathSync(git(path, ['rev-parse', '--show-toplevel'])); }
-  catch { throw new Error('Für einen isolierten Worktree muss der Projektordner in einem Git-Repository liegen.'); }
+  catch { throw new Error(WORKTREE_REPOSITORY_REQUIRED); }
 }
 
 /** Where a folder belongs and what it stands on. If Git refuses, the single questions say why. */

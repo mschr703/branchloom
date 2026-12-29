@@ -48,6 +48,25 @@ afterEach(() => {
 });
 
 describe('local project Git setup', () => {
+  it('checking workflow readiness neither starts Git nor invalidates an explicit preview', async () => {
+    const inspect = () => setup({ projectId, action: 'inspect' });
+    const plan = await preview();
+    expect(await inspect()).toMatchObject({ status: 'plain' });
+    expect(existsSync(join(path, '.git'))).toBe(false);
+    expect(await apply(plan)).toMatchObject({ status: 'connected' });
+    expect(await inspect()).toMatchObject({ status: 'connected' });
+    expect(await inspect()).not.toHaveProperty('missingCommit');
+  });
+
+  it('reports an unborn checkout separately, leaving existing Git metadata untouched', async () => {
+    git(path, 'init', '-q', '--template=', '-b', 'trunk');
+    const before = git(path, 'symbolic-ref', 'HEAD');
+    expect(await setup({ projectId, action: 'inspect' })).toMatchObject({ status: 'connected', missingCommit: true });
+    expect(git(path, 'symbolic-ref', 'HEAD')).toBe(before);
+    expect(await preview()).toMatchObject({ problem: 'changed' });
+    expect((await read())).not.toHaveProperty('missingCommit');
+  });
+
   it.runIf(process.platform === 'win32')('accepts a project even when its temporary Git metadata needs long paths', async () => {
     const deep = join(path, 'p'.repeat(Math.max(1, 225 - path.length)));
     mkdirSync(deep);
