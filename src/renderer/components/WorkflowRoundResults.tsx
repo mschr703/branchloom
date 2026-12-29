@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp, History } from 'lucide-react';
 import type { ProjectSnapshot, Workflow, WorktreeReview } from '../../shared/types';
 import type { RoundTaskResult, WorkflowRoundResults as Report } from '../../shared/workflow-round-results';
 import { languageLocale, type LanguagePreference } from '../language';
@@ -9,7 +9,8 @@ import { deviceRunCopy } from './device-runs-language';
 import { limitSummary } from './UsageLimit';
 import { workflowLabels } from './workflow-language';
 import { workflowPlanLabels } from './workflow-plan-language';
-import { workflowRoundLabels } from './workflow-round-language';
+import { roundLimit, workflowRoundLabels } from './workflow-round-language';
+import { WorkflowRoundTrial } from './WorkflowRoundTrial';
 import { roundResultLabels } from './workflow-round-result-language';
 import './workflow-round-results.css';
 
@@ -17,7 +18,8 @@ interface Props {
   snapshot: ProjectSnapshot;
   flows: Workflow[];
   language: LanguagePreference;
-  onSelect: (id: string) => void;
+  onSelect?: (id: string) => void;
+  expanded?: boolean;
   onOpenCard?: (id: string) => void;
   onQuestion?: (id: string) => void;
   onOpenSession?: (id: string) => void;
@@ -55,7 +57,7 @@ function Checkout({ row, language, onOpenWorktree }: Pick<Props, 'language' | 'o
 }
 
 function ResultList({ snapshot, flows, language, onOpenCard, onQuestion, onOpenSession, onSelect, onOpenWorktree,
-  report, navigate }: Props & { report: Report; navigate(id: string): void }) {
+  report, navigate }: Props & { report: Report; navigate(button: HTMLButtonElement, id?: string): void }) {
   const w = workflowLabels(language), t = roundResultLabels(language);
   const r = workflowRoundLabels(language), p = workflowPlanLabels(language);
   const format = (date: string) => new Date(date).toLocaleString(languageLocale(language));
@@ -95,21 +97,26 @@ function ResultList({ snapshot, flows, language, onOpenCard, onQuestion, onOpenS
   });
   const visible = rows.filter(item => !onlyOpen || item.open);
   const { limits, trial } = report;
+  const usage = roundLimit(language, report);
   const attempts = rows.reduce((sum, item) => sum + item.row.attempts.length, 0);
   return <>
     <div className="wf-plan-tools">
       <strong>{format(report.startedAt)} · {r(report.reason)} · #{report.id.slice(0, 8)}</strong>
-      {report.olderId && <button className="text-button" type="button" onClick={() => navigate(report.olderId!)}>{t('older')}</button>}
-      {report.newerId && <button className="text-button" type="button" onClick={() => navigate(report.newerId!)}>{t('newer')}</button>}
-      <button className="text-button" type="button" onClick={() => navigate(report.id)}>{t('reload')}</button>
+      {report.olderId && <button className="text-button" type="button" onClick={event => navigate(event.currentTarget, report.olderId!)}>{t('older')}</button>}
+      {report.newerId && <button className="text-button" type="button" onClick={event => navigate(event.currentTarget, report.newerId!)}>{t('newer')}</button>}
+      <button className="text-button" type="button" onClick={event => navigate(event.currentTarget, report.id)}>{t('reload')}</button>
     </div>
+    {usage && <p><strong>{usage.message}</strong> {r('limitEnd')}</p>}
     {limits && <>
       <p>{r('budgetLabel')} {attempts} / {limits.maxStarts} · {r('deadline')} {format(limits.endAt)}</p>
       <p>{r('conditions')} · {r(limits.approveSteps ? 'approved' : 'notApproved')} · {r(limits.continueIndependent ? 'independent' : 'stopBlocked')}</p>
     </>}
     {report.unanswered !== undefined && <p>{r('unanswered')} · {report.unanswered}</p>}
-    {trial && <p><strong>{r('trial')} · #{trial.resultHead.slice(0, 10)}</strong> · {format(trial.testedAt)}<br />
-      {rows.filter(item => trial.cardIds.includes(item.row.cardId)).map(item => item.flow.plan!.task).join(', ')} · {r('trialHint')}</p>}
+    {trial ? <>
+      <p><strong>{r('trial')} · #{trial.resultHead.slice(0, 10)}</strong> · {format(trial.testedAt)}<br />
+        {rows.filter(item => trial.cardIds.includes(item.row.cardId)).map(item => item.flow.plan!.task).join(', ')} · {r('trialHint')}</p>
+      <WorkflowRoundTrial key={JSON.stringify([report.id, trial.id])} report={report} language={language} />
+    </> : <p>{r('noTrial')}</p>}
     <p>{t('saved')}</p>
     <label><input type="checkbox" checked={onlyOpen} onChange={event => filter(event.target.checked)} />
       {t('open')} · {rows.filter(item => item.open).length} / {rows.length}</label>
@@ -118,7 +125,7 @@ function ResultList({ snapshot, flows, language, onOpenCard, onQuestion, onOpenS
       <li key={row.workflowId}>
         <div className="wf-plan-tools">
           <strong>{flow.plan!.task}</strong>
-          <button type="button" className="text-button" onClick={() => onSelect(row.workflowId)}>{t('check')}</button>
+          {onSelect && <button type="button" className="text-button" onClick={() => onSelect(row.workflowId)}>{t('check')}</button>}
           {card && onOpenCard && <button className="text-button" type="button" onClick={() => onOpenCard(card.id)}>{card.title}</button>}
         </div>
         {row.attempts.length === 0 && <p>{t('noAttempt')}</p>}
@@ -149,10 +156,44 @@ function ResultList({ snapshot, flows, language, onOpenCard, onQuestion, onOpenS
   </>;
 }
 
+/** A local project can have several applied plans. Only the last round identifies the initial plan. */
+export function ProjectRoundResults(props: Pick<Props, 'snapshot' | 'language' | 'onOpenCard' | 'onQuestion'>) {
+  const { snapshot, language } = props;
+  const [selected, select] = useState('');
+  const latest = snapshot.workflowRound;
+  if (snapshot.team || !latest?.endedAt || typeof window.studio.workflowRoundResults !== 'function') return null;
+  const plans = new Map<string, Workflow[]>([[latest.runId, []]]);
+  for (const flow of snapshot.workflows) {
+    if (!flow.plan?.runId || flow.projectId !== snapshot.project.id) continue;
+    const { runId } = flow.plan;
+    if (!plans.has(runId)) plans.set(runId, []);
+    plans.get(runId)!.push(flow);
+  }
+  if (!plans.get(latest.runId)?.length) return null;
+  const flows = selected ? plans.get(selected) : undefined;
+  return <section className="wf-round-results">
+    <button className="result-action-title" type="button" aria-expanded={!!flows}
+      onClick={() => select(flows ? '' : latest.runId)}>
+      <History size={16} aria-hidden />{roundResultLabels(language)('results')}<ChevronRight size={16} aria-hidden />
+    </button>
+    {flows && <>
+      {plans.size === 1 ? <strong><bdi>{flows[0]!.plan!.name}</bdi></strong> :
+        <label>{workflowPlanLabels(language)('applied')}
+          <select value={selected} onChange={event => select(event.target.value)}>
+            {[...plans].map(([id, items]) => <option key={id} value={id}>
+              {items[0]!.plan!.name} · {new Date(items[0]!.createdAt).toLocaleString(languageLocale(language))} · #{id.slice(0, 6)}
+            </option>)}
+          </select>
+        </label>}
+      <WorkflowRoundResults {...props} flows={flows} expanded />
+    </>}
+  </section>;
+}
+
 function ResultsPanel(props: Props) {
   const { snapshot, flows, language } = props;
   const projectId = snapshot.project.id, runId = flows[0]!.plan!.runId;
-  const [request, setRequest] = useState<{ activationId?: string }>();
+  const [request, setRequest] = useState<{ activationId?: string } | undefined>(props.expanded ? {} : undefined);
   const [report, setReport] = useState<Report | null>();
   const [failed, setFailed] = useState(false);
   const t = roundResultLabels(language), p = workflowPlanLabels(language);
@@ -162,6 +203,12 @@ function ResultsPanel(props: Props) {
     setFailed(false);
     setRequest(next);
   }
+  function navigate(button: HTMLButtonElement, activationId?: string) {
+    // The pager disappears while loading. Keep the keyboard in this section before the old report leaves.
+    if (button === document.activeElement)
+      button.closest('.wf-round-results')?.querySelector<HTMLButtonElement>(':scope > button')?.focus();
+    show(activationId ? { activationId } : {});
+  }
   useEffect(() => {
     if (!request) return;
     let closed = false;
@@ -169,7 +216,9 @@ function ResultsPanel(props: Props) {
       if (closed) return;
       if ((request.activationId && request.activationId !== value?.id) || (value &&
         (value.projectId !== projectId || value.runId !== runId || value.tasks.length !== flows.length ||
-          (value.trial && (!value.trial.cardIds.length || value.trial.cardIds.some(id => !flows.some(flow => flow.cardIds[0] === id)))) ||
+          (value.trial && (!/^(?:[\da-f]{40}|[\da-f]{64})$/.test(value.trial.resultHead) ||
+            !Number.isFinite(Date.parse(value.trial.testedAt)) || !Array.isArray(value.trial.cardIds) ||
+            !value.trial.cardIds.length || value.trial.cardIds.some(id => !flows.some(flow => flow.cardIds[0] === id)))) ||
           !flows.every(flow => value.tasks.some(item => item.workflowId === flow.id && item.cardId === flow.cardIds[0]))))) {
         setFailed(true);
         return;
@@ -179,13 +228,16 @@ function ResultsPanel(props: Props) {
     return () => { closed = true; };
     // Parent keys this component by the displayed membership. Polls must not issue new requests.
   }, [projectId, runId, request]);
+  const content = request && (failed
+    ? <p role="alert">{p('failed')} <button type="button" className="text-button" onClick={event => navigate(event.currentTarget)}>{t('reload')}</button></p>
+    : report ? <ResultList {...props} report={report} navigate={navigate} />
+    : <p role="status">{report === null ? t('noResults') : t('loading')}</p>);
+  if (props.expanded) return content ?? null;
   return <section className="wf-round-results">
     <button className="text-button" type="button" aria-expanded={!!request} onClick={() => show(request ? undefined : {})}>
       {request ? <ChevronUp size={15} /> : <ChevronDown size={15} />} {t('results')}
     </button>
-    {request && (failed ? <p role="alert">{p('failed')} <button type="button" className="text-button" onClick={() => show({})}>{t('reload')}</button></p>
-      : report ? <ResultList {...props} report={report} navigate={activationId => show({ activationId })} />
-      : <p role="status">{report === null ? t('noResults') : t('loading')}</p>)}
+    {content}
   </section>;
 }
 
@@ -196,7 +248,8 @@ export function WorkflowRoundResults(props: Props) {
   // A referenced card can be edited or withdrawn independently of this round.
   const refs = new Set(snapshot.references);
   const versions = snapshot.cards.filter(card => refs.has(card.id)).map(card => [card.id, card.updatedAt, card.archivedAt]);
-  const scope = [snapshot.project.id, snapshot.workflowRound.id, snapshot.workflowRound.attempts, [...refs], versions, flows.map(flow => {
+  const usage = [snapshot.workflowRound.reason, snapshot.workflowRound.usageLimit?.program, snapshot.workflowRound.usageLimit?.resetsAt];
+  const scope = [snapshot.project.id, snapshot.workflowRound.id, snapshot.workflowRound.attempts, usage, [...refs], versions, flows.map(flow => {
     const card = snapshot.cards.find(item => item.id === flow.cardIds[0]);
     const session = snapshot.sessions.find(item => item.cardId === card?.id);
     return [flow.plan?.runId, flow.id, flow.currentStep, flow.state, flow.updatedAt, flow.startError?.at,

@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { MAX_ROUND_STARTS, type WorkflowRoundEnd, type WorkflowRoundStatus } from '../shared/workflow-round';
+import { MAX_ROUND_STARTS, type RoundUsageLimit, type WorkflowRoundEnd, type WorkflowRoundPreview, type WorkflowRoundStatus } from '../shared/workflow-round';
 
 /** Durable receipts only. A receipt can never authorize a launch after reopening the database. */
 export function installWorkflowRounds(db: Database.Database): void {
@@ -13,6 +13,10 @@ export function installWorkflowRounds(db: Database.Database): void {
   CREATE TABLE IF NOT EXISTS workflow_round_revocations (
     project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
     generation INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS workflow_round_usage_limits (
+    activation_id TEXT PRIMARY KEY REFERENCES workflow_rounds(id) ON DELETE CASCADE,
+    program TEXT NOT NULL, resets_at TEXT
   );
   CREATE TABLE IF NOT EXISTS workflow_round_attempts (
     activation_id TEXT NOT NULL REFERENCES workflow_rounds(id) ON DELETE CASCADE,
@@ -66,6 +70,39 @@ export function closeWorkflowRound(db: Database.Database, id: string, reason: Wo
   }).immediate();
 }
 
+/** A provider may end a command without preserving a conversation. This is a stop, never a continuation grant. */
+export function recordRoundLimit(db: Database.Database, sessionId: string, limit: RoundUsageLimit) {
+  db.transaction(() => {
+    const id = db.prepare(`SELECT a.activation_id FROM workflow_round_attempts a
+      JOIN workflow_rounds r ON r.id=a.activation_id
+      JOIN sessions s ON s.id=a.session_id AND s.project_id=r.project_id
+      WHERE s.id=? AND s.state='failed'`).pluck().get(sessionId) as string | undefined;
+    if (!id) return;
+    // A command may exit after an offline pause. Record its own receipt without rewriting the earlier stop reason.
+    db.prepare('INSERT OR IGNORE INTO workflow_round_usage_limits(activation_id,program,resets_at) VALUES (?,?,?)')
+      .run(id, limit.program, limit.resetsAt);
+    closeWorkflowRound(db, id, 'usageLimit');
+  }).immediate();
+}
+
+export function roundUsageLimit(db: Database.Database, id: string): RoundUsageLimit | undefined {
+  const row = db.prepare('SELECT program, resets_at AS resetsAt FROM workflow_round_usage_limits WHERE activation_id=?')
+    .get(id) as RoundUsageLimit | undefined;
+  if (!row || (row.program !== 'Codex' && row.program !== 'Claude Code')) return;
+  return { program: row.program, resetsAt: row.resetsAt && Number.isFinite(Date.parse(row.resetsAt)) ? row.resetsAt : null };
+}
+
+/** A reset in this plan applies to the reported provider only. Never infer one from a generic failure. */
+export function waitingForProvider(db: Database.Database, projectId: string, runId: string,
+  preview: Pick<WorkflowRoundPreview, 'tasks'>): RoundUsageLimit | undefined {
+  const limits = db.prepare(`SELECT l.program, MAX(l.resets_at) AS resetsAt FROM workflow_rounds r
+    JOIN workflow_round_usage_limits l ON l.activation_id=r.id
+    WHERE r.project_id=? AND r.run_id=? AND l.resets_at>? GROUP BY l.program ORDER BY resetsAt DESC`)
+    .all(projectId, runId, new Date(Date.now()).toISOString()) as RoundUsageLimit[];
+  return limits.find(limit => preview.tasks.some(task => task.steps.some(({ profile: { kind } }) =>
+    (kind === 'claude' && limit.program === 'Claude Code') || (kind === 'codex' && limit.program === 'Codex'))));
+}
+
 export function savedRoundLimits(json: string): WorkflowRoundStatus['limits'] {
   try {
     const { endAt, maxStarts, approveSteps, continueIndependent } = JSON.parse(json);
@@ -88,7 +125,10 @@ export function latestWorkflowRound(db: Database.Database, projectId: string): W
     WHERE activation_id = ? ORDER BY rowid`).all(row.id) as WorkflowRoundStatus['attempts'];
   const { scoped, ...status } = row;
   const limits = savedRoundLimits(row.limits);
-  const interrupted = row.endedAt && (row.reason === 'offline' || row.reason === 'restart');
+  const usageLimit = row.endedAt && roundUsageLimit(db, row.id);
+  if (usageLimit) status.usageLimit = usageLimit;
+  const interrupted = row.endedAt && (row.reason === 'offline' || row.reason === 'restart'
+    || (row.reason === 'usageLimit' && limits?.continueIndependent));
   return { ...status, limits, ...(scoped && interrupted && limits && attempts.length < limits.maxStarts
     && Date.parse(limits.endAt) > Date.now() ? { canReviewRemaining: true as const } : {}), attempts: attempts.map(item => ({
     ...item, approved: !!item.approved, completed: item.completed === null ? null : !!item.completed,

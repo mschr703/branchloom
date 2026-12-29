@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sessionFinalization } from '../../src/main/session-finalization';
 import { SessionRunner } from '../../src/main/cli';
-import { captureRunGit, linkSessionQa, recordSessionLaunch, recordSessionVersion, sessionRunEvidence, unlinkSessionQa } from '../../src/main/session-evidence';
+import { captureRunGit, recordSessionGitResult, linkSessionQa, recordSessionLaunch, recordSessionVersion, sessionRunEvidence, unlinkSessionQa } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 
 const roots: string[] = [];
@@ -192,16 +192,57 @@ describe('per-session launch and QA evidence', () => {
     } finally { store.close(); }
   });
 
+  it.each(['--assume-unchanged', '--skip-worktree'])('refuses a clean receipt when %s hides a manual edit', async flag => {
+    const { root, store, card, agent } = fixture();
+    try {
+      const git = (...args: string[]) => {
+        const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 10_000, windowsHide: true });
+        if (result.status !== 0) throw new Error(result.stderr);
+        return result.stdout.trim();
+      };
+      git('init', '-q');
+      writeFileSync(join(root, '.git', 'info', 'exclude'), '/studio.sqlite*\n');
+      writeFileSync(join(root, 'tracked.txt'), 'original');
+      git('add', 'tracked.txt');
+      git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'initial');
+      const launch = captureRunGit(root, 'project');
+      expect(launch.dirty).toBe(false);
+      const session = store.createSession({ cardId: card.id, agentId: agent.id });
+      recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind,
+        mode: 'one-shot', configuredModel: null, configuredEffort: null, profileArgumentCount: 0,
+        sources: ['card-text'], promptDelivery: 'argv', git: launch });
+      git('update-index', flag, 'tracked.txt');
+      writeFileSync(join(root, 'tracked.txt'), 'human work');
+      expect(git('status', '--porcelain')).toBe('');
+      expect(captureRunGit(root, 'card-worktree')).toMatchObject({ head: launch.head, dirty: null });
+      expect(await recordSessionGitResult(store, session.id, root)).toBe(false);
+      expect(git('ls-files', '-v')).toMatch(/^[Sh] tracked\.txt$/);
+    } finally { store.close(); }
+  }, 30_000);
+
   it('captures a bounded Git point before launch without reading files or inventing a HEAD', () => {
     const { root, store } = fixture();
     try {
       expect(captureRunGit(root, 'project')).toMatchObject({ head: null, dirty: null });
       const git = (...args: string[]) => { const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 10_000, windowsHide: true }); if (result.status !== 0) throw new Error(result.stderr); return result.stdout.trim(); };
-      git('init', '-q'); writeFileSync(join(root, 'tracked.txt'), 'one'); git('add', 'tracked.txt');
+      git('init', '-q');
+      expect(captureRunGit(root, 'project')).toMatchObject({ head: null, dirty: null });
+      writeFileSync(join(root, 'tracked.txt'), 'one'); git('add', 'tracked.txt');
       git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'first');
       expect(captureRunGit(root, 'project')).toMatchObject({ head: git('rev-parse', 'HEAD'), dirty: true }); // Local SQLite is untracked.
       writeFileSync(join(root, 'tracked.txt'), 'two');
       expect(captureRunGit(root, 'project').dirty).toBe(true);
+      git('restore', 'tracked.txt');
+      git('checkout', '--detach', '--quiet');
+      git('config', 'status.showUntrackedFiles', 'no');
+      const head = git('rev-parse', 'HEAD');
+      writeFileSync(join(root, '.git', 'info', 'exclude'), '/studio.sqlite*\n');
+      expect(captureRunGit(root, 'project')).toMatchObject({ head, dirty: false });
+      writeFileSync(join(root, '# branch.oid fake.txt'), 'not a header');
+      vi.stubEnv('GIT_DIR', join(root, 'unrelated'));
+      vi.stubEnv('GIT_INDEX_FILE', join(root, 'unused-index'));
+      try { expect(captureRunGit(root, 'project')).toMatchObject({ head, dirty: true }); }
+      finally { vi.unstubAllEnvs(); }
     } finally { store.close(); }
   });
 });

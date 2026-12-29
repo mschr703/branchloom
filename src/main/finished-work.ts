@@ -65,7 +65,7 @@ function projectRange(store: StudioStore, cardId: string, projectId: string): Ra
   const others = from > 0;
   if (others && !last.head) return null;
   return { scope: 'project', cwd: store.project(projectId).path, base: first.launch, end: others ? last.head : null,
-    mixed: first.dirty === 1 || known.some(row => row.mixed === 1) || (others && last.rest === 1), runs: known.length };
+    mixed: first.dirty === 1 || known.some(row => row.dirty === null || row.mixed === 1) || (others && last.rest === 1), runs: known.length };
 }
 
 const folderRuns = (store: StudioStore, cardId: string, worktree: string | null) => worktree
@@ -74,12 +74,13 @@ const folderRuns = (store: StudioStore, cardId: string, worktree: string | null)
 /** A folder of its own counts from the point where its branch left the base branch. */
 function folderRange(store: StudioStore, cardId: string, projectId: string, own: RunRow[]): Range | null {
   const first = own.find(row => row.launch)?.launch ?? null;
+  const mixed = own.some(row => row.launch && row.dirty === null);
   const path = verifiedCardWorktreePath(store, { projectId, cardId });
-  if (path) return { scope: 'card-worktree', cwd: path, base: null, end: null, mixed: false, runs: own.length, first };
+  if (path) return { scope: 'card-worktree', cwd: path, base: null, end: null, mixed, runs: own.length, first };
   // The folder is gone after a clean take-over. Its commits are still in the repository.
   const last = [...own].reverse().find(row => row.head);
   return first && last?.head && last.rest === 0
-    ? { scope: 'card-worktree', cwd: store.project(projectId).path, base: first, end: last.head, mixed: false, runs: own.length, first } : null;
+    ? { scope: 'card-worktree', cwd: store.project(projectId).path, base: first, end: last.head, mixed, runs: own.length, first } : null;
 }
 
 type Git = (cwd: string, ...args: string[]) => Promise<string>;

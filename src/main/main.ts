@@ -251,7 +251,7 @@ import { advanceCardBasis, reviewCardBasis } from './worktree-basis-update';
 import { exportMemoryVaultToDirectory } from './memory-vault';
 import { scanMemoryVault } from './memory-vault-import';
 import { attachMemoryGitSource, memoryGitCandidates, memoryGitSource, removeMemoryGitSource } from './memory-git-source';
-import { endStartWait, startWhenFree, waitingStart } from './start-waits';
+import { endStartWait, requestedStart, startWhenFree, waitingStart } from './start-waits';
 import { StudioStore } from './store';
 import { apiContractOverview, bindCardApiContract, checkApiContractResponse, previewApiContract, saveApiContract } from './api-contract';
 import { ApiContractHttp } from './api-contract-http';
@@ -312,6 +312,7 @@ import { checkedSnapshotTarget, SNAPSHOT_TOO_LARGE } from './team-plan-copy';
 import { openPlanFile, savePlanFile } from './team-plan-file';
 import { applyWorkflowPlan, confirmWorkflowPlanProfile, deleteWorkflowPlan, discardWorkflowPlanRun, saveWorkflowPlan, workflowPlans } from './workflow-plan';
 import { workflowRunEvidence } from './workflow-evidence';
+import { workflowRoundTrialPage } from './workflow-round-trial';
 import { workflowRoundResults } from './workflow-round-results';
 import { openResultDirectory } from './open-result-directory';
 import { localRunEvidence } from './local-session-report';
@@ -1620,7 +1621,7 @@ function installIpc(): void {
   bind('createProject', (input: { name: string; path: string }) => db.createProject(input));
   const chooseProjectFolder = async () => {
     if (!window || window.isDestroyed()) throw new Error('Das Projektfenster ist nicht verfügbar.');
-    const choice = await dialog.showOpenDialog(window, { title: 'Vorhandenen Codeordner auswählen', properties: ['openDirectory'] });
+    const choice = await dialog.showOpenDialog(window, { properties: ['openDirectory'] });
     return choice.canceled ? null : choice.filePaths[0] ?? null;
   };
   bind('chooseProjectFolder', chooseProjectFolder);
@@ -2200,16 +2201,21 @@ function installIpc(): void {
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
     return runner?.previewStart({ cardId, agentId, prompt, mode, useWorktree, memory, memoryGit, expectedStudioKey, previewApproval, leaveOut, directCardStart: true });
   });
-  const startCard = async ({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, expectedStudioKey, previewApproval, leaveOut, expectedRules, withoutCode }: Parameters<StudioAPI['startSession']>[0]) => {
+  const startCard = async (input: Parameters<StudioAPI['startSession']>[0], guard: ReturnType<typeof requestedStart>) => {
+    const { cardId, agentId, model, effort, prompt, mode, useWorktree, memory, expectedStudioKey, previewApproval, leaveOut, expectedRules } = input;
     await leftoverMonitor?.refresh(cardId);
     if (mode === 'one-shot') await askStudio(cardId);
-    assertPredecessorCode(db, cardId, useWorktree === true, withoutCode);
-    if (useWorktree === true) await prepareCardFolder(db, cardId);
+    guard.check();
+    if (useWorktree === true) await prepareCardFolder(db, cardId, guard);
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
-    return runner?.start({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, memoryGit, expectedStudioKey, previewApproval, leaveOut, expectedRules, directCardStart: true });
+    if (mode === 'one-shot' && (useWorktree || memory !== undefined)) {
+      guard.signal?.throwIfAborted();
+      await askStudio(cardId);
+    }
+    return guard.launch(() => runner?.start({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, memoryGit, expectedStudioKey, previewApproval, leaveOut, expectedRules, directCardStart: true }));
   };
-  bind('startSession', startCard);
-  bind('startWhenFree', (input: Parameters<StudioAPI['startWhenFree']>[0]) => startWhenFree(db, input, () => startCard(input),
+  bind('startSession', (input: Parameters<StudioAPI['startSession']>[0]) => startCard(input, requestedStart(db, input)));
+  bind('startWhenFree', (input: Parameters<StudioAPI['startWhenFree']>[0]) => startWhenFree(db, input, guard => startCard(input, guard),
     projectId => { placeFree(); queueEngine.onBoardChanged(projectId); }));
   bind('endStartWait', (cardId: string) => endStartWait(db, cardId));
   bind('resumeCodexSession', async (input: { sessionId: string; picker?: boolean }) => {
@@ -2590,6 +2596,12 @@ function installIpc(): void {
   };
   bind('resultBatchCandidates', async (id: string) => { await localBatch(id); return batchWorker(db, { action: 'list', projectId: id }); });
   bind('resultBatchHistory', async (id: string) => { await localBatch(id); return resultBatchHistory(db, id); });
+  bind('workflowRoundTrialPage', async (input: Parameters<StudioAPI['workflowRoundTrialPage']>[0]) => {
+    await localBatch(input.projectId);
+    const page = await workflowRoundTrialPage(db, input);
+    await localBatch(input.projectId);
+    return page;
+  });
   bind('lastResultTrial', async (id: string) => { await localBatch(id); return lastResultTrial(db, id); });
   bind('testResultBatch', async (input: Parameters<StudioAPI['testResultBatch']>[0]) => {
     await localBatch(input.projectId);
@@ -2958,7 +2970,8 @@ function installIpc(): void {
   bind('projectStyle', (input: Parameters<StudioAPI['projectStyle']>[0]) => projectStyles.handle(input));
   bind('stylePicture', (input: Parameters<StudioAPI['stylePicture']>[0]) => projectStyles.picture(input));
   bind('cardStyle', (input: Parameters<StudioAPI['cardStyle']>[0]) => projectStyles.card(input));
-  const creations = new CreationService({ store: db, extensions, remote: teamRemoteClient, owner: projectId => teamLocalService!.hostedProjectOwner(projectId), raster: rasterIcon, browse: url => shell.openExternal(url), changed: projectId => queueEngine.onBoardChanged(projectId) });
+  const creations = new CreationService({ store: db, extensions, remote: teamRemoteClient, owner: projectId => teamLocalService!.hostedProjectOwner(projectId), raster: rasterIcon, browse: url => shell.openExternal(url), changed: projectId => queueEngine.onBoardChanged(projectId),
+    committed: (root, before, after) => gitUploads.note(root, before, after) });
   app.once('before-quit', () => creations.dispose());
   bind('creations', (input: Parameters<StudioAPI['creations']>[0]) => creations.handle(input));
   bind('cardCreations', (input: Parameters<StudioAPI['cardCreations']>[0]) => creations.card(input));

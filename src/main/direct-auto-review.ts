@@ -129,6 +129,7 @@ export function settleDirectAutoReview(store: StudioStore, sessionId: string): C
       if (launch?.agent_kind !== 'codex' || launch.mode !== 'one-shot' || origin?.origin !== 'direct') return skip('session');
       // A Git snapshot alone can describe a refusal or a text-only answer. A changed HEAD
       // proves a new commit; otherwise files count only when the checkout was clean at launch.
+      if (launch.git_dirty === null) return skip('git');
       if (!launch.git_head || result.git_head === launch.git_head && !(launch.git_dirty === 0 && result.file_count > 0))
         return skip('no-change');
       const turn = store.db.prepare(`SELECT id, kind FROM codex_observed_events WHERE session_id = ?

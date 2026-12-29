@@ -7,9 +7,9 @@ const messages = {
   'conflict': 'Anderes Ziel oder andere Fassung. Erst im Team klären.',
   'blocked': 'Keine Freigabe für diesen Schritt. Prüfe Rechte und Teamserver.',
   'occupied': 'Platz belegt oder Bodenplatte nicht verankert. Wähle eine freie, feste Platte.',
-  'live-present': 'In diesem Studio-Fenster geprüft. Team-Synchronisierung noch offen. Rückgängig in Studio.',
+  'live-present': 'Modell in diesem Studio-Fenster geprüft. Team-Synchronisierung noch offen. Prüfe vor dem Rückgängigmachen den letzten Schritt in Studio.',
   'live-unknown': 'Übergabe unklar. In Studio prüfen. Es wird nichts erneut eingefügt.',
-  'live-target': 'Öffne genau ein veröffentlichtes Spiel im Bearbeitungsmodus. Prüfe auch die Teamverbindung.',
+  'live-target': 'Ziel nicht bestätigt. Öffne in Studio genau ein Teamspiel direkt über Roblox im Bearbeitungsmodus. Prüfe die Teamverbindung.',
   outside: 'Das Modell ragt aus dem Bereich. Wähle eine größere Fläche oder passe die Höhe an.',
   protected: 'Das Modell berührt einen geschützten Bereich. Bitte die Position ändern.',
   'unavailable': 'Erst die lokale Entwicklungskopie in Roblox Studio öffnen und mit dem Projekt verbinden.',
@@ -20,7 +20,7 @@ const messages = {
   'moved': 'Die Auswahl hat sich geändert. Position erneut prüfen.',
   'uncertain': 'Keine Bestätigung von Studio. Erst prüfen, ob das Modell schon da ist.',
   'edited': 'Das Modell ist bereits verändert oder mehrfach vorhanden. Nichts ersetzt.',
-  'present': 'Modell in der Kopie geprüft. Rückgängig in Studio.',
+  'present': 'Modell in der Kopie geprüft. Prüfe vor dem Rückgängigmachen den letzten Schritt in Studio.',
   'absent': 'In der Kopie wurde kein passendes Modell gefunden.',
 } as const;
 

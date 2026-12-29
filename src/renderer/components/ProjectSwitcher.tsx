@@ -9,6 +9,7 @@ import { sharedProjectChoices } from '../project-choice';
 import type { ProjectProfileScope } from '../../shared/team-project-profile';
 import { useProjectMarks, type ProjectScope } from '../project-marks';
 import { ProjectMonogram } from './ProjectMonogram';
+import { accountText } from './account-language';
 import '../project-switcher.css';
 
 interface Props {
@@ -23,6 +24,7 @@ interface Props {
   activeProfile?: ProjectScope;
   /** Memberships of teams hosted on this device, by workspace. */
   hostedMembers?: ReadonlyMap<string, string>;
+  onNewProject?(): void;
   onSelectShared?(target: SharedProjectTarget): void;
   onRefreshShared?(): void;
   unavailableTeams?: number;
@@ -115,7 +117,7 @@ function sameProject(a: SharedProjectTarget, b: SharedProjectTarget | null) {
 
 export function ProjectSwitcher({ projects, projectId, organization, compact = false, language = 'de',
   sharedProjects = [], activeShared = null, activeProfile, hostedMembers, onSelectShared, onRefreshShared, unavailableTeams = 0, loadingTeams = false,
-  onSelect, onOrganizationChange, onError }: Props) {
+  onNewProject, onSelect, onOrganizationChange, onError }: Props) {
   const copy = switcherCopy[language];
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -280,6 +282,10 @@ export function ProjectSwitcher({ projects, projectId, organization, compact = f
         {loadingTeams && <p className="project-switcher-status" role="status">{copy.loading}</p>}
         {unavailableTeams > 0 && <p className="project-switcher-status" role="status">{copy.unavailable(unavailableTeams)}</p>}
       </div>
+      {onNewProject && <button type="button" className="project-switcher-new" aria-haspopup="dialog"
+        onClick={() => { close(); triggerRef.current?.focus(); onNewProject(); }}>
+        <Plus size={16} aria-hidden />{accountText(language)('newPlan')}
+      </button>}
     </div>, document.body)}
   </>;
 }

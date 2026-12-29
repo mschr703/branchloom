@@ -35,7 +35,7 @@ import { publicResultPathsAllowed } from './project-git-local-preview';
 import type { ProjectRepository } from '../shared/project-repositories';
 import type { StartPackageReceipt, StartPartChoice } from '../shared/start-package';
 import { assertSafeModelContext } from './sensitive-content';
-import { composeStart } from './start-package';
+import { composeStart, includedFileArgs } from './start-package';
 import { takeProof, type ProofPoint } from '../shared/run-proof';
 import { folderWork } from './finished-work';
 import { memberPoints } from './ready-points';
@@ -578,7 +578,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     const launchArgs = (prompt: string) => {
       if (!agent || !launcher) throw new Error('Missing local CLI.');
       return memberLaunchArgs(studio ? studioCodexProfile(agent) : agent, launcher, prompt, input.effort ?? null, input.readOnly === true, path, [
-        ...input.skills?.args ?? [], ...input.pictures?.args ?? [], ...input.creations?.args ?? [], ...input.blocks?.args ?? [],
+        ...includedFileArgs(start.parts, input.skills, input.pictures, input.creations, input.blocks),
         ...(studio && agent.kind === 'codex' ? studioCodexArgs(studio.environment) : [])]);
     };
     const unlinkedArgs = binding ? null : launchArgs(start.text);
@@ -742,6 +742,10 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         }
         // The bridge to the team adds to the line, so the whole of it is only known here.
         if (args && launcher && !startError && commandLineSurplus(launcher.executable, args)) startError = AGREEMENT_TOO_LONG;
+        if (args && launcher && !startError && start.parts.some(part => part.id === 'pictures')) {
+          try { input.pictures?.assertCurrent?.(); }
+          catch { startError = 'Die Bilder dieser Aufgabe haben sich geändert. Prüfe den Auftrag erneut.'; }
+        }
         if (args && launcher && !startError) checkCodexReserve(agent?.kind);
         if (args && !startError) emit('state', 'Local agent starting in an isolated worktree.');
         if (args && !startError && run.designProofRevision && !input.readOnly && !localSignal.aborted) {

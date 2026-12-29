@@ -8,7 +8,7 @@ import { levelName } from './AgentSetup';
 import type { Mutate } from './shared';
 import { workflowLabels } from './workflow-language';
 import { workflowPlanLabels } from './workflow-plan-language';
-import { workflowRoundLabels } from './workflow-round-language';
+import { roundLimit, workflowRoundLabels } from './workflow-round-language';
 import './workflow-round.css';
 
 type Props = {
@@ -27,7 +27,10 @@ function localDeadline() {
 
 export function WorkflowRound(props: Props) {
   const { snapshot, flows } = props;
-  return <Round key={JSON.stringify([snapshot.project.id, flows[0]!.plan!.runId, snapshot.workflowRound?.id])} {...props} />;
+  const { workflowRound: status } = snapshot;
+  const key = [snapshot.project.id, flows[0]!.plan!.runId, status?.id, status?.reason,
+    status?.canReviewRemaining, status?.usageLimit?.program, status?.usageLimit?.resetsAt];
+  return <Round key={JSON.stringify(key)} {...props} />;
 }
 
 function Round({ snapshot, flows, language, profileLabels, mutate, onSelect }: Props) {
@@ -43,7 +46,15 @@ function Round({ snapshot, flows, language, profileLabels, mutate, onSelect }: P
   const [limit, setLimit] = useState('5');
   const [approveSteps, setApprove] = useState(false);
   const [continueIndependent, setContinue] = useState(false);
-  const [preview, setPreview] = useState<WorkflowRoundPreview>();
+  const usage = roundLimit(language, status);
+  // A preview can be blocked even when a different plan owns the latest project status.
+  // Keep the same-plan check for older processes that only returned a round receipt.
+  const waits = (value: WorkflowRoundPreview) => !!value.usageLimit ||
+    (!!usage && usage.until !== null && usage.until > Date.now()
+      && value.tasks.some(task => task.steps.some(step => step.profile.kind === usage.kind)));
+  // Waiting never arms a start. The next check issues a fresh preview, even if the reset time has passed.
+  const [preview, setPreview] = useState<WorkflowRoundPreview & { waiting: boolean }>();
+  const blocker = preview?.usageLimit ? roundLimit(language, { reason: 'usageLimit', usageLimit: preview.usageLimit }) : usage;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const format = (value: string) => new Date(value).toLocaleString(languageLocale(language), { dateStyle: 'short', timeStyle: 'short' });
@@ -52,6 +63,7 @@ function Round({ snapshot, flows, language, profileLabels, mutate, onSelect }: P
   const close = () => { setPlanning(undefined); setPreview(undefined); setApprove(false); setContinue(false); setError(''); };
 
   async function review(remaining?: string) {
+    if (busy || (remaining && (!status?.canReviewRemaining || remaining !== status.id))) return;
     const time = new Date(until).getTime();
     if (!remaining && (!Number.isFinite(time) || time - Date.now() < 1000 || time - Date.now() > 86_400_000)) {
       setError(w('dateRange'));
@@ -65,13 +77,13 @@ function Round({ snapshot, flows, language, profileLabels, mutate, onSelect }: P
         ? { action: 'remaining', projectId, runId, activationId: remaining }
         : { action: 'preview', projectId, runId,
           limits: { endAt: new Date(time).toISOString(), maxStarts: Number(limit), approveSteps, continueIndependent } });
-      if (value) setPreview(value);
+      if (value) setPreview({ ...value, waiting: waits(value) });
     } catch (reason) { setError(reason instanceof Error ? reason.message : p('failed')); }
     finally { setBusy(false); }
   }
 
   async function apply() {
-    if (busy) return;
+    if (busy || (!active && preview && (preview.waiting || waits(preview)))) return;
     setBusy(true);
     try {
       if (active) await mutate(() => window.studio.workflowRound({ action: 'stop', projectId, runId, activationId: status.id }));
@@ -87,6 +99,7 @@ function Round({ snapshot, flows, language, profileLabels, mutate, onSelect }: P
     {status && <>
       <div className="wf-plan-tools">
         <div role="status"><strong>{t('round')} · {status.reason ? t(status.reason) : w('running')}</strong>
+          {usage && <p><strong>{usage.message}</strong> {t('limitEnd')}</p>}
           <p>{status.limits ? <>{t('budgetLabel')} {status.attempts.length} / {status.limits.maxStarts} · {t('deadline')} {format(status.limits.endAt)}</>
             : t('changed')}</p>
         </div>
@@ -109,7 +122,7 @@ function Round({ snapshot, flows, language, profileLabels, mutate, onSelect }: P
       </details>}
     </>}
     {!active && hasDraft && (!planning
-      ? <div className="wf-plan-tools"><div><p>{p('startHint')}</p></div>
+      ? <div className="wf-plan-tools"><div><p>{usage && status?.canReviewRemaining ? t('limitPreview') : p('startHint')}</p></div>
         {status?.canReviewRemaining && <button type="button" className="secondary-button" disabled={busy}
           onClick={() => void review(status.id)}>{t('remaining')}</button>}
         <button type="button" className={status?.canReviewRemaining ? 'text-button' : 'secondary-button'}
@@ -164,9 +177,16 @@ function Round({ snapshot, flows, language, profileLabels, mutate, onSelect }: P
           </> : <p role="status">{t('none')}</p>}
         </>}
         <p>{t('costs')}</p>
+        {preview?.waiting && <p role="status">
+          {blocker && (blocker.kind !== usage?.kind || blocker.until !== usage?.until) &&
+            <><strong>{t('usageLimit')} · {blocker.message}</strong>{' '}</>}
+          {t(blocker?.until && blocker.until > Date.now() ? 'waitToReview' : 'refreshLimit')}
+        </p>}
         {error && <p role="alert">{shownFailure(language, error)}</p>}
         <div className="wf-plan-tools">
-          {preview ? <button className="primary-button" type="button" onClick={() => void apply()} disabled={busy || count === 0}>
+          {preview?.waiting ? <button key="recheck" className="secondary-button" type="button" disabled={busy}
+            onClick={() => void review(planning === 'remaining' ? status?.id : undefined)}>{t('reviewAgain')}</button>
+            : preview ? <button key="start" className="primary-button" type="button" onClick={() => void apply()} disabled={busy || count === 0}>
             {t(planning === 'remaining' ? 'confirmRemaining' : 'start')}</button>
             : planning === 'new' && <button className="secondary-button" type="button" onClick={() => void review()}
               disabled={busy || !Number.isInteger(Number(limit)) || Number(limit) < 1 || Number(limit) > MAX_ROUND_STARTS}>{t('preview')}</button>}

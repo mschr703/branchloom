@@ -729,6 +729,7 @@ const studio: StudioAPI = {
   agentHandoffReceipt: (input) => invoke('agentHandoffReceipt', input),
   workflowPlans: (projectId) => invoke('workflowPlans', projectId),
   workflowRoundResults: (input) => invoke('workflowRoundResults', input),
+  workflowRoundTrialPage: (input) => invoke('workflowRoundTrialPage', input),
   workflowRound: (input) => invoke('workflowRound', input),
   saveWorkflowPlan: (input) => invoke('saveWorkflowPlan', input),
   deleteWorkflowPlan: (input) => invoke('deleteWorkflowPlan', input),

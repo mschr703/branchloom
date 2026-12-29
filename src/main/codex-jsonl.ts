@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { CodexEventBatch, CodexMachineEvent } from './codex-observed-events';
+import type { CodexUsageLimit } from './codex-usage-limit';
 import { CodexWorkCounter } from './codex-work-counts';
 import { OpenCommands, type CommandEvidence, type OpenCommand } from './open-commands';
 import { codexTokenUsage, type CodexTokenUsage, type RunWorkCounts } from '../shared/usage';
@@ -78,9 +79,30 @@ function observedEvent(record: Record<string, unknown>): CodexMachineEvent | nul
   return null;
 }
 
+// codex exec --json currently reduces the final error to a message. Match only
+// the CLI's known templates there. The local clock text cannot prove a reset.
+const retrySuffix = / (?:later|at (?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?:[1-9]|[12]\d|3[01])(?:st|nd|rd|th), \d{4} )?(?:[1-9]|1[0-2]):[0-5]\d [AP]M)\.$/;
+const credits = /^(?:Upgrade to Pro \(https:\/\/chatgpt\.com\/explore\/pro\), visit|Visit) https:\/\/chatgpt\.com\/(?:codex\/)?settings\/usage to purchase more credits or try again$/;
+
+function failedAtLimit(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || Array.isArray(error)) return false;
+  const fields = error as Record<string, unknown>;
+  if ('code' in fields || 'codexErrorInfo' in fields) return false;
+  if ('codex_error_info' in fields) return fields.codex_error_info === 'usage_limit_exceeded';
+  if (typeof fields.message !== 'string' || fields.message.length > 320) return false;
+  const text = fields.message.replace(retrySuffix, '');
+  if (text === fields.message) return false;
+  const reason = /^You[’']ve hit your usage limit\. (.+)$/.exec(text)?.[1];
+  if (!reason) return /^You[’']ve hit your usage limit for [\w.-]{1,64}\. Switch to another model now, or try again$/.test(text);
+  return reason === 'Try again' || credits.test(reason) ||
+    reason === 'To get more access now, send a request to your admin or try again' ||
+    reason === 'Upgrade to Plus to continue using Codex (https://chatgpt.com/explore/plus), or try again';
+}
+
 /** Decode the Codex CLI's JSONL event stream without trusting agent text as a thread identifier. */
 export class CodexJsonlOutput {
   private pending = '';
+  private limit: CodexUsageLimit | null = null;
   private droppingOversizedLine = false;
   private threadId: string | null = null;
   private observed: CodexEventBatch = [];
@@ -125,6 +147,8 @@ export class CodexJsonlOutput {
   tokenUsage(): CodexTokenUsage | null {
     return this.usage ? { ...this.usage } : null;
   }
+
+  usageLimit(): CodexUsageLimit | null { return this.limit; }
 
   /** The last words of the agent itself, never the output of a tool. */
   finalMessage(): string | null { return this.message; }
@@ -190,7 +214,7 @@ export class CodexJsonlOutput {
   }
 
   /** The missing line can be the end of a command, so none counts as running any more. */
-  private lost(): void { this.work.lost(); this.running.forget(); this.evidence?.forget(); }
+  private lost(): void { this.limit = null; this.work.lost(); this.running.forget(); this.evidence?.forget(); }
 
   private observeCommand({ type, item }: Record<string, unknown>): void {
     const { id, type: kind, command, status, exit_code, aggregated_output } = item && typeof item === 'object' ? item as Record<string, unknown> : {};
@@ -206,6 +230,7 @@ export class CodexJsonlOutput {
 
   private line(line: string): { display: string; threadId: string | null } {
     if (!line) return { display: '', threadId: null };
+    this.limit = null;
     let event: unknown;
     // node-pty may prepend terminal initialization and OSC window-title
     // sequences to the first JSONL event. Strip those only for decoding; raw
@@ -220,6 +245,8 @@ export class CodexJsonlOutput {
     if (!event || typeof event !== 'object' || !('type' in event))
       return { display: MALFORMED_EVENT_MESSAGE, threadId: null };
     const record = event as Record<string, unknown>;
+    if (record.type === 'turn.failed' && !line.includes('\x1b') && failedAtLimit(record.error))
+      this.limit = { reachedAt: new Date().toISOString(), reachedType: null, windows: [] };
     this.work.observe(record);
     this.observeCommand(record);
     const said = record.type === 'item.completed' ? record.item as { type?: unknown; text?: unknown } | null : null;

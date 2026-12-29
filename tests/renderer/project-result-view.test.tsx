@@ -353,6 +353,104 @@ async function mount(api = studio(), options: Partial<Props> = {}) {
   return { api, render, ...callbacks };
 }
 
+function roundHistory() {
+  const flow = (id: string, card: string) => ({
+    id, projectId, name: id, cardIds: [card], state: 'done' as const, currentStep: 0, createdAt: at, updatedAt: at,
+    steps: [{ id: 'step', columnId: 'work', agentId: 'agent', requireApproval: false }],
+    plan: { runId: id, after: [], instructions: ['Build'], task: 'Task ' + id, name: 'Same name' },
+  });
+  const local: ProjectSnapshot = { ...snapshot, columns: [], sessions: [],
+    workflows: [flow('other', 'card-b'), flow('latest', cardId)],
+    workflowRound: { id: 'recent', runId: 'latest', startedAt: at, endedAt: at, reason: 'complete', limits: null, attempts: [] },
+  };
+  const last = { projectId, runId: 'latest', id: 'recent', startedAt: at, endedAt: at, reason: 'complete',
+    newerId: null, olderId: 'previous',
+    tasks: [{ workflowId: 'latest', cardId, currentIssue: null, hasWorktree: false, savedIntegration: null,
+      attempts: [{ stepIndex: 0, startedAt: at, approved: true, sessionId: 'session', outcome: 'completed',
+        questions: [{ id: 'q', text: 'Which color?', inbox: true, answered: false }] }] }],
+    trial: { id: 'b'.repeat(64), resultHead: 'b'.repeat(40), testedAt: at, cardIds: [cardId], pages: ['index.html'] },
+  };
+  const earlier = { ...last, id: 'previous', olderId: null, newerId: 'recent',
+    trial: { ...last.trial, id: 'c'.repeat(64), resultHead: 'c'.repeat(40) } };
+  const api = Object.assign(studio(), {
+    workflowRoundResults: vi.fn().mockResolvedValue(last),
+    workflowRoundTrialPage: vi.fn(async (input: object) => ({ ...input, frame: { kind: 'image', image: png, width: 1, height: 1 } })),
+  });
+  const toggle = () => act(async () => node('.result-checks .wf-round-results > button')!.click());
+  return { local, api, earlier, toggle };
+}
+
+it('opens completed round evidence from Checks on demand and uses the existing card and question actions', async () => {
+  const { local, api, earlier, toggle } = roundHistory();
+  const onQuestion = vi.fn();
+  const { onOpenCard, render } = await mount(api, { snapshot: local, onQuestion });
+  await tab('checks');
+  expect(api.workflowRoundResults).not.toHaveBeenCalled();
+  await toggle();
+  expect(api.workflowRoundResults).toHaveBeenCalledExactlyOnceWith({ projectId, runId: 'latest' });
+  const panel = node('.result-checks .wf-round-results')!;
+  expect(panel.querySelector('select')?.value).toBe('latest');
+  expect(panel.textContent).toContain('#bbbbbbbbbb');
+  const press = (label: string) => act(async () => {
+    const button = [...panel.querySelectorAll('button')].find(button => button.textContent?.trim() === label)!;
+    button.focus();
+    button.click();
+  });
+  await press('Import');
+  await press('Rückfrage öffnen');
+  expect(onOpenCard).toHaveBeenCalledWith(cardId);
+  expect(onQuestion).toHaveBeenCalledWith('q');
+  api.workflowRoundResults.mockResolvedValueOnce(earlier);
+  await press('Frühere Runde');
+  expect(document.activeElement).toBe(panel.querySelector(':scope > button'));
+  expect(api.workflowRoundResults).toHaveBeenLastCalledWith({ projectId, runId: 'latest', activationId: 'previous' });
+  expect(panel.textContent).toContain('#cccccccccc');
+  expect(panel.textContent).not.toContain('#bbbbbbbbbb');
+  expect(api.workflowRoundTrialPage).not.toHaveBeenCalled();
+  await press('Statische Ansicht öffnen');
+  expect(api.workflowRoundTrialPage).toHaveBeenCalledWith({ projectId, runId: 'latest', activationId: 'previous',
+    id: earlier.trial.id, page: 'index.html', viewport: 'desktop' });
+  expect(panel.querySelector('img')?.src).toBe(png);
+  await toggle();
+  expect(panel.querySelector('img')).toBeNull();
+  const labels = { de: 'Rundenergebnisse', en: 'Round results', fr: 'Résultats de la session',
+    'zh-CN': '本轮结果', ru: 'Итоги серии' };
+  for (const language of Object.keys(labels) as Array<keyof typeof labels>) {
+    await render({ language });
+    expect(node('.wf-round-results > button')?.textContent?.trim()).toBe(labels[language]);
+  }
+  expect(api.workflowRoundResults).toHaveBeenCalledTimes(2);
+});
+
+it('ignores a late result on plan change and never offers personal round history for team or active work', async () => {
+  const { local, api, earlier, toggle } = roundHistory();
+  const { render } = await mount(api, { snapshot: local });
+  await tab('checks');
+  let done!: (report: typeof earlier) => void;
+  api.workflowRoundResults.mockImplementationOnce(() => new Promise(resolve => { done = resolve; })).mockResolvedValueOnce(null);
+  await toggle();
+  const select = node('.wf-round-results select') as HTMLSelectElement;
+  select.focus();
+  await act(async () => {
+    select.value = 'other';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(document.activeElement).toBe(select);
+  expect(api.workflowRoundResults).toHaveBeenLastCalledWith({ projectId, runId: 'other' });
+  await act(async () => done(earlier));
+  expect(node('.wf-round-results')!.textContent).toContain('Für diesen Ablauf wurde noch keine Runde beendet.');
+  expect(node('.wf-round-trial')).toBeNull();
+  await render({ snapshot: { ...local, workflows: local.workflows.slice(0, 1) } });
+  expect(node('.wf-round-results')).toBeNull();
+  await render({ snapshot: { ...local, workflowRound: { ...local.workflowRound!, endedAt: null, reason: null } } });
+  expect(node('.wf-round-results')).toBeNull();
+  await render({ snapshot: { ...local, team: { workspaceId: 'team', revisions: {} } } });
+  expect(node('.wf-round-results')).toBeNull();
+  await render({ snapshot: local, remote });
+  expect(node('.wf-round-results')).toBeNull();
+  expect(api.workflowRoundResults).toHaveBeenCalledTimes(2);
+});
+
 it.each([false, true])('shows one part at a time, keeps the others mounted and starts each at its top (team: %s)', async team => {
   await mount(studio(), team ? { inline: true, remote, snapshot: null } : { inline: true });
   const pane = node('.project-result-content')!;

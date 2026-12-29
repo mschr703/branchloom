@@ -7,10 +7,10 @@ import { HANDOFF_LIMIT, handoffFields } from '../shared/run-handoff';
 import { agentQuestions } from './agent-questions';
 import { cardFingerprint } from './integration-queue';
 import { safeReportText } from './local-session-report';
-import { lastResultTrial } from './result-trial';
+import { roundTrial } from './workflow-round-trial';
 import { runSourceLost } from './run-source-access';
 import { managerDecisionStale } from './manager-run-decisions';
-import { savedRoundLimits } from './workflow-round-ledger';
+import { roundUsageLimit, savedRoundLimits } from './workflow-round-ledger';
 import { openRoundQuestion } from './workflow-plan-inputs';
 import { basisSessionBlocker } from './worktree-basis-receipts';
 import { localProject } from './worktree-basis';
@@ -19,7 +19,7 @@ import type { StudioStore } from './store';
 const unavailable = 'Die Arbeitsrunde gehört nicht zu diesem lokalen Ablauf.';
 
 type Activation = Omit<WorkflowRoundResults, 'projectId' | 'runId' | 'tasks'>;
-const reasons: Activation['reason'][] = ['complete', 'blocked', 'stopped', 'expired', 'budget', 'offline', 'restart', 'changed'];
+const reasons: Activation['reason'][] = ['complete', 'blocked', 'stopped', 'expired', 'budget', 'offline', 'restart', 'changed', 'usageLimit'];
 
 type Member = {
   workflowId: string; cardId: string; stepCount: number; hasWorktree: number;
@@ -103,17 +103,6 @@ export function savedIntegration(store: StudioStore, projectId: string, cardId: 
   if (!saved.reviewed) return 'review';
   if (saved.configured && (saved.test !== 'passed' || saved.exit_code !== 0)) return 'test';
   return 'ready';
-}
-
-/** A trial is scoped to project cards, never evidence that a specific launch produced the tested bytes. */
-function lastTrial(store: StudioStore, projectId: string, members: Member[]): WorkflowRoundResults['trial'] {
-  try {
-    const trial = lastResultTrial(store, projectId);
-    if (!trial || !/^(?:[\da-f]{40}|[\da-f]{64})$/.test(trial.resultHead)
-      || new Date(trial.testedAt).toISOString() !== trial.testedAt || !trial.cards.length
-      || trial.cards.some(card => !members.some(row => row.cardId === card.cardId))) return;
-    return { resultHead: trial.resultHead, testedAt: trial.testedAt, cardIds: trial.cards.map(card => card.cardId) };
-  } catch { /* Missing or no longer attributable. Keep the rest of the report readable. */ }
 }
 
 /** Only explicit, self-contained labels in an unedited handoff. Never infer an
@@ -223,8 +212,10 @@ export function workflowRoundResults(store: StudioStore, input: RoundResultReque
         savedIntegration: issue === 'changed' && saved && ['ready', 'review', 'test'].includes(saved) ? 'stale' : saved,
       };
     });
+    const usageLimit = roundUsageLimit(db, round.id);
+    if (usageLimit) round.usageLimit = usageLimit;
     const limits = savedRoundLimits(limits_json);
-    const trial = lastTrial(store, projectId, members);
+    const trial = roundTrial(store, { projectId, runId, activationId: round.id });
     const unanswered = roundNotes(store, projectId, tasks.flatMap(task => task.attempts));
     return { projectId, runId, ...round, tasks, unanswered, ...(limits && { limits }), ...(trial && { trial }) };
   })();

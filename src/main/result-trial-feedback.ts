@@ -68,7 +68,9 @@ export class TrialFeedback {
             throw Error('TRIAL_FEEDBACK_IMAGE');
           try {
             const bytes = this.png(Buffer.from(frame.image.slice(prefix.length), 'base64'));
-            undo = attachTrialPicture(this.store, cardId, saved.id, bytes, [reason, text].filter(Boolean).join('\n'), viewedAt);
+            const sessions = this.store.db.prepare('SELECT session_id FROM result_trial_sources WHERE project_id=?')
+              .pluck().all(projectId) as string[];
+            undo = attachTrialPicture(this.store, cardId, saved.id, bytes, [reason, text].filter(Boolean).join('\n'), viewedAt, sessions);
           } catch { throw Error('TRIAL_FEEDBACK_IMAGE'); }
         }
         return receipt;

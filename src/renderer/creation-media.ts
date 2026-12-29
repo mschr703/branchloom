@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { modelParts } from '../shared/block-model';
 import { modelGlb } from '../shared/block-model-glb';
 import { fileEnding, type Creation, type CreationScope } from '../shared/creations';
@@ -74,13 +74,34 @@ export function useCreationPicture(scope: CreationScope, item: Shown): string | 
   return url;
 }
 
+/** The whole picture instead of its small copy, for as long as somebody looks closer. Until it is there, and without it, the small one stays. */
+export function useWholePicture(scope: CreationScope, { id, kind, here }: Shown, closer: boolean): string | undefined {
+  const [url, setUrl] = useState<string>(), wanted = closer && kind === 'picture' && here === true;
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true, made: string | undefined;
+    void (async () => {
+      const found = await window.studio.creationContent({ ...scope, creationId: id });
+      if (!live || !found) return;
+      const image = new Image();
+      image.src = made = URL.createObjectURL(new Blob([found.bytes as Uint8Array<ArrayBuffer>], { type: found.type }));
+      // Nothing flickers, because it is ready before it takes the place of the small one.
+      await image.decode?.();
+      if (live) setUrl(made);
+    })().catch(() => {});
+    return () => { live = false; setUrl(undefined); if (made) URL.revokeObjectURL(made); };
+  }, [id, wanted]);
+  return url;
+}
+
 let playing: { id: string; stop(): void } | undefined;
 const listeners = new Set<() => void>();
 const now = (next: typeof playing) => { playing = next; for (const listener of [...listeners]) listener(); };
+const usePlaying = (id: string) => useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => playing?.id === id, () => false);
 
 /** One sound at a time in the whole app. */
 export function useCreationSound(scope: CreationScope, id: string): { on: boolean; toggle(): Promise<void> } {
-  const on = useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => playing?.id === id, () => false);
+  const on = usePlaying(id);
   useEffect(() => () => { if (playing?.id === id) playing.stop(); }, [id]);
   return { on, async toggle() {
     const again = playing?.id === id;
@@ -94,5 +115,44 @@ export function useCreationSound(scope: CreationScope, id: string): { on: boolea
     audio.addEventListener('ended', stop);
     now({ id, stop });
     try { await audio.play(); } catch { stop(); throw new Error('Dieser Sound lässt sich hier nicht abspielen.'); }
+  } };
+}
+
+/** The same for whoever looks at just this sound: how long it is, and any place in it. It can wait there and go on. */
+export function useCreationPlayer(scope: CreationScope, id: string): { on: boolean; at: number; /** Nothing until it is known. */ length: number; toggle(): Promise<void>; seek(at: number): void } {
+  const on = usePlaying(id), [time, setTime] = useState({ at: 0, length: 0 }), player = useRef<{ ready: Promise<HTMLAudioElement | undefined>; say(): void; stop(): void; seek(at: number): void }>(undefined);
+  useEffect(() => {
+    let live = true, audio: HTMLAudioElement | undefined, url: string | undefined;
+    const say = () => { if (live && audio) setTime({ at: audio.currentTime, length: Number.isFinite(audio.duration) ? audio.duration : 0 }); };
+    const stop = () => { audio?.pause(); say(); if (playing?.stop === stop) now(undefined); };
+    const ready = window.studio.creationContent({ ...scope, creationId: id }).then(found => {
+      if (!found) throw new Error('Die Datei liegt auf einem anderen Computer.');
+      if (!live) return;
+      audio = new Audio(url = URL.createObjectURL(new Blob([found.bytes as Uint8Array<ArrayBuffer>], { type: found.type })));
+      for (const event of ['durationchange', 'seeked']) audio.addEventListener(event, say);
+      audio.addEventListener('ended', stop);
+      // The keyboard or the headphones can stop it too. By the time this is known it may already go on.
+      audio.addEventListener('pause', () => { if (audio!.paused) stop(); });
+      return audio;
+    });
+    // Only whoever wants to hear it is told.
+    ready.catch(() => {});
+    player.current = { ready, say, stop, seek(at) { if (audio) { audio.currentTime = at; say(); } } };
+    return () => { live = false; stop(); if (url) URL.revokeObjectURL(url); };
+  }, [id]);
+  // Many sounds of a game are shorter than a second, so the place moves with every picture of the screen.
+  useEffect(() => {
+    if (!on) return;
+    let frame = requestAnimationFrame(function next() { player.current!.say(); frame = requestAnimationFrame(next); });
+    return () => cancelAnimationFrame(frame);
+  }, [on]);
+  return { on, ...time, seek: at => player.current!.seek(at), async toggle() {
+    const { ready, stop } = player.current!;
+    if (playing?.stop === stop) return stop();
+    const audio = await ready;
+    if (!audio) return;
+    playing?.stop();
+    now({ id, stop });
+    try { await audio.play(); } catch { if (playing?.stop !== stop) return; stop(); throw new Error('Dieser Sound lässt sich hier nicht abspielen.'); }
   } };
 }

@@ -17,7 +17,15 @@ vi.mock('../../src/main/codex-pipe-process', () => ({
 }));
 
 import { SessionRunner } from '../../src/main/cli';
+import { changeCardWait, releaseCardWaits } from '../../src/main/card-waits';
+import * as gitDefaults from '../../src/main/git-defaults';
+import * as member from '../../src/main/team-member-code';
+import { heldStarts, holdStart, setDeviceRunLimit } from '../../src/main/device-runs';
+import { phaseRules, setPhaseRules } from '../../src/main/phase-rules';
 import { setProjectCodexWorkflowAccess } from '../../src/main/project-agent-rights';
+import { advanceStarts, endStartWait, requestedStart, startWhenFree, waitingStart } from '../../src/main/start-waits';
+import { confirmTaskRevision, taskRevisionHistory } from '../../src/main/task-revisions';
+import { ruleVersions } from '../../src/shared/start-package';
 import { StudioStore } from '../../src/main/store';
 
 const roots: string[] = [];
@@ -60,6 +68,120 @@ describe('Codex workflow access at the actual session boundary', () => {
       expect(secondArgs).not.toContain('--approve-for-me');
     } finally { runner.dispose(); store.close(); }
   });
+
+  it.each(['unchanged', 'profile', 'access', 'column', 'task', 'selection', 'cancel'] as const)(
+    'binds a queued direct restart through preparation: %s', async change => {
+      const root = mkdtempSync(join(tmpdir(), 'branchloom-waiting-start-'));
+      roots.push(root);
+      const store = new StudioStore(join(root, 'studio.sqlite'));
+      const projectId = store.createProject({ name: 'Synthetic', path: root }).id;
+      const columnId = store.snapshot(projectId).columns[0]!.id;
+      const card = store.createCard({ projectId, columnId, title: 'Board', description: 'Earlier time' });
+      const other = store.createCard({ projectId, columnId, title: 'Other' });
+      const agent = store.saveAgent({ name: 'Test', kind: 'codex', command: process.execPath,
+        args: ['--ignore-user-config'], model: null, enabled: true });
+      const key = { projectId, cardId: card.id };
+      const previous = store.createSession({ cardId: card.id, agentId: agent.id });
+      store.finishSession(previous.id, 'exited', 0);
+      confirmTaskRevision(store, { ...key, title: card.title, description: 'Departure at 09:35', reason: 'Later train',
+        expectedContentRevision: taskRevisionHistory(store, key).contentRevision });
+      const rules = phaseRules(store, columnId);
+      if (change === 'column') setPhaseRules(store, { projectId, columnId, expected: rules, rules: { ...rules, access: 'read-only' } });
+      const runner = new SessionRunner(store, () => undefined, () => undefined);
+      try {
+        const input = { cardId: card.id, agentId: agent.id, mode: 'one-shot' as const, useWorktree: false };
+        const preview = runner.previewStart({ ...input, directCardStart: true });
+        const request = { ...input, expectedRules: ruleVersions(preview.parts), leaveOut: [] as 'pictures'[] };
+        setDeviceRunLimit(store.db, 1);
+        const release = holdStart(store.db, { projectId, cardId: other.id });
+        const free = vi.fn(), preparing = vi.fn();
+        let finish!: () => void;
+        const prepared = new Promise<void>(resolve => { finish = resolve; });
+        const pending = startWhenFree(store, request, async guard => {
+          preparing();
+          await prepared;
+          return guard.launch(() => runner.start({ ...request, directCardStart: true }));
+        }, free);
+        expect(waitingStart(store, card.id)?.agentId).toBe(agent.id);
+        if (change === 'profile') store.saveAgent({ ...agent, args: [] });
+        release();
+        advanceStarts(store);
+        if (change === 'profile') {
+          await expect(pending).rejects.toThrow('Kartenstart');
+          expect(preparing).not.toHaveBeenCalled();
+        } else {
+          await Promise.resolve();
+          expect(preparing).toHaveBeenCalledTimes(1);
+          advanceStarts(store);
+          expect(heldStarts(store.db)).toEqual([key]);
+          expect(() => requestedStart(store, request)).toThrow('already waits');
+          await expect(startWhenFree(store, request, async () => null, free)).rejects.toThrow('already waits');
+          if (change === 'access') setProjectCodexWorkflowAccess(store, { projectId, mode: 'full', acknowledgeFullAccess: true });
+          if (change === 'column') setPhaseRules(store, { projectId, columnId, expected: phaseRules(store, columnId), rules });
+          if (change === 'task') store.updateCard({ id: card.id, description: 'Departure at 10:00' });
+          if (change === 'selection') request.leaveOut.push('pictures');
+          if (change === 'cancel') endStartWait(store, card.id);
+          finish();
+          if (change === 'cancel') expect(await pending).toBeNull();
+          else if (change === 'unchanged') {
+            const session = await pending;
+            expect(session?.agentId).toBe(agent.id);
+            expect(pty.spawn).toHaveBeenCalledTimes(1);
+            const args = pty.spawn.mock.calls[0]![1] as string[];
+            expect(args).toEqual(expect.arrayContaining(['exec', '--json', '--ephemeral', '--approve-for-me', '--ignore-user-config']));
+            expect(args).not.toContain('--dangerously-bypass-approvals-and-sandbox');
+            expect(args.at(-1)).toBe(preview.text);
+            expect(args.at(-1)).toContain('Departure at 09:35');
+            expect(taskRevisionHistory(store, key).revisions[0]?.targetSessionId).toBe(session!.id);
+          } else await expect(pending).rejects.toThrow('Kartenstart');
+        }
+        if (change !== 'unchanged') {
+          expect(pty.spawn).not.toHaveBeenCalled();
+          expect(store.latestSession(card.id)?.id).toBe(previous.id);
+        }
+        expect(waitingStart(store, card.id)).toBeUndefined();
+        expect(heldStarts(store.db)).toHaveLength(0);
+        expect(free).toHaveBeenCalledTimes(1);
+        expect(free).toHaveBeenCalledWith(projectId);
+      } finally { runner.dispose(); store.close(); }
+    });
+
+  it('only remembers the approved missing commit and reason after a successful start', () => {
+    const root = mkdtempSync(join(tmpdir(), 'branchloom-waiting-code-'));
+    roots.push(root);
+    const store = new StudioStore(join(root, 'studio.sqlite'));
+    const projectId = store.createProject({ name: 'Synthetic', path: root }).id;
+    const columns = store.snapshot(projectId).columns, columnId = columns[0]!.id;
+    const first = store.createCard({ projectId, columnId, title: 'Source' });
+    const card = store.createCard({ projectId, columnId, title: 'Consumer' });
+    const agent = store.saveAgent({ name: 'Test', kind: 'codex', command: process.execPath, args: [], model: null, enabled: true });
+    const input = { cardId: card.id, agentId: agent.id, mode: 'one-shot' as const, withoutCode: [first.id] };
+    const runner = new SessionRunner(store, () => undefined, () => undefined);
+    const base = vi.spyOn(gitDefaults, 'commitOf').mockReturnValue('a'.repeat(40));
+    const code = vi.spyOn(member, 'memberCode').mockReturnValue({ reason: 'apart', commit: 'b'.repeat(40) });
+    try {
+      changeCardWait(store, { cardId: card.id, prerequisiteCardId: first.id, waits: true });
+      store.moveCard({ id: first.id, columnId: columns.find(column => column.name === 'Done')!.id });
+      releaseCardWaits(store, { prerequisiteCardId: first.id, cardIds: [card.id], released: true,
+        revision: taskRevisionHistory(store, { projectId, cardId: first.id }).contentRevision });
+      const recorded = () => store.db.prepare('SELECT state FROM missing_code_confirmations WHERE card_id=?').pluck().get(card.id);
+      const start = () => runner.start({ ...input, directCardStart: true });
+      const waiting = requestedStart(store, input);
+      expect(recorded()).toBeUndefined();
+      code.mockReturnValue({ reason: 'apart', commit: 'c'.repeat(40) });
+      expect(() => waiting.launch(start)).toThrow('Kartenstart');
+      code.mockReturnValue({ reason: 'unknown', commit: 'b'.repeat(40) });
+      expect(() => waiting.launch(start)).toThrow('Kartenstart');
+      expect(() => requestedStart(store, input).launch(() => { throw Error('refused'); })).toThrow('refused');
+      expect(pty.spawn).not.toHaveBeenCalled();
+      expect(recorded()).toBeUndefined();
+      code.mockReturnValue({ reason: 'apart', commit: 'b'.repeat(40) });
+      requestedStart(store, input).launch(start);
+      expect(pty.spawn).toHaveBeenCalledTimes(1);
+      expect(recorded()).toBe('apart:' + 'b'.repeat(40));
+    } finally { base.mockRestore(); code.mockRestore(); runner.dispose(); store.close(); }
+  });
+
   it('forces a read-only reviewer transport and excludes saved planning and bridge context', async () => {
     const root = mkdtempSync(join(tmpdir(), 'branchloom-review-transport-'));
     roots.push(root);

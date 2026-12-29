@@ -69,7 +69,8 @@ export interface RunGitResult {
   files: string[];
   fileCount: number;
   truncated: boolean;
-  preexistingChanges: boolean;
+  /** Null if the starting commit was observed but the initial file state could not be verified. */
+  preexistingChanges: boolean | null;
 }
 
 export interface SessionRunEvidence {

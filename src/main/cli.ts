@@ -66,7 +66,7 @@ import { approvedDesignContext } from './design-guide';
 import { styleContext } from './project-style';
 import type { DesignProofCollector } from './design-proofs';
 import { predecessorCode } from './predecessor-code';
-import { cardStartParts, composeStart, openFindings, projectRulePart, type StartPart, type StartRequest } from './start-package';
+import { cardStartParts, composeStart, includedFileArgs, openFindings, projectRulePart, type StartPart, type StartRequest } from './start-package';
 import { assertCardComponentChoiceResume, cardComponentChoiceContext, recordSessionComponentChoices } from './card-component-choice';
 import { assertCardApiContractResume, cardApiContractContext, recordSessionApiContract } from './api-contract';
 import { assertCardWireframeReady } from './card-wireframe-gate';
@@ -264,7 +264,7 @@ export class SessionRunner {
   private readonly pendingFirstTurn = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly unsentInput = new Set<string>();
   private readonly submissions = new Map<string, string[]>();
-  /** Claude Code names its limit only while it runs. Kept until the end of the run has been reported. */
+  /** Structured CLI failures, available only to observers of the closing session. */
   private readonly limits = new Map<string, CodexUsageLimit>();
   private readonly finalMessageFiles = new Map<string, { directory: string; path: string }>();
   private readonly stopAwaitingExit = new Set<string>();
@@ -399,7 +399,7 @@ export class SessionRunner {
     if (!hasText) {
       // An empty task opens the program without a word. Its card still must not name credentials.
       assertSafeModelContext([{ field: 'Kartentitel', text: card.title }, { field: 'Kartenbeschreibung', text: card.description }]);
-      return { ...context, skillArgs: [], text: '', characters: 0, surplus: 0, parts: [], left: [], missingCode: [], drafts: [], points: null, material: null };
+      return { ...context, pictures: null, fileSources: [], text: '', characters: 0, surplus: 0, parts: [], left: [], missingCode: [], drafts: [], points: null, material: null };
     }
     const proofInstructions = !input.previewApproval && browserInstructions && designContext.includes('BRANCHLOOM_DESIGN_SCREENSHOT')
       ? '\nFor a real screenshot of a visible change, use the approved browser GET with &proof=1 on the final route. The last capture is saved locally with this card.' : '';
@@ -447,7 +447,7 @@ export class SessionRunner {
     // The hint belongs to the words of this one start.
     const drafts = [...parts, tools];
     if (tools.text || hint) parts.push(hint ? { ...tools, text: (tools.text + hint).trim(), shorter: () => tools } : tools);
-    return { ...context, skillArgs: [...skills?.args ?? [], ...pictures?.args ?? [], ...creations?.args ?? [], ...blocks?.args ?? []], ...composeStart(parts, input.leaveOut, input.expectedRules, context.reports), drafts, points, material: creations?.part && !onlyReads ? creations.built : null };
+    return { ...context, pictures, fileSources: [skills, creations, blocks, pictures], ...composeStart(parts, input.leaveOut, input.expectedRules, context.reports), drafts, points, material: creations?.part && !onlyReads ? creations.built : null };
   }
 
   start(input: CardStart): Session {
@@ -485,6 +485,7 @@ export class SessionRunner {
     const { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands, filesOnly, studio } = start;
     const references = memory?.receipt.filter(source => source.kind === 'reference').map(source => source.id) ?? [];
     const assertCurrent = () => {
+      if (parts.some(part => part.id === 'pictures')) start.pictures?.assertCurrent?.();
       if (!start.text) return;
       if (references.length && input.memory) resolveCardMemory(this.store,
         { projectId: card.projectId, cardId: card.id, agentId: agent.id, prompt: input.prompt, useWorktree: input.useWorktree }, input.memory, input.memoryGit);
@@ -513,7 +514,7 @@ export class SessionRunner {
     const checkoutKey = this.checkoutKey(worktree?.path ?? project.path);
     this.assertCheckoutCaptureComplete(checkoutKey);
     if (worktree && componentContext) cardComponentChoiceContext(this.store, card.id, worktree.cwd);
-    const runGit = captureRunGit(worktree?.cwd ?? project.path, worktree ? 'card-worktree' : 'project');
+    const runGit = captureRunGit(worktree?.path ?? project.path, worktree ? 'card-worktree' : 'project');
     if (memory?.target) assertMemoryCheckout(memory.target, worktree?.cwd ?? project.path, runGit.head);
     const codexNarrow = onlyReads && agent.kind === 'codex' ? codexWithoutHelpers(launcher, input.mode === 'one-shot' ? null : agent.args, worktree?.cwd ?? project.path) : [];
     const row = reserveCardSession(this.store, { cardId: card.id, agentId, worktreePath: worktree?.path,
@@ -561,7 +562,8 @@ export class SessionRunner {
       browserEnv = withoutHelpers ? {} : this.browserBridge?.environment(row.id, input.previewApproval) ?? {};
       const codexAccess = input.mode === 'one-shot' && agent.kind === 'codex'
         ? projectCodexWorkflowAccess(this.store, project.id).mode : 'workspace';
-      args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow, ...start.skillArgs,
+      args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow,
+        ...includedFileArgs(parts, ...start.fileSources),
         ...(studio && agent.kind === 'codex' ? studioCodexArgs(studioEnv) : []),
         ...(teamEnv.BRANCHLOOM_TEAM_URL && agent.kind === 'codex' ? teamCodexArgs(teamEnv) : []),
         ...(onlyReads && !finalFile
@@ -624,7 +626,9 @@ export class SessionRunner {
       // Missing CLIs, nonzero exits and uncertain outcomes never enter retry.
       throw new AgentSpawnError(error instanceof Error ? error.message : String(error));
     }
-    this.attachProcess(row, child, { executable: launcher.executable, cwd: worktree?.cwd ?? project.path }, leavesFinalMessage(agent.kind, input.mode) ? agent.kind === 'codex' ? 'codex-json' : streamsClaude(args) ? 'claude-json' : 'answer' : 'terminal', Boolean(conversation), Boolean(commands));
+    this.attachProcess(row, child, { executable: launcher.executable, cwd: worktree?.cwd ?? project.path },
+      leavesFinalMessage(agent.kind, input.mode) ? agent.kind === 'codex' ? 'codex-json' : streamsClaude(args) ? 'claude-json' : 'answer' : 'terminal',
+      { kept: Boolean(conversation), commands: Boolean(commands), round: Boolean(input.beforeRoundSpawn) });
     if (filesOnly) this.noteSetup(row.projectId, null, true);
     this.sessionCheckoutKeys.set(row.id, checkoutKey);
     const mode = input.mode ?? 'interactive';
@@ -670,7 +674,12 @@ export class SessionRunner {
       this.pendingFirstTurn.set(row.id, setTimeout(() => {
         try {
           if (this.processes.has(row.id)) {
-            assertCurrent();
+            try { assertCurrent(); }
+            catch {
+              this.store.appendOutput(row.id, '\n[Auftrag oder Freigabe geändert. Stopp angefordert.]\n');
+              this.stop(row.id);
+              return;
+            }
             if (runSourceLost(this.store.db, row.id, false)) { this.stop(row.id); return; }
             this.submit(row.id, child, prompt);
             recordSessionPromptWrite(this.store, row.id);
@@ -731,7 +740,7 @@ export class SessionRunner {
     this.assertCheckoutCaptureComplete(checkoutKey);
     if (worktree) cardComponentChoiceContext(this.store, card.id, worktree.cwd);
     if (previous.worktreePath && worktree?.path !== previous.worktreePath) throw new Error('Der ursprüngliche Karten-Worktree stimmt nicht mehr überein.');
-    const runGit = captureRunGit(worktree?.cwd ?? project.path, worktree ? 'card-worktree' : 'project');
+    const runGit = captureRunGit(worktree?.path ?? project.path, worktree ? 'card-worktree' : 'project');
     const codexNarrow = onlyReads ? codexWithoutHelpers(launcher, [], worktree?.cwd ?? project.path) : [];
     // Serialize the last receipt check with the session claim. Another connection may have
     // advanced the checkout while Git or the launcher was being inspected.
@@ -801,7 +810,8 @@ export class SessionRunner {
     try { noteClaudeRun(this.store.db, { projectId, signIn, filesOnly }); } catch { /* Then there is no hint. */ }
   }
 
-  private attachProcess(row: Session, child: AgentProcess, spawned: { executable: string; cwd: string }, writes: 'terminal' | 'codex-json' | 'claude-json' | 'answer' = 'terminal', kept = false, commands = false): void {
+  private attachProcess(row: Session, child: AgentProcess, spawned: { executable: string; cwd: string },
+    writes: 'terminal' | 'codex-json' | 'claude-json' | 'answer' = 'terminal', { kept = false, commands = false, round = false } = {}): void {
     const evidence = new CommandEvidence();
     const claude = writes === 'claude-json' ? new ClaudeJsonlOutput(kept, commands, evidence) : null;
     const decoder = writes === 'codex-json' ? new CodexJsonlOutput(row.codexEphemeral === true && !kept, undefined, evidence) : claude;
@@ -921,6 +931,7 @@ export class SessionRunner {
         ?? this.beginCheckoutCapture(this.sessionCheckoutKeys.get(row.id) ?? this.checkoutKey(checkoutPath));
       this.pendingCaptureForSession.delete(row.id);
       let finished: Session | null;
+      let limit: CodexUsageLimit | null = null;
       try {
         recordProcessExited(this.store, row.id, Number.isInteger(exitCode) ? exitCode : null);
         const patchIncomplete = decoder?.incompleteFileChange() === true;
@@ -946,8 +957,9 @@ export class SessionRunner {
           try { suggestRules(this.store, { projectId: finished.projectId, cardId: finished.cardId, sessionId: finished.id }, said.rules, cardCorrections(this.store, finished.cardId, corrected)); }
           catch { /* A suggestion is an extra. The run has ended either way. */ }
         }
-        const limit = kept && finished?.state === 'failed' ? claude?.usageLimit() : null;
-        if (limit) this.limits.set(row.id, limit);
+        // A work round must stop even when it deliberately has no conversation to resume.
+        if (!denied && finished?.state === 'failed' && exitCode > 0)
+          limit = (round ? decoder : kept ? claude : null)?.usageLimit() ?? null;
         try { this.proofs?.finish(row.id, finished?.state === 'exited'); }
         catch { this.store.appendOutput(row.id, '\n[Kein Screenshot gespeichert.]\n'); }
         if (finished) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state',
@@ -985,8 +997,13 @@ export class SessionRunner {
           const moved = settleDirectAutoReview(this.store, row.id);
           if (moved) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Card moved to configured Review column' });
         }
-        try { if (!this.disposed && finished) await this.onFinished(finished, runSourceLost(this.store.db, row.id, false) ? null : finalMessage); }
-        finally {
+        try {
+          if (!this.disposed && finished) {
+            const withdrawn = runSourceLost(this.store.db, row.id, false);
+            if (!withdrawn && limit) this.limits.set(row.id, limit);
+            await this.onFinished(finished, withdrawn ? null : finalMessage);
+          }
+        } finally {
           this.limits.delete(row.id);
           if (!this.disposed) this.onReleased?.(row.id);
         }

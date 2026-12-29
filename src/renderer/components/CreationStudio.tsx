@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Check, ChevronLeft, ChevronRight, Download, Hammer, Pencil, Search, Trash2, Upload, X, type LucideIcon } from 'lucide-react';
 import { isRough } from '../../shared/block-model';
-import { CREATION_WORDS, creationKinds, fitsNeed, ICONS_WANTED, madeKind, MODELS_WANTED, PICTURES_WANTED, type CardNeed, type Creation, type CreationCall, type CreationKind, type CreationScope, type MadeKind, type Suggestion } from '../../shared/creations';
+import { canFollow, CREATION_WORDS, creationKinds, currentVersion, fitsNeed, ICONS_WANTED, madeKind, MODELS_WANTED, PICTURES_WANTED, type CardNeed, type Creation, type CreationCall, type CreationKind, type CreationScope, type MadeKind, type Suggestion } from '../../shared/creations';
 import type { AgentPreset } from '../../shared/types';
 import { aimCreation, useCreationAim } from '../creation-aim';
 import { modelLook } from '../creation-media';
@@ -12,6 +12,7 @@ import { useCreations } from '../use-creations';
 import { ConversationAgentSetup } from './ConversationAgentSetup';
 import { CheckRules, Unchecked } from './CreationChecks';
 import { CreationDetail, useCardChoices, type CardChoice } from './CreationDetail';
+import { LeftCopies } from './CreationProjectCopy';
 import { CreationThing, kindIcons, kindNames } from './CreationThing';
 import { CreationCollection } from './CreationCollection';
 import type { AgentOffer } from './IdeaAgentSetup';
@@ -50,7 +51,7 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
   const destination = current ? { folderId: current.id } : {};
   const [words, setWords] = useState(''), [change, setChange] = useState(''), [link, setLink] = useState(''), [at, setAt] = useState<number>(), [picked, setPicked] = useState<Suggestion>(), [open, setOpen] = useState<string>();
   const [wanted, setWanted] = useState<CreationKind>(), [agents, setAgents] = useState<AgentPreset[]>(), [chosen, setChosen] = useState(false), [offer, setOffer] = useState<AgentOffer<unknown> | null>();
-  const target = useCreationAim(scope.projectId), [placed, setPlaced] = useState<{ cardId: string; title: string; name: string }>(), [playError, setPlayError] = useState<unknown>(), [allNeeds, setAllNeeds] = useState(false);
+  const target = useCreationAim(scope.projectId), [placed, setPlaced] = useState<{ cardId: string; title: string; name: string }>(), [removed, setRemoved] = useState<string>(), [playError, setPlayError] = useState<unknown>(), [allNeeds, setAllNeeds] = useState(false);
   const page = useRef<HTMLElement>(null), field = useRef<HTMLTextAreaElement>(null), linkField = useRef<HTMLInputElement>(null), flight = useRef<{ id: string; from: DOMRect }>(undefined), wrote = useRef(false), improving = useRef(false), sent = useRef<{ words: string; basis?: string; last?: string }>(undefined);
   useEffect(() => {
     let live = true;
@@ -78,7 +79,10 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
   /** What the buttons below are about. The model on the stage has them without being chosen first. */
   const chosenOne = picked ?? (shown?.model !== undefined ? shown : undefined);
   const onStage = picked && !inRound ? undefined : chosenOne;
-  const inCollection = chosenOne && collection.find(({ id }) => id === chosenOne.id), detail = collection.find(({ id }) => id === open), unchecked = collection.filter(({ waits }) => waits);
+  const inCollection = chosenOne && collection.find(({ id }) => id === chosenOne.id), unchecked = collection.filter(({ waits }) => waits);
+  // Once there is a newer version of what is open, for example from a colleague, the dialog goes on with that one.
+  const seriesId = open && view?.past?.find(({ id }) => id === open)?.version?.seriesId;
+  const detail = collection.find(({ id }) => id === open) ?? (seriesId ? collection.filter(({ version }) => version?.seriesId === seriesId).sort((a, b) => b.version!.number - a.version!.number)[0] : undefined);
 
   const missing = (view?.needs ?? []).filter(need => !need.creationId), cards = useCardChoices(scope, here, missing.length > 0 || unchecked.length > 0 || open !== undefined), titles = new Map(cards?.map(card => [card.id, card.title]));
   /** Somebody comes from a card. What is missing there is already in the field. */
@@ -99,13 +103,21 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
     if (stage && composer && composer.bottom > 0 && composer.top < window.innerHeight && stage.getBoundingClientRect().bottom > window.innerHeight)
       stage.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'instant' : 'smooth' });
   }, [asking, kind, last]);
-  /** Without new suggestions the words come back, ready for another try. */
+  /** Without new suggestions the words come back, ready for another try. Also those of somebody who looked elsewhere in the meantime. */
   useEffect(() => {
-    const { current } = sent;
-    if (asking || !current) return;
+    if (asking || !view) return;
+    const { current } = sent, { unanswered } = view;
     sent.current = undefined;
-    if (current.last === last && (!current.basis || current.basis === picked?.id)) (current.basis ? setChange : setWords)(now => now || current.words);
-  }, [asking]);
+    if (current) { if (current.last === last && (!current.basis || current.basis === picked?.id)) (current.basis ? setChange : setWords)(now => now || current.words); return; }
+    if (!unanswered || target || picked || words || change) return;
+    const { basis } = unanswered, kept = collection.find(({ id }) => id === basis), from = history.flatMap(({ icons }) => icons).find(({ id }) => id === basis) ?? (kept && improvable(kept));
+    if (from) { setPicked(from); setChange(unanswered.words); } else { setWanted(unanswered.kind); setWords(unanswered.words); }
+  }, [asking, view === undefined]);
+  /** Somebody else took away what is open here. */
+  const gone = open !== undefined && view !== undefined && !detail && !busy, name = useRef('');
+  if (detail) name.current = detail.name;
+  useEffect(() => { if (gone) { setOpen(undefined); setRemoved(name.current); } }, [gone]);
+  useEffect(() => { if (open) setRemoved(undefined); }, [open]);
   /** The icon travels from its big place to its small one, so that it stays clear where it went. */
   useLayoutEffect(() => {
     const { current } = flight, tile = current && page.current?.querySelector<HTMLElement>(`[data-creation="${current.id}"] img`);
@@ -116,7 +128,7 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
     tile.animate([{ transform: `translate(${current.from.left - to.left}px, ${current.from.top - to.top}px) scale(${current.from.width / to.width})`, transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }], { duration: 240, easing: 'cubic-bezier(.2, 0, 0, 1)' });
   }, [collection.length]);
 
-  if (!view) return error ? <p role="alert" className="inline-error">{t.message(error)}</p> : null;
+  if (!view) return error || creations.left ? <div className="creation-studio">{error !== undefined && <p role="alert" className="inline-error">{t.message(error)}</p>}<LeftCopies creations={creations} /></div> : null;
   const made = rounds.at(-1)?.icons[0], say = says[kind];
   // Pictures come from one program only. Whoever does not have it is told before writing anything.
   const sounds = kind === 'sound', able = kind !== 'picture' ? agents ?? [] : (agents ?? []).filter(agent => agent.kind === 'codex' && agent.enabled), without = kind === 'picture' && agents !== undefined && !able.length;
@@ -162,8 +174,9 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
   const listen = (creationId: string) => void run({ action: 'openSound', creationId });
   const aimAt = ({ cardId, id: needId, kind, name }: CardNeed) => aimCreation({ projectId: scope.projectId, cardId, needId, kind, name, title: titles.get(cardId) ?? '' });
   const look = (icon: Suggestion) => <CreationThing scope={scope} item={{ id: icon.id, kind: madeKind(icon), name: icon.name, svg: icon.svg, model: icon.model, here: true }} name={icon.name} />;
-  const rough = chosenOne?.model !== undefined && isRough(chosenOne.model), next = rough ? 'secondary-button' : 'primary-button', renews = collection.some(({ id, mine, notYet }) => id === round?.instead && mine && notYet !== undefined);
-  const original = round?.versionOf && collection.find(item => item.id === round.versionOf);
+  const rough = chosenOne?.model !== undefined && isRough(chosenOne.model), next = rough ? 'secondary-button' : 'primary-button';
+  // What this round began with may have a newer version by now, or be gone.
+  const origin = round?.versionOf ?? round?.instead, newestOf = origin && currentVersion(origin, view), before = newestOf && canFollow(newestOf) ? newestOf : undefined, renews = before?.notYet !== undefined;
   const archived = onStage && view.past?.some(item => item.id === onStage.id);
   // The next step for a rough model. It can also be kept the way it is.
   const workOut = rough && <button type="button" className="primary-button" disabled={!free} onClick={() => void draw(true)}>{t('Ausarbeiten')}</button>;
@@ -175,6 +188,8 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
       <span>{aim ? t('Für „{0}“: {1}', aim.title, aim.name) : t('„{0}“ hängt jetzt an „{1}“.', placed!.name, placed!.title)}</span>
       {onOpenCard && <button type="button" className="text-button" onClick={() => onOpenCard((aim ?? placed)!.cardId)}>{t('Zur Karte')}</button>}
       <button type="button" className="icon-button" aria-label={t(aim ? 'Nicht mehr für diese Karte' : 'Schließen')} title={t(aim ? 'Nicht mehr für diese Karte' : 'Schließen')} onClick={() => { if (aim) aimCreation(undefined); else setPlaced(undefined); }}><X size={14} aria-hidden /></button></p>}
+    {removed && <p className="creation-aim" role="status" data-done><span>{t('„{0}“ wurde inzwischen aus der Sammlung entfernt.', removed)}</span>
+      <button type="button" className="icon-button" aria-label={t('Schließen')} title={t('Schließen')} onClick={() => setRemoved(undefined)}><X size={14} aria-hidden /></button></p>}
     <form className="ideas-ask creation-ask" onSubmit={event => { event.preventDefault(); void draw(); }}>
       {!filesOnly && <div className="creation-words">
         {picked && <span className="creation-basis" key={picked.id}>{look(picked)}
@@ -224,11 +239,11 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
           <button type="button" className="icon-button" aria-label={t(onStage.model === undefined ? 'Als PNG speichern' : 'Als GLB speichern')} title={t(onStage.model === undefined ? 'Als PNG speichern' : 'Als GLB speichern')} disabled={busy} onClick={() => void creations.save(onStage.id, onStage.file ? 'file' : onStage.model === undefined ? 'png' : 'glb')}><Download size={16} aria-hidden /></button>{workOut}
           {archived ? <span className="creation-note">{t('Frühere Fassung')}</span> :
             aim && view.may && !view.unsupported ? <button type="button" className={next} disabled={busy} onClick={() => void place(onStage)}>{t('An die Karte hängen')}</button> : inCollection ? <button type="button" className={next} disabled={busy} onClick={() => setOpen(onStage.id)}>{t('An Karte hängen')}</button>
-            : view.may && !view.unsupported && <button type="button" className={next} disabled={busy} onClick={() => void keep(onStage)}>{t(renews ? 'Neue Fassung abgeben' : round.versionOf ? 'Neue Fassung speichern' : 'In die Sammlung')}</button>}</span>}
+            : view.may && !view.unsupported && <button type="button" className={next} disabled={busy} onClick={() => void keep(onStage)}>{t(renews ? 'Neue Fassung abgeben' : before ? 'Neue Fassung speichern' : 'In die Sammlung')}</button>}</span>}
         {!inRound && <button type="button" className="icon-button" aria-label={t('Vorschläge verwerfen')} title={t('Vorschläge verwerfen')} disabled={busy} onClick={() => void run({ action: 'forget', roundId: round.id })}><Trash2 size={16} aria-hidden /></button>}
       </div>
-      {onStage && !inCollection && !aim && !renews && original && original.cards.length > 0 &&
-        <p className="creation-note">{t('An den Karten bleibt die bisherige Fassung von „{0}“.', original.name)}</p>}
+      {onStage && !inCollection && !archived && !aim && !renews && before && before.cards.length > 0 &&
+        <p className="creation-note">{t('An den Karten bleibt die bisherige Fassung von „{0}“.', before.name)}</p>}
     </div>}
     </div>
     <div className="creation-side">
@@ -242,8 +257,9 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
     </section>}
     {view.checks && <CheckRules checks={view.checks} busy={busy} onChange={(kinds, people) => void run({ action: 'setChecks', kinds, people })} />}
     <CreationCollection {...{ scope, view, creations, current }} onLocation={setFolder} onOpen={setOpen} onError={setPlayError} />
+    <LeftCopies creations={creations} />
     </div></div>
-    {detail && <CreationDetail key={detail.id} onLocation={setFolder} {...{ scope, cards, needs: missing, creations, returnTo, onOpenCard }} item={detail} may={view.may} onPass={view.checks?.may ? () => void pass(detail.id) : undefined} onReturn={view.checks?.may ? say => void run({ action: 'returnCreation', creationId: detail.id, ...(say && { say }) }) : undefined} onClose={() => setOpen(undefined)} onImprove={improvable(detail) && (() => improve(improvable(detail)!, detail.notYet))} />}
+    {detail && <CreationDetail key={detail.id} host={Boolean(host)} onLocation={setFolder} onOpen={setOpen} {...{ scope, cards, needs: missing, creations, returnTo, onOpenCard }} item={detail} may={view.may} onPass={view.checks?.may ? () => void pass(detail.id) : undefined} onReturn={view.checks?.may ? say => void run({ action: 'returnCreation', creationId: detail.id, ...(say && { say }) }) : undefined} onClose={() => { setOpen(undefined); setRemoved(undefined); }} onImprove={improvable(detail) && (() => improve(improvable(detail)!, detail.notYet))} />}
   </section>;
 }
 

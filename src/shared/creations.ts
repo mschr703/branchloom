@@ -47,6 +47,8 @@ export type Suggestion = Drawing | Painting | Built;
 /** What an agent can make from a few words. */
 export type MadeKind = Exclude<CreationKind, 'sound'>;
 export const madeKind = ({ svg, model, map }: Suggestion): MadeKind => svg !== undefined ? 'icon' : model === undefined ? 'picture' : map === true ? 'map' : 'model';
+/** With a basis the words say what should be different about it. */
+export interface CreationQuestion { kind: MadeKind; words: string; basis?: string }
 /** One answer of the agent. It stays on the device of the person who asked. */
 export interface CreationRound {
   id: string;
@@ -135,9 +137,52 @@ export const isFolderChange = (call: { action: string }): call is FolderChange =
 export const FOLDER_CHANGED = 'Die Sammlung hat sich geändert. Prüfe den Ordner noch einmal.';
 export const CREATION_DENIED = 'Dafür fehlt dir das Recht in diesem Projekt.';
 export const VERSION_CHANGED = 'Der Entwurf hat sich geändert. Öffne die aktuelle Fassung.';
+export const VERSION_SAME = 'Diese Datei ist schon die neueste Fassung.';
 export const VERSION_UNSUPPORTED = 'Für Fassungen muss der Teamserver aktualisiert werden.';
 export const FOLDER_TAKEN = 'Diesen Ordnernamen gibt es hier schon.';
 export const FOLDER_FULL = 'Hier kannst du keinen weiteren Ordner anlegen.';
+export const COPY_NO_FOLDER = 'Wähle zuerst den Ordner, in dem dein Projekt liegt.';
+/** A path inside of the project folder. Short enough for every system. */
+export const COPY_PATH = 200;
+/** What lies at the place of a copy right now: exactly what was put there, something else, or nothing. With `away` the project folder itself is out of reach. */
+export type CopyState = 'same' | 'changed' | 'gone' | 'away';
+/** A version that somebody put into the project folder of this device. The note about it never leaves the device. */
+export interface ProjectCopy {
+  /** From the project folder on, with forward slashes. */
+  path: string;
+  creationId: string;
+  format: CreationFormat;
+  /** Which version it was. Missing when there was only one at that time. */
+  number?: number;
+  at: string;
+  state: CopyState;
+  /** Back to what was there before anything came from here: nothing, or a file of the person. */
+  undo?: 'remove' | 'restore';
+  /** A file of the person is still kept for it, also when there is no way back right now. It goes with this note. */
+  keeps?: true;
+}
+/** What would happen in the project folder. Nothing is written until the person agrees to exactly this. */
+export interface CopyPlan {
+  creationId: string;
+  format: CreationFormat;
+  path: string;
+  /** Stands for everything that this plan says and for what lies there now. */
+  token: string;
+  /** Nothing lies there, another version of the same thing that nobody has touched, exactly this version, or anything else. */
+  step: 'new' | 'update' | 'same' | 'replace';
+  /** What lies there came from here. Somebody may have changed it since. */
+  was?: { creationId: string; number?: number; edited?: true };
+  there?: { size: number; at: string; /** Only for a picture, so that both can be compared. */ type?: string; bytes?: Uint8Array };
+  size: number;
+  /** This folder is made for it. */
+  folder?: string;
+  /** The branch that can get this one file as a commit, or why it cannot. Missing without Git and in a team. */
+  git?: { branch: string; /** The last commit has it exactly like this. */ saved?: true; /** So many cards were checked against the state before it and have to be checked again. */ ready?: number } | { stop: 'busy' | 'no-branch' | 'ignored' | 'staged' };
+  /** Why this place was suggested. Missing when the person chose it. */
+  from?: 'copy' | 'card' | 'alike' | 'free';
+  /** The card that names the place. */
+  cardId?: string;
+}
 export interface CreationsView {
   /** Local game selection and extension grant, never a shared project setting. */
   robloxSounds?: true;
@@ -158,6 +203,17 @@ export interface CreationsView {
   rounds: CreationRound[];
   asking?: { kind: MadeKind; wish: string; change?: string; finer?: true };
   failure?: string;
+  /** What somebody asked for and got no answer to, so that nobody has to write it again. */
+  unanswered?: CreationQuestion;
+  /** What came from here into the project folder of this device. */
+  copies?: ProjectCopy[];
+  /** The team server did not answer, so only `copies` is known here. */
+  alone?: true;
+  /** Only in the answer to `undoCopy`: the last commit still has the version that came from here. */
+  stays?: true;
+  /** Only in the answer to a question about it, with the folders to choose from. */
+  plan?: CopyPlan;
+  places?: string[];
 }
 type Kept<A extends 'keepCreation' | 'keepCreationInFolder' | 'keepCreationVersion' = 'keepCreation'> = { action: A; creationId: string; name: string; folderId?: string; versionOf?: string; /** The version that somebody gave back and that this one replaces, on its cards as well. */ instead?: string }
   & ({ kind: 'icon'; svg: string } | { kind: FileKind; file: CreationFile } | { kind: 'model' | 'map'; model: string } | { kind: 'sound'; roblox: string });
@@ -197,7 +253,22 @@ export type CreationCall = CreationScope & (
   /** With a card it hangs there right away, with a need it is what was missing. */
   | { action: 'addSound'; link: string; name?: string; cardId?: string; needId?: string; folderId?: string }
   | Exclude<CreationChange, { action: 'keepCreation' }>
-  | Exclude<CheckChange, { action: 'setCardCheck' }>);
+  | Exclude<CheckChange, { action: 'setCardCheck' }>
+  | CopyCall);
+/** All of these are about the project folder of this device. */
+export type CopyCall =
+  /** What came from here, without asking the team server for anything. */
+  | { action: 'listCopies' }
+  /** Only looks. Without a path it suggests one. */
+  | { action: 'planCopy'; creationId: string; format: CreationFormat; path?: string }
+  /** The person agreed to this plan. `replace` gives up what lies there and did not come from here like that. */
+  | { action: 'putCopy'; creationId: string; format: CreationFormat; path: string; token: string; confirmed: true; replace?: true; commit?: true }
+  /** Brings back what was there before anything came from here. */
+  | { action: 'undoCopy'; path: string }
+  /** Somebody changed the copy. This makes it the next version of what it came from. */
+  | { action: 'takeCopy'; path: string }
+  /** Only the note goes. The file stays as it is. */
+  | { action: 'forgetCopy'; path: string };
 export type CardMaterialChange = { action: 'hangCreation'; creationId: string; on: boolean; needId?: string } | { action: 'addNeed'; kind: CreationKind; name: string; wait: boolean }
   | Extract<NeedChange, { action: 'changeNeed' | 'removeNeed' }> | Extract<CheckChange, { action: 'passCreation' }> | CardCheckChange;
 export type CardCreationsCall = CreationScope & { cardId: string; change?: CardMaterialChange };
@@ -240,9 +311,9 @@ export type MountResult = MountPlan | { status: 'unavailable' | 'changed' | 'sel
   | 'owner' | 'conflict' | 'blocked' | 'occupied' | 'live-present' | 'live-unknown' | 'live-target'
   | 'outside' | 'protected' | 'busy' | 'read-error' | 'moved' | 'uncertain' | 'edited' | 'present' | 'absent' };
 export type StudioPreviewResult = 'started' | 'missing' | 'unavailable' | 'changed' | 'failed';
-export type CreationFileCall = CreationScope & { creationId: string; format: CreationFormat };
-/** The person chooses a file. With a card it hangs there right away, with a need it is what was missing. `creationId` puts the same file on this device as well. */
-export type AddCreationFileCall = CreationScope & { kind?: CreationKind; name?: string; cardId?: string; needId?: string; creationId?: string; folderId?: string };
+export type CreationFileCall = CreationScope & ({ creationId: string; format: CreationFormat } | { /** Its place in the project: the file of the person that gave way there to something from here. */ original: string });
+/** The person chooses a file. With a card it hangs there right away, with a need it is what was missing. `creationId` puts the same file on this device as well, `versionOf` makes it the next version. */
+export type AddCreationFileCall = CreationScope & { kind?: CreationKind; name?: string; cardId?: string; needId?: string; creationId?: string; folderId?: string; versionOf?: string };
 
 /** The drawing of an icon or the parts of a model or map. */
 export type Drawn = { id: string; svg: string; model?: undefined } | { id: string; model: string; svg?: undefined };
@@ -284,7 +355,9 @@ export const fitsNeed = (need: CreationKind, kind: CreationKind) => need === kin
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export const isCreationId = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
-const wrong = () => new Error('Ungültige Sammlung.');
+/** Also what an app says that is too old for the collection of a team server. */
+export const COLLECTION_WRONG = 'Ungültige Sammlung.';
+const wrong = () => new Error(COLLECTION_WRONG);
 
 /** One line, so that nothing in it can look like a part of a task. */
 export function creationLine(value: unknown, most: number): string {
@@ -301,6 +374,21 @@ export const isCreationKind = (value: unknown): value is CreationKind => (creati
 export const fileEnding = (file: string) => file.slice(file.lastIndexOf('.') + 1).toLowerCase();
 /** What kind of file this is, going by its name. */
 export const kindOfFile = (file: string): FileKind | undefined => (Object.keys(creationEndings) as FileKind[]).find(kind => file.includes('.') && creationEndings[kind].includes(fileEnding(file)));
+/** The files that this device can make of something in the collection. */
+export const creationFormats = ({ svg, model, file, here }: Pick<Creation, 'svg' | 'model' | 'file' | 'here'>): readonly CreationFormat[] =>
+  svg !== undefined ? ['png', 'svg'] : model !== undefined ? ['glb', 'rbxmx'] : file && here ? ['file'] : [];
+/** What a file has to end with so that it can be the next version. Sounds have none, and a map always comes from its parts. */
+export const nextEndings = (kind: CreationKind): readonly string[] => kind === 'icon' ? ['svg'] : kind === 'picture' || kind === 'model' ? creationEndings[kind] : [];
+/** All versions of the same thing, the newest first. Without any other it is only this one. */
+export const seriesOf = ({ id, version }: Creation, items: readonly Creation[]): Creation[] =>
+  items.filter(item => item.id === id || version !== undefined && item.version?.seriesId === version.seriesId).sort((a, b) => (b.version?.number ?? 0) - (a.version?.number ?? 0));
+/** What the collection shows for this version by now: itself, a newer one, or nothing any more. */
+export function currentVersion(id: string, { collection, past = [] }: Pick<CreationsView, 'collection' | 'past'>): Creation | undefined {
+  const source = collection.find(item => item.id === id) ?? past.find(item => item.id === id);
+  return source && seriesOf(source, collection)[0];
+}
+/** Whether this person can put a new version in its place. While somebody still has to look at it, nothing comes after it. */
+export const canFollow = ({ mine, waits, notYet }: Creation): boolean => mine && (!waits || notYet !== undefined);
 
 export function checkedFile(value: unknown, kind: FileKind): CreationFile {
   const { file, size, sha256 } = (value ?? {}) as Partial<CreationFile>;

@@ -31,6 +31,9 @@ export interface RoundTaskResult {
   savedIntegration: SavedCardIntegration | null;
 }
 
+export type RoundTrialPage = import('./result-batch').ResultTrialPage & { runId: string; activationId: string };
+export type RoundTrialView = import('./result-batch').ResultTrialView & { runId: string; activationId: string };
+
 export interface WorkflowRoundResults {
   projectId: string;
   runId: string;
@@ -38,11 +41,12 @@ export interface WorkflowRoundResults {
   startedAt: string;
   endedAt: string;
   reason: WorkflowRoundEnd;
+  usageLimit?: import('./workflow-round').RoundUsageLimit;
   olderId: string | null;
   newerId: string | null;
   limits?: WorkflowRoundLimits;
-  /** A saved trial of cards in this plan, independent of the activation or current checkout. */
-  trial?: { resultHead: string; testedAt: string; cardIds: string[] };
+  /** A successful local rehearsal traced to the commits of this specific closed activation. */
+  trial?: { resultHead: string; testedAt: string; cardIds: string[]; id?: string; pages?: string[] };
   unanswered?: number;
   tasks: RoundTaskResult[];
 }

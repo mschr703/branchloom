@@ -44,6 +44,8 @@ export interface StartPart {
   count?: number;
   /** Entries that exist but did not fit. */
   missing?: number;
+  /** No folder permission may be passed for this attachment. */
+  blockedFolder?: boolean;
   /** Entries this device could not load yet. */
   absent?: number;
   /** A folder of Branchloom the text names. The agent sees such paths anyway, so this one alone does not count as private. */
@@ -413,6 +415,13 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
 const shortening: ReadonlyArray<[StartPartId, number]> = [['corrections', 0], ['tools', 0], ['report', 0], ['whiteboard', 0], ['skills', 10], ['predecessors', 1], ['references', 10], ['findings', 5],
   ['skills', 0], ['blocks', 0], ['references', 0], ['findings', 0], ['decisions', 0], ['open-questions', 0], ['answers', 0], ['goal', 0], ['split', 0], ['predecessors', 0], ['previous', 0], ['area', 0], ['style', 0], ['pictures', 5], ['creations', 6], ['conversation', 3], ['conversation', 1]];
 
+/** Derive CLI folder access from the final package, including after chat or team context was recomputed. */
+export function includedFileArgs(parts: ReadonlyArray<{ id: StartPartId }>,
+  ...sources: Array<{ part: StartPart | null; args: string[] } | null | undefined>): string[] {
+  const included = new Set(parts.map(part => part.id));
+  return sources.flatMap(source => source?.part && included.has(source.part.id) ? source.args : []);
+}
+
 /** One text for the start and for its preview. */
 export function composeStart(drafts: readonly StartPart[], leaveOut: readonly StartPartChoice[] = [], expectedRules?: string, reports?: string[]): Omit<StartPackagePreview, 'attachments'> {
   if (!Array.isArray(leaveOut) || leaveOut.some((id) => id !== 'description' && !isOptional(id))) throw new Error('Diesen Teil des Auftrags kann man nicht weglassen.');
@@ -428,7 +437,7 @@ export function composeStart(drafts: readonly StartPart[], leaveOut: readonly St
 
   assertSafeModelContext(parts.filter((part) => !isOptional(part.id)).flatMap((part) => part.check ?? []));
   for (const part of parts) if (isOptional(part.id) && scanModelContext([{ field: part.id, text: part.folder ? part.text.replaceAll(part.folder, '') : part.text }]).length) drop(part.id, 'sensitive');
-  for (const part of parts) if (!part.text) drop(part.id, part.absent ? 'absent' : 'size');
+  for (const part of parts) if (!part.text) drop(part.id, part.blockedFolder ? 'folder' : part.absent ? 'absent' : 'size');
 
   const write = () => {
     const gone = [...left.values()].filter((item) => item.reason === 'size' && isOptional(item.id)).map((item) => names[item.id as OptionalStartPart]);

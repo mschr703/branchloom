@@ -28,7 +28,9 @@ export function CardFeedback({ cardId, workspaceId, description, locked }: CardF
         onRemove={locked ? undefined : () => void remove(picture.id)} removeLabel={t('Bild {0} entfernen', index + 1)} />
       {picture.said && (pictures.length > 1 || !description?.includes(picture.said)) && <p>{t('Dazu gesagt: „{0}“', picture.said)}</p>}
     </li>)}</ul>
-    {pictures.length > 0 && <p className="section-copy">{workspaceId ? t('Nur auf diesem Computer. Ein Agent, den du hier startest, bekommt sie.') : t('Der Agent bekommt diese Bilder beim Start.')}</p>}
+    {pictures.length > 0 && <p className="section-copy">
+      {workspaceId && t('Nur auf diesem Computer.') + ' '}{t('Prüfe in der Startvorschau, ob Bilder mitgehen.')}
+    </p>}
     {error && <p className="inline-error" role="alert">{error}</p>}
   </section>;
 }

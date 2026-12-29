@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import type Database from 'better-sqlite3';
@@ -45,16 +45,22 @@ export class FileShelf {
   constructor(private readonly folder: string) {}
   private at(id: string, { file }: Pick<CreationFile, 'file'>) { return join(this.folder, `${id}.${fileEnding(file)}`); }
 
-  put(id: string, { file, bytes }: Pick<OwnFile, 'file' | 'bytes'>): void { mkdirSync(this.folder, { recursive: true }); writeFileSync(this.at(id, file), bytes); }
+  /** Whole or not at all, also when the disk is full or the power fails. */
+  put(id: string, { file, bytes }: Pick<OwnFile, 'file' | 'bytes'>): void {
+    const path = this.at(id, file), part = `${path}.part`;
+    mkdirSync(this.folder, { recursive: true });
+    try { writeFileSync(part, bytes, { flush: true }); renameSync(part, path); } catch (reason) { rmSync(part, { force: true }); throw reason; }
+  }
   path(id: string, file: CreationFile): string | null {
     const path = this.at(id, file);
     try { return statSync(path).size === file.size ? path : null; } catch { return null; }
   }
-  /** Removes every file that belongs to none of these. */
-  sweep(ids: readonly string[]): void {
+  remove(id: string, file: Pick<CreationFile, 'file'>): void { rmSync(this.at(id, file), { force: true }); }
+  /** Removes every file that belongs to none of these. With `patience` it first has to lie there for so many milliseconds. */
+  sweep(ids: readonly string[], patience = 0): void {
     if (!existsSync(this.folder)) return;
-    const known = new Set(ids);
-    for (const name of readdirSync(this.folder)) try { if (!known.has(name.slice(0, name.lastIndexOf('.')))) rmSync(join(this.folder, name), { force: true }); } catch { /* The next start of the app tries again. */ }
+    const known = new Set(ids), old = (path: string) => !patience || statSync(path).mtimeMs < Date.now() - patience;
+    for (const name of readdirSync(this.folder)) try { const path = join(this.folder, name); if (!known.has(name.slice(0, name.lastIndexOf('.'))) && old(path)) rmSync(path, { force: true }); } catch { /* The next start of the app tries again. */ }
   }
 }
 export const creationShelf = ({ worktreeBase }: Pick<StudioStore, 'worktreeBase'>, name: 'files' | 'drafts') => new FileShelf(join(dirname(resolve(worktreeBase)), 'creations', name));

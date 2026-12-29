@@ -3,7 +3,8 @@ import { jointMessage } from '../../shared/team-joint-messages';
 import type { JointResult, JointScope } from '../../shared/team-joint-result';
 import type { TeamManagerCheck } from '../../shared/team-manager-coordination';
 import type { JoinPoint } from '../../shared/team-join-point';
-import { direction, joinBasis, joinVariant, type JoinIssue, type JoinVariant } from '../../shared/team-join-variant';
+import { direction, joinBasis, joinVariant, type JoinCurve, type JoinIssue, type JoinVariant } from '../../shared/team-join-variant';
+import { languageLocale } from '../language';
 import { useVariantText } from './team-join-variant-language';
 import './team-join-variant.css';
 
@@ -50,6 +51,13 @@ function Geometry({ previous, variant }: { previous: JoinPoint; variant: JoinVar
     <figcaption>{t('Draufsicht · X nach rechts, Z nach oben')}<br />{t('Ring · bisheriges Ende. Punkt · neues Ende.')}
       {curve && ' ' + t('Quadrat · fester Punkt.')}</figcaption>
   </figure>;
+}
+
+// The last control edge gives the signed tangent at the join. maxGrade bounds the whole curve.
+function endGrade(curve: JoinCurve, locale: string) {
+  const [, , before, end] = curve.controls;
+  const grade = (end.y - before.y) / Math.hypot(end.x - before.x, end.z - before.z);
+  return new Intl.NumberFormat(locale, { style: 'percent', signDisplay: 'exceptZero', maximumSignificantDigits: 3 }).format(grade);
 }
 
 const fields = ['x', 'y', 'z', 'heading'] as const;
@@ -137,7 +145,7 @@ export function TeamJoinVariant({ check, scope, result, disabled, onBusy, invali
     </form>
     {typeof answer === 'string' ? <p role="status">{t(errors[answer])}</p> : answer &&
       <div className="join-answer" role="status">
-        <strong>{answer.curve ? t('Abschnitt innerhalb der angegebenen Grenzen') : t('Freies Ende passt rechnerisch')} · <bdi>{otherFile}</bdi></strong>
+        <strong>{answer.curve ? t('Radius und Steigung innerhalb der Vorgaben') : t('Freies Ende passt rechnerisch')} · <bdi>{otherFile}</bdi></strong>
         <p>{t('Gleiche Lage und Maße am Anschluss')} · {answer.measured.width} × {answer.measured.height} {answer.measured.unit}
           {' · '}{answer.measured.heading}° ↔ {answer.end.heading}°</p>
         <p>{other.x}, {other.y}, {other.z} · {other.heading}° → {answer.end.x}, {answer.end.y}, {answer.end.z} {other.unit} · {answer.end.heading}°</p>
@@ -145,8 +153,13 @@ export function TeamJoinVariant({ check, scope, result, disabled, onBusy, invali
         <Geometry previous={other} variant={answer} />
         {answer.curve && <p>{t('Max. Steigung (%)')} ≤ {Math.ceil(answer.curve.maxGrade * 100) / 100}
           {' · '}{answer.curve.minRadius === null ? t('Gerade') : t('Mindestradius') + ' ≥ ' + Math.floor(answer.curve.minRadius * 100) / 100 + ' ' + answer.end.unit}</p>}
-        <p>{answer.curve ? t('Die Kurve trifft beide Punkte mit passender Richtung.') : t('Ohne festen Punkt bleibt der Verlauf ungeprüft.')}</p>
-        <p>{t('Getrennte Vorschau. Kollisionen und Funktion in der Testkopie prüfen.')}</p>
+        {answer.curve ? <>
+          <p>{t('Längsneigung am neuen Ende ≈ {0}. Die Neigung dahinter ist unbekannt.', endGrade(answer.curve, languageLocale(t.language)))}</p>
+          <p>{t('Bei einem Knick kann ein Fahrzeug aufsetzen. Prüfe Kollisionen und beide Fahrtrichtungen in der Testkopie.')}</p>
+        </> : <>
+          <p>{t('Ohne festen Punkt bleibt der Verlauf ungeprüft.')}</p>
+          <p>{t('Getrennte Vorschau. Kollisionen und Funktion in der Testkopie prüfen.')}</p>
+        </>}
         <details><summary>{t('Koordinaten der Variante')}</summary>
           <pre>{JSON.stringify(answer.end, null, 2)}</pre>
           {answer.curve && <><p>{t('Kontrollpunkte der kubischen Bézierkurve')}</p>

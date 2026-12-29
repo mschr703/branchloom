@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import type { ResultBatchApproval, ResultBatchCard, ResultBatchPreview, ResultBatchReceipt, ResultBatchSelection } from '../shared/result-batch';
 import type { ResultBatchComparison, ResultTrial, ResultTrialApproval } from '../shared/result-batch';
 import { StaticSite } from './team-joint-project';
+import { saveRoundTrial } from './workflow-round-trial';
 import { beginTrial, collectTrialSite, lastResultTrial } from './result-trial';
 import { containsKnownCredential, sensitivePath } from './team-member-content-scan';
 import { localProject } from './worktree-basis';
@@ -22,6 +23,7 @@ import { deviceRunCount } from './device-runs';
 import { assertProjectCanStart, projectRunPause } from './project-pause';
 import { removeFolder } from './remove-folder';
 import { RUN_SAVE } from './run-saves';
+import { runSourceLost } from './run-source-access';
 import { basisSessionBlocker } from './worktree-basis-receipts';
 import { requireCurrentManagerRevision } from './manager-run-decisions';
 import { openRoundQuestion } from './workflow-plan-inputs';
@@ -147,6 +149,42 @@ function selection(store: StudioStore, input: ResultBatchSelection) {
 
 type Scope = ReturnType<typeof selection>;
 
+/** Keep the same per-card sessions first for the feedback receipt. A later clean run can
+ * observe the same head without inheriting the writer's references. These additional IDs
+ * constrain access to the trial and adoption, never authorship or attribution to a round. */
+function trialSessions(store: StudioStore, scope: Scope) {
+  // A known save still carries its references if the earlier launch or exit snapshot was unavailable.
+  const prior = store.db.prepare(`SELECT s.id, CASE WHEN e.git_head IS NOT g.git_head THEN g.git_head END AS committed,
+      v.head AS saved
+    FROM sessions latest JOIN sessions s ON s.project_id=latest.project_id AND s.card_id=latest.card_id
+      AND s.worktree_path=latest.worktree_path AND s.id<>latest.id
+    LEFT JOIN session_run_evidence e ON e.session_id=s.id AND e.git_scope='card-worktree'
+    LEFT JOIN session_run_git_result g ON g.session_id=s.id AND g.git_scope='card-worktree'
+    LEFT JOIN session_run_saves v ON v.session_id=s.id
+    WHERE latest.id=? AND ((g.git_head IS NOT NULL AND e.git_head IS NOT g.git_head) OR v.head IS NOT NULL)
+    ORDER BY s.rowid,v.rowid`);
+  // The target and source commits are pinned by the preview. Read each range at most once,
+  // and only if a previous writer finished on a different commit.
+  const ranges = new Map<string, Set<string>>();
+  return () => {
+    const ids = new Set(scope.sources.map(row => row.sessionId));
+    for (const { sessionId, card: { sourceHead } } of scope.sources) {
+      const contributes = (head: string | null) => {
+        if (!head || head === scope.targetHead) return false;
+        if (head === sourceHead) return true;
+        if (!ranges.has(sourceHead)) ranges.set(sourceHead,
+          new Set(git(scope.targetPath, ['rev-list', scope.targetHead + '..' + sourceHead]).trim().split(/\r?\n/)));
+        return ranges.get(sourceHead)!.has(head);
+      };
+      for (const row of prior.all(sessionId) as Array<{ id: string; committed: string | null; saved: string | null }>)
+        if (contributes(row.committed) || contributes(row.saved)) ids.add(row.id);
+    }
+    const sessions = [...ids];
+    if (sessions.some(id => runSourceLost(store.db, id, false))) throw Error(changed);
+    return sessions;
+  };
+}
+
 /** Only unpublished, untouched queue entries or a prior stopped batch can join a new approval.
  * Another card counts only while it is moving the same branch, also one from a different project. */
 function queuePositions(store: StudioStore, scope: Scope) {
@@ -229,6 +267,7 @@ function combine(path: string, scope: Scope, publish = false) {
 function prepare(store: StudioStore, input: ResultBatchSelection, path: string) {
   const scope = selection(store, input);
   const positions = queuePositions(store, scope);
+  const contributors = trialSessions(store, scope), sessions = contributors();
   const { targetBranch, targetHead, name } = scope;
   git(path, ['init', '--quiet', '--template=', '--object-format=' + (targetHead.length === 64 ? 'sha256' : 'sha1')]);
   const objects = join(scope.repository, 'objects').replace(/\\/g, '/');
@@ -247,8 +286,10 @@ function prepare(store: StudioStore, input: ResultBatchSelection, path: string) 
   const { body, pre, post, lifecycleHash } = integrationScriptDefinition(git(path, ['show', resultHead + ':package.json']), name);
   const data = { projectId: input.projectId, cardIds: [...input.cardIds], targetBranch, targetHead, resultHead,
     cards: scope.sources.map(s => s.card), diff, script: { name, body, pre, post } };
-  const preview: ResultBatchPreview = { ...data, previewToken: digest([data, scope, positions]), ...(open.length > 0 && { openFiles: true }) };
-  return { scope, positions, preview, lifecycleHash, changes };
+  // The chosen sessions are in scope already. Bind any earlier writers to this exact preview too.
+  const previewToken = digest([data, scope, positions, ...sessions.slice(scope.sources.length)]);
+  const preview: ResultBatchPreview = { ...data, previewToken, ...(open.length > 0 && { openFiles: true }) };
+  return { scope, positions, preview, lifecycleHash, changes, contributors, sessions };
 }
 
 export function previewResultBatch(store: StudioStore, input: ResultBatchComparison): ResultBatchPreview {
@@ -269,10 +310,15 @@ export function previewResultBatch(store: StudioStore, input: ResultBatchCompari
 
 type Prepared = ReturnType<typeof prepare>;
 
+function checkContributors(plan: Prepared) {
+  if (digest(plan.contributors()) !== digest(plan.sessions)) throw Error(changed);
+}
+
 function reserve(store: StudioStore, plan: Prepared) {
   const { preview, scope, positions, lifecycleHash } = plan;
   const db = store.db;
   return db.transaction(() => {
+    checkContributors(plan);
     if (digest(selection(store, preview)) !== digest(scope) || digest(queuePositions(store, scope)) !== digest(positions))
       throw Error(changed);
     const id = randomUUID();
@@ -333,6 +379,7 @@ function promote(store: StudioStore, plan: Prepared, reservation: Reservation) {
   try {
     git(temp.path, ['init', '--quiet', '--template=', '--object-format=' + (scope.targetHead.length === 64 ? 'sha256' : 'sha1')]);
     return db.transaction(() => {
+      checkContributors(plan);
       if (digest(selection(store, preview)) !== digest(scope)) throw Error(changed);
       const count = db.prepare(`SELECT COUNT(*) FROM integration_items i
         JOIN integration_reviews r ON r.item_id=i.id AND r.source_head=i.source_head
@@ -437,10 +484,11 @@ export async function testResultBatch(store: StudioStore, input: ResultTrialAppr
   const temp = scratch();
   try {
     const plan = checkout(store, input, temp.path);
-    const { scope, preview, positions } = plan;
+    const { scope, preview, positions, sessions } = plan;
     const { projectId, cards, targetBranch, targetHead, resultHead } = preview;
-    const save = beginTrial(store, projectId);
+    const save = beginTrial(store, projectId, sessions);
     const validate = () => {
+      checkContributors(plan);
       if (digest(selection(store, preview)) !== digest(scope) || digest(queuePositions(store, scope)) !== digest(positions))
         throw Error(changed);
     };
@@ -458,12 +506,15 @@ export async function testResultBatch(store: StudioStore, input: ResultTrialAppr
     try {
       if (prepare(store, preview, fresh.path).preview.previewToken !== preview.previewToken) throw Error(changed);
     } finally { fresh.remove(); }
-    return save({ projectId, cards, targetBranch, targetHead, resultHead, testedAt: now(), scriptName: scope.name,
+    const testedAt = now();
+    return save({ projectId, cards, targetBranch, targetHead, resultHead, testedAt, scriptName: scope.name,
       feedbackSources: Object.fromEntries(scope.sources.map(item => [item.card.cardId, digest(item)])),
       ...(preview.openFiles && { openFiles: true }), changes: plan.changes.map(({ path, added, object }) =>
         ({ path, kind: added ? 'added' : object ? 'modified' : 'deleted' })) }, site, () => {
       validate();
       for (const card of cards) requireRoleChecks(store, projectId, card.cardId, card.sourceHead, true);
+      // The proof and both sets of assets commit or roll back together.
+      saveRoundTrial(store, { projectId, targetHead, resultHead, testedAt, sources: scope.sources }, site, sessions);
     });
   } finally { temp.remove(); }
 }
@@ -480,8 +531,10 @@ export async function integrateResultBatch(store: StudioStore, input: ResultBatc
     let exitCode: number | null = null;
     try {
       const result = await runNpm(temp.path, scope.name, 180_000);
-      output = result.output;
       exitCode = result.exitCode;
+      // Do not record a pass or retain test output when a source was withdrawn during npm.
+      checkContributors(plan);
+      output = result.output;
       if (result.timedOut || exitCode !== 0)
         throw Error('Der gemeinsame Test „npm run ' + scope.name + '“ ist fehlgeschlagen. Keine Änderungen übernommen.');
       checkTestedCopy(temp.path, plan);

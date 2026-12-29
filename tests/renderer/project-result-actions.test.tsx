@@ -101,6 +101,65 @@ it('inspects exactly the chosen commits and shows all three scripts before a sin
   expect(el.textContent).toContain('Tested and merged');
 });
 
+it('refreshes an empty chooser after a follow-up run and keeps the second test separate during a refresh', async () => {
+  const { api, root, el, click } = setup();
+  const onIntegrated = vi.fn();
+  const show = (version: number) => act(async () => root.render(
+    <BatchResults projectId="p" version={version} language="en" onIntegrated={onIntegrated} />));
+  const first = { ...trial, id: 'previous', resultHead: 'f'.repeat(40),
+    cards: cards.map(row => row.cardId === 'b' ? { ...row, sourceHead: 'c'.repeat(40) } : row) };
+  api.lastResultTrial.mockResolvedValue(first);
+  api.resultBatchCandidates.mockResolvedValueOnce([]);
+  let finish!: (value: ResultTrial) => void;
+  api.testResultBatch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await show(0);
+  await click('.result-action-title');
+  expect(el.querySelector('.batch-selection input')).toBeNull();
+  expect(el.querySelector<HTMLElement>('.batch-trial strong code')?.title).toBe(first.resultHead);
+  await show(1);
+  expect(el.querySelectorAll('.batch-selection input:checked')).toHaveLength(2);
+  expect(api.previewResultBatch).not.toHaveBeenCalled();
+  await click('.batch-selection .secondary-button');
+  expect(api.previewResultBatch).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', cardIds: ['a', 'b'] });
+  await show(2);
+  expect(api.testResultBatch).not.toHaveBeenCalled();
+  await click('.batch-selection .primary-button');
+  await show(3);
+  expect(api.resultBatchCandidates).toHaveBeenCalledTimes(2);
+  expect(api.testResultBatch).toHaveBeenCalledExactlyOnceWith({
+    projectId: 'p', cardIds: ['a', 'b'], previewToken: 'issued', testOnly: true,
+  });
+  await act(async () => finish(trial));
+  expect(el.querySelector<HTMLElement>('.batch-trial strong code')?.title).toBe(trial.resultHead);
+  expect(api.integrateResultBatch).not.toHaveBeenCalled();
+  expect(onIntegrated).not.toHaveBeenCalled();
+});
+
+it('keeps unsent feedback when a previous refresh finishes and the dialog refreshes again', async () => {
+  const { api, root, el, click } = setup();
+  const show = (version: number) => act(async () => root.render(
+    <BatchResults projectId="p" version={version} language="en" onIntegrated={vi.fn()} />));
+  api.lastResultTrial.mockResolvedValue(trial);
+  api.resultBatchCandidates.mockResolvedValue([]);
+  await show(0);
+  await click('.result-action-title');
+  await click('.batch-trial > button');
+  let finish!: (value: null) => void;
+  api.lastResultTrial.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await show(1);
+  await click('.trial-feedback-start');
+  const field = el.querySelector<HTMLSelectElement>('.trial-feedback select')!;
+  await act(async () => { field.value = 'b'; field.dispatchEvent(new Event('change', { bubbles: true })); });
+  await click('.trial-feedback input');
+  await act(async () => finish(null));
+  api.lastResultTrial.mockResolvedValue(null);
+  await show(2);
+  expect(api.resultBatchCandidates).toHaveBeenCalledTimes(2);
+  expect(el.querySelector<HTMLSelectElement>('.trial-feedback select')?.value).toBe('b');
+  expect(el.querySelector<HTMLInputElement>('.trial-feedback input')?.checked).toBe(true);
+  expect(api.saveTrialFeedback).not.toHaveBeenCalled();
+});
+
 it('asks for a separate test, shows the saved copy only on demand and keeps it after a failed retry', async () => {
   const { api, root, el, click } = setup();
   const onIntegrated = vi.fn();

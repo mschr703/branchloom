@@ -7,9 +7,22 @@
   font-variant-numeric: tabular-nums;
 }
 .wf-round-results > button { justify-self: start; }
-.wf-plan-view .wf-round-results label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.wf-round-results label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.result-checks .wf-round-results { grid-template-columns: minmax(0, 1fr); }
+.result-checks .wf-round-results .wf-plan-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.result-checks .wf-round-results label { flex-wrap: wrap; min-width: 0; }
+.result-checks .wf-round-results select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+.result-checks .wf-round-results button { max-width: 100%; overflow-wrap: anywhere; min-height: 36px; }
+@media (max-width: 640px) {
+  .result-checks .wf-round-results :is(button, select) { min-height: 44px; }
+}
 .wf-round-results input[type="checkbox"] { width: 16px; height: 16px; min-height: 16px; flex: none; margin: 0; accent-color: var(--accent); }
 .wf-round-results ol { margin: 0; padding: 0; max-height: 45vh; overflow-y: auto; }
 .wf-round-results li { list-style: none; padding: 10px 4px; display: grid; gap: 4px; border-top: 1px solid var(--border); }
 .wf-round-results li strong { color: var(--text); }
 .wf-round-results .text-button { white-space: normal; text-align: start; }
+.wf-round-trial { min-width: 0; }
+.wf-round-trial select { min-width: 0; flex: 1; }
+.wf-round-image { max-height: 45vh; overflow: auto; margin-block-start: 8px; border: 1px solid var(--border); }
+.wf-round-image:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wf-round-image img { display: block; max-width: 100%; height: auto; margin-inline: auto; }

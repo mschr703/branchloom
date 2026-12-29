@@ -184,6 +184,34 @@ it('requires a separate decision for an actual team addition even after confirmi
   await press('Ins Teamspiel einfügen');
   expect(request.mock.calls.map(([r]) => r.action)).toEqual(['inspect','bind','confirm']);
   expect(node.textContent).toContain('Team-Synchronisierung noch offen');
+  expect(node.textContent).toContain('Prüfe vor dem Rückgängigmachen den letzten Schritt in Studio');
+});
+
+it('distinguishes an unconfirmed Studio target from a denied team action', async () => {
+  const request = vi.fn(async (_: { action: string }) => ({ status: 'blocked' })).mockResolvedValueOnce({ status: 'live-target' });
+  Object.assign(window.studio, { mountCreation: request });
+  await act(async () => root.render(<CreationMount busy={false} call={{ projectId: 'p', creationId: 'c', expectedModel: stand(3),
+    team: { workspaceId: 'w', expectedMemberId: 'm' } }} />));
+  await press('In Studio platzieren');
+  const target = node.querySelector<HTMLSelectElement>('.creation-mount select')!;
+  await act(async () => { target.value = 'team'; target.dispatchEvent(new Event('change', { bubbles: true })); });
+  await press('Position prüfen');
+  expect(node.textContent).toContain('Ziel nicht bestätigt');
+  expect(node.textContent).not.toContain('Keine Freigabe');
+  await press('Position prüfen');
+  expect(node.textContent).toContain('Keine Freigabe');
+  expect(node.textContent).not.toContain('Ziel nicht bestätigt');
+  expect(request.mock.calls.map(([r]) => r.action)).toEqual(['inspect', 'inspect']);
+});
+
+it('asks to check the last Studio step when a model already exists in the copy', async () => {
+  const request = vi.fn().mockResolvedValue({ status: 'present' });
+  Object.assign(window.studio, { mountCreation: request });
+  await act(async () => root.render(<CreationMount busy={false} call={{ projectId: 'p', creationId: 'c', expectedModel: stand(3) }} />));
+  await press('In Kopie platzieren');
+  await press('Position prüfen');
+  expect(node.textContent).toContain('Prüfe vor dem Rückgängigmachen den letzten Schritt in Studio');
+  expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'inspect' }));
 });
 
 it('allows a limited volume and displays exceptions before authorizing an addition', async () => {

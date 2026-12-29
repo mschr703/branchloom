@@ -1,8 +1,10 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { recordLocalManagerResult } from './team-manager-results';
 import { installModelCalls } from './model-calls';
 import { installRunGitLines, readRunGitLines, saveRunGitLines } from './run-git-lines';
 import { installRunSaves } from './run-saves';
+import { gitOptions, localGitEnvironment, names } from './worktree-inspection';
+import { readSaveProof } from './run-save-proof';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type Database from 'better-sqlite3';
@@ -65,24 +67,59 @@ export function installSessionEvidence(db: Database.Database): void {
   installModelCalls(db);
 }
 
-function git(cwd: string, args: string[]): string | null {
-  try {
-    return execFileSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=true', ...args], {
-      cwd, encoding: 'utf8', timeout: 1200, maxBuffer: 64 * 1024, windowsHide: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-  } catch { return null; }
+const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+const indexArgs = ['ls-files', '--cached', '-v', '-z', '--full-name', '--', ':/'];
+const INDEX_BYTES = 8 * 1024 * 1024;
+
+// Outside a sparse checkout a skip-worktree entry can hide a manual edit.
+const sparseConfig = ['config', '--type=bool', '--get', 'core.sparseCheckout'];
+function indexState(output: string): 'regular' | 'sparse' | 'unknown' {
+  if (output.includes('\uFFFD')) return 'unknown';
+  let sparse = false;
+  for (let start = 0; start < output.length;) {
+    const end = output.indexOf('\0', start);
+    if (end <= start + 2) return 'unknown';
+    if (output.startsWith('S ', start)) sparse = true;
+    else if (!output.startsWith('H ', start)) return 'unknown';
+    start = end + 1;
+  }
+  return sparse ? 'sparse' : 'regular';
 }
 
-/** Read only the checkout actually selected for the launch, before spawning its PTY. */
+/** Bound the complete launch check, including the second HEAD read, to one deadline. */
 export function captureRunGit(cwd: string, scope: RunGitPoint['scope']): RunGitPoint {
   const checkedAt = new Date().toISOString();
-  const first = git(cwd, ['rev-parse', '--verify', 'HEAD']);
-  const status = git(cwd, ['status', '--porcelain=v1', '--untracked-files=normal']);
-  const second = git(cwd, ['rev-parse', '--verify', 'HEAD']);
-  const head = first && first === second && /^[0-9a-f]{40,64}$/i.test(first) ? first : null;
-  return { scope, head, dirty: head && status !== null ? Boolean(status) : null, checkedAt };
+  const unknown = { scope, head: null, dirty: null, checkedAt };
+  const end = performance.now() + 3600;
+  const env = localGitEnvironment();
+  function read(args: string[], maxBuffer = 512 * 1024) {
+    const timeout = Math.floor(end - performance.now());
+    if (timeout <= 0) throw Error('Git timeout');
+    const git = spawnSync('git', [...gitOptions, ...args], {
+      cwd, encoding: 'utf8', timeout, maxBuffer, windowsHide: true,
+      env, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (git.error || git.status !== 0 || git.stderr.trim()) throw Error('Git evidence unavailable');
+    return git.stdout;
+  }
+  try {
+    const rows = names(read(['status', '--porcelain=v2', '--branch', '--no-ahead-behind', '--no-renames',
+      '--untracked-files=normal', '--ignore-submodules=none', '-z']));
+    const revisions = rows.filter(line => line.startsWith('# branch.oid '));
+    const head = revisions[0]?.slice('# branch.oid '.length);
+    if (revisions.length !== 1 || !head || !oid.test(head)) return unknown;
+    // The branch line is still an observed baseline if a slow or incomplete
+    // index check cannot establish a clean launch. It must not authorize adoption.
+    try {
+      let dirty: boolean | null = rows.some(line => !line.startsWith('# '));
+      if (!dirty) {
+        const index = indexState(read(indexArgs, INDEX_BYTES));
+        if (index === 'unknown' || (index === 'sparse' && read(sparseConfig).trim() !== 'true')) dirty = null;
+      }
+      if (read(['rev-parse', '--verify', 'HEAD']).trim() !== head) return unknown;
+      return { scope, head, dirty, checkedAt };
+    } catch { return { ...unknown, head }; }
+  } catch { return unknown; }
 }
 
 const execFileAsync = promisify(execFile);
@@ -95,10 +132,11 @@ const GIT_RESULT_DEADLINE_MS = 30_000;
 /** Async Git calls share one deadline, including checks before path collection. */
 async function gitResultCommand(cwd: string, args: string[], signal: AbortSignal): Promise<string | null> {
   try {
-    const { stdout } = await execFileAsync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=true', ...args], {
-      cwd, encoding: 'utf8', signal, maxBuffer: 256 * 1024, windowsHide: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
+    const { stdout, stderr } = await execFileAsync('git', [...gitOptions, '-c', 'core.quotePath=true', ...args], {
+      cwd, encoding: 'utf8', signal, maxBuffer: args === indexArgs ? INDEX_BYTES : 256 * 1024, windowsHide: true,
+      env: localGitEnvironment(),
     });
+    if ((args[0] === 'status' && stderr.trim()) || stdout.includes('\uFFFD')) return null;
     return stdout;
   } catch { return null; }
 }
@@ -107,7 +145,8 @@ async function gitResultCommand(cwd: string, args: string[], signal: AbortSignal
 export async function recordSessionGitResult(store: StudioStore, sessionId: string, cwd: string,
   options: { deadlineMs?: number; command?: GitResultCommand } = {}): Promise<boolean> {
   const session = store.session(sessionId);
-  const launch = store.db.prepare('SELECT git_scope, git_head, git_dirty FROM session_run_evidence WHERE session_id = ?')
+  const launch = store.db.prepare(`SELECT git_scope, git_head, git_dirty FROM session_run_evidence e WHERE e.session_id = ?
+    AND NOT EXISTS (SELECT 1 FROM session_run_git_result g WHERE g.session_id=e.session_id)`)
     .get(sessionId) as Pick<LaunchRow, 'git_scope' | 'git_head' | 'git_dirty'> | undefined;
   if (!launch?.git_head) return false;
   const expected = session.worktreePath ?? store.project(session.projectId).path;
@@ -133,7 +172,6 @@ export async function recordSessionGitResult(store: StudioStore, sessionId: stri
   const checkedAt = new Date().toISOString();
   // Keep the entire file scan between HEAD reads. A commit during diff or ls-files
   // would otherwise attach another revision's files to this run's receipt.
-  const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
   if (!oid.test(launch.git_head)) return false;
   const [revision, launchType] = await Promise.all([
     run(['rev-parse', '--verify', 'HEAD']),
@@ -142,12 +180,15 @@ export async function recordSessionGitResult(store: StudioStore, sessionId: stri
   const head = revision?.trim();
   if (!head || !oid.test(head) || launchType?.trim() !== 'commit') return false;
   if (head !== launch.git_head && await run(['merge-base', '--is-ancestor', launch.git_head, head]) === null) return false;
-  const [status, trackedPaths, untrackedPaths] = await Promise.all([
-    run(['status', '--porcelain=v1', '--untracked-files=normal']),
+  const [status, trackedPaths, untrackedPaths, index] = await Promise.all([
+    run(['status', '--porcelain=v1', '--untracked-files=normal', '--ignore-submodules=none']),
     run(['diff', '--name-only', '-z', '--no-ext-diff', '--no-textconv', launch.git_head, '--']),
     run(['ls-files', '--others', '--exclude-standard', '-z', '--']),
+    run(indexArgs),
   ]);
-  if (status === null || trackedPaths === null || untrackedPaths === null) return false;
+  if (status === null || trackedPaths === null || untrackedPaths === null || index === null) return false;
+  const state = indexState(index);
+  if (state === 'unknown' || (state === 'sparse' && (await run(sparseConfig))?.trim() !== 'true')) return false;
   if ((await run(['rev-parse', '--verify', 'HEAD']))?.trim() !== head || signal.aborted) return false;
   const dirty = Boolean(status.trim());
   if (!dirty && (untrackedPaths || (head === launch.git_head && trackedPaths))) return false;
@@ -155,16 +196,26 @@ export async function recordSessionGitResult(store: StudioStore, sessionId: stri
   const tracked = trackedPaths.split('\0').filter(Boolean);
   const untracked = untrackedPaths.split('\0').filter(Boolean);
   const paths = [...new Set([...tracked, ...untracked])].sort();
-  const lines = await readRunGitLines({ cwd, base: launch.git_head, head, untracked, signal, run }).catch(() => null);
+  const [lines, proof] = await Promise.all([
+    readRunGitLines({ cwd, base: launch.git_head, head, untracked, signal, run }).catch(() => null),
+    dirty && launch.git_scope === 'card-worktree' && launch.git_dirty === 0 && head === launch.git_head
+      ? readSaveProof(store.db, sessionId, cwd, head, paths, signal).catch(() => undefined) : undefined,
+  ]);
+  // Existing aggregate queries only accept 0 as a verified clean start. Keep
+  // an unknown baseline mixed there and recover the distinction from the launch.
   const saved = store.db.prepare(`INSERT OR IGNORE INTO session_run_git_result
     (session_id, git_scope, git_head, git_dirty, git_checked_at, files_json, file_count, truncated, preexisting_changes)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(sessionId, point.scope, point.head, Number(point.dirty),
-    point.checkedAt, JSON.stringify(paths.slice(0, 8)), paths.length, Number(paths.length > 8), Number(launch.git_dirty === 1));
+    point.checkedAt, JSON.stringify(paths.slice(0, 8)), paths.length, Number(paths.length > 8), Number(launch.git_dirty !== 0));
   if (saved.changes && launch.git_scope === 'card-worktree' && launch.git_dirty === 0) {
     try { recordLocalManagerResult(store.db, sessionId, cwd, paths); }
     catch { /* Missing manager evidence keeps the agreement pending. Keep the Git receipt. */ }
   }
   if (saved.changes && lines) saveRunGitLines(store.db, sessionId, lines);
+  if (saved.changes && lines && proof && !signal.aborted) {
+    try { store.db.prepare('INSERT INTO session_run_save_proofs (session_id, digest) VALUES (?, ?)').run(sessionId, proof); }
+    catch { /* Optional evidence cannot invalidate the normal Git receipt. */ }
+  }
   return saved.changes === 1;
 }
 
@@ -251,7 +302,7 @@ export function sessionRunEvidence(store: StudioStore, input: { projectId: strin
       git: { scope: gitResultRow.git_scope, head: gitResultRow.git_head,
         dirty: gitResultRow.git_dirty === 1, checkedAt: gitResultRow.git_checked_at },
       files: JSON.parse(gitResultRow.files_json) as string[], fileCount: gitResultRow.file_count,
-      truncated: gitResultRow.truncated === 1, preexistingChanges: gitResultRow.preexisting_changes === 1,
+      truncated: gitResultRow.truncated === 1, preexistingChanges: row?.git_dirty === null ? null : gitResultRow.preexisting_changes === 1,
     } satisfies RunGitResult : null,
     linkedQa: qa.map((item) => ({ reportId: item.report_id, linkedAt: item.linked_at, status: item.status,
       startedAt: item.started_at, endedAt: item.ended_at, requestedUrl: item.requested_url,

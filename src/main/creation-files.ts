@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { creationKinds, fileEnding, type BuiltNeed, type CardCheckOverrides, type CardNeed, type CreationKind } from '../shared/creations';
 import { ICON_SIDE } from '../shared/icon-svg';
@@ -12,6 +12,7 @@ import { cardNeeds } from './card-needs';
 import { cardCheckOverrides, checkedKinds } from './creation-checks';
 import { CreationDesk } from './creation-desk';
 import { OwnFiles } from './creation-own-files';
+import { ProjectCopies } from './creation-project-copy';
 import { cardCreations, type CardCreation } from './creations';
 import { NEED_REPORT, type ReportWay } from './need-report';
 import { removeFolder } from './remove-folder';
@@ -21,13 +22,19 @@ import type { StudioStore } from './store';
 type Store = Pick<StudioStore, 'worktreeBase'>;
 type Written = { file: string } & ({ content: string | Buffer } | { from: string });
 /** `png` is missing while no picture could be made, `path` while the file lies on another device. */
-export type StartPiece = CardCreation & { png?: Buffer | null; path?: string | null };
+export type StartPiece = CardCreation & { png?: Buffer | null; path?: string | null; /** Where a person already put it, or another version of it, into the project. */ lies?: readonly { path: string; as: keyof typeof already }[] };
 export interface StartMaterial extends StartPictures { /** What this run gets for something that was missing. */ built: BuiltNeed[] }
 export interface CardMaterial { items: readonly StartPiece[]; needs?: readonly CardNeed[]; /** The project makes use of all this, so an agent may add to it. */ used?: boolean; /** People make these kinds, or look at them first. */ checks?: readonly CreationKind[]; overrides?: CardCheckOverrides }
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i, MONTH = 30 * 24 * 60 * 60 * 1000;
 /** Windows keeps these names for devices, with every ending. */
 const devices = /^(?:con|prn|aux|nul|com\d|lpt\d)$/;
 export const kindWords: Record<CreationKind, string> = { icon: 'icon', picture: 'picture', sound: 'sound', model: '3D model', map: 'map' };
+/** What an agent does with a file that is there before it starts. It works on a state of the project that may not have it. */
+const already = {
+  same: 'that is this file already: use it there and do not add it again',
+  changed: 'somebody changed it there by hand: do not overwrite it or add a second one, and say so at the end',
+  other: 'that is another version of it: put this one in its place instead of adding a second file, unless this task says otherwise',
+};
 const listed = (words: readonly string[]) => words.length < 2 ? words.join() : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
 
 /** A plain name that every system takes. */
@@ -44,22 +51,27 @@ export function startCreations(store: Store, cardId: string, { items, needs = []
   if (!items.length && !needs.length && !used && !checks.length) return { part: null, args: [], built: [] };
   if (!UUID.test(cardId)) throw new Error('Diese Karte gibt es nicht.');
   const passed = items.filter(({ waits }) => !waits), here = passed.filter(({ svg, model, path, roblox }) => svg !== undefined || model !== undefined || Boolean(path) || roblox !== undefined), absent = passed.length - here.length;
-  const folder = join(cardsFolder(store), cardId), names = new Set<string>(), pieces = here.map(({ id, kind: sort, name, svg, model, png, file, path, roblox }) => {
+  const folder = join(cardsFolder(store), cardId), names = new Set<string>(), pieces = here.map(({ id, kind: sort, name, svg, model, png, file, path, roblox, lies = [] }) => {
     const place = needs.find(({ creationId }) => creationId === id)?.place;
-    if (roblox) return { name, sort, place, roblox, written: [] };
+    if (roblox) return { name, sort, place, roblox, lies, written: [] };
     const plain = fileName(name, sort);
     let own = plain;
     for (let number = 2; names.has(own); number++) own = `${plain}-${number}`;
     names.add(own);
     const built = model !== undefined && modelParts(model);
     const written: Written[] = built ? [{ file: `${own}.glb`, content: Buffer.from(modelGlb(name, built)) }, { file: `${own}.rbxmx`, content: modelRbxmx(name, built) }] : svg !== undefined ? [{ file: `${own}.svg`, content: svg }, ...(png ? [{ file: `${own}.png`, content: png }] : [])] : [{ file: `${own}.${fileEnding(file!.file)}`, from: path! }];
-    return { name, sort, place, written };
+    return { name, sort, place, lies, written };
   }), models = here.some(({ model }) => model !== undefined), files = pieces.filter(({ written }) => written.length > 0), sounds = pieces.length > files.length;
   if (!look && files.length) {
     const wanted = files.flatMap(({ written }) => written), kept = new Set(wanted.map(({ file }) => file));
     mkdirSync(folder, { recursive: true });
     for (const name of readdirSync(folder)) try { if (!kept.has(name)) rmSync(join(folder, name), { force: true }); } catch { /* Something old that stays there stops no start. The agent goes by the names it reads. */ }
-    for (const piece of wanted) if ('from' in piece) copyFileSync(piece.from, join(folder, piece.file)); else writeFileSync(join(folder, piece.file), piece.content);
+    for (const piece of wanted) {
+      const path = join(folder, piece.file);
+      // Only a plain file is written over. A folder or a link of an agent in its place goes first.
+      if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) removeFolder(path);
+      if ('from' in piece) copyFileSync(piece.from, path); else writeFileSync(path, piece.content);
+    }
     utimesSync(folder, new Date(), new Date());
   }
   const arrived = new Set(here.map(({ id }) => id)), open = needs.filter(({ creationId }) => !creationId || !arrived.has(creationId)), named = new Set(open.map(({ creationId }) => creationId));
@@ -73,7 +85,7 @@ export function startCreations(store: Store, cardId: string, { items, needs = []
   const pictures = files.some(({ sort, written }) => sort === 'icon' && written.length > 1);
   const shown = (count: number): StartPart => ({ id: 'creations', ...(passed.length && { count }), ...(files.length && { folder }), ...(pieces.length > count && { missing: pieces.length - count }), ...(absent && { absent }), shorter: fewer => shown(Math.min(fewer, count)),
     text: [count > 0 && ['The user chose these for this task:',
-      ...pieces.slice(0, count).map(({ name, sort, place, roblox, written }) => `- ${kindWords[sort]} “${name}”: ${roblox ? `rbxassetid://${roblox}` : written.map(({ file }) => join(folder, file)).join(' and ')}${place ? `. It takes the place of the placeholder in: ${place}` : ''}`),
+      ...pieces.slice(0, count).map(({ name, sort, place, roblox, lies, written }) => `- ${kindWords[sort]} “${name}”: ${roblox ? `rbxassetid://${roblox}` : written.map(({ file }) => join(folder, file)).join(' and ')}${place ? `. It takes the place of the placeholder in: ${place}` : ''}${lies.map(({ path, as }) => `. If “${path}” exists in the project, ${already[as]}`).join('')}`),
       pieces.length > count && (sounds ? `(${pieces.length - count} more did not fit here. Say so at the end.)` : `(${pieces.length - count} more are in the same folder.)`),
       files.length > 0 && `Copy the ones you need to where this project keeps such files, and use them as they are. Do not redraw, change or replace them, and do not leave a path to that folder in the project.${pictures ? ` The PNG of an icon has ${ICON_SIDE} × ${ICON_SIDE} pixels and no background.` : ''}`
       + `${models ? ' Both files of a built 3D model or map describe the same parts: the .glb for any engine, one unit is one stud and its front looks along +z, and the .rbxmx with ordinary Roblox parts, which needs no upload and has its front along −z. In a Roblox game take the .rbxmx, or create the same parts from the numbers in it.' : ''}`
@@ -91,11 +103,17 @@ export function startCreations(store: Store, cardId: string, { items, needs = []
 }
 
 /** The same for a card of this device. The pictures of its icons were made when they were hung on it. */
-export function startCardCreations(store: Pick<StudioStore, 'db' | 'worktreeBase'>, card: { id: string; projectId: string }, kind: AgentPreset['kind'], options: { look?: boolean; report?: ReportWay } = {}): StartMaterial {
+export function startCardCreations(store: Pick<StudioStore, 'db' | 'worktreeBase' | 'project'>, card: { id: string; projectId: string }, kind: AgentPreset['kind'], options: { look?: boolean; report?: ReportWay } = {}): StartMaterial {
   const desk = new CreationDesk(store), files = new OwnFiles(store), scope = { projectId: card.projectId };
+  const copies = new ProjectCopies(store).list(scope, store.project(card.projectId).path), series = store.db.prepare('SELECT series_id FROM creation_versions WHERE creation_id = ?').pluck();
+  /** A file that is gone says nothing about where the next one belongs. */
+  const lies = (id: string): StartPiece['lies'] => copies.flatMap(({ path, creationId, state }) => {
+    const own = creationId === id, known = own || series.get(id) !== undefined && series.get(id) === series.get(creationId);
+    return known && (state === 'same' || state === 'changed') ? [{ path, as: state === 'same' && !own ? 'other' as const : state }] : [];
+  });
   const used = Boolean(store.db.prepare('SELECT 1 FROM project_creations WHERE project_id = @id UNION ALL SELECT 1 FROM card_needs WHERE project_id = @id LIMIT 1').get({ id: card.projectId }));
   return startCreations(store, card.id, { used: used && Boolean(options.report), checks: checkedKinds(store, card.projectId), overrides: cardCheckOverrides(store, card.projectId, card.id), needs: cardNeeds(store, card.id),
-    items: cardCreations(store, card.id).map(item => ({ ...item, ...(item.file ? { path: files.path(scope, item.id, item.file) } : { png: desk.picture(scope, item.id) }) })) }, kind, options);
+    items: cardCreations(store, card.id).map(item => ({ ...item, lies: lies(item.id), ...(item.file ? { path: files.path(scope, item.id, item.file) } : { png: desk.picture(scope, item.id) }) })) }, kind, options);
 }
 
 /** Every start writes its folder again, so an old one can go. */

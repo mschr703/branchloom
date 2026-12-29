@@ -13,6 +13,7 @@ import type { JointOverview } from '../../src/shared/team-joint-result';
 import { JointProjectSnapshot } from '../../src/main/team-joint-project';
 import * as capture from '../../src/main/team-joint-project-capture';
 import { projectDiff, projectDiffBudget } from '../../src/main/team-joint-project-diff';
+import { hasJointTextChange } from '../../src/shared/team-joint-project';
 
 const empty = process.platform === 'win32' ? 'NUL' : '/dev/null';
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
@@ -203,6 +204,20 @@ it('offers a bounded plain-text diff without a website or a script entry point',
   expect(view).toMatchObject({ pages: [], page: null, current: { kind: 'missing' }, base: { kind: 'missing' } });
   expect(view.changes[0]?.lines).toHaveLength(400);
   expect(view.changes[0]?.state).toBe('truncated');
+});
+
+it('requires a complete visible text change for a comparison note', () => {
+  const diff = (before: Buffer | null | undefined, after: Buffer | null, legacy = false) =>
+    projectDiff('Stock.luau', 'a', before, after, projectDiffBudget(), legacy);
+  const source = Buffer.from('return 7\n');
+  expect(hasJointTextChange(diff(null, source))).toBe(true);
+  expect(hasJointTextChange(diff(source, null))).toBe(true);
+  expect(hasJointTextChange(diff(source, source))).toBe(false);
+  expect(hasJointTextChange(diff(null, Buffer.alloc(0)))).toBe(false);
+  expect(hasJointTextChange(diff(null, Buffer.from('return 7\n'.repeat(401))))).toBe(false);
+  expect(hasJointTextChange(diff(undefined, source, true))).toBe(false);
+  expect(() => jointFiles([{ path: 'Stock.luau', data: Buffer.from([0, 255]).toString('base64') }])).toThrow();
+  expect(hasJointTextChange(diff(undefined, source))).toBe(false);
 });
 
 it('aligns separated edits, final newline and CRLF, and limits oversized lines', () => {

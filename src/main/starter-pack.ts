@@ -7,7 +7,8 @@ import { ARCHIVE_CHANGED } from '../shared/team-card-archive';
 import { TEAM_CHANGE_REFUSED } from '../shared/team-card-change';
 import { transferItem, transferOrigin } from './idea-task-sections';
 import { placeOf, TaskPlanRecovery } from './idea-task-plan-recovery';
-import type { AsideStatus, TaskTransferRequest } from '../shared/idea-task-plan';
+import { TASK_TEST_LIMIT, type AsideStatus, type TaskTransferRequest } from '../shared/idea-task-plan';
+import { createCardCriterion } from './card-acceptance';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { createHash, randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
@@ -268,7 +269,10 @@ export class StarterPack {
           after.length > 8 || !/^[a-zA-Z0-9_-]{1,40}$/.test(key))) throw Error(PLANNING_CHANGED);
       earlier.add(key);
       titles.add(folded);
-      return { key, title, description, after, priority };
+      const { criterion } = card;
+      if (criterion !== undefined && (!plan || team || typeof criterion !== 'string' || !criterion.trim() ||
+          criterion.length > TASK_TEST_LIMIT || /[\x00-\x1f\x7f]/.test(criterion))) throw Error(PLANNING_CHANGED);
+      return { key, title, description, after, priority, ...(criterion !== undefined && { criterion: criterion.trim() }) };
     });
   }
 
@@ -283,13 +287,15 @@ export class StarterPack {
         this.bind(call, approval);
         this.transfers.remember(call, approval);
       }
-      const result = checked.map(({ key, title, description, after, priority }) => {
+      const result = checked.map(({ key, title, description, after, priority, criterion }) => {
         if (plan?.append) {
+          if (criterion !== undefined) throw Error(PLANNING_CHANGED);
           const cardId = plan.append.id;
           store.updateCard({ id: cardId, description: taskAddition(store, projectId, plan.append, description) });
           return { key, title, cardId };
         }
         const { id: cardId } = store.createCard({ projectId, columnId, title, description, priority });
+        if (criterion !== undefined) createCardCriterion(store, { cardId, text: criterion });
         ids.set(key, cardId);
         if (ordered && after.length) setCardRunDependencies(store, { cardId, prerequisiteCardIds: after.map(earlier => ids.get(earlier)!) });
         return { key, title, cardId };

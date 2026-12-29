@@ -192,7 +192,7 @@ it('previews and exports the selected earlier version without exposing write or 
   await act(async () => { select.value = 'earlier'; select.dispatchEvent(new Event('change', { bubbles: true })); });
   expect(dialog().getAttribute('aria-label')).toBe('Münze earlier');
   expect(dialog().querySelector('img')!.getAttribute('src')).toContain(encodeURIComponent(svg('earlier')));
-  expect(dialog().querySelector('input')).toBeNull();
+  expect(dialog().querySelector('.creation-about input')).toBeNull();
   for (const name of ['Passt', 'Nachbessern', 'Ordner', 'Aus der Sammlung entfernen']) expect(button(name)).toBeUndefined();
   await press('SVG');
   expect(saveCreation).toHaveBeenLastCalledWith({ projectId: 'p', creationId: 'earlier', format: 'svg' });

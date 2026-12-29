@@ -5,7 +5,7 @@ import type { JointResult, JointScope } from '../../shared/team-joint-result';
 import { useUiLanguage } from '../ui-language';
 import { LiveProject } from './LiveProject';
 import { trialText } from './trial-feedback-language';
-import { jointNoteBody, JOINT_NOTE_LIMIT, type JointNote, type JointNoteResult } from '../../shared/team-joint-project';
+import { hasJointTextChange, jointNoteBody, JOINT_NOTE_LIMIT, type JointNote, type JointNoteResult } from '../../shared/team-joint-project';
 import './result-trial-feedback.css';
 import { jointMessage } from '../../shared/team-joint-messages';
 import { useJointText, type JointPhrase } from './joint-phrases-language';
@@ -58,12 +58,19 @@ export function useJointProject(scope: JointScope, result: JointResult, invalida
 const changes = { added: 'Neu', deleted: 'Gelöscht', modified: 'Geändert', unknown: 'Basis fehlt' } as const satisfies Record<string, JointPhrase>;
 const sign = { removed: '−', added: '+', context: ' ', meta: ' ', hunk: ' ' };
 
-function ProjectDiff({ files }: { files: JointProjectDiff[] }) {
+export function JointFileLabel({ detail, cardId, recipients }: {
+  detail: string; cardId: string; recipients?: Recipient[];
+}) {
+  const match = recipients?.find(card => card.cardId === cardId);
+  return <small>{detail}{match && <> · <bdi>{match.label}</bdi></>}</small>;
+}
+
+function ProjectDiff({ files, recipients }: { files: JointProjectDiff[]; recipients?: Recipient[] }) {
   const t = useJointText();
   return <div className="joint-files joint-diff">{files.map((file, i) =>
     <details key={file.path} open={i === 0}>
       <summary><ChevronDown size={16} aria-hidden="true" /><span>{file.path}</span>
-        <small>{t(changes[file.change])} · #{file.cardId.slice(0, 6)}</small></summary>
+        <JointFileLabel detail={t(changes[file.change])} cardId={file.cardId} recipients={recipients} /></summary>
       {file.lines.length > 0 && <div className="joint-diff-text" role="region" aria-label={t('Zeilenvergleich {0}', file.path)} tabIndex={0}>
         {file.lines.map((line, index) => <div data-kind={line.kind} key={index}>
           <span>{line.oldLine}</span><span>{line.newLine}</span><span>{sign[line.kind]}</span>
@@ -160,10 +167,11 @@ export function ProjectNavigation({ pages, page, viewport, loading, load }: {
 }
 
 type Recipient = { cardId: string; runId: string; label: string };
+type NoteRecipient = Recipient & { viewId: string };
 type Draft = Omit<JointNote, 'confirmed'>;
 
 /** Confirmed sends belong to the verified result, even while the user is browsing another page.
- * Unsent drafts still belong only to the individual capture. */
+ * Unsent drafts belong to the displayed image or filter. */
 export function useJointDelivery(recipients: Recipient[], disabled: boolean, project: JointProjectPreview | null,
   trigger: { current: HTMLButtonElement | null }) {
   const t = trialText(useUiLanguage());
@@ -181,7 +189,8 @@ export function useJointDelivery(recipients: Recipient[], disabled: boolean, pro
     if (missing) setDelivery({ status: 'changed' });
   }, [missing]);
   useLayoutEffect(() => {
-    if (project?.noteViewId && project.current.kind === 'image')
+    if ((project?.noteViewId && project.current.kind === 'image') ||
+        project?.changes.some(file => file.noteViewId && hasJointTextChange(file)))
       setDelivery(current => current?.status === 'changed' ? undefined : current);
   }, [project]);
   useLayoutEffect(() => {
@@ -238,8 +247,9 @@ export function useJointDelivery(recipients: Recipient[], disabled: boolean, pro
   return { send, receipt: receipt(), opener, back };
 }
 
-function JointObservation({ scope, project, recipients, loading, delivery }: {
-  scope: JointScope; project: JointProjectPreview; recipients: Recipient[]; loading: boolean;
+function JointObservation({ scope, project, recipients, loading, delivery, comparison }: {
+  scope: JointScope; project: JointProjectPreview; recipients: NoteRecipient[]; loading: boolean;
+  comparison?: 'diff' | 'scriptDiff';
   delivery: ReturnType<typeof useJointDelivery>;
 }) {
   const language = useUiLanguage(), t = trialText(language);
@@ -250,6 +260,7 @@ function JointObservation({ scope, project, recipients, loading, delivery }: {
   const prompt = useRef<HTMLParagraphElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const selected = recipients.find(card => card.cardId === cardId);
+  const prefix = comparison ? t(comparison) + '\n' : '';
   const canEdit = useRef(false);
   useLayoutEffect(() => {
     canEdit.current = !loading;
@@ -264,10 +275,10 @@ function JointObservation({ scope, project, recipients, loading, delivery }: {
   }, [draft]);
 
   function review() {
-    if (!selected || !text.trim() || !project.noteViewId || loading) return;
+    if (!selected || !text.trim() || loading) return;
     setUnsafe(false);
-    setDraft({ ...scope, cardId, runId: selected.runId, text: text.trim(), language,
-      mutationId: crypto.randomUUID(), viewId: project.noteViewId, commit: project.commit, fingerprint: project.fingerprint });
+    setDraft({ ...scope, cardId, runId: selected.runId, text: prefix + text.trim(), language,
+      mutationId: crypto.randomUUID(), viewId: selected.viewId, commit: project.commit, fingerprint: project.fingerprint });
   }
 
   async function send(button: HTMLButtonElement) {
@@ -281,7 +292,7 @@ function JointObservation({ scope, project, recipients, loading, delivery }: {
 
   if (delivery.receipt) return null;
   return <details className="joint-observation">
-    <summary ref={delivery.opener}>{t('start')}</summary>
+    <summary ref={delivery.opener}>{t(comparison ? 'diffStart' : 'start')}</summary>
     <div className="trial-feedback">
       {draft ? <>
         <p tabIndex={-1} ref={prompt}>{t('noteTo')} · <strong><bdi>{selected?.label}</bdi></strong></p>
@@ -296,7 +307,7 @@ function JointObservation({ scope, project, recipients, loading, delivery }: {
           <option value="">{t('choose')}</option>
           {recipients.map(card => <option key={card.cardId} value={card.cardId}>{card.label}</option>)}
         </select></label>
-        <label>{t('noteText')}<textarea ref={field} rows={3} maxLength={JOINT_NOTE_LIMIT} value={text}
+        <label>{t('noteText')}<textarea ref={field} rows={3} maxLength={JOINT_NOTE_LIMIT - prefix.length} value={text}
           disabled={loading} onChange={event => { setText(event.currentTarget.value); setUnsafe(false); }} /></label>
         {unsafe && <p role="alert">{t('noteUnsafe')}</p>}
         <button type="button" className="secondary-button" disabled={loading || !selected || !text.trim()}
@@ -319,6 +330,17 @@ export function TeamJointProject({ project, loading, load, close, scope, recipie
   const [scriptsOnly, setScriptsOnly] = useState(false);
   const scripts = project.changes.filter(file => /\.luau?$/i.test(file.path));
   const canFilter = scripts.length > 0 && scripts.length < project.changes.length;
+  const filtered = scriptsOnly && canFilter;
+  const files = filtered ? scripts : project.changes;
+  const image = !!page && view === 'current' && current.kind === 'image';
+  const imageViewId = current.kind === 'image' && current.image.startsWith('data:image/png;base64,') && project.noteViewId;
+  const comparison = view === 'changes' && files.some(file => file.noteViewId && hasJointTextChange(file));
+  const targets = recipients?.flatMap(card => {
+    const viewId = comparison
+      ? files.find(file => file.cardId === card.cardId && file.noteViewId && hasJointTextChange(file))?.noteViewId
+      : imageViewId;
+    return viewId ? [{ ...card, viewId }] : [];
+  });
   const fallback = useRef<HTMLButtonElement>(null);
   const back = delivery?.back ?? fallback;
   const panel = useRef<HTMLDivElement>(null);
@@ -347,7 +369,7 @@ export function TeamJointProject({ project, loading, load, close, scope, recipie
         <span>{t('Nur Skripte ({0})', scripts.length)}</span>
       </label>}
     </div>
-    {scope && page && view === 'current' && current.kind === 'image' &&
+    {scope && page && image &&
       <LiveProject projectId={scope.projectId} language={language} remote={{ workspaceId: scope.workspaceId,
         projectId: scope.projectId, expectedMemberId: scope.memberId }} source={{ kind: 'joint', group: scope,
         fingerprint: project.fingerprint, commit, page, viewport }} />}
@@ -356,17 +378,17 @@ export function TeamJointProject({ project, loading, load, close, scope, recipie
       : !page && <p className="joint-web-hint">{t('Keine geeignete HTML-Seite gefunden. Für eine Webvorschau braucht die Kopie eine statische HTML-Datei mit lokalen Ressourcen. Prüfe hier die Änderungen oder öffne den Ordner im Prüfbericht.')}</p>}
     {loading && <p role="status">{t('Die Seite wird lokal geprüft und dargestellt …')}</p>}
     <div className="joint-web-surface" aria-busy={loading} tabIndex={-1} ref={panel}>
-      {view === 'changes' || !page ? <ProjectDiff files={scriptsOnly && canFilter ? scripts : project.changes} />
+      {view === 'changes' || !page ? <ProjectDiff files={files} recipients={recipients} />
         : <ProjectImage key={page + viewport} frame={project[view]} other={view === 'current' ? base : current}
           revision={view} page={page} disabled={loading}
           navigate={next => load(next, viewport)} />}
     </div>
     {view !== 'changes' && <p>{t('Statische Aufnahme mit lokalen Seitenlinks. Projektskripte, Formulare und externe Inhalte sind gesperrt.')}</p>}
-    {scope && page && view === 'current' && current.kind === 'image' && (
-      delivery && project.noteViewId && current.image.startsWith('data:image/png;base64,') && recipients?.length &&
-      typeof window.studio.sendTeamJointNote === 'function'
-        ? <JointObservation key={JSON.stringify([scope, project.noteViewId, page, viewport, language, recipients])}
-          scope={scope} project={project} recipients={recipients} loading={loading} delivery={delivery} />
+    {scope && (image || comparison) && (
+      delivery && targets?.length && typeof window.studio.sendTeamJointNote === 'function'
+        ? <JointObservation key={JSON.stringify([scope, page, viewport, language, view, filtered, targets])}
+          scope={scope} project={project} recipients={targets} loading={loading} delivery={delivery}
+          comparison={comparison ? (filtered ? 'scriptDiff' : 'diff') : undefined} />
         : <p>{trialText(language)('team')}</p>)}
   </section>;
 }

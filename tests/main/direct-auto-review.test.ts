@@ -166,6 +166,21 @@ describe('explicit automatic Review routing for direct Codex one-shot cards', ()
     } finally { f.store.close(); }
   });
 
+  it('keeps an observed commit without moving the card when the starting index was unknown', async () => {
+    const f = fixture();
+    try {
+      setDirectReviewRoute(f.store, { projectId: f.project.id, enabled: true, targetColumnId: f.columns[3]!.id, expectedRevision: 0 });
+      const session = reserve(f);
+      launch(f, session.id);
+      f.store.db.prepare('UPDATE session_run_evidence SET git_dirty=NULL WHERE session_id=?').run(session.id);
+      reserveDirectAutoReview(f.store, session.id);
+      await finish(f, session.id, { commit: true });
+      expect(f.store.db.prepare('SELECT preexisting_changes FROM session_run_git_result WHERE session_id=?').pluck().get(session.id)).toBe(1);
+      expect(settleDirectAutoReview(f.store, session.id)).toBeNull();
+      expect(directAutoReviewOutcome(f.store, session.id)).toMatchObject({ state: 'skipped', reason: 'git' });
+    } finally { f.store.close(); }
+  }, 45_000);
+
   it('accepts a new commit as a concrete Git result even with a clean final checkout', async () => {
     const f = fixture();
     try {

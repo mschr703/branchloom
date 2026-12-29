@@ -1332,6 +1332,13 @@ const labels = {
     ru: 'Остальные пути к файлам в снимке не перечислены.',
   },
   asOf: { de: 'Stand', en: 'As of', fr: 'État au', 'zh-CN': '截至', ru: 'На момент' },
+  initialStateUnknown: {
+    de: 'Änderungen vor dem Start sind unbekannt.',
+    en: 'Changes before launch are unknown.',
+    fr: 'Les modifications antérieures au lancement sont inconnues.',
+    'zh-CN': '启动前的修改情况未知。',
+    ru: 'Изменения до запуска неизвестны.',
+  },
   preexisting: {
     de: 'Der Checkout hatte bereits beim Start Änderungen. ',
     en: 'The checkout already contained changes at launch. ',

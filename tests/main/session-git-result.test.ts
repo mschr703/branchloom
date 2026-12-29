@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -80,6 +80,36 @@ it('records only bounded Git paths from the exact checkout after a real local CL
   }
 }, 20_000);
 
+it('keeps a file observation but no clean-start proof when the initial index was unknown', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-uncertain-index-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  try {
+    const { id: projectId } = store.createProject({ name: 'Synthetic', path: root });
+    const task = store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title: 'After a slow start' });
+    const agent = store.agents()[0]!, head = 'a'.repeat(40);
+    const { id: sessionId } = store.createSession({ cardId: task.id, agentId: agent.id, worktreePath: root });
+    recordSessionLaunch(store, { sessionId, agentName: agent.name, agentKind: agent.kind, mode: 'one-shot',
+      configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: ['card-text'],
+      promptDelivery: 'argv', git: { scope: 'card-worktree', head, dirty: null, checkedAt: new Date().toISOString() } });
+    const command = vi.fn(async (_cwd: string, [name, flag]: string[]) => {
+      if (name === 'rev-parse') return head;
+      if (name === 'cat-file') return 'commit';
+      if (name === 'ls-files') return flag === '--cached' ? 'H item.txt\0' : '';
+      if (name === 'status') return ' M item.txt';
+      if (name === 'diff' && flag === '--name-only') return 'item.txt\0';
+      return null;
+    });
+    expect(await recordSessionGitResult(store, sessionId, root, { command })).toBe(true);
+    expect(sessionRunEvidence(store, { projectId, sessionId }).gitResult)
+      .toMatchObject({ files: ['item.txt'], preexistingChanges: null, git: { dirty: true, head } });
+    expect(store.db.prepare('SELECT 1 FROM session_run_git_result WHERE session_id=? AND preexisting_changes=0').get(sessionId)).toBeUndefined();
+    expect(store.db.prepare('SELECT 1 FROM session_run_save_proofs WHERE session_id=?').get(sessionId)).toBeUndefined();
+    command.mockClear();
+    expect(await recordSessionGitResult(store, sessionId, root, { command })).toBe(false);
+    expect(command).not.toHaveBeenCalled();
+  } finally { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
+});
+
 it('rejects a checkout that advances while collecting result paths and keeps independent reads concurrent', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-run-git-move-'));
   const store = new StudioStore(join(root, 'studio.sqlite'));
@@ -96,7 +126,8 @@ it('rejects a checkout that advances while collecting result paths and keeps ind
     let collecting = false;
     let overlapped = false;
     let advanced = false;
-    const collect = () => recordSessionGitResult(store, session.id, root, { command: async (_, [name]) => {
+    const collect = () => recordSessionGitResult(store, session.id, root, { command: async (_, [name, flag]) => {
+      if (name === 'ls-files' && flag === '--cached') return 'H tracked.txt\0';
       if (name === 'rev-parse') return head;
       if (name === 'cat-file') return 'commit';
       if (name === 'status') return '?? created.txt';
@@ -206,16 +237,22 @@ it('records the finished work when Git answers slowly on a busy computer', async
     const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Four agents at once' });
     const agent = store.agents()[0]!;
     const session = store.createSession({ cardId: card.id, agentId: agent.id });
+    const launch = captureRunGit(root, 'project');
+    expect(launch.dirty, 'expected clean baseline before the simulated slow exit').toBe(false);
     recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind,
       mode: 'one-shot', configuredModel: null, configuredEffort: null, profileArgumentCount: 0,
-      sources: ['card-text'], promptDelivery: 'argv', git: captureRunGit(root, 'project') });
+      sources: ['card-text'], promptDelivery: 'argv', git: launch });
     writeFileSync(join(root, 'offen.mjs'), 'one\ntwo\n');
     git('add', 'offen.mjs');
     git('-c', 'user.name=Example', '-c', 'user.email=qa@example.invalid', 'commit', '-qm', 'Finished work');
     store.finishSession(session.id, 'exited', 0);
-    const captured = await recordSessionGitResult(store, session.id, root, { command: async (_cwd, args) => {
+    const captured = await recordSessionGitResult(store, session.id, root, { command: async (cwd, args, signal) => {
       await new Promise(done => setTimeout(done, 900));
-      try { return git(...args); } catch { return null; }
+      // Real result scans overlap independent Git calls and share their cancellation signal.
+      return new Promise<string | null>(resolveCommand => {
+        execFile('git', args, { cwd, encoding: 'utf8', windowsHide: true, signal },
+          (error, stdout) => resolveCommand(error ? null : stdout));
+      });
     } });
     expect(captured).toBe(true);
     expect(sessionRunEvidence(store, { projectId: project.id, sessionId: session.id }).gitResult)

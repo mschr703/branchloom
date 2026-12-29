@@ -91,7 +91,7 @@ dialog.joint-sheet::backdrop { background: rgb(21 20 18 / 39%); }
 .joint-files summary::-webkit-details-marker { display: none; }
 .joint-files summary:hover { background-color: var(--surface-2); }
 .joint-files details:not([open]) summary svg { transform: rotate(-90deg); }
-.joint-files small { font-size: 13px; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.joint-files small { max-width: 28ch; font-size: 13px; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 .joint-files pre {
   padding: 12px 16px; margin-bottom: 10px; white-space: pre-wrap; background: var(--surface-2);
   font: 13px/1.6 ui-monospace, Consolas, monospace; max-height: 260px; overflow: auto;

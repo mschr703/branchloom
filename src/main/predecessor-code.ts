@@ -116,13 +116,22 @@ export function missingPredecessorCode(store: StudioStore, cardId: string, ownFo
 
 /** Before a single start the person decides. `withoutCode` names the cards they agreed to go on without, and that holds until those cards change. */
 export function assertPredecessorCode(store: StudioStore, cardId: string, ownFolder: boolean, withoutCode: readonly string[] = []): void {
+  reviewPredecessorCode(store, cardId, ownFolder, withoutCode)?.remember();
+}
+
+/** A queued request may accept only the missing commits and reasons seen when it was made. */
+export function reviewPredecessorCode(store: StudioStore, cardId: string, ownFolder: boolean, withoutCode: readonly string[] = []) {
   // A team agreement decides about the order of its cards itself.
   if (coordinationForCard(store, cardId)) return;
   const cards = predecessors(store, cardId), code = predecessorCode(store, cardId, ownFolder, cards);
   const open = missingPredecessorCode(store, cardId, ownFolder, cards, code).filter((item) => !item.accepted);
   const refused = open.find((item) => !withoutCode.includes(item.cardId));
   if (refused) throw new Error(`Der Code der Vorgängerkarte „${refused.title}“ fehlt im Arbeitsordner. Übernimm ihn zuerst oder starte diese Karte in ihrem Kartenfenster ohne ihn.`);
-  const save = store.db.prepare(`INSERT INTO missing_code_confirmations (card_id, prerequisite_card_id, state, confirmed_at) VALUES (?, ?, ?, ?)
-    ON CONFLICT(card_id, prerequisite_card_id) DO UPDATE SET state = excluded.state, confirmed_at = excluded.confirmed_at`);
-  for (const item of open) save.run(cardId, item.cardId, stateOf(code.get(item.cardId)!), new Date().toISOString());
+  if (!open.length) return;
+  const states = new Map(open.map(item => [item.cardId, stateOf(code.get(item.cardId)!)] as const));
+  return { states, remember: store.db.transaction(() => {
+    const save = store.db.prepare(`INSERT INTO missing_code_confirmations (card_id, prerequisite_card_id, state, confirmed_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(card_id, prerequisite_card_id) DO UPDATE SET state = excluded.state, confirmed_at = excluded.confirmed_at`);
+    for (const [id, state] of states) save.run(cardId, id, state, new Date().toISOString());
+  }) };
 }

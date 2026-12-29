@@ -67,6 +67,8 @@ export class ClaudeJsonlOutput {
   private ended = false;
   private conversation: string | null = null;
   private limit: CodexUsageLimit | null = null;
+  private limitSession: string | null = null;
+  private rejection: CodexUsageLimit | null = null;
   private readonly calls = new Map<string, string>();
   private readonly running = new OpenCommands();
   private readonly refused = new Set<string>();
@@ -137,7 +139,7 @@ export class ClaudeJsonlOutput {
   }
 
   /** The missing line can be the end of a command, so none counts as running any more. */
-  private lost(): void { this.partial = true; this.changed = true; this.running.forget(); this.evidence?.forget(); }
+  private lost(): void { this.forgetLimit(); this.partial = true; this.changed = true; this.running.forget(); this.evidence?.forget(); }
 
   private line(source: string, end: string): string {
     const text = source.replace(/\r$/, '');
@@ -146,19 +148,47 @@ export class ClaudeJsonlOutput {
       try { event = fields(JSON.parse(text)); } catch { this.running.forget(); this.evidence?.forget(); /* Shown as it came. It can have been the end of a command. */ }
     }
     if (!event || typeof event.type !== 'string') {
+      if (text.trim()) this.forgetLimit();
       // Kept to the length of a closing answer, which stands at the end.
       this.plain = (this.plain + text + (end && '\n')).slice(-16_000);
       return text + end;
     }
     if (!this.begun) { this.begun = true; this.changed = true; }
+    this.observeLimit(event);
+    // A helper's conversation, answer and final figures do not belong to this card.
+    if (event.parent_tool_use_id != null && (event.type === 'result' || (event.type === 'system' && event.subtype === 'init'))) return '';
     if (event.type === 'system') return this.start(event);
     if (event.type === 'assistant') return this.assistant(event);
     if (event.type === 'user') return this.toolResults(event);
-    if (event.type === 'rate_limit_event') {
-      this.limit = claudeUsageLimit(fields(event.rate_limit_info) ?? {});
-      return '';
-    }
     return event.type === 'result' ? this.result(event) : '';
+  }
+
+  private forgetLimit(): void { this.limit = this.rejection = null; }
+
+  // Only the parent run can stop the round. The ID, when present, stays inside this decoder.
+  private observeLimit(event: Fields): void {
+    if (event.parent_tool_use_id != null) return;
+    if (this.answer !== undefined) return this.forgetLimit();
+    if (event.type === 'system' && event.subtype === 'init') this.forgetLimit();
+    else if (event.type !== 'assistant' && event.type !== 'rate_limit_event' && event.type !== 'result') return;
+    if (event.session_id !== undefined) {
+      const id = event.session_id;
+      if (typeof id !== 'string' || !id || id.length > 128 || (this.limitSession && id !== this.limitSession))
+        return this.forgetLimit();
+      this.limitSession = id;
+    }
+    if (event.type === 'rate_limit_event')
+      this.limit = this.rejection = claudeUsageLimit(fields(event.rate_limit_info) ?? {});
+    if (event.type === 'assistant') {
+      // A regular message breaks a direct rejection → failure pair. Keep the provider's
+      // time only for a later explicit rate_limit from the same parent session.
+      if (event.error === 'rate_limit' && fields(event.message) && event.is_api_error_message !== false)
+        this.limit = this.rejection ?? { reachedAt: new Date().toISOString(), reachedType: null, windows: [] };
+      else if (event.error != null || event.is_api_error_message === true) this.forgetLimit();
+      else this.limit = null;
+    }
+    if (event.type === 'result' && (event.is_error !== true || (event.subtype !== 'success' && event.subtype !== 'error_during_execution')))
+      this.forgetLimit();
   }
 
   private start(event: Fields): string {
@@ -185,7 +215,7 @@ export class ClaudeJsonlOutput {
   }
 
   private assistant(event: Fields): string {
-    if (event.error === 'authentication_failed') this.signedOut = true;
+    if (event.parent_tool_use_id == null && event.error === 'authentication_failed') this.signedOut = true;
     const parts = fields(event.message)?.content;
     if (!Array.isArray(parts)) return '';
     // Helpers of the agent count, but only the agent itself speaks here.

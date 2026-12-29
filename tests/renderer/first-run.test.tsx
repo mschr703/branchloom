@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import './native-dialog';
 import { randomBytes } from 'node:crypto';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';

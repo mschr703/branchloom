@@ -74,6 +74,8 @@ export const startPhrases = phraseBook({
   '{0} {0|weiterer passt|weitere passen} nicht hinein': ['{0} more {0|does|do} not fit', '{0} de plus ne {0|tient|tiennent} pas', '另有 {0} 项放不下', 'ещё {0} не {0|помещается|помещаются|помещаются}'],
   'passt nicht mehr hinein': ['no longer fits', 'ne tient plus', '已放不下', 'уже не помещается'],
   'bleibt weg, sieht nach Zugangsdaten aus': ['left out, looks like credentials', 'écarté, ressemble à des identifiants', '已省略，疑似凭据', 'не передаётся, похоже на учётные данные'],
+  'Ordner enthält auch andere Dateien': ['the folder also contains other files', 'le dossier contient aussi d’autres fichiers', '该文件夹中还有其他文件', 'в папке есть и другие файлы'],
+  'Bilder ausgelassen. In diesem Ordner liegen auch andere Dateien.': ['Pictures omitted. This folder also contains other files.', 'Images omises. Ce dossier contient aussi d’autres fichiers.', '已跳过图片。此文件夹中还有其他文件。', 'Снимки пропущены. В этой папке есть и другие файлы.'],
   'noch nicht auf diesem Gerät geladen': ['not loaded on this device yet', 'pas encore chargé sur cet appareil', '尚未加载到此设备', 'ещё не загружено на это устройство'],
   '{0} noch nicht auf diesem Gerät geladen': ['{0} not loaded on this device yet', '{0} pas encore chargés sur cet appareil', '{0} 个尚未加载到此设备', 'ещё не загружено на это устройство: {0}'],
   'abgewählt': ['deselected', 'désélectionné', '已取消选择', 'не выбрано'],
@@ -151,6 +153,7 @@ export const startPreviewText = {
     return listed(language, items);
   },
   left: (language: LanguagePreference, { id, reason, count }: Pick<StartPackageReceipt['left'][number], 'reason' | 'count'> & { id?: StartPartId }) =>
+    reason === 'folder' ? startPhrases.text(language, 'Ordner enthält auch andere Dateien') :
     id === 'blocks' && reason === 'absent' ? startPhrases.text(language, 'lesen nur Codex und Claude Code') : count ? startPhrases.text(language, reason === 'absent' ? '{0} noch nicht auf diesem Gerät geladen' : '{0} {0|weiterer passt|weitere passen} nicht hinein', count)
       : startPhrases.text(language, reason === 'size' ? 'passt nicht mehr hinein' : reason === 'absent' ? 'noch nicht auf diesem Gerät geladen' : reason === 'sensitive' ? 'bleibt weg, sieht nach Zugangsdaten aus' : 'abgewählt'),
   given: (language: LanguagePreference) => startPhrases.text(language, 'Mitgegeben'),

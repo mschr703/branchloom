@@ -162,6 +162,7 @@ function rows(store: StudioStore, where: string, value: string, limit: number): 
       CASE WHEN lines.mixed = 0 AND lines.uncounted = 0 THEN lines.added END AS added, lines.removed
     FROM sessions s JOIN agents a ON a.id = s.agent_id LEFT JOIN session_run_evidence launch ON launch.session_id = s.id
     LEFT JOIN run_handoffs handoff ON handoff.session_id = s.id LEFT JOIN session_run_git_result git ON git.session_id = s.id
+      AND (launch.session_id IS NULL OR launch.git_dirty IS NOT NULL)
     LEFT JOIN session_run_git_lines lines ON lines.session_id = s.id
     WHERE ${where} AND (handoff.session_id IS NOT NULL OR git.file_count > 0 OR git.git_head <> launch.git_head)
       AND NOT EXISTS (SELECT 1 FROM session_start_packages start, json_each(start.parts_json) part

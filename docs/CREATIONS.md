@@ -25,7 +25,7 @@ Fehlt dem Agenten etwas, an das niemand gedacht hat, trägt er es selbst ein. Da
 3. Klicke einen Vorschlag an. Willst du etwas anders haben, schreib es in dasselbe Feld, zum Beispiel „dickerer Rand“, und klicke auf **Nachbessern**. Frühere Vorschläge findest du mit den Pfeilen wieder. Branchloom merkt sich die letzten 20 Runden.
 4. **In die Sammlung** behält das Icon. Mit dem Pfeil daneben speicherst du es als PNG.
 
-Kommt keine brauchbare Zeichnung zurück oder brichst du ab, stehen deine Worte wieder im Feld.
+Kommt keine brauchbare Zeichnung zurück oder brichst du ab, stehen deine Worte wieder im Feld. Das gilt auch, wenn du solange woanders warst oder Branchloom geschlossen wurde, bevor der Agent fertig war. Dann steht dort auch, woran es lag.
 
 Der Agent bekommt deine Worte, den Projektnamen, den [Stil fürs Projekt](PROJECT_STYLE.md), freigegebene Designregeln und die zwei neuesten Icons der Sammlung, damit alles zusammenpasst. Beim Nachbessern kommen das Icon und ein Bild davon dazu. Er arbeitet ohne Werkzeuge und außerhalb des Projektordners. Er soll keine fremden Icons, Logos oder Figuren nachzeichnen. Das ist eine Anweisung an den Agenten, kein Filter. Prüfe das Ergebnis.
 
@@ -99,7 +99,48 @@ Neben den Vorschlägen steht, was im Projekt noch fehlt, und darunter die Sammlu
 
 Eine Datei darf bis zu 25 MB groß sein. Branchloom legt eine eigene Kopie an, deine Datei bleibt, wo sie ist.
 
-Ein Klick öffnet einen Eintrag. Dort änderst du den Namen, hängst ihn an Karten, speicherst ihn oder entfernst ihn. Icons, Bilder und gebaute Modelle kannst du nachbessern, Icons als PNG oder SVG speichern, Modelle als GLB oder RBXMX. Gebaute Modelle und eigene GLB-Dateien kannst du dort auch drehen. Bis zu 200 Stück passen hinein. Entfernst du etwas, verschwindet es auch von den Karten. Dateien, die ein Agent schon ins Projekt kopiert hat, bleiben dort.
+Ein Klick öffnet einen Eintrag. Dort änderst du den Namen, hängst ihn an Karten, speicherst ihn oder entfernst ihn. Icons, Bilder und gebaute Modelle kannst du nachbessern, Icons als PNG oder SVG speichern, Modelle als GLB oder RBXMX. Bis zu 200 Stück passen hinein. Entfernst du etwas, verschwindet es auch von den Karten. Was davon schon im Projekt liegt, bleibt dort.
+
+Im geöffneten Eintrag kannst du genauer hinsehen:
+
+- **Icons und Bilder** vergrößerst du bis auf das Achtfache und siehst sie auf hellem, dunklem und kariertem Grund.
+- **Eigene Sounds** haben eine Zeitleiste. Du siehst, wie lang sie sind, und springst an jede Stelle.
+- **Gebaute Modelle und eigene GLB-Dateien** kannst du drehen.
+
+Eine Website prüfst du nicht hier, sondern im Design-Tab unter **Laufende App prüfen**. Dort zeigt [Drei Größen prüfen](DESIGN_INSPECTION.md) dieselbe Seite für Desktop, Tablet und Handy.
+
+## Mehrere Fassungen
+
+In der Sammlung steht immer die neueste Fassung. Die früheren findest du im geöffneten Eintrag unter **Fassungen**. Du kannst sie weiter ansehen, speichern und ins Projekt übernehmen.
+
+Eine neue Fassung entsteht auf drei Wegen:
+
+- **Nachbessern** lässt den Agenten daran weiterarbeiten. Gefällt dir das Ergebnis, klicke auf **Neue Fassung speichern**.
+- **Eigene Datei als neue Fassung** nimmt eine Datei, die du in einem anderen Programm geändert hast. Sie muss von derselben Art sein.
+- **Als neue Fassung übernehmen** macht aus einer Datei, die jemand direkt im Projekt geändert hat, die nächste Fassung.
+
+Ein Name, den du vergeben hast, bleibt dabei. Hängt die bisherige Fassung an einer Karte, bleibt sie dort und steht so lange neben der neuen, bis du die Karte umhängst. Deine übrigen Entwürfe ändern sich nicht.
+
+Hat inzwischen jemand anderes eine neuere Fassung gespeichert, sagt Branchloom das zuerst. Sieh sie dir an und klicke dann noch einmal. Entfernst du den Eintrag aus der Sammlung, gehen auch seine früheren Fassungen.
+
+## Ins Projekt übernehmen
+
+Eine Fassung kommt erst in deinen Projektordner, wenn du es sagst. Vorher zeigt Branchloom, was sich dort ändert.
+
+1. Öffne den Eintrag und klicke auf **Ins Projekt übernehmen**.
+2. Branchloom schlägt einen Ort vor: dort, wo schon eine frühere Fassung liegt, wo der Agent einer Karte einen Platzhalter genannt hat oder wo das Projekt ähnliche Dateien hat. Ordner und Dateiname kannst du ändern, bei Icons und gebauten Modellen auch das Dateiformat.
+3. Lies, was passiert. Eine neue Datei kommt dazu. Eine frühere Fassung, die niemand angefasst hat, wird aktualisiert. Liegt dort etwas anderes oder wurde die Datei im Projekt geändert, siehst du ihre Größe und ihr Datum, bei Bildern beide nebeneinander. Ersetzt wird sie nur mit **Ersetzen** und einer weiteren Bestätigung.
+4. **In Git speichern** ist vorausgewählt und macht einen Commit mit genau dieser einen Datei auf dem Branch, der im Projektordner offen ist. Was du sonst geändert oder vorgemerkt hast, bleibt, wie es ist. Git-Hooks laufen dabei nicht. Agenten arbeiten mit dem Stand in Git. Ohne den Commit bekommen sie die Datei also nicht, und die nächste Karte eines Ablaufs startet erst, wenn du sie dort gespeichert hast. Ist das [automatische Hochladen](GIT_DEFAULTS.md#übernommenes-automatisch-hochladen) an, geht der Commit wie eine übernommene Karte von selbst hoch.
+
+Die Datei liegt dann im Projekt, benutzt wird sie dort noch nicht. Häng die Fassung an eine Karte, dann baut der Agent sie ein.
+
+Im Eintrag steht danach, wo die Datei liegt und ob sie noch so ist, wie du sie übernommen hast. **Wieder entfernen** nimmt sie heraus. Lag dort vorher eine andere Datei, bekommst du sie mit **Ursprüngliche Datei zurückholen** wieder, auch wenn seitdem mehrere Fassungen an ihre Stelle getreten sind. Hat jemand die übernommene Datei geändert, nimmt Branchloom sie nicht zurück. Deine ursprüngliche Datei geht trotzdem nicht verloren: Mit **Ursprüngliche Datei speichern** legst du sie an einen Ort deiner Wahl.
+
+Hat Branchloom die Übernahme in Git gespeichert, nimmt es sie beim Entfernen oder Zurückholen auch dort mit einem weiteren Commit zurück. Das geht nicht, wenn sich dort seitdem etwas geändert hat oder deine ursprüngliche Datei noch nie in Git war. Dann bleibt die übernommene Fassung in Git, und Branchloom sagt es dir.
+
+Branchloom übernimmt nichts, wenn sich zwischen Vorschau und Klick im Projektordner etwas geändert hat, wenn dort gerade ein Agent arbeitet oder wenn das Projekt angehalten ist. Deine ursprüngliche Datei kannst du auch bei angehaltenem Projekt zurückholen. Es tauscht eine übernommene Datei auch nie von selbst gegen eine neuere Fassung aus. Ein in Roblox Studio geöffnetes Spiel wird dabei nicht verändert. Sounds von Roblox haben keine Datei und lassen sich deshalb nicht übernehmen.
+
+Welche Fassung wo liegt, merkt sich nur dieser Computer.
 
 ## Immer erst prüfen
 
@@ -109,15 +150,17 @@ Ist eine Art eingeschaltet, sagt der Startauftrag dem Agenten, dass er davon nic
 
 Für eine einzelne Aufgabe kannst du an der Karte unter **Material → Platzhalter für diese Karte** den Auftrag ändern. **Projekt** übernimmt auch spätere Änderungen der Projektregel. **Nur Platzhalter** reserviert die Arbeit für dich. **Agent entscheidet** überlässt die Auswahl dem Agenten im Rahmen seiner Rechte. Die Wahl gilt ab dem nächsten Start. Im Team kann nur der Owner sie ändern. Bei älteren Teamservern fehlt dieser Schalter. Die Freigabe von Material in der Sammlung bleibt in allen drei Fällen bestehen.
 
-Im Team stellt das nur der Owner ein. Er bestimmt auch, wer außer ihm **Passt** sagen darf. Nimmt jemand anderes etwas von dieser Art auf, steht es unter **Zu prüfen**, und an der Karte steht **Wartet auf „Passt“**. Ein Agent bekommt es erst nach dem **Passt**. Bis dahin gilt es als fehlend, und eine Karte, deren Agent darauf warten soll, startet nicht.
+Im Team stellt das nur der Owner ein. Er bestimmt auch, wer außer ihm **Passt** sagen darf. Nimmt jemand anderes etwas von dieser Art auf, steht es unter **Zu prüfen**, und an der Karte steht **Wartet auf „Passt“**. Ein Agent bekommt es erst nach dem **Passt**, und auch ins Projekt übernehmen lässt es sich erst dann. Bis dahin gilt es als fehlend, und eine Karte, deren Agent darauf warten soll, startet nicht.
 
-Wer **Passt** sagen darf, findet alles Wartende auch auf der Seite **Entscheidungen**, dort gleich mit **Passt** und **Noch nicht**. Auf dem Computer, auf dem das Teamprojekt liegt, zählt es an diesem Eintrag in der Seitenleiste mit. Zu **Noch nicht** kannst du einen Satz schreiben, was anders sein soll. Wer es gemacht hat, liest ihn im Design-Tab und an der Karte, und bei **Nachbessern** steht er schon im Feld. Was daraus entsteht, heißt dann **Neue Fassung abgeben**: Es tritt an die Stelle der zurückgegebenen Fassung, auch an ihren Karten, und wartet selbst wieder auf ein **Passt**. Die alte Fassung ist danach nicht mehr in der Sammlung. Statt nachzubessern könnt ihr sie auch entfernen, dann gilt wieder als fehlend, wofür sie an der Karte hing.
+Wer **Passt** sagen darf, findet alles Wartende auch auf der Seite **Entscheidungen**, dort gleich mit **Passt** und **Noch nicht**. Auf dem Computer, auf dem das Teamprojekt liegt, zählt es an diesem Eintrag in der Seitenleiste mit. Zu **Noch nicht** kannst du einen Satz schreiben, was anders sein soll. Wer es gemacht hat, liest ihn im Design-Tab und an der Karte, und bei **Nachbessern** steht er schon im Feld. Was daraus entsteht, heißt dann **Neue Fassung abgeben**: Es tritt an die Stelle der zurückgegebenen Fassung, auch an ihren Karten, und wartet selbst wieder auf ein **Passt**. Die alte steht danach unter **Fassungen**. Statt nachzubessern könnt ihr sie auch entfernen, dann gilt wieder als fehlend, wofür sie an der Karte hing.
+
+Wartet eine neue Fassung von etwas, das schon freigegeben ist, bleibt die freigegebene so lange daneben stehen. Mit dem **Passt** tritt die neue an ihre Stelle, außer an Karten. Dort hängst du sie selbst um.
 
 Was schon in der Sammlung liegt, wenn du eine Art einschaltest, muss niemand mehr prüfen. Schaltest du sie aus, wartet nichts mehr davon. Gezeichnete Icons und gebaute 3D-Modelle der anderen siehst du beim Prüfen so wie sie, das Modell kannst du drehen. Eigene Dateien und gemalte Bilder siehst du nur mit Name, Art und Größe, denn die Datei bleibt auf ihrem Computer.
 
 ## Was der Agent an der Karte bekommt
 
-Beim Start legt Branchloom alles, was an der Karte hängt, in einen eigenen Ordner außerhalb des Projekts. Gezeichnete Icons liegen dort als SVG und als PNG mit 512 × 512 Pixeln, gebaute Modelle als GLB und als RBXMX. Der Startauftrag nennt Namen und Pfade und bittet den Agenten, die Dateien ins Projekt zu kopieren und unverändert zu verwenden. Er nennt auch, welchen Platzhalter eine Datei ersetzt und was noch fehlt. Kann der Agent etwas nicht einbauen, zum Beispiel weil die Spiel-Engine zuerst einen Upload braucht, soll er am Ende sagen, was noch zu tun ist.
+Beim Start legt Branchloom alles, was an der Karte hängt, in einen eigenen Ordner außerhalb des Projekts. Gezeichnete Icons liegen dort als SVG und als PNG mit 512 × 512 Pixeln, gebaute Modelle als GLB und als RBXMX. Der Startauftrag nennt Namen und Pfade und bittet den Agenten, die Dateien ins Projekt zu kopieren und unverändert zu verwenden. Er nennt auch, welchen Platzhalter eine Datei ersetzt und was noch fehlt. Hast du in einem eigenen Projekt schon eine Fassung davon übernommen, steht der Ort dabei, damit der Agent keine zweite Datei anlegt. Kann der Agent etwas nicht einbauen, zum Beispiel weil die Spiel-Engine zuerst einen Upload braucht, soll er am Ende sagen, was noch zu tun ist.
 
 Der Teil **Material** lässt sich in der [Vorschau vor dem Start](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt) abwählen. Kommt etwas dazu, während der Agent schon arbeitet, bekommt er es erst beim nächsten Start.
 
@@ -126,5 +169,11 @@ Der Teil **Material** lässt sich in der [Vorschau vor dem Start](CARD_CONTEXT.m
 Die Sammlung und die Liste **Fehlt noch** gehören dem Projekt, alle Mitglieder sehen sie. Ändern kann sie, wer dort Agenten starten oder Karten verwalten darf. Umbenennen und aus der Sammlung entfernen können nur der Owner und wer es aufgenommen hat. Vorschläge bleiben auf dem Computer, auf dem sie entstanden sind. Jeder zeichnet, malt und baut mit seinem eigenen Agenten.
 
 Gezeichnete Icons und gebaute 3D-Modelle bekommt jeder. Gemalte Bilder und eigene Dateien bleiben auf dem Computer, auf dem sie entstanden sind oder ausgewählt wurden, das Team sieht nur Name, Art und Größe. Startet jemand anderes die Karte, arbeitet der Agent dort weiter mit dem Platzhalter. Hat diese Person dieselbe Datei auch, wählt sie sie an der Karte oder in der Sammlung aus. Branchloom vergleicht den Inhalt und nimmt keine andere.
+
+Antwortet der Teamserver beim Start einer Karte nicht, beginnt der Agent nicht. Sonst würde er ohne Material arbeiten, auf das er vielleicht warten soll.
+
+**Ins Projekt übernehmen** legt die Datei im Team nur in deinen eigenen Projektordner, ohne Commit. Ins gemeinsame Projekt bringt sie der Agent einer Karte. Ordner, die Branchloom selbst für die Agenten pflegt, sind dafür gesperrt. Liegt das Teamprojekt auf deinem Computer, geht es wie in einem eigenen Projekt, und das Team bekommt die Datei, sobald du den Stand hochlädst.
+
+Zurückholen und speichern kannst du deine ursprüngliche Datei auch, wenn der Teamserver nicht antwortet oder du in diesem Projekt nichts mehr ändern darfst.
 
 Ein älterer Teamserver kennt die Sammlung noch nicht. Dann kannst du trotzdem zeichnen, malen und bauen lassen und das Ergebnis als Datei speichern. Mitglieder mit einer älteren App können die Sammlung nicht mehr öffnen, sobald ein gebautes 3D-Modell oder ein Sound von Roblox darin liegt. Mitglieder mit einer älteren App sehen nicht, dass eine Karte warten soll oder etwas noch zu prüfen ist, und können sie trotzdem starten. Ziehst du ein Projekt in ein Cloud-Projekt um, kommt die Sammlung nicht mit. Speichere vorher, was du brauchst.

@@ -11,8 +11,9 @@ const folderText = {
   ru: { label: 'Существующая папка с кодом', placeholder: 'C:\\Проекты\\мой-проект', choose: 'Выбрать папку', choosing: 'Выбор…', failure: 'Не удалось выбрать папку' },
 };
 
-export function ProjectFolderField({ id, value, onChange, onSelected, onError }: {
+export function ProjectFolderField({ id, label, value, onChange, onSelected, onError }: {
   id: string;
+  label?: string;
   value: string;
   onChange: (path: string) => void;
   onSelected?: (path: string) => void;
@@ -43,7 +44,7 @@ export function ProjectFolderField({ id, value, onChange, onSelected, onError }:
   }
 
   return <div className="project-folder-field">
-    <label htmlFor={id}>{text.label}</label>
+    <label htmlFor={id}>{label ?? text.label}</label>
     <div className="project-folder-field-row">
       <input id={id} required value={value} onChange={(event) => onChange(event.target.value)} placeholder={text.placeholder} />
       <button className="secondary-button" type="button" disabled={choosing} onClick={() => void chooseFolder()}>{choosing ? text.choosing : text.choose}</button>

@@ -11,7 +11,7 @@ import { projectActivityText } from '../team-project-language';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { teamFailure } from '../team-failure';
-import { TeamJointProject, useJointDelivery, useJointProject } from './TeamJointProject';
+import { JointFileLabel, TeamJointProject, useJointDelivery, useJointProject } from './TeamJointProject';
 import { JointCheckSummaryView, type SetChecks } from './JointCheckSummaryView';
 import type { JointCheckStatus, SetJointCheckStatus } from '../../shared/team-joint-check-status';
 import { TeamJointChecks } from './TeamJointChecks';
@@ -692,7 +692,8 @@ function ResultView({ scope, board, result, open, disabled: blocked, publish, sh
       status={status} reported={!!sharedAt} changeStatus={changeStatus}
       disabled={disabled} onBusy={setChecking} invalidate={invalidate} />}
     <div className="joint-files">{result.files.map(file => <details key={file.path}>
-      <summary><ChevronDown size={15} aria-hidden="true" /><span>{file.path}</span><small>{cardNumber(file.cardId)} · {file.deleted ? t('Gelöscht') : size(t, file.bytes)}</small></summary>
+      <summary><ChevronDown size={15} aria-hidden="true" /><span>{file.path}</span>
+        <JointFileLabel detail={file.deleted ? t('Gelöscht') : size(t, file.bytes)} cardId={file.cardId} recipients={recipients} /></summary>
       <pre>{file.deleted ? t('Gelöscht') : file.excerpt || t('Leere Datei')}</pre>
       {file.truncated && <p>{t('Die vollständige Datei liegt im Vorschauordner.')}</p>}
     </details>)}</div>

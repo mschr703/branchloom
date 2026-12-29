@@ -8,6 +8,7 @@ import { taskPrompt } from '../../src/main/idea-task-plan';
 import { saveIdea } from '../../src/main/ideas';
 import { StudioStore } from '../../src/main/store';
 import { StarterPack } from '../../src/main/starter-pack';
+import { cardCriteria, updateCardCriterion } from '../../src/main/card-acceptance';
 import { ProjectPlanningService } from '../../src/main/project-planning-service';
 
 function setup() {
@@ -27,6 +28,45 @@ const plan: TaskPlan = {
   tasks: [{ key: 'seat', title: 'Build window seat', result: 'Sit at the window', test: 'Click the seat', priority: 'high',
     role: 'design', later: false, after: [] }],
 };
+
+it('keeps the approved test on each new local card, including a retry after a restart', async () => {
+  const f = setup(), { projectId } = f.scope;
+  const prepared = await f.service.handle({ ...f.scope, action: 'prepareTasks', ideaIds: [] });
+  const pack = () => new StarterPack({ store: f.db, remote: {} as never, boardChanged: () => undefined });
+  const cards = [
+    { key: 'drinks', title: 'Drink list', description: 'List the drinks', criterion: 'Show the price of water', after: [] },
+    { key: 'sum', title: 'Selection total', description: 'Show the sum', criterion: 'Two waters cost twice as much', after: ['drinks'] },
+  ];
+  const call = { action: 'create' as const, projectId, ordered: true, columnId: prepared.ideaColumns![0]!.id,
+    plan: { id: randomUUID(), confirmed: true as const, digest: prepared.digest }, cards };
+  const created = await pack().submit(call);
+  expect(created.cards).toHaveLength(2);
+  const [first, second] = created.cards.map(item => item.cardId!);
+  expect(cardCriteria(f.db, first!)).toEqual([expect.objectContaining({ text: cards[0]!.criterion, evidence: [] })]);
+  const [criterion] = cardCriteria(f.db, second!);
+  expect(criterion?.text).toBe(cards[1]!.criterion);
+  updateCardCriterion(f.db, { cardId: second!, criterionId: criterion!.id, text: 'Rounding is exact' });
+  f.reopen();
+  expect(await pack().submit(call)).toEqual(created);
+  expect(cardCriteria(f.db, second!)).toEqual([expect.objectContaining({ id: criterion!.id, text: 'Rounding is exact', evidence: [] })]);
+  expect(f.db.snapshot(projectId)).toMatchObject({ criteriaCounts: { [first!]: 1, [second!]: 1 }, sessions: [] });
+  expect(f.db.snapshot(projectId).cards).toHaveLength(2);
+});
+
+it('refuses the whole confirmed batch for a malformed test before leaving a receipt or a card', async () => {
+  const f = setup(), { projectId } = f.scope;
+  const prepared = await f.service.handle({ ...f.scope, action: 'prepareTasks', ideaIds: [] });
+  const pack = new StarterPack({ store: f.db, remote: {} as never, boardChanged: () => undefined });
+  const call = { action: 'create' as const, projectId, ordered: true, columnId: prepared.ideaColumns![0]!.id,
+    plan: { id: randomUUID(), confirmed: true as const, digest: prepared.digest }, cards: [
+      { key: 'one', title: 'First', description: 'Example', criterion: 'Open a menu', after: [] },
+      { key: 'two', title: 'Second', description: 'Example', criterion: '   ', after: ['one'] },
+    ] };
+  expect(await pack.submit(call)).toEqual({ cards: [], notApplied: true });
+  expect(f.db.snapshot(projectId).cards).toEqual([]);
+  expect(await pack.taskTransfer({ action: 'read', projectId })).toBeNull();
+  expect((await pack.submit({ ...call, cards: [call.cards[0]!] })).cards).toHaveLength(1);
+});
 
 it('validates stage metadata and leaves mid-brief requirements intact in every planning mode', () => {
   const text = 'a '.repeat(7900) + 'middle: a red bridge' + ' b'.repeat(7900);

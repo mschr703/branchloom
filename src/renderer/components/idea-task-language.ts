@@ -77,6 +77,8 @@ const labels = {
   revise: line('Entwurf ändern', 'Revise draft', 'Modifier le brouillon', '修改草稿', 'Изменить черновик'),
   change: line('Änderung oder Antwort', 'Change or reply', 'Modification ou réponse', '更改或回复', 'Правка или ответ'),
   confirm: line('Ins Kanban übernehmen', 'Add to Kanban', 'Ajouter au Kanban', '添加到看板', 'Добавить на канбан'),
+  localCriteria: line('Der kurze Test wird auf jeder Karte als Abnahmekriterium gespeichert.', 'Each card saves its quick test as an acceptance criterion.',
+    'Le test rapide de chaque carte est enregistré comme critère d’acceptation.', '每张卡片的简短测试将保存为验收标准。', 'Краткая проверка сохранится как критерий приёмки на каждой карточке.'),
   approve: line('Ausgewählte Aufgaben mit ihren Abhängigkeiten als neue Karten anlegen?', 'Create new cards for the selected tasks with their dependencies?',
     'Créer des cartes pour les tâches retenues avec leurs dépendances ?', '为选定任务及其依赖项创建新卡片？', 'Создать карточки для выбранных задач со связями?'),
   done: line('Karten angelegt', 'Cards created', 'Cartes créées', '已创建卡片', 'Карточки созданы'),

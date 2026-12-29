@@ -63,10 +63,13 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
   const { preview } = known;
   const approved = start && known.asked === asked && preview.parts.some(part => part.version) ? { ...start, expectedRules: ruleVersions(preview.parts) } : start;
   const incomplete = preview.left.some(part => part.id === 'rules' || part.id === 'design' || part.id === 'repository');
+  // Explain this omission even with the details closed. A checkbox cannot grant access to the folder.
+  const left = preview.left.filter(part => part.id !== 'pictures' || part.reason !== 'folder');
+  const picturesSkipped = left.length !== preview.left.length;
   const amount = (count: number) => count.toLocaleString(languageLocale(t.language));
   // A part that stays behind keeps its place, so it can be taken along again.
   const rows: StartPartInfo[] = startPartIds.flatMap((id) => preview.parts.find((part) => part.id === id)
-    ?? (preview.left.some((part) => part.id === id) ? { id, characters: 0 } : []));
+    ?? (left.some((part) => part.id === id) ? { id, characters: 0 } : []));
   const accepted = preview.missingCode.filter((item) => item.accepted).map(({ title }) => t('„{0}“', title));
   const toggle = (id: OptionalStartPart, take: boolean) =>
     setChoice({ cardId: cardId!, leaveOut: take ? leaveOut.filter((item) => item !== id) : [...leaveOut, id] });
@@ -75,7 +78,7 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
       <summary><ChevronRight size={14} aria-hidden="true" /><span role="status">
         {t('Der Agent bekommt: {0} · {1} Zeichen', startPreviewText.short(t.language, preview.parts), amount(preview.characters))}</span></summary>
       <ul>{rows.map((part) => {
-        const away = preview.left.find((item) => item.id === part.id);
+        const away = left.find((item) => item.id === part.id);
         const name = startPreviewText.row(t.language, part);
         return <li key={part.id}>
           {isOptional(part.id) && (away?.reason ?? 'chosen') !== 'sensitive'
@@ -88,6 +91,7 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
       <strong id="card-start-text">{t('Genauer Text')}</strong>
       <pre tabIndex={0} role="region" aria-labelledby="card-start-text">{preview.text}</pre>
     </details>
+    {picturesSkipped && <p className="field-help" role="status">{t('Bilder ausgelassen. In diesem Ordner liegen auch andere Dateien.')}</p>}
     {accepted.length > 0 && <p className="field-help">{t('Der Code von {0} fehlt weiterhin. Du hast den Start ohne ihn bestätigt.', new Intl.ListFormat(languageLocale(t.language)).format(accepted))}</p>}
     {!source && !preview.parts.some((part) => part.id === 'criteria') && <p className="field-help">{t(preview.settles ? 'Auf der Karte steht noch nicht, wann sie fertig ist. Der Agent nimmt sich selbst Punkte vor und zeigt sie dir am Ende.' : 'Die Karte hat noch keine Abnahmekriterien. Damit weiß der Agent genauer, wann er fertig ist.')}</p>}
     {preview.parts.some((part) => part.id === 'report') && <p className="field-help">{t('Am Ende schreibt der Agent eine kurze Übergabe für den Teamserver. Lesen können sie Mitglieder, die hier Agenten starten dürfen.')}</p>}
