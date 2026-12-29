@@ -247,7 +247,7 @@ export function checkPlanInputs(store: StudioStore, flow: Workflow, isolated: bo
   const project = store.project(flow.projectId).path;
   if (recorded.size && git(project, 'rev-list', '--max-count=1', ...recorded, '^HEAD', '--'))
     throw Error('Der gesicherte Abschluss einer Vorgängerkarte fehlt im Projekt. Prüfe den übernommenen Stand.');
-  if (!isolated && (fromWorktree || recorded.size) && flow.steps[flow.currentStep]?.agentId)
+  if (!isolated && (fromWorktree || recorded.size) && (reviewWorkflowId !== flow.id || flow.steps[flow.currentStep]?.agentId))
     requireCleanDestination(store, flow, cardId, project, false);
   const enteringTree = flow.currentStep > 0 && !flow.steps[flow.currentStep - 1]!.useWorktree;
   if (isolated && (parents.size || enteringTree)) {

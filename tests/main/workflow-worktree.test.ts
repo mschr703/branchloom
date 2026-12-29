@@ -381,12 +381,13 @@ describe('optional card worktree in workflow steps', () => {
     } finally { runner.dispose(); store.close(); }
   }, 35_000);
 
-  it.each(['board', 'plan after', 'extra board link on a plan task', 'plan from project', 'plan into project'] as const)(
+  it.each(['board', 'plan after', 'extra board link on a plan task', 'plan from project', 'plan into project', 'direct at manual step'] as const)(
     'waits for the recorded predecessor commit before launching a dependent card (%s)', async mode => {
       const { store, repository, project, card, column, agent } = fixture();
       try {
         const projectId = project.id;
-        const sharedFirst = mode === 'plan from project', sharedNext = mode === 'plan into project';
+        const manual = mode === 'direct at manual step';
+        const sharedFirst = mode === 'plan from project', sharedNext = mode === 'plan into project' || manual;
         const planLink = mode === 'plan after' || sharedFirst || sharedNext;
         const next = store.createCard({ projectId, columnId: card.columnId, title: 'Filter the menu' });
         const writer = store.saveAgent({ ...agent, role: 'coding', args: ['{prompt}'] });
@@ -397,7 +398,8 @@ describe('optional card worktree in workflow steps', () => {
             steps: [{ id: 'execute', columnId: column.id, agentId: writer.id, useWorktree: true, requireApproval: false }] });
         } else {
           const tasks = [card, next].map((item, i) => ({ id: i ? 'filter' : 'prices', title: item.title, description: '',
-            steps: [{ ...step, useWorktree: i ? !sharedNext : !sharedFirst }], after: i && planLink ? ['prices'] : [] }));
+            steps: i && manual ? [{ columnId: column.id, role: null, requireApproval: false, instruction: 'Check the menu' }]
+              : [{ ...step, useWorktree: i ? !sharedNext : !sharedFirst }], after: i && planLink ? ['prices'] : [] }));
           const plan = saveWorkflowPlan(store, { projectId, plan: { name: 'Menu', tasks }, previous: null });
           applyWorkflowPlan(store, { ...plan, requestId: 'menu', bindings: [{ taskId: 'prices', card }, { taskId: 'filter', card: next }] });
         }
@@ -448,6 +450,17 @@ describe('optional card worktree in workflow steps', () => {
           git(tree.path, ['branch', '-m', 'saved-prices']);
           git(tree.path, ['checkout', '-q', '-b', tree.branch, 'HEAD^']);
           expect(readFileSync(join(tree.path, 'tracked.txt'), 'utf8').trim()).toBe('original');
+        }
+        if (manual) {
+          const later = store.snapshot(projectId).workflows.find(workflow => workflow.cardIds[0] === next.id)!;
+          // The person can still inspect the card, but an independent direct start must wait.
+          expect(() => checkPlanCardInputs(store, next.id, false, later.id)).not.toThrow();
+          const direct = () => reserveCardSession(store, { cardId: next.id, agentId: writer.id });
+          expect(direct).toThrow('Zielordner');
+          expect(store.latestSession(next.id)).toBeNull();
+          git(repository, ['restore', '--', 'tracked.txt']);
+          expect(direct().cardId).toBe(next.id);
+          return;
         }
         expect(start(next.id).state).toBe('paused');
         expect(launched).toEqual([card.id]);
