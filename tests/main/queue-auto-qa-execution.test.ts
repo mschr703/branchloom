@@ -170,6 +170,11 @@ describe('automatic queue browser QA execution', () => {
       expect(runner.card(card.id)?.state).toBe('stopped');
       expect(queueAutoQaSuperseded(store, project.id, card.id)).toBe(true);
       expect(queueAutoQaCurrent(store, project.id, workflow.id, card.id)).toBe(false);
+      // The queue takes the card again only after a person has checked the page once more without a finding.
+      browser.failures = false;
+      const again = 'http://127.0.0.1:5173/again';
+      browser.held.set(again, Promise.resolve());
+      expect(await runCardQa(store, { cardId: card.id, url: again, viewport: 'desktop' })).toMatchObject({ status: 'passed' });
       // A pause ends the wait and the preview. The page is not called any more.
       const paused = await startWaiting(), called = browser.urls.length;
       store.saveProjectQueue({ projectId: project.id, state: 'paused', templateWorkflowId: workflow.id,
