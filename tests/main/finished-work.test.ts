@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { recordUnstartedSession } from '../../src/main/local-launch-observations';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -207,6 +207,19 @@ describe('what a card really changed', () => {
     expect(separate).toMatchObject({ base: merged.head, mixed: false, earlier: true });
     expect(short(separate)).toEqual([['next.css', 'added', 3, 0]]);
   }, 90_000);
+
+  it.each(['moved', 'moved with git mv'] as const)('is the same work after saving a file that was %s', async how => {
+    git(repo, 'config', 'commit.gpgSign', 'false');
+    const { path } = ensureCardWorktree(store, cardId);
+    await run(cardId, path, () => how === 'moved' ? renameSync(join(path, 'moved.tsx'), join(path, 'shop.tsx'))
+      : git(path, 'mv', 'moved.tsx', 'shop.tsx'), 'card-worktree');
+    const before = await read();
+    expect(saveCardWork(store, { cardId }).saved).toBe(true);
+    const saved = await read();
+    expect(saved).toMatchObject({ open: false, fingerprint: before.fingerprint });
+    put(path, 'shop.tsx', lines(30, 'another long line'));
+    expect((await read()).fingerprint).not.toBe(before.fingerprint);
+  }, 60_000);
 
   it('keeps the work of an earlier card out', async () => {
     await run(otherId, repo, () => { put(repo, 'other.css', lines(40)); commit(repo); });

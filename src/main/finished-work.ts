@@ -156,9 +156,10 @@ async function changeOf(read: Git, { cardId, scope, root, prefix, base, now, end
   const options = ['--no-ext-diff', '--no-textconv', '--find-renames', '-z'];
   const [numstat, names, touched, unknown, saved] = await Promise.all([
     read(root, 'diff', '--numstat', ...options, ...compared, '--'), read(root, 'diff', '--name-status', ...options, ...compared, '--'),
-    end ? '' : read(root, 'diff', '--name-only', '--no-ext-diff', '-z', 'HEAD', '--'),
+    // Git sees a move only once it is saved. Both places count before and after that.
+    end ? '' : read(root, 'diff', '--name-only', '--no-renames', '--no-ext-diff', '-z', 'HEAD', '--'),
     end ? '' : read(root, 'ls-files', '--others', '--exclude-standard', '-z', '--'),
-    unsaved === head ? '' : read(root, 'diff', '--name-only', '--no-ext-diff', '-z', unsaved, ...(end ? [end] : []), '--'),
+    unsaved === head ? '' : read(root, 'diff', '--name-only', '--no-renames', '--no-ext-diff', '-z', unsaved, ...(end ? [end] : []), '--'),
   ]);
   const counted = readNumstat(numstat);
   if (!counted) return { missing: 'unreadable' };

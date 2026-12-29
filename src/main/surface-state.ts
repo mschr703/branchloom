@@ -18,9 +18,13 @@ function git(cwd: string, args: string[], input: string): Promise<string> {
 /**
  * Another value means that a changed design file looks different now. Saving the same content as a commit
  * or work on other code leaves it alone. Null means that it could not be read.
+ * Git sees a move only once it is saved, so the old place is a deleted file before and after that.
  */
 export async function surfaceState(work: FinishedWork, rules: SurfaceRules): Promise<string | null> {
-  const files = work.files.filter(file => surfaceKind(file.path, rules) && !file.gitPath.includes('\n')).sort((a, b) => a.gitPath < b.gitPath ? -1 : 1);
+  const files = work.files.flatMap(file => {
+    const { path, gitPath, previousGitPath: from } = file, folder = gitPath.slice(0, -path.length);
+    return from ? [file, { path: from.startsWith(folder) ? from.slice(folder.length) : from, gitPath: from, status: 'deleted' as const }] : [file];
+  }).filter(file => surfaceKind(file.path, rules) && !file.gitPath.includes('\n')).sort((a, b) => a.gitPath < b.gitPath ? -1 : 1);
   const known = new Map<string, string>();
   const asked: string[] = [];
   try {
