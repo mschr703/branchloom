@@ -91,6 +91,7 @@ import { useAway } from './away';
 import { returnReportText } from './components/return-report-language';
 import type { SetupHintKind } from '../shared/setup-hints';
 import type { ProjectChatRun } from '../shared/project-chat';
+import type { OpenChat } from './components/ProjectChat';
 import { workCopy } from './components/work-chat-copy';
 import type { WorkTarget } from './components/WorkHub';
 import { useAgentFeed } from './use-agent-feed';
@@ -380,7 +381,10 @@ export function App() {
   const canLeaveProject = () => canLeaveCurrentView() &&
     (!agentDraft.current || window.confirm(workCopy(language)('leaveDraft'))) &&
     (!cloudPrivateWork || window.confirm(managerEntry[language].leave));
-  const reload = useWindowReload(() => !pendingTeamEntry.current && !taskDraftReturn && canLeaveProject());
+  // What waits for an answer or was typed to the manager stays with its project while another one is open.
+  const openChats = useRef(new Map<string, OpenChat>());
+  const reload = useWindowReload(() => !pendingTeamEntry.current && !taskDraftReturn &&
+    !projects.some(({ id }) => id !== projectId && openChats.current.get(id)?.unsent) && canLeaveProject());
   useLayoutEffect(() => privateChatWork || publicQuestionWork || teamDraftWork ? register.chat(() =>
     window.confirm(teamDraftWork ? questionLabel(language)('leaveChat')
       : publicQuestionWork ? questionLabel(language)('leave') : managerEntry[language].leave)) : undefined,
@@ -1699,7 +1703,7 @@ export function App() {
         {chatScope !== 'agents' && (chatVisible || view === 'chat') && <SetupHintNotice place="chat" setup={setup} language={language} shared={!!selectedWorkspace} onOpen={openSetup} />}
         <ViewBoundary place="chat" about={chatScope}>
         <div ref={selectionChat.setSlot} hidden={!selectionChat.active} />
-        {localSnapshot && snapshot && <div hidden={selectionChat.active || chatScope !== 'private'}><Suspense fallback={<div className="content-message" role="status">{text.loadingChat}</div>}><ProjectChat key={snapshot.project.id} onPlanApplied={refresh} followUp={followUp} followRun={followRun} onFollowUpUsed={() => { setFollowUp(undefined); setFollowRun(undefined); }} onBoardDiscussion={chatWindow.onBoardDiscussion} workspaceId={localLink?.workspaceId} onSharedDraft={nodeId => {
+        {localSnapshot && snapshot && <div hidden={selectionChat.active || chatScope !== 'private'}><Suspense fallback={<div className="content-message" role="status">{text.loadingChat}</div>}><ProjectChat key={snapshot.project.id} openChats={openChats.current} onPlanApplied={refresh} followUp={followUp} followRun={followRun} onFollowUpUsed={() => { setFollowUp(undefined); setFollowRun(undefined); }} onBoardDiscussion={chatWindow.onBoardDiscussion} workspaceId={localLink?.workspaceId} onSharedDraft={nodeId => {
           if (showWhiteboard(nodeId)) setChatDockOpen(false);
         }} focusCard={chatCard?.cardId ? { cardId: chatCard.cardId, token: chatCard.token } : null} snapshot={snapshot} active={!selectionChat.active && chatScope === 'private' && (chatDockOpen || view === 'chat')}
         onOpenAgents={() => { if (setView('agents')) setChatDockOpen(false); }}

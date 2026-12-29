@@ -73,6 +73,8 @@ interface Props {
   onFollowUpUsed?: () => void;
   active?: boolean;
   focusCard?: { cardId: string; token: number } | null;
+  /** Where the chats of other projects wait until the person comes back. */
+  openChats?: Map<string, OpenChat>;
 }
 
 interface ConversationTurn extends DraftTurn, ProjectChatFinding { sources?: ChatSource[]; indexedAt?: string | null; restored?: boolean; recipientKey?: string; rules?: string[]; decisions?: string[] }
@@ -82,7 +84,19 @@ interface ChatIdeaDraft { answer: IdeaReply; title: string; body: string;
 interface OpenGoal { goalId?: string; proposal: GoalProposal; unsaved?: true }
 interface Proposal { draft: ProjectChatSuggestion; reply: ProjectChatReply; request: string }
 type Outgoing = { text: string; sentAt: string; recipientKey?: string; run?: ProjectChatRun; about?: string; idea?: true;
-  request?: ProjectChatInput; failure?: ChatProblem; restored?: true };
+  request?: ProjectChatInput; failure?: ChatProblem; restored?: true; /** Only while it is on its way. */ coming?: Promise<Arrival> };
+/** What became of a question. It never rejects, because nobody may be here to see it. */
+type Arrival = { sent: Outgoing; problem: ChatProblem } | { sent: Outgoing; reason: unknown; agent?: string } | { idea: ChatIdeaDraft }
+  | { turns: ConversationTurn[]; answer: ProjectChatReply; request: string; goal?: OpenGoal; stored?: Promise<{ id: string }> };
+/** What is open in the chat of a project and in no saved conversation yet. */
+export interface OpenChat {
+  turns: ConversationTurn[]; threadId: string | null; message: string; runScope?: ProjectChatRun; draftKey?: string; outgoing?: Outgoing;
+  draft: ProjectChatSuggestion | null; draftReply: ProjectChatReply | null; draftEdited: boolean; saved: boolean;
+  pendingSuggestion: Proposal | null; origin: { number: number; request: string };
+  ideaDraft: ChatIdeaDraft | null; savedIdeaId: string | null; goalDraft: OpenGoal | null;
+  /** The person wrote it or still waits for it, so a new window must not take it away. */
+  unsent: boolean;
+}
 
 /** Planning and prompts share one owner check. A return to a previous thread needs a fresh result. */
 function useChatPlanningScope(projectId: string, link: ProjectSnapshot['team'], threadId: string | null, wanted: boolean): PlanningScope | null | undefined {
@@ -123,7 +137,7 @@ function basisNote(turn: ConversationTurn, t: typeof projectChatText[keyof typeo
   return turn.basis === 'general' ? t.generalBasis : turn.unproven && turn.basis !== 'missing' ? t.unprovenBasis : '';
 }
 
-export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraft, focusCard, onOpenCard, onOpenSession, onOpenIdea, onOpenNote, onSaveTask, onSaveCanvas, onShowSketch, onQueueCommand, onOpenAgents, onBoardDiscussion, followUp, followRun, onFollowUpUsed, active = true }: Props) {
+export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraft, focusCard, onOpenCard, onOpenSession, onOpenIdea, onOpenNote, onSaveTask, onSaveCanvas, onShowSketch, onQueueCommand, onOpenAgents, onBoardDiscussion, followUp, followRun, onFollowUpUsed, active = true, openChats }: Props) {
   const language = useUiLanguage();
   const t = projectChatText[language];
   const onTeam = teamSketchText.useText();
@@ -226,8 +240,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const canDiscuss = mayAnswer && !checkRecipient;
   useLayoutEffect(() => { approveHistory(undefined); }, [projectId, threadId, turns.length, recipient?.key]);
 
-  function chatError(reason: unknown): ChatProblem {
-    if (!String(reason).includes(recipientChanged)) return { reason, agent: recipient?.name ?? agentLabels(language)('agent') };
+  function chatError(reason: unknown, agent = recipient?.name): ChatProblem {
+    if (!String(reason).includes(recipientChanged)) return { reason, agent: agent ?? agentLabels(language)('agent') };
     setAgentReady(false); setRecipient(null); reloadRecipient(value => value + 1);
     return { own: 'changedRecipient' };
   }
@@ -252,33 +266,44 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     catch (reason) { canvasProblem = shownFailure(language, reason); }
   }
 
+  const openNow = useRef<OpenChat>(undefined);
+  useLayoutEffect(() => {
+    // While a proposal is being saved, nobody knows yet whether it is still open.
+    const settled = !busy || outgoing?.coming;
+    openNow.current = settled && (unsent || goalDraft?.unsaved || (draft && !saved) || pendingSuggestion)
+      ? { turns, threadId, message, runScope, draftKey, outgoing, draft, draftReply, draftEdited, saved, pendingSuggestion, origin,
+        ideaDraft, savedIdeaId, goalDraft, unsent: Boolean(unsent || goalDraft?.unsaved) } : undefined;
+  });
   useLayoutEffect(() => {
     projectEpoch.current++;
-    const epoch = projectEpoch.current;
-    sending.current = false; setOutgoing(undefined);
+    const epoch = projectEpoch.current, back = openChats?.get(projectId), coming = back?.outgoing?.coming;
+    openChats?.delete(projectId); openNow.current = back;
+    sending.current = !!coming; setOutgoing(back?.outgoing);
     savingCanvas.current = null;
     setReviewScope(null);
     savingIdea.current = null;
-    setQueueOnly(false); setUsedFocus(null); setTurns([]); setMessage(''); setReply(null); setDraft(null); setDraftReply(null);
-    setDraftEdited(false); setPendingSuggestion(null); setProblem(undefined); setSaved(false); setBusy(false);
-    setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
-    setThreadId(null); setThreads([]); setConfirmDelete(false); setPendingNavigation(null); setHistoryNote('');
-    setWatchOpen(undefined); setWatchDraft(undefined); setGoalDraft(null); setGoalsOpen(false); setGoalNote('');
+    setQueueOnly(false); setUsedFocus(null); setTurns(back?.turns ?? []); setMessage(back?.message ?? ''); setReply(null); setDraft(back?.draft ?? null); setDraftReply(back?.draftReply ?? null);
+    setDraftEdited(back?.draftEdited ?? false); setPendingSuggestion(back?.pendingSuggestion ?? null); setProblem(undefined); setSaved(back?.saved ?? false); setBusy(!!coming);
+    setIdeaDraft(back?.ideaDraft ?? null); setSavedIdeaId(back?.savedIdeaId ?? null); setPlacementSaveNotice('');
+    setThreadId(back?.threadId ?? null); setThreads([]); setConfirmDelete(false); setPendingNavigation(null); setHistoryNote('');
+    setWatchOpen(undefined); setWatchDraft(undefined); setGoalDraft(back?.goalDraft ?? null); setGoalsOpen(false); setGoalNote('');
+    if (back) { setRunScope(back.runScope); bindDraft(back.draftKey); setOrigin(back.origin); }
     if (historyAvailable) {
-      setBusy(true);
+      if (!back) setBusy(true);
       void (async () => {
         try {
           const available = await window.studio.listProjectChatThreads(projectId);
-          const latest = available[0] ? await window.studio.getProjectChatThread({ projectId, id: available[0].id }) : null;
+          const latest = !back && available[0] ? await window.studio.getProjectChatThread({ projectId, id: available[0].id }) : null;
           if (epoch !== projectEpoch.current) return;
           setThreads(available);
           if (latest) { setThreadId(latest.id); setTurns(latest.turns.map((turn) => ({ ...turn, restored: true }))); setHistoryNote(t.savedHistory); }
         } catch (reason) {
           if (epoch === projectEpoch.current) setProblem({ reason });
-        } finally { if (epoch === projectEpoch.current) setBusy(false); }
+        } finally { if (!back && epoch === projectEpoch.current) setBusy(false); }
       })();
     }
-    return () => { projectEpoch.current++; };
+    if (coming) void receive(coming, back);
+    return () => { projectEpoch.current++; if (openNow.current) openChats?.set(projectId, openNow.current); };
   }, [projectId]);
   const keepPlace = useChatPosition(transcript, '.project-chat-turn, .project-chat-idea-draft, .project-chat-follow-up, .project-chat-draft');
   useEffect(() => {
@@ -413,17 +438,12 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     const next: ConversationTurn[] = [...(run ? [] : turns.slice(-10)), { role: 'user', text: question }];
     while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.splice(0, 2);
     const epoch = projectEpoch.current;
-    beginSend(sent, retry);
-    try {
+    await send(sent, async () => { try {
       const receiver = agentReady ? recipient : await offer!.take();
-      if (epoch !== projectEpoch.current) return;
       sent = { ...sent, recipientKey: receiver?.key };
       // An earlier part of this conversation may have gone to somebody else. Then the person decides first.
-      if (!agentReady && latest && (historyKey ?? latest.recipientKey) !== receiver?.key) {
-        failedSend(sent, { own: 'changedRecipient' }); return;
-      }
+      if (!agentReady && latest && (historyKey ?? latest.recipientKey) !== receiver?.key) return { sent, problem: { own: 'changedRecipient' } };
       const open = run || retry?.request ? null : goalDraft?.unsaved ? await saveGoalDraft(goalDraft) : goalDraft, goalId = about ?? open?.goalId;
-      if (epoch !== projectEpoch.current) return;
       // The next draft may already refer to a different card. A retry sends exactly the reviewed request.
       const request: ProjectChatInput = retry?.request ?? { projectId, language, ...(run && { run }), ...(goalId && { goalId }),
         ...(receiver && { recipientKey: receiver.key }),
@@ -435,43 +455,68 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         turns: next.map(({ role, text, basis }) => ({ role, text, ...(basis && { basis }) })) };
       sent = { ...sent, request };
       const answer = await window.studio.discussProject(request);
-      if (epoch !== projectEpoch.current) return;
       const completed: ConversationTurn[] = [...turns, { role: 'user', text: question, sentAt: sent.sentAt },
         { role: 'assistant', text: answer.answer, sentAt: new Date().toISOString(), sources: answer.sources, indexedAt: answer.index.indexedAt,
           ...(answer.basis && { basis: answer.basis }), ...(answer.unproven && { unproven: true }), ...(answer.overview && { overview: answer.overview }), ...(answer.organize && { organize: answer.organize }),
           ...(answer.organizeFrom && { organizeFrom: answer.organizeFrom }), ...(answer.organizeIds && { organizeIds: answer.organizeIds }),
           ...(answer.rules?.length && { rules: answer.rules.map(({ id }) => id) }), ...(answer.decisions?.length && { decisions: answer.decisions.map(({ id }) => id) }),
           ...(receiver && { recipientKey: receiver.key }) }];
-      setOutgoing(undefined); setTurns(completed);
+      const stored = historyAvailable ? (async () => window.studio.saveProjectChatThread({ projectId, id: threadId, turns: completed }))() : undefined;
+      stored?.catch(() => undefined);
+      const proposed = answer.suggestion?.goal;
+      let goal: OpenGoal | undefined = proposed && { ...proposed, unsaved: true };
+      // Whoever is in another project sees the draft of a goal later. It is still there after a restart, too.
+      if (proposed && epoch !== projectEpoch.current) try {
+        goal = { goalId: (await goals.run({ action: 'propose', ...proposed })).goalId, proposal: proposed.proposal };
+      } catch { /* It is saved on the way back. */ }
+      return { turns: completed, answer, request: question, goal, stored };
+    } catch (reason) { return { sent, reason, agent: recipient?.name }; } }, retry);
+  }
+
+  /** The question goes on when another project is opened meanwhile. Only what it brings waits until the person is back. */
+  async function send(sent: Outgoing, exchange: () => Promise<Arrival>, retry?: Outgoing) {
+    const coming = exchange();
+    beginSend({ ...sent, coming }, retry);
+    await receive(coming);
+  }
+
+  /** Shows what became of a question, in the chat of its own project only. */
+  async function receive(coming: Promise<Arrival>, open: Pick<OpenChat, 'draft' | 'draftEdited' | 'saved'> = { draft, draftEdited, saved }) {
+    const epoch = projectEpoch.current, came = await coming;
+    if (epoch !== projectEpoch.current) return;
+    try {
+      if ('idea' in came) {
+        setIdeaDraft(came.idea); setPlacementSaveNotice(''); setConfirmDelete(false); setSavedIdeaId(null); setOutgoing(undefined);
+        return;
+      }
+      if ('sent' in came) { failedSend(came.sent, 'problem' in came ? came.problem : chatError(came.reason, came.agent)); return; }
+      const { turns, answer, request, goal, stored } = came;
+      setOutgoing(undefined); setTurns(turns);
       setReply(answer);
-      if (answer.suggestion?.goal) {
-        const next: OpenGoal = { ...answer.suggestion.goal, unsaved: true };
-        showGoal(next); setGoalsOpen(false);
+      if (goal) {
+        showGoal(goal); setGoalsOpen(false);
         // Saved at once, so it is still there after a restart.
-        try { await saveGoalDraft(next); } catch (reason) { if (epoch === projectEpoch.current) setProblem({ reason }); }
+        try { await saveGoalDraft(goal); } catch (reason) { if (epoch === projectEpoch.current) setProblem({ reason }); }
       } else if (answer.suggestion) {
-        const proposal = { draft: answer.suggestion, reply: answer, request: question };
-        if (draft && draftEdited && !saved) setPendingSuggestion(proposal);
+        const proposal = { draft: answer.suggestion, reply: answer, request };
+        if (open.draft && open.draftEdited && !open.saved) setPendingSuggestion(proposal);
         else openProposal(proposal);
       }
-      if (epoch === projectEpoch.current && historyAvailable) {
-        try {
-          const stored = await window.studio.saveProjectChatThread({ projectId, id: threadId, turns: completed });
-          if (epoch !== projectEpoch.current) return;
-          setThreadId(stored.id);
-          const available = await window.studio.listProjectChatThreads(projectId);
-          if (epoch !== projectEpoch.current) return;
-          setThreads(available);
-          setHistoryNote(t.local);
-        } catch (reason) {
-          if (epoch === projectEpoch.current) {
-            setHistoryNote(t.temporary);
-            setProblem({ reason, during: 'history' });
-          }
+      if (stored) try {
+        const { id } = await stored;
+        if (epoch !== projectEpoch.current) return;
+        setThreadId(id);
+        const available = await window.studio.listProjectChatThreads(projectId);
+        if (epoch !== projectEpoch.current) return;
+        setThreads(available);
+        setHistoryNote(t.local);
+      } catch (reason) {
+        if (epoch === projectEpoch.current) {
+          setHistoryNote(t.temporary);
+          setProblem({ reason, during: 'history' });
         }
       }
-    } catch (reason) { if (epoch === projectEpoch.current) failedSend(sent, chatError(reason)); }
-    finally { if (epoch === projectEpoch.current) { sending.current = false; setBusy(false); } }
+    } finally { if (epoch === projectEpoch.current) { sending.current = false; setBusy(false); } }
   }
 
   async function saveTask() {
@@ -492,23 +537,16 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     if (ideaDraft && !savedIdeaId) { setProblem({ own: 'reviewFirst' }); return; }
     if (mentionsBoard(input)) onBoardDiscussion?.();
     const turns: DraftTurn[] = [{ role: 'user', text: input }];
-    const epoch = projectEpoch.current;
     const sent: Outgoing = { text: input, sentAt: new Date().toISOString(), recipientKey: recipient?.key, idea: true };
-    beginSend(sent, retry);
-    try {
+    await send(sent, async () => { try {
       const answer = await window.studio.discussIdea({ projectId, turns, title: '', body: '', category: 'idea',
         ...(recipient && { recipientKey: recipient.key }) });
-      if (epoch !== projectEpoch.current) return;
       const title = answer.suggestedTitle.trim() || input.split(/\r?\n/).map((line) => line.trim()).find(Boolean)?.slice(0, 100) || '';
-      setIdeaDraft({ answer, title, body: answer.suggestedBody.trim() || input,
+      return { idea: { answer, title, body: answer.suggestedBody.trim() || input,
         category: answer.suggestedCategory ?? 'idea', turns: [{ ...turns[0]!, sentAt: sent.sentAt },
           { role: 'assistant', text: answer.reply, sentAt: new Date().toISOString() }],
-        createToken: crypto.randomUUID(), saveAttempted: false });
-      setPlacementSaveNotice('');
-      setConfirmDelete(false);
-      setSavedIdeaId(null); setOutgoing(undefined);
-    } catch (reason) { if (epoch === projectEpoch.current) failedSend(sent, chatError(reason)); }
-    finally { if (epoch === projectEpoch.current) { sending.current = false; setBusy(false); } }
+        createToken: crypto.randomUUID(), saveAttempted: false } };
+    } catch (reason) { return { sent, reason, agent: recipient?.name }; } }, retry);
   }
 
   async function saveCurrentIdea() {
