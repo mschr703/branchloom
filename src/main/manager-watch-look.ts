@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { reviewGuidance } from './review-guidance';
 import type { AnswerLanguage } from '../shared/answer-language';
 import { EVENT_KINDS } from '../shared/event-notices';
 import { cardVerdict, MAX_NEW_CARDS, MAX_WATCH_CARDS, type WatchCard, type WatchLevel, type WatchHint, type WatchPoint, type WatchSource } from '../shared/manager-watch';
@@ -76,10 +77,12 @@ function restingCards(store: StudioStore, projectId: string, since: string): str
   return cards.filter(id => !infos.has(id) && !busy.has(id) && !cardSessionOccupied(store.db, id) && !pendingReview(store.db, id));
 }
 
-function reviewText(store: StudioStore, cardId: string, sessionId: string | undefined): string {
-  const rows = store.db.prepare("SELECT kind, answer_json answer FROM design_reviews WHERE card_id = ? AND session_id = ? AND state = 'done' ORDER BY started_at, rowid").all(cardId, sessionId ?? '') as { kind: string; answer: string }[];
+function reviewText(store: StudioStore, projectId: string, cardId: string, sessionId: string | undefined): string {
+  const rows = store.db.prepare("SELECT kind, answer_json answer, reviewer_json reviewer FROM design_reviews WHERE card_id = ? AND session_id = ? AND state = 'done' ORDER BY started_at, rowid").all(cardId, sessionId ?? '') as { kind: string; answer: string; reviewer: string }[];
   // Only the last word of each reviewer counts.
-  return [...new Map(rows.map(row => [row.kind, row.answer]))].map(([kind, answer]) => {
+  return [...new Map(rows.map(row => [row.kind, row])).values()].filter(({ kind, reviewer }) =>
+    kind !== 'design' || reviewGuidance(store.db, projectId, cardId).current(JSON.parse(reviewer).basis)
+  ).map(({ kind, answer }) => {
     const { verdict, reason, points } = JSON.parse(answer) as { verdict: string; reason: string; points: { place: string | null; text: string }[] };
     return [`Review of the ${kind === 'design' ? 'design' : 'tests'}: ${verdict}. ${reason}`, ...points.map(point => `- ${point.place ? point.place + ': ' : ''}${point.text}`)].join('\n');
   }).join('\n\n');
@@ -92,7 +95,7 @@ function materialOf(store: StudioStore, projectId: string, cardId: string, read:
   const test = read && endedTest(store, cardId, read.fingerprint), own = latestTest(store.db, cardId);
   const pages = store.db.prepare(`SELECT status, viewport_width width, viewport_height height FROM card_qa_reports WHERE card_id = ? AND started_at >= ? ORDER BY ended_at DESC, rowid DESC LIMIT 4`)
     .all(cardId, session?.endedAt ?? '') as { status: string; width: number; height: number }[];
-  const reviews = reviewText(store, cardId, session?.id);
+  const reviews = reviewText(store, projectId, cardId, session?.id);
   const decisions = managerDecisionText(store, cardId);
   if (decisions === null) return 'secret';
   let task: ReviewTask;

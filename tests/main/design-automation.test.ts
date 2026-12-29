@@ -8,6 +8,7 @@ import { DesignAutomation, POINTS_GONE } from '../../src/main/design-automation'
 import { DesignChecks } from '../../src/main/design-check';
 import { saveDevEnvironmentProfile } from '../../src/main/dev-environment';
 import type { DesignReviewInput } from '../../src/main/design-review-cli';
+import { decideDesignGuide } from '../../src/main/design-guide';
 import { DesignReviews } from '../../src/main/design-reviews';
 import { deviceRunCount, setDeviceRunLimit } from '../../src/main/device-runs';
 import { ReviewFailure } from '../../src/main/isolated-claude-review';
@@ -270,6 +271,20 @@ describe('points that the manager found', () => {
 describe('one round of corrections', () => {
   const checked = async (value: ReviewAnswer) => { await work(larger()); await started(1); await answered(value); };
   const corrected = async (change: (cwd: string) => void = larger('better'), exit = 0) => ended(await card.finish(card.store.latestSession(card.cardId)!, change, exit));
+
+  it('does not recheck just earlier points when guidance changes during corrections', async () => {
+    const { store, projectId } = card, key = { projectId, workspaceId: null };
+    decideDesignGuide(store, { ...key, action: 'save', expectedRevision: 0, draft: { text: 'Square buttons only.', requestScreenshot: false } });
+    decideDesignGuide(store, { ...key, action: 'approve', expectedRevision: 1 });
+    await checked(improve);
+    expect(pending()).toBe('rework');
+    decideDesignGuide(store, { ...key, action: 'save', expectedRevision: 2, draft: { text: 'Round buttons only.', requestScreenshot: false } });
+    decideDesignGuide(store, { ...key, action: 'approve', expectedRevision: 3 });
+    await corrected();
+    await quiet();
+    expect(calls).toHaveLength(1);
+    expect(await view()).toMatchObject({ next: null, correctable: [], review: { current: false, guidance: { rules: 2, current: false } } });
+  });
 
   it('hands the points to the agent that built the card and then has only them looked at', async () => {
     card.store.updateCard({ id: card.cardId, nextStep: 'Add the filter' });

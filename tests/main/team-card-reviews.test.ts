@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { DesignChecks } from '../../src/main/design-check';
+import { reviewGuidance } from '../../src/main/review-guidance';
 import { reviewMarks } from '../../src/main/review-marks';
 import { setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
 import type { TeamReviewReport } from '../../src/shared/team-card-review';
@@ -161,12 +162,16 @@ it('keeps the design and the tests apart and forgets old reviews of a card', asy
 
 it('shows a review of the device that holds the project to the team, and one of a member there', async () => {
   const f = await fixture(), local = (at: string, cardId = f.card.id) => f.store.db.prepare(`INSERT INTO design_reviews (id, card_id, project_id, state, started_at, finished_at, reviewer_json, files_json, images_json, answer_json)
-    VALUES (?, ?, ?, 'done', ?, ?, ?, '[{"path":"a.css","seen":"whole"}]', '[]', ?)`).run(randomUUID(), cardId, f.projectId, at, at, JSON.stringify({ id: 'x', name: 'Privater Name', kind: 'codex', model: 'synthetic', effort: null }), JSON.stringify(answer));
+    VALUES (?, ?, ?, 'done', ?, ?, ?, '[{"path":"a.css","seen":"whole"}]', '[]', ?)`).run(randomUUID(), cardId, f.projectId, at, at, JSON.stringify({ id: 'x', name: 'Privater Name', kind: 'codex', model: 'synthetic', effort: null, basis: reviewGuidance(f.store.db, f.projectId, cardId).basis }), JSON.stringify(answer));
   local(new Date(Date.now() - 60_000).toISOString());
   expect(await f.marks(f.viewer)).toEqual([{ cardId: f.card.id, kind: 'design', state: 'done', verdict: 'improve', points: 2 }]);
   const [shown] = await f.read(f.admin);
   expect(shown).toMatchObject({ runId: null, memberId: f.owner.owner.id, reviewer: { kind: 'codex', model: 'synthetic' }, answer, files: 1, images: 0, current: true });
   expect(JSON.stringify(shown)).not.toContain('Privater Name');
+  expect(JSON.stringify(shown)).not.toContain('digest');
+  f.store.db.prepare("UPDATE design_reviews SET reviewer_json = json_remove(reviewer_json, '$.basis')").run();
+  expect(await f.marks(f.viewer)).toEqual([]);
+  expect(await f.read(f.admin)).toMatchObject([{ current: false, answer }]);
   expect((await f.read(f.viewer))[0]!.answer).toBeNull();
   // The work of a member came later.
   const run = await f.finish(f.editor);

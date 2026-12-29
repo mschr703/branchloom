@@ -5,7 +5,10 @@ import { PagePictures } from '../../src/main/page-pictures';
 import { saveDevEnvironmentProfile } from '../../src/main/dev-environment';
 import { DesignChecks } from '../../src/main/design-check';
 import type { DesignReviewInput } from '../../src/main/design-review-cli';
-import { DesignReviews } from '../../src/main/design-reviews';
+import { DesignReviews, latestReview } from '../../src/main/design-reviews';
+import { reviewMarks } from '../../src/main/review-marks';
+import { decideDesignGuide } from '../../src/main/design-guide';
+import { decideProjectStyle, setCardStyle } from '../../src/main/project-style';
 import { DEVICE_FULL, deviceRunCount, setDeviceRunLimit } from '../../src/main/device-runs';
 import { deviceRunOverview } from '../../src/main/device-run-overview';
 import { ReviewFailure } from '../../src/main/isolated-claude-review';
@@ -58,6 +61,51 @@ describe('a design review on a finished card', () => {
     expect(await latest()).toMatchObject({ state: 'done', answer: improve, current: true, finishedAt: expect.any(String) });
     // Neither the pictures nor the change itself are stored a second time.
     expect(JSON.stringify(card.store.db.prepare('SELECT * FROM design_reviews').all())).not.toContain('+new');
+  });
+
+  it('retires old marks without a snapshot even when the last confirmed guidance was revoked', async () => {
+    const { projectId, cardId, store } = card, key = { projectId, workspaceId: null };
+    await card.run(changed);
+    decideDesignGuide(store, { ...key, action: 'save', expectedRevision: 0, draft: { text: 'Square buttons only.', requestScreenshot: false } });
+    decideDesignGuide(store, { ...key, action: 'approve', expectedRevision: 1 });
+    await start();
+    calls[0]!.answer(improve);
+    await settled();
+    expect(reviewMarks(store.db, projectId)).toMatchObject([{ cardId, verdict: 'improve' }]);
+    store.db.prepare("UPDATE design_reviews SET reviewer_json = json_remove(reviewer_json, '$.basis')").run();
+    decideDesignGuide(store, { ...key, action: 'revoke', expectedRevision: 2 });
+    expect((await latest())?.current).toBe(false);
+    expect(reviewMarks(store.db, projectId)).toEqual([]);
+  });
+
+  it('binds a result only to approved guidance, including the style actually used on this card', async () => {
+    const { projectId, cardId, store } = card, key = { projectId, workspaceId: null };
+    await card.run(changed);
+    decideDesignGuide(store, { ...key, action: 'save', expectedRevision: 0, draft: { text: 'Square buttons only.', requestScreenshot: false } });
+    decideDesignGuide(store, { ...key, action: 'approve', expectedRevision: 1 });
+    decideProjectStyle(store, { projectId, action: 'useStyle', expectedRevision: 0,
+      card: { summary: 'Paper and ink', colours: [], shapes: '', detail: '', avoid: '', examples: [] } });
+    await start();
+    expect(calls[0]!.input.prompt).toContain('Square buttons only.');
+    expect(calls[0]!.input.prompt).toContain('Paper and ink');
+    decideDesignGuide(store, { ...key, action:'save', expectedRevision:2, draft:{ text:'Round buttons only.', requestScreenshot:false } });
+    calls[0]!.answer(improve);
+    expect(await settled()).toMatchObject({ current:true, guidance:{ rules:2, style:1, current:true } });
+    setCardStyle(store, cardId, false);
+    expect(latestReview(store.db, cardId, 'design')).toMatchObject({ current:false, guidance:{ style:1, current:false } });
+    setCardStyle(store, cardId, true);
+    expect((await latest())?.current).toBe(true);
+    decideDesignGuide(store, { ...key, action:'approve', expectedRevision:3 });
+    expect(latestReview(store.db, cardId, 'design')).toMatchObject({ current:false, guidance:{ rules:2, current:false } });
+    reviews.dispose();
+    card.reopen(); build();
+    expect(await latest()).toMatchObject({ current:false, guidance:{ rules:2, current:false } });
+    await start();
+    expect(calls[1]!.input.prompt).toContain('Round buttons only.');
+    decideDesignGuide(card.store, { ...key, action:'revoke', expectedRevision:4 });
+    calls[1]!.answer(improve);
+    expect(await settled()).toMatchObject({ current:false, guidance:{ rules:4, current:false } });
+    expect(JSON.stringify(card.store.db.prepare('SELECT reviewer_json FROM design_reviews').all())).not.toContain('buttons only.');
   });
 
   it('keeps the model that really ran, also when it came from the profile and changes later', async () => {

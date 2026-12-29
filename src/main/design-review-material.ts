@@ -9,9 +9,9 @@ import { surfaceKind, type SurfaceRules } from '../shared/design-surface';
 import type { HandoffNotes } from '../shared/run-handoff';
 import { cardCriteria } from './card-acceptance';
 import { sentMessages, type SentMessages } from './card-messages';
-import { checkedRules, designGuide } from './design-guide';
+import { checkedRules } from './design-guide';
 import type { FinishedFile, FinishedWork } from './finished-work';
-import { styleContext } from './project-style';
+import { reviewGuidance } from './review-guidance';
 import { previousRun } from './run-handoff';
 import { assertSafeModelContext, scanModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
@@ -156,11 +156,12 @@ export async function surfaceMaterial(work: FinishedWork, surface: SurfaceRules,
   return { ...about, files: change.map(({ path, seen }) => ({ path, seen })), change, ...more };
 }
 
-export async function designReviewMaterial(store: StudioStore, work: FinishedWork, surface: SurfaceRules): Promise<ReviewMaterial> {
-  const { projectId } = store.card(work.cardId), { approved, workspaceId } = designGuide(store, projectId);
-  const rules = approved && approved.workspaceId === workspaceId ? checkedRules(approved).text : '';
-  return surfaceMaterial(work, surface, reviewTask(store, work.cardId), { images: reviewImages(store, work.cardId),
-    rules: [rules, styleContext(store, projectId, work.cardId)].filter(Boolean).join('\n\n') });
+export async function designReviewMaterial(store: StudioStore, work: FinishedWork, surface: SurfaceRules) {
+  const { projectId } = store.card(work.cardId), { basis, active, style } = reviewGuidance(store.db, projectId, work.cardId);
+  const rules = active ? checkedRules(active).text : '';
+  const material = await surfaceMaterial(work, surface, reviewTask(store, work.cardId), { images: reviewImages(store, work.cardId),
+    rules: [rules, style].filter(Boolean).join('\n\n') });
+  return { ...material, basis };
 }
 
 const languages: Record<AnswerLanguage, string> = { de: 'German', en: 'English', fr: 'French', 'zh-CN': 'Simplified Chinese', ru: 'Russian' };

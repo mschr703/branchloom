@@ -61,6 +61,11 @@ export function DesignReviewResult({ review, calling = false, stopping, onStop }
   };
   const script = `npm run ${test?.script}`;
   const Icon = verdict ? verdictIcon(verdict, test?.cause) : CircleSlash;
+  const guidance = verdict && !team && review.kind === 'design' ? review.guidance : null;
+  const versions = [
+    guidance?.rules != null && t('Designregeln v{0}', guidance.rules),
+    guidance?.style != null && t('Stilkarte v{0}', guidance.style),
+  ].filter(Boolean).join(' · ');
   return <div className="design-review" data-verdict={verdict ?? 'none'} role="group" aria-label={t('Prüfergebnis')}>
     <h4><Icon size={16} aria-hidden="true" />{verdict ? t(reviewTitles(test?.cause)[verdict]) : t('Nicht geprüft')}</h4>
     <p>{answer ? answer.reason : !verdict ? t(problemText[problem ?? 'failed'])
@@ -72,12 +77,15 @@ export function DesignReviewResult({ review, calling = false, stopping, onStop }
         : review.current === false && !test ? 'Der Agent hat danach nachgebessert. Das Ergebnis ist noch nicht geprüft.' : 'Der Agent hat danach nachgebessert.')}</p>}
     {review.follows && verdict && <p>{t('Nachgesehen wurden nur die Punkte der vorigen Prüfung.')}</p>}
     {/* On a team card this only tells that somebody worked on it since, not what changed. */}
-    {verdict && !review.rework && review.current === false && <p className="design-review-old">{t(team ? 'Seit dieser Prüfung wurde an der Karte weitergearbeitet.' : test ? 'Seit dieser Prüfung hat sich die Karte geändert.' : 'Seit dieser Prüfung hat sich das Design geändert.')}</p>}
+    {guidance?.current === false
+      ? <p className="design-review-old">{t('Seit dieser Prüfung haben sich die Designvorgaben geändert.')}</p>
+      : verdict && !review.rework && review.current === false && <p className="design-review-old">{t(team ? 'Seit dieser Prüfung wurde an der Karte weitergearbeitet.' : test ? 'Seit dieser Prüfung hat sich die Karte geändert.' : 'Seit dieser Prüfung hat sich das Design geändert.')}</p>}
     {verdict && !test && !pictures && <p>{t('Ohne Bild der Seite geprüft, nur anhand der Dateien.')}</p>}
     {review.page && <p>{t(pageProblemText[review.page])}</p>}
     {verdict && team?.memberName && <p>{t('Geprüft: {0} {0|Datei|Dateien}, {1} {1|Bild|Bilder}.', team.seen.files, team.seen.images)}</p>}
     {team?.unsent && <p role="status">{t('Das Team sieht dieses Ergebnis noch nicht. Branchloom schickt es, sobald der Teamserver erreichbar ist.')}</p>}
     <p className="design-review-by">{[agentSetup(team?.memberName ? { name: reviewer.name, model: reviewer.model } : reviewer, language), elsewhere].filter(Boolean).join(' · ')} · {at(review.finishedAt ?? review.startedAt)}{review.origin === 'auto' && ` · ${test?.cause === 'failed' && test.script ? t('von selbst gestartet, weil {0} fehlschlug', script) : test?.lines ? t('von selbst gestartet, weil {0} neue Zeilen Code ohne Test dazukamen', test.lines) : t('von selbst gestartet')}`}
+      {versions && <><br />{versions}</>}
       {verdict && <><br />{t(team ? 'Das ist eine Einschätzung. Sie gibt die Karte nicht frei.' : 'Das ist eine Einschätzung. Freigeben kannst nur du.')}</>}</p>
     {answer && (files.length + images.length > 0 || test?.output) && <details><summary>{t('Was der Prüfer bekommen hat')}</summary>
       <ul>{images.map(image => <li key={image.name}>{pictured(image)}</li>)}

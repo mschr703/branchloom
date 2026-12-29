@@ -1,6 +1,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { decideDesignGuide } from '../../src/main/design-guide';
+import { reviewGuidance } from '../../src/main/review-guidance';
 import { createCardCriterion } from '../../src/main/card-acceptance';
 import { localCardTrash } from '../../src/main/card-trash';
 import { decideDecisionDraft, suggestDecisions } from '../../src/main/decisions';
@@ -72,6 +74,34 @@ describe('a look of the manager', () => {
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain('color: green');
     expect(result).toMatchObject({ result: { cards: [], note: '' }, judged: [], drafts: [] });
+  }, 90_000);
+
+  it('omits a design assessment that lost its approved rules from manager evidence', async () => {
+    const { store, projectId, cardId } = card, key = { projectId, workspaceId: null };
+    const id = await card.run(page);
+    decideDesignGuide(store, { ...key, action: 'save', expectedRevision: 0, draft: { text: 'Green buttons.', requestScreenshot: false } });
+    decideDesignGuide(store, { ...key, action: 'approve', expectedRevision: 1 });
+    const assessment = { verdict: 'fits', reason: 'Green verdict marker', points: [] };
+    store.db.prepare(`INSERT INTO design_reviews (id, card_id, project_id, session_id, state, started_at, reviewer_json, files_json, images_json, answer_json)
+      VALUES ('d', ?, ?, ?, 'done', ?, ?, '[]', '[]', ?)`).run(cardId, projectId, id, new Date().toISOString(),
+      JSON.stringify({ basis: reviewGuidance(store.db, projectId, cardId).basis }), JSON.stringify(assessment));
+    // The writer's original rules are current again, but the newer review's rules are gone.
+    decideDesignGuide(store, { ...key, action: 'revoke', expectedRevision: 2 });
+    const read = () => lookAtProject(store, { projectId, goal: 'Check the button.', level: 'click', language: 'en', recipientKey: recipientKey() },
+      now, async call => {
+        prompts.push(call.stdin!);
+        writeFileSync(call.outputPath, JSON.stringify({ cards: [{ id: 'C1', reason: 'Green button.', points: [
+          { id: '', text: 'Green button', state: 'met', source: 'files', quote: 'color: green' },
+        ] }], note: '', newCards: [] }));
+      });
+    await read();
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).not.toContain(assessment.reason);
+    store.db.prepare("UPDATE design_reviews SET reviewer_json=? WHERE id='d'").run(
+      JSON.stringify({ basis: reviewGuidance(store.db, projectId, cardId).basis }));
+    await read();
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain(assessment.reason);
   }, 90_000);
 
   it('discards a verdict overtaken by a confirmed requirement and waits for current work without another model call', async () => {

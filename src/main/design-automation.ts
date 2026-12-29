@@ -260,7 +260,10 @@ export class DesignAutomation {
     }
     const { declined, assigned, labelled } = cardDesignCase(this.store, card);
     if (mode === 'off' || declined || !reviewer) return false;
-    if (follows) return true;
+    if (follows) {
+      const prior = latestReview(db, cardId, 'design');
+      return prior?.id === follows.id && prior.current !== false;
+    }
     return (mode !== 'suggest' || assigned || labelled) && !this.usedUp(card.projectId)
       && (mode === 'any' || !db.prepare("SELECT 1 FROM design_reviews WHERE card_id = ? AND kind = 'design' AND state = 'done'").get(cardId));
   }
@@ -275,7 +278,9 @@ export class DesignAutomation {
   /** Somebody may have switched one of the reviews off since. */
   private wantedPoints(cardId: string, { points = [] }: Stage): DesignReview[] {
     const card = this.store.card(cardId), { mode, settings } = designCheckSettings(this.store, card.projectId), { declined } = cardDesignCase(this.store, card);
-    return points.filter(({ kind }) => kind === 'test' ? settings.testReview !== 'off' : mode !== 'off' && !declined);
+    const design = points.some(p => p.kind === 'design') ? latestReview(this.store.db, cardId, 'design') : null;
+    return points.filter(({ kind, id }) => kind === 'test' ? settings.testReview !== 'off' :
+      mode !== 'off' && !declined && design?.id === id && design.current !== false);
   }
 
   /** Whether corrections of a card would go on if Roblox Studio were free. */
@@ -336,7 +341,7 @@ export class DesignAutomation {
   private wanted(cardId: string, stage: Stage, work: FinishedWork, surface: string | null): 'review' | 'pages' | null {
     if (this.open.get(cardId) !== stage) return null;
     const last = this.store.db.prepare("SELECT surface FROM design_reviews WHERE card_id = ? AND kind = 'design' AND state = 'done' ORDER BY started_at DESC, rowid DESC LIMIT 1").pluck().get(cardId) as string | null | undefined;
-    if (surface !== null && surface === last) return null;
+    if (surface !== null && surface === last && latestReview(this.store.db, cardId, 'design', surface)?.current === true) return null;
     if (stage.follows) return 'review';
     stage.mixed = work.mixed;
     const { action, reason } = designDecisionFor(this.store, this.store.card(cardId), work).decision;

@@ -4,7 +4,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { CardDesignCheck } from '../../src/renderer/components/CardDesignCheck';
 import { DesignCheckSettings } from '../../src/renderer/components/DesignCheckSettings';
+import { DesignReviewResult } from '../../src/renderer/components/DesignReviewResult';
 import { designReviewMessages, designReviewText } from '../../src/renderer/components/design-review-language';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { CardDesignCheck as Check, DesignCheckRequest, DesignCheckSettingsView } from '../../src/shared/design-check';
 import type { DesignReview, ReviewProblem } from '../../src/shared/design-review';
 import type { TeamShownReview } from '../../src/shared/team-card-check';
@@ -222,9 +224,43 @@ describe('the answer of a review', () => {
   it('says when the design has changed since, and nothing when that is unknown', async () => {
     await show(check({ review: review({ current: false }) }));
     expect(text()).toContain('Seit dieser Prüfung hat sich das Design geändert.');
+    expect(text()).not.toMatch(/Designregeln v|Stilkarte v|Designvorgaben/);
     await act(async () => root.unmount()); root = createRoot(document.getElementById('root')!);
     await show(check({ review: review({ current: null }) }));
     expect(text()).not.toContain('Seit dieser Prüfung');
+  });
+
+  it('distinguishes new guidance from a design change even when no rules applied before', async () => {
+    await show(check({ review: review({ current: false, guidance: { rules: null, style: null, current: false } }) }));
+    expect(text()).toContain('Seit dieser Prüfung haben sich die Designvorgaben geändert.');
+    expect(text()).not.toMatch(/Designregeln v|Stilkarte v|hat sich das Design geändert/);
+  });
+
+  it('shows only the versions used for this local design review', async () => {
+    for (const [rules, style, expected] of [[4, null, 'Designregeln v4'], [null, 8, 'Stilkarte v8']] as const) {
+      await act(async () => root.render(<DesignReviewResult stopping={false} review={review({ guidance: { rules, style, current: true } })} />));
+      expect(document.querySelector('.design-review-by')!.textContent).toContain(expected);
+      expect(text()).not.toMatch(rules == null ? /Designregeln v/ : /Stilkarte v/);
+      expect(document.querySelector('.design-review-old')).toBeNull();
+    }
+  });
+
+  it('keeps both reviewed versions visible alongside the localized warning', async () => {
+    const result = review({ current: false, guidance: { rules: 4, style: 8, current: false } });
+    for (const [language, versions, warning] of [
+      ['de', 'Designregeln v4 · Stilkarte v8', 'Designvorgaben'],
+      ['en', 'Design rules v4 · Style card v8', 'design guidelines'],
+      ['fr', 'Règles de conception v4 · Fiche de style v8', 'consignes de design'],
+      ['zh-CN', '设计规则 v4 · 风格卡 v8', '设计规范'],
+      ['ru', 'Правила дизайна v4 · Карта стиля v8', 'требования к дизайну'],
+    ] as const) {
+      await act(async () => root.render(<UiLanguageContext.Provider value={language}>
+        <DesignReviewResult review={result} stopping={false} />
+      </UiLanguageContext.Provider>));
+      expect(document.querySelector('.design-review-by')!.textContent).toContain(versions);
+      expect(document.querySelectorAll('.design-review-old')).toHaveLength(1);
+      expect(document.querySelector('.design-review-old')!.textContent).toContain(warning);
+    }
   });
 
   it('does not pretend to have judged what it could not judge', async () => {
@@ -328,6 +364,16 @@ describe('what the reviewer of a member said, on the device that holds the proje
     await show(check({ missing: 'no-run', surface: null }));
     expect(text()).toBe('');
   });
+  it('keeps local design guidance out of team and test reviews', async () => {
+    const guidance = { rules: 7, style: 2, current: false };
+    const tests = review({ kind: 'test', guidance, current: false, test: { cause: 'asked', script: null, state: null, lines: null, output: null } });
+    for (const result of [said({ current: false, guidance }), tests]) {
+      await act(async () => root.render(<DesignReviewResult review={result} stopping={false} />));
+      expect(text()).toContain(result.kind === 'test' ? 'Seit dieser Prüfung hat sich die Karte geändert.' : 'Seit dieser Prüfung wurde an der Karte weitergearbeitet.');
+      expect(text()).not.toMatch(/Designregeln v|Stilkarte v|Designvorgaben/);
+    }
+  });
+
   it('shows it instead of an older one from here', async () => {
     await show(check({ review: review({ answer: { verdict: 'fits', reason: 'Früher war es gut.', points: [] } }), team: [said()] }));
     expect(text()).toContain('Zu klein.');

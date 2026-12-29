@@ -1,3 +1,4 @@
+import { reviewGuidance, type GuidanceBasis } from './review-guidance';
 import type Database from 'better-sqlite3';
 import type { ReviewAnswer, ReviewVerdict } from '../shared/design-review';
 import { checkedReviewReport, type TeamCardReview, type TeamReviewReport } from '../shared/team-card-review';
@@ -56,7 +57,7 @@ export function reportTeamCardReview(store: StudioStore, input: { credential: st
 
 type Shown = { id: string; runId: string | null; memberId: string | null; kind: TeamReviewReport['kind']; state: TeamReviewReport['state']; startedAt: string; seenAt: string | null; finishedAt: string | null;
   verdict: ReviewVerdict | null; points: number; cause: TeamReviewReport['cause']; json: string; current: number };
-type Local = { origin: TeamReviewReport['origin']; follows: number; problem: TeamReviewReport['problem']; reviewer: { kind: string; model: string | null }; answer: ReviewAnswer | null; files: number; images: number };
+type Local = { projectId: string; origin: TeamReviewReport['origin']; follows: number; problem: TeamReviewReport['problem']; reviewer: { kind: string; model: string | null; basis?: GuidanceBasis }; answer: ReviewAnswer | null; files: number; images: number };
 
 /** The last review of every kind, from the devices of members and from the one that holds the project. That one has neither a run nor a member here. */
 function lastReviews(db: Database.Database, cardId: string): (Omit<TeamCardReview, 'memberId' | 'memberName'> & { memberId: string | null })[] {
@@ -64,15 +65,16 @@ function lastReviews(db: Database.Database, cardId: string): (Omit<TeamCardRevie
   const rows = db.prepare(`WITH said AS (
       SELECT id, run_id runId, member_id memberId, kind, state, started_at startedAt, seen_at seenAt, finished_at finishedAt, verdict, points, cause, report_json json, rowid place FROM team_card_reviews WHERE card_id = @cardId
       UNION ALL SELECT id, NULL, NULL, kind, state, started_at, NULL, finished_at, json_extract(answer_json, '$.verdict'), coalesce(json_array_length(answer_json, '$.points'), 0), json_extract(test_json, '$.cause'),
-        json_object('origin', origin, 'follows', follows IS NOT NULL, 'problem', problem, 'reviewer', json(reviewer_json), 'answer', json(answer_json), 'files', json_array_length(files_json), 'images', json_array_length(images_json)), rowid
+        json_object('projectId', project_id, 'origin', origin, 'follows', follows IS NOT NULL, 'problem', problem, 'reviewer', json(reviewer_json), 'answer', json(answer_json), 'files', json_array_length(files_json), 'images', json_array_length(images_json)), rowid
         FROM design_reviews WHERE card_id = @cardId),
     latest AS (SELECT *, row_number() OVER (PARTITION BY kind ORDER BY startedAt DESC, place DESC) turn FROM said)
     SELECT *, NOT EXISTS (SELECT 1 FROM sessions WHERE card_id = @cardId AND started_at > latest.startedAt)
       AND NOT EXISTS (SELECT 1 FROM team_member_runs WHERE card_id = @cardId AND created_at > latest.startedAt AND id IS NOT latest.runId AND ${REAL_RUN}) current FROM latest WHERE turn = 1 ORDER BY kind`).all({ cardId }) as Shown[];
   return rows.map(({ id, runId, memberId, kind, state, startedAt, seenAt, finishedAt, verdict, points, cause, json, current }) => {
-    const { origin, follows, problem, reviewer, answer, files, images } = JSON.parse(json) as Local, gone = state === 'running' && seenAt !== null && seenAt < silent;
+    const { projectId, origin, follows, problem, reviewer, answer, files, images } = JSON.parse(json) as Local, gone = state === 'running' && seenAt !== null && seenAt < silent;
     return { id, kind, origin, follows: Boolean(follows), cause, reviewer: { kind: reviewer.kind, model: reviewer.model }, state: gone ? 'failed' : state, problem: gone ? 'interrupted' : problem, answer,
-      files, images, runId, memberId, verdict, points, startedAt, finishedAt, current: Boolean(current) };
+      files, images, runId, memberId, verdict, points, startedAt, finishedAt, current: Boolean(current) &&
+        (memberId !== null || kind !== 'design' || reviewGuidance(db, projectId, cardId).current(reviewer.basis)) };
   });
 }
 const memberName = (db: Database.Database, id: string) => db.prepare('SELECT display_name FROM team_members WHERE id = ?').pluck().get(id) as string;

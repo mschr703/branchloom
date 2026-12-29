@@ -31,9 +31,13 @@ export function checkedRules(value: DesignRules): DesignRules {
 
 export function designGuide(store: StudioStore, projectId: string): DesignGuide {
   store.project(projectId);
-  const link = store.db.prepare('SELECT workspace_id FROM team_projects WHERE project_id = ?')
+  return storedDesignGuide(store.db, projectId);
+}
+
+export function storedDesignGuide(db: Database.Database, projectId: string): DesignGuide {
+  const link = db.prepare('SELECT workspace_id FROM team_projects WHERE project_id = ?')
     .get(projectId) as { workspace_id: string } | undefined;
-  const row = store.db.prepare('SELECT revision, draft_json, approved_json, history_json FROM project_design_guides WHERE project_id = ?')
+  const row = db.prepare('SELECT revision, draft_json, approved_json, history_json FROM project_design_guides WHERE project_id = ?')
     .get(projectId) as { revision: number; draft_json: string; approved_json: string | null; history_json: string } | undefined;
   return { projectId, workspaceId: link?.workspace_id ?? null, revision: row?.revision ?? 0,
     draft: row ? JSON.parse(row.draft_json) : { text: '', requestScreenshot: false },

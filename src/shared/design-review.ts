@@ -42,6 +42,8 @@ export interface ReviewedTest {
 }
 
 export interface DesignReview {
+  /** Confirmed guidance sent with a local design review. Older reviews did not record its version. */
+  guidance?: { rules: number | null; style: number | null; current: boolean };
   id: string;
   kind: ReviewKind;
   /** Only when somebody looked at the tests. */

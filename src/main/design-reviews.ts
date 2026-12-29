@@ -8,6 +8,7 @@ import { endedTest } from './card-tests';
 import type { PagePictures } from './page-pictures';
 import { runDesignReview } from './design-review-cli';
 import { designReviewMaterial, designReviewPrompt, plainImages, reviewImages, type ReviewImage } from './design-review-material';
+import { reviewGuidance, type GuidanceBasis as Basis } from './review-guidance';
 import { holdReview } from './device-runs';
 import { finishedWork, type FinishedWork } from './finished-work';
 import { assertAtRest, endsLook, missingWork } from './finished-work-guard';
@@ -24,18 +25,21 @@ export const reviewRoles = { design: 'design', test: 'qa' } as const satisfies R
 const nobody = { design: 'Wähle in den Projekteinstellungen, wer das Design prüft.', test: 'Wähle in den Projekteinstellungen, wer die Tests prüft.' } as const;
 export const nobodyReviews = (kind: ReviewKind) => new Error(nobody[kind]);
 
-type Row = { id: string; kind: ReviewKind; test: string | null; origin: DesignReview['origin']; follows: string | null; rework: DesignReview['rework'];
+type Row = { projectId: string; id: string; kind: ReviewKind; test: string | null; origin: DesignReview['origin']; follows: string | null; rework: DesignReview['rework'];
   state: DesignReview['state']; problem: ReviewProblem | null; startedAt: string; finishedAt: string | null; reviewer: string; surface: string | null; files: string; images: string; page: DesignReview['page']; answer: string | null };
 
 /** `now` is what Git says at this moment. Without it nothing is claimed about later changes. */
 export function latestReview(db: Database.Database, cardId: string, kind: ReviewKind, now: string | null = null): DesignReview | null {
-  const row = db.prepare(`SELECT r.id, r.kind, r.test_json test, r.origin, r.follows, r.state, r.problem, r.started_at startedAt, r.finished_at finishedAt, r.reviewer_json reviewer, r.surface, r.files_json files,
+  const row = db.prepare(`SELECT r.project_id projectId, r.id, r.kind, r.test_json test, r.origin, r.follows, r.state, r.problem, r.started_at startedAt, r.finished_at finishedAt, r.reviewer_json reviewer, r.surface, r.files_json files,
       r.images_json images, r.page, r.answer_json answer, CASE WHEN r.rework_session IS NULL THEN NULL WHEN s.state = 'running' THEN 'running' WHEN s.state = 'exited' AND s.exit_code = 0 THEN 'done' ELSE 'failed' END rework
     FROM design_reviews r LEFT JOIN sessions s ON s.id = r.rework_session WHERE r.card_id = ? AND r.kind = ? ORDER BY r.started_at DESC, r.rowid DESC LIMIT 1`).get(cardId, kind) as Row | undefined;
   if (!row) return null;
-  const { surface, follows, reviewer, files, images, answer, test, ...rest } = row;
-  return { ...rest, test: test && JSON.parse(test), follows: follows !== null, reviewer: JSON.parse(reviewer), files: JSON.parse(files), images: JSON.parse(images), answer: answer && JSON.parse(answer),
-    current: surface && now ? surface === now : null };
+  const { projectId, surface, follows, reviewer, files, images, answer, test, ...rest } = row;
+  const { basis, ...profile } = JSON.parse(reviewer) as DesignReviewer & { basis?: Basis };
+  const changed = kind === 'design' && !reviewGuidance(db, projectId, cardId).current(basis);
+  const guidance = basis && { rules: basis.rules, style: basis.style, current: !changed };
+  return { ...rest, ...(guidance && { guidance }), test: test && JSON.parse(test), follows: follows !== null, reviewer: profile, files: JSON.parse(files), images: JSON.parse(images), answer: answer && JSON.parse(answer),
+    current: changed ? false : surface && now ? surface === now : null };
 }
 
 /** How the latest run of this card ended, if it worked on the points of a review. */
@@ -49,7 +53,7 @@ interface Active { projectId: string; cardId: string; agentId: string; controlle
 /** What the work shows before anybody is asked. */
 export interface ReviewFacts { surface: string | null; test: EndedTest | null; /** New code without a test. */ lines: number | null }
 /** Everything one reviewer gets. */
-interface Look { files: ReviewedFile[]; images: ReviewImage[]; test: ReviewedTest | null; prompt: (images: ReviewImage[]) => string }
+interface Look { basis?: Basis; files: ReviewedFile[]; images: ReviewImage[]; test: ReviewedTest | null; prompt: (images: ReviewImage[]) => string }
 export interface DesignReviewStart {
   projectId: string; cardId: string; kind?: ReviewKind; reviewer: DesignReviewer; rules: SurfaceRules; language?: AnswerLanguage;
   /** The preview that was approved for pictures. */
@@ -107,6 +111,11 @@ export class DesignReviews {
         void this.watching(active, call!).then(problem => { if (problem) this.missed.set(cardId, problem); }, () => {}).finally(end);
         return true;
       }
+      if (follows && kind === 'design') {
+        // A limited recheck cannot certify rules introduced during corrections.
+        const prior = latestReview(this.store.db, cardId, kind);
+        if (prior?.id !== follows.id || prior.current === false) { end(); return true; }
+      }
       const look = await (kind === 'design' ? this.design(work, rules, { language, instruction, follows }) : this.tests(work, facts, { language, instruction }));
       const { files } = look;
       if (!files.length && !look.images.length && look.test?.state !== 'failed' && !call) throw new Error(kind === 'design' ? 'Für eine Designprüfung fehlt etwas Sichtbares: keine Designdatei geändert, kein Bild vorhanden.'
@@ -118,7 +127,7 @@ export class DesignReviews {
       this.store.db.transaction(() => {
         this.assign(projectId, cardId, kind);
         this.store.db.prepare(`INSERT INTO design_reviews (id, card_id, project_id, state, started_at, reviewer_json, surface, files_json, images_json, origin, follows, session_id, kind, test_json)
-          VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, cardId, projectId, startedAt, JSON.stringify({ ...reviewer, model }), facts.surface, JSON.stringify(files), JSON.stringify(plainImages(seen)),
+          VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, cardId, projectId, startedAt, JSON.stringify({ ...reviewer, model, basis: look.basis }), facts.surface, JSON.stringify(files), JSON.stringify(plainImages(seen)),
           wanted ? 'auto' : 'person', follows?.id ?? null, this.store.latestSession(cardId)?.id ?? null, kind, look.test && JSON.stringify(look.test));
         this.store.db.prepare(`DELETE FROM design_reviews WHERE card_id = ? AND kind = ? AND id NOT IN (
           SELECT id FROM design_reviews WHERE card_id = ? AND kind = ? ORDER BY started_at DESC, rowid DESC LIMIT ${KEPT})`).run(cardId, kind, cardId, kind);
@@ -127,6 +136,7 @@ export class DesignReviews {
       void this.work(id, active, async () => {
         const images = call ? await this.pictures(id, active, call) : seen;
         if (call && !files.length && !images.length) throw new ReviewFailure('nothing');
+        if (look.basis && look.basis.digest !== reviewGuidance(this.store.db, projectId, cardId).basis.digest) throw new ReviewFailure('changed');
         return (this.services.run ?? runDesignReview)({ agent: { ...agent, model }, effort: reviewer.effort,
           prompt: look.prompt(images), images, places: [...files.map(file => file.path), ...images.map(image => image.name)], signal: controller.signal });
       }).finally(end);
@@ -141,7 +151,7 @@ export class DesignReviews {
 
   private async design(work: FinishedWork, rules: SurfaceRules, { follows, ...asked }: { language?: AnswerLanguage; instruction: string; follows?: DesignReview }): Promise<Look> {
     const material = await designReviewMaterial(this.store, work, rules), { files, images } = material;
-    return { files, images, test: null, prompt: images => designReviewPrompt({ ...material, images }, { ...asked, language: asked.language, ...(follows?.answer && { earlier: follows.answer.points }) }) };
+    return { files, images, basis: material.basis, test: null, prompt: images => designReviewPrompt({ ...material, images }, { ...asked, language: asked.language, ...(follows?.answer && { earlier: follows.answer.points }) }) };
   }
 
   private async tests(work: FinishedWork, { test, lines }: ReviewFacts, asked: { language?: AnswerLanguage; instruction: string }): Promise<Look> {
