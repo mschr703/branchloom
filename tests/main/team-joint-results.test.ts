@@ -10,6 +10,7 @@ import { revokeTeamMember, setTeamProjectAccess } from '../../src/main/team-work
 import { checkedJointOverview } from '../../src/main/team-joint-service';
 import { disjointPaths, jointFiles, jointPath } from '../../src/main/team-joint-files';
 import { fixture } from './team-joint-fixture';
+import { mentionsJointFile } from '../../src/main/team-joint-note';
 import * as capture from '../../src/main/team-joint-project-capture';
 import { joinBasis, joinVariant } from '../../src/shared/team-join-variant';
 
@@ -200,6 +201,70 @@ it('invalidates access after withdrawal, pause and revocation without rerunning 
   await expect(f.owner.remote.jointResult(f.request, request, actor)).rejects.toThrow();
   expect(f.serverStore.db.prepare('SELECT 1 FROM team_joint_contributions WHERE actor_id = ?').get(f.guestId)).toBeUndefined();
 });
+
+it('keeps filenames out of messages even when the changed file was in a subfolder', () => {
+  expect(mentionsJointFile('Review STOCK.luaU', ['Shared/Stock.luau'])).toBe(true);
+  expect(mentionsJointFile('Review stock levels', ['Shared/Stock.luau'])).toBe(false);
+});
+
+it('binds a text comparison to its contributing card and rechecks the combined copy before every send', async () => {
+  const f = await fixture(false, 'return { units = 7 }\n', undefined, 'Stock.luau');
+  await f.checkout();
+  const build = await f.both(), result = await f.owner.local.build(build);
+  const target = { ...build, commit: result.commit };
+  const page = vi.spyOn(capture, 'captureJointPage');
+  const remote = f.owner.remote, deliver = remote.jointResult.bind(remote);
+  let legacy = true;
+  const joint = vi.spyOn(remote, 'jointResult').mockImplementation(async (...args) => {
+    const reply = await deliver(...args);
+    return legacy && args[1].action === 'verify' ? { ...(reply as object), noteVersion: undefined } : reply;
+  });
+  try {
+    expect((await f.owner.local.projectPreview(target)).changes.every(file => !file.noteViewId)).toBe(true);
+    legacy = false;
+    const preview = await f.owner.local.projectPreview(target);
+    expect(preview.page).toBeNull();
+    expect(preview.noteViewId).toBeUndefined();
+    const stock = preview.changes.find(file => file.path === 'Stock.luau')!;
+    const shop = preview.changes.find(file => file.path === 'shop.json')!;
+    expect(stock.noteViewId).toMatch(/^[a-f0-9]{64}$/);
+    expect(shop.noteViewId).toBeTruthy();
+    expect(stock.noteViewId).not.toBe(shop.noteViewId);
+    const { cardId, runId } = f.inventory.input;
+    const note = { ...target, cardId, runId, viewId: stock.noteViewId!, mutationId: randomUUID(),
+      language: 'de' as const, text: 'Dateivergleich · Nur Skripte\nDer Anfangswert fehlt.' };
+    expect(await f.owner.local.sendNote({ ...note, viewId: shop.noteViewId! })).toBe('changed');
+    expect(await f.owner.local.sendNote({ ...note, text: 'Bitte Stock.luau ändern.' })).toBe('unsafe');
+    expect(await f.owner.service().sendNote(note)).toBe('changed');
+    expect(await f.guest.local.sendNote({ ...note, memberId: f.guestId })).toBe('changed');
+    expect(await f.owner.local.sendNote(note)).toBe('sent');
+    expect(await f.owner.local.sendNote(note)).toBe('sent');
+    const destination = { ...f.project, expectedMemberId: f.ownerId, topicCardId: cardId };
+    const messages = (await remote.discussionPage(destination)).messages;
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.protectedBody).toBe('Beobachtung aus einer früheren Probe · ' + result.commit + '\n' + note.text);
+    expect(messages[0]?.body).not.toContain(note.text);
+    expect((await remote.discussionPage({ ...destination, topicCardId: f.shop.input.cardId })).messages).toHaveLength(0);
+    const db = f.owner.store.db;
+    const saved = db.prepare('SELECT receipt FROM local_joint_previews').get() as { receipt: string };
+    const update = db.prepare('UPDATE local_joint_previews SET receipt = ?');
+    update.run(JSON.stringify({ ...JSON.parse(saved.receipt), comparison: undefined }));
+    expect((await f.owner.local.projectPreview(target)).changes.every(file => !file.noteViewId)).toBe(true);
+    expect(await f.owner.local.sendNote(note)).toBe('changed');
+    update.run(saved.receipt);
+    const root = join(f.owner.home, 'joint-previews');
+    const file = join(root, readdirSync(root)[0]!, 'Stock.luau');
+    writeFileSync(file, 'return { units = 8 }\n');
+    expect(await f.owner.local.sendNote(note)).toBe('changed');
+    writeFileSync(file, f.inventory.body);
+    await f.grant(false);
+    expect(await f.owner.local.sendNote(note)).toBe('changed');
+    expect(joint.mock.calls.filter(([, request]) => request.action === 'card-note')).toHaveLength(2);
+    expect(joint.mock.calls.some(([, request]) => request.action === 'collect')).toBe(false);
+    expect(page).not.toHaveBeenCalled();
+    expect(f.owner.open).not.toHaveBeenCalled();
+  } finally { page.mockRestore(); joint.mockRestore(); }
+}, 35_000);
 
 it('rechecks the joint copy on every explicit card note attempt and recovers a lost HTTP receipt', async () => {
   const f = await fixture(false, '<h1>Seven</h1>', undefined, 'index.html');

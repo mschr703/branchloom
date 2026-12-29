@@ -10,7 +10,7 @@ import { JointProjectSnapshot } from './team-joint-project';
 import { validJointCheckStatus, validJointCheckSummary, type JointCheckSummary, type SetJointCheckStatus } from '../shared/team-joint-check-status';
 import { inspectJointCheck, jointCheckHistory, localCheckSelection } from './team-joint-checks';
 import type { JointCheckRequest, JointChecks } from '../shared/team-joint-checks';
-import { type JointNote, type JointNoteResult, type JointProjectRequest,
+import { hasJointTextChange, type JointNote, type JointNoteResult, type JointProjectRequest,
   type JointProjectPreview } from '../shared/team-joint-project';
 import { answerLanguage } from '../shared/answer-language';
 import { mentionsJointFile, safeJointNote } from './team-joint-note';
@@ -415,14 +415,19 @@ export class TeamJointService {
     try {
       const { preview, scope, actor, receipt, overview } = await this.verified(input, true);
       if (!preview) throw Error(NOT_READY);
-      if (preview.page && preview.current.kind === 'image' && overview.noteVersion === 1)
-        preview.noteViewId = this.noteView(scope, actor, receipt);
+      if (overview.noteVersion === 1) {
+        if (preview.page && preview.current.kind === 'image') preview.noteViewId = this.noteView(scope, actor, receipt);
+        for (const file of preview.changes) {
+          if (hasJointTextChange(file)) file.noteViewId = this.noteView(scope, actor, receipt, file.cardId);
+        }
+      }
       return preview;
     } finally { this.rendering = false; }
   }
 
-  private noteView(scope: JointScope, actor: Actor, receipt: JointReceipt) {
-    return jointHash([this.noteSession, scope, actor.fingerprint, receipt.fingerprint, receipt.commit, receipt.checkoutHash]);
+  private noteView(scope: JointScope, actor: Actor, receipt: JointReceipt, diffCardId?: string) {
+    return jointHash([this.noteSession, scope, actor.fingerprint, receipt.fingerprint, receipt.commit,
+      receipt.checkoutHash, diffCardId ? [diffCardId, receipt.comparison?.before] : null]);
   }
 
   async sendNote(request: JointNote): Promise<JointNoteResult> {
@@ -437,7 +442,9 @@ export class TeamJointService {
       const check = { ...jointScope(input), commit, fingerprint: input.fingerprint,
         confirmed: true as const, action: 'list' as const };
       const { receipt, scope, actor, overview } = await this.verified(check, false, check);
-      if (overview.noteVersion !== 1 || input.viewId !== this.noteView(scope, actor, receipt) ||
+      // An image represents the entire checkout. A text comparison only attests the contributing card.
+      if (overview.noteVersion !== 1 ||
+          (input.viewId !== this.noteView(scope, actor, receipt) && input.viewId !== this.noteView(scope, actor, receipt, cardId)) ||
           !receipt.contributions.some(part => part.cardId === cardId && part.runId === runId))
         return 'changed';
       if (mentionsJointFile(text, receipt.paths?.flat() ?? [])) return 'unsafe';

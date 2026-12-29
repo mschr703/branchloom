@@ -5,7 +5,11 @@ import { JOINT_NOTE_LIMIT } from '../shared/team-joint-project';
 /** Run on the device before sending any text and on the coordinator before storage. */
 export function mentionsJointFile(text: string, paths: readonly string[]): boolean {
   const words = text.normalize('NFKC').toLowerCase();
-  return paths.some(path => path.includes('.') && words.includes(path.normalize('NFKC').toLowerCase()));
+  return paths.some(path => {
+    const name = path.normalize('NFKC').toLowerCase();
+    const file = name.slice(name.lastIndexOf('/') + 1);
+    return name.includes('.') && (words.includes(name) || (file.includes('.') && words.includes(file)));
+  });
 }
 
 export function safeJointNote(text: unknown): text is string {

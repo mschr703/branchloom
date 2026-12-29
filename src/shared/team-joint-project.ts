@@ -57,6 +57,13 @@ export interface JointProjectDiff {
   change: 'added' | 'deleted' | 'modified' | 'unknown';
   lines: DiffLine[];
   state: 'complete' | 'truncated' | 'unavailable' | 'legacy';
+  /** Local proof for this card only, independent of any web preview. */
+  noteViewId?: string;
+}
+
+export function hasJointTextChange(file: JointProjectDiff): boolean {
+  return file.state === 'complete' && file.change !== 'unknown' &&
+    file.lines.some(line => (line.kind === 'added' || line.kind === 'removed') && !!line.text.trim());
 }
 
 /** Rendered locally on demand. No source markup, filesystem path or server URL for the browser to load. */
