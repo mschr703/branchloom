@@ -89,6 +89,10 @@ it('does not turn a missed deadline into an approval when the manager returns', 
   await expect(f.due(id)).rejects.toThrow();
   expect((await f.read()).topics!.questions[0]!.deadline?.state).toBe('expired');
   expect((await f.read()).current).toEqual([]);
+  f.advance(-61_000);
+  expect((await f.read()).topics!.questions[0]!.deadline?.state).toBe('expired');
+  expect((await f.due(id)).current).toEqual([]);
+  expect((await f.act({ kind: 'answer', id, option: 1 }, f.guest)).current).toHaveLength(1);
 });
 
 it('rechecks the current role, even after changing it back, before accepting the timed decision', async () => {

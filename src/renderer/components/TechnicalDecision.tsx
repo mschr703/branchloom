@@ -17,28 +17,37 @@ interface Props {
 /** Only an open manager view can request a due decision. The coordinator checks the time and proof again. */
 export function TechnicalDecision({ scope, detail, areas, reload }: Props) {
   const d = delegationText.useText(), t = decisionRowText.useText();
-  const [known, setKnown] = useState<TeamDecisions>(), [busy, setBusy] = useState(false);
+  const [known, setKnown] = useState<{ value: TeamDecisions; generation: number }>(), [busy, setBusy] = useState(false);
+  const generation = useRef(0);
   const [picked, setPicked] = useState(''), [failed, setFailed] = useState(false), writing = useRef(false);
   const [later, setLater] = useState(false), [manual, setManual] = useState(false);
   const { workspaceId, memberId, projectId } = scope;
   useEffect(() => {
-    let current = true;
     const read = () => {
       if (writing.current || !window.studio?.teamDecisions) return;
+      const ticket = ++generation.current;
+      if (document.hidden) return;
       void window.studio.teamDecisions({ workspaceId, memberId, projectId }).then(data => {
-        if (current && !writing.current) setKnown(data);
-      }, () => { if (current) setKnown(undefined); });
+        if (generation.current === ticket) setKnown({ value: data, generation: ticket });
+      }, () => { if (generation.current === ticket) setKnown(undefined); });
     };
+    // A suspended view loses its timer immediately, even while a refresh is in flight.
+    const suspend = () => { ++generation.current; setKnown(undefined); };
+    const visibility = () => document.hidden ? suspend() : read();
     read();
+    document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('pagehide', suspend);
+    window.addEventListener('pageshow', read);
     window.addEventListener(DECISIONS_CHANGED, read);
-    document.addEventListener('visibilitychange', read);
     return () => {
-      current = false;
+      ++generation.current;
       window.removeEventListener(DECISIONS_CHANGED, read);
-      document.removeEventListener('visibilitychange', read);
+      window.removeEventListener('pagehide', suspend);
+      window.removeEventListener('pageshow', read);
+      document.removeEventListener('visibilitychange', visibility);
     };
   }, [workspaceId, memberId, projectId]);
-  const topics = known?.topics;
+  const topics = known?.value.topics;
   const rules = topics?.rules.filter(item => item.topic && item.members.length &&
     areas.every(area => !area || topicKey(area) === topicKey(item.topic))) ?? [];
   const selected = picked ? rules.find(rule => rule.id === picked) : rules[0];
@@ -46,26 +55,32 @@ export function TechnicalDecision({ scope, detail, areas, reload }: Props) {
   const active = pending?.deadline?.state === 'pending' && topics?.canDelegate && !failed && !busy;
   async function send(change: DecisionTopicChange) {
     if (writing.current) return;
+    const ticket = ++generation.current;
     writing.current = true;
     setBusy(true);
     try {
       const result = await window.studio.decideForTeam({ workspaceId, memberId, projectId, action: 'topic', change });
-      setKnown(result);
+      if (ticket === generation.current && !document.hidden) setKnown({ value: result, generation: ticket });
       window.dispatchEvent(new Event(DECISIONS_CHANGED));
       if (change.kind === 'settle' || change.kind === 'detail' && change.timing === 'now') reload();
     } catch {
       if (change.kind === 'detail' && change.timing !== 'ask') setManual(true);
       else setFailed(true);
     }
-    finally { writing.current = false; setBusy(false); }
+    finally {
+      writing.current = false;
+      setBusy(false);
+      if (generation.current !== ticket && !document.hidden) window.dispatchEvent(new Event(DECISIONS_CHANGED));
+    }
   }
   useEffect(() => {
-    if (!active || !pending?.deadline?.remaining) return;
+    if (!active || !pending?.deadline?.remaining || document.hidden || known?.generation !== generation.current) return;
+    const ticket = known.generation;
     const timer = window.setTimeout(() => {
-      if (!document.hidden) void send({ kind: 'settle', id: pending.id });
+      if (ticket === generation.current && !document.hidden) void send({ kind: 'settle', id: pending.id });
     }, pending.deadline.remaining);
     return () => window.clearTimeout(timer);
-  }, [active, pending?.id, pending?.deadline?.remaining]);
+  }, [active, pending?.id, pending?.deadline?.remaining, known?.generation]);
   if (!topics?.canDelegate) return null;
   if (failed) return <p role="alert">{t('Prüfe die aktuelle Frage und die Zuständigkeit vor einem neuen Versuch.')}
     <button className="text-button" type="button" onClick={reload}>{t('Erneut laden')}</button></p>;

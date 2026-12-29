@@ -56,7 +56,10 @@ export function deadline(db: Database.Database, id: string, at: number): Deadlin
   // A freshly opened view must never re-arm a timer that expired before it could observe the question.
   const remaining = state === 'pending' && due && at >= item.opened && at < due ? due - at : 0;
   if (state !== 'pending' || remaining) return { groupId, due, remaining, state };
-  return { groupId, due, remaining, state: due && at >= due && !late(at, due) ? 'delivery' : 'expired' };
+  if (due && at >= due && !late(at, due)) return { groupId, due, remaining, state: 'delivery' };
+  // Once the coordinator has observed expiry, winding its clock back must not restore the grant.
+  if (!db.readonly) db.prepare("UPDATE team_technical_decisions SET state='expired' WHERE question_id=? AND state='pending' AND due IS ?").run(id, due);
+  return { groupId, due, remaining, state: 'expired' };
 }
 
 function reviewed(db: Database.Database, scope: TopicScope, id: string, rule: DecisionRule) {
