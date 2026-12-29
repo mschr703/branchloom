@@ -141,6 +141,6 @@ describe('a real local process', () => {
     runner.stop(store.latestSession(active!.card.id)!.id);
     await vi.waitFor(() => expect(store.latestSession(next!.card.id)?.state).toBe('running'), { timeout: 8_000 });
     expect(store.latestSession(revoked!.card.id)).toBeNull();
-    expect(store.workflow(revoked!.flow.id)).toMatchObject({ state: 'paused', startError: { message: expect.stringContaining('disabled') } });
+    expect(store.workflow(revoked!.flow.id)).toMatchObject({ state: 'paused', startError: { message: expect.stringContaining('„revoked“ ist deaktiviert') } });
   }, 15_000);
 });
