@@ -100,8 +100,15 @@ export function saveDesignExchange(store: StudioStore, source: DesignGuide, ques
 
 /** A conditional brief avoids guessing visual relevance from a title, e.g. a new game prop. */
 export function approvedDesignContext(store: StudioStore, projectId: string): string {
+  return launchDesign(store, projectId).text;
+}
+
+/** A guide may mention a screenshot without authorizing one. Use the actual
+ * project approval for both the wording and the available proof formats. */
+export function launchDesign(store: StudioStore, projectId: string) {
   const { approved, workspaceId } = designGuide(store, projectId);
-  return designContext(approved, workspaceId);
+  return { text: designContext(approved, workspaceId),
+    pictures: approved?.requestScreenshot === true && approved.workspaceId === workspaceId };
 }
 
 export function designContext(approved: DesignGuide['approved'], workspaceId: string | null): string {

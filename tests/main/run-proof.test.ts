@@ -99,6 +99,21 @@ describe('the list of an agent at the end of its message', () => {
 });
 
 describe('the points of a card after a run', () => {
+  it('only offers a screenshot as evidence when the local run can actually attach it', () => {
+    const f = fixture();
+    f.want('Shows products and prices');
+    const text = f.runner.previewStart(f.input).text;
+    expect(text).toContain('shown | file');
+    expect(text).not.toContain('shown | picture');
+    expect(text).toContain('an exact line');
+    const asked = askedPoints(f.store, f.card.id);
+    expect(proofRequest(asked, { pictures: false })).not.toContain('shown | picture');
+    expect(proofRequest(asked, { commands: false })).not.toContain('shown | command');
+    expect(proofRequest(asked, { pictures: true })).toContain('BRANCHLOOM_DESIGN_SCREENSHOT');
+    expect(proofRequest(asked, { studio: true, pictures: true })).toContain('shown | playtest');
+    expect(proofRequest(asked, { studio: true, pictures: true })).not.toContain('shown | picture');
+  });
+
   it('are looked up where the agent says that they can be seen', async () => {
     const f = fixture({ files: { 'beds.ts': 'export const beds = 3;\nexport const harvestDay = 212;\n' },
       commands: [{ command: 'npm test', prints: '> garden@1.0.0 test\n> vitest run\nTests  12 passed (12)' }, { command: 'npm run lint', prints: '3 problems', fails: true }],

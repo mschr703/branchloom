@@ -14,16 +14,18 @@ Karten, die der Manager zu einem [Ziel](PROJECT_CHAT.md#telling-the-manager-a-go
 
 ## Was der Agent am Ende zeigt
 
-Am Ende eines Laufs nennt der Agent zu jedem Kriterium eine Stelle, an der man sieht, dass es erfüllt ist. Branchloom sieht jede Stelle selbst nach, ohne ein Modell zu fragen:
+Der Agent soll am Ende seines Laufs zu jedem Kriterium eine überprüfbare Stelle nennen oder den Punkt offenlassen. Branchloom prüft die Angaben direkt.
 
 | Stelle | Belegt, wenn |
 | --- | --- |
 | Datei | die genannte Zeile in der Änderung dieser Karte steht, nicht schon vorher im Projekt |
 | Befehl | sein letzter Versuch in diesem Lauf ohne Fehler endete und die genannte Zeile ausgab |
-| Bild | es von diesem Lauf ein gespeichertes Bild gibt |
+| Bild | Branchloom für diese Karte ein Bild aus genau diesem Lauf gespeichert hat |
 | Test im Spiel | in Roblox Studio in diesem Lauf wirklich ein Test lief |
 
-Findet Branchloom die Stelle nicht, steht **Nicht belegt** mit dem Grund daneben. Nennt der Agent einen Punkt selbst als offen oder sagt er nichts dazu, steht das ebenfalls da. Auf der Karte im Board steht dann statt der Anzahl zum Beispiel **2/3**, auf der Seite **Ergebnisse** „2 von 3 Punkten belegt“. Das sind gezählte Punkte, kein Fortschritt in Prozent.
+Ein lokaler Auftrag schlägt einen Screenshot als Beleg nur mit der passenden Freigabe in den Designregeln und verfügbarer Bildablage vor. Eine Datei, die der Agent nur in einem temporären Ordner auf seinem Gerät abgelegt hat, kann Branchloom keinem Lauf zuordnen. In diesem Fall zeigt die Karte die Aussage des Agenten und den Hinweis auf das fehlende Bild getrennt an.
+
+Fehlt ein Beleg, steht der Grund direkt unter dem Kriterium. Nennt der Agent einen Punkt selbst als offen oder sagt er nichts dazu, steht das ebenfalls da. Auf der Karte im Board steht dann statt der Anzahl zum Beispiel **2/3**, auf der Seite **Ergebnisse** „2 von 3 Punkten belegt“. Das sind gezählte Punkte, kein Fortschritt in Prozent.
 
 Ein Beleg sagt, dass die Stelle da ist, nicht, dass sie gut ist. Er trägt deshalb ein anderes Zeichen als die Prüfung des Managers und erledigt keine Karte. Arbeitet danach wieder jemand an der Karte, bleibt der alte Beleg lesbar, zählt aber nicht mehr. Dasselbe gilt für ein Kriterium, das neu formuliert ist. Wird ein Lauf gestoppt oder bricht er ab, entsteht kein Beleg.
 

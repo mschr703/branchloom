@@ -89,7 +89,7 @@ export function CardAcceptancePanel({ card, agents, count = 0, proofCount, run, 
   const summary = loading || !proof ? proofCount : !proof.outdated && points.length ? matched : undefined;
 
   return <details className="card-detail-group card-acceptance" open={open} onToggle={event => { if (event.target === event.currentTarget) setOpen(event.currentTarget.open); }}>
-    <summary>{summary ? `${t('Fertig, wenn …')} (${p('Fundstellen für {0} von {1}', summary.shown, summary.of)})` : known ? t('Fertig, wenn … ({0})', known) : t('Fertig, wenn …')}</summary>
+    <summary>{summary && (!open || loading || !proof) ? `${t('Fertig, wenn …')} (${p('Fundstellen für {0} von {1}', summary.shown, summary.of)})` : known ? t('Fertig, wenn … ({0})', known) : t('Fertig, wenn …')}</summary>
     <div className="card-detail-group-content">
       {loading ? <p className="section-copy" role="status">{t('Kriterien werden geladen…')}</p> : <>
         {proof && criteria.length && points.length ? <ProofHead proof={proof} count={matched} /> : null}

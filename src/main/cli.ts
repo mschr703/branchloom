@@ -62,7 +62,7 @@ import { CodexPipeProcess, type AgentProcess } from './codex-pipe-process';
 import { codexReadOnlyArgs, codexWithoutHelpers, readOnlyAgent, readOnlyNote } from './phase-access';
 import { phaseRules } from './phase-rules';
 import { approvedCardWireframeContext } from './card-wireframe';
-import { approvedDesignContext } from './design-guide';
+import { approvedDesignContext, launchDesign } from './design-guide';
 import { styleContext } from './project-style';
 import type { DesignProofCollector } from './design-proofs';
 import { predecessorCode } from './predecessor-code';
@@ -376,7 +376,9 @@ export class SessionRunner {
       throw new Error('Memory braucht einen direkten Kartenstart mit unterstützter Auftragsübergabe.');
     const memory = input.memory === undefined ? null : resolveCardMemory(this.store,
       { projectId: card.projectId, cardId: card.id, agentId: agent.id, prompt: input.prompt, useWorktree: input.useWorktree }, input.memory, input.memoryGit);
-    const designContext = hasText ? approvedDesignContext(this.store, card.projectId) : '';
+    const guide = hasText ? launchDesign(this.store, card.projectId) : null;
+    const designContext = guide?.text ?? '';
+    const canAttachPicture = !!(guide?.pictures && this.proofs && !withoutHelpers && !input.previewApproval);
     const wireframeContext = input.readOnly ? '' : approvedCardWireframeContext(this.store, { projectId: card.projectId, cardId: card.id });
     const componentContext = input.readOnly ? '' : cardComponentChoiceContext(this.store, card.id, project.path);
     const apiContractContext = input.readOnly ? '' : cardApiContractContext(this.store, card.id);
@@ -401,7 +403,7 @@ export class SessionRunner {
       assertSafeModelContext([{ field: 'Kartentitel', text: card.title }, { field: 'Kartenbeschreibung', text: card.description }]);
       return { ...context, pictures: null, fileSources: [], text: '', characters: 0, surplus: 0, parts: [], left: [], missingCode: [], drafts: [], points: null, material: null };
     }
-    const proofInstructions = !input.previewApproval && browserInstructions && designContext.includes('BRANCHLOOM_DESIGN_SCREENSHOT')
+    const proofInstructions = canAttachPicture && browserInstructions
       ? '\nFor a real screenshot of a visible change, use the approved browser GET with &proof=1 on the final route. The last capture is saved locally with this card.' : '';
     const roleContext = input.readOnly || input.previewApproval ? ''
       : cardRoleContext(this.store, { projectId: card.projectId }, agent.id, card.id, directTask);
@@ -436,7 +438,10 @@ export class SessionRunner {
     const way = shared || input.readOnly ? null : leavesFinalMessage(agent.kind, input.mode) ? 'message' : metadataInstructions ? 'tool' : null;
     // Points of its own make no sense for a mere message, a design preview or a run that only reads.
     const asked = way && !input.previewApproval && !onlyReads ? askedPoints(this.store, card.id) : [], points = asked.length || way && !input.previewApproval && !onlyReads && !input.earlier ? asked : null;
-    const request = way ? [points && proofRequest(points, { tool: way === 'tool', studio: studio !== null }), handoffRequests[way]].filter(Boolean).join('\n\n') : '';
+    const request = way ? [points && proofRequest(points, {
+      tool: way === 'tool', studio: studio !== null, pictures: canAttachPicture,
+      commands: input.mode === 'one-shot' && !filesOnly && (agent.kind === 'codex' || agent.kind === 'claude'),
+    }), handoffRequests[way]].filter(Boolean).join('\n\n') : '';
     // Only a run that begins with a correction, and only the words of the person themselves. Points of a review are not theirs.
     const corrects = way && !input.stage && !input.review && !input.rework && (!input.conversation || input.conversation.message) && !onlyReads && !input.previewApproval && startCorrects(this.store, card.id, { own: Boolean(ownTask) && input.directCardStart === true, parts });
     if (corrects) add('corrections', ruleRequests[way]);
