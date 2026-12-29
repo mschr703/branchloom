@@ -58,6 +58,11 @@ it.each(['kanban', 'table'] as const)('returns to the right card from results in
     after?.focus();
     await act(async () => { for (const run of frames.splice(0)) run(0); });
   };
+  // Chromium can restore focus to the results launcher while the board mounts.
+  const launcher = document.body.appendChild(document.createElement('button'));
+  onTestFinished(() => { launcher.remove(); });
+  launcher.focus();
+  expect(document.activeElement).toBe(launcher);
   await act(async () => root.render(<BoardView snapshot={snapshot} mutate={action => action()}
     openCard={{ id: 'beds', token: 1 }} />));
   await close();
