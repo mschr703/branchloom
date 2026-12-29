@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { ResultModelService } from './result-model-service';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
-import type { AgentPreset, CommandTerminalEvent, QueueState, Session, SessionEvent, StudioAPI, TeamDraftWindowEvent, WorkflowAgentSettings, WorkflowProposal, WorkflowStep } from '../shared/types';
+import type { AgentPreset, CommandTerminalEvent, QueueState, Session, SessionEvent, StudioAPI, TeamDraftWindowEvent, WorkflowAgentSettings, WorkflowProposal } from '../shared/types';
 import type { TeamWhiteboardWindowEvent } from '../shared/team-whiteboard';
 import { TeamBoardWatches } from './team-board-watch';
 import { PersonalAccountClient } from './personal-account';
@@ -2289,7 +2289,6 @@ function installIpc(): void {
   bind('confirmManualPlanResult', (input: Parameters<StudioAPI['confirmManualPlanResult']>[0]) => confirmManualPlanResult(db, input));
   bind('endWorkflowPlanRun', (input: Parameters<StudioAPI['endWorkflowPlanRun']>[0]) => endWorkflowPlanRun(db, input));
   bind('discardWorkflowPlanRun', (input: Parameters<StudioAPI['discardWorkflowPlanRun']>[0]) => discardWorkflowPlanRun(db, input));
-  bind('createWorkflow', (input: { projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[] }) => db.createWorkflow(input));
   bind('updateDraftWorkflow', (input: Parameters<StudioAPI['updateDraftWorkflow']>[0]) => {
     const result = db.updateDraftWorkflow(input);
     queueEngine.onBoardChanged(result.projectId);
@@ -2855,6 +2854,7 @@ function installIpc(): void {
   bind('cardFeedback', (input: Parameters<StudioAPI['cardFeedback']>[0]) => feedback!.cardPictures(input));
   bind('removeCardFeedbackPicture', (input: Parameters<StudioAPI['removeCardFeedbackPicture']>[0]) => feedback!.removeCardPicture(input));
   const starterPack = new StarterPack({ store: db, remote: teamRemoteClient, boardChanged: projectId => queueEngine.onBoardChanged(projectId) });
+  bind('createWorkflow', (input: Parameters<StudioAPI['createWorkflow']>[0]) => starterPack.createWorkflow(input));
   bind('starterCards', (input: Parameters<StudioAPI['starterCards']>[0]) => starterPack.submit(input));
   bind('taskTransfer', (input: Parameters<StudioAPI['taskTransfer']>[0]) => starterPack.taskTransfer(input));
   const goals = new ProjectGoals(db, projectId => queueEngine.onBoardChanged(projectId));

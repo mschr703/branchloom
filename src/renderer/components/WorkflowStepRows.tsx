@@ -43,11 +43,11 @@ export function WorkflowStepRows(props: Props) {
       const selected = props.selectedIds.includes(column.id);
       const agentId = props.agentByColumn[column.id] ?? column.agentId ?? '';
       const agent = props.agents.find((item) => item.id === agentId);
-      return <div className="workflow-step-row" key={column.id} aria-label={t('stepFor', column.name)}>
+      return <div className="workflow-step-row" key={column.id} data-selected={selected || undefined} data-agent={!!agentId || undefined} aria-label={t('stepFor', column.name)}>
         <div className="workflow-step-row-head">
           <label className="step-main"><input type="checkbox" checked={selected} onChange={() => props.toggleStep(column.id)} /> <span>{column.name}</span></label>
           <label className="approval-check"><input type="checkbox" checked={props.approvalIds.includes(column.id)} disabled={!selected} onChange={() => props.toggleApproval(column.id)} /> {t('beforeStart')}</label>
-          <label className="approval-check"><input type="checkbox" aria-label={t('treeFor', column.name)} checked={props.worktreeIds.includes(column.id) && Boolean(agentId)} disabled={!selected || !agentId} onChange={() => props.toggleWorktree(column.id)} /> {t('tree')}</label>
+          <label className="approval-check"><input type="checkbox" aria-label={t('treeFor', column.name)} checked={props.worktreeIds.includes(column.id) && Boolean(agentId)} disabled={!selected || !agentId} onChange={() => props.toggleWorktree(column.id)} /> {t('localCopies')}</label>
           <label className="approval-check"><input type="checkbox" aria-label={t('parallelFor', column.name)} checked={props.parallelIds.includes(column.id) && props.worktreeIds.includes(column.id) && Boolean(agentId)} disabled={!selected || !agentId || !props.worktreeIds.includes(column.id)} onChange={() => props.toggleParallel(column.id)} /> {t('parallel')}</label>
           <label className="approval-check"><input type="checkbox" aria-label={t('independentFor', column.name)} checked={props.reviewIds?.includes(column.id) ?? false} disabled={!selected || agent?.kind !== 'codex' || !props.worktreeIds.includes(column.id) || props.parallelIds.includes(column.id)} onChange={() => props.toggleReview?.(column.id)} /> {t('independent')}</label>
         </div>

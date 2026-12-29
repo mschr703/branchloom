@@ -14,7 +14,7 @@ import { useModalDialog } from '../use-modal-dialog';
 import { levelName } from './AgentSetup';
 import { withProgram } from './AgentIdentity';
 import { reviewCopy } from './board-review-language';
-import { ConversationPlanButton } from './ConversationPlan';
+import { ConversationPlanButton, useTaskWorkflow } from './ConversationPlan';
 import { IdeaTaskGraph } from './IdeaTaskGraph';
 import { taskText } from './idea-task-language';
 import { ideasCopy } from './ideas-language';
@@ -93,6 +93,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
   opening: Opening; close: () => void;
 }) {
   const language = useUiLanguage(), t = taskText(language), p = planningText(language, true), b = boardLabels(language), r = reviewCopy(language);
+  const openWorkflow = useTaskWorkflow(scope);
   const dialog = useModalDialog(), request = useRef(''), locked = useRef(false);
   const [data, setData] = useState<ProjectPlanningState>();
   const [draft, setDraft] = useState<Draft>();
@@ -353,19 +354,25 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     } catch { fail(call?.plan?.append ? t('pendingAppend') : call ? t('incomplete') : p('applyFailed')); }
     finally { locked.current = false; setPending(undefined); }
   }
-  async function recover(action: 'resume' | 'acknowledge' | 'setAside', openFirst = false) {
-    if (!transfer || locked.current) return;
+  const offerWorkflow = !!openWorkflow && transfer?.state === 'complete' && !transfer.appended && transfer.cardIds.length > 1;
+  async function recover(action: 'resume' | 'acknowledge' | 'setAside' | 'read', destination?: 'first' | 'workflow') {
+    if (!transfer || locked.current || destination === 'workflow' && !offerWorkflow) return;
     const deliveryId = transfer.state === 'pending' ? transfer.deliveryId : undefined;
     if (action === 'setAside' && (!deliveryId || !transfer.appended || !scope.team ||
       !window.confirm(t('asideAsk')))) return;
     locked.current = true;
     setPending('apply'); fail('');
     try {
-      const next = await window.studio.taskTransfer(action === 'setAside'
+      const next = await window.studio.taskTransfer(action === 'read' ? { ...scope, action } : action === 'setAside'
         ? { ...scope, action, planId: transfer.planId, confirmed: true, deliveryId: deliveryId! }
         : { ...scope, action, planId: transfer.planId, ...(deliveryId && { deliveryId }) });
       if (!dialog.current?.open) return;
-      if (action === 'resume' || action === 'setAside') {
+      // Opening the form is reversible. Only its atomic save acknowledges this exact transfer.
+      if (action === 'read') {
+        if (next?.state !== 'complete' || next.appended || transfer.state !== 'complete' ||
+            next.planId !== transfer.planId || next.cardIds.length !== transfer.cardIds.length ||
+            next.cardIds.some((id, i) => id !== transfer.cardIds[i])) throw Error();
+      } else if (action === 'resume' || action === 'setAside') {
         if (!next || next.planId !== transfer.planId) throw Error();
         setTransfer(next);
         if (next.state === 'complete') {
@@ -382,7 +389,11 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
         }
       }
       if (next?.state === 'aside') return;
-      if (openFirst && onOpenCard && transfer.state === 'complete') { close(); onOpenCard(transfer.cardIds[0]!); }
+      if (destination === 'workflow' && openWorkflow && transfer.state === 'complete') {
+        if (openWorkflow(transfer)) close();
+        return;
+      }
+      if (destination === 'first' && onOpenCard && transfer.state === 'complete') { close(); onOpenCard(transfer.cardIds[0]!); }
       else read(reload + 1);
     } catch { setTransfer(undefined); setDraft(undefined); setData(undefined); fail(p('unavailable')); }
     finally { locked.current = false; setPending(undefined); }
@@ -412,13 +423,21 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
       </div>
     </> : <>
       {transfer.appended ? <p role="status">{t('unchanged')}</p> : approval ? <>
-        <ol>{approval.cards.map(card => <li key={card.key}>{card.title}</li>)}</ol>
-        <small>{p('safe')}</small>
+        <ol className="itp-created">{approval.cards.map(card => <li key={card.key}>
+          <bdi>{card.title}</bdi>
+          <small>{card.after.length ? t('waits') + ' ' + card.after.map(id =>
+            '#' + (approval.cards.findIndex(item => item.key === id) + 1)).join(', ') : t('first')}</small>
+        </li>)}</ol>
+        {!offerWorkflow && <small>{p('safe')}</small>}
       </> : <p role="status">{t('done')} ({transfer.cardIds.length})</p>}
-      <div className="itp-row">
+      {offerWorkflow && <p role="status">{t('workflowHint')}</p>}
+      <div className="itp-row itp-complete">
+        {offerWorkflow && <button type="button" className="primary-button" disabled={busy} aria-haspopup="dialog"
+          onClick={() => void recover('read', 'workflow')}>{t('workflowForCards')}<ArrowUpRight size={16} aria-hidden /></button>}
+        {onOpenCard && <button type="button" className={offerWorkflow ? 'secondary-button' : 'primary-button'} disabled={busy}
+          onClick={() => void recover('acknowledge', 'first')}>
+          {transfer.appended ? ideasCopy[language].openCard : p('openFirst')}{!offerWorkflow && <ArrowUpRight size={16} aria-hidden />}</button>}
         <button type="button" className="text-button" disabled={busy} onClick={() => void recover('acknowledge')}>{t('reset')}</button>
-        {onOpenCard && <button type="button" className="primary-button" disabled={busy} onClick={() => void recover('acknowledge', true)}>
-          {transfer.appended ? ideasCopy[language].openCard : p('openFirst')}<ArrowUpRight size={16} aria-hidden /></button>}
       </div>
     </>}</div>}
     {!transfer && draft && data && compare && <IdeaTaskTarget key={data.digest} scope={scope} digest={data.digest} addition={addition!}

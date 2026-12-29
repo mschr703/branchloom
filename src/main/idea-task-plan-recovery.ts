@@ -40,6 +40,21 @@ export class TaskPlanRecovery {
     this.parts.store.db.prepare('INSERT OR IGNORE INTO task_plan_unseen (approval) VALUES (?)').run(approval);
   }
 
+  /** Cancel, a failed save or a restart must leave the same cards available. A repeated save
+   * after a lost reply must not create another draft. Only local transfers can be used here. */
+  saveDraft(planId: string, draft: Parameters<StarterPackParts['store']['createWorkflow']>[0]) {
+    const { store } = this.parts;
+    return store.db.transaction(() => {
+      const current = this.find({ projectId: draft.projectId });
+      if (!current?.receipt || !uuid(planId) || current.planId !== planId) throw Error(PLANNING_CHANGED);
+      const ids: unknown = JSON.parse(current.receipt);
+      if (!Array.isArray(ids) || ids.length < 2 || !ids.some(id => draft.cardIds.includes(id))) throw Error(PLANNING_CHANGED);
+      const saved = store.createWorkflow(draft);
+      this.forget(current.approval);
+      return saved;
+    }).immediate();
+  }
+
   forget(approval: string) {
     this.parts.store.db.prepare('DELETE FROM task_plan_unseen WHERE approval=?').run(approval);
   }

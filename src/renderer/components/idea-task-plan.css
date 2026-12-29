@@ -98,3 +98,13 @@
   .itp-dialog :is(.primary-button,.secondary-button):enabled:active { transform: none; }
   .itp-dialog button:enabled { transition: none; }
 }
+
+.itp-receipt { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.itp-dialog .itp-created { margin: 0; padding-inline-start: 24px; }
+.itp-created li { padding-inline-start: 3px; }
+.itp-created li + li { margin-top: 8px; }
+.itp-created li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
+.itp-complete .text-button { margin-inline-start: auto; }
+@media (max-width: 560px) {
+  .itp-dialog .itp-complete button { width: 100%; justify-content: center; min-height: 44px; }
+}

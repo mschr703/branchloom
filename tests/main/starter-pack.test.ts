@@ -478,6 +478,36 @@ it('keeps a dropped team transfer from silently issuing fresh card commands unde
   expect(f.titles()).toEqual([]);
 });
 
+it('acknowledges local cards only in the same commit as their saved workflow draft', async () => {
+  const f = local(), projectId = f.project.id, planId = randomUUID();
+  const { digest } = projectPlanningData(f.store, projectId, { action: 'read', source: 'ideas', whole: true });
+  const read = { projectId, action: 'read' as const };
+  const submit = { action: 'create' as const, projectId, columnId: f.columnId, ordered: true, cards,
+    plan: { id: planId, confirmed: true as const, digest } };
+  const cardIds = (await f.pack().submit(submit)).cards.map(card => card.cardId!);
+  const input = { projectId, taskPlanId: planId, name: 'Pages', cardIds,
+    steps: [{ id: randomUUID(), columnId: f.columnId, agentId: null, requireApproval: false }] };
+  // An unrelated project, a stale receipt and invalid steps must not consume the handoff.
+  const path = join(f.project.path, 'other');
+  mkdirSync(path);
+  const other = f.store.createProject({ name: 'Other', path });
+  expect(() => f.pack().createWorkflow({ ...input, projectId: other.id })).toThrow();
+  expect(() => f.pack().createWorkflow({ ...input, taskPlanId: randomUUID() })).toThrow();
+  expect(() => f.pack().createWorkflow({ ...input, steps: [] })).toThrow();
+  f.reopen();
+  expect(await f.pack().taskTransfer(read)).toEqual({ state: 'complete', planId, cardIds });
+  expect(f.store.snapshot(projectId).workflows).toHaveLength(0);
+  const picked = cardIds.slice(0, 2);
+  const draft = f.pack().createWorkflow({ ...input, cardIds: picked });
+  expect(draft).toMatchObject({ state: 'draft', cardIds: picked });
+  f.reopen();
+  expect(await f.pack().taskTransfer(read)).toBeNull();
+  expect(() => f.pack().createWorkflow(input)).toThrow();
+  expect(f.store.snapshot(projectId).workflows.map(item => item.id)).toEqual([draft.id]);
+  expect(f.store.snapshot(projectId).sessions).toHaveLength(0);
+  expect(f.titles()).toEqual(cards.map(card => card.title));
+});
+
 it('finds an unseen local receipt after reopening the database without the original request or any plan text', async () => {
   const f = local(), projectId = f.project.id, planId = randomUUID();
   const { digest } = projectPlanningData(f.store, projectId, { action: 'read', source: 'ideas', whole: true });

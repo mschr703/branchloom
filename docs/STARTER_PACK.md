@@ -12,6 +12,18 @@ Auf dem leeren Board öffnet **Mit dem Teammanager planen** den Entwurf wieder. 
 
 Bei der Übernahme ins Kanban wird der **Kurze Test** auf jeder neuen lokalen Karte als Abnahmekriterium gespeichert. Auf Teamkarten und beim Ergänzen einer bestehenden Karte steht der Test in der Beschreibung.
 
+### Mit den übernommenen Karten weiterarbeiten
+
+Nach der Übernahme von mindestens zwei neuen lokalen Karten öffnet **Workflow planen** einen Entwurf. Die Karten sind vorausgewählt und ihre Abhängigkeiten bleiben erhalten. Du kannst die Auswahl ändern. Wenn du abbrichst oder die App vor dem Speichern schließt, findest du den Einstieg wieder unter **Ideenraum → Mit dem Teammanager planen**. Eine ungespeicherte Schrittauswahl musst du neu treffen.
+
+1. Wähle die Spalte für den Arbeitsschritt, zum Beispiel **Executing** für die Umsetzung. Bei **Manuell** wartet der Workflow auf dich. Für einen Agenten wählst du sein Profil.
+2. Sollen unabhängige Karten gleichzeitig bearbeitet werden, wähle **Eigene Arbeitskopie** und **Karten parallel**. Wenn Git im Projektordner noch fehlt, kannst du dort den ersten lokalen Stand prüfen und speichern. Kontrolliere die vorgeschlagenen Dateien vor der Bestätigung.
+3. **Workflow anlegen** speichert nur den Entwurf. Prüfe die Schritte unter **Workflows** und starte ihn dort bewusst.
+
+Behalte vor einer Folgeaufgabe den gemeinsamen Projektstand im Blick. Änderungen aus einer eigenen Arbeitskopie müssen erst geprüft und ins Projekt übernommen werden. Ein erfolgreicher Programmlauf allein bringt die Dateien noch nicht ins Projekt.
+
+### Weitere Einrichtung
+
 Für die Einrichtung findest du **Startpaket ansehen** in der ersten Spalte eines leeren Boards und **Startpaket** im Menü des Boards. Du kannst direkt mit der Planung beginnen und die Einrichtung später nachholen.
 
 Die Projektart bestimmt, welche Vorschläge du siehst.

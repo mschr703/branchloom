@@ -32,9 +32,11 @@ interface Props {
   onRead?: (view: ProjectGitLocation) => void;
   onChanged?: () => void;
   onSaving?: (saving: boolean) => void;
+  /** In a workflow or card draft, never offer to move the project to a different folder. */
+  currentOnly?: boolean;
 }
 
-export function ProjectGitSetup({ projectId, language, disabled, onRead, onChanged, onSaving }: Props) {
+export function ProjectGitSetup({ projectId, language, disabled, onRead, onChanged, onSaving, currentOnly }: Props) {
   const t = setupPhrases.speak(language);
   const [location, setLocation] = useState<ProjectGitLocation>();
   const [problem, setProblem] = useState<GitSetupProblem>();
@@ -46,6 +48,7 @@ export function ProjectGitSetup({ projectId, language, disabled, onRead, onChang
   const blocked = !!busy || disabled;
 
   async function run(action: ProjectGitSetupCall['action']) {
+    if (currentOnly && (action === 'choose' || action === 'restore' || action === 'apply' && preview?.kind !== 'create')) return;
     if (action === 'apply' && (!preview || !location || !window.confirm(preview.kind === 'create'
       ? t('In „{0}“ Git einrichten und den ersten Stand lokal speichern?', location.path)
       : t('Für dieses Projekt zu „{0}“ wechseln?', preview.path)))) return;
@@ -118,10 +121,10 @@ export function ProjectGitSetup({ projectId, language, disabled, onRead, onChang
       {location.status === 'noGit' && <p>{t('Installiere Git auf diesem Gerät und starte Branchloom neu.')}</p>}
       {location.status === 'unavailable' && <p>{t('Prüfe, ob du den Ordner öffnen kannst und Zugriff auf Git hast.')}</p>}
       <div>
-        {location.status !== 'noGit' && <button type="button" className="secondary-button" disabled={blocked} onClick={() => void run('choose')}>
+        {!currentOnly && location.status !== 'noGit' && <button type="button" className="secondary-button" disabled={blocked} onClick={() => void run('choose')}>
           {location.status === 'connected' ? t('Anderes Repository auswählen') : t('Vorhandenes Repository auswählen')}</button>}
         {location.status === 'plain' && <button type="button" className="secondary-button" disabled={blocked} onClick={() => void run('preview')}>{t('Git hier einrichten')}</button>}
-        {location.previous && <button type="button" className="text-button" disabled={blocked} onClick={() => void run('restore')}>{t('Zum vorigen Ordner zurück')}</button>}
+        {!currentOnly && location.previous && <button type="button" className="text-button" disabled={blocked} onClick={() => void run('restore')}>{t('Zum vorigen Ordner zurück')}</button>}
       </div>
     </>}
     {busy && <p role="status">{busy === 'apply' ? t('Änderung wird gespeichert …') : t('Ordner wird geprüft …')}</p>}

@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
+import './native-dialog';
 import { act, useState } from 'react';
+import { IdeaTaskPlan } from '../../src/renderer/components/IdeaTaskPlan';
+import { WorkflowView } from '../../src/renderer/components/WorkflowView';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -121,6 +124,93 @@ function goalSuggestion() {
     task, { ...task, id: 'page', title: 'Page' }, { ...task, id: 'check', title: 'Inspect', after: ['api', 'page'] },
   ] } };
 }
+
+it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel'] as const)(
+  'hands only confirmed local cards to the existing workflow form (%s)', async mode => {
+    const f = setup();
+    const card = f.snapshot.cards[0]!;
+    if (mode !== 'missing') f.snapshot.cards.push({ ...card, id: 'later', title: 'Preview' });
+    f.snapshot.cards.push({ ...card, id: 'else', title: 'Other work' });
+    const team = mode === 'team' ? { workspaceId: 'w', expectedMemberId: 'm' } : undefined;
+    const receipt = { state: 'complete', planId: 'receipt', cardIds: ['existing', 'later'], appended: mode === 'append' };
+    const transfer = vi.fn().mockResolvedValueOnce(receipt);
+    if (mode === 'denied') transfer.mockRejectedValueOnce(Error('Changed scope'));
+    else transfer.mockResolvedValueOnce(mode === 'replaced' ? { ...receipt, cardIds: ['existing', 'else'] } : receipt);
+    const pending = Promise.withResolvers<{ id: string }>();
+    const create = vi.fn(() => pending.promise);
+    const git = vi.fn(async () => ({ status: 'plain', path: 'example', root: null }));
+    const starterCards = vi.fn();
+    Object.assign(f.api, {
+      projectPlanning: vi.fn(), starterCards, taskTransfer: transfer, createWorkflow: create, projectGitSetup: git,
+      workflowAgentSettings: vi.fn().mockResolvedValue({ agentId: '', model: '', effort: '' }),
+      reviewedPlans: vi.fn().mockResolvedValue([]), reviewRules: vi.fn().mockResolvedValue([]),
+      queueOutlook: vi.fn().mockResolvedValue(null), queueResults: vi.fn().mockResolvedValue(null),
+    });
+    const open = vi.fn();
+    function Handoff() {
+      const [inWorkflows, show] = useState(false);
+      return <UiLanguageContext.Provider value="en">
+        <ConversationPlanProvider pageKey={team ? JSON.stringify(['w', projectId, 'm']) : projectId}
+          workflows={inWorkflows} open={() => { open(); show(true); return true; }}>
+          {inWorkflows ? <WorkflowView snapshot={f.snapshot} mutate={fn => fn()} /> :
+            <IdeaTaskPlan scope={{ projectId, ...(team && { team }) }} />}
+        </ConversationPlanProvider>
+      </UiLanguageContext.Provider>;
+    }
+    await act(async () => f.root.render(<Handoff />));
+    await f.click('Plan with the team manager');
+    const go = Array.from(document.querySelectorAll<HTMLButtonElement>('.itp-receipt button')).find(b => b.textContent === 'Plan a workflow');
+    if (team || mode === 'append') {
+      expect(go).toBeUndefined();
+      expect(transfer).toHaveBeenCalledOnce();
+      expect(open).not.toHaveBeenCalled();
+      return;
+    }
+    await act(async () => go!.click());
+    expect(transfer).toHaveBeenCalledTimes(2);
+    expect(transfer).toHaveBeenLastCalledWith({ projectId, action: 'read' });
+    if (mode === 'denied' || mode === 'replaced') {
+      expect(open).not.toHaveBeenCalled();
+      expect(document.querySelector('.itp-dialog [role=alert]')).toBeTruthy();
+      return;
+    }
+    expect(open).toHaveBeenCalledOnce();
+    expect(starterCards).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+    expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+    const form = f.host.querySelector<HTMLFormElement>('.workflow-draft-modal form')!;
+    const submit = form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    expect(submit.disabled).toBe(true);
+    expect(git).not.toHaveBeenCalled();
+    expect(form.querySelectorAll('.step-main :checked')).toHaveLength(0);
+    if (mode === 'cancel') {
+      await act(async () => form.querySelector<HTMLButtonElement>('.dialog-actions .secondary-button')!.click());
+      expect(f.host.querySelector('form.dialog')).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      return;
+    }
+    await act(async () => form.querySelectorAll<HTMLInputElement>('.step-main input')[1]!.click());
+    if (mode === 'missing') {
+      expect(form.querySelector('[role=alert]')?.textContent).toContain('card selection has changed');
+      expect(submit.disabled).toBe(true);
+      expect(create).not.toHaveBeenCalled();
+      return;
+    }
+    expect([...form.querySelectorAll('.option-grid input:checked')].map(e => e.parentElement!.textContent)).toEqual(['Board card', 'Preview']);
+    await f.change('.workflow-step-row[data-selected] select', 'builder');
+    await act(async () => form.querySelector<HTMLInputElement>('.workflow-step-row[data-selected] .approval-check:nth-child(3) input')!.click());
+    expect(git).toHaveBeenCalledExactlyOnceWith({ action: 'read', projectId });
+    expect(form.querySelectorAll('.project-git-setup button')).toHaveLength(1);
+    expect(submit.disabled).toBe(false);
+    await act(async () => { submit.click(); submit.click(); });
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'Atlas', projectId, taskPlanId: receipt.planId, cardIds: ['existing', 'later'],
+      steps: [expect.objectContaining({ columnId: 'step1', agentId: 'builder', useWorktree: true, parallel: false })] }));
+    expect(submit.disabled).toBe(true);
+    await act(async () => { pending.resolve({ id: 'draft' }); });
+    expect(f.host.querySelector('.workflow-draft-modal')).toBeNull();
+    expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+    expect(starterCards).not.toHaveBeenCalled();
+  });
 
 it('edits a conversation before sending and requires a deliberate match before creating any draft', async () => {
   const f = setup();
@@ -684,6 +774,22 @@ it('carries the exact two cards through a graph edit and creates only explicitly
     { taskId: plan.tasks[0].id, card: { id: 'existing', updatedAt: time } },
     { taskId: plan.tasks[1].id, card: { id: 'later', updatedAt: time } },
   ] }));
+});
+
+it('shows the roots of a branched plan before the joined result, even with newest links first', async () => {
+  const f = setup();
+  const ids = ['menu', 'filter', 'select', 'total', 'finish'];
+  f.snapshot.cards = ids.map(id => ({ ...f.snapshot.cards[0]!, id, title: id }));
+  const edges = [['total', 'finish'], ['filter', 'finish'], ['select', 'total'], ['menu', 'select'], ['menu', 'filter']];
+  f.snapshot.directLinks = edges.map(([firstId, nextId], revision) => ({ firstId: firstId!, nextId: nextId!, revision }));
+  await f.render();
+  const shown = () => [...f.host.querySelectorAll('.wf-order-line')].map(row =>
+    [...row.querySelectorAll('bdi')].map(name => name.textContent));
+  expect(shown()).toEqual([['menu', 'filter'], ['menu', 'select'], ['select', 'total'], ['filter', 'finish'], ['total', 'finish']]);
+  expect(f.snapshot.directLinks.map(row => [row.firstId, row.nextId])).toEqual(edges);
+  f.snapshot.directLinks = [{ firstId: 'menu', nextId: 'filter', revision: 1 }, { firstId: 'filter', nextId: 'menu', revision: 2 }];
+  await f.render();
+  expect(shown()).toHaveLength(2);
 });
 
 it('reviews the exact direct link and requires a fresh decision after either card changes', async () => {

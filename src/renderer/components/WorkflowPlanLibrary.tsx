@@ -11,6 +11,7 @@ import { WorkflowPlanRoute } from './WorkflowPlanRoute';
 import { WorkflowLinkReview, matchingLinks } from './WorkflowLinkReview';
 import { WorkflowManualReview, hasManualIssue, reviewedStep } from './WorkflowManualReview';
 import { WorkflowOrder } from './WorkflowOrder';
+import { workflowLinks } from '../workflow-links';
 import { WorkflowCardCount, WorkflowCardLink } from './WorkflowCardLink';
 import { linkLabels } from './workflow-link-language';
 import { WorkflowPlanStart } from './WorkflowPlanStart';
@@ -341,10 +342,7 @@ export function WorkflowPlanLibrary(props: Props) {
   const [unlinking, setUnlinking] = useState(false);
   const locked = snapshot.queue?.state === 'running' || (!!snapshot.runPause && snapshot.runPause.state !== 'active');
   const cards = new Map(snapshot.cards.map(card => [card.id, card]));
-  const links = (snapshot.directLinks ?? []).flatMap(({ firstId, nextId, revision }) => {
-    const first = cards.get(firstId), next = cards.get(nextId);
-    return first && next ? [{ first, next, revision, removable: true }] : [];
-  });
+  const links = workflowLinks(snapshot);
   const [linked, setLinked] = useState<Linked>();
   const choices = unboundCards(snapshot);
   const [edit, setEdit] = useState<SavedWorkflowPlan | 'new'>();

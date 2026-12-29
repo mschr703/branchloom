@@ -16,6 +16,7 @@ import { CARD_DETAILS_PROTECTED, checkedCardDetails } from '../shared/new-card';
 import { MAX_STARTER_CARDS, STARTER_TITLE, validTaskTarget, type TaskTarget, type StarterCard, type StarterCards, type StarterCardsCall, type StarterScope } from '../shared/starter-pack';
 import { createManualTeamCard, requireManualColumn } from './manual-card-column';
 import { setCardRunDependencies } from './parallel-runs';
+import type { StudioAPI } from '../shared/types';
 import type { StudioStore } from './store';
 import { withheldCardDescription } from './team-card-brief';
 import { linkTeamCards } from './team-card-order';
@@ -82,6 +83,12 @@ export class StarterPack {
     this.transfers = new TaskPlanRecovery(parts, place => this.work(place),
       scope => this.cards({ ...scope, action: 'create', columnId: '', cards: [], ordered: true }, true),
       (scope, approval) => this.setAside(scope, approval));
+  }
+
+  createWorkflow(input: Parameters<StudioAPI['createWorkflow']>[0]) {
+    const { taskPlanId, ...draft } = input;
+    if (taskPlanId === undefined) return this.parts.store.createWorkflow(draft);
+    return this.transfers.saveDraft(taskPlanId, draft);
   }
 
   taskTransfer(input: TaskTransferRequest) {

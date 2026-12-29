@@ -959,7 +959,7 @@ export interface StudioAPI {
   confirmManualPlanResult(input: import('./workflow-plan').WorkflowManualConfirmation): Promise<boolean>;
   endWorkflowPlanRun(input: import('./workflow-plan-end').WorkflowPlanEndRequest): Promise<import('./workflow-plan-end').WorkflowPlanEndReview>;
   discardWorkflowPlanRun(input: { projectId: string; runId: string }): Promise<string>;
-  createWorkflow(input: { projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[] }): Promise<Workflow>;
+  createWorkflow(input: { projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[]; taskPlanId?: string }): Promise<Workflow>;
   updateDraftWorkflow(input: { id: string; name: string; cardIds: string[]; steps: WorkflowStep[] }): Promise<Workflow>;
   deleteDraftWorkflow(id: string): Promise<string>;
   /** Saves the route of the plain queue switch. The queue must be off. Nothing starts. */
