@@ -695,6 +695,7 @@ describe('explicit local workflow rounds', () => {
     await finishGitStep(f, f.repo, () => f.commit('manual change during work'));
     expect(f.status().reason).toBe('changed');
     expect(f.flow('part-1').state).toBe('draft');
+    expect(f.flow('part-1').startError?.message).toContain('Git-Basis');
     expect(f.start).toHaveBeenCalledTimes(1);
     f.confirm();
     expect(f.start).toHaveBeenCalledTimes(2);
