@@ -483,6 +483,7 @@ const labels = {
     'zh-CN': '删除待办列前，请先关闭队列',
     ru: 'Отключите очередь перед удалением столбца «К выполнению»',
   },
+  goToColumn: { de: 'Zu „{0}“', en: 'Go to “{0}”', fr: 'Aller à « {0} »', 'zh-CN': '前往“{0}”', ru: 'К столбцу «{0}»' },
   columnTitle: { de: 'Spalte {0}', en: 'Column {0}', fr: 'Colonne {0}', 'zh-CN': '列“{0}”', ru: 'Столбец «{0}»' },
   auto: {
     de: 'Agent startet automatisch',

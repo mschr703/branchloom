@@ -40,6 +40,48 @@ afterEach(() => {
 });
 
 describe('board card drag feedback', () => {
+  it('points to a matching card beyond the viewport without panning until the person asks', async () => {
+    const cardRunGate = vi.fn(async (cardId: string) => ({ projectId: 'project', cardId, dependencies: [] }));
+    Object.defineProperty(window, 'studio', { configurable: true, value: { cardRunGate } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    try {
+      const render = (cards = snapshot.cards) => act(async () => root.render(<BoardView snapshot={{ ...snapshot, cards }}
+        mutate={async <T,>(action: () => Promise<T>) => action()} />));
+      await render();
+      const scroll = host.querySelector<HTMLElement>('.board-scroll')!;
+      const column = host.querySelector<HTMLElement>('[data-column-id="todo"]')!;
+      const card = host.querySelector<HTMLButtonElement>('#board-card-card')!;
+      const intoView = card.scrollIntoView = vi.fn();
+      Object.defineProperties(scroll, { scrollWidth: { configurable: true, value: 1200 }, clientWidth: { configurable: true, value: 500 } });
+      let x = 840;
+      scroll.getBoundingClientRect = () => new DOMRect(100, 0, 500, 380);
+      column.getBoundingClientRect = () => new DOMRect(x, 0, 270, 380);
+      const measure = () => act(async () => { scroll.dispatchEvent(new Event('scroll')); });
+      const jump = () => host.querySelector<HTMLButtonElement>('.board-card-jump button');
+      await measure();
+      expect(jump()?.textContent).toContain('1 Karte');
+      expect(jump()?.textContent).toContain('To Do');
+      expect(jump()?.dataset.direction).toBe('right');
+      expect(intoView).not.toHaveBeenCalled();
+      expect(scroll.scrollLeft).toBe(0);
+      await act(async () => jump()!.click());
+      expect(intoView).toHaveBeenCalledWith(expect.objectContaining({ inline: 'center', block: 'nearest' }));
+      expect(document.activeElement).toBe(card);
+      expect(cardRunGate).toHaveBeenCalledWith('card');
+      expect(host.querySelector('.card-drawer')).toBeNull();
+      x = 350;
+      await measure();
+      expect(jump()).toBeNull();
+      x = -230;
+      await measure();
+      expect(jump()?.dataset.direction).toBe('left');
+      await render([]);
+      expect(jump()).toBeNull();
+    } finally { await act(async () => root.unmount()); }
+  });
+
   it('pans horizontally from empty board space without taking over a card drag', async () => {
     Object.defineProperty(window, 'studio', { configurable: true, value: {} });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

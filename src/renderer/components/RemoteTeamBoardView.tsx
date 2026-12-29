@@ -1085,7 +1085,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
           await reload();
           return receipt.columnId === id && receipt.targetColumnId === targetColumnId && receipt.columnOrderRevision !== expectedOrder;
         }}>
-      <BoardScroll scrollRef={drag.boardScroll} columnsLabel={t('sharedColumns')}>{board.columns.map((column) => {
+      <BoardScroll language={language} scrollRef={drag.boardScroll} columnsLabel={t('sharedColumns')}>{board.columns.map((column) => {
       const cards = matching.filter((card) => card.columnId === column.id);
       const full = board.cards.filter(card => card.columnId === column.id);
       const showCreate = editable && rights?.canCreateCard && !column.startsAgent;
@@ -1093,7 +1093,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
       const columnAgent = column.startsAgent ? 'automatic' : column.agent && 'manual';
       const isTarget = drag.dropTargetColumnId === column.id && allowed(column.id);
       return <ColumnFrame column={column} language={language} dropTarget={isTarget} dragging={!!drag.draggingCardId}
-        empty={!full.length && !board.truncated} keepOpen={managedColumn === column.id || (!board.cards.length && column === board.columns[0])} data-column-id={column.id} data-tint={column.tint ?? 'default'}
+        empty={!full.length && !board.truncated} keepOpen={managedColumn === column.id || (!board.cards.length && column === board.columns[0])} data-column-id={column.id} data-board-count={cards.length || undefined} data-tint={column.tint ?? 'default'}
         data-run-mode={columnAgent === 'manual' ? 'manual-agent' : columnAgent ?? 'manual'} key={column.id} aria-label={t('columnTitle', column.name)}
         onDragOver={event => {
           if (!drag.allowDrop(column.id) || !event.dataTransfer.types.includes('text/card-id')) return;
