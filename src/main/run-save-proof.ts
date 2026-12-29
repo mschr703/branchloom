@@ -1,14 +1,14 @@
 import type Database from 'better-sqlite3';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, type Stats } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { mayHoldSecrets } from '../shared/worktree-extras';
 import { containsKnownCredential, sensitivePath } from './team-member-content-scan';
 import { gitOptions, localGitEnvironment } from './worktree-inspection';
 
-const MAX_FILES = 32, MAX_FILE = 512 * 1024, MAX_BYTES = 2 * 1024 * 1024;
+const MAX_FILES = 256, MAX_FILE = 512 * 1024, MAX_BYTES = 2 * 1024 * 1024;
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -53,15 +53,19 @@ function fingerprint(sessionId: string, parent: string, files: Record<string, st
 
 /** All changed paths or no proof. Only this aggregate digest survives, never file names or bytes. */
 export async function readSaveProof(db: Database.Database, sessionId: string, cwd: string, parent: string,
-  paths: string[], signal: AbortSignal, readDeleted?: () => Promise<string | null>): Promise<string | undefined> {
-  if (!paths.length || paths.length > MAX_FILES || signal.aborted) return;
+  changed: string[], signal: AbortSignal, readDeleted?: () => Promise<string | null>): Promise<string | undefined> {
+  if (!changed.length || changed.length > MAX_FILES || signal.aborted) return;
   const source = checkout(db, sessionId, parent);
   if (!source || source.path !== cwd || /^[\\/]{2}/.test(cwd)) return;
+  // A lookup failure alone never proves a deletion, so Git must independently list the path at exit.
+  // A file moved in its index comes with the new place only, but the save removes the old one as well.
+  const deleted = new Set((await readDeleted?.())?.split('\0').filter(Boolean));
+  const paths = [...new Set([...changed, ...deleted])];
+  if (paths.length > MAX_FILES) return;
   const end = Date.parse(source.ended);
   if (!Number.isFinite(end)) return;
   const files: Record<string, string> = Object.create(null);
   let remaining = MAX_BYTES;
-  let deleted: Set<string> | undefined;
   for (const dir of [dirname(dirname(cwd)), dirname(cwd), cwd]) if (!(await lstat(dir)).isDirectory()) return;
   for (const path of paths) {
     signal.throwIfAborted();
@@ -69,23 +73,22 @@ export async function readSaveProof(db: Database.Database, sessionId: string, cw
       || containsKnownCredential(path)) return;
     const parts = path.split('/');
     if (parts.length > 16 || parts.some(p => !p || /[. ]$/.test(p) || /^\.(?:git|ssh|aws|config|codex|claude)$/i.test(p))) return;
-    let dir = cwd;
-    for (const part of parts.slice(0, -1)) {
+    let dir = cwd, found: Stats | null = null;
+    for (const [index, part] of parts.entries()) {
+      found = await lstat(join(dir, part)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+        return null;
+      });
+      if (!found || index === parts.length - 1) break;
+      if (!found.isDirectory()) return;
       dir = join(dir, part);
-      if (!(await lstat(dir)).isDirectory()) return;
     }
-    const name = join(cwd, path);
-    const info = await lstat(name).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error;
-      return null;
-    });
+    const name = join(cwd, path), info = found;
     if (!info) {
-      // A lookup failure alone never proves a deletion. Git must independently
-      // list this path at exit and the surviving directory must predate exit.
-      deleted ??= new Set((await readDeleted?.())?.split('\0').filter(Boolean));
+      // Its folder may be gone as well. The last surviving one must predate exit.
       if (!deleted.has(path)) return;
-      const parentDir = await lstat(dir);
-      if (!parentDir.isDirectory() || Math.floor(Math.max(parentDir.ctimeMs, parentDir.mtimeMs)) > end) return;
+      const survivor = await lstat(dir);
+      if (!survivor.isDirectory() || Math.floor(Math.max(survivor.ctimeMs, survivor.mtimeMs)) > end) return;
       files[path] = 'gone';
       continue;
     }
@@ -117,7 +120,7 @@ function matchesCommit(cwd: string, parent: string, head: string, files: Record<
     if (timeout <= 0) throw Error();
     const result = spawnSync('git', [...gitOptions, ...args], { cwd, input, timeout, windowsHide: true,
       env: { ...localGitEnvironment(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' },
-      maxBuffer: input ? MAX_BYTES + 128 * 1024 : 32 * 1024 });
+      maxBuffer: input ? MAX_BYTES + 128 * 1024 : 256 * 1024 });
     if (result.error || result.status !== 0) throw Error();
     return result.stdout;
   }

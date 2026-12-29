@@ -87,7 +87,7 @@ export function saveCardWork(store: StudioStore, { cardId, fingerprint }: SaveCa
   if (head === sourceHead) return unchanged;
   const run = store.latestSession(cardId);
   if (run) {
-    const names = (from: string) => git(path, ['diff', '--name-only', '--no-ext-diff', '-z', from, head]).output.split('\0').filter(Boolean);
+    const names = (from: string) => git(path, ['diff', '--name-only', '--no-renames', '--no-ext-diff', '-z', from, head]).output.split('\0').filter(Boolean);
     const changed = names(sourceHead), base = beforeSaves(store.db, sourceHead);
     const now = new Set(changed), earlier = savedContents(store.db, sourceHead);
     const known = new Map([...earlier].filter(([file]) => !now.has(file)));

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -28,6 +28,8 @@ function fixture() {
   git(repo, 'config', 'user.name', 'Test');
   git(repo, 'config', 'user.email', 'test@example.invalid');
   writeFileSync(join(repo, 'tracked.txt'), original);
+  mkdirSync(join(repo, 'parts'));
+  writeFileSync(join(repo, 'parts', 'one.txt'), original);
   git(repo, 'add', '.');
   git(repo, 'commit', '-qm', 'base');
   const parent = git(repo, 'rev-parse', 'HEAD');
@@ -61,8 +63,12 @@ function fixture() {
   const { id, cardId, worktreePath } = store.activeSessionForProject(projectId)!;
   const path = worktreePath!;
   const write = (name: string, text: string) => writeFileSync(join(path, name), text);
-  const finish = async () => {
+  // The Windows file clock can be ahead of Date.now(), and the proof compares both.
+  const pause = () => new Promise(resolve => setTimeout(resolve, 50));
+  const finish = async (late?: () => void) => {
+    await pause();
     const session = store.finishSession(id, 'exited', 0);
+    if (late) { await pause(); late(); }
     expect(await recordSessionGitResult(store, id, path)).toBe(true);
     engine.onSessionFinished(session, DONE_MARKER);
     expect(store.snapshot(projectId).workflowRound?.reason).toBe('complete');
@@ -96,6 +102,16 @@ it('attests the first save of all open files without storing text or depending o
 // Two complete saves, including their independent Git checks, run synchronously on Windows.
 }, 90_000);
 
+it.each(['moved file', 'file moved with git mv', 'moved folder', 'first set of 40 files'] as const)('attests the save of a %s', async kind => {
+  const f = fixture();
+  if (kind === 'moved file') renameSync(join(f.path, 'tracked.txt'), join(f.path, 'moved.txt'));
+  else if (kind === 'file moved with git mv') git(f.path, 'mv', 'tracked.txt', 'moved.txt');
+  else if (kind === 'moved folder') renameSync(join(f.path, 'parts'), join(f.path, 'pieces'));
+  else for (let part = 0; part < 40; part++) f.write(`part-${part}.txt`, `part ${part}\n`);
+  await f.finish();
+  expect(exactRunSave(f.db, f.id, f.save())).toBe(true);
+}, 60_000);
+
 it.each(['edit', 'extra'] as const)('leaves normal saving intact but excludes a later %s even on a repeated capture', async kind => {
   const f = fixture();
   f.write('tracked.txt', changed);
@@ -118,6 +134,14 @@ it('checks committed bytes independently of a matching folder receipt', async ()
   const contents = { 'tracked.txt': createHash('sha256').update(changed).digest('hex') };
   recordRunSave(f.db, { sessionId: f.id, head, parent: f.parent, merge: false, contents });
   expect(exactRunSave(f.db, f.id, head)).toBe(false);
+}, 30_000);
+
+it.each(['file', 'folder'] as const)('omits the entire proof when a %s disappears after the end of the run', async kind => {
+  const f = fixture();
+  f.write('new.txt', 'new\n');
+  await f.finish(() => rmSync(join(f.path, kind === 'file' ? 'tracked.txt' : 'parts'), { recursive: true }));
+  expect(f.db.prepare('SELECT file_count FROM session_run_git_result').pluck().get()).toBe(2);
+  expect(f.db.prepare('SELECT count(*) FROM session_run_save_proofs').pluck().get()).toBe(0);
 }, 30_000);
 
 it.each(['sensitive', 'link', 'large'] as const)('omits the entire proof on a %s path', async kind => {
