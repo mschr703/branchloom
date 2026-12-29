@@ -37,6 +37,8 @@ function setup() {
     resultBatchHistory: vi.fn(async () => []),
     testResultBatch: vi.fn(async () => trial),
     lastResultTrial: vi.fn(async (): Promise<ResultTrial | null> => null),
+    trialAppAvailable: vi.fn(async (): Promise<boolean> => false),
+    openTrialApp: vi.fn(async (): Promise<void> => {}),
     resultTrialPage: vi.fn(async (request: ResultTrialPage): Promise<ResultTrialView> => ({
       ...request, feedbackId: 'shown', frame: { kind: 'image', image: frame.picture, width: 1280, height: 800, incomplete: false, clipped: false,
         links: [{ page: 'help.html', x: 10, y: 25, width: 30, height: 15 }] },
@@ -203,6 +205,74 @@ it('cancels a late voice transcript on project change and never offers to update
   expect(el.querySelector('.trial-feedback-start')).toBeNull();
   expect(el.textContent).toContain('Retest');
   expect(api.saveTrialFeedback).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['de', 'App ausprobieren …'], ['en', 'Try the app…'], ['fr', 'Essayer l’application…'],
+  ['zh-CN', '试用应用…'], ['ru', 'Попробовать приложение…'],
+] as const)('uses the %s label and sends the chosen language to the native confirmation', async (language, label) => {
+  const { api, root, el, click } = setup();
+  api.lastResultTrial.mockResolvedValue(trial);
+  api.trialAppAvailable.mockResolvedValue(true);
+  api.openTrialApp.mockRejectedValueOnce(Object.assign(Error(), { name: 'AbortError' }));
+  await act(async () => root.render(<BatchResults projectId="p" version={0} language={language} onIntegrated={vi.fn()} />));
+  expect(el.querySelector('.trial-app')?.textContent).toBe(label);
+  await click('.trial-app');
+  expect(api.openTrialApp).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', id: 'checked', language });
+  expect(el.querySelector('[role=alert]')).toBeNull();
+});
+
+it('opens only the selected app once on demand and keeps static feedback available after a launch error', async () => {
+  const { api, root, el, click } = setup();
+  api.lastResultTrial.mockResolvedValue(trial);
+  api.trialAppAvailable.mockResolvedValue(true);
+  let cancel!: () => void;
+  api.openTrialApp.mockImplementationOnce(() => new Promise<void>(resolve => { cancel = resolve; }));
+  await act(async () => root.render(<BatchResults projectId="p" version={0} language="en" onIntegrated={vi.fn()} />));
+  expect(api.trialAppAvailable).toHaveBeenCalledWith({ projectId: 'p', id: 'checked' });
+  expect(api.openTrialApp).not.toHaveBeenCalled();
+  const button = el.querySelector<HTMLButtonElement>('.trial-app')!;
+  expect(button.textContent).toBe('Try the app…');
+  await act(async () => { button.click(); button.click(); });
+  expect(api.openTrialApp).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', id: 'checked', language: 'en' });
+  expect(button.disabled).toBe(true);
+  expect(api.resultTrialPage).not.toHaveBeenCalled();
+  await act(async () => cancel());
+  expect(button.disabled).toBe(false);
+  expect(el.querySelector('[role=alert]')).toBeNull();
+  api.openTrialApp.mockRejectedValueOnce(Error('private path'));
+  await click('.trial-app');
+  expect(el.querySelector('[role=alert]')?.textContent).toContain('The app could not start');
+  expect(el.textContent).not.toContain('private path');
+  await click('.batch-trial button:not(.trial-app)');
+  expect(el.querySelector('.trial-feedback-start')).toBeTruthy();
+  expect(api.livePresentation).not.toHaveBeenCalled();
+  expect(api.integrateResultBatch).not.toHaveBeenCalled();
+});
+
+it('ignores a late profile check after a new trial and a late launch error after a project switch', async () => {
+  const { api, root, el, click } = setup();
+  const show = (projectId: string, version: number) => act(async () =>
+    root.render(<BatchResults projectId={projectId} version={version} language="en" onIntegrated={vi.fn()} />));
+  let ready!: (value: boolean) => void, fail!: () => void;
+  api.lastResultTrial.mockResolvedValueOnce(trial).mockResolvedValueOnce({ ...trial, id: 'new' })
+    .mockResolvedValueOnce({ ...trial, id: 'third', pages: [] }).mockResolvedValueOnce({ ...trial, projectId: 'other' });
+  api.trialAppAvailable.mockImplementationOnce(() => new Promise<boolean>(resolve => { ready = resolve; }))
+    .mockRejectedValueOnce(Error('unavailable')).mockResolvedValueOnce(true);
+  await show('p', 0);
+  await show('p', 1);
+  await act(async () => ready(true));
+  expect(el.querySelector('.trial-app')).toBeNull();
+  expect(el.querySelector('[role=alert]')).toBeNull();
+  expect(el.querySelector('.batch-trial > button')?.textContent).toBe('Open tested pages');
+  api.openTrialApp.mockImplementationOnce(() => new Promise<void>((_, reject) => { fail = () => reject(Error()); }));
+  await show('p', 2);
+  await click('.trial-app');
+  expect(api.openTrialApp).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', id: 'third', language: 'en' });
+  await show('other', 0);
+  await act(async () => fail());
+  expect(el.querySelector('.trial-app')).toBeNull();
+  expect(el.querySelector('[role=alert]')).toBeNull();
 });
 
 it('recalls a passing trial without candidates and discards late captures on a project switch', async () => {

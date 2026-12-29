@@ -1104,6 +1104,8 @@ export interface StudioAPI {
   previewResultBatch(input: import('./result-batch').ResultBatchComparison): Promise<import('./result-batch').ResultBatchPreview>;
   lastResultTrial(projectId: string): Promise<import('./result-batch').ResultTrial | null>;
   testResultBatch(input: import('./result-batch').ResultTrialApproval): Promise<import('./result-batch').ResultTrial>;
+  trialAppAvailable(input: { projectId: string; id: string }): Promise<boolean>;
+  openTrialApp(input: { projectId: string; id: string; language: import('./answer-language').AnswerLanguage }): Promise<void>;
   resultTrialPage(input: import('./result-batch').ResultTrialPage): Promise<import('./result-batch').ResultTrialView>;
   saveTrialFeedback(input: import('./result-batch').TrialFeedbackInput): Promise<import('./result-batch').TrialFeedbackReceipt>;
   integrateResultBatch(input: import('./result-batch').ResultBatchApproval): Promise<import('./result-batch').ResultBatchReceipt>;

@@ -22,6 +22,33 @@ export function ResultTrialReport({ trial, language, disabled, refresh, editing,
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const { projectId, id, pages } = trial;
+  const [app, setApp] = useState<'ready' | 'opening' | 'failed'>();
+  const launch = useRef<{ opening: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const current = { opening: false };
+    launch.current = current;
+    setApp(undefined);
+    if (typeof window.studio.trialAppAvailable === 'function' && typeof window.studio.openTrialApp === 'function') {
+      void window.studio.trialAppAvailable({ projectId, id }).then(available => {
+        if (launch.current === current && available === true) setApp('ready');
+      }).catch(() => undefined);
+    }
+    return () => { launch.current = null; };
+  }, [projectId, id]);
+
+  async function openApp() {
+    const current = launch.current;
+    if (!app || !current || current.opening || disabled || loading || editing) return;
+    current.opening = true;
+    setApp('opening');
+    try {
+      await window.studio.openTrialApp({ projectId, id, language });
+      if (launch.current === current) setApp('ready');
+    } catch (error) {
+      if (launch.current === current) setApp(error instanceof Error && error.name === 'AbortError' ? 'ready' : 'failed');
+    } finally { current.opening = false; }
+  }
+
   const close = () => {
     ticket.current++;
     setView(undefined);
@@ -56,6 +83,9 @@ export function ResultTrialReport({ trial, language, disabled, refresh, editing,
       }
     } finally { if (token === ticket.current) setLoading(false); }
   }
+  const still = pages.length ? <button className="secondary-button" ref={trigger} type="button" disabled={loading || disabled}
+    onClick={() => void load('index.html', window.matchMedia?.('(max-width: 640px)').matches ? 'mobile' : 'desktop')}>
+    {t('try')}</button> : <p>{t('noPage')}</p>;
   return <div className="batch-trial">
     <strong role="status">{t('tested')} · <code title={trial.resultHead}>{trial.resultHead.slice(0, 9)}</code></strong>
     <p>npm run {trial.scriptName} · {new Date(trial.testedAt).toLocaleString(language)}</p>
@@ -81,9 +111,14 @@ export function ResultTrialReport({ trial, language, disabled, refresh, editing,
       <p>{label('Statische Aufnahme mit lokalen Seitenlinks. Projektskripte, Formulare und externe Inhalte sind gesperrt.')}</p>
       <ResultTrialFeedback key={view.feedbackId} language={language} trial={trial} view={view} disabled={loading || disabled}
         onEditing={onEditing} onOpenCard={onOpenCard} onSaved={onSaved} />
-    </div> : pages.length ? <button className="secondary-button" ref={trigger} type="button" disabled={loading || disabled}
-      onClick={() => void load('index.html', window.matchMedia?.('(max-width: 640px)').matches ? 'mobile' : 'desktop')}>
-      {t('try')}</button> : <p>{t('noPage')}</p>}
+    </div> : app ? <div className="batch-target">
+      {still}
+      <button type="button" className="secondary-button trial-app" aria-busy={app === 'opening'}
+        disabled={disabled || loading || editing || app === 'opening'} onClick={() => void openApp()}>
+        {t(app === 'opening' ? 'openingApp' : 'tryApp')}
+      </button>
+    </div> : still}
+    {!view && app === 'failed' && <p role="alert">{t('appFailed')}</p>}
     {loading && <p role="status">{label('Die Seite wird lokal geprüft und dargestellt …')}</p>}
     {failed && <p role="alert">{t('trialUnavailable')}</p>}
   </div>;

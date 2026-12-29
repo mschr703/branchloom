@@ -210,6 +210,7 @@ import { LivePresentation } from './live-presentation';
 import { resultBatchHistory } from './result-batch';
 import { lastResultTrial, resultTrialPage } from './result-trial';
 import { TrialFeedback } from './result-trial-feedback';
+import { TrialApps } from './trial-app';
 import { batchWorker } from './result-batch-worker';
 import { ProjectStaticPreviewManager, staticSnapshot, repositoryHead } from './project-static-preview';
 import { captureJointPage } from './team-joint-project-capture';
@@ -2317,6 +2318,7 @@ function installIpc(): void {
   bind('setProjectRunPause', (input: Parameters<StudioAPI['setProjectRunPause']>[0]) => {
     const state = setProjectRunPause(db, input);
     if (input.paused) {
+      trialApps.cancel(input.projectId);
       boardReviewService.cancelProject(input.projectId);
       projectPlanningService.cancelProject(input.projectId);
       specialists.cancelProject(input.projectId);
@@ -2595,6 +2597,10 @@ function installIpc(): void {
     if (!('id' in report) || lastResultTrial(db, input.projectId)?.id !== report.id) throw Error('Prüfstand geändert.');
     return report;
   });
+  const trialApps = new TrialApps(db, localBatch, () => window);
+  app.once('before-quit', () => trialApps.cancel());
+  bind('trialAppAvailable', (input: Parameters<StudioAPI['trialAppAvailable']>[0]) => trialApps.available(input));
+  bind('openTrialApp', (input: Parameters<StudioAPI['openTrialApp']>[0]) => trialApps.open(input));
   const trialFeedback = new TrialFeedback(db, boundedPng);
   bind('resultTrialPage', async (input: Parameters<StudioAPI['resultTrialPage']>[0]) => {
     await localBatch(input.projectId);

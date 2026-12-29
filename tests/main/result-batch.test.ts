@@ -9,7 +9,7 @@ import { enqueueIntegration, integrationQueue } from '../../src/main/integration
 import { integrationResultFolder } from '../../src/main/integration-results';
 import { reserveCardSession } from '../../src/main/parallel-runs';
 import { setProjectRunPause } from '../../src/main/project-pause';
-import { integrateResultBatch, previewResultBatch, resultBatchCandidates, resultBatchHistory, testResultBatch } from '../../src/main/result-batch';
+import { exportTrialApp, scratch as trialScratch, integrateResultBatch, previewResultBatch, resultBatchCandidates, resultBatchHistory, testResultBatch } from '../../src/main/result-batch';
 import { beginTrial, collectTrialSite, lastResultTrial, resultTrialPage } from '../../src/main/result-trial';
 import { TrialFeedback } from '../../src/main/result-trial-feedback';
 import { attachTrialPicture, cardPictureBytes, cardPictures, startPictures } from '../../src/main/card-feedback';
@@ -72,6 +72,39 @@ async function fixture(conflict = false, script = 'node verify.js') {
 }
 
 describe('local trial before integration', () => {
+  it('exports the exact tested tree without Git metadata or unrelated files and rejects later input', async () => {
+    const f = await fixture();
+    const trial = await testResultBatch(f.store, { ...f.selection, testOnly: true, previewToken: f.preview().previewToken });
+    writeFileSync(join(f.repo, 'not-part-of-the-trial.txt'), 'local only');
+    const copy = trialScratch(), next = trialScratch();
+    try {
+      expect(exportTrialApp(f.store, trial, copy.path).id).toBe(trial.id);
+      expect(readFileSync(join(copy.path, 'a.txt'), 'utf8')).toBe('first\n');
+      expect(readFileSync(join(copy.path, 'b.txt'), 'utf8')).toBe('second\n');
+      expect(existsSync(join(copy.path, '.git'))).toBe(false);
+      expect(existsSync(join(copy.path, 'not-part-of-the-trial.txt'))).toBe(false);
+      expect(() => exportTrialApp(f.store, trial, copy.path)).toThrow();
+      expect(() => exportTrialApp(f.store, { ...trial, id: 'other' }, next.path)).toThrow();
+      commit(f.a.path, 'a.txt', 'revised\n');
+      expect(() => exportTrialApp(f.store, trial, next.path)).toThrow();
+      expect(existsSync(join(next.path, 'a.txt'))).toBe(false);
+      expect(lastResultTrial(f.store, trial.projectId)?.id).toBe(trial.id);
+    } finally { copy.remove(); next.remove(); }
+  }, 90_000);
+
+  it('refuses a committed environment file before exporting any application bytes', async () => {
+    const f = await fixture();
+    const extra = await f.finish('Private configuration', '.env.local', 'PLACEHOLDER=fixture\n');
+    const target = { ...f.selection, cardIds: [...f.selection.cardIds, extra.card.id] };
+    const trial = await testResultBatch(f.store, { ...target, testOnly: true, previewToken: previewResultBatch(f.store, target).previewToken });
+    const copy = trialScratch();
+    try {
+      expect(() => exportTrialApp(f.store, trial, copy.path)).toThrow('private Dateien');
+      expect(existsSync(join(copy.path, 'a.txt'))).toBe(false);
+      expect(existsSync(join(copy.path, '.env.local'))).toBe(false);
+    } finally { copy.remove(); }
+  }, 90_000);
+
   it('hides a local trial photo from stale card and start requests once project transfer begins', () => {
     const root = mkdtempSync(join(tmpdir(), 'branchloom-trial-picture-'));
     const store = new StudioStore(join(root, 'test.sqlite'));

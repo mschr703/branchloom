@@ -1,13 +1,14 @@
 import { requireRoleChecks } from './custom-roles';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ResultBatchApproval, ResultBatchCard, ResultBatchPreview, ResultBatchReceipt, ResultBatchSelection } from '../shared/result-batch';
 import type { ResultBatchComparison, ResultTrial, ResultTrialApproval } from '../shared/result-batch';
 import { StaticSite } from './team-joint-project';
-import { beginTrial, collectTrialSite } from './result-trial';
+import { beginTrial, collectTrialSite, lastResultTrial } from './result-trial';
+import { containsKnownCredential, sensitivePath } from './team-member-content-scan';
 import { localProject } from './worktree-basis';
 import { saveCardWork } from './card-work-commit';
 import { previewCardDiff } from './diff-review';
@@ -187,7 +188,7 @@ function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = recoveryGitEn
   return result.stdout;
 }
 
-function scratch() {
+export function scratch() {
   const path = mkdtempSync(join(tmpdir(), 'branchloom-batch-'));
   const root = lstatSync(path, { bigint: true });
   return { path, remove: () => {
@@ -383,6 +384,51 @@ function checkTestedCopy(path: string, plan: Prepared) {
     git(path, ['rev-parse', 'HEAD']).trim() !== plan.preview.resultHead ||
     git(path, ['status', '--porcelain', '--untracked-files=normal']) ||
     npmScriptApprovalHash(path, plan.scope.name) !== plan.lifecycleHash) throw Error(changed);
+}
+
+/** Materialize only the tested tree. No working files, .git, filters, link targets or dependencies.
+ * The path comes from scratch() in the main process, never from renderer input. */
+export function exportTrialApp(store: StudioStore, input: { projectId: string; id: string }, path: string) {
+  const { projectId, id } = input;
+  const report = lastResultTrial(store, projectId);
+  if (!report || report.id !== id || !report.feedbackSources || !lstatSync(path).isDirectory() || readdirSync(path).length)
+    throw Error(changed);
+  const target = { projectId, cardIds: report.cards.map(card => card.cardId) };
+  const working = scratch();
+  try {
+    const { scope, preview } = prepare(store, target, working.path);
+    if (preview.resultHead !== report.resultHead || scope.targetHead !== report.targetHead ||
+      scope.targetBranch !== report.targetBranch || scope.name !== report.scriptName ||
+      scope.sources.some(row => report.feedbackSources?.[row.card.cardId] !== digest(row))) throw Error(changed);
+    for (const card of report.cards) requireRoleChecks(store, projectId, card.cardId, card.sourceHead, true);
+    checkFullCopy(working.path, report.resultHead, path, deviceRunCount(store.db));
+    const tree = git(working.path, ['ls-tree', '-r', '-z', '--long', report.resultHead]).split('\0').filter(Boolean);
+    let remaining = 32 * 1024 * 1024;
+    const unsafe = 'Die App-Probe braucht eine kleine Fassung ohne Verknüpfungen, private Dateien oder installierte Pakete.';
+    if (!tree.length || tree.length > 2000) throw Error(unsafe);
+    for (const entry of tree) {
+      const match = /^100(?:644|755) blob [a-f0-9]+ +(\d+)\t([^\x00-\x1f\\:\uFFFD]+)$/u.exec(entry);
+      const file = match?.[2];
+      if (!match || !file || sensitivePath(file) || (remaining -= Number(match[1])) < 0 ||
+          file.split('/').some(part => !part || part === '..' || part === '.' || /[ .]$/u.test(part) ||
+            /^(?:node_modules|\.git|\.ssh|\.aws|\.config|\.yarn|\.venv|\.vscode|\.idea|\.claude|\.codex)$/i.test(part)))
+        throw Error(unsafe);
+    }
+    // Git uses a private, hook-free index. Disallow symlinks and submodules before any checkout.
+    git(working.path, ['read-tree', report.resultHead]);
+    git(working.path, ['checkout-index', '--all', '--prefix=' + path.replace(/\\/g, '/') + '/']);
+    for (const entry of tree) {
+      const file = entry.slice(entry.indexOf('\t') + 1);
+      const name = join(path, file), stat = lstatSync(name);
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 32 * 1024 * 1024) throw Error(unsafe);
+      const bytes = readFileSync(name);
+      const hash = createHash(report.resultHead.length === 64 ? 'sha256' : 'sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+      if (hash !== entry.split(' ')[2] || containsKnownCredential(bytes.toString('utf8'))) throw Error(unsafe);
+    }
+    if (lastResultTrial(store, projectId)?.id !== id || digest(selection(store, target)) !== digest(scope)) throw Error(changed);
+    for (const card of report.cards) requireRoleChecks(store, projectId, card.cardId, card.sourceHead, true);
+    return report;
+  } finally { working.remove(); }
 }
 
 /** Rehearse a reviewed combination. No queue reservations, approvals, Git publication or board writes. */
