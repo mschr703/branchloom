@@ -7233,8 +7233,8 @@ function createWindow(): void {
             let folderPickerOpened = false;
             try {
               dialog.showOpenDialog = (async (...args: unknown[]) => {
-                const options = args.at(-1) as { title?: string; properties?: string[] };
-                if (options.title !== 'Vorhandenen Codeordner auswählen' || !options.properties?.includes('openDirectory')) throw new Error('Project folder picker used unexpected native dialog options.');
+                const options = args.at(-1) as { properties?: string[] };
+                if (options.properties?.length !== 1 || options.properties[0] !== 'openDirectory') throw new Error('Project folder picker used unexpected native dialog options.');
                 folderPickerOpened = true;
                 return { canceled: false, filePaths: [smokeProject.path] };
               }) as typeof dialog.showOpenDialog;
