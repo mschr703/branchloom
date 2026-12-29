@@ -1566,7 +1566,10 @@ export function App() {
           {selectedProject && <div className={searchOpen ? 'topbar-search-slot is-open' : 'topbar-search-slot'}>
             <button ref={searchButtonRef} className="search-trigger" type="button" title={ui('searchProject') + (searchKeys[0] ? ` (${comboLabel(searchKeys[0], language)})` : '')}
               aria-label={ui('searchProject')} aria-expanded={searchOpen} disabled={!searchable} onClick={openSearch}>
-              <Search size={16} /><span>{ui('searchPlaceholder')}</span><ShortcutKeys id="search" language={language} />
+              <Search size={16} />
+              <span className="search-full-label">{ui('searchPlaceholder')}</span>
+              <span className="search-compact-label" aria-hidden="true">{ui('searchShort')}</span>
+              <ShortcutKeys id="search" language={language} />
             </button>
             {searchOpen && (shared ? <TeamSearchPalette {...shared} onClose={closeSearch} onOpenWorkflow={showTeamWorkflow}
               onOpenCard={openProjectCard} onOpenWhiteboard={showWhiteboard} onOpenCalendar={showCalendar} />

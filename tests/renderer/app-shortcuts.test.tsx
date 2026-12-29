@@ -51,7 +51,11 @@ async function open(projects = [project]) {
 
 it('opens the search with the usual key and shows it on the button', async () => {
   const { mount, press, searching } = await open();
-  expect(mount.querySelector('.search-trigger kbd')?.textContent).toBe('Strg K');
+  const search = mount.querySelector('.search-trigger')!;
+  expect(search.getAttribute('aria-label')).toBe('Projekt durchsuchen');
+  expect(search.querySelector('.search-compact-label')?.textContent).toBe('Suchen');
+  expect(search.querySelector('.search-compact-label')?.getAttribute('aria-hidden')).toBe('true');
+  expect(search.querySelector('kbd')?.textContent).toBe('Strg K');
   expect(mount.querySelector('.search-trigger')?.getAttribute('title')).toContain('(Strg+K)');
   expect((await press('k', { ctrlKey: true })).defaultPrevented).toBe(true);
   expect(searching()).toBe(true);

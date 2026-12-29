@@ -221,3 +221,31 @@
   :root[data-theme] .topbar-actions:has(.topbar-search-slot) { gap: 0; }
   :root[data-theme] .topbar-actions > .icon-button, .header-tools summary { width: 38px; min-width: 38px; }
 }
+/* The sidebar and project controls can leave an uneven gap. Size the closed
+   search button from that gap. The open palette still spans the top bar. */
+@media (max-width: 850px) {
+  .topbar-actions .topbar-search-slot:not(.is-open) {
+    position: relative; inset: auto; transform: none;
+    flex: 1 1 0; width: auto; min-width: 44px; margin-inline: 5px;
+  }
+  :root[data-theme] .topbar:has(.topbar-search-slot) .topbar-search-slot .search-trigger,
+  :root[data-theme] .topbar:has(.topbar-search-slot) .topbar-search-slot,
+  :root[data-theme] .topbar:has(.topbar-search-slot) .topbar-actions > .project-pause-button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+.topbar-search-slot .search-trigger { container: project-search / inline-size; }
+.topbar-search-slot .search-trigger .search-compact-label { display: none; }
+@container project-search (width < 248px) {
+  .topbar-search-slot .search-trigger kbd { display: none; }
+}
+@container project-search (width < 190px) {
+  .topbar-search-slot .search-trigger .search-full-label { display: none; }
+}
+@container project-search (100px <= width < 190px) {
+  .topbar-search-slot .search-trigger .search-compact-label { display: block; }
+}
+@container project-search (width < 100px) {
+  .topbar-search-slot .search-trigger > svg { margin-inline: auto; }
+}
