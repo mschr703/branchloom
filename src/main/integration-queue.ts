@@ -420,8 +420,13 @@ export function enterMemberResult(store: StudioStore, given: { projectId: string
   return rowForCard(store, given.cardId)!;
 }
 
+/** What kept a ready card from going into the project by itself. Until then nobody asks Git again, unless the card is prepared again. */
+interface HeldUp { token: string | null; error: unknown; until: number }
+const heldUp = new WeakMap<StudioStore, Map<string, HeldUp>>(), ASK_GIT_AGAIN_MS = 60_000;
+
 /** Refresh the actual Git base and card revision. Divergence remains visible and untouched. */
 export function prepareIntegration(store: StudioStore, cardId: string): IntegrationItem {
+  heldUp.get(store)?.delete(cardId);
   const row = rowForCard(store, cardId);
   if (!row) throw new Error('Card is not in the integration queue.');
   if (row.state === 'integrated' || row.state === 'integrating') throw new Error('Integration is already completed or being reconciled.');
@@ -505,6 +510,20 @@ export function currentPreparedIntegration(store: StudioStore, cardId: string): 
     throw new Error('Card run or browser QA changed since preparation. Prepare again.');
   return { item: item(row), worktreePath: attempt?.path ?? review.path, repositoryKey: row.repository_key, previewToken: row.preview_token,
     own: { path: review.path, commonDir: look.project.commonDir, joined: attempt !== null } };
+}
+
+/** The timer comes every few seconds. Each look at a card starts Git several times, and the whole app waits for the answers. */
+function preparedForAutomatic(store: StudioStore, { card_id, preview_token }: Row): PreparedIntegration {
+  const cards = heldUp.get(store) ?? new Map<string, HeldUp>(), last = cards.get(card_id);
+  if (last?.token === preview_token && performance.now() < last.until) throw last.error;
+  try {
+    const prepared = currentPreparedIntegration(store, card_id);
+    cards.delete(card_id);
+    return prepared;
+  } catch (error) {
+    heldUp.set(store, cards.set(card_id, { token: preview_token, error, until: performance.now() + ASK_GIT_AGAIN_MS }));
+    throw error;
+  }
 }
 
 function requireBoundEvidence(store: StudioStore, row: Row, reviewRequired = true, withoutTest = false, commonDir?: string): void {
@@ -700,7 +719,7 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
   for (const pending of running) reconcileIntegration(store, pending.card_id);
   assertTargetFree(store, row);
   if (cardFingerprint(store, input.cardId) !== row.card_fingerprint) throw new Error('Card changed since preparation. Prepare again.');
-  const prepared = currentPreparedIntegration(store, input.cardId), { own } = prepared;
+  const prepared = input.mode === 'automatic' ? preparedForAutomatic(store, row) : currentPreparedIntegration(store, input.cardId), { own } = prepared;
   if (!own || prepared.previewToken !== row.preview_token || prepared.item.sourceHead !== row.source_head)
     throw new Error('Git base or source changed since preparation. Prepare and verify again.');
   if (!runAllows(store, input.cardId, own.path, input.lastRun) || qaFailure(store, input.cardId))
