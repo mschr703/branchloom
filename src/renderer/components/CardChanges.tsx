@@ -12,7 +12,8 @@ import { TakeBack } from './TakeBack';
 const ReviewDiffPanel = lazy(() => import('./ReviewDiffPanel').then(module => ({ default: module.ReviewDiffPanel })));
 
 /** The work of a card: its way into the project on top, then the comparison, then what the whole project shares. */
-export function CardChanges({ card, snapshot, round, running, focusComment, areaRef, notice, loading, children, goOn, onGoingOn, onAdopted, onOpenCard, onDraft, onOpenPart }: {
+export function CardChanges({ onCommentDraft, card, snapshot, round, running, focusComment, areaRef, notice, loading, children, goOn, onGoingOn, onAdopted, onOpenCard, onDraft, onOpenPart }: {
+  onCommentDraft?: (dirty: boolean) => void;
   card: Card; snapshot: ProjectSnapshot; running: boolean; focusComment?: { id: string; token: number } | null;
   /** Another number reads the comparison again. */
   round: number;
@@ -49,7 +50,7 @@ export function CardChanges({ card, snapshot, round, running, focusComment, area
     {(adoption.step.kind === 'done' || taking === 'taken') && <GitUpload scope={{ projectId: card.projectId }} fresh={adopted || taking === 'taken'} />}
     {notice}
     <Suspense fallback={<p role="status">{loading}</p>}>
-      <ReviewDiffPanel ref={diff} key={`${round}-${again}`} cardId={card.id} projectId={card.projectId} round={finished} focusComment={focusComment} onShown={setShown} />
+      <ReviewDiffPanel onDraftChange={onCommentDraft} ref={diff} key={card.id} cardId={card.id} projectId={card.projectId} round={`${round}-${again}-${finished}`} focusComment={focusComment} onShown={setShown} />
     </Suspense>
     <div className="card-detail-groups">
       <IntegrationQueuePanel card={card} cards={snapshot.cards} queueState={snapshot.queue.state} revision={line}

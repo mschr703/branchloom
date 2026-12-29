@@ -116,6 +116,14 @@ export function ensureCardWorktree(store: StudioStore, cardId: string): { path: 
     const kept = spawnSync('git', ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: sourceRoot, env: localGitEnvironment(), windowsHide: true }).status === 0;
     create(kept);
     verifyExisting(old, standing, path);
+    // sameDirectory accepts drive-case and 8.3 aliases. The link receipt and the saved
+    // checkout must use the same verified spelling for a later merge abort.
+    if (old.sourceRoot !== sourceRoot) {
+      const updated = store.db.prepare(`UPDATE card_worktrees SET source_root = ?
+        WHERE card_id = ? AND project_id = ? AND source_root = ? AND path = ? AND branch = ? AND created_at = ?`)
+        .run(sourceRoot, cardId, project.id, old.sourceRoot, path, branch, old.createdAt);
+      if (updated.changes !== 1) throw new Error('Der gespeicherte Worktree gehört nicht mehr zu dieser Karte.');
+    }
     applyFolderExtras(store, { cardId, sourceRoot, path });
     folderIsBack(store, cardId);
   } else if (old) verifyExisting(old, standing, path);

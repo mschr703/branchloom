@@ -121,6 +121,26 @@ it('needs a matching one-time preview, scope, fixed shell and confirmation witho
   service.dispose();
 });
 
+it('holds just the chosen team checkout from shell preparation through actual exit, even after stop', async () => {
+  const { service, child, exit } = fixture();
+  const selected = { ...scope, memberId: scope.expectedMemberId };
+  const preview = await service.preview(scope);
+  expect(service.usesCheckout(selected)).toBe(false);
+  const starting = service.start(start(preview));
+  expect(service.usesCheckout(selected)).toBe(true);
+  await starting;
+  expect(service.usesCheckout(selected)).toBe(true);
+  for (const key of ['projectId', 'workspaceId', 'memberId']) {
+    expect(service.usesCheckout({ ...selected, [key]: randomUUID() })).toBe(false);
+  }
+  service.stop(ticket(preview));
+  expect(child.kill).toHaveBeenCalledOnce();
+  expect(service.usesCheckout(selected)).toBe(true);
+  exit(0);
+  expect(service.usesCheckout(selected)).toBe(false);
+  service.dispose();
+});
+
 it('rejects a rebound checkout, replaced directory, changed HEAD or changed account between preview and launch', async () => {
   for (const change of ['path', 'root', 'commit', 'session', 'unlinked']) {
     const { service, setupResult, setup, root, device, launch, remote } = fixture();

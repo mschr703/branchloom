@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { TeamAgentSetupService } from '../../src/main/team-agent-setup-service';
+import { holdMemberRun, holdReview } from '../../src/main/device-runs';
+import { reviewBaseMessages } from '../../src/shared/team-review-base';
+import { teamTerminalMessages } from '../../src/shared/team-terminal';
 import { emptyTeamCommit } from '../../src/main/team-agent-seed';
 import { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { startLoopbackTeamCoordinator } from '../../src/main/team-coordinator-service';
@@ -228,6 +231,129 @@ it('shares only a confirmed commit, rejects stale selections and keeps the previ
     ]);
   } finally { await t.dispose(); }
 });
+
+async function withPersonalCheckout(check: (f: {
+  t: Awaited<ReturnType<typeof fixture>>; setup: TeamAgentSetupService;
+  input: Parameters<TeamAgentSetupService['useLocalReviewBase']>[0];
+  git: (...args: string[]) => string; path: string; repo: string; commit: string; head: string;
+  selected: () => string | null;
+}) => Promise<void>) {
+  const t = await fixture();
+  const { guest, owner, scope, grant } = t;
+  const setup = new TeamAgentSetupService(guest.remote, guest.device, guest.dir, guest.picker, guest.db.db);
+  const repo = join(t.root, 'team-source'), path = join(t.root, 'personal-tree');
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'core.hooksPath=disabled-hooks', '-c', 'user.name=Fixture',
+    '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: t.root, encoding: 'utf8' }).trim();
+  try {
+    git('init', '-q', '--template=', repo);
+    git('-C', repo, 'commit', '--allow-empty', '-qm', 'team');
+    owner.picker.mockResolvedValue(repo);
+    const commit = (await owner.setup.choose({ ...scope, forPublication: true }))!.localCommit!;
+    const shared = await owner.setup.publish({ ...scope, kind: 'commit', expectedRevision: 0, commit });
+    await owner.remote.setTeamAgentStart(grant);
+    git('clone', '-q', '--template=', repo, path);
+    git('-C', path, 'commit', '--allow-empty', '-qm', 'personal');
+    writeFileSync(join(path, 'private.txt'), 'staged');
+    git('-C', path, 'add', '--', 'private.txt');
+    writeFileSync(join(path, 'private.txt'), 'draft');
+    guest.picker.mockResolvedValue(path);
+    const head = git('-C', path, 'rev-parse', 'HEAD');
+    expect(await setup.choose(scope)).toMatchObject({ ready: true, checkoutPath: path, localCommit: head, commit });
+    const input = { ...scope, memberId: grant.memberId, commit, expectedRevision: shared.revision,
+      expectedCheckout: { path, head }, confirmed: true as const };
+    const selected = () => guest.device.checkout(scope.workspaceId, scope.projectId, grant.memberId);
+    await check({ t, setup, input, git, path, repo, commit, head, selected });
+  } finally { await t.dispose(); }
+}
+
+it.each(['permission', 'branch'] as const)('leaves the selected folder intact after a last-minute change of %s', async change => {
+  await withPersonalCheckout(async ({ t: { guest, owner, grant }, setup, input, git, path, selected }) => {
+    const read = guest.remote.teamAgentBase.bind(guest.remote);
+    let changed = false;
+    vi.spyOn(guest.remote, 'teamAgentBase').mockImplementationOnce(read).mockImplementationOnce(async (...args) => {
+      const current = await read(...args);
+      if (change === 'permission') {
+        await owner.remote.setTeamAgentStart({ ...grant, expectedCanStartAgent: true, grant: false });
+        changed = true;
+      } else {
+        const session = guest.remote.checkoutSession.bind(guest.remote);
+        vi.spyOn(guest.remote, 'checkoutSession').mockImplementationOnce(session).mockImplementationOnce(async (...request) => {
+          const result = await session(...request);
+          // Simulate a user advancing the personal branch without updating their index or worktree.
+          const tree = git('-C', path, 'rev-parse', 'HEAD^{tree}');
+          const next = git('-C', path, 'commit-tree', tree, '-p', 'HEAD', '-m', 'local edit');
+          git('-C', path, 'update-ref', 'HEAD', next, input.expectedCheckout!.head);
+          changed = true;
+          return result;
+        });
+      }
+      return current;
+    });
+    await expect(setup.useLocalReviewBase(input)).rejects.toThrow(
+      change === 'permission' ? reviewBaseMessages.denied : reviewBaseMessages.changed);
+    expect(changed).toBe(true);
+    expect(selected()).toBe(path);
+    expect(git('-C', path, 'show', ':private.txt')).toBe('staged');
+    expect(readFileSync(join(path, 'private.txt'), 'utf8')).toBe('draft');
+    expect(readdirSync(join(guest.dir, 'review-bases'))).toEqual([]);
+  });
+}, 45_000);
+
+it('switches only the confirmed local folder to a separate copy of the known team commit', async () => {
+  await withPersonalCheckout(async ({ t, setup, input, git, path, repo, commit, head, selected }) => {
+    const { guest, owner, scope, grant } = t;
+    for (const expectedCheckout of [{ path: repo, head }, { path, head: commit }]) {
+      await expect(setup.useLocalReviewBase({ ...input, expectedCheckout })).rejects.toThrow(reviewBaseMessages.changed);
+    }
+    const cardId = randomUUID();
+    const free = holdMemberRun(guest.db.db, { ...scope, cardId });
+    try { await expect(setup.useLocalReviewBase(input)).rejects.toThrow(reviewBaseMessages.active); }
+    finally { free(); }
+    const finish = holdReview(guest.db.db, { id: randomUUID(), projectId: scope.projectId, cardId, agentName: 'Check',
+      look: 'test', startedAt: new Date().toISOString(), stopping: () => true });
+    try { await expect(setup.useLocalReviewBase(input)).rejects.toThrow(reviewBaseMessages.active); }
+    finally { finish(); }
+    // A local correction worker does not always hold a metered agent slot.
+    await expect(setup.useLocalReviewBase(input, () => 'worker')).rejects.toThrow(reviewBaseMessages.active);
+    expect(selected()).toBe(path);
+    // A shell has started while the separate folder was being prepared.
+    await expect(setup.useLocalReviewBase(input, vi.fn<() => boolean>().mockReturnValueOnce(false).mockReturnValue(true)))
+      .rejects.toThrow(teamTerminalMessages.active);
+    expect(selected()).toBe(path);
+    expect(readdirSync(join(guest.dir, 'review-bases'))).toEqual([]);
+
+    const read = guest.remote.teamAgentBase.bind(guest.remote);
+    const base = vi.spyOn(guest.remote, 'teamAgentBase').mockImplementationOnce(async (...args) => {
+      const current = await read(...args);
+      guest.device.setCheckout(scope.workspaceId, scope.projectId, grant.memberId, repo);
+      return current;
+    });
+    await expect(setup.useLocalReviewBase(input)).rejects.toThrow(reviewBaseMessages.changed);
+    expect(selected()).toBe(repo);
+    guest.device.setCheckout(scope.workspaceId, scope.projectId, grant.memberId, path);
+    const copy = await setup.useLocalReviewBase(input);
+    expect(copy).toMatchObject({ ready: true, commit, localCommit: commit, revision: input.expectedRevision });
+    expect(selected()).toBe(copy.checkoutPath);
+    expect(copy.checkoutPath).not.toBe(path);
+    expect(git('-C', copy.checkoutPath!, 'rev-parse', 'HEAD')).toBe(commit);
+    expect(git('-C', copy.checkoutPath!, 'remote')).toBe('');
+    expect(git('-C', path, 'rev-parse', 'HEAD')).toBe(head);
+    expect(git('-C', path, 'show', ':private.txt')).toBe('staged');
+    expect(readFileSync(join(path, 'private.txt'), 'utf8')).toBe('draft');
+    expect((await owner.setup.read(scope)).checkoutPath).toBe(repo);
+    await expect(setup.useLocalReviewBase(input)).rejects.toThrow(reviewBaseMessages.changed);
+
+    guest.device.setCheckout(scope.workspaceId, scope.projectId, grant.memberId, path);
+    base.mockImplementationOnce(async (...args) => {
+      const current = await read(...args);
+      await owner.remote.setTeamAgentStart({ ...grant, expectedCanStartAgent: true, grant: false });
+      return current;
+    });
+    await expect(setup.useLocalReviewBase(input)).rejects.toThrow(reviewBaseMessages.denied);
+    expect(selected()).toBe(path);
+    expect(t.sent.join('')).not.toMatch(/expectedCheckout|personal-tree|private\.txt/);
+  });
+}, 45_000);
 
 it('keeps a folder usable that went on, and lets the owner share its new state with one step', async () => {
   const t = await fixture();

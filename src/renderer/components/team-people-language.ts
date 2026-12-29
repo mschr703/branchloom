@@ -69,6 +69,31 @@ const labels = {
   offline: { de: 'Der Teamserver ist nicht erreichbar.', en: 'Team server unavailable.', fr: 'Serveur d’équipe indisponible.', 'zh-CN': '无法连接团队服务器。', ru: 'Сервер команды недоступен.' },
   continueOn: { de: 'Auf diesem Gerät mit', en: 'Continue on this device with', fr: 'Continuer sur cet appareil avec', 'zh-CN': '在此设备上继续使用', ru: 'Продолжить на этом устройстве с' },
   continueQuestion: { de: 'weiterarbeiten?', en: '?', fr: ' ?', 'zh-CN': '吗？', ru: '?' },
+  distinctHead: {
+    de: 'Im Ordner ist ein anderer Stand geöffnet.',
+    en: 'This folder has a different version checked out.',
+    fr: 'Une autre version est ouverte dans ce dossier.',
+    'zh-CN': '此文件夹中打开的是另一个版本。',
+    ru: 'В этой папке открыта другая версия.',
+  },
+  separateCopy: {
+    de: 'Getrennte Kopie wählen …', en: 'Choose a separate copy…', fr: 'Choisir une copie distincte…',
+    'zh-CN': '选择独立副本…', ru: 'Выбрать отдельную копию…',
+  },
+  separateHint: {
+    de: 'Branchloom erstellt eine Kopie ohne Verbindung zum Git-Server und wählt sie auf diesem Gerät für dich aus. Dein bisheriger Ordner und deine Änderungen bleiben erhalten. Es startet kein Agent.',
+    en: 'On this device you’ll use a new copy of the team version with no Git remote. Your current folder and changes stay intact. No agent starts.',
+    fr: 'Sur cet appareil, vous utiliserez une nouvelle copie de la version de l’équipe, sans dépôt Git distant. Votre dossier actuel et vos modifications restent intacts. Aucun agent ne démarre.',
+    'zh-CN': '你将在此设备上使用团队版本的新副本，不关联 Git 远程仓库。原有文件夹和更改保持不变，不会启动智能体。',
+    ru: 'На этом устройстве вы будете использовать новую копию командной версии без подключения к удалённому Git-репозиторию. Прежняя папка и ваши изменения сохранятся. Агент не запустится.',
+  },
+  waitTerminal: {
+    de: 'Warte, bis das Teamterminal für dieses Projekt beendet ist. Prüfe dann den Ordner erneut.',
+    en: 'Wait for this project’s team terminal to close, then check the folder again.',
+    fr: 'Attendez la fermeture du terminal d’équipe de ce projet, puis vérifiez de nouveau le dossier.',
+    'zh-CN': '请等待此项目的团队终端关闭，然后重新检查文件夹。',
+    ru: 'Дождитесь закрытия командного терминала этого проекта и снова проверьте папку.',
+  },
   checkoutHint: {
     de: 'Branchloom verwendet die vorbereitete Kopie oder den Commit aus deinem lokalen Git in einer eigenen Arbeitskopie. Dein bisheriger Ordner bleibt unverändert. Es startet kein Agent.',
     en: 'Branchloom uses the prepared copy or a commit from your local Git in a separate working copy. Your existing folder stays unchanged. No agent starts.',
