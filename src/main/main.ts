@@ -4213,6 +4213,14 @@ function createWindow(): void {
             }
             await window.studio.stopCommandTerminal(terminal.id);
             if (!echoed) throw new Error('cmd-PTY gab keine Ausgabe zurück: ' + lastOutput.slice(-400));
+            // The stop receipt comes before the PTY exits. Check the project pause only on a free folder.
+            let terminalExited = false;
+            for (let attempt = 0; attempt < 600; attempt++) {
+              const row = (await window.studio.commandTerminals(project.id)).find((item) => item.id === terminal.id);
+              if (row?.state === 'stopped' && Number.isInteger(row.exitCode)) { terminalExited = true; break; }
+              await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+            if (!terminalExited) throw new Error('Das gestoppte cmd-Terminal hat sein Prozessende nicht über IPC bestätigt.');
             const agent = await window.studio.saveAgent({
               name: 'Smoke-Agent', kind: 'custom', command: ${JSON.stringify(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'))},
               args: ['/C', 'echo JARVIS_STUDIO_AGENT_OK && echo Error: BRANCHLOOM_OUTPUT_TEST'], model: null, enabled: true,
