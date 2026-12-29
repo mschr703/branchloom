@@ -478,6 +478,37 @@ it('counts saved member replies from before attempt reservations toward the hand
   } finally { f.dispose(); }
 });
 
+it('keeps answering in a project that already has hundreds of saved replies', async () => {
+  const f = fixture();
+  try {
+    saveTeamManagerSettings(f.store, { credential: f.owner.credential, expectedRevision: 1,
+      agentId: f.agent.id, model: null, effort: 'medium', initiative: 'attentive',
+      memberQuestionsEnabled: true });
+    const insert = f.store.db.prepare(`INSERT INTO team_manager_replies
+      (id, workspace_id, project_id, mutation_id, requested_by, source_message_id,
+      source_created_at, topic_card_id, question, body, cited_message_ids, agent_id,
+      agent_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`);
+    const lastWeek = new Date(Date.now() - 7 * 24 * 60 * 60 * 1_000).toISOString();
+    f.store.db.transaction(() => {
+      for (let index = 0; index < 600; index++) insert.run(randomUUID(), f.owner.workspaceId,
+        f.project.id, randomUUID(), f.member.member.id, f.first.id, f.first.createdAt,
+        'Synthetic question', 'Synthetic answer', JSON.stringify([f.first.id]),
+        f.agent.id, f.agent.name, lastWeek);
+    })();
+    const execute = async (invocation: { outputPath: string }) => {
+      writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'Start with the navigation.',
+        citedMessageIds: [f.first.id] }));
+    };
+    for (const credential of [f.member.credential, f.owner.credential]) {
+      const { reply } = await requestTeamManagerReply(f.store, { credential, projectId: f.project.id,
+        sourceMessageId: f.first.id, mutationId: randomUUID(), question: 'What next?' }, execute);
+      expect(reply.body).toBe('Start with the navigation.');
+      expect(listTeamManagerReplies(f.store, { credential, projectId: f.project.id,
+        topicCardId: null }).at(-1)!.id).toBe(reply.id);
+    }
+  } finally { f.dispose(); }
+});
+
 it('rechecks the member reply limit after the CLI finishes', async () => {
   const f = fixture();
   try {
