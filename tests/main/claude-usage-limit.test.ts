@@ -66,10 +66,25 @@ describe('the conversation of a run with Claude Code', () => {
     expect(next).toEqual([...first.slice(0, -2), '--resume', conversation, '-p', 'Go on']);
   });
 
-  it('stays with the profile when that decides about it', () => {
-    for (const args of [[], ['--verbose'], ['--output-format', 'stream-json'], ['--model', 'sonnet']]) expect(keepsClaudeConversation(args)).toBe(true);
-    for (const args of [['--no-session-persistence'], ['--session-id', conversation], ['--session-id=' + conversation], ['-r', 'name'], ['--resume'], ['-c'], ['--continue'], ['--output-format', 'text']])
+  it('rejects a profile-selected conversation before adding any card prompt or resume ID', () => {
+    for (const args of [['--session-id', conversation], ['--session-id=' + conversation], ['--resume'], ['--resume=' + conversation],
+      ['-r', 'name'], ['-r=' + conversation], ['-pr' + conversation], ['-c'], ['-pc'], ['--continue'], ['--fork-session'], ['--no-session-persistence', '-c'],
+      ['--from-pr=18'], ['--teleport'], ['--cloud', 'session_example'], ['--remote=session_example'], ['--allow-account-switch'],
+      ['--resume-session-at', conversation], ['--rewind-files', conversation], ['attach', conversation], ['respawn', conversation]]) {
       expect(keepsClaudeConversation(args)).toBe(false);
+      expect(() => buildAgentArgs(agent(args), 'Go on', 'one-shot', undefined, undefined, undefined, false, { id: conversation })).toThrow('Gespräch der Karte');
+    }
+    const option = '--resume=private-transcript.jsonl';
+    expect(() => buildAgentArgs(agent([option]), 'Task', 'one-shot')).toThrow(new Error('Das Claude-Code-Profil darf das Gespräch der Karte nicht vorgeben. Entferne „--resume“ unter „Agenten“.'));
+    expect(buildAgentArgs(agent(['-c']), 'Task', 'interactive')).toContain('-c');
+  });
+
+  it('can still start without saving a conversation or without structured output', () => {
+    for (const args of [[], ['--verbose'], ['--output-format', 'stream-json'], ['--model', 'sonnet']]) expect(keepsClaudeConversation(args)).toBe(true);
+    for (const args of [['--no-session-persistence'], ['--output-format', 'text']]) {
+      expect(keepsClaudeConversation(args)).toBe(false);
+      expect(buildAgentArgs(agent(args), 'Task', 'one-shot')).toEqual(expect.arrayContaining([...args, '-p', 'Task']));
+    }
   });
 });
 

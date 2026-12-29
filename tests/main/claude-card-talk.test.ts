@@ -327,6 +327,37 @@ describe('writing on a card after Claude Code has worked on it', () => {
     expect((await f.write('Make the line green')).state).toBe('exited');
   });
 
+  it('keeps two cards in the same project folder separate, even when the profile asks for the last conversation', async () => {
+    const f = board();
+    const other = f.store.createCard({ projectId: f.project.id, columnId: f.column.id, title: 'Water the beds' });
+    const run = (cardId: string) => f.runner.start({ cardId, agentId: f.agent.id, mode: 'one-shot', useWorktree: false });
+    const first = await f.ended(run(f.card.id).id);
+    expect(first).toMatchObject({ state: 'exited', codexThreadId: expect.any(String) });
+    const id = first.codexThreadId!;
+    for (const args of [['--continue'], ['-c'], ['--resume', id], ['-r' + id]]) {
+      f.store.saveAgent({ ...f.agent, args });
+      expect(() => run(other.id)).toThrow('Gespräch der Karte');
+      expect(cardConversation(f.store, f.runner, { ...f.key, cardId: other.id })).toMatchObject({ route: 'blocked', blockedCode: 'unsupported-profile' });
+    }
+    // A column can open a terminal automatically when the profile sets its own mode.
+    f.store.saveAgent({ ...f.agent, args: ['--permission-mode', 'plan', '--continue'] });
+    expect(() => f.runner.start({ cardId: other.id, agentId: f.agent.id })).toThrow('Gespräch der Karte');
+    const manual = { cardId: other.id, agentId: f.agent.id, mode: 'interactive' as const, directCardStart: true };
+    expect(() => f.runner.previewStart(manual)).not.toThrow();
+    expect(() => f.runner.previewStart({ ...manual, mode: 'one-shot' })).toThrow('Gespräch der Karte');
+    expect(f.store.latestSession(other.id)).toBeNull();
+    expect(f.starts()).toHaveLength(1);
+
+    f.store.saveAgent(f.agent);
+    const second = await f.ended(run(other.id).id);
+    expect(second).toMatchObject({ state: 'exited', codexThreadId: expect.any(String) });
+    expect(second.codexThreadId).not.toBe(id);
+    expect((await f.write('Make the line green')).codexThreadId).toBe(id);
+    const starts = f.starts();
+    expect(new Set(starts.map(start => start.cwd)).size).toBe(1);
+    expect(starts.map(start => start.resumed)).toEqual([null, null, id]);
+  });
+
   it('never goes on in a conversation from another folder or with a profile that decides about it itself', async () => {
     const f = board();
     await f.start();

@@ -273,6 +273,17 @@ it('refuses a Claude profile that reaches further than the project folder before
   expect(f.calls).toEqual([]);
 });
 
+it('refuses a Claude profile that chooses a conversation before reserving even a read-only card', async () => {
+  const f = fixture();
+  for (const readOnly of [false, true]) {
+    const agent = { ...f.input.agent, kind: 'claude' as const, args: [...f.input.agent.args, '--continue'] };
+    await expect(runTeamMemberWorker({ ...f.input, agent, remote: f.remote, commands: true, ...(readOnly && { readOnly: true as const }) }))
+      .rejects.toThrow('Gespräch der Karte');
+  }
+  expect(f.calls).toEqual([]);
+  expect(existsSync(f.input.worktreeBase)).toBe(false);
+});
+
 it('refuses a program that cannot be kept to reading before it reserves the card', async () => {
   const f = fixture();
   await expect(runTeamMemberWorker({ ...f.input, remote: f.remote, readOnly: true })).rejects.toThrow('cannot keep this program to reading');
