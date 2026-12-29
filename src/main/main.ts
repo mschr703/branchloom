@@ -1342,18 +1342,21 @@ function installIpc(): void {
       const decisions = agent && !correction && !follow ? await teamDecisionsFor(db.db, teamRemoteClient, { workspaceId: input.workspaceId, projectId: input.projectId, memberId: actor.memberId }) : undefined;
       const questionOwner = { workspaceId: input.workspaceId, projectId: input.projectId, memberId: actor.memberId };
       const chatTitle = own && agent && !input.workflowStep ? await teamChatAgent.concerns({ ...input, memberId: actor.memberId }, input.cardId) : null;
-      let report: ChatReport | null = null;
+      let report: ChatReport | null = null, agentStarted = false;
       const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, skills, pictures, creations: made, blocks, decisions, ...(chatTitle && { chat: true as const, onReport: said => { report = said; },
         watch: (runId, look) => teamChatAgent.watch({ workspaceId: input.workspaceId, projectId: input.projectId, memberId: actor.memberId, runId, cardId: input.cardId, title: chatTitle, agent: agent!.name }, look) }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut, expectedRules: input.expectedRules,
+        expectedMemberTask: input.expectedMemberTask,
+        ...(input.expectedMemberTask && { currentProgram: () => ({ agent: memberRunAgent(db.agent(input.agentId), input).agent,
+          commands: claudeCommands(db.db, input.projectId).allowed }) }),
         ...(!input.readOnly && { asked: words => teamCardQuestions.questions(questionOwner, input.cardId, words) }),
-        onStartPackage: (run, receipt) => { teamCardQuestions.began(questionOwner, input.cardId); material.given = receipt.parts.some(({ id }) => id === 'creations'); recordLocalTeamStart(db, run, receipt); },
+        onStartPackage: (run, receipt) => { agentStarted = true; teamCardQuestions.began(questionOwner, input.cardId); material.given = receipt.parts.some(({ id }) => id === 'creations'); recordLocalTeamStart(db, run, receipt); },
         ...(made?.part && !input.readOnly && { onMissing: found => { material.found = found; } }),
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
         ...(input.readOnly === true && { readOnly: true as const }), commands: claudeCommands(db.db, input.projectId).allowed, studio,
         workflowStep: input.workflowStep,
         designProofCollector: selected ? undefined : designProofCollector,
-        checkoutSession: { memberId: actor.memberId, assertCurrent },
+        checkoutSession: { memberId: actor.memberId, fingerprint: actor.fingerprint, assertCurrent },
         workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, expectedRevision: input.expectedRevision,
         deviceId: teamMemberDevice.deviceId(), mutationId: randomUUID(), checkoutPath,
         worktreeBase: db.worktreeBase, agent, effort, signal: controller.signal, reportOutbox: memberReportOutbox,
@@ -1373,9 +1376,9 @@ function installIpc(): void {
       await assertCurrent();
       if (made?.part) await creations.ran({ projectId: input.projectId, team, cardId: input.cardId }, { found: material.found, built: material.given && !input.readOnly && result.state === 'succeeded' ? made.built : [] });
       // A run that somebody stopped on purpose is no news. Work with an open question is not finished yet, so nobody reviews it.
-      const said = chatTitle && agent && !result.stopped ? teamChatAgent.ended({ workspaceId: input.workspaceId, projectId: input.projectId, memberId: actor.memberId, cardId: input.cardId, title: chatTitle,
+      const said = chatTitle && agent && agentStarted && !result.stopped ? teamChatAgent.ended({ workspaceId: input.workspaceId, projectId: input.projectId, memberId: actor.memberId, cardId: input.cardId, title: chatTitle,
         agent, profile: { agentId: input.agentId, model: input.model, effort: input.effort }, result, report, repository: selected !== null }) : null;
-      if (own && !input.readOnly && said !== 'question') ended = result;
+      if (agentStarted && own && !input.readOnly && said !== 'question') ended = result;
       return result;
     } finally {
       // The run gives it back itself. This is for one that never came that far.
@@ -1389,7 +1392,7 @@ function installIpc(): void {
   bind('previewTeamMemberStart', (input: Parameters<StudioAPI['previewTeamMemberStart']>[0]) => previewMemberStart(db, teamRemoteClient, input,
     async (scope) => (await (await repositories(scope)).selected(scope, false))?.repo, async (scope) => (await agentSetup.localCheckout(scope)).checkoutPath,
     async scope => await teamChatAgent.concerns({ ...scope, memberId: scope.expectedMemberId }, input.cardId) !== null,
-    ({ workspaceId, projectId, expectedMemberId }, cardId, kind) => creations.forStart({ projectId, team: { workspaceId, expectedMemberId }, cardId }, kind, { look: true }),
+    ({ workspaceId, projectId, expectedMemberId }, cardId, kind) => creations.forStart({ projectId, team: { workspaceId, expectedMemberId }, cardId }, kind, { look: true, asks: input.readOnly !== true }),
     ({ workspaceId, projectId, expectedMemberId }) => teamDecisionsFor(db.db, teamRemoteClient, { workspaceId, projectId, memberId: expectedMemberId }),
     ({ workspaceId, projectId, expectedMemberId }, words) => teamCardQuestions.questions({ workspaceId, projectId, memberId: expectedMemberId }, input.cardId, words)));
   bind('teamRunHandoff', async (input: Parameters<StudioAPI['teamRunHandoff']>[0]) => (await teamRemoteClient.cardBrief({ ...input, withTask: true }))?.task?.previous ?? null);

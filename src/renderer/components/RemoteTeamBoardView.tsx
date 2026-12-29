@@ -1352,7 +1352,8 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
                 model={runModel + runEffort} disabled={offline || workerBusy || board.projectPauseState !== 'active'}>
               {workflowStep => {
               const locked = references.ids.has(selected.id) || workflowStep === null || offline || selected.runGate?.canStart === false || board.projectPauseState !== 'active' || !ownMemberId || !checkoutPath || !selectedAgentId || programBlocked || workerBusy || isActive(visibleMemberRun) || rights.archived || target.blocked;
-              const launch = async (leaveOut?: StartPartChoice[], expectedRules?: string) => {
+              const choice = { ...(profile && profile.kind !== 'custom' && runModel.trim() ? { model: runModel.trim() } : {}), ...(runEffort && { effort: runEffort }) };
+              const launch = async (leaveOut?: StartPartChoice[], expectedRules?: string, expectedMemberTask?: string) => {
                 if (!ownMemberId || locked || launching.current.has(selected.id)) return;
                 launching.current.add(selected.id);
                 const actorIdAtStart = ownMemberId;
@@ -1368,7 +1369,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
                     ...(reads && { readOnly: true as const }),
                     ...(knowledgeChoice.length > 0 && { knowledge: knowledgeChoice }),
                     ...(leaveOut?.length && { leaveOut }), ...(expectedRules && { expectedRules }),
-                    ...(profile && profile.kind !== 'custom' && runModel.trim() ? { model: runModel.trim() } : {}), ...(runEffort && { effort: runEffort }) });
+                    ...(expectedMemberTask && { expectedMemberTask }), ...choice });
                   setWorkerActivity((current) => {
                     const previous = current[selected.id];
                     const base = previous?.actorId === actorIdAtStart && previous.runId === result.runId
@@ -1389,15 +1390,15 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
               return <TeamCardStart language={language} disabled={workerBusy} revision={JSON.stringify([visibleMemberRun?.id, claudeRuns, studioChoices, checkoutPath, selected.runGate?.dependencies.map(({ prerequisiteCardId, status }) => [prerequisiteCardId, status])])} agreement={Boolean(selected.coordination)}
                 fallback={detailText('receives')} note={draftPending ? detailText('notDraft') : ''}
                 code={{ owner: handover.owner, fixed: !!selected.base, here: !!checkoutPath, onOpen: openResult }}
-                asked={askedCard ? { card: askedCard, locked, agent: profile, start: (leaveOut, expectedRules) => void launch(leaveOut, expectedRules), came: () => setCameToStart({ card: selected.id }), active: !offline && !reads && !workerBusy && !selected.completedAt && !isActive(visibleMemberRun) } : undefined}
+                asked={askedCard ? { card: askedCard, locked, agent: profile, start: (...args) => void launch(...args), came: () => setCameToStart({ card: selected.id }), active: !offline && !reads && !workerBusy && !selected.completedAt && !isActive(visibleMemberRun) } : undefined}
                 request={workflowStep === null || offline || !ownMemberId || !profile || programBlocked || target.blocked || references.ids.has(selected.id) || workerBusy || isActive(visibleMemberRun) ? null
-                  : { workspaceId, projectId, cardId: selected.id, expectedRevision: selected.revision, expectedMemberId: ownMemberId, agentId: profile.id, ...target.request,
+                  : { workspaceId, projectId, cardId: selected.id, expectedRevision: selected.revision, expectedMemberId: ownMemberId, agentId: profile.id, ...target.request, ...choice,
                     ...(workflowStep && { workflowStep }), ...(supplementFor === supplementKey && { allowSupplements: true as const }),
                     ...(reads && { readOnly: true as const }), ...(knowledgeChoice.length > 0 && { knowledge: knowledgeChoice }) }}>
               {start => <>
                 {!offline && !checkoutPath && <p className="field-help">{targetText('Für den Start fehlt der lokale Projektordner. Richte ihn oben ein.')}</p>}
                 {checkoutPath && target.target(targetText('Arbeitskopie auf diesem Gerät'))}
-                <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={locked || start.blocked} onClick={start.press}>{target.start ?? t(visibleMemberRun?.state === 'failed' ? 'launchAgain' : 'launch')}</button></div>
+                <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={locked || start.blocked} onClick={start.press}>{start.decisionLabel ?? target.start ?? t(visibleMemberRun?.state === 'failed' ? 'launchAgain' : 'launch')}</button></div>
               </>}</TeamCardStart>;
               }}
               </TeamStepStart>

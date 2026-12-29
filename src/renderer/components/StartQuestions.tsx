@@ -51,8 +51,10 @@ type Step<Go> = { key: string; kind: 'looking' | 'asked' | 'passed'; go?: Go };
 
 /** Stands between the click on start and the agent. A card with questions shows them, and one that says little is read once by the manager.
  * Nothing here can hold a start back: it goes on without an answer, and also when the manager cannot be reached. */
-export function useStartQuestions<Go>(card: Pick<Card, 'id' | 'projectId' | 'title' | 'description'>, view: CardQuestionView, { active, said, agent, start, came }: {
+export function useStartQuestions<Go>(card: Pick<Card, 'id' | 'projectId' | 'title' | 'description'>, view: CardQuestionView, { active, said, agent, start, came, fromChat }: {
   active: boolean; /** The one that would start. */ agent?: AgentPreset | null; /** The person has already written what this run is about. */ said: boolean; /** `go` is what the click brought along. */ start: (go?: Go) => void;
+  /** Only a team card can take a start from team chat. */
+  fromChat?: (choice: string) => Go;
   /** The start was pressed somewhere else, so the question must not wait in a folded part. */ came?: () => void;
 }) {
   const t = cardQuestionText.useText(), id = useId(), wanted = useAskBeforeStart();
@@ -79,7 +81,11 @@ export function useStartQuestions<Go>(card: Pick<Card, 'id' | 'projectId' | 'tit
   }, [reads, agent?.id]);
 
   const asking = open.length > 0;
-  useEffect(() => { if (asking && takePressedStart(card.id)) { setStep({ key, kind: 'asked' }); came?.(); } }, [asking, card.id]);
+  useEffect(() => {
+    if (!asking || !fromChat) return;
+    const choice = takePressedStart(card.id);
+    if (choice !== undefined) { setStep({ key, kind: 'asked', go: fromChat(choice) }); came?.(); }
+  }, [asking, card.id]);
 
   // The button that was pressed is gone, so the keyboard comes along to what takes its place.
   useEffect(() => {

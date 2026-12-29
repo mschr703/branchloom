@@ -27,6 +27,10 @@ export interface TeamCardTask {
   previous?: TeamEarlierRun | null;
   /** Rules of the project that are switched on. */
   rules?: TeamTaskList;
+  /** Opaque comparison for start previews. Absent for untouched cards and older servers. */
+  completionVersion?: string;
+  /** Only a direct card outside a protected workflow or agreement may offer this decision. */
+  canStartApart?: true;
   /** Files and folders of the project, as paths. A folder ends with a slash. */
   references?: TeamTaskList;
   /** The finished cards this one builds on, newest first. Missing if the team server is older. */
@@ -53,7 +57,11 @@ export function checkedCardTask(value: unknown): TeamCardTask {
     return { entries: shown, total: total! };
   };
   if (!value || typeof value !== 'object') throw Error('Team card task is invalid.');
-  const { area, labels, nextStep, criteria, larger, reasons, design, style, previous, rules, references, predecessors } = value as Partial<TeamCardTask>;
+  const { area, labels, nextStep, criteria, larger, reasons, design, style, previous, rules,
+    completionVersion, canStartApart, references, predecessors } = value as Partial<TeamCardTask>;
+  if (completionVersion !== undefined && (typeof completionVersion !== 'string' || !/^[0-9a-f]{64}$/.test(completionVersion)))
+    throw Error('Team card task is invalid.');
+  if (canStartApart !== undefined && canStartApart !== true) throw Error('Team card task is invalid.');
   if (larger === undefined) throw Error('Team card task is invalid.');
   return { area: text(area, 80), labels: list(labels, 12, 32), nextStep: text(nextStep, 240), criteria: list(criteria, 30, 500),
     larger: larger && { title: text(larger.title, 200, 1), parts: list(larger.parts, 30, 200) },
@@ -61,6 +69,8 @@ export function checkedCardTask(value: unknown): TeamCardTask {
     ...(style !== undefined && { style: text(style, STYLE_BRIEF_LIMIT, 1) }),
     ...(previous !== undefined && { previous: previous && checkedEarlierRun(previous) }),
     ...(rules !== undefined && { rules: part(rules ?? {}, TASK_RULES, 2_000) }),
+    ...(completionVersion !== undefined && { completionVersion }),
+    ...(canStartApart && { canStartApart }),
     ...(references !== undefined && { references: part(references ?? {}, TASK_REFERENCES, 1_000) }),
     ...(predecessors !== undefined && { predecessors: checkedFinishedCards(predecessors) }) };
 }

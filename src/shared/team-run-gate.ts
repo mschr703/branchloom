@@ -3,6 +3,9 @@ import type { TeamHandFinish } from './team-card-releases';
 import { validManagerId } from './team-manager-check-validation';
 
 export const TEAM_RUN_BLOCKED = 'Team card prerequisites are not ready.';
+/** Ask for the original source of an ordinary link held by a separate workflow. */
+export const WORKFLOW_GATE_ACCEPT = 'application/vnd.branchloom.team-board+json; workflow-gates=1';
+
 
 export interface TeamRunDependency {
   prerequisiteCardId: string;
@@ -59,7 +62,7 @@ function exact(value: unknown, fields: string[]) {
   return value as Record<string, unknown>;
 }
 
-export function checkedTeamRunGate(value: unknown, cardId: string): TeamRunGate {
+export function checkedTeamRunGate(value: unknown, cardId: string, workflowGates = false): TeamRunGate {
   const gate = exact(value, ['cardId', 'canStart', 'dependencies']);
   if (!validManagerId(cardId) || gate.cardId !== cardId || !Array.isArray(gate.dependencies) || gate.dependencies.length > 8) invalid();
   const cards = new Set([cardId.toLowerCase()]);
@@ -69,7 +72,7 @@ export function checkedTeamRunGate(value: unknown, cardId: string): TeamRunGate 
       exact(item, ['prerequisiteCardId', 'source', 'status', 'detail', 'runId']);
     if (!validManagerId(prerequisiteCardId) || cards.has(prerequisiteCardId.toLowerCase())
       || (source !== 'manual' && source !== 'split' && source !== 'whiteboard' && source !== 'plan')
-      || (source !== 'plan' && detail === TEAM_RUN_WAITING.plan)
+      || (!workflowGates && source !== 'plan' && detail === TEAM_RUN_WAITING.plan)
       || (status !== 'blocked' && status !== 'member' && status !== 'workflow' && status !== 'approved')
       || typeof detail !== 'string' || (status === 'blocked'
         ? !Object.values(TEAM_RUN_WAITING).some(text => text === detail)

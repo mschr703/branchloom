@@ -170,6 +170,17 @@ it('goes on with the answer of a colleague, exactly once', async () => {
   expect(f.launch).toHaveBeenCalledOnce();
 });
 
+it('does not acknowledge an answer when the worker was claimed but no program started', async () => {
+  const f = fixture();
+  await f.end(asks);
+  const answer = f.say(f.mara, withCards(agentAnswer('In Münzen.'), [f.card]));
+  f.launch.mockResolvedValueOnce(undefined);
+  await expect(f.goOn(answer.id)).rejects.toThrow('Agent nicht gestartet');
+  expect(f.launch).toHaveBeenCalledOnce();
+  f.restart();
+  expect(await f.list()).toMatchObject([{ waits: true }]);
+});
+
 it('takes only a real answer to this very question', async () => {
   const f = fixture();
   const early = f.say(f.mara, withCards(agentAnswer('Zu früh.'), [f.card]));

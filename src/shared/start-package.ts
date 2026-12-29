@@ -58,7 +58,15 @@ export interface MissingPredecessorCode {
   accepted: boolean;
 }
 
+export const MEMBER_CODE_REQUIRED = 'Start gesperrt. Prüft die Änderungen der Vorgänger und übernehmt sie in den Projektstand, von dem diese Karte startet.';
+
 export interface StartPackagePreview extends StartPackageReceipt {
+  /** Local team start only. Binds the effective program, task, base and evidence shown on this device. */
+  memberTask?: string;
+  /** This local team start would miss a completed predecessor's changes. */
+  memberCodeBlocked?: true;
+  /** The stamp for a single explicit start without the missing files, never passed by a quick start. */
+  memberApartTask?: string;
   text: string;
   /** The person decides about these before a single start. */
   missingCode: MissingPredecessorCode[];
@@ -79,6 +87,8 @@ export interface MemberStartRequest {
   expectedMemberId: string;
   expectedRevision: number;
   agentId: string;
+  model?: string;
+  effort?: ColumnEffort;
   allowSupplements?: true;
   /** The column of the card only allows reading. The team server refuses a start that does not say so. */
   readOnly?: true;
@@ -88,6 +98,7 @@ export interface MemberStartRequest {
   leaveOut?: StartPartChoice[];
   /** Mandatory sections of this particular preview, compared again on this device. */
   expectedRules?: string;
+  expectedMemberTask?: string;
 }
 
 /** What a start that waits for a free place was asked for. */

@@ -1,12 +1,13 @@
 import type { CollaborativeTeamBoard } from '../main/team-remote-client';
 import { runRights } from '../shared/agent-run-rights';
 import { openQuestions } from '../shared/card-questions';
+import { ruleVersions } from '../shared/start-package';
 import type { TeamMemberWorkerResult } from '../main/team-member-worker';
 import type { AgentPreset } from '../shared/types';
 import { askBeforeStart } from './ask-before-start';
 import { boardPreferenceStorage } from './board-view-preference';
 import { readMemberAgentPreference } from './member-agent-preference';
-import { pressStartElsewhere, startAsker } from './start-asker';
+import { pressStartElsewhere, questionStartKey, startAsker } from './start-asker';
 import { memberStart, teamAgentOf } from './team-card-agent-view';
 import { readsOnly } from './team-phase-view';
 import { areaConflict } from './team-work-areas';
@@ -67,16 +68,21 @@ export async function startFromChat({ workspaceId, projectId, memberId }: ChatSt
   const choice = known.folder && chatStartAgent(board, card, known.agents, known.preferred);
   if (!choice) return 'look';
   if (!decided && asksForCommands({ workspaceId, projectId, memberId }, known, choice.agentId)) return 'ask';
-  const request = { workspaceId, projectId, cardId: card.id, expectedRevision: card.revision, expectedMemberId: memberId, agentId: choice.agentId };
+  const request = { workspaceId, projectId, cardId: card.id, expectedRevision: card.revision, expectedMemberId: memberId, ...choice };
   const [preview, overview, notes] = await Promise.all([window.studio.previewTeamMemberStart(request),
     window.studio.teamManagerCoordination({ workspaceId, projectId, expectedMemberId: memberId, includeWorkAreas: true }),
     window.studio.teamCardReferences({ workspaceId, expectedMemberId: memberId, request: { action: 'list', projectId } })]);
   // A note is no task. Otherwise code of an earlier card may be missing, the text may be too long or somebody else may work in the same place.
   if (notes?.items.some(item => item.id === card.id)) return 'look';
-  if (preview && (preview.surplus > 0 || preview.missingCode.some(item => !item.accepted))) return 'look';
+  if (preview && (preview.memberCodeBlocked || preview.memberApartTask || preview.surplus > 0 || preview.missingCode.some(item => !item.accepted))) return 'look';
   const areas = overview.workAreas;
   if (areas?.lists.some(list => areaConflict(list, board, language, areas.canManage)?.cards.some(item => item.id === card.id))) return 'look';
-  if (await asksFirst({ workspaceId, projectId, memberId }, card, known.agents.find(agent => agent.id === choice.agentId), language)) { pressStartElsewhere(card.id); return 'look'; }
-  onStarted(window.studio.startTeamMemberAgent({ ...request, ...choice }));
+  const approved = { ...request, ...(preview && { expectedRules: ruleVersions(preview.parts) }),
+    ...(preview?.memberTask && { expectedMemberTask: preview.memberTask }) };
+  if (await asksFirst({ workspaceId, projectId, memberId }, card, known.agents.find(agent => agent.id === choice.agentId), language)) {
+    pressStartElsewhere(card.id, questionStartKey(approved));
+    return 'look';
+  }
+  onStarted(window.studio.startTeamMemberAgent(approved));
   return 'started';
 }

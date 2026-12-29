@@ -11,6 +11,10 @@ const OUTPUT_PER_RUN = 64 * MIB;
 const FREE_MEMORY = 64 * MIB;
 const ROOT_FILES = ['.gitignore', '.gitattributes', 'AGENTS.md'];
 
+export function inCheckoutSelection(selected: readonly string[], path: string): boolean {
+  return !selected.length || ROOT_FILES.includes(path) || selected.some(part => path === part || path.startsWith(part + '/'));
+}
+
 /** Literal repository paths only. Nobody can supply Git ignore expressions, flags or another working directory. */
 export function checkoutPaths(paths: unknown): string[] {
   if (!Array.isArray(paths) || paths.length > 64 || paths.some(path => typeof path !== 'string' || path.length > 300

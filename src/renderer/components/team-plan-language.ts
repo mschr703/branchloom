@@ -5,6 +5,13 @@ const line = (de: string, en: string, fr: string, zh: string, ru: string) => ({ 
 const copy = {
   boardCard: line('Karte auf dem Board', 'Card on the board', 'Carte du tableau', '看板上的卡片', 'Карточка на доске'),
   existingLinks: line('Schon verknüpft', 'Already linked', 'Déjà associées', '已关联', 'Уже связаны'),
+  outside: line('Vorgänger auf dem Board bleibt erforderlich', 'Board prerequisite still required',
+    'Prérequis du tableau toujours nécessaire', '仍需满足看板上的前置条件', 'Предыдущая карточка на доске по-прежнему обязательна'),
+  unreadableParent: line('Titel nicht sichtbar', 'Title unavailable', 'Titre non visible', '标题不可见', 'Название недоступно'),
+  outsideMissing: line('Die Verknüpfung zum früheren Vorgänger ist nicht gesichert. Prüfe die Zuordnung auf dem Board.',
+    'The earlier prerequisite cannot be verified. Check the linked cards on the board.',
+    'Le prérequis antérieur ne peut pas être vérifié. Vérifiez les cartes associées sur le tableau.',
+    '无法确认原有的前置条件。请在看板上查看关联的卡片。', 'Не удалось подтвердить предыдущую связь. Проверьте связанные карточки на доске.'),
   cardChanged: line('Karte geändert. Aktueller Titel', 'Card changed. Current title', 'Carte modifiée. Titre actuel',
     '卡片已更改。当前标题', 'Карточка изменилась. Текущее название'),
   useCurrent: line('Aktuellen Stand verwenden', 'Use current version', 'Utiliser la version actuelle',

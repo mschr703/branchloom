@@ -14,7 +14,8 @@ import { recordGitCaptureSettled, recordProcessExited } from '../../src/main/ses
 import { hasSupersededInput } from '../../src/main/team-run-handoff';
 import { selectedWorkerStep } from '../../src/main/team-workflow-worker';
 import { workflowStepDigest } from '../../src/main/workflow-step-digest';
-import { changeTeamAgentBase, claimTeamMemberRun, reportTeamMemberRun, reserveTeamMemberRun } from '../../src/main/team-workspace';
+import { cancelTeamMemberRun, changeTeamAgentBase, claimTeamMemberRun, reportTeamMemberRun, requestTeamMemberRunStop,
+  reserveTeamMemberRun } from '../../src/main/team-workspace';
 import { StudioStore } from '../../src/main/store';
 import { WorkflowEngine } from '../../src/main/workflows';
 import type { SessionRunner } from '../../src/main/cli';
@@ -23,7 +24,7 @@ import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { bootstrapHostedWorkspace, claimHostedTeamInvite, requireHostedAccount } from '../../src/main/team-hosted-accounts';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { checkedBoard, TeamRemoteClient } from '../../src/main/team-remote-client';
-import { teamRunGate, teamRunGates } from '../../src/main/team-run-gate';
+import { TEAM_RUN_BLOCKED, teamRunGate, teamRunGates } from '../../src/main/team-run-gate';
 import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from '../../src/main/team-member-review-route';
 import { setProjectRunPause } from '../../src/main/project-pause';
 import { teamWorkflowPlans, workflowBoundCards } from '../../src/main/team-workflow-plan';
@@ -305,6 +306,41 @@ function memberRun(f: ReturnType<typeof fixture>, cardId: string, changedPaths =
   return run.id;
 }
 
+it('requires a new agent result after manual selection, cancellation and reopening', () => {
+  const f = fixture(), { workspaceId, projectId, expectedMemberId } = f.scope;
+  changeTeamAgentBase(f.store, f.credential, projectId, true, { kind: 'commit', expectedRevision: 0, commit: 'a'.repeat(40) });
+  const r = route(f, [null, 'coding']);
+  const id = r.apply().id;
+  const read = () => f.run({ action: 'read', select: id }).selected!;
+  const selectCoding = () => {
+    for (const action of ['advance', 'confirm', 'advance'] as const) f.run(r.command(read(), action));
+    expect(read().cards[0]!.progress?.needsRun).toBe(true);
+    expect(r.gate().canStart).toBe(false);
+  };
+  selectCoding();
+  const expectedRevision = f.bind(r.parent).revision;
+  const step = selectedWorkerStep(f.store.db, workspaceId, projectId, expectedMemberId, r.parent, expectedRevision)!;
+  const actor = { credential: f.credential, projectId, deviceId: randomUUID() };
+  const { run } = reserveTeamMemberRun(f.store, { ...actor, mutationId: randomUUID(), cardId: r.parent,
+    expectedRevision, stepDigest: workflowStepDigest(step) }, new Date(), true);
+  expect(cancelTeamMemberRun(f.store, { ...actor, runId: run.id }).state).toBe('cancelled');
+  expect(() => f.run(r.command(read(), 'confirm'))).toThrow(TEAM_ORDER_LOCKED);
+  const old = r.command(read(), 'confirm');
+  f.store.setCardCompleted({ id: r.parent, completed: true });
+  expect(() => f.run(old)).toThrow(TEAM_ORDER_CHANGED);
+  f.store.setCardCompleted({ id: r.parent, completed: false });
+  f.restart();
+  expect(f.bind(r.parent).revision).toBe(expectedRevision);
+  expect(read().cards[0]!.progress?.state).toBe('stale');
+  expect(() => f.run(old)).toThrow(TEAM_ORDER_CHANGED);
+  expect(r.gate().canStart).toBe(false);
+  f.run(r.command(read(), 'restart'));
+  selectCoding();
+  const fresh = memberRun(f, r.parent);
+  f.run(r.command(read(), 'confirm'));
+  expect(r.gate()).toMatchObject({ canStart: true, dependencies: [{ status: 'member', runId: fresh }] });
+});
+
 it('requires a current result for each selected role and holds a child even after an earlier successful run', () => {
   const f = fixture();
   changeTeamAgentBase(f.store, f.credential, f.scope.projectId, true, { kind: 'commit', expectedRevision: 0, commit: 'a'.repeat(40) });
@@ -327,6 +363,8 @@ it('requires a current result for each selected role and holds a child even afte
     expect(r.gate().canStart).toBe(i === 1);
   }
   expect(r.gate().dependencies[0]).toMatchObject({ status: 'member', source: 'plan' });
+  // A plan confirmation is not permission to run the next task on the unchanged base.
+  expect(() => memberRun(f, r.child)).toThrow(TEAM_RUN_BLOCKED);
   changeTeamAgentBase(f.store, f.credential, f.scope.projectId, true, { kind: 'commit', expectedRevision: 1, commit: 'b'.repeat(40) });
   expect(r.gate().canStart).toBe(false);
 });
@@ -338,7 +376,7 @@ it.each(['receipt', 'handoff', 'access', 'edit', 'base'])('proves each manual mo
   changeTeamAgentBase(f.store, f.credential, projectId, true, { kind: 'commit', expectedRevision: 0, commit: 'a'.repeat(40) });
   const r = route(f, ['design', null, null, null], false, [f.columnId, f.target, f.target, f.columnId]);
   let plan = f.run(r.command(r.apply(), 'advance')).selected!;
-  const source = memberRun(f, r.parent);
+  const source = memberRun(f, r.parent, []);
   plan = f.run({ action: 'read', select: plan.id }).selected!;
   plan = teamWorkflowPlans(f.store, admin.token, { ...f.scope, expectedMemberId: admin.id,
     operation: r.command(plan, 'confirm') }, true).selected!;
@@ -439,6 +477,17 @@ it('confirms an entirely manual route over the public gateway, rejects skips and
     } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore);
     const send = async (operation: TeamPlanOperation) => (await client.teamWorkflowPlans({ ...f.scope, operation })).selected!;
     let plan = r.apply();
+    const outside = f.create('Earlier prerequisite').cardId;
+    setCardRunDependencies(f.store, { cardId: outside, prerequisiteCardIds: [r.parent] });
+    const modern = await client.board({ projectId, workspaceId });
+    expect(modern.supportsExternalWorkflowGates).toBe(true);
+    expect(modern.cards.find(card => card.id === outside)?.runGate)
+      .toMatchObject({ canStart: false, dependencies: [{ source: 'manual', status: 'blocked' }] });
+    const legacy = checkedBoard(await (await fetch(coordinatorUrl + '/v1/projects/' + projectId + '/board',
+      { headers: { Authorization: 'Bearer ' + f.credential } })).json());
+    expect(legacy.supportsExternalWorkflowGates).toBeUndefined();
+    expect(legacy.cards.find(card => card.id === outside)?.runGate)
+      .toMatchObject({ canStart: false, dependencies: [{ source: 'plan', status: 'blocked' }] });
     expect(cardRunGate(f.store, r.child).canStart).toBe(false);
     for (let i = 0; i < 2; i++) {
       plan = await send(r.command(plan, 'advance'));
@@ -452,6 +501,7 @@ it('confirms an entirely manual route over the public gateway, rejects skips and
       expect(await send(confirmation)).toEqual(plan);
       expect(r.gate().canStart).toBe(i === 1);
     }
+    expect(teamRunGate(f.store, projectId, outside, true).canStart).toBe(false);
     expect(f.store.runningSessionsForProject(projectId)).toHaveLength(0);
     expect((await client.board({ projectId, workspaceId })).cards.find(c => c.id === r.child)?.runGate?.canStart).toBe(true);
     expect(cardRunGate(f.store, r.child).canStart).toBe(true);
@@ -573,7 +623,11 @@ it('sends only the approved step to a real local worker and binds its result thr
     const result = await runTeamMemberWorker({ ...input, checkoutPath, worktreeBase: join(root, 'tasks'), remote, workflowStep,
       agent: { id: randomUUID(), name: 'Test', kind: 'custom', enabled: true, model: null, role: 'design',
         command: process.execPath, args: [script, '{prompt}'] } });
-    expect(result).toMatchObject({ state: 'succeeded', exitCode: 0, reportConfirmed: true });
+    expect(result, result.startError).toMatchObject({ state: 'succeeded', exitCode: 0, reportConfirmed: true });
+    expect(await remote.memberRunForCard({ ...target, cardId })).toMatchObject({
+      id: result.runId, actorId: memberId, deviceId: input.deviceId, mutationId: input.mutationId,
+      cardId, cardRevision: revision, state: 'succeeded', exitCode: 0, stopRequestedAt: null, changedPaths: ['prompt.txt'],
+    });
     const prompt = readFileSync(join(result.worktreePath, 'prompt.txt'), 'utf8');
     expect(prompt).toContain('Shared brief');
     expect(prompt.match(/Check the layout/g)).toHaveLength(1);
@@ -670,6 +724,93 @@ it.each(['ordinary', 'manual move', 'archive', 'revoked', 'invalid receipt', 're
     if (mode === 'removed edge') f.store.db.prepare("UPDATE team_workflow_bindings SET after_json='[]' WHERE card_id=?").run(r.child);
     check(false);
     expect(hasSupersededInput(f.store.db, consumer)).toBe(true);
+  });
+
+it.each(['coding', 'review'] as const)('checks a separate workflow edge after the final %s decision', role => {
+  const f = fixture();
+  const { projectId } = f.scope;
+  const admin = f.invite('admin');
+  changeTeamAgentBase(f.store, f.credential, projectId, true, { kind: 'commit', expectedRevision: 0, commit: 'a'.repeat(40) });
+  const r = route(f, [role, null]);
+  const next = route(f, ['review']);
+  const outside = next.parent;
+  setCardRunDependencies(f.store, { cardId: outside, prerequisiteCardIds: [r.parent] });
+  const gate = () => teamRunGate(f.store, projectId, outside, true);
+  let plan = f.run(r.command(r.apply(), 'advance')).selected!;
+  const source = memberRun(f, r.parent, role === 'coding' ? ['result.txt'] : []);
+  const destination = next.apply();
+  expect(gate()).toMatchObject({ canStart: false, dependencies: [{ source: 'manual', status: 'blocked', runId: null }] });
+  expect(() => f.run(next.command(destination, 'advance'))).toThrow(TEAM_ORDER_LOCKED);
+  plan = f.run(r.command(f.run({ action: 'read', select: plan.id }).selected!, 'confirm')).selected!;
+  expect(gate().canStart).toBe(false);
+  plan = f.run(r.command(plan, 'advance')).selected!;
+  expect(gate().canStart).toBe(false);
+  teamWorkflowPlans(f.store, admin.token, { ...f.scope, expectedMemberId: admin.id,
+    operation: r.command(plan, 'confirm') }, true);
+  expect(gate()).toMatchObject({ canStart: true, dependencies: [{ source: 'manual', status: 'member', runId: source }] });
+  f.run(next.command(destination, 'advance'));
+  if (role === 'coding') {
+    expect(() => memberRun(f, outside)).toThrow(TEAM_RUN_BLOCKED);
+    return;
+  }
+  const consumer = memberRun(f, outside);
+  expect(hasSupersededInput(f.store.db, consumer)).toBe(false);
+  setTeamProjectAccess(f.store.db, f.credential, projectId, admin.id, 'read');
+  expect(gate().canStart).toBe(false);
+  expect(hasSupersededInput(f.store.db, consumer)).toBe(true);
+});
+
+it.each(['reserved', 'dispatching', 'running', 'withdrawn'] as const)(
+  'protects only the handoff in use by another workflow (%s)', phase => {
+    const f = fixture(), admin = f.invite('admin');
+    const { workspaceId, projectId, expectedMemberId } = f.scope;
+    changeTeamAgentBase(f.store, f.credential, projectId, true, { kind: 'commit', expectedRevision: 0, commit: 'a'.repeat(40) });
+    const first = route(f, ['review']), next = route(f, ['review']);
+    setCardRunDependencies(f.store, { cardId: next.parent, prerequisiteCardIds: [first.parent] });
+    const id = f.run(first.command(first.apply(), 'advance')).selected!.id;
+    const read = () => f.run({ action: 'read', select: id }).selected!;
+    const archive = () => f.run({ action: 'archive', ...mutation(), source: read() });
+    memberRun(f, first.parent, []);
+    teamWorkflowPlans(f.store, admin.token, { ...f.scope, expectedMemberId: admin.id,
+      operation: first.command(read(), 'confirm') }, true);
+    f.run(first.command(read(), 'advance', 1));
+    f.run(next.command(next.apply(), 'advance'));
+    const cardId = next.parent, expectedRevision = f.bind(cardId).revision;
+    const step = selectedWorkerStep(f.store.db, workspaceId, projectId, expectedMemberId, cardId, expectedRevision)!;
+    const actor = { credential: f.credential, projectId, deviceId: randomUUID() };
+    const { run } = reserveTeamMemberRun(f.store, { ...actor, mutationId: randomUUID(), cardId, expectedRevision,
+      stepDigest: workflowStepDigest(step) }, new Date(), true);
+    const target = { ...actor, runId: run.id };
+    if (phase === 'reserved') {
+      expect(archive().selected).toBeNull();
+      expect(cancelTeamMemberRun(f.store, target).state).toBe('cancelled');
+      return;
+    }
+    expect(claimTeamMemberRun(f.store, target, true).claimed).toBe(true);
+    if (phase !== 'dispatching') reportTeamMemberRun(f.store, { ...target, state: 'running' });
+    if (phase === 'running') f.restart();
+    expect(hasSupersededInput(f.store.db, run.id)).toBe(false);
+    expect(() => f.run(first.command(read(), 'restart'))).toThrow(TEAM_ORDER_LOCKED);
+    expect(archive).toThrow(TEAM_ORDER_LOCKED);
+    // A selected sibling and an entirely different plan do not own this receipt.
+    expect(f.run(first.command(read(), 'restart', 1)).selected!.cards[1]!.step).toBe(0);
+    const other = route(f, ['review']).apply();
+    expect(f.run({ action: 'archive', ...mutation(), source: other }).selected).toBeNull();
+    expect(hasSupersededInput(f.store.db, run.id)).toBe(false);
+    if (phase === 'running') {
+      reportTeamMemberRun(f.store, { ...target, state: 'succeeded', exitCode: 0, changedPaths: [] });
+    } else {
+      if (phase === 'withdrawn') {
+        setTeamProjectAccess(f.store.db, f.credential, projectId, admin.id, 'read');
+        expect(hasSupersededInput(f.store.db, run.id)).toBe(true);
+      }
+      const stop = requestTeamMemberRunStop(f.store, { credential: f.credential, projectId, runId: run.id, mutationId: randomUUID() });
+      expect(stop.run.stopRequestedAt).not.toBeNull();
+      if (phase === 'dispatching') expect(archive).toThrow(TEAM_ORDER_LOCKED);
+      reportTeamMemberRun(f.store, { ...target, state: 'failed', exitCode: null, changedPaths: [] });
+    }
+    if (phase === 'dispatching') expect(f.run(first.command(read(), 'restart')).selected!.cards[0]!.step).toBe(0);
+    expect(archive().selected).toBeNull();
   });
 
 it.each(['coding', 'review'] as const)('preserves ordinary external evidence for %s when no exception is used', role => {

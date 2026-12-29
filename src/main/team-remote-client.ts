@@ -36,7 +36,7 @@ import { checkedRunHandoff, type TeamRunHandoff } from '../shared/team-run-hando
 import type { TeamRunNotes } from '../shared/team-earlier-run';
 import { checkedFollowStatus, type FollowRequest } from '../shared/team-follow-start';
 import { checkedStepRef, STEP_CHANGED, type StepRef } from '../shared/team-worker-step';
-import { checkedTeamRunGate, type TeamRunGate } from '../shared/team-run-gate';
+import { checkedTeamRunGate, WORKFLOW_GATE_ACCEPT, type TeamRunGate } from '../shared/team-run-gate';
 import { checkSupplementAction, checkedSupplementLink, supplementScope, type SupplementAction,
   type SupplementLink, type SupplementWorker } from '../shared/team-run-supplement';
 import { checkedSupplementReport, checkedSupplementReceipt } from './team-run-supplement-channel';
@@ -335,6 +335,7 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards' 
   supportsDescriptionReview?: boolean;
   pendingTrashRequests?: boolean;
   supportsWorkflowPlans?: boolean;
+  supportsExternalWorkflowGates?: boolean;
   supportsRunSupplements?: boolean;
   supportsReviewTasks?: boolean;
   cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number; assigneeMemberId: string | null;
@@ -940,7 +941,8 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
       ...(typeof card.workflowBound === 'boolean' ? { workflowBound: card.workflowBound } : {}),
       ...(card.workflowStep !== undefined ? { workflowStep: checkedStepRef(card.workflowStep) } : {}),
       ...(card.runGate !== undefined ? { runGate: releases && card.handFinished !== undefined
-        ? gateWithHands(checkedTeamRunGate(card.runGate, card.id), card.handFinished) : checkedTeamRunGate(card.runGate, card.id) } : {}),
+        ? gateWithHands(checkedTeamRunGate(card.runGate, card.id, item.supportsExternalWorkflowGates === true), card.handFinished)
+        : checkedTeamRunGate(card.runGate, card.id, item.supportsExternalWorkflowGates === true) } : {}),
       ...(card.supplement !== undefined ? { supplement: checkedSupplementLink(card.supplement) } : {}),
       ...(item.supportsReviewTasks === true && card.reviewSource !== undefined ? { reviewSource: checkedReviewSource(card.reviewSource) } : {}),
       ...(link ? { coordination: { id: String(link.id), openQuestions: Number(link.openQuestions),
@@ -969,6 +971,7 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
   });
   return { projectName: item.projectName, observedAt: item.observedAt, columns, cards,
     ...(item.supportsWorkflowPlans === true ? { supportsWorkflowPlans: true } : {}),
+    ...(item.supportsExternalWorkflowGates === true ? { supportsExternalWorkflowGates: true } : {}),
     ...(item.supportsRunSupplements === true ? { supportsRunSupplements: true } : {}),
     ...(item.supportsReviewTasks === true ? { supportsReviewTasks: true } : {}),
     ...(item.supportsBoardChanges === true ? { supportsBoardChanges: true } : {}),
@@ -4134,6 +4137,7 @@ export class TeamRemoteClient {
     try {
       response = await this.guardedRequest(`${connection.coordinatorUrl}${path}`, {
         method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${connection.credential}`,
+          ...(!body && /^\/v1\/projects\/[^/]+\/board(?:\?|$)/.test(path) ? { Accept: WORKFLOW_GATE_ACCEPT } : {}),
           ...(body && (path.endsWith('/member-runs') || path.endsWith('/manager/follow')) ? { 'X-Branchloom-Join-Point': '1' } : {}),
           ...(body && path.endsWith('/manager/coordination') ? { 'X-Branchloom-Manager-Order': '1' } : {}),
           ...(!body && path.endsWith('/manager/coordination') ? {

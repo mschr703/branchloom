@@ -89,7 +89,10 @@ const earlierRun = ({ runId, onHost, moved, edited, ...run }: TeamEarlierRun, fo
 /** The same text as for cards of this device. What this device sees in its Git counts more than the word of a team server without one. */
 function finishedCards(cards: readonly TeamFinishedCard[], seen: MemberStart['seen'], elsewhere: boolean): StartPart[] {
   const known = cards.map(({ code, ...card }) => ({ ...card, code: elsewhere ? null : seen?.get(card.cardId) ?? code }));
-  return resultParts(known.map(({ git, ...card }) => ({ ...card, team: true, git: git && { ...git, preexisting: false, lines: null } })),
+  // A predecessor report is identified by its card here. Only detailed entries surviving
+  // composeStart carry the ID locally, never in the prompt or receipt.
+  return resultParts(known.map(({ git, ...card }) => ({ ...card, team: true, ...(card.notes && { reports: [card.cardId] }),
+    git: git && { ...git, preexisting: false, lines: null } })),
     known.flatMap(({ cardId, title, code }) => code?.reason ? [{ cardId, title, reason: code.reason, accepted: false }] : []));
 }
 

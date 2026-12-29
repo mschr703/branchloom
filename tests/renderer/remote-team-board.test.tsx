@@ -1195,7 +1195,7 @@ it.each([['codex', []], ['claude', ['--permission-mode', 'plan']]] as const)('of
 it('shows what the agent gets before the start and starts with exactly that choice', async () => {
   const view = setup(false, true, false, 'developer');
   const preview = { text: 'Task: Preis anzeigen', characters: 420, surplus: 0, attachments: 0, left: [], missingCode: [],
-    parts: [{ id: 'title', characters: 20 }, { id: 'criteria', characters: 200, count: 2 }, { id: 'split', characters: 90 }] };
+    memberTask: 'checked-member-task', parts: [{ id: 'title', characters: 20, version: 'v1' }, { id: 'criteria', characters: 200, count: 2 }, { id: 'split', characters: 90 }] };
   const previewTeamMemberStart = vi.fn(async (_input: object) => preview);
   Object.assign(window.studio, { previewTeamMemberStart });
   view.teamBoard.mockResolvedValue({ ...board, supportsRunSupplements: true });
@@ -1220,7 +1220,7 @@ it('shows what the agent gets before the start and starts with exactly that choi
     await settle();
     expect(previewTeamMemberStart).toHaveBeenLastCalledWith({ ...start, allowSupplements: true, leaveOut: ['split'] });
     await act(async () => view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click());
-    expect(view.startTeamMemberAgent).toHaveBeenCalledExactlyOnceWith({ ...start, allowSupplements: true, leaveOut: ['split'] });
+    expect(view.startTeamMemberAgent).toHaveBeenCalledExactlyOnceWith({ ...start, allowSupplements: true, leaveOut: ['split'], expectedRules: '[]', expectedMemberTask: 'checked-member-task' });
   } finally { await view.cleanup(); }
 });
 

@@ -1,5 +1,6 @@
 import { checkedTeamCardRelease, TEAM_RELEASE_AGREEMENT, TEAM_RELEASE_BUSY, TEAM_RELEASE_CHANGED, TEAM_RELEASE_DENIED, TEAM_RELEASE_OPEN,
   type TeamCardRelease, type TeamCardReleaseResult } from '../shared/team-card-releases';
+import { TEAM_RUN_WAITING } from '../shared/team-run-gate';
 import { isCardReference } from './card-reference-lock';
 import { agreementHold, dropRelease, finishedByHand, saveRelease } from './card-releases';
 import { runDependencyRows } from './parallel-runs';
@@ -41,8 +42,8 @@ export function releaseTeamCards(store: StudioStore, credential: string, value: 
     for (const [child, link] of links) {
       if (!released) { dropRelease(db, child, cardId); continue; }
       const known = before!.get(child)?.dependencies.find(item => item.prerequisiteCardId === cardId);
-      // A shared workflow decides about its own steps.
-      if (!known || known.source === 'plan') throw new Error(TEAM_RELEASE_CHANGED);
+      // An outside link keeps its original source while waiting for the producer's workflow.
+      if (!known || known.source === 'plan' || known.detail === TEAM_RUN_WAITING.plan) throw new Error(TEAM_RELEASE_CHANGED);
       if (known.status !== 'released') saveRelease(db, link, by);
     }
     const gates = teamRunGates(store, projectId, cardIds, hosted);

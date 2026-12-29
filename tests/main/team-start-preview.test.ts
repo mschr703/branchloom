@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -19,6 +19,7 @@ import { StudioStore } from '../../src/main/store';
 import { teamDecisionsFor } from '../../src/main/team-decisions';
 import { postTeamProjectMessage } from '../../src/main/team-project-discussion';
 import { previewMemberStart } from '../../src/main/team-start-preview';
+import { changeMemberRunNotes } from '../../src/main/team-run-notes';
 import { runTeamMemberWorker, type TeamMemberWorkerInput } from '../../src/main/team-member-worker';
 import { setTeamCapabilityGrant } from '../../src/main/team-workspace';
 import type { MemberStartRequest } from '../../src/shared/start-package';
@@ -50,10 +51,15 @@ require('node:fs').writeFileSync('preise.txt', '1');`);
   const preview = (more?: Partial<MemberStartRequest>, who = remote, creations?: Parameters<typeof previewMemberStart>[6]) => previewMemberStart(device, who, request(more), async () => undefined, async () => checkoutPath, undefined, creations, decided);
   const run = async (more?: Partial<MemberStartRequest>, own: Partial<Pick<TeamMemberWorkerInput, 'agent' | 'skills' | 'pictures' | 'creations' | 'blocks'>> = {}) => {
     const { agentId: _agent, expectedMemberId: _member, knowledge: _knowledge, allowSupplements: _supplement, ...input } = request(more);
+    // A follow-up has to produce its own files. Surface a rejected start before reading them.
+    rmSync(received, { force: true });
+    rmSync(received + '.json', { force: true });
     const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent, decisions: await decided(), ...own });
+    const { state, exitCode, reportConfirmed, startError } = result;
+    expect({ state, exitCode, reportConfirmed }, startError).toEqual({ state: 'succeeded', exitCode: 0, reportConfirmed: true });
     return { result, text: readFileSync(received, 'utf8'), args: JSON.parse(readFileSync(`${received}.json`, 'utf8')) as string[] };
   };
-  return { ...f, get store() { return f.store; }, device, agent, request, preview, run };
+  return { ...f, get store() { return f.store; }, device, agent, remote, checkoutPath, worktreeBase: join(root, 'worktrees'), request, preview, run };
 }
 
 it('shows exactly the text that the start hands over afterwards', async () => {
@@ -70,14 +76,75 @@ it('shows exactly the text that the start hands over afterwards', async () => {
   expect(less!.left).toEqual([{ id: 'area', reason: 'chosen' }]);
   // Looking at it reserves nothing.
   expect(f.store.db.prepare('SELECT count(*) FROM team_member_runs').pluck().get()).toBe(0);
-  const started = await f.run({ leaveOut: ['area'] });
+  expect(less!.memberTask).toMatch(/^[0-9a-f]{64}$/);
+  const started = await f.run({ leaveOut: ['area'], expectedMemberTask: less!.memberTask });
   expect(started.result.state).toBe('succeeded');
   expect(started.text).toBe(less!.text);
   // The next run of the card learns what this one did. The preview shows the same words.
   const next = await f.preview();
   expect(next!.parts.map((part) => part.id)).toEqual(['title', 'area', 'description', 'criteria', 'previous', 'design']);
   expect(next!.text).toContain('preise.txt');
-  expect((await f.run()).text).toBe(next!.text);
+  expect((await f.run({ expectedMemberTask: next!.memberTask })).text).toBe(next!.text);
+}, 30_000);
+
+it('does not replace the good run with a cancelled reservation when its earlier report changed after preview', async () => {
+  const f = await fixture(), script = f.agent.args[0]!;
+  // Only a profile that was asked to hand over its work can leave a report.
+  writeFileSync(script, "\nprocess.stdout.write('Handoff\\nNew: Original.\\nChecked: Price.');", { flag: 'a' });
+  const agent = f.device.saveAgent({ ...f.agent, id: undefined, kind: 'claude', args: [script] });
+  const choice = { agentId: agent.id };
+  const run = (expectedMemberTask: string) => f.run({ ...choice, expectedMemberTask }, { agent });
+  const initial = await f.preview(choice);
+  expect(initial!.memberTask).toBeTruthy();
+  const { result } = await run(initial!.memberTask!);
+  expect(result.state).toBe('succeeded');
+  const preview = await f.preview(choice);
+  expect(preview!.text).toContain('New: Original.');
+  expect(preview!.memberTask).not.toBe(initial!.memberTask);
+  expect(changeMemberRunNotes(f.store.db, f.projectId, result.runId, { new: 'Corrected report.', use: '', checked: '', open: '' })).toBe(true);
+  const reserve = vi.spyOn(f.remote, 'reserveMemberRun');
+  await expect(run(preview!.memberTask!)).rejects.toThrow('Prüfe die Vorschau erneut');
+  expect(reserve).not.toHaveBeenCalled();
+  const target = { workspaceId: f.scope.workspaceId, projectId: f.projectId, cardId: f.card.id };
+  expect(await f.remote.memberRunForCard(target)).toMatchObject({ id: result.runId, state: 'succeeded' });
+  expect(f.store.db.prepare('SELECT count(*) FROM team_member_runs').pluck().get()).toBe(1);
+
+  const revised = await f.preview(choice);
+  expect(revised!.memberTask).toBeTruthy();
+  expect(revised!.memberTask).not.toBe(preview!.memberTask);
+  expect(revised!.text).toContain('New: Corrected report.');
+  expect(revised!.text).not.toContain('New: Original.');
+  expect(reserve).not.toHaveBeenCalled();
+  const next = await run(revised!.memberTask!);
+  expect(next.result.state).toBe('succeeded');
+  expect(next.args[next.args.indexOf('-p') + 1]).toBe(revised!.text);
+  expect(reserve).toHaveBeenCalledOnce();
+}, 30_000);
+
+it('reads its own dispatch once more after losing the right to work but retaining read access', async () => {
+  const f = await fixture(), preview = await f.preview();
+  const { workspaceId, projectId, cardId, expectedRevision } = f.request();
+  const session = await f.remote.checkoutSession(workspaceId);
+  const claim = f.remote.claimMemberRun.bind(f.remote), onStartPackage = vi.fn();
+  const statuses: Array<{ state?: string; stop?: string | null }> = [];
+  const read = f.remote.memberRunForCard.bind(f.remote);
+  vi.spyOn(f.remote, 'memberRunForCard').mockImplementation(async (target, actor) => {
+    const current = await read(target, actor);
+    if (target.cardId === cardId) statuses.push({ state: current?.state, stop: current?.stopRequestedAt });
+    return current;
+  });
+  vi.spyOn(f.remote, 'claimMemberRun').mockImplementation(async target => {
+    const reply = await claim(target);
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, projectId, f.editor.member.id, 'start_agent', false);
+    return reply;
+  });
+  const result = await runTeamMemberWorker({ workspaceId, projectId, cardId, expectedRevision, onStartPackage,
+    agent: f.agent, remote: f.remote, checkoutPath: f.checkoutPath, worktreeBase: f.worktreeBase, deviceId: randomUUID(),
+    mutationId: randomUUID(), expectedMemberTask: preview!.memberTask,
+    checkoutSession: { ...session, assertCurrent: async () => { await f.remote.checkoutSession(workspaceId, session); } } });
+  expect(statuses).toEqual([{ state: 'dispatching', stop: expect.any(String) }]);
+  expect(result).toMatchObject({ state: 'failed', changedPaths: [], exitCode: null, startError: expect.stringContaining('Teamzugriff') });
+  expect(onStartPackage).not.toHaveBeenCalled();
 }, 30_000);
 
 it('shows and hands over the skills of the project, for a program that can read them', async () => {
@@ -89,7 +156,7 @@ it('shows and hands over the skills of the project, for a program that can read 
   const claude = f.device.saveAgent({ ...f.agent, id: undefined, kind: 'claude' }), skills = startSkills(f.device, scope, claude, true);
   vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: f.agent.args.slice(0, 1) });
   onTestFinished(() => { vi.restoreAllMocks(); });
-  const shown = await f.preview({ agentId: claude.id }), started = await f.run({ agentId: claude.id }, { agent: claude, skills });
+  const shown = await f.preview({ agentId: claude.id }), started = await f.run({ agentId: claude.id, expectedMemberTask: shown!.memberTask }, { agent: claude, skills });
   expect(shown!.text).toContain('- Contrast: Use when choosing colours. →');
   expect(started.args[started.args.indexOf('-p') + 1]).toBe(shown!.text);
   expect(started.args).toEqual(expect.arrayContaining(skills.args));
@@ -99,6 +166,57 @@ it('shows and hands over the skills of the project, for a program that can read 
   expect(includedFileArgs(skipped!.parts, skills)).toEqual([]);
   saveSharedSkills(f.device.db, scope, []);
   expect(() => assertSkillAccess(shown!.parts, skills)).toThrow('Skills');
+}, 30_000);
+
+it('confirms only the selected team pictures and notices replacements before reservation and during setup', async () => {
+  const f = await fixture(), scope = { cardId: f.card.id, workspaceId: f.scope.workspaceId };
+  const agent = f.device.saveAgent({ ...f.agent, id: undefined, kind: 'claude' }), choice = { agentId: agent.id };
+  vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: f.agent.args.slice(0, 1) });
+  const reserve = vi.spyOn(f.remote, 'reserveMemberRun');
+  onTestFinished(() => { vi.restoreAllMocks(); });
+  const path = join(f.worktreeBase, '..', 'sample.png');
+  writeFileSync(path, 'synthetic picture');
+  const give = (said: string, cardId = scope.cardId) => givePictures(f.device, { ...scope, cardId },
+    [{ path, said, marked: false, takenAt: new Date().toISOString() }]);
+  const photos = () => startPictures(f.device, scope, 'claude');
+  const launch = (expectedMemberTask: string) => f.run({ ...choice, expectedMemberTask }, { agent, pictures: photos() });
+  give('PRIVATE_TEST_MARKER');
+  const first = (await f.preview(choice))!, before = photos(), folder = before.part!.folder!;
+  expect(first.memberTask).toMatch(/^[0-9a-f]{64}$/);
+  give('Other card', randomUUID());
+  expect((await f.preview(choice))!.memberTask).toBe(first.memberTask);
+
+  writeFileSync(join(folder, readdirSync(folder)[0]!), 'a much larger synthetic replacement');
+  expect(() => before.assertCurrent!()).toThrow('Bilder');
+  const replaced = (await f.preview(choice))!;
+  expect(replaced.text).toBe(first.text);
+  expect(replaced.memberTask).not.toBe(first.memberTask);
+  await expect(launch(first.memberTask!)).rejects.toThrow('Prüfe die Vorschau erneut');
+  const omitted = (await f.preview({ ...choice, leaveOut: ['pictures'] }))!;
+  give('Additional picture');
+  expect((await f.preview({ ...choice, leaveOut: ['pictures'] }))!.memberTask).toBe(omitted.memberTask);
+  await expect(launch(replaced.memberTask!)).rejects.toThrow('Prüfe die Vorschau erneut');
+  expect(reserve).not.toHaveBeenCalled();
+  const selected = (await f.preview(choice))!, started = await launch(selected.memberTask!);
+  expect(started.result.state).toBe('succeeded');
+  expect(started.args).toEqual(expect.arrayContaining(photos().args));
+  expect(reserve).toHaveBeenCalledOnce();
+}, 60_000);
+
+it('checks the revision of an included icon even when its visible file name is unchanged', async () => {
+  const f = await fixture();
+  const icon = (fill: string, look: boolean) => startCreations(f.device, f.card.id, {
+    items: [{ id: 'a', kind: 'icon', name: 'Ticket', svg: `<svg fill="${fill}"/>` }],
+  }, 'custom', { look });
+  const shown = (await f.preview({}, undefined, async () => icon('blue', true)))!;
+  const revised = (await f.preview({}, undefined, async () => icon('red', true)))!;
+  expect(shown.text).toContain('ticket.svg');
+  expect(revised.text).toBe(shown.text);
+  expect(revised.memberTask).not.toBe(shown.memberTask);
+  const creations = icon('red', false);
+  await expect(f.run({ expectedMemberTask: shown.memberTask }, { creations })).rejects.toThrow('Prüfe die Vorschau erneut');
+  expect(f.store.db.prepare('SELECT count(*) FROM team_member_runs').pluck().get()).toBe(0);
+  expect((await f.run({ expectedMemberTask: revised.memberTask }, { creations })).result.state).toBe('succeeded');
 }, 30_000);
 
 it('shows and hands over the pictures of a feedback round that lie on this device', async () => {

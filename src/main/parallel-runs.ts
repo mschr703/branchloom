@@ -17,7 +17,7 @@ import { correctionRuns } from './manager-action-store';
 import { deviceFullMessage, deviceRunCount, deviceRunLimit, heldReviews, heldStarts } from './device-runs';
 import { pendingReview, PENDING_REVIEW_TEXT } from './pending-reviews';
 import { pendingBoardReviews, pendingReview as pendingSignature } from './board-reviews';
-import { workflowPrerequisites } from './team-workflow-progress';
+import { producerWorkflows, workflowPrerequisites } from './team-workflow-progress';
 import { handFinish, installCardReleases } from './card-releases';
 import { sparseProject } from './worktree-extras';
 
@@ -180,6 +180,8 @@ export function cardRunDependencies(store: StudioStore, cardId: string, rows = r
     FROM cards c LEFT JOIN sessions s ON s.rowid=(SELECT rowid FROM sessions
       WHERE card_id=c.id ORDER BY started_at DESC, rowid DESC LIMIT 1)
     WHERE c.id=?`);
+  const waiting = new Set(producerWorkflows(store.db, rows.map(row => row.prerequisite_id))
+    .filter(row => !row.confirmation).map(row => row.parent));
   const items = rows.map((row): RunDependency => {
     if (row.child_card_id !== card.id || row.project_id !== card.projectId) throw new Error('Vorgänger gehört nicht zum Projekt der Karte.');
     const active = cardSessionOccupied(store.db, row.prerequisite_id);
@@ -190,6 +192,7 @@ export function cardRunDependencies(store: StudioStore, cardId: string, rows = r
     // A prior basis invalidates both automatic workflow evidence and manual QA for that session.
     const pending = pendingReview(store.db, row.prerequisite_id);
     const reason = pending ? PENDING_REVIEW_TEXT[pending] : active ? null
+      : waiting.has(row.prerequisite_id) ? 'Der vorherige Team-Ablauf ist noch nicht bestätigt.'
       : source.review === 'manual' ? 'Ein manueller Schritt im Ablauf ist noch offen.'
       : source.review === 'required' && pendingBoardReviews(store.db, card.projectId, row.prerequisite_id) ? pendingSignature
       : (latest && basisSessionBlocker(store, latest.id)) ?? teamCoordinationBlocker(store, row.prerequisite_id, latest?.id);

@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import * as gitIndex from '../../src/main/git-index-copy';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it, onTestFinished } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { localMemberWorktreePath } from '../../src/main/team-member-device';
 import { runTeamMemberWorker, type TeamMemberRunRemote, type TeamMemberWorkerInput } from '../../src/main/team-member-worker';
-import { REWORK_BASE_MOVED } from '../../src/main/team-rework';
+import { matchesEarlierWork, packEarlierWork, REWORK_BASE_MOVED } from '../../src/main/team-rework';
 import { memberStartParts } from '../../src/main/team-start-package';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
 import type { ReworkPoints } from '../../src/shared/design-review';
@@ -48,7 +49,7 @@ async function fixture(work = "write('src/stops.css', 'blue\\n'); write('src/new
   agent(work);
   const first = await start(), from = { folder: localMemberWorktreePath(worktreeBase, base.projectId, first.runId)!, base: git(checkoutPath, 'rev-parse', 'HEAD'), ownBase: false };
   calls.length = 0;
-  return { root, checkoutPath, agent, start, first, from, calls, base, received: () => readFileSync(received, 'utf8'),
+  return { remote, worktreeBase, root, checkoutPath, agent, start, first, from, calls, base, received: () => readFileSync(received, 'utf8'),
     again: (code: string, input: Partial<TeamMemberWorkerInput['rework']> = {}) => { agent(code); return start({ rework: { points, runId: first.runId, from, ...input } }); } };
 }
 
@@ -69,6 +70,80 @@ it('continues with everything the earlier run left, committed or not, in a folde
   // The earlier folder stays as it was.
   expect(git(f.from.folder, 'status', '--porcelain')).toBe(before);
   expect(readFileSync(join(f.from.folder, 'src/new.txt'), 'utf8')).toBe('new\n');
+});
+
+it('compares the unchanged handover without reading or writing an unrelated inherited index', async () => {
+  const f = await fixture(), cwd = f.from.folder;
+  const index = git(cwd, 'rev-parse', '--path-format=absolute', '--git-path', 'index'), before = readFileSync(index);
+  const external = join(f.root, 'outside-index');
+  writeFileSync(external, 'untouched');
+  vi.stubEnv('GIT_INDEX_FILE', external);
+  try {
+    const packed = await packEarlierWork(f.checkoutPath, f.from);
+    expect(packed.clean).toBe(false);
+    const copy = vi.spyOn(gitIndex, 'copyGitIndex');
+    try {
+      expect(matchesEarlierWork(cwd, packed)).toBe(true);
+      // Start from this checkout's cached metadata instead of re-reading the whole project.
+      expect(copy).toHaveBeenCalledExactlyOnceWith(index, expect.any(String));
+    } finally { copy.mockRestore(); }
+  } finally { vi.unstubAllEnvs(); }
+  expect(readFileSync(external, 'utf8')).toBe('untouched');
+  expect(readFileSync(index)).toEqual(before);
+}, 30_000);
+
+it.each(['extra', 'ignored', 'modified', 'same length', 'deleted', 'staging'])('rejects %s work added after unpacking a dirty handover', async change => {
+  const f = await fixture(), claimed = vi.fn(), prior = f.received();
+  const claim = f.remote.claimMemberRun.bind(f.remote);
+  const separate = join(f.root, 'independent-index'), marker = 'not a Git index';
+  writeFileSync(separate, marker);
+  let index = '', before: Buffer | undefined, objects = '';
+  const objectIds = (cwd: string) => git(cwd, 'cat-file', '--batch-all-objects', '--batch-check=%(objectname)');
+  f.remote.claimMemberRun = async target => {
+    const reply = await claim(target);
+    const cwd = localMemberWorktreePath(f.worktreeBase, f.base.projectId, reply.run.id)!;
+    if (change === 'staging') git(cwd, 'update-index', '--force-remove', '--', 'src/old.txt');
+    else if (change === 'same length') put(cwd, 'src/old.txt', 'bad\n');
+    else if (change === 'deleted') rmSync(join(cwd, 'src/old.txt'));
+    else put(cwd, change === 'modified' ? 'src/stops.css' : change === 'ignored' ? 'secret.txt' : 'src/other.txt', 'foreign change');
+    index = git(cwd, 'rev-parse', '--path-format=absolute', '--git-path', 'index');
+    before = readFileSync(index);
+    objects = objectIds(cwd);
+    vi.stubEnv('GIT_INDEX_FILE', separate);
+    return reply;
+  };
+  const result = await f.again("write('src/new.txt', 'must not run');", { claimed }).finally(() => vi.unstubAllEnvs());
+  expect(result).toMatchObject({ state: 'failed', changedPaths: [], exitCode: null,
+    startError: expect.stringContaining('Prüfe die Vorschau erneut') });
+  expect(claimed).not.toHaveBeenCalled();
+  expect(f.calls).toEqual(['reserve', 'claim', 'failed']);
+  expect(f.received()).toBe(prior);
+  expect(readFileSync(join(f.from.folder, 'src/stops.css'), 'utf8')).toBe('blue\n');
+  expect(readFileSync(join(result.worktreePath, 'src/new.txt'), 'utf8')).toBe('new\n');
+  expect(readFileSync(index)).toEqual(before);
+  expect(readFileSync(separate, 'utf8')).toBe(marker);
+  expect(objectIds(result.worktreePath)).toBe(objects);
+}, 30_000);
+
+it('keeps the answer unconsumed and the earlier paths private when a claimed rework cannot start', async () => {
+  const f = await fixture("write('src/new.txt', 'pending');");
+  const claimed = vi.fn(), terminal = vi.spyOn(f.remote, 'reportMemberRun');
+  f.remote.memberRunForCard = async () => null;
+  const result = await f.again("write('src/new.txt', 'must not run');", { answer: { question: 'Continue?', text: 'Yes.' }, claimed });
+  expect(result).toMatchObject({ state: 'failed', changedPaths: [], startError: expect.stringContaining('Agent nicht gestartet') });
+  expect(claimed).not.toHaveBeenCalled();
+  expect(f.calls).toEqual(['reserve', 'claim', 'failed']);
+  expect(terminal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: 'failed', changedPaths: [] }));
+  expect(readFileSync(join(result.worktreePath, 'src/new.txt'), 'utf8')).toBe('pending');
+});
+
+it('keeps tracking a started rework even if saving its local acknowledgement fails', async () => {
+  const f = await fixture('');
+  const claimed = vi.fn(() => { throw Error('local write failed'); });
+  expect((await f.again("write('src/new.txt', 'done');", { claimed })).state).toBe('succeeded');
+  expect(claimed).toHaveBeenCalledOnce();
+  expect(f.calls).toContain('running');
+  expect(f.calls.at(-1)).toBe('succeeded');
 });
 
 it('hands over the points instead of the next step and says that the earlier work is there', async () => {

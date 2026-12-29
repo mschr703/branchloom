@@ -6,7 +6,7 @@ import type { TeamRunHandoff } from '../shared/team-run-handoff';
 import { runDependencyRows } from './parallel-runs';
 import type { StudioStore } from './store';
 import { planHash } from './team-coordination';
-import { unchangedStepAllowed, workflowPrerequisites } from './team-workflow-progress';
+import { producerWorkflows, unchangedStepAllowed, workflowPrerequisites } from './team-workflow-progress';
 import { confirmedManualMoves } from './team-workflow-moves';
 
 export function installTeamRunHandoff(db: Database.Database) {
@@ -27,7 +27,12 @@ export function installTeamRunHandoff(db: Database.Database) {
 
 /** Bind the exact shared receipts before handing out a launch. No peer prompts or repository paths. */
 export function captureRunHandoff(store: StudioStore, runId: string, gate: TeamRunGate, group: TeamCoordinationGroup | null) {
-  for (const edge of workflowPrerequisites(store.db, [gate.cardId])) {
+  const required = workflowPrerequisites(store.db, [gate.cardId]);
+  const other = gate.dependencies.map(dep => dep.prerequisiteCardId).filter(id => !required.some(edge => edge.parent === id));
+  // Keep the actual confirmation for later access changes. An external edge
+  // always requires its own result, even if the earlier route was manual.
+  const outside = other.length ? producerWorkflows(store.db, other).map(edge => ({ ...edge, manual: 0 })) : [];
+  for (const edge of [...required, ...outside]) {
     if (!edge.confirmation) throw new Error('Der vorherige Team-Ablauf ist noch nicht bestätigt.');
     store.db.prepare(`INSERT INTO team_workflow_handoffs (run_id,card_id,plan_id,confirmation,manual)
       VALUES (?,?,?,?,?)`).run(runId, edge.parent, edge.planId, edge.confirmation, edge.manual);

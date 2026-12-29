@@ -1,5 +1,5 @@
 import { checkedPlanRequest, type TeamWorkflowPlanRequest } from '../shared/team-workflow-plan';
-import { acceptsTeamDraft, canLinkTeamCard, type TeamTaskDraft, type TaskCardLink, type TeamWorkflowPlanCall } from '../shared/team-task-workflow';
+import { acceptsTeamDraft, canLinkTeamCard, externalWorkflowLinks, type TeamTaskDraft, type TaskCardLink, type TeamWorkflowPlanCall } from '../shared/team-task-workflow';
 import { validManagerId as uuid } from '../shared/team-manager-check-validation';
 import { TEAM_ORDER_CHANGED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import type { StarterScope } from '../shared/starter-pack';
@@ -62,6 +62,7 @@ export class TeamTaskDrafts {
     // same task/card pairs may be confirmed again, always on the current board.
     if (prior?.source || prior && (prior.links.length !== links.length || prior.links.some(old =>
       !links.some(item => item.taskId === old.taskId && item.cardId === old.cardId)))) throw Error(TEAM_ORDER_CHANGED);
+    if (externalWorkflowLinks(board, links.map(item => item.cardId)).some(link => !link.safe)) throw Error(TEAM_ORDER_CHANGED);
     if (links.some(item => !board.cards.some(card =>
       item.cardId === card.id && item.revision === card.revision && canLinkTeamCard(card)))) throw Error(TEAM_ORDER_CHANGED);
 

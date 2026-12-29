@@ -197,6 +197,11 @@ it('reports how a started run ended during a pause but starts nothing new', () =
   claimTeamMemberRun(f.store, target(started.id));
   const waiting = f.reserve(person.credential, 'Waiting');
   setTeamMemberCodeAccess(f.store.db, person.member.id, false);
+  // A requested stop is not a terminal report. Even clients without codeHidden can see the stop.
+  expect(teamMemberRunForCard(f.store.db, person.credential, f.projectId, started.cardId))
+    .toMatchObject({ id: started.id, state: 'dispatching', stopRequestedAt: expect.any(String), codeHidden: true });
+  expect(teamMemberRunForCard(f.store.db, f.owner.credential, f.projectId, waiting.cardId))
+    .toMatchObject({ id: waiting.id, state: 'cancelled' });
   expect(() => f.reserve(person.credential, 'New')).toThrow('not permitted');
   expect(() => claimTeamMemberRun(f.store, target(waiting.id))).toThrow('not permitted');
   expect(reportTeamMemberRun(f.store, { ...target(started.id), state: 'running' }))

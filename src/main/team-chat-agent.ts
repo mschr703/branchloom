@@ -19,7 +19,7 @@ import { forgetTeamStandstill, installTeamStandstills, keepTeamStandstill } from
 
 type Remote = Pick<TeamRemoteClient, 'discussionPage' | 'projectMembers' | 'postProjectMessage'>;
 interface Profile { agentId: string; model?: string; effort?: ColumnEffort }
-type Launch = (start: Profile & { workspaceId: string; projectId: string; cardId: string; expectedMemberId: string; expectedRevision: number }, rework: MemberRework) => Promise<unknown>;
+type Launch = (start: Profile & { workspaceId: string; projectId: string; cardId: string; expectedMemberId: string; expectedRevision: number }, rework: MemberRework) => Promise<Pick<TeamMemberWorkerResult, 'startError'> | void>;
 export interface ChatRunEnd extends TeamChatAgentScope {
   cardId: string; title: string; agent: AgentPreset; profile: Profile;
   result: Pick<TeamMemberWorkerResult, 'runId' | 'state'>; report: ChatReport | null;
@@ -212,11 +212,15 @@ export class TeamChatAgent {
       const { revision, from, now } = await this.handover({ projectId, team: { workspaceId, expectedMemberId: memberId }, cardId }, row.run_id)
         .catch(reason => { throw reason instanceof Error && reason.message === POINTS_GONE ? Error(errors.over) : reason; });
       await new Promise<void>((begun, refuse) => {
+        let acknowledged = false;
         this.launch({ workspaceId, projectId, cardId, expectedMemberId: memberId, expectedRevision: revision, agentId: row.agent_id, ...(row.model && { model: row.model }), ...(row.effort && { effort: row.effort }) },
           { points: [], runId: row.run_id, from, now, answer: { question: row.text, text: answer.text }, claimed: () => {
             this.store.db.prepare('UPDATE team_chat_agent_runs SET answered = 1 WHERE run_id = ?').run(row.run_id);
+            acknowledged = true;
             begun();
-          } }).then(() => begun(), refuse);
+          } }).then(result => {
+            if (!acknowledged) refuse(Error((result && result.startError) || 'Agent nicht gestartet. Prüfe den aktuellen Lauf auf der Karte und deinen Teamzugriff.'));
+          }, refuse);
       });
     } finally { this.going.delete(row.run_id); }
   }
