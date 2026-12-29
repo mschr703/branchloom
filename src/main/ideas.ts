@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 import type { Card, IdeaCardConversionPreview } from '../shared/types';
 import type { DraftTurn } from '../shared/task-draft';
 import { chatStamp } from '../shared/chat-time';
-import { IDEA_NOTES_LIMIT, type Idea, type IdeaCategory, type IdeaPlacementBoardRow, type IdeaPlacementDraft, type IdeaReply,
+import { IDEA_NOTES_LIMIT, IDEA_TALK_LIMIT, type Idea, type IdeaCategory, type IdeaPlacementBoardRow, type IdeaPlacementDraft, type IdeaReply,
   type IdeaSelectionPreview, type IdeaSynthesisPreview } from '../shared/ideas';
 import { adviceCall, adviceLauncher, canAdvise } from './advice-call';
 import { requireProjectRecipient } from './project-chat-recipient';
@@ -217,7 +217,7 @@ function importedLine(source: string, name: 'Trello-Liste' | 'Trello-Labels'): s
 /** Review exactly which saved, still-open notes a joint conversation will send. */
 export function previewIdeaSelection(store: StudioStore, input: { projectId: string; ideaIds: string[] }): IdeaSelectionPreview {
   if (!input || typeof input.projectId !== 'string' || !Array.isArray(input.ideaIds)
-    || input.ideaIds.length < 2 || input.ideaIds.length > 6
+    || input.ideaIds.length < 2 || input.ideaIds.length > IDEA_TALK_LIMIT
     || input.ideaIds.some((id) => typeof id !== 'string' || !id || id.length > 128)
     || new Set(input.ideaIds).size !== input.ideaIds.length)
     throw new Error('Wähle zwei bis sechs verschiedene gespeicherte Ideen.');

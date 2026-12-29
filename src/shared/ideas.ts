@@ -6,6 +6,8 @@ export type IdeaCategory = 'idea' | 'backlog' | 'roadmap';
 
 /** Matches the card description limit, so a collected source keeps its complete text on the way to the board. */
 export const IDEA_NOTES_LIMIT = 30_000;
+/** Notes that fit into one joint conversation. Planning takes more of them. */
+export const IDEA_TALK_LIMIT = 6;
 
 /** A note can be captured in one field while the existing titled idea format stays intact. */
 export function titleFromNote(body: string): string {

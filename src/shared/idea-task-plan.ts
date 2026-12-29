@@ -3,6 +3,7 @@ import type { PlanningRole } from './project-planning';
 import { STARTER_TITLE, type StarterScope } from './starter-pack';
 import { CARD_PRIORITIES } from './card-metadata';
 
+export const TASK_IDEA_LIMIT = 80;
 /** A single editable response, independent of fixed starter templates. Longer projects continue in saved stages. */
 export const TASK_BATCH_LIMIT = 64;
 export const TASK_SOURCE_LIMIT = 32_000;

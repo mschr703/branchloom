@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, Check, ListTree, X } from 'lucide-react';
 import type { RoleScope } from '../../shared/custom-roles';
-import { planDepths, type PlanDepth, type TaskRequest, checkedTaskPlan, missingTasks, TASK_MESSAGE_LIMIT, TASK_SOURCE_LIMIT, taskLayers, type TaskPlan, type TaskTransfer } from '../../shared/idea-task-plan';
+import { planDepths, type PlanDepth, type TaskRequest, checkedTaskPlan, missingTasks, TASK_IDEA_LIMIT, TASK_MESSAGE_LIMIT, TASK_SOURCE_LIMIT, taskLayers, type TaskPlan, type TaskTransfer } from '../../shared/idea-task-plan';
 import type { ProjectPlanningState } from '../../shared/project-planning';
 import { isTodoColumn } from '../../shared/queue-route';
 import { PLAN_LIMITS } from '../../shared/workflow-plan';
@@ -200,6 +200,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
       const saved = await window.studio.taskTransfer({ ...scope, action: 'read' });
       if (!current) return;
       if (saved) { setTransfer(saved); return; }
+      if (opening.chosen.length > TASK_IDEA_LIMIT) { fail(t('tooMuch')); return; }
       const kept = drafts.get(opening.key);
       let check = kept?.ancestors?.length || kept?.reserved?.length ? kept?.plan : undefined;
       // An unfinished edit is still editable, but cannot reuse an old card revision.
@@ -246,7 +247,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     dialog.current?.querySelector<HTMLTextAreaElement>('.itp-editor [data-field=' + repair.field + ']')?.focus();
     setRepair(undefined);
   }, [repair, region, draft?.focus, dialog]);
-  const long = (draft?.source.length ?? 0) > TASK_SOURCE_LIMIT || opening.chosen.length > 80;
+  const long = (draft?.source.length ?? 0) > TASK_SOURCE_LIMIT;
   const recipient = data?.recipients?.[agentId];
   const choices = !transfer && !approval && data?.canPlan ? data.agents : [];
   const programs = useDevicePrograms(choices, JSON.stringify([opening.context, reload, data?.recipients]));
