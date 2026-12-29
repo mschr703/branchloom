@@ -1,3 +1,4 @@
+import { gitPathOptions, requireCompleteGitPaths } from './git-long-paths';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdtempSync, rmdirSync, unlinkSync, type BigIntStats, type Stats } from 'node:fs';
@@ -23,8 +24,9 @@ const naming = (reason: string, files: string[]) => {
 export const overlapReason = (files: string[]): string => naming(OVERLAP, files);
 
 function git(cwd: string, args: string[], { env, input, answers = [0] }: { env?: NodeJS.ProcessEnv; input?: string; answers?: number[] } = {}): string {
-  const result = spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', ...args], { cwd, input, encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 64 * 1024 * 1024,
+  const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', ...args], { cwd, input, encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 64 * 1024 * 1024,
     env: { ...gitEnvironment(), ...env } });
+  requireCompleteGitPaths(args, result.stderr);
   if (result.error || !answers.includes(result.status ?? -1)) throw new Error(`Git: ${String(result.stderr || result.error?.message || 'failed').trim().slice(0, 500)}`);
   return result.stdout;
 }

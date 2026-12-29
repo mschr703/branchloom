@@ -114,6 +114,7 @@ interface Props {
   onOpenHistory?: (cardId: string) => void;
   teamReviewFocus?: TeamReviewFocus | null;
   onTeamCardChanged?: () => Promise<void>;
+  onSourceCard?: (id: string | null, closed?: boolean) => boolean;
   /** The prompt list belongs to the app, its button to the board's own actions. */
   prompts?: ReactNode;
   onStarterPack?: () => void;
@@ -141,7 +142,7 @@ export function boardEmptyMessage(index: number, hasActiveCards: boolean, filter
 
 const NO_LABELS: readonly ProjectLabel[] = [];
 
-export function BoardView({ snapshot, prompts, onStarterPack, firstPlan, onOpenAgents, onOpenProjectSettings, onReturnToWorkflow, mutate, language = 'de', openCard, teamReviewFocus, onTeamCardChanged, decisionCount, decisionHasMore, onNavigate, onOpenQueue, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenDesignOverview, onOpenBrowser, onOpenQaReport, teamPresence, onOpenWorkChat, onOpenPrivateChat, onOpenTeamCard, onOpenHistory, resumeTaskDraft, onResumeTaskDraftConsumed, onTaskDraftOpenAgents }: Props) {
+export function BoardView({ snapshot, onSourceCard, prompts, onStarterPack, firstPlan, onOpenAgents, onOpenProjectSettings, onReturnToWorkflow, mutate, language = 'de', openCard, teamReviewFocus, onTeamCardChanged, decisionCount, decisionHasMore, onNavigate, onOpenQueue, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenDesignOverview, onOpenBrowser, onOpenQaReport, teamPresence, onOpenWorkChat, onOpenPrivateChat, onOpenTeamCard, onOpenHistory, resumeTaskDraft, onResumeTaskDraftConsumed, onTaskDraftOpenAgents }: Props) {
   const t = boardLabels(language);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [fromWorkflow, setFromWorkflow] = useState<string | null>(null);
@@ -414,6 +415,7 @@ export function BoardView({ snapshot, prompts, onStarterPack, firstPlan, onOpenA
     setFocusSession(showSession);
     setFocusSessionId(sessionId);
     setFromWorkflow(null);
+    onSourceCard?.(cardId);
     setSelectedId(cardId);
   }
 
@@ -439,6 +441,7 @@ export function BoardView({ snapshot, prompts, onStarterPack, firstPlan, onOpenA
     focusBeforeDrawer.current = null;
     setFromWorkflow(null);
     setSelectedId(null);
+    if (onSourceCard?.(selectedId, true)) return;
     requestAnimationFrame(() => {
       if (document.activeElement && document.activeElement !== document.body) return;
       for (const target of targets) {
@@ -485,10 +488,14 @@ export function BoardView({ snapshot, prompts, onStarterPack, firstPlan, onOpenA
     if (!destination) return false;
     setPlacedIds([card.id]);
     const team = snapshot.team;
-    const moved = team ? await mutate(() => window.studio.moveTeamCard({
-      workspaceId: team.workspaceId, projectId: snapshot.project.id, cardId: card.id, columnId,
-      mutationId: crypto.randomUUID(), expectedRevision: team.revisions[card.id]!, expectedAutoStart: destination.autoStart, ...(approval && { approval: { runId: approval.sessionId } }),
-    })) : await mutate(() => window.studio.moveCard({ id: card.id, columnId, approval }));
+    const moved = team ? await mutate(async () => {
+      const expectedMemberId = memberActivity?.ownerMemberId ?? (await window.studio.hostedTeamMemberActivity(snapshot.project.id))?.ownerMemberId;
+      if (!expectedMemberId) return null;
+      return window.studio.moveTeamCard({
+        workspaceId: team.workspaceId, projectId: snapshot.project.id, expectedMemberId, cardId: card.id, columnId,
+        mutationId: crypto.randomUUID(), expectedRevision: team.revisions[card.id]!, expectedAutoStart: destination.autoStart, ...(approval && { approval: { runId: approval.sessionId } }),
+      });
+    }) : await mutate(() => window.studio.moveCard({ id: card.id, columnId, approval }));
     if (!moved) { setAnnouncement(t('cannotMove', card.title)); return false; }
     setMovedCardId(card.id);
     const launch = 'agentLaunch' in moved ? moved.agentLaunch?.state : destination.autoStart && destination.agentId ? 'started' : null;

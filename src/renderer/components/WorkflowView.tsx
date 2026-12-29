@@ -26,10 +26,11 @@ import { workflowPlanLabels } from './workflow-plan-language';
 import { levelName, levelNeedsProof, useCodexModels } from './AgentSetup';
 import { useWorkflowGit } from './use-workflow-git';
 import { WorkflowDraftDialog } from './WorkflowDraftDialog';
+import { useAgentAvailability } from './AgentAvailability';
 import { useWorkflowCards, type TaskCardSelection } from './ConversationPlan';
 import { WorkflowStepRows, stepColumn } from './WorkflowStepRows';
 import { WorkflowRunEvidencePanel } from './WorkflowRunEvidencePanel';
-import { WorkflowStepCards, workflowStepProgress } from './WorkflowStepCards';
+import { WorkflowStepCards, workflowStepProgress, revealWorkflowStep } from './WorkflowStepCards';
 import { WorkflowStepHaltpointControl } from './WorkflowStepHaltpointControl';
 import { QueueResultsPanel } from './QueueResultsPanel';
 import { QueueNextCards, QueueTakenCards, QueueWidthField } from './QueueCards';
@@ -41,6 +42,7 @@ import './workflow-workbench.css';
 
 interface Props { registerLeaveGuard?: (guard: () => boolean) => () => void; snapshot: ProjectSnapshot; mutate: Mutate; openWorkflow?: { id: string; token: number } | null; openPlan?: { id: string; token: number } | null; queueCommand?: { text: string; token: number } | null; onQueueCommandHandled?: () => void; onOpenCard?: (cardId: string) => void; onQuestion?: (id: string) => void; onOpenSession?: (sessionId: string) => void; onOpenWorktree?: (cardId: string, target: 'basis' | 'integration') => void;
   onShowProject?: () => void;
+  onOpenStepSession?: (sessionId: string, workflowId: string) => void;
   onOpenStepCard?: (cardId: string, workflowId: string, target?: 'integration') => void; language?: LanguagePreference }
 
 export function orderedStepColumns(columns: Column[], selectedIds: string[], previousSteps: WorkflowStep[] = []): Column[] {
@@ -84,7 +86,7 @@ function QueueRule({ short, children, all }: { short: string; children: string; 
   return <details className={all ? 'queue-rule is-general' : 'queue-rule'}><summary>{short}</summary><p>{children}</p></details>;
 }
 
-export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflow, openPlan, queueCommand, onQueueCommandHandled, onOpenCard, onQuestion, onOpenSession, onOpenWorktree, onOpenStepCard, onShowProject, language: preference }: Props) {
+export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflow, openPlan, queueCommand, onQueueCommandHandled, onOpenCard, onQuestion, onOpenSession, onOpenWorktree, onOpenStepCard, onOpenStepSession, onShowProject, language: preference }: Props) {
   const plannerSection = useRef<HTMLDetailsElement>(null);
   const queueSection = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => {
@@ -186,12 +188,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     if (!openWorkflow) return;
     const card = document.getElementById(`workflow-${openWorkflow.id}`);
     card?.focus({ preventScroll: true });
-    card?.scrollIntoView?.({ block: 'center' });
-    // With a tall list, centring the article can leave just half the next
-    // action visible. Keep focus on the article so Enter never starts it.
-    if (card?.querySelector('.wf-step-cards')) {
-      card.querySelector(':scope > .workflow-actions')?.scrollIntoView?.({ block: 'nearest' });
-    }
+    if (card) revealWorkflowStep(card);
   }, [openWorkflow?.id, openWorkflow?.token, snapshot.project.id]);
 
   function toggle(id: string, values: string[], update: (next: string[]) => void) {
@@ -235,6 +232,10 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
   }
 
   const codex = useCodexModels(showForm);
+  const programs = useAgentAvailability(showForm && !snapshot.team ? snapshot.agents : [], snapshot.project.id);
+  const unavailable = showForm && !snapshot.team ? columns.filter(column => stepIds.includes(column.id))
+    .map(column => snapshot.agents.find(agent => agent.id === stepAgentId(column, agentByColumn)))
+    .find(agent => agent && (!agent.enabled || programs.status(agent) === 'missing' || programs.status(agent) === 'unresolved')) : undefined;
   const unprovenStep = columns.some((column) => {
     if (!stepIds.includes(column.id)) return false;
     const agentId = stepAgentId(column, agentByColumn);
@@ -243,13 +244,28 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       saved && { agentId: saved.agentId, model: saved.model ?? null, effort: saved.effort ?? null }, codex.models, 'card-run', stepColumn(column, agentId));
   });
 
+  const previousSteps = editingWorkflowId ? snapshot.workflows.find(flow => flow.id === editingWorkflowId)?.steps ?? [] : [];
+  const order = showForm ? orderedStepColumns(columns, stepIds, previousSteps) : [];
+  const reviewer = order.find(column => reviewIds.includes(column.id));
+  const precedingAgents = reviewer ? order.slice(0, -1).map(column => stepAgentId(column, agentByColumn)).filter(Boolean) : [];
+  const reviewProblem = !reviewer ? undefined : reviewer !== order.at(-1) ? t('reviewLast') :
+    !precedingAgents.length ? t('reviewAfterWork') : precedingAgents.includes(stepAgentId(reviewer, agentByColumn)) ? t('reviewSeparate') : undefined;
+
   async function create() {
-    const previousSteps = snapshot.workflows.find((workflow) => workflow.id === editingWorkflowId)?.steps ?? [];
     const steps = stepsFromForm(columns, stepIds, previousSteps, agentByColumn, modelByColumn, effortByColumn, approvalIds, worktreeIds, parallelIds, reviewIds);
-    const created = editingWorkflowId
-      ? await mutate(() => window.studio.updateDraftWorkflow({ id: editingWorkflowId, name: name.trim(), cardIds, steps }))
-      : await mutate(() => window.studio.createWorkflow({ projectId: snapshot.project.id, name: name.trim(), cardIds, steps,
-        ...(fromPlan?.cardIds.some(id => cardIds.includes(id)) && { taskPlanId: fromPlan.planId }) }));
+    // Keep the refresh, but deliver a rejected save to the open form. A
+    // separate app banner would cover its controls on short screens.
+    const result = await mutate(async () => {
+      try {
+        const created = editingWorkflowId
+          ? await window.studio.updateDraftWorkflow({ id: editingWorkflowId, name: name.trim(), cardIds, steps })
+          : await window.studio.createWorkflow({ projectId: snapshot.project.id, name: name.trim(), cardIds, steps,
+            ...(fromPlan?.cardIds.some(id => cardIds.includes(id)) && { taskPlanId: fromPlan.planId }) });
+        return { created };
+      } catch (reason) { return { reason }; }
+    });
+    if (result && 'reason' in result) throw result.reason;
+    const created = result?.created;
     if (created?.id) { git.select(created.id); setSavedDraft({ projectId: snapshot.project.id, id: created.id }); }
     if (created) { setShowForm(false); setEditingWorkflowId(null); setName(''); setCardIds([]); setStepIds([]); setApprovalIds([]); setWorktreeIds([]); setParallelIds([]); setReviewIds([]); setAgentByColumn({}); setModelByColumn({}); setEffortByColumn({}); }
     return !!created;
@@ -303,6 +319,11 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
   const remaining = current ? sorted.filter(flow => flow.id !== current.id) : sorted;
 
   function renderWorkflow(workflow: Workflow) {
+    const stepSession = onOpenStepSession ? (id: string) => onOpenStepSession(id, workflow.id) : onOpenSession;
+    const stepCard = onOpenStepCard ? (id: string) => {
+      if (snapshot.cards.some(card => card.id === id && !card.archivedAt)) onOpenStepCard(id, workflow.id);
+      else onOpenCard?.(id);
+    } : onOpenCard;
     const progress = workflowStepProgress(snapshot, workflow, !!(onOpenStepCard || onOpenWorktree));
     const completed = progress?.needsReview ? t('stepReviewHint') : progress?.inProject ? t('stepAllInProject')
       : t(workflow.adoptedAt ? 'adoptedHint' : 'completeHint');
@@ -315,13 +336,13 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     {workflow.plan && (workflow.state === 'draft' || workflow.state === 'paused') &&
       <WorkflowManualReview snapshot={snapshot} flow={workflow} language={language} mutate={mutate} />}
     {git.panel(workflow)}
-    {progress && <WorkflowStepCards progress={progress} language={language} onOpenSession={onOpenSession}
-      onOpenCard={onOpenStepCard ? id => onOpenStepCard(id, workflow.id) : onOpenCard}
+    {progress && <WorkflowStepCards progress={progress} language={language} onOpenSession={stepSession}
+      onOpenCard={stepCard}
       onOpenWorktree={onOpenStepCard ? (id, target) => onOpenStepCard(id, workflow.id, target) : onOpenWorktree} />}
     <div className="workflow-actions"><span>{git.blocked(workflow) ? git.hint(workflow) : git.readyAfterSetup(workflow) ? <span role="status">{t('gitFound')}</span> : workflow.state === 'cancelled' ? t('cancelled') + ' · ' + new Date(workflow.updatedAt).toLocaleString(languageLocale(language)) : workflow.queueSkip ? t('skippedAt', new Date(workflow.queueSkip.at).toLocaleString(languageLocale(language)), workflow.queueSkip.reason) : workflow.queueReturned ? queueCardsText.text(language, 'Die Automatik beginnt diese Karte von vorn, sobald sie an der Reihe ist.') : workflow.queueHold ? shownFailure(language, workflow.queueHold.reason) : workflow.state === 'paused' ? workflowPauseDescription(workflow, language) : workflow.state === 'draft' ? hasManualIssue(snapshot, workflow) || waitingForTasks(workflow, snapshot.workflows).length ? workflowPlanLabels(language)('blocked') : t('ready') : workflow.state === 'running' ? (workflow.slotWait ? `${deviceRunCopy(language).reasons[workflow.slotWait]} · ` : '') + t('workflowProgress', Math.min(workflow.currentStep + 1, workflow.steps.length), workflow.steps.length) : completed}</span>
       {progress?.inProject && onShowProject && <button className="wf-show-project primary-button small" type="button" onClick={onShowProject}>
         {t('stepViewProject')}<ArrowRight size={14} aria-hidden /></button>}
-      {workflow.state === 'running' ? <button className="secondary-button small" type="button" onClick={() => void mutate(() => window.studio.setWorkflowState({ id: workflow.id, state: 'paused' }))}><Pause size={14} /> {t('pause')}</button> : (workflow.state === 'draft' || workflow.state === 'paused') && !workflow.queueSkip ? <button key={workflow.cardReview?.stamp} className={progress?.next ? 'secondary-button small' : 'primary-button small'} type="button" disabled={git.blocked(workflow) || hasManualIssue(snapshot, workflow) || waitingForTasks(workflow, snapshot.workflows).length > 0} onClick={() => void mutate(() => window.studio.setWorkflowState({ id: workflow.id, state: 'running', expected: reviewedStep(workflow) }))}><Play size={14} /> {workflow.state === 'paused' ? workflowPauseAction(workflow, language) : t('start')}</button> : null}{workflow.state === 'draft' && !workflow.plan ? <button className="secondary-button small" type="button" disabled={git.saving} onClick={() => editDraft(workflow)}><Pencil size={14} /> {t('edit')}</button> : null}{workflow.state === 'draft' && !workflow.plan ? <button className="secondary-button small" type="button" disabled={git.saving} onClick={() => setDeleteWorkflowId(workflow.id)}><Trash2 size={14} /> {t('delete')}</button> : null}</div><WorkflowStepHaltpointControl workflow={workflow} columns={columns} mutate={mutate} /><WorkflowRunEvidencePanel projectId={snapshot.project.id} workflow={workflow} columns={columns} onOpenCard={onOpenCard} onOpenSession={onOpenSession} /></article>;
+      {workflow.state === 'running' ? <button className="secondary-button small" type="button" onClick={() => void mutate(() => window.studio.setWorkflowState({ id: workflow.id, state: 'paused' }))}><Pause size={14} /> {t('pause')}</button> : (workflow.state === 'draft' || workflow.state === 'paused') && !workflow.queueSkip ? <button key={workflow.cardReview?.stamp} className={progress?.next ? 'secondary-button small' : 'primary-button small'} type="button" disabled={workflow.waitingForExit || git.blocked(workflow) || hasManualIssue(snapshot, workflow) || waitingForTasks(workflow, snapshot.workflows).length > 0} onClick={() => void mutate(() => window.studio.setWorkflowState({ id: workflow.id, state: 'running', expected: reviewedStep(workflow) }))}><Play size={14} /> {workflow.state === 'paused' ? workflowPauseAction(workflow, language) : t('start')}</button> : null}{workflow.state === 'draft' && !workflow.plan ? <button className="secondary-button small" type="button" disabled={git.saving} onClick={() => editDraft(workflow)}><Pencil size={14} /> {t('edit')}</button> : null}{workflow.state === 'draft' && !workflow.plan ? <button className="secondary-button small" type="button" disabled={git.saving} onClick={() => setDeleteWorkflowId(workflow.id)}><Trash2 size={14} /> {t('delete')}</button> : null}</div><WorkflowStepHaltpointControl workflow={workflow} columns={columns} mutate={mutate} /><WorkflowRunEvidencePanel projectId={snapshot.project.id} workflow={workflow} columns={columns} onOpenCard={stepCard} onOpenSession={stepSession} /></article>;
   }
 
   return <div className="standard-page workflow-workbench">
@@ -387,21 +408,38 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     </div>
     {remaining.length > 0 && <div className="workflow-list">{remaining.map(renderWorkflow)}</div>}
 
-    {showForm && <WorkflowDraftDialog key={snapshot.project.id} snapshot={snapshot} editing={!!editingWorkflowId}
+    {showForm && <WorkflowDraftDialog key={'draft-' + snapshot.project.id} snapshot={snapshot} editing={!!editingWorkflowId}
       language={language} name={name} onName={setName} cardIds={cardIds} onCards={setCardIds}
-      fromPlan={!!fromPlan && fromPlan.cardIds.every(id => cardIds.includes(id))} steps={stepIds.length} needsProof={unprovenStep}
+      fromPlan={!!fromPlan && fromPlan.cardIds.length === cardIds.length && fromPlan.cardIds.every(id => cardIds.includes(id))}
+      steps={stepIds.length} needsProof={unprovenStep} reviewProblem={reviewProblem} programs={programs} unavailable={unavailable?.name}
+      onPrepareParallel={(id, agentId) => {
+        setStepIds([id]);
+        setAgentByColumn({ [id]: agentId });
+        setWorktreeIds([id]);
+        setParallelIds([id]);
+      }}
       withCopies={stepIds.some(id => worktreeIds.includes(id))} onClose={() => setShowForm(false)} onSave={create}>
       {editingWorkflowId && stepIds.length > 0 && <p className="inline-note">{t('order')} {
-        orderedStepColumns(columns, stepIds, snapshot.workflows.find(workflow => workflow.id === editingWorkflowId)?.steps)
-          .map(column => column.name).join(' → ')}</p>}
-      <WorkflowStepRows language={language} columns={columns} agents={snapshot.agents}
+        order.map(column => column.name).join(' → ')}</p>}
+      <WorkflowStepRows language={language} columns={columns} agents={snapshot.agents} programs={programs}
         selectedIds={stepIds} approvalIds={approvalIds} worktreeIds={worktreeIds} parallelIds={parallelIds} reviewIds={reviewIds} agentByColumn={agentByColumn} modelByColumn={modelByColumn} effortByColumn={effortByColumn}
         codex={codex} toggleStep={(id) => toggle(id, stepIds, setStepIds)}
         toggleApproval={(id) => toggle(id, approvalIds, setApprovalIds)}
         toggleWorktree={(id) => { toggle(id, worktreeIds, setWorktreeIds); if (worktreeIds.includes(id)) { setParallelIds((old) => old.filter((item) => item !== id)); setReviewIds((old) => old.filter((item) => item !== id)); } }}
         toggleParallel={(id) => { toggle(id, parallelIds, setParallelIds); if (!parallelIds.includes(id)) setReviewIds((old) => old.filter((item) => item !== id)); }}
         toggleReview={(id) => toggle(id, reviewIds, setReviewIds)}
-        changeAgent={(id, agentId) => { setAgentByColumn((old) => ({ ...old, [id]: agentId })); setModelByColumn((old) => ({ ...old, [id]: '' })); setEffortByColumn((old) => ({ ...old, [id]: '' })); setWorktreeIds((old) => old.filter((item) => item !== id)); setParallelIds((old) => old.filter((item) => item !== id)); setReviewIds((old) => old.filter((item) => item !== id)); }}
+        changeAgent={(id, agentId) => {
+          if (agentId && reviewIds.includes(id) && !snapshot.agents.some(agent => agent.id === agentId && agent.kind === 'codex')) return;
+          setAgentByColumn(old => ({ ...old, [id]: agentId }));
+          setModelByColumn(old => ({ ...old, [id]: '' }));
+          setEffortByColumn(old => ({ ...old, [id]: '' }));
+          // Switching profiles must never redirect a previously isolated step into the project folder.
+          if (!agentId) {
+            setWorktreeIds(old => old.filter(item => item !== id));
+            setParallelIds(old => old.filter(item => item !== id));
+            setReviewIds(old => old.filter(item => item !== id));
+          }
+        }}
         changeModel={(id, model) => setModelByColumn((old) => ({ ...old, [id]: model }))}
         changeEffort={(id, effort) => setEffortByColumn((old) => ({ ...old, [id]: effort }))} />
     </WorkflowDraftDialog>}

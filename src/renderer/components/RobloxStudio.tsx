@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Gamepad2 } from 'lucide-react';
 import type { CardStudio, ProjectStudio } from '../../shared/roblox-studio';
 import { failureText } from '../failure-text';
@@ -49,7 +49,8 @@ function StudioSettings({ projectId, language, allowed }: StudioSettingsProps) {
   const [current, setCurrent] = useState<ProjectStudio | null>(null);
   const [looking, setLooking] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [copy, setCopy] = useState<'pending' | 'failed' | { file: string }>();
+  const [copy, setCopy] = useState<'pending' | 'failed' | 'changed' | { file: string; shared: boolean }>();
+  const copying = useRef(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const [again, setAgain] = useState(0);
@@ -83,22 +84,24 @@ function StudioSettings({ projectId, language, allowed }: StudioSettingsProps) {
   const selectable = (key: string) => !(switched && place?.key === key) && (!shared || copies.some(game => game.key === key));
   const games = place && !copies.some(({ key }) => key === place.key) ? [{ ...place, saved: true }, ...copies] : copies;
   const disabled = busy || looking || copy === 'pending';
-  const created = shared && typeof copy === 'object' && copy.file;
+  const created = typeof copy === 'object' && copy.shared === shared && copy.file;
 
   async function createCopy() {
-    if (!shared || disabled) return;
+    if (!current || current.projectId !== projectId || disabled || copying.current) return;
+    copying.current = true;
     setCopy('pending'); setSaved(false); setError('');
     try {
-      const { failure, studioCopy: file } = await window.studio.deviceTools({ action: 'copyStudio', projectId });
+      const { failure, studioCopy: file } = await window.studio.deviceTools({ action: 'copyStudio', projectId, shared });
       if (failure === 'cancelled') setCopy(undefined);
-      else if (failure) setCopy('failed');
-      else setCopy(file ? { file } : undefined);
+      else if (failure) setCopy(failure === 'changed' ? 'changed' : 'failed');
+      else setCopy(file ? { file, shared } : undefined);
     } catch { setCopy('failed'); }
+    finally { copying.current = false; }
   }
 
   async function choose(key: string, codex = false) {
     const game = games.find(item => item.key === key);
-    if (!current || disabled || (key && (!game?.saved || !selectable(key)))) return;
+    if (!current || current.projectId !== projectId || disabled || copying.current || (key && (!game?.saved || !selectable(key)))) return;
     setBusy(true); setSaved(false); setError('');
     try {
       setCurrent(await window.studio.setProjectStudio({ projectId, shared, place: game ? { key: game.key, name: game.name } : null, ...(codex && { codex }) }));
@@ -110,7 +113,7 @@ function StudioSettings({ projectId, language, allowed }: StudioSettingsProps) {
   }
 
   if (!current && !error || current && !current.place && (current.state === 'missing' || current.state === 'unsupported')) return null;
-  return <SettingGroup icon={Gamepad2} title="Roblox Studio" className="roblox-studio-settings" hint={shared ? copyText('grants') : t('Karten mit Studio-Zugriff arbeiten nacheinander im ausgewählten Spiel.')}
+  return <SettingGroup icon={Gamepad2} title="Roblox Studio" className="roblox-studio-settings" hint={copyText(shared ? 'grants' : 'personal')}
     action={<SettingSaved>{saved ? t('Gespeichert') : ''}</SettingSaved>}>
     {current && <SettingRow label={shared ? copyText('localCopy') : t('Spiel')} id={row} hint={created && !place ? null : situation(t, current)}>
       <select aria-labelledby={row} value={place?.key ?? ''} disabled={disabled} onChange={event => void choose(event.target.value)}>
@@ -127,14 +130,16 @@ function StudioSettings({ projectId, language, allowed }: StudioSettingsProps) {
     </SettingRow>}
     {current && place && selectable(place.key) && !allowed && <small>{t('Dafür braucht Claude Code oben „Dateien und Befehle“.')}</small>}
     {current && <div className="setting-actions">
-      {shared && current.state !== 'unsupported' && current.state !== 'missing' &&
+      {typeof window.studio.deviceTools === 'function' && current.state !== 'unsupported' && current.state !== 'missing' &&
         <button type="button" className="secondary-button" disabled={disabled} aria-busy={copy === 'pending'} onClick={() => void createCopy()}>
           {copyText(copy === 'pending' ? 'creating' : 'create')}
         </button>}
       <button type="button" className="text-button" disabled={disabled} onClick={() => setAgain(count => count + 1)}>{t('Erneut suchen')}</button>
     </div>}
-    {shared && <p role="status" style={{ overflowWrap: 'anywhere' }}>{created && copyText('created', created)}</p>}
-    {shared && copy === 'failed' && <p role="alert">{copyText('failed')}</p>}
+    <p role="status" style={{ overflowWrap: 'anywhere' }}>{created && <>
+      {copyText('created', created)}{!shared && ' ' + copyText('unchanged')}
+    </>}</p>
+    {(copy === 'failed' || copy === 'changed') && <p role="alert">{copyText(copy)}</p>}
     {error && <p role="alert">{shownFailure(language, error)}</p>}
   </SettingGroup>;
 }

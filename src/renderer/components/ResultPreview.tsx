@@ -6,6 +6,7 @@ import type { TeamHistory } from '../team-changelog';
 import { resultActivity, type ActivityRow } from './result-activity';
 import { studioPathOffers, type StudioPathOffer } from './studio-path-offer';
 import { ResultOverview, type ResultReviewProps } from './ResultOverview';
+import { BatchVisit } from './BatchResults';
 import { RepositoryReport } from './RepositoryReport';
 import { resultPreviewCopy } from './result-preview-copy';
 import { ResultActivity } from './ResultActivity';
@@ -234,6 +235,7 @@ export function ResultPreview(input: Props) {
   const [card, setCard] = useState<string>();
   const [setup, setSetup] = useState(false);
   const [picked, setPicked] = useState<Tab>('cards');
+  const [batchVisit, setBatchVisit] = useState(0);
   const content = useRef<HTMLDivElement>(null);
   const id = useId();
   const cards = remote ? teamHistory?.resultCards ?? [] :
@@ -267,6 +269,10 @@ export function ResultPreview(input: Props) {
     setPicked(next);
     if (content.current) content.current.scrollTop = 0;
   }
+  const openBatch = !remote && snapshot?.project.id === projectId && !snapshot.team &&
+    typeof window.studio.resultBatchCandidates === 'function' && typeof window.studio.previewResultBatch === 'function' &&
+    typeof window.studio.testResultBatch === 'function' && typeof window.studio.integrateResultBatch === 'function'
+    ? () => { show('checks'); setBatchVisit(n => n + 1); } : undefined;
   function turn(event: KeyboardEvent<HTMLDivElement>) {
     const by = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
     if (!by) return;
@@ -287,7 +293,7 @@ export function ResultPreview(input: Props) {
       </div>
     </div>
     <div className="project-result-content" ref={content}>
-      <div {...panel('cards')} data-panes><ResultOverview key={JSON.stringify([projectId, remote?.workspaceId])} {...props} /></div>
+      <div {...panel('cards')} data-panes><ResultOverview key={JSON.stringify([projectId, remote?.workspaceId])} {...props} onBatch={openBatch} /></div>
       <div {...panel('project')}>
         <div className="result-website">
           {website}
@@ -337,7 +343,7 @@ export function ResultPreview(input: Props) {
         </div>
       </div>}
       <div {...panel('agents')}><ResultActivity {...props} /></div>
-      <div {...panel('checks')}><div className="result-checks">{children}</div></div>
+      <div {...panel('checks')}><div className="result-checks"><BatchVisit.Provider value={batchVisit}>{children}</BatchVisit.Provider></div></div>
     </div>
   </>;
 }

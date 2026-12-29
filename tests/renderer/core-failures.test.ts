@@ -104,6 +104,8 @@ it('keeps actionable workflow input checks in all languages, also in a joined hi
     'Aktualisiere die gewählte Basis der Folgekarte auf den gemeinsamen Projektstand.',
     'Karte „Menü“ wartet auf die aktuelle Wireframe-Freigabe.',
     'Prüfe den Stand der Vorgängerkarten.',
+    'Das Programm für „Menü“ fehlt. Prüfe unter „Agenten“ den Programmpfad und versuche es erneut.',
+    'Das Profil „Menü“ ist deaktiviert. Prüfe die Auswahl unter „Agenten“.',
   ];
   for (const example of examples) {
     const versions = languages.map(language => book.message(language, example));

@@ -1,4 +1,5 @@
 import { delimiter, isAbsolute } from 'node:path';
+import { gitPathEnvironment } from './git-long-paths';
 import type { AgentPreset } from '../shared/types';
 
 type Kind = AgentPreset['kind'];
@@ -41,7 +42,7 @@ export function agentProbeEnvironment(kind: Kind, source: NodeJS.ProcessEnv = pr
 
 /** Add only the selected provider's login. Session-specific permissions are added by the caller. */
 export function cardAgentEnvironment(kind: Kind, source: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const env = agentProbeEnvironment(kind, source);
+  const env = { ...agentProbeEnvironment(kind, source), ...gitPathEnvironment };
   for (const key of login[kind]) {
     const value = source[key];
     if (value) env[key] = value;

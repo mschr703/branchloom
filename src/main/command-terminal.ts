@@ -1,4 +1,4 @@
-import { requireExitedTerminal, holdTerminalUntilExit, releaseExitedTerminal, recordTerminalObservation, rejectedBeforeLaunch } from './local-launch-observations';
+import { requireExitedTerminal, holdTerminalUntilExit, releaseExitedTerminal, terminalExitPending, recordTerminalObservation, rejectedBeforeLaunch } from './local-launch-observations';
 import { pendingExits } from './local-session-occupancy';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -73,12 +73,14 @@ export class CommandTerminalRunner {
     });
     child.onExit(({ exitCode }) => {
       this.processes.delete(row.id);
-      releaseExitedTerminal(row.id);
+      const requested = releaseExitedTerminal(row.id);
       if (!this.store.db.open) return;
       if (this.disposed || this.store.commandTerminal(row.id).state !== 'running') {
         // A stop receipt is final only after this PTY's own onExit, including a synchronous kill.
         try { recordTerminalObservation(this.store, row.id, 'exited', exitCode); }
         catch { /* Missing evidence leaves automatic worktree updates blocked. */ }
+        if (requested && !this.disposed) this.emit({ terminalId: row.id, projectId: row.projectId,
+          type: 'state', data: 'Terminal gestoppt.', state: 'stopped', exitPending: false });
         return;
       }
       const state = exitCode === 0 ? 'exited' : 'failed';
@@ -110,8 +112,12 @@ export class CommandTerminalRunner {
     const row = this.store.finishCommandTerminal(terminalId, 'stopped', null);
     this.processes.delete(terminalId);
     holdTerminalUntilExit(row.id); // kill may call onExit synchronously.
-    child.kill();
-    this.emit({ terminalId, projectId: row.projectId, type: 'state', data: 'Terminal gestoppt.', state: 'stopped' });
+    try { child.kill(); }
+    finally {
+      // A synchronous exit already sent the final state. Do not undo it.
+      if (terminalExitPending(row.id)) this.emit({ terminalId, projectId: row.projectId,
+        type: 'state', data: 'Terminal wird beendet.', state: 'stopped', exitPending: true });
+    }
   }
 
   dispose(): void {

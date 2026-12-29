@@ -965,7 +965,7 @@ it.each(['keep', 'remove'] as const)('uses the moved card revision before linkin
   await expect(f.pack().taskTransfer(keep)).rejects.toThrow();
   expect(links).not.toHaveBeenCalled();
   const [first, second] = f.board().map(card => card.id);
-  const move = await f.remote.moveCard({ workspaceId: f.scope.team.workspaceId, projectId: f.projectId,
+  const move = await f.remote.moveCard({ workspaceId: f.scope.team.workspaceId, projectId: f.projectId, expectedMemberId: f.scope.team.expectedMemberId,
     cardId: second!, columnId: target.id, expectedRevision: 0, expectedAutoStart: false, mutationId: randomUUID() });
   expect(move).toMatchObject({ revision: 1, agentLaunch: null });
   f.own.reopen();

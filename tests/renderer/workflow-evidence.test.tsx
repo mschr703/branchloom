@@ -31,6 +31,20 @@ describe('workflow evidence presentation', () => {
     expect(html).toContain('&lt;script&gt;synthetic&lt;/script&gt;');
   });
 
+  it('explains empty steps and separates an unconfirmed stop from a confirmed one', () => {
+    const row = evidence.rows[0]!;
+    const show = (rows: WorkflowRunEvidence['rows']) =>
+      renderToStaticMarkup(createElement(WorkflowEvidenceRows, { evidence: { ...evidence, rows }, workflow, columns }));
+    expect(show([])).toContain('Für diesen Ablauf ist noch kein Fortschritt gespeichert.');
+    expect(renderToStaticMarkup(createElement(WorkflowEvidenceRows, { evidence: { ...evidence, rows: [] },
+      workflow: { ...workflow, state: 'draft' }, columns }))).toContain('Nach dem Start siehst du hier den Fortschritt jeder Karte.');
+    const stopped = { ...row.session!, state: 'stopped' as const, exitCode: null };
+    expect(show([{ ...row, session: stopped }])).toContain('Das Ende des Laufs ist noch nicht bestätigt.');
+    expect(show([{ ...row, session: stopped }])).not.toContain('Sitzung gestoppt');
+    expect(show([{ ...row, session: { ...stopped, stopConfirmed: true, exitCode: 1 } }])).toContain('Sitzung gestoppt · Exit-Code: 1');
+    expect(show([{ ...row, session: { ...stopped, state: 'running' } }])).not.toContain('Exit-Code');
+  });
+
   it('shows missing source states and the row cap without false navigation', () => {
     const missing: WorkflowRunEvidence = { ...evidence, moreAvailable: true, rows: [
       { stepIndex: 0, cardId: 'removed', cardTitle: null, state: 'manual_wait', session: null, missingSession: true },

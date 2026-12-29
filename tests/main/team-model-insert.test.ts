@@ -85,6 +85,42 @@ it('recovers a missing Studio response only by reading across a server and app r
   expect(state).toMatchObject({ inserted: 1, read: 1 });
 });
 
+it.each(['cancel', 'lost', 'revoked', 'expired', 'disabled'])('reports an uncertain team binding after dispatch on %s', async reason => {
+  const { owner, state, api, call, preview } = await setup();
+  const { token } = await preview(), send = owner.teamStudioPlacement.bind(owner);
+  let stop: string | undefined;
+  const sent = vi.spyOn(owner, 'teamStudioPlacement').mockImplementation(async (scope, request) => {
+    const response = await send(scope, request);
+    if (request.action === 'bind') {
+      if (reason === 'cancel') stop = (await api.request({ ...call, action: 'cancel', token })).status;
+      if (reason === 'lost') throw new Error('lost reply');
+      if (reason === 'revoked') throw new TeamRemoteAccessDeniedError(403);
+      if (reason === 'expired') state.now += 120000;
+      if (reason === 'disabled') state.enabled = false;
+    }
+    return response;
+  });
+  const result = await api.request({ ...call, action: 'bind', token, confirmed: true });
+  if (reason === 'cancel') expect(stop).toBe('bind-unknown');
+  expect(result.status).toBe('bind-unknown');
+  state.enabled = true;
+  expect((await api.request({ ...call, action: 'confirm', token, confirmed: true })).status).toBe('changed');
+  expect((await preview()).live).toEqual({ ...game, bind: false });
+  expect(sent.mock.calls.map(([, request]) => request.action)).toEqual(['inspect', 'bind', 'inspect']);
+  expect(state.inserted).toBe(0);
+});
+
+it('cancels a team binding before dispatch without registering the game', async () => {
+  const { owner, state, api, call, preview } = await setup();
+  const { token } = await preview(), sent = vi.spyOn(owner, 'teamStudioPlacement');
+  const pending = api.request({ ...call, action: 'bind', token, confirmed: true });
+  expect(await api.request({ ...call, action: 'cancel', token })).toEqual({ status: 'cancelled' });
+  await pending;
+  expect(sent).not.toHaveBeenCalled();
+  expect((await preview()).live).toEqual({ ...game, bind: true });
+  expect(state.inserted).toBe(0);
+});
+
 it('does not send after cancellation even when the reservation response was still in flight', async () => {
   const { owner, state, api, bind, inspect } = await setup();
   const confirmed = await bind(), send = owner.teamStudioPlacement.bind(owner);

@@ -360,13 +360,13 @@ describe('board filters and archive visibility', () => {
       expect(document.querySelector('.card-move-form')).toBeNull();
       expect(host.querySelector('.card-quick-trigger')?.getAttribute('aria-expanded')).toBe('false');
       const moveTeamCard = vi.fn().mockResolvedValue({ cardId: 'active', columnId: 'done', revision: 5, agentLaunch: null });
-      Object.assign(window.studio, { moveTeamCard });
+      Object.assign(window.studio, { moveTeamCard, hostedTeamMemberActivity: vi.fn().mockResolvedValue({ ownerMemberId: 'owner', runs: [], recent: [] }) });
       await act(async () => { root.render(createElement(BoardView, { snapshot: { ...snapshot,
         team: { workspaceId: 'workspace', revisions: { active: 4 } } }, mutate: async <T,>(action: () => Promise<T>) => action(), onNavigate })); });
       await act(async () => { host.querySelector<HTMLButtonElement>('.card-quick-trigger')!.click(); });
       await act(async () => { [...document.querySelectorAll<HTMLButtonElement>('.card-quick-actions button')].find((button) => button.textContent?.includes('Verschieben'))!.click(); });
       await act(async () => { document.querySelector<HTMLButtonElement>('.card-move-actions .primary-button')!.click(); });
-      expect(moveTeamCard).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'p', cardId: 'active',
+      expect(moveTeamCard).toHaveBeenCalledWith({ workspaceId: 'workspace', expectedMemberId: 'owner', projectId: 'p', cardId: 'active',
         columnId: 'done', expectedRevision: 4, expectedAutoStart: false, mutationId: expect.any(String) });
       // A column that wants an approval gets it from the dialog, for the run that the board shows.
       moveTeamCard.mockClear();

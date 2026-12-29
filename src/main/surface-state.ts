@@ -1,3 +1,4 @@
+import { gitPathOptions } from './git-long-paths';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
@@ -7,7 +8,7 @@ import type { FinishedWork } from './finished-work';
 
 function git(cwd: string, args: string[], input: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = execFile('git', ['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', timeout: 20_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true,
+    const child = execFile('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', timeout: 20_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' } }, (error, stdout) => error ? reject(error) : resolve(stdout));
     child.stdin!.on('error', () => { /* The answer above tells the reason. */ });
     child.stdin!.end(input);

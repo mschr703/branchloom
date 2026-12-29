@@ -1,7 +1,7 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 import { chatCardState } from '../../src/renderer/chat-card-state';
-import { asksForCommands, chatStartAgent } from '../../src/renderer/chat-card-start';
+import { asksForCommands, chatStartAgent, startFromChat } from '../../src/renderer/chat-card-start';
 import { chatManagerText } from '../../src/renderer/components/team-chat-manager-language';
 import { managerPost, readCards, readManagerPost, withCards } from '../../src/shared/manager-post';
 import type { AgentPostKind, CardVoice } from '../../src/shared/agent-post';
@@ -152,6 +152,23 @@ it('starts without a look at the card only when nothing is left to choose', () =
   expect(chatStartAgent(board([fixed]), fixed, agents, 'claude')).toEqual({ agentId: 'codex', model: 'gpt-5' });
   const missing = card({ agent: { kind: 'gemini' } }), reads = card({ columnId: 'read' }), step = card({ workflowStep: {} });
   for (const item of [missing, reads, step]) expect(chatStartAgent(board([item]), item, agents, 'claude')).toBeUndefined();
+});
+
+it('previews the effective model for a chat start and binds even the empty rule set to the local start', async () => {
+  const item = card({ agent: { kind: 'codex', model: 'gpt-5' } });
+  const previewTeamMemberStart = vi.fn(async (_input: object) => ({ parts: [], surplus: 0, missingCode: [], memberTask: 'checked-task', text: 'private brief' }));
+  const startTeamMemberAgent = vi.fn(async (_input: object) => ({}));
+  vi.stubGlobal('window', { localStorage: { getItem: () => null }, studio: {
+    teamAgentSetup: async () => ({ ready: true, checkoutPath: 'selected' }), agents: async () => [{ id: 'local', kind: 'codex', enabled: true }],
+    teamManagerCoordination: async () => ({}), teamCardReferences: async () => ({ items: [] }), previewTeamMemberStart, startTeamMemberAgent
+  } });
+  try {
+    const scope = { workspaceId: 'w', projectId: 'p', memberId: 'me' };
+    const request = { workspaceId: 'w', projectId: 'p', expectedMemberId: 'me', cardId: item.id, expectedRevision: item.revision, agentId: 'local', model: 'gpt-5' };
+    expect(await startFromChat(scope, board([item]), item, 'de', true, vi.fn())).toBe('started');
+    expect(previewTeamMemberStart).toHaveBeenCalledExactlyOnceWith(request);
+    expect(startTeamMemberAgent).toHaveBeenCalledExactlyOnceWith({ ...request, expectedRules: '[]', expectedMemberTask: 'checked-task' });
+  } finally { vi.unstubAllGlobals(); }
 });
 
 it('says in the first line of the manager whether it reads along, within what older versions accept', () => {

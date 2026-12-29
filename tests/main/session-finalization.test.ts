@@ -171,7 +171,10 @@ describe('direct session finalization and manual Review routing', () => {
       args: ['-e', 'setInterval(() => {}, 1000)'], model: null, enabled: true });
     let finishCapture!: (captured: boolean) => void;
     const capture = new Promise<boolean>((resolve) => { finishCapture = resolve; });
-    const runner = new SessionRunner(f.store, () => undefined, () => undefined, null, null, async () => capture);
+    const updates: string[] = [];
+    const runner = new SessionRunner(f.store, event => {
+      if (event.type === 'evidence' && sessionFinalization(f.store, event.sessionId)?.gitCapture === 'failed') updates.push(event.sessionId);
+    }, () => undefined, null, null, async () => capture);
     try {
       const session = runner.start({ cardId: f.card.id, agentId: agent.id, prompt: '' });
       runner.stop(session.id);
@@ -183,6 +186,7 @@ describe('direct session finalization and manual Review routing', () => {
       expect(directSessionReviewGate(f.store, session.id).eligible).toBe(false);
       finishCapture(false);
       await waitUntil(() => sessionFinalization(f.store, session.id)?.gitCapture === 'failed');
+      expect(updates).toContain(session.id);
       expect(runner.hasLiveProcess(session.id)).toBe(false);
       expect(directSessionReviewGate(f.store, session.id).eligible).toBe(true);
     } finally { runner.dispose(); f.store.close(); }

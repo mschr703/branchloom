@@ -1,3 +1,4 @@
+import { gitPathOptions } from './git-long-paths';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { RUN_COMMITS_LIMIT, RUN_RESULTS_LIMIT, type ExpandRunDiff, type RunDiffPreview, type RunDiffRequest, type RunResult } from '../shared/run-results';
@@ -17,7 +18,7 @@ type ReadGit = (cwd: string, args: string[]) => Promise<string | null>;
 interface Commit { parents: string[]; at: string; subject: string }
 
 const readGit: ReadGit = (cwd, args) => new Promise(done => {
-  execFile('git', ['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', timeout: 10_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true,
+  execFile('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', timeout: 10_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' } }, (error, stdout) => done(error ? null : stdout));
 });
 

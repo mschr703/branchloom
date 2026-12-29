@@ -9,6 +9,7 @@ import { inspectArea, inspectMount, mountFrom, mountScript, type Mount } from '.
 
 interface Plan {
   binding: string;
+  modelStamp: string;
   place: string;
   anchor: Mount;
   id: string;
@@ -17,13 +18,16 @@ interface Plan {
   phase: 'ready' | 'checking' | 'sent';
 }
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const selection = (call: MountRequest) => hash([call.projectId, call.team?.workspaceId, call.team?.expectedMemberId,
+  call.creationId, call.expectedModel]);
+const stamp = (item: { name: string; model: string; revision?: string }) => hash([item.model, item.name, item.revision]);
 
 /** Short-lived previews are approval for one explicit, additive edit. A lost reply permits
  * read-back only. No path, script, Studio window identifier or target frame comes from IPC. */
 export class StudioPlacement {
   private plans = new Map<string, Plan>();
   constructor(private readonly studio: Pick<RobloxStudio, 'placement'>,
-    private readonly service: Pick<CreationService, 'studioModel'>,
+    private readonly service: Pick<CreationService, 'studioModel' | 'localPlacementCurrent'>,
     private readonly enabled: () => boolean, private readonly now = Date.now) {}
 
   async request(call: MountRequest): Promise<MountResult> {
@@ -43,13 +47,14 @@ export class StudioPlacement {
       plan.phase = 'checking';
     }
     if (call.action === 'verify' && plan?.phase !== 'sent') return { status: 'changed' };
-    let sent = call.action === 'verify';
+    let sent = call.action === 'verify', changed = false;
     try {
-      const current = await this.service.studioModel(call, true);
-      if (!current || !this.enabled()) return { status: 'changed' };
-      const binding = hash([call.projectId, call.team?.workspaceId, call.team?.expectedMemberId,
-        call.creationId, current.model, current.name]);
+      const binding = selection(call), team = Boolean(call.team);
       if (plan && binding !== plan.binding) return { status: 'changed' };
+      const current = await this.service.studioModel(call, true);
+      if (!current || !this.enabled() || selection(call) !== binding) return { status: 'changed' };
+      const modelStamp = stamp(current);
+      if (plan && modelStamp !== plan.modelStamp) return { status: 'changed' };
       return await this.studio.placement<MountResult>(call.projectId, Boolean(call.team), async (place, run) => {
         if (!this.enabled()) return { status: 'changed' };
         if (call.action === 'inspect') {
@@ -70,7 +75,7 @@ export class StudioPlacement {
           const token = randomUUID(), expires = this.now() + 120_000;
           // Stable across retries and re-opening a file. A changed artifact never replaces an existing one.
           const id = hash([call.projectId, call.creationId, mount.frame]).slice(0, 32);
-          this.plans.set(token, { binding, place: place.revision, anchor: mount, id, expires, area, phase: 'ready' });
+          this.plans.set(token, { binding, modelStamp, place: place.revision, anchor: mount, id, expires, area, phase: 'ready' });
           return { status: 'preview', name: mount.name, source: mount.source, place: place.name, nameOnly: place.nameOnly, token, expires,
             ...(area && { area: { size: area.inside.size, exclusions: mount.excluded?.map(item => item.name) ?? [] } }),
             at: mount.frame.slice(0, 3), parts: placed(modelParts(current.model)).length };
@@ -79,20 +84,32 @@ export class StudioPlacement {
           return { status: 'changed' };
         const script = (mode: 'verify' | 'add') => mountScript(plan.id, plan.anchor, current.model, current.name, mode, plan.area?.inside.size[1]);
         if (call.action === 'confirm') {
-          const latest = await this.service.studioModel(call, true);
-          if (!this.enabled() || latest?.model !== current.model || latest.name !== current.name ||
-            this.plans.get(call.token) !== plan || this.now() >= plan.expires) return { status: 'changed' };
+          const pending = () => plan.phase === 'checking' && this.plans.get(call.token) === plan &&
+            this.enabled() && this.now() < plan.expires && selection(call) === binding;
+          let checked = false;
+          const authorize = async () => {
+            if (!pending()) { changed = true; return false; }
+            const latest = await this.service.studioModel(call, true).catch(() => null);
+            checked = !!latest && stamp(latest) === plan.modelStamp && pending();
+            changed = !checked;
+            return checked;
+          };
+          // The local check can finish synchronously. A team model needs a fresh
+          // server answer after Studio has returned its final list of windows.
+          if (!team && !await authorize()) return { status: 'changed' };
           if (plan.area && fitsArea(worldBoxes(localFrame, modelParts(current.model)), plan.area) !== 'fits')
             return { status: 'changed' };
           const code = script('add');
           const outcome = (await run(code, () => {
-            if (plan.phase !== 'checking' || this.plans.get(call.token) !== plan ||
-              !this.enabled() || this.now() >= plan.expires) return false;
+            if (!checked || !pending() || !team && !this.service.localPlacementCurrent(call, current.name)) {
+              changed = true;
+              return false;
+            }
             plan.phase = 'sent';
             plan.expires = this.now() + 600_000;
             sent = true;
             return true;
-          })).trim();
+          }, team ? authorize : undefined)).trim();
           if (outcome === 'OUTSIDE') return { status: 'outside' };
           if (outcome === 'PROTECTED') return { status: 'protected' };
           if (outcome === 'MOVED') return { status: 'moved' };
@@ -107,7 +124,7 @@ export class StudioPlacement {
         if (state === 'ABSENT' && call.action === 'verify') return { status: 'absent' };
         return { status: 'uncertain' };
       });
-    } catch { return { status: sent ? 'uncertain' : 'unavailable' }; }
+    } catch { return { status: sent ? 'uncertain' : changed ? 'changed' : 'unavailable' }; }
     finally {
       if (call.action === 'confirm' && plan?.phase === 'checking') this.plans.delete(call.token);
     }

@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { ArrowLeft, FileText } from 'lucide-react';
 import { canReact } from '../manager-pulse';
-import { groupOf, resultGroups, type ResultGroup } from '../result-review';
+import { canAdopt, groupOf, resultGroups, type ResultGroup } from '../result-review';
+import { presentationText } from './presentation-text';
 import { useResultCards, type ResultCardSource } from '../use-result-cards';
 import { Stamp, type ResultActivity } from './ResultActivity';
 import type { ActivityRow } from './result-activity';
@@ -29,7 +30,9 @@ export interface ResultReviewProps extends Pick<ResultCardSource, 'version' | 'q
 }
 /** Where the page opens when the report about a pause leads here. */
 export interface ResultStart { since: number; cardId?: string }
-type Props = React.ComponentProps<typeof ResultActivity> & ResultReviewProps & Pick<ResultCardSource, 'teamHistory'>;
+type Props = React.ComponentProps<typeof ResultActivity> & ResultReviewProps & Pick<ResultCardSource, 'teamHistory'> & {
+  onBatch?: () => void;
+};
 
 export function ResultFiles({ files, label, total, limit = 4 }: {
   files?: string[]; label: string; total?: number; limit?: number;
@@ -102,7 +105,8 @@ export function ResultOverview(props: Props) {
   const [picked, setPicked] = useState<string | null>(start?.cardId ?? null);
   const [opened, setOpened] = useState(!!start?.cardId);
   const [place, setPlace] = useState<'day' | 'card' | 'list'>(start?.cardId ? 'card' : 'day');
-  const [adopting, setAdopting] = useState(false);
+  const resultKey = (entry: ActivityRow['item']) => JSON.stringify([projectId, entry.source, entry.cardId, entry.sessionId, entry.runId]);
+  const [adopting, setAdopting] = useState<string>();
   /** The run whose card was opened with this question. A later run of the card never asks by itself. */
   const [explaining, setExplaining] = useState<string>();
   const page = useRef<HTMLDivElement>(null);
@@ -124,6 +128,8 @@ export function ResultOverview(props: Props) {
   useLayoutEffect(() => {
     const target = move.current;
     move.current = null;
+    // Only the detail opened by this click may start. A later mount needs a new click.
+    if (adopting) setAdopting(undefined);
     if (!target) return;
     const frame = page.current?.closest('.project-result-content');
     if (target === 'day') {
@@ -144,12 +150,19 @@ export function ResultOverview(props: Props) {
     if (place === 'day') read.current = page.current?.closest('.project-result-content')?.scrollTop ?? 0;
     // The adoption takes the keyboard itself, once its question can be read.
     move.current = next !== 'card' ? next : adopt ? 'adopt' : 'detail';
-    setPicked(cardId); setAdopting(adopt); setExplaining(explain); setOpened(next === 'card'); setPlace(next);
+    const requested = adopt && all.find(({ row }) => row.item.cardId === cardId);
+    setAdopting(requested ? resultKey(requested.row.item) : undefined);
+    setPicked(cardId); setExplaining(explain); setOpened(next === 'card'); setPlace(next);
   };
   const notice = feed?.unavailable ? feedCopy(language)('unavailable') : feed?.loading ? feedCopy(language)('waiting') : null;
+  // Use visible run evidence for the shortcut. The chooser checks the actual worktrees on demand.
+  const batch = props.onBatch && all.filter(({ facts, stage }) => canAdopt(facts, stage)).length >= 2
+    ? <button type="button" className="text-button result-batch-link" onClick={props.onBatch}>{presentationText(language)('selectBatch')}</button>
+    : null;
   const day = <div hidden={place !== 'day'}><ResultDay source={source} projectId={projectId} language={language} since={start?.since} team={!!remote || !!snapshot?.team}
     me={remote?.expectedMemberId ?? feed?.pulse?.team?.expectedMemberId} waitingFor={notice && <p className="result-quiet" role="status">{notice}</p>}
     onMore={feed?.loadMore} onList={() => go('list', null)} actions={{
+      batch: place === 'day' && batch,
       onOpen: (id, adopt) => go('card', id, adopt), onExplain: id => go('card', id, false, all.find(({ row }) => row.item.cardId === id)?.explains?.runId), onOpenCard, onQuestion: props.onQuestion, mayRevise: mayAsk,
       onRevise: onWork && (entry => onWork(entry, 'revise')), mayAdopt: !remote && typeof window.studio.approveIntegration === 'function',
     }} /></div>;
@@ -157,6 +170,7 @@ export function ResultOverview(props: Props) {
   if (!current) return <p className="result-overview result-quiet">{r('nothing')}</p>;
   const { row } = current;
   const { item } = row;
+  const key = resultKey(item);
   const local = item.source === 'local';
   const ask = onWork && mayAsk(item);
   const related = snapshot && local && !remote && !item.checkFailed && !item.superseded &&
@@ -201,9 +215,10 @@ export function ResultOverview(props: Props) {
         props.feed?.loadMore?.();
       }}>{copy.more}</button>}
     </div>}
-    <ResultDetail key={[item.cardId, item.sessionId, item.runId].join()} card={current} adopting={adopting} explaining={!!explaining && explaining === current.explains?.runId} projectId={projectId} language={language} headingRef={heading} block={block} actions={{
+    <ResultDetail key={key} card={current} adopting={adopting === key} explaining={!!explaining && explaining === current.explains?.runId} projectId={projectId} language={language} headingRef={heading} block={block} actions={{
       onBack: () => { if (single) { go('day', item.cardId); return; } move.current = 'list'; setPicked(item.cardId); setOpened(false); },
       onOpenCard: () => onOpenCard(item.cardId),
+      batch,
       next: following.length && snapshot ? <NextPlannedCard snapshot={snapshot}
         ids={following.slice(following.indexOf(item.cardId) + 1)} onOpenCard={onOpenCard} /> : null,
       onCheck: local && item.qaReportId && onCheck ? () => onCheck(item.cardId, item.qaReportId!) : undefined,

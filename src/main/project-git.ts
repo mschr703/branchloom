@@ -1,3 +1,4 @@
+import { gitPathOptions } from './git-long-paths';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,7 +12,7 @@ export type Git = (args: string[], options?: { answers?: readonly number[]; max?
 export function gitIn(cwd: string, env: NodeJS.ProcessEnv = {}): Git {
   const plain = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key) || key === 'GIT_CONFIG_GLOBAL'));
   return (args, { answers = [0], max = 64 * 1024 * 1024, input, encoding = 'utf8' } = {}) => {
-    const result = spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'diff.suppressBlankEmpty=false', '-c', `core.hooksPath=${nothing}`, ...args], {
+    const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'diff.suppressBlankEmpty=false', '-c', `core.hooksPath=${nothing}`, ...args], {
       cwd, input, encoding, timeout: 120_000, maxBuffer: max, windowsHide: true,
       env: { ...plain, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1', ...env },
     });

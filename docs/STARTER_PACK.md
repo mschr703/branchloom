@@ -4,7 +4,9 @@ Das Startpaket schlägt Regeln für die Agenten, Einstellungen und passende [Ski
 
 ## Öffnen
 
-Beim ersten Start kannst du dein Ziel in einem Satz beschreiben. Wähle **Lokal starten**, einen Projektordner und **Entwurf öffnen**. Im Ideenraum kannst du den Text noch ändern und das Profil des Teammanagers auswählen. Erst **Vorschlag anfordern** sendet deinen Auftrag. Wenn du bereits einen Ordner hast, kannst du auch **Vorhandenes Projekt öffnen** wählen.
+Beim ersten Start kannst du dein Ziel in einem Satz beschreiben. Wähle **Lokal starten**, einen Projektordner und **Entwurf öffnen**. Wenn du bereits einen Ordner hast, kannst du auch **Vorhandenes Projekt öffnen** wählen.
+
+Im Ideenraum kannst du den Text noch ändern. Wähle **Profil auswählen** und prüfe unten, welcher Teammanager deinen Text erhält. Erst **Vorschlag anfordern** sendet deinen Auftrag. Mit **Selbst planen** kannst du die Aufgaben auch ohne Modellaufruf eintragen.
 
 Für ein weiteres Projekt öffne die Projektauswahl und wähle **Neues Projekt planen**. Gib dein Ziel ein und wähle einen eigenen Ordner.
 
@@ -20,8 +22,8 @@ Bei der Übernahme ins Kanban wird der **Kurze Test** auf jeder neuen lokalen Ka
 
 Nach der Übernahme von mindestens zwei neuen lokalen Karten öffnet **Workflow planen** einen Entwurf. Die Karten sind vorausgewählt und ihre Abhängigkeiten bleiben erhalten. Du kannst die Auswahl ändern. Wenn du abbrichst oder die App vor dem Speichern schließt, findest du den Einstieg wieder unter **Ideenraum → Mit dem Teammanager planen**. Eine ungespeicherte Schrittauswahl musst du neu treffen.
 
-1. Wähle die Spalte für den Arbeitsschritt, zum Beispiel **Executing** für die Umsetzung. Bei **Manuell** wartet der Workflow auf dich. Für einen Agenten wählst du sein Profil.
-2. Sollen unabhängige Karten gleichzeitig bearbeitet werden, wähle **Eigene Arbeitskopie** und **Karten parallel**. Wenn Git im Projektordner noch fehlt, kannst du dort den ersten lokalen Stand prüfen und speichern. Kontrolliere die vorgeschlagenen Dateien vor der Bestätigung.
+1. Wähle bei **Agent für Executing** ein Profil und klicke auf **Parallel vorbereiten**. Das richtet für die übernommenen Karten einen gemeinsamen Arbeitsschritt mit je einer eigenen Arbeitskopie ein. Unabhängige Karten dürfen gleichzeitig laufen.
+2. Du kannst die Schritte auch selbst zusammenstellen. Wähle dazu die Spalte und ein Profil. Für parallele Arbeit setze die Häkchen bei **Eigene Arbeitskopie** und **Karten parallel**. Bei **Manuell** wartet der Workflow auf dich. Wenn Git im Projektordner noch fehlt, kannst du dort den ersten lokalen Stand prüfen und speichern. Kontrolliere die vorgeschlagenen Dateien vor der Bestätigung.
 3. **Workflow anlegen** speichert nur den Entwurf. Prüfe die Schritte unter **Workflows** und starte ihn dort bewusst.
 
 Unter **Gespeicherte Workflows** führt **Workflow für vorhandene Karten** auch ohne Aufgabenplan zur Kartenauswahl. Fehlt bei einem gespeicherten Ablauf die Git-Grundlage, kannst du sie dort einrichten. **Noch einmal prüfen** liest den aktuellen Stand. Weder die Prüfung noch das Einrichten startet Agenten.
@@ -91,6 +93,7 @@ Arbeitsordner, Tests und Roblox Studio stellt jedes Mitglied für seinen Compute
 
 - Die Vorschläge sind feste Texte in fünf Sprachen. Kein Agent schreibt sie, und sie verbrauchen kein Kontingent.
 - Für getrennte Arbeitsordner je Karte braucht dein Projekt einen gespeicherten Ausgangsstand in Git. In einem lokalen Ordner ohne Git kannst du über **Git hier einrichten** die Dateiliste prüfen und anschließend **Ersten Stand speichern** wählen. Dabei wird nichts hochgeladen.
+- Ist Git schon eingerichtet und der Ordner noch ganz leer, kannst du im lokalen Workflow **Ersten Stand vorbereiten** wählen. Prüfe den Ordner und den Namen des Branches, wähle **Ersten Stand speichern** und bestätige. Dadurch wird der gemeinsame Ausgangspunkt gespeichert. Starte den Workflow anschließend selbst. Liegen bereits Dateien, vorgemerkte Änderungen oder andere Branches vor, speichere den ersten Commit in deinem Git-Programm. Klicke danach auf **Noch einmal prüfen**.
 - Roblox Studio muss offen sein, damit du dein Spiel wählen kannst. Mehr dazu steht unter [Roblox Studio](ROBLOX_STUDIO.md).
 - Programme installiert das Startpaket nicht.
 - Geprüft ist der Ablauf unter Linux mit nachgebautem GitHub, Teamserver auf demselben Computer und nachgebautem Roblox Studio. Unter Windows sind die lokale Planung, der Stopp einer Anfrage und die Übergabe an einen gespeicherten Workflow geprüft. Der vollständige Startpaket-Test mit echtem Roblox Studio bleibt offen.

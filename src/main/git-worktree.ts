@@ -1,7 +1,7 @@
+import { gitPathOptions, requireCompleteGitPaths } from './git-long-paths';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { WORKTREE_REPOSITORY_REQUIRED } from '../shared/project-git-setup';
 import type { WorktreeReview } from '../shared/types';
@@ -14,11 +14,11 @@ import { historyMayChange, remembered } from './remembered';
 import type { CardWorktree, StudioStore } from './store';
 import { applyFolderExtras, checkoutChoice, checkoutReceipt, standingExtras, withoutLinks } from './worktree-extras';
 import { createCheckout } from './worktree-space';
-import { localGitEnvironment } from './worktree-inspection';
+import { disabledHooks, localGitEnvironment } from './worktree-inspection';
 import { finishRemoval, folderIsBack, removedFolder } from './worktree-removal';
 
 function git(cwd: string, args: string[], timeout = 30_000, env: NodeJS.ProcessEnv = localGitEnvironment()): string {
-  const result = spawnSync('git', args, {
+  const result = spawnSync('git', [...gitPathOptions, '-c', disabledHooks, ...args], {
     cwd,
     encoding: 'utf8',
     timeout,
@@ -26,6 +26,7 @@ function git(cwd: string, args: string[], timeout = 30_000, env: NodeJS.ProcessE
     windowsHide: true,
     env,
   });
+  requireCompleteGitPaths(args, result.stderr);
   if (result.error || result.status !== 0) {
     const detail = String(result.stderr || result.error?.message || 'Git-Aufruf fehlgeschlagen').trim().slice(0, 500);
     throw new Error(`Git-Worktree: ${detail}`);
@@ -274,16 +275,9 @@ export function mergeCardWorktree(store: StudioStore, input: { cardId: string; p
   if (!look || !review) throw new Error('Für diese Karte ist kein Worktree angelegt.');
   if (review.previewToken !== input.previewToken) throw new Error('Der Projektstand hat sich seit der Vorschau geändert. Bitte erneut prüfen.');
   if (!review.canFastForward) throw new Error(`Fast-Forward nicht möglich: ${review.blockers.join(' ')}`);
-  // An empty temporary hooks directory prevents repository hooks from running
-  // during this app-initiated merge. It is removed only if still empty.
-  const emptyHooks = mkdtempSync(join(tmpdir(), 'jarvis-studio-empty-hooks-'));
-  try {
-    moveForward(review.targetPath, review.targetHead, review.sourceHead, args =>
-      git(review.targetPath, ['-c', `core.hooksPath=${emptyHooks}`, '-c', 'core.fsmonitor=false', ...args], 120_000), undefined,
-      { branch: review.targetBranch!, stamp: look.stamp });
-  } finally {
-    try { rmdirSync(emptyHooks); } catch { /* No user worktree data is touched. */ }
-  }
+  moveForward(review.targetPath, review.targetHead, review.sourceHead, args =>
+    git(review.targetPath, ['-c', 'core.fsmonitor=false', ...args], 120_000), undefined,
+    { branch: review.targetBranch!, stamp: look.stamp });
   const after = standingIn(review.targetPath);
   if (after.head !== review.sourceHead || after.branch !== review.targetBranch) throw new Error('Git meldete einen Merge, aber der Ziel-Commit weicht ab. Bitte den Checkout prüfen.');
 }

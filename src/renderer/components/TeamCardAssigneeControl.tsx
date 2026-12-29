@@ -5,6 +5,7 @@ import { cardFieldLabels } from './team-card-fields-language';
 
 interface Props {
   workspaceId: string;
+  expectedMemberId: string;
   projectId: string;
   card: { id: string; revision: number; assigneeMemberId: string | null };
   members: TeamProjectMember[] | null;
@@ -14,11 +15,11 @@ interface Props {
 }
 
 /** A human assignee is distinct from the configured column agent and the member running a CLI. */
-export function TeamCardAssigneeControl({ workspaceId, projectId, card, members, rosterError,
+export function TeamCardAssigneeControl({ workspaceId, expectedMemberId, projectId, card, members, rosterError,
   canManageTask, onReload }: Props) {
   const t = cardFieldLabels(useUiLanguage());
   const draft = useCardChoice({ cardId: card.id, revision: card.revision, current: card.assigneeMemberId, reload: onReload,
-    send: (assigneeMemberId, request) => window.studio.assignTeamCard({ workspaceId, projectId, cardId: card.id, assigneeMemberId, ...request }) });
+    send: (assigneeMemberId, request) => window.studio.assignTeamCard({ workspaceId, expectedMemberId, projectId, cardId: card.id, assigneeMemberId, ...request }) });
   const choice = draft.value ?? '';
   const editable = canManageTask && !!members;
   const currentMember = members?.find((member) => member.id === card.assigneeMemberId);

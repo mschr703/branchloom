@@ -19,7 +19,7 @@ interface PreviewSource<Request> {
 export function useStartPreview<Request extends { cardId: string; leaveOut?: StartPartChoice[] } = CardStartRequest>(request: Request | null, revision: string, disabled: boolean,
   source?: PreviewSource<Request>): {
   /** Exactly what the preview was asked for, to start with. */
-  request: Request | null; blocked: boolean; reset: () => void; view: ReactNode;
+  request: Request | null; blocked: boolean; memberCodeBlocked?: true; memberApartTask?: string; reset: () => void; view: ReactNode;
   /** Code of earlier cards this start would not find, as long as nobody decided about it. */
   missing: readonly MissingPredecessorCode[]; refresh: () => void;
 } {
@@ -58,10 +58,12 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
   if (!asked) return { ...shared, view: null };
   if (!known) return { ...shared, blocked: true, view: <p className="card-start-preview field-help" role="status">{t('Vorschau wird gelesen…')}</p> };
   if ('error' in known) return { ...shared, blocked: true, view: <p className="card-start-preview inline-error" role="alert">{source ? source.message(known.error) : t.message(known.error)}</p> };
-  if (!known.preview) return { ...shared, view: null };
+  if (!known.preview) return { ...shared, blocked: known.asked !== asked, view: null };
 
   const { preview } = known;
-  const approved = start && known.asked === asked && preview.parts.some(part => part.version) ? { ...start, expectedRules: ruleVersions(preview.parts) } : start;
+  const approved = start && known.asked === asked ? { ...start,
+    ...(preview.parts.some(part => part.version) && { expectedRules: ruleVersions(preview.parts) }),
+    ...(preview.memberTask && { expectedMemberTask: preview.memberTask }) } : start;
   const incomplete = preview.left.some(part => part.id === 'rules' || part.id === 'design' || part.id === 'repository');
   // Explain this omission even with the details closed. A checkbox cannot grant access to the folder.
   const left = preview.left.filter(part => part.id !== 'pictures' || part.reason !== 'folder');
@@ -73,7 +75,8 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
   const accepted = preview.missingCode.filter((item) => item.accepted).map(({ title }) => t('„{0}“', title));
   const toggle = (id: OptionalStartPart, take: boolean) =>
     setChoice({ cardId: cardId!, leaveOut: take ? leaveOut.filter((item) => item !== id) : [...leaveOut, id] });
-  return { ...shared, request: approved, blocked: known.asked !== asked || incomplete || preview.surplus > 0, view: <div className="card-start-preview">
+  return { ...shared, request: approved, memberApartTask: preview.memberApartTask, ...(preview.memberCodeBlocked && { memberCodeBlocked: true as const }),
+    blocked: known.asked !== asked || incomplete || preview.surplus > 0 || !!preview.memberCodeBlocked, view: <div className="card-start-preview">
     <details onToggle={(event) => { if (event.currentTarget.open) readAgain(); }}>
       <summary><ChevronRight size={14} aria-hidden="true" /><span role="status">
         {t('Der Agent bekommt: {0} · {1} Zeichen', startPreviewText.short(t.language, preview.parts), amount(preview.characters))}</span></summary>

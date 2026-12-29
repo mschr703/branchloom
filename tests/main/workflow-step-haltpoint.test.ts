@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DONE_MARKER, SessionRunner } from '../../src/main/cli';
+import { recordProcessExited, recordStopRequested } from '../../src/main/session-finalization';
 import { StudioStore } from '../../src/main/store';
 import { WorkflowEngine } from '../../src/main/workflows';
 import type { Session } from '../../src/shared/types';
@@ -27,6 +28,39 @@ function fixture() {
   const complete = (session: Session) => { store.appendOutput(session.id, `Done\n${DONE_MARKER}`); engine.onSessionFinished(store.finishSession(session.id, 'exited', 0)); };
   return { store, file, project, columns, agent, cardA, cardB, cardC, engine, started, complete };
 }
+
+it.each(['running', 'stop requested'])('keeps the previous run attached while pausing a local step (%s)', state => {
+  const f = fixture();
+  try {
+    const flow = f.store.createWorkflow({ projectId: f.project.id, name: 'Local step', cardIds: [f.cardA.id], steps: [
+      { id: 'build', columnId: f.columns[1]!.id, agentId: f.agent.id, requireApproval: false },
+    ] });
+    const resume = () => f.engine.setStateFromView({ id: flow.id, state: 'running' });
+    resume();
+    const session = f.started[0]!;
+    f.engine.setStateFromView({ id: flow.id, state: 'paused' });
+    if (state === 'stop requested') {
+      recordStopRequested(f.store, session.id);
+      f.store.finishSession(session.id, 'stopped', null);
+    }
+    const progress = () => f.store.workflowProgress(flow.id, 0);
+    expect(progress()).toMatchObject([{ state: 'needs_review', sessionId: session.id }]);
+    expect(f.store.workflow(flow.id).waitingForExit).toBe(true);
+    expect(f.store.snapshot(f.project.id).workflows.find(item => item.id === flow.id)?.waitingForExit).toBe(true);
+    expect(resume).toThrow('Der bisherige Agentenprozess läuft noch');
+    expect(f.store.workflow(flow.id).state).toBe('paused');
+    expect(progress()).toMatchObject([{ state: 'needs_review', sessionId: session.id }]);
+    expect(f.started).toHaveLength(1);
+    if (state === 'running') f.store.finishSession(session.id, 'failed', 1);
+    recordProcessExited(f.store, session.id, 1);
+    expect(f.store.workflow(flow.id).waitingForExit).toBeUndefined();
+    expect(f.store.workflow(flow.id).state).toBe('paused');
+    expect(f.started).toHaveLength(1);
+    resume();
+    expect(f.started).toHaveLength(2);
+    expect(progress()).toMatchObject([{ state: 'running', sessionId: f.started[1]!.id }]);
+  } finally { f.store.close(); }
+});
 
 describe('workflow step haltpoints', () => {
   it('parks a real local CLI between steps and starts the successor only after restart and resume', async () => {

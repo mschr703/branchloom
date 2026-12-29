@@ -31,6 +31,7 @@ export interface ResultDayActions {
   onQuestion?: (id: string) => void;
   onRevise?: (item: AgentFeedItem) => void;
   mayRevise: (item: AgentFeedItem) => boolean;
+  batch?: ReactNode;
   mayAdopt: boolean;
 }
 interface Shared { language: LanguagePreference; actions: ResultDayActions }
@@ -215,7 +216,10 @@ export function ResultDay({ source, projectId, language, me, team, since, waitin
   const waits = (group: DayGroup) => group === 'needs' || group === 'others';
   const main = sections.filter(waits), side = sections.filter(group => !waits(group));
   const part = (group: DayGroup) => <section key={group} data-group={group}>
-    <h4 data-glide>{sectionText(group, period, language)}</h4>
+    <div className="result-day-heading">
+      <h4 data-glide>{sectionText(group, period, language)}</h4>
+      {group === 'needs' && actions.batch}
+    </div>
     <ul>{groups[group].slice(0, counts[group]).map(entry => <li key={entry.id} data-glide data-card={entry.id}>
       {group === 'done' || !entry.row ? <Finished entry={entry} language={language} actions={actions} />
         : group === 'running' ? <Running id={entry.id} item={entry.row.item} card={entry.card} now={now} task={source.cards.get(entry.id)?.description.trim()} language={language} actions={actions} />

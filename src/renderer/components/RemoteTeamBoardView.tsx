@@ -168,6 +168,7 @@ type CardPart = 'details' | 'changes' | 'talk' | 'review' | 'history';
 const noLabels: TeamLabel[] = [];
 
 interface RemoteTeamBoardProps {
+  onSourceCard?: (id: string | null, closed?: boolean) => boolean;
   firstPlan?: BoardPlan;
   onOpenAgents?: () => void;
   onOpenProjectSettings?: () => void;
@@ -235,7 +236,7 @@ function RemoteProjectBoard(props: RemoteTeamBoardProps) {
 }
 
 function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expectedMemberId: pinnedReader, projectName, onTeam, onOpenChat, talk, onOpenBrowser, onOpenHistory, onOpenWhiteboard, teamPresence, onRefused, onOpenAgents, onOpenProjectSettings,
-  focusCardId, focusToken, focusStart, prompts, onStarterPack, teamReviewFocus, initialCardId, restart, registerLeaveGuard, onOpenDesignProofs }: RemoteTeamBoardProps & {
+  focusCardId, focusToken, focusStart, onSourceCard, prompts, onStarterPack, teamReviewFocus, initialCardId, restart, registerLeaveGuard, onOpenDesignProofs }: RemoteTeamBoardProps & {
     initialCardId?: string; restart: (cardId?: string) => void;
   }) {
   const t = boardLabels(language), detailText = cardDetailLabels(language);
@@ -319,10 +320,11 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
   const boardPending = useRef(false);
   const [focusNotice, setFocusNotice] = useState('');
   const selectCard = useCallback((id: string | null) => {
+    onSourceCard?.(id);
     focusedCard.current = id ?? undefined;
     setSelectedId(id); setProposalFocusCardId(null); setReviewFocus(null); setChosenPart(undefined);
     setFocusNotice(''); setNotice('');
-  }, []);
+  }, [onSourceCard]);
 
   useEffect(() => {
     const target = teamReviewFocus?.cardId ?? focusCardId;
@@ -344,10 +346,11 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
   mayLeave.current = preview.mayLeave;
   const switchDetail = useCallback((target: string | null): void | false => {
     if (target !== selectedId && (hasDraft && !window.confirm(t('discard')) || !mayLeave.current())) return false;
+    if (!target && selectedId) onSourceCard?.(selectedId, true);
     selectCard(target);
     // The drawer can open a filtered card directly. Only a card outside the snapshot needs a focused read.
     if (target && !board?.cards.some((card) => card.id === target)) setReloadToken((value) => value + 1);
-  }, [hasDraft, selectedId, selectCard, board, language]);
+  }, [hasDraft, selectedId, selectCard, board, language, onSourceCard]);
   const closeDetails = useCallback(() => { switchDetail(null); }, [switchDetail]);
   /** Opens the changes of a card where they can be taken over or released, and its details where there are none. */
   const openResult = (cardId: string) => {
@@ -1234,10 +1237,11 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
             <h4>{detailCopy(language)('next')}</h4><bdi>{shownText(language, selected.nextStep)}</bdi>
           </div>}
           <div className="team-card-fields">
-            <TeamCardAssigneeControl key={`assignee:${selected.id}`} workspaceId={workspaceId} projectId={projectId}
-              card={selected} members={members} rosterError={offline || members ? '' : rosterError} canManageTask={rights.canManageTask && !offline} onReload={reload} />
-            {rights.canManageTask && !offline ? <><TeamCardPriorityControl key={`priority:${selected.id}`} workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId ?? undefined} card={selected} onReload={reload} onSaved={() => setNotice(t('savedPriority'))} />
-              <TeamCardColumnControl canStartAgent={!!rights.canStartAgent}
+            {ownMemberId && <TeamCardAssigneeControl key={`assignee:${ownMemberId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId}
+              expectedMemberId={ownMemberId} card={selected} members={members} rosterError={offline || members ? '' : rosterError}
+              canManageTask={rights.canManageTask && !offline} onReload={reload} />}
+            {ownMemberId && rights.canManageTask && !offline ? <><TeamCardPriorityControl key={`priority:${selected.id}`} workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId ?? undefined} card={selected} onReload={reload} onSaved={() => setNotice(t('savedPriority'))} />
+              <TeamCardColumnControl expectedMemberId={ownMemberId} canStartAgent={!!rights.canStartAgent}
                 disabled={!canManage || !!selected.runningSince || !!selected.memberRun || workerBusy || moving || positions.busy}
                 key={`column:${selected.id}`} workspaceId={workspaceId} projectId={projectId} card={selected} columns={board.columns.filter(column => column.id === selected.columnId || rights.canStartAgent || !queueTakesFrom(board.queueState, column))} onReload={reload} onSaved={(state) => setNotice(state === 'started' ? t('columnStarted') : state ? t('columnCheck') : t('columnSaved'))} /></> : selected.priority !== 'none' && <dl className="team-card-fact">
               <dt>{t('priority')}</dt><dd>{t(selected.priority)}</dd></dl>}
@@ -1349,7 +1353,8 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
                 model={runModel + runEffort} disabled={offline || workerBusy || board.projectPauseState !== 'active'}>
               {workflowStep => {
               const locked = references.ids.has(selected.id) || workflowStep === null || offline || selected.runGate?.canStart === false || board.projectPauseState !== 'active' || !ownMemberId || !checkoutPath || !selectedAgentId || programBlocked || workerBusy || isActive(visibleMemberRun) || rights.archived || target.blocked;
-              const launch = async (leaveOut?: StartPartChoice[], expectedRules?: string) => {
+              const choice = { ...(profile && profile.kind !== 'custom' && runModel.trim() ? { model: runModel.trim() } : {}), ...(runEffort && { effort: runEffort }) };
+              const launch = async (leaveOut?: StartPartChoice[], expectedRules?: string, expectedMemberTask?: string) => {
                 if (!ownMemberId || locked || launching.current.has(selected.id)) return;
                 launching.current.add(selected.id);
                 const actorIdAtStart = ownMemberId;
@@ -1365,7 +1370,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
                     ...(reads && { readOnly: true as const }),
                     ...(knowledgeChoice.length > 0 && { knowledge: knowledgeChoice }),
                     ...(leaveOut?.length && { leaveOut }), ...(expectedRules && { expectedRules }),
-                    ...(profile && profile.kind !== 'custom' && runModel.trim() ? { model: runModel.trim() } : {}), ...(runEffort && { effort: runEffort }) });
+                    ...(expectedMemberTask && { expectedMemberTask }), ...choice });
                   setWorkerActivity((current) => {
                     const previous = current[selected.id];
                     const base = previous?.actorId === actorIdAtStart && previous.runId === result.runId
@@ -1386,15 +1391,15 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
               return <TeamCardStart language={language} disabled={workerBusy} revision={JSON.stringify([visibleMemberRun?.id, claudeRuns, studioChoices, checkoutPath, selected.runGate?.dependencies.map(({ prerequisiteCardId, status }) => [prerequisiteCardId, status])])} agreement={Boolean(selected.coordination)}
                 fallback={detailText('receives')} note={draftPending ? detailText('notDraft') : ''}
                 code={{ owner: handover.owner, fixed: !!selected.base, here: !!checkoutPath, onOpen: openResult }}
-                asked={askedCard ? { card: askedCard, locked, agent: profile, start: (leaveOut, expectedRules) => void launch(leaveOut, expectedRules), came: () => setCameToStart({ card: selected.id }), active: !offline && !reads && !workerBusy && !selected.completedAt && !isActive(visibleMemberRun) } : undefined}
+                asked={askedCard ? { card: askedCard, locked, agent: profile, start: (...args) => void launch(...args), came: () => setCameToStart({ card: selected.id }), active: !offline && !reads && !workerBusy && !selected.completedAt && !isActive(visibleMemberRun) } : undefined}
                 request={workflowStep === null || offline || !ownMemberId || !profile || programBlocked || target.blocked || references.ids.has(selected.id) || workerBusy || isActive(visibleMemberRun) ? null
-                  : { workspaceId, projectId, cardId: selected.id, expectedRevision: selected.revision, expectedMemberId: ownMemberId, agentId: profile.id, ...target.request,
+                  : { workspaceId, projectId, cardId: selected.id, expectedRevision: selected.revision, expectedMemberId: ownMemberId, agentId: profile.id, ...target.request, ...choice,
                     ...(workflowStep && { workflowStep }), ...(supplementFor === supplementKey && { allowSupplements: true as const }),
                     ...(reads && { readOnly: true as const }), ...(knowledgeChoice.length > 0 && { knowledge: knowledgeChoice }) }}>
               {start => <>
                 {!offline && !checkoutPath && <p className="field-help">{targetText('Für den Start fehlt der lokale Projektordner. Richte ihn oben ein.')}</p>}
                 {checkoutPath && target.target(targetText('Arbeitskopie auf diesem Gerät'))}
-                <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={locked || start.blocked} onClick={start.press}>{target.start ?? t(visibleMemberRun?.state === 'failed' ? 'launchAgain' : 'launch')}</button></div>
+                <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={locked || start.blocked} onClick={start.press}>{start.decisionLabel ?? target.start ?? t(visibleMemberRun?.state === 'failed' ? 'launchAgain' : 'launch')}</button></div>
               </>}</TeamCardStart>;
               }}
               </TeamStepStart>

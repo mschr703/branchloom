@@ -18,7 +18,7 @@ import type { MemberRework } from '../../src/main/team-rework';
 import { changeMemberRunNotes } from '../../src/main/team-run-notes';
 import { setTeamCapabilityGrant } from '../../src/main/team-workspace';
 import type { AgentPreset } from '../../src/shared/types';
-import type { StartPartChoice } from '../../src/shared/start-package';
+import type { StartPackagePreview, StartPartChoice } from '../../src/shared/start-package';
 import type { TeamFinishedCard } from '../../src/shared/team-finished-card';
 import type { StartPictures } from '../../src/main/card-feedback';
 import type { FoundNeed } from '../../src/shared/creations';
@@ -41,22 +41,81 @@ async function fixture() {
   const answers = (text: string, more = '', write = true) => writeFileSync(script, `const fs = require('node:fs');
     fs.writeFileSync(${JSON.stringify(received)}, process.argv.at(-1)); ${write ? "fs.writeFileSync('stops.ts', 'done');" : ''} ${more} process.stdout.write(${JSON.stringify(text)});`);
   answers(report);
+  const commitStops = () => answers(report, `const run = (...args) => require('node:child_process').execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', ...args]);
+    run('add', 'stops.ts'); run('commit', '-qm', 'Haltestellen');`);
+  const release = async (target: string, commit: string) => {
+    git('merge', '-q', '--no-edit', commit);
+    f.store.moveCard({ id: f.card.id, columnId: f.store.snapshot(f.projectId).columns.find((item) => item.name === 'Done')!.id });
+    const revision = f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(f.card.id) as number;
+    await f.client().releaseTeamCards({ ...f.scope, cardId: f.card.id, expectedRevision: revision, cardIds: [target], released: true });
+    answers('Nichts zu tun.', '', false);
+  };
   const profile = (kind: AgentPreset['kind']) => device.saveAgent({ name: 'Synthetic', kind, command: process.execPath,
     args: kind === 'custom' ? [script, '{prompt}'] : [script], model: null, enabled: true });
-  const start = async (who: typeof f.editor, more: { kind?: AgentPreset['kind']; leaveOut?: StartPartChoice[]; cardId?: string; beforeClaim?: () => void; chat?: true; creations?: StartPictures; rework?: MemberRework } = {}) => {
-    const remote = f.client(who), agent = profile(more.kind ?? 'claude'), cardId = more.cardId ?? f.card.id;
+  const start = async (who: typeof f.editor, more: { kind?: AgentPreset['kind']; leaveOut?: StartPartChoice[]; cardId?: string; beforeClaim?: () => void;
+    onPreview?: (preview: StartPackagePreview) => void; acceptApart?: true;
+    afterClaim?: () => Promise<void>; confirmed?: true; chat?: true; creations?: StartPictures; rework?: MemberRework } = {}) => {
+    // Keep the real loopback transport. Record only the error category lost at the client boundary.
+    const failures: string[] = [];
+    const remote = f.client(who, async (url, init) => {
+      try { return await fetch(url, init); }
+      catch (error) {
+        const cause = error instanceof Error ? error.cause : undefined;
+        const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
+        failures.push([init?.method, error instanceof Error ? error.name : 'fetch', code].filter(Boolean).join(' '));
+        throw error;
+      }
+    });
+    const agent = profile(more.kind ?? 'claude'), cardId = more.cardId ?? f.card.id;
     const input = { workspaceId: f.scope.workspaceId, projectId: f.projectId, cardId, ...(more.leaveOut && { leaveOut: more.leaveOut }),
       expectedRevision: f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(cardId) as number };
     const preview = await previewMemberStart(device, remote, { ...input, expectedMemberId: who.member.id, agentId: agent.id }, async () => undefined, async () => checkoutPath, async () => more.chat === true);
+    if (preview) more.onPreview?.(preview);
     const said: ChatReport[] = [], missing: FoundNeed[] = [], watched: { runId: string; look: () => RunLook; over: boolean }[] = [];
     const send = vi.spyOn(remote, 'reportMemberRun'), claim = remote.claimMemberRun.bind(remote);
-    remote.claimMemberRun = (request) => { more.beforeClaim?.(); return claim(request); };
-    const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent, rework: more.rework, ...(more.chat && { chat: more.chat }), onReport: value => { said.push(value); }, ...(more.creations && { creations: more.creations, onMissing: (found: FoundNeed[]) => { missing.push(...found); } }), watch: (runId, look) => { watched.push({ runId, look, over: false }); const item = watched.at(-1)!; return () => { item.over = true; }; } });
+    const briefs = vi.spyOn(remote, 'cardBrief'), onStartPackage = vi.fn();
+    remote.claimMemberRun = async request => {
+      more.beforeClaim?.();
+      const reply = await claim(request);
+      await more.afterClaim?.();
+      briefs.mockClear();
+      return reply;
+    };
+    const result = await runTeamMemberWorker({ ...input, remote, onStartPackage,
+      ...(more.confirmed && { expectedMemberTask: more.acceptApart ? preview!.memberApartTask! : preview!.memberTask ?? 'not-authorized' }),
+      deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent, rework: more.rework,
+      ...(more.chat && { chat: more.chat }), onReport: value => { said.push(value); },
+      ...(more.creations && { creations: more.creations, onMissing: (found: FoundNeed[]) => { missing.push(...found); } }),
+      watch: (runId, look) => { watched.push({ runId, look, over: false }); const item = watched.at(-1)!; return () => { item.over = true; }; } })
+      .catch(error => {
+        if (failures.length) throw new Error('Worker loopback fetch failed (' + failures.join(', ') + ')', { cause: error });
+        throw error;
+      });
+    // Check dispatch and delivery before reading a possibly absent or stale file. Tests
+    // that change the evidence after the claim check the resulting state individually.
+    expect(failures, 'Worker loopback fetch failures').toEqual([]);
+    expect(result).toMatchObject({ reportConfirmed: true, ...(!more.afterClaim && { state: 'succeeded', exitCode: 0 }) });
+    const checkedReports = briefs.mock.calls.length;
     const task = (await remote.cardBrief({ ...input, expectedMemberId: who.member.id, withTask: true }))!.task!;
-    return { result, preview: preview!, text: readFileSync(received, 'utf8'), sent: send.mock.calls.at(-1)![0], left: task.previous, said, missing, watched };
+    return { result, checkedReports, onStartPackage, preview: preview!, text: readFileSync(received, 'utf8'), sent: send.mock.calls.at(-1)![0], left: task.previous, said, missing, watched };
   };
-  return { ...f, git, checkoutPath, answers, start };
+  return { ...f, git, checkoutPath, answers, start, commitStops, release };
 }
+
+it.each(['completed', 'reopened'] as const)('requires fresh consent when a previewed card is %s before reservation', async state => {
+  const f = await fixture(), id = f.card.id;
+  const onPreview = vi.fn(() => {
+    f.store.setCardCompleted({ id, completed: true });
+    if (state === 'reopened') f.store.setCardCompleted({ id, completed: false });
+  });
+  await expect(f.start(f.editor, { confirmed: true, onPreview })).rejects.toThrow('Prüfe die Vorschau erneut');
+  expect(onPreview).toHaveBeenCalledOnce();
+  expect(await f.client().memberRunForCard({ ...f.scope, cardId: id })).toBeNull();
+  const fresh = await f.start(f.editor, { confirmed: true });
+  expect(fresh.result.state).toBe('succeeded');
+  expect(fresh.text).toBe(fresh.preview.text);
+  expect(Boolean(f.store.card(id).completedAt)).toBe(state === 'completed');
+}, 30_000);
 
 it('asks the agent for a handoff and gives it to the next run on another device', async () => {
   const f = await fixture();
@@ -70,12 +129,79 @@ it('asks the agent for a handoff and gives it to the next run on another device'
   // Only the marked part leaves the device.
   expect(JSON.stringify(first.sent)).not.toContain('Fertig.');
 
-  const next = await f.start(f.admin);
+  const next = await f.start(f.admin, { confirmed: true });
+  expect(next.result.state).toBe('succeeded');
+  expect(next.checkedReports).toBe(1);
   expect(next.preview.parts.map((part) => part.id)).toEqual(['title', 'description', 'previous', 'report']);
   expect(next.text).toBe(next.preview.text);
   expect(next.text).toContain('Its changes are only in this folder if someone took them over.');
   expect(next.text).toContain('- New: Haltestellen stehen auf der Karte.');
   expect(next.text).toContain('- Files: stops.ts');
+}, 30_000);
+
+it.each(['deletion', 'correction', 'predecessor deletion'] as const)(
+  'requires a fresh decision after %s of shared words during dispatch', async change => {
+    const f = await fixture();
+    if (change === 'predecessor deletion') f.commitStops();
+    const first = await f.start(f.editor);
+    expect(first.left).toMatchObject({ notes: { new: 'Haltestellen stehen auf der Karte.' },
+      git: { committed: change === 'predecessor deletion', files: ['stops.ts'] } });
+    const target = change === 'predecessor deletion' ? f.create('Tarife') : f.card;
+    if (target.id !== f.card.id) {
+      changeCardWait(f.store, { cardId: target.id, prerequisiteCardId: f.card.id, waits: true });
+      await f.release(target.id, first.left!.git!.head);
+    }
+    const blocked = await f.start(f.admin, { cardId: target.id, ...(target.id === f.card.id && { confirmed: true as const }),
+      afterClaim: async () => {
+        if (change === 'correction') {
+          expect(changeMemberRunNotes(f.store.db, f.projectId, first.result.runId,
+            { new: 'Different route.', checked: '', use: '', open: '' })).toBe(true);
+        } else await f.client(f.editor).deleteMemberRunNotes({ ...f.scope, expectedMemberId: f.editor.member.id, runId: first.result.runId });
+      } });
+    expect(blocked.preview.text).toContain('Haltestellen stehen auf der Karte.');
+    expect(blocked.checkedReports).toBe(1);
+    expect(blocked.result).toMatchObject({ state: 'failed', changedPaths: [], exitCode: null,
+      startError: expect.stringContaining('Prüfe die Vorschau erneut') });
+    expect(blocked.onStartPackage).not.toHaveBeenCalled();
+    expect(blocked.text).toBe(first.text);
+    expect(JSON.stringify(blocked.sent)).not.toMatch(/Haltestellen|Different route/);
+    if (target.id === f.card.id) {
+      const fresh = await f.start(f.admin, { confirmed: true });
+      expect(fresh.result.state).toBe('succeeded');
+      expect(fresh.text).toBe(fresh.preview.text);
+      expect(fresh.text).not.toContain('Haltestellen stehen auf der Karte.');
+      if (change === 'correction') expect(fresh.text).toContain('Different route.');
+    }
+  }, 30_000);
+
+it('stops before starting when a predecessor without notes loses permission during dispatch', async () => {
+  const f = await fixture();
+  f.answers('Nichts zu tun.', '', false);
+  const first = await f.start(f.editor);
+  expect(first.sent).toMatchObject({ state: 'succeeded', changedPaths: [], handoff: { notes: null } });
+  const next = f.create('Tarife');
+  changeCardWait(f.store, { cardId: next.id, prerequisiteCardId: f.card.id, waits: true });
+  const blocked = await f.start(f.admin, { cardId: next.id, confirmed: true, afterClaim: async () => {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.projectId, f.editor.member.id, 'start_agent', false);
+    expect(await f.client().memberRunForCard({ ...f.scope, cardId: next.id }))
+      .toMatchObject({ state: 'dispatching', stopRequestedAt: null });
+  } });
+  expect(blocked.preview.parts).toContainEqual(expect.objectContaining({ id: 'predecessors', count: 1 }));
+  expect(blocked.checkedReports).toBe(1);
+  expect(blocked.result).toMatchObject({ state: 'failed', reportConfirmed: true, exitCode: null,
+    changedPaths: [], startError: expect.stringContaining('Prüfe die Vorschau erneut') });
+  expect(blocked.onStartPackage).not.toHaveBeenCalled();
+  expect(blocked.text).toBe(first.text);
+}, 30_000);
+
+it('does not recall a withdrawn report that was left out of the confirmed prompt', async () => {
+  const f = await fixture(), first = await f.start(f.editor);
+  const next = await f.start(f.admin, { confirmed: true, leaveOut: ['previous'],
+    afterClaim: () => f.client(f.editor).deleteMemberRunNotes({ ...f.scope, expectedMemberId: f.editor.member.id, runId: first.result.runId }) });
+  expect(next.checkedReports).toBe(0);
+  expect(next.result.state).toBe('succeeded');
+  expect(next.text).toBe(next.preview.text);
+  expect(next.text).not.toContain('Haltestellen stehen auf der Karte.');
 }, 30_000);
 
 it('hands the last words of an agent to the team chat only for a card from there', async () => {
@@ -141,8 +267,7 @@ it.each([true, false])('does not credit a chat reply for an unchanged line from 
 
 it('tells the next agent whether the commit of the earlier run is in its folder', async () => {
   const f = await fixture();
-  f.answers(report, `const run = (...args) => require('node:child_process').execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', ...args]);
-    run('add', 'stops.ts'); run('commit', '-qm', 'Haltestellen');`);
+  f.commitStops();
   const { left } = await f.start(f.editor);
   expect(left!.git).toMatchObject({ committed: true, dirty: false });
   const short = left!.git!.head.slice(0, 10);
@@ -155,36 +280,42 @@ it('tells the next agent whether the commit of the earlier run is in its folder'
 
 it('gives the agent of the next card the result, with the state of the code as this device knows it', async () => {
   const f = await fixture();
-  f.answers(report, `const run = (...args) => require('node:child_process').execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', ...args]);
-    run('add', 'stops.ts'); run('commit', '-qm', 'Haltestellen');`);
+  f.commitStops();
   const first = await f.start(f.editor), commit = first.left!.git!.head;
   const next = f.create('Tarife');
   changeCardWait(f.store, { cardId: next.id, prerequisiteCardId: f.card.id, waits: true });
   f.answers('Nichts zu tun.');
-  const without = await f.start(f.admin, { cardId: next.id });
-  expect(without.text).toBe(without.preview.text);
-  expect(without.preview.missingCode).toEqual([{ cardId: f.card.id, title: 'Route', reason: 'apart', accepted: false }]);
+  const checked = vi.fn<(preview: StartPackagePreview) => void>();
+  await expect(f.start(f.admin, { cardId: next.id, confirmed: true, onPreview: checked })).rejects.toThrow('Änderungen der Vorgänger');
+  expect(checked).toHaveBeenCalledOnce();
+  const without = checked.mock.calls[0]![0];
+  expect(without.memberTask).toBeUndefined();
+  expect(without.memberApartTask).toMatch(/^[a-f0-9]{64}$/);
+  expect(without.missingCode).toEqual([{ cardId: f.card.id, title: 'Route', reason: 'apart', accepted: false }]);
   expect(without.text).toContain(`- Route: finished ${new Date().toISOString().slice(0, 10)}, commit ${commit.slice(0, 10)}, not in this folder.\n  New: Haltestellen stehen auf der Karte.`);
+  expect(await f.client().memberRunForCard({ ...f.scope, cardId: next.id })).toBeNull();
 
-  // Somebody merged it with Git and released the card.
-  f.git('merge', '-q', '--no-edit', commit);
-  f.store.moveCard({ id: f.card.id, columnId: f.store.snapshot(f.projectId).columns.find((item) => item.name === 'Done')!.id });
-  const revision = f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(f.card.id) as number;
-  await f.client().releaseTeamCards({ ...f.scope, cardId: f.card.id, expectedRevision: revision, cardIds: [next.id], released: true });
+  const missing = await f.start(f.admin, { cardId: next.id, confirmed: true, acceptApart: true });
+  expect(missing.text).toContain('not in this folder.');
+  expect(missing.result.state).toBe('succeeded');
+  await f.release(next.id, commit);
   const merged = await f.start(f.admin, { cardId: next.id });
   expect(merged.text).toBe(merged.preview.text);
   expect(merged.preview.missingCode).toEqual([]);
   expect(merged.text).toContain(`commit ${commit.slice(0, 10)}, included in this folder.`);
   const skipped = await f.start(f.admin, { cardId: next.id, leaveOut: ['predecessors'] });
+  expect(skipped.checkedReports).toBe(0);
   expect(skipped.text).not.toContain('Haltestellen');
-}, 30_000);
+}, 60_000);
 
 it('starts with what the earlier card says at the claim, not at the reservation', async () => {
   const f = await fixture();
-  await f.start(f.editor);
+  f.commitStops();
+  const first = await f.start(f.editor);
   const next = f.create('Tarife');
   changeCardWait(f.store, { cardId: next.id, prerequisiteCardId: f.card.id, waits: true });
-  const id = f.store.db.prepare('SELECT id FROM team_member_runs WHERE card_id = ?').pluck().get(f.card.id) as string;
+  await f.release(next.id, first.left!.git!.head);
+  const id = first.result.runId;
   const { result, text } = await f.start(f.admin, { cardId: next.id, beforeClaim: () => {
     expect(changeMemberRunNotes(f.store.db, f.projectId, id, { new: 'Korrigiert.', use: '', checked: '', open: '' })).toBe(true);
   } });

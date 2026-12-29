@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { canLeaveFeedback } from '../trial-feedback-leave';
 import type { ProjectSnapshot, Workflow } from '../../shared/types';
 import { MAX_ROUND_STARTS, type WorkflowRoundPreview } from '../../shared/workflow-round';
 import { languageLocale, type LanguagePreference } from '../language';
@@ -84,6 +85,7 @@ function Round({ snapshot, flows, language, profileLabels, mutate, onSelect }: P
 
   async function apply() {
     if (busy || (!active && preview && (preview.waiting || waits(preview)))) return;
+    if (!active && preview && count && !canLeaveFeedback()) return;
     setBusy(true);
     try {
       if (active) await mutate(() => window.studio.workflowRound({ action: 'stop', projectId, runId, activationId: status.id }));

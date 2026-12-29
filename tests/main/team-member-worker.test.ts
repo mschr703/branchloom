@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import * as checkout from '../../src/main/worktree-space';
 import { COMMANDS_NOTE, MEMBER_COMMANDS_NOTE } from '../../src/main/claude-commands';
 import { localMemberWorktreePath } from '../../src/main/team-member-device';
 import { prepareEmptyTeamCheckout } from '../../src/main/team-agent-checkout';
@@ -17,6 +18,8 @@ import type { TeamMemberRun } from '../../src/main/team-workspace';
 import type { TeamCardTask } from '../../src/shared/team-card-task';
 import type { TeamCoordinationGroup, TeamRunCoordinationTarget } from '../../src/shared/team-coordination';
 import { interruptedWork, runLocalMemberProcess, runTeamMemberWorker, type TeamMemberRunRemote } from '../../src/main/team-member-worker';
+import { previewMemberStart } from '../../src/main/team-start-preview';
+import { commit as commitFiles, git as repoGit, put } from './finished-card';
 import { MemberRunNotes } from '../../src/main/team-member-run-notes';
 import { TeamRemoteAccessDeniedError } from '../../src/main/team-remote-client';
 import { TeamMemberReportOutboxStore } from '../../src/main/team-member-report-outbox';
@@ -371,6 +374,413 @@ const keepPrompt = (root: string) => {
   writeFileSync(join(root, 'synthetic-agent.cjs'), `require('node:fs').writeFileSync(${JSON.stringify(received)}, process.argv[2]);`);
   return () => readFileSync(received, 'utf8');
 };
+
+async function teamPreview(kind: 'shared' | 'repository' | 'legacy' = 'shared', tracked: boolean | ((cwd: string) => void) = false, missing?: 'git' | 'paths') {
+  const f = fixture(), prompt = keepPrompt(f.root), device = new StudioStore(join(f.root, 'device.sqlite'));
+  ends.push(() => device.close());
+  if (tracked) {
+    put(f.input.checkoutPath, 'src/source.txt', 'confirmed');
+    put(f.input.checkoutPath, 'docs/other.txt', 'excluded');
+    if (typeof tracked === 'function') tracked(f.input.checkoutPath);
+    commitFiles(f.input.checkoutPath, 'Tracked files');
+    f.run.baseCommit = repoGit(f.input.checkoutPath, 'rev-parse', 'HEAD');
+  }
+  const agent = device.saveAgent({ ...f.input.agent, id: undefined });
+  const { workspaceId, projectId, cardId, expectedRevision, checkoutPath } = f.input;
+  const { actorId: memberId, baseCommit: head, cardBrief: description } = f.run;
+  const prior = { cardId: randomUUID(), title: 'Fare table', done: 'run' as const, at: f.run.updatedAt,
+    changed: false, corrected: false, notes: null, git: { head, committed: true, dirty: false, files: ['fares.json'], fileCount: 1 },
+    code: { commit: head, reason: 'unknown' as const } };
+  const task = { ...cardTask, predecessors: [missing ? { ...prior, code: { commit: null, reason: 'apart' as const },
+    git: missing === 'git' ? { ...prior.git, committed: false, dirty: true } : null } : prior] };
+  f.run.task = task;
+  f.run.cardBrief += '\n\n' + task.design;
+  const repository = kind === 'repository' ? { id: '47', revision: 3, fullName: 'example/source', commit: head, visibility: 'private' as const,
+    rules: '', privatePaths: [], defaultBranch: 'main', ownerType: 'User' as const } : undefined;
+  const actor = { memberId, fingerprint: 'synthetic-session' };
+  const brief = { workspaceId, projectId, cardId, memberId, revision: expectedRevision, description,
+    task: { ...task, title: f.run.cardTitle } as TeamCardTask & { title: string }, ...(kind !== 'legacy' && { base: repository ? 'a'.repeat(40) : head }) };
+  const previous = missing === 'paths' ? { ...f.run, id: randomUUID(), cardId: prior.cardId, cardTitle: prior.title,
+    state: 'succeeded' as const, exitCode: 0, changedPaths: ['unshared-path.json'] } : null;
+  const predecessor = vi.fn(async () => previous);
+  const own = vi.fn<NonNullable<TeamMemberRunRemote['memberRunForCard']>>(async () => ({ ...f.run, state: 'dispatching' as const }));
+  const remote = { ...f.remote, cardBrief: async () => brief,
+    memberRunForCard: (...args: Parameters<typeof own>) => args[0].cardId === cardId ? own(...args) : predecessor() };
+  const workflowStep = missing === 'paths' ? { cardId, cardRevision: expectedRevision, planId: randomUUID(), planRevision: 1,
+    step: 1, stepRevision: 1, role: 'review' as const, instruction: 'Check the fare table.' } : undefined;
+  const refresh = () => previewMemberStart(device, {
+    ...remote, runKnowledge: async () => { throw Error('No knowledge requested'); }
+  }, { workspaceId, projectId, cardId, expectedRevision, expectedMemberId: memberId, agentId: agent.id, workflowStep },
+  async () => repository, async () => checkoutPath);
+  const preview = await refresh();
+  expect(preview?.memberTask).toMatch(/^(?:legacy:)?[0-9a-f]{64}$/);
+  expect(preview!.missingCode).toEqual(missing && !repository
+    ? [{ cardId: prior.cardId, title: prior.title, reason: 'apart', accepted: false }] : []);
+  return { ...f, prior, prompt, predecessor, brief, own, actor, refresh, preview: preview!,
+    worker: { ...f.input, agent, remote, repository, workflowStep, checkoutSession: { ...actor, assertCurrent: async () => {} }, expectedMemberTask: preview!.memberTask } };
+}
+
+it.each(['shared', 'repository', 'legacy'] as const)('starts the previewed task once with its own %s base contract', async kind => {
+  const { worker, calls, prompt, preview, predecessor, own, actor } = await teamPreview(kind);
+  const sent = (['reserveMemberRun', 'claimMemberRun', 'reportMemberRun'] as const).map(method => vi.spyOn(worker.remote, method));
+  const result = await runTeamMemberWorker(worker);
+  expect(result.state).toBe('succeeded');
+  expect(calls.filter(action => action === 'claim')).toHaveLength(1);
+  expect(prompt()).toBe(preview.text);
+  expect(own).toHaveBeenCalledExactlyOnceWith({ workspaceId: worker.workspaceId, projectId: worker.projectId, cardId: worker.cardId }, actor);
+  if (kind === 'repository') expect(predecessor).not.toHaveBeenCalled();
+  else expect(prompt()).toContain('included in this folder');
+  for (const spy of sent) expect(JSON.stringify(spy.mock.calls)).not.toContain(preview.memberTask!);
+}, 30_000);
+
+it.each(['git', 'paths'] as const)('shows a finished predecessor still on the same base (%s) and stops before reserving', async evidence => {
+  const { worker, preview, calls, root } = await teamPreview('shared', false, evidence);
+  expect(preview.memberCodeBlocked).toBe(true);
+  expect(preview.text).toContain('Fare table');
+  if (evidence === 'paths') expect(preview.text).toContain('Current shared workflow step 1 (review)');
+  expect(JSON.stringify(preview)).not.toContain('unshared-path.json');
+  await expect(runTeamMemberWorker(worker)).rejects.toThrow('Änderungen der Vorgänger');
+  expect(calls).toEqual([]);
+  expect(existsSync(join(root, 'received.txt'))).toBe(false);
+}, 30_000);
+
+it('does not replace a prior run if the report for the preview is no longer available', async () => {
+  const { worker, predecessor, calls, refresh } = await teamPreview('shared', false, 'paths');
+  predecessor.mockResolvedValueOnce(null);
+  await expect(refresh()).rejects.toThrow('Bericht eines Vorgängers');
+  predecessor.mockRejectedValueOnce(Error('offline'));
+  await expect(runTeamMemberWorker(worker)).rejects.toThrow('Bericht eines Vorgängers');
+  expect(calls).toEqual([]);
+}, 30_000);
+
+it.each([true, false])('distinguishes hidden code from visibly empty changes without a preview, hidden=%s', async hidden => {
+  const { worker, predecessor, root, calls, refresh } = await teamPreview('shared', false, 'paths');
+  const previous = (await predecessor())!;
+  const report = { ...previous, changedPaths: [], ...(hidden && { codeHidden: true as const }) };
+  predecessor.mockResolvedValue(report);
+  if (hidden) await expect(refresh()).rejects.toThrow('Lesezugriff');
+  else expect((await refresh())?.memberCodeBlocked).toBeUndefined();
+  const launch = runTeamMemberWorker({ ...worker, workflowStep: undefined, expectedMemberTask: undefined });
+  if (hidden) {
+    await expect(launch).rejects.toThrow('Lesezugriff');
+    expect(calls).toEqual(['reserve', 'cancel']);
+  } else {
+    expect((await launch).state).toBe('succeeded');
+    expect(calls.filter(action => action === 'claim')).toHaveLength(1);
+  }
+  expect(existsSync(join(root, 'received.txt'))).toBe(!hidden);
+}, 30_000);
+
+it('stops after the claim if the visible empty result cannot be rechecked', async () => {
+  const { worker, predecessor, calls, root } = await teamPreview('shared', false, 'paths');
+  predecessor.mockResolvedValueOnce({ ...(await predecessor())!, changedPaths: [] }).mockResolvedValueOnce(null);
+  const result = await runTeamMemberWorker({ ...worker, workflowStep: undefined, expectedMemberTask: undefined });
+  expect(result).toMatchObject({ state: 'failed', changedPaths: [], startError: expect.stringContaining('Bericht eines Vorgängers') });
+  expect(calls).toEqual(['reserve', 'claim', 'failed']);
+  expect(existsSync(join(root, 'received.txt'))).toBe(false);
+}, 30_000);
+
+it('does not waive missing input for a read-only review without a preview', async () => {
+  const { worker, run, calls, root } = await teamPreview('shared', false, 'paths');
+  run.readOnly = true;
+  const agent = { ...worker.agent, kind: 'claude' as const, args: [join(root, 'synthetic-agent.cjs')] };
+  await expect(runTeamMemberWorker({ ...worker, agent, workflowStep: undefined, expectedMemberTask: undefined, readOnly: true, leaveOut: ['predecessors'] }))
+    .rejects.toThrow('Änderungen der Vorgänger');
+  expect(calls).toEqual(['reserve', 'cancel']);
+  expect(existsSync(join(root, 'received.txt'))).toBe(false);
+}, 30_000);
+
+it('does not launch if the claim first reveals an unmerged result', async () => {
+  const { worker, prior, calls, root } = await teamPreview();
+  const claim = worker.remote.claimMemberRun;
+  worker.remote.claimMemberRun = async target => {
+    const reply = await claim(target);
+    const task = { ...reply.run.task!, predecessors: [{ ...prior, git: { ...prior.git, committed: false, dirty: true },
+      code: { commit: null, reason: 'apart' as const } }] };
+    return { ...reply, run: { ...reply.run, task } };
+  };
+  const onStartPackage = vi.fn();
+  expect(await runTeamMemberWorker({ ...worker, onStartPackage })).toMatchObject({
+    state: 'failed', reportConfirmed: true, exitCode: null, changedPaths: [], startError: expect.stringContaining('Änderungen der Vorgänger')
+  });
+  expect(calls).toEqual(['reserve', 'claim', 'failed']);
+  expect(onStartPackage).not.toHaveBeenCalled();
+  expect(existsSync(join(root, 'received.txt'))).toBe(false);
+}, 30_000);
+
+it('keeps an explicitly separate repository independent of changes to the shared base', async () => {
+  const { worker, preview, predecessor } = await teamPreview('repository', false, 'git');
+  expect(preview.memberCodeBlocked).toBeUndefined();
+  expect((await runTeamMemberWorker(worker)).state).toBe('succeeded');
+  expect(predecessor).not.toHaveBeenCalled();
+}, 30_000);
+
+it.each(['matching', 'wrong object', 'pointer only', 'edited during claim'] as const)(
+  'checks the actual LFS bytes on a fresh checkout (%s)', async change => {
+    const path = 'train body.mesh', bytes = 'local train', other = 'other train';
+    const { worker, root, calls, prompt, preview } = await teamPreview('shared', cwd => {
+      // A local pointer and expansion only. No dependency on an installed LFS executable or server.
+      for (const driver of ['process', 'clean', 'smudge']) repoGit(cwd, 'config', 'filter.lfs.' + driver, '');
+      repoGit(cwd, 'config', 'filter.lfs.required', 'false');
+      put(cwd, '.gitattributes', '*.mesh filter=lfs -text\n');
+      put(cwd, path, 'version https://git-lfs.github.com/spec/v1\noid sha256:' +
+        createHash('sha256').update(bytes).digest('hex') + '\nsize ' + bytes.length + '\n');
+    });
+    const create = checkout.createCheckout;
+    const expand = vi.spyOn(checkout, 'createCheckout').mockImplementationOnce(input => {
+      const result = create(input);
+      if (change !== 'pointer only') put(input.path, path, change === 'wrong object' ? other : bytes);
+      return result;
+    });
+    const claim = worker.remote.claimMemberRun;
+    worker.remote.claimMemberRun = async target => {
+      const reply = await claim(target);
+      if (change === 'edited during claim') {
+        const cwd = localMemberWorktreePath(worker.worktreeBase, worker.projectId, reply.run.id)!;
+        put(cwd, path, other);
+      }
+      return reply;
+    };
+    const pending = runTeamMemberWorker(worker).finally(() => expand.mockRestore());
+    if (change === 'pointer only') {
+      await expect(pending).rejects.toThrow('Für „train body.mesh“ liegt nur der Git-LFS-Verweis vor.');
+      expect(calls).not.toContain('claim');
+      expect(existsSync(join(root, 'received.txt'))).toBe(false);
+      return;
+    }
+    const result = await pending;
+    if (change === 'matching') {
+      expect(result.state).toBe('succeeded');
+      expect(prompt()).toBe(preview.text);
+      expect(readFileSync(join(result.worktreePath, path), 'utf8')).toBe(bytes);
+    } else {
+      expect(result).toMatchObject({ state: 'failed', changedPaths: [], exitCode: null, reportConfirmed: true });
+      expect(calls).toEqual(['reserve', 'claim', 'failed']);
+      expect(existsSync(join(root, 'received.txt'))).toBe(false);
+    }
+  }, 60_000);
+
+it('accepts a clean sparse checkout with genuinely excluded files', async () => {
+  const { worker, prompt, preview } = await teamPreview('shared', true);
+  const result = await runTeamMemberWorker({ ...worker, checkoutChoice: () => ({ selected: ['src'], running: 0 }) });
+  expect(result.state).toBe('succeeded');
+  expect(repoGit(result.worktreePath, 'config', '--bool', 'core.sparseCheckout')).toBe('true');
+  expect(repoGit(result.worktreePath, 'ls-files', '-v', 'docs/other.txt')).toBe('S docs/other.txt');
+  expect(existsSync(join(result.worktreePath, 'docs/other.txt'))).toBe(false);
+  expect(readFileSync(join(result.worktreePath, 'src/source.txt'), 'utf8')).toBe('confirmed');
+  expect(prompt()).toBe(preview.text);
+}, 30_000);
+
+it('does not silently widen a partial selection to unpack an earlier run', async () => {
+  const { root, run, calls, worker } = await teamPreview('shared', true);
+  const from = { folder: worker.checkoutPath, base: run.baseCommit, ownBase: false };
+  await expect(runTeamMemberWorker({ ...worker, rework: { points: [], runId: randomUUID(), from },
+    checkoutChoice: () => ({ selected: ['src'], running: 0 }) })).rejects.toThrow('Git-Auswahl');
+  expect(calls).toEqual([]);
+  expect(existsSync(join(root, 'received.txt'))).toBe(false);
+}, 30_000);
+
+it.each(['partial', 'complete', 'hidden', 'withdrawn at claim', 'restricted at claim'] as const)(
+  'checks both accepted contributions against the selected paths (%s)', async mode => {
+    const { worker, run, brief, prior, root, calls, refresh } = await teamPreview('shared',
+      cwd => put(cwd, 'unrelated/private.txt', 'outside the selection'));
+    const cards = ['A', 'B'].map(title => ({ ...prior, cardId: randomUUID(), title, git: null,
+      code: { commit: run.baseCommit, reason: null } }));
+    brief.task.predecessors = cards;
+    run.task = { ...run.task!, predecessors: cards };
+    const baseCommit = repoGit(worker.checkoutPath, 'rev-parse', 'HEAD^');
+    const reports = cards.map(({ cardId, at }, index) => ({ ...run, id: randomUUID(), cardId, updatedAt: at, baseCommit,
+      state: 'succeeded' as const, exitCode: 0,
+      changedPaths: [index === 0 ? 'src/source.txt' : 'docs/other.txt'] }));
+    const remote: TeamMemberRunRemote = { ...worker.remote, memberRunForCard: async (target, session) => {
+      const report = reports.find(item => item.cardId === target.cardId);
+      if (!report) return worker.remote.memberRunForCard(target, session);
+      if (report === reports[1] && (mode === 'hidden' || mode === 'withdrawn at claim' && calls.includes('claim')))
+        return { ...report, changedPaths: [], codeHidden: true };
+      return report;
+    } };
+    const selected = mode === 'partial' ? ['src'] : mode === 'restricted at claim' ? [] : ['src', 'docs'];
+    const launch = runTeamMemberWorker({ ...worker, remote, expectedMemberTask: (await refresh())!.memberTask,
+      checkoutChoice: () => ({ selected: mode === 'restricted at claim' && calls.includes('claim') ? ['src'] : selected, running: 0 }) });
+    if (mode === 'complete') {
+      const result = await launch;
+      expect(result.state).toBe('succeeded');
+      expect(readFileSync(join(result.worktreePath, 'src/source.txt'), 'utf8')).toBe('confirmed');
+      expect(readFileSync(join(result.worktreePath, 'docs/other.txt'), 'utf8')).toBe('excluded');
+      expect(existsSync(join(result.worktreePath, 'unrelated/private.txt'))).toBe(false);
+      return;
+    }
+    if (mode === 'withdrawn at claim' || mode === 'restricted at claim') {
+      expect(await launch).toMatchObject({ state: 'failed', changedPaths: [], exitCode: null,
+        startError: expect.stringContaining(mode === 'withdrawn at claim' ? 'Git-Auswahl' : 'Prüfe die Vorschau') });
+      expect(calls).toEqual(['reserve', 'claim', 'failed']);
+    } else {
+      await expect(launch).rejects.toThrow('Git-Auswahl');
+      expect(calls).toEqual([]);
+    }
+    expect(existsSync(join(root, 'received.txt'))).toBe(false);
+  }, 30_000);
+
+it.each(['description', 'predecessor', 'commit', 'base', 'program', 'rules', 'style', 'profile'] as const)(
+  'protects the last successful run by checking the %s before reserving again', async change => {
+    const { worker, run, calls, prior, brief } = await teamPreview();
+    if (change === 'description') brief.description = 'Use public data.';
+    if (change === 'predecessor') prior.cardId = randomUUID();
+    // Same ten characters shown in the text, same local Git finding, but different full evidence from the team.
+    if (change === 'commit') prior.code.commit = prior.code.commit.slice(0, -1) + (prior.code.commit.endsWith('0') ? '1' : '0');
+    if (change === 'base') brief.base = 'b'.repeat(40);
+    if (change === 'program') worker.agent = { ...worker.agent, args: ['--no-warnings', ...worker.agent.args] };
+    if (change === 'rules') brief.task.rules = { entries: ['Use the revised style.'], total: 1 };
+    if (change === 'style') brief.task.style = 'A different style.';
+    const currentProgram = () => ({ agent: change === 'profile' ? { ...worker.agent, id: randomUUID() } : worker.agent, commands: false });
+    await expect(runTeamMemberWorker({ ...worker, currentProgram })).rejects.toThrow('Prüfe die Vorschau erneut');
+    expect(calls).toEqual([]);
+    expect(localMemberWorktreePath(worker.worktreeBase, worker.projectId, run.id)).toBeNull();
+  }, 30_000);
+
+it('avoids reservation when the client cannot check its own dispatch', async () => {
+  const { worker, calls } = await teamPreview();
+  await expect(runTeamMemberWorker({ ...worker, remote: { ...worker.remote, memberRunForCard: undefined } }))
+    .rejects.toThrow('Prüfe die Vorschau erneut');
+  expect(calls).toEqual([]);
+}, 30_000);
+
+it('also compares the actual reservation when the task changes after the last read', async () => {
+  const { worker, run, calls } = await teamPreview();
+  run.cardBrief = run.cardBrief.replace('sample', 'public');
+  await expect(runTeamMemberWorker(worker)).rejects.toThrow('Prüfe die Vorschau erneut');
+  expect(calls).toEqual(['reserve', 'cancel']);
+}, 30_000);
+
+it.each(['predecessor', 'git', 'description', 'base', 'worktree', 'dirty', '--assume-unchanged', '--skip-worktree', 'program'] as const)('reports a failed run without launching when the %s changed after reservation', async change => {
+  const hidden = change === '--assume-unchanged' || change === '--skip-worktree';
+  const { worker, prior, calls, root } = await teamPreview('shared', hidden);
+  let current = worker.agent;
+  const claim = worker.remote.claimMemberRun;
+  worker.remote.claimMemberRun = async target => {
+    const reply = await claim(target);
+    const run = { ...reply.run };
+    if (change === 'description') run.cardBrief = run.cardBrief.replace('sample', 'public');
+    if (change === 'predecessor') run.task = { ...run.task!, predecessors: [{ ...prior, cardId: randomUUID() }] };
+    if (change === 'git') run.task = { ...run.task!, predecessors: [{ ...prior, git: { ...prior.git, dirty: true } }] };
+    if (change === 'base') run.baseCommit = 'c'.repeat(40);
+    if (change === 'dirty') {
+      const cwd = localMemberWorktreePath(worker.worktreeBase, worker.projectId, run.id)!;
+      writeFileSync(join(cwd, 'unrelated.txt'), 'foreign edit');
+    }
+    if (hidden) {
+      const cwd = localMemberWorktreePath(worker.worktreeBase, worker.projectId, run.id)!;
+      repoGit(cwd, 'update-index', change, '--', 'src/source.txt');
+      writeFileSync(join(cwd, 'src/source.txt'), 'foreign edit');
+      expect(repoGit(cwd, 'status', '--porcelain')).toBe('');
+    }
+    if (change === 'worktree') {
+      const cwd = localMemberWorktreePath(worker.worktreeBase, worker.projectId, run.id)!;
+      expect(cwd).toBeTruthy();
+      const moved = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+        'commit', '-q', '--allow-empty', '-m', 'Moved during claim'], { cwd, windowsHide: true });
+      expect(moved.status).toBe(0);
+    }
+    if (change === 'program') current = { ...current, args: ['--no-warnings', ...current.args] };
+    return { ...reply, run };
+  };
+  const onStartPackage = vi.fn();
+  expect(await runTeamMemberWorker({ ...worker, currentProgram: () => ({ agent: current, commands: false }), onStartPackage })).toMatchObject({
+    state: 'failed', reportConfirmed: true, exitCode: null, changedPaths: [], startError: expect.stringContaining('Prüfe die Vorschau erneut')
+  });
+  expect(calls).toEqual(['reserve', 'claim', 'failed']);
+  expect(onStartPackage).not.toHaveBeenCalled();
+  expect(existsSync(join(root, 'received.txt'))).toBe(false);
+}, 30_000);
+
+it.each(['card', 'evidence', 'base'] as const)('rejects a changed predecessor %s after the claim even without shared words', async change => {
+  const { worker, brief, prior, root, calls } = await teamPreview();
+  const claim = worker.remote.claimMemberRun;
+  worker.remote.claimMemberRun = async target => {
+    const reply = await claim(target);
+    if (change === 'card') brief.task.predecessors = [{ ...prior, cardId: randomUUID() }];
+    if (change === 'evidence') brief.task.predecessors = [{ ...prior, git: { ...prior.git, dirty: true } }];
+    if (change === 'base') brief.base = 'b'.repeat(40);
+    return reply;
+  };
+  expect(await runTeamMemberWorker(worker)).toMatchObject({
+    state: 'failed', exitCode: null, changedPaths: [], startError: expect.stringContaining('Prüfe die Vorschau erneut')
+  });
+  expect(calls).toEqual(['reserve', 'claim', 'failed']);
+  expect(existsSync(join(root, 'received.txt'))).toBe(false);
+}, 30_000);
+
+it('rechecks the local Git finding against the actual claim even on starts without a preview', async () => {
+  const { worker, prior, prompt, predecessor } = await teamPreview();
+  const claim = worker.remote.claimMemberRun;
+  worker.remote.claimMemberRun = async target => {
+    const reply = await claim(target);
+    const task = { ...reply.run.task!, predecessors: [{ ...prior, git: { ...prior.git, dirty: true } }] };
+    return { ...reply, run: { ...reply.run, task } };
+  };
+  predecessor.mockClear();
+  expect((await runTeamMemberWorker({ ...worker, expectedMemberTask: undefined })).state).toBe('succeeded');
+  expect(predecessor).toHaveBeenCalledTimes(2);
+  expect(prompt()).toContain('Git could not tell whether it is here');
+  expect(prompt()).not.toContain('included in this folder');
+}, 30_000);
+
+it('does not use a local Git match to override access denied while rereading a claimed predecessor', async () => {
+  const { worker, predecessor, calls, root } = await teamPreview();
+  predecessor.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockRejectedValueOnce(new TeamRemoteAccessDeniedError(403));
+  const result = await runTeamMemberWorker(worker);
+  expect(result).toMatchObject({ state: 'failed', exitCode: null, startError: expect.stringContaining('Teamzugriff') });
+  expect(calls).toEqual(['reserve', 'claim', 'failed']);
+  expect(existsSync(join(root, 'received.txt'))).toBe(false);
+}, 30_000);
+
+it.each(['missing', 'offline', 'wrong run', 'other device', 'other member', 'already running', 'stopped', 'code hidden'] as const)(
+  'refuses a claim when the final status of this device is %s', async change => {
+    const { worker, own, calls, root, run } = await teamPreview();
+    if (change === 'missing') own.mockResolvedValueOnce(null);
+    else if (change === 'offline') own.mockRejectedValueOnce(Error('No response'));
+    else own.mockResolvedValueOnce({ ...run, state: change === 'already running' ? 'running' : 'dispatching',
+      ...(change === 'code hidden' && { codeHidden: true as const }),
+      ...(change === 'wrong run' && { id: randomUUID() }), ...(change === 'other device' && { deviceId: randomUUID() }),
+      ...(change === 'other member' && { actorId: randomUUID() }), ...(change === 'stopped' && { stopRequestedAt: run.updatedAt }) });
+    expect(await runTeamMemberWorker(worker)).toMatchObject({ state: 'failed', changedPaths: [], startError: expect.stringContaining('Agent nicht gestartet') });
+    expect(calls).toEqual(['reserve', 'claim', 'failed']);
+    expect(existsSync(join(root, 'received.txt'))).toBe(false);
+  }, 30_000);
+
+it('checks the program again if the profile changed during the last dispatch read', async () => {
+  const { worker, own, run, calls, root } = await teamPreview();
+  let current = worker.agent;
+  own.mockImplementationOnce(async () => {
+    current = { ...current, args: ['--no-warnings', ...current.args] };
+    return { ...run, state: 'dispatching' as const };
+  });
+  const onStartPackage = vi.fn();
+  const result = await runTeamMemberWorker({ ...worker, currentProgram: () => ({ agent: current, commands: false }), onStartPackage });
+  expect(result).toMatchObject({ state: 'failed', exitCode: null, changedPaths: [], startError: expect.stringContaining('Prüfe die Vorschau erneut') });
+  expect(calls).toEqual(['reserve', 'claim', 'failed']);
+  expect(onStartPackage).not.toHaveBeenCalled();
+  expect(existsSync(join(root, 'received.txt'))).toBe(false);
+}, 30_000);
+
+it('does not start or publish under a new login during the final dispatch check', async () => {
+  const { worker, own, calls, root } = await teamPreview();
+  worker.checkoutSession.assertCurrent = async () => {
+    if (own.mock.calls.length) throw new TeamRemoteAccessDeniedError(403);
+  };
+  expect(await runTeamMemberWorker(worker)).toMatchObject({ state: 'failed', changedPaths: [], reportConfirmed: false,
+    startError: expect.stringContaining('Teamzugriff') });
+  expect(calls).toEqual(['reserve', 'claim']);
+  expect(existsSync(join(root, 'received.txt'))).toBe(false);
+}, 30_000);
+
+it('settles an already dispatched run when the workflow digest changes at claim', async () => {
+  const { worker, calls } = await teamPreview();
+  const claim = worker.remote.claimMemberRun;
+  worker.remote.claimMemberRun = async target => ({ ...await claim(target), stepDigest: 'a'.repeat(64) });
+  expect(await runTeamMemberWorker(worker)).toMatchObject({ state: 'failed', exitCode: null, startError: expect.stringContaining('workflow step changed') });
+  expect(calls).toEqual(['reserve', 'claim', 'failed']);
+}, 30_000);
 
 it('hands the whole task of the card to the agent, each part once, and says afterwards what went along', async () => {
   const f = fixture(), prompt = keepPrompt(f.root), onStartPackage = vi.fn();

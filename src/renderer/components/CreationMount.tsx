@@ -9,6 +9,7 @@ const messages = {
   'occupied': 'Platz belegt oder Bodenplatte nicht verankert. Wähle eine freie, feste Platte.',
   'live-present': 'Modell in diesem Studio-Fenster geprüft. Team-Synchronisierung noch offen. Prüfe vor dem Rückgängigmachen den letzten Schritt in Studio.',
   'live-unknown': 'Übergabe unklar. In Studio prüfen. Es wird nichts erneut eingefügt.',
+  'bind-unknown': 'Das Teamspiel ist möglicherweise schon verbunden. Prüfe das Ziel erneut. Dieser Schritt fügt kein Modell ein.',
   'live-target': 'Ziel nicht bestätigt. Öffne in Studio genau ein Teamspiel direkt über Roblox im Bearbeitungsmodus. Prüfe die Teamverbindung.',
   outside: 'Das Modell ragt aus dem Bereich. Wähle eine größere Fläche oder passe die Höhe an.',
   protected: 'Das Modell berührt einen geschützten Bereich. Bitte die Position ändern.',
@@ -20,7 +21,7 @@ const messages = {
   'moved': 'Die Auswahl hat sich geändert. Position erneut prüfen.',
   'uncertain': 'Keine Bestätigung von Studio. Erst prüfen, ob das Modell schon da ist.',
   'edited': 'Das Modell ist bereits verändert oder mehrfach vorhanden. Nichts ersetzt.',
-  'present': 'Modell in der Kopie geprüft. Prüfe vor dem Rückgängigmachen den letzten Schritt in Studio.',
+  'present': 'Modell im Studio-Fenster geprüft. Speichere die Entwicklungskopie lokal, um die Änderungen zu behalten. Prüfe vor dem Rückgängigmachen den letzten Schritt in Studio.',
   'absent': 'In der Kopie wurde kein passendes Modell gefunden.',
 } as const;
 
@@ -50,7 +51,12 @@ export function CreationMount({ call, busy }: { call: CreationStudioCall; busy: 
       last.current = next.status === 'preview' ? { ...call, action: 'cancel', token: next.token } : null;
       if (next.status === 'preview') setToken(next.token);
       setResult(next);
-    } catch { if (ticket === epoch.current) setResult({ status: online ? input.action === 'confirm' ? 'live-unknown' : 'live-target' : input.action === 'inspect' ? 'unavailable' : 'uncertain' }); }
+    } catch {
+      if (ticket === epoch.current) {
+        if (input.action === 'bind') setResult({ status: 'bind-unknown' });
+        else setResult({ status: online ? input.action === 'confirm' ? 'live-unknown' : 'live-target' : input.action === 'inspect' ? 'unavailable' : 'uncertain' });
+      }
+    }
     finally { if (ticket === epoch.current) setPending(false); }
   };
   if (!open) return <button type="button" className="text-button" disabled={busy} onClick={() => setOpen(true)}>{t(call.team ? 'In Studio platzieren' : 'In Kopie platzieren')}</button>;
@@ -65,6 +71,11 @@ export function CreationMount({ call, busy }: { call: CreationStudioCall; busy: 
       catch { info = { status: 'uncertain' }; }
       if (ticket !== epoch.current) return;
       setPending(false);
+      // A completed binding and a cancellation can cross on the way back from the main process.
+      if (info.status === 'bind-unknown' || pending && result?.status === 'preview' && result.live?.bind) {
+        setResult({ status: 'bind-unknown' });
+        return;
+      }
       if (info.status === 'uncertain' || info.status === 'live-unknown') { setResult(info); return; }
     }
     setResult(undefined); setToken(''); setOpen(false); setOnline(false); setApprove(false); setLimited(false);

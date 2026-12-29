@@ -147,7 +147,7 @@ const cases: Case[] = [
   { name: 'dates of a team', message: 'This project calendar has reached its current 500-event limit.', own: null, call: 'teamCalendarEvents',
     view: () => <TeamCalendarView workspaceId="team" projectId="project" currentMemberId="mia" canManage={false} members={[]} cards={[]} onOpenCard={() => {}} /> },
   { name: 'column of a team card', message: 'Team action is not permitted.', own: null, call: 'moveTeamCard', enter: ['select', 'done'], press: 'button',
-    view: () => <TeamCardColumnControl {...teamCard} card={{ id: 'card', columnId: 'todo', revision: 1 }} columns={[{ id: 'todo', name: 'Offen' }, { id: 'done', name: 'Fertig' }]} canStartAgent={false} /> },
+    view: () => <TeamCardColumnControl expectedMemberId="member" {...teamCard} card={{ id: 'card', columnId: 'todo', revision: 1 }} columns={[{ id: 'todo', name: 'Offen' }, { id: 'done', name: 'Fertig' }]} canStartAgent={false} /> },
   { name: 'title of a team card', message: 'Team action is not permitted.', own: null, call: 'setTeamCardTitle', enter: ['input', 'Tomaten gießen'], press: 'button',
     view: () => <TeamCardTitleControl {...teamCard} card={{ id: 'card', title: 'Tomaten', revision: 1 }} /> },
   { name: 'plan of a team card', message: 'Team action is not permitted.', own: null, call: 'setTeamCardPlanning', enter: ['input', 'Beete'], press: 'button',

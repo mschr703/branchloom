@@ -46,7 +46,7 @@ async function fixture() {
   const read = async () => (await guest.board(scope)).cards.find(item => item.id === card.id)!;
   const fix = async (agent: TeamAgentSetting | null) => guest.setCardAgent({ ...scope, expectedMemberId: member.memberId, cardId: card.id,
     expectedRevision: (await read()).revision, mutationId: randomUUID(), agent });
-  const move = async (columnId: string) => guest.moveCard({ ...scope, cardId: card.id, columnId, expectedRevision: (await read()).revision, mutationId: randomUUID() });
+  const move = async (columnId: string) => guest.moveCard({ ...scope, expectedMemberId: member.memberId, cardId: card.id, columnId, expectedRevision: (await read()).revision, mutationId: randomUUID() });
   const seen = () => cardAgentChoice(store.db, card.id)?.team?.at ?? null;
   return { store, host, project, first, auto, card, agent, own, columnAgent, before, started, read, fix, move, seen,
     choose: (choice: { agentId: string; model: string | null; effort: 'low' | 'high' | null } | null, seenAt = seen()) =>

@@ -1,3 +1,4 @@
+import { gitPathOptions, requireCompleteGitPaths } from './git-long-paths';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, readlinkSync } from 'node:fs';
@@ -61,12 +62,13 @@ export function installReviewComments(db: Database.Database): void {
 
 function git(cwd: string, args: string[], maxBuffer = 32_000, input?: string, env: NodeJS.ProcessEnv = {}): string {
   // The parser expects a space in front of empty unchanged lines, which a user may have switched off.
-  const result = spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'diff.suppressBlankEmpty=false', ...args], {
+  const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'diff.suppressBlankEmpty=false', ...args], {
     cwd, encoding: 'utf8', timeout: 10_000, maxBuffer, windowsHide: true, shell: false, input,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...env },
   });
   if (result.error && (result.error as NodeJS.ErrnoException).code === 'ENOBUFS') throw new DiffTooLarge(TOO_LARGE);
   if (result.error || result.status !== 0) throw new Error(`Git-Diff konnte nicht gelesen werden: ${String(result.stderr || result.error?.message || 'Git-Fehler').trim().slice(0, 300)}`);
+  requireCompleteGitPaths(args, result.stderr);
   return result.stdout;
 }
 

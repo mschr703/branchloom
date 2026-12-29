@@ -82,7 +82,12 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
     const panel = document.getElementById(talk.getAttribute('aria-controls') || '');
     if (!panel || !panel.hidden || talk.getAttribute('aria-expanded') !== 'false')
       throw new Error('The discussion toggle does not describe the initial state.');
-    for (const expanded of [true, false, true]) {
+    talk.focus();
+    // Planning with the team manager stands first. The free conversation opens on request.
+    (await wait(() => document.querySelector('.ideas-conversation .brainstorm-toggle[aria-expanded="false"]'), 'free conversation')).click();
+    await wait(() => talk.getAttribute('aria-expanded') === 'true' && !panel.hidden &&
+      panel.querySelector('.ideas-ask textarea')?.getClientRects().length, 'free discussion is ready');
+    for (const expanded of [false, true]) {
       talk.focus();
       talk.click();
       await wait(() => talk.getAttribute('aria-expanded') === String(expanded) &&

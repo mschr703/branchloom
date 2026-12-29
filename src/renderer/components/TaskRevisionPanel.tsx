@@ -36,26 +36,46 @@ export function TaskCleanupPreview({ preview }: { preview: TaskRevisionCleanupPr
   </section>;
 }
 
-export function TaskRevisionPanel({ card, session, inputMode, mutate }: { card: Card; session: Session | null; inputMode: SessionInputMode; mutate: Mutate }) {
+type RevisionProps = { card: Card; session: Session | null; inputMode: SessionInputMode; mutate: Mutate };
+type Scope = Pick<Card, 'title' | 'description'>;
+
+export function TaskRevisionPanel(props: RevisionProps) {
+  return <RevisionEditor key={props.card.id} {...props} />;
+}
+
+function RevisionEditor({ card, session, inputMode, mutate }: RevisionProps) {
   const t = useCardText();
   const language = useUiLanguage();
   const [open, setOpen] = useState(false);
   const [history, setHistory] = useState<TaskRevisionHistory | null>(null);
   const [cleanup, setCleanup] = useState<TaskRevisionCleanupPreview | null>(null);
-  const [title, setTitle] = useState(card.title);
-  const [description, setDescription] = useState(card.description);
-  const [reason, setReason] = useState('');
+  const [draft, setDraft] = useState<(Scope & { reason: string; base: Scope; revision: number })>();
   const [busy, setBusy] = useState(false);
   const [cleanupBusy, setCleanupBusy] = useState(false);
   const [error, setError] = useState('');
   const generation = useRef(0);
   const titleRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    generation.current += 1;
-    setOpen(false); setHistory(null); setCleanup(null); setTitle(card.title); setDescription(card.description);
-    setReason(''); setError(''); setBusy(false); setCleanupBusy(false);
-  }, [card.id]);
+  // A feedback receipt can arrive before the board refresh. Do not combine the
+  // revision number from the history with an older copy of the card text.
+  const current = history?.revisions[0];
+  const latest = history && current?.committedContentRevision === history.contentRevision ? current : undefined;
+  const waiting = !!latest && (latest.toTitle !== card.title || latest.toDescription !== card.description);
+  const stale = !!draft && (draft.revision !== history?.contentRevision ||
+    draft.base.title !== card.title || draft.base.description !== card.description);
+  const readOnly = !history || waiting || stale;
+  const { title, description, reason } = draft ?? {
+    title: latest?.toTitle ?? card.title, description: latest?.toDescription ?? card.description, reason: '',
+  };
+  const canConfirm = !!draft && !readOnly && !busy && !cleanupBusy && !card.archivedAt && !!reason.trim() &&
+    (title.trim() !== card.title || description !== card.description);
+
+  function edit(field: 'title' | 'description' | 'reason', value: string) {
+    if (!history || readOnly || busy || card.archivedAt) return;
+    const next = { ...(draft ?? { title, description, reason, base: { title, description }, revision: history.contentRevision }),
+      [field]: value };
+    setDraft(next.title === next.base.title && next.description === next.base.description && !next.reason ? undefined : next);
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -69,15 +89,15 @@ export function TaskRevisionPanel({ card, session, inputMode, mutate }: { card: 
     void window.studio.taskRevisionHistory({ projectId: card.projectId, cardId: card.id })
       .then((value) => { if (request === generation.current) setHistory(value); })
       .catch((error) => { if (request === generation.current) setError(t.message(error)); });
-  }, [open, card.id, card.projectId, card.updatedAt, session?.id, session?.state]);
+  }, [open, card.id, card.projectId, card.updatedAt, card.title, card.description, session?.id, session?.state]);
 
   async function confirm(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!history || busy || cleanupBusy || card.archivedAt) return;
+    if (!draft || !canConfirm) return;
     setBusy(true); setError('');
     const result = await mutate(() => window.studio.confirmTaskRevision({ projectId: card.projectId, cardId: card.id,
-      expectedContentRevision: history.contentRevision, title, description, reason }));
-    if (result) { setHistory(result); setCleanup(null); setReason(''); }
+      expectedContentRevision: draft.revision, title, description, reason }));
+    if (result) { setHistory(result); setCleanup(null); setDraft(undefined); }
     else {
       setError(t('Die neue Revision wurde nicht bestätigt. Prüfe den aktuellen Kartenstand und lade den Entwurf neu.'));
       try { setHistory(await window.studio.taskRevisionHistory({ projectId: card.projectId, cardId: card.id })); }
@@ -111,7 +131,6 @@ export function TaskRevisionPanel({ card, session, inputMode, mutate }: { card: 
     setBusy(false);
   }
 
-  const current = history?.revisions[0];
   const canSubmit = Boolean(inputMode === 'interactive' && current && current.delivery === 'prepared' && current.committedContentRevision === history?.contentRevision
     && current.sourceSessionId && current.sourceSessionId === session?.id && session?.state === 'running');
 
@@ -126,11 +145,13 @@ export function TaskRevisionPanel({ card, session, inputMode, mutate }: { card: 
           : t('Direkte Eingabe für diesen Lauf ist nicht belegt. Die Revision wird beim nächsten geeigneten Agentenstart als Kontext angeboten.'),
       t('Laufende Team-Worker lassen sich hier nicht live umsteuern.')].join(' ')}</p> : null}
       <form className="stacked-form" onSubmit={(event) => void confirm(event)}>
-        <label>{t('Neuer Titel')}<input ref={titleRef} value={title} maxLength={160} required disabled={busy || Boolean(card.archivedAt)} onChange={(event) => setTitle(event.target.value)} /></label>
-        <label>{t('Neuer Umfang')}<textarea value={description} maxLength={6000} rows={4} disabled={busy || Boolean(card.archivedAt)} onChange={(event) => setDescription(event.target.value)} /></label>
-        <label>{t('Warum ändert sich der Auftrag?')}<textarea value={reason} maxLength={1000} rows={2} required disabled={busy || Boolean(card.archivedAt)} onChange={(event) => setReason(event.target.value)} /></label>
-        <div className="task-revisions-actions"><button className="secondary-button small" type="submit" disabled={!history || busy || cleanupBusy || Boolean(card.archivedAt) || !reason.trim() || title.trim() === card.title && description === card.description}>{t('Neue Revision bestätigen')}</button>
-          <button className="text-button" type="button" disabled={busy} onClick={() => { setTitle(card.title); setDescription(card.description); setReason(''); setError(''); }}>{t('Entwurf zurücksetzen')}</button></div>
+        {stale ? <p className="inline-error" role="alert">{t('Die Karte hat sich geändert. Kopiere deine Eingaben, bevor du den Entwurf zurücksetzt.')}</p>
+          : waiting ? <p className="inline-note" role="status">{t('Warte auf den aktuellen Kartentext.')}</p> : null}
+        <label>{t('Neuer Titel')}<input ref={titleRef} value={title} maxLength={160} required readOnly={readOnly} disabled={busy || Boolean(card.archivedAt)} onChange={(event) => edit('title', event.target.value)} /></label>
+        <label>{t('Neuer Umfang')}<textarea value={description} maxLength={6000} rows={4} readOnly={readOnly} disabled={busy || Boolean(card.archivedAt)} onChange={(event) => edit('description', event.target.value)} /></label>
+        <label>{t('Warum ändert sich der Auftrag?')}<textarea value={reason} maxLength={1000} rows={2} required readOnly={readOnly} disabled={busy || Boolean(card.archivedAt)} onChange={(event) => edit('reason', event.target.value)} /></label>
+        <div className="task-revisions-actions"><button className="secondary-button small" type="submit" disabled={!canConfirm}>{t('Neue Revision bestätigen')}</button>
+          <button className="text-button" type="button" disabled={busy} onClick={() => { setDraft(undefined); setError(''); }}>{t('Entwurf zurücksetzen')}</button></div>
       </form>
       {error ? <p className="inline-error" role="alert">{error}</p> : null}
       {history?.revisions.map((item) => <article className="task-revision" key={item.id}>

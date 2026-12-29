@@ -250,6 +250,13 @@ it('supports explicit owner-only promotion, but the partner must already have th
   setCardRunDependencies(f.serverStore, { cardId, prerequisiteCardIds: [f.shop.run.cardId, f.inventory.run.cardId] });
   const gate = () => teamRunGate(f.serverStore, projectId, cardId, true);
   expect(gate().canStart).toBe(true);
+  // Legacy client with no local predecessor preflight. The two verified files are
+  // separate until the owner actually promotes the test commit.
+  const deviceId = f.guest.device.deviceId();
+  const expectedRevision = f.serverStore.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(cardId) as number;
+  const reserve = () => remote.reserveMemberRun({ ...f.project, cardId, deviceId, expectedRevision, mutationId: randomUUID() });
+  await expect(reserve()).rejects.toThrow('Team data changed.');
+  expect(await remote.memberRunForCard({ ...f.project, cardId })).toBeNull();
   await f.owner.local.promoteReviewBase(await f.preview());
   expect(gate().canStart).toBe(true);
   expect(gate().dependencies.map(d => d.runId).sort()).toEqual([f.shop.run.id, f.inventory.run.id].sort());
@@ -268,6 +275,9 @@ it('supports explicit owner-only promotion, but the partner must already have th
   expect(git(f.selected()!, 'remote')).toBe('');
   await expect(f.setup().useLocalReviewBase({ ...f.local, expectedRevision: 3 })).rejects.toThrow();
   await expect(f.setup().useLocalReviewBase({ ...f.local, memberId: f.ownerId })).rejects.toThrow();
+  const { run } = await reserve();
+  expect(run.baseCommit).toBe(f.result.commit);
+  await remote.cancelMemberRun({ ...f.project, deviceId, runId: run.id });
   await f.owner.remote.saveTeamAgentBase({ ...f.project, kind: 'commit', expectedRevision: 2, commit: f.result.commit });
   expect(gate().dependencies.map(d => d.detail)).toEqual([TEAM_RUN_WAITING.base, TEAM_RUN_WAITING.base]);
   expect(f.serverStore.db.prepare('SELECT COUNT(*) FROM team_review_base_sources').pluck().get()).toBe(2);
@@ -414,6 +424,10 @@ it('carries only the ordered A and B through to C and D, preserving transitive c
   const d = create('D', [c]);
   expect(gate(c).canStart).toBe(true);
   expect(gate(d).canStart).toBe(false);
+  // This pair shared the files explicitly without a manager file check.
+  await expect(owner.remote.reserveMemberRun({ ...project, deviceId: owner.device.deviceId(), cardId: c,
+    mutationId: randomUUID(), expectedRevision: 1 })).rejects.toThrow('Team data changed.');
+  expect(await owner.remote.memberRunForCard({ ...project, cardId: c })).toBeNull();
   await f.stage();
   await owner.local.promoteReviewBase(await f.preview());
   expect(gate(unrelatedChild).dependencies[0]?.detail).toBe(TEAM_RUN_WAITING.base);
@@ -423,6 +437,15 @@ it('carries only the ordered A and B through to C and D, preserving transitive c
   expect(edges.pluck().all(runC.id).sort()).toEqual([a.id, b.id].sort());
   expect(hasSupersededInput(serverStore.db, runC.id)).toBe(false);
   expect(gate(d).canStart).toBe(true);
+  // C reported result.json after the promotion. The A+B receipt cannot cover this new file.
+  const bound = create('Workflow successor', [c]);
+  const flow = serverStore.createWorkflow({ projectId, name: 'Local route', cardIds: [bound],
+    steps: [{ id: randomUUID(), columnId, agentId: null, requireApproval: false }] });
+  serverStore.setWorkflowState(flow.id, 'done');
+  await expect(owner.remote.reserveMemberRun({ ...project, deviceId: owner.device.deviceId(), cardId: bound,
+    mutationId: randomUUID(), expectedRevision: 1 })).rejects.toThrow('Team data changed.');
+  expect(await owner.remote.memberRunForCard({ ...project, cardId: bound })).toBeNull();
+  // An unbound direct run remains possible. Its success proves the order of the links only.
   const runD = await finish(d);
   expect(hasSupersededInput(serverStore.db, runD.id)).toBe(false);
   expect(serverStore.db.prepare('SELECT run_id FROM team_review_base_sources').pluck().all().sort()).toEqual([a.id, b.id].sort());

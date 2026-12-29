@@ -43,12 +43,17 @@ export function onlyWaitingForSlot(flow: Workflow) {
 
 export function workflowPauseDescription(workflow: Workflow, language: LanguagePreference = 'de'): string {
   const t = workflowLabels(language);
+  if (workflow.waitingForExit) return t('stepProcessLive');
   if (workflow.limitWait) return limitDescription(language, workflow.limitWait);
   if (workflow.stepCards && workflow.startError?.message.startsWith('Karte „')) {
     if (changedSinceCardWait(workflow)) return t('stepCheckAgain');
     const message = firstCardWait(workflow.startError.message);
     return shownFailure(language, message);
   }
+  const reason = workflow.startError?.message;
+  if (reason?.startsWith('Agent executable or supported Node shim not found:')) return t('missingProgram');
+  if (reason && (reason.startsWith('Das Programm für „') || reason.startsWith('Das Profil „')) && reason.includes('unter „Agenten“'))
+    return shownFailure(language, reason);
   if (workflow.startError && /Team-(?:Absprache|Memory)/i.test(workflow.startError.message))
     return shownFailure(language, workflow.startError.message) + t('checkMemory');
   if (workflow.startError && (workflow.pauseReason === 'review' || workflow.pauseReason === 'manual'))

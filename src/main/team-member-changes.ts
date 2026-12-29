@@ -1,10 +1,12 @@
+import { gitPathOptions, requireCompleteGitPaths } from './git-long-paths';
 import { spawnSync } from 'node:child_process';
 
 const HASH = /^[0-9a-f]{40,64}$/i;
 
 function git(cwd: string, args: string[]): string {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 30_000,
+  const result = spawnSync('git', [...gitPathOptions, ...args], { cwd, encoding: 'utf8', timeout: 30_000,
     maxBuffer: 256 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  requireCompleteGitPaths(args, result.stderr);
   if (result.error || result.status !== 0) throw new Error('Could not inspect local member changes.');
   return result.stdout;
 }

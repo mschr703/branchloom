@@ -23,7 +23,7 @@ export async function finishAdoptedCard(remote: Remote, scope: AdoptionScope, ca
     const target = adoptedColumn(columns.map((column, position) => ({ ...column, position, autoStart: column.startsAgent })), card.columnId);
     if (!target || target.startsAgent) return null;
     const from = card.columnId;
-    if (target.id !== from) await remote.moveCard({ workspaceId: scope.workspaceId, projectId: scope.projectId, cardId, columnId: target.id,
+    if (target.id !== from) await remote.moveCard({ workspaceId: scope.workspaceId, projectId: scope.projectId, expectedMemberId: scope.expectedMemberId, cardId, columnId: target.id,
       expectedRevision: card.revision, mutationId: randomUUID(), expectedAutoStart: false });
     else if (!card.completedAt && !finishedColumnName(target.name)) return null;
     moved?.(from, target.id);
@@ -43,7 +43,7 @@ export async function reopenCard(remote: Remote, scope: AdoptionScope, cardId: s
     const target = way && way.from !== way.to ? columns.find(column => column.id === way.from)
       : finishedColumnName(columns[here]!.name) ? columns.slice(0, here).filter(column => !column.startsAgent && !isTodoColumn(column) && !finishedColumnName(column.name)).at(-1) : undefined;
     if (!target || target.startsAgent) return null;
-    await remote.moveCard({ workspaceId: scope.workspaceId, projectId: scope.projectId, cardId, columnId: target.id, expectedRevision: card.revision, mutationId: randomUUID(), expectedAutoStart: false });
+    await remote.moveCard({ workspaceId: scope.workspaceId, projectId: scope.projectId, expectedMemberId: scope.expectedMemberId, cardId, columnId: target.id, expectedRevision: card.revision, mutationId: randomUUID(), expectedAutoStart: false });
     return target.name;
   } catch { return null; }
 }

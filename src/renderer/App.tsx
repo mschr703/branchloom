@@ -124,6 +124,7 @@ import { queueTakesFrom } from '../shared/queue-route';
 import { ShortcutKeys } from './components/ShortcutKeys';
 import { ViewBoundary } from './components/ViewBoundary';
 import { CanReload, useWindowReload, withoutDiscarding } from './window-reload';
+import { canCloseResults, canLeaveFeedback, focusOpenRoundEditor } from './trial-feedback-leave';
 import { Dictation } from './components/Dictation';
 import './signals.css';
 
@@ -189,10 +190,10 @@ export function App() {
       workflows: forView('workflows'), chat: forView('chat'),
     };
   }, []);
-  const canLeaveCurrentView = useCallback(() => {
+  const canLeaveCurrentView = useCallback((keepFeedback = false) => {
     if (currentView.current === 'team' && pendingTeamEntry.current) return false;
     if (currentView.current !== 'chat' && guards.current.chat && !guards.current.chat()) return false;
-    return guards.current[currentView.current]?.() ?? true;
+    return (guards.current[currentView.current]?.() ?? true) && (keepFeedback || canLeaveFeedback());
   }, []);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -207,15 +208,16 @@ export function App() {
   const [resultChat, setResultChat] = useState(false);
   const [chatDockOpen, setChatDockOpen] = useState(false);
   const chatWindow = useChatPlacement(chatDockOpen);
-  const setView = useCallback((destination: View): boolean => {
+  const setView = useCallback((destination: View, replace = false): boolean => {
     // All chat launchers keep the current page and its drafts mounted.
     if (destination === 'chat') {
-      if (currentView.current === 'team' && !canLeaveCurrentView()) return false;
+      if (currentView.current === 'team' && !canLeaveCurrentView(true)) return false;
       setChatDockOpen(true);
       return true;
     }
-    if (destination !== currentView.current && !canLeaveCurrentView()) return false;
-    if (destination === currentView.current && guards.current.chat && !guards.current.chat()) return false;
+    if (replace || destination !== currentView.current) {
+      if (!canLeaveCurrentView()) return false;
+    } else if ((guards.current.chat && !guards.current.chat()) || !canCloseResults()) return false;
     setResultsFor(null);
     if (destination !== 'agents') setLibraryTarget(undefined);
     currentView.current = destination;
@@ -560,7 +562,7 @@ export function App() {
 
   function showTeamWorkflow(planId: string, reader: string) {
     if (!remoteBoard || accessLost || reader !== remoteMemberId ||
-      (currentView.current === 'workflows' && !canLeaveCurrentView()) || !setView('workflows')) return false;
+      !setView('workflows', true)) return false;
     setTeamWorkflowFocus(previous => ({ workspaceId: remoteBoard.workspaceId, projectId: remoteBoard.projectId,
       memberId: reader, planId, token: (previous?.token ?? 0) + 1 }));
     return true;
@@ -741,10 +743,10 @@ export function App() {
     requestAnimationFrame(() => (previous?.isConnected ? previous : searchButtonRef.current)?.focus());
   }
 
-  function navigateToEntity(kind: SearchKind, id: string): boolean {
+  function navigateToEntity(kind: SearchKind, id: string, fromWorkflowId?: string): boolean {
     if (!setView(viewForSearchKind(kind))) return false;
     setTeamReviewFocus(null);
-    setNavigationTarget((old) => ({ kind, id, token: (old?.token ?? 0) + 1 }));
+    setNavigationTarget((old) => ({ kind, id, token: (old?.token ?? 0) + 1, fromWorkflowId }));
     return true;
   }
 
@@ -754,17 +756,19 @@ export function App() {
   }
 
   function navigateToQaReport(cardId: string, reportId: string, intent?: 'design' | 'disclosure') {
-    if (!setView('board')) return;
+    if (!setView('board')) return false;
     setNavigationTarget((old) => ({ kind: 'card', id: cardId, token: (old?.token ?? 0) + 1,
       ...(intent === 'design' ? { designReviewId: reportId }
         : intent === 'disclosure' ? { disclosureReviewId: reportId } : { qaReportId: reportId }) }));
+    return true;
   }
 
   function openCardTarget(cardId: string, worktree?: 'basis' | 'integration' | 'adopt', draft?: string, fromWorkflowId?: string) {
     if (!snapshot || (snapshot.team && worktree !== 'adopt') || activeProjectId.current !== snapshot.project.id ||
-      !snapshot.cards.some(card => card.id === cardId && !card.archivedAt) || !setView('board')) return;
+      !snapshot.cards.some(card => card.id === cardId && !card.archivedAt) || !setView('board')) return false;
     setTeamReviewFocus(null);
     setNavigationTarget(old => ({ kind: 'card', id: cardId, token: (old?.token ?? 0) + 1, worktree, draft, fromWorkflowId }));
+    return true;
   }
 
   function navigateToQaSetup(cardId: string) {
@@ -847,15 +851,18 @@ export function App() {
     if (saved) navigateToEntity('note', saved.id);
   }
 
-  async function openSessionFromMemory(sessionId: string) {
+  async function openSessionFromMemory(sessionId: string, fromWorkflowId?: string) {
     if (!snapshot) return;
     try {
       setError('');
       const found = await window.studio.sessionForProject({ projectId: snapshot.project.id, sessionId });
-      if (activeProjectId.current !== snapshot.project.id || found.projectId !== snapshot.project.id) return false;
+      if (activeProjectId.current !== snapshot.project.id || found.projectId !== snapshot.project.id || found.id !== sessionId ||
+        (fromWorkflowId && currentView.current !== 'workflows')) return false;
+      // A lookup can fetch an older run outside the recent history window.
+      // Keep newer sessions first for card status and review links.
       setSnapshot((old) => old && old.project.id === found.projectId && !old.sessions.some((item) => item.id === found.id)
-        ? { ...old, sessions: [found, ...old.sessions] } : old);
-      return navigateToEntity('session', sessionId);
+        ? { ...old, sessions: [...old.sessions, found].sort((a, b) => b.startedAt.localeCompare(a.startedAt)) } : old);
+      return navigateToEntity('session', sessionId, fromWorkflowId);
     } catch {
       if (activeProjectId.current === snapshot.project.id) setError(text.missingSession);
       return false;
@@ -1108,6 +1115,22 @@ export function App() {
   const localChatReady = !!(localSnapshot && !localSnapshot.team && localLink && !localLink.error && !localLink.workspaceId);
   const feedScope = feed.pulse?.team;
   const reader = remoteMemberId ?? feedScope?.expectedMemberId;
+  // A citation can cover its own conversation on a small screen. Only an explicit
+  // close of that card may bring it back. A fresh launcher click still opens unread work.
+  const citedCard = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    citedCard.current = null;
+  }, [selectedProject, selectedWorkspace, reader, connection?.memberId, accessLost]);
+  useLayoutEffect(() => {
+    if (view !== 'board' || resultPage || chatVisible || chatScope !== 'team' || creatingProject)
+      citedCard.current = null;
+  }, [view, resultPage, chatVisible, chatScope, creatingProject]);
+  const visitTeamSource = useCallback((id: string | null, closed = false) => {
+    const returning = closed && id !== null && citedCard.current === id;
+    if (closed || id !== citedCard.current) citedCard.current = null;
+    if (returning) setChatDockOpen(true);
+    return returning;
+  }, []);
   const workTeam = selectedWorkspace && selectedProject && reader && !accessLost && !feed.unavailable &&
     feedScope?.workspaceId === selectedWorkspace && feedScope.projectId === selectedProject && feedScope.expectedMemberId === reader
     ? { workspaceId: selectedWorkspace, projectId: selectedProject, expectedMemberId: reader } : undefined;
@@ -1153,13 +1176,13 @@ export function App() {
   }
   function showFeed() {
     if (chatScope !== 'agents' && guards.current.chat && !guards.current.chat()) return false;
-    if (!chatDockOpen && !setView('chat')) return false;
+    if (!canCloseResults() || (!chatDockOpen && !setView('chat'))) return false;
     setResultsFor(null);
     setWorkTarget(undefined); setChatScope('agents');
     return true;
   }
   function openResults(start?: ResultStart) {
-    if (!pageKey || accessLost || resultPage) return;
+    if (!pageKey || accessLost || resultPage || focusOpenRoundEditor()) return;
     const active = document.activeElement;
     focusBeforeResults.current = active instanceof HTMLButtonElement ? active : null;
     setResultStart(start); setResultsFor(pageKey);
@@ -1214,8 +1237,9 @@ export function App() {
     setChatCard(null);
     setChatScope('private');
   }
-  function goFromResults(next: () => boolean | void) {
-    if (next() !== false) { setResultsFor(null); setChatDockOpen(false); }
+  function goFromResults(next: () => boolean) {
+    // setView closes results only after every leave guard accepts the navigation.
+    if (next()) setChatDockOpen(false);
   }
   /** Something else fills the page or already speaks for the manager. */
   const covered = chatDockOpen || view === 'chat' || resultPage || creatingProject || searchOpen || !!identity.target || view === 'browser';
@@ -1234,6 +1258,7 @@ export function App() {
     goFromResults(() => {
       if (!localSnapshot || !setView('decisions')) return false;
       setFeedQuestion({ projectId: localSnapshot.project.id, id });
+      return true;
     });
   }
   const showWorkItem = localChatReady || workTeam ? (item: AgentFeedItem, intent: 'why' | 'revise') => {
@@ -1340,7 +1365,7 @@ export function App() {
       ? teamProofFocus.cardId : undefined;
     return {
       ...common,
-      board: () => <RemoteTeamBoardView {...target} language={language} prompts={quickPrompts(true)} onStarterPack={showStarter} teamReviewFocus={teamReviewFocus} teamPresence={teammates}
+      board: () => <RemoteTeamBoardView {...target} onSourceCard={visitTeamSource} language={language} prompts={quickPrompts(true)} onStarterPack={showStarter} teamReviewFocus={teamReviewFocus} teamPresence={teammates}
         onRefused={teamProjects.refresh} onOpenHistory={openCardHistory}
         firstPlan={firstPlan} onOpenAgents={openAgents} onOpenProjectSettings={() => openSettings('agents')}
         registerLeaveGuard={register.board}
@@ -1383,7 +1408,7 @@ export function App() {
         openTeamDiscussion({ workspaceId: selectedWorkspace, projectId: snapshot.project.id, memberId, topicCardId: cardId, runId })} />;
     return {
       ...common,
-      board: () => <BoardView onReturnToWorkflow={id => navigateToEntity('workflow', id)} firstPlan={firstPlan} onOpenAgents={() => setView('agents')} onOpenProjectSettings={() => openSettings('rights')} prompts={quickPrompts(true)} onStarterPack={showStarter} onTeamCardChanged={refresh} teamReviewFocus={teamReviewFocus} key={snapshot.project.id} snapshot={snapshot} mutate={mutate} openCard={navigationTarget?.kind === 'card' ? navigationTarget : null} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onNavigate={setView} onOpenQueue={navigateToQueue} onOpenIdea={(id) => { setIdeaOpenId(id); setView('ideas'); }} onOpenWhiteboard={(nodeId) => { setWhiteboardOpenNodeId(nodeId); setView('whiteboard'); }} onOpenDesignOverview={() => { setDesignCardId(null); setView('design'); }} onOpenDesign={(cardId) => { setDesignCardId(cardId); setView('design'); }} onOpenBrowser={() => setView('browser')} onOpenQaReport={navigateToQaReport} language={language} resumeTaskDraft={taskDraftReturn?.projectId === snapshot.project.id ? taskDraftReturn.draft : null} onResumeTaskDraftConsumed={() => setTaskDraftReturn(null)} onTaskDraftOpenAgents={(draft) => { setTaskDraftReturn({ projectId: snapshot.project.id, draft }); setView('agents'); }}
+      board: () => <BoardView onSourceCard={visitTeamSource} onReturnToWorkflow={id => navigateToEntity('workflow', id)} firstPlan={firstPlan} onOpenAgents={() => setView('agents')} onOpenProjectSettings={() => openSettings('rights')} prompts={quickPrompts(true)} onStarterPack={showStarter} onTeamCardChanged={refresh} teamReviewFocus={teamReviewFocus} key={snapshot.project.id} snapshot={snapshot} mutate={mutate} openCard={navigationTarget?.kind === 'card' ? navigationTarget : null} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onNavigate={setView} onOpenQueue={navigateToQueue} onOpenIdea={(id) => { setIdeaOpenId(id); setView('ideas'); }} onOpenWhiteboard={(nodeId) => { setWhiteboardOpenNodeId(nodeId); setView('whiteboard'); }} onOpenDesignOverview={() => { setDesignCardId(null); setView('design'); }} onOpenDesign={(cardId) => { setDesignCardId(cardId); setView('design'); }} onOpenBrowser={() => setView('browser')} onOpenQaReport={navigateToQaReport} language={language} resumeTaskDraft={taskDraftReturn?.projectId === snapshot.project.id ? taskDraftReturn.draft : null} onResumeTaskDraftConsumed={() => setTaskDraftReturn(null)} onTaskDraftOpenAgents={(draft) => { setTaskDraftReturn({ projectId: snapshot.project.id, draft }); setView('agents'); }}
         teamPresence={navigationPresence?.projectId === projectId && navigationPresence.workspaceId === selectedWorkspace ? navigationPresence.members : []}
         onOpenTeamCard={selectedWorkspace ? (id) => openCardChat(id, 'team') : undefined}
         onOpenHistory={openCardHistory}
@@ -1400,6 +1425,7 @@ export function App() {
       changelog: () => <ChangelogView key={snapshot.project.id} projectId={snapshot.project.id} cardTitles={snapshot.cards} cardId={historyCardId}
         onOpenCard={(id) => navigateToEntity('card', id)} onOpenQaReport={navigateToQaReport} onOpenSession={(id) => void openSessionFromMemory(id)} />,
       workflows: () => <WorkflowView snapshot={snapshot} mutate={mutate} onOpenWorktree={openCardTarget} onShowProject={accessLost ? undefined : showProject}
+        onOpenStepSession={(id, workflowId) => void openSessionFromMemory(id, workflowId)}
         onOpenStepCard={(id, workflowId, target) => openCardTarget(id, target, undefined, workflowId)} onQuestion={openFeedQuestion} registerLeaveGuard={register.workflows} openWorkflow={navigationTarget?.kind === 'workflow' ? navigationTarget : null} openPlan={openPlan} queueCommand={queueCommand?.projectId === snapshot.project.id ? queueCommand : null} onQueueCommandHandled={() => setQueueCommand(null)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenSession={(id) => void openSessionFromMemory(id)} language={language} />,
       decisions: () => <DecisionInbox mutate={mutate} onOpenNote={(id) => navigateToEntity('note', id)} onOpenRules={navigateToQueue} focusQuestion={feedQuestion?.projectId === snapshot.project.id ? feedQuestion.id : undefined} onFocusConsumed={() => setFeedQuestion(undefined)} teamReviews={selectedWorkspace && collaboration('reviews')} snapshot={snapshot} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onOpenQueue={() => setView('board')} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenDiffComment={navigateToDiffComment} onOpenQaReport={navigateToQaReport} onOpenPlan={(id) => { if (setView('workflows')) setOpenPlan((old) => ({ id, token: (old?.token ?? 0) + 1 })); }} onAcknowledgeSession={(id) => void acknowledgeInterruptedSession(id)} onRetryQueueCard={(input) => mutate(() => window.studio.retryQueueCard(input))} onOpenGlobalItem={openGlobalItem} onOpenTeamPlanRequest={async (target) => { if (await openTeamTarget(target, 'decisions')) setTeamFocusRequest(target); }} />,
       whiteboard: () => <WhiteboardView snapshot={snapshot} mutate={mutate} openNodeId={whiteboardOpenNodeId} sketch={sketchHandoff.sketch} onSketchClosed={sketchHandoff.close} onOpenCard={(id) => navigateToEntity('card', id)} onOpenIdea={(id) => { if (setView('ideas')) setIdeaOpenId(id); }} onOpenAgents={() => setView('agents')} registerLeaveGuard={register.whiteboard} />,
@@ -1506,7 +1532,7 @@ export function App() {
     {projectDetailsOpen && projectProfile && <ProjectDialog key={projectScopeKey(projectProfile)} scope={projectProfile}
       name={remoteBoard?.projectName ?? currentProjectName ?? ''} editable={canChangeProfile} close={() => setProjectDetailsOpen(false)} />}
     {deviceRunsOpen && <DeviceRunsDialog language={language} onClose={() => setDeviceRunsOpen(false)}
-      onOpen={target => { setDeviceRunsOpen(false); if (openGlobalItem(target)) setResultsFor(null); }} />}
+      onOpen={target => { setDeviceRunsOpen(false); openGlobalItem(target); }} />}
     <main className="main-area">
       <header className={projectId || remoteBoard ? view === 'board' ? 'topbar topbar-board' : 'topbar topbar-context' : 'topbar'}>
         <div className="topbar-title">{welcoming && <div className="welcome-brand"><BranchloomMark />Branchloom
@@ -1524,7 +1550,7 @@ export function App() {
           {projectId && view !== 'board' ? <button className="project-pause-button" type="button"
             title={snapshot?.runPause.state === 'paused' ? pauseLabel : pauseLabel + ': ' + boardLabels(language)('pauseHint')} aria-label={pauseLabel} disabled={!snapshot || snapshot.project.id !== projectId || snapshot.runPause.state === 'requested'} onClick={() => snapshot && void mutate(() => window.studio.setProjectRunPause({ projectId: snapshot.project.id, paused: snapshot.runPause.state === 'active' }))}>{snapshot?.runPause.state === 'paused' ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}<span>{pauseLabel}</span></button> : null}
           {selectedProject && (localSnapshot || shared) && !accessLost && <button type="button" className="project-result-launcher" aria-haspopup="dialog" aria-expanded={resultPage}
-            onClick={resultPage ? closeResults : showProject}
+            onClick={resultPage ? () => { if (canCloseResults()) closeResults(); } : showProject}
             title={resultPage ? viewName(view, language) : feedText('project')} aria-label={resultPage ? viewName(view, language) : feedText('project')}>
             <PanelsTopLeft size={16} aria-hidden /><span>{resultPage ? viewName(view, language) : feedText('project')}</span>
           </button>}
@@ -1614,7 +1640,7 @@ export function App() {
       {notice ? <div className="package-notice" role="status" data-tone={notice === rejoinNotice || notice === text.accessRevoked || notice === text.teamProjectUnavailable ? 'plain' : undefined}><span>{notice}</span>{notice === rejoinNotice && <JoinAgain />}<button type="button" onClick={() => setNotice('')} aria-label={text.dismissNotice}>×</button></div> : null}
       <div className={chatWindow.side || besideResults ? 'project-stage has-side-chat' : 'project-stage'} ref={chatWindow.stage}>
       <TeamNewsContext.Provider value={unreadHere?.topics ?? noTeamNews}><SketchHandoff.Provider value={accessLost ? null : sketchHandoff}><ConversationPlanProvider pageKey={accessLost ? null : pageKey} workflows={view === 'workflows'} open={() => {
-        if ((currentView.current === 'workflows' && !canLeaveCurrentView()) || !setView('workflows')) return false;
+        if (!setView('workflows', true)) return false;
         setTeamWorkflowFocus(null);
         setChatDockOpen(false);
         return true;
@@ -1629,7 +1655,8 @@ export function App() {
       onBrowser={() => goFromResults(() => setView('browser'))}
       onChanges={() => goFromResults(() => setView('changelog'))}
       onDesign={() => goFromResults(() => setView('design'))}
-      onWorktree={localSnapshot ? (id, draft) => goFromResults(() => { openCardTarget(id, 'adopt', draft); return true; }) : undefined} /></Suspense></ViewBoundary>}
+      onShowChanges={localSnapshot && !localSnapshot.team ? id => goFromResults(() => openCardTarget(id, 'integration')) : undefined}
+      onWorktree={localSnapshot ? (id, draft) => goFromResults(() => openCardTarget(id, 'adopt', draft)) : undefined} /></Suspense></ViewBoundary>}
       {selectedProject && (remoteBoard || localSnapshot) ? <ProjectChatHost key={'chat:' + pageKey}
         page={view === 'chat' && !resultPage} open={chatVisible} onClose={closeChat}
         side={chatWindow.side || besideResults} onSideChange={besideResults ? undefined : chatWindow.onSideChange}
@@ -1710,7 +1737,11 @@ export function App() {
               onPrivateWork={setPrivateChatWork} onQuestionWork={setPublicQuestionWork} onDraftWork={setTeamDraftWork}
               onManagerNavigate={remoteBoard && !accessLost ? managerNavigate : undefined} onAskPrivately={cloudChat ? askManager : undefined}
               onOpenCard={(id, start, result) => {
-                if (openProjectCard(id, result, start) && !chatWindow.onSideChange) setChatDockOpen(false);
+                if (openProjectCard(id, result, start) && !chatWindow.onSideChange) {
+                  if (!start && !result && !accessLost && chatVisible && chatScope === 'team' && !privateManager)
+                    citedCard.current = id;
+                  setChatDockOpen(false);
+                }
               }}
               active={chatScope === 'team' && (chatVisible || view === 'chat')}
               onDeviceManager={openTeamManager} />

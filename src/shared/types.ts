@@ -93,15 +93,17 @@ export interface Session { id: string; projectId: string; cardId: string; agentI
 export interface SessionRawLog { projectId: string; cardId: string; sessionId: string; format: 'codex-jsonl'; text: string; truncatedCharacters: number }
 export interface InterruptedSessionReview { sessionId: string; projectId: string; cardId: string; cardTitle: string; agentName: string; interruptedAt: string; worktreePath: string | null }
 export type CommandShell = 'powershell' | 'cmd';
-export interface CommandTerminal { id: string; projectId: string; shell: CommandShell; state: SessionState; startedAt: string; endedAt: string | null; exitCode: number | null; output: string; cardId: string | null; worktreePath: string | null }
+export interface CommandTerminal { exitPending?: boolean; id: string; projectId: string; shell: CommandShell; state: SessionState; startedAt: string; endedAt: string | null; exitCode: number | null; output: string; cardId: string | null; worktreePath: string | null }
 export interface CommandTerminalTarget { cardId: string; cardTitle: string; branch: string; path: string }
-export interface CommandTerminalEvent { terminalId: string; projectId: string; type: 'output' | 'state'; data: string; state?: SessionState }
+export interface CommandTerminalEvent { exitPending?: boolean; terminalId: string; projectId: string; type: 'output' | 'state'; data: string; state?: SessionState }
 export interface SessionSearchHit { sessionId: string; cardId: string; cardTitle: string; agentName: string; startedAt: string; snippet: string }
 export interface WorkflowStep { id: string; columnId: string; agentId: string | null; requireApproval: boolean; model?: string | null; effort?: ColumnEffort | null; useWorktree?: boolean; parallel?: boolean; qualityReview?: boolean; /** An agent chosen for the card comes before the one of this step. */ cardAgentFirst?: boolean }
 export interface WorkflowStepHaltpoint { id: string; afterStepIndex: number; stepId: string; state: 'requested' | 'reached'; requestedAt: string; reachedAt: string | null }
 export interface Workflow {
   /** Snapshot only. For a finished multi-card workflow this is the last step. */
   stepCards?: import('./workflow-evidence').WorkflowStepCard[];
+  /** A paused step still has an attached process. Never persisted. */
+  waitingForExit?: true;
   cardReview?: { stamp: string; cardId: string; revision: number; criteria: string[] }; plan?: import('./workflow-plan').WorkflowPlanMember; id: string; projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[]; state: WorkflowState; currentStep: number; haltpoint?: WorkflowStepHaltpoint; slotWait?: import('./device-runs').SlotWaitReason; limitWait?: import('./usage-limit').LimitWait; pauseReason?: 'approval' | 'manual' | 'review' | 'wireframe' | 'haltpoint' | 'user'; startError?: { message: string; at: string }; queueSkip?: { reason: string; at: string }; /** The queue went on without this card. Its route can still be continued. */ queueHold?: { reason: string; at: string }; /** Its card was put back into To Do. The queue takes it again with a new route. */ queueReturned?: true; /** The route ended because the result of its card was adopted. Steps after that never ran. */ adoptedAt?: string; createdAt: string; updatedAt: string }
 export interface ProjectQueue { projectId: string; state: QueueState; templateWorkflowId: string | null; activeWorkflowId: string | null; /** All routes the queue is working on. `activeWorkflowId` is the first of them. */ activeWorkflowIds?: string[]; pauseReason: string | null; completedCount: number; updatedAt: string | null; continueBlocked?: boolean; autoResumeIdle?: boolean; autoResumeAfterRestart?: boolean; autoTest?: boolean; autoQa?: boolean; autoIntegrateUnreviewed?: boolean; autoApproveRouteSteps?: boolean; runUntil?: string | null; requestStopAtDeadline?: true }
 export interface ProjectRunPauseActivity { kind: 'agent' | 'team-agent' | 'integration-test' | 'integration'; id: string; cardId: string; title: string; startedAt: string }
@@ -479,7 +481,7 @@ export interface StudioAPI {
     requestId: string; decision: 'accept' | 'reject'; reason: string;
     expectedRevision: number; mutationId: string }): Promise<{
       request: import('../main/team-card-planning-requests').TeamCardPlanningRequest; repeated: boolean }>;
-  assignTeamCard(input: { workspaceId: string; projectId: string; cardId: string; assigneeMemberId: string | null;
+  assignTeamCard(input: { workspaceId: string; expectedMemberId: string; projectId: string; cardId: string; assigneeMemberId: string | null;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; assigneeMemberId: string | null;
     revision: number; repeated: boolean }>;
   setTeamPhaseRules(input: import('./team-phase-rules').TeamRulesChange): Promise<import('./team-phase-rules').TeamRulesReceipt>;
@@ -509,7 +511,7 @@ export interface StudioAPI {
   teamCardChanges(input: import('./team-card-archive').ArchiveScope): Promise<import('./team-card-change').TeamCardChanges>;
   changeTeamCard(input: import('./team-card-change').TeamCardChangeDecision): Promise<import('./team-card-change').TeamCardChangeResult>;
   changeTeamCardTrash(input: import('./team-card-trash').TeamTrashCommand): Promise<import('./team-card-trash').TeamTrashReceipt>;
-  moveTeamCard(input: { workspaceId: string; projectId: string; cardId: string; columnId: string; expectedAutoStart?: boolean;
+  moveTeamCard(input: { workspaceId: string; expectedMemberId: string; projectId: string; cardId: string; columnId: string; expectedAutoStart?: boolean;
     expectedRevision: number; mutationId: string; approval?: { runId: string | null } }): Promise<{ cardId: string; columnId: string; revision: number;
     repeated: boolean; agentLaunch: import('../main/team-workspace').TeamAgentLaunch | null }>;
   teamCardBrief(input: import('./team-card-brief').TeamCardBriefRequest): Promise<import('./team-card-brief').TeamCardBrief | null>;

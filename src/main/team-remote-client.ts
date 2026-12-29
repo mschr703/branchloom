@@ -36,7 +36,7 @@ import { checkedRunHandoff, type TeamRunHandoff } from '../shared/team-run-hando
 import type { TeamRunNotes } from '../shared/team-earlier-run';
 import { checkedFollowStatus, type FollowRequest } from '../shared/team-follow-start';
 import { checkedStepRef, STEP_CHANGED, type StepRef } from '../shared/team-worker-step';
-import { checkedTeamRunGate, type TeamRunGate } from '../shared/team-run-gate';
+import { checkedTeamRunGate, WORKFLOW_GATE_ACCEPT, type TeamRunGate } from '../shared/team-run-gate';
 import { checkSupplementAction, checkedSupplementLink, supplementScope, type SupplementAction,
   type SupplementLink, type SupplementWorker } from '../shared/team-run-supplement';
 import { checkedSupplementReport, checkedSupplementReceipt } from './team-run-supplement-channel';
@@ -335,6 +335,7 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards' 
   supportsDescriptionReview?: boolean;
   pendingTrashRequests?: boolean;
   supportsWorkflowPlans?: boolean;
+  supportsExternalWorkflowGates?: boolean;
   supportsRunSupplements?: boolean;
   supportsReviewTasks?: boolean;
   cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number; assigneeMemberId: string | null;
@@ -940,7 +941,8 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
       ...(typeof card.workflowBound === 'boolean' ? { workflowBound: card.workflowBound } : {}),
       ...(card.workflowStep !== undefined ? { workflowStep: checkedStepRef(card.workflowStep) } : {}),
       ...(card.runGate !== undefined ? { runGate: releases && card.handFinished !== undefined
-        ? gateWithHands(checkedTeamRunGate(card.runGate, card.id), card.handFinished) : checkedTeamRunGate(card.runGate, card.id) } : {}),
+        ? gateWithHands(checkedTeamRunGate(card.runGate, card.id, item.supportsExternalWorkflowGates === true), card.handFinished)
+        : checkedTeamRunGate(card.runGate, card.id, item.supportsExternalWorkflowGates === true) } : {}),
       ...(card.supplement !== undefined ? { supplement: checkedSupplementLink(card.supplement) } : {}),
       ...(item.supportsReviewTasks === true && card.reviewSource !== undefined ? { reviewSource: checkedReviewSource(card.reviewSource) } : {}),
       ...(link ? { coordination: { id: String(link.id), openQuestions: Number(link.openQuestions),
@@ -969,6 +971,7 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
   });
   return { projectName: item.projectName, observedAt: item.observedAt, columns, cards,
     ...(item.supportsWorkflowPlans === true ? { supportsWorkflowPlans: true } : {}),
+    ...(item.supportsExternalWorkflowGates === true ? { supportsExternalWorkflowGates: true } : {}),
     ...(item.supportsRunSupplements === true ? { supportsRunSupplements: true } : {}),
     ...(item.supportsReviewTasks === true ? { supportsReviewTasks: true } : {}),
     ...(item.supportsBoardChanges === true ? { supportsBoardChanges: true } : {}),
@@ -3707,16 +3710,15 @@ export class TeamRemoteClient {
     return result;
   }
 
-  async assignCard(input: { workspaceId: string; projectId: string; cardId: string;
-    assigneeMemberId: string | null; expectedRevision: number; mutationId: string }): Promise<{
-    cardId: string; assigneeMemberId: string | null; revision: number; repeated: boolean;
-  }> {
+  async assignCard(input: Parameters<StudioAPI['assignTeamCard']>[0]): ReturnType<StudioAPI['assignTeamCard']> {
+    // An assignment must never fall back to the currently saved account.
+    if (!UUID.test(input.workspaceId) || !UUID.test(input.expectedMemberId)) throw new TeamRemoteAccessDeniedError(403);
     if (!UUID.test(input.projectId) || !UUID.test(input.cardId) || !UUID.test(input.mutationId) ||
       (input.assigneeMemberId !== null && !UUID.test(input.assigneeMemberId)) ||
       !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) {
       throw new Error('Invalid team card assignment.');
     }
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.projectRead(input,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/assignee`, {
         assigneeMemberId: input.assigneeMemberId, expectedRevision: input.expectedRevision, mutationId: input.mutationId,
       }));
@@ -3857,15 +3859,13 @@ export class TeamRemoteClient {
     return checkedBoardReceipt(result, change);
   }
 
-  async moveCard(input: { workspaceId: string; projectId: string; cardId: string; expectedAutoStart?: boolean;
-    columnId: string; expectedRevision: number; mutationId: string; approval?: { runId: string | null } }): Promise<{
-    cardId: string; columnId: string; revision: number; repeated: boolean; agentLaunch: TeamAgentLaunch | null;
-  }> {
+  async moveCard(input: Parameters<StudioAPI['moveTeamCard']>[0]): ReturnType<StudioAPI['moveTeamCard']> {
+    if (!UUID.test(input.workspaceId) || !UUID.test(input.expectedMemberId)) throw new TeamRemoteAccessDeniedError(403);
     if (!UUID.test(input.projectId) || !UUID.test(input.cardId) || !UUID.test(input.columnId) ||
       !UUID.test(input.mutationId) || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) {
       throw new Error('Invalid team card move command.');
     }
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.projectRead(input,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/column`, {
         columnId: input.columnId, expectedRevision: input.expectedRevision, mutationId: input.mutationId,
         expectedAutoStart: input.expectedAutoStart, ...(input.approval && { approval: { runId: input.approval.runId } }),
@@ -4134,6 +4134,7 @@ export class TeamRemoteClient {
     try {
       response = await this.guardedRequest(`${connection.coordinatorUrl}${path}`, {
         method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${connection.credential}`,
+          ...(!body && /^\/v1\/projects\/[^/]+\/board(?:\?|$)/.test(path) ? { Accept: WORKFLOW_GATE_ACCEPT } : {}),
           ...(body && (path.endsWith('/member-runs') || path.endsWith('/manager/follow')) ? { 'X-Branchloom-Join-Point': '1' } : {}),
           ...(body && path.endsWith('/manager/coordination') ? { 'X-Branchloom-Manager-Order': '1' } : {}),
           ...(!body && path.endsWith('/manager/coordination') ? {
@@ -4144,7 +4145,9 @@ export class TeamRemoteClient {
             ? { 'X-Branchloom-Invite': 'compact-v1' } : {}),
           ...(body ? { 'Content-Type': 'application/json' } : {}) },
         body: body ? this.namedState(workspaceId, body) : undefined, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
-      }, expectedSession && (path.endsWith('/prompt-templates') || path === `/v1/workspace/members/${expectedMemberId}/revoke`) ? async () => {
+      }, expectedSession && (path.endsWith('/prompt-templates') || path === `/v1/workspace/members/${expectedMemberId}/revoke`
+        || path.endsWith('/assignee') || path.endsWith('/column')
+        || (path.endsWith('/joint-results') && body?.action === 'card-note')) ? async () => {
         await this.checkoutSession(workspaceId, expectedSession);
         if (current && !current()) throw new TeamRemoteAccessDeniedError(403);
       } : undefined);

@@ -71,6 +71,33 @@ async function fixture(team: boolean, configured: boolean, recover: (request: Ta
   return { ...api, open, onApplied, onOpenCard, confirm, scope, inventory, render };
 }
 
+it.each([false, true])('keeps the first decision and the model recipient outside the scrolling fields (team %s)', async team => {
+  const f = await fixture(team, false);
+  const footer = document.querySelector('.itp-dialog > footer');
+  const start = button('Vorschlag anfordern');
+  expect(footer).not.toBeNull();
+  expect(footer).toBe(start.closest('footer'));
+  const source = document.querySelector<HTMLTextAreaElement>('.itp-dialog > .itp-fields[data-initial] > fieldset .itp-talk textarea')!;
+  source.scrollIntoView = vi.fn();
+  await act(async () => source.focus());
+  expect(source.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+  expect(button('Selbst planen').closest('footer')).toBe(footer);
+  expect(start.disabled).toBe(true);
+  await click('Profil auswählen');
+  expect(document.activeElement).toBe(document.querySelector('.itp-recipient select'));
+  await type('.itp-recipient select', 'manager');
+  const recipient = document.getElementById(start.getAttribute('aria-describedby')!);
+  expect(recipient?.textContent).toContain('Teammanager · Lou · Codex');
+  expect(recipient?.textContent).toContain('Ein Modellaufruf mit deinem Text');
+  expect(start.disabled).toBe(false);
+  await click('Selbst planen');
+  expect(document.querySelector('.itp-first-actions')).toBeNull();
+  expect(document.querySelector('.itp-talk')?.textContent).toContain('Bei Änderungen');
+  expect(button('Entwurf ändern').closest('.itp-talk')).not.toBeNull();
+  expect(f.projectPlanning).toHaveBeenCalledTimes(1);
+  expect(f.starterCards).not.toHaveBeenCalled();
+});
+
 it.each([false, true])('checks program paths locally without running the manager or losing a draft (team %s)', async team => {
   const f = await fixture(team, true);
   await click('Schließen');
@@ -108,6 +135,8 @@ it.each(['confirmed', 'retry', 'late'] as const)('waits for the manager to stop,
   await type('.itp-talk textarea', 'Bitte bewahren');
   await click('Vorschlag anfordern');
   expect(document.activeElement).toBe(button('Anfrage stoppen'));
+  expect(button('Vorschlag anfordern').closest('[hidden]')).not.toBeNull();
+  expect(button('Selbst planen').matches(':disabled')).toBe(true);
   expect(document.querySelector('.itp-dialog header')?.textContent).not.toContain('Noch nichts gestartet');
   const call = f.projectPlanning.mock.calls.at(-1)![0];
   if (call.action !== 'draftTasks') throw Error();
@@ -430,6 +459,13 @@ it.each([{ team: true, count: 31 }, { team: true, count: 30 }, { team: false, co
     await click('Vorschlag anfordern');
     const over = team && count > 30;
     expect(!!button('Erste Etappe auswählen')).toBe(over);
+    if (over) {
+      f.confirm.mockReturnValueOnce(false);
+      await click('Ins Kanban übernehmen (' + count + ')');
+      expect(f.confirm).toHaveBeenLastCalledWith(expect.stringContaining('entfällt die direkte Zuordnung zum Workflow'));
+      expect(f.starterCards).not.toHaveBeenCalled();
+      expect(button('Erste Etappe auswählen')).toBeDefined();
+    }
     await click('Ins Kanban übernehmen (' + count + ')');
     expect(f.starterCards.mock.calls[0]?.[0]).toMatchObject({ cards: tasks.map(({ key }) => ({ key })) });
     expect(!!button('Workflow planen')).toBe(!over);
@@ -694,6 +730,55 @@ async function splitReceipt(restarted = true) {
   }
   return { ...f, planId, id, cardId, page, opened, checked, refs, live };
 }
+
+it('selects only a bounded prefix of a wide team continuation and leaves internal prerequisites in place', async () => {
+  const f = await fixture(true, true);
+  await click('Schließen');
+  const id = crypto.randomUUID(), transferId = crypto.randomUUID();
+  const early = Array.from({ length: 21 }, (_, i) => card('s' + i, 'Bahnhof ' + i));
+  const later = Array.from({ length: 43 }, (_, i) => ({ ...card('r' + i, 'Reise ' + i, i ? ['r0'] : []), later: true }));
+  const page = { ...f.inventory, taskSelection: 'key', taskSections: [
+    { id, transferId, label: 'Bahnhöfe', count: 64, bound: true },
+  ] };
+  f.projectPlanning.mockImplementation(async call => {
+    if (call.action === 'prepareTasks') return page;
+    if (call.action !== 'taskSection' || call.operation !== 'open') throw Error();
+    return { ...page, taskIdentity: { transferId, bound: true, reserved: early.map(row => row.key),
+      applied: early.map(({ key }) => ({ key, cardId: crypto.randomUUID() })) },
+      taskSection: { text: 'Zug', plan: { concept: 'Fahrt', question: '', tasks: [...early, ...later] }, depth: 'full' } };
+  });
+  await click('Mit dem Teammanager planen');
+  await click('Bahnhöfe (64)');
+  await click('Zurückgestellte Aufgaben bearbeiten (43)');
+  const next = button('Nächste Etappe auswählen (22)');
+  next.focus();
+  await click('Nächste Etappe auswählen');
+  expect(document.activeElement).toBe(button('Auswahl aufheben'));
+  expect(document.querySelectorAll('.itp-node input:checked')).toHaveLength(22);
+  expect(restBox('r0').checked).toBe(true);
+  expect(restBox('r21').checked).toBe(true);
+  expect(restBox('r22').checked).toBe(false);
+  expect(button('Ins Kanban übernehmen (22)').disabled).toBe(false);
+  await click('Auswahl aufheben');
+  await selectRest('r21');
+  expect(button('Ins Kanban übernehmen (1)').disabled).toBe(true);
+  expect(button('Nächste Etappe auswählen')).toBeUndefined();
+  expect(f.starterCards).not.toHaveBeenCalled();
+  expect(f.taskTransfer.mock.calls.every(([call]) => call.action === 'read')).toBe(true);
+});
+
+it('rechecks earlier card access after selecting a complete continuation', async () => {
+  const f = await splitReceipt();
+  await click(restButton);
+  await click('Nächste Etappe auswählen (2)');
+  expect(button('Ins Kanban übernehmen (2)').disabled).toBe(false);
+  f.checked.ancestors = f.refs;
+  await click('Ins Kanban übernehmen (2)');
+  expect(document.querySelector('.itp-ancestors [role=alert]')).not.toBeNull();
+  expect(button('Ins Kanban übernehmen').disabled).toBe(true);
+  expect(f.confirm).not.toHaveBeenCalled();
+  expect(f.starterCards).not.toHaveBeenCalled();
+});
 
 it.each([false, true])('continues the exact receipt without selecting or duplicating cards (fresh window %s)', async restarted => {
   const f = await splitReceipt(restarted);

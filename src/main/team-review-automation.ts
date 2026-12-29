@@ -27,7 +27,7 @@ const tables = `CREATE TABLE IF NOT EXISTS team_review_settings (
 
 type Agent = Pick<TeamRunStart, 'agentId' | 'model' | 'effort'>;
 export type TeamRunStart = Pick<MemberStartRequest, 'workspaceId' | 'projectId' | 'cardId' | 'expectedMemberId' | 'agentId' | 'workflowStep'> & { model?: string; effort?: ColumnEffort };
-type EndedRun = Pick<TeamMemberWorkerResult, 'runId' | 'state' | 'reportConfirmed'>;
+type EndedRun = Pick<TeamMemberWorkerResult, 'runId' | 'state' | 'reportConfirmed' | 'startError'>;
 type Launch = (start: TeamRunStart & { expectedRevision: number }, rework: MemberRework) => Promise<EndedRun>;
 
 interface Stage {
@@ -288,7 +288,8 @@ export class TeamReviewAutomation {
     await new Promise<void>((begun, refuse) => {
       let own: string | null = null;
       this.launch({ workspaceId: team.workspaceId, projectId, cardId, expectedMemberId: team.expectedMemberId, expectedRevision: revision, ...agent },
-        { points, runId: run, from, now, claimed: runId => { own = runId; mark('running', runId); begun(); } }).then(({ runId, state, reportConfirmed }) => {
+        { points, runId: run, from, now, claimed: runId => { own = runId; mark('running', runId); begun(); } }).then(({ runId, state, reportConfirmed, startError }) => {
+        if (own !== runId) { this.drop(stage); refuse(Error(startError ?? POINTS_GONE)); return; }
         begun();
         if (!this.store.db.open) return;
         mark(state === 'succeeded' ? 'done' : 'failed', runId);

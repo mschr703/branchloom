@@ -227,6 +227,16 @@ export function recordStep(db: Database.Database, plan: PlanDetail, position: Pl
     .run(plan.revision + 1, action, actorId, mutationId, new Date().toISOString(), actorId, plan.id, cardId);
 }
 
+/** An existing board edge does not belong to the producer's template. It must
+ * wait for that route, but cannot borrow any of its special release rules. */
+export function producerWorkflows(db: Database.Database, ids: readonly string[]) {
+  return db.prepare(`SELECT b.card_id AS parent, b.plan_id AS planId, s.confirmation
+    FROM team_workflow_bindings b LEFT JOIN team_workflow_confirmations s
+      ON s.card_id=b.card_id AND s.plan_id=b.plan_id AND s.step=s.total
+    WHERE b.card_id IN (SELECT value FROM json_each(?))`)
+    .all(JSON.stringify(ids)) as { parent: string; planId: string; confirmation: string | null }[];
+}
+
 /** Only an edge actually introduced by an entirely manual predecessor may rely
  * on a human receipt alone. Retained QA, split and whiteboard gates stay intact. */
 export function workflowPrerequisites(db: Database.Database, cardIds: readonly string[]) {

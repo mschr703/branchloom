@@ -7,7 +7,7 @@ import { fetchCheckout, fetchProblem, remoteOf, talk } from './git-fetch';
 import { settingsOf } from './git-settings';
 import { repositoryKey } from './git-worktree';
 import type { StudioStore } from './store';
-import { gitEnvironment, gitOptions } from './worktree-inspection';
+import { disabledHooks, gitEnvironment, gitOptions } from './worktree-inspection';
 
 export const UPLOAD_MOVED = 'The upload target changed since it was shown.';
 const NOTHING_CHOSEN = 'This folder has no single place to upload to.';
@@ -126,7 +126,7 @@ const inside = (root: string, commit: string, head: string) => { try { git(root,
 type Push = (repository: Repository, target: { remote: string; ref: string }, commit: string, options: { automatic: boolean; check: 'none' | 'lfs' | 'own'; stopped: AbortSignal }) => Promise<GitUploadProblem | 'ended' | null>;
 /** One commit to one branch, and only forwards. Without a plus sign and without any force the remote refuses everything else. */
 const push: Push = async (repository, { remote, ref }, commit, { automatic, check, stopped }) => {
-  const none = gitOptions.indexOf('core.hooksPath=/dev/null'), options = check === 'none' ? gitOptions : gitOptions.filter((_, index) => index !== none && index !== none - 1);
+  const none = gitOptions.indexOf(disabledHooks), options = check === 'none' ? gitOptions : gitOptions.filter((_, index) => index !== none && index !== none - 1);
   const { code, message, early, withheld } = await talk(repository, [...options, '-c', `remote.${remote}.mirror=false`, 'push', '--no-follow-tags', '--no-signed', '--recurse-submodules=no', '--no-progress',
     '--', remote, `${commit}:${ref}`], { automatic, timeout: TIMEOUT_MS, stopped });
   if (code === 0) return null;

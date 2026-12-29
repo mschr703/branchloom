@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { removeFolder } from '../../src/main/remove-folder';
 import { composeStart } from '../../src/main/start-package';
-import { seenPredecessorCode } from '../../src/main/team-predecessor-code';
+import { missingTeamResult, requirePredecessorReports, seenPredecessorCode } from '../../src/main/team-predecessor-code';
+import { TeamRemoteAccessDeniedError } from '../../src/main/team-remote-client';
 import { memberStartParts } from '../../src/main/team-start-package';
 import type { TeamMemberRunSummary } from '../../src/main/team-workspace';
 import type { TeamFinishedCard } from '../../src/shared/team-finished-card';
@@ -37,6 +38,61 @@ function fixture() {
   return { path, git, commit, base, run, card, remote, seen };
 }
 
+it('requires confirmed changes from a completed predecessor, not a stale or manual release', () => {
+  const prior: TeamFinishedCard = { cardId: randomUUID(), title: 'Route', done: 'run', at: new Date(ended).toISOString(),
+    changed: false, corrected: false, notes: null, code: { commit: null, reason: 'apart' },
+    git: { head: 'a'.repeat(40), committed: false, dirty: true, files: ['route.json'], fileCount: 1 } };
+  expect(missingTeamResult([prior])).toBe(true);
+  expect(missingTeamResult([{ ...prior, git: { ...prior.git!, committed: true, dirty: false, files: [], fileCount: 0 } }])).toBe(true);
+  for (const done of ['user', 'confirmed'] as const) expect(missingTeamResult([{ ...prior, done }])).toBe(false);
+  expect(missingTeamResult([{ ...prior, git: null }])).toBe(false);
+  expect(missingTeamResult([{ ...prior, code: null }])).toBe(false);
+  expect(missingTeamResult([{ ...prior, code: { commit: null, reason: 'unknown' } }])).toBe(false);
+  expect(missingTeamResult([{ ...prior, code: { commit: prior.git!.head, reason: null } }])).toBe(false);
+});
+
+it('binds changed paths without a Git handoff to the same visible run, project, card, end time and base', async () => {
+  const f = fixture(), scope = { workspaceId: 'w', projectId: 'p' };
+  const prior = f.card({ git: null, code: { commit: null, reason: 'apart' } });
+  const result = { ...f.run, ...scope, exitCode: 0, stopRequestedAt: null, changedPaths: ['timetable.json'] };
+  const check = async (change: Partial<TeamMemberRunSummary>) => {
+    const seen = await seenPredecessorCode({ memberRunForCard: async () => ({ ...result, ...change }) },
+      scope, [prior], { path: f.path, at: f.base });
+    requirePredecessorReports(seen);
+    return missingTeamResult([prior], seen);
+  };
+  expect(await check({})).toBe(true);
+  expect(await check({ changedPaths: [] })).toBe(false);
+  await expect(check({ changedPaths: [], codeHidden: true })).rejects.toThrow('Lesezugriff');
+  const changes: Partial<TeamMemberRunSummary>[] = [
+    { workspaceId: 'other' }, { projectId: 'other' }, { cardId: randomUUID() }, { baseCommit: 'c'.repeat(40) },
+    { state: 'failed' }, { exitCode: 1 }, { stopRequestedAt: prior.at }, { updatedAt: new Date(ended + 1).toISOString() },
+    { changedPaths: [''] },
+  ];
+  for (const change of changes) await expect(check(change), JSON.stringify(change)).rejects.toThrow('Bericht eines Vorgängers');
+}, 30_000);
+
+it('keeps absent reports, revoked access, and human decisions separate even when a local title matches', async () => {
+  const f = fixture(), scope = { workspaceId: 'w', projectId: 'p' };
+  const prior = f.card({ git: null, code: { commit: null, reason: 'apart' } });
+  f.commit('other.txt', prior.title);
+  const check = async (remote: Parameters<typeof seenPredecessorCode>[0], card = prior) => {
+    const seen = await seenPredecessorCode(remote, scope, [card], { path: f.path });
+    requirePredecessorReports(seen);
+    return missingTeamResult([card], seen);
+  };
+  for (const remote of [{}, { memberRunForCard: async () => null }, { memberRunForCard: async () => { throw Error('offline'); } }]) {
+    await expect(check(remote)).rejects.toThrow('Bericht eines Vorgängers');
+    for (const done of ['user', 'confirmed'] as const) expect(await check(remote, { ...prior, done })).toBe(false);
+  }
+  for (const status of [401, 403] as const) {
+    const error = new TeamRemoteAccessDeniedError(status);
+    await expect(check({ memberRunForCard: async () => { throw error; } })).rejects.toBe(error);
+  }
+  const exact = { ...f.run, ...scope, exitCode: 0, stopRequestedAt: null, changedPaths: ['timetable.json'] };
+  expect(await check({ memberRunForCard: async () => exact })).toBe(true);
+}, 30_000);
+
 it('finds what a run left open in the state that everybody starts from, although the team server never heard of it', async () => {
   const f = fixture(), saved = f.commit('plan.ts', 'Fahrplan anlegen');
   expect(await f.seen(saved)).toEqual({ commit: saved, reason: null });
@@ -56,6 +112,11 @@ it('tells a result that is only in the project folder from one that nobody took 
   expect(await f.seen(f.base, f.card({ code: { commit: null, reason: 'apart' } }))).toBeUndefined();
   const saved = f.commit('plan.ts', 'Fahrplan anlegen', 5);
   for (const reason of ['apart', 'unknown'] as const) expect(await f.seen(f.base, f.card({ code: { commit: null, reason } }))).toEqual({ commit: saved, reason: 'held' });
+  const prior = f.card({ code: { commit: null, reason: 'apart' } });
+  const check = async (at: string) => missingTeamResult([prior], await seenPredecessorCode(f.remote, { workspaceId: 'w', projectId: 'p' },
+    [prior], { path: f.path, at }));
+  expect(await check(f.base)).toBe(true);
+  expect(await check(saved)).toBe(false);
   const start = composeStart(memberStartParts({ title: 'Tarife', description: '', folder: { path: f.path, at: f.base }, seen: new Map([[f.run.cardId, { commit: saved, reason: 'held' }]]),
     task: { area: '', labels: [], nextStep: '', criteria: [], larger: null, reasons: [], design: '', predecessors: [f.card()] } }));
   expect(start.missingCode).toEqual([{ cardId: f.run.cardId, title: 'Fahrplan anlegen', reason: 'held', accepted: false }]);

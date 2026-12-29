@@ -1,3 +1,4 @@
+import { gitPathOptions } from './git-long-paths';
 import { execFile } from 'node:child_process';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,7 +12,7 @@ const execFileAsync = promisify(execFile);
 
 async function git(cwd: string, args: string[]): Promise<string | null> {
   try {
-    const { stdout } = await execFileAsync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=true', ...args], {
+    const { stdout } = await execFileAsync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=true', ...args], {
       cwd, encoding: 'utf8', timeout: 3_000, maxBuffer: 64 * 1024, windowsHide: true, shell: false,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
     });

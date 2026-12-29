@@ -54,6 +54,13 @@ const labels = {
     'zh-CN': '设计获批后继续',
     ru: 'Продолжить после одобрения дизайна',
   },
+  stepProcessLive: {
+    de: 'Der bisherige Lauf ist noch aktiv. Sobald er beendet ist, kannst du den Schritt prüfen und neu starten.',
+    en: 'The previous run is still active. Once it ends, you can review and restart the step.',
+    fr: 'L’exécution précédente est encore active. Une fois terminée, vous pourrez vérifier et relancer l’étape.',
+    'zh-CN': '上一次运行尚未结束。结束后，您可以检查并重新启动这一步。',
+    ru: 'Предыдущий запуск ещё активен. После его завершения можно проверить и перезапустить шаг.',
+  },
   pausedHint: {
     de: 'Der Workflow ist pausiert. Du kannst ihn fortsetzen.',
     en: 'The workflow is paused. You can resume it.',
@@ -68,6 +75,13 @@ const labels = {
     fr: ' Ouvrez la carte concernée et consultez la mémoire d’équipe.',
     'zh-CN': '请打开相关卡片并查看团队记忆。',
     ru: ' Откройте соответствующую карточку и проверьте память команды.',
+  },
+  missingProgram: {
+    de: 'Das Agentenprogramm fehlt. Prüfe unter „Agenten“ den Programmpfad und versuche es erneut.',
+    en: 'The agent program is missing. Check its path under “Agents” and try again.',
+    fr: 'Le programme de l’agent est introuvable. Vérifiez le chemin dans « Agents » et réessayez.',
+    'zh-CN': '找不到智能体程序。请在“智能体”中检查程序路径后重试。',
+    ru: 'Программа агента не найдена. Проверьте путь в разделе «Агенты» и повторите попытку.',
   },
   startError: {
     de: 'Start vor dem Agentenlauf fehlgeschlagen: {0}. Prüfe Git und den Agenten, bevor du weitermachst.',
@@ -509,6 +523,29 @@ const labels = {
     'zh-CN': '并行处理时每张卡片都需要独立的工作副本。仍有未满足前置条件的卡片会继续等待。',
     ru: 'Для параллельной работы каждой карточке нужна отдельная рабочая копия. Карточки с невыполненными условиями продолжат ждать.',
   },
+  chooseName: {
+    de: 'Gib dem Workflow einen Namen.', en: 'Enter a name for the workflow.', fr: 'Donnez un nom au flux.',
+    'zh-CN': '请为工作流命名。', ru: 'Укажите название процесса.',
+  },
+  reviewLast: {
+    de: 'Nur der letzte Schritt kann eine unabhängige Prüfung sein.',
+    en: 'Only the last step can be an independent review.',
+    fr: 'Seule la dernière étape peut être une revue indépendante.',
+    'zh-CN': '只有最后一步可以是独立审查。', ru: 'Независимая проверка возможна только на последнем шаге.',
+  },
+  reviewAfterWork: {
+    de: 'Was soll geprüft werden? Wähle vorher einen Schritt mit Agent oder entferne das Häkchen bei „Unabhängiger Review“.',
+    en: 'Choose an earlier agent step to produce the work, or clear “Independent review”.',
+    fr: 'Ajoutez une étape avec un agent avant la revue ou décochez « Revue indépendante ».',
+    'zh-CN': '请先添加由智能体执行的步骤，或取消勾选“独立审查”。',
+    ru: 'Добавьте предыдущий шаг с агентом или снимите флажок независимой проверки.',
+  },
+  reviewSeparate: {
+    de: 'Wähle für die Prüfung ein anderes Codex-Profil als für die Umsetzung.',
+    en: 'Choose a different Codex profile for the review than for the earlier steps.',
+    fr: 'Choisissez pour la revue un profil Codex différent de celui des étapes précédentes.',
+    'zh-CN': '请为审查选择一个未用于之前步骤的 Codex 配置。', ru: 'Для проверки выберите другой профиль Codex, который не использовался на предыдущих шагах.',
+  },
   saveDraftFailed: {
     de: 'Der Entwurf konnte nicht bestätigt werden. Prüfe die Meldung im Projekt.',
     en: 'Could not confirm the draft. Check the message in the project.',
@@ -539,6 +576,45 @@ const labels = {
     fr: 'Créez d’abord une carte sur le tableau.',
     'zh-CN': '请先在看板上创建一张卡片。',
     ru: 'Сначала создайте карточку на доске.',
+  },
+  draftProgramMissing: {
+    de: '„{0}“ ist nicht startbereit. Du kannst den Entwurf trotzdem speichern.',
+    en: '“{0}” is not ready to run. You can still save the draft.',
+    fr: '« {0} » ne peut pas démarrer pour le moment. Vous pouvez enregistrer le brouillon.',
+    'zh-CN': '“{0}”尚无法运行。你仍可保存草稿。', ru: '«{0}» пока не готов к запуску. Черновик можно сохранить.',
+  },
+  protectReview: {
+    de: 'Die unabhängige Prüfung braucht Codex und eine eigene Arbeitskopie. Entferne das Häkchen bei „Unabhängiger Review“, um diese Einstellungen zu ändern.',
+    en: 'Independent review requires Codex and its own working copy. Clear “Independent review” to change these settings.',
+    fr: 'La revue indépendante nécessite Codex et une copie de travail distincte. Décochez « Revue indépendante » pour modifier ces réglages.',
+    'zh-CN': '独立审查需要 Codex 和单独的工作副本。如要更改这些设置，请取消勾选“独立审查”。',
+    ru: 'Для независимой проверки нужны Codex и отдельная рабочая копия. Снимите флажок независимой проверки, чтобы изменить эти настройки.',
+  },
+  parallelSetupHelp: {
+    de: 'Jede Karte bekommt eine eigene Arbeitskopie. Unabhängige Karten dürfen mit demselben Profil gleichzeitig laufen.',
+    en: 'Each card gets its own working copy. Independent cards can run at the same time using the same profile.',
+    fr: 'Chaque carte dispose de sa propre copie de travail. Les cartes indépendantes peuvent avancer en parallèle avec le même profil.',
+    'zh-CN': '每张卡片使用独立的工作副本。没有相互依赖的卡片可使用同一配置并行执行。',
+    ru: 'У каждой карточки будет своя рабочая копия. Независимые карточки могут выполняться одновременно с одним и тем же профилем.',
+  },
+  chooseProfile: {
+    de: 'Profil auswählen', en: 'Choose a profile', fr: 'Choisir un profil', 'zh-CN': '选择配置', ru: 'Выберите профиль',
+  },
+  prepareParallel: {
+    de: 'Parallel vorbereiten', en: 'Set up parallel work', fr: 'Préparer le travail en parallèle',
+    'zh-CN': '准备并行执行', ru: 'Настроить параллельную работу',
+  },
+  chooseOwnSteps: {
+    de: 'Oder wähle die Schritte selbst in der Reihenfolge des Boards.',
+    en: 'Or choose the steps yourself in board order.',
+    fr: 'Vous pouvez aussi choisir les étapes dans l’ordre du tableau.',
+    'zh-CN': '也可按照看板顺序自行选择步骤。', ru: 'Или выберите шаги вручную в порядке столбцов доски.',
+  },
+  quickOrManual: {
+    de: '„Parallel vorbereiten“ trägt den Schritt ein. Du kannst ihn vor dem Speichern ändern.',
+    en: '“Set up parallel work” adds a step you can edit before saving.',
+    fr: '« Préparer le travail en parallèle » ajoute une étape que vous pouvez modifier avant de sauvegarder.',
+    'zh-CN': '“准备并行执行”会添加一个步骤，你可以在保存前修改。', ru: 'Кнопка «Настроить параллельную работу» добавит шаг. Его можно изменить перед сохранением.',
   },
   implementationStep: {
     de: 'Für die Umsetzung reicht „{0}“. Wähle die Spalte und dann einen Agenten. Bei „Manuell“ bist du selbst dran.',
@@ -852,6 +928,13 @@ const labels = {
     ru: 'Все результаты этого шага включены в проект.',
   },
   stepViewProject: { de: 'Ergebnisse ansehen', en: 'View results', fr: 'Voir les résultats', 'zh-CN': '查看结果', ru: 'Посмотреть результаты' },
+  stepRecording: {
+    de: 'Lauf beendet · Ergebnis wird erfasst',
+    en: 'Run ended · Recording the result',
+    fr: 'Exécution terminée · Enregistrement du résultat',
+    'zh-CN': '运行已结束 · 正在记录结果',
+    ru: 'Запуск завершён · Сохраняем результат',
+  },
   stepCheckInput: {
     de: 'Vorher Änderungen von „{0}“ prüfen', en: 'First review the changes from “{0}”',
     fr: 'Vérifier d’abord les modifications de « {0} »', 'zh-CN': '请先检查“{0}”的更改',

@@ -234,12 +234,23 @@ export function startPictures(store: Store, scope: CardFeedbackScope, kind: Agen
   const folder = folderFor(store, scope, found[0]!.file);
   // A folder grant must never include a withdrawn file or an older, unattributed preview.
   const allowed = new Set(found.map(row => row.file));
+  // A normal replacement gets a new name. Reuse the folder check to notice a team
+  // photo edited in place too. These metadata are a change detector, not a byte proof.
+  const observed = new Map<string, string>();
   const folderReady = () => {
     try {
       if (!ordinaryFolder(store, folder) || found.some(row => folderFor(store, scope, row.file) !== folder)) return false;
       const entries = readdirSync(folder, { withFileTypes: true });
-      return entries.length === allowed.size && entries.every(file => file.isFile() && allowed.has(file.name) &&
-        lstatSync(join(folder, file.name)).nlink === 1);
+      return entries.length === allowed.size && entries.every(file => {
+        if (!file.isFile() || !allowed.has(file.name)) return false;
+        const info = lstatSync(join(folder, file.name));
+        if (!info.isFile() || info.nlink !== 1) return false;
+        if (!scope.workspaceId) return true;
+        const stat = [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs].join('/');
+        if (observed.has(file.name)) return observed.get(file.name) === stat;
+        observed.set(file.name, stat);
+        return true;
+      });
     }
     catch { return false; }
   };
@@ -253,6 +264,10 @@ export function startPictures(store: Store, scope: CardFeedbackScope, kind: Agen
     : 'The user took these pictures of the running app for this task.') + ' Open every one of them before you change anything.'
     + (found.some(({ marked }) => marked) ? ' A thick line that somebody drew by hand marks what the words mean. It is not part of the app.' : '');
   const shown = (count: number): StartPart => ({ id: 'pictures', count, folder,
+    get revision() {
+      if (!scope.workspaceId || !count) return;
+      return createHash('sha256').update(JSON.stringify(found.slice(0, count).map(row => observed.get(row.file)))).digest('hex');
+    },
     reports: [...new Set(found.slice(0, count).flatMap(row => row.reports ?? []))],
     ...(found.length > count && { missing: found.length - count }),
     ...(saved.length > found.length && { absent: saved.length - found.length }),

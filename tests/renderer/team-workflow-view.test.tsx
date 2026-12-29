@@ -4,6 +4,9 @@ import { IdeaTaskPlan } from '../../src/renderer/components/IdeaTaskPlan';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import type { SectionContent, TaskTransfer, TaskTransferRequest } from '../../src/shared/idea-task-plan';
+import type { ProjectPlanningRequest } from '../../src/shared/project-planning';
+import type { StarterCardsCall } from '../../src/shared/starter-pack';
 import { TEAM_ORDER_CHANGED } from '../../src/shared/team-run-order';
 import { TeamWorkflowView } from '../../src/renderer/components/TeamWorkflowView';
 import { ConversationPlanProvider } from '../../src/renderer/components/ConversationPlan';
@@ -270,6 +273,7 @@ it('distinguishes a team template from the running workflow with the same name',
 });
 
 type TeamHandoffMode = 'fresh' | 'stale' | 'resume' | 'uncertain' | 'missing' | 'paused' | 'bound' | 'denied' | 'offline'
+  | 'outside' | 'masked' | 'old-gate' | 'absent-parent'
   | 'partial' | 'archived' | 'foreign' | 'no-gate' | 'old' | 'discarded' | 'retry' | 'changed' | 'switched';
 async function handoff(mode: TeamHandoffMode, role = 'owner', restored?: 'new' | 'repeated') {
   const f = templates(role);
@@ -288,6 +292,13 @@ async function handoff(mode: TeamHandoffMode, role = 'owner', restored?: 'new' |
     workflowBound: mode === 'no-gate' ? undefined : mode === 'bound' });
   Object.assign(f.board.cards[1]!, { columnId: 'planning', workflowBound: false, revision: mode === 'stale' || restored ? 8 : 3,
     runGate: { dependencies: [{ source: 'manual', prerequisiteCardId: mode === 'foreign' ? 'unknown' : 'first' }] } });
+  if (['outside', 'masked', 'old-gate', 'absent-parent'].includes(mode)) {
+    if (mode !== 'old-gate') Object.assign(f.board, { supportsExternalWorkflowGates: true });
+    if (mode !== 'absent-parent') f.board.cards.push({ id: 'outside', revision: 4,
+      title: mode === 'masked' ? '[Sensitive title hidden]' : 'Frühere Abnahme' });
+    Object.assign(f.board.cards[0]!, { runGate: { cardId: 'first', canStart: false,
+      dependencies: [{ source: 'manual', prerequisiteCardId: 'outside', status: 'blocked', runId: null }] } });
+  }
   if (mode === 'missing') f.board.cards.pop();
   if (mode === 'partial') Object.assign(f.board, { truncated: true });
   if (mode === 'paused') f.board.projectPauseState = 'paused';
@@ -339,6 +350,138 @@ async function handoff(mode: TeamHandoffMode, role = 'owner', restored?: 'new' |
     Array.from(f.host.querySelectorAll<HTMLSelectElement>('.wf-plan-binding select'), select => select.value) };
 }
 
+it('links 38 train tasks in two explicit templates and resumes the deferred work on the same device', async () => {
+  const f = templates('owner'), first = crypto.randomUUID(), second = crypto.randomUUID(), id = crypto.randomUUID();
+  const confirm = vi.fn((_message?: string) => true);
+  vi.stubGlobal('confirm', confirm);
+  f.api.teamManagerCoordination.mockResolvedValue({ ...scope, groups: [], proposals: [], canManage: true, canAnalyze: false });
+  Object.assign(f.board, { projectName: 'Bahnreise', supportsExternalWorkflowGates: true, cards: [] });
+  const task = (key: string, title: string, after: string[] = []) => ({
+    key, title, result: title + ' sichtbar', test: 'Im Zug prüfen', role: 'code', priority: 'high', later: false, after,
+  });
+  const stops = Array.from({ length: 19 }, (_, i) => task('s' + i, 'Bahnhof ' + i));
+  const visits = stops.map(({ key }, i) => task('v' + i, 'Besuch ' + i, i === 18 ? [key, 'v0'] : [key]));
+  const plan = { concept: 'Im Zug', question: '', tasks: [...stops, ...visits] };
+  const page = { canApply: true, canPlan: true, digest: 'stamp', taskSelection: 'origin', taskText: 'Bahnreise',
+    agents: [{ id: 'manager', name: 'Lou', kind: 'codex' }], recipients: { manager: 'exact' },
+    profile: { agentId: 'manager', origin: 'device' }, ideaColumns: [{ id: 'planning', name: 'Planning' }] };
+  const row = { id, transferId: first, label: 'Bahnreise', count: 38, bound: false };
+  let saved: SectionContent | undefined;
+  let receipt: TaskTransfer | null = null;
+  const applied = stops.map(({ key, title }) => ({ key, cardId: crypto.randomUUID(), currentTitle: title, revision: 2 }));
+  const planner = vi.fn(async (call: ProjectPlanningRequest) => {
+    const current = { ...page, taskSections: saved ? [row] : [] };
+    if (call.action === 'draftTasks') return { ...current, status: 'ready', taskPlan: plan };
+    if (call.action === 'taskSection' && call.operation === 'save') {
+      saved = call.section;
+      return { ...page, taskSavedId: id, taskSections: [row] };
+    }
+    if (call.action === 'taskSection' && call.operation === 'open' && call.id === id && saved)
+      return { ...current, taskSection: saved, taskIdentity: { transferId: first, bound: true, reserved: stops.map(t => t.key), applied } };
+    if (call.action === 'prepareTasks') {
+      if (!call.checkAncestors) return current;
+      return { ...current, taskIdentity: { transferId: second, bound: false, reserved: [] },
+        taskSection: { ancestors: call.checkAncestors.map(link => ({ ...link, ...applied.find(a => a.cardId === link.cardId) })) } };
+    }
+    throw Error();
+  });
+  const transfer = vi.fn(async (call: TaskTransferRequest) => {
+    if (call.action === 'read') return receipt;
+    if (call.action !== 'acknowledge' || !receipt || call.planId !== receipt.planId) throw Error();
+    receipt = null;
+    return null;
+  });
+  const cards = vi.fn(async (call: StarterCardsCall) => {
+    if (call.action !== 'create' || !call.plan || receipt) throw Error();
+    const early = call.plan.id === first;
+    const created = call.cards.map(({ key, title }, i) => ({ key, title, cardId: early ? applied[i]!.cardId : crypto.randomUUID() }));
+    for (const [i, { title, cardId }] of created.entries()) {
+      const { after, existing } = call.cards[i]!;
+      const parents = [...after.map(key => created.find(c => c.key === key)!.cardId), ...(existing ?? []).map(c => c.cardId)];
+      const update = { id: cardId, title, revision: 2, workflowBound: false, columnId: call.columnId,
+        runGate: { cardId, canStart: !parents.length, dependencies: parents.map(prerequisiteCardId => ({ prerequisiteCardId, source: 'manual' })) } };
+      f.board.cards.push(update);
+    }
+    row.bound = true;
+    receipt = { state: 'complete', planId: call.plan.id, cardIds: created.map(c => c.cardId), ...(early && { deferredCount: 19 }) };
+    return { cards: created };
+  });
+  Object.assign(f.api, { taskTransfer: transfer, starterCards: cards, projectPlanning: planner });
+  let draft = f.selected;
+  f.plans.mockReset().mockImplementation(async ({ operation: op }) => {
+    const reply = { ...scope, memberId: f.member.id, entries: [], supportsConfirmedSteps: true };
+    if (op.action === 'read') return { ...reply, receipt: null, selected: null };
+    if (op.action === 'save') draft = { ...draft, id: crypto.randomUUID(), size: 19, plan: op.plan };
+    const selected = op.action === 'apply' ? { ...draft, active: true,
+      cards: op.bindings.map(({ cardId }: { cardId: string }) => ({ cardId, step: 0 })) } : draft;
+    return { ...reply, selected, receipt: { mutationId: op.mutationId, repeated: false } };
+  });
+  function Manager() {
+    const [workflows, show] = useState(false);
+    const team = { workspaceId: scope.workspaceId, expectedMemberId: scope.expectedMemberId };
+    return <ConversationPlanProvider workflows={workflows} open={() => { show(true); return true; }}
+      pageKey={JSON.stringify([scope.workspaceId, scope.projectId, scope.expectedMemberId])}>
+      {workflows ? <TeamWorkflowView {...scope} onOpenCard={f.open} onOpenAgents={vi.fn()} onOpenDecisions={vi.fn()} /> :
+        <IdeaTaskPlan scope={{ projectId: scope.projectId, team }} onOpenCard={f.open} />}
+    </ConversationPlanProvider>;
+  }
+  const inDialog = (label: string) => act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>('dialog button'))
+    .find(button => button.textContent?.startsWith(label))!.click());
+  const link = async (planId: string) => {
+    const ids = f.board.cards.slice(-19).map(c => c.id);
+    await inDialog('Workflow planen');
+    await f.click('Vorlage speichern und prüfen');
+    expect(f.plans.mock.calls.at(-1)![0].operation.mutationId).toBe(planId);
+    expect(Array.from(f.host.querySelectorAll<HTMLSelectElement>('.wf-plan-binding select'), el => el.value)).toEqual(ids);
+    expect(receipt).toMatchObject({ planId, cardIds: ids });
+    expect(f.button('Karten und Ablauf übernehmen')?.disabled).toBe(false);
+    await f.click('Karten und Ablauf übernehmen');
+    expect(transfer).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'acknowledge', planId }));
+    for (const card of f.board.cards) Object.assign(card, { workflowBound: true });
+  };
+
+  await act(async () => f.root.render(<Manager key="first" />));
+  await f.click('Mit dem Teammanager planen');
+  await inDialog('Vorschlag anfordern');
+  await inDialog('Erste Etappe auswählen (19)');
+  await inDialog('Ins Kanban übernehmen (19)');
+  const save = planner.mock.calls.find(([call]) => call.action === 'taskSection')?.[0];
+  if (save?.action !== 'taskSection' || save.operation !== 'save') throw Error();
+  expect(save.section.plan.tasks.filter(node => node.later).map(node => node.key)).toEqual(visits.map(v => v.key));
+  expect(document.querySelector('.itp-receipt')?.textContent).toContain('Etappen auf diesem Gerät');
+  for (const label of ['Zurückgestellte Aufgaben bearbeiten', 'Erste Aufgabe öffnen']) {
+    confirm.mockReturnValueOnce(false);
+    await inDialog(label);
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('Ohne Zuordnung'));
+    expect(transfer.mock.calls.every(([call]) => call.action === 'read')).toBe(true);
+    expect(f.open).not.toHaveBeenCalled();
+  }
+  await link(first);
+  await act(async () => f.root.render(<Manager key="second" />));
+  await f.click('Mit dem Teammanager planen');
+  expect(document.querySelector('.itp-saved[open]')).not.toBeNull();
+  await inDialog('Bahnreise (38)');
+  await inDialog('Zurückgestellte Aufgaben bearbeiten (19)');
+  expect(document.querySelector('.itp-node input:checked')).toBeNull();
+  await inDialog('Nächste Etappe auswählen (19)');
+  expect(document.querySelectorAll('.itp-ancestors dt')).toHaveLength(19);
+  await inDialog('Auswahl aufheben');
+  expect(document.querySelector('.itp-node input:checked')).toBeNull();
+  await inDialog('Nächste Etappe auswählen (19)');
+  expect(cards).toHaveBeenCalledOnce();
+  expect(planner.mock.calls.filter(([call]) => call.action === 'draftTasks')).toHaveLength(1);
+  await inDialog('Ins Kanban übernehmen (19)');
+  expect(cards).toHaveBeenLastCalledWith(expect.objectContaining({ cards: visits.map(({ key }, i) =>
+    expect.objectContaining({ key, after: i === 18 ? ['v0'] : [], existing: [{ cardId: applied[i]!.cardId, revision: 2 }] })) }));
+  await link(second);
+  expect(f.plans.mock.calls.filter(([call]) => call.operation.action !== 'read').map(([call]) => call.operation.action))
+    .toEqual(['save', 'apply', 'save', 'apply']);
+  expect(cards).toHaveBeenCalledTimes(2);
+  expect(new Set(f.board.cards.map(c => c.id)).size).toBe(38);
+  expect(f.api.startTeamFollow).not.toHaveBeenCalled();
+  expect(f.api.startWorkflow).not.toHaveBeenCalled();
+});
+
 it.each(['owner', 'admin'])('opens a reversible team workflow from the exact accepted cards (%s)', async role => {
   const f = await handoff('fresh', role);
   expect(f.host.querySelectorAll('.wf-plan-node')).toHaveLength(2);
@@ -368,6 +511,54 @@ it.each(['owner', 'admin'])('opens a reversible team workflow from the exact acc
   expect(f.create).not.toHaveBeenCalled();
   expect(f.api.startTeamFollow).not.toHaveBeenCalled();
 });
+
+it.each(['outside', 'masked'] as const)('keeps a board prerequisite outside the reusable template (%s)', async mode => {
+  const f = await handoff(mode);
+  const title = mode === 'masked' ? 'Titel nicht sichtbar' : 'Frühere Abnahme';
+  expect(f.host.querySelectorAll('.wf-plan-node')).toHaveLength(2);
+  expect(f.host.textContent).toContain('Vorgänger auf dem Board bleibt erforderlich');
+  expect(f.host.textContent).toContain(title);
+  await f.click('Vorlage speichern und prüfen');
+  const sent = f.plans.mock.calls.at(-1)![0];
+  expect(sent.operation.plan.tasks[0].after).toEqual([]);
+  expect(sent.operation.plan.tasks[1].after).toEqual([sent.operation.plan.tasks[0].id]);
+  expect(JSON.stringify(sent)).not.toContain('Frühere Abnahme');
+  expect(JSON.stringify(sent)).not.toContain('outside');
+  expect(f.bindings()).toEqual(['first', 'next']);
+  const summary = f.host.querySelector('.wf-plan-binding .wf-plan-inspector')!;
+  expect(summary.textContent).toContain(title);
+  expect(f.button('Karten und Ablauf übernehmen')!.disabled).toBe(false);
+  await f.select('.wf-plan-binding select', '');
+  expect(f.button('Karten und Ablauf übernehmen')!.disabled).toBe(true);
+  await f.select('.wf-plan-binding select', 'first');
+  expect(f.button('Karten und Ablauf übernehmen')!.disabled).toBe(false);
+  await f.click('Karten und Ablauf übernehmen');
+  expect(f.plans.mock.calls.find(([call]) => call.operation.action === 'apply')?.[0].operation.bindings)
+    .toEqual([{ cardId: 'first', revision: 2 }, { cardId: 'next', revision: 3 }]);
+  expect(f.api.startTeamFollow).not.toHaveBeenCalled();
+});
+
+it.each(['child', 'parent', 'completed', 'older server'] as const)(
+  'keeps the original card assignment pending when the board changes during a save (%s)', async change => {
+    const f = await handoff('outside', 'owner');
+    const save = f.plans.getMockImplementation()!;
+    f.plans.mockImplementationOnce(async input => {
+      const response = await save(input);
+      if (change === 'older server') Object.assign(f.board, { supportsExternalWorkflowGates: undefined });
+      else if (change === 'completed') Object.assign(f.board.cards[0]!, { completedAt: '2027-01-01T00:00:00.000Z' });
+      else f.board.cards = f.board.cards.filter(row => row.id !== (change === 'parent' ? 'outside' : 'first'));
+      return response;
+    });
+    await f.click('Vorlage speichern und prüfen');
+    expect(f.bindings()).toEqual(['first', 'next']);
+    expect(f.button('Karten und Ablauf übernehmen')?.disabled).toBe(true);
+    await f.click('Abbrechen');
+    expect(f.host.querySelector('.team-plan-assign')).toBeNull();
+    expect(f.transfer.mock.calls.every(([call]) => call.action === 'read')).toBe(true);
+    expect(f.plans.mock.calls.filter(([call]) => call.operation.action !== 'read').map(([call]) => call.operation.action)).toEqual(['save']);
+    expect(f.cards).not.toHaveBeenCalled();
+    expect(f.api.startTeamFollow).not.toHaveBeenCalled();
+  });
 
 it('cancels the existing team card route without consuming the receipt', async () => {
   const f = await handoff('fresh');
@@ -433,6 +624,7 @@ it('retries an uncertain team template save with the exact request before showin
 });
 
 it.each(['missing', 'paused', 'bound', 'denied', 'offline', 'partial', 'archived', 'foreign', 'no-gate', 'old',
+  'old-gate', 'absent-parent',
   'discarded', 'changed', 'switched', 'member'] as const)('does not open a stale or inaccessible team assignment (%s)', async mode => {
   const f = mode === 'member' ? await handoff('fresh', 'member') : await handoff(mode);
   expect(f.host.querySelector('.wf-plan-editor, .wf-plan-binding')).toBeNull();

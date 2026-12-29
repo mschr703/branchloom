@@ -23,6 +23,8 @@ export interface WorkflowRunEvidenceRow {
     startedAt: string;
     endedAt: string | null;
     exitCode: number | null;
+    /** A recorded stop alone is not proof of process exit. */
+    stopConfirmed?: boolean;
   } | null;
   missingSession: boolean;
 }

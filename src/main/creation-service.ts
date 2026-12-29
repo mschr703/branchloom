@@ -32,6 +32,7 @@ import { PROJECT_PAUSE_MESSAGE, projectPauseRequested } from './project-pause';
 import { styleContext } from './project-style';
 import { packProjectGlb } from './result-model-glb';
 import { assertSafeModelContext } from './sensitive-content';
+import { localProject } from './worktree-basis';
 import type { StudioStore } from './store';
 import { creationPeople } from './team-creations';
 import { TeamRemoteAccessDeniedError, type TeamRemoteClient } from './team-remote-client';
@@ -57,6 +58,13 @@ export interface CreationParts {
 type Shared = { canPlace?: boolean } & Pick<CreationsView, 'projectId' | 'may' | 'paused' | 'unsupported' | 'collection' | 'past' | 'folders' | 'needs' | 'checks'> & { name: string; rules: string; style: string };
 type Change = CreationChange | FolderChange | NeedChange | CheckChange;
 type Asking = { stop: AbortController; kind: MadeKind; wish: string; change?: string; finer?: true; unanswered?: CreationQuestion };
+
+function placeable(item: Pick<Creation, 'waits' | 'notYet' | 'version'>, collection: readonly Pick<Creation, 'version'>[]): boolean {
+  const { version } = item;
+  return !item.waits && item.notYet === undefined && (!version || !collection.some(other =>
+    other.version?.seriesId === version.seriesId && other.version.number > version.number));
+}
+
 /** Whoever makes one kind need not be the best for another. */
 const roles = { icon: 'create', picture: 'picture', model: 'build', map: 'build' } as const satisfies Record<MadeKind, string>;
 
@@ -146,10 +154,10 @@ export class CreationService {
       needs: projectNeeds(store, projectId).map(({ memberId, ...need }: StoredNeed) => ({ ...need, ...who(memberId) })) };
   }
 
-  private async shared(scope: CreationScope, change?: Change, checkPlacement = false): Promise<Shared> {
+  private async shared(scope: CreationScope, change?: Change, placementId?: string): Promise<Shared> {
     const { store, owner } = this.parts, { projectId, team } = scope, drawing = this.asking.has(keyOf(scope));
     if (team) {
-      try { return await this.fromTeam(scope, team, change, checkPlacement); }
+      try { return await this.fromTeam(scope, team, change, placementId); }
       catch (reason) {
         if (reason instanceof TeamRemoteAccessDeniedError) { this.leave(scope); throw new Error(DENIED); }
         throw reason;
@@ -165,7 +173,7 @@ export class CreationService {
       rules: approved?.workspaceId === workspaceId && approved ? checkedRules(approved).text : '', collection, past, folders: projectFolders(store, projectId), needs, checks });
   }
 
-  private async fromTeam(scope: CreationScope, team: NonNullable<CreationScope['team']>, change?: Change, checkPlacement = false): Promise<Shared> {
+  private async fromTeam(scope: CreationScope, team: NonNullable<CreationScope['team']>, change?: Change, placementId?: string): Promise<Shared> {
     const { remote } = this.parts, { projectId } = scope, place = { projectId, ...team }, snapshot = await remote.teamStyle(place);
     const about = { projectId, paused: snapshot.paused, name: snapshot.projectName, rules: snapshot.approved?.text ?? '', style: snapshot.style?.card ? styleBrief(snapshot.style.card) : '' };
     if (!snapshot.creations) {
@@ -177,8 +185,16 @@ export class CreationService {
       ? { ...change, action: 'keepCreationVersion' as const, versionOf: change.versionOf }
       : change?.action === 'keepCreation' && change.folderId !== undefined
       ? { ...change, action: 'keepCreationInFolder' as const, folderId: change.folderId }
-      : change ?? { action: 'creations' as const, pictures: [], ...(checkPlacement && { checkPlacement: true as const }) };
-    const { may, canPlace, items, needs = [], folders, checks, past, current } = await this.listed(place, { ...place, ...command });
+      : change ?? { action: 'creations' as const, pictures: placementId ? [placementId] : [], ...(placementId && { checkPlacement: true as const }) };
+    const { may, canPlace, items, pictures, needs = [], folders, checks, past, current } = await this.listed(place, { ...place, ...command });
+    if (placementId) {
+      // The exact model and permission must come from the same answer. Never fill
+      // a missing team model from the desk, or replace the displayed collection.
+      const model = pictures.length === 1 && pictures[0]?.id === placementId ? pictures[0].model : undefined;
+      if (!model || !may || !canPlace || about.paused) return { ...about, may: false, collection: [], needs: [] };
+      return { ...about, may, canPlace, needs: [],
+        collection: items.map(item => item.id === placementId && item.built ? { ...item, model } : item) };
+    }
     if (command.action === 'keepCreationVersion') {
       const previous = [...items, ...past ?? []].find(item => item.id === command.versionOf)?.version;
       const next = items.find(item => item.id === command.creationId)?.version;
@@ -470,13 +486,25 @@ export class CreationService {
 
   async studioModel(call: import('../shared/creations').CreationStudioCall, forPlacement = false) {
     const scope = this.checked(call);
-    const current = await this.shared(scope, undefined, forPlacement);
-    if (forPlacement && (!current.may || current.paused || current.unsupported || scope.team && !current.canPlace)) return null;
+    const current = await this.shared(scope, undefined, forPlacement ? call.creationId : undefined);
+    if (forPlacement && (!current.may || current.paused || current.unsupported || scope.team && !current.canPlace ||
+      projectPauseRequested(this.parts.store, scope.projectId))) return null;
     const item = (forPlacement ? current.collection : [...current.collection, ...current.past ?? []]).find(item => item.id === call.creationId);
     if (!item?.model || item.model !== call.expectedModel) return null;
-    if (forPlacement && (item.waits || item.notYet !== undefined || item.version && current.collection.some(other =>
-      other.version?.seriesId === item.version!.seriesId && other.version.number > item.version!.number))) return null;
-    return { name: item.name, model: item.model };
+    if (forPlacement && !placeable(item, current.collection)) return null;
+    return { name: item.name, model: item.model, ...(forPlacement && scope.team && {
+      revision: JSON.stringify([item.kind, item.version?.seriesId, item.version?.number, item.locationRevision]),
+    }) };
+  }
+
+  /** Studio may have waited for its window after the last async lookup. Check the
+   * personal copy's authority and current collection without yielding again. */
+  localPlacementCurrent(call: import('../shared/creations').CreationStudioCall, name: string): boolean {
+    const { store } = this.parts, { projectId, creationId, expectedModel } = call;
+    if (call.team || !localProject(store, projectId) || projectPauseRequested(store, projectId)) return false;
+    const collection = projectCreations(store, projectId), item = collection.find(entry => entry.id === creationId);
+    return !!item && item.name === name && placeable(item, collection) &&
+      creationPictures(store, projectId, [creationId])[0]?.model === expectedModel;
   }
 
   async file(call: CreationFileCall): Promise<{ name: string; bytes: Buffer }> {

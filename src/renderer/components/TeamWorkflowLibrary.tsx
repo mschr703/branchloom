@@ -5,7 +5,7 @@ import { TEAM_ORDER_CHANGED, TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_INV
 import { libraryLimit, type CardBinding, type PlanDetail, type PlanScope, type PlanSummary, type PlanVersion,
   type TeamPlanLibrary, type TeamPlanOperation } from '../../shared/team-workflow-plan';
 import type { WorkflowPlanTask, WorkflowPlan, SuggestedCard } from '../../shared/workflow-plan';
-import { acceptsTeamDraft, canLinkTeamCard } from '../../shared/team-task-workflow';
+import { acceptsTeamDraft, canLinkTeamCard, externalWorkflowLinks } from '../../shared/team-task-workflow';
 import { taskTemplate, confirmedBindings } from './team-task-workflow';
 import { useConversationPlan, useWorkflowCards, type TaskCardSelection, type ConversationGoal } from './ConversationPlan';
 import { useCardChoices } from './workflow-card-choice';
@@ -43,9 +43,28 @@ const canBind = (card: Binding) => !card.workflowBound && !card.workflowStep
   && !card.runGate?.dependencies.some(dep => dep.source === 'plan');
 
 type Linked = Map<string, Binding>;
-function Assign({ board, detail, apply, back, linked, suggestions }: Pick<Props, 'board'> & {
+function OutsideLinks({ links }: { links: ReturnType<typeof externalWorkflowLinks> }) {
+  const s = teamPlanText(useUiLanguage());
+  const title = (card?: Binding) => card?.title && card.title !== '[Sensitive title hidden]' ? card.title : s('unreadableParent');
+  return <>{links.map(({ child, parent }, index) => <p key={index}>
+    <bdi>{title(child)}</bdi> · {s('outside')} · <bdi>{title(parent)}</bdi>
+  </p>)}</>;
+}
+
+// Replacing this task with a fresh card would silently lose its board prerequisite.
+function keepsOutside(board: Props['board'], linked: Linked | undefined, tasks: WorkflowPlanTask[], bindings: (CardBinding | null)[]) {
+  if (!linked) return false;
+  const ids = new Set([...linked.values()].map(card => card.id));
+  for (const [taskId, card] of linked) {
+    if (card.runGate?.dependencies.some(edge => !ids.has(edge.prerequisiteCardId)) &&
+        bindings[tasks.findIndex(task => task.id === taskId)]?.cardId !== card.id) return false;
+  }
+  return externalWorkflowLinks(board, bindings.flatMap(row => row ? [row.cardId] : [])).every(link => link.safe);
+}
+
+function Assign({ board, detail, apply, back, linked, suggestions, handoff }: Pick<Props, 'board'> & {
   detail: PlanDetail; apply: Apply; back: () => void; linked?: Linked;
-  suggestions?: SuggestedCard[];
+  suggestions?: SuggestedCard[]; handoff?: boolean;
 }) {
   const language = useUiLanguage();
   const t = workflowPlanLabels(language), w = workflowLabels(language), s = teamPlanText(language);
@@ -61,7 +80,10 @@ function Assign({ board, detail, apply, back, linked, suggestions }: Pick<Props,
     decision.decide(index);
     setBindings(bindings.map((row, i) => index === i ? card ? bind(card) : null : row));
   }
+  const outside = handoff ? externalWorkflowLinks(board, bindings.flatMap(row => row ? [row.cardId] : [])) : [];
+  const lost = handoff && !keepsOutside(board, linked, detail.plan.tasks, bindings);
   const stale = bindings.some(item => item && !choices.some(card => card.id === item.cardId && card.revision === item.revision && canBind(card)))
+    || lost
     || !columns.some(column => column.id === columnId)
     || detail.plan.tasks.some(task => task.steps.some(step => !columns.some(column => column.id === step.columnId)));
   const sameLinks = detail.plan.tasks.map((task, index) => {
@@ -92,8 +114,10 @@ function Assign({ board, detail, apply, back, linked, suggestions }: Pick<Props,
       return <div className="wf-plan-binding" key={task.id}>
         <div className="wf-plan-inspector">
           <strong>{task.title}</strong>
-          <small>{task.after.length ? [t('after'), ...task.after.map(id =>
-            detail.plan.tasks.find(item => item.id === id)?.title)].join(' · ') : t('independent')}</small>
+          {task.after.length ? <small>{[t('after'), ...task.after.map(id =>
+            detail.plan.tasks.find(item => item.id === id)?.title)].join(' · ')}</small> :
+            !outside.some(row => row.child.id === current?.cardId) && <small>{t('independent')}</small>}
+          <OutsideLinks links={outside.filter(row => row.child.id === current?.cardId)} />
           <WorkflowPlanRoute language={language} columns={board.columns} task={task} />
         </div>
         <div>
@@ -127,7 +151,7 @@ function Assign({ board, detail, apply, back, linked, suggestions }: Pick<Props,
     })}
     {retained && <p role="status">{s('retained')}</p>}
     {decision.unresolved ? <p role="status">{t('decideCard')}</p> : <WorkflowCardCount language={language} items={bindings} />}
-    {stale && <p role="alert">{s('stale')}</p>}
+    {stale && <p role="alert">{s(lost ? 'outsideMissing' : 'stale')}</p>}
     <div className="wf-plan-tools">
       <button type="button" className="secondary-button" onClick={back}>{w('cancel')}</button>
       <button type="button" className="primary-button" disabled={stale || decision.unresolved || board.queueState === 'running' || board.projectPauseState !== 'active'}
@@ -265,7 +289,10 @@ export function TeamWorkflowLibrary(props: Props) {
     acceptsTeamDraft(board) && !recovery);
   function openCards(selection: TaskCardSelection) {
     const draft = taskTemplate(board, selection);
-    if (!allowed || !draft) { setAlert(s('notReady')); return; }
+    if (!allowed || !draft) {
+      const unsafe = allowed && externalWorkflowLinks(board, selection.cardIds).some(link => !link.safe);
+      setAlert(s(unsafe ? 'outsideMissing' : 'notReady')); return;
+    }
     setConversation(undefined); setCopied(false); setSuggestions(undefined);
     setHandoff(selection); setLinked(draft.links); setExample(draft.plan); enter('new');
   }
@@ -347,6 +374,15 @@ export function TeamWorkflowLibrary(props: Props) {
       const card = linked?.get(task.id);
       return card ? [{ taskId: task.id, ...bind(card) }] : [];
     }) : undefined;
+    if (handoff && (command.action === 'save' || command.action === 'apply')) {
+      const tasks = command.action === 'save' ? command.plan.tasks : detail?.plan.tasks;
+      const bindings = command.action === 'save' ? tasks?.map(task =>
+        carry?.find(row => row.taskId === task.id) ?? null) : command.bindings;
+      if (!tasks || !bindings || !keepsOutside(board, linked, tasks, bindings)) {
+        if (retry === command) setRetry(undefined);
+        setAlert(s('outsideMissing')); return false;
+      }
+    }
     if (handoff && (!allowed || carry && (!carry.length || !carry.every(row =>
         board.cards.some(card => card.id === row.cardId && card.revision === row.revision && canLinkTeamCard(card)))))) {
       if (carry && retry === command) setRetry(undefined);
@@ -480,6 +516,7 @@ export function TeamWorkflowLibrary(props: Props) {
           props.reload();
         }} /> : mode === 'new' || mode === 'edit' ? <>
         <p>{s(handoff ? 'assignedDraft' : 'draft')} {s('role')}</p>
+        {handoff && linked && <OutsideLinks links={externalWorkflowLinks(board, [...linked.values()].map(card => card.id))} />}
         <WorkflowPlanEditor key={conversation?.token ?? (mode === 'new' ? 'new-' + (example?.tasks[0]?.id ?? '') : detail?.id)}
           conversation={conversation} language={language} columns={columns}
           suggestionScope={manage ? { projectId, team: { workspaceId, expectedMemberId } } : undefined}
@@ -491,7 +528,7 @@ export function TeamWorkflowLibrary(props: Props) {
             if (!await apply({ action: 'save', ...mutation(), ...(handoff && { mutationId: handoff.planId }), plan, previous: mode === 'edit' && detail ? version(detail) : null }, matches))
               throw new Error(t('failed'));
           }} />
-      </> : mode === 'review' && detail ? <Assign board={board} detail={detail} apply={apply} back={back} linked={linked} suggestions={suggestions} />
+      </> : mode === 'review' && detail ? <Assign handoff={!!handoff} board={board} detail={detail} apply={apply} back={back} linked={linked} suggestions={suggestions} />
         : mode === 'view' && detail ? <>
           <div className="wf-plan-tools">
             <button type="button" className="text-button" onClick={back}>{t('library')}</button>

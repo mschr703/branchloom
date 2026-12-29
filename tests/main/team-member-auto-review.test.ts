@@ -248,7 +248,7 @@ it('advances one exact task once and keeps the original run revision across rest
   const events = (await f.owner.cardRunEvents({ ...f.scope, cardId: f.a, runId: r.input.runId })).events;
   expect(events.filter(e => e.reviewMove).map(e => e.kind)).toEqual(['succeeded']);
   expect(events.at(-1)?.reviewMove).toEqual(summary?.reviewMove);
-  const move = { ...f.scope, cardId: f.a, expectedRevision: 0, columnId: f.columns.sourceColumnId, mutationId: randomUUID() };
+  const move = { ...f.scope, expectedMemberId: f.settings.memberId, cardId: f.a, expectedRevision: 0, columnId: f.columns.sourceColumnId, mutationId: randomUUID() };
   await expect(f.owner.moveCard(move)).rejects.toThrow('changed');
   await f.owner.moveCard({ ...move, expectedRevision: 1 });
   await f.restart();
@@ -305,7 +305,7 @@ it('moves both current member cards together after the owner-approved check, ret
   expect(events.filter(e => e.reviewMove).map(e => e.reviewMove)).toEqual(Array(2).fill({
     movedAt, committedRevision: 1, afterGroupCheck: true }));
   expect(JSON.stringify(events)).not.toContain('mapping.json');
-  await expect(f.developer.client.moveCard({ ...f.scope, cardId: f.a, expectedRevision: 1,
+  await expect(f.developer.client.moveCard({ ...f.scope, expectedMemberId: f.developer.memberId, cardId: f.a, expectedRevision: 1,
     mutationId: randomUUID(), columnId: f.columns.sourceColumnId })).rejects.toMatchObject({ status: 403 });
   f.assertNoLaunch();
 });
@@ -361,9 +361,9 @@ it.each(['admin', 'withdrawn', 'restored', 'project access', 'role', 'mismatch',
     if (reason === 'open question') await f.owner.postTeamCoordination({ ...second, cardId: f.b, groupId: group.id,
       revision: group.revision, mutationId: randomUUID(), kind: 'question', text: 'Which field is required?' });
     if (reason === 'moved back') {
-      await f.owner.moveCard({ ...f.scope, cardId: f.a, mutationId: randomUUID(),
+      await f.owner.moveCard({ ...f.scope, expectedMemberId: f.settings.memberId, cardId: f.a, mutationId: randomUUID(),
         expectedRevision: 0, columnId: f.columns.targetColumnId });
-      await f.owner.moveCard({ ...f.scope, cardId: f.a, mutationId: randomUUID(),
+      await f.owner.moveCard({ ...f.scope, expectedMemberId: f.settings.memberId, cardId: f.a, mutationId: randomUUID(),
         expectedRevision: 1, columnId: f.columns.sourceColumnId });
     }
     if (reason === 'new reservation') {

@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import type { LanguagePreference } from '../language';
-import type { ResultTrial, ResultTrialPage, ResultTrialView } from '../../shared/result-batch';
+import type { ResultTrial, ResultTrialPage, ResultTrialView, TrialFeedbackReceipt } from '../../shared/result-batch';
 import { ProjectImage, ProjectNavigation } from './TeamJointProject';
 import { useJointText } from './joint-phrases-language';
 import { presentationText } from './presentation-text';
-import { ResultTrialFeedback } from './ResultTrialFeedback';
+import { ResultTrialFeedback, trialCardNumbers } from './ResultTrialFeedback';
 
 const change = { added: 'Neu', modified: 'Geändert', deleted: 'Gelöscht' } as const;
 
@@ -16,12 +16,14 @@ export function ResultTrialReport({ trial, language, disabled, refresh, editing,
   const t = presentationText(language);
   const label = useJointText();
   const [view, setView] = useState<ResultTrialView>();
+  const [previous, remember] = useState<TrialFeedbackReceipt>();
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const ticket = useRef(0);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const { projectId, id, pages } = trial;
+  const numbers = trialCardNumbers(trial.cards);
   const [app, setApp] = useState<'ready' | 'opening' | 'failed'>();
   const launch = useRef<{ opening: boolean } | null>(null);
   useLayoutEffect(() => {
@@ -55,10 +57,12 @@ export function ResultTrialReport({ trial, language, disabled, refresh, editing,
     setLoading(false);
   };
   useLayoutEffect(() => {
-    const hide = () => { if (document.hidden) close(); };
+    // A local comment is tied to this exact frame. Losing access still unmounts
+    // the report, and saving checks the grant again in the main process.
+    const hide = () => { if (document.hidden && !editing) close(); };
     document.addEventListener('visibilitychange', hide);
     return () => { ticket.current++; document.removeEventListener('visibilitychange', hide); };
-  }, []);
+  }, [editing]);
   useLayoutEffect(() => {
     if (view && !panel.current?.contains(document.activeElement)) panel.current?.focus({ preventScroll: true });
     else if (!view && ticket.current) trigger.current?.focus({ preventScroll: true });
@@ -83,7 +87,7 @@ export function ResultTrialReport({ trial, language, disabled, refresh, editing,
       }
     } finally { if (token === ticket.current) setLoading(false); }
   }
-  const still = pages.length ? <button className="secondary-button" ref={trigger} type="button" disabled={loading || disabled}
+  const still = pages.length ? <button className="secondary-button" ref={trigger} type="button" disabled={loading || disabled || editing}
     onClick={() => void load('index.html', window.matchMedia?.('(max-width: 640px)').matches ? 'mobile' : 'desktop')}>
     {t('try')}</button> : <p>{t('noPage')}</p>;
   return <div className="batch-trial">
@@ -93,7 +97,7 @@ export function ResultTrialReport({ trial, language, disabled, refresh, editing,
       <summary>{t('report')} · {trial.cards.length}</summary>
       <div className="batch-target"><bdi>{trial.targetBranch}</bdi><code title={trial.targetHead}>{trial.targetHead.slice(0, 9)}</code></div>
       {trial.cards.map(card => <div className="batch-target" key={card.cardId}>
-        <bdi>{card.title}</bdi><code title={card.sourceHead}>{card.sourceHead.slice(0, 9)}</code>
+        <bdi>{numbers.get(card.cardId)} · {card.title}</bdi><code title={card.sourceHead}>{card.sourceHead.slice(0, 9)}</code>
       </div>)}
       <ul>{trial.changes.map(file => <li key={file.path}>{label(change[file.kind])} · <bdi>{file.path}</bdi></li>)}</ul>
       {trial.openFiles && <p>{t('ownFiles')}</p>}
@@ -118,6 +122,10 @@ export function ResultTrialReport({ trial, language, disabled, refresh, editing,
         {t(app === 'opening' ? 'openingApp' : 'tryApp')}
       </button>
     </div> : still}
+    {/* Keep the receipt when returning from a page. Only a fresh report grant can be used again. */}
+    {!!trial.reportFeedbackId && <ResultTrialFeedback key={trial.reportFeedbackId} hidden={!!view} language={language} trial={trial}
+      disabled={loading || disabled || app === 'opening'} onEditing={onEditing} onOpenCard={onOpenCard}
+      previous={previous} onSaved={receipt => { remember(receipt); onSaved(); }} />}
     {!view && app === 'failed' && <p role="alert">{t('appFailed')}</p>}
     {loading && <p role="status">{label('Die Seite wird lokal geprüft und dargestellt …')}</p>}
     {failed && <p role="alert">{t('trialUnavailable')}</p>}

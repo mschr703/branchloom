@@ -31,8 +31,8 @@ async function pair() {
       const response = await user.remote.postTeamCoordination({ ...scope, mutationId: randomUUID(), kind, text, replyTo });
       return response.group!.messages.at(-1)!;
     };
-    const finish = (success = true) => user.remote.reportMemberRun({ ...target,
-      state: success ? 'succeeded' : 'failed', exitCode: success ? 0 : 1, changedPaths: ['result.json'] });
+    const finish = (success = true, changedPaths = ['result.json']) => user.remote.reportMemberRun({ ...target,
+      state: success ? 'succeeded' : 'failed', exitCode: success ? 0 : 1, changedPaths });
     return { ...target, claim, post, finish, scope };
   }
   return { ...f, store, projectId, a, b, create, connect, preview, read, begin, revision };
@@ -142,7 +142,7 @@ it('does not mark answers as fetched or turn outstanding questions into current 
 it('removes a direct handoff when its upstream input or author permission changes', async () => {
   const f = await pair();
   const earlier = f.create('Earlier');
-  await (await f.begin(f.guest, earlier)).finish();
+  await (await f.begin(f.guest, earlier)).finish(true, []);
   f.connect(f.a, earlier);
   f.connect();
   const a = await f.begin();

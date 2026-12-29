@@ -10,6 +10,7 @@ import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { recordGitCaptureSettled, recordProcessExited, sessionFinalization } from '../../src/main/session-finalization';
 import { activity } from '../../src/main/worktree-basis-guards';
 import { SessionRunner } from '../../src/main/cli';
+import { setProjectRunPause } from '../../src/main/project-pause';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); });
@@ -116,6 +117,31 @@ describe('project command terminal', () => {
       reopened.finishCommandTerminal(interrupted.id, 'stopped', null);
       expect(activity(reopened, record).blockedBy).toBe('uncertain');
     } finally { reopened.close(); }
+  });
+
+  it.skipIf(process.platform !== 'win32')('keeps the project pause effective after a delayed shell exit', () => {
+    const { store, project } = fixture();
+    const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Smoke' });
+    const agent = store.saveAgent({ name: 'Synthetic', kind: 'custom', command: process.execPath,
+      args: ['-e', 'process.exit(1)'], model: null, enabled: true });
+    let exit!: (e: { exitCode: number }) => void;
+    const child = { onData: vi.fn(), onExit: vi.fn(fn => { exit = fn; }), kill: vi.fn() };
+    const shells = new CommandTerminalRunner(store, vi.fn(), vi.fn(() => child) as unknown as typeof pty.spawn);
+    const sessions = new SessionRunner(store, vi.fn(), vi.fn());
+    const start = () => sessions.start({ cardId: card.id, agentId: agent.id, prompt: '', directCardStart: true });
+    try {
+      const row = shells.start({ projectId: project.id, shell: 'cmd' });
+      const seen = () => store.commandTerminals(project.id).find(item => item.id === row.id);
+      shells.stop(row.id);
+      expect(seen()).toMatchObject({ state: 'stopped', exitCode: null });
+      expect(start).toThrow('Prozessende');
+      expect(store.latestSession(card.id)).toBeNull();
+      expect(setProjectRunPause(store, { projectId: project.id, paused: true }).state).toBe('paused');
+      exit({ exitCode: 0 });
+      expect(seen()).toMatchObject({ state: 'stopped', exitCode: 0 });
+      expect(start).toThrow('sicher angehalten');
+      expect(store.latestSession(card.id)).toBeNull();
+    } finally { sessions.dispose(); shells.dispose(); store.close(); }
   });
 
   it.skipIf(process.platform !== 'win32')('does not infer an idle terminal from an unknown launch exception', () => {
@@ -232,6 +258,35 @@ describe('project command terminal', () => {
     expect(spawn).not.toHaveBeenCalled();
     expect(store.commandTerminals(project.id)).toHaveLength(0);
     store.close();
+  });
+
+  it.skipIf(process.platform !== 'win32').each([false, true])('exposes stop requests until the exact shell exits (synchronous %s)', sync => {
+    const { store, project } = fixture();
+    let exit!: (e: { exitCode: number }) => void;
+    const stopped = () => exit({ exitCode: 143 });
+    const spawn = vi.fn(() => ({ onData: vi.fn(), onExit: vi.fn(fn => { exit = fn; }), kill: vi.fn(() => { if (sync) stopped(); }) }));
+    const events: Array<boolean | undefined> = [];
+    const shells = new CommandTerminalRunner(store, event => {
+      if (event.state === 'stopped') events.push(event.exitPending);
+    }, spawn as unknown as typeof pty.spawn);
+    try {
+      const earlier = store.createCommandTerminal({ projectId: project.id, shell: 'cmd' });
+      store.finishCommandTerminal(earlier.id, 'stopped', null);
+      const here = { projectId: project.id, shell: 'cmd' as const };
+      const row = shells.start(here);
+      const pending = () => store.commandTerminals(project.id).filter(item => item.exitPending).map(item => item.id);
+      shells.stop(row.id);
+      if (!sync) {
+        expect(events).toEqual([true]);
+        expect(pending()).toEqual([row.id]);
+        expect(() => shells.start(here)).toThrow('Prozessende');
+        stopped();
+      }
+      expect(events).toEqual(sync ? [false] : [true, false]);
+      expect(pending()).toEqual([]);
+      expect(store.commandTerminal(row.id)).toMatchObject({ state: 'stopped', exitCode: 143 });
+      expect(store.commandTerminal(earlier.id).exitPending).toBeFalsy();
+    } finally { shells.dispose(); store.close(); }
   });
 
   it.skipIf(process.platform !== 'win32')('protects just the closing shell folder until its own exit arrives', () => {

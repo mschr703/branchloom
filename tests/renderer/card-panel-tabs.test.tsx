@@ -96,6 +96,78 @@ it.each([
   expect(openTab()).toBe('Details');
 });
 
+async function pendingCardAdoption(initial = snapshot, missFirst = false) {
+  const base = 'a'.repeat(40), head = 'b'.repeat(40);
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  const previewCardDiff = vi.fn(async (cardId: string) => {
+    if (missFirst) { missFirst = false; return null; }
+    if (cardId === card.id) await waiting;
+    return { cardId, scope: 'base', ignoreWhitespace: false, sourceHead: base, targetHead: base, targetBranch: 'main', baseHead: base, from: base,
+      head: { commit: base, subject: 'Initial', at: stamp }, fingerprint: 'diff-' + cardId, open: true, untracked: { count: 0, paths: [] },
+      files: [{ path: cardId + '.ts', status: 'added', added: 1, removed: 0, binary: false, hidden: 0, lines: [{ kind: 'added', text: '+gate', oldLine: null, newLine: 1 }] }] };
+  });
+  const saveCardWork = vi.fn(async () => ({ saved: true, same: true, head }));
+  const enqueueIntegration = vi.fn(async (cardId: string) => ({ cardId, state: 'queued' }));
+  Object.assign(studio, { previewCardDiff, saveCardWork, enqueueIntegration, reviewRules: async () => [],
+    integrationQueue: async () => [], integrationPolicy: async () => ({ mode: 'manual' }),
+    prepareIntegration: async (cardId: string) => ({ cardId, state: 'ready', targetBranch: 'main', sourceHead: head, targetHead: base }),
+    integrationEvidence: async () => ({ configuredScript: null, review: null, test: null }), divergentIntegration: async () => null,
+    releaseIntegration: async () => true });
+  const focusWorktree = { target: 'adopt', token: 1 } as const;
+  await show({ focusWorktree, snapshot: initial });
+  await vi.waitFor(async () => { await act(async () => undefined); expect(previewCardDiff).toHaveBeenCalledWith(card.id, expect.anything()); });
+  return { finish, previewCardDiff, saveCardWork, enqueueIntegration, focusWorktree };
+}
+
+it('does not resume a pending adoption after leaving and returning to the changes tab', async () => {
+  const { finish, saveCardWork, enqueueIntegration } = await pendingCardAdoption();
+  await act(async () => tabs()[0]!.click());
+  await act(async () => finish());
+  expect(openTab()).toBe('Details');
+  expect(host.querySelector('.review-diff-file')?.getAttribute('data-path')).toBe('card.ts');
+  expect(saveCardWork).not.toHaveBeenCalled();
+  await act(async () => tabs()[3]!.click());
+  expect(openTab()).toBe('Änderungen');
+  expect(saveCardWork).not.toHaveBeenCalled();
+  expect(enqueueIntegration).not.toHaveBeenCalled();
+});
+
+it.each([true, false])('does not apply an earlier adoption to another run on the same card (observed running: %s)', async observed => {
+  const earlier = { ...session('exited'), exitCode: 0 };
+  const { focusWorktree, finish, previewCardDiff, saveCardWork, enqueueIntegration } =
+    await pendingCardAdoption({ ...snapshot, sessions: [earlier] }, observed);
+  const next = { ...session('running'), id: 'later', startedAt: '2026-01-02T10:01:00Z' };
+  // Either the first comparison was unavailable and the panel reloads after the run,
+  // or a short run has already finished when the next snapshot arrives.
+  if (observed) await show({ focusWorktree, snapshot: { ...snapshot, sessions: [earlier, next] } });
+  await show({ focusWorktree, snapshot: { ...snapshot, sessions: [earlier,
+    { ...next, state: 'exited', endedAt: '2026-01-02T10:02:00Z', exitCode: 0 }] } });
+  await act(async () => finish());
+  expect(openTab()).toBe('Änderungen');
+  expect(previewCardDiff).toHaveBeenCalledTimes(observed ? 2 : 1);
+  expect(host.querySelector('.review-diff-file')?.getAttribute('data-path')).toBe('card.ts');
+  expect(saveCardWork).not.toHaveBeenCalled();
+  expect(enqueueIntegration).not.toHaveBeenCalled();
+});
+
+it('does not carry a pending adoption to the next card when its changes are opened by hand', async () => {
+  const other = snapshot.cards[1]!;
+  const { finish, saveCardWork, enqueueIntegration } = await pendingCardAdoption();
+  await show({ card: other });
+  await act(async () => tabs()[3]!.click());
+  await act(async () => finish());
+  expect(host.querySelector('.review-diff-file')?.getAttribute('data-path')).toBe('other.ts');
+  expect(saveCardWork).not.toHaveBeenCalled();
+  expect(enqueueIntegration).not.toHaveBeenCalled();
+
+  const link = { card: other, focusWorktree: { target: 'adopt', token: 2 } } as const;
+  await show(link);
+  await show(link);
+  expect(saveCardWork).toHaveBeenCalledExactlyOnceWith({ cardId: other.id, fingerprint: 'diff-other' });
+  expect(enqueueIntegration).toHaveBeenCalledExactlyOnceWith(other.id);
+});
+
 it('saves priority and labels at once and puts them back when saving fails', async () => {
   await show();
   const priority = () => host.querySelector<HTMLSelectElement>('.card-metadata-group option[value="urgent"]')!.closest('select')!;

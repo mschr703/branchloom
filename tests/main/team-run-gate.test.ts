@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { approveCardDependency, reserveCardSession, setCardRunDependencies } from '../../src/main/parallel-runs';
 import { agreementHold } from '../../src/main/card-releases';
+import { releaseTeamCards } from '../../src/main/team-card-releases';
+import { TEAM_RELEASE_AGREEMENT } from '../../src/shared/team-card-releases';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { bootstrapHostedWorkspace } from '../../src/main/team-hosted-accounts';
@@ -167,6 +169,52 @@ it('provides a way out when the producer needs an answer from the blocked consum
   f.finish(f.begin());
   expect(f.gate().canStart).toBe(true);
   expect(f.reserve(f.child).runId).toBeTruthy();
+});
+
+it('rechecks outside files at the claim of a coordinated target, even on a direct start', () => {
+  const f = fixture();
+  const peer = f.create('Peer');
+  saveTeamCoordination(f.store, { ...f.group, cardId: f.child, cardIds: [f.child, peer] });
+  reportTeamMemberRun(f.store, { ...f.begin(), state: 'succeeded', exitCode: 0, changedPaths: [] });
+  const pending = f.reserve(f.child);
+  f.finish(f.begin());
+  f.restart();
+  expect(f.gate().canStart).toBe(true);
+  expect(() => claimTeamMemberRun(f.store, pending, true)).toThrow(TEAM_RUN_BLOCKED);
+  expect(f.store.db.prepare('SELECT state FROM team_member_runs WHERE id = ?').pluck().get(pending.runId)).toBe('reserved');
+});
+
+it('keeps the standalone choice but checks a finished workflow even for a commit with no reported paths', () => {
+  const f = fixture();
+  const target = f.create('Workflow result');
+  setCardRunDependencies(f.store, { cardId: target, prerequisiteCardIds: [f.parent] });
+  const flow = f.store.createWorkflow({ projectId: f.projectId, name: 'Local route', cardIds: [target],
+    steps: [{ id: randomUUID(), columnId: f.store.card(target).columnId, agentId: null, requireApproval: false }] });
+  f.store.setWorkflowState(flow.id, 'done');
+  reportTeamMemberRun(f.store, { ...f.begin(), state: 'succeeded', exitCode: 0, changedPaths: [],
+    handoff: { notes: null, git: { head: 'b'.repeat(40), committed: true, dirty: false } } });
+  expect(f.gate(target).canStart).toBe(true);
+  expect(() => f.reserve(target)).toThrow(TEAM_RUN_BLOCKED);
+  expect(f.begin(f.child).runId).toBeTruthy();
+});
+
+it('blocks an older worker outside a checked pair on the original base, including an outstanding claim', () => {
+  const f = fixture();
+  f.finish(f.begin());
+  const pending = f.reserve(f.child);
+  const peer = f.create('Records');
+  setCardRunDependencies(f.store, { cardId: peer, prerequisiteCardIds: [f.parent] });
+  const check = { kind: 'json-fields' as const, mappingCardId: f.parent, mappingFile: 'map.json',
+    recordsCardId: peer, recordsFile: 'records.json' };
+  saveTeamCoordination(f.store, { ...f.group, cardIds: [f.parent, peer], check, expectedMessages: 0,
+    expectedCards: { [f.parent]: f.revision(f.parent), [peer]: f.revision(peer) } });
+  const producer = f.begin();
+  f.finish(producer, { role: 'mapping', issue: null, digest: 'c'.repeat(64), keys: ['a'.repeat(64)] });
+  expect(f.gate()).toMatchObject({ canStart: true, dependencies: [{ status: 'member', runId: producer.runId }] });
+  expect(() => claimTeamMemberRun(f.store, pending, true)).toThrow(TEAM_RUN_BLOCKED);
+  expect(f.store.db.prepare('SELECT state FROM team_member_runs WHERE id = ?').pluck().get(pending.runId)).toBe('reserved');
+  // The other side of the check needs to work before the two results can be combined.
+  expect(f.begin(peer).runId).toBeTruthy();
 });
 
 it('gates reservations and rechecks the producer while the consumer prepares its checkout', () => {
@@ -439,10 +487,24 @@ it('preserves both receipted review moves and a shared proof in a directed chain
     managerProof: { ...proof, role: 'records' } });
   expect([f.store.card(f.parent), f.store.card(f.child)].map(row => row.columnId))
     .toEqual([route.columns!.targetColumnId, route.columns!.targetColumnId]);
-  f.finish(f.begin(c));
+  // The preview can show the checked pair. C still needs their files on its own base.
+  const expectPendingAdoption = () => {
+    expect(f.gate(c)).toMatchObject({ canStart: true, dependencies: [
+      { prerequisiteCardId: f.child, status: 'member', runId: child.runId }] });
+    expect(() => f.reserve(c)).toThrow(TEAM_RUN_BLOCKED);
+    expect(f.store.db.prepare('SELECT 1 FROM team_member_runs WHERE card_id = ?').get(c)).toBeUndefined();
+  };
+  expectPendingAdoption();
   f.restart();
   expect(managerGroupResult(f.store.db, coordinationForCard(f.store, f.child)!).state).toBe('passed');
-  expect(gates()).toEqual([true, true, true]);
+  expect(gates()).toEqual([true, true, false]);
+  f.store.setCardCompleted({ id: f.child, completed: true });
+  expect(agreementHold(f.store, f.child)).toBe('proof');
+  expect(() => releaseTeamCards(f.store, f.owner.credential, {
+    workspaceId: f.owner.workspaceId, projectId: f.projectId, expectedMemberId: f.owner.owner.id,
+    cardId: f.child, expectedRevision: f.revision(f.child), cardIds: [c], released: true,
+  }, true)).toThrow(TEAM_RELEASE_AGREEMENT);
+  expectPendingAdoption();
   f.store.updateCard({ id: f.parent, plannedDueDate: '2031-04-05' });
   expect(managerGroupResult(f.store.db, coordinationForCard(f.store, f.child)!).state).toBe('waiting');
   expect(gates()).toEqual([false, false, false]);

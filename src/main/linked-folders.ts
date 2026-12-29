@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { lstatSync, readlinkSync, symlinkSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
+import { gitPathOptions } from './git-long-paths';
 
 export const LINK_STAYS = 'A linked folder in the worktree could not be taken away. Nothing was changed. Review it manually.';
 
@@ -19,11 +20,17 @@ interface Look {
 export function linkedFolders(path: string, { keep = [], coming = [], platform = process.platform }: Look = {}): Map<string, string> {
   if (platform !== 'win32') return new Map();
   // The letter in front of each file keeps a space at the beginning of its name.
-  const listed = spawnSync('git', ['-c', 'core.fsmonitor=false', 'ls-files', '-t', '--cached', '--others', '--exclude-standard', '-z'],
+  const listed = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', 'ls-files', '-t', '--cached', '--others', '--exclude-standard', '-z'],
     { cwd: path, encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 32 * 1024 * 1024 });
-  if (listed.error || listed.status !== 0) throw new Error(LINK_STAYS);
+  if (listed.error || listed.status !== 0 || listed.stderr.trim() || listed.stdout.includes('\ufffd')) throw new Error(LINK_STAYS);
+  return linksOnPaths(path, [...listed.stdout.split('\0').map(entry => entry.slice(2)), ...coming], keep);
+}
+
+/** Also check paths absent from the current index, without following a junction. */
+export function linksOnPaths(path: string, files: string[], keep: string[] = []): Map<string, string> {
   const links = new Map<string, string>(), folders = new Set<string>(), kept = new Set(keep);
-  for (const file of [...listed.stdout.split('\0').map(entry => entry.slice(2)), ...coming]) {
+  for (const file of files) {
+    if (file.includes('\ufffd')) throw new Error(LINK_STAYS);
     const parts = file.split('/');
     for (let depth = 1; depth < parts.length; depth++) {
       const folder = parts.slice(0, depth).join('/');

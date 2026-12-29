@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { constants, lstatSync, realpathSync, renameSync } from 'node:fs';
+import { constants, lstatSync, readdirSync, realpathSync, renameSync } from 'node:fs';
 import { access, lstat, mkdir, mkdtemp, open, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
@@ -15,17 +15,44 @@ export class SetupError extends Error {
 
 export const gitProgram = () => resolveExecutable(process.platform === 'win32' ? 'git.exe' : 'git', reviewerEnvironment([]));
 
-function run(cwd: string, args: string[], input?: Buffer) {
+type RefCreation = { ref: string; commit: string; beforeCommit: () => Promise<void> };
+
+function run(cwd: string, args: string[], input?: Buffer | RefCreation) {
   const git = gitProgram();
   if (!git) throw new SetupError('access');
-  const env = { ...gitEnvironment(reviewerEnvironment([])), GIT_CONFIG_NOSYSTEM: '1',
+  // Git launched from a development shell may otherwise write objects or refs elsewhere.
+  const inherited = Object.fromEntries(Object.entries(reviewerEnvironment([])).filter(([key]) => !/^(GIT_|EMAIL$)/i.test(key)));
+  const env = { ...gitEnvironment(inherited), GIT_CONFIG_NOSYSTEM: '1', GIT_NO_LAZY_FETCH: '1',
     GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' };
   return new Promise<string>((resolve, reject) => {
     // The temporary repository adds several path components below the chosen folder.
     const options = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
+    const transaction = input && !Buffer.isBuffer(input) ? input : undefined;
+    let refused: unknown;
     const child = execFile(git, [...gitOptions, ...options, ...args], { cwd, env, windowsHide: true, timeout: 30_000, maxBuffer: 4 * 1024 * 1024 },
-      (error, stdout) => error && !(error.code === 1 && args.includes('check-ignore')) ? reject(error) : resolve(stdout));
-    child.stdin?.on('error', () => { /* execFile reports a failed command */ }).end(input);
+      (error, stdout) => {
+        if (refused) reject(refused);
+        else if (error && !(error.code === 1 && args.includes('check-ignore'))) reject(error);
+        else if (transaction && !stdout.includes('commit: ok')) reject(new SetupError('changed'));
+        else resolve(stdout);
+      });
+    const pipe = child.stdin?.on('error', () => { /* execFile reports a failed command */ });
+    if (!transaction) { pipe?.end(Buffer.isBuffer(input) ? input : undefined); return; }
+
+    // After prepare Git holds the ref locks. Wait for its reply, then either publish
+    // or let Git release the locks. A fragmented reply must not run the check twice.
+    let reply = '', prepared = false;
+    child.stdout?.on('data', chunk => {
+      if (prepared) return;
+      reply += chunk;
+      if (!reply.includes('prepare: ok')) return;
+      prepared = true;
+      void transaction.beforeCommit().then(() => pipe?.end('commit\n'), reason => {
+        refused = reason;
+        pipe?.end('abort\n');
+      });
+    });
+    pipe?.write(`start\ncreate ${transaction.ref} ${transaction.commit}\nprepare\n`);
   });
 }
 
@@ -99,6 +126,69 @@ async function firstCommit(scratch: string, files: Entry[], excluded: string[]) 
     const patterns = excluded.map(name => '/' + name.replace(/[[\]*?\\ ]/g, '\\$&'));
     await writeFile(join(info, 'exclude'), patterns.join('\n') + '\n', { flag: 'wx' });
   }
+}
+
+// Never let discovery fall through to a surrounding repository if this .git vanishes.
+const here = ['--git-dir=.git', '--work-tree=.'];
+
+async function unbornHead(root: string) {
+  const ref = (await run(root, [...here, 'symbolic-ref', '--no-recurse', 'HEAD'])).replace(/\r?\n$/, '');
+  // Trimming Unicode whitespace or replacing invalid bytes could name a different branch.
+  if (!ref.startsWith('refs/heads/') || /[\s\p{Cc}\p{Cf}\uFFFD]/u.test(ref)) return;
+  if ((await run(root, [...here, 'for-each-ref', '--count=1', '--format=%(refname)'])).trim()) return;
+  return ref.slice('refs/heads/'.length) || undefined;
+}
+
+/** The one existing repository we can prepare without deciding which of a person's
+ * files to commit. Use only its own root and a fresh, unborn branch. An index,
+ * history, a linked checkout or a checkout in progress needs a person's review. */
+export async function emptyProjectBranch(root: string): Promise<string | undefined> {
+  const meta = join(root, '.git');
+  try {
+    if (!directoryIdentity(meta) || readdirSync(root).length !== 1 ||
+        readdirSync(meta, { withFileTypes: true }).some(entry => entry.isSymbolicLink() ||
+          !['HEAD', 'config', 'description', 'hooks', 'info', 'objects', 'refs', 'packed-refs'].includes(entry.name)) ||
+        !directoryIdentity(join(meta, 'objects')) || !directoryIdentity(join(meta, 'refs')) ||
+        !directoryIdentity(join(meta, 'refs', 'heads')) || readdirSync(join(meta, 'refs', 'heads')).length ||
+        readdirSync(join(meta, 'objects'), { withFileTypes: true }).some(entry => entry.isSymbolicLink())) return;
+    return await unbornHead(root);
+  } catch { return; }
+}
+
+/** No add, checkout, signing, hook, or remote. Publish only by creating the exact
+ * reviewed ref. If somebody has written it in the meantime, Git refuses. */
+export async function saveEmptyProject(root: string, branch: string, check: () => void) {
+  const meta = join(root, '.git');
+  const folders = [root, meta, join(meta, 'objects'), join(meta, 'refs'), join(meta, 'refs', 'heads')];
+  const identities = folders.map(directoryIdentity);
+  function unchanged() {
+    if (folders.some((folder, i) => !identities[i] || directoryIdentity(folder) !== identities[i]) ||
+        readdirSync(root).length !== 1 || lstatSync(join(meta, 'index'), { throwIfNoEntry: false }) ||
+        lstatSync(join(meta, 'index.lock'), { throwIfNoEntry: false })) throw new SetupError('changed');
+  }
+  async function verify() {
+    if (await emptyProjectBranch(root) !== branch) throw new SetupError('changed');
+    check();
+    unchanged();
+  }
+  await verify();
+  const identity = [...here, '-c', 'user.name=Branchloom', '-c', 'user.email=local@branchloom.invalid'];
+  const tree = (await run(root, [...here, 'hash-object', '-t', 'tree', '-w', '--stdin'], Buffer.alloc(0))).trim();
+  unchanged();
+  const commit = (await run(root, [...identity, 'commit-tree', '--no-gpg-sign', tree, '-m', 'Initial local snapshot'])).trim();
+  if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(commit)) throw new SetupError('changed');
+  await verify();
+  await run(root, [...identity, 'update-ref', '--no-deref', '--stdin'], {
+    ref: 'refs/heads/' + branch, commit,
+    async beforeCommit() {
+      // The prepared transaction itself may have added .lock files to .git.
+      unchanged();
+      if (await unbornHead(root) !== branch) throw new SetupError('changed');
+      check();
+      unchanged();
+    },
+  });
+  if ((await run(root, [...here, 'rev-parse', '--verify', 'HEAD^{commit}'])).trim() !== commit) throw new SetupError('changed');
 }
 
 function directoryIdentity(path: string): string | null {

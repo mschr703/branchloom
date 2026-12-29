@@ -43,7 +43,8 @@ export function workflowStepProgress(snapshot: ProjectSnapshot, workflow: Workfl
     const review = !row.adoptedAt && row.state === 'complete' && session?.worktreePath && session.state === 'exited' &&
       session.exitCode === 0 && latest === session && canReview;
     const run = session && (row.state === 'running' || row.state === 'needs_review') ? session.id : undefined;
-    return { row, review, run, title: cards.get(id)!.title, input: !!review && inputs.has(id) };
+    const recording = row.state === 'running' && session?.state === 'exited';
+    return { row, review, run, recording, title: cards.get(id)!.title, input: !!review && inputs.has(id) };
   });
   // A parallel branch can be ready on its own while another branch is
   // waiting on several inputs. Lead with the review that can unblock work.
@@ -59,26 +60,39 @@ export function workflowStepProgress(snapshot: ProjectSnapshot, workflow: Workfl
   return { snapshot, workflow, cards, rows, complete, next, inProject, needsReview: state === 'done' && !!next };
 }
 
+/** Keep the same target after the asynchronous folder check. The article
+ * retains focus so pressing Enter cannot start the next step. */
+export function revealWorkflowStep(article: Element) {
+  const review = article.querySelector('.wf-step-review.primary-button')?.closest('li');
+  if (review) {
+    review.scrollIntoView?.({ block: 'center' });
+    return;
+  }
+  article.scrollIntoView?.({ block: 'center' });
+  if (article.querySelector('.wf-step-cards')) {
+    article.querySelector(':scope > .workflow-actions')?.scrollIntoView?.({ block: 'nearest' });
+  }
+}
+
 export function WorkflowStepCards({ progress, language, onOpenCard, onOpenSession, onOpenWorktree }: Props) {
   const { snapshot, workflow, rows, complete, cards, next } = progress;
   const { state } = workflow;
   const t = workflowLabels(language);
 
-  // Finishing a run is enough for its card link to say "done", although the
-  // result may still be in another folder. Keep the relevant review visible
-  // when a different adoption turned the last start message into history.
+  // A prerequisite can be marked done while its files are still outside
+  // the project. Every direct successor needs the same review hint.
   const changedSinceWait = state === 'paused' && changedSinceCardWait(workflow);
   const toReview = new Set(rows.filter(item => item.input).map(item => item.row.cardId));
 
-  function description(row: WorkflowStepCard) {
+  function description(row: WorkflowStepCard, recording: boolean) {
     if (row.adoptedAt) return t('stepInProject');
-    if (row.state === 'running') return t('running');
+    if (row.state === 'running') return t(recording ? 'stepRecording' : 'running');
     if (row.state === 'complete') return t('stepProcessed');
     if (row.state === 'needs_review') return t('stepNeedsReview');
     if (row.state === 'manual_wait') return t('stepManual');
     const waiting = snapshot.cardWaits?.[row.cardId]?.filter(wait => wait.state !== 'done' && cards.has(wait.cardId));
     if (waiting?.length) return t('stepWaitsFor', waiting.map(wait => cards.get(wait.cardId)!.title).join(' · '));
-    if (changedSinceWait) {
+    if (state === 'paused' && next) {
       const remaining = snapshot.cardWaits?.[row.cardId]?.filter(wait => toReview.has(wait.cardId));
       if (remaining?.length) return t('stepCheckInput', remaining.map(wait => cards.get(wait.cardId)!.title).join(' · '));
     }
@@ -86,11 +100,11 @@ export function WorkflowStepCards({ progress, language, onOpenCard, onOpenSessio
   }
 
   function list(items: typeof rows) {
-    return <ul>{items.map(({ row, title, run, review }) =>
+    return <ul>{items.map(({ row, title, run, review, recording }) =>
       <li key={row.cardId} data-state={row.state}>
         {onOpenCard ? <button className="text-button wf-step-title" type="button" onClick={() => onOpenCard(row.cardId)}>{title}</button> :
           <span className="wf-step-title">{title}</span>}
-        <span className="wf-step-state">{description(row)}</span>
+        <span className="wf-step-state">{description(row, recording)}</span>
         {review ? <button className={row.cardId === next ? 'primary-button small wf-step-review' : 'secondary-button small wf-step-review'} type="button"
           aria-label={t('stepReviewFiles') + ' · ' + title}
           onClick={() => onOpenWorktree?.(row.cardId, 'integration')}>{t('stepReviewFiles')}</button> :

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -74,7 +74,7 @@ describe('merging the project into a card', () => {
 
     startCardMerge(store, { cardId });
     expect(existsSync(folder)).toBe(false);
-    expect(text('prices.txt')).toBe(`a\n<<<<<<< HEAD\nboat 50\n||||||| ${git(repo, 'rev-parse', '--short', 'HEAD~1')}\nboat 100\n=======\nboat 100, crab 5\n>>>>>>> refs/heads/main\nc\n`);
+    expect(text('prices.txt')).toBe(`a\n<<<<<<< HEAD\nboat 50\n||||||| ${git(repo, 'rev-parse', '--short', 'HEAD~1')}\nboat 100\n=======\nboat 100, crab 5\n>>>>>>> ${process.platform === 'win32' ? target : 'refs/heads/main'}\nc\n`);
     expect(shown()).toMatchObject({ open: true, merge: { branch: 'main', open: ['prices.txt'], whole: [], worked: false } });
     // The news came with the project. They are not the work of this card.
     expect(shown().files.map(file => [file.path, file.status])).toEqual([['prices.txt', 'conflict'], ['sale.txt', 'added']]);
@@ -297,12 +297,81 @@ describe('merging the project into a card', () => {
       expect([status(), text('sounds/tone.txt')]).toEqual(['', 'tone\n']);
     });
 
+    it.runIf(process.platform === 'win32')('does not merge through an ignored junction into unsaved project work', () => {
+      const file = 'node_modules/tool.js';
+      put(repo, file, 'tracked\n');
+      symlinkSync(join(repo, 'node_modules'), join(path, 'node_modules'), 'junction');
+      writeSetting(store, `card_extras:${cardId}`, { copies: [], links: [{ path: 'node_modules', target: join(repo, 'node_modules') }] });
+      git(repo, 'add', '-f', file); git(repo, 'commit', '-qm', 'the project keeps its tools');
+      put(repo, file, 'unsaved in the original\n');
+      const before = git(path, 'rev-parse', 'HEAD');
+      let failure: unknown;
+      try { startCardMerge(store, { cardId }); } catch (error) { failure = error; }
+      expect(readFileSync(join(repo, file), 'utf8')).toBe('unsaved in the original\n');
+      expect(failure).toBeInstanceOf(Error);
+      expect(String(failure)).toMatch(/Verknüpfung/);
+      expect([isLink('node_modules'), merging(), row(), git(path, 'rev-parse', 'HEAD')]).toEqual([true, false, undefined, before]);
+    });
+
+    it.runIf(process.platform === 'win32')('does not reset through an ignored junction over a staged deletion', () => {
+      commit(path, { 'sounds/tone.txt': 'card only\n' });
+      startCardMerge(store, { cardId });
+      git(path, 'rm', '-q', '-r', '--', 'sounds');
+      put(repo, '.git/info/exclude', 'sounds/\n');
+      put(repo, 'sounds/keep.txt', 'project only\n');
+      symlinkSync(join(repo, 'sounds'), join(path, 'sounds'), 'junction');
+      let failure: unknown;
+      try { stopCardMerge(store, { cardId }); } catch (error) { failure = error; }
+      expect(readFileSync(join(repo, 'sounds/keep.txt'), 'utf8')).toBe('project only\n');
+      expect(existsSync(join(repo, 'sounds/tone.txt'))).toBe(false);
+      expect(failure).toBeInstanceOf(Error);
+      expect(String(failure)).toMatch(/Verknüpfung/);
+      expect([isLink('sounds'), merging()]).toEqual([true, true]);
+      unlinkSync(join(path, 'sounds'));
+      stopCardMerge(store, { cardId });
+      expect([text('sounds/tone.txt'), merging()]).toEqual(['card only\n', false]);
+    });
+
+    it.runIf(process.platform === 'win32')('keeps recovery pending when an ignored folder or another link occupies the shared path', () => {
+      const place = 'node_modules', link = join(path, place), target = join(repo, place);
+      const head = git(path, 'rev-parse', 'HEAD'), created = new Date().toISOString();
+      const key = `card_merge_links:${cardId}`;
+      put(target, 'tool.js', 'original\n');
+      writeSetting(store, `card_extras:${cardId}`, { copies: [], links: [{ path: place, target }] });
+      // Interrupted between detaching the link and recording the merge in Git.
+      store.db.prepare("INSERT INTO card_merges VALUES (?, ?, 'main', '[]', 0, ?)").run(cardId, head, created);
+      writeSetting(store, key, { head, created, paths: [place] });
+      const pending = () => store.db.prepare('SELECT 1 FROM settings WHERE key = ?').get(key);
+      put(link, 'draft.js', 'keep\n');
+      expect(status()).toBe('');
+      recoverCardMerges(store);
+      expect([isLink(place), text(place + '/draft.js'), row()?.begun]).toEqual([false, 'keep\n', 0]);
+      expect(pending()).toBeDefined();
+      const held = join(root, 'held');
+      renameSync(link, held);
+      symlinkSync(outside, link, 'junction');
+      recoverCardMerges(store);
+      expect([text(place + '/tone.txt'), row()?.begun]).toEqual(['tone\n', 0]);
+      expect(pending()).toBeDefined();
+      unlinkSync(link);
+      recoverCardMerges(store);
+      expect([isLink(place), text(place + '/tool.js'), row(), pending()]).toEqual([true, 'original\n', undefined, undefined]);
+      expect(readFileSync(join(held, 'draft.js'), 'utf8')).toBe('keep\n');
+    });
+
     it.runIf(process.platform === 'win32')('gives the card its shared folder back when the project now holds files in it', () => {
       put(repo, 'node_modules/tool.js', 'tool\n');
       symlinkSync(join(repo, 'node_modules'), join(path, 'node_modules'), 'junction');
       writeSetting(store, `card_extras:${cardId}`, { copies: [], links: [{ path: 'node_modules', target: join(repo, 'node_modules') }] });
       git(repo, 'add', '-f', 'node_modules/tool.js'); git(repo, 'commit', '-qm', 'the project keeps its tools');
-      startCardMerge(store, { cardId }); stopCardMerge(store, { cardId });
+      startCardMerge(store, { cardId });
+      expect(isLink('node_modules')).toBe(false);
+      put(path, 'node_modules/tool.js', 'card draft\n');
+      expect(readFileSync(join(repo, 'node_modules/tool.js'), 'utf8')).toBe('tool\n');
+      store.close(); store = new StudioStore(join(root, 'data', 'studio.sqlite')); recoverCardMerges(store);
+      stopCardMerge(store, { cardId });
+      expect(git(repo, 'show', `${kept()}:node_modules/tool.js`)).toBe('card draft');
+      expect(store.db.prepare('SELECT 1 FROM settings WHERE key = ?').get(`card_merge_links:${cardId}`)).toBeUndefined();
       expect(readFileSync(join(repo, 'node_modules', 'tool.js'), 'utf8')).toBe('tool\n');
       expect([git(repo, 'status', '--porcelain'), status(), isLink('node_modules')]).toEqual(['', '', true]);
     });

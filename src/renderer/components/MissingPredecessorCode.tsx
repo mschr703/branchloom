@@ -31,7 +31,8 @@ function teamReason(reason: Missing['reason'], { owner, fixed }: TeamCode) {
 }
 
 /** Names the cards whose code this start would not find. A team card starts from a fixed commit, so there the start stays where it is. */
-export function MissingCodeNote({ missing, team, children }: { missing: readonly Missing[]; team?: TeamCode; children?: ReactNode }) {
+export function MissingCodeNote({ missing, team, blocked, children }: { missing: readonly Missing[]; team?: TeamCode; children?: ReactNode;
+  blocked?: { message: string; label: string; refresh: () => void; disabled: boolean } }) {
   const t = useStartPreviewText();
   const guess = missing.every(({ reason }) => reason === 'unknown');
   // A card with a state of its own keeps it, whatever is released.
@@ -46,9 +47,11 @@ export function MissingCodeNote({ missing, team, children }: { missing: readonly
     <strong id="missing-code-title" role="status">{title}</strong>
     <ul>{missing.map(({ cardId, title, reason }) => <li key={cardId}>{t(team ? teamReason(reason, team) : reasons[reason], title)}</li>)}</ul>
     {step && <p className="field-help">{step}</p>}
-    <p className="field-help">{t(guess ? 'Startest du trotzdem, erfährt der Agent, dass dieser Code fehlen kann.' : 'Startest du trotzdem, erfährt der Agent, dass dieser Code fehlt.')}</p>
-    {team?.owner === null && next && <div className="agent-actions">
-      <button className="secondary-button" type="button" onClick={() => team.onOpen(next.cardId)}>{t('Karte öffnen')}</button></div>}
+    <p className="field-help">{blocked?.message ?? t(guess ? 'Startest du trotzdem, erfährt der Agent, dass dieser Code fehlen kann.' : 'Startest du trotzdem, erfährt der Agent, dass dieser Code fehlt.')}</p>
+    {(blocked || (team?.owner === null && next)) && <div className="agent-actions">
+      {team?.owner === null && next && <button className="secondary-button" type="button" onClick={() => team.onOpen(next.cardId)}>{t('Karte öffnen')}</button>}
+      {blocked && <button className="secondary-button" type="button" disabled={blocked.disabled} onClick={blocked.refresh}>{blocked.label}</button>}
+    </div>}
     {children}
   </section>;
 }

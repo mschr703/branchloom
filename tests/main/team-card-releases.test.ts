@@ -195,7 +195,7 @@ it('asks again after a change, a reopened card, a new run or a new link', async 
   await f.release();
   // Who takes care of a finished card, its place and its priority say nothing about the work.
   await f.client(f.developer).assignCard({ workspaceId: f.workspaceId, projectId: f.projectId, cardId: f.first, assigneeMemberId: f.developer.id,
-    expectedRevision: f.revision(f.first), mutationId: randomUUID() });
+    expectedMemberId: f.developer.id, expectedRevision: f.revision(f.first), mutationId: randomUUID() });
   expect((await f.link())!.status).toBe('released');
   f.store.updateCard({ id: f.first, title: 'Build a longer counter' });
   await lapsed();
@@ -415,6 +415,37 @@ it('opens the data of an earlier version and keeps what a device released before
   await f.release();
   const next = f.begin(f.next);
   expect(f.store.db.prepare('SELECT released_at IS NOT NULL AS released FROM team_member_prerequisites WHERE run_id=?').get(next.runId)).toEqual({ released: 1 });
+});
+
+it.each(['confirm', 'archive'] as const)('does not bank a manual release while a separate workflow is still open (%s)', async action => {
+  const f = await fixture();
+  await f.order();
+  await f.move('To Do');
+  const plans = (operation: TeamPlanOperation) => f.client().teamWorkflowPlans({
+    workspaceId: f.workspaceId, projectId: f.projectId, expectedMemberId: f.owner.id, operation });
+  const command = () => ({ mutationId: randomUUID(), confirmed: true as const });
+  const task = { id: randomUUID(), title: 'Build the counter', description: '', after: [],
+    steps: [{ columnId: f.column('Done'), role: null, requireApproval: false, instruction: '' }] };
+  const draft = (await plans({ ...command(), action: 'save', previous: null, plan: { name: 'Manual', tasks: [task] } })).selected!;
+  const card = () => ({ cardId: f.first, revision: f.revision(f.first) });
+  const applied = (await plans({ ...command(), action: 'apply', source: draft, columnId: f.column('To Do'), bindings: [card()] })).selected!;
+  const selected = (await plans({ ...command(), action: 'advance', source: applied, step: 0, card: card(),
+    stepRevision: applied.cards[0]!.progress!.revision })).selected!;
+  expect(f.store.card(f.first).columnId).toBe(f.column('Done'));
+  expect(await f.link()).toMatchObject({ source: 'manual', status: 'blocked', detail: TEAM_RUN_WAITING.plan });
+  await expect(f.release()).rejects.toThrow(TEAM_RELEASE_CHANGED);
+  expect(f.saved()).toBe(0);
+  if (action === 'archive') await plans({ ...command(), action, source: selected });
+  else await plans({ ...command(), action, source: selected, card: card(), step: 1, stepRevision: selected.cards[0]!.progress!.revision });
+  await f.restart();
+  expect(await f.link()).toMatchObject({ status: 'blocked', hand: { releasedAt: null } });
+  expect(() => f.begin(f.next)).toThrow(TEAM_RUN_BLOCKED);
+  expect(await f.release()).toMatchObject({ free: [f.next] });
+  const consumer = f.begin(f.next);
+  f.finish(consumer);
+  expect(hasSupersededInput(f.store.db, consumer.runId)).toBe(false);
+  await f.release({ released: false });
+  expect(hasSupersededInput(f.store.db, consumer.runId)).toBe(true);
 });
 
 it('leaves the steps of a shared workflow to that workflow', async () => {

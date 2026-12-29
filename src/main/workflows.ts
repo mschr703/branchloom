@@ -78,7 +78,7 @@ type WorkflowCommand = { id: string; state: 'running' | 'paused';
   expected?: Pick<Workflow, 'state' | 'currentStep' | 'pauseReason' | 'updatedAt'> & { cardStamp?: string } };
 
 /** Runners managing their own checkout can refuse a move before a session exists. */
-type WorkflowRunner = Pick<SessionRunner, 'start' | 'stop'> & Partial<Pick<SessionRunner, 'checkWorktreeBase'>>;
+type WorkflowRunner = Pick<SessionRunner, 'start' | 'stop'> & Partial<Pick<SessionRunner, 'checkWorktreeBase' | 'checkAgentProgram'>>;
 
 /** Durable per-card route. Only a live agent's final gated result advances automatically. */
 export class WorkflowEngine {
@@ -199,7 +199,8 @@ export class WorkflowEngine {
       const waiting = old.cardIds.flatMap(cardId => pendingWorkflowTasks(this.store.db, cardId));
       if (waiting.length) throw new Error('Workflow wartet auf ' + waiting.join(', ') + '.');
       if (!this.deviceOnline()) throw new Error('Gerät meldet offline. Automatische Workflow-Schritte erst nach erneuter Prüfung bewusst fortsetzen.');
-      if (old.state === 'paused' && this.store.workflowProgress(old.id, old.currentStep).some((row) => row.state === 'running' && row.sessionId && this.store.session(row.sessionId).state === 'running')) {
+      // Re-read under this transaction before resetting any review or approval.
+      if (old.waitingForExit) {
         throw new Error('Der bisherige Agentenprozess läuft noch. Warte auf sein Ende oder stoppe ihn bewusst, bevor du den Workflow fortsetzt.');
       }
       if (isQueueRoute(old)) throw new Error('Dieser Ablauf gehört zur Warteschlange. Schalte sie am Board ein.');
@@ -432,6 +433,9 @@ export class WorkflowEngine {
             starting = agentForStep(this.store, workflow, workflow.currentStep, card.id);
             // Automatic follow-up steps also use the current profile and occupancy of this card.
             this.checkPlanStep(workflow);
+            // A card can override its column. Check the program which would
+            // actually run before moving the card or spending a round attempt.
+            if (starting.agentId) this.runner.checkAgentProgram?.(starting.agentId);
             // A new run invalidates the signed result. Check before moving the card or spending a round attempt.
             if (step.agentId) requireReviewableLaunch(this.store.db, card.id, this.store.column(step.columnId).name);
             if (workflow.plan && step.agentId) attempt = this.rounds.reserve(workflow);

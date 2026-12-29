@@ -1195,7 +1195,7 @@ it.each([['codex', []], ['claude', ['--permission-mode', 'plan']]] as const)('of
 it('shows what the agent gets before the start and starts with exactly that choice', async () => {
   const view = setup(false, true, false, 'developer');
   const preview = { text: 'Task: Preis anzeigen', characters: 420, surplus: 0, attachments: 0, left: [], missingCode: [],
-    parts: [{ id: 'title', characters: 20 }, { id: 'criteria', characters: 200, count: 2 }, { id: 'split', characters: 90 }] };
+    memberTask: 'checked-member-task', parts: [{ id: 'title', characters: 20, version: 'v1' }, { id: 'criteria', characters: 200, count: 2 }, { id: 'split', characters: 90 }] };
   const previewTeamMemberStart = vi.fn(async (_input: object) => preview);
   Object.assign(window.studio, { previewTeamMemberStart });
   view.teamBoard.mockResolvedValue({ ...board, supportsRunSupplements: true });
@@ -1220,7 +1220,7 @@ it('shows what the agent gets before the start and starts with exactly that choi
     await settle();
     expect(previewTeamMemberStart).toHaveBeenLastCalledWith({ ...start, allowSupplements: true, leaveOut: ['split'] });
     await act(async () => view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click());
-    expect(view.startTeamMemberAgent).toHaveBeenCalledExactlyOnceWith({ ...start, allowSupplements: true, leaveOut: ['split'] });
+    expect(view.startTeamMemberAgent).toHaveBeenCalledExactlyOnceWith({ ...start, allowSupplements: true, leaveOut: ['split'], expectedRules: '[]', expectedMemberTask: 'checked-member-task' });
   } finally { await view.cleanup(); }
 });
 
@@ -2667,12 +2667,12 @@ it('assigns and clears a human member through revisioned coordinator commands', 
     expect(select).not.toBeNull();
     view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0], revision: 1, assigneeMemberId: uuid('000000000097') }] });
     await act(async () => { select.value = uuid('000000000097'); select.dispatchEvent(new Event('change', { bubbles: true })); });
-    expect(view.assignTeamCard).toHaveBeenCalledWith({ workspaceId, projectId, cardId,
+    expect(view.assignTeamCard).toHaveBeenCalledWith({ workspaceId, projectId, cardId, expectedMemberId: uuid('000000000097'),
       assigneeMemberId: uuid('000000000097'), expectedRevision: 0, mutationId: expect.any(String) });
     const unassign = view.host.querySelector<HTMLSelectElement>('select[aria-label="Zuständige Person"]')!;
     expect(unassign.selectedOptions[0]!.textContent).toBe('Ada');
     await act(async () => { unassign.value = ''; unassign.dispatchEvent(new Event('change', { bubbles: true })); });
-    expect(view.assignTeamCard).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId,
+    expect(view.assignTeamCard).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId, expectedMemberId: uuid('000000000097'),
       assigneeMemberId: null, expectedRevision: 1, mutationId: expect.any(String) });
   } finally { await view.cleanup(); }
 });
@@ -2778,7 +2778,7 @@ it('moves the lifted team card once, updates from the server and ignores drops f
     expect(lane(secondLane.id).classList.contains('is-drop-target')).toBe(true);
     view.teamBoard.mockResolvedValue({ ...sharedLanes, cards: [{ ...board.cards[0], columnId: secondLane.id, revision: 1 }] });
     await drag(lane(secondLane.id), 'drop');
-    expect(move).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, cardId, columnId: secondLane.id,
+    expect(move).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: uuid('000000000097'), cardId, columnId: secondLane.id,
       expectedAutoStart: false, expectedRevision: 0, mutationId: expect.any(String) });
     expect(lane(secondLane.id).querySelector('.task-card')).toBe(button());
     expect(document.querySelector('.board-drag-preview')).toBeNull();

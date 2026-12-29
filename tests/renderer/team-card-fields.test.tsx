@@ -108,7 +108,7 @@ it('does not call a saved priority failed when only the reload fails', async () 
 it('keeps a chosen person across other changes and starts a new request after a refusal', async () => {
   studio.assignTeamCard = vi.fn().mockRejectedValueOnce(new Error("Error invoking remote method 'studio:assignTeamCard': Error: Team card changed. Reload before retrying."))
     .mockResolvedValueOnce({ revision: 6 });
-  const field = (revision: number) => <TeamCardAssigneeControl {...scope} members={[member('ada', 'Ada'), member('bo', 'Bo')]} rosterError=""
+  const field = (revision: number) => <TeamCardAssigneeControl {...scope} expectedMemberId="reader" members={[member('ada', 'Ada'), member('bo', 'Bo')]} rosterError=""
     canManageTask card={{ id: 'card', revision, assigneeMemberId: null }} onReload={onReload} />;
   await show(field(4));
   await pick('bo');
@@ -118,13 +118,13 @@ it('keeps a chosen person across other changes and starts a new request after a 
   expect(host.querySelector('select')!.value).toBe('bo');
   await send();
   const [first, second] = studio.assignTeamCard.mock.calls.map(([input]) => input);
-  expect(second).toMatchObject({ assigneeMemberId: 'bo', expectedRevision: 5 });
+  expect(second).toMatchObject({ expectedMemberId: 'reader', assigneeMemberId: 'bo', expectedRevision: 5 });
   expect(second.mutationId).not.toBe(first.mutationId);
 });
 
 it('repeats an unconfirmed assignment as the same request even after the card moved on', async () => {
   studio.assignTeamCard = vi.fn().mockRejectedValueOnce(new Error('Coordinator is unavailable.')).mockResolvedValueOnce({ revision: 5 });
-  const field = (revision: number) => <TeamCardAssigneeControl {...scope} members={[member('ada', 'Ada')]} rosterError=""
+  const field = (revision: number) => <TeamCardAssigneeControl {...scope} expectedMemberId="reader" members={[member('ada', 'Ada')]} rosterError=""
     canManageTask card={{ id: 'card', revision, assigneeMemberId: null }} onReload={onReload} />;
   await show(field(4));
   await pick('ada');
@@ -153,10 +153,10 @@ it.each(languages)('names every field of a shared card in %s', async language =>
   Object.assign(studio, { hostedCardAssigneeOptions: vi.fn().mockResolvedValue({ assigneeMemberId: null, revision: 1, members: [] }) });
   const card = { id: 'card', title: 'T', revision: 2, priority: 'none' as const, columnId: 'a', planningArea: null, nextStep: null, assigneeMemberId: 'gone' };
   await show(<>
-    <TeamCardAssigneeControl {...scope} members={[]} rosterError="x" canManageTask card={card} onReload={onReload} />
+    <TeamCardAssigneeControl {...scope} expectedMemberId="reader" members={[]} rosterError="x" canManageTask card={card} onReload={onReload} />
     <HostedCardAssigneeControl projectId="project" cardId="card" assigneeMemberId={null} />
     <TeamCardPriorityControl {...scope} card={card} onReload={onReload} />
-    <TeamCardColumnControl {...scope} card={card} columns={[{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]} canStartAgent onReload={onReload} />
+    <TeamCardColumnControl expectedMemberId="reader" {...scope} card={card} columns={[{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]} canStartAgent onReload={onReload} />
     <TeamCardPlanningControl {...scope} card={card} canApply onReload={onReload} />
     <TeamCardTitleControl {...scope} card={card} onReload={onReload} />
   </>, language);

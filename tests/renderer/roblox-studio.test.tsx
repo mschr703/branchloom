@@ -45,7 +45,8 @@ it('offers the open games and keeps the chosen one at once', async () => {
   now = { ...now, place: null, state: 'elsewhere', open: [{ ...garden, saved: true }, unsaved] };
   await render(settings());
   expect(look).toHaveBeenCalledWith({ projectId: 'garden', look: true });
-  expect(createCopy()).toBeNull();
+  expect(createCopy().textContent).toBe('Entwicklungskopie erstellen');
+  expect(deviceTools).not.toHaveBeenCalled();
   expect(options()).toEqual([['Nicht verwenden', false], ['Synthetic Garden', false], ['Place1 (erst speichern)', true]]);
   expect(host.textContent).toContain('Wähle das Spiel');
   await choose(garden.key);
@@ -66,7 +67,7 @@ it('says how to connect when nothing is open, and looks again when the person co
   expect(host.textContent).not.toContain('Studio als MCP-Server aktivieren');
   expect(host.textContent).toContain('Verbunden');
   now = { ...now, state: 'playing' };
-  await act(async () => host.querySelector('button')!.click());
+  await act(async () => search().click());
   expect(host.textContent).toContain('Testspiel');
 });
 
@@ -84,26 +85,53 @@ it('offers only a saved local copy on a team device, with no inherited grant', a
   expect(host.textContent).toContain('für jedes Gerät einzeln');
 });
 
-it('creates a development copy only on request and waits for Studio and an explicit choice', async () => {
-  now = { ...now, shared: true, place: null, open: [], state: 'closed' };
+it.each([false, true])('creates a development copy only on request and waits for an explicit choice (shared %s)', async shared => {
+  now = { ...now, shared, place: null, open: [], state: 'closed' };
   await render(settings());
-  expect(host.textContent).toContain('Studio-Freigaben');
+  expect(host.textContent).toContain(shared ? 'Studio-Freigaben' : 'Speichere dein Spiel in Studio als Datei');
   expect(createCopy().textContent).toBe('Entwicklungskopie erstellen');
   expect(search().textContent).toBe('Erneut suchen');
   expect(deviceTools).not.toHaveBeenCalled();
   await act(async () => createCopy().click());
-  expect(deviceTools).toHaveBeenCalledExactlyOnceWith({ action: 'copyStudio', projectId: 'garden' });
-  expect(host.querySelector('p[role=status]')!.textContent).toBe('Öffne „Garden.rbxl“ in Roblox Studio und wähle die Kopie dann hier aus.');
+  expect(deviceTools).toHaveBeenCalledExactlyOnceWith({ action: 'copyStudio', projectId: 'garden', shared });
+  expect(host.querySelector('p[role=status]')!.textContent).toContain('Öffne „Garden.rbxl“ in Roblox Studio und wähle die Kopie dann hier aus.');
+  if (!shared) expect(host.textContent).toContain('Spielauswahl und Agentenrechte unverändert');
   expect(options()).toEqual([['Nicht verwenden', false]]);
   now = { ...now, state: 'elsewhere', open: [{ ...local, saved: true }, { ...garden, saved: true }] };
   await act(async () => search().click());
-  expect(options()).toEqual([['Nicht verwenden', false], [local.name, false]]);
+  expect(options()).toEqual([['Nicht verwenden', false], [local.name, false], ...(shared ? [] : [[garden.name, false]])]);
   expect(select().value).toBe('');
   expect(save).not.toHaveBeenCalled();
   await choose(local.key);
-  expect(save).toHaveBeenCalledExactlyOnceWith({ projectId: 'garden', shared: true, place: local });
+  expect(save).toHaveBeenCalledExactlyOnceWith({ projectId: 'garden', shared, place: local });
   expect(host.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked).toBe(false);
   expect(host.querySelector('p[role=status]')!.textContent).toBe('');
+});
+
+it('retains the original choice during copying and never carries its Codex grant to a new file', async () => {
+  const original = { key: 'file:original', name: 'Original.rbxl' };
+  now = { ...now, codex: true, place: original, open: [{ ...original, saved: true }] };
+  await render(settings());
+  await act(async () => createCopy().click());
+  now = { ...now, open: [...now.open, { ...local, saved: true }] };
+  await act(async () => search().click());
+  const grant = () => host.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+  expect(select().value).toBe(original.key);
+  expect(grant().checked).toBe(true);
+  expect(save).not.toHaveBeenCalled();
+  await choose(local.key);
+  expect(save).toHaveBeenCalledExactlyOnceWith({ projectId: 'garden', shared: false, place: local });
+  expect(grant().checked).toBe(false);
+});
+
+it('does not connect a file after a change of project scope', async () => {
+  deviceTools.mockResolvedValueOnce({ failure: 'changed', studioCopy: local.name });
+  await render(settings());
+  await act(async () => createCopy().click());
+  expect(host.querySelector('[role=alert]')!.textContent).toContain('Das Projekt hat sich geändert');
+  expect(host.textContent).not.toContain(local.name);
+  expect(select().value).toBe(garden.key);
+  expect(save).not.toHaveBeenCalled();
 });
 
 it('cancels the copy silently and allows a retry after a failed request without exposing local details', async () => {
@@ -126,12 +154,12 @@ it('cancels the copy silently and allows a retry after a failed request without 
   expect(save).not.toHaveBeenCalled();
 });
 
-it('does not duplicate a pending copy or show its filename in another project', async () => {
+it.each([false, true])('does not duplicate a pending copy or show its filename in another project (shared %s)', async shared => {
   let finish!: (value: { studioCopy: string }) => void;
   deviceTools.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
-  now = { ...now, shared: true, place: null };
+  now = { ...now, shared, place: null };
   await render(settings());
-  await act(async () => createCopy().click());
+  await act(async () => { createCopy().click(); createCopy().click(); });
   expect(createCopy().disabled && search().disabled && select().disabled).toBe(true);
   expect(createCopy().getAttribute('aria-busy')).toBe('true');
   await act(async () => createCopy().click());

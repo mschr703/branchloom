@@ -73,7 +73,7 @@ it('lets a card go on from its details and approves exactly the run that was see
   const f = await open();
   await f.click(f.tile(shop));
   await f.click(f.find('Freigeben und nach „Umsetzung“', f.sheet()));
-  expect(f.moveTeamCard).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, cardId: shop, columnId: build, expectedRevision: 2, expectedAutoStart: false,
+  expect(f.moveTeamCard).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: memberId, cardId: shop, columnId: build, expectedRevision: 2, expectedAutoStart: false,
     mutationId: expect.any(String), approval: { runId: run } });
 });
 
@@ -183,7 +183,7 @@ it('moves from the field on the card with the same approval', async () => {
   vi.stubGlobal('studio', { moveTeamCard });
   const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
   onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
-  await act(async () => root.render(<TeamCardColumnControl workspaceId={workspaceId} projectId={projectId} canStartAgent onReload={async () => {}}
+  await act(async () => root.render(<TeamCardColumnControl expectedMemberId={memberId} workspaceId={workspaceId} projectId={projectId} canStartAgent onReload={async () => {}}
     card={cards[0] as never} columns={approval as never} />));
   const select = host.querySelector('select')!;
   await act(async () => { select.value = build; select.dispatchEvent(new Event('change', { bubbles: true })); });

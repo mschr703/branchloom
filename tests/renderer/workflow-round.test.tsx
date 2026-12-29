@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { BoardView } from '../../src/renderer/components/BoardView';
 import { WorkflowPlanLibrary } from '../../src/renderer/components/WorkflowPlanLibrary';
+import { ProjectRoundResults } from '../../src/renderer/components/WorkflowRoundResults';
 import type { ProjectSnapshot, Workflow } from '../../src/shared/types';
 import type { WorkflowRoundResults } from '../../src/shared/workflow-round-results';
 import type { WorkflowRoundLimits } from '../../src/shared/workflow-round';
@@ -53,7 +54,7 @@ function setup() {
   const click = (name: string) => act(async () => button(name)!.click());
   const board = (token: number, worktree: 'basis' | 'integration' | 'adopt') => act(async () => root.render(
     <BoardView snapshot={snapshot} mutate={action => action()} openCard={{ id: 'logic', token, worktree }} />));
-  return { host, snapshot, workflowRound, render, click, button, openCard, onQuestion, openSession, openWorktree, board };
+  return { root, host, snapshot, workflowRound, render, click, button, openCard, onQuestion, openSession, openWorktree, board };
 }
 
 it('keeps approval off, reviews rights explicitly, and invalidates confirmation on every scope change', async () => {
@@ -102,7 +103,20 @@ it('reviews only the interrupted activation and requires an explicit confirmatio
   expect(f.host.textContent).toContain('Full access');
   expect(f.host.textContent).toContain('Approve marked agent steps');
   expect(f.host.textContent).toContain('Continue independent branches');
+  const draft = document.createElement('div');
+  draft.dataset.feedbackDiscard = 'Discard my round note?';
+  f.host.append(draft);
+  const discard = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+  onTestFinished(() => { discard.mockRestore(); });
   await f.click('Approve and start remaining work');
+  expect(discard).toHaveBeenCalledWith('Discard my round note?');
+  expect(f.workflowRound).toHaveBeenCalledTimes(1);
+  draft.dataset.feedbackSaving = 'true';
+  await f.click('Approve and start remaining work');
+  expect(f.workflowRound).toHaveBeenCalledTimes(1);
+  delete draft.dataset.feedbackSaving;
+  await f.click('Approve and start remaining work');
+  expect(discard).toHaveBeenCalledTimes(2);
   expect(f.workflowRound).toHaveBeenLastCalledWith({
     action: 'start', token: 'proof', projectId: 'local', runId: 'run', confirmed: true,
   });
@@ -437,6 +451,152 @@ it('keeps test evidence without pages and distinguishes it from a round with no 
   expect(f.host.textContent).toContain('No tested copy is recorded for this round.');
   expect(f.host.textContent).not.toContain('#bbbbbbbbbb');
   expect(f.page).not.toHaveBeenCalled();
+});
+
+it('explains why a disjoint test cannot be addressed from a past round', async () => {
+  const f = withTrial();
+  f.report.trial = { ...f.trial, feedback: 'unrelated' };
+  await f.render();
+  await f.click('Round results');
+  expect(f.host.textContent).toContain('These tests share no cards.');
+  expect(f.button('Comment on this earlier test')).toBeUndefined();
+  expect(f.button('Give feedback on this test')).toBeUndefined();
+  expect(f.button('Open static preview')).toBeDefined();
+  expect(f.other).not.toHaveBeenCalled();
+});
+
+it.each(['project', 'workflow'])('keeps unsent round feedback on the selected plan until cancellation in %s', async area => {
+  const f = withTrial();
+  const round = { kind: 'historical' as const, id: f.trial.id, activationId: f.report.id, runId: f.report.runId,
+    resultHead: f.trial.resultHead, testedAt: f.trial.testedAt };
+  f.report.trial = { ...f.trial, feedback: { round, projectId: 'local', id: 'e'.repeat(64), resultHead: 'f'.repeat(40),
+    testedAt: '2026-03-02T10:00:00Z', reportFeedbackId: 'grant',
+    cards: [{ cardId: 'logic', title: 'Card logic', sourceHead: 'c'.repeat(40), roundHead: 'd'.repeat(40) }] } };
+  f.report.tasks[0]!.attempts[0]!.questions = [{ id: 'fare', text: 'Which fare?', inbox: true, answered: false }];
+  const render = () => area === 'project'
+    ? act(async () => f.root.render(<ProjectRoundResults snapshot={f.snapshot} language="en" onOpenCard={f.openCard} onQuestion={f.onQuestion} />)) : f.render();
+  await render();
+  await f.click('Round results');
+  const discard = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+  onTestFinished(() => { discard.mockRestore(); });
+  const plans = f.host.querySelector<HTMLSelectElement>(area === 'project'
+    ? '.wf-round-results > label > select' : '.wf-plan-view select')!;
+  expect(plans.value).toBe('run');
+  await f.click('Comment on this earlier test');
+  const target = f.host.querySelector<HTMLSelectElement>('.trial-feedback select')!;
+  await act(async () => { target.value = 'logic'; target.dispatchEvent(new Event('change', { bubbles: true })); });
+  const note = f.host.querySelector<HTMLTextAreaElement>('.trial-feedback textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note, 'Unsent ticket note');
+    note.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(plans.disabled).toBe(true);
+  expect(f.button('Round results')!.disabled).toBe(true);
+  // Following these links leaves the report. Inspecting its local state does not.
+  const leaving = ['Card logic', 'Open question', ...(area === 'workflow'
+    ? ['Open session · #older-se', 'Open checkout review', 'Open integration'] : [])];
+  for (const label of leaving) {
+    expect(f.button(label)?.disabled).toBe(true);
+    await f.click(label);
+  }
+  if (area === 'workflow') expect(f.host.querySelector<HTMLButtonElement>('.wf-plan-inspector > button')?.disabled).toBe(true);
+  expect(f.openCard).not.toHaveBeenCalled();
+  expect(f.onQuestion).not.toHaveBeenCalled();
+  expect(f.openSession).not.toHaveBeenCalled();
+  expect(f.openWorktree).not.toHaveBeenCalled();
+  expect(f.button('Check Git status')?.disabled).toBe(false);
+  await f.click('Round results');
+  await render();
+  expect(f.host.querySelector<HTMLTextAreaElement>('.trial-feedback textarea')?.value).toBe('Unsent ticket note');
+  const cancel = Array.from(f.host.querySelectorAll<HTMLButtonElement>('.trial-feedback button'))
+    .find(button => button.textContent === 'Cancel')!;
+  expect(cancel.disabled).toBe(false);
+  await act(async () => cancel.click());
+  expect(discard).toHaveBeenCalledTimes(1);
+  expect(note.value).toBe('Unsent ticket note');
+  expect(plans.disabled).toBe(true);
+  await act(async () => cancel.click());
+  expect(discard).toHaveBeenCalledTimes(2);
+  expect(plans.disabled).toBe(false);
+  expect(f.button('Round results')!.disabled).toBe(false);
+  for (const label of leaving) expect(f.button(label)?.disabled).toBe(false);
+  await f.click('Card logic');
+  expect(f.openCard).toHaveBeenCalledExactlyOnceWith('logic');
+  await f.click('Comment on this earlier test');
+  expect(f.host.querySelector<HTMLSelectElement>('.trial-feedback select')?.value).toBe('');
+  f.snapshot.references = ['withdrawn'];
+  f.read.mockResolvedValue(null);
+  await render();
+  expect(f.host.querySelector('.trial-feedback')).toBeNull();
+  expect(plans.disabled).toBe(false);
+  expect(f.other).not.toHaveBeenCalled();
+});
+
+it.each([true, false])('confirms only the intended copy and current card, without a historical image (matching receipt %s)', async matches => {
+  const f = withTrial();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+  onTestFinished(() => { confirm.mockRestore(); });
+  const round = { kind: 'historical' as const, id: f.trial.id, activationId: f.report.id, runId: f.report.runId,
+    resultHead: f.trial.resultHead, testedAt: f.trial.testedAt };
+  const card = { cardId: 'logic', title: 'Card logic', sourceHead: 'c'.repeat(40), roundHead: 'd'.repeat(40) };
+  const target = { round, projectId: 'local', id: 'e'.repeat(64), resultHead: 'f'.repeat(40),
+    testedAt: '2026-03-02T10:00:00Z', cards: [card], reportFeedbackId: 'current-grant' };
+  f.report.trial = { ...f.trial, feedback: target };
+  const receipt = { projectId: 'local', id: target.id, testedAt: target.testedAt, recordedAt: target.testedAt,
+    source: 'report', cardId: 'logic', sourceHead: card.sourceHead, resultHead: target.resultHead, revision: 1,
+    round: { ...round, sourceHead: card.roundHead }, withPicture: false };
+  f.other.mockResolvedValue(matches ? receipt : { ...receipt, round: { ...receipt.round, id: 'wrong' } });
+  await f.render();
+  await f.click('Round results');
+  await f.click('Open static preview');
+  await f.click('Comment on this earlier test');
+  const select = f.host.querySelector<HTMLSelectElement>('.trial-feedback select')!;
+  expect(select.value).toBe('');
+  expect(document.activeElement).toBe(select);
+  expect(f.button('Previous round')?.disabled).toBe(true);
+  await act(async () => { select.value = 'logic'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  const note = f.host.querySelector<HTMLTextAreaElement>('.trial-feedback textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note, 'Use the earlier ticket.');
+    note.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(f.host.querySelector('.trial-feedback input[type="checkbox"]')).toBeNull();
+  expect(f.host.querySelector('.wf-round-trial img')).toBeTruthy();
+  await f.click('Update card');
+  expect(f.other).not.toHaveBeenCalled();
+  const prompt = confirm.mock.calls[0]![0];
+  for (const value of ['Earlier test', 'Feedback destination', '#logic', round.resultHead.slice(0, 12), target.resultHead.slice(0, 12)])
+    expect(prompt).toContain(value);
+  await f.click('Update card');
+  expect(f.other).toHaveBeenCalledExactlyOnceWith({ source: 'report', round, projectId: 'local', id: target.id,
+    feedbackId: target.reportFeedbackId, cardId: 'logic', text: note.value, language: 'en', confirm: true, withPicture: false });
+  if (!matches) {
+    expect(f.host.querySelector('.trial-feedback [role=alert]')).toBeTruthy();
+    expect(f.host.querySelector('.trial-record')).toBeNull();
+    expect(note.value).toBe('Use the earlier ticket.');
+    return;
+  }
+  const record = f.host.querySelector('.trial-record')!;
+  expect(record.textContent).toContain(round.id);
+  expect(record.textContent).toContain(target.id);
+  // Saving the revision changes the board before the next refresh. Read the
+  // same activation again; do not carry the draft or reuse its grant.
+  const destination = f.snapshot.cards.find(row => row.id === card.cardId)!;
+  destination.updatedAt = '2026-03-03T10:00:00Z';
+  f.report.trial = { ...f.trial, feedback: { ...target, reportFeedbackId: 'fresh' } };
+  await f.render();
+  expect(f.read).toHaveBeenLastCalledWith({ projectId: 'local', runId: 'run', activationId: round.activationId });
+  expect(f.host.querySelector('.trial-record')?.textContent).toContain(round.id);
+  expect(f.host.querySelector('.trial-record')?.textContent).toContain(target.id);
+  expect(f.host.querySelector('.trial-feedback textarea')).toBeNull();
+  expect(f.other).toHaveBeenCalledOnce();
+  await f.click('Open card');
+  expect(f.openCard).toHaveBeenCalledExactlyOnceWith('logic');
+  expect(f.workflowRound).not.toHaveBeenCalled();
+  destination.updatedAt = '2026-03-04T10:00:00Z';
+  f.report.trial = { ...f.trial, feedback: { ...target, id: 'a'.repeat(64), reportFeedbackId: 'different' } };
+  await f.render();
+  expect(f.host.querySelector('.trial-record')).toBeNull();
 });
 
 it('rejects mismatched receipts, network addresses, malformed PNGs, unbounded sizes and missing images', async () => {

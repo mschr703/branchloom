@@ -18,7 +18,7 @@ import { sharedCardBases, type RunBase } from './team-card-base';
 import { checkPlanCardInputs } from './workflow-plan-inputs';
 import { coordinationForCard } from './team-coordination';
 import { teamMemberHasProjectCapability } from './team-workspace';
-import { unchangedStepAllowed, workflowPrerequisites } from './team-workflow-progress';
+import { producerWorkflows, unchangedStepAllowed, workflowPrerequisites } from './team-workflow-progress';
 import { confirmedManualMoves } from './team-workflow-moves';
 
 export { TEAM_RUN_BLOCKED };
@@ -201,7 +201,9 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
       gate.dependencies.push({ prerequisiteCardId: parent, source: 'plan', status: 'blocked', detail: TEAM_RUN_WAITING.plan, runId: null });
     }
     if (!edges.length) return gates;
-    const receipts = latestMembers(store, projectId, [...new Set(edges.map(edge => edge.prerequisite_id))]);
+    const parents = [...new Set(edges.map(edge => edge.prerequisite_id))];
+    const waiting = new Set(producerWorkflows(store.db, parents).filter(row => !row.confirmation).map(row => row.parent));
+    const receipts = latestMembers(store, projectId, parents);
     const stale = supersededInputs(store.db, [...receipts.values()].flatMap(r => r?.state === 'succeeded' ? [r.id] : []));
     // The result has to fit the card that would start. A card with an own base cannot build on files from another commit.
     const own = sharedCardBases(store.db, projectId);
@@ -211,6 +213,11 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
       if (gate.dependencies.some(value => value.prerequisiteCardId === id)) continue;
       // Never use a plan-specific human sign-off to release an unrelated dependency on the same card.
       const plan = protectedPairs.get(child + '/' + id);
+      if (!plan && waiting.has(id)) {
+        gate.canStart = false;
+        gate.dependencies.push({ prerequisiteCardId: id, source, status: 'blocked', detail: TEAM_RUN_WAITING.plan, runId: null });
+        continue;
+      }
       const fixed = own.get(child);
       const key = (fixed ? fixed.commit + '/' : '') + (plan?.confirmation ? id + '/' + plan.confirmation + (receipts.get(id)?.path_count ? '' : '/' + child) : id);
       if (!producers.has(key)) producers.set(key, producerEvidence(store, projectId, id, fixed ? () => ({ commit: fixed.commit, revision: 0 }) : base,

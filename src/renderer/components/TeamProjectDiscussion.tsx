@@ -271,9 +271,16 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const typing = useTypingSignals({ workspaceId, projectId, memberId, topicCardId },
     !!showActivity && canPost && !answering && !busy && !pending && !managerDraft);
   useLayoutEffect(() => { setQuestionFocus(undefined); setProtectedDraft(undefined); }, [keepQuestion, deviceDeputy?.id, deviceDeputyRevision]);
+  const protectedClosed = describe('Deine Rechte in diesem Projekt haben sich geändert. Der geschützte Entwurf wurde geschlossen.');
+  useLayoutEffect(() => {
+    if (canUseDescriptions || (!protectedDraft && !questionFocus?.usesDescriptions)) return;
+    setProtectedDraft(undefined);
+    setQuestionFocus(current => current?.usesDescriptions ? undefined : current);
+    setError(protectedClosed);
+  }, [canUseDescriptions, protectedDraft, questionFocus?.usesDescriptions, protectedClosed]);
   function checkQuestionAccess(reason: unknown, affected?: QuestionFocus) {
     if (!accountDenied(reason)) return;
-    if (protectedDraft || affected?.usesDescriptions) setError(describe('Deine Rechte in diesem Projekt haben sich geändert. Der geschützte Entwurf wurde geschlossen.'));
+    if (protectedDraft || affected?.usesDescriptions) setError(protectedClosed);
     setProtectedDraft(undefined);
     setQuestionFocus(current => !affected || current === affected ? undefined : current);
   }
@@ -637,7 +644,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   useLayoutEffect(() => {
     generation.current += 1;
     setBusy(false); setManagerBusy(false); setMuteBusy(false);
-    // Drop the transcript even while hidden. A member can lose access before returning.
+    // A member can lose description access while still able to post. Invalidate
+    // earlier reads and requests before showing the transcript, even if hidden.
     setActivity(undefined);
     setMessages([]); setManagerReplies([]); setManagerSelected(null); setPlanningSource(null); setReadError('');
     setLoading(true);
@@ -645,7 +653,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     if (!active) { setTopicIds([]); setCatalog(undefined); catalogVersion.current = undefined; return; }
     void load();
     return () => { generation.current += 1; };
-  }, [active, load]);
+  }, [active, load, canUseDescriptions]);
 
   // While a signal is visible, leave room for both the sender's 2.4 s throttle and a refresh within 5 s.
   const refreshMs = showActivity?.activity.people.length || showActivity?.activity.manager ? 2_000 : 4_000;
@@ -659,7 +667,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       void load().finally(() => { if (polling.current === scope) polling.current = null; });
     }, refreshMs);
     return () => clearInterval(timer);
-  }, [active, load, refreshMs]);
+  }, [active, load, refreshMs, canUseDescriptions]);
 
   useLayoutEffect(() => {
     nearBottom.current = true;
@@ -763,7 +771,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
 
   useEffect(() => {
     if (!managerDraft || !active || loading) return;
-    if (accountDenied(readError) || managerUnavailable === 'denied' || !managerRole || !managerDraft.sender.current()) {
+    if (accountDenied(readError) || managerUnavailable === 'denied' || !managerRole ||
+      (managerDraft.sender.usesDescriptions && !canUseDescriptions) || !managerDraft.sender.current()) {
       onDraftHandled?.('denied'); return;
     }
     if (readError || managerUnavailable) { onDraftHandled?.('retry'); return; }
@@ -799,7 +808,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     setBody(prepared);
     setNotice(t.inserted);
   }, [managerDraft, active, loading, lastRead, readError, workspaceId, memberId, projectId, topicCardId, messages,
-    managerRole, canPost, pending, busy, onDraftHandled, supportsQuestions, protects,
+    managerRole, canPost, pending, busy, onDraftHandled, supportsQuestions, protects, canUseDescriptions,
     mayAnswer, manager, managerUnavailable, mutedTopics]);
   useLayoutEffect(() => {
     if (!managerDraft && active && notice === t.inserted) document.getElementById('team-discussion-body')?.focus();

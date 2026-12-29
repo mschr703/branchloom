@@ -18,6 +18,7 @@ import { validManagerProof } from '../shared/team-manager-check-validation';
 import type { TeamManagerProof } from '../shared/team-manager-coordination';
 import { resolveTeamAgentBase, validTeamAgentBase } from './team-agent-base';
 import { resolveCardRunBase } from './team-card-base';
+import { requiresTeamResults } from './team-result-requirement';
 import { inTeamWords, requireReadOnly } from './team-phase-rules';
 import { TEAM_BASE_REPOSITORIES } from '../shared/team-card-base';
 import type { TeamAgentBase, TeamAgentStartResult } from '../shared/team-agent-setup';
@@ -743,6 +744,27 @@ function checkRunSource(db: Database.Database, projectId: string, pin: RunReposi
   if (pin ? bound : !bound && repositoryRequired(db, projectId)) throw new Error(repositoryChanged);
 }
 
+/** Older workers may not read the preceding reports. A confirmed step is not a file transfer.
+ * A promotion has already passed currentRunBase and uses a different commit.
+ * Partners within one agreement can work before they combine their contributions. */
+function requireHostedResults(db: Database.Database, gate: ReturnType<typeof teamRunGate>,
+  base: { commit: string; revision: number }): void {
+  const sources = gate.dependencies.flatMap(dep => dep.status === 'member' && dep.runId ? [dep.runId] : []);
+  if (!sources.length) return;
+  const bound = requiresTeamResults(db, gate.cardId);
+  if (db.prepare(`SELECT 1 FROM json_each(?) source
+    JOIN team_member_runs r ON r.id = source.value
+    LEFT JOIN team_manager_runs b ON b.origin = 'member' AND b.run_id = r.id AND b.card_id = r.card_id
+    WHERE r.base_commit = ? AND r.base_revision = ?
+      AND (json_array_length(r.changed_paths_json) > 0 OR json_extract(r.handoff_json, '$.git.committed') = 1)
+      AND (? = 1 OR (b.proof_json IS NOT NULL AND EXISTS (SELECT 1 FROM team_manager_checks c
+            WHERE c.group_id = b.group_id AND c.revision = b.revision))
+        OR EXISTS (SELECT 1 FROM team_joint_contributions j WHERE j.run_id = r.id AND j.actor_id = r.actor_id
+            AND j.project_id = r.project_id AND j.group_id = b.group_id))
+      AND NOT EXISTS (SELECT 1 FROM team_coordination_cards peer WHERE peer.group_id = b.group_id AND peer.card_id = ?)
+    LIMIT 1`).get(JSON.stringify(sources), base.commit, base.revision, Number(bound), gate.cardId)) throw Error(TEAM_RUN_BLOCKED);
+}
+
 /** A reservation is durable, scoped to one member/device and never starts an agent by itself. */
 export function reserveTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
   cardId: string; deviceId: string; expectedRevision: number; mutationId: string; coordinationVersion?: number; joinPoint?: boolean;
@@ -814,6 +836,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
     if (repository && cardBase.branch) throw new Error(TEAM_BASE_REPOSITORIES);
     const base = repository ? { commit: repository.commit, revision: -repository.revision, branch: null } : cardBase;
     if (!base.commit) throw new Error(hosted ? 'Team agent base is unavailable.' : 'Host project has no readable Git HEAD.');
+    if (hosted && !repository) requireHostedResults(store.db, gate, { commit: base.commit, revision: base.revision });
     const id = randomUUID();
     const expiresAt = new Date(now.getTime() + 10 * 60_000).toISOString();
     const commitStep = prepareWorkerStep(store.db, { id, workspace_id: actor.workspaceId, project_id: input.projectId,
@@ -894,6 +917,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
       const base = resolveCardRunBase(store, input.projectId, row.card_id, hosted);
       if (base.commit !== row.base_commit || base.revision !== row.base_revision)
         throw new Error('Host Git base changed. Reserve again after review.');
+      if (hosted) requireHostedResults(store.db, gate, { commit: row.base_commit, revision: row.base_revision });
     } else if (input.supplementDigest !== undefined) throw new Error(repositoryChanged);
     const now = new Date().toISOString();
     store.db.prepare("UPDATE team_member_runs SET state = 'dispatching', updated_at = ? WHERE id = ? AND state = 'reserved'")

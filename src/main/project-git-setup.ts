@@ -1,15 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { gitIn } from './project-git';
+import { terminalOccupied } from './local-launch-observations';
+import { occupiedSessions, pendingExits } from './local-session-occupancy';
+import { openWorkflowRound } from './workflow-round-ledger';
 import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import type { ProjectGitLocation, ProjectGitSetupCall, ProjectGitSetupResult } from '../shared/project-git-setup';
 import { readSetting, repositoryOf, writeSetting } from './git-defaults';
 import { projectCodexWorkflowAccess } from './project-agent-rights';
-import { gitProgram, localSnapshot, SetupError } from './project-git-snapshot';
+import { emptyProjectBranch, gitProgram, localSnapshot, saveEmptyProject, SetupError } from './project-git-snapshot';
 import type { StudioStore } from './store';
 
 type Folder = ProjectGitLocation & { identity: string };
-type Pending = { token: string; from: Folder } & ({ digest: string } | { to: Folder });
+type Pending = { token: string; from: Folder } & ({ digest: string } | { to: Folder } | { emptyBranch: string });
 
 function folder(path: string): Folder {
   const unknown = { path, root: null, identity: '', status: 'unavailable' } as const;
@@ -40,7 +43,10 @@ function checkIdle(store: StudioStore, id: string) {
   const occupied = (table: string, filter: string) =>
     store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)
     && store.db.prepare('SELECT 1 FROM ' + table + ' WHERE project_id=? AND ' + filter).get(id);
-  if (['sessions', 'command_terminals', 'workflows', 'project_queues'].some(table => occupied(table, "state='running'"))
+  // A stopped process can still own the directory until the actual exit arrives.
+  if (store.db.prepare(`SELECT 1 FROM ${occupiedSessions} WHERE project_id=@id LIMIT 1`).get({ id, ...pendingExits(store.db) })
+    || terminalOccupied(store.db, id) || openWorkflowRound(store.db, id)
+    || ['workflows', 'project_queues'].some(table => occupied(table, "state='running'"))
     || occupied('card_worktrees', '1') || occupied('dev_environment_runs', "state IN ('starting','ready')")
     || occupied('integration_items', "state!='integrated'")) throw new SetupError('busy');
 }
@@ -79,7 +85,7 @@ export function projectGitSetup(store: StudioStore, choose: () => Promise<string
     if (applying.has(id)) return { problem: 'busy' };
     const plan = pending.get(id);
     // A background worktree check must not consume a reviewed, one-use setup preview.
-    if (input.action !== 'inspect') pending.delete(id);
+    if (input.action !== 'inspect' || (plan && input.discardPreview === plan.token)) pending.delete(id);
     const previousKey = 'git_previous_folder:' + id;
     const current = () => folder(store.project(id).path);
     const previous = () => readSetting(store, previousKey) as Pick<Folder, 'path' | 'identity'> | null;
@@ -90,15 +96,26 @@ export function projectGitSetup(store: StudioStore, choose: () => Promise<string
     try {
       if (team(store, id)) return { path: '', root: null, status: 'team' };
       const from = current();
+      const emptyBranchForProject = () => from.status === 'connected' && from.root && !relative(from.root, from.path)
+        ? emptyProjectBranch(from.path) : undefined;
       if (input.action === 'inspect') {
         const { path, root, status } = from;
         const missingCommit = status === 'connected' &&
           gitIn(path)(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { answers: [0, 1] }).status === 1;
-        return { path, root, status, ...(missingCommit && { missingCommit: true as const }) };
+        const emptyBranch = missingCommit ? await emptyBranchForProject() : undefined;
+        return { path, root, status, ...(missingCommit && { missingCommit: true as const }), ...(emptyBranch && { emptyBranch }) };
       }
       if (input.action === 'read') return view(from);
       checkIdle(store, id);
       const token = randomUUID();
+      if (input.action === 'previewEmpty') {
+        const emptyBranch = await emptyBranchForProject();
+        if (!emptyBranch) throw new SetupError('changed');
+        unchanged(from, current());
+        checkIdle(store, id);
+        pending.set(id, { from, token, emptyBranch });
+        return { ...view(from), missingCommit: true, emptyBranch, preview: { kind: 'create', token, emptyBranch, included: [], excluded: [] } };
+      }
       if (input.action === 'preview') {
         if (from.status !== 'plain') throw new SetupError('changed');
         const { digest, included, excluded } = await localSnapshot(from.path);
@@ -121,11 +138,14 @@ export function projectGitSetup(store: StudioStore, choose: () => Promise<string
       if (input.action !== 'apply' || !plan || plan.token !== input.token) throw new SetupError('changed');
       unchanged(plan.from, from);
       applying.add(id);
-      if ('digest' in plan) {
-        await localSnapshot(from.path, { digest: plan.digest, check() {
-          checkIdle(store, id);
-          unchanged(from, current());
-        } });
+      const check = () => {
+        checkIdle(store, id);
+        unchanged(from, current());
+      };
+      if ('emptyBranch' in plan) {
+        await saveEmptyProject(from.path, plan.emptyBranch, check);
+      } else if ('digest' in plan) {
+        await localSnapshot(from.path, { digest: plan.digest, check });
       } else {
         const { to } = plan;
         unchanged(to, folder(to.path));

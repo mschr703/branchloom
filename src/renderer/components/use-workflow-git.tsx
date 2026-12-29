@@ -4,6 +4,7 @@ import type { LanguagePreference } from '../language';
 import type { ProjectSnapshot, Workflow } from '../../shared/types';
 import { ProjectGitSetup } from './ProjectGitSetup';
 import { workflowLabels } from './workflow-language';
+import { revealWorkflowStep } from './WorkflowStepCards';
 
 /** One passive check per project, even with many draft cards. Saving Git never starts work. */
 export function useWorkflowGit(snapshot: ProjectSnapshot, listed: Workflow[], editing: boolean, language: LanguagePreference) {
@@ -29,14 +30,19 @@ export function useWorkflowGit(snapshot: ProjectSnapshot, listed: Workflow[], ed
   // The folder status arrives after the draft first receives focus and changes the row's height.
   useEffect(() => {
     const row = holder.current?.closest('article');
-    if (row && document.activeElement === row && checked?.key === key) row.scrollIntoView?.({ block: 'center' });
+    if (row && document.activeElement === row && checked?.key === key) {
+      if (checked.ok) revealWorkflowStep(row);
+      else row.scrollIntoView?.({ block: 'center' });
+    }
   }, [checked, key]);
   const before = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (ok && before.current === key) {
       const panel = holder.current;
       if (panel && (document.activeElement === document.body || panel.contains(document.activeElement))) {
-        panel.closest('article')?.focus({ preventScroll: true });
+        const row = panel.closest('article');
+        row?.focus({ preventScroll: true });
+        row?.scrollIntoView?.({ block: 'nearest' });
       }
     }
     before.current = !ok && checked?.key === key && !checked.ok ? key : undefined;

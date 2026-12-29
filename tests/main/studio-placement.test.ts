@@ -20,7 +20,9 @@ function make() {
       }
       return state.read;
     });
-  const api = new StudioPlacement({ placement }, { studioModel: lookup }, () => state.enabled, () => state.time);
+  const api = new StudioPlacement({ placement }, { studioModel: lookup,
+    localPlacementCurrent: (call, name) => !call.team && name === state.name && state.model === call.expectedModel,
+  }, () => state.enabled, () => state.time);
   const review = async () => {
     const preview = await api.request({ ...call, action: 'inspect' });
     if (preview.status !== 'preview') throw Error(preview.status);

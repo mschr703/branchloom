@@ -11,8 +11,10 @@ import { useTeamReferences } from './TeamCardReferences';
 import { TeamPhaseMoveHint } from './TeamPhaseRules';
 
 /** A move into an auto-start column may launch its configured agent on the host. */
-export function TeamCardColumnControl({ workspaceId, projectId, card, columns, canStartAgent, disabled = false, onReload, onSaved }: {
+export function TeamCardColumnControl({ workspaceId, projectId, expectedMemberId, card, columns, canStartAgent, disabled = false, onReload, onSaved }: {
   workspaceId: string; projectId: string;
+  /** A local host can still be waiting for its first verified owner snapshot. */
+  expectedMemberId: string | (() => Promise<string | undefined>);
   card: Pick<CollaborativeTeamBoard['cards'][number], 'id' | 'columnId' | 'revision' | 'agent' | 'phase'>;
   columns: Array<Pick<CollaborativeTeamBoard['columns'][number], 'id' | 'name' | 'startsAgent' | 'agent' | 'rules'>>;
   canStartAgent: boolean; disabled?: boolean;
@@ -22,14 +24,15 @@ export function TeamCardColumnControl({ workspaceId, projectId, card, columns, c
   const language = useUiLanguage();
   const t = cardFieldLabels(language);
   /** What was chosen, and the card it was chosen for. */
-  const [choice, setChoice] = useState<{ columnId: string; expectedAutoStart: boolean; mutationId: string; revision: number; from: string } | null>(null);
+  const scope = JSON.stringify([workspaceId, projectId, card.id, typeof expectedMemberId === 'string' ? expectedMemberId : null]);
+  const [choice, setChoice] = useState<{ scope: string; columnId: string; expectedAutoStart: boolean; mutationId: string; revision: number; from: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [note, setNote] = useState<'moveAgain' | 'moveKept' | null>(null);
   const sending = useRef(false);
   const reference = useTeamReferences()?.ids.has(card.id);
   const options = columns.filter(column => column.id === card.columnId || !column.startsAgent || canStartAgent === true);
-  const target = !disabled && choice && options.find(column => column.id === choice.columnId &&
+  const target = !disabled && choice && choice.scope === scope && options.find(column => column.id === choice.columnId &&
     column.id !== card.columnId && (column.startsAgent === true) === choice.expectedAutoStart);
   const approval = target ? teamApproval(columns, card, target.id) : undefined;
   const locked = busy || disabled || !options.some(column => column.id !== card.columnId);
@@ -55,7 +58,9 @@ export function TeamCardColumnControl({ workspaceId, projectId, card, columns, c
     setBusy(true); setError(''); setNote(null);
     try {
       const { columnId, expectedAutoStart, mutationId } = choice;
-      const moved = await window.studio.moveTeamCard({ workspaceId, projectId, cardId: card.id,
+      const actor = typeof expectedMemberId === 'string' ? expectedMemberId : await expectedMemberId();
+      if (!actor) { setChoice(null); setNote('moveAgain'); return; }
+      const moved = await window.studio.moveTeamCard({ workspaceId, projectId, expectedMemberId: actor, cardId: card.id,
         columnId, expectedAutoStart, mutationId, expectedRevision: card.revision, ...(approval && { approval }) });
       setChoice(null);
       onSaved?.(moved.agentLaunch?.state ?? null);
@@ -73,7 +78,7 @@ export function TeamCardColumnControl({ workspaceId, projectId, card, columns, c
       onChange={(event) => {
         if (locked) return;
         const next = options.find(column => column.id === event.currentTarget.value && column.id !== card.columnId);
-        setChoice(next ? { columnId: next.id, expectedAutoStart: next.startsAgent === true, mutationId: crypto.randomUUID(),
+        setChoice(next ? { scope, columnId: next.id, expectedAutoStart: next.startsAgent === true, mutationId: crypto.randomUUID(),
           revision: card.revision, from: card.columnId } : null);
         setError(''); setNote(null);
       }}>

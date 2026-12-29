@@ -78,7 +78,7 @@ import { changeTeamRunOrder, saveOrderedTeamCoordination, TEAM_ORDER_CYCLE, TEAM
 import { checkedTeamRunOrderChange } from '../shared/team-run-order';
 import { handLinks, olderRunGate, TEAM_RELEASE_ANSWERS, TEAM_RELEASE_BUSY, TEAM_RELEASE_BYTES, TEAM_RELEASE_DENIED, TEAM_RELEASE_INVALID } from '../shared/team-card-releases';
 import { releaseTeamCards } from './team-card-releases';
-import type { TeamRunGate } from '../shared/team-run-gate';
+import { TEAM_RUN_WAITING, WORKFLOW_GATE_ACCEPT, type TeamRunGate } from '../shared/team-run-gate';
 import { checkedTeamCardBefore } from '../shared/team-run-order';
 import { insertTeamCardBefore } from './team-run-order';
 import { selectedWorkerSteps } from './team-workflow-worker';
@@ -290,10 +290,15 @@ class ProjectWriteDenied extends Error {}
 class TeamDataReplaced extends Error {}
 
 /** Older apps check every word of `runGate`. What they do not know travels in a field of its own. */
-function sentGate(gate: TeamRunGate | undefined) {
+function sentGate(gate: TeamRunGate | undefined, workflowGates: boolean) {
   if (!gate?.dependencies.length) return {};
   const handFinished = handLinks(gate);
-  return { runGate: olderRunGate(gate), ...(handFinished.length && { handFinished }) };
+  const runGate = olderRunGate(gate);
+  // Older apps only understand a pending workflow on an inherited edge.
+  if (!workflowGates) for (const edge of runGate.dependencies) {
+    if (edge.detail === TEAM_RUN_WAITING.plan) edge.source = 'plan';
+  }
+  return { runGate, ...(handFinished.length && { handFinished }) };
 }
 
 /** One authenticated coordinator listener, bound to an explicitly selected interface. */
@@ -1318,6 +1323,7 @@ export class TeamCoordinatorHttp {
         return;
       }
       if (request.method === 'GET' && board) {
+        const workflowGates = request.headers.accept === WORKFLOW_GATE_ACCEPT;
         const focusValues = requestUrl.searchParams.getAll('focusCardId');
         if (focusValues.length > 1 || (focusValues.length === 1 && !UUID.test(focusValues[0]!)))
           return reply(response, 400, { error: 'Invalid focused card ID' });
@@ -1398,7 +1404,7 @@ export class TeamCoordinatorHttp {
             supportsLabels: true, labels: teamLabelCatalog(this.store.db, board[1]!, (reader.role === 'owner' || reader.role === 'admin') &&
               teamMemberHasProjectCapability(this.store.db, reader.id, board[1]!, 'manage_task')),
             supportsBoardChanges: true, supportsWorkflowPlans: true, supportsTableEdits: true, supportsCardArchive: true,
-            supportsRunSupplements: true,
+            supportsRunSupplements: true, ...(workflowGates && { supportsExternalWorkflowGates: true }),
             cardArchiveVersion: ARCHIVE_VERSION,
             ...(hasArchiveRequests(this.store.db, reader, board[1]!) ? { pendingArchiveRequests: true } : {}),
             supportsCardTrash: true, cardTrashVersion: TRASH_VERSION,
@@ -1415,7 +1421,7 @@ export class TeamCoordinatorHttp {
             ...(reviewSources.has(card.id) ? { reviewSource: reviewSources.get(card.id) } : {}),
             workflowBound: workflowCards.has(card.id),
             ...(steps.has(card.id) ? { workflowStep: steps.get(card.id) } : {}),
-            ...sentGate(gates.get(card.id)),
+            ...sentGate(gates.get(card.id), workflowGates),
             assigneeMemberId: assignees.get(card.id) ?? null,
             plannedDueDate: plannedDueDates.get(card.id) ?? null,
             completedAt: completedAt.get(card.id) ?? null,

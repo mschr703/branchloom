@@ -31,7 +31,7 @@ import { installAdoptedCards, reopenAdopted } from './adopted-card';
 import { installTakeBacks } from './taken-back';
 import { installCardStateSources, stateSources } from './card-state-source';
 import { installSessionRecovery } from './session-recovery';
-import { installLaunchObservations } from './local-launch-observations';
+import { installLaunchObservations, terminalExitPending } from './local-launch-observations';
 import { installSessionFinalization } from './session-finalization';
 import { installDirectAutoReview, reconcilePendingDirectAutoReviews } from './direct-auto-review';
 import { cardRunGate, installActiveCardIndex, installParallelRuns, runDependencyRows } from './parallel-runs';
@@ -237,7 +237,8 @@ const card = (row: CardRow): Card => ({ id: row.id, projectId: row.project_id, c
 const agentSelect = 'SELECT a.*, r.role, x.agent_id IS NOT NULL AS removed FROM agents a LEFT JOIN agent_profile_roles r ON r.agent_id = a.id LEFT JOIN agent_profile_removals x ON x.agent_id = a.id';
 const agent = (row: AgentRow): AgentPreset => ({ id: row.id, name: row.name, kind: row.kind, command: row.command, args: parseArray<string>(row.args_json), model: row.model, enabled: asBool(row.enabled), role: row.role, ...(row.removed && { removed: true }) });
 const session = (row: SessionRow): Session => ({ id: row.id, projectId: row.project_id, cardId: row.card_id, agentId: row.agent_id, state: row.state, startedAt: row.started_at, endedAt: row.ended_at, exitCode: row.exit_code, output: row.output, lastOutputAt: row.last_output_at ?? null, worktreePath: row.worktree_path, codexThreadId: row.codex_thread_id, codexEphemeral: asBool(row.codex_ephemeral) });
-const commandTerminal = (row: CommandTerminalRow): CommandTerminal => ({ id: row.id, projectId: row.project_id, shell: row.shell, state: row.state, startedAt: row.started_at, endedAt: row.ended_at, exitCode: row.exit_code, output: row.output, cardId: row.card_id, worktreePath: row.worktree_path });
+const commandTerminal = (row: CommandTerminalRow): CommandTerminal => ({ id: row.id, projectId: row.project_id,
+  ...(terminalExitPending(row.id) && { exitPending: true }), shell: row.shell, state: row.state, startedAt: row.started_at, endedAt: row.ended_at, exitCode: row.exit_code, output: row.output, cardId: row.card_id, worktreePath: row.worktree_path });
 const workflow = (row: WorkflowRow): Workflow => ({ id: row.id, projectId: row.project_id, name: row.name, cardIds: parseArray<string>(row.card_ids_json), steps: parseArray<WorkflowStep>(row.steps_json).map(normalizedWorkflowStep), state: row.state, currentStep: row.current_step, createdAt: row.created_at, updatedAt: row.updated_at });
 const noteSelect = `SELECT n.*, (
   SELECT json_group_array(d.target_id) FROM note_direct_links d JOIN notes target ON target.id = d.target_id
@@ -1743,6 +1744,10 @@ export class StudioStore {
     if (value.state !== 'paused') return value;
     const step = value.steps[value.currentStep];
     const progress = this.workflowProgress(value.id, value.currentStep);
+    // Pausing marks an in-flight row for review before the stop request can
+    // settle. Keep its session linked until the process actually exits.
+    if (progress.some(row => (row.state === 'running' || row.state === 'needs_review') &&
+      row.sessionId && cardSessionOccupied(this.db, row.cardId))) value.waitingForExit = true;
     const pauseReason: NonNullable<Workflow['pauseReason']> = value.haltpoint?.state === 'reached'
       ? 'haltpoint'
       : stepNeedsApproval(this, value) && !this.isStepApproved(value.id, value.currentStep)

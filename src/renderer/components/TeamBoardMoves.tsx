@@ -114,7 +114,7 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ope
     // Dialog and notice say what an approval means before this point is reached.
     const approval = teamApproval(board!.columns, card, to);
     try {
-      const result = await window.studio.moveTeamCard({ workspaceId, projectId, cardId: card.id, columnId: to,
+      const result = await window.studio.moveTeamCard({ workspaceId, projectId, expectedMemberId: intent.memberId, cardId: card.id, columnId: to,
         expectedRevision: card.revision, mutationId, expectedAutoStart: !!target.startsAgent, ...(approval && { approval }) });
       pending.current = null;
       follow.current = { id: card.id, to };

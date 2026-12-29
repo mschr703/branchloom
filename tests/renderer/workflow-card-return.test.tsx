@@ -19,7 +19,7 @@ it('returns from a card review to the exact paused workflow, without restarting 
     id: 'target', projectId, name: 'Tageskarte', cardIds: ['choices', 'total'], state: 'paused', currentStep: 0,
     createdAt: at, updatedAt: at, startError: { at, message: 'Save the earlier work first.' },
     steps: [{ id: 'do', columnId: 'build', agentId: 'agent', useWorktree: true, parallel: true, requireApproval: false }],
-    stepCards: [{ cardId: 'choices', state: 'complete', sessionId: 'source' }, { cardId: 'total', state: 'pending', sessionId: null }],
+    stepCards: [{ cardId: 'choices', state: 'complete', sessionId: 'source' }, { cardId: 'total', state: 'needs_review', sessionId: 'paused-run' }],
   };
   const card = { id: 'choices', title: 'Auswahl', projectId, columnId: 'build', description: '', priority: 'none' as const,
     labels: [], position: 0, createdAt: at, updatedAt: at, archivedAt: null };
@@ -28,7 +28,9 @@ it('returns from a card review to the exact paused workflow, without restarting 
     cards: [card, { ...card, id: 'total', title: 'Summe' }], notes: [],
     agents: [{ id: 'agent', name: 'Test agent', kind: 'codex', command: 'codex', args: [], model: null, enabled: true }],
     sessions: [{ id: 'source', projectId, cardId: 'choices', agentId: 'agent', state: 'exited', exitCode: 0,
-      startedAt: at, endedAt: at, output: '', worktreePath: '/synthetic/own' }],
+      startedAt: at, endedAt: at, output: '', worktreePath: '/synthetic/own' },
+      { id: 'paused-run', projectId, cardId: 'total', agentId: 'agent', state: 'stopped', exitCode: null,
+        startedAt: at, endedAt: at, output: 'Paused example', worktreePath: '/synthetic/total' }],
     workflows: [{ ...flow, id: 'other', name: 'Other', cardIds: ['total'], stepCards: undefined }, flow],
     runPause: { projectId, state: 'active', requestedAt: null, running: [] },
     queue: { projectId, state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null },
@@ -44,6 +46,11 @@ it('returns from a card review to the exact paused workflow, without restarting 
     cardRunGate: async () => ({ cardId: card.id, canStart: true, dependencies: [], blockers: [], running: [], runningCount: 0, capacity: 2 }),
     teamProjectLink: idle, hostedTeamMemberRunForCard: idle, listReviewComments: empty, bugScenarios: empty, teamBoardCardComments: empty,
     previewCardDeletion: async () => ({ canDelete: false }),
+    sessionForProject: async ({ sessionId }: { sessionId: string }) => snapshot.sessions.find(item => item.id === sessionId),
+    workflowRunEvidence: async () => ({ projectId, workflowId: 'target', moreAvailable: false, rows: [
+      { stepIndex: 0, cardId: 'total', cardTitle: 'Summe', state: 'needs_review', missingSession: false,
+        session: { ...snapshot.sessions[1]!, agentName: 'Test agent', stopConfirmed: true } },
+    ] }),
     setWorkflowState: change, startSession: start,
   };
   const loading = () => new Promise<never>(() => {});
@@ -72,6 +79,23 @@ it('returns from a card review to the exact paused workflow, without restarting 
   const actions = (await element('#workflow-target')).querySelector(':scope > .workflow-actions');
   expect(scroll.mock.contexts.some((node, i) => node === actions &&
     (scroll.mock.calls[i]?.[0] as ScrollIntoViewOptions | undefined)?.block === 'nearest')).toBe(true);
+
+  await click('#workflow-target .wf-step-run');
+  const returnFromRun = '.activity-transcript-dialog .return-to-workflow';
+  expect((await element('#activity-transcript-title')).textContent).toContain('Summe');
+  expect((await element(returnFromRun)).textContent).toContain('Zurück zum Workflow');
+  await click(returnFromRun);
+  expect(await element('#workflow-target')).toBe(document.activeElement);
+
+  await click('#workflow-target .workflow-evidence button');
+  await click('#workflow-target .workflow-evidence-links button:last-child');
+  await click(returnFromRun);
+  expect(await element('#workflow-target')).toBe(document.activeElement);
+
+  await click('#workflow-target .workflow-evidence button');
+  await click('#workflow-target .workflow-evidence-links button:first-child');
+  await click(back);
+  expect(await element('#workflow-target')).toBe(document.activeElement);
 
   await click('#workflow-target .wf-step-title');
   await element(back);

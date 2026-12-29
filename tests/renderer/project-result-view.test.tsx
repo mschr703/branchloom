@@ -2,6 +2,7 @@
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import { canCloseResults, canLeaveFeedback } from '../../src/renderer/trial-feedback-leave';
 import { ProjectResultView } from '../../src/renderer/components/ProjectResultView';
 import { CardCaptureCompare } from '../../src/renderer/components/ProjectResultCaptures';
 import { agentRunReports } from '../../src/renderer/agent-run-reports';
@@ -375,6 +376,112 @@ async function mount(api = studio(), options: Partial<Props> = {}) {
   return { api, render, ...callbacks };
 }
 
+function separateResults() {
+  const sessions = cards.map(({ id }) => ({ id: 'run-' + id, projectId, cardId: id, worktreePath: 'work-' + id,
+    agentId: 'agent', state: 'exited' as const, exitCode: 0, output: '', startedAt: at, endedAt: at }));
+  const items = sessions.map(({ id, cardId }, i) => ({ id, source: 'local' as const, state: 'finished' as const,
+    cardId, projectId, sessionId: id, cardTitle: cards[i]!.title, agentName: 'Agent', label: 'Fertig', at }));
+  const choices = cards.map(({ id, title }, i) => ({ cardId: id, title, sourceHead: (i ? 'b' : 'c').repeat(40) }));
+  const api = Object.assign(studio(), {
+    runResults: vi.fn().mockResolvedValue(sessions.map(({ id }, i) => ({
+      run: { id, changes: { base: head, head: choices[i]!.sourceHead, files: 1, added: 2, removed: 0, open: false } },
+      commits: [], commitCount: 0, inProject: false,
+    }))),
+    resultBatchCandidates: vi.fn().mockResolvedValue(choices), previewResultBatch: vi.fn(),
+    integrationEvidence: vi.fn().mockResolvedValue(null),
+    testResultBatch: vi.fn(), integrateResultBatch: vi.fn(), enqueueIntegration: vi.fn(), approveIntegration: vi.fn(),
+  });
+  api.integrationQueue.mockResolvedValue([]);
+  return { api, items, local: { ...snapshot, sessions } };
+}
+
+it('opens the joint chooser from the overview or card, moves focus and preserves a choice without taking either route', async () => {
+  const { api, items, local } = separateResults();
+  await mount(api, { items, snapshot: local });
+  const pane = node('.project-result-content')!;
+  const jump = node('.result-day [data-group=needs] .result-batch-link')!;
+  expect(jump.textContent).toBe('Karten für gemeinsamen Test wählen');
+  expect(api.resultBatchCandidates).not.toHaveBeenCalled();
+  pane.scrollTop = 320;
+  jump.focus();
+  await act(async () => jump.click());
+  const title = node('.batch-results .result-action-title')!;
+  expect(node('[data-tab=checks]')?.getAttribute('aria-selected')).toBe('true');
+  expect(title.getAttribute('aria-expanded')).toBe('true');
+  expect(document.activeElement).toBe(title);
+  expect(pane.scrollTop).toBe(0);
+  const first = node('.batch-selection input') as HTMLInputElement;
+  await act(async () => first.click());
+  expect(first.checked).toBe(false);
+  await tab('cards');
+  await act(async () => node('.result-day-actions .secondary-button')!.click());
+  expect(node('.result-overview-actions .primary-button')).toBeTruthy();
+  await act(async () => node('.result-overview-actions .result-batch-link')!.click());
+  expect(document.activeElement).toBe(title);
+  expect(node('.batch-selection input')).toBe(first);
+  expect(first.checked).toBe(false);
+  expect(api.resultBatchCandidates).toHaveBeenCalledExactlyOnceWith(projectId);
+  for (const action of [api.enqueueIntegration, api.approveIntegration, api.previewResultBatch, api.testResultBatch, api.integrateResultBatch])
+    expect(action).not.toHaveBeenCalled();
+});
+
+it('opens only the pending card’s Changes, even with identical titles, without continuing its adoption', async () => {
+  const { api, items, local } = separateResults();
+  const onShowChanges = vi.fn(), onWorktree = vi.fn();
+  const choices = cards.map(({ id }, index) => ({ cardId: id, title: 'Layout', sourceHead: (index ? 'b' : 'c').repeat(40),
+    ...(index === 1 && { individualPending: true }) }));
+  api.resultBatchCandidates.mockResolvedValue(choices);
+  api.integrationQueue.mockResolvedValue(choices.map(row => ({ ...row, projectId, state: 'ready', sourceKind: 'local-run', updatedAt: at })));
+  const { render, onOpenCard } = await mount(api, { items, snapshot: local, onShowChanges, onWorktree });
+  await act(async () => node('.result-batch-link')!.click());
+  const action = '.batch-individual button';
+  expect(node(action)?.textContent).toContain('Layout · card-b');
+  expect(node('.batch-selection .secondary-button')?.hasAttribute('disabled')).toBe(true);
+  await act(async () => node(action)!.click());
+  expect(onShowChanges).toHaveBeenCalledExactlyOnceWith('card-b');
+  await act(async () => node('.batch-selection label:nth-of-type(2) input')!.click());
+  expect(node(action)).toBeNull();
+  await act(async () => node('.batch-selection label:nth-of-type(2) input')!.click());
+  await render({ snapshot: { ...local, cards: local.cards.filter(card => card.id === cardId) } });
+  expect(node(action)).toBeNull();
+  for (const call of [onOpenCard, onWorktree, api.previewResultBatch, api.testResultBatch, api.integrateResultBatch,
+    api.enqueueIntegration, api.approveIntegration]) expect(call).not.toHaveBeenCalled();
+});
+
+it('keeps an older queue warning without guessing a destination and rereads only after the next click', async () => {
+  const { api, items, local } = separateResults();
+  const onShowChanges = vi.fn();
+  api.previewResultBatch.mockRejectedValue(Error('Prüfe zuerst den wartenden Eintrag der Integrationswarteschlange für diesen Zielbranch.'));
+  await mount(api, { items, snapshot: local, onShowChanges, language: 'en' });
+  await act(async () => node('.result-batch-link')!.click());
+  await act(async () => node('.batch-selection .secondary-button')!.click());
+  expect(node('.batch-selection [role=alert]')?.textContent).toContain('pending merge');
+  expect(node('.batch-individual')).toBeNull();
+  expect(api.resultBatchCandidates).toHaveBeenCalledTimes(1);
+  await act(async () => node('.batch-selection button')!.click());
+  expect(api.resultBatchCandidates).toHaveBeenCalledTimes(2);
+  expect(api.previewResultBatch).toHaveBeenCalledTimes(1);
+  expect(onShowChanges).not.toHaveBeenCalled();
+});
+
+it('counts current local cards only and leaves eligibility to the chooser', async () => {
+  const { api, items, local } = separateResults();
+  api.resultBatchCandidates.mockResolvedValue([]);
+  const { render } = await mount(api, { items, snapshot: local });
+  await render({ items: [items[0]!, { ...items[1]!, superseded: true }] });
+  expect(node('.result-batch-link')).toBeNull();
+  await render({ snapshot: { ...local, sessions: local.sessions.map((s, i) => i ? { ...s, worktreePath: null } : s) } });
+  expect(node('.result-batch-link')).toBeNull();
+  await render({ snapshot: { ...local, team: { workspaceId: 'team', revisions: {} } } });
+  expect(node('.result-batch-link')).toBeNull();
+  await render();
+  await act(async () => node('.result-batch-link')!.click());
+  expect(node('.batch-selection [role=status]')?.textContent).toContain('laufende Abläufe, offene Fragen und fehlende Freigaben');
+  expect(node('.batch-selection')?.textContent).not.toContain('npm');
+  expect(node('.batch-selection button')).toBeNull();
+  expect(api.resultBatchCandidates).toHaveBeenCalledExactlyOnceWith(projectId);
+});
+
 function roundHistory() {
   const flow = (id: string, card: string) => ({
     id, projectId, name: id, cardIds: [card], state: 'done' as const, currentStep: 0, createdAt: at, updatedAt: at,
@@ -401,6 +508,113 @@ function roundHistory() {
   const toggle = () => act(async () => node('.result-checks .wf-round-results > button')!.click());
   return { local, api, earlier, toggle };
 }
+
+it('asks before leaving a hidden or visible test comment, never on tab changes or child Escape', async () => {
+  const { api, local } = separateResults();
+  const ask = vi.fn(() => false);
+  vi.stubGlobal('confirm', ask);
+  const shared = Object.assign(api, {
+    saveTrialFeedback: vi.fn(),
+    lastResultTrial: vi.fn().mockResolvedValue({ projectId, id: 'check', reportFeedbackId: 'grant',
+      targetHead: head, targetBranch: 'main', resultHead: 'f'.repeat(40), testedAt: at,
+      scriptName: 'check', pages: [], changes: [], cards: cards.map(({ id, title }) => ({ cardId: id, title, sourceHead: head })) }),
+  });
+  const { onClose, render } = await mount(shared, { inline: true, snapshot: local });
+  await tab('checks');
+  await act(async () => node('.batch-trial .trial-feedback-start')!.click());
+  const target = node('.trial-feedback select') as HTMLSelectElement;
+  await act(async () => { target.value = cardId; target.dispatchEvent(new Event('change', { bubbles: true })); });
+  const field = node('.trial-feedback textarea') as HTMLTextAreaElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'My private draft');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const escape = () => new KeyboardEvent('keydown', { bubbles: true, key: 'Escape', cancelable: true });
+  const nested = document.createElement('dialog');
+  node('header')!.append(nested);
+  await act(async () => {
+    nested.dispatchEvent(escape());
+    nested.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+    nested.remove();
+  });
+  await tab('cards');
+  expect(ask).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(canLeaveFeedback()).toBe(false);
+  expect(canCloseResults()).toBe(false);
+  await click('close');
+  await tab('checks');
+  await act(async () => { field.focus(); field.dispatchEvent(escape()); });
+  expect(onClose).not.toHaveBeenCalled();
+  expect(ask).toHaveBeenCalledTimes(4);
+  expect(ask.mock.calls.flat().join(' ')).not.toContain('My private draft');
+  expect((node('.trial-feedback textarea') as HTMLTextAreaElement).value).toBe('My private draft');
+  ask.mockReturnValueOnce(true);
+  await click('close');
+  expect(onClose).toHaveBeenCalledOnce();
+  await render({ projectId: 'different' });
+  expect(node('.trial-feedback')).toBeNull();
+  expect(canLeaveFeedback()).toBe(true);
+  expect(ask).toHaveBeenCalledTimes(5);
+  expect(shared.saveTrialFeedback).not.toHaveBeenCalled();
+});
+
+it('keeps one feedback draft across the current test and an earlier round until cancel or withdrawal', async () => {
+  const { local, api, earlier, toggle } = roundHistory();
+  local.workflows = local.workflows.map(flow => ({ ...flow, plan: { ...flow.plan!, runId: 'latest' } }));
+  const contributions = cards.map(({ id, title }, i) => ({ cardId: id, title, sourceHead: (i ? 'd' : 'e').repeat(40) }));
+  const current = { projectId, id: 'f'.repeat(64), resultHead: 'f'.repeat(40), testedAt: '2026-03-11T12:00:00Z' };
+  const shared = Object.assign(api, {
+    resultBatchCandidates: vi.fn().mockResolvedValue([]), saveTrialFeedback: vi.fn(),
+    lastResultTrial: vi.fn().mockResolvedValue({ ...current, targetBranch: 'main', targetHead: head, pages: [], changes: [],
+      scriptName: 'check', cards: contributions, reportFeedbackId: 'current' }),
+  });
+  const activationId = local.workflowRound!.id;
+  api.workflowRoundResults.mockResolvedValue({ ...earlier, id: activationId, newerId: null,
+    tasks: [...earlier.tasks, { ...earlier.tasks[0]!, workflowId: 'other', cardId: 'card-b', attempts: [] }],
+    trial: { ...earlier.trial, cardIds: cards.map(c => c.id), feedback: { ...current, reportFeedbackId: 'earlier',
+      cards: contributions.map((row, i) => ({ ...row, roundHead: (i ? '7' : '8').repeat(40) })),
+      round: { kind: 'historical', activationId, runId: 'latest', id: earlier.trial.id,
+        resultHead: earlier.trial.resultHead, testedAt: earlier.trial.testedAt } } } });
+  const { render } = await mount(shared, { snapshot: local });
+  await tab('checks');
+  await toggle();
+  const start = (scope: string) => node(scope + ' .trial-feedback-start') as HTMLButtonElement;
+  const old = '.wf-round-results', recent = '.batch-trial';
+  await act(async () => start(old).click());
+  const select = node(old + ' .trial-feedback select') as HTMLSelectElement;
+  await act(async () => { select.value = cardId; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  const text = node(old + ' .trial-feedback textarea') as HTMLTextAreaElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, 'Earlier import');
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(start(recent).disabled).toBe(true);
+  await act(async () => start(recent).click());
+  await render({ snapshot: { ...local, cards: [...local.cards] } });
+  expect(node(recent + ' .trial-feedback select')).toBeNull();
+  expect(node(old + ' .trial-feedback textarea')).toBe(text);
+  expect(text.value).toBe('Earlier import');
+  const ask = vi.fn(() => false);
+  vi.stubGlobal('confirm', ask);
+  const cancel = () => act(async () => node(old + ' .trial-feedback > .trial-feedback-buttons:last-child button:last-child')!.click());
+  await cancel();
+  expect(text.value).toBe('Earlier import');
+  expect(start(recent).disabled).toBe(true);
+  ask.mockReturnValueOnce(true);
+  await cancel();
+  expect(ask).toHaveBeenCalledTimes(2);
+  expect(start(recent).disabled).toBe(false);
+  await act(async () => start(recent).click());
+  expect(start(old).disabled).toBe(true);
+  expect(node(recent + ' .trial-feedback select')).toBeTruthy();
+  shared.lastResultTrial.mockResolvedValue(null);
+  api.workflowRoundResults.mockResolvedValue(null);
+  await render({ snapshot: { ...local, references: ['withdrawn'] } });
+  expect(node('.trial-feedback')).toBeNull();
+  expect(node('.trial-feedback-start')).toBeNull();
+  expect(shared.saveTrialFeedback).not.toHaveBeenCalled();
+});
 
 it('opens completed round evidence from Checks on demand and uses the existing card and question actions', async () => {
   const { local, api, earlier, toggle } = roundHistory();

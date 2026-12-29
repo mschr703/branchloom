@@ -352,19 +352,11 @@ try {
     ?.value === ${JSON.stringify(ownerDraft)}`), 'same unsent team draft after returning from the board');
   await waitFor(() => owner.page.evaluate('Boolean(document.querySelector(".team-discussion-topic select"))'),
     'owner discussion');
-  const openOwnerTopic = (id) => waitFor(() => owner.page.evaluate(`(() => {
-    const select = document.querySelector('.team-discussion-topic select:not(:disabled)');
-    if (![...(select?.options ?? [])].some((option) => option.value === ${JSON.stringify(id)})) return false;
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(id)});
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-    return true;
-  })()`), 'owner exact card topic option');
-  // The chat button leads to the newest unread message. Once the owner has read the second conversation,
-  // it returns to the first one, no matter when the app looks for new messages.
-  await openOwnerTopic(secondTopic);
-  await waitFor(() => owner.page.evaluate(`[...document.querySelectorAll('.team-discussion-messages li')]
-    .some((item) => item.textContent.includes('A second synthetic conversation.'))`), 'owner has read the second conversation');
-  await openOwnerTopic(card.id);
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-discussion-topic select option')]
+    .find((option) => option.value === ${JSON.stringify(card.id)}))`), 'owner exact card topic option');
+  await owner.page.evaluate(`(() => { const select = document.querySelector('.team-discussion-topic select');
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(card.id)});
+    select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-discussion-messages li')]
     .find((item) => item.textContent.includes(${JSON.stringify(sourceBody)}) &&
       [...item.querySelectorAll('button')].some((button) => button.textContent === 'Manager zu dieser Nachricht fragen')))`),
@@ -404,23 +396,18 @@ try {
     /Automaten zu sehen|Münzeinwurf/.test(JSON.stringify(memberCopy)))
     throw new Error('A member without the right received content from a card description.');
   await owner.page.command('Page.bringToFront');
-  await owner.page.evaluate(`document.querySelector('.team-manager-card-source button').click()`);
+  const citedSource = `dialog.project-chat-layer[open] [data-manager-reply-id="${ownerCopy.id}"] .team-manager-card-source`;
+  await owner.page.evaluate(`document.querySelector(${JSON.stringify(citedSource + ' button')}).click()`);
   await waitFor(() => owner.page.evaluate(`document.querySelector(${JSON.stringify(`.card-drawer #card-dialog-title-${twins[0].id}`)})?.checkVisibility()`),
     'exact cited card on the owner board');
-  // A wide window keeps the chat beside the card. A narrow one reopens it from the launcher.
+  // Closing a citation returns to its source. Don't use the launcher here:
+  // opening a new chat may intentionally select the other unread conversation.
   await owner.page.evaluate(`document.querySelector('.card-drawer button[aria-label="Karte schließen"]').click()`);
   await waitFor(() => owner.page.evaluate(`(() => {
     if (document.querySelector('.card-drawer')) return false;
-    if (!document.querySelector('dialog.project-chat-layer[open]')) { document.querySelector('.project-chat-launcher')?.click(); return false; }
     return document.querySelector('.team-discussion-topic select')?.value === ${JSON.stringify(card.id)} &&
-      document.querySelector('.team-manager-card-source')?.checkVisibility();
-  })()`), 'same conversation after closing the cited card').catch(async (error) => {
-    const state = await owner.page.evaluate(`JSON.stringify({ card: Boolean(document.querySelector('.card-drawer')),
-      chat: Boolean(document.querySelector('dialog.project-chat-layer[open]')),
-      topic: document.querySelector('.team-discussion-topic select')?.value,
-      unread: document.querySelector('.project-chat-launcher .chat-unread')?.textContent })`);
-    throw new Error(`${error.message} ${state}`);
-  });
+      document.querySelector(${JSON.stringify(citedSource)})?.checkVisibility();
+  })()`), 'same conversation after closing the cited card');
   await owner.page.evaluate(`[...document.querySelectorAll('.team-discussion-messages li')]
     .find((item) => item.textContent.includes(${JSON.stringify(sourceBody)})).querySelector('.team-manager-ask-link').click()`);
   await waitFor(() => owner.page.evaluate(`document.querySelector('.team-manager-ask .team-manager-describe input:not(:disabled)')?.checked`),

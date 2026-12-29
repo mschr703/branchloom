@@ -13,7 +13,9 @@ import { startPictures, type StartPictures } from './card-feedback';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 import { chosenRunKnowledge } from './team-run-knowledge';
-import { seenPredecessorCode } from './team-predecessor-code';
+import { resolveAgentLauncher } from './agent-launcher';
+import { memberRunAgent } from './team-member-agent';
+import { memberMaterialVersions, memberTaskStamp, missingTeamResult, requirePredecessorReports, seenPredecessorCode } from './team-predecessor-code';
 import { memberStartParts, type MemberStart } from './team-start-package';
 
 type Scope = Pick<MemberStartRequest, 'workspaceId' | 'projectId' | 'expectedMemberId'>;
@@ -36,11 +38,26 @@ export async function previewMemberStart(store: StudioStore, remote: Pick<TeamRe
   const path = repository ? null : await checkout(scope);
   const folder = path ? { path, ...(brief.base && { at: brief.base }) } : undefined;
   const text = await chosenRunKnowledge(remote, scope, cardId, knowledge);
-  const agent = store.agent(input.agentId), studio = memberUsesStudio(store.db, input, agent, input.readOnly) ? studioPlace(store.db, projectId)?.name : undefined;
-  return { ...composeStart(memberStartParts({ cardId, title, description: brief.description, task, decisions: await decisions(scope), ...(repository ? { repository } : { receive: input.allowSupplements }),
+  const { agent, effort } = memberRunAgent(store.agent(input.agentId), input);
+  if (!agent) throw Error('The selected local agent CLI is unavailable.');
+  const studio = memberUsesStudio(store.db, input, agent, input.readOnly) ? studioPlace(store.db, projectId)?.name : undefined;
+  const commands = !input.readOnly && runRights(agent, claudeCommands(store.db, projectId).allowed).type === 'commands';
+  const seen = folder && await seenPredecessorCode(remote, scope, task.predecessors, folder);
+  requirePredecessorReports(seen);
+  const drafts = memberStartParts({ cardId, title, description: brief.description, task, decisions: await decisions(scope), ...(repository ? { repository } : { receive: input.allowSupplements }),
     roleContext: cardRoleContext(store, { projectId, team: { workspaceId, expectedMemberId } }, input.agentId, cardId, !step),
     skills: startSkills(store, { projectId, team: { workspaceId, expectedMemberId } }, agent, false).part, pictures: startPictures(store, { cardId, workspaceId }, agent.kind).part, creations: (await creations(scope, cardId, agent.kind)).part,
-    blocks: startBlocks(store, { cardId, workspaceId }, agent.kind, { write: false, inGame: studio !== undefined }).part,
+    blocks: input.readOnly ? null : startBlocks(store, { cardId, workspaceId }, agent.kind, { write: false, inGame: studio !== undefined }).part,
     ...(text && { knowledge: { text, count: knowledge.length } }), step, ...(!input.readOnly && { asked: asked(scope, { title, description: brief.description }) }), readOnly: input.readOnly, chat: !step && await fromChat(scope),
-    commands: runRights(agent, claudeCommands(store.db, projectId).allowed).type === 'commands', studio, agentKind: agent.kind, ...(folder && { folder, seen: await seenPredecessorCode(remote, scope, task.predecessors, folder) }) }), input.leaveOut), attachments: 0 };
+    commands, studio, agentKind: agent.kind, folder, seen });
+  const preview = composeStart(drafts, input.leaveOut);
+  const memberTask = memberTaskStamp({ ...input, memberId: expectedMemberId, title, description: brief.description, task,
+    base: brief.base, repository, seen, agent, launcher: resolveAgentLauncher(agent.command), effort, commands,
+    materials: memberMaterialVersions(preview.parts, drafts) });
+  if (!repository && missingTeamResult(task.predecessors, seen)) {
+    const mayChoose = task.canStartApart && !step && brief.base && preview.missingCode.some(item => !item.accepted) &&
+      preview.parts.some(part => part.id === 'predecessors');
+    return { ...preview, attachments: 0, ...(mayChoose ? { memberApartTask: memberTask } : { memberCodeBlocked: true as const, memberTask }) };
+  }
+  return { ...preview, attachments: 0, memberTask };
 }

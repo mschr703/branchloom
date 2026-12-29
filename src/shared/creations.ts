@@ -308,7 +308,7 @@ export interface MountPlan {
   expires: number;
 }
 export type MountResult = MountPlan | { status: 'unavailable' | 'changed' | 'selection' | 'cancelled'
-  | 'owner' | 'conflict' | 'blocked' | 'occupied' | 'live-present' | 'live-unknown' | 'live-target'
+  | 'owner' | 'conflict' | 'blocked' | 'occupied' | 'live-present' | 'live-unknown' | 'live-target' | 'bind-unknown'
   | 'outside' | 'protected' | 'busy' | 'read-error' | 'moved' | 'uncertain' | 'edited' | 'present' | 'absent' };
 export type StudioPreviewResult = 'started' | 'missing' | 'unavailable' | 'changed' | 'failed';
 export type CreationFileCall = CreationScope & ({ creationId: string; format: CreationFormat } | { /** Its place in the project: the file of the person that gave way there to something from here. */ original: string });

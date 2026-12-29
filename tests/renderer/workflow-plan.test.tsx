@@ -126,10 +126,15 @@ function goalSuggestion() {
   ] } };
 }
 
-it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel'] as const)(
+it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', 'parallel', 'manual', 'ambiguous', 'disabled', 'configured'] as const)(
   'hands only confirmed local cards to the existing workflow form (%s)', async mode => {
     const f = setup();
     const card = f.snapshot.cards[0]!;
+    if (['parallel', 'manual', 'ambiguous', 'disabled', 'configured', 'missing'].includes(mode)) {
+      f.snapshot.columns = columns.map((col, index) => index === 1 || (mode === 'ambiguous' && index === 2)
+        ? { ...col, name: 'Executing', agentId: mode === 'configured' ? 'builder' : null } : col);
+      f.snapshot.agents = [{ ...agents[0]!, enabled: mode !== 'disabled' }, { ...agents[0]!, id: 'hidden', enabled: false }];
+    }
     if (mode !== 'missing') f.snapshot.cards.push({ ...card, id: 'later', title: 'Preview' });
     f.snapshot.cards.push({ ...card, id: 'else', title: 'Other work' });
     const team = mode === 'team' ? { workspaceId: 'w', expectedMemberId: 'm' } : undefined;
@@ -184,13 +189,50 @@ it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel'] a
     expect(submit.disabled).toBe(true);
     expect(git).not.toHaveBeenCalled();
     expect(form.querySelectorAll('.step-main :checked')).toHaveLength(0);
-    if (mode === 'cancel') {
+    const quick = () => form.querySelector<HTMLSelectElement>('.wf-parallel-setup select');
+    const prepare = () => form.querySelector<HTMLButtonElement>('.wf-parallel-setup button');
+    if (mode === 'parallel' || mode === 'manual') {
+      expect(quick()?.value).toBe('');
+      expect(prepare()?.disabled).toBe(true);
+      expect(Array.from(quick()!.options, option => option.value)).toEqual(['', 'builder']);
+      const extra = form.querySelectorAll<HTMLInputElement>('.option-grid input')[2]!;
+      await act(async () => extra.click());
+      expect(quick()).toBeNull();
+      await act(async () => extra.click());
+      await f.change('.wf-parallel-setup select', 'builder');
+      expect(git).not.toHaveBeenCalled();
+      expect(submit.disabled).toBe(true);
+      expect(prepare()?.disabled).toBe(false);
+      await act(async () => prepare()!.click());
+      const chosen = form.querySelector<HTMLElement>('.workflow-step-row[data-selected]')!;
+      expect(quick()).toBeNull();
+      expect(chosen.textContent).toContain('Executing');
+      expect(chosen.querySelector('select')?.value).toBe('builder');
+      expect(document.activeElement).toBe(chosen.querySelector('select'));
+      expect(chosen.querySelectorAll('input:checked')).toHaveLength(3);
+      expect(git).toHaveBeenCalledExactlyOnceWith({ action: 'inspect', projectId });
+      expect(create).not.toHaveBeenCalled();
+      expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+      if (mode === 'manual') {
+        await f.change('.workflow-step-row[data-selected] select', '');
+        expect(chosen.querySelectorAll('input:checked')).toHaveLength(1);
+        expect(form.querySelector('.project-git-setup')).toBeNull();
+        await act(async () => submit.click());
+        expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ steps: [
+          expect.objectContaining({ columnId: 'step1', agentId: null, parallel: false, useWorktree: false })] }));
+        expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+        return;
+      }
+    } else {
+      expect(quick()).toBeNull();
+    }
+    if (mode === 'cancel' || mode === 'disabled' || mode === 'ambiguous' || mode === 'configured') {
       await act(async () => form.querySelector<HTMLButtonElement>('.dialog-actions .secondary-button')!.click());
       expect(f.host.querySelector('form.dialog')).toBeNull();
       expect(create).not.toHaveBeenCalled();
       return;
     }
-    await act(async () => form.querySelectorAll<HTMLInputElement>('.step-main input')[1]!.click());
+    if (mode !== 'parallel') await act(async () => form.querySelectorAll<HTMLInputElement>('.step-main input')[1]!.click());
     if (mode === 'missing') {
       expect(form.querySelector('[role=alert]')?.textContent).toContain('card selection has changed');
       expect(submit.disabled).toBe(true);
@@ -198,18 +240,20 @@ it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel'] a
       return;
     }
     expect([...form.querySelectorAll('.option-grid input:checked')].map(e => e.parentElement!.textContent)).toEqual(['Board card', 'Preview']);
-    await f.change('.workflow-step-row[data-selected] select', 'builder');
-    await act(async () => form.querySelector<HTMLInputElement>('.workflow-step-row[data-selected] .approval-check:nth-child(3) input')!.click());
+    if (mode !== 'parallel') {
+      await f.change('.workflow-step-row[data-selected] select', 'builder');
+      await act(async () => form.querySelector<HTMLInputElement>('.workflow-step-row[data-selected] .approval-check:nth-child(3) input')!.click());
+    }
     expect(git).toHaveBeenCalledExactlyOnceWith({ action: 'inspect', projectId });
     expect([...form.querySelectorAll('.project-git-setup button')].map(button => button.textContent)).toEqual(['Set up Git here', 'Check again']);
     expect(submit.disabled).toBe(false);
     await act(async () => { submit.click(); submit.click(); });
     expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'Atlas', projectId, taskPlanId: receipt.planId, cardIds: ['existing', 'later'],
-      steps: [expect.objectContaining({ columnId: 'step1', agentId: 'builder', useWorktree: true, parallel: false })] }));
+      steps: [expect.objectContaining({ columnId: 'step1', agentId: 'builder', useWorktree: true, parallel: mode === 'parallel', requireApproval: false })] }));
     expect(submit.disabled).toBe(true);
     f.snapshot.workflows.push({ id: 'draft', projectId, name: 'Atlas', cardIds: ['existing', 'later'], state: 'draft',
       currentStep: 0, createdAt: time, updatedAt: time, steps: [{ id: 'build-step', columnId: 'step1',
-        agentId: 'builder', requireApproval: false, useWorktree: true }] });
+        agentId: 'builder', requireApproval: false, useWorktree: true, parallel: mode === 'parallel' }] });
     await act(async () => { pending.resolve({ id: 'draft' }); });
     expect(f.host.querySelector('.workflow-draft-modal')).toBeNull();
     expect(document.activeElement?.id).toBe('workflow-draft');
@@ -218,12 +262,140 @@ it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel'] a
     expect(starterCards).not.toHaveBeenCalled();
   });
 
+
+it.each(['working folder', 'missing', 'review'] as const)('protects the %s choice when a draft profile changes', async mode => {
+  const f = setup();
+  const codex = { ...agents[0]!, id: 'editor', kind: 'codex' as const, name: 'Edit', command: 'codex' };
+  const enabled = [codex, { ...codex, name: 'Second', id: 'second' }, agents[0]!];
+  f.snapshot.agents = enabled;
+  const locateAgents = vi.fn(async () => enabled.map(({ id, kind, command }) => ({
+    profileId: id, kind, command, status: id === 'builder' ? 'missing' : 'found', available: id !== 'builder',
+  })));
+  const create = vi.fn(async () => ({ id: 'draft' }));
+  Object.assign(f.api, {
+    workflowAgentSettings: vi.fn().mockResolvedValue({ agentId: '', model: '', effort: '' }),
+    projectGitSetup: vi.fn().mockResolvedValue({ path: 'example', status: 'connected' }),
+    reviewedPlans: vi.fn().mockResolvedValue([]), reviewRules: vi.fn().mockResolvedValue([]),
+    queueOutlook: vi.fn().mockResolvedValue(null), queueResults: vi.fn().mockResolvedValue(null),
+    locateAgents, createWorkflow: create,
+  });
+  await act(async () => f.root.render(<UiLanguageContext.Provider value="en">
+    <WorkflowView snapshot={f.snapshot} mutate={fn => fn()} />
+  </UiLanguageContext.Provider>));
+  // The planner outside this form can already have asked for its own Codex profiles.
+  locateAgents.mockClear();
+  await f.click('Workflow for existing cards');
+  const modal = f.host.querySelector<HTMLDialogElement>('.workflow-draft-modal')!;
+  expect(modal.querySelector('.wf-parallel-setup')).toBeNull();
+  const row = '.workflow-step-row[data-selected]';
+  const agent = row + ' select';
+  const click = (selector: string) => act(async () => modal.querySelector<HTMLInputElement>(selector)!.click());
+  await f.change('.wf-draft-body > label input', 'Build');
+  await click('.option-grid input');
+  await click('.step-main input');
+  await f.change(agent, 'editor');
+  const choices = [...modal.querySelectorAll<HTMLInputElement>(row + ' .approval-check input')];
+  const [, copies, parallel, review] = choices;
+  await act(async () => copies!.click());
+  if (mode === 'review') {
+    await act(async () => review!.click());
+    expect(copies!.disabled).toBe(true);
+    expect(parallel!.disabled).toBe(true);
+    expect(modal.querySelector<HTMLOptionElement>(agent + ' option[value="builder"]')?.disabled).toBe(true);
+    await f.change(agent, 'second');
+    expect(review!.checked).toBe(true);
+    expect(copies!.checked).toBe(true);
+    await act(async () => review!.click());
+    expect(copies!.disabled).toBe(false);
+    expect(parallel!.disabled).toBe(false);
+    return;
+  }
+  await act(async () => parallel!.click());
+  await f.change(agent, mode === 'missing' ? 'builder' : 'second');
+  if (mode === 'missing') {
+    expect(locateAgents).toHaveBeenCalledExactlyOnceWith({ profileIds: ['editor', 'second', 'builder'], refresh: false });
+    expect(modal.querySelector(row + ' .agent-availability')?.textContent).toContain('Program missing');
+    expect(modal.querySelector('.dialog-actions small')?.textContent).toContain('Alex');
+    expect(modal.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled).toBe(false);
+    expect(create).not.toHaveBeenCalled();
+    await f.change(agent, 'second');
+    expect(modal.querySelector(row + ' .agent-availability')).toBeNull();
+    expect(modal.querySelector('.dialog-actions small')?.textContent).not.toContain('Alex');
+  }
+  expect(copies!.checked).toBe(true);
+  expect(parallel!.checked).toBe(true);
+  await click('button[type=submit]');
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ steps: [
+    expect.objectContaining({ agentId: 'second', useWorktree: true, parallel: true, qualityReview: false })] }));
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
+it('explains an invalid review before saving and keeps any save error inside the draft', async () => {
+  const f = setup();
+  f.snapshot.agents = ['Writer', 'Reviewer'].map(name => ({
+    ...agents[0]!, id: name, name, kind: 'codex' as const, command: 'codex',
+  }));
+  const create = vi.fn()
+    .mockRejectedValueOnce(new Error("Error invoking remote method 'studio:createWorkflow': Error: Example card was moved"))
+    .mockResolvedValueOnce({ id: 'draft' });
+  Object.assign(f.api, {
+    workflowAgentSettings: vi.fn().mockResolvedValue({ agentId: '', model: '', effort: '' }),
+    projectGitSetup: vi.fn().mockResolvedValue({ path: 'example', status: 'connected' }),
+    reviewedPlans: vi.fn().mockResolvedValue([]), reviewRules: vi.fn().mockResolvedValue([]),
+    queueOutlook: vi.fn().mockResolvedValue(null), queueResults: vi.fn().mockResolvedValue(null), createWorkflow: create,
+  });
+  const globalError = vi.fn();
+  await act(async () => f.root.render(<UiLanguageContext.Provider value="en">
+    <WorkflowView snapshot={f.snapshot} mutate={fn => fn().catch(error => { globalError(error); return null; })} />
+  </UiLanguageContext.Provider>));
+  await f.click('Workflow for existing cards');
+  const dialog = f.host.querySelector<HTMLDialogElement>('.workflow-draft-modal')!;
+  const submit = dialog.querySelector<HTMLButtonElement>('button[type=submit]')!;
+  const feedback = () => dialog.querySelector<HTMLElement>('.dialog-actions small')!;
+  const click = (selector: string) => act(async () => dialog.querySelector<HTMLInputElement>(selector)!.click());
+  const first = '.workflow-step-row:nth-child(1)', second = '.workflow-step-row:nth-child(2)', third = '.workflow-step-row:nth-child(3)';
+  await f.change('.wf-draft-body > label input', 'Build');
+  await click('.option-grid input');
+  await click(second + ' .step-main input');
+  await f.change(second + ' select', 'Reviewer');
+  await click(second + ' .approval-check:nth-child(3) input');
+  await click(second + ' .approval-check:nth-child(5) input');
+  expect(submit.disabled).toBe(true);
+  expect(feedback().textContent).toContain('earlier agent step');
+  await click(first + ' .step-main input');
+  await f.change(first + ' select', 'Reviewer');
+  expect(submit.disabled).toBe(true);
+  expect(feedback().textContent).toContain('different Codex profile');
+  await f.change(first + ' select', 'Writer');
+  expect(submit.disabled).toBe(false);
+  await click(third + ' .step-main input');
+  expect(submit.disabled).toBe(true);
+  expect(feedback().textContent).toContain('last step');
+  await click(third + ' .step-main input');
+  expect(create).not.toHaveBeenCalled();
+  await click('button[type=submit]');
+  expect(create).toHaveBeenCalledOnce();
+  expect(globalError).not.toHaveBeenCalled();
+  expect(feedback().textContent).toBe('Example card was moved');
+  expect(feedback().getAttribute('role')).toBe('alert');
+  expect(document.activeElement).toBe(feedback());
+  expect(dialog.querySelectorAll('.workflow-step-row[data-selected]')).toHaveLength(2);
+  await f.change('.wf-draft-body > label input', 'Try again');
+  expect(feedback().textContent).not.toContain('Example card was moved');
+  expect(submit.disabled).toBe(false);
+  await click('button[type=submit]');
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(f.host.querySelector('.workflow-draft-modal')).toBeNull();
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
 it.each(['running', 'paused', 'done', 'stale', 'archived', 'team', 'other-project'] as const)(
   'shows the real multi-card step and opens only a matching session or its review (%s)', async mode => {
     const f = setup();
+    const inspection = Promise.withResolvers<unknown>();
     Object.assign(f.api, {
       workflowAgentSettings: vi.fn().mockResolvedValue({ agentId: '', model: '', effort: '' }),
-      projectGitSetup: vi.fn().mockResolvedValue({ path: 'example', root: 'example', status: 'connected' }),
+      projectGitSetup: vi.fn(() => mode === 'paused' ? inspection.promise : Promise.resolve({ path: 'example', root: 'example', status: 'connected' })),
       reviewedPlans: vi.fn().mockResolvedValue([]), reviewRules: vi.fn().mockResolvedValue([]),
       queueOutlook: vi.fn().mockResolvedValue(null), queueResults: vi.fn().mockResolvedValue(null),
     });
@@ -237,15 +409,15 @@ it.each(['running', 'paused', 'done', 'stale', 'archived', 'team', 'other-projec
       steps: [{ id: 'do', columnId: 'step1', agentId: 'builder', useWorktree: true, parallel: true, requireApproval: false }],
       stepCards: [{ cardId: first.id, state: running ? 'running' : 'complete', sessionId: 'real' },
         { cardId: 'later', state: done ? 'complete' : 'pending', sessionId: null }],
-      ...(!done && !running && { startError: { at: time, message: 'Save the earlier work first.' } }) };
+      ...(!done && !running && { startError: { at: time, message: 'Karte „Show prices“: Übernimm zuerst das Ergebnis.' } }) };
     f.snapshot.workflows = [flow];
     f.snapshot.cardWaits = { later: [{ cardId: first.id, title: 'Board card', revision: 1, source: 'manual', state: running ? 'open' : 'done' }] };
     f.snapshot.sessions = [{ id: 'real', projectId: mode === 'other-project' ? 'other' : projectId,
       cardId: mode === 'stale' ? 'other' : first.id, agentId: 'builder', state: running ? 'running' : 'exited',
       startedAt: time, endedAt: running ? null : time, exitCode: running ? null : 0, output: '', worktreePath: 'private-folder' }];
     const onOpenCard = vi.fn(), onOpenSession = vi.fn(), onOpenWorktree = vi.fn();
-    const render = () => act(async () => f.root.render(<UiLanguageContext.Provider value="en">
-      <WorkflowView snapshot={{ ...f.snapshot }} mutate={fn => fn()} onOpenCard={onOpenCard}
+    const render = (openWorkflow?: { id: string; token: number }) => act(async () => f.root.render(<UiLanguageContext.Provider value="en">
+      <WorkflowView snapshot={{ ...f.snapshot }} openWorkflow={openWorkflow} mutate={fn => fn()} onOpenCard={onOpenCard}
         onOpenSession={onOpenSession} onOpenWorktree={onOpenWorktree} />
     </UiLanguageContext.Provider>));
     await render();
@@ -277,6 +449,20 @@ it.each(['running', 'paused', 'done', 'stale', 'archived', 'team', 'other-projec
     await act(async () => rows()!.querySelector<HTMLButtonElement>('.wf-step-title')!.click());
     expect(onOpenCard).toHaveBeenCalledExactlyOnceWith(first.id);
     expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+    if (mode === 'paused') {
+      const row = review()!.closest('li')!;
+      const scroll = vi.fn();
+      row.scrollIntoView = scroll;
+      await render({ id: flow.id, token: 1 });
+      expect(scroll).toHaveBeenCalledWith({ block: 'center' });
+      const article = row.closest('article')!;
+      expect(document.activeElement).toBe(article);
+      article.scrollIntoView = vi.fn();
+      await act(async () => inspection.resolve({ path: 'example', root: 'example', status: 'connected' }));
+      expect(article.scrollIntoView).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(article);
+      expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+    }
     f.snapshot.workflows = [{ ...flow, stepCards: flow.stepCards!.slice(0, 1) }];
     await render();
     expect(rows()).toBeNull();
@@ -319,8 +505,14 @@ it.each(['plain', 'missing', 'connected', 'direct', 'paused'] as const)('checks 
     expect(f.host.querySelector('.workflow-list')?.textContent).not.toContain('Ready for the first run');
     expect(buttons().every(button => button.disabled)).toBe(true);
     expect(f.host.querySelectorAll('.workflow-list .project-git-setup')).toHaveLength(1);
+    const article = f.host.querySelector<HTMLElement>('#workflow-one')!;
+    const scroll = vi.fn();
+    article.scrollIntoView = scroll;
+    f.host.querySelector<HTMLButtonElement>('.workflow-list .project-git-setup button:last-child')?.focus();
     await f.click('Check again');
     expect(check).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(article);
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
   }
   expect(buttons().every(button => !button.disabled)).toBe(true);
   if (mode === 'paused') {

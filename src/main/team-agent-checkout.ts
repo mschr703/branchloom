@@ -1,3 +1,4 @@
+import { gitPathOptions } from './git-long-paths';
 import type { TransferGit } from '../shared/team-plan-transfer';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -15,7 +16,7 @@ class CheckoutError extends Error {}
 function git(directory: string, args: string[], failure = setupError, input = ''): Promise<string> {
   const env = agentProbeEnvironment('custom');
   return new Promise((accept, reject) => {
-    const child = execFile('git', ['-C', directory, '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + emptyConfig,
+    const child = execFile('git', [...gitPathOptions, '-C', directory, '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + emptyConfig,
       '-c', 'core.logAllRefUpdates=false', ...args], {
       windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024, encoding: 'utf8',
       env: { ...env, GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: '1', GIT_NO_REPLACE_OBJECTS: '1',

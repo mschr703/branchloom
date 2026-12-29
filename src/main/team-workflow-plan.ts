@@ -123,6 +123,22 @@ function apply(store: StudioStore, scope: PlanScope, plan: PlanDetail, command: 
   return { cards, created };
 }
 
+/** A separate workflow may already be using this exact confirmation. Only
+ * resetting or archiving the producer checks this. Stopping a consumer or
+ * withdrawing access must remain possible. */
+function activeWorkflowConsumer(db: Database.Database, { workspaceId, projectId }: PlanScope,
+  planId: string, cardId: string | null = null) {
+  // Match the active-project index. A reservation has not received a handoff.
+  return db.prepare(`SELECT 1 FROM team_member_runs r
+    WHERE r.project_id=@projectId AND r.workspace_id=@workspaceId
+      AND r.state IN ('reserved','dispatching','running') AND r.state<>'reserved'
+      AND EXISTS (
+        SELECT 1 FROM team_workflow_handoffs h JOIN team_workflow_confirmations s
+          ON s.plan_id=h.plan_id AND s.card_id=h.card_id AND s.confirmation=h.confirmation AND s.step=s.total
+        WHERE h.run_id=r.id AND h.plan_id=@planId AND (@cardId IS NULL OR h.card_id=@cardId)
+      ) LIMIT 1`).get({ workspaceId, projectId, planId, cardId });
+}
+
 function changeStep(store: StudioStore, credential: string, scope: PlanScope, plan: PlanDetail,
   command: Extract<Command, { action: 'advance' | 'confirm' | 'restart' }>, hosted: boolean) {
   const { projectId } = scope;
@@ -136,7 +152,8 @@ function changeStep(store: StudioStore, credential: string, scope: PlanScope, pl
   const safeColumn = store.db.prepare('SELECT 1 FROM columns WHERE project_id=? AND id=? AND auto_start=0');
   if (command.action === 'restart') {
     // Drop the selected position, leaving the actual board and every other card in place.
-    if (busyCards(store.db, new Set(plan.cards.map(item => item.cardId)))) return locked();
+    if (busyCards(store.db, new Set(plan.cards.map(item => item.cardId))) ||
+      activeWorkflowConsumer(store.db, scope, plan.id, position.cardId)) return locked();
     position.step = 0;
   } else {
     if (progress.state === 'stale' || (position.step > 0 && task.steps[position.step - 1]?.columnId !== from)) return changed();
@@ -230,7 +247,7 @@ function mutate(store: StudioStore, credential: string, scope: PlanScope, comman
       plan.active !== (command.action !== 'apply' && command.action !== 'remove')) return changed();
   if (command.action === 'remove' || command.action === 'archive') {
     if (plan.active && (store.projectQueue(projectId).state !== 'off' ||
-      busyCards(db, new Set(plan.cards.map(item => item.cardId))))) return locked();
+      busyCards(db, new Set(plan.cards.map(item => item.cardId))) || activeWorkflowConsumer(db, scope, plan.id))) return locked();
     // Drop the view only. Cards, dependency gates and history are independent project records.
     db.prepare('DELETE FROM team_workflow_plans WHERE id = ?').run(plan.id);
     return null;
