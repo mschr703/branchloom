@@ -199,6 +199,20 @@ describe('paused multi-step workflow view', () => {
     expect(html).toContain('Pausieren');
   });
 
+  it.each([
+    'Das Programm für „Schreibprofil“ fehlt. Prüfe unter „Agenten“ den Programmpfad und versuche es erneut.',
+    'Das Profil „Schreibprofil“ ist deaktiviert. Prüfe die Auswahl unter „Agenten“.',
+    'Agent executable or supported Node shim not found: /example/unavailable',
+  ])('points a program failure to Agents without showing a path or blaming Git (%s)', message => {
+    const failed: Workflow = { ...workflow, pauseReason: 'user', startError: { message, at } };
+    const html = renderToStaticMarkup(createElement(WorkflowView, {
+      snapshot: { ...snapshot, workflows: [failed] }, mutate }));
+    expect(html).toContain('unter „Agenten“');
+    expect(html).not.toContain('Prüfe Git');
+    expect(html).not.toContain('/example/unavailable');
+    expect(html).not.toContain('Node shim');
+  });
+
   it.each(['manual', 'review', 'user'] as const)('guides a %s pause to the unresolved conversation without blaming Git', (pauseReason) => {
     const paused = { ...workflow, pauseReason, startError: { message: 'In der Team-Absprache sind noch Fragen offen.', at } };
     const html = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, workflows: [paused] }, mutate }));

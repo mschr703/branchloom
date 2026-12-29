@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DONE_MARKER, SessionRunner } from '../../src/main/cli';
+import { setCardAgentChoice } from '../../src/main/card-agent-choice';
 import { StudioStore } from '../../src/main/store';
 import { applyWorkflowPlan, saveWorkflowPlan } from '../../src/main/workflow-plan';
 import { WorkflowEngine } from '../../src/main/workflows';
@@ -696,6 +697,37 @@ describe('optional card worktree in workflow steps', () => {
       expect(store.cardWorktree(card.id)).toBeNull();
     } finally { runner.dispose(); store.close(); }
   }, 30_000);
+
+  it.each(['step', 'card', 'parallel'] as const)('leaves the board untouched when the actual %s program is unavailable', mode => {
+    const { repository, store, project, card, column, agent } = fixture(mode === 'parallel');
+    const runner = new SessionRunner(store, () => undefined, () => undefined);
+    try {
+      const absent = store.saveAgent({ name: 'Missing writer', kind: 'custom', command: join(repository, 'absent-writer.exe'),
+        args: ['{prompt}'], model: null, enabled: true });
+      const stepAgent = mode === 'card' ? agent : absent;
+      const second = store.createCard({ projectId: project.id, columnId: card.columnId, title: 'Preview' });
+      if (mode === 'card') {
+        store.updateColumn({ id: column.id, agentId: agent.id });
+        setCardAgentChoice(store, { projectId: project.id, cardId: card.id, choice: { agentId: absent.id, model: null, effort: null } });
+      }
+      const id = store.createWorkflow({ projectId: project.id, name: 'Check the program', cardIds: [card.id, second.id],
+        steps: [{ id: 'run', columnId: column.id, agentId: stepAgent.id, requireApproval: false,
+          useWorktree: mode === 'parallel', parallel: mode === 'parallel' }] }).id;
+      const engine = new WorkflowEngine(store, runner);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        engine.setState({ id, state: 'running' });
+        const saved = store.workflow(id);
+        expect(saved).toMatchObject({ state: 'paused', currentStep: 0 });
+        for (const task of [card, second]) {
+          expect(store.card(task.id).columnId).toBe(task.columnId);
+          expect(store.latestSession(task.id)).toBeNull();
+          expect(store.cardWorktree(task.id)).toBeNull();
+        }
+        expect(saved.startError?.message).toContain('Programm für „Missing writer“');
+        expect(saved.startError?.message).not.toContain(repository);
+      }
+    } finally { runner.dispose(); store.close(); }
+  }, 35_000);
 
   it('keeps parallel cards in their columns when there is no project commit to copy', () => {
     const { repository, store, project, card, column, agent } = fixture(false);

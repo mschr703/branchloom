@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { LanguagePreference } from '../language';
 import { useModalDialog } from '../use-modal-dialog';
-import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
+import { AgentAvailability, type useAgentAvailability } from './AgentAvailability';
 import { ProjectGitSetup } from './ProjectGitSetup';
 import { workflowLabels } from './workflow-language';
 import './workflow-draft-dialog.css';
@@ -20,6 +20,8 @@ interface Props {
   onPrepareParallel: (columnId: string, agentId: string) => void;
   steps: number;
   needsProof: boolean;
+  programs: ReturnType<typeof useAgentAvailability>;
+  unavailable?: string;
   withCopies: boolean;
   onSave: () => Promise<boolean>;
   onClose: () => void;
@@ -28,11 +30,10 @@ interface Props {
 
 /** Offer this only for an untouched local plan. Preparing the step updates the
  * same form as ticking the individual boxes. It neither saves nor starts it. */
-function ParallelSetup({ snapshot, language, column, onPrepareParallel }: Pick<Props, 'snapshot' | 'language' | 'onPrepareParallel'> & {
+function ParallelSetup({ snapshot, language, column, onPrepareParallel, programs: lookup }: Pick<Props, 'snapshot' | 'language' | 'onPrepareParallel' | 'programs'> & {
   column: ProjectSnapshot['columns'][number];
 }) {
   const [profile, setProfile] = useState('');
-  const lookup = useAgentAvailability(snapshot.agents, snapshot.project.id);
   const agents = snapshot.agents.filter(agent => agent.enabled);
   const selected = agents.find(agent => agent.id === profile);
   const t = workflowLabels(language);
@@ -57,7 +58,7 @@ function ParallelSetup({ snapshot, language, column, onPrepareParallel }: Pick<P
 
 /** All entries edit an unsent draft. Starting it remains a separate action on the saved workflow. */
 export function WorkflowDraftDialog({ snapshot, language, editing, fromPlan, name, onName, cardIds,
-  onCards, steps, needsProof, withCopies, onPrepareParallel, onSave, onClose, children }: Props) {
+  onCards, steps, needsProof, withCopies, onPrepareParallel, programs, unavailable, onSave, onClose, children }: Props) {
   const t = workflowLabels(language);
   const title = useId(), help = useId();
   const dialog = useModalDialog();
@@ -125,7 +126,7 @@ export function WorkflowDraftDialog({ snapshot, language, editing, fromPlan, nam
         <section className="form-section">
           <h3>{t('steps')} · {steps}</h3>
           {quick && suggested ? <>
-            <ParallelSetup key={suggested.id} snapshot={snapshot} column={suggested} language={language}
+            <ParallelSetup key={suggested.id} snapshot={snapshot} column={suggested} language={language} programs={programs}
               onPrepareParallel={(id, profile) => { focusAgent.current = true; onPrepareParallel(id, profile); }} />
             <p>{t('chooseOwnSteps')}</p>
           </> : <p>{suggested && !steps ? t('implementationStep', suggested.name) : t('stepHelp')} {editing ? t('append') : t('initialOrder')}</p>}
@@ -140,7 +141,8 @@ export function WorkflowDraftDialog({ snapshot, language, editing, fromPlan, nam
       </div>
       <div className="dialog-actions">
         <small id={help} role={failed ? 'alert' : 'status'}>{failed ? t('saveDraftFailed') :
-          !cardIds.length ? t('selectCards') : quick ? t('quickOrManual') : !steps ? t('chooseStep') : needsProof ? t('checkModel') : t('draftOnly')}</small>
+          !cardIds.length ? t('selectCards') : quick ? t('quickOrManual') : !steps ? t('chooseStep') : needsProof ? t('checkModel') :
+          unavailable ? t('draftProgramMissing', unavailable) : t('draftOnly')}</small>
         <button className="secondary-button" type="button" onClick={close} disabled={busy}>{t('cancel')}</button>
         <button className="primary-button" type="submit" disabled={busy || !ready} aria-describedby={help}>{editing ? t('save') : t('add')}</button>
       </div>

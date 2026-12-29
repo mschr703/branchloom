@@ -22,8 +22,8 @@ Bei der Übernahme ins Kanban wird der **Kurze Test** auf jeder neuen lokalen Ka
 
 Nach der Übernahme von mindestens zwei neuen lokalen Karten öffnet **Workflow planen** einen Entwurf. Die Karten sind vorausgewählt und ihre Abhängigkeiten bleiben erhalten. Du kannst die Auswahl ändern. Wenn du abbrichst oder die App vor dem Speichern schließt, findest du den Einstieg wieder unter **Ideenraum → Mit dem Teammanager planen**. Eine ungespeicherte Schrittauswahl musst du neu treffen.
 
-1. Wähle die Spalte für den Arbeitsschritt, zum Beispiel **Executing** für die Umsetzung. Bei **Manuell** wartet der Workflow auf dich. Für einen Agenten wählst du sein Profil.
-2. Sollen unabhängige Karten gleichzeitig bearbeitet werden, wähle **Eigene Arbeitskopie** und **Karten parallel**. Wenn Git im Projektordner noch fehlt, kannst du dort den ersten lokalen Stand prüfen und speichern. Kontrolliere die vorgeschlagenen Dateien vor der Bestätigung.
+1. Wähle bei **Agent für Executing** ein Profil und klicke auf **Parallel vorbereiten**. Das richtet für die übernommenen Karten einen gemeinsamen Arbeitsschritt mit je einer eigenen Arbeitskopie ein. Unabhängige Karten dürfen gleichzeitig laufen.
+2. Du kannst die Schritte auch selbst zusammenstellen. Wähle dazu die Spalte und ein Profil. Für parallele Arbeit setze die Häkchen bei **Eigene Arbeitskopie** und **Karten parallel**. Bei **Manuell** wartet der Workflow auf dich. Wenn Git im Projektordner noch fehlt, kannst du dort den ersten lokalen Stand prüfen und speichern. Kontrolliere die vorgeschlagenen Dateien vor der Bestätigung.
 3. **Workflow anlegen** speichert nur den Entwurf. Prüfe die Schritte unter **Workflows** und starte ihn dort bewusst.
 
 Unter **Gespeicherte Workflows** führt **Workflow für vorhandene Karten** auch ohne Aufgabenplan zur Kartenauswahl. Fehlt bei einem gespeicherten Ablauf die Git-Grundlage, kannst du sie dort einrichten. **Noch einmal prüfen** liest den aktuellen Stand. Weder die Prüfung noch das Einrichten startet Agenten.

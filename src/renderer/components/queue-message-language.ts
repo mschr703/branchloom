@@ -2,6 +2,16 @@ import type { Phrases } from '../phrase-book';
 
 /** Why the queue paused or waits, as saved with its start. Several sentences can follow each other. Keep the German wording in step with src/main/queue.ts. */
 export const queueMessages = {
+  'Das Programm für „{0}“ fehlt. Prüfe unter „Agenten“ den Programmpfad und versuche es erneut.': [
+    'The program for “{0}” is missing. Check its path under “Agents” and try again.',
+    'Le programme du profil « {0} » est introuvable. Vérifiez le chemin dans « Agents » et réessayez.',
+    '找不到“{0}”的程序。请在“智能体”中检查程序路径后重试。',
+    'Не найдена программа для профиля «{0}». Проверьте путь в разделе «Агенты» и повторите попытку.'],
+  'Das Profil „{0}“ ist deaktiviert. Prüfe die Auswahl unter „Agenten“.': [
+    'The “{0}” profile is disabled. Check your selection under “Agents”.',
+    'Le profil « {0} » est désactivé. Vérifiez votre sélection dans « Agents ».',
+    '配置“{0}”已停用。请在“智能体”中检查选择。',
+    'Профиль «{0}» отключён. Проверьте выбор в разделе «Агенты».'],
   // Pauses saved by workflows.ts and workflow-plan-inputs.ts, before a dependent card can start.
   'Prüfe „{0}“. Nach dem Aufräumen ist der Stand dieser Karte im aktuellen Projekt nicht belegt.': [
     'Review “{0}”. After cleanup, its result can no longer be verified in the current project.', 'Vérifiez « {0} ». Après le nettoyage, le résultat de cette carte ne peut plus être vérifié dans le projet actuel.',

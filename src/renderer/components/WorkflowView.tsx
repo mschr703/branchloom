@@ -26,6 +26,7 @@ import { workflowPlanLabels } from './workflow-plan-language';
 import { levelName, levelNeedsProof, useCodexModels } from './AgentSetup';
 import { useWorkflowGit } from './use-workflow-git';
 import { WorkflowDraftDialog } from './WorkflowDraftDialog';
+import { useAgentAvailability } from './AgentAvailability';
 import { useWorkflowCards, type TaskCardSelection } from './ConversationPlan';
 import { WorkflowStepRows, stepColumn } from './WorkflowStepRows';
 import { WorkflowRunEvidencePanel } from './WorkflowRunEvidencePanel';
@@ -231,6 +232,10 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
   }
 
   const codex = useCodexModels(showForm);
+  const programs = useAgentAvailability(showForm && !snapshot.team ? snapshot.agents : [], snapshot.project.id);
+  const unavailable = showForm && !snapshot.team ? columns.filter(column => stepIds.includes(column.id))
+    .map(column => snapshot.agents.find(agent => agent.id === stepAgentId(column, agentByColumn)))
+    .find(agent => agent && (!agent.enabled || programs.status(agent) === 'missing' || programs.status(agent) === 'unresolved')) : undefined;
   const unprovenStep = columns.some((column) => {
     if (!stepIds.includes(column.id)) return false;
     const agentId = stepAgentId(column, agentByColumn);
@@ -391,7 +396,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     {showForm && <WorkflowDraftDialog key={snapshot.project.id} snapshot={snapshot} editing={!!editingWorkflowId}
       language={language} name={name} onName={setName} cardIds={cardIds} onCards={setCardIds}
       fromPlan={!!fromPlan && fromPlan.cardIds.length === cardIds.length && fromPlan.cardIds.every(id => cardIds.includes(id))}
-      steps={stepIds.length} needsProof={unprovenStep}
+      steps={stepIds.length} needsProof={unprovenStep} programs={programs} unavailable={unavailable?.name}
       onPrepareParallel={(id, agentId) => {
         setStepIds([id]);
         setAgentByColumn({ [id]: agentId });
@@ -402,14 +407,25 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       {editingWorkflowId && stepIds.length > 0 && <p className="inline-note">{t('order')} {
         orderedStepColumns(columns, stepIds, snapshot.workflows.find(workflow => workflow.id === editingWorkflowId)?.steps)
           .map(column => column.name).join(' → ')}</p>}
-      <WorkflowStepRows language={language} columns={columns} agents={snapshot.agents}
+      <WorkflowStepRows language={language} columns={columns} agents={snapshot.agents} programs={programs}
         selectedIds={stepIds} approvalIds={approvalIds} worktreeIds={worktreeIds} parallelIds={parallelIds} reviewIds={reviewIds} agentByColumn={agentByColumn} modelByColumn={modelByColumn} effortByColumn={effortByColumn}
         codex={codex} toggleStep={(id) => toggle(id, stepIds, setStepIds)}
         toggleApproval={(id) => toggle(id, approvalIds, setApprovalIds)}
         toggleWorktree={(id) => { toggle(id, worktreeIds, setWorktreeIds); if (worktreeIds.includes(id)) { setParallelIds((old) => old.filter((item) => item !== id)); setReviewIds((old) => old.filter((item) => item !== id)); } }}
         toggleParallel={(id) => { toggle(id, parallelIds, setParallelIds); if (!parallelIds.includes(id)) setReviewIds((old) => old.filter((item) => item !== id)); }}
         toggleReview={(id) => toggle(id, reviewIds, setReviewIds)}
-        changeAgent={(id, agentId) => { setAgentByColumn((old) => ({ ...old, [id]: agentId })); setModelByColumn((old) => ({ ...old, [id]: '' })); setEffortByColumn((old) => ({ ...old, [id]: '' })); setWorktreeIds((old) => old.filter((item) => item !== id)); setParallelIds((old) => old.filter((item) => item !== id)); setReviewIds((old) => old.filter((item) => item !== id)); }}
+        changeAgent={(id, agentId) => {
+          if (agentId && reviewIds.includes(id) && !snapshot.agents.some(agent => agent.id === agentId && agent.kind === 'codex')) return;
+          setAgentByColumn(old => ({ ...old, [id]: agentId }));
+          setModelByColumn(old => ({ ...old, [id]: '' }));
+          setEffortByColumn(old => ({ ...old, [id]: '' }));
+          // Switching profiles must never redirect a previously isolated step into the project folder.
+          if (!agentId) {
+            setWorktreeIds(old => old.filter(item => item !== id));
+            setParallelIds(old => old.filter(item => item !== id));
+            setReviewIds(old => old.filter(item => item !== id));
+          }
+        }}
         changeModel={(id, model) => setModelByColumn((old) => ({ ...old, [id]: model }))}
         changeEffort={(id, effort) => setEffortByColumn((old) => ({ ...old, [id]: effort }))} />
     </WorkflowDraftDialog>}

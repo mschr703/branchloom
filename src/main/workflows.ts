@@ -78,7 +78,7 @@ type WorkflowCommand = { id: string; state: 'running' | 'paused';
   expected?: Pick<Workflow, 'state' | 'currentStep' | 'pauseReason' | 'updatedAt'> & { cardStamp?: string } };
 
 /** Runners managing their own checkout can refuse a move before a session exists. */
-type WorkflowRunner = Pick<SessionRunner, 'start' | 'stop'> & Partial<Pick<SessionRunner, 'checkWorktreeBase'>>;
+type WorkflowRunner = Pick<SessionRunner, 'start' | 'stop'> & Partial<Pick<SessionRunner, 'checkWorktreeBase' | 'checkAgentProgram'>>;
 
 /** Durable per-card route. Only a live agent's final gated result advances automatically. */
 export class WorkflowEngine {
@@ -433,6 +433,9 @@ export class WorkflowEngine {
             starting = agentForStep(this.store, workflow, workflow.currentStep, card.id);
             // Automatic follow-up steps also use the current profile and occupancy of this card.
             this.checkPlanStep(workflow);
+            // A card can override its column. Check the program which would
+            // actually run before moving the card or spending a round attempt.
+            if (starting.agentId) this.runner.checkAgentProgram?.(starting.agentId);
             // A new run invalidates the signed result. Check before moving the card or spending a round attempt.
             if (step.agentId) requireReviewableLaunch(this.store.db, card.id, this.store.column(step.columnId).name);
             if (workflow.plan && step.agentId) attempt = this.rounds.reserve(workflow);

@@ -453,6 +453,16 @@ export class SessionRunner {
     return { ...context, pictures, fileSources: [skills, creations, blocks, pictures], ...composeStart(parts, input.leaveOut, input.expectedRules, context.reports), drafts, points, material: creations?.part && !onlyReads ? creations.built : null };
   }
 
+  /** Resolve the actual profile without starting its command. The real start
+   * checks the executable again since it can disappear after this read. */
+  checkAgentProgram(agentId: string): void {
+    const agent = this.store.agent(agentId);
+    if (!agent.enabled) throw new Error(`Das Profil „${agent.name}“ ist deaktiviert. Prüfe die Auswahl unter „Agenten“.`);
+    if (!resolveAgentLauncher(agent.command)) {
+      throw new Error(`Das Programm für „${agent.name}“ fehlt. Prüfe unter „Agenten“ den Programmpfad und versuche es erneut.`);
+    }
+  }
+
   checkWorktreeBase(projectId: string): void {
     requireWorktreeRepository(this.store.project(projectId).path);
   }

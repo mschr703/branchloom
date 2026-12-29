@@ -76,6 +76,13 @@ const labels = {
     'zh-CN': '请打开相关卡片并查看团队记忆。',
     ru: ' Откройте соответствующую карточку и проверьте память команды.',
   },
+  missingProgram: {
+    de: 'Das Agentenprogramm fehlt. Prüfe unter „Agenten“ den Programmpfad und versuche es erneut.',
+    en: 'The agent program is missing. Check its path under “Agents” and try again.',
+    fr: 'Le programme de l’agent est introuvable. Vérifiez le chemin dans « Agents » et réessayez.',
+    'zh-CN': '找不到智能体程序。请在“智能体”中检查程序路径后重试。',
+    ru: 'Программа агента не найдена. Проверьте путь в разделе «Агенты» и повторите попытку.',
+  },
   startError: {
     de: 'Start vor dem Agentenlauf fehlgeschlagen: {0}. Prüfe Git und den Agenten, bevor du weitermachst.',
     en: 'Start failed before the agent ran. {0}. Check Git and the agent configuration before resuming manually.',
@@ -546,6 +553,19 @@ const labels = {
     fr: 'Créez d’abord une carte sur le tableau.',
     'zh-CN': '请先在看板上创建一张卡片。',
     ru: 'Сначала создайте карточку на доске.',
+  },
+  draftProgramMissing: {
+    de: '„{0}“ ist nicht startbereit. Du kannst den Entwurf trotzdem speichern.',
+    en: '“{0}” is not ready to run. You can still save the draft.',
+    fr: '« {0} » ne peut pas démarrer pour le moment. Vous pouvez enregistrer le brouillon.',
+    'zh-CN': '“{0}”尚无法运行。你仍可保存草稿。', ru: '«{0}» пока не готов к запуску. Черновик можно сохранить.',
+  },
+  protectReview: {
+    de: 'Die unabhängige Prüfung braucht Codex und eine eigene Arbeitskopie. Entferne das Häkchen bei „Unabhängiger Review“, um diese Einstellungen zu ändern.',
+    en: 'Independent review requires Codex and its own working copy. Clear “Independent review” to change these settings.',
+    fr: 'La revue indépendante nécessite Codex et une copie de travail distincte. Décochez « Revue indépendante » pour modifier ces réglages.',
+    'zh-CN': '独立审查需要 Codex 和单独的工作副本。如要更改这些设置，请取消勾选“独立审查”。',
+    ru: 'Для независимой проверки нужны Codex и отдельная рабочая копия. Снимите флажок независимой проверки, чтобы изменить эти настройки.',
   },
   parallelSetupHelp: {
     de: 'Jede Karte bekommt eine eigene Arbeitskopie. Unabhängige Karten dürfen mit demselben Profil gleichzeitig laufen.',

@@ -262,6 +262,74 @@ it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', '
     expect(starterCards).not.toHaveBeenCalled();
   });
 
+
+it.each(['working folder', 'missing', 'review'] as const)('protects the %s choice when a draft profile changes', async mode => {
+  const f = setup();
+  const codex = { ...agents[0]!, id: 'editor', kind: 'codex' as const, name: 'Edit', command: 'codex' };
+  const enabled = [codex, { ...codex, name: 'Second', id: 'second' }, agents[0]!];
+  f.snapshot.agents = enabled;
+  const locateAgents = vi.fn(async () => enabled.map(({ id, kind, command }) => ({
+    profileId: id, kind, command, status: id === 'builder' ? 'missing' : 'found', available: id !== 'builder',
+  })));
+  const create = vi.fn(async () => ({ id: 'draft' }));
+  Object.assign(f.api, {
+    workflowAgentSettings: vi.fn().mockResolvedValue({ agentId: '', model: '', effort: '' }),
+    projectGitSetup: vi.fn().mockResolvedValue({ path: 'example', status: 'connected' }),
+    reviewedPlans: vi.fn().mockResolvedValue([]), reviewRules: vi.fn().mockResolvedValue([]),
+    queueOutlook: vi.fn().mockResolvedValue(null), queueResults: vi.fn().mockResolvedValue(null),
+    locateAgents, createWorkflow: create,
+  });
+  await act(async () => f.root.render(<UiLanguageContext.Provider value="en">
+    <WorkflowView snapshot={f.snapshot} mutate={fn => fn()} />
+  </UiLanguageContext.Provider>));
+  // The planner outside this form can already have asked for its own Codex profiles.
+  locateAgents.mockClear();
+  await f.click('Workflow for existing cards');
+  const modal = f.host.querySelector<HTMLDialogElement>('.workflow-draft-modal')!;
+  expect(modal.querySelector('.wf-parallel-setup')).toBeNull();
+  const row = '.workflow-step-row[data-selected]';
+  const agent = row + ' select';
+  const click = (selector: string) => act(async () => modal.querySelector<HTMLInputElement>(selector)!.click());
+  await f.change('.wf-draft-body > label input', 'Build');
+  await click('.option-grid input');
+  await click('.step-main input');
+  await f.change(agent, 'editor');
+  const choices = [...modal.querySelectorAll<HTMLInputElement>(row + ' .approval-check input')];
+  const [, copies, parallel, review] = choices;
+  await act(async () => copies!.click());
+  if (mode === 'review') {
+    await act(async () => review!.click());
+    expect(copies!.disabled).toBe(true);
+    expect(parallel!.disabled).toBe(true);
+    expect(modal.querySelector<HTMLOptionElement>(agent + ' option[value="builder"]')?.disabled).toBe(true);
+    await f.change(agent, 'second');
+    expect(review!.checked).toBe(true);
+    expect(copies!.checked).toBe(true);
+    await act(async () => review!.click());
+    expect(copies!.disabled).toBe(false);
+    expect(parallel!.disabled).toBe(false);
+    return;
+  }
+  await act(async () => parallel!.click());
+  await f.change(agent, mode === 'missing' ? 'builder' : 'second');
+  if (mode === 'missing') {
+    expect(locateAgents).toHaveBeenCalledExactlyOnceWith({ profileIds: ['editor', 'second', 'builder'], refresh: false });
+    expect(modal.querySelector(row + ' .agent-availability')?.textContent).toContain('Program missing');
+    expect(modal.querySelector('.dialog-actions small')?.textContent).toContain('Alex');
+    expect(modal.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled).toBe(false);
+    expect(create).not.toHaveBeenCalled();
+    await f.change(agent, 'second');
+    expect(modal.querySelector(row + ' .agent-availability')).toBeNull();
+    expect(modal.querySelector('.dialog-actions small')?.textContent).not.toContain('Alex');
+  }
+  expect(copies!.checked).toBe(true);
+  expect(parallel!.checked).toBe(true);
+  await click('button[type=submit]');
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ steps: [
+    expect.objectContaining({ agentId: 'second', useWorktree: true, parallel: true, qualityReview: false })] }));
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
 it.each(['running', 'paused', 'done', 'stale', 'archived', 'team', 'other-project'] as const)(
   'shows the real multi-card step and opens only a matching session or its review (%s)', async mode => {
     const f = setup();
