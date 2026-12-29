@@ -181,6 +181,10 @@ it('saves a column model and its reset in the same update before a new level is 
 });
 
 it('keeps saved steps as they are and drops invalid levels when changing models', async () => {
+  // jsdom has no modal dialogs. The draft opens in one.
+  const methods = ['showModal', 'close'] as const;
+  for (const method of methods) Object.defineProperty(HTMLDialogElement.prototype, method, { configurable: true, value() {} });
+  onTestFinished(() => { for (const method of methods) Reflect.deleteProperty(HTMLDialogElement.prototype, method); });
   const updateDraftWorkflow = vi.fn(async (input: unknown) => input);
   vi.stubGlobal('studio', new Proxy({ codexModels: async () => [...models, { id: 'model-new', efforts: ['medium', 'max'] }, { id: 'model-b', efforts: ['medium'] }], updateDraftWorkflow,
     queueOutlook: async () => ({ width: { cards: 1, set: 1, reason: null }, deviceLimit: null, next: [], waiting: { cards: [], more: false } }) } as Record<string, unknown>, {
