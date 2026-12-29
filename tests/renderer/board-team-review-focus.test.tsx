@@ -15,7 +15,10 @@ vi.mock('../../src/renderer/components/CardPanel', () => ({
 
 it('opens an exact team review when the canonical board snapshot arrives and does not reopen it after manual close', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('studio', { hostedTeamMemberActivity: async () => null });
+  vi.stubGlobal('studio', {
+    hostedTeamMemberActivity: async () => null,
+    cardRunGate: async (cardId: string) => ({ projectId: 'p', cardId, dependencies: [] }),
+  });
   const mount = document.createElement('div');
   document.body.append(mount);
   const root = createRoot(mount);

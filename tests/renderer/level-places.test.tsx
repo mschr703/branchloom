@@ -181,6 +181,15 @@ it('saves a column model and its reset in the same update before a new level is 
 });
 
 it('keeps saved steps as they are and drops invalid levels when changing models', async () => {
+  const proto = HTMLDialogElement.prototype;
+  if (!proto.showModal) {
+    proto.showModal = function () { this.open = true; };
+    proto.close = function () { this.open = false; };
+    onTestFinished(() => {
+      Reflect.deleteProperty(proto, 'showModal');
+      Reflect.deleteProperty(proto, 'close');
+    });
+  }
   const updateDraftWorkflow = vi.fn(async (input: unknown) => input);
   vi.stubGlobal('studio', new Proxy({ codexModels: async () => [...models, { id: 'model-new', efforts: ['medium', 'max'] }, { id: 'model-b', efforts: ['medium'] }], updateDraftWorkflow,
     queueOutlook: async () => ({ width: { cards: 1, set: 1, reason: null }, deviceLimit: null, next: [], waiting: { cards: [], more: false } }) } as Record<string, unknown>, {
