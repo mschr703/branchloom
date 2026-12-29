@@ -251,7 +251,7 @@ import { advanceCardBasis, reviewCardBasis } from './worktree-basis-update';
 import { exportMemoryVaultToDirectory } from './memory-vault';
 import { scanMemoryVault } from './memory-vault-import';
 import { attachMemoryGitSource, memoryGitCandidates, memoryGitSource, removeMemoryGitSource } from './memory-git-source';
-import { endStartWait, startWhenFree, waitingStart } from './start-waits';
+import { endStartWait, requestedStart, startWhenFree, waitingStart } from './start-waits';
 import { StudioStore } from './store';
 import { apiContractOverview, bindCardApiContract, checkApiContractResponse, previewApiContract, saveApiContract } from './api-contract';
 import { ApiContractHttp } from './api-contract-http';
@@ -2201,16 +2201,21 @@ function installIpc(): void {
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
     return runner?.previewStart({ cardId, agentId, prompt, mode, useWorktree, memory, memoryGit, expectedStudioKey, previewApproval, leaveOut, directCardStart: true });
   });
-  const startCard = async ({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, expectedStudioKey, previewApproval, leaveOut, expectedRules, withoutCode }: Parameters<StudioAPI['startSession']>[0]) => {
+  const startCard = async (input: Parameters<StudioAPI['startSession']>[0], guard: ReturnType<typeof requestedStart>) => {
+    const { cardId, agentId, model, effort, prompt, mode, useWorktree, memory, expectedStudioKey, previewApproval, leaveOut, expectedRules } = input;
     await leftoverMonitor?.refresh(cardId);
     if (mode === 'one-shot') await askStudio(cardId);
-    assertPredecessorCode(db, cardId, useWorktree === true, withoutCode);
-    if (useWorktree === true) await prepareCardFolder(db, cardId);
+    guard.check();
+    if (useWorktree === true) await prepareCardFolder(db, cardId, guard);
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
-    return runner?.start({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, memoryGit, expectedStudioKey, previewApproval, leaveOut, expectedRules, directCardStart: true });
+    if (mode === 'one-shot' && (useWorktree || memory !== undefined)) {
+      guard.signal?.throwIfAborted();
+      await askStudio(cardId);
+    }
+    return guard.launch(() => runner?.start({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, memoryGit, expectedStudioKey, previewApproval, leaveOut, expectedRules, directCardStart: true }));
   };
-  bind('startSession', startCard);
-  bind('startWhenFree', (input: Parameters<StudioAPI['startWhenFree']>[0]) => startWhenFree(db, input, () => startCard(input),
+  bind('startSession', (input: Parameters<StudioAPI['startSession']>[0]) => startCard(input, requestedStart(db, input)));
+  bind('startWhenFree', (input: Parameters<StudioAPI['startWhenFree']>[0]) => startWhenFree(db, input, guard => startCard(input, guard),
     projectId => { placeFree(); queueEngine.onBoardChanged(projectId); }));
   bind('endStartWait', (cardId: string) => endStartWait(db, cardId));
   bind('resumeCodexSession', async (input: { sessionId: string; picker?: boolean }) => {
