@@ -146,6 +146,9 @@ dialog.joint-sheet::backdrop { background: rgb(21 20 18 / 39%); }
 }
 .joint-project { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .joint-project p { max-width: 80ch; font-size: 13px; }
+.joint-observation summary { cursor: pointer; min-height: 40px; padding-block: 8px; font-weight: 550; }
+.joint-observation .joint-note-body { white-space: pre-wrap; color: var(--text); font-size: 14px; }
+.joint-observation textarea:focus-visible, .joint-observation p:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .joint-web-title, .joint-web-bar, .joint-web-navigation, .joint-project [role=group] {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
 }

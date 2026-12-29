@@ -11,7 +11,7 @@ import { projectActivityText } from '../team-project-language';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { teamFailure } from '../team-failure';
-import { TeamJointProject, useJointProject } from './TeamJointProject';
+import { TeamJointProject, useJointDelivery, useJointProject } from './TeamJointProject';
 import { JointCheckSummaryView, type SetChecks } from './JointCheckSummaryView';
 import type { JointCheckStatus, SetJointCheckStatus } from '../../shared/team-joint-check-status';
 import { TeamJointChecks } from './TeamJointChecks';
@@ -565,7 +565,8 @@ function ContributionReview(props: GroupProps & {
             <button type="button" className="text-button" disabled={!!busy} onClick={() => setWithdraw(null)}>{t('Abbrechen')}</button>
           </div>
         </div>}
-        {result && <ResultView key={String(paused) + result.commit} scope={scope} invalidate={rejectProject}
+        {result && <ResultView key={JSON.stringify([scope, paused, result.commit, result.fingerprint, result.contributions])}
+          scope={scope} board={props.board} invalidate={rejectProject}
           status={reportHere ? status.checkStatus : undefined} changeStatus={changeStatus} check={status.check}
           result={result} sharedAt={reportHere?.sharedAt} disabled={!!busy || paused} open={() => void act('opening')}
           publish={!status.report && status.owner && typeof window.studio.publishTeamJointReport === 'function'
@@ -623,7 +624,8 @@ function ShareReview({ preview, title, disabled, paused, onSend, onCancel }: {
   </section>;
 }
 
-function ResultView({ scope, result, open, disabled: blocked, publish, sharedAt, invalidate, status, changeStatus, check }: {
+function ResultView({ scope, board, result, open, disabled: blocked, publish, sharedAt, invalidate, status, changeStatus, check }: {
+  board: CollaborativeTeamBoard;
   check?: JointOverview['check'];
   status?: JointCheckStatus; changeStatus?: SetChecks;
   scope: JointScope; invalidate: (reason: unknown) => void;
@@ -636,8 +638,19 @@ function ResultView({ scope, result, open, disabled: blocked, publish, sharedAt,
   const [checking, setChecking] = useState(false);
   const disabled = blocked || loading || checking;
   const canPreview = typeof window.studio.previewTeamJointProject === 'function';
-  if (project) return <TeamJointProject scope={scope} project={project} loading={loading} load={load} close={close} />;
+  const numbers = teamCardNumbers(board.cards);
+  const recipients = result.contributions.flatMap(({ cardId, runId }) => {
+    const card = board.cards.find(item => item.id === cardId);
+    return card ? [{ cardId, runId, label: numbers.get(cardId) + ' · ' + card.title }] : [];
+  });
+  const delivery = useJointDelivery(recipients, disabled, project, trigger);
+  if (project) return <>
+    <TeamJointProject scope={scope} recipients={recipients} project={project} loading={disabled}
+      load={load} close={close} delivery={delivery} />
+    {delivery.receipt}
+  </>;
   return <section className="joint-result">
+    {delivery.receipt}
     <div className="joint-summary">
       <h3>{t('Gemeinsamer Prüfstand')}</h3>
       <p>{t('Eigene Git-Kopie')} · {date(t, result.builtAt)} · {t('Keine Übernahme ins Projekt')}</p>

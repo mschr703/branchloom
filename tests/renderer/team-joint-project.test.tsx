@@ -48,6 +48,7 @@ async function setup() {
     previewTeamJointProject: vi.fn<StudioAPI['previewTeamJointProject']>().mockImplementation(async input =>
       ({ ...project, page: input.page ?? project.page, viewport: input.viewport ?? 'desktop' })),
     publishTeamJointReport: vi.fn(), openTeamJointResult: vi.fn(),
+    sendTeamJointNote: vi.fn<StudioAPI['sendTeamJointNote']>(),
   };
   vi.stubGlobal('studio', api);
   const proto = HTMLDialogElement.prototype;
@@ -73,6 +74,207 @@ async function setup() {
   await click(find('.joint-build'));
   return { api, render };
 }
+
+const writeNote = (selector: 'textarea' | 'select', value: string) => act(async () => {
+  const field = find('.joint-observation ' + selector)!;
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value);
+  field.dispatchEvent(new Event(selector === 'select' ? 'change' : 'input', { bubbles: true }));
+});
+
+it('previews exactly one chosen card note and retries only by an explicit click with the same mutation', async () => {
+  const { api } = await setup();
+  const noteViewId = 'c'.repeat(64);
+  api.previewTeamJointProject.mockResolvedValueOnce({ ...project, noteViewId });
+  api.sendTeamJointNote.mockRejectedValueOnce(Error('private diagnostics')).mockResolvedValueOnce('sent');
+  await click(button('Projekt öffnen'));
+  await click(find('.joint-observation summary'));
+  expect((find('.joint-observation select') as HTMLSelectElement).value).toBe('');
+  await writeNote('textarea', '  Das Menü blieb leer.  ');
+  expect(button('Nachricht prüfen')?.disabled).toBe(true);
+  await writeNote('select', id(5));
+  await click(button('Nachricht prüfen'));
+  expect(find('.joint-observation strong')?.textContent).toContain('Katalog');
+  await click(button('Bearbeiten'));
+  await writeNote('select', id(6));
+  await click(button('Nachricht prüfen'));
+  expect(find('.joint-observation strong')?.textContent).toContain('Menü');
+  expect(find('.joint-note-body')?.textContent).toBe('Beobachtung aus einer früheren Probe · ' + commit + '\nDas Menü blieb leer.');
+  expect(api.sendTeamJointNote).not.toHaveBeenCalled();
+  await click(button('An Kartenchat senden'));
+  expect(api.sendTeamJointNote).toHaveBeenCalledExactlyOnceWith({ ...scope, cardId: id(6), runId: id(16),
+    viewId: noteViewId, commit, fingerprint, language: 'de', text: 'Das Menü blieb leer.', confirmed: true, mutationId: expect.any(String) });
+  expect(find('.joint-observation [role=alert]')?.textContent).toContain('Versand unbestätigt');
+  expect(document.body.textContent).not.toContain('private diagnostics');
+  expect(find('.joint-observation select')).toBeNull();
+  await step();
+  expect(api.sendTeamJointNote).toHaveBeenCalledOnce();
+  await click(button('Versand erneut versuchen'));
+  expect(api.sendTeamJointNote.mock.calls[1]).toEqual(api.sendTeamJointNote.mock.calls[0]);
+  expect(find('.joint-observation [role=status]')?.textContent).toContain('Im Kartenchat gesendet');
+  expect(api.publishTeamJointReport).not.toHaveBeenCalled();
+});
+
+async function pendingNote() {
+  const { api } = await setup();
+  api.previewTeamJointProject.mockResolvedValue({ ...project, noteViewId: 'd'.repeat(64) });
+  let finish!: (value: Awaited<ReturnType<StudioAPI['sendTeamJointNote']>>) => void;
+  api.sendTeamJointNote.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await click(button('Projekt öffnen'));
+  await click(find('.joint-observation summary'));
+  await writeNote('select', id(6));
+  await writeNote('textarea', 'Vertraulicher Entwurf');
+  await click(button('Nachricht prüfen'));
+  const send = button('An Kartenchat senden')!;
+  send.focus();
+  await click(send);
+  expect(document.activeElement).toBe(find('.joint-observation [role=status]'));
+  return { api, finish };
+}
+
+it('drops the note and its recipient on changed access and starts blank after a verified reopen', async () => {
+  const { api, finish } = await pendingNote();
+  await act(async () => finish('changed'));
+  const alert = find('.joint-observation[role=alert]')!;
+  expect(alert.textContent).toContain('Öffne den Prüfstand erneut');
+  expect(document.activeElement).toBe(alert);
+  expect(alert.textContent).not.toContain('Menü');
+  expect(find('.joint-note-body')).toBeNull();
+  expect(document.body.textContent).not.toContain('Vertraulicher Entwurf');
+  await click(button('Zum Prüfbericht'));
+  expect(find('.joint-observation[role=alert]')).toBeTruthy();
+  await click(button('Projekt öffnen'));
+  expect(find('.joint-observation[role=alert]')).toBeNull();
+  expect((find('.joint-observation select') as HTMLSelectElement).value).toBe('');
+  expect((find('.joint-observation textarea') as HTMLTextAreaElement).value).toBe('');
+  expect(api.sendTeamJointNote).toHaveBeenCalledOnce();
+});
+
+it('offers a rejected note for correction only in its original editor', async () => {
+  const { finish } = await pendingNote();
+  await act(async () => finish('unsafe'));
+  const field = find('.joint-observation textarea') as HTMLTextAreaElement;
+  expect(field.value).toBe('Vertraulicher Entwurf');
+  expect(document.activeElement).toBe(field);
+  expect((find('.joint-observation') as HTMLDetailsElement).open).toBe(true);
+  expect(find('.joint-observation [role=alert]')?.textContent).toContain('Dateipfade');
+  await writeNote('textarea', 'Geändert');
+  expect(find('.joint-observation [role=alert]')).toBeNull();
+});
+
+it('keeps only a rejection notice after leaving the editor without taking focus from the report', async () => {
+  const { finish } = await pendingNote();
+  await click(button('Zum Prüfbericht'));
+  const open = button('Projekt öffnen')!;
+  expect(document.activeElement).toBe(open);
+  await act(async () => finish('unsafe'));
+  expect(find('.joint-observation [role=alert]')?.textContent).toContain('Dateipfade');
+  expect(document.body.textContent).not.toContain('Vertraulicher Entwurf');
+  expect(document.activeElement).toBe(open);
+  const done = find('.joint-observation button')!;
+  done.focus();
+  await click(done);
+  expect(document.activeElement).toBe(open);
+});
+
+it('keeps the rejection if a new page was requested but its image comes back later', async () => {
+  const { api, finish } = await pendingNote();
+  let load!: (value: JointProjectPreview) => void;
+  api.previewTeamJointProject.mockImplementationOnce(() => new Promise(resolve => { load = resolve; }));
+  const link = find('[aria-label="Seite menu.html öffnen"]')!;
+  link.focus();
+  await click(link);
+  await act(async () => finish('unsafe'));
+  await act(async () => load({ ...project, page: 'menu.html', noteViewId: 'd'.repeat(64) }));
+  expect(find('.joint-observation [role=alert]')?.textContent).toContain('Dateipfade');
+  expect(document.body.textContent).not.toContain('Vertraulicher Entwurf');
+});
+
+it('moves keyboard focus from pending to retry to done and back to the feedback control', async () => {
+  const { api, finish } = await pendingNote();
+  await act(async () => finish('uncertain'));
+  const retry = button('Versand erneut versuchen')!;
+  expect(document.activeElement).toBe(retry);
+  api.sendTeamJointNote.mockResolvedValueOnce('sent');
+  await click(retry);
+  const done = find('.joint-observation button')!;
+  expect(done.textContent).toBe('Fertig');
+  expect(document.activeElement).toBe(done);
+  await click(done);
+  expect(document.activeElement).toBe(find('.joint-observation summary'));
+});
+
+it('keeps the original card and retry ID through comparison, page and report navigation while sending', async () => {
+  const { api } = await setup();
+  const noteViewId = 'e'.repeat(64);
+  api.previewTeamJointProject.mockImplementation(async input => ({
+    ...project, noteViewId, page: input.page ?? project.page, viewport: input.viewport ?? 'desktop',
+  }));
+  let finish!: (value: 'uncertain') => void;
+  api.sendTeamJointNote.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce('sent');
+  await click(button('Projekt öffnen'));
+  await click(find('.joint-observation summary'));
+  await writeNote('select', id(6));
+  await writeNote('textarea', 'Die Liste war leer.');
+  await click(button('Nachricht prüfen'));
+  await click(button('An Kartenchat senden'));
+  await click(button('Git-Basis'));
+  expect(find('.joint-observation [role=status]')?.textContent).toContain('Nachricht wird gesendet');
+  await click(button('Prüfstand'));
+  await click(find('[aria-label="Seite menu.html öffnen"]'));
+  expect(api.previewTeamJointProject.mock.calls.at(-1)?.[0].page).toBe('menu.html');
+  expect(find('.joint-observation select')).toBeNull();
+  await click(button('Zum Prüfbericht'));
+  await act(async () => finish('uncertain'));
+  expect(find('.joint-observation [role=alert]')?.textContent).toContain('Versand unbestätigt');
+  expect(find('.joint-observation strong')?.textContent).toContain('Menü');
+  await click(button('Projekt öffnen'));
+  expect(api.sendTeamJointNote).toHaveBeenCalledOnce();
+  await click(button('Versand erneut versuchen'));
+  expect(api.sendTeamJointNote.mock.calls[1]).toEqual(api.sendTeamJointNote.mock.calls[0]);
+  await click(button('Zum Prüfbericht'));
+  expect(find('.joint-observation [role=status]')?.textContent).toContain('Im Kartenchat gesendet');
+  await click(find('.joint-observation button'));
+  expect(find('.joint-observation')).toBeNull();
+});
+
+it('does not attach a late delivery receipt or its retry to a replacement checkout', async () => {
+  const { api } = await setup();
+  api.previewTeamJointProject.mockResolvedValueOnce({ ...project, noteViewId: 'd'.repeat(64) });
+  let finish!: (value: 'uncertain') => void;
+  api.sendTeamJointNote.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await click(button('Projekt öffnen'));
+  await click(find('.joint-observation summary'));
+  await writeNote('select', id(5));
+  await writeNote('textarea', 'Beobachtung zur früheren Fassung');
+  await click(button('Nachricht prüfen'));
+  await click(button('An Kartenchat senden'));
+  const next = { fingerprint: 'f'.repeat(64), commit: 'e'.repeat(40) };
+  api.teamJointOverview.mockResolvedValue({ ...status, fingerprint: next.fingerprint });
+  await step();
+  api.prepareTeamJointResult.mockResolvedValueOnce({ ...result, ...next });
+  await click(find('.joint-build'));
+  await act(async () => finish('uncertain'));
+  expect(document.body.textContent).not.toContain('Beobachtung zur früheren Fassung');
+  expect(button('Versand erneut versuchen')).toBeUndefined();
+  expect(api.sendTeamJointNote).toHaveBeenCalledOnce();
+});
+
+it('discards the card selection and confirmation when switching to another preview', async () => {
+  const { api } = await setup();
+  api.previewTeamJointProject.mockResolvedValue({ ...project, noteViewId: 'd'.repeat(64) });
+  await click(button('Projekt öffnen'));
+  await click(find('.joint-observation summary'));
+  await writeNote('select', id(5));
+  await writeNote('textarea', 'Die Liste war leer.');
+  await click(button('Nachricht prüfen'));
+  expect(button('An Kartenchat senden')).toBeTruthy();
+  await click(button('Git-Basis'));
+  expect(find('.joint-observation')).toBeNull();
+  await click(button('Prüfstand'));
+  expect(button('An Kartenchat senden')).toBeUndefined();
+  expect((find('.joint-observation select') as HTMLSelectElement).value).toBe('');
+  expect(api.sendTeamJointNote).not.toHaveBeenCalled();
+});
 
 it('opens only on demand and binds local links, widths and the plain-text comparison to one owner receipt', async () => {
   const { api } = await setup();
@@ -212,6 +414,52 @@ it('rejects another receipt, unsupported image sources and untrusted error detai
   expect(find('.joint-project,.joint-result')).toBeNull();
 });
 
+it('filters only the verified Lua and Luau changes without opening a folder or requesting another copy', async () => {
+  const { api } = await setup();
+  const file = project.changes[0]!;
+  api.previewTeamJointProject.mockResolvedValueOnce({ ...project, page: null, pages: [],
+    current: { kind: 'missing' }, base: { kind: 'missing' }, changes: [
+      { ...file, path: 'Stock.lua.bak' },
+      { ...file, path: 'Shared/Stock.LuAu', state: 'truncated' },
+      { ...file, path: 'old/Price.lua', change: 'deleted', cardId: id(6), lines: [file.lines[0]!] },
+      { ...file, path: 'folder.luau/notes.txt' },
+    ] });
+  await click(button('Projekt öffnen'));
+  const paths = () => [...document.querySelectorAll('.joint-diff summary span')].map(node => node.textContent);
+  const all = ['Stock.lua.bak', 'Shared/Stock.LuAu', 'old/Price.lua', 'folder.luau/notes.txt'];
+  const filter = document.querySelector<HTMLInputElement>('.joint-web-bar input[type=checkbox]')!;
+  expect(filter.labels?.[0]?.textContent).toContain('Nur Skripte (2)');
+  expect(find('.joint-web-hint')?.textContent).toContain('keine Skripte aus');
+  expect(filter.checked).toBe(false);
+  expect(paths()).toEqual(all);
+  filter.focus();
+  await click(filter);
+  expect(document.activeElement).toBe(filter);
+  expect(filter.checked).toBe(true);
+  expect(paths()).toEqual(['Shared/Stock.LuAu', 'old/Price.lua']);
+  expect(find('.joint-diff')?.textContent).toContain('Gekürzte Ansicht');
+  expect(find('.joint-diff')?.textContent).toContain('Gelöscht · #000006');
+  expect(find('.joint-diff script')).toBeNull();
+  await click(filter);
+  expect(paths()).toEqual(all);
+  expect(api.previewTeamJointProject).toHaveBeenCalledOnce();
+  expect(api.openTeamJointResult).not.toHaveBeenCalled();
+  expect(api.sendTeamJointNote).not.toHaveBeenCalled();
+  expect(api.publishTeamJointReport).not.toHaveBeenCalled();
+});
+
+it('shows all changes without a redundant filter for a script-only copy', async () => {
+  const { api } = await setup();
+  api.previewTeamJointProject.mockResolvedValueOnce({ ...project, page: null, pages: [],
+    current: { kind: 'missing' }, base: { kind: 'missing' },
+    changes: ['Shop.lua', 'Shared/Stock.luau'].map(path => ({ ...project.changes[0]!, path })) });
+  await click(button('Projekt öffnen'));
+  expect(find('.joint-web-bar input[type=checkbox]')).toBeNull();
+  expect(find('.joint-web-hint')?.textContent).toContain('keine Skripte aus');
+  expect(document.querySelectorAll('.joint-diff details')).toHaveLength(2);
+  expect(find('.joint-diff script')).toBeNull();
+});
+
 it('opens the actual file comparison when static HTML is unavailable and identifies partial evidence', async () => {
   const { api } = await setup();
   api.previewTeamJointProject.mockResolvedValueOnce({ ...project, page: null, pages: [],
@@ -219,6 +467,7 @@ it('opens the actual file comparison when static HTML is unavailable and identif
     changes: [{ ...project.changes[0]!, state: 'truncated' }] });
   await click(button('Projekt öffnen'));
   expect(button('Prüfstand')?.disabled).toBe(true);
+  expect(find('.joint-web-bar input[type=checkbox]')).toBeNull();
   expect(find('.joint-web-hint')?.textContent).toContain('statische HTML-Datei');
   expect(find('.joint-diff')?.textContent).toContain('Gekürzte Ansicht');
   expect(find('.joint-diff-text')).toBeTruthy();

@@ -1,5 +1,27 @@
 import type { DiffLine } from './diff-review';
 import type { JointOpen } from './team-joint-result';
+import type { AnswerLanguage } from './answer-language';
+
+export interface JointNote extends JointOpen {
+  viewId: string;
+  cardId: string;
+  runId: string;
+  mutationId: string;
+  language: AnswerLanguage;
+  text: string;
+}
+export type JointNoteResult = 'sent' | 'changed' | 'unsafe' | 'uncertain';
+export const JOINT_NOTE_LIMIT = 1200;
+
+const historyLabel = {
+  de: 'Beobachtung aus einer früheren Probe', en: 'Observation from an earlier test',
+  fr: 'Observation lors d’un essai précédent', 'zh-CN': '此前测试中的观察记录', ru: 'Наблюдение при предыдущей проверке',
+};
+
+/** The preview and the actual card message use the same historical reference. */
+export function jointNoteBody({ language, commit, text }: Pick<JointNote, 'language' | 'commit' | 'text'>) {
+  return historyLabel[language] + ' · ' + commit + '\n' + text.trim();
+}
 
 export interface JointProjectRequest extends JointOpen {
   /** A path selected from the verified HTML inventory. Never a URL or filesystem path. */
@@ -39,6 +61,8 @@ export interface JointProjectDiff {
 
 /** Rendered locally on demand. No source markup, filesystem path or server URL for the browser to load. */
 export interface JointProjectPreview {
+  /** Local to the owner session and the displayed copy. Absent for older clients or unavailable images. */
+  noteViewId?: string;
   fingerprint: string;
   baseCommit: string;
   commit: string;

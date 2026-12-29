@@ -10,6 +10,7 @@ import { revokeTeamMember, setTeamProjectAccess } from '../../src/main/team-work
 import { checkedJointOverview } from '../../src/main/team-joint-service';
 import { disjointPaths, jointFiles, jointPath } from '../../src/main/team-joint-files';
 import { fixture } from './team-joint-fixture';
+import * as capture from '../../src/main/team-joint-project-capture';
 import { joinBasis, joinVariant } from '../../src/shared/team-join-variant';
 
 const git = (root: string, ...args: string[]) =>
@@ -199,6 +200,86 @@ it('invalidates access after withdrawal, pause and revocation without rerunning 
   await expect(f.owner.remote.jointResult(f.request, request, actor)).rejects.toThrow();
   expect(f.serverStore.db.prepare('SELECT 1 FROM team_joint_contributions WHERE actor_id = ?').get(f.guestId)).toBeUndefined();
 });
+
+it('rechecks the joint copy on every explicit card note attempt and recovers a lost HTTP receipt', async () => {
+  const f = await fixture(false, '<h1>Seven</h1>', undefined, 'index.html');
+  await f.checkout();
+  const build = await f.both(), result = await f.owner.local.build(build);
+  const target = { ...build, commit: result.commit };
+  const page = vi.spyOn(capture, 'captureJointPage').mockResolvedValue({ kind: 'image', image: 'data:image/png;base64,QQ==',
+    width: 1280, height: 800, incomplete: false, clipped: false, links: [] });
+  const preview = await f.owner.local.projectPreview(target);
+  const { cardId, runId } = f.shop.input;
+  const note = { ...target, cardId, runId, viewId: preview.noteViewId!, mutationId: randomUUID(),
+    language: 'en' as const, text: 'The subtotal was clipped.' };
+  const remote = f.owner.remote;
+  const deliver = remote.jointResult.bind(remote);
+  const generalPost = vi.spyOn(remote, 'postProjectMessage');
+  const attempts: Parameters<typeof deliver>[] = [];
+  let legacy = false, withdraw = false;
+  const joint = vi.spyOn(remote, 'jointResult').mockImplementation(async (...args) => {
+    if (args[1].action !== 'card-note') {
+      const result = await deliver(...args);
+      if (legacy && args[1].action === 'verify') return { ...(result as object), noteVersion: undefined };
+      return result;
+    }
+    attempts.push(args);
+    if (withdraw) await f.grant(false);
+    const result = await deliver(...args);
+    if (attempts.length === 1) throw Error('lost receipt');
+    return result;
+  });
+  try {
+    expect(note.viewId).toBeTruthy();
+    for (const text of ['src/main.ts', 'C:\\private\\work.txt', 'private@example.invalid', 'token=synthetic', '%2Fhome%2Fuser'])
+      expect(await f.owner.local.sendNote({ ...note, text })).toBe('unsafe');
+    expect(await f.owner.local.sendNote({ ...note, text: 'Open index.html' })).toBe('unsafe');
+    expect(await f.owner.local.sendNote({ ...note, confirmed: false as true })).toBe('changed');
+    expect(await f.owner.local.sendNote({ ...note, cardId: f.inventory.input.cardId })).toBe('changed');
+    expect(await f.owner.local.sendNote({ ...note, fingerprint: 'a'.repeat(64) })).toBe('changed');
+    expect(await f.guest.local.sendNote({ ...note, memberId: f.guestId })).toBe('changed');
+    expect(await f.owner.service().sendNote(note)).toBe('changed');
+    legacy = true;
+    expect((await f.owner.local.projectPreview(target)).noteViewId).toBeUndefined();
+    expect(await f.owner.local.sendNote(note)).toBe('changed');
+    expect(attempts).toHaveLength(0);
+    legacy = false;
+
+    expect(await f.owner.local.sendNote(note)).toBe('uncertain');
+    const destination = { ...f.project, expectedMemberId: f.ownerId, topicCardId: cardId };
+    const body = 'Observation from an earlier test · ' + result.commit + '\n' + note.text;
+    expect(await f.owner.local.sendNote(note)).toBe('sent');
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1]).toEqual(attempts[0]);
+    const [scope, payload, actor] = attempts[0]!;
+    expect(payload).toMatchObject({ cardId, runId, action: 'card-note', text: note.text });
+    expect(payload).not.toHaveProperty('viewId');
+    const messages = (await remote.discussionPage(destination)).messages.filter(row => row.protectedBody === body);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]!.body).not.toContain(note.text);
+    expect((await remote.discussionPage({ ...destination, topicCardId: null })).messages).toHaveLength(0);
+
+    const other = { ...payload, mutationId: randomUUID() };
+    for (const change of [{ runId: f.inventory.input.runId }, { fingerprint: '0'.repeat(64) },
+      { confirmed: false }, { text: 'src/private.txt' }, { text: 'Open InDeX.html' }, { selection: 'a'.repeat(64) },
+      { text: 'Another note.', mutationId: note.mutationId }]) {
+      await expect(deliver(scope, { ...other, ...change }, actor)).rejects.toThrow();
+    }
+    setProjectRunPause(f.serverStore, { projectId: f.project.projectId, paused: true });
+    await expect(deliver(scope, other, actor)).rejects.toThrow();
+    setProjectRunPause(f.serverStore, { projectId: f.project.projectId, paused: false });
+    await expect(deliver(scope, other, { ...actor, fingerprint: '0'.repeat(64) })).rejects.toThrow();
+
+    // Revocation lands on the server after the last local check, just before the write.
+    withdraw = true;
+    const racing = { ...note, mutationId: randomUUID(), text: 'New observation.' };
+    expect(await f.owner.local.sendNote(racing)).toBe('uncertain');
+    expect(await f.owner.local.sendNote(racing)).toBe('changed');
+    expect(attempts).toHaveLength(3);
+    expect((await remote.discussionPage(destination)).messages).toHaveLength(1);
+    expect(generalPost).not.toHaveBeenCalled();
+  } finally { page.mockRestore(); joint.mockRestore(); generalPost.mockRestore(); }
+}, 35_000);
 
 it('also permits non-JSON agreements but never reports a functional test without an agreed check', async () => {
   const f = await fixture(false);

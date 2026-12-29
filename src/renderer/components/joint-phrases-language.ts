@@ -150,6 +150,8 @@ export const jointText = phraseBook({
   'Lokale Vorschau': ['Local preview', 'Aperçu local', '本地预览', 'Локальный предпросмотр'],
   Vergleich: ['Comparison', 'Comparaison', '对比', 'Сравнение'],
   Änderungen: ['Changes', 'Modifications', '更改', 'Изменения'],
+  'Nur Skripte ({0})': ['Scripts only ({0})', 'Scripts uniquement ({0})', '仅显示脚本（{0}）', 'Только скрипты ({0})'],
+  'Die Vorschau vergleicht Lua- und Luau-Dateien als Text. Sie führt keine Skripte aus.': ['The preview compares Lua and Luau files as text. It runs no scripts.', 'L’aperçu compare les fichiers Lua et Luau sous forme de texte. Il n’exécute aucun script.', '预览以文本形式比较 Lua 和 Luau 文件，不会运行任何脚本。', 'В предпросмотре файлы Lua и Luau сравниваются как текст. Скрипты не запускаются.'],
   Projektseite: ['Project page', 'Page du projet', '项目页面', 'Страница проекта'],
   Ansichtsbreite: ['View width', 'Largeur d’affichage', '视图宽度', 'Ширина просмотра'],
   'Desktop · 1280 px': ['Desktop · 1280 px', 'Ordinateur · 1280 px', '桌面 · 1280 px', 'Компьютер · 1280 px'],

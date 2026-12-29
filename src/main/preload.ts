@@ -192,6 +192,7 @@ const studio: StudioAPI = {
   setTeamJointCheckStatus: (input) => invoke('setTeamJointCheckStatus', input),
   checkTeamJointResult: (input) => invoke('checkTeamJointResult', input),
   previewTeamJointProject: (input) => invoke('previewTeamJointProject', input),
+  sendTeamJointNote: (input) => invoke('sendTeamJointNote', input),
   cardSpecialists: (cardId) => invoke('cardSpecialists', cardId),
   setCardSpecialists: (input) => invoke('setCardSpecialists', input),
   startCardSpecialists: (input) => invoke('startCardSpecialists', input),
