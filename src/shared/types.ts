@@ -206,7 +206,7 @@ export interface StudioAPI {
   setJointBranchConsent(input: import('./team-joint-result').JointBranchConsent): Promise<import('./team-joint-result').JointOverview>;
   prepareJointBranch(input: import('./team-joint-result').JointOpen): Promise<import('./team-joint-result').JointBranchPreview>;
   createJointBranch(input: import('./team-joint-result').JointBranchCreate): Promise<import('./team-joint-result').JointBranchCreated>;
-  teamWorkflowPlans(input: import('./team-workflow-plan').TeamWorkflowPlanRequest): Promise<import('./team-workflow-plan').TeamPlanLibrary>;
+  teamWorkflowPlans(input: import('./team-task-workflow').TeamWorkflowPlanCall): Promise<import('./team-workflow-plan').TeamPlanLibrary>;
   releaseTeamCards(input: import('./team-card-releases').TeamCardRelease): Promise<import('./team-card-releases').TeamCardReleaseResult>;
   changeTeamRunOrder(input: import('./team-run-order').TeamRunOrderChange): Promise<import('./team-run-order').TeamRunOrderResult>;
   insertTeamCardBefore(input: import('./team-run-order').TeamCardBefore): Promise<import('./team-run-order').TeamRunOrderResult>;

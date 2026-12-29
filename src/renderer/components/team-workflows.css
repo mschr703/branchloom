@@ -31,3 +31,14 @@
 .team-plan-content :is(h3, strong, p) { overflow-wrap: anywhere; }
 .team-plan-content > .wf-plan-tools > strong small { font-weight: 400; color: var(--muted); }
 .team-plan-content .wf-plan-inspector [aria-current="step"] { font-weight: 600; }
+
+.team-plan-assign h3 { margin: 0; overflow-wrap: anywhere; scroll-margin-block: 16px; }
+.team-plan-assign .wf-plan-binding { align-items: start; gap: 8px 16px; }
+.team-plan-assign .wf-plan-inspector { gap: 5px; }
+.team-plan-assign .wf-plan-inspector li:last-child { margin-bottom: 0; }
+.team-plan-assign .wf-plan-inspector small { font-size: 13px; overflow-wrap: anywhere; }
+.team-plan-assign label { display: grid; min-width: 0; gap: 4px; }
+.team-plan-assign select { width: 100%; min-width: 0; max-width: 100%; }
+@media (max-width: 560px) {
+  .team-plan-assign :is(select, button) { min-height: 44px; }
+}

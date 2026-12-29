@@ -201,7 +201,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     setShowForm(true);
   }
 
-  useWorkflowCards(snapshot.project.id, selection => {
+  useWorkflowCards({ projectId: snapshot.project.id }, selection => {
     if (!snapshot.team) newDraft(selection);
   });
 

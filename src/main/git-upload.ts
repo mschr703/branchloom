@@ -190,7 +190,9 @@ export class GitUploads {
   }
 
   /** For a line that stands above every page. Most projects do not upload anything, and nobody waits for Git there. */
-  async news(path: string): Promise<GitUploadView | null> {
+  async news(path: string | null): Promise<GitUploadView | null> {
+    // A team member can plan before choosing a checkout on this device.
+    if (!path) return null;
     const repository = findRepository(path);
     return repository && this.read(repository.id).on ? this.viewOf(repository) : null;
   }

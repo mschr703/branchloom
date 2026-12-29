@@ -5,7 +5,9 @@ import { TEAM_ORDER_CHANGED, TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_INV
 import { libraryLimit, type CardBinding, type PlanDetail, type PlanScope, type PlanSummary, type PlanVersion,
   type TeamPlanLibrary, type TeamPlanOperation } from '../../shared/team-workflow-plan';
 import type { WorkflowPlanTask, WorkflowPlan, SuggestedCard } from '../../shared/workflow-plan';
-import { useConversationPlan, type ConversationGoal } from './ConversationPlan';
+import { acceptsTeamDraft, canLinkTeamCard } from '../../shared/team-task-workflow';
+import { taskTemplate, confirmedBindings } from './team-task-workflow';
+import { useConversationPlan, useWorkflowCards, type TaskCardSelection, type ConversationGoal } from './ConversationPlan';
 import { useCardChoices } from './workflow-card-choice';
 import { useUiLanguage } from '../ui-language';
 import { readConfirmedProject } from './useTeamProjectRead';
@@ -30,7 +32,7 @@ type Props = PlanScope & {
 type Change = Exclude<TeamPlanOperation, { action: 'read' }>;
 type Binding = CollaborativeTeamBoard['cards'][number];
 type Apply = (change: Change) => Promise<boolean>;
-type Mode = 'list' | 'pair' | 'new' | 'edit' | 'review' | 'view';
+type Mode = 'list' | 'restore' | 'pair' | 'new' | 'edit' | 'review' | 'view';
 const mutation = () => ({ mutationId: crypto.randomUUID(), confirmed: true as const });
 const version = ({ id, revision }: PlanVersion) => ({ id, revision });
 const bind = (card: Binding) => ({ cardId: card.id, revision: card.revision });
@@ -55,11 +57,29 @@ function Assign({ board, detail, apply, back, linked, suggestions }: Pick<Props,
   }));
   const choices = board.cards.filter(available);
   const decision = useCardChoices(detail.plan.tasks, board.cards, bindings, suggestions);
+  function choose(index: number, card?: Binding) {
+    decision.decide(index);
+    setBindings(bindings.map((row, i) => index === i ? card ? bind(card) : null : row));
+  }
   const stale = bindings.some(item => item && !choices.some(card => card.id === item.cardId && card.revision === item.revision && canBind(card)))
     || !columns.some(column => column.id === columnId)
     || detail.plan.tasks.some(task => task.steps.some(step => !columns.some(column => column.id === step.columnId)));
-  return <div className="wf-plan-review">
-    <strong>{detail.name}</strong><p>{s('policy')}</p>
+  const sameLinks = detail.plan.tasks.map((task, index) => {
+    const current = choices.find(card => card.id === bindings[index]?.cardId);
+    return task.after.filter(id => {
+      const parent = bindings[detail.plan.tasks.findIndex(item => item.id === id)];
+      return parent && current?.runGate?.dependencies.some(dep => dep.prerequisiteCardId === parent.cardId);
+    });
+  });
+  const retained = sameLinks.some(links => links.length > 0);
+  const title = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    title.current?.focus({ preventScroll: true });
+    title.current?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
+  return <div className="wf-plan-review team-plan-assign">
+    <h3 ref={title} tabIndex={-1}>{detail.name}</h3>
+    <p>{s('policy')}</p>
     {bindings.includes(null) && <label>{s('start')}<select value={columnId} onChange={event => setColumnId(event.target.value)}>
       {!columns.some(item => item.id === columnId) && <option value={columnId} disabled>{t('missing')}</option>}
       {columns.map(column => <option key={column.id} value={column.id}>{column.name}</option>)}
@@ -68,10 +88,7 @@ function Assign({ board, detail, apply, back, linked, suggestions }: Pick<Props,
       const current = bindings[index];
       const suggested = decision.options[index]?.match;
       const shown = choices.find(card => card.id === current?.cardId);
-      const retained = task.after.filter(id => {
-        const parent = bindings[detail.plan.tasks.findIndex(item => item.id === id)];
-        return parent && shown?.runGate?.dependencies.some(dep => dep.prerequisiteCardId === parent.cardId);
-      });
+      const kept = sameLinks[index]!;
       return <div className="wf-plan-binding" key={task.id}>
         <div className="wf-plan-inspector">
           <strong>{task.title}</strong>
@@ -80,12 +97,11 @@ function Assign({ board, detail, apply, back, linked, suggestions }: Pick<Props,
           <WorkflowPlanRoute language={language} columns={board.columns} task={task} />
         </div>
         <div>
-          {suggested && <p>{t('match')} · <bdi>{suggested.title}</bdi> · #{suggested.id.slice(0, 6)}</p>}
-          <label>{task.title}<select value={decision.pending[index] ? '?' : current?.cardId ?? ''} onChange={event => {
+          {suggested && !current && <p>{t('match')} · <bdi>{suggested.title}</bdi> · #{suggested.id.slice(0, 6)}</p>}
+          <label>{s('boardCard')}<select aria-label={s('boardCard') + ' · ' + task.title} value={decision.pending[index] ? '?' : current?.cardId ?? ''} onChange={event => {
             const match = choices.find(card => card.id === event.target.value);
             if (event.target.value && (!match || !canBind(match))) return;
-            decision.decide(index);
-            setBindings(bindings.map((row, i) => index === i ? match ? bind(match) : null : row));
+            choose(index, match);
           }}>
             {decision.pending[index] && <option value="?" disabled>{t('decideCard')}</option>}
             <option value="">{t('newCard')}</option>
@@ -95,13 +111,21 @@ function Assign({ board, detail, apply, back, linked, suggestions }: Pick<Props,
               {card.title} · #{card.id.slice(0, 6)}{!canBind(card) && ' · ' + draftLabels(language)('bound')}</option>)}
           </select></label>
           {!current && task.description && <p>{task.description}</p>}
-          {!!retained.length && <p role="status">{s('retained')} · {retained.map(id =>
+          {!!kept.length && kept.length !== task.after.length && <p>{s('existingLinks')} · {kept.map(id =>
             detail.plan.tasks.find(item => item.id === id)?.title).join(' · ')}</p>}
           {current && shown && !canBind(shown) ? <p role="alert">{draftLabels(language)('bound')}</p>
-            : current && shown?.revision !== current.revision && <p role="alert">{s('stale')}</p>}
+            : current && shown && shown.revision !== current.revision && <div>
+              <p>{s('cardChanged')} <bdi>{shown.title}</bdi></p>
+              <button type="button" className="secondary-button small" aria-label={s('useCurrent') + ' · ' + shown.title}
+                onClick={event => {
+                  event.currentTarget.closest('.wf-plan-binding')?.querySelector('select')?.focus();
+                  choose(index, shown);
+                }}>{s('useCurrent')}</button>
+            </div>}
         </div>
       </div>;
     })}
+    {retained && <p role="status">{s('retained')}</p>}
     {decision.unresolved ? <p role="status">{t('decideCard')}</p> : <WorkflowCardCount language={language} items={bindings} />}
     {stale && <p role="alert">{s('stale')}</p>}
     <div className="wf-plan-tools">
@@ -217,13 +241,14 @@ export function TeamWorkflowLibrary(props: Props) {
   const [copied, setCopied] = useState(false);
   const [recovery, setRecovery] = useState<'conflict' | 'recovered'>();
   const [linked, setLinked] = useState<Linked>();
+  const [handoff, setHandoff] = useState<TaskCardSelection>();
   const [mode, setMode] = useState<Mode>(props.initialPlanId ? 'view' : 'list');
   const [alert, setAlert] = useState('');
   const [retry, setRetry] = useState<Change>();
   const [pending, setPending] = useState(false);
   const sequence = useRef(0);
   const writing = useRef(false);
-  const editing = mode === 'pair' || mode === 'new' || mode === 'edit' || mode === 'review';
+  const editing = mode === 'restore' || mode === 'pair' || mode === 'new' || mode === 'edit' || mode === 'review';
   const detail = library?.selected;
   const illustrate = library?.entries.length === 0 && !alert && !board.truncated && columns.length > 0
     && !board.cards.some(item => item.runGate?.dependencies.length);
@@ -234,6 +259,42 @@ export function TeamWorkflowLibrary(props: Props) {
     setConversation(goal); enter('new');
   }, Boolean(manage && !pending && !props.offline && !props.disabled && !retry && !recovery &&
     library?.supportsConfirmedSteps && columns.length));
+
+  const taskScope = { projectId, team: { workspaceId, expectedMemberId } };
+  const allowed = !!(manage && library?.supportsConfirmedSteps && !props.offline && !props.disabled &&
+    acceptsTeamDraft(board) && !recovery);
+  function openCards(selection: TaskCardSelection) {
+    const draft = taskTemplate(board, selection);
+    if (!allowed || !draft) { setAlert(s('notReady')); return; }
+    setConversation(undefined); setCopied(false); setSuggestions(undefined);
+    setHandoff(selection); setLinked(draft.links); setExample(draft.plan); enter('new');
+  }
+  async function reviewCards(selection: TaskCardSelection, id: string) {
+    const stored = selection.teamDraft;
+    if (!allowed || !stored || pending || writing.current) return;
+    const seq = ++sequence.current;
+    setPending(true); setAlert('');
+    try {
+      const current = await window.studio.teamWorkflowPlans({ ...scope, operation: { action: 'read', select: id } });
+      if (sequence.current !== seq) return;
+      const chosen = current.selected;
+      if (!current.supportsConfirmedSteps || current.workspaceId !== workspaceId || current.projectId !== projectId ||
+          current.memberId !== expectedMemberId || !chosen || chosen.id !== id || chosen.active ||
+          chosen.revision !== (stored.source?.revision ?? 1) || stored.source && stored.source.id !== id)
+        throw Error(TEAM_ORDER_CHANGED);
+      const links = confirmedBindings(board, selection, chosen.plan.tasks, stored.links);
+      if (!links) throw Error(TEAM_ORDER_CHANGED);
+      setHandoff(selection); setLinked(links); setSuggestions(undefined); setLibrary(current); enter('review');
+    } catch (reason) { if (sequence.current === seq) failure(reason); }
+    finally { if (sequence.current === seq) setPending(false); }
+  }
+  useWorkflowCards(taskScope, selection => {
+    if (!allowed || editing || retry || alert) { setAlert(s('notReady')); return; }
+    const saved = selection.teamDraft;
+    if (saved?.source) void reviewCards(selection, saved.source.id);
+    else if (saved) { setHandoff(selection); enter('restore'); }
+    else openCards(selection);
+  }, Boolean((library || alert) && !props.offline && !pending));
 
   function editConflict() {
     setRetry(undefined); setRecovery('conflict'); setAlert(s('editConflict'));
@@ -282,11 +343,19 @@ export function TeamWorkflowLibrary(props: Props) {
     if (!library?.supportsConfirmedSteps && ['apply', 'advance', 'confirm', 'restart'].includes(command.action)) {
       setAlert(s('oldServer')); return false;
     }
+    const carry = handoff && command.action === 'save' ? command.plan.tasks.flatMap(task => {
+      const card = linked?.get(task.id);
+      return card ? [{ taskId: task.id, ...bind(card) }] : [];
+    }) : undefined;
+    if (handoff && (!allowed || carry && (!carry.length || !carry.every(row =>
+        board.cards.some(card => card.id === row.cardId && card.revision === row.revision && canLinkTeamCard(card)))))) {
+      setAlert(s('notReady')); return false;
+    }
     writing.current = true;
     const seq = ++sequence.current;
     setPending(true); onSaving(true); setAlert('');
     try {
-      const result = await window.studio.teamWorkflowPlans({ ...scope, operation: command });
+      const result = await window.studio.teamWorkflowPlans({ ...scope, operation: command, ...(carry && { fromTaskPlan: carry }) });
       if (seq !== sequence.current) return false;
       // A repeated receipt proves the original save, but returns today's detail.
       // Never replace edits or carry a pending card pair into somebody else's revision.
@@ -298,6 +367,15 @@ export function TeamWorkflowLibrary(props: Props) {
       }
       const assign = result.supportsConfirmedSteps && command.action === 'save' && (linked || conversation || matches?.length) &&
         result.selected && !result.selected.active;
+      // Applying a template and acknowledging the local receipt are separate operations.
+      // A missed acknowledgement must never offer to apply a successful command twice.
+      if (handoff && command.action === 'apply' && result.selected?.active) {
+        try {
+          if (await window.studio.taskTransfer({ ...taskScope, action: 'acknowledge', planId: handoff.planId })) throw Error();
+        } catch { if (sequence.current === seq) setAlert(s('savedReceipt')); }
+        if (sequence.current !== seq) return false;
+        setHandoff(undefined);
+      }
       setConversation(undefined);
       if (!assign) setSuggestions(undefined);
       if (!assign) setLinked(undefined);
@@ -314,7 +392,7 @@ export function TeamWorkflowLibrary(props: Props) {
   }
 
   // A poll started in the list or preview must never close a newer edit.
-  function enter(next: 'pair' | 'new' | 'review' | 'edit') {
+  function enter(next: 'restore' | 'pair' | 'new' | 'review' | 'edit') {
     sequence.current++; setAlert(''); setPending(false); setMode(next);
   }
   function copy() {
@@ -360,6 +438,7 @@ export function TeamWorkflowLibrary(props: Props) {
     }
   }
   const back = () => {
+    setHandoff(undefined); setExample(undefined);
     setConversation(undefined); setSuggestions(undefined);
     setRecovery(undefined); setCopied(false); setLinked(undefined); setAlert(''); setMode('list'); void read(null, 'list');
   };
@@ -375,7 +454,16 @@ export function TeamWorkflowLibrary(props: Props) {
     </div>}
     <fieldset className="team-plan-content" disabled={pending || props.disabled || !!retry || props.offline} aria-busy={pending}>
       {(mode === 'edit' || mode === 'review' || mode === 'view') && detail?.descriptionsWithheld && <p role="note">{s('withheld')}</p>}
-      {mode === 'pair' ? <WorkflowCardLink language={language} cards={board.cards.filter(available)} columns={columns}
+      {handoff && mode === 'restore' ? <div className="wf-plan-review">
+        <p>{s('lostReply')}</p>
+        <div className="wf-plan-tools">
+          {library?.entries.filter(entry => !entry.active && entry.revision === 1 && entry.size >= handoff.teamDraft!.links.length)
+            .map(entry => <button type="button" className="secondary-button" key={entry.id} disabled={!allowed}
+              onClick={() => void reviewCards(handoff, entry.id)}>{entry.name} · #{entry.id.slice(0, 6)}</button>)}
+          <button type="button" className="text-button" onClick={() => openCards(handoff)} disabled={!allowed}>{s('reopenCards')}</button>
+          <button type="button" className="text-button" onClick={back}>{w('cancel')}</button>
+        </div>
+      </div> : mode === 'pair' ? <WorkflowCardLink language={language} cards={board.cards.filter(available)} columns={columns}
         locked={props.offline || board.projectPauseState !== 'active' || board.queueState === 'running' || !manage}
         onSaving={onSaving} canPlan={canBind} onBack={back} onOpen={props.onOpenCard} onDenied={onAccessDenied}
         onPlan={(plan, selection) => { setExample(plan); setLinked(selection); enter('new'); }}
@@ -385,7 +473,7 @@ export function TeamWorkflowLibrary(props: Props) {
             expectedPrerequisiteRevision: first.revision });
           props.reload();
         }} /> : mode === 'new' || mode === 'edit' ? <>
-        <p>{s('draft')} {s('role')}</p>
+        <p>{s(handoff ? 'assignedDraft' : 'draft')} {s('role')}</p>
         <WorkflowPlanEditor key={conversation?.token ?? (mode === 'new' ? 'new-' + (example?.tasks[0]?.id ?? '') : detail?.id)}
           conversation={conversation} language={language} columns={columns}
           suggestionScope={manage ? { projectId, team: { workspaceId, expectedMemberId } } : undefined}
@@ -394,7 +482,7 @@ export function TeamWorkflowLibrary(props: Props) {
           recovery={recovery === 'conflict' ? { label: s(pending ? 'checking' : 'openCopy'), open: recover } : undefined}
           onSave={async (plan, matches) => {
             setSuggestions(matches);
-            if (!await apply({ action: 'save', ...mutation(), plan, previous: mode === 'edit' && detail ? version(detail) : null }, matches))
+            if (!await apply({ action: 'save', ...mutation(), ...(handoff && { mutationId: handoff.planId }), plan, previous: mode === 'edit' && detail ? version(detail) : null }, matches))
               throw new Error(t('failed'));
           }} />
       </> : mode === 'review' && detail ? <Assign board={board} detail={detail} apply={apply} back={back} linked={linked} suggestions={suggestions} />

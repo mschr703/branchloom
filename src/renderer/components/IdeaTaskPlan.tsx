@@ -455,8 +455,8 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
         }
       }
       if (next?.state === 'aside') return;
-      if (destination === 'workflow' && openWorkflow && transfer.state === 'complete') {
-        if (openWorkflow(transfer)) close();
+      if (destination === 'workflow' && openWorkflow && next?.state === 'complete') {
+        if (openWorkflow(next)) close();
         return;
       }
       if (destination === 'first' && onOpenCard && transfer.state === 'complete') { close(); onOpenCard(transfer.cardIds[0]!); }
@@ -498,10 +498,10 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
         </li>)}</ol>
         {!offerWorkflow && <small>{p('safe')}</small>}
       </> : <p role="status">{t('done')} ({transfer.cardIds.length})</p>}
-      {offerWorkflow && <p role="status">{t('workflowHint')}</p>}
+      {offerWorkflow && <p role="status">{t(scope.team ? transfer.teamDraft ? 'resumeTeamHint' : 'teamWorkflowHint' : 'workflowHint')}</p>}
       <div className="itp-row itp-complete">
-        {offerWorkflow && <button type="button" className="primary-button" disabled={busy} aria-haspopup="dialog"
-          onClick={() => void recover('read', 'workflow')}>{t('workflowForCards')}<ArrowUpRight size={16} aria-hidden /></button>}
+        {offerWorkflow && <button type="button" className="primary-button" disabled={busy} aria-haspopup={scope.team ? undefined : "dialog"}
+          onClick={() => void recover('read', 'workflow')}>{t(scope.team && transfer.teamDraft ? 'resumeTeam' : 'workflowForCards')}<ArrowUpRight size={16} aria-hidden /></button>}
         {onOpenCard && <button type="button" className={offerWorkflow ? 'secondary-button' : 'primary-button'} disabled={busy}
           onClick={() => void recover('acknowledge', 'first')}>
           {transfer.appended ? ideasCopy[language].openCard : p('openFirst')}{!offerWorkflow && <ArrowUpRight size={16} aria-hidden />}</button>}

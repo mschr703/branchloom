@@ -67,6 +67,7 @@ describe('uploading adopted work', () => {
     const store = new StudioStore(join(folder, 'studio.sqlite'));
     stores.push(store);
     const changed = vi.fn(), uploads = new GitUploads(store, changed);
+    await expect(uploads.news(null)).resolves.toBeNull();
     await expect(uploads.news(folder)).resolves.toBeNull();
     await expect(uploads.view(folder)).rejects.toThrow('Git-Repository');
     await expect(uploads.set(folder, true)).rejects.toThrow('Git-Repository');

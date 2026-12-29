@@ -26,7 +26,7 @@ import type { TeamRemoteClient } from './team-remote-client';
 export interface StarterPackParts {
   store: StudioStore;
   remote: Pick<TeamRemoteClient, 'board' | 'createCard' | 'changeTeamRunOrder'> &
-    Partial<Pick<TeamRemoteClient, 'projectPlanning' | 'cardDescription' | 'cardChange' | 'stopTaskAppend'>>;
+    Partial<Pick<TeamRemoteClient, 'projectPlanning' | 'cardDescription' | 'cardChange' | 'stopTaskAppend' | 'teamWorkflowPlans'>>;
   boardChanged(projectId: string): void;
 }
 interface Work { order?: PlannedTeamOrder; attempted?: string | null; approval?: string; append?: TaskTarget; columnId: string; ordered: boolean; cards: (StarterCard & { mutationId: string; cardId?: string })[] }
@@ -89,6 +89,10 @@ export class StarterPack {
     const { taskPlanId, ...draft } = input;
     if (taskPlanId === undefined) return this.parts.store.createWorkflow(draft);
     return this.transfers.saveDraft(taskPlanId, draft);
+  }
+
+  teamWorkflowPlans(input: Parameters<StudioAPI['teamWorkflowPlans']>[0]) {
+    return this.transfers.teamDrafts.send(input);
   }
 
   taskTransfer(input: TaskTransferRequest) {

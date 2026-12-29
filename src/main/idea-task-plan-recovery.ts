@@ -2,6 +2,7 @@ import { TASK_BATCH_LIMIT, type AsideStatus, type TaskTransfer, type TaskTransfe
 import { STARTER_TITLE, type StarterCards, type StarterScope } from '../shared/starter-pack';
 import { MANUAL_CARD_UNSUPPORTED, MANUAL_COLUMN_REQUIRED } from './manual-card-column';
 import { PLANNING_CHANGED } from './project-planning-store';
+import { TeamTaskDrafts } from './team-task-workflow';
 import type { StarterPackParts } from './starter-pack';
 
 const uuid = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
@@ -9,12 +10,14 @@ export const placeOf = ({ projectId, team }: StarterScope) => [projectId, team?.
 type Work = { approval?: string; cards: { title: string; mutationId: string }[] };
 type Saved = { planId: string; approval: string; receipt: string | null };
 
-/** One unseen transfer per project and membership. Only the existing approval hash is new on disk. */
+/** One unseen transfer per project and membership. Keep only identifiers for recovery. */
 export class TaskPlanRecovery {
+  readonly teamDrafts: TeamTaskDrafts;
   constructor(private readonly parts: StarterPackParts, private readonly work: (place: string[]) => Work | null,
     private readonly resume: (scope: StarterScope) => Promise<StarterCards>,
     private readonly setAside: (scope: StarterScope, approval: string) => Promise<AsideStatus | 'accepted'>) {
     parts.store.db.exec('CREATE TABLE IF NOT EXISTS task_plan_unseen (approval TEXT PRIMARY KEY NOT NULL)');
+    this.teamDrafts = new TeamTaskDrafts(parts, scope => this.find(scope), scope => this.requireAccess(scope));
   }
 
   private find(scope: StarterScope, receiptId?: string) {
@@ -113,7 +116,8 @@ export class TaskPlanRecovery {
         if (!Array.isArray(cardIds) || !cardIds.length || cardIds.length > TASK_BATCH_LIMIT ||
             !cardIds.every(uuid) || new Set(cardIds).size !== cardIds.length) throw Error(PLANNING_CHANGED);
         if (action === 'acknowledge') { this.forget(approval); return null; }
-        return { state: 'complete', planId, cardIds, ...appended };
+        const teamDraft = team && !addition ? this.teamDrafts.read(approval) : undefined;
+        return { state: 'complete', planId, cardIds, ...appended, ...(teamDraft && { teamDraft }) };
       }
       const left = this.work(placeOf(scope));
       if (action === 'acknowledge' || !team || left?.approval !== approval || !left.cards.length ||

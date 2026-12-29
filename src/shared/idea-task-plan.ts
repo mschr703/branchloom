@@ -29,7 +29,7 @@ export type AsideStatus = 'stopped' | 'uncertain' | 'unsupported';
 export type TaskTransfer = { appended?: true } & (
   | { state: 'aside'; planId: string; appended: true; status: AsideStatus }
   | { state: 'pending'; planId: string; titles: string[]; failure?: string; deliveryId?: string }
-  | { state: 'complete'; planId: string; cardIds: string[] });
+  | { state: 'complete'; planId: string; cardIds: string[]; teamDraft?: import('./team-task-workflow').TeamTaskDraft });
 export type TaskRequest =
   | { action: 'prepareTasks'; source: 'ideas'; ideaIds: string[]; checkPlan?: TaskPlan }
   | { action: 'draftTasks'; source: 'ideas'; confirmed: true; requestId: string; digest: string; ideaIds: string[];
