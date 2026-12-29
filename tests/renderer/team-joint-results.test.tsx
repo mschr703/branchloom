@@ -167,6 +167,8 @@ it('keeps moved endpoints local, revalidates the joint copy and removes the vari
   expect(text()).toContain('ΔX 15');
   expect(find('.join-answer')?.textContent).toContain('275° ↔ 95°');
   expect(text()).toContain('Ohne festen Punkt bleibt der Verlauf ungeprüft.');
+  expect(text()).toContain('Kollisionen und Funktion in der Testkopie prüfen.');
+  expect(text()).not.toContain('Längsneigung am neuen Ende');
   expect(find('.join-answer svg')).toBeTruthy();
   expect(JSON.parse(find('.join-answer pre')!.textContent!)).toMatchObject({ x: 115, heading: 95 });
   await field('heading', '270');
@@ -175,10 +177,10 @@ it('keeps moved endpoints local, revalidates the joint copy and removes the vari
   for (const [name, value] of Object.entries({ x: 10, y: 1, z: 0, heading: 90, minRadius: 10, maxGrade: 3 }))
     await field('fixed-' + name, String(value));
   await inspect();
-  expect(text()).toContain('Abschnitt innerhalb');
+  expect(text()).toContain('Radius und Steigung innerhalb der Vorgaben');
   expect(find('.join-answer')?.textContent).toContain('270° ↔ 90°');
-  expect(text()).toContain('Die Kurve trifft beide Punkte mit passender Richtung.');
-  expect(text()).toContain('Kollisionen und Funktion in der Testkopie prüfen.');
+  expect(text()).toMatch(/Längsneigung am neuen Ende ≈ 0\s*%\. Die Neigung dahinter ist unbekannt\./);
+  expect(text()).toContain('Bei einem Knick kann ein Fahrzeug aufsetzen. Prüfe Kollisionen und beide Fahrtrichtungen in der Testkopie.');
   expect(find('.join-answer rect')).toBeTruthy();
   expect(source.files[1]?.excerpt).toContain('"x":100');
   expect(api.publishTeamJointReport).not.toHaveBeenCalled();
@@ -188,6 +190,29 @@ it('keeps moved endpoints local, revalidates the joint copy and removes the vari
   api.teamJointOverview.mockResolvedValue({ ...status, fingerprint: null });
   await tick();
   expect(find('.join-variant')).toBeNull();
+});
+
+it('distinguishes the signed grade at the connection from the bound for the whole section', async () => {
+  const { field, inspect, api } = await connection();
+  await click(find('.join-fixed input'));
+  for (const [name, value] of Object.entries({ x: 0, y: 1, z: 0, heading: 90, minRadius: 10, maxGrade: 3 }))
+    await field('fixed-' + name, String(value));
+  for (const [height, grade] of [['4', '+3'], ['-2', '-3']] as const) {
+    await field('y', height);
+    await inspect();
+    const answer = find('.join-answer')!.textContent!.replace(/\s+/g, ' ');
+    expect(answer).toContain('Längsneigung am neuen Ende ≈ ' + grade + ' %');
+    expect(answer).toContain('Die Neigung dahinter ist unbekannt.');
+  }
+  await field('y', '2');
+  await field('z', '8');
+  await inspect();
+  const answer = find('.join-answer')!.textContent!.replace(/\s+/g, ' ');
+  expect(answer).toContain('Max. Steigung (%) ≤ 1');
+  expect(answer).toContain('Längsneigung am neuen Ende ≈ +0,997 %');
+  expect(answer).toContain('beide Fahrtrichtungen in der Testkopie.');
+  expect(api.publishTeamJointReport).not.toHaveBeenCalled();
+  expect(api.openTeamJointResult).not.toHaveBeenCalled();
 });
 
 it('blocks incompatible dimensions without an IPC call and invalidates a changed checkout before showing a variant', async () => {
