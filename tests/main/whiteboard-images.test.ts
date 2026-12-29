@@ -6,8 +6,9 @@ import { StudioStore } from '../../src/main/store';
 import { createTeamWorkspace } from '../../src/main/team-workspace';
 import { acceptWhiteboardNodeDraft, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardNode, updateWhiteboardNode, whiteboardSnapshot } from '../../src/main/whiteboard';
 import { checkedWhiteboardPng, createWhiteboardImage, MAX_WHITEBOARD_IMAGE_BYTES,
-  MAX_WHITEBOARD_IMAGES_PER_PROJECT, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage,
+  MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage,
   transferredWhiteboardBytes, whiteboardImageDataUrl } from '../../src/main/whiteboard-images';
+import { coreFailure } from '../../src/renderer/phrase-book';
 
 const roots: string[] = [];
 const stores: StudioStore[] = [];
@@ -103,14 +104,18 @@ describe('local Whiteboard images', () => {
     expect(updated.planState).toBe('draft');
   });
 
-  it('caps saved images per project', () => {
-    const { store, project } = fixture();
-    for (let index = 0; index < MAX_WHITEBOARD_IMAGES_PER_PROJECT; index++)
-      createWhiteboardImage(store, { projectId: project.id, title: `Image ${index}`, x: index * 10, y: 0, png });
-    expect(() => createWhiteboardImage(store, { projectId: project.id, title: 'One too many', x: 0, y: 0, png }))
-      .toThrow('limit of 20');
-    expect(store.db.prepare('SELECT COUNT(*) AS count FROM whiteboard_images').get())
-      .toEqual({ count: MAX_WHITEBOARD_IMAGES_PER_PROJECT });
+  it('takes 20 images on every whiteboard and 100 in the project, and names the way out', () => {
+    const { store, project: { id: projectId }, other } = fixture();
+    const add = (boardId: string | null) => createWhiteboardImage(store, { projectId, title: 'Image', x: 0, y: 0, boardId, png });
+    const refusal = (boardId: string | null) => { try { add(boardId); return ''; } catch (error) { return coreFailure('de', (error as Error).message); } };
+    const inner = ['Map', 'Shop', 'Train', 'Menu', 'Music'].map(title => createWhiteboardNode(store, { projectId, title, x: 0, y: 0, subBoard: true }).id);
+    for (const board of [null, ...inner.slice(0, 4)]) {
+      for (let index = 0; index < 20; index++) add(board);
+      if (board !== inner[3]) expect(refusal(board)).toBe('Dieses Whiteboard hat schon 20 Bilder. Lege für weitere ein Whiteboard im Whiteboard an.');
+    }
+    expect(refusal(inner[4]!)).toBe('Dieses Projekt hat schon 100 Bilder auf seinen Whiteboards. Lösche zuerst eines.');
+    expect(store.db.prepare('SELECT COUNT(*) AS count FROM whiteboard_images').get()).toEqual({ count: 100 });
+    expect(createWhiteboardImage(store, { projectId: other.id, title: 'Image', x: 0, y: 0, png }).contentKind).toBe('image');
   });
 
   it('keeps an image in draft until explicit acceptance and returns content edits to draft', () => {
