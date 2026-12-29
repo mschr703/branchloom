@@ -352,11 +352,19 @@ try {
     ?.value === ${JSON.stringify(ownerDraft)}`), 'same unsent team draft after returning from the board');
   await waitFor(() => owner.page.evaluate('Boolean(document.querySelector(".team-discussion-topic select"))'),
     'owner discussion');
-  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-discussion-topic select option')]
-    .find((option) => option.value === ${JSON.stringify(card.id)}))`), 'owner exact card topic option');
-  await owner.page.evaluate(`(() => { const select = document.querySelector('.team-discussion-topic select');
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(card.id)});
-    select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  const openOwnerTopic = (id) => waitFor(() => owner.page.evaluate(`(() => {
+    const select = document.querySelector('.team-discussion-topic select:not(:disabled)');
+    if (![...(select?.options ?? [])].some((option) => option.value === ${JSON.stringify(id)})) return false;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(id)});
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`), 'owner exact card topic option');
+  // The chat button leads to the newest unread message. Once the owner has read the second conversation,
+  // it returns to the first one, no matter when the app looks for new messages.
+  await openOwnerTopic(secondTopic);
+  await waitFor(() => owner.page.evaluate(`[...document.querySelectorAll('.team-discussion-messages li')]
+    .some((item) => item.textContent.includes('A second synthetic conversation.'))`), 'owner has read the second conversation');
+  await openOwnerTopic(card.id);
   await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-discussion-messages li')]
     .find((item) => item.textContent.includes(${JSON.stringify(sourceBody)}) &&
       [...item.querySelectorAll('button')].some((button) => button.textContent === 'Manager zu dieser Nachricht fragen')))`),
@@ -406,7 +414,13 @@ try {
     if (!document.querySelector('dialog.project-chat-layer[open]')) { document.querySelector('.project-chat-launcher')?.click(); return false; }
     return document.querySelector('.team-discussion-topic select')?.value === ${JSON.stringify(card.id)} &&
       document.querySelector('.team-manager-card-source')?.checkVisibility();
-  })()`), 'same conversation after closing the cited card');
+  })()`), 'same conversation after closing the cited card').catch(async (error) => {
+    const state = await owner.page.evaluate(`JSON.stringify({ card: Boolean(document.querySelector('.card-drawer')),
+      chat: Boolean(document.querySelector('dialog.project-chat-layer[open]')),
+      topic: document.querySelector('.team-discussion-topic select')?.value,
+      unread: document.querySelector('.project-chat-launcher .chat-unread')?.textContent })`);
+    throw new Error(`${error.message} ${state}`);
+  });
   await owner.page.evaluate(`[...document.querySelectorAll('.team-discussion-messages li')]
     .find((item) => item.textContent.includes(${JSON.stringify(sourceBody)})).querySelector('.team-manager-ask-link').click()`);
   await waitFor(() => owner.page.evaluate(`document.querySelector('.team-manager-ask .team-manager-describe input:not(:disabled)')?.checked`),
