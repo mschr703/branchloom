@@ -25,7 +25,8 @@ import { assertSafeModelContext } from './sensitive-content';
 import { TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { designProjectPlan, planningCallLimit, planningRows, plannedPortions, type PlannerRunner } from './project-planning-model';
 
-type Remote = Pick<TeamRemoteClient, 'projectPlanning' | 'checkProjectPlanning'> & Partial<Pick<TeamRemoteClient, 'checkoutSession' | 'cardReferences' | 'workspace'>>;
+type Remote = Pick<TeamRemoteClient, 'projectPlanning' | 'checkProjectPlanning'> &
+  Partial<Pick<TeamRemoteClient, 'checkoutSession' | 'board' | 'cardReferences' | 'workspace'>>;
 type Manager = Pick<DeviceManagerService,'settings'>;
 /** A proposal that waits for a person. It repeats nothing from the goal, the cards or the answer. */
 export type FinishedProposal = PlanningScope & { id:string; projectName?:string; agentId:string; at:string };
@@ -320,6 +321,49 @@ export class ProjectPlanningService {
       ...(recovered && {interrupted:'saved' as const})};
   }
 
+  /** Resolve only IDs proven by the original transfer. These labels belong to
+   * the open dialog, never the saved draft, a planner prompt or a new receipt. */
+  private async receiptViews({ projectId, team }: PlanningScope, ids: Set<string>) {
+    const views = new Map<string, { currentTitle: string; revision: number }>();
+    const take = ({ id, title, revision }: { id: string; title: string; revision: number }) => {
+      if (!ids.has(id) || !Number.isSafeInteger(revision) || revision < 0 || !title.trim() ||
+          title === '[Sensitive title hidden]' || suspiciousTeamPlanText(title)) return;
+      views.set(id, { currentTitle: title, revision });
+    };
+    if (!team) {
+      const row = this.store.db.prepare(`SELECT id, title, content_revision AS revision FROM cards
+        WHERE id=? AND project_id=? AND archived_at IS NULL AND id NOT IN (SELECT card_id FROM local_card_trash)
+          AND id NOT IN (SELECT id FROM card_references)`);
+      for (const id of ids) {
+        const card = row.get(id, projectId) as { id: string; title: string; revision: number } | undefined;
+        if (card) take(card);
+      }
+      return views;
+    }
+
+    if (!this.remote.board || !this.remote.cardReferences) return views;
+    const target = { projectId, ...team };
+    const references = await this.remote.cardReferences(target, { projectId, action: 'list' });
+    if (!references) return views;
+    if (references.projectId !== projectId) throw Error(stale);
+    const blocked = new Set(references.items.map(item => item.id));
+    const board = await this.remote.board({ ...target, cards: 'all' });
+    const cards = new Map(board.cards.map(card => [card.id, card]));
+    if (cards.size !== board.cards.length) throw Error(stale);
+    for (const id of ids) {
+      if (blocked.has(id)) continue;
+      let card = cards.get(id);
+      if (!card && board.truncated) {
+        const focused = await this.remote.board({ ...target, focusCardId: id });
+        const matches = focused.cards.filter(item => item.id === id);
+        if (matches.length > 1) throw Error(stale);
+        card = matches[0];
+      }
+      if (card) take(card);
+    }
+    return views;
+  }
+
   /** A conversation is private to the Ideas room. It neither replaces a board proposal nor creates a card. */
   private async taskDraft(scope: PlanningScope, request: TaskRequest): Promise<ProjectPlanningState> {
     if (scope.source !== 'ideas') throw Error(invalid);
@@ -333,6 +377,9 @@ export class ProjectPlanningService {
     const read = () => this.inventory(scope, !!ids.length, true);
     if (request.action === 'prepareTasks' || request.action === 'taskSection') {
       if (request.action === 'taskSection' && (this.drafting || !validId(request.id))) throw Error(invalid);
+      const showReceipt = request.action === 'prepareTasks' ? !!request.checkPlan : request.operation === 'open';
+      const session = scope.team && showReceipt ? await this.remote.checkoutSession?.(scope.team.workspaceId) : undefined;
+      if (session && session.memberId !== scope.team?.expectedMemberId) throw Error(stale);
       const initial = await read();
       const preferred = initial.canPlan ? await this.preferred(scope) : undefined;
       // Loading a team profile can span a membership change. Authorize the final snapshot.
@@ -344,9 +391,39 @@ export class ProjectPlanningService {
       const recipient = draftRecipient(scope, data.digest, sources);
       const recipients = Object.fromEntries(this.store.agents().filter(isTextAdvisor)
         .map(agent => [agent.id, recipient(agent, preferred?.profile)]));
-      return { ...state, ...taskSections(this.store, scope, sources, request.action === 'taskSection' ? request : undefined,
-        request.action === 'prepareTasks' ? request.checkPlan : undefined),
+      const sections = () => taskSections(this.store, scope, sources, request.action === 'taskSection' ? request : undefined,
+        request.action === 'prepareTasks' ? request.checkPlan : undefined,
+        request.action === 'prepareTasks' ? request.checkAncestors : undefined);
+      const result: ProjectPlanningState = { ...state, ...sections(),
         recipients, taskSources: sources, taskText: sources.map(source => source.text).join('\n\n') };
+      const entries = [...(result.taskIdentity?.applied ?? []), ...(result.taskSection?.ancestors ?? [])];
+      const proven = new Set<string>();
+      for (const entry of entries) {
+        delete entry.currentTitle;
+        delete entry.revision;
+        if (entry.cardId && validId(entry.cardId)) proven.add(entry.cardId);
+      }
+      if (showReceipt && proven.size && data.canApply && (!scope.team || session)) {
+        const views = await this.receiptViews(scope, proven);
+        if (scope.team && session) {
+          // A role, the source ideas or the destination cards may have changed
+          // while paging. Never fall back to a local card of the same name or ID.
+          const now = await this.inventory(scope, false, true);
+          if (!now.canPlan || !now.canApply || now.digest !== data.digest) throw Error(stale);
+          await this.remote.checkoutSession!(scope.team.workspaceId, session);
+        }
+        if (this.closed || projectPauseRequested(this.store, scope.projectId)) throw Error(stale);
+        // Only open and prepare are read operations. A prior receipt or its
+        // original stage may have disappeared while the team board was loading.
+        const current: Pick<ProjectPlanningState, 'taskIdentity' | 'taskSection'> = sections();
+        if (JSON.stringify(current.taskIdentity) !== JSON.stringify(result.taskIdentity) ||
+            JSON.stringify(current.taskSection?.ancestors) !== JSON.stringify(result.taskSection?.ancestors)) throw Error(stale);
+        for (const entry of entries) {
+          const view = entry.cardId && views.get(entry.cardId);
+          if (view) Object.assign(entry, view);
+        }
+      }
+      return result;
     }
     if (this.busy || !validId(request.requestId) || request.confirmed !== true || typeof request.digest !== 'string' ||
         !request.digest || request.digest.length > 64 ||
@@ -406,7 +483,7 @@ export class ProjectPlanningService {
         checking ??= check().catch(() => controller.abort()).finally(() => { checking = undefined; });
       }, 4000);
       try {
-        const taskPlan = await draftTasks(this.run, controller.signal, prompt, agent, chosen);
+        const taskPlan = await draftTasks(this.run, controller.signal, prompt, agent, chosen, request.depth);
         const preferred = request.remember ? await this.preferred(scope) : { profile };
         clearInterval(watch);
         await checking;

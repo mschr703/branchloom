@@ -5,7 +5,7 @@ import { projectPauseRequested } from './project-pause';
 import { taskAddition, taskTargets } from './idea-task-target';
 import { ARCHIVE_CHANGED } from '../shared/team-card-archive';
 import { TEAM_CHANGE_REFUSED } from '../shared/team-card-change';
-import { transferItem, transferOrigin } from './idea-task-sections';
+import { transferItem, transferOrigin, transferSelection, transferDelivery } from './idea-task-sections';
 import { placeOf, TaskPlanRecovery } from './idea-task-plan-recovery';
 import { TASK_BATCH_LIMIT, TASK_TEST_LIMIT, type AsideStatus, type TaskTransferRequest } from '../shared/idea-task-plan';
 import { createCardCriterion } from './card-acceptance';
@@ -19,14 +19,14 @@ import { setCardRunDependencies } from './parallel-runs';
 import type { StudioAPI } from '../shared/types';
 import type { StudioStore } from './store';
 import { withheldCardDescription } from './team-card-brief';
-import { linkPlannedTeamCards, linkTeamCards, type PlannedTeamOrder } from './team-card-order';
+import { linkPlannedTeamCards, linkTeamCards, requireExistingTeamCards, type PlannedTeamOrder } from './team-card-order';
 import { refused } from './team-chat-manager';
 import type { TeamRemoteClient } from './team-remote-client';
 
 export interface StarterPackParts {
   store: StudioStore;
   remote: Pick<TeamRemoteClient, 'board' | 'createCard' | 'changeTeamRunOrder'> &
-    Partial<Pick<TeamRemoteClient, 'projectPlanning' | 'cardDescription' | 'cardChange' | 'stopTaskAppend' | 'teamWorkflowPlans'>>;
+    Partial<Pick<TeamRemoteClient, 'projectPlanning' | 'cardDescription' | 'cardChange' | 'stopTaskAppend' | 'teamWorkflowPlans' | 'cardReferences'>>;
   boardChanged(projectId: string): void;
 }
 interface Work { order?: PlannedTeamOrder; attempted?: string | null; approval?: string; append?: TaskTarget; columnId: string; ordered: boolean; cards: (StarterCard & { mutationId: string; cardId?: string })[] }
@@ -50,6 +50,27 @@ const approvalOf = ({ projectId, team, columnId, cards, plan, ordered }: Create)
   return createHash('sha256').update(JSON.stringify([projectId, team, columnId, cards, plan])).digest('hex');
 };
 
+/** Only a confirmed group of new cards can name existing prerequisites. A shared
+ * predecessor must refer to the same reviewed revision throughout the group. */
+function existingPrerequisites(cards: readonly StarterCard[], allowed: boolean) {
+  const prior = new Map<string, number>();
+  for (const { existing, after } of cards) {
+    if (existing === undefined) continue;
+    if (!allowed || !Array.isArray(existing) || !Array.isArray(after) || existing.length + after.length > 8)
+      throw Error(PLANNING_CHANGED);
+    const seen = new Set<string>();
+    for (const item of existing) {
+      if (!item || Object.keys(item).length !== 2 || !Object.hasOwn(item, 'cardId') || !Object.hasOwn(item, 'revision') ||
+          typeof item.cardId !== 'string' || !UUID.test(item.cardId) || !Number.isSafeInteger(item.revision) || item.revision < 0 ||
+          seen.has(item.cardId.toLowerCase()) || prior.has(item.cardId) && prior.get(item.cardId) !== item.revision)
+        throw Error(PLANNING_CHANGED);
+      seen.add(item.cardId.toLowerCase());
+      prior.set(item.cardId, item.revision);
+    }
+  }
+  return prior;
+}
+
 function checkDestination(data: PlanningInventory, columnId: string, digest?: string) {
   if (!data.canApply || !data.canPlan || digest !== undefined && data.digest !== digest ||
       !data.ideaColumns?.some(column => column.id === columnId)) throw Error(PLANNING_CHANGED);
@@ -72,6 +93,9 @@ export class StarterPack {
     CREATE TABLE IF NOT EXISTS task_plan_receipts (approval TEXT PRIMARY KEY, ids_json TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS task_plan_appends (approval TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS task_plan_stopped (approval TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS task_plan_proofs (
+      approval TEXT PRIMARY KEY, selected TEXT NOT NULL, delivered TEXT
+    );
     CREATE TABLE IF NOT EXISTS task_plan_items (
       identity TEXT NOT NULL, origin TEXT NOT NULL, approval TEXT NOT NULL, position INTEGER NOT NULL,
       PRIMARY KEY(identity, origin), UNIQUE(approval, position)
@@ -82,7 +106,10 @@ export class StarterPack {
     )`);
     this.transfers = new TaskPlanRecovery(parts, place => this.work(place),
       scope => this.cards({ ...scope, action: 'create', columnId: '', cards: [], ordered: true }, true),
-      (scope, approval) => this.setAside(scope, approval));
+      (scope, approval) => this.setAside(scope, approval), place => {
+        if (this.creating.has(place.join())) throw Error(PLANNING_CHANGED);
+        this.save(place, null);
+      });
   }
 
   createWorkflow(input: Parameters<StudioAPI['createWorkflow']>[0]) {
@@ -171,6 +198,9 @@ export class StarterPack {
     for (const [position, card] of call.cards.entries()) {
       if (!add.run({ identity: transferItem(placeOf(call), card), origin, approval, position }).changes) throw Error(PLANNING_CHANGED);
     }
+    // Only the original confirmation knows the exact keys in order. Never infer them on replay.
+    if (!call.plan!.append && origin) this.parts.store.db.prepare('INSERT INTO task_plan_proofs (approval, selected) VALUES (?, ?)')
+      .run(approval, transferSelection(placeOf(call), call.plan!.id.toLowerCase(), origin, approval, call.cards));
   }
 
   private receiptIds(approval: string) {
@@ -230,7 +260,10 @@ export class StarterPack {
     if (left?.append && !approval && !taskRecovery) throw Error(PLANNING_CHANGED);
     if (left && (approval || left.approval && call.cards.length) && approval !== left.approval) throw Error(PLANNING_CHANGED);
     const work: Work = left ?? { approval, attempted: null, columnId: call.columnId, ordered: call.ordered === true, append: call.plan?.append,
+      // Only a new plan can prove that no order command has been sent yet.
+      ...(approval && !call.plan?.append && { order: [] }),
       cards: this.checked(call.cards, true, !!approval).map(card => ({ ...card, mutationId: randomUUID() })) };
+    const prior = existingPrerequisites(work.cards, !!work.approval && work.ordered && !work.append && Array.isArray(work.order));
     this.creating.add(key);
     try {
       if (work.approval) {
@@ -246,6 +279,8 @@ export class StarterPack {
           const board = await this.parts.remote.projectPlanning!({ projectId, ...team }, { action: 'read', whole: true, sorting: true });
           if (!board.canPlan || !board.canApply || board.digest !== work.append.board) throw Error(PLANNING_CHANGED);
         }
+        if (prior.size && work.cards.some(card => !card.cardId))
+          await requireExistingTeamCards(this.parts.remote, { projectId, ...team }, prior);
         if (projectPauseRequested(this.parts.store, projectId)) throw Error(PLANNING_CHANGED);
       }
       this.parts.store.db.transaction(() => {
@@ -254,13 +289,15 @@ export class StarterPack {
         if (work.approval) this.transfers.remember(call, work.approval);
         this.save(place, work);
       }).immediate();
-      return await this.createInCloud(projectId, team, place, work);
+      return await this.createInCloud(projectId, team, place, work, prior);
     } finally { this.creating.delete(key); }
   }
 
-  private receipt(approval: string, cards: { cardId?: string }[]) {
+  private receipt(approval: string, cards: { key?: string; cardId?: string }[]) {
     this.parts.store.db.prepare('INSERT INTO task_plan_receipts (approval, ids_json) VALUES (?, ?)')
       .run(approval, JSON.stringify(cards.map(card => card.cardId)));
+    this.parts.store.db.prepare('UPDATE task_plan_proofs SET delivered=? WHERE approval=?')
+      .run(transferDelivery(approval, cards), approval);
   }
 
   private checked(input: unknown, team: boolean, plan: boolean): StarterCard[] {
@@ -283,7 +320,10 @@ export class StarterPack {
       const { criterion } = card;
       if (criterion !== undefined && (!plan || team || typeof criterion !== 'string' || !criterion.trim() ||
           criterion.length > TASK_TEST_LIMIT || /[\x00-\x1f\x7f]/.test(criterion))) throw Error(PLANNING_CHANGED);
-      return { key, title, description, after, priority, ...(criterion !== undefined && { criterion: criterion.trim() }) };
+      const { existing } = card;
+      if (existing !== undefined && (!Array.isArray(existing) || existing.length > 8)) throw Error(PLANNING_CHANGED);
+      return { key, title, description, after, priority, ...(criterion !== undefined && { criterion: criterion.trim() }),
+        ...(existing !== undefined && { existing: existing.map(item => ({ ...item })) }) };
     });
   }
 
@@ -294,11 +334,17 @@ export class StarterPack {
       requireManualColumn(store, projectId, columnId);
       if (approval && !plan?.append) checkDestination(projectPlanningData(store, projectId, { action: 'read', source: 'ideas', whole: true }), columnId, plan!.digest);
       const checked = this.checked(cards, false, !!approval);
+      const prior = existingPrerequisites(checked, !!approval && !plan?.append);
+      if (prior.size) {
+        const active = store.db.prepare(`SELECT 1 FROM cards WHERE project_id=? AND id=? AND content_revision=? AND archived_at IS NULL
+          AND id NOT IN (SELECT card_id FROM local_card_trash) AND id NOT IN (SELECT id FROM card_references)`);
+        for (const [id, revision] of prior) if (!active.get(projectId, id, revision)) throw Error(PLANNING_CHANGED);
+      }
       if (approval) {
         this.bind(call, approval);
         this.transfers.remember(call, approval);
       }
-      const result = checked.map(({ key, title, description, after, priority, criterion }) => {
+      const result = checked.map(({ key, title, description, after, existing = [], priority, criterion }) => {
         if (plan?.append) {
           if (criterion !== undefined) throw Error(PLANNING_CHANGED);
           const cardId = plan.append.id;
@@ -308,7 +354,8 @@ export class StarterPack {
         const { id: cardId } = store.createCard({ projectId, columnId, title, description, priority });
         if (criterion !== undefined) createCardCriterion(store, { cardId, text: criterion });
         ids.set(key, cardId);
-        if (ordered && after.length) setCardRunDependencies(store, { cardId, prerequisiteCardIds: after.map(earlier => ids.get(earlier)!) });
+        if (ordered && (after.length || existing.length)) setCardRunDependencies(store, { cardId,
+          prerequisiteCardIds: [...existing.map(item => item.cardId), ...after.map(earlier => ids.get(earlier)!)] });
         return { key, title, cardId };
       });
       if (approval) this.receipt(approval, result);
@@ -319,7 +366,7 @@ export class StarterPack {
   }
 
   /** Every card has its own command that is saved before it is sent. So nothing is created twice when the connection breaks. */
-  private async createInCloud(projectId: string, team: Team, place: string[], work: Work): Promise<StarterCards> {
+  private async createInCloud(projectId: string, team: Team, place: string[], work: Work, prior: ReadonlyMap<string, number>): Promise<StarterCards> {
     const { remote } = this.parts, { workspaceId, expectedMemberId } = team;
     const firstAttempt = work.attempted === null;
     try {
@@ -329,6 +376,7 @@ export class StarterPack {
         if (sent && work.approval) {
           const data = await remote.projectPlanning!({ projectId, ...team }, { action: 'read', source: 'ideas', whole: true });
           checkDestination(data, work.columnId);
+          if (card.existing?.length) await requireExistingTeamCards(remote, { projectId, ...team }, existingPrerequisites([card], true));
           if (projectPauseRequested(this.parts.store, projectId)) throw Error(PLANNING_CHANGED);
         }
         sent = true;
@@ -377,7 +425,7 @@ export class StarterPack {
       return { cards: shown(work.cards), failure: reason instanceof Error ? reason.message : String(reason),
         ...(work.append && { pendingDeliveryId: work.cards[0]!.mutationId }) };
     }
-    const inOrder = !!work.append || !work.ordered || await this.order(projectId, team, work).then(() => true, () => false);
+    const inOrder = !!work.append || !work.ordered || await this.order(projectId, team, work, prior).then(() => true, () => false);
     if (!inOrder && work.approval) return { cards: shown(work.cards), failure: PLANNING_CHANGED, unordered: true };
     this.parts.store.db.transaction(() => {
       if (work.approval) this.receipt(work.approval, work.cards);
@@ -388,10 +436,11 @@ export class StarterPack {
 
   /** Template cards can stand alone. An approved plan stays pending until the
    * same prerequisite links are visible on the newly created team cards. */
-  private async order(projectId: string, team: Team, work: Work): Promise<void> {
+  private async order(projectId: string, team: Team, work: Work, prior: ReadonlyMap<string, number>): Promise<void> {
     const { workspaceId, expectedMemberId } = team, { cards } = work;
     const ids = new Map(cards.map(({ key, cardId }) => [key, cardId!]));
-    const links = cards.flatMap(({ key, after }) => after.map(earlier => [ids.get(key)!, ids.get(earlier)!] as const));
+    const links = cards.flatMap(({ key, after, existing = [] }) =>
+      [...existing.map(item => item.cardId), ...after.map(earlier => ids.get(earlier)!)].map(parent => [ids.get(key)!, parent] as const));
     const scope = { workspaceId, projectId, expectedMemberId };
     if (!work.approval) return linkTeamCards(this.parts.remote, scope, links);
     const place = placeOf({ projectId, team });
@@ -399,11 +448,14 @@ export class StarterPack {
       if (projectPauseRequested(this.parts.store, projectId) || this.work(place)?.approval !== work.approval)
         throw Error(PLANNING_CHANGED);
     };
-    await linkPlannedTeamCards(this.parts.remote, { ...scope, newCardIds: cards.map(card => card.cardId!) }, links, work.order, commands => {
+    const target = { ...scope, newCardIds: cards.map(card => card.cardId!), existing: prior };
+    if (prior.size) await this.transfers.requireAccess({ projectId, team });
+    await linkPlannedTeamCards(this.parts.remote, target, links, work.order, commands => {
       check();
       work.order = commands;
       this.save(place, work);
     }, check);
+    if (prior.size) await this.transfers.requireAccess({ projectId, team });
     check();
   }
 

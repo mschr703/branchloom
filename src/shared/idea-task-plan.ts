@@ -20,18 +20,24 @@ export type TaskPlan = {
   concept: string; question: string; tasks: TaskNode[];
   stage?: string; next?: string[]; gaps?: string[]; assumptions?: string[];
 };
+export type TaskIdentity = {
+  transferId: string; bound: boolean; reserved: string[];
+  /** A local receipt for exactly the selected tasks. This does not grant access to the cards. */
+  applied?: { key: string; cardId: string; currentTitle?: string; revision?: number }[];
+};
 export type TaskSection = { id: string; transferId: string; label: string; count: number; bound: boolean };
-export type SectionContent = { text: string; depth: PlanDepth; plan: TaskPlan };
+export type SectionContent = { text: string; depth: PlanDepth; plan: TaskPlan; ancestors?: import('./idea-task-ancestors').TaskAncestor[] };
 /** The original confirmation stays in the main process. Reading never creates cards. */
 export type TaskTransferRequest = StarterScope & ({ action: 'read' } | { action: 'resume' | 'acknowledge'; planId: string; deliveryId?: string }
-  | { action: 'setAside'; planId: string; confirmed: true; deliveryId: string });
+  | { action: 'setAside'; planId: string; confirmed: true; deliveryId: string }
+  | { action: 'keepCards'; planId: string; confirmed: true; deliveryId: string });
 export type AsideStatus = 'stopped' | 'uncertain' | 'unsupported';
 export type TaskTransfer = { appended?: true } & (
   | { state: 'aside'; planId: string; appended: true; status: AsideStatus }
-  | { state: 'pending'; planId: string; titles: string[]; failure?: string; deliveryId?: string }
-  | { state: 'complete'; planId: string; cardIds: string[]; teamDraft?: import('./team-task-workflow').TeamTaskDraft });
+  | { state: 'pending'; planId: string; titles: string[]; failure?: string; deliveryId?: string; orderPending?: true }
+  | { state: 'complete'; planId: string; cardIds: string[]; deferredCount?: number; teamDraft?: import('./team-task-workflow').TeamTaskDraft });
 export type TaskRequest =
-  | { action: 'prepareTasks'; source: 'ideas'; ideaIds: string[]; checkPlan?: TaskPlan }
+  | { action: 'prepareTasks'; source: 'ideas'; ideaIds: string[]; checkPlan?: TaskPlan; checkAncestors?: SectionContent['ancestors'] }
   | { action: 'draftTasks'; source: 'ideas'; confirmed: true; requestId: string; digest: string; ideaIds: string[];
       depth?: PlanDepth; agentId: string; recipient: string; remember?: true; text: string; message: string; plan?: TaskPlan }
   | { action: 'taskSection'; source: 'ideas'; ideaIds: string[]; id: string; selection: string } & (

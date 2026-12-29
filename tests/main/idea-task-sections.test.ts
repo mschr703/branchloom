@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { checkedTaskPlan, type TaskPlan } from '../../src/shared/idea-task-plan';
+import { deferSection } from '../../src/shared/idea-task-ancestors';
 import { taskPrompt } from '../../src/main/idea-task-plan';
+import { taskSections } from '../../src/main/idea-task-sections';
 import { saveIdea } from '../../src/main/ideas';
 import { StudioStore } from '../../src/main/store';
 import { StarterPack } from '../../src/main/starter-pack';
@@ -194,11 +196,14 @@ it('keeps six adopted tasks distinct from 44 drafts across restart and overlappi
     return new StarterPack({ store: f.db, remote: {} as never, boardChanged: () => undefined }).submit({
       projectId, action: 'create', columnId: state.ideaColumns![0]!.id, ordered: true,
       plan: { id: state.taskIdentity!.transferId, sourceIds: scope.ideaIds, confirmed: true, digest: state.digest },
-      cards: version.tasks.filter(t => !t.later).map(t => ({ key: t.key, title: t.title, description: t.result, after: [] })),
+      cards: version.tasks.filter(t => !t.later).map(t => ({ key: t.key, title: t.title, description: t.result,
+        after: t.after, priority: t.priority, criterion: t.test })),
     });
   };
   const original = batches[0]!;
   const partial = { ...original, tasks: original.tasks.map((t, i) => ({ ...t, later: i >= 6 })) };
+  const section = { text: 'Rail trip', plan: partial, depth: 'full' } as const;
+  const saved = await f.service.handle({ ...request, operation: 'save', confirmed: true, id: randomUUID(), section });
   const six = await transfer(partial);
   expect(six.cards).toHaveLength(6);
   f.reopen();
@@ -208,6 +213,17 @@ it('keeps six adopted tasks distinct from 44 drafts across restart and overlappi
   await pack.taskTransfer({ action: 'acknowledge', projectId, planId: read!.planId });
   scope.ideaIds.reverse();
   expect((await prepare()).taskSelection).toBe(selection);
+  const lookup = (checkPlan: TaskPlan) => f.service.handle({ ...scope, action: 'prepareTasks', checkPlan });
+  const expected = six.cards.map(({ key, cardId, title }) => ({ key, cardId, currentTitle: title, revision: 1 }));
+  const restored = await f.service.handle({ ...request, operation: 'open', id: saved.taskSavedId! });
+  expect(restored.taskIdentity?.applied).toEqual(expected);
+  expect(restored.taskSection).toEqual(section);
+  expect((await lookup(partial)).taskIdentity?.applied).toEqual(expected);
+  const revised = { ...partial, tasks: partial.tasks.map((t, i) => i ? t : { ...t, test: 'A new requirement' }) };
+  expect((await lookup(revised)).taskIdentity?.applied).toBeUndefined();
+  const prompt = taskPrompt({ ...scope, action: 'draftTasks', confirmed: true, agentId: '', recipient: '', digest: '',
+    requestId: '', depth: 'full', text: section.text, message: 'Continue', plan: restored.taskSection!.plan });
+  for (const { cardId } of six.cards) expect(prompt).not.toContain(cardId!);
   // A stale window tried to send the same items under a different approval, with four new items first.
   expect(await transfer({ ...original, tasks: [...original.tasks].reverse() })).toMatchObject({ notApplied: true });
   const renamed = original.tasks.map((t, i) => ({ ...t, key: 'other' + i }));
@@ -218,12 +234,132 @@ it('keeps six adopted tasks distinct from 44 drafts across restart and overlappi
   for (const id of ids) {
     const result = await f.service.handle({ ...request, operation: 'open', id });
     const reserved = result.taskIdentity!.reserved;
+    expect(result.taskIdentity?.applied).toBeUndefined(); // The full first stage is not the selected six.
     if (id === ids[0]) expect(reserved).toEqual(six.cards.map(t => t.key));
     outstanding.push(...result.taskSection!.plan.tasks.filter(t => !reserved.includes(t.key)));
   }
   expect(outstanding).toHaveLength(44);
   expect(f.db.snapshot(projectId).cards).toHaveLength(6);
   expect(f.db.snapshot(projectId).sessions).toHaveLength(0);
+
+  // A later stage reuses all six keys, but it never replaces the earlier receipt.
+  const second = { ...batches[1]!, tasks: batches[1]!.tasks.map((t, i) => ({ ...t, later: i >= 6 })) };
+  const again = await transfer(second);
+  expect(again.cards).toHaveLength(6);
+  f.reopen();
+  expect((await lookup(second)).taskIdentity?.applied).toEqual(
+    again.cards.map(({ key, cardId, title }) => ({ key, cardId, currentTitle: title, revision: 1 })));
+  expect((await lookup(partial)).taskIdentity?.applied).toEqual(expected);
+  expect((await f.service.handle({ ...scope, ideaIds: [ideaIds[0]!], action: 'prepareTasks', checkPlan: partial }))
+    .taskIdentity?.applied).toBeUndefined();
+
+  const earlier = six.cards[0]!, currentTitle = 'Only on the current board';
+  f.db.updateCard({ id: earlier.cardId!, title: currentTitle });
+  f.reopen();
+  const current = await f.service.handle({ ...request, operation: 'open', id: saved.taskSavedId! });
+  expect(current.taskIdentity!.applied![0]).toEqual({ ...expected[0], currentTitle, revision: 2 });
+  expect((await lookup(second)).taskIdentity!.applied![0]!.currentTitle).toBe(again.cards[0]!.title);
+  expect(current.taskSection).toEqual(section);
+  const nextPrompt = taskPrompt({ ...scope, action: 'draftTasks', confirmed: true, agentId: '', recipient: '', digest: '',
+    requestId: '', depth: 'full', text: section.text, message: 'Continue', plan: current.taskSection!.plan });
+  expect(nextPrompt).not.toContain(currentTitle);
+  expect(nextPrompt).not.toContain(earlier.cardId!);
+  f.db.setCardArchived({ id: earlier.cardId!, archived: true });
+  expect((await lookup(partial)).taskIdentity?.applied?.[0]).toEqual({ key: earlier.key, cardId: earlier.cardId });
+});
+
+it('resolves a prior receipt from the later section after restart without persisting the live card title', async () => {
+  const f = setup(), { projectId } = f.scope;
+  const task = plan.tasks[0]!;
+  const first = checkedTaskPlan({ ...plan, tasks: [task, { ...task, key: 'next', title: 'Find the seat',
+    later: true, after: [task.key] }] });
+  const scope = { ...f.scope, ideaIds: [] as string[] };
+  const initial = await f.service.handle({ ...scope, action: 'prepareTasks', checkPlan: first });
+  const base = { ...scope, action: 'taskSection', selection: initial.taskSelection! } as const;
+  const save = { ...base, operation: 'save', confirmed: true, id: randomUUID() } as const;
+  const section = { text: 'Rail trip', plan: first, depth: 'full' } as const;
+  const saved = await f.service.handle({ ...save, section });
+  const transferId = initial.taskIdentity!.transferId;
+  const pack = new StarterPack({ store: f.db, remote: {} as never, boardChanged: () => undefined });
+  const sent = await pack.submit({ projectId, action: 'create', columnId: initial.ideaColumns![0]!.id, ordered: true,
+    plan: { id: transferId, sourceIds: [], confirmed: true, digest: initial.digest },
+    cards: [{ key: task.key, title: task.title, description: task.result, criterion: task.test, after: [], priority: task.priority }] });
+  const cardId = sent.cards[0]!.cardId!;
+  await pack.taskTransfer({ action: 'acknowledge', projectId, planId: transferId });
+  const early = await f.service.handle({ ...base, operation: 'open', id: saved.taskSavedId! });
+  const next = deferSection(early.taskSection!.plan, [task], early.taskIdentity);
+  const later = await f.service.handle({ ...save, id: randomUUID(), section: { ...section, ...next } });
+  const currentTitle = 'New name from the board';
+  f.db.updateCard({ id: cardId, title: currentTitle });
+  f.reopen();
+  const open = () => f.service.handle({ ...base, operation: 'open', id: later.taskSavedId! });
+  const result = await open();
+  expect(result.taskSection!.plan.tasks.map(row => row.key)).toEqual(['next']);
+  expect(result.taskSection!.ancestors).toEqual([{ child: 'next', key: task.key, title: task.title,
+    transferId, cardId, currentTitle, revision: 2 }]);
+  const wire = f.db.db.prepare('SELECT data FROM idea_task_sections WHERE id=?').pluck().get(later.taskSavedId!) as string;
+  expect(wire).not.toContain('currentTitle');
+  expect(wire).not.toContain('revision');
+  f.db.db.exec('DELETE FROM task_plan_receipts');
+  const missing = (await open()).taskSection!.ancestors![0]!;
+  expect(missing.cardId).toBeUndefined();
+  expect(missing.currentTitle).toBeUndefined();
+  expect(missing.revision).toBeUndefined();
+});
+
+it('rejects missing, inconsistent and reordered evidence even for a manually written stage without ideas', async () => {
+  const f = setup(), { projectId } = f.scope;
+  const checkPlan = { ...plan, tasks: [...plan.tasks, { ...plan.tasks[0]!, key: 'next', title: 'Choose a destination' }] };
+  const prepared = await f.service.handle({ ...f.scope, action: 'prepareTasks', checkPlan, ideaIds: [] });
+  const pack = new StarterPack({ store: f.db, remote: {} as never, boardChanged: () => undefined });
+  const result = await pack.submit({ projectId, action: 'create', columnId: prepared.ideaColumns![0]!.id, ordered: true,
+    plan: { id: prepared.taskIdentity!.transferId, confirmed: true, digest: prepared.digest, sourceIds: [] },
+    cards: checkPlan.tasks.map(t => ({ key: t.key, title: t.title, description: t.result, criterion: t.test, priority: t.priority, after: t.after })) });
+  const read = () => taskSections(f.db, f.scope, [], undefined, checkPlan).taskIdentity?.applied;
+  expect(result.cards).toHaveLength(2);
+  expect(read()).toEqual(result.cards.map(({ key, cardId }) => ({ key, cardId })));
+  const ids = result.cards.map(c => c.cardId!);
+  const { db } = f.db;
+  const damage = (sql: string, ...args: string[]) => {
+    db.exec('SAVEPOINT damaged');
+    try {
+      if (args.length) db.prepare(sql).run(...args);
+      else db.exec(sql);
+      expect(read(), sql).toBeUndefined();
+    } finally { db.exec('ROLLBACK TO damaged; RELEASE damaged'); }
+  };
+  damage('DELETE FROM task_plan_receipts');
+  damage('DELETE FROM task_plan_bindings');
+  damage('UPDATE task_plan_bindings SET project_id=?', randomUUID());
+  damage('DELETE FROM task_plan_items WHERE position=1');
+  damage("UPDATE task_plan_items SET origin=''");
+  damage('UPDATE task_plan_items SET position=position+2; UPDATE task_plan_items SET position=3-position');
+  damage('INSERT INTO task_plan_appends SELECT approval FROM task_plan_bindings');
+  damage('INSERT INTO task_plan_stopped SELECT approval FROM task_plan_bindings');
+  damage('UPDATE task_plan_proofs SET delivered=NULL');
+  damage('DROP TABLE task_plan_proofs');
+  for (const raw of ['{', JSON.stringify([ids[0]]), JSON.stringify([ids[0], ids[0]]), JSON.stringify([ids[0], 'bad']),
+    JSON.stringify([ids[0], randomUUID()]), JSON.stringify([...ids].reverse())]) damage('UPDATE task_plan_receipts SET ids_json=?', raw);
+  expect(read()).toHaveLength(2);
+});
+
+it.each(['append', 'different key', 'different description', 'different test'] as const)('never infers an original card from a matching title and plan ID (%s)', async mode => {
+  const f = setup(), { projectId } = f.scope;
+  const pack = new StarterPack({ store: f.db, remote: {} as never, boardChanged: () => undefined });
+  const columnId = f.db.snapshot(projectId).columns.find(column => !column.autoStart)!.id;
+  const target = f.db.createCard({ projectId, columnId, title: 'Existing card', description: 'Existing' });
+  const check = () => f.service.handle({ ...f.scope, action: 'prepareTasks', checkPlan: plan, ideaIds: [] });
+  const prepared = await check(), id = prepared.taskIdentity!.transferId;
+  const append = mode === 'append' ? (await pack.submit({ projectId, action: 'targets',
+    digest: prepared.digest, cardId: target.id })).preview!.target : undefined;
+  const node = plan.tasks[0]!;
+  const result = await pack.submit({ projectId, action: 'create', columnId, ordered: true,
+    plan: { id, sourceIds: [], confirmed: true, digest: prepared.digest, append },
+    cards: [{ key: mode === 'different key' ? 'substitute' : node.key, title: node.title, priority: node.priority, after: [],
+      description: mode === 'different description' ? 'Different instructions' : node.result,
+      ...(!append && { criterion: mode === 'different test' ? 'Different check' : node.test }) }] });
+  expect(result.cards[0]?.cardId).toBeTruthy();
+  expect((await check()).taskIdentity).toEqual({ transferId: id, bound: true, reserved: [node.key] });
 });
 
 it('withholds private stages across team, identity and access changes', async () => {

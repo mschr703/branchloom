@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { TASK_BATCH_LIMIT, type AsideStatus, type TaskTransfer, type TaskTransferRequest } from '../shared/idea-task-plan';
 import { STARTER_TITLE, type StarterCards, type StarterScope } from '../shared/starter-pack';
 import { MANUAL_CARD_UNSUPPORTED, MANUAL_COLUMN_REQUIRED } from './manual-card-column';
@@ -7,7 +8,17 @@ import type { StarterPackParts } from './starter-pack';
 
 const uuid = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
 export const placeOf = ({ projectId, team }: StarterScope) => [projectId, team?.workspaceId ?? '', team?.expectedMemberId ?? ''];
-type Work = { approval?: string; cards: { title: string; mutationId: string }[] };
+type Work = { approval?: string; append?: unknown; ordered: boolean; attempted?: string | null;
+  cards: { title: string; mutationId: string; cardId?: string }[] };
+
+/** Abandoning the remaining order must never abandon a possibly in-flight card. */
+function pendingOrder(work: Work | null, approval: string) {
+  if (!work || work.approval !== approval || work.append || !work.ordered || work.attempted != null ||
+      !work.cards.length || work.cards.length > TASK_BATCH_LIMIT || work.cards.some(card => !uuid(card.cardId)) ||
+      new Set(work.cards.map(card => card.cardId)).size !== work.cards.length) return;
+  const deliveryId = work.cards[0]!.mutationId;
+  return uuid(deliveryId) ? deliveryId : undefined;
+}
 type Saved = { planId: string; approval: string; receipt: string | null };
 
 /** One unseen transfer per project and membership. Keep only identifiers for recovery. */
@@ -15,7 +26,8 @@ export class TaskPlanRecovery {
   readonly teamDrafts: TeamTaskDrafts;
   constructor(private readonly parts: StarterPackParts, private readonly work: (place: string[]) => Work | null,
     private readonly resume: (scope: StarterScope) => Promise<StarterCards>,
-    private readonly setAside: (scope: StarterScope, approval: string) => Promise<AsideStatus | 'accepted'>) {
+    private readonly setAside: (scope: StarterScope, approval: string) => Promise<AsideStatus | 'accepted'>,
+    private readonly stopOrder: (place: string[]) => void) {
     parts.store.db.exec('CREATE TABLE IF NOT EXISTS task_plan_unseen (approval TEXT PRIMARY KEY NOT NULL)');
     this.teamDrafts = new TeamTaskDrafts(parts, scope => this.find(scope), scope => this.requireAccess(scope));
   }
@@ -74,8 +86,8 @@ export class TaskPlanRecovery {
     try {
       const { action, projectId, team } = input;
       if (!uuid(projectId) || team !== undefined && (!uuid(team?.workspaceId) || !uuid(team?.expectedMemberId)) ||
-          !['read', 'resume', 'acknowledge', 'setAside'].includes(action) || action !== 'read' && !uuid(input.planId) ||
-          input.action === 'setAside' && input.confirmed !== true) throw Error(PLANNING_CHANGED);
+          !['read', 'resume', 'acknowledge', 'setAside', 'keepCards'].includes(action) || action !== 'read' && !uuid(input.planId) ||
+          (input.action === 'setAside' || input.action === 'keepCards') && input.confirmed !== true) throw Error(PLANNING_CHANGED);
       const scope = { projectId, team };
       const receiptId = action === 'acknowledge' ? input.planId : undefined;
       const entry = this.find(scope, receiptId);
@@ -88,8 +100,22 @@ export class TaskPlanRecovery {
       let current = this.find(scope, receiptId);
       if (current?.approval !== approval) throw Error(PLANNING_CHANGED);
       // The same plan can be confirmed again after a verified stop. A delayed click belongs to its original delivery.
-      const deliveryId = addition && !current.receipt ? this.work(placeOf(scope))?.cards[0]?.mutationId : undefined;
-      if (!current.receipt && (addition && !uuid(deliveryId) || input.action !== 'read' && input.deliveryId !== deliveryId))
+      const place = placeOf(scope);
+      if (input.action === 'keepCards') {
+        if (!team || addition || current.receipt || !uuid(input.deliveryId)) throw Error(PLANNING_CHANGED);
+        // No network writes. Keep the existing bindings and all created cards.
+        this.parts.store.db.transaction(() => {
+          const latest = this.find(scope);
+          if (latest?.approval !== approval || latest.planId !== planId || latest.receipt ||
+            pendingOrder(this.work(place), approval) !== input.deliveryId) throw Error(PLANNING_CHANGED);
+          this.stopOrder(place);
+          this.forget(approval);
+        }).immediate();
+        return null;
+      }
+      const deliveryId = addition && !current.receipt ? this.work(place)?.cards[0]?.mutationId : undefined;
+      if (!current.receipt && (addition && !uuid(deliveryId) || input.action !== 'read' &&
+        (addition ? input.deliveryId !== deliveryId : input.deliveryId !== undefined && input.deliveryId !== pendingOrder(this.work(place), approval))))
         throw Error(PLANNING_CHANGED);
       let failure: string | undefined;
       if (action === 'setAside') {
@@ -117,13 +143,22 @@ export class TaskPlanRecovery {
             !cardIds.every(uuid) || new Set(cardIds).size !== cardIds.length) throw Error(PLANNING_CHANGED);
         if (action === 'acknowledge') { this.forget(approval); return null; }
         const teamDraft = team && !addition ? this.teamDrafts.read(approval) : undefined;
-        return { state: 'complete', planId, cardIds, ...appended, ...(teamDraft && { teamDraft }) };
+        const db = this.parts.store.db;
+        // The receipt may be reopened from another selection. Offer a shortcut
+        // only for a single saved continuation. Read its content on request.
+        const deferred = !addition && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='idea_task_sections'").get()
+          ? db.prepare('SELECT count FROM idea_task_sections WHERE owner=? AND transfer_id=? AND count>? LIMIT 2').pluck()
+            .all(createHash('sha256').update(JSON.stringify(place)).digest('hex'), planId, cardIds.length) as number[] : [];
+        return { state: 'complete', planId, cardIds, ...appended, ...(teamDraft && { teamDraft }),
+          ...(deferred.length === 1 && { deferredCount: deferred[0]! - cardIds.length }) };
       }
       const left = this.work(placeOf(scope));
       if (action === 'acknowledge' || !team || left?.approval !== approval || !left.cards.length ||
           left.cards.length > TASK_BATCH_LIMIT || left.cards.some(card => typeof card.title !== 'string' || card.title.length > STARTER_TITLE))
         throw Error(PLANNING_CHANGED);
-      return { state: 'pending', planId, titles: left.cards.map(card => card.title), ...appended, ...(deliveryId && { deliveryId }), ...(failure && { failure }) };
+      const order = !addition && pendingOrder(left, approval);
+      return { state: 'pending', planId, titles: left.cards.map(card => card.title), ...appended, ...(deliveryId && { deliveryId }),
+        ...(order && { deliveryId: order, orderPending: true as const }), ...(failure && { failure }) };
     } catch { throw Error(PLANNING_CHANGED); }
   }
 }
