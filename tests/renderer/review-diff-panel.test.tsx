@@ -354,6 +354,30 @@ describe('comments', () => {
     expect(page().querySelector('.review-diff-history')!.textContent).toContain('Why one?');
   });
 
+  it('keeps the guard active while the editor moves or a save fails, then clears it on save or cancel', async () => {
+    const changed = vi.fn();
+    await act(async () => root.render(<ReviewDiffPanel cardId="card" projectId="project" onDraftChange={changed} />));
+    await click(button('neuer Zeile 10'));
+    await type('  ');
+    expect(changed).not.toHaveBeenCalledWith(true);
+    await type('First');
+    await type('First question');
+    expect(changed).toHaveBeenLastCalledWith(true);
+    changed.mockClear();
+    await click(button('Groß öffnen'));
+    create.mockRejectedValueOnce(new Error('Try again'));
+    await click(button('Kommentar speichern'));
+    expect(changed).not.toHaveBeenCalledWith(false);
+    expect(page().querySelector('textarea')!.value).toBe('First question');
+    await click(button('Kommentar speichern'));
+    expect(changed).toHaveBeenLastCalledWith(false);
+    await click(button('neuer Zeile 10'));
+    await type('Second question');
+    expect(changed).toHaveBeenLastCalledWith(true);
+    await click(button('Abbrechen'));
+    expect(changed).toHaveBeenLastCalledWith(false);
+  });
+
   it('keeps the text after a failed save', async () => {
     create.mockRejectedValue(new Error('Der Diff hat sich seit der Vorschau geändert. Bitte neu laden.'));
     await render();

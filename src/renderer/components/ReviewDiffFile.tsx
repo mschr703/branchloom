@@ -31,14 +31,19 @@ export function ReviewComments({ comments, rules, locale, t, place, onPromote }:
 }
 
 /** Keeps its own text while typing, so that a long comparison is not drawn again for every letter. */
-export function ReviewCommentForm({ anchor, draft, busy, t, onSave, onCancel }: {
+export function ReviewCommentForm({ anchor, draft, busy, t, onSave, onCancel, onDraftChange }: {
+  onDraftChange?: (dirty: boolean) => void;
   anchor: DiffAnchor; draft: RefObject<string>; busy: boolean; t: ReviewDiffCopy; onSave: (body: string) => void; onCancel: () => void;
 }) {
   const [body, setBody] = useState(draft.current);
   return <form className="review-diff-form" onSubmit={event => { event.preventDefault(); if (body.trim() && !busy) onSave(body.trim()); }}>
     <label>{t(anchor.side === 'new' ? 'commentNew' : 'commentOld', anchor.filePath, String(anchor.line))}
       <textarea autoFocus rows={3} maxLength={2_000} value={body} disabled={busy} placeholder={t('placeholder')}
-        onChange={event => { draft.current = event.target.value; setBody(event.target.value); }} /></label>
+        onChange={event => {
+          const value = event.target.value;
+          if (!!value.trim() !== !!draft.current.trim()) onDraftChange?.(!!value.trim());
+          draft.current = value; setBody(value);
+        }} /></label>
     <div><button className="secondary-button" type="button" disabled={busy} onClick={onCancel}>{t('cancel')}</button>
       <button className="primary-button" type="submit" disabled={busy || !body.trim()}>{t('save')}</button></div>
   </form>;
@@ -88,6 +93,7 @@ interface Props {
     /** Missing where nobody can comment. */
     select?: (anchor: DiffAnchor | null) => void;
     save: (body: string) => void;
+    draftChange?: (dirty: boolean) => void;
     promote?: (comment: ReviewComment) => void;
   };
 }
@@ -122,7 +128,7 @@ export const ReviewDiffFile = memo(function ReviewDiffFile({ file, rows, split, 
     const keys = new Set(lines.flatMap(row => { const anchor = row && anchorOf(file.path, row.line); return anchor ? [anchorKey(anchor)] : []; }));
     const attached = comments.filter(item => keys.has(anchorKey(item)));
     return <>{attached.length ? <ReviewComments comments={attached} rules={rules} locale={locale} t={t} onPromote={actions.promote} /> : null}
-      {selected && keys.has(anchorKey(selected)) ? <ReviewCommentForm anchor={selected} draft={draft} busy={busy} t={t} onSave={actions.save} onCancel={() => actions.select?.(null)} /> : null}</>;
+      {selected && keys.has(anchorKey(selected)) ? <ReviewCommentForm anchor={selected} draft={draft} busy={busy} t={t} onSave={actions.save} onDraftChange={actions.draftChange} onCancel={() => actions.select?.(null)} /> : null}</>;
   }
 
   function fold(row: DiffFoldRow) {

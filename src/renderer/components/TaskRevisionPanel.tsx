@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { TaskRevisionCleanupPreview, TaskRevisionHistory } from '../../shared/task-revisions';
 import type { Card, Session } from '../../shared/types';
 import type { SessionInputMode } from '../session-input-mode';
@@ -6,6 +6,7 @@ import type { Mutate } from './shared';
 import { useCardText, type CardText } from './card-phrases-language';
 import { TrialRecord } from './ResultTrialFeedback';
 import { useUiLanguage } from '../ui-language';
+import { cardDetailLabels } from './card-detail-language';
 import './task-revisions.css';
 
 function deliveryLabel(t: CardText, delivery: string): string {
@@ -36,14 +37,16 @@ export function TaskCleanupPreview({ preview }: { preview: TaskRevisionCleanupPr
   </section>;
 }
 
-type RevisionProps = { card: Card; session: Session | null; inputMode: SessionInputMode; mutate: Mutate };
+export interface RevisionDraft { cardId: string; discard: (warning?: string) => boolean }
+type RevisionProps = { card: Card; session: Session | null; inputMode: SessionInputMode; mutate: Mutate;
+  onDraft?: (draft?: RevisionDraft) => void; archiving?: boolean };
 type Scope = Pick<Card, 'title' | 'description'>;
 
 export function TaskRevisionPanel(props: RevisionProps) {
   return <RevisionEditor key={props.card.id} {...props} />;
 }
 
-function RevisionEditor({ card, session, inputMode, mutate }: RevisionProps) {
+function RevisionEditor({ card, session, inputMode, mutate, onDraft, archiving }: RevisionProps) {
   const t = useCardText();
   const language = useUiLanguage();
   const [open, setOpen] = useState(false);
@@ -55,6 +58,20 @@ function RevisionEditor({ card, session, inputMode, mutate }: RevisionProps) {
   const [error, setError] = useState('');
   const generation = useRef(0);
   const titleRef = useRef<HTMLInputElement | null>(null);
+  const lastField = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const dirty = !!draft;
+  const discard = useCallback((warning?: string) => {
+    const question = cardDetailLabels(language)('discardRevision');
+    if (window.confirm(warning ? warning + '\n\n' + question : question)) return true;
+    const field = lastField.current ?? titleRef.current;
+    if (field && !field.closest('[hidden], details:not([open])')) field.focus({ preventScroll: true });
+    return false;
+  }, [language]);
+  useLayoutEffect(() => {
+    if (!dirty || !onDraft) return;
+    onDraft({ cardId: card.id, discard });
+    return () => onDraft(undefined);
+  }, [card.id, dirty, discard, onDraft]);
 
   // A feedback receipt can arrive before the board refresh. Do not combine the
   // revision number from the history with an older copy of the card text.
@@ -63,7 +80,7 @@ function RevisionEditor({ card, session, inputMode, mutate }: RevisionProps) {
   const waiting = !!latest && (latest.toTitle !== card.title || latest.toDescription !== card.description);
   const stale = !!draft && (draft.revision !== history?.contentRevision ||
     draft.base.title !== card.title || draft.base.description !== card.description);
-  const readOnly = !history || waiting || stale;
+  const readOnly = !history || waiting || stale || !!archiving;
   const { title, description, reason } = draft ?? {
     title: latest?.toTitle ?? card.title, description: latest?.toDescription ?? card.description, reason: '',
   };
@@ -144,14 +161,19 @@ function RevisionEditor({ card, session, inputMode, mutate }: RevisionProps) {
           ? t('Dieser laufende One-Shot nimmt keine Eingabe an. Die Revision wird beim nächsten geeigneten Agentenstart als Kontext angeboten.')
           : t('Direkte Eingabe für diesen Lauf ist nicht belegt. Die Revision wird beim nächsten geeigneten Agentenstart als Kontext angeboten.'),
       t('Laufende Team-Worker lassen sich hier nicht live umsteuern.')].join(' ')}</p> : null}
-      <form className="stacked-form" onSubmit={(event) => void confirm(event)}>
+      <form className="stacked-form" onFocusCapture={({ target }) => {
+        if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) lastField.current = target;
+      }} onSubmit={(event) => void confirm(event)}>
         {stale ? <p className="inline-error" role="alert">{t('Die Karte hat sich geändert. Kopiere deine Eingaben, bevor du den Entwurf zurücksetzt.')}</p>
           : waiting ? <p className="inline-note" role="status">{t('Warte auf den aktuellen Kartentext.')}</p> : null}
         <label>{t('Neuer Titel')}<input ref={titleRef} value={title} maxLength={160} required readOnly={readOnly} disabled={busy || Boolean(card.archivedAt)} onChange={(event) => edit('title', event.target.value)} /></label>
         <label>{t('Neuer Umfang')}<textarea value={description} maxLength={6000} rows={4} readOnly={readOnly} disabled={busy || Boolean(card.archivedAt)} onChange={(event) => edit('description', event.target.value)} /></label>
         <label>{t('Warum ändert sich der Auftrag?')}<textarea value={reason} maxLength={1000} rows={2} required readOnly={readOnly} disabled={busy || Boolean(card.archivedAt)} onChange={(event) => edit('reason', event.target.value)} /></label>
         <div className="task-revisions-actions"><button className="secondary-button small" type="submit" disabled={!canConfirm}>{t('Neue Revision bestätigen')}</button>
-          <button className="text-button" type="button" disabled={busy} onClick={() => { setDraft(undefined); setError(''); }}>{t('Entwurf zurücksetzen')}</button></div>
+          <button className="text-button" type="button" disabled={busy || archiving} onClick={() => {
+            if (draft && !discard()) return;
+            setDraft(undefined); setError('');
+          }}>{t('Entwurf zurücksetzen')}</button></div>
       </form>
       {error ? <p className="inline-error" role="alert">{error}</p> : null}
       {history?.revisions.map((item) => <article className="task-revision" key={item.id}>

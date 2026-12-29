@@ -8,9 +8,9 @@ import type { ProjectSnapshot, Workflow } from '../../src/shared/types';
 
 vi.mock('../../src/renderer/components/TeamPresenceReporter', () => ({ TeamPresenceReporter: () => null }));
 vi.mock('../../src/renderer/components/NotificationCenter', () => ({ NotificationCenter: () => null }));
-vi.mock('../../src/renderer/components/LazySessionTerminal', () => ({ LazySessionTerminal: () => null }));
+vi.mock('../../src/renderer/components/LazySessionTerminal', () => ({ SessionTerminal: () => null }));
 
-async function openWorkflow(example: 'review' | 'profile' | 'cached', check?: Promise<void>) {
+async function openWorkflow(example: 'review' | 'revision' | 'profile' | 'cached', check?: Promise<void>) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   Element.prototype.scrollIntoView = vi.fn();
   const at = '2026-12-25T10:00:00.000Z', projectId = 'cafe';
@@ -22,7 +22,7 @@ async function openWorkflow(example: 'review' | 'profile' | 'cached', check?: Pr
     stepCards: [{ cardId: 'choices', state: 'complete', sessionId: 'source' }, { cardId: 'total', state: 'needs_review', sessionId: 'paused-run' }],
   };
   const card = { id: 'choices', title: 'Auswahl', projectId, columnId: 'build', description: '', priority: 'none' as const,
-    labels: [], position: 0, createdAt: at, updatedAt: at, archivedAt: null };
+    labels: [], wireframeRequired: false, assigneeMemberId: null, position: 0, createdAt: at, updatedAt: at, archivedAt: null };
   const snapshot: ProjectSnapshot = {
     project, columns: [{ id: 'build', projectId, name: 'Executing', position: 0, autoStart: false, agentId: null, model: null, effort: null }],
     cards: [card, { ...card, id: 'total', title: 'Summe' }], notes: [],
@@ -57,7 +57,10 @@ async function openWorkflow(example: 'review' | 'profile' | 'cached', check?: Pr
   const save = vi.fn().mockResolvedValue({ id: 'alternate' }), detect = vi.fn();
   let visible = false;
   const refresh = vi.fn(async (_ids: string[]) => { await check; visible = installed; });
-  if (example !== 'review') {
+  if (example === 'revision') {
+    snapshot.cardWaits = { total: [{ cardId: 'choices', title: 'Auswahl', source: 'plan', state: 'done', revision: 1 }] };
+    studio.taskRevisionHistory = async () => ({ contentRevision: 1, total: 0, revisions: [] });
+  } else if (example !== 'review') {
     // The card overrides its column. The route itself names a different agent.
     const extra = { ...snapshot.agents[0]!, id: 'alternate', name: 'Local writer', kind: 'custom' as const, command: 'my-writer', args: ['{prompt}'] };
     if (example === 'cached') extra.command = 'claude';
@@ -159,6 +162,78 @@ it('opens the actual blocked card profile and returns to a fresh check, never to
   expect(detect).not.toHaveBeenCalled();
   expect(change).not.toHaveBeenCalled();
   expect(start).not.toHaveBeenCalled();
+});
+
+async function editRevision() {
+  const app = await openWorkflow('revision');
+  await app.click('#workflow-target .wf-step-review');
+  await app.element('.card-drawer .card-changes');
+  const agent = '.card-drawer .card-tabs-bar [role=tab][id$=agent]';
+  await app.click(agent);
+  expect((await app.element(agent)).getAttribute('aria-selected')).toBe('true');
+  const shown = '.card-drawer [role=tabpanel]:not([hidden]) .task-revisions';
+  const summary = await app.element(shown + ' > summary');
+  await act(async () => { summary.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
+  const field = await app.element(shown + '[open] textarea');
+  if (!(field instanceof HTMLTextAreaElement)) throw new Error('Expected the task scope field');
+  expect(field.disabled).toBe(false);
+  expect(field.readOnly).toBe(false);
+  await act(async () => {
+    field.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Keep these changes');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe('Keep these changes');
+  const discard = vi.fn(() => false);
+  vi.stubGlobal('confirm', discard);
+  return { ...app, field, discard };
+}
+
+it('keeps the active revision on cancellation and asks once when returning to its paused workflow', async () => {
+  const { click, element, field, discard, change, start, mount } = await editRevision();
+  const back = '.card-drawer .return-to-workflow';
+  await act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })); });
+  expect(discard).toHaveBeenCalledExactlyOnceWith('Ungespeicherte Änderungen am Auftrag verwerfen?');
+  const backdrop = await element('.drawer-backdrop');
+  await act(async () => { backdrop.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); });
+  expect(discard).toHaveBeenCalledTimes(2);
+  (await element(back)).focus();
+  await click(back);
+  expect(discard).toHaveBeenCalledTimes(3);
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe('Keep these changes');
+  expect((await element('.card-drawer')).getAttribute('aria-labelledby')).toBe('card-dialog-title-choices');
+  discard.mockReturnValueOnce(true);
+  await click(back);
+  expect(await element('#workflow-target')).toBe(document.activeElement);
+  expect(discard).toHaveBeenCalledTimes(4);
+  expect(mount.querySelector('.card-drawer')).toBeNull();
+  expect(change).not.toHaveBeenCalled();
+  expect(start).not.toHaveBeenCalled();
+});
+
+it('keeps a hidden revision on tab changes and guards both view changes and a linked card', async () => {
+  const { click, element, field, discard, mount } = await editRevision();
+  await click('.card-tabs-bar [role=tab][id$=details]');
+  expect(discard).not.toHaveBeenCalled();
+  const workflows = [...mount.querySelectorAll('nav button')].find(item =>
+    (item.getAttribute('aria-label') ?? item.textContent)?.trim() === 'Workflows')!;
+  await act(async () => (workflows as HTMLButtonElement).click());
+  expect(discard).toHaveBeenCalledTimes(1);
+  const linked = '.card-drawer [role=tabpanel]:not([hidden]) .card-waits-next .text-button';
+  expect((await element(linked)).textContent).toBe('Summe');
+  await click(linked);
+  expect(discard).toHaveBeenCalledTimes(2);
+  expect((await element('.card-drawer')).getAttribute('aria-labelledby')).toBe('card-dialog-title-choices');
+  expect(field.isConnected && field.value).toBe('Keep these changes');
+  discard.mockReturnValueOnce(true);
+  await click(linked);
+  expect((await element('.card-drawer')).getAttribute('aria-labelledby')).toBe('card-dialog-title-total');
+  expect(field.isConnected).toBe(false);
+  await click('.card-drawer button[aria-label="Karte schließen"]');
+  expect(mount.querySelector('.card-drawer')).toBeNull();
+  expect(discard).toHaveBeenCalledTimes(3);
 });
 
 it('returns from a card review to the exact paused workflow, without restarting it or changing a later board visit', async () => {

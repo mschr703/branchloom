@@ -7,7 +7,7 @@ import { CardPanel } from '../../src/renderer/components/CardPanel';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
 const at = '2026-01-01T00:00:00.000Z';
-const card = { id: 'synthetic-card', projectId: 'project', columnId: 'todo', title: 'Kasse prüfen', description: '', priority: 'none' as const, labels: [], position: 0, createdAt: at, updatedAt: at, archivedAt: null };
+const card = { id: 'synthetic-card', projectId: 'project', columnId: 'todo', title: 'Kasse prüfen', description: '', priority: 'none' as const, labels: [], wireframeRequired: false, assigneeMemberId: null, position: 0, createdAt: at, updatedAt: at, archivedAt: null };
 const snapshot = { project: { id: 'project', name: 'Beispielprojekt', path: '/synthetic', createdAt: at },
   columns: [{ id: 'todo', projectId: 'project', name: 'To Do', position: 0, autoStart: false, agentId: null, model: null, effort: null }],
   cards: [card], agents: [], sessions: [], workflows: [], notes: [],
@@ -25,6 +25,7 @@ beforeEach(() => {
   cardRun.mockResolvedValue(null);
   const known: Record<string, unknown> = { cardPage: async () => ({ next: { source: 'preview', url }, run, canStart: false, home: null }), browserState: async () => browser, cardDevEnvironment: cardRun,
     markCardPage: async () => ({ cardId: card.id, url, element: { kind: 'button', name: 'Kaufen', selector: 'button' }, width: 800, height: 600, version: null }), sendSession, sessionRunEvidence: async () => ({ launch: { mode, agentKind: 'claude' } }),
+    taskRevisionHistory: async () => ({ contentRevision: 1, total: 0, revisions: [] }),
     devEnvironmentProfile: async () => null, devEnvironmentAudit: async () => [] };
   vi.stubGlobal('studio', new Proxy({}, { get: (_target, name) => known[String(name)] ?? (String(name).startsWith('on') ? () => () => undefined : () => new Promise(() => undefined)) }));
   // The terminal of the running agent asks for the screen density.
@@ -48,6 +49,64 @@ it('shows the page next to the open card, reachable for keyboard and screen read
   expect(close).not.toHaveBeenCalled();
   await click('In der Webvorschau öffnen');
   expect(close).toHaveBeenCalledOnce(); expect(openBrowser).toHaveBeenCalledOnce();
+});
+
+it('asks once for the preview note and the revision on a card link, without carrying the guard to the next card', async () => {
+  const next = { ...card, id: 'previous', title: 'Artikel' };
+  const board: ProjectSnapshot = { ...snapshot, cards: [card, next],
+    cardWaits: { [card.id]: [{ cardId: next.id, title: next.title, source: 'plan', state: 'done', revision: 1 }] },
+    agents: [{ id: 'worker', kind: 'claude', name: 'Beispielagent', command: 'claude', args: [], model: null, enabled: true }],
+    sessions: [{ id: 'session', projectId: card.projectId, cardId: card.id, agentId: 'worker', state: 'exited',
+      output: '', exitCode: 0, startedAt: at, endedAt: at }] };
+  const active: { guard?: (next?: string) => boolean } = {};
+  const register = (guard: (next?: string) => boolean) => {
+    active.guard = guard;
+    return () => { if (active.guard === guard) delete active.guard; };
+  };
+  const ask = vi.fn((_question: string) => false), opened = vi.fn();
+  vi.stubGlobal('confirm', ask);
+  const show = (current: typeof card) => act(async () => {
+    root.render(<CardPanel card={current} snapshot={board} mutate={action => action()} onClose={close}
+      registerRevisionGuard={register} onOpenCard={id => { if (active.guard?.(id) !== false) opened(id); }} />);
+  });
+  const press = (selector: string) => act(async () => { mount.querySelector<HTMLElement>(selector)!.click(); });
+  const write = async (selector: string, value: string) => {
+    const field = mount.querySelector<HTMLTextAreaElement>(selector)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(field.value).toBe(value);
+    return field;
+  };
+  await show(card);
+  await click('Vorschau'); await click('Stelle markieren');
+  const note = await write('.card-mark textarea', 'Preis fehlt');
+  expect(active.guard?.(card.id)).toBe(true);
+  expect(ask).not.toHaveBeenCalled();
+  expect(active.guard?.()).toBe(false);
+  expect(ask).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Notiz zur Vorschau'));
+  await press('.card-tabs-bar [role=tab][id$=agent]');
+  await act(async () => {
+    mount.querySelector<HTMLElement>('.task-revisions summary')!.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  const scope = await write('.task-revisions textarea', 'Preis und Menge prüfen');
+  await press('.card-tabs-bar [role=tab][id$=details]');
+  const link = '.card-waits-list .text-button';
+  await press(link);
+  expect(ask).toHaveBeenCalledTimes(2);
+  expect(ask.mock.calls[1]![0]).toContain('Notiz zur Vorschau');
+  expect(ask.mock.calls[1]![0]).toContain('Änderungen am Auftrag');
+  expect(opened).not.toHaveBeenCalled();
+  expect([note.value, scope.value]).toEqual(['Preis fehlt', 'Preis und Menge prüfen']);
+  ask.mockReturnValueOnce(true);
+  await press(link);
+  expect(opened).toHaveBeenCalledExactlyOnceWith(next.id);
+  await show(next);
+  expect(active.guard).toBeUndefined();
+  expect(ask).toHaveBeenCalledTimes(3);
+  expect(sendSession).not.toHaveBeenCalled();
 });
 
 it('hands a note on a marked spot to the running agent or to the instructions, and asks before an unsent one is lost', async () => {

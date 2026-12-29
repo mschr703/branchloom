@@ -57,6 +57,7 @@ interface Comparison<P extends DiffPreview> {
   explain?: (reason: unknown) => string;
   /** The comparison on screen, or `null` once it can no longer be read. */
   onShown?: (preview: P | null) => void;
+  onDraftChange?: (dirty: boolean) => void;
   comments?: { list: () => Promise<ReviewComment[]>; create: (input: Omit<CreateReviewComment, 'cardId'>) => Promise<unknown>;
     promote?: (comment: ReviewComment) => Promise<unknown>; /** Comments that are rules of the project already. */ rules?: () => Promise<string[]>;
     focus?: { id: string; token: number } | null };
@@ -84,7 +85,7 @@ function usePictures(preview: DiffPreview | null | undefined, source: Comparison
 }
 
 /** Reads and shows a comparison, whether it belongs to a card or to a result from the team. */
-export function DiffComparison<P extends DiffPreview>({ title, hint, source, scopes, describe, explain, onShown, comments: notes, ref }: Comparison<P>) {
+export function DiffComparison<P extends DiffPreview>({ title, hint, source, scopes, describe, explain, onShown, onDraftChange, comments: notes, ref }: Comparison<P>) {
   const language = useUiLanguage(), locale = languageLocale(language);
   const t = useMemo(() => reviewDiffText(language), [language]);
   const [scope, setScope] = useState<DiffScope>('base');
@@ -104,6 +105,15 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
   const [changed, setChanged] = useState(false);
   const request = useRef(0);
   const draft = useRef('');
+  // A line editor may move between the inline and enlarged views without losing the draft.
+  useLayoutEffect(() => {
+    onDraftChange?.(!!draft.current.trim());
+    return () => onDraftChange?.(false);
+  }, [onDraftChange]);
+  function clearDraft() {
+    draft.current = '';
+    onDraftChange?.(false);
+  }
   const seen = useRef(new Map<DiffScope, string>());
   const enlarge = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLDivElement | null>(null);
@@ -189,7 +199,7 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
       await notes.create({ fingerprint: preview.fingerprint, ...selected, body: text,
         view: { scope: preview.scope, ignoreWhitespace: preview.ignoreWhitespace } });
       setComments(await notes.list());
-      draft.current = ''; setSelected(null);
+      clearDraft(); setSelected(null);
     } catch (reason) { setError(readable(reason, t) ?? shownFailure(language, reason)); }
     finally { setSaving(false); }
   }
@@ -217,7 +227,7 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
       if (incomplete(path)) void expand([path]);
     },
     show: (path: string) => void expand([path]),
-    select: (anchor: DiffAnchor | null) => { if (!anchor) draft.current = ''; setSelected(anchor); },
+    select: (anchor: DiffAnchor | null) => { if (!anchor) clearDraft(); setSelected(anchor); },
     save: (text: string) => void save(text),
     promote: notes?.promote ? (comment: ReviewComment) => void promote(comment) : undefined,
   };
@@ -226,10 +236,10 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
   const canComment = Boolean(notes), canPromote = Boolean(notes?.promote);
   const stable = useMemo(() => ({
     toggle: (path: string, open: boolean) => latest.current.toggle(path, open), unfold: (path: string, id: string) => latest.current.unfold(path, id),
-    show: (path: string) => latest.current.show(path),
+    show: (path: string) => latest.current.show(path), draftChange: onDraftChange,
     select: canComment ? (anchor: DiffAnchor | null) => latest.current.select(anchor) : undefined, save: (text: string) => latest.current.save(text),
     promote: canPromote ? (comment: ReviewComment) => latest.current.promote?.(comment) : undefined,
-  }), [canComment, canPromote]);
+  }), [canComment, canPromote, onDraftChange]);
 
   const watchWidth = useCallback((node: HTMLDivElement | null) => {
     body.current = node;
@@ -314,7 +324,7 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
           context={Array.isArray(context) ? 'ready' : context ?? null} picture={pictures.get(file.path)} comments={attached.get(file.path)} rules={rules} selected={selected?.filePath === file.path ? selected : null}
           draft={draft} busy={saving} locale={locale} t={t} actions={stable} />;
       })}</div>
-      {selected && !selectedVisible ? <ReviewCommentForm anchor={selected} draft={draft} busy={saving} t={t} onSave={stable.save} onCancel={() => actions.select(null)} /> : null}
+      {selected && !selectedVisible ? <ReviewCommentForm anchor={selected} draft={draft} busy={saving} t={t} onSave={stable.save} onDraftChange={onDraftChange} onCancel={() => actions.select(null)} /> : null}
     </> : null}
     <ReviewCommentHistory comments={others} rules={rules} focusCommentId={focusComment?.id} previewAvailable={Boolean(preview)} onPromote={stable.promote} />
   </div>;
@@ -327,7 +337,8 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
   </section>;
 }
 
-export function ReviewDiffPanel({ cardId, projectId, round, focusComment, ref, onShown }: { cardId: string; projectId?: string; /** Another number reads the comparison again in place. */ round?: number; focusComment?: { id: string; token: number } | null;
+export function ReviewDiffPanel({ cardId, projectId, round, focusComment, ref, onShown, onDraftChange }: { cardId: string; projectId?: string; /** Another number reads the comparison again in place. */ round?: number; focusComment?: { id: string; token: number } | null;
+  onDraftChange?: (dirty: boolean) => void;
   ref?: Ref<{ showAll: () => void }>; onShown?: (preview: CardDiffPreview | null) => void }) {
   const language = useUiLanguage(), t = reviewDiffText(language);
   const source = useMemo(() => ({
@@ -344,7 +355,7 @@ export function ReviewDiffPanel({ cardId, projectId, round, focusComment, ref, o
       <ul>{untracked.paths.map(path => <li key={path}><bdi>{path}</bdi></li>)}
         {untracked.count > untracked.paths.length ? <li>{t('further', untracked.count - untracked.paths.length)}</li> : null}</ul></details> : null,
   });
-  return <DiffComparison ref={ref} title={t('title')} hint={t('hint')} source={source} describe={describe} onShown={onShown}
+  return <DiffComparison ref={ref} title={t('title')} hint={t('hint')} source={source} describe={describe} onShown={onShown} onDraftChange={onDraftChange}
     scopes={(['base', 'working', 'commit'] as const).map(item => [item, t(item)] as const)}
     comments={{ list: () => window.studio.listReviewComments(cardId), create: input => window.studio.createReviewComment({ cardId, ...input }), focus: focusComment,
       promote: projectId ? comment => window.studio.createReviewRuleFromComment({ projectId, sourceKind: 'diff', sourceId: comment.id }) : undefined,
