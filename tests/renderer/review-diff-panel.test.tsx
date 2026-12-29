@@ -474,6 +474,23 @@ describe('comments', () => {
     }));
   });
 
+  it('only disables the save action while the current comparison is being checked', async () => {
+    await render();
+    await click(button('neuer Zeile 10'));
+    await type('Keep the comment');
+    let complete!: (result: CardDiffPreview) => void;
+    read.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    await click(button('Aktualisieren'));
+    expect(button('Kommentar speichern').disabled).toBe(true);
+    expect(page().querySelector('textarea')!.disabled).toBe(false);
+    expect(button('Abbrechen').disabled).toBe(false);
+    await type('Keep the edited comment');
+    await act(async () => complete(preview()));
+    expect(button('Kommentar speichern').disabled).toBe(false);
+    await click(button('Kommentar speichern'));
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ body: 'Keep the edited comment' }));
+  });
+
   it('keeps the text after a failed save', async () => {
     create.mockRejectedValue(new Error('Der Diff hat sich seit der Vorschau geändert. Bitte neu laden.'));
     await render();

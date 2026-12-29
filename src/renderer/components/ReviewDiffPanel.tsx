@@ -197,8 +197,9 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
   };
   useEffect(() => { if (preview && !fold) void expand(preview.files.map(file => file.path).filter(incomplete)); }, [preview, fold]);
 
+  const checking = busy || scope !== preview?.scope || ignoreWhitespace !== preview?.ignoreWhitespace;
   async function save(text: string) {
-    if (saving || busy || !notes || !preview || !selected || scope !== preview.scope || ignoreWhitespace !== preview.ignoreWhitespace) return;
+    if (saving || checking || !notes || !preview || !selected) return;
     setSaving(true); setError('');
     try {
       await notes.create({ fingerprint: preview.fingerprint, ...selected, body: text,
@@ -346,9 +347,9 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
         const context = contexts.get(file.path);
         return <ReviewDiffFile key={file.path} file={file} rows={rows.get(file.path)!} split={split} wrap={wrap} closed={closed.has(file.path)}
           context={Array.isArray(context) ? 'ready' : context ?? null} picture={pictures.get(file.path)} comments={attached.get(file.path)} rules={rules} selected={selected?.filePath === file.path ? selected : null}
-          draft={draft} busy={saving} locale={locale} t={t} actions={stable} />;
+          draft={draft} busy={saving} checking={checking && selected?.filePath === file.path} locale={locale} t={t} actions={stable} />;
       })}</div>
-      {selected && !selectedVisible ? <ReviewCommentForm anchor={selected} draft={draft} busy={saving} t={t} onSave={stable.save} onDraftChange={setDirty} onCancel={() => actions.select(null)} /> : null}
+      {selected && !selectedVisible ? <ReviewCommentForm anchor={selected} draft={draft} busy={saving} checking={checking} t={t} onSave={stable.save} onDraftChange={setDirty} onCancel={() => actions.select(null)} /> : null}
     </> : null}
     <ReviewCommentHistory comments={others} rules={rules} focusCommentId={focusComment?.id} previewAvailable={Boolean(preview)} onPromote={stable.promote} />
   </div>;

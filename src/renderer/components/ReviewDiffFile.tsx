@@ -31,12 +31,12 @@ export function ReviewComments({ comments, rules, locale, t, place, onPromote }:
 }
 
 /** Keeps its own text while typing, so that a long comparison is not drawn again for every letter. */
-export function ReviewCommentForm({ anchor, draft, busy, stale = false, t, onSave, onCancel, onDraftChange }: {
-  stale?: boolean; onDraftChange?: (dirty: boolean) => void;
+export function ReviewCommentForm({ anchor, draft, busy, stale = false, checking = false, t, onSave, onCancel, onDraftChange }: {
+  stale?: boolean; checking?: boolean; onDraftChange?: (dirty: boolean) => void;
   anchor: DiffAnchor; draft: RefObject<string>; busy: boolean; t: ReviewDiffCopy; onSave: (body: string) => void; onCancel: () => void;
 }) {
   const [body, setBody] = useState(draft.current);
-  return <form className="review-diff-form" onSubmit={event => { event.preventDefault(); if (body.trim() && !busy && !stale) onSave(body.trim()); }}>
+  return <form className="review-diff-form" onSubmit={event => { event.preventDefault(); if (body.trim() && !busy && !stale && !checking) onSave(body.trim()); }}>
     <label>{t(anchor.side === 'new' ? 'commentNew' : 'commentOld', anchor.filePath, String(anchor.line))}
       <textarea autoFocus readOnly={stale} rows={3} maxLength={2_000} value={body} disabled={busy} placeholder={t('placeholder')}
         onChange={event => {
@@ -45,7 +45,7 @@ export function ReviewCommentForm({ anchor, draft, busy, stale = false, t, onSav
           draft.current = value; setBody(value);
         }} /></label>
     <div><button className="secondary-button" type="button" disabled={busy} onClick={onCancel}>{t('cancel')}</button>
-      <button className="primary-button" type="submit" disabled={busy || stale || !body.trim()}>{t('save')}</button></div>
+      <button className="primary-button" type="submit" disabled={busy || stale || checking || !body.trim()}>{t('save')}</button></div>
   </form>;
 }
 
@@ -83,6 +83,7 @@ interface Props {
   selected: DiffAnchor | null;
   draft: RefObject<string>;
   busy: boolean;
+  checking?: boolean;
   locale: string;
   t: ReviewDiffCopy;
   actions: {
@@ -98,7 +99,7 @@ interface Props {
   };
 }
 
-export const ReviewDiffFile = memo(function ReviewDiffFile({ file, rows, split, wrap, closed, context, picture, comments = [], rules, selected, draft, busy, locale, t, actions }: Props) {
+export const ReviewDiffFile = memo(function ReviewDiffFile({ file, rows, split, wrap, closed, context, picture, comments = [], rules, selected, draft, busy, checking, locale, t, actions }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const columns = useMemo(() => rows.reduce((most, row) => row.kind === 'line' ? Math.max(most, textColumns(row.line.text)) : most, 0), [rows]);
   const pairs = useMemo(() => split ? splitRows(rows) : null, [rows, split]);
@@ -128,7 +129,7 @@ export const ReviewDiffFile = memo(function ReviewDiffFile({ file, rows, split, 
     const keys = new Set(lines.flatMap(row => { const anchor = row && anchorOf(file.path, row.line); return anchor ? [anchorKey(anchor)] : []; }));
     const attached = comments.filter(item => keys.has(anchorKey(item)));
     return <>{attached.length ? <ReviewComments comments={attached} rules={rules} locale={locale} t={t} onPromote={actions.promote} /> : null}
-      {selected && keys.has(anchorKey(selected)) ? <ReviewCommentForm anchor={selected} draft={draft} busy={busy} t={t} onSave={actions.save} onDraftChange={actions.draftChange} onCancel={() => actions.select?.(null)} /> : null}</>;
+      {selected && keys.has(anchorKey(selected)) ? <ReviewCommentForm anchor={selected} draft={draft} busy={busy} checking={checking} t={t} onSave={actions.save} onDraftChange={actions.draftChange} onCancel={() => actions.select?.(null)} /> : null}</>;
   }
 
   function fold(row: DiffFoldRow) {
