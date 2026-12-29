@@ -4,10 +4,11 @@ import type { WorkflowRoundEnd, WorkflowRoundLimits, WorkflowRoundPreview, Workf
 import { runSourceLost } from './run-source-access';
 import { assertNoWorkflowRound, closeWorkflowRound, openWorkflowRound, waitingForProvider } from './workflow-round-ledger';
 import { checkPlanInputs } from './workflow-plan-inputs';
-import { checkRoundInputs, checkRoundProject, checkRoundTests, digest, draftEvidence, openRoundQuestion, reviewRemaining,
+import { checkRoundBase, checkRoundInputs, checkRoundProject, checkRoundTests, digest, draftEvidence, openRoundQuestion, reviewRemaining,
   reviewRound, roundLimits, roundReceipt, taskScope } from './workflow-round-review';
 import { studioPlace } from './roblox-studio';
 import { localProject } from './worktree-basis';
+import { terminalOccupied } from './local-launch-observations';
 import { profileReader } from './workflow-plan';
 import { projectPauseRequested } from './project-pause';
 import { cardRunGate } from './parallel-runs';
@@ -114,6 +115,7 @@ export class WorkflowRounds {
       || receipt.attempts !== round.attempts
       || projectPauseRequested(this.store, projectId) || this.store.projectQueue(projectId).state !== 'off'
       || !localProject(this.store, projectId)
+      || (reserved && terminalOccupied(db, projectId))
       || studioPlace(db, projectId)) reason = 'changed';
     else if (!this.online()) reason = 'offline';
     else if (Date.now() >= Date.parse(limits.endAt)) reason = 'expired';
@@ -161,6 +163,8 @@ export class WorkflowRounds {
           || draftEvidence(this.store, next.cardId) !== original.evidence
           || this.store.card(next.cardId).updatedAt !== original.cardUpdatedAt || taskScope(this.store, flow) !== original.scope)
           return this.end(round, 'changed');
+        // Confirmation already re-read the first task. Later ones may have waited for a prior run.
+        if (round.attempts) checkRoundBase(this.store, flow, original.basis, false);
         round.current = flow.id;
         round.skipped.add(flow.id);
         try { this.launch(flow); }
@@ -206,6 +210,10 @@ export class WorkflowRounds {
       this.end(round, 'changed');
       throw new Error(change);
     }
+    if (index > 0) {
+      try { checkRoundBase(this.store, flow, original.basis, false); }
+      catch (reason) { this.end(round, 'changed'); throw reason; }
+    }
     const parents = checkRoundInputs(this.store, flow);
     // Charge once before entering any launcher, even when the CLI fails to start.
     const reserved = db.transaction(() => {
@@ -224,6 +232,7 @@ export class WorkflowRounds {
           // every input must still be valid before spending the approved process start.
           checkPlanInputs(this.store, flow, !!step.useWorktree, parents);
           checkRoundTests(this.store, flow, parents);
+          checkRoundBase(this.store, flow, original.basis, true);
         } catch (reason) {
           this.end(round, 'changed');
           throw reason;
