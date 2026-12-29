@@ -58,8 +58,11 @@ export class TeamTaskDrafts {
     if (this.find(scope)?.approval !== entry.approval || !acceptsTeamDraft(board))
       throw Error(TEAM_ORDER_CHANGED);
     const prior = this.read(entry.approval);
-    if (prior?.source || prior && JSON.stringify(prior.links) !== JSON.stringify(links)) throw Error(TEAM_ORDER_CHANGED);
-    if (!prior && links.some(item => !board.cards.some(card =>
+    // A prior attempt may have failed before it ever reached the team. Only the
+    // same task/card pairs may be confirmed again, always on the current board.
+    if (prior?.source || prior && (prior.links.length !== links.length || prior.links.some(old =>
+      !links.some(item => item.taskId === old.taskId && item.cardId === old.cardId)))) throw Error(TEAM_ORDER_CHANGED);
+    if (links.some(item => !board.cards.some(card =>
       item.cardId === card.id && item.revision === card.revision && canLinkTeamCard(card)))) throw Error(TEAM_ORDER_CHANGED);
 
     // Keep no title, prompt, instruction, agent or other private text. An ambiguous
@@ -75,8 +78,12 @@ export class TeamTaskDrafts {
     if (reply.receipt?.mutationId !== entry.planId || !detail || detail.active || detail.revision !== 1 ||
         JSON.stringify(detail.plan) !== JSON.stringify(operation.plan) || this.find(scope)?.approval !== entry.approval)
       throw Error(TEAM_ORDER_CHANGED);
-    store.db.prepare('UPDATE task_plan_team_drafts SET template_id=?,revision=? WHERE approval=?')
-      .run(detail.id, detail.revision, entry.approval);
+    // Only a first save proves the newly confirmed revisions. A replay returns
+    // the original receipt, so leave its original bindings for explicit review.
+    const basis = reply.receipt.repeated && prior ? prior.links : links;
+    if (!store.db.prepare(`UPDATE task_plan_team_drafts SET template_id=?,revision=?,links_json=?
+        WHERE approval=? AND template_id IS NULL`)
+      .run(detail.id, detail.revision, JSON.stringify(basis), entry.approval).changes) throw Error(TEAM_ORDER_CHANGED);
     return reply;
   }
 }

@@ -349,6 +349,7 @@ export function TeamWorkflowLibrary(props: Props) {
     }) : undefined;
     if (handoff && (!allowed || carry && (!carry.length || !carry.every(row =>
         board.cards.some(card => card.id === row.cardId && card.revision === row.revision && canLinkTeamCard(card)))))) {
+      if (carry && retry === command) setRetry(undefined);
       setAlert(s('notReady')); return false;
     }
     writing.current = true;
@@ -367,6 +368,11 @@ export function TeamWorkflowLibrary(props: Props) {
       }
       const assign = result.supportsConfirmedSteps && command.action === 'save' && (linked || conversation || matches?.length) &&
         result.selected && !result.selected.active;
+      if (assign && handoff?.teamDraft && result.receipt?.repeated && result.selected) {
+        const original = confirmedBindings(board, handoff, result.selected.plan.tasks, handoff.teamDraft.links);
+        if (!original) { setRetry(undefined); setAlert(s('stale')); return false; }
+        setLinked(original);
+      }
       // Applying a template and acknowledging the local receipt are separate operations.
       // A missed acknowledgement must never offer to apply a successful command twice.
       if (handoff && command.action === 'apply' && result.selected?.active) {

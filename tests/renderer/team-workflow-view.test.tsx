@@ -271,7 +271,7 @@ it('distinguishes a team template from the running workflow with the same name',
 
 type TeamHandoffMode = 'fresh' | 'stale' | 'resume' | 'uncertain' | 'missing' | 'paused' | 'bound' | 'denied' | 'offline'
   | 'partial' | 'archived' | 'foreign' | 'no-gate' | 'old' | 'discarded' | 'retry' | 'changed' | 'switched';
-async function handoff(mode: TeamHandoffMode, role = 'owner') {
+async function handoff(mode: TeamHandoffMode, role = 'owner', restored?: 'new' | 'repeated') {
   const f = templates(role);
   Object.assign(f.board, { projectName: 'Kurskalender' });
   const links = [{ taskId: 'one', cardId: 'first', revision: 2 }, { taskId: 'two', cardId: 'next', revision: 3 }];
@@ -286,7 +286,7 @@ async function handoff(mode: TeamHandoffMode, role = 'owner') {
     suggestWorkflowPlan: suggest });
   Object.assign(f.board.cards[0]!, { columnId: 'planning', description: 'Private details',
     workflowBound: mode === 'no-gate' ? undefined : mode === 'bound' });
-  Object.assign(f.board.cards[1]!, { columnId: 'planning', workflowBound: false, revision: mode === 'stale' ? 8 : 3,
+  Object.assign(f.board.cards[1]!, { columnId: 'planning', workflowBound: false, revision: mode === 'stale' || restored ? 8 : 3,
     runGate: { dependencies: [{ source: 'manual', prerequisiteCardId: mode === 'foreign' ? 'unknown' : 'first' }] } });
   if (mode === 'missing') f.board.cards.pop();
   if (mode === 'partial') Object.assign(f.board, { truncated: true });
@@ -306,7 +306,8 @@ async function handoff(mode: TeamHandoffMode, role = 'owner') {
     }
     const selected = op.action === 'apply' ? { ...draft, active: true,
       cards: links.map(item => ({ cardId: item.cardId, step: 0 })) } : draft;
-    return { ...reply, selected, receipt: { mutationId: op.mutationId, repeated: mode === 'retry' } };
+    return { ...reply, selected, receipt: { mutationId: op.mutationId,
+      repeated: mode === 'retry' || restored === 'repeated' && op.action === 'save' } };
   });
   function Manager() {
     const [workflows, show] = useState(false);
@@ -393,6 +394,31 @@ it.each(['resume', 'uncertain', 'stale'] as const)('recovers the stored team car
   }
   expect(f.plans.mock.calls.every(([call]) => call.operation.action === 'read')).toBe(true);
   expect(f.transfer.mock.calls).toHaveLength(2);
+});
+
+it.each(['new', 'repeated'] as const)('checks the right card revisions after a %s team draft save', async state => {
+  const f = await handoff('uncertain', 'owner', state);
+  await f.click('Entwurf aus Karten öffnen');
+  await f.click('Vorlage speichern und prüfen');
+  expect(f.plans.mock.calls.at(-1)![0]).toMatchObject({ operation: { action: 'save', mutationId: 'agreed' },
+    fromTaskPlan: [f.links[0], { ...f.links[1]!, revision: 8 }] });
+  expect(f.bindings()).toEqual(['first', 'next']);
+  expect(f.button('Karten und Ablauf übernehmen')?.disabled).toBe(state === 'repeated');
+  if (state === 'repeated') await f.click('Aktuellen Stand verwenden');
+  expect(f.button('Karten und Ablauf übernehmen')?.disabled).toBe(false);
+  expect(f.plans.mock.calls.some(([request]) => request.operation.action === 'apply')).toBe(false);
+});
+
+it('unlocks the editor when a card changed before retrying an uncertain team save', async () => {
+  const f = await handoff('retry');
+  await f.click('Vorlage speichern und prüfen');
+  const fieldset = f.host.querySelector<HTMLFieldSetElement>('.team-plan-content')!;
+  expect(fieldset.disabled).toBe(true);
+  f.board.cards[1] = { ...f.board.cards[1]!, revision: 8 };
+  await act(async () => f.host.querySelector<HTMLButtonElement>('.wf-plan-library [role=alert] button')!.click());
+  expect(f.plans.mock.calls.filter(([call]) => call.operation.action === 'save')).toHaveLength(1);
+  expect(fieldset.disabled).toBe(false);
+  expect(f.host.querySelector('.wf-plan-editor')).toBeTruthy();
 });
 
 it('retries an uncertain team template save with the exact request before showing the assignment', async () => {
