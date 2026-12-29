@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { claudeSetup } from '../shared/claude-setup';
 import type { Session } from '../shared/types';
+import type { StudioStore } from './store';
 
 const inTerminal = "state = 'running' AND id IN (SELECT session_id FROM session_run_evidence WHERE agent_kind = 'claude' AND mode = 'interactive')";
 
@@ -11,7 +12,7 @@ export function markClaudeTerminals(db: Database.Database, sessions: Session[]):
 }
 
 /** Enter behind a message would answer for the person, and an answer to the folder question can end the run. */
-export function refuseDuringSetup(db: Database.Database, sessionId: string): void {
-  const output = db.prepare(`SELECT output FROM sessions WHERE id = ? AND ${inTerminal}`).pluck().get(sessionId) as string | undefined;
-  if (output && claudeSetup(output)) throw new Error('Claude Code wartet im Terminal auf dich. Antworte zuerst dort.');
+export function refuseDuringSetup(store: StudioStore, sessionId: string): void {
+  if (store.db.prepare(`SELECT 1 FROM sessions WHERE id = ? AND ${inTerminal}`).get(sessionId) && claudeSetup(store.session(sessionId).output))
+    throw new Error('Claude Code wartet im Terminal auf dich. Antworte zuerst dort.');
 }

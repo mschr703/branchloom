@@ -178,6 +178,7 @@ import { addZoomKeys } from './zoom-keys';
 import { answerQuestions } from './question-window';
 import { qaGitPoint } from './qa-git-evidence';
 import { detectAgents, SessionRunner } from './cli';
+import { OutputEvents } from './output-events';
 import { agentProgramActions, checkedProgramPath } from './agent-program';
 import { passiveAgentLookup } from './agent-availability';
 import { confirmTaskRevision, submitTaskRevision, taskRevisionHistory } from './task-revisions';
@@ -742,8 +743,9 @@ function installIpc(): void {
     app.once('before-quit', () => clearInterval(timer));
     lookDaily();
   }
+  const runEvents = new OutputEvents((event) => { if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event); });
   runner = new SessionRunner(db, (event: SessionEvent) => {
-    if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
+    runEvents.send(event);
     if (event.type === 'state') eventNotices.changed();
     if (event.type === 'state' && event.state !== 'running') { leftoverMonitor?.look(); setupChanged(); }
   }, async (session, finalMessage) => {
@@ -1695,6 +1697,7 @@ function installIpc(): void {
     return created;
   });
   bind('snapshot', (projectId: string) => db.db.transaction(() => {
+    runEvents.release();
     const snapshot = db.snapshot(projectId);
     return { ...snapshot, sessions: markStandstills(db.db, markClaudeTerminals(db.db, markLimitWaits(db.db, markPausedSessions(db.db, snapshot.sessions)))), workflows: markLimitedWorkflows(db.db, markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows))),
       cardWaits: cardWaits(db, projectId), ...(localProject(db, projectId) && { goals: projectGoals(db.db, projectId) }), directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
@@ -2254,7 +2257,7 @@ function installIpc(): void {
   bind('endLimitWait', (input: Parameters<StudioAPI['endLimitWait']>[0]) => endLimitWait(db, input));
   bind('acknowledgeInterruptedSession', (input: { projectId: string; sessionId: string }) => db.acknowledgeInterruptedSession(input));
   bind('sendSession', (input: { sessionId: string; text: string }) => runner?.send(input));
-  bind('writeSessionInput', (input: { sessionId: string; data: string }) => runner?.writeRaw(input));
+  bind('writeSessionInput', (input: { sessionId: string; data: string }) => { runEvents.typed(input.sessionId); return runner?.writeRaw(input); });
   bind('resizeSession', (input: { sessionId: string; cols: number; rows: number }) => runner?.resize(input));
   bind('stopSession', stopSession);
   bind('commandTerminals', (projectId: string) => db.commandTerminals(projectId));
@@ -2275,7 +2278,7 @@ function installIpc(): void {
   bind('stopLocalKnowledge', (input: Parameters<StudioAPI['stopLocalKnowledge']>[0]) => localKnowledge.stop(input));
   bind('projectMemoryMapSources', (projectId: string) => projectMemoryMapSources(db, projectId));
   bind('readProjectMemorySource', (input: Parameters<StudioAPI['readProjectMemorySource']>[0]) => readProjectMemorySource(db, input));
-  bind('sessionForProject', (input: { projectId: string; sessionId: string }) => db.sessionForProject(input.projectId, input.sessionId));
+  bind('sessionForProject', (input: { projectId: string; sessionId: string }) => { runEvents.release(); return db.sessionForProject(input.projectId, input.sessionId); });
   bind('sessionRawLog', (input: Parameters<StudioAPI['sessionRawLog']>[0]) => db.sessionRawLogForProject(input.projectId, input.cardId, input.sessionId));
   bind('runHandoffs', (input: Parameters<StudioAPI['runHandoffs']>[0]) => runHandoffs(db, input));
   bind('editRunHandoff', (input: Parameters<StudioAPI['editRunHandoff']>[0]) => editRunHandoff(db, input));
