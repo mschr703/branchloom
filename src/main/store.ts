@@ -257,6 +257,9 @@ export class StudioStore {
   readonly queueDeadlineStops = new Map<string, QueueDeadlineStop>();
   readonly worktreeBase: string;
   readonly appDataDirectory: string;
+  /** What terminals have written since the last save, and when. */
+  private readonly unsavedOutput = new Map<string, { text: string; at: string }>();
+  private outputSave: ReturnType<typeof setTimeout> | undefined;
 
   constructor(file: string, mode?: 'attached-worker') {
     if (mode && isMainThread) throw Error('An existing database may only be attached by a worker.');
@@ -590,7 +593,10 @@ export class StudioStore {
     reconcilePendingDirectAutoReviews(this);
   }
 
-  close(): void { this.db.close(); }
+  close(): void {
+    clearTimeout(this.outputSave);
+    try { this.saveOutput(); } finally { this.db.close(); }
+  }
   projects(): Project[] { return (this.db.prepare('SELECT * FROM projects ORDER BY created_at DESC').all() as ProjectRow[]).map(project); }
   projectOrganization(): ProjectOrganization {
     const groups = this.db.prepare('SELECT id, name FROM project_groups ORDER BY name COLLATE NOCASE, id').all() as Array<{ id: string; name: string }>;
@@ -756,7 +762,7 @@ export class StudioStore {
       ...(team ? { team: { workspaceId: team.workspaceId,
         revisions: Object.fromEntries(rows.map((row) => [row.id, row.content_revision])) }, ...snapshotResults(this.db, projectId, rows.map(row => row.id)) } : {}),
       agents: this.agents(),
-      sessions: visibleSessions.map(session),
+      sessions: visibleSessions.map((row) => this.shownSession(row)),
       interruptedSessions: this.interruptedSessions(projectId),
       workflows,
       notes: (this.db.prepare(`${noteSelect} WHERE n.project_id = ? ORDER BY n.updated_at DESC`).all(projectId) as NoteRow[]).map(note),
@@ -919,7 +925,7 @@ export class StudioStore {
   clearQueueLaunchRetry(projectId: string): void { this.db.prepare('DELETE FROM queue_launch_retries WHERE project_id = ?').run(projectId); }
   activeSessionForProject(projectId: string): Session | null {
     const row = this.db.prepare("SELECT * FROM sessions WHERE project_id = ? AND state = 'running' ORDER BY started_at DESC LIMIT 1").get(projectId) as SessionRow | undefined;
-    return row ? session(row) : null;
+    return row ? this.shownSession(row) : null;
   }
   runningSessionsForProject(projectId: string): Session[] {
     this.project(projectId);
@@ -1572,12 +1578,14 @@ export class StudioStore {
     })();
   }
 
-  latestSession(cardId: string): Session | null { const row = this.db.prepare('SELECT * FROM sessions WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1').get(cardId) as SessionRow | undefined; return row ? session(row) : null; }
-  session(id: string): Session { return session(required(this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as SessionRow | undefined, 'Session not found')); }
+  latestSession(cardId: string): Session | null { const row = this.db.prepare('SELECT * FROM sessions WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1').get(cardId) as SessionRow | undefined; return row ? this.shownSession(row) : null; }
+  session(id: string): Session { return this.shownSession(required(this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as SessionRow | undefined, 'Session not found')); }
+  /** Without the text of the run, which can be long. */
+  sessionState(id: string): SessionState { return required(this.db.prepare('SELECT state FROM sessions WHERE id = ?').pluck().get(id) as SessionState | undefined, 'Session not found'); }
   sessionForProject(projectId: string, sessionId: string): Session {
     const row = this.db.prepare('SELECT * FROM sessions WHERE id = ? AND project_id = ?').get(sessionId, projectId) as SessionRow | undefined;
     if (!row) throw new Error('Sitzung gehört zu einem anderen Projekt oder wurde entfernt.');
-    return session(row);
+    return this.shownSession(row);
   }
   startCodexRawLog(sessionId: string): void {
     const row = this.session(sessionId);
@@ -1707,14 +1715,41 @@ export class StudioStore {
   }
   appendOutput(id: string, text: string): void {
     if (!text) return;
-    this.db.prepare('UPDATE sessions SET output = substr(output || ?, -200000), last_output_at = ? WHERE id = ?').run(text.slice(-200000), now(), id);
+    this.saveOutput(id);
+    this.writeOutput(id, text, now());
+  }
+  /** For terminals, which redraw many times a second. Each write takes the whole text of up to 200,000 characters along, so the database gets
+   * what came within a second together. Everybody who asks this store for the run sees it at once. Only a crash can lose that second. */
+  collectOutput(id: string, text: string): void {
+    if (!text) return;
+    this.unsavedOutput.set(id, { text: ((this.unsavedOutput.get(id)?.text ?? '') + text).slice(-200000), at: now() });
+    this.outputSave ??= setTimeout(() => {
+      this.outputSave = undefined;
+      try { this.saveOutput(); } catch { /* The text stays here for the next piece or the end of the run. */ }
+    }, 1_000);
+  }
+  private saveOutput(id?: string): void {
+    for (const [run, { text, at }] of [...this.unsavedOutput]) if (id === undefined || run === id) {
+      this.writeOutput(run, text, at);
+      this.unsavedOutput.delete(run);
+    }
+  }
+  private writeOutput(id: string, text: string, at: string): void {
+    this.db.prepare('UPDATE sessions SET output = substr(output || ?, -200000), last_output_at = ? WHERE id = ?').run(text.slice(-200000), at, id);
+  }
+  private shownSession(row: SessionRow): Session {
+    const more = this.unsavedOutput.get(row.id);
+    return session(more ? { ...row, output: (row.output + more.text).slice(-200000), last_output_at: more.at } : row);
   }
   finishSession(id: string, state: Exclude<SessionState, 'running'>, exitCode: number | null): Session {
+    // The search takes the text over at the moment the state changes.
+    this.saveOutput(id);
     this.db.prepare("UPDATE sessions SET state = ?, ended_at = ?, exit_code = ? WHERE id = ? AND state = 'running'").run(state, now(), exitCode, id);
     return this.session(id);
   }
 
   interruptSessionOnShutdown(id: string): void {
+    this.saveOutput(id);
     const interruptedAt = now();
     this.db.prepare(`UPDATE sessions
       SET state = 'failed', ended_at = ?, interrupted_at = ?, exit_code = NULL,

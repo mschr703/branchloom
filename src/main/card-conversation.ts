@@ -402,7 +402,7 @@ export function sendCardMessage(store: StudioStore, runner: Runner, input: SendC
         ON CONFLICT(card_id) DO UPDATE SET session_id=excluded.session_id, body=excluded.body, created_at=excluded.created_at, scope_hash=excluded.scope_hash`)
         .run(card.id, card.projectId, view.sessionId, body, new Date().toISOString(), checked.waitScope);
     } else if (view.route === 'interactive') {
-      refuseDuringSetup(store.db, view.sessionId!);
+      refuseDuringSetup(store, view.sessionId!);
       reserve(view.sessionId, null);
     }
     return checked;

@@ -855,7 +855,8 @@ export class SessionRunner {
       }
     };
     const show = (text: string) => {
-      this.store.appendOutput(row.id, text);
+      if (writes === 'terminal') this.store.collectOutput(row.id, text);
+      else this.store.appendOutput(row.id, text);
       this.emit({ sessionId: row.id, cardId: row.cardId, type: 'output', data: text });
     };
     // A pipe ends its lines without the return to the beginning that a terminal needs.
@@ -892,12 +893,12 @@ export class SessionRunner {
     // Keep diagnostic stderr in the local raw log without treating telemetry,
     // CLI internals or potentially sensitive tool details as agent progress.
     child.onDiagnostic?.((data) => {
-      if (this.disposed || this.store.session(row.id).state !== 'running') return;
+      if (this.disposed || this.store.sessionState(row.id) !== 'running') return;
       if (writes === 'answer' || claude) show(terminalLines(data));
       else this.store.appendCodexRawLog(row.id, data);
     });
     child.onData((data) => {
-      if (this.disposed || this.store.session(row.id).state !== 'running') return;
+      if (this.disposed || this.store.sessionState(row.id) !== 'running') return;
       identify();
       if (decoder && !claude) this.store.appendCodexRawLog(row.id, data);
       const parsed = decoder?.feed(data);
@@ -1056,7 +1057,7 @@ export class SessionRunner {
     const child = this.processes.get(input.sessionId);
     if (!child || this.store.session(input.sessionId).state !== 'running' || runSourceLost(this.store.db, input.sessionId, false)) throw new Error('Session is not running');
     if (!input.text.trim() || input.text.length > 10_000 || /\0/.test(input.text)) throw new Error('Message must be 1-10000 characters');
-    refuseDuringSetup(this.store.db, input.sessionId);
+    refuseDuringSetup(this.store, input.sessionId);
     this.submit(input.sessionId, child, input.text);
     this.unsentInput.delete(input.sessionId);
     this.recordCapability(input.sessionId, 'input');
