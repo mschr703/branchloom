@@ -43,7 +43,7 @@ const withNewCards = object({ ...judgement, newCards: { type: 'array', items: ob
 export interface LookInput { projectId: string; goal: string; level: WatchLevel; language: AnswerLanguage; recipientKey: string }
 /** A card that the manager wants to create. `because` is the card it noticed this on. */
 export interface CardDraft { because: string; title: string; description: string; points: string[] }
-type WorkStamp = Pick<FinishedWork, 'fingerprint' | 'mixed'> | null;
+type WorkStamp = Pick<FinishedWork, 'fingerprint' | 'mixed' | 'earlier'> | null;
 interface Material extends ReviewTask { work: WorkStamp; updatedAt: string; /** What the agent pointed at, looked up by Branchloom. */ shown: string; /** The result is part of the project, so nobody works on this card again. */ taken: boolean; cardId: string; title: string; criteria: { id: string; text: string }[]; evidence: string; tests: string; testFailed: boolean; reviews: string; change: ShownFile[] }
 
 /** Open questions, failures and standstill, as they are saved. A card is named once, with what is most urgent. */
@@ -109,9 +109,10 @@ function materialOf(store: StudioStore, projectId: string, cardId: string, read:
   const taken = store.db.prepare("SELECT 1 FROM integration_items WHERE card_id = ? AND state = 'integrated'").get(cardId) !== undefined;
   const evidence = createHash('sha256').update(JSON.stringify([card.title, card.description, criteria, session?.id, read?.fingerprint,
     test && [test.script, test.state], own?.id, pages, reviews, ...(decisions ? [decisions] : []),
+    ...(read?.earlier ? ['earlier'] : []),
     ...(report || shown || task.task.messages || output || taken || read?.mixed ? [report, shown, task.task.messages, output, taken, read?.mixed] : [])])).digest('hex');
   if (checkedEvidence(store.db, cardId) === evidence) return 'known';
-  return { taken, work: read && { fingerprint: read.fingerprint, mixed: read.mixed }, updatedAt: card.updatedAt,
+  return { taken, work: read && { fingerprint: read.fingerprint, mixed: read.mixed, earlier: read.earlier }, updatedAt: card.updatedAt,
     cardId, title: card.title, criteria, evidence, tests, testFailed: test?.state === 'failed', reviews, shown, change: [],
     task: { ...task.task, criteria: [], ...(decisions && { description: task.task.description + '\nApproved decisions for this card (supersede conflicting earlier requirements):\n' + decisions }) }, report };
 }
@@ -144,6 +145,7 @@ function prompt({ goal, language, level }: LookInput, cards: ReadonlyMap<string,
       return [`# Card ${id}`, task, card.criteria.length ? `Points:\n${block('points', card.criteria.map((point, index) => `P${index + 1}: ${point.text}`).join('\n'))}` : 'No points are listed for this card.',
         card.tests ? `Tests:\n${block('test', card.tests)}` : 'No test has run on this work.', card.reviews && `Reviews:\n${block('review', card.reviews)}`,
         card.shown && `Where the agent says its own points can be seen, as Branchloom looked it up. A hint where to look, not a proof that it is right:\n${block('shown', card.shown)}`, report,
+        card.work?.earlier && 'Earlier changes on this card are omitted. Absence from this view means "unproven". For "open" you must quote an exact excerpt of one added line (without the diff prefix), a test or a review from this card that demonstrates the problem. Do not suggest a new card based on this card.',
         card.taken && 'This result is already part of the project.', ...changeParts(block, 'Change', card.change), !card.change.length && 'The change itself could not be read.'].filter(Boolean).join('\n\n');
     }),
   ].join('\n\n');
@@ -160,27 +162,59 @@ function proves(card: Material, source: WatchSource, quote: string): boolean {
   return unsigned(given).includes(wanted);
 }
 
-function read(raw: string, cards: ReadonlyMap<string, Material>): { cards: WatchCard[]; note: string } {
+/** A partial change can show a defect, but absence from it proves nothing.
+ * Keep the exact line and sign of the content, excluding the Git prefix. */
+function partialQuote(card: Material, source: WatchSource, state: WatchPoint['state'], quote: string): string {
+  const part = quote.trim();
+  if (part.length < MIN_QUOTE || part.length > MAX_QUOTE || /[\r\n]/.test(part)) return '';
+  if (source === 'files') {
+    return card.change.some(file => file.text.split('\n').some(line => line.startsWith('+') &&
+      (file.seen === 'part' ? line.slice(1).replace(/…$/, '') : line.slice(1)).includes(part))) ? part : '';
+  }
+  if (source === 'report' && state === 'open') return '';
+  const shown = source === 'test' ? card.tests : source === 'review' ? card.reviews : card.report;
+  return shown.split('\n').some(line => line.includes(part)) ? part : '';
+}
+
+function oneOf<T extends string>(value: unknown, options: readonly T[]): value is T {
+  return typeof value === 'string' && options.some(option => option === value);
+}
+
+// The free-form reason is also sent to the agent when a different point or a test requires work.
+const partialReason: Record<AnswerLanguage, string> = {
+  de: 'Frühere Änderungen fehlen in dieser Ansicht. Einige Punkte bleiben unbelegt.',
+  en: 'Earlier changes are missing from this view. Some points remain unverified.',
+  fr: 'Cette vue ne montre pas les modifications antérieures. Certains points restent à vérifier.',
+  ru: 'Здесь не видны предыдущие изменения. Некоторые пункты остаются неподтверждёнными.',
+  'zh-CN': '此处未显示早期更改。部分事项仍未得到验证。',
+};
+
+function read(raw: string, cards: ReadonlyMap<string, Material>, language: AnswerLanguage): { cards: WatchCard[]; note: string } {
   const value = JSON.parse(raw) as { cards?: unknown; note?: unknown };
   if (!Array.isArray(value?.cards) || typeof value.note !== 'string') throw new Error('did not match the schema');
   const answered = new Map<string, WatchCard>();
   for (const { id, reason, points } of value.cards as Array<Record<string, unknown>>) {
-    const card = cards.get(String(id));
+    const card = typeof id === 'string' ? cards.get(id) : undefined;
     if (!card || answered.has(card.cardId)) throw new Error('named a card that was not supplied or named one twice');
     if (typeof reason !== 'string' || !Array.isArray(points)) throw new Error('did not match the schema');
     const judged = new Map<string, WatchPoint>();
+    let unsupportedGap = false;
     for (const point of points as Array<Record<string, unknown>>) {
       const { id: number, text, state, source, quote } = point;
-      if (typeof text !== 'string' || typeof quote !== 'string' || !states.includes(state as never) || !sources.includes(source as never)) throw new Error('did not match the schema');
+      if (typeof text !== 'string' || typeof quote !== 'string' || !oneOf(state, states) || !oneOf(source, sources)) throw new Error('did not match the schema');
       const known = card.criteria[Number(String(number).slice(1)) - 1], own = text.trim();
       if (card.criteria.length ? !known || String(number)[0] !== 'P' : !own || own.length > 300) throw new Error(`gave ${String(id)} a point that was not listed or has no text`);
-      const from = source !== 'none' && proves(card, source as WatchSource, quote) ? source as WatchSource : null;
-      judged.set(known?.id ?? own, { criterionId: known?.id ?? null, text: known?.text ?? own, state: state === 'met' && !from ? 'unproven' : state as WatchPoint['state'],
-        source: from, quote: from ? unsigned(quote) : '' });
+      const excerpt = source === 'none' ? '' : card.work?.earlier ? partialQuote(card, source, state, quote) :
+        proves(card, source, quote) ? unsigned(quote) : '';
+      const missing = !excerpt && (state === 'met' || (state === 'open' && !!card.work?.earlier));
+      if (missing && state === 'open') unsupportedGap = true;
+      judged.set(known?.id ?? own, { criterionId: known?.id ?? null, text: known?.text ?? own, state: missing ? 'unproven' : state,
+        source: source !== 'none' && excerpt ? source : null, quote: excerpt });
     }
     if (card.criteria.length ? judged.size !== card.criteria.length : !judged.size || judged.size > MAX_OWN_POINTS) throw new Error(`did not judge every point of ${String(id)} once`);
     const all = [...judged.values()];
-    answered.set(card.cardId, { cardId: card.cardId, title: card.title, state: cardVerdict(all, card.testFailed), reason: flat(reason).slice(0, MAX_REASON), points: all, testFailed: card.testFailed });
+    answered.set(card.cardId, { cardId: card.cardId, title: card.title, state: cardVerdict(all, card.testFailed),
+      reason: unsupportedGap ? partialReason[language] : flat(reason).slice(0, MAX_REASON), points: all, testFailed: card.testFailed });
   }
   if (answered.size !== cards.size) throw new Error('left out a card');
   return { cards: [...answered.values()], note: flat(value.note).slice(0, MAX_REASON) };
@@ -193,12 +227,14 @@ function readDrafts(store: StudioStore, projectId: string, raw: string, cards: R
   if (!Array.isArray(newCards) || newCards.length > MAX_NEW_CARDS) throw new Error(`did not give newCards as a list of at most ${MAX_NEW_CARDS}`);
   const known = new Set((store.db.prepare('SELECT title FROM cards WHERE project_id = ?').pluck().all(projectId) as string[]).map(plain));
   return newCards.flatMap(({ because, title, description, points }: Record<string, unknown>) => {
-    const card = cards.get(String(because));
+    const card = typeof because === 'string' ? cards.get(because) : undefined;
     if (!card) throw new Error('named a card in newCards that was not supplied');
     const name = typeof title === 'string' ? flat(title) : '', words = typeof description === 'string' ? description.trim() : '';
     const wanted = Array.isArray(points) ? points.map(point => typeof point === 'string' ? flat(point) : '') : [];
     if (!plain(name) || name.length > MAX_TITLE || !words || words.length > MAX_DESCRIPTION || !wanted.length || wanted.length > MAX_NEW_POINTS || wanted.some(point => !point || point.length > MAX_POINT))
       throw new Error('gave a new card without a short title, a description or its points');
+    // Drafts have no quote to check and may launch an agent on a new card.
+    if (card.work?.earlier) return [];
     if (known.has(plain(name)) || isManagerCard(store.db, card.cardId) || scanModelContext([{ field: 'Neue Karte', text: [name, words, ...wanted].join('\n') }]).length) return [];
     known.add(plain(name));
     return [{ because: card.cardId, title: name, description: words, points: wanted }];
@@ -231,7 +267,11 @@ export async function lookAtProject(store: StudioStore, input: LookInput, now: n
     if (material === 'secret') { withheld.push({ id: cardId, title: store.card(cardId).title }); continue; }
     const size = Math.max(MAX_OWN_POINTS, material.criteria.length);
     if (cards.size === MAX_WATCH_CARDS || cards.size && points + size > MAX_POINTS) { left++; continue; }
-    if (read) material.change = await shownFiles(read, [...read.files].sort(largestFirst), isLockFile, room);
+    if (read) {
+      // With only the renamed path, Git can show all the old lines as additions.
+      const renamed = read.earlier ? new Set(read.files.filter(file => file.previousGitPath).map(file => file.path)) : null;
+      material.change = await shownFiles(read, [...read.files].sort(largestFirst), path => isLockFile(path) || !!renamed?.has(path), room);
+    }
     assertCurrent();
     points += size;
     cards.set(`C${cards.size + 1}`, material);
@@ -261,11 +301,11 @@ export async function lookAtProject(store: StudioStore, input: LookInput, now: n
       if (stale.has(cardId)) continue;
       const latest = await finishedWork(store, cardId);
       assertCurrent();
-      if ('missing' in latest ? !!work : latest.fingerprint !== work?.fingerprint || latest.mixed !== work?.mixed) stale.add(cardId);
+      if ('missing' in latest ? !!work : latest.fingerprint !== work?.fingerprint || latest.mixed !== work?.mixed || latest.earlier !== work?.earlier) stale.add(cardId);
     }
     return raw;
   }, prompt(input, cards, acts ? knownTitles(store, projectId) : []), raw => {
-    try { return { ...read(raw, cards), drafts: acts ? readDrafts(store, projectId, raw, cards) : [] }; }
+    try { return { ...read(raw, cards, input.language), drafts: acts ? readDrafts(store, projectId, raw, cards) : [] }; }
     catch (error) {
       // A repair repeats the entire original prompt, including any superseded material.
       checkSources();

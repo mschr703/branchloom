@@ -7,6 +7,7 @@ import { createCardCriterion } from '../../src/main/card-acceptance';
 import { localCardTrash } from '../../src/main/card-trash';
 import { decideDecisionDraft, suggestDecisions } from '../../src/main/decisions';
 import { noticeSources } from '../../src/main/event-notice-source';
+import { recordUnstartedSession } from '../../src/main/local-launch-observations';
 import { saveManagerCard } from '../../src/main/manager-action-store';
 import { ManagerWatch } from '../../src/main/manager-watch';
 import { lookAtProject } from '../../src/main/manager-watch-look';
@@ -16,7 +17,7 @@ import { setProjectRunPause } from '../../src/main/project-pause';
 import { beginModelCall, readModelCalls } from '../../src/main/model-calls';
 import type { WatchRequest } from '../../src/shared/manager-watch';
 import { trashRequest } from '../../src/shared/card-trash';
-import { finishedCard, put } from './finished-card';
+import { commit, finishedCard, put } from './finished-card';
 
 const HOUR = 3_600_000;
 type Point = { id?: string; text?: string; state: string; source?: string; quote?: string };
@@ -158,6 +159,64 @@ describe('a look of the manager', () => {
     await look();
     expect(view().reports[0]!.cards[0]).toMatchObject({ state: 'unproven', points: [{ state: 'unproven', source: null, quote: '' }, { state: 'unproven', source: null, quote: '' }] });
   });
+
+  it('requires an added line from the cited card and source when earlier changes are omitted', async () => {
+    const { store, projectId, columnId, cardId, repo } = card;
+    const other = store.createCard({ projectId, columnId, title: 'Link' }).id;
+    await card.run(cwd => put(cwd, 'link.css', 'a { color: violet }\n'), { card: other });
+    await card.run(cwd => put(cwd, 'early.css', 'body { margin: 0 }\n'), { own: false });
+    commit(repo);
+    await card.run(cwd => put(cwd, 'page.css', 'button { color: red }\n'), { own: false });
+    const answer = await lookAtProject(store, { projectId, goal: 'Check the button.', level: 'auto', language: 'en', recipientKey: recipientKey() },
+      now, async call => {
+        prompts.push(call.stdin!);
+        writeFileSync(call.outputPath, JSON.stringify({
+          cards: [
+            { id: 'C1', reason: 'Link', points: [{ id: '', text: 'Complete card', state: 'open', source: 'none', quote: '' }] },
+            { id: 'C2', reason: 'Unverified instructions', points: [
+              { id: '', text: 'Other card', state: 'open', source: 'files', quote: 'color: violet' },
+              { id: '', text: 'Wrong source', state: 'open', source: 'test', quote: 'color: red' },
+              { id: '', text: 'Deleted text', state: 'open', source: 'files', quote: 'line' },
+              { id: '', text: 'Wrong colour', state: 'open', source: 'files', quote: 'color: red' },
+            ] },
+          ], note: '', newCards: [
+            { because: 'C2', title: 'Change button', description: 'Change it.', points: ['Changed.'] },
+            { because: 'C1', title: 'Check link', description: 'Check it.', points: ['Checked.'] },
+          ],
+        }));
+      });
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('Earlier changes on this card are omitted');
+    expect(prompts[0]).not.toContain('early.css');
+    expect(prompts[0]).toContain('color: violet');
+    expect(prompts[0]).toContain('-line');
+    const unsupported = { state: 'unproven', source: null, quote: '' };
+    expect(answer.result.cards).toMatchObject([
+      { cardId: other, state: 'gaps', points: [{ state: 'open' }] },
+      { cardId, state: 'gaps', points: [unsupported, unsupported, unsupported, { state: 'open', source: 'files', quote: 'color: red' }] },
+    ]);
+    expect(answer.result.cards[1]!.reason).not.toContain('Unverified instructions');
+    expect(answer.drafts).toMatchObject([{ because: other, title: 'Check link' }]);
+  }, 90_000);
+
+  it('drops the answer if only the coverage of older launches changes', async () => {
+    const { store, cardId, projectId, agentId } = card;
+    const old = store.createSession({ cardId, agentId, worktreePath: null });
+    recordUnstartedSession(store, old.id);
+    await card.run(page, { own: false });
+    const answer = await lookAtProject(store, { projectId, goal: 'Check the button.', level: 'auto', language: 'en', recipientKey: recipientKey() },
+      now, async call => {
+        prompts.push(call.stdin!);
+        // Same latest session, base and files. One older launch can no longer be ruled out.
+        store.db.prepare('DELETE FROM local_unstarted_sessions WHERE session_id=?').run(old.id);
+        writeFileSync(call.outputPath, JSON.stringify({ cards: [{ id: 'C1', reason: 'Gap', points: [
+          { id: '', text: 'Gap', state: 'open', source: 'none', quote: '' },
+        ] }], note: 'Stale', newCards: [{ because: 'C1', title: 'Another task', description: 'Check it.', points: ['Checked.'] }] }));
+      });
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).not.toContain('Earlier changes on this card are omitted');
+    expect(answer).toMatchObject({ result: { cards: [], note: '' }, judged: [], drafts: [] });
+  }, 60_000);
 
   it('takes the points from the card when nobody wrote any', async () => {
     await card.run(page);
