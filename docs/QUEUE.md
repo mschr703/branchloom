@@ -26,7 +26,7 @@ Am 10.12.2026 bestand ein solcher zweistufiger echter Codex-Lauf auf Wegwerfdate
 - Vorgeschlagen wird zuerst der Agent, den du zuletzt genommen hast, sonst einer, dessen Programm auf diesem Computer gefunden wurde. Fehlt das Programm des gewählten Agenten, steht es dabei. Ob du beim Anbieter angemeldet bist, prüft das nicht.
 - Karten, deren Lauf gescheitert ist oder unterbrochen wurde, stehen unter **Nicht fertig geworden**. **Noch einmal versuchen** an der Zeile startet genau diesen Schritt neu, siehe [unten](#eine-karte-noch-einmal-versuchen).
 - Liegen in **To Do** nur Karten, die einen eigenen Ablauf haben oder übersprungen wurden, sagt das Fenster das und nennt ihre Zahl.
-- Fertige Karten stehen im Fenster unter **Fertig, wartet auf dich**, getrennt von denen, die nicht weiterkommen. Ziehst du eine Karte in eine spätere Spalte, ist ihr Ablauf abgeschlossen. Das gilt für jeden Ablauf mit einer Karte, dessen letzter Schritt keinen Agenten hat.
+- Fertige Karten stehen im Fenster unter **Fertig, wartet auf dich**, getrennt von denen, die nicht weiterkommen. Dasselbe steht im Kanban, in der Tabelle und in der geöffneten Karte. Ziehst du eine Karte in eine spätere Spalte, ist ihr Ablauf abgeschlossen. Das gilt für jeden Ablauf mit einer Karte, dessen letzter Schritt keinen Agenten hat.
 
 Tests, Browser-QA und die übrigen Regeln stehen weiter unter **Workflows** im Abschnitt **Tests und weitere Regeln**.
 

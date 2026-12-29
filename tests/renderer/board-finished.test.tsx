@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { AgentPreset, Card, ProjectSnapshot, Session } from '../../src/shared/types';
+import type { AgentPreset, Card, ProjectSnapshot, Session, Workflow } from '../../src/shared/types';
 import { BoardView } from '../../src/renderer/components/BoardView';
 import { PlannerTableView } from '../../src/renderer/components/PlannerTableView';
 
@@ -152,6 +152,24 @@ it('does not call an ended run an open decision or a finished card without evide
   delete view.finishedRuns;
   expect(line(view).textContent).toBe('Lauf beendet');
   expect(tableStep(view)).toBe('Lauf beendet');
+});
+
+it('says that a card waits once its automation has done its part and only waits for a look', () => {
+  const view = board(), done = board({ card: { completedAt: at(5) } });
+  const route: Workflow = { id: 'route', projectId: 'p', name: 'Automatik', state: 'paused', pauseReason: 'manual', cardIds: ['card'], currentStep: 1, createdAt: at(1), updatedAt: at(3),
+    steps: [{ id: 'build', columnId: 'todo', agentId: 'codex' }, { id: 'look', columnId: 'todo', agentId: null }] };
+  // The route already asks about this card, so the list of finished runs leaves it out.
+  delete view.finishedRuns;
+  delete done.finishedRuns;
+  view.workflows = done.workflows = [route];
+  expect(line(view).textContent).toBe('Fertig, wartet auf dich');
+  expect(tableStep(view)).toBe('Fertig, wartet auf dich');
+  expect(tableStep(done)).not.toContain('wartet auf dich');
+  for (const other of [{ cardIds: ['other'] }, { projectId: 'different' }, { state: 'running' }, { pauseReason: 'review' },
+    { currentStep: 0, steps: route.steps.slice(1) }] satisfies Partial<Workflow>[]) {
+    view.workflows = [{ ...route, ...other }];
+    expect(tableStep(view)).toBe('Lauf beendet');
+  }
 });
 
 it('checks current card, result, project, date, and scope before showing an adoption', () => {

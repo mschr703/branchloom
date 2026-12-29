@@ -1,4 +1,5 @@
 import type { Card, ProjectSnapshot, Session } from '../shared/types';
+import { waitsForALook } from '../shared/queue-cards';
 import { finishedColumnName } from '../shared/review-destination';
 
 /** Use the same decisions as the inbox. A process can end with nothing to review,
@@ -8,6 +9,9 @@ export function finishedCardRun(snapshot: ProjectSnapshot | undefined, card: Car
       session.projectId !== card.projectId || (snapshot && snapshot.project.id !== card.projectId)) return;
   const waiting = snapshot?.finishedRuns?.[card.id];
   if (waiting?.sessionId === session.id && (!card.completedAt || card.completedAt < waiting.at)) return 'finishedWaits';
+  // A route that did its part asks about its card itself. The list above leaves such a card out.
+  if (!card.completedAt && snapshot?.workflows.some(flow => flow.projectId === card.projectId && flow.cardIds[0] === card.id &&
+      flow.currentStep > 0 && waitsForALook(flow))) return 'finishedWaits';
 
   const terminal = finishedColumnName(column ?? '');
   const endedAt = session.endedAt;
