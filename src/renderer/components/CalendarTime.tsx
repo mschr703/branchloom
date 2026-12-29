@@ -31,6 +31,15 @@ export const localInput = (iso: string): string => {
   return `${localDateKey(date)}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 };
 
+export const deviceZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+/** The device moved to another zone while a form was open. Its fields then show the same moments anew.
+ * `starts` and `ends` must come from the zone in which the fields were filled. */
+export function sameMoments(form: AppointmentTime, starts: string[], ends: string[]): AppointmentTime {
+  const start = starts.length === 1 ? starts[0]! : form.startInstant, end = ends.length === 1 ? ends[0]! : form.endInstant;
+  return { startLocal: start ? localInput(start) : form.startLocal, endLocal: end ? localInput(end) : form.endLocal,
+    startInstant: start, endInstant: end };
+}
+
 type SavedTime = { startsAt: string; endsAt: string; timeZone: string };
 const minute = (iso: string) => new Date(Math.floor(Date.parse(iso) / 60_000) * 60_000).toISOString();
 export function savedTime(event: SavedTime): AppointmentTime {

@@ -103,6 +103,51 @@ it('rejects foreign cards, inaccessible participants, invalid times, and project
   } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
+it('can still edit and cancel an event after an invited person has left, but never invites them again', () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-calendar-left-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  try {
+    const project = store.createProject({ name: 'Synthetic project', path: root });
+    const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId: project.id, ownerName: 'Owner' });
+    const enter = (name: string) => acceptTeamMemberInvite(store.db,
+      createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor').secret, name).member.id;
+    const gone = enter('Left the team'), closed = enter('Lost the project'), everyone = [owner.owner.id, gone, closed];
+    const save = (input: TeamCalendarMutationInput) => saveTeamCalendarEvent(store, { projectId: project.id, credential: owner.credential, ...input }).event;
+    const first = save(sample(everyone)), second = save(sample(everyone));
+    revokeTeamMember(store.db, owner.credential, gone);
+    setTeamProjectAccess(store.db, owner.credential, project.id, closed, 'none');
+    // Both forms were open before that and still name everybody.
+    const change = (eventId: string, expectedRevision: number, patch: Partial<TeamCalendarMutationInput> = {}) =>
+      save({ ...sample(everyone), eventId, expectedRevision, ...patch });
+    const participantIds = [owner.owner.id];
+    expect(change(first.id, 1, { cancelled: true })).toMatchObject({ revision: 2, cancelledAt: expect.any(String), participantIds });
+    expect(change(second.id, 1, { title: 'Synthetic retitled' })).toMatchObject({ revision: 2, title: 'Synthetic retitled', participantIds });
+    expect(listTeamCalendarEvents(store, { projectId: project.id, credential: owner.credential }).events.map(({ participantIds }) => participantIds))
+      .toEqual([participantIds, participantIds]);
+    for (const id of [gone, closed]) {
+      expect(() => save(sample([id]))).toThrow(/participant/);
+      expect(() => change(second.id, 2, { participantIds: [id] })).toThrow(/participant/);
+    }
+  } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+it('reads a large calendar with the longest agendas over HTTP', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-calendar-large-'));
+  const store = new StudioStore(join(root, 'studio.sqlite')), host = new TeamCoordinatorHttp(store);
+  try {
+    const project = store.createProject({ name: 'Synthetic project', path: root });
+    const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId: project.id, ownerName: 'Owner' });
+    const { credential, workspaceId } = owner, memberId = owner.owner.id, agenda = '会'.repeat(4_000);
+    store.db.transaction(() => {
+      for (let index = 0; index < 250; index++) saveTeamCalendarEvent(store, { projectId: project.id, credential, ...sample([memberId]), agenda });
+    })();
+    const coordinatorUrl = await host.start();
+    const client = new TeamRemoteClient({ get: async () => ({ coordinatorUrl, workspaceId, credential, memberId }) } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore);
+    const { events, truncated } = await client.calendarEvents({ workspaceId, projectId: project.id, expectedMemberId: memberId });
+    expect([events.length, events.every((event) => event.agenda === agenda), truncated]).toEqual([250, true, false]);
+  } finally { await host.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
 it('serves the same checked event to two clients and denies member writes over HTTP', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-calendar-http-'));
   const store = new StudioStore(join(root, 'studio.sqlite'));

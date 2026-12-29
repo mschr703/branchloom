@@ -1,5 +1,8 @@
 import type { TeamReminderLeadMinutes } from './team-reminder-rules';
 
+export const MAX_EVENT_PEOPLE = 20;
+export const MAX_EVENT_MS = 24 * 60 * 60 * 1000;
+
 /** Local request guard. It is not part of the calendar payload sent to the coordinator. */
 export interface TeamCalendarScope {
   workspaceId: string;

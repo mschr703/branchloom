@@ -22,11 +22,11 @@ const labels = {
     'Менять встречи могут только владельцы и администраторы с правом управления задачами.'],
   results: ['Agentenabschlüsse anzeigen', 'Show run outcomes', 'Afficher les résultats des exécutions', '显示运行结果', 'Показать итоги запусков'],
   reminder: ['Erinnerung fällig', 'Reminder due', 'Rappel en attente', '提醒时间已到', 'Пора напомнить'],
-  closed: ['Erinnerungen erscheinen nur in der App. Beim nächsten Öffnen können sie bis zu 24 Stunden nach Beginn nachgeholt werden.',
-    'Reminders appear in the app only. Reopening can show missed reminders up to 24 hours after the start.',
-    'Les rappels apparaissent dans l’application. À la réouverture, les rappels manqués restent possibles 24 h après le début.',
-    '提醒仅在应用内显示。重新打开时，会议开始后 24 小时内可补发提醒。',
-    'Напоминания видны только в приложении. После открытия пропущенные напоминания доступны до 24 часов с начала встречи.'],
+  closed: ['Ist Branchloom beendet, erinnert es nur, wenn das in den Mitteilungen eingeschaltet ist. Sonst steht die Erinnerung beim nächsten Öffnen in der Glocke, bis zu 24 Stunden nach Beginn.',
+    'After you quit Branchloom, it reminds you only if you turned that on in the notification settings. Otherwise the reminder is in the bell when you open it again, up to 24 hours after the start.',
+    'Une fois Branchloom fermé, il ne rappelle le rendez-vous que si vous l’avez activé dans les notifications. Sinon, le rappel se trouve dans la cloche à la réouverture, jusqu’à 24 h après le début.',
+    '退出 Branchloom 后，只有在通知设置中开启该选项才会提醒。否则，重新打开时提醒会显示在铃铛中，最晚到会议开始后 24 小时。',
+    'Когда Branchloom закрыт, он напоминает, только если это включено в настройках уведомлений. Иначе напоминание появится в колокольчике при следующем открытии, не позже 24 часов с начала встречи.'],
 } as const;
 
 export const meetingCopy = (language: LanguagePreference) =>

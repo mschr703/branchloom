@@ -132,6 +132,7 @@
 .calendar-member-name small { color: var(--muted); font-size: 12px; }
 .team-calendar-participants input[type=checkbox] { margin: 0 2px 0 auto; width: 18px; height: 18px; flex: none; min-height: 0; accent-color: var(--accent); }
 .team-calendar-actions { margin-top: 16px; gap: 12px; }
+.team-calendar-actions > .inline-error { flex: 1 0 100%; margin: 0; }
 /* On its own page the month, and beside it the agenda or an appointment, share the height of the window. */
 .team-project-calendar > .team-calendar { flex: 1 0 auto; display: flex; flex-direction: column; padding: 0; }
 .team-project-calendar .team-calendar-header { margin-bottom: 12px; }

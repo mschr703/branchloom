@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { LocalCalendarEvent, LocalCalendarRequest, LocalCalendarSnapshot } from '../../shared/local-calendar';
+import { MAX_EVENT_MS } from '../../shared/team-calendar';
 import { useUiLanguage } from '../ui-language';
 import { calendarCopy } from './calendar-language';
 import { useAppointmentText } from './appointment-language';
-import { appointmentRange, CalendarTime, initialTime, localTimeInstants, MEETING_MS, savedTime, timeChange } from './CalendarTime';
+import { appointmentRange, CalendarTime, deviceZone, initialTime, localTimeInstants, MEETING_MS, sameMoments, savedTime, timeChange,
+  type TimeField, type TimePart } from './CalendarTime';
 import './team-calendar-view.css';
 
 export type CalendarGuard = (guard: () => boolean) => () => void;
@@ -85,7 +87,8 @@ export function LocalAppointment({ projectId, editor, cards, registerLeaveGuard,
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
   const start = useMemo(() => localTimeInstants(form.startLocal), [form.startLocal]);
   const end = useMemo(() => localTimeInstants(form.endLocal), [form.endLocal]);
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  // The zone in which the times of the form were filled in.
+  const [zone, setZone] = useState(deviceZone);
   const { event } = editor;
   const mayLeave = useCallback(() => !busy && (!dirty || window.confirm(t.leave)), [busy, dirty, t]);
   useLayoutEffect(() => registerLeaveGuard?.(mayLeave), [registerLeaveGuard, mayLeave]);
@@ -100,14 +103,24 @@ export function LocalAppointment({ projectId, editor, cards, registerLeaveGuard,
     set(current => ({ ...current, ...patch }));
     setProblem(''); setConfirm(false); command.current = null;
   }
+  /** Before anything else happens to the times, they stand in the zone in which the device is now. */
+  function zoneMoved() {
+    if (deviceZone() === zone) return false;
+    change(sameMoments(form, start, end)); setZone(deviceZone()); setProblem(t.zoneChanged);
+    return true;
+  }
+  function changeTime(field: TimeField, part: TimePart, value: string) {
+    if (!zoneMoved()) change(timeChange(form, field, part, value, duration));
+  }
   async function submit(action: 'save' | 'cancel') {
     if (busy) return;
     if (action === 'cancel' && !confirm) { setConfirm(true); return; }
+    if (action === 'save' && zoneMoved()) return;
     const range = appointmentRange(form, start, end, zone, event);
     if (action === 'save') {
       if (!form.title.trim()) { setProblem(t.required); return; }
       if (typeof range === 'string') { setProblem(t[range]); return; }
-      if (Date.parse(range.endsAt) - Date.parse(range.startsAt) > 86_400_000) {
+      if (Date.parse(range.endsAt) - Date.parse(range.startsAt) > MAX_EVENT_MS) {
         setProblem(label('Ein Termin darf höchstens 24 Stunden dauern.')); return;
       }
     }
@@ -140,10 +153,10 @@ export function LocalAppointment({ projectId, editor, cards, registerLeaveGuard,
       <fieldset disabled={busy}>
         <label>{t.title}<input ref={title} value={form.title} maxLength={160} onChange={e => change({ title: e.currentTarget.value })} /></label>
         <CalendarTime label={t.start} value={form.startLocal} instants={start} instant={form.startInstant}
-          onChange={(part, value) => change(timeChange(form, 'start', part, value, duration))}
+          onChange={(part, value) => changeTime('start', part, value)}
           onOccurrence={startInstant => change({ startInstant })} />
         <CalendarTime label={t.end} value={form.endLocal} instants={end} instant={form.endInstant}
-          onChange={(part, value) => change(timeChange(form, 'end', part, value, duration))}
+          onChange={(part, value) => changeTime('end', part, value)}
           onOccurrence={endInstant => change({ endInstant })} />
         <small>{t.zone} · {zone}</small>
         <label>{label('Ort oder Link')}<input value={form.location} maxLength={500}

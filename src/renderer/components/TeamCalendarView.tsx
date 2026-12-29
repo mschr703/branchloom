@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ChevronLeft, ChevronRight, Plus, RefreshCw, X } from 'lucide-react';
 import { LEAD_MINUTES, type TeamReminderLeadMinutes } from '../../shared/team-reminder-rules';
-import { appointmentRange, CalendarTime, initialTime, localInput, localTimeInstants, MEETING_MS, savedTime, timeChange,
+import { appointmentRange, CalendarTime, deviceZone, initialTime, localInput, localTimeInstants, MEETING_MS, sameMoments, savedTime, timeChange,
   type TimeField, type TimePart } from './CalendarTime';
 import { useAppointmentText } from './appointment-language';
 import { notificationCopy } from './notification-language';
-import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarSnapshot } from '../../shared/team-calendar';
-import { calendarMonthDays, localDateKey } from '../calendar-model';
+import { MAX_EVENT_MS, MAX_EVENT_PEOPLE, type TeamCalendarEvent, type TeamCalendarMutationInput,
+  type TeamCalendarSnapshot } from '../../shared/team-calendar';
+import { calendarMonth, calendarMonthDays, localDateKey } from '../calendar-model';
 import { teamCardCompletions, teamCardPlans, type TeamCalendarCard } from '../team-calendar-progress';
 import { hearTeamEvent, readTeamReminderPreferences, settleTeamEvent } from '../team-calendar-reminders';
 import type { MeetingProposal } from '../meeting-proposal';
@@ -28,7 +29,7 @@ function emptyForm(day?: string): Form {
 }
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 const accessLost = (reason: unknown) => /access was revoked|not permitted|account changed|not saved on this device/i.test(messageOf(reason));
-type CalendarError = string | { key: 'staleLink' | 'reloadFailed' | 'required' | 'gap' | 'repeated' | 'order' | 'invalidParticipants' | 'eventChanged' };
+type CalendarError = string | { key: 'staleLink' | 'reloadFailed' | 'required' | 'gap' | 'repeated' | 'order' | 'zoneChanged' | 'invalidParticipants' | 'eventChanged' };
 const STALE_FOCUS_ERROR = { key: 'staleLink' } as const;
 export { localTimeInstants } from './CalendarTime';
 const fromEvent = (event: TeamCalendarEvent): Form => ({ kind: event.kind, title: event.title,
@@ -97,10 +98,12 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     }).catch(() => undefined);
     return () => { active = false; };
   }, [proposal]);
-  const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  const [month, setMonth] = useState(() => calendarMonth(new Date()));
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [editing, setEditing] = useState<TeamCalendarEvent | null>(proposal?.original ?? null);
   const [form, setForm] = useState<Form>(() => proposedForm(proposal));
+  // The zone in which the times of the form were filled in.
+  const [zone, setZone] = useState(deviceZone);
   // The month keeps the page until someone opens an event or plans one.
   const [open, setOpen] = useState(Boolean(proposal));
   const duration = useRef(MEETING_MS);
@@ -123,7 +126,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     const next = event ? fromEvent(event) : emptyForm(day);
     initialForm.current = next;
     mutationId.current = null;
-    setEditing(event); setForm(next); setConfirmCancel(false);
+    setEditing(event); setForm(next); setZone(deviceZone()); setConfirmCancel(false);
   }, []);
   const resetEditor = useCallback((confirmed: TeamCalendarEvent | null) => {
     editorEpoch.current++;
@@ -182,8 +185,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     if (busy) return;
     if (editing?.id !== target.id || editing.revision !== target.revision || !hasEdits()) {
       if (!mayLeave()) return;
-      const start = new Date(target.startsAt);
-      setMonth(new Date(start.getFullYear(), start.getMonth(), 1));
+      setMonth(calendarMonth(new Date(target.startsAt)));
       setSelectedDay(eventDay(target));
       resetEditor(target);
       setNotice('opened'); setError('');
@@ -249,7 +251,6 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
   const unavailable = members ? form.participantIds.filter((id) => !roster.has(id)) : [];
   const cardNames = new Map(cards.map((card) => [card.id, card.title]));
   const todayKey = localDateKey(new Date());
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const startInstants = useMemo(() => form.startLocal ? localTimeInstants(form.startLocal) : [], [form.startLocal]);
   const endInstants = useMemo(() => form.endLocal ? localTimeInstants(form.endLocal) : [], [form.endLocal]);
 
@@ -259,8 +260,14 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     setConfirmCancel(false);
     setError('');
   }
+  /** Before anything else happens to the times, they stand in the zone in which the device is now. */
+  function zoneMoved() {
+    if (deviceZone() === zone) return false;
+    change(sameMoments(form, startInstants, endInstants)); setZone(deviceZone()); setError({ key: 'zoneChanged' });
+    return true;
+  }
   function changeTime(field: TimeField, part: TimePart, value: string) {
-    change(current => timeChange(current, field, part, value, duration));
+    if (!zoneMoved()) change(current => timeChange(current, field, part, value, duration));
   }
   function reveal(title = false) {
     if (!open) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -297,7 +304,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
   useLayoutEffect(() => registerLeaveGuard?.(mayLeave), [registerLeaveGuard, dirty, busy, t]);
   function showDay(day: string) {
     setSelectedDay(day);
-    if (!day.startsWith(monthPrefix)) setMonth(new Date(day + 'T12:00:00'));
+    if (!day.startsWith(monthPrefix)) setMonth(calendarMonth(new Date(day + 'T12:00:00')));
   }
   /** The rest of a full day stands in the agenda, which an open appointment would cover. */
   function listDay(day: string) {
@@ -330,9 +337,16 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
       (proposal && (!!editing !== !!proposal.original || cancelled !== cancelOnly))) return;
     const epoch = editorEpoch.current;
     if (!form.title.trim()) { setError({ key: 'required' }); return; }
+    if (!cancelled && zoneMoved()) return;
     const range = cancelled && editing ? { startsAt: editing.startsAt, endsAt: editing.endsAt, timeZone: editing.timeZone }
       : appointmentRange(form, startInstants, endInstants, zone, editing);
     if (typeof range === 'string') { setError({ key: range }); return; }
+    if (!cancelled && Date.parse(range.endsAt) - Date.parse(range.startsAt) > MAX_EVENT_MS) {
+      setError(appointment('Ein Termin darf höchstens 24 Stunden dauern.')); return;
+    }
+    if (!cancelled && form.participantIds.length > MAX_EVENT_PEOPLE) {
+      setError(appointment('Ein Teamtermin darf höchstens 20 Personen haben.')); return;
+    }
     const lead = form.participantIds.length ? form.managerLeadMinutes ?? null : null;
     const changeLead = !cancelled && lead !== (editing?.managerLeadMinutes ?? null);
     if (changeLead && !snapshot.supportsManagerLead) {
@@ -358,7 +372,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
       if (proposal && onConfirmed) { onConfirmed(result.event); return; }
       if (editing) beginForm(result.event); else { beginForm(null); setOpen(false); }
       const day = new Date(result.event.startsAt);
-      setMonth(new Date(day.getFullYear(), day.getMonth(), 1));
+      setMonth(calendarMonth(day));
       setSelectedDay((current) => current ? localDateKey(day) : null);
       setNotice(cancelled ? 'cancelledEvent' : result.repeated ? 'alreadySaved' : 'saved');
       setSnapshot((current) => current ? { ...current, events: [
@@ -379,11 +393,14 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     finally { if (epoch === editorEpoch.current) setBusy(false); }
   }
   function shiftMonth(direction: number) {
-    setMonth((current) => new Date(current.getFullYear(), current.getMonth() + direction, 1));
+    setMonth((current) => calendarMonth(current, direction));
     setSelectedDay(null);
   }
 
   const shown = open && snapshot && (canManage || editing);
+  const editable = canManage && !editing?.cancelledAt;
+  const problem = error ? typeof error === 'string' ? shownFailure(language, error) : t[error.key] : conflict ? t.eventChanged : '';
+  const errorLine = problem && <p className="inline-error" role="alert">{problem}</p>;
   const eventRow = (event: TeamCalendarEvent) => <li key={event.id} className={event.cancelledAt ? 'cancelled' : ''}>
     <time dateTime={event.startsAt}>{new Date(event.startsAt).toLocaleDateString(format.locale, { day: '2-digit', month: 'short' })}<br />{new Date(event.startsAt).toLocaleTimeString(format.locale, { hour: '2-digit', minute: '2-digit' })}–{new Date(event.endsAt).toLocaleString(format.locale, { ...(eventDay(event) !== localDateKey(new Date(event.endsAt)) ? { day: '2-digit', month: 'short' } : {}), hour: '2-digit', minute: '2-digit' })}</time>
     <div><small>{event.kind === 'review' ? t.review : t.meeting}{event.cancelledAt ? t.cancelled : ''}</small>
@@ -408,8 +425,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
         <button type="button" className="icon-button" aria-label={t.refresh} title={t.refresh} onClick={() => void refresh('manual')}><RefreshCw size={16} /><span className="sr-only">{t.refresh}</span></button>
         {canManage && snapshot && <button type="button" className="primary-button" aria-label={t.newEvent} disabled={busy} onClick={startNew}><Plus size={16} />{t.newItem}</button>}
       </div></header>}
-    {error ? <p className="inline-error" role="alert">{typeof error === 'string' ? shownFailure(language, error) : t[error.key]}</p> : null}
-    {conflict && !error && <p className="inline-error" role="alert">{t.eventChanged}</p>}
+    {!(shown && editable) && errorLine}
     {proposal && !snapshot && !error && <p role="status">{t.loadingCalendar}</p>}
     {stale && snapshot ? <p className="team-calendar-stale" role="status">{t.stale.replace('{time}', new Date(snapshot.observedAt).toLocaleTimeString(format.locale))}</p> : null}
     {snapshot?.truncated ? <p className="inline-note">{t.truncated}</p> : null}
@@ -469,7 +485,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
               <input type="checkbox" checked onChange={() => change({ participantIds: form.participantIds.filter((value) => value !== id) })} /></label>)}
           </fieldset>
         </fieldset>
-        {canManage && !editing?.cancelledAt && <div className="team-calendar-actions">
+        {editable && <div className="team-calendar-actions">{errorLine}
           <button type="button" className="primary-button small" disabled={busy || stale || conflict}
             onClick={() => void save(cancelOnly)}>{busy ? t.saving : cancelOnly ? t.confirmCancel : editing ? t.save : t.create}</button>
           {editing && !proposal && <button type="button" className="text-button" disabled={busy || stale || conflict}
