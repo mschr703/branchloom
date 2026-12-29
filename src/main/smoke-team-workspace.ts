@@ -930,10 +930,10 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         searchPosition: string; searchWidth: number; pauseWidth: number } | null;
       if (process.env.BRANCHLOOM_TEAM_TOPBAR_SCREENSHOT)
         writeFileSync(process.env.BRANCHLOOM_TEAM_TOPBAR_SCREENSHOT.replace(/\.png$/, `-${width}.png`), (await window.capturePage()).toPNG());
-      // The Windows runner may apply the compact search at a scaled viewport.
-      // Center the visible field; the 38px compact button only needs clear space.
-      if (!topbar || topbar.gap < 8 || (topbar.searchWidth > 50 && topbar.centerOffset > 2))
-        throw new Error(`The project search overlaps Safe Stop at laptop width ${width}: ${JSON.stringify(topbar)}`);
+      // The field sits in the middle. Up to 850px it fills the uneven gap between the controls instead,
+      // because in the middle it used to shrink to nothing there.
+      if (!topbar || topbar.gap < 8 || topbar.searchWidth < 44 || (topbar.viewportWidth > 850 && topbar.centerOffset > 2))
+        throw new Error(`The project search is out of place at laptop width ${width}: ${JSON.stringify(topbar)}`);
       if (topbar.leftSpace < 0 || topbar.rightSpace < 0)
         throw new Error(`Team header actions exceed the window at width ${width}: ${JSON.stringify(topbar)}`);
       await window.webContents.executeJavaScript(`(async () => {

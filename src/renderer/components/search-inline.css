@@ -226,7 +226,7 @@
 @media (max-width: 850px) {
   .topbar-actions .topbar-search-slot:not(.is-open) {
     position: relative; inset: auto; transform: none;
-    flex: 1 1 0; width: auto; min-width: 44px; margin-inline: 5px;
+    flex: 1 1 0; width: auto; min-width: 44px; margin-inline: 6px;
   }
   :root[data-theme] .topbar:has(.topbar-search-slot) .topbar-search-slot .search-trigger,
   :root[data-theme] .topbar:has(.topbar-search-slot) .topbar-search-slot,
