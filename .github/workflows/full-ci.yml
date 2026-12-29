@@ -57,6 +57,7 @@ jobs:
       - run: npm run lint --prefix mobile
       - run: npm run typecheck --prefix mobile
       - run: npm run build
+      - run: node scripts/check-coordinator-runtime.mjs
       - run: node scripts/smoke-board-actual.mjs
       - run: npm run bundle:ios --prefix mobile
       - run: node node_modules/electron/cli.js scripts/smoke-bug-replay.cjs

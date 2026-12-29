@@ -66,6 +66,8 @@ jobs:
         run: npm run typecheck
       - name: Build
         run: npm run build
+      - name: Load the coordinator without desktop dependencies
+        run: node scripts/check-coordinator-runtime.mjs
       - name: Exercise the visible board
         run: node scripts/smoke-board-actual.mjs
       - name: Install iPhone test dependencies
