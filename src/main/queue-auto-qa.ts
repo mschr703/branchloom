@@ -1,7 +1,7 @@
 import { queueWorkflowIds } from '../shared/queue-cards';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { runCardQa } from './card-qa';
+import { cardQaFree, runCardQa } from './card-qa';
 import { devEnvironmentProfile, type DevEnvironmentRunner } from './dev-environment';
 import { integrationEvidence } from './integration-evidence';
 import { queueAutoQaReceiptMatches } from './queue-auto-qa-proof';
@@ -52,6 +52,17 @@ export function queueAutoQaCurrent(store: StudioStore, projectId: string, workfl
   }));
 }
 
+const PLACE_WAIT_MS = 120_000;
+
+/** Only a few pages are called at a time on this device. A finished card waits for its turn instead of failing for that. */
+async function checkPlace(cardId: string, stillAuthorized: () => void): Promise<void> {
+  const deadline = Date.now() + PLACE_WAIT_MS;
+  while (!cardQaFree(cardId) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    stillAuthorized();
+  }
+}
+
 /** Runs one bounded page-load check against this card's owned local preview. */
 export async function runAutomaticQueueQa(store: StudioStore, runner: DevEnvironmentRunner,
   projectId: string, workflowId: string, cardId: string): Promise<void> {
@@ -87,6 +98,8 @@ export async function runAutomaticQueueQa(store: StudioStore, runner: DevEnviron
     if (!ready || ready.id !== run.id || ready.state !== 'ready')
       throw new Error('The managed card preview did not become ready.');
     await runner.verifyCurrentPreviewAsync(cardId, run.id);
+    // Nothing may come between the free place and the call that takes it.
+    await checkPlace(cardId, stillAuthorized);
     const report = await runCardQa(store, { cardId, url: run.url, viewport: 'desktop' });
     reportId = report.id;
     await runner.verifyCurrentPreviewAsync(cardId, run.id);

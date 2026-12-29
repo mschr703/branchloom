@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const browser = vi.hoisted(() => ({ urls: [] as string[], failures: false }));
+const browser = vi.hoisted(() => ({ urls: [] as string[], failures: false, held: new Map<string, Promise<void>>() }));
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events');
   class Contents extends EventEmitter {
@@ -14,6 +14,8 @@ vi.mock('electron', async () => {
     setWindowOpenHandler() { /* A new window is denied by the caller. */ }
     getURL() { return this.url; }
     async loadURL(url: string) {
+      const held = browser.held.get(url);
+      if (held) { await held; this.url = url; return; }
       const response = await fetch(url);
       if (!response.ok) throw new Error(`Local preview returned ${response.status}`);
       this.url = url;
@@ -39,6 +41,7 @@ vi.mock('electron', async () => {
   } };
 });
 
+import { cardQaFree, runCardQa } from '../../src/main/card-qa';
 import { DevEnvironmentRunner, saveDevEnvironmentProfile } from '../../src/main/dev-environment';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { runIntegrationTest, setIntegrationTestScript } from '../../src/main/integration-evidence';
@@ -51,6 +54,7 @@ const runners: DevEnvironmentRunner[] = [];
 afterEach(() => {
   browser.urls.length = 0;
   browser.failures = false;
+  browser.held.clear();
   for (const runner of runners.splice(0)) runner.dispose();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
 });
@@ -120,13 +124,61 @@ describe('automatic queue browser QA execution', () => {
       expect(queueAutoQaSuperseded(store, project.id, card.id)).toBe(false);
       await runAutomaticQueueQa(store, runner, project.id, workflow.id, card.id);
       expect(queueAutoQaCurrent(store, project.id, workflow.id, card.id)).toBe(true);
+
+      // Checks of two other cards take both places. This one waits for the first that is free and does not fail.
+      const third = store.createCard({ projectId: project.id, columnId: columns[1]!.id, title: 'Third card' });
+      const takePlaces = () => {
+        const free: Array<() => void> = [];
+        const checks = [other, third].map((item, index) => {
+          const url = `http://127.0.0.1:5173/other-${index}`;
+          browser.held.set(url, new Promise<void>(resolve => { free.push(resolve); }));
+          return runCardQa(store, { cardId: item.id, url, viewport: 'desktop' });
+        });
+        return { free, checks };
+      };
+      const verify = runner.verifyCurrentPreviewAsync.bind(runner);
+      const startWaiting = async () => {
+        const called = browser.urls.length;
+        // The places are gone right after the preview was found ready, so a slow start cannot blur the result.
+        const taken = new Promise<ReturnType<typeof takePlaces>>(resolve => {
+          vi.spyOn(runner, 'verifyCurrentPreviewAsync').mockImplementationOnce(async (...input) => {
+            const preview = await verify(...input);
+            resolve(takePlaces());
+            return preview;
+          });
+        });
+        const run = runAutomaticQueueQa(store, runner, project.id, workflow.id, card.id);
+        const early = run.then(() => { throw new Error('The check ended before the places were taken.'); });
+        const busy = await Promise.race([taken, early]);
+        let ended = false;
+        void run.then(() => { ended = true; }, () => { ended = true; });
+        await new Promise(resolve => setTimeout(resolve, 600));
+        expect(cardQaFree(card.id)).toBe(false);
+        expect(ended).toBe(false);
+        expect(browser.urls).toHaveLength(called);
+        return { run, ...busy };
+      };
+      const waiting = await startWaiting();
+      waiting.free[0]!();
+      await waiting.run;
+      expect(queueAutoQaCurrent(store, project.id, workflow.id, card.id)).toBe(true);
+      waiting.free[1]!();
+      await Promise.all(waiting.checks);
+
       browser.failures = true;
       await expect(runAutomaticQueueQa(store, runner, project.id, workflow.id, card.id)).rejects.toThrow('Browser QA did not pass');
       expect(runner.card(card.id)?.state).toBe('stopped');
       expect(queueAutoQaSuperseded(store, project.id, card.id)).toBe(true);
       expect(queueAutoQaCurrent(store, project.id, workflow.id, card.id)).toBe(false);
+      // A pause ends the wait and the preview. The page is not called any more.
+      const paused = await startWaiting(), called = browser.urls.length;
       store.saveProjectQueue({ projectId: project.id, state: 'paused', templateWorkflowId: workflow.id,
         activeWorkflowId: workflow.id, pauseReason: 'synthetic pause' });
+      await expect(paused.run).rejects.toThrow('The queue changed');
+      expect(runner.card(card.id)?.state).toBe('stopped');
+      expect(browser.urls).toHaveLength(called);
+      paused.free.forEach(free => free());
+      await Promise.all(paused.checks);
       expect(queueAutoQaCurrent(store, project.id, workflow.id, card.id)).toBe(false);
     } finally { store.close(); }
   }, 120_000);
