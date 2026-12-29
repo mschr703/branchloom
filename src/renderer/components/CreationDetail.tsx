@@ -9,7 +9,7 @@ import { creationPhrases } from '../creations-language';
 import { useModalDialog } from '../use-modal-dialog';
 import type { useCreations } from '../use-creations';
 import { checkSaid, NotYet } from './CreationChecks';
-import { CreationThing, kindNames, ListenButton } from './CreationThing';
+import { CreationLook, kindNames } from './CreationThing';
 import { CreationLocation } from './CreationCollection';
 import { useStudioExtension } from '../use-studio-extension';
 import { ModelStage } from './ModelStage';
@@ -91,7 +91,7 @@ export function CreationDetail({ scope, item: selected, may: permitted, cards: k
 
   return <dialog ref={dialog} className="creation-detail" aria-label={item.name} onCancel={event => { event.preventDefault(); onClose(); }} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="creation-detail-body">
-      {showsModel(item) ? <ModelStage key={item.id} scope={scope} item={item} /> : <div key={item.id} className="creation-field"><CreationThing scope={scope} item={item} name={item.name} />{!item.roblox && <ListenButton scope={scope} item={item} onOpen={listen} onError={setPlayError} />}</div>}
+      {showsModel(item) ? <ModelStage key={item.id} scope={scope} item={item} /> : <CreationLook key={item.id} scope={scope} item={item} onError={setPlayError} />}
       <div className="creation-about">
         <header>{!viewing && item.mine ? <input className="creation-name" aria-label={t('Name')} maxLength={CREATION_NAME} value={name} onChange={event => setName(event.target.value)} onBlur={() => void rename()}
           onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur(); }} /> : <h2 className="creation-name">{item.name}</h2>}

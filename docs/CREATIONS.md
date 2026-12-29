@@ -99,7 +99,15 @@ Neben den Vorschlägen steht, was im Projekt noch fehlt, und darunter die Sammlu
 
 Eine Datei darf bis zu 25 MB groß sein. Branchloom legt eine eigene Kopie an, deine Datei bleibt, wo sie ist.
 
-Ein Klick öffnet einen Eintrag. Dort änderst du den Namen, hängst ihn an Karten, speicherst ihn oder entfernst ihn. Icons, Bilder und gebaute Modelle kannst du nachbessern, Icons als PNG oder SVG speichern, Modelle als GLB oder RBXMX. Gebaute Modelle und eigene GLB-Dateien kannst du dort auch drehen. Bis zu 200 Stück passen hinein. Entfernst du etwas, verschwindet es auch von den Karten. Dateien, die ein Agent schon ins Projekt kopiert hat, bleiben dort.
+Ein Klick öffnet einen Eintrag. Dort änderst du den Namen, hängst ihn an Karten, speicherst ihn oder entfernst ihn. Icons, Bilder und gebaute Modelle kannst du nachbessern, Icons als PNG oder SVG speichern, Modelle als GLB oder RBXMX. Bis zu 200 Stück passen hinein. Entfernst du etwas, verschwindet es auch von den Karten. Dateien, die ein Agent schon ins Projekt kopiert hat, bleiben dort.
+
+Im geöffneten Eintrag kannst du genauer hinsehen:
+
+- **Icons und Bilder** vergrößerst du bis auf das Achtfache und siehst sie auf hellem, dunklem und kariertem Grund.
+- **Eigene Sounds** haben eine Zeitleiste. Du siehst, wie lang sie sind, und springst an jede Stelle.
+- **Gebaute Modelle und eigene GLB-Dateien** kannst du drehen.
+
+Eine Website prüfst du nicht hier, sondern im Design-Tab unter **Laufende App prüfen**. Dort zeigt [Drei Größen prüfen](DESIGN_INSPECTION.md) dieselbe Seite für Desktop, Tablet und Handy.
 
 ## Immer erst prüfen
 
