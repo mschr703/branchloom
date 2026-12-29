@@ -6,6 +6,7 @@ import { planningProfile, rememberPlanningProfile } from './project-planning-pro
 import { checkedChoices, finishTransfer, forgetTransfer, heldIdeas, pendingTransfer, rememberTransfer, transferOutcome,
   type PendingTransfer } from './project-planning-held';
 import { claudeCause } from '../shared/claude-failures';
+import { deviceManagerErrors } from '../shared/device-manager';
 import { effectiveKind, needsManualReview, transferPriority } from '../shared/planning-triage';
 import { planningPortions, validPlanningArea, validPlanningDivision, type PlanningChange, type PlanningChoice, type PlanningPlace, type PlanningProfile, type PlanningScope } from '../shared/project-planning';
 import type { PlanningEdit, PlanningInventory, PlanningSuggestion, ProjectPlanningRequest, ProjectPlanningState } from '../shared/project-planning';
@@ -24,6 +25,7 @@ import { projectPauseRequested } from './project-pause';
 import { assertSafeModelContext } from './sensitive-content';
 import { TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { designProjectPlan, planningCallLimit, planningRows, plannedPortions, type PlannerRunner } from './project-planning-model';
+import { ReserveError } from './usage-reserve';
 
 type Remote = Pick<TeamRemoteClient, 'projectPlanning' | 'checkProjectPlanning'> &
   Partial<Pick<TeamRemoteClient, 'checkoutSession' | 'board' | 'cardReferences' | 'workspace'>>;
@@ -102,6 +104,14 @@ function placeOf({place}:{place?:PlanningPlace},data:PlanningInventory) {
 const rejected=(reason:unknown)=>reason instanceof Error && [stale,TEAM_ORDER_LOCKED,TEAM_ORDER_CYCLE].includes(reason.message);
 const denied=(reason:unknown)=>reason instanceof TeamRemoteAccessDeniedError ||
   reason instanceof Error && reason.message.includes('not permitted');
+
+/** What a person can act on. The message itself may come from a program, so it goes no further. */
+function draftFailure(reason: unknown): Pick<ProjectPlanningState, 'error' | 'cause'> {
+  if (reason instanceof ReserveError) return { error: 'reserve' };
+  const message = reason instanceof Error ? reason.message : '', cause = claudeCause(message);
+  return message === deviceManagerErrors.timeout ? { error: 'timeout' }
+    : message === deviceManagerErrors.invalidAnswer ? { error: 'answer' } : { error: 'agent', ...(cause && { cause }) };
+}
 
 /** A passage is precisely the text the person saw. Missing, truncated and newly protected passages all need review. */
 function draftSources(data: PlanningInventory, ids: string[]) {
@@ -495,9 +505,9 @@ export class ProjectPlanningService {
         return { ...this.state(data, undefined, preferred), recipients, status: 'ready', taskPlan, completed: 1, total: 1,
           ...(!changed.size && taskSections(this.store, scope, sources)),
           ...(changed.size && { taskChanges: [...changed], canApply: false, digest: request.digest }) };
-      } catch {
+      } catch (reason) {
         return controller.signal.aborted ? { ...state, cards: [], canPlan: false, canApply: false, status: 'stopped' }
-          : { ...state, status: 'failed', error: 'agent' };
+          : { ...state, status: 'failed', ...draftFailure(reason) };
       } finally { clearInterval(watch); }
     } finally { this.drafting = undefined; }
   }

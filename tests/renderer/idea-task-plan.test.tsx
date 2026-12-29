@@ -98,6 +98,24 @@ it.each([false, true])('keeps the first decision and the model recipient outside
   expect(f.starterCards).not.toHaveBeenCalled();
 });
 
+it.each([
+  ['timeout', undefined, 'nicht rechtzeitig fertig'],
+  ['answer', undefined, 'nicht als Plan verwenden'],
+  ['reserve', undefined, 'Codex-Reserve'],
+  ['agent', 'login', 'Claude Code ist nicht angemeldet'],
+  ['agent', undefined, 'Prüfe Profil und Anmeldung'],
+] as const)('says what kept the proposal away and leaves the text ready for another try (%s, %s)', async (error, cause, sentence) => {
+  const f = await fixture(false, true);
+  await type('.itp-talk textarea', 'Eine Bahnfahrt mit Speisewagen');
+  f.projectPlanning.mockImplementationOnce(async () => ({ ...f.inventory, status: 'failed', error, cause }));
+  await click('Vorschlag anfordern');
+  expect(document.querySelector('[role=alert]')?.textContent).toContain(sentence);
+  expect(document.querySelector<HTMLTextAreaElement>('.itp-talk textarea')!.value).toBe('Eine Bahnfahrt mit Speisewagen');
+  await click('Vorschlag anfordern');
+  expect(document.querySelector('[role=alert]')).toBeNull();
+  expect(document.querySelector('.itp-dialog')!.textContent).toContain('Zum Fensterplatz gehen');
+});
+
 it.each([false, true])('checks program paths locally without running the manager or losing a draft (team %s)', async team => {
   const f = await fixture(team, true);
   await click('Schließen');

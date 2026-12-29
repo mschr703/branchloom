@@ -16,6 +16,8 @@ Für eine neue lokale Notiz im **Ideenraum** gibt es **Notiz speichern und plane
 
 Wenn du eine Anfrage stoppst, wartet Branchloom auf die Rückmeldung. Deine bisherigen Änderungen und deine Nachricht bleiben erhalten. **Nachricht senden oder leeren** führt zur offenen Nachricht. Sende den Änderungswunsch mit **Entwurf ändern**, oder lösche den Text, um den vorhandenen Vorschlag zu übernehmen.
 
+Eine Etappe fasst bis zu 64 Aufgaben. Schlägt der Teammanager mehr vor, stehen die übrigen unter **Weitere Etappen**. Kommt kein Vorschlag zustande, nennt die Meldung den Grund, zum Beispiel eine abgelaufene Zeit, eine unbrauchbare Antwort oder deine Codex-Reserve. Dein Text bleibt stehen und du kannst ihn noch einmal senden.
+
 Bei der Übernahme ins Kanban wird der **Kurze Test** auf jeder neuen lokalen Karte als Abnahmekriterium gespeichert. Auf Teamkarten und beim Ergänzen einer bestehenden Karte steht der Test in der Beschreibung.
 
 ### Mit den übernommenen Karten weiterarbeiten
