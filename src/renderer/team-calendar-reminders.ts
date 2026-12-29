@@ -1,11 +1,13 @@
+import type { TeamCalendarEvent } from '../shared/team-calendar';
 import { DEFAULT_TEAM_REMINDER_PREFERENCES, MAX_SAVED_REMINDERS, canonicalInstant, checkedTeamReminderScope,
-  cleanTeamReminderMarks, cleanTeamReminderPreferences, validTeamReminderKey, type TeamReminderPreferences,
-  type TeamReminderScope, type TeamReminderState } from '../shared/team-reminder-rules';
+  cleanKnownTeamEvents, cleanTeamReminderMarks, cleanTeamReminderPreferences, hearEvent, teamEventChanges,
+  validTeamReminderKey, type KnownTeamEvent, type TeamEventChange, type TeamReminderPreferences, type TeamReminderScope,
+  type TeamReminderState } from '../shared/team-reminder-rules';
 
 const PREFERENCES_KEY = 'branchloom:team-calendar-reminder-preferences:v1';
 const STATE_PREFIX = 'branchloom:team-calendar-reminders:v1:';
 
-export { DEFAULT_TEAM_REMINDER_PREFERENCES, dueTeamReminders, inTeamReminderQuietHours } from '../shared/team-reminder-rules';
+export { DEFAULT_TEAM_REMINDER_PREFERENCES, dueTeamReminders, inTeamReminderQuietHours, validTeamReminderKey } from '../shared/team-reminder-rules';
 export type { DueTeamReminder, TeamReminderLeadMinutes, TeamReminderPreferences, TeamReminderScope,
   TeamReminderState } from '../shared/team-reminder-rules';
 export type TeamReminderAccount = Pick<TeamReminderScope, 'workspaceId' | 'memberId'>;
@@ -31,7 +33,7 @@ export function saveTeamReminderPreferences(storage: Pick<Storage, 'setItem'> | 
 function cleanState(value: unknown, now: Date): TeamReminderState {
   const saved = value && typeof value === 'object' ? value as Record<string, unknown> : {};
   return { activatedAt: canonicalInstant(saved.activatedAt) && new Date(saved.activatedAt) <= now
-    ? saved.activatedAt : now.toISOString(), ...cleanTeamReminderMarks(saved) };
+    ? saved.activatedAt : now.toISOString(), ...cleanTeamReminderMarks(saved), known: cleanKnownTeamEvents(saved.known) };
 }
 
 /** A first authorized read establishes a baseline so old meetings do not create new badges. */
@@ -47,16 +49,17 @@ export function loadTeamReminderState(storage: Pick<Storage, 'getItem' | 'setIte
 
 /** Finished and postponed reminders of every team on this device. They contain IDs and times only. */
 export function allTeamReminderMarks(storage: Pick<Storage, 'getItem' | 'key' | 'length'> | null):
-  Pick<TeamReminderState, 'dismissed' | 'snoozed'> {
-  const marks: Pick<TeamReminderState, 'dismissed' | 'snoozed'> = { dismissed: [], snoozed: {} };
+  Pick<TeamReminderState, 'dismissed' | 'snoozed' | 'heard'> {
+  const marks: Pick<TeamReminderState, 'dismissed' | 'snoozed' | 'heard'> = { dismissed: [], snoozed: {}, heard: [] };
   for (let index = 0; index < (storage?.length ?? 0); index++) {
     const key = storage!.key(index);
     if (!key?.startsWith(STATE_PREFIX)) continue;
     let saved: unknown;
     try { saved = JSON.parse(storage!.getItem(key) ?? 'null'); } catch { continue; }
-    const { dismissed, snoozed } = cleanTeamReminderMarks(saved);
+    const { dismissed, snoozed, heard } = cleanTeamReminderMarks(saved);
     marks.dismissed.push(...dismissed);
     Object.assign(marks.snoozed, snoozed);
+    marks.heard.push(...heard);
   }
   return marks;
 }
@@ -76,6 +79,23 @@ export function dismissTeamReminder(storage: Pick<Storage, 'setItem'> | null, sc
     dismissed: [...new Set([...state.dismissed, key])].slice(-MAX_SAVED_REMINDERS), snoozed };
   try { storage?.setItem(storageId, JSON.stringify(next)); } catch { /* Keep in-memory state. */ }
   return next;
+}
+
+/** Moves and cancellations that the person has not heard of in this window. The first read only sets the baseline. */
+export function newTeamEventChanges(storage: Pick<Storage, 'setItem'> | null, scope: TeamReminderScope,
+  state: TeamReminderState, events: TeamCalendarEvent[], now: Date): TeamEventChange[] {
+  const { known, changes } = teamEventChanges(events, scope, state.known, state.heard, now);
+  try { storage?.setItem(storageKey(scope), JSON.stringify({ ...state, known })); } catch { /* The next read compares again. */ }
+  return changes;
+}
+
+/** The person saw this event in the bell or saved it here. Neither the bell nor Windows tells them again. */
+export function hearTeamEvent(storage: Pick<Storage, 'getItem' | 'setItem'> | null, scope: TeamReminderScope,
+  event: KnownTeamEvent): void {
+  try {
+    const state = loadTeamReminderState(storage, scope);
+    storage?.setItem(storageKey(scope), JSON.stringify({ ...state, heard: hearEvent(state.heard, event) }));
+  } catch { /* The notice can appear once more. */ }
 }
 
 export function snoozeTeamReminder(storage: Pick<Storage, 'setItem'> | null, scope: TeamReminderScope,

@@ -26,6 +26,8 @@ In **Mitteilungen anpassen → Teamkalender-Erinnerungen**, each person can turn
 
 A catch-up reminder that became due before quiet hours also stays hidden if Branchloom first resumes during the quiet period. It appears after quiet hours only when the coordinator still returns the confirmed event, the member still participates, and the 24-hour catch-up limit has not expired. This is checked at the actual delivery time, not just at the original scheduled reminder time.
 
+The bell also tells participants once when somebody else moves or cancels an event that this device already knew. It shows the new and the previous time, or says that the event was cancelled. Opening or dismissing the notice settles it, also for the reminders of a closed app. A person's own change on this device, a new title, a later end and a new invitation cause no notice. Two moves between two reads count as one, and a move back to the known time as none. When both the known and the new time are over, there is no notice any more. Quiet hours hold such a notice back like a reminder. For this comparison the device keeps the last time and revision it told the person about, never the title. Switching the reminders off also switches these notices off.
+
 This delivery is in-app and per device; it is not a push message or a server-side scheduler. The bell needs an open window. The next section describes the separate option for a closed app. Separate devices signed in as the same member do not share dismissal state. Events without an explicit participant do not trigger personal reminders, since an empty participant list can also result from revoked members being filtered on read. Project-wide reminder audiences, AI-extracted commitments, preparation summaries and an actual two-device test are still open.
 
 ## Reminders after closing Branchloom
@@ -36,14 +38,15 @@ When it is on, Branchloom registers one task for the signed-in Windows user in t
 
 - **Closed window:** Closing the last window ends Branchloom on Windows. The scheduled check covers this case.
 - **Computer off, asleep or signed out:** Nothing runs. After the next sign-in or wake-up, Windows starts a missed check. A reminder is then caught up once if the event has not ended yet.
-- **Moved event:** The confirmed new time replaces the old one. A person who already got a reminder gets one more for the new time.
-- **Cancelled or deleted event, removed participant, lost access, signed-out team:** The next confirmed answer removes the planned reminder. This is checked again at the moment of delivery.
+- **Moved event:** The next confirmed answer replaces the planned time. The participant gets one notification with the new and the previous time, and a reminder for the new time. If that reminder is already due, the notification about the move takes its place.
+- **Cancelled event:** The participant gets one notification that it was cancelled, and the planned reminder is gone. On Windows it replaces a reminder of the same event that is still in the notification center.
+- **Deleted event, removed participant, lost access, signed-out team:** The next confirmed answer removes the planned reminder without a notification. This is checked again at the moment of delivery.
 - **No connection:** Branchloom tries again for about half a minute. After that, it shows only the last confirmed time, says when that was confirmed and states that the current status could not be checked. It does not show the title.
 - **Quiet hours and lead time:** The same rules as in the bell apply, including clock changes. A reminder that would leave quiet hours after the event has ended is dropped.
-- **Lock screen:** While Windows is locked or its state is unknown, the notification shows only the time.
+- **Lock screen:** While Windows is locked or its state is unknown, the notification shows only the time. A move or cancellation is named, the title is not.
 - **Do Not Disturb:** Windows then puts the reminder in the notification center without showing it on the screen. On Windows 11, the settings read this state (`NotificationMode`) and say so. On Windows 10, or without a clear answer, only the general sentence stays. Branchloom never changes this Windows setting.
 
-Each event time is announced at most once per device. Snoozing in the bell asks for exactly one more reminder; dismissing it there also stops the notification. The choice is saved before the notification is shown, so a crash can lose one reminder but cannot repeat it. If Windows refuses a notification, the next check tries again and the settings name the problem.
+Each event time and each change is announced at most once per device. A change is told only from a confirmed answer, never while the team is offline. Snoozing in the bell asks for exactly one more reminder; dismissing it there also stops the notification. The choice is saved before the notification is shown, so a crash can lose one notification but cannot repeat it. If Windows refuses a notification, the next check tries again and the settings name the problem.
 
 A team that this device hosts is read from its own database during the check, because its coordinator closes together with Branchloom. The check opens this database read-only and starts no agents, terminals or migrations. If a person opens Branchloom during a check, the check ends and the window opens.
 

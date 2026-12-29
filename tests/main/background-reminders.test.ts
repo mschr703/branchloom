@@ -69,7 +69,7 @@ function device() {
 
 async function enabled(patch: Partial<TeamReminderPreferences> = {}) {
   const { world, start } = device();
-  await start().save({ enabled: true, preferences: { ...daytime, ...patch }, language: 'de', dismissed: [], snoozed: {} });
+  await start().save({ enabled: true, preferences: { ...daytime, ...patch }, language: 'de', dismissed: [], snoozed: {}, heard: [] });
   return { world, start, check: () => start().check() };
 }
 
@@ -96,7 +96,7 @@ it('schedules the event lead across restarts without a second toast, and waits f
 });
 
 it('withdraws a manager reminder when the appointment or attendee is removed', async () => {
-  for (const patch of [{ cancelledAt: '2026-12-22T08:30:00.000Z' }, { participantIds: [] }]) {
+  for (const [patch, told] of [[{ cancelledAt: '2026-12-22T08:30:00.000Z' }, ['Abgesagt: Meeting, heute, 11:00 Uhr']], [{ participantIds: [] }, []]] as const) {
     const { world, check } = await enabled();
     world.read = confirmed(meeting({ managerLeadMinutes: 60 }));
     await check();
@@ -104,7 +104,7 @@ it('withdraws a manager reminder when the appointment or attendee is removed', a
     world.read = confirmed(meeting({ managerLeadMinutes: 60, revision: 2, ...patch }));
     await check();
     expect(world.scheduled).toEqual([]);
-    expect(world.toasts).toEqual([]);
+    expect(world.toasts.map((toast) => toast.body)).toEqual(told);
   }
 });
 
@@ -146,7 +146,7 @@ describe('background reminders after Branchloom was closed', () => {
     world.read = confirmed(meeting({ startsAt: '2026-12-22T12:00:00.000Z', endsAt: '2026-12-22T13:00:00.000Z', revision: 2 }));
     world.now = '2026-12-22T09:45:00.000Z';
     await check();
-    expect(world.toasts).toEqual([]);
+    expect(world.toasts.splice(0).map((toast) => toast.body)).toEqual(['Verschoben: Meeting, heute, 13:00 Uhr statt 11:00 Uhr']);
     expect(world.scheduled).toEqual(['2026-12-22T11:45:00.000Z']);
     world.now = '2026-12-22T11:45:00.000Z';
     await check();
@@ -162,19 +162,21 @@ describe('background reminders after Branchloom was closed', () => {
     world.read = confirmed(meeting({ startsAt: '2026-12-22T14:00:00.000Z', endsAt: '2026-12-22T15:00:00.000Z', revision: 2 }));
     world.now = '2026-12-22T13:45:00.000Z';
     await check();
-    // Windows replaces an older notification that has the same identity.
+    // Windows replaces an older notification that has the same identity. The move names the time that is due, so it is the reminder as well.
     expect(world.toasts.map((toast) => [toast.id, toast.body])).toEqual([
-      [eventId, 'Meeting um 11:00 Uhr'], [eventId, 'Meeting um 15:00 Uhr']]);
+      [eventId, 'Meeting um 11:00 Uhr'], [eventId, 'Verschoben: Meeting, heute, 15:00 Uhr statt 11:00 Uhr']]);
+    await check();
+    expect(world.toasts).toHaveLength(2);
   });
 
   it.each([
-    ['cancelled', confirmed(meeting({ cancelledAt: '2026-12-22T09:00:00.000Z' }))],
+    ['cancelled', confirmed(meeting({ revision: 2, cancelledAt: '2026-12-22T09:00:00.000Z' })), ['Abgesagt: Meeting, heute, 11:00 Uhr']],
     ['without this person', confirmed(meeting({ participantIds: [] }))],
     ['deleted', confirmed()],
     ['in a project without access', { state: 'confirmed', projects: [{ projectId, events: 'denied' }] } as ReminderRead],
     ['in a removed project', { state: 'confirmed', projects: [] } as ReminderRead],
     ['in a team without access', { state: 'denied' } as ReminderRead],
-  ])('suppresses a reminder for an event that is now %s, even when the team is offline later', async (_label, read) => {
+  ])('suppresses a reminder for an event that is now %s, even when the team is offline later', async (_label, read, told = []) => {
     const { world, check } = await enabled();
     world.read = confirmed(meeting());
     await check();
@@ -185,7 +187,7 @@ describe('background reminders after Branchloom was closed', () => {
     world.read = { state: 'offline' };
     world.now = '2026-12-22T09:45:00.000Z';
     await check();
-    expect(world.toasts).toEqual([]);
+    expect(world.toasts.map((toast) => toast.body)).toEqual(told);
   });
 
   it('drops reminders when the saved team or its account is no longer on this device', async () => {
@@ -223,10 +225,10 @@ describe('background reminders after Branchloom was closed', () => {
     world.read = confirmed(meeting());
     await check();
     world.reads = 0;
-    world.read = (reads) => reads < 2 ? { state: 'offline' } : confirmed(meeting({ cancelledAt: '2026-12-22T09:30:00.000Z' }));
+    world.read = (reads) => reads < 2 ? { state: 'offline' } : confirmed(meeting({ revision: 2, cancelledAt: '2026-12-22T09:30:00.000Z' }));
     world.now = '2026-12-22T09:45:00.000Z';
     await check();
-    expect(world.toasts).toEqual([]);
+    expect(world.toasts.map((toast) => toast.body)).toEqual(['Abgesagt: Meeting, heute, 11:00 Uhr']);
     expect(world.waits).toBe(1);
   });
 
@@ -482,5 +484,194 @@ describe('background reminders after Branchloom was closed', () => {
     world.read = confirmed(meeting(), meeting({ id: '77777777-7777-4777-8777-777777777777' }));
     await check();
     expect(await start().target('type=click&tag=4711')).toBeNull();
+  });
+});
+
+describe('moved and cancelled events', () => {
+  const at = (start: string, end: string) => ({ startsAt: `2026-12-22T${start}:00.000Z`, endsAt: `2026-12-22T${end}:00.000Z` });
+  const later = at('14:00', '15:00'), cancelledAt = '2026-12-22T08:30:00.000Z';
+  /** A person who knows the meeting at 11:00 local time. */
+  async function invited(patch: Partial<TeamReminderPreferences> = {}) {
+    const all = await enabled(patch);
+    all.world.read = confirmed(meeting());
+    await all.check();
+    expect(all.world.toasts).toEqual([]);
+    return { ...all, bodies: () => all.world.toasts.map((toast) => toast.body),
+      /** What the team answers from now on. */
+      now: async (...events: TeamCalendarEvent[]) => { all.world.read = confirmed(...events); await all.check(); } };
+  }
+
+  it('tells a participant once about a move and reminds once for the new time', async () => {
+    const { world, check, now } = await invited();
+    await now(meeting({ ...later, revision: 2 }));
+    await check();
+    expect(world.toasts).toEqual([{ id: eventId, title: 'Synthetic planning', body: 'Verschoben: Meeting, heute, 15:00 Uhr statt 11:00 Uhr' }]);
+    expect(world.scheduled).toEqual(['2026-12-22T13:45:00.000Z']);
+    // The old time passes without a word.
+    world.now = '2026-12-22T09:50:00.000Z';
+    await check();
+    expect(world.toasts).toHaveLength(1);
+    world.now = '2026-12-22T13:45:00.000Z';
+    await check(); await check();
+    expect(world.toasts.slice(1)).toEqual([{ id: eventId, title: 'Synthetic planning', body: 'Meeting um 15:00 Uhr' }]);
+  });
+
+  it('puts a cancellation once in the place of the reminder that Windows still shows', async () => {
+    const { world, check, now, bodies } = await invited();
+    world.now = '2026-12-22T09:45:00.000Z';
+    await check();
+    await now(meeting({ revision: 2, cancelledAt: '2026-12-22T09:50:00.000Z' }));
+    await check();
+    expect(bodies()).toEqual(['Meeting um 11:00 Uhr', 'Abgesagt: Meeting, heute, 11:00 Uhr']);
+    expect(new Set(world.toasts.map((toast) => toast.id))).toEqual(new Set([eventId]));
+    expect(world.scheduled).toEqual([]);
+  });
+
+  it('says nothing about what this person never knew or what changes nothing for them', async () => {
+    const { world, now } = await invited();
+    const other = '77777777-7777-4777-8777-777777777777';
+    // A new invitation, one that was cancelled before anybody here saw it, another title, a later end, a meeting without this person.
+    await now(meeting({ title: 'Synthetic retitled', endsAt: '2026-12-22T12:00:00.000Z', revision: 2 }), meeting({ id: other, ...later }),
+      meeting({ id: '88888888-8888-4888-8888-888888888888', ...later, revision: 2, cancelledAt }));
+    await now(meeting({ participantIds: [], ...later, revision: 3 }), meeting({ id: other, ...later }));
+    expect(world.toasts).toEqual([]);
+    expect(world.scheduled).toEqual(['2026-12-22T13:45:00.000Z']);
+  });
+
+  it('counts two moves as one, a move back as none and tells about every change that somebody could have heard', async () => {
+    const { world, now, bodies } = await invited();
+    world.read = { state: 'offline' };
+    await now(meeting({ ...at('16:00', '17:00'), revision: 3 }));
+    expect(bodies()).toEqual(['Verschoben: Meeting, heute, 17:00 Uhr statt 11:00 Uhr']);
+    // Moved away and back between two checks.
+    await now(meeting({ ...at('16:00', '17:00'), revision: 5 }));
+    expect(world.toasts).toHaveLength(1);
+    await now(meeting({ revision: 6 }));
+    await now(meeting({ ...at('16:00', '17:00'), revision: 7 }));
+    expect(bodies().slice(1)).toEqual(['Verschoben: Meeting, heute, 11:00 Uhr statt 17:00 Uhr', 'Verschoben: Meeting, heute, 17:00 Uhr statt 11:00 Uhr']);
+  });
+
+  it('waits for the end of quiet hours and drops what would be over by then', async () => {
+    const { world, check } = await enabled({ quietStart: '22:00', quietEnd: '08:00' });
+    const early = '77777777-7777-4777-8777-777777777777';
+    // 07:00 and 11:00 local time on the next day.
+    const known = [meeting({ id: early, startsAt: '2026-12-23T06:00:00.000Z', endsAt: '2026-12-23T06:30:00.000Z' }),
+      meeting({ startsAt: '2026-12-23T10:00:00.000Z', endsAt: '2026-12-23T11:00:00.000Z' })];
+    world.now = '2026-12-22T20:00:00.000Z';
+    world.read = confirmed(...known);
+    await check();
+    world.read = confirmed(...known.map((event) => ({ ...event, revision: 2, cancelledAt: '2026-12-22T21:30:00.000Z' })));
+    world.now = '2026-12-22T22:00:00.000Z';
+    await check();
+    expect(world.toasts).toEqual([]);
+    world.now = '2026-12-23T07:00:00.000Z';
+    await check(); await check();
+    expect(world.toasts.map((toast) => [toast.id, toast.body])).toEqual([[eventId, 'Abgesagt: Meeting, heute, 11:00 Uhr']]);
+  });
+
+  it('never concludes a change from a missing answer or a missing event', async () => {
+    const { world, check, now, bodies } = await invited();
+    world.read = { state: 'offline' };
+    await check();
+    // A long list can leave an event out.
+    await now();
+    expect(world.toasts).toEqual([]);
+    await now(meeting({ revision: 2, cancelledAt }));
+    expect(bodies()).toEqual(['Abgesagt: Meeting, heute, 11:00 Uhr']);
+  });
+
+  it('does not tell a person about their own change, only about the next one of somebody else', async () => {
+    const { world, start, now, bodies } = await invited();
+    await start().saved(meeting({ ...later, revision: 2 }));
+    // Somebody else only changed the title before the next check.
+    await now(meeting({ ...later, revision: 3, title: 'Synthetic review' }));
+    expect(world.toasts).toEqual([]);
+    expect(world.scheduled).toEqual(['2026-12-22T13:45:00.000Z']);
+    await now(meeting({ ...later, revision: 4, cancelledAt }));
+    expect(bodies()).toEqual(['Abgesagt: Meeting, heute, 15:00 Uhr']);
+  });
+
+  it('stays quiet about a change that the person already saw in the bell', async () => {
+    const { world, start, now } = await invited();
+    await start().save({ preferences: daytime, language: 'de', dismissed: [], snoozed: {}, heard: [meeting({ ...later, revision: 2 })] });
+    await now(meeting({ ...later, revision: 2 }));
+    expect(world.toasts).toEqual([]);
+    // A window that knows less does not bring it back.
+    await start().save({ preferences: daytime, language: 'de', dismissed: [], snoozed: {}, heard: [] });
+    await now(meeting({ ...later, revision: 2 }));
+    expect(world.toasts).toEqual([]);
+  });
+
+  it('is saved before it is shown, and comes again only if Windows refused it', async () => {
+    const { world, start, check, now, bodies } = await invited();
+    const saved = () => (JSON.parse(readFileSync(world.file, 'utf8')) as { scopes: Array<{ known: Array<{ startsAt: string }> }> }).scopes[0]!.known.map(({ startsAt }) => startsAt);
+    const during: string[][] = [], push = world.toasts.push.bind(world.toasts);
+    world.toasts.push = (toast) => { during.push(saved()); return push(toast); };
+    world.delivery = 'failed';
+    await now(meeting({ ...later, revision: 2 }));
+    expect(during).toEqual([[later.startsAt]]);
+    expect(saved()).toEqual(['2026-12-22T10:00:00.000Z']);
+    expect((await start().status()).problem).toBe('notification');
+    world.delivery = 'shown';
+    await check(); await check();
+    expect(bodies()).toHaveLength(2);
+    expect((await start().status()).problem).toBeNull();
+    expect(readFileSync(world.file, 'utf8')).not.toContain('Synthetic');
+  });
+
+  it('names no title while Windows is locked', async () => {
+    const { world, now } = await invited();
+    world.locked = true;
+    await now(meeting({ revision: 2, startsAt: '2026-12-23T10:00:00.000Z', endsAt: '2026-12-23T11:00:00.000Z' }));
+    expect(world.toasts).toEqual([{ id: eventId, title: 'Verschoben: Teamtermin, 23. Dez., 11:00 Uhr statt heute, 11:00 Uhr', body: 'Einzelheiten stehen in Branchloom.' }]);
+  });
+
+  it('notices a change that happened while an older version was installed', async () => {
+    const { world, now, bodies } = await invited();
+    const file = JSON.parse(readFileSync(world.file, 'utf8')) as { heard?: unknown; scopes: Array<{ known?: unknown }> };
+    delete file.heard;
+    for (const scope of file.scopes) delete scope.known;
+    writeFileSync(world.file, JSON.stringify(file));
+    await now(meeting({ ...later, revision: 2 }));
+    expect(bodies()).toEqual(['Verschoben: Meeting, heute, 15:00 Uhr statt 11:00 Uhr']);
+  });
+
+  it('spreads many changes over several checks without holding back a reminder', async () => {
+    const { world, check } = await enabled();
+    const id = (index: number) => `77777777-7777-4777-8777-77777777777${index}`;
+    const many = Array.from({ length: 7 }, (_, index) => meeting({ id: id(index), ...later }));
+    world.read = confirmed(meeting(), ...many);
+    await check();
+    world.read = confirmed(meeting(), ...many.map((event) => ({ ...event, revision: 2, cancelledAt })));
+    world.now = '2026-12-22T09:45:00.000Z';
+    await check();
+    expect(world.toasts.filter((toast) => toast.body.startsWith('Abgesagt'))).toHaveLength(5);
+    expect(world.toasts.at(-1)).toMatchObject({ id: eventId, body: 'Meeting um 11:00 Uhr' });
+    await check(); await check();
+    expect(new Set(world.toasts.map((toast) => toast.id)).size).toBe(8);
+    expect(world.toasts).toHaveLength(8);
+  });
+
+  it('starts with the change that somebody can be wrong about first, whatever project it belongs to', async () => {
+    const { world, check } = await enabled();
+    const other = '66666666-6666-4666-8666-666666666666', review = '77777777-7777-4777-8777-777777777777', call = '88888888-8888-4888-8888-888888888888';
+    const read = (here: TeamCalendarEvent[], there: TeamCalendarEvent) => ({ state: 'confirmed' as const,
+      projects: [{ projectId, events: here }, { projectId: other, events: [{ ...there, projectId: other }] }] });
+    world.read = read([meeting({ id: review, ...at('11:00', '12:00') }), meeting()], meeting({ id: call, ...later }));
+    await check();
+    // The review does not take place at 11:00, the meeting not at 10:00, and the call is as early as 09:30 now.
+    world.read = read([meeting({ id: review, ...at('11:00', '12:00'), revision: 2, cancelledAt }), meeting({ ...later, revision: 2 })],
+      meeting({ id: call, ...at('09:30', '10:00'), revision: 2 }));
+    await check();
+    expect(world.toasts.map((toast) => toast.id)).toEqual([call, eventId, review]);
+  });
+
+  it('starts anew without a word after access was lost', async () => {
+    const { world, check, now } = await invited();
+    world.read = { state: 'denied' };
+    await check();
+    await now(meeting({ ...later, revision: 2 }));
+    expect(world.toasts).toEqual([]);
+    expect(world.scheduled).toEqual(['2026-12-22T13:45:00.000Z']);
   });
 });

@@ -8,6 +8,7 @@ import { notificationCopy } from './notification-language';
 import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarSnapshot } from '../../shared/team-calendar';
 import { calendarMonthDays, localDateKey } from '../calendar-model';
 import { teamCardCompletions, teamCardPlans, type TeamCalendarCard } from '../team-calendar-progress';
+import { hearTeamEvent } from '../team-calendar-reminders';
 import type { MeetingProposal } from '../meeting-proposal';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import { memberColor } from '../../shared/team-member-color';
@@ -342,6 +343,8 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
         ...(changeLead && { managerLeadMinutes: lead }),
         ...range,
         agenda: source.agenda, participantIds: source.participantIds, cardId: source.cardId, cancelled });
+      hearTeamEvent(window.localStorage, { workspaceId, projectId, memberId: currentMemberId }, result.event);
+      window.dispatchEvent(new Event('branchloom:calendar-reminders-changed'));
       if (epoch !== editorEpoch.current) return;
       if (result.event.projectId !== projectId || (editing && result.event.id !== editing.id) ||
         Boolean(result.event.cancelledAt) !== cancelled) { clearAccess(); setError({ key: 'eventChanged' }); return; }

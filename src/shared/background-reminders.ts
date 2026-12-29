@@ -1,4 +1,4 @@
-import type { TeamReminderPreferences } from './team-reminder-rules';
+import type { KnownTeamEvent, TeamReminderPreferences } from './team-reminder-rules';
 
 /** Every language Branchloom offers. The renderer list stays the source for labels. */
 export type ReminderLanguage = 'de' | 'en' | 'fr' | 'zh-CN' | 'ru';
@@ -25,6 +25,7 @@ export interface BackgroundReminderChoices {
   language: ReminderLanguage;
   dismissed: string[];
   snoozed: Record<string, string>;
+  heard: KnownTeamEvent[];
 }
 
 export interface TeamReminderTarget {

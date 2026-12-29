@@ -27,8 +27,8 @@ import { loadTeamRunNotices, teamRunNoticeFingerprint, teamRunNoticeScopeKey,
   type TeamRunNotice } from '../team-run-notices';
 import { dismissTeamCardDueNotice, dueAssignedTeamCards, loadTeamCardDueNotices,
   type TeamCardDueNotice } from '../team-card-due-notices';
-import { clearTeamReminderState, dismissTeamReminder, dueTeamReminders, loadTeamReminderState,
-  readTeamReminderPreferences, saveTeamReminderPreferences, snoozeTeamReminder,
+import { clearTeamReminderState, dismissTeamReminder, dueTeamReminders, hearTeamEvent, loadTeamReminderState,
+  readTeamReminderPreferences, saveTeamReminderPreferences, snoozeTeamReminder, validTeamReminderKey,
   type TeamReminderAccount, type TeamReminderPreferences } from '../team-calendar-reminders';
 import { readNotificationPreferences, saveNotificationPreferences, setAgentMuted, showInboxNotification } from '../notification-preferences';
 import { useBackgroundReminders, useClickedReminder } from '../background-reminders';
@@ -345,9 +345,12 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
           const currentTime = Date.now();
           const storage = availableStorage();
           setCalendarNotices(page.items.flatMap((item) => {
-            if (!dueTeamReminders([item.event], item.scope, reminderPreferences,
-              loadTeamReminderState(storage, item.scope), new Date(currentTime)).length) return [];
-            return [item.review && !currentReview(item.review, currentTime) ? { ...item, review: undefined } : item];
+            const state = loadTeamReminderState(storage, item.scope);
+            // Somebody can have finished it while this answer was on its way.
+            const change = state.heard.some(({ id, revision }) => id === item.event.id && revision >= item.event.revision)
+              ? undefined : item.change;
+            if (!change && !dueTeamReminders([item.event], item.scope, reminderPreferences, state, new Date(currentTime)).length) return [];
+            return [{ ...item, change, review: item.review && currentReview(item.review, currentTime) ? item.review : undefined }];
           }));
           setCalendarLimited(page.limited);
         }
@@ -550,6 +553,7 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
   // The inbox below already lists some of the same work. One event appears once.
   const newEvents = (eventNotices.status?.recent ?? []).filter((item) => !shownPage?.items.some((other) => other.id === item.open.id) &&
     !seen.includes(notificationFingerprint(eventNoticeItem(item))));
+  const calendarDue = calendarNotices.filter((item) => validTeamReminderKey(item.key)).length;
   const badge = unseen + newEvents.length + unreadRuns.length + calendarNotices.length + dueCards.length + updateCount;
   const label = t.notifications;
   function changePreference(key: NotificationPreference, value: boolean) {
@@ -577,6 +581,7 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
     const until = Date.now() + 10 * 60_000;
     if (action === 'dismiss') dismissTeamReminder(storage, item.scope, state, item.key);
     else snoozeTeamReminder(storage, item.scope, state, item.key, new Date(until));
+    if (item.change) hearTeamEvent(storage, item.scope, item.event);
     window.dispatchEvent(new Event('branchloom:calendar-reminders-changed'));
     setCalendarNotices((current) => current.filter((entry) =>
       !(entry.scope.workspaceId === item.scope.workspaceId &&
@@ -654,11 +659,15 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
       {reminderPreferences.enabled && activeProjectId && onOpenTeamCalendar &&
         (calendarNotices.length > 0 || calendarError || calendarLimited) ? <>
         <div className="notification-list-heading"><strong>{t.calendar}</strong>
-          {calendarNotices.length ? <span>{calendarNotices.length} {t.dueCount}</span> : null}</div>
+          {calendarDue ? <span>{calendarDue} {t.dueCount}</span> : null}</div>
         {calendarError ? <p className="notification-error" role="status">{t[calendarError]}</p> : null}
         {calendarNotices.slice(0, 5).map((item) => <div key={`${item.scope.workspaceId}:${item.key}`}
           className="notification-item notification-reminder">
-          <button type="button" className="notification-reminder-open" disabled={calendarOpening === item.key}
+          {item.change && item.event.cancelledAt ? <div className="notification-reminder-told">
+            <span className="notification-item-meta"><span>{item.event.kind === 'review' ? t.review : t.meeting} · {noticeTime(item.change.was, language)}</span>
+              <span className="notification-new">{t.eventCancelled}</span></span>
+            <strong>{item.event.title}</strong>
+          </div> : <button type="button" className="notification-reminder-open" disabled={calendarOpening === item.key}
             onClick={() => {
               if (item.review) { void openReview(item.review, 'calendar'); return; }
               const epoch = reminderEpoch.current;
@@ -685,6 +694,7 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
                   return;
                 }
                 setOpen(false);
+                if (item.change) clearReminder(item, 'dismiss');
                 onOpenTeamCalendar({ workspaceId: item.scope.workspaceId, projectId: item.scope.projectId,
                   eventId: item.event.id, startsAt: item.event.startsAt });
               }).catch((reason: unknown) => {
@@ -697,16 +707,16 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
               }).finally(() => { if (epoch === reminderEpoch.current) setCalendarOpening(''); });
             }}>
             <span className="notification-item-meta"><span>{item.event.kind === 'review' ? t.review : t.meeting} · {noticeTime(item.event.startsAt, language)}</span>
-              <span className="notification-new">{item.review ? reviews('ended') : item.late ? t.missed : t.due}</span></span>
+              <span className="notification-new">{item.change ? t.eventMoved : item.review ? reviews('ended') : item.late ? t.missed : t.due}</span></span>
             <strong>{item.event.title}</strong>
-            <span className="notification-item-detail">{item.review ?
+            <span className="notification-item-detail">{item.change ? `${t.eventBefore} ${noticeTime(item.change.was, language)}` : item.review ?
               <>{reviews('subject')} · <bdi>{item.review.cardTitle}</bdi></> : t.openEvent}</span>
             <ArrowRight size={14} aria-hidden="true" />
-          </button>
+          </button>}
           <div className="notification-reminder-actions">
             {item.review && onOpenTeamDiscussion && <button type="button" disabled={calendarOpening === item.key}
               onClick={() => void openReview(item.review!, 'discussion')}>{reviews('discussion')}</button>}
-            <button type="button" onClick={() => clearReminder(item, 'snooze')}>{t.snooze}</button>
+            {validTeamReminderKey(item.key) && <button type="button" onClick={() => clearReminder(item, 'snooze')}>{t.snooze}</button>}
             <button type="button" onClick={() => clearReminder(item, 'dismiss')}>{t.dismissReminder}</button></div>
         </div>)}
         {calendarNotices.length > 5 || calendarLimited ? <p className="notification-more">{calendarLimited

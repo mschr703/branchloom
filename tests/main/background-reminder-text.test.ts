@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { reminderText, type ReminderFacts } from '../../src/main/background-reminder-text';
+import { changeText, reminderText, type ReminderFacts } from '../../src/main/background-reminder-text';
+import type { TeamCalendarEvent } from '../../src/shared/team-calendar';
 
 const zone = process.env.TZ;
 beforeEach(() => { process.env.TZ = 'Europe/Berlin'; });
@@ -30,4 +31,33 @@ it('never says that an unverified event is taking place', () => {
   const text = reminderText('de', { ...facts, confirmed: undefined, now: new Date('2026-12-22T10:20:00.000Z') });
   expect(text.title).toBe('Teamtermin um 11:00 Uhr');
   expect(text.body).toContain('ließ sich nicht prüfen');
+});
+
+const event = { kind: 'review', title: 'Synthetic review', startsAt: '2026-12-22T13:00:00.000Z', cancelledAt: null } as TeamCalendarEvent;
+const change = { event, was: facts.startsAt, now: facts.now, locked: false };
+
+it.each(['de', 'en', 'fr', 'zh-CN', 'ru'] as const)('names the old and the new time in %s, and no title on a locked screen', (language) => {
+  const cancelled = { ...change, event: { ...event, cancelledAt: '2026-12-22T09:00:00.000Z' } };
+  const [moved, gone] = [changeText(language, change), changeText(language, cancelled)];
+  expect([moved.title, gone.title]).toEqual(['Synthetic review', 'Synthetic review']);
+  expect(moved.body).toMatch(language === 'en' ? /02:00 PM.*11:00 AM/ : /14:00.*11:00/);
+  expect(gone.body).toMatch(/11:00/);
+  expect(gone.body).not.toBe(moved.body);
+  expect([moved.body, gone.body].join()).not.toMatch(/undefined|null|\$/);
+  for (const [open, hidden] of [[moved, changeText(language, { ...change, locked: true })], [gone, changeText(language, { ...cancelled, locked: true })]] as const) {
+    expect(JSON.stringify(hidden)).not.toContain('Synthetic');
+    expect(hidden.title).not.toBe(open.body);
+    expect(hidden.title).toMatch(/11:00/);
+    expect(hidden.body).toBe(reminderText(language, { ...facts, locked: true }).body);
+  }
+});
+
+it('uses the clock of the person and names a date only when it is not today or not the same', () => {
+  const tomorrow = { ...event, startsAt: '2026-12-23T04:00:00.000Z' };
+  expect(changeText('de', { ...change, event: tomorrow }).body).toBe('Verschoben: Review, 23. Dez., 05:00 Uhr statt heute, 11:00 Uhr');
+  expect(changeText('de', { ...change, event: { ...tomorrow, startsAt: '2026-12-23T09:00:00.000Z' }, was: '2026-12-23T08:00:00.000Z' }).body)
+    .toBe('Verschoben: Review, 23. Dez., 10:00 Uhr statt 09:00 Uhr');
+  process.env.TZ = 'America/New_York';
+  // The same instants are still the evening before in New York.
+  expect(changeText('de', { ...change, event: tomorrow }).body).toBe('Verschoben: Review, heute, 23:00 Uhr statt 05:00 Uhr');
 });

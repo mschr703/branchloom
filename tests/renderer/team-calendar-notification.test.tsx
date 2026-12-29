@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationCenter } from '../../src/renderer/components/NotificationCenter';
 import { saveTeamReminderPreferences, DEFAULT_TEAM_REMINDER_PREFERENCES } from '../../src/renderer/team-calendar-reminders';
 import type { TeamCalendarEvent } from '../../src/shared/team-calendar';
@@ -166,5 +166,79 @@ describe('team calendar in-app reminders', () => {
       else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
       host.remove();
     }
+  });
+});
+
+describe('moved and cancelled events in the bell', () => {
+  const flags = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }, before = flags.IS_REACT_ACT_ENVIRONMENT;
+  let host: HTMLElement, root: ReturnType<typeof createRoot>, events: TeamCalendarEvent[], open: ReturnType<typeof vi.fn>;
+  const changed = () => act(async () => { window.dispatchEvent(new Event('branchloom:calendar-changed')); });
+  const press = (label: string) => act(async () => { [...host.querySelectorAll('button')].find((button) => button.textContent === label)!.click(); });
+  const entries = () => [...host.querySelectorAll('.notification-reminder')];
+  const count = () => host.querySelector('.notification-count')?.textContent;
+  /** An event in five hours that this window has already seen, and the bell is open. */
+  beforeEach(async () => {
+    flags.IS_REACT_ACT_ENVIRONMENT = true;
+    saveTeamReminderPreferences(window.localStorage, { ...DEFAULT_TEAM_REMINDER_PREFERENCES, quietStart: '00:00', quietEnd: '00:00' });
+    const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+    events = [{ ...event(), startsAt: at(5), endsAt: at(6) }];
+    open = vi.fn();
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      teamConnections: vi.fn().mockResolvedValue([{ workspaceId, memberId }]),
+      teamWorkspace: vi.fn().mockResolvedValue({ member: { id: memberId }, projects: [{ id: projectId, name: 'Synthetic project' }] }),
+      teamCalendarEvents: vi.fn(async () => ({ projectId, observedAt: at(0), events, truncated: false })),
+      globalInboxItems: vi.fn().mockResolvedValue({ items: [], hasMore: false, limitReached: false }),
+      releaseUpdateState: vi.fn().mockResolvedValue({ phase: 'current', currentVersion: '0.1.19', availableVersion: null, percent: null, message: null }),
+      onReleaseUpdateState: vi.fn().mockReturnValue(() => undefined),
+    } });
+    host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    await act(async () => { root.render(<NotificationCenter activeProjectId={projectId} reminderAccount={{ workspaceId, memberId }}
+      onOpenItem={() => undefined} onOpenInbox={() => undefined} onOpenTeamCalendar={open} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
+    expect(entries()).toHaveLength(0);
+  });
+  afterEach(async () => { await act(async () => { root.unmount(); }); flags.IS_REACT_ACT_ENVIRONMENT = before; });
+
+  it('names both times and opens the new one, and is settled by that', async () => {
+    const [first] = events, startsAt = new Date(Date.parse(first!.startsAt) + 3_600_000).toISOString();
+    events = [{ ...first!, startsAt, endsAt: new Date(Date.parse(startsAt) + 3_600_000).toISOString(), revision: 2 }];
+    await changed();
+    const clock = (at: string) => new Date(at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    expect(count()).toBe('1');
+    expect(entries()[0]!.querySelector('.notification-new')!.textContent).toBe('Verschoben');
+    expect(entries()[0]!.querySelector('.notification-item-meta')!.textContent).toContain(clock(startsAt));
+    expect(entries()[0]!.querySelector('.notification-item-detail')!.textContent).toMatch(new RegExp(`^Vorher: .*${clock(first!.startsAt)}`));
+    // Nothing is due, and a change is nothing for later.
+    expect(entries()[0]!.textContent).not.toContain('Später');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.notification-reminder-open')!.click(); });
+    expect(open).toHaveBeenCalledWith({ workspaceId, projectId, eventId: first!.id, startsAt });
+    expect(count()).toBeUndefined();
+    await changed();
+    expect(count()).toBeUndefined();
+  });
+
+  it('can postpone the reminder for a new time that is already due', async () => {
+    const soon = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+    events = [{ ...events[0]!, startsAt: soon(5), endsAt: soon(35), revision: 2 }];
+    await changed();
+    expect(entries()).toHaveLength(1);
+    expect(entries()[0]!.querySelector('.notification-new')!.textContent).toBe('Verschoben');
+    expect(host.querySelector('.notification-list-heading')!.textContent).toContain('1 fällig');
+    await press('Später (10 Min.)');
+    await changed();
+    expect(entries()).toHaveLength(0);
+  });
+
+  it('shows a cancellation without a way to open it until the person settles it', async () => {
+    events = [{ ...events[0]!, revision: 2, cancelledAt: new Date().toISOString() }];
+    await changed();
+    expect(entries()[0]!.textContent).toContain('Abgesagt');
+    expect(entries()[0]!.textContent).toContain('Synthetic team review');
+    expect(host.querySelector('.notification-reminder-open')).toBeNull();
+    await press('Hinweis erledigen');
+    expect(entries()).toHaveLength(0);
+    await changed();
+    expect(entries()).toHaveLength(0);
   });
 });

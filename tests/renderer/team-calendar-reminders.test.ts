@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { TeamCalendarEvent } from '../../src/shared/team-calendar';
 import { managerReminderIds } from '../../src/renderer/team-manager-calendar';
 import { DEFAULT_TEAM_REMINDER_PREFERENCES, allTeamReminderMarks, clearTeamReminderState, dismissTeamReminder,
-  dueTeamReminders, loadTeamReminderState, readTeamReminderPreferences, saveTeamReminderPreferences,
+  dueTeamReminders, hearTeamEvent, loadTeamReminderState, readTeamReminderPreferences, saveTeamReminderPreferences,
   snoozeTeamReminder, type TeamReminderScope } from '../../src/renderer/team-calendar-reminders';
 
 const scope: TeamReminderScope = { workspaceId: '11111111-1111-4111-8111-111111111111',
@@ -192,12 +192,14 @@ describe('team calendar reminder state', () => {
     dismissTeamReminder(window.localStorage, scope, loadTeamReminderState(window.localStorage, scope), first);
     window.localStorage.setItem('branchloom:team-calendar-reminders:v1:damaged', '{');
     snoozeTeamReminder(window.localStorage, other, loadTeamReminderState(window.localStorage, other), second, at('2026-12-05T10:30:00.000Z'));
+    hearTeamEvent(window.localStorage, other, meeting({ revision: 2 }));
+    const { id, startsAt, endsAt } = meeting();
     for (const order of [0, 1]) {
       const keys = Array.from({ length: window.localStorage.length }, (_, index) => window.localStorage.key(index)!);
       if (order) keys.reverse();
       expect(allTeamReminderMarks({ length: keys.length, key: (index) => keys[index] ?? null,
-        getItem: (key) => window.localStorage.getItem(key) })).toEqual({ dismissed: [first], snoozed: { [second]: '2026-12-05T10:30:00.000Z' } });
+        getItem: (key) => window.localStorage.getItem(key) })).toEqual({ dismissed: [first], snoozed: { [second]: '2026-12-05T10:30:00.000Z' }, heard: [{ id, startsAt, endsAt, revision: 2 }] });
     }
-    expect(allTeamReminderMarks(null)).toEqual({ dismissed: [], snoozed: {} });
+    expect(allTeamReminderMarks(null)).toEqual({ dismissed: [], snoozed: {}, heard: [] });
   });
 });

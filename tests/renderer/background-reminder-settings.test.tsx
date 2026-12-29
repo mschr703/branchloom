@@ -131,13 +131,13 @@ describe('reminders after closing Branchloom', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     current = { ...off, enabled: true, scheduled: true };
     await render();
-    const key = `${eventId}@${startsAt}`;
+    const key = `${eventId}@${startsAt}`, heard = [{ id: eventId, startsAt, endsAt: '2026-12-22T11:00:00.000Z', revision: 2 }];
     window.localStorage.setItem(`branchloom:team-calendar-reminders:v1:${workspaceId}:${projectId}:${memberId}`,
-      JSON.stringify({ activatedAt: '2026-12-22T08:00:00.000Z', dismissed: [key], snoozed: {} }));
+      JSON.stringify({ activatedAt: '2026-12-22T08:00:00.000Z', dismissed: [key], snoozed: {}, heard }));
     window.localStorage.setItem(`branchloom:team-calendar-reminders:v1:${workspaceId}:${eventId}:${memberId}`,
       JSON.stringify({ activatedAt: '2026-12-22T08:00:00.000Z', dismissed: [], snoozed: { [key]: '2026-12-22T09:55:00.000Z' } }));
     await act(async () => { window.dispatchEvent(new Event('branchloom:calendar-reminders-changed')); vi.advanceTimersByTime(1_000); });
-    expect(saved.at(-1)).toMatchObject({ dismissed: [key], snoozed: { [key]: '2026-12-22T09:55:00.000Z' } });
+    expect(saved.at(-1)).toMatchObject({ dismissed: [key], snoozed: { [key]: '2026-12-22T09:55:00.000Z' }, heard });
     expect(saved.at(-1)).not.toHaveProperty('enabled');
   });
 

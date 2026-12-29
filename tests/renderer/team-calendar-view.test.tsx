@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TeamCalendarView, localTimeInstants } from '../../src/renderer/components/TeamCalendarView';
 import { ProjectCalendarView } from '../../src/renderer/components/ProjectCalendarView';
+import { loadTeamReminderState, newTeamEventChanges } from '../../src/renderer/team-calendar-reminders';
 import type { TeamCalendarEvent, TeamCalendarSnapshot } from '../../src/shared/team-calendar';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
@@ -30,6 +31,7 @@ afterEach(async () => {
   await act(async () => { root?.unmount(); });
   mount?.remove(); mount = null; root = null;
   Reflect.deleteProperty(window, 'studio');
+  window.localStorage.clear();
   if (originalTimeZone === undefined) delete process.env.TZ;
   else process.env.TZ = originalTimeZone;
 });
@@ -132,6 +134,29 @@ it('offers one manager reminder to the selected invitees and submits its exact l
     eventId: selected.id, managerLeadMinutes: 0, participantIds: [calendarProps.currentMemberId],
     startsAt: selected.startsAt, endsAt: selected.endsAt, timeZone: 'Europe/Berlin',
   }));
+});
+
+it.each(['moved', 'cancelled'] as const)('has no news in the bell for the person who %s an event here', async (how) => {
+  const hours = (count: number) => new Date(Date.now() + count * 3_600_000).toISOString();
+  const memberId = event.createdBy, invited = { ...event, participantIds: [memberId], startsAt: hours(24), endsAt: hours(25) };
+  const changed = { ...invited, revision: 2, ...(how === 'moved' ? { startsAt: hours(26), endsAt: hours(27) } : { cancelledAt: hours(0) }) };
+  const scope = { workspaceId, projectId, memberId }, storage = window.localStorage, told = vi.fn();
+  const news = (events: TeamCalendarEvent[]) => newTeamEventChanges(storage, scope, loadTeamReminderState(storage, scope), events, new Date());
+  window.addEventListener('branchloom:calendar-reminders-changed', told, { once: true });
+  const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [invited] });
+  saveTeamCalendarEvent.mockResolvedValue({ event: changed, repeated: false });
+  expect(news([invited])).toEqual([]);
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps} currentMemberId={memberId}
+    canManage members={[]} cards={[]} onOpenCard={() => undefined}
+    focusEvent={{ id: invited.id, startsAt: invited.startsAt, token: 4 }} />); });
+  const press = (text: string) => act(async () => { [...mount!.querySelectorAll('button')].find((item) => item.textContent === text)!.click(); });
+  if (how === 'moved') await press('Änderungen speichern');
+  else { await press('Absagen'); await press('Absage bestätigen'); }
+  expect(saveTeamCalendarEvent).toHaveBeenCalledOnce();
+  expect(told).toHaveBeenCalledOnce();
+  expect(news([changed])).toEqual([]);
+  // What a colleague does after that is news again.
+  expect(news([{ ...invited, revision: 3, startsAt: hours(30), endsAt: hours(31) }])).toHaveLength(1);
 });
 
 it('keeps the existing event workflow for older servers without advertising an unsupported reminder', async () => {

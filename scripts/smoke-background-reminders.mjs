@@ -298,10 +298,12 @@ try {
   await checkAt(kept.startsAt);
   await waitFor(() => reminded(kept), 'reminder for the kept meeting', 60_000);
   await waitFor(() => notifications().includes('Synthetic kept meeting'), 'visible reminder for the kept meeting');
-  expect(!reminded(cancelled) && !notifications().includes('Synthetic cancelled'), 'a cancelled meeting stays silent');
-  expect(!reminded(moved) && !notifications().includes('Synthetic moved'), 'the old time of a moved meeting stays silent');
+  expect(!reminded(cancelled) && notifications().includes('Abgesagt: Meeting'), 'a cancellation instead of a reminder');
+  expect(!reminded(moved) && notifications().includes('Verschoben: Meeting'), 'both times of a moved meeting instead of a reminder at the old one');
   await checkAt(later.startsAt);
   await waitFor(() => reminded(later) && notifications().includes('Synthetic moved meeting'), 'reminder at the new time', 60_000);
+  // Windows shows one notification for each event. A simulation only adds lines.
+  if (!simulate) await waitFor(() => !notifications().includes('Verschoben: Meeting'), 'this reminder replaces what was said about the move');
   expect(state().delivered.length === 2, 'exactly two reminders so far');
 
   await coordinator.close();

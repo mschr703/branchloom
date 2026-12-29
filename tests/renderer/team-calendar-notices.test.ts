@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadTeamCalendarNotices } from '../../src/renderer/team-calendar-notices';
-import { DEFAULT_TEAM_REMINDER_PREFERENCES } from '../../src/renderer/team-calendar-reminders';
+import { DEFAULT_TEAM_REMINDER_PREFERENCES, hearTeamEvent } from '../../src/renderer/team-calendar-reminders';
 import type { TeamCalendarEvent } from '../../src/shared/team-calendar';
 
 const workspaceId = '11111111-1111-4111-8111-111111111111';
@@ -137,5 +137,97 @@ describe('authorized team calendar notices', () => {
     const nextMorning = await loadTeamCalendarNotices(projectId,
       DEFAULT_TEAM_REMINDER_PREFERENCES, window.localStorage, new Date(2026, 11, 6, 8, 0));
     expect(nextMorning.items.map((item) => item.event.id)).toEqual([confirmed.id]);
+  });
+});
+
+describe('moved and cancelled events in the bell', () => {
+  const early = new Date('2026-12-05T09:00:00.000Z');
+  const moved = { ...event, startsAt: '2026-12-05T15:00:00.000Z', endsAt: '2026-12-05T15:30:00.000Z', revision: 2 };
+  const scope = { workspaceId, projectId, memberId };
+  function bell() {
+    const api = installStudio();
+    return { answer: (...events: TeamCalendarEvent[]) => api.teamCalendarEvents.mockResolvedValue({ projectId, events, observedAt: now.toISOString(), truncated: false }),
+      read: async (at = early, preferences = noQuiet) => (await loadTeamCalendarNotices(projectId, preferences, window.localStorage, at)).items };
+  }
+
+  it('keeps a move until the person settles it and tells about the cancellation after that', async () => {
+    const { answer, read } = bell();
+    expect(await read()).toEqual([]);
+    answer(moved);
+    await read();
+    const [notice, ...more] = await read();
+    expect(more).toEqual([]);
+    expect(notice).toMatchObject({ key: `${event.id}#2`, event: { startsAt: moved.startsAt }, change: { was: event.startsAt } });
+    hearTeamEvent(window.localStorage, notice!.scope, notice!.event);
+    expect(await read()).toEqual([]);
+    const cancelledAt = '2026-12-05T08:30:00.000Z';
+    answer({ ...moved, revision: 3, cancelledAt });
+    expect(await read()).toMatchObject([{ event: { cancelledAt }, change: { was: moved.startsAt } }]);
+    expect(JSON.stringify(window.localStorage)).not.toContain('Synthetic');
+    // Nobody needs to hear that something is cancelled which would be over by now.
+    expect(await read(new Date(moved.endsAt))).toEqual([]);
+  });
+
+  it('names an earlier time that has passed as long as the person would still come at the old one', async () => {
+    const { answer, read } = bell();
+    await read();
+    answer({ ...event, startsAt: '2026-12-05T08:00:00.000Z', endsAt: '2026-12-05T08:30:00.000Z', revision: 2 });
+    expect(await read()).toMatchObject([{ key: `${event.id}#2`, late: false, change: { was: event.startsAt } }]);
+    expect(await read(new Date(event.endsAt))).toEqual([]);
+  });
+
+  it('shows one entry when the reminder for the new time is already due', async () => {
+    const { answer, read } = bell();
+    await read();
+    const soon = { ...event, startsAt: '2026-12-05T09:10:00.000Z', endsAt: '2026-12-05T09:40:00.000Z', revision: 2 };
+    answer(soon);
+    expect(await read()).toMatchObject([{ key: `${event.id}@${soon.startsAt}`, change: { was: event.startsAt } }]);
+    hearTeamEvent(window.localStorage, scope, soon);
+    const [reminder] = await read();
+    expect(reminder?.change).toBeUndefined();
+    expect(reminder?.key).toBe(`${event.id}@${soon.startsAt}`);
+  });
+
+  it('puts a due reminder and what somebody can be wrong about first at the top', async () => {
+    const { answer, read } = bell();
+    const at = (digit: string, start: string, patch: Partial<TeamCalendarEvent> = {}) => ({ ...event,
+      id: [8, 4, 4, 4, 12].map((length, part) => (['', '', '4', '8', ''][part] + digit.repeat(12)).slice(0, length)).join('-'),
+      startsAt: '2026-12-05T' + start + ':00.000Z', endsAt: '2026-12-05T' + start.slice(0, 2) + ':59:00.000Z', ...patch });
+    const soon = at('7', '09:10');
+    answer(at('8', '12:00'), at('9', '14:00'), soon);
+    await read();
+    answer(at('8', '16:00', { revision: 2 }), at('9', '10:00', { revision: 2 }), soon);
+    expect((await read()).map((notice) => [notice.event.id[0], notice.change?.was.slice(11, 16)]))
+      .toEqual([['7', undefined], ['9', '14:00'], ['8', '12:00']]);
+  });
+
+  it('says nothing about a new invitation, a new title or a change of the person', async () => {
+    const { answer, read } = bell();
+    await read();
+    answer({ ...event, title: 'Synthetic retitled', revision: 2 }, { ...moved, id: '66666666-6666-4666-8666-666666666666' });
+    expect(await read()).toEqual([]);
+    // Saved in the calendar of this window.
+    hearTeamEvent(window.localStorage, scope, { ...moved, revision: 3 });
+    answer({ ...moved, revision: 3 });
+    expect(await read()).toEqual([]);
+  });
+
+  it('waits for the end of quiet hours', async () => {
+    const { answer, read } = bell();
+    const evening = new Date(2026, 11, 4, 23, 0), morning = new Date(2026, 11, 5, 8, 0);
+    const preferences = { ...DEFAULT_TEAM_REMINDER_PREFERENCES, leadMinutes: 0 as const };
+    await read(new Date(2026, 11, 4, 20, 0), preferences);
+    answer({ ...event, revision: 2, cancelledAt: '2026-12-04T21:00:00.000Z' });
+    expect(await read(evening, preferences)).toEqual([]);
+    expect(await read(morning, preferences)).toHaveLength(1);
+  });
+
+  it('starts anew without a word after access was lost', async () => {
+    const { answer, read } = bell();
+    await read();
+    vi.mocked(window.studio.teamWorkspace).mockResolvedValueOnce({ member: { id: memberId }, projects: [] } as never);
+    answer(moved);
+    expect(await read()).toEqual([]);
+    expect(await read()).toEqual([]);
   });
 });
