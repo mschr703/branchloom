@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { accessSync, constants, readFileSync } from 'node:fs';
 import type { GitUploadProblem, GitUploadTarget, GitUploadView } from '../shared/git-upload';
-import { checkedOutRef, commitOf, git, readSetting, repositoryOf, writeSetting, type Repository } from './git-defaults';
+import { checkedOutRef, commitOf, findRepository, git, readSetting, repositoryOf, writeSetting, type Repository } from './git-defaults';
 import { fetchCheckout, fetchProblem, remoteOf, talk } from './git-fetch';
 import { settingsOf } from './git-settings';
 import { repositoryKey } from './git-worktree';
@@ -191,8 +191,8 @@ export class GitUploads {
 
   /** For a line that stands above every page. Most projects do not upload anything, and nobody waits for Git there. */
   async news(path: string): Promise<GitUploadView | null> {
-    const repository = repositoryOf(path);
-    return this.read(repository.id).on ? this.viewOf(repository) : null;
+    const repository = findRepository(path);
+    return repository && this.read(repository.id).on ? this.viewOf(repository) : null;
   }
 
   /** Whether everybody can read it there without a name. Nothing about the person or the project goes along but its address. */
