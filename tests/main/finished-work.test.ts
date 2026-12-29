@@ -160,6 +160,15 @@ describe('what a card really changed', () => {
     expect(short(work)).toEqual([['extra.css', 'added', 4, 0]]);
   }, 45_000);
 
+  it('does not take the folder of one card for mixed because its start could not be checked in time', async () => {
+    const { path } = ensureCardWorktree(store, cardId);
+    const id = await run(cardId, path, () => { put(path, 'page.css', lines(15)); commit(path); }, 'card-worktree');
+    store.db.prepare('UPDATE session_run_evidence SET git_dirty=NULL WHERE session_id=?').run(id);
+    const work = await read();
+    expect(work).toMatchObject({ scope: 'card-worktree', mixed: false, open: false });
+    expect(short(work)).toEqual([['page.css', 'modified', 5, 0]]);
+  }, 45_000);
+
   it('says when foreign changes cannot be told apart', async () => {
     put(repo, 'page.css', lines(20));
     await run(cardId, repo, () => put(repo, 'mine.css', lines(2)));
