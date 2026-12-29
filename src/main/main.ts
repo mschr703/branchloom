@@ -3226,17 +3226,33 @@ async function runF06VisibleSmoke(smokeWindow: BrowserWindow, smokeStore: Studio
     card.click();
     const panel = await wait(() => document.querySelector('.card-drawer .task-revisions'), 'revision panel');
     panel.querySelector('summary')?.click();
-    await wait(() => panel.querySelector('input') && panel.querySelectorAll('textarea').length === 2, 'revision form');
-    await wait(async () => (await window.studio.taskRevisionHistory({ projectId, cardId })).contentRevision >= 0, 'revision history');
+    // Opening the panel schedules its own history read. Another IPC response
+    // cannot tell us whether the visible editor has accepted that history.
+    await wait(() => {
+      const title = panel.querySelector('form input');
+      const [description, reason] = panel.querySelectorAll('form textarea');
+      return panel.isConnected && panel.open && title?.value === ${JSON.stringify(f06Card.title)}
+        && description?.value === ${JSON.stringify(f06Card.description)} && reason?.value === ''
+        && [title, description, reason].every(field => !field.readOnly && !field.disabled);
+    }, 'editable revision form');
     const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
     const textSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
     const title = panel.querySelector('input');
     const [description, reason] = panel.querySelectorAll('textarea');
     if (!inputSetter || !textSetter || !title || !description || !reason) throw new Error('F06 revision controls missing.');
-    inputSetter.call(title, 'Export CSV only'); title.dispatchEvent(new Event('input', { bubbles: true }));
-    textSetter.call(description, 'Create CSV reports. F06_SCOPE_CHANGED_ONLY'); description.dispatchEvent(new Event('input', { bubbles: true }));
-    textSetter.call(reason, 'PDF export was removed from the request.'); reason.dispatchEvent(new Event('input', { bubbles: true }));
-    const confirm = await wait(() => panel.querySelector('button[type="submit"]:not(:disabled)'), 'confirm revision');
+    const changes = [
+      [title, inputSetter, 'Export CSV only'],
+      [description, textSetter, 'Create CSV reports. F06_SCOPE_CHANGED_ONLY'],
+      [reason, textSetter, 'PDF export was removed from the request.'],
+    ];
+    for (const [field, setter, value] of changes) {
+      setter.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (!field.isConnected || field.value !== value) throw new Error('F06 editor did not retain the requested input.');
+    }
+    const confirm = await wait(() => changes.every(([field, , value]) => field.isConnected && field.value === value)
+      && panel.querySelector('button[type="submit"]:not(:disabled)'), 'confirm revision');
     confirm.click();
     const history = await wait(async () => {
       const value = await window.studio.taskRevisionHistory({ projectId, cardId });
