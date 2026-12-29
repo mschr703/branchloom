@@ -3,9 +3,14 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { changeCardWait, releaseCardWaits } from '../../src/main/card-waits';
+import { saveCardWork } from '../../src/main/card-work-commit';
 import { previewCardDiff } from '../../src/main/diff-review';
 import { gitDefaults, saveGitDefaults } from '../../src/main/git-defaults';
 import { ensureCardWorktree, previewCardWorktreeCleanup, reviewCardWorktree, verifiedCardWorktreePath } from '../../src/main/git-worktree';
+import { assertPredecessorCode, predecessorCode } from '../../src/main/predecessor-code';
+import { pastRuns, recordFinalHandoff } from '../../src/main/run-handoff';
+import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 import { reviewCardBasis } from '../../src/main/worktree-basis-update';
 import { LINK_LOCK, saveFolderExtras } from '../../src/main/worktree-extras';
@@ -176,6 +181,58 @@ describe('removing a card folder', () => {
     const view = await cardFolders(store, project.id);
     expect(view.folders).toEqual([]);
     expect(view.removed).toMatchObject([{ cardId: one.id, title: 'Task', branch: tree.branch, automatic: false }]);
+  });
+
+  it.each(['commit', 'save', 'no files', 'save with final note'])('checks the direct prerequisite after cleanup (%s)', async mode => {
+    const { store, project, card, path, run } = fixture(), first = card('Tickets'), next = card('Gate');
+    changeCardWait(store, { cardId: next.id, prerequisiteCardId: first.id, waits: true });
+    git(path, 'branch', 'before');
+    // A check without changes must not require even this unrelated new baseline.
+    commit(path, 'seed.txt', 'project only\n');
+    const tree = ensureCardWorktree(store, first.id);
+    const start = () => {
+      const session = run(first.id, tree.path);
+      recordSessionLaunch(store, { sessionId: session.id, agentName: 'Synthetic', agentKind: 'custom', mode: 'one-shot',
+        configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: [], promptDelivery: 'none',
+        git: captureRunGit(tree.path, 'card-worktree') });
+      return session.id;
+    };
+    let expected: string | null = null;
+    if (mode !== 'no files') {
+      const session = start();
+      if (mode === 'commit') expected = commit(tree.path, 'ticket.txt', 'used\n');
+      else put(tree.path, 'ticket.txt', 'used\n');
+      expect(await recordSessionGitResult(store, session, tree.path)).toBe(true);
+      if (mode !== 'commit') {
+        const saved = saveCardWork(store, { cardId: first.id });
+        expect(saved.saved).toBe(true);
+        expected = saved.head;
+      }
+      // Later maintenance is not a result of this card's check.
+      if (mode !== 'save with final note') commit(tree.path, 'maintenance.txt', 'separate work\n');
+      git(path, 'merge', '-q', '--ff-only', tree.branch);
+    }
+    // A successful final check writes nothing. It cannot replace an earlier file result.
+    const checkId = start();
+    expect(await recordSessionGitResult(store, checkId, tree.path)).toBe(true);
+    if (mode === 'save with final note') {
+      recordFinalHandoff(store, store.session(checkId), 'Checked the ticket without editing.');
+      expect(pastRuns(store, first.id, 1)[0]).toMatchObject({ sessionId: checkId, git: { head: expected, committed: false, fileCount: 0 } });
+    }
+    store.moveCard({ id: first.id, columnId: store.snapshot(project.id).columns.at(-1)!.id });
+    const revision = store.db.prepare('SELECT content_revision FROM cards WHERE id=?').pluck().get(first.id) as number;
+    releaseCardWaits(store, { prerequisiteCardId: first.id, revision, cardIds: [next.id], released: true });
+    const code = () => predecessorCode(store, next.id, false).get(first.id);
+    if (mode === 'save with final note') expect(code()).toEqual({ commit: expected, reason: null });
+    const offer = await only(store, project.id);
+    expect(await removeCardFolder(store, { projectId: project.id, cardId: first.id, token: offer.token!, confirmed: true })).toBe('removed');
+    if (mode !== 'save with final note') git(path, 'branch', '-d', tree.branch);
+    expect(code()).toEqual({ commit: expected, reason: null });
+    git(path, 'switch', '-q', 'before');
+    expect(code()).toEqual({ commit: expected, reason: expected ? 'apart' : null });
+    const check = () => assertPredecessorCode(store, next.id, false);
+    if (expected) expect(check).toThrow(/Vorgängerkarte/);
+    else expect(check).not.toThrow();
   });
 
   it('reads like a card without a folder afterwards, also after a restart, and comes back with the same branch', async () => {
