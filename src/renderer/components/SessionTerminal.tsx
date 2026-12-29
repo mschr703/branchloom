@@ -24,13 +24,18 @@ interface Props {
   onResize?: (id: string, cols: number, rows: number) => Promise<void>;
 }
 
-/** Saved output is shortened at the front. Returns only the new end, or null if the texts do not belong together. */
+/** Both texts are shortened at the front, and the database keeps more of a run than the window. So either can begin earlier.
+ * Returns only the new end, or null if the texts do not belong together. */
 export function newOutput(previous: string, next: string): string | null {
   if (next.startsWith(previous)) return next.slice(previous.length);
   const start = next.slice(0, 256);
   let at = previous.indexOf(start, Math.max(0, previous.length - next.length));
   for (let tries = 0; at >= 0 && tries < 200; tries++, at = previous.indexOf(start, at + 1))
     if (next.startsWith(previous.slice(at))) return next.slice(previous.length - at);
+  const shown = previous.slice(0, 256);
+  at = shown.length === 256 && previous.length < next.length ? next.lastIndexOf(shown, next.length - previous.length) : -1;
+  for (let tries = 0; at > 0 && tries < 200; tries++, at = next.lastIndexOf(shown, at - 1))
+    if (next.startsWith(previous, at)) return next.slice(at + previous.length);
   return null;
 }
 
