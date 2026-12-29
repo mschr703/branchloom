@@ -153,7 +153,6 @@ describe('one text for every way to start a card', () => {
     expect(without).toContain(`commit ${commit.slice(0, 10)}, not in this folder.`);
     expect(without).toContain('- Beete planen: not merged into the project yet');
     merge();
-    // Writing on does not read Git each time, a start always does.
     f.runner.start(window);
     // The last process still holds the worktree on Windows after writing the prompt.
     const after = (await f.settled(3))[2]!;
@@ -169,6 +168,25 @@ describe('one text for every way to start a card', () => {
     expect(f.runner.previewStart({ ...window, prompt: 'Nur Beet 1' }).missingCode).toHaveLength(1);
     merge();
     expect(f.runner.previewStart({ ...window, prompt: 'Nur Beet 1' }).missingCode).toEqual([]);
+  }, 60_000);
+
+  it('updates predecessor code between prompt edits after a merge and an uncommitted edit', async () => {
+    const f = fixture();
+    const { before, commit, merge } = await finishedBefore(f);
+    const preview = (prompt: string) => f.runner.previewStart({ cardId: f.card.id, agentId: f.codex.id,
+      mode: 'one-shot', directCardStart: true, useWorktree: false, prompt });
+    // Keep every preview inside the old cache window, even on a slow Git installation.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    try {
+      expect(preview('Beet').missingCode).toEqual([expect.objectContaining({ cardId: before.id, reason: 'apart' })]);
+      merge();
+      const merged = preview('Beet 1');
+      expect(merged.missingCode).toEqual([]);
+      expect(merged.text).toContain(`commit ${commit.slice(0, 10)}, included in this folder.`);
+      // Neither HEAD moves here, but the predecessor has more work outside the project.
+      writeFileSync(join(f.store.cardWorktree(before.id)!.path, 'beds.md'), 'Beet 1 und 2\n');
+      expect(preview('Beet 1 und 2').missingCode).toEqual([expect.objectContaining({ cardId: before.id, reason: 'uncommitted' })]);
+    } finally { clock.mockRestore(); }
   }, 60_000);
 
   it('approved start after another card: refuses while its code is missing, and starts once it is there', async () => {

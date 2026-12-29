@@ -539,16 +539,26 @@ describe('the test after each card', () => {
   it('runs for one finished card after the other while agents go on with the next cards', async () => {
     const { testCompletedQueueCard } = await import('../../src/main/queue');
     const order: string[] = [];
+    // Hold the first real check until the next agents are active. On a fast
+    // worker it may otherwise finish before the second agent exits.
+    let release!: () => void;
+    const firstCheck = new Promise<void>(resolve => { release = resolve; });
     let busy = 0;
     const f = withTest(async (store, projectId, workflowId, cardId) => {
       expect(busy).toBe(0); busy += 1;
       order.push(store.card(cardId).title);
-      try { await testCompletedQueueCard(store, projectId, workflowId, cardId); } finally { busy -= 1; }
+      try {
+        if (order.length === 1) await firstCheck;
+        await testCompletedQueueCard(store, projectId, workflowId, cardId);
+      } finally { busy -= 1; }
     });
     f.start();
-    await f.succeed('Karte 1'); await f.succeed('Karte 2');
-    expect(f.running()).toEqual(names(3, 4));
-    expect(f.active()).toEqual(names(1, 2, 3, 4));
+    try {
+      await f.succeed('Karte 1'); await f.succeed('Karte 2');
+      await vi.waitFor(() => expect(order).toEqual(names(1)));
+      expect(f.running()).toEqual(names(3, 4));
+      expect(f.active()).toEqual(names(1, 2, 3, 4));
+    } finally { release(); }
     await vi.waitFor(() => expect(f.active()).toEqual(names(3, 4)), { timeout: 40_000, interval: 50 });
     expect(order).toEqual(names(1, 2));
     expect(f.now()).toMatchObject({ state: 'running', completedCount: 2 });

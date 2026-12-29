@@ -234,6 +234,33 @@ describe('project command terminal', () => {
     store.close();
   });
 
+  it.skipIf(process.platform !== 'win32')('protects just the closing shell folder until its own exit arrives', () => {
+    const { store, project, card } = gitFixture();
+    ensureCardWorktree(store, card.id);
+    const agent = store.saveAgent({ name: 'Synthetic', kind: 'custom', command: process.execPath, args: ['-e', 'console.log("ok")'], model: null, enabled: true });
+    const exits: Array<(e: { exitCode: number }) => void> = [];
+    const spawn = vi.fn(() => ({ onData: vi.fn(), onExit: vi.fn(fn => { exits.push(fn); }), kill: vi.fn() }));
+    const shells = new CommandTerminalRunner(store, vi.fn(), spawn as unknown as typeof pty.spawn);
+    const sessions = new SessionRunner(store, vi.fn(), vi.fn());
+    const here = { projectId: project.id, shell: 'cmd' as const, cardId: card.id };
+    try {
+      shells.stop(shells.start(here).id);
+      expect(() => sessions.start({ cardId: card.id, agentId: agent.id, useWorktree: true })).toThrow('Prozessende');
+      expect(() => shells.start(here)).toThrow('Prozessende');
+      expect(store.latestSession(card.id)).toBeNull();
+      const different = shells.start({ projectId: project.id, shell: 'cmd' });
+      shells.stop(different.id);
+      exits[0]!({ exitCode: 143 });
+      const again = shells.start(here);
+      expect(again.cardId).toBe(card.id);
+      shells.stop(again.id);
+      expect(spawn).toHaveBeenCalledTimes(3);
+    } finally {
+      for (const exit of exits.slice(1)) exit({ exitCode: 143 });
+      sessions.dispose(); shells.dispose(); store.close();
+    }
+  });
+
   it('blocks a worktree agent while its command terminal is running', () => {
     const { store, project, card } = gitFixture();
     const worktree = ensureCardWorktree(store, card.id);

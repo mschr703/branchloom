@@ -12,7 +12,7 @@ import { readNeeds } from './need-report';
 import { cardRoleContext } from './custom-roles';
 import { resultModelHint } from './result-model-hint';
 import { spawn } from 'node:child_process';
-import { recordUnstartedSession, rejectedBeforeLaunch } from './local-launch-observations';
+import { recordUnstartedSession, rejectedBeforeLaunch, requireExitedTerminal } from './local-launch-observations';
 import { existsSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -65,7 +65,6 @@ import { approvedCardWireframeContext } from './card-wireframe';
 import { approvedDesignContext, launchDesign } from './design-guide';
 import { styleContext } from './project-style';
 import type { DesignProofCollector } from './design-proofs';
-import { predecessorCode } from './predecessor-code';
 import { assertSkillAccess, cardStartParts, composeStart, includedFileArgs, openFindings, projectRulePart, type StartPart, type StartRequest } from './start-package';
 import { assertCardComponentChoiceResume, cardComponentChoiceContext, recordSessionComponentChoices } from './card-component-choice';
 import { assertCardApiContractResume, cardApiContractContext, recordSessionApiContract } from './api-contract';
@@ -342,7 +341,7 @@ export class SessionRunner {
     return { text, characters, parts, left, surplus, missingCode, attachments: this.store.cardAttachments(card.id).length, ...(points && !points.length && { settles: true as const }) };
   }
 
-  /** While someone writes, the same comparisons would run again and again. A start always reads them anew. */
+  /** Reuse open findings while someone types. A merge or an edit in another folder can change predecessor code at any time. */
   private readonly recent = new Map<string, { key: string; at: number; value: unknown }>();
   private lastPreview = '';
   private lately<T>(name: string, key: unknown[], seconds: number, read: () => T): T {
@@ -357,7 +356,6 @@ export class SessionRunner {
       store.db.prepare(`SELECT (SELECT count(*) || max(created_at) FROM review_comments WHERE card_id = @id)
         || '/' || (SELECT max(rowid) FROM card_qa_reports WHERE card_id = @id) || '/' || (SELECT max(started_at) FROM sessions WHERE card_id = @id)`).pluck().get({ id: request.cardId })],
     15, () => openFindings(store, request))) as typeof openFindings,
-    code: ((store, cardId, ownFolder, cards) => this.lately('code', [cardId, ownFolder, cards], 5, () => predecessorCode(store, cardId, ownFolder, cards))) as typeof predecessorCode,
   };
 
   /** The one place that decides what an agent receives. Every start and its preview come through here. */
@@ -485,6 +483,7 @@ export class SessionRunner {
     if (queueKeepsAlone(this.store, project.id)) {
       throw new Error('Es arbeitet schon ein Agent, und die Automatik lässt immer nur einen laufen. Warte, bis er fertig ist, oder pausiere die Automatik.');
     }
+    requireExitedTerminal(this.store.db, project.id, input.useWorktree === true ? card.id : null);
     if (input.useWorktree === true && this.store.activeCommandTerminalForCard(card.id)) throw new Error('Im Karten-Worktree läuft noch ein Befehlsterminal. Zuerst stoppen.');
     if (input.useWorktree !== true && cardWorkspace(this.store.db, card.id)?.team) throw new Error(TEAM_BASE_OWN_FOLDER);
     const launcher = resolveAgentLauncher(agent.command);
@@ -724,6 +723,7 @@ export class SessionRunner {
     if (agent.kind !== 'codex' || !agent.enabled) throw new Error('Fortsetzen wird derzeit nur für einen aktivierten Codex-Agenten unterstützt.');
     if (this.store.latestSession(card.id)?.state === 'running') throw new Error('Auf dieser Karte läuft bereits ein Agent.');
     if (this.store.projectQueue(project.id).state === 'running') throw new Error('Die Projektwarteschlange zuerst pausieren, bevor ein Codex-Gespräch manuell fortgesetzt wird.');
+    requireExitedTerminal(this.store.db, project.id, previous.worktreePath ? card.id : null);
     if (previous.worktreePath && this.store.activeCommandTerminalForCard(card.id)) throw new Error('Im Karten-Worktree läuft noch ein Befehlsterminal. Zuerst stoppen.');
     const onlyReads = phaseRules(this.store, card.columnId).access === 'read-only';
     const exactId = input.picker === true ? null : previous.codexThreadId ?? null;
