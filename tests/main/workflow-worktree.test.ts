@@ -111,7 +111,7 @@ describe('optional card worktree in workflow steps', () => {
     } finally { store.close(); }
   }, 35_000);
 
-  it.each(['direct', 'approval', 'newer', 'intermediate', 'edited', 'clean', 'later-save'] as const)(
+  it.each(['direct', 'approval', 'newer', 'intermediate', 'edited', 'clean', 'later-save', 'crlf', 'edited-eol', 'deleted', 'binary'] as const)(
     'allows only the last manual decision on its own current isolated run (%s)', async mode => {
       const { store, repository, project, card, agent } = fixture();
       try {
@@ -143,21 +143,25 @@ describe('optional card worktree in workflow steps', () => {
           return engine.setStateFromView({ id, state: 'running', expected: { state: flow.state, currentStep: flow.currentStep,
             pauseReason: flow.pauseReason, updatedAt: flow.updatedAt, cardStamp: flow.cardReview!.stamp } });
         };
+        const crlf = mode === 'crlf' || mode === 'edited-eol';
+        if (crlf) git(repository, ['config', 'core.autocrlf', 'true']);
         expect(proceed().state).toBe('running');
         const session = store.latestSession(card.id)!, path = session.worktreePath!;
-        writeFileSync(join(path, 'tracked.txt'), 'station');
+        const tracked = join(path, 'tracked.txt');
+        if (mode === 'deleted') rmSync(tracked);
+        else writeFileSync(tracked, crlf ? 'station\r\n' : mode === 'binary' ? Buffer.from([0, 1, 2]) : 'station');
         const committed = mode === 'clean' || mode === 'later-save';
         if (committed) git(path, ['-c', 'user.name=Studio Test', '-c', 'user.email=synthetic@example.invalid',
           '-c', 'commit.gpgSign=false', 'commit', '-qam', 'Station']);
         // The simulated agent writes and exits in the same tick. The Windows file
         // clock can be ahead of Date.now(). Keep the production cutoff strict.
-        const stat = statSync(join(path, 'tracked.txt'));
+        const stat = statSync(mode === 'deleted' ? path : tracked);
         await waitFor(() => Date.now() > Math.floor(Math.max(stat.ctimeMs, stat.mtimeMs)));
         recordProcessExited(store, session.id, 0);
         const finished = store.finishSession(session.id, 'exited', 0);
         expect(await recordSessionGitResult(store, session.id, path)).toBe(true);
         const proof = () => store.db.prepare('SELECT digest, verified_digest FROM session_run_save_proofs WHERE session_id=?').get(session.id);
-        if (mode === 'direct' || mode === 'approval' || mode === 'edited')
+        if (mode === 'direct' || mode === 'approval' || mode === 'edited' || crlf || mode === 'deleted')
           expect(proof()).toEqual({ digest: expect.stringMatching(/^[a-f0-9]{64}$/), verified_digest: null });
         recordGitCaptureSettled(store, session.id, true);
         engine.onSessionFinished(finished, DONE_MARKER);
@@ -187,6 +191,16 @@ describe('optional card worktree in workflow steps', () => {
           store.finishSession(newer.id, 'exited', 0);
           expect(proceed).toThrow('letzten Lauf');
           expect(store.workflow(id).pauseReason).toBe('manual');
+          return;
+        }
+        if (mode === 'binary' || mode === 'edited-eol') {
+          // A person converting the working file after exit is not Git normalizing the index.
+          if (mode === 'edited-eol') writeFileSync(tracked, 'station\n');
+          expect(saveCardWork(store, { cardId: card.id }).saved).toBe(true);
+          if (mode === 'edited-eol') expect(proof()).toMatchObject({ verified_digest: null });
+          expect(proceed).toThrow('nicht eindeutig');
+          expect(store.workflowProgress(id, 1)[0]?.state).toBe('manual_wait');
+          expect(starts).toBe(1);
           return;
         }
         if (mode === 'edited' || mode === 'later-save') {

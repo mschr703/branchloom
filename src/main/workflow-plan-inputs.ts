@@ -197,7 +197,7 @@ function checkManualWorktree(store: StudioStore, flow: Workflow, cardId: string,
   if (flow.state !== 'done' && flow.pauseReason !== 'manual') return;
   if (!clean) throw Error('Prüfe die offenen Änderungen. Sichere sie unter „Änderungen“ mit „Diese Karte vormerken“, bevor du bestätigst.');
   if (run.git_dirty === 0 ? run.git_head !== head : !exactRunSave(store.db, run.id, head))
-    throw Error('Der gesicherte Stand lässt sich dem letzten Lauf nicht eindeutig zuordnen. Prüfe die Änderungen erneut.');
+    throw Error('Der gesicherte Stand lässt sich dem letzten Lauf nicht eindeutig zuordnen. Prüfe die Änderungen und übernimm diese Karte bei Bedarf einzeln ins Projekt.');
 }
 
 /** Use the same evidence for an individual step and a round, including manually confirmed stages.

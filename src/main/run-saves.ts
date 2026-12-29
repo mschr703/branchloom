@@ -17,13 +17,16 @@ export function installRunSaves(db: Database.Database): void {
 }
 
 /** Only a commit right behind the recorded end of a run belongs to it. Somebody may have committed in between, and a merge holds the work of others. */
-export function recordRunSave(db: Database.Database, { sessionId, parent, head, merge, contents }: { sessionId: string; parent: string; head: string; merge: boolean; contents: Record<string, string> }): void {
+export function recordRunSave(db: Database.Database, { sessionId, parent, head, merge, contents, lineFeeds }: {
+  sessionId: string; parent: string; head: string; merge: boolean;
+  contents: Record<string, string>; lineFeeds?: ReadonlyMap<string, string>;
+}): void {
   const saved = db.prepare(`INSERT OR IGNORE INTO session_run_saves (head, parent, session_id, follows_run, saved_at, contents_json) VALUES (@head, @parent, @sessionId,
     @merge = 0 AND (EXISTS (SELECT 1 FROM session_run_git_result WHERE session_id = @sessionId AND git_head = @parent)
       OR EXISTS (SELECT 1 FROM session_run_saves WHERE session_id = @sessionId AND head = @parent AND follows_run = 1)), @at, @contents)`)
     .run({ sessionId, parent, head, merge: merge ? 1 : 0, at: new Date().toISOString(), contents: JSON.stringify(contents) });
   if (saved.changes && !merge) {
-    try { verifyRunSave(db, sessionId, parent, head, contents); }
+    try { verifyRunSave(db, sessionId, parent, head, contents, lineFeeds); }
     catch { /* Unavailable proof never changes whether the card was saved. */ }
   }
 }

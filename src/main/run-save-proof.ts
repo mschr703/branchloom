@@ -39,13 +39,21 @@ function checkout(db: Database.Database, sessionId: string, parent: string) {
     .get(parent, sessionId) as { path: string; ended: string } | undefined;
 }
 
+/** The only alternative byte sequence accepted for a committed text file. */
+export function gitLineFeedDigest(raw: Buffer) {
+  if (raw.length <= MAX_FILE && raw.includes('\r\n') && !raw.includes(0)) {
+    const lf = raw.toString('latin1').replaceAll('\r\n', '\n');
+    return createHash('sha256').update(lf, 'latin1').digest('hex');
+  }
+}
+
 function fingerprint(sessionId: string, parent: string, files: Record<string, string>) {
   return digest(JSON.stringify([sessionId, parent, Object.keys(files).sort().map(path => [path, files[path]])]));
 }
 
 /** All changed paths or no proof. Only this aggregate digest survives, never file names or bytes. */
 export async function readSaveProof(db: Database.Database, sessionId: string, cwd: string, parent: string,
-  paths: string[], signal: AbortSignal): Promise<string | undefined> {
+  paths: string[], signal: AbortSignal, readDeleted?: () => Promise<string | null>): Promise<string | undefined> {
   if (!paths.length || paths.length > MAX_FILES || signal.aborted) return;
   const source = checkout(db, sessionId, parent);
   if (!source || source.path !== cwd || /^[\\/]{2}/.test(cwd)) return;
@@ -53,6 +61,7 @@ export async function readSaveProof(db: Database.Database, sessionId: string, cw
   if (!Number.isFinite(end)) return;
   const files: Record<string, string> = Object.create(null);
   let remaining = MAX_BYTES;
+  let deleted: Set<string> | undefined;
   for (const dir of [dirname(dirname(cwd)), dirname(cwd), cwd]) if (!(await lstat(dir)).isDirectory()) return;
   for (const path of paths) {
     signal.throwIfAborted();
@@ -66,7 +75,20 @@ export async function readSaveProof(db: Database.Database, sessionId: string, cw
       if (!(await lstat(dir)).isDirectory()) return;
     }
     const name = join(cwd, path);
-    const info = await lstat(name);
+    const info = await lstat(name).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    if (!info) {
+      // A lookup failure alone never proves a deletion. Git must independently
+      // list this path at exit and the surviving directory must predate exit.
+      deleted ??= new Set((await readDeleted?.())?.split('\0').filter(Boolean));
+      if (!deleted.has(path)) return;
+      const parentDir = await lstat(dir);
+      if (!parentDir.isDirectory() || Math.floor(Math.max(parentDir.ctimeMs, parentDir.mtimeMs)) > end) return;
+      files[path] = 'gone';
+      continue;
+    }
     if (!info.isFile() || info.nlink !== 1 || info.size > MAX_FILE || (remaining -= info.size) < 0 ||
         (info.mode & 0o111) || Math.floor(Math.max(info.mtimeMs, info.ctimeMs)) > end) return;
     const file = await open(name, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -86,8 +108,9 @@ export async function readSaveProof(db: Database.Database, sessionId: string, cw
 }
 
 /** Verify the exact path set, modes, single parent and unfiltered Git bytes in two bounded calls.
- * A clean filter, line ending conversion or a deletion is deliberately outside this proof. */
-function matchesCommit(cwd: string, parent: string, head: string, files: Record<string, string>) {
+ * Text can only lose CR before LF. A deletion must remove an ordinary tracked file. */
+function matchesCommit(cwd: string, parent: string, head: string, files: Record<string, string>,
+  lineFeeds?: ReadonlyMap<string, string>) {
   const end = Date.now() + 5000;
   function git(args: string[], input?: string) {
     const timeout = end - Date.now();
@@ -107,7 +130,13 @@ function matchesCommit(cwd: string, parent: string, head: string, files: Record<
   for (let i = 0; i < changes.length; i += 2) {
     const entry = /^:(?:000000|100644) 100644 [a-f0-9]+ ([a-f0-9]+) [AM]$/.exec(changes[i]!);
     const path = changes[i + 1]!;
-    if (!entry || !oid.test(entry[1]!) || !pending.delete(path)) return false;
+    if (!pending.delete(path)) return false;
+    if (files[path] === 'gone') {
+      const removed = /^:100644 000000 ([a-f0-9]+) (0+) D$/.exec(changes[i]!);
+      if (!removed || removed[1]!.length !== head.length || removed[2]!.length !== head.length) return false;
+      continue;
+    }
+    if (!entry || !oid.test(entry[1]!)) return false;
     objects.push(entry[1]!);
     paths.push(path);
   }
@@ -127,14 +156,17 @@ function matchesCommit(cwd: string, parent: string, head: string, files: Record<
     if (i === 0) {
       const parents = data.toString('utf8').split('\n\n')[0]!.split('\n').filter(line => line.startsWith('parent '));
       if (parents.length !== 1 || parents[0] !== 'parent ' + parent) return false;
-    } else if (digest(data) !== files[paths[i - 1]!]) return false;
+    } else {
+      const path = paths[i - 1]!, actual = digest(data);
+      if (actual !== files[path] && actual !== lineFeeds?.get(path)) return false;
+    }
   }
   return offset === raw.length;
 }
 
 /** Never try to reconstruct a missing exit fingerprint from a later checkout. */
 export function verifyRunSave(db: Database.Database, sessionId: string, parent: string, head: string,
-  contents: Record<string, string>) {
+  contents: Record<string, string>, lineFeeds?: ReadonlyMap<string, string>) {
   if (!oid.test(head) || !oid.test(parent)) return;
   const proof = db.prepare(`SELECT p.digest FROM session_run_save_proofs p
     JOIN session_run_git_result g ON g.session_id=p.session_id AND g.git_head=? AND g.git_dirty=1
@@ -143,7 +175,7 @@ export function verifyRunSave(db: Database.Database, sessionId: string, parent: 
       AND (SELECT count(*) FROM session_run_saves WHERE session_id=p.session_id)=1`).pluck().get(parent, sessionId);
   if (typeof proof !== 'string' || proof !== fingerprint(sessionId, parent, contents)) return;
   const source = checkout(db, sessionId, parent);
-  if (!source || !matchesCommit(source.path, parent, head, contents)) return;
+  if (!source || !matchesCommit(source.path, parent, head, contents, lineFeeds)) return;
   db.prepare('UPDATE session_run_save_proofs SET verified_digest=? WHERE session_id=? AND digest=? AND verified_digest IS NULL')
     .run(digest(head + proof), sessionId, proof);
 }
