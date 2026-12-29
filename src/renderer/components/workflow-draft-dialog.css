@@ -57,6 +57,20 @@
 .workflow-draft-modal :is(.wf-draft-body,.form-section) > * { min-width: 0; overflow-wrap: anywhere; }
 .workflow-draft-modal .form-section h3 { margin: 0; font-size: 15px; font-weight: 580; }
 .workflow-draft-modal .form-section > p { font-size: 13px; margin: 6px 0 10px; line-height: 1.5; }
+.wf-parallel-setup {
+  padding-block: 6px 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.wf-parallel-setup > p { margin: 0 0 10px; font-size: 13px; line-height: 1.5; }
+.wf-parallel-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.wf-parallel-fields label { flex: 1 1 230px; min-width: 0; }
+.wf-parallel-fields select { width: 100%; }
+.wf-parallel-fields button { min-width: 0; white-space: normal; }
+.wf-parallel-setup .agent-availability { margin: 8px 0 0; }
+@media (max-width: 620px) {
+  .wf-parallel-fields > * { flex-basis: 100%; width: 100%; }
+}
 .workflow-draft-modal .option-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px,100%),1fr)); gap: 6px; }
 .workflow-draft-modal .option-grid:not([data-long]) { max-height: none; overflow: visible; }
 .workflow-draft-modal .check-option { min-height: 44px; cursor: pointer; }

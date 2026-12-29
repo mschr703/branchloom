@@ -547,6 +547,32 @@ const labels = {
     'zh-CN': '请先在看板上创建一张卡片。',
     ru: 'Сначала создайте карточку на доске.',
   },
+  parallelSetupHelp: {
+    de: 'Jede Karte bekommt eine eigene Arbeitskopie. Unabhängige Karten dürfen mit demselben Profil gleichzeitig laufen.',
+    en: 'Each card gets its own working copy. Independent cards can run at the same time using the same profile.',
+    fr: 'Chaque carte dispose de sa propre copie de travail. Les cartes indépendantes peuvent avancer en parallèle avec le même profil.',
+    'zh-CN': '每张卡片使用独立的工作副本。没有相互依赖的卡片可使用同一配置并行执行。',
+    ru: 'У каждой карточки будет своя рабочая копия. Независимые карточки могут выполняться одновременно с одним и тем же профилем.',
+  },
+  chooseProfile: {
+    de: 'Profil auswählen', en: 'Choose a profile', fr: 'Choisir un profil', 'zh-CN': '选择配置', ru: 'Выберите профиль',
+  },
+  prepareParallel: {
+    de: 'Parallel vorbereiten', en: 'Set up parallel work', fr: 'Préparer le travail en parallèle',
+    'zh-CN': '准备并行执行', ru: 'Настроить параллельную работу',
+  },
+  chooseOwnSteps: {
+    de: 'Oder wähle die Schritte selbst in der Reihenfolge des Boards.',
+    en: 'Or choose the steps yourself in board order.',
+    fr: 'Vous pouvez aussi choisir les étapes dans l’ordre du tableau.',
+    'zh-CN': '也可按照看板顺序自行选择步骤。', ru: 'Или выберите шаги вручную в порядке столбцов доски.',
+  },
+  quickOrManual: {
+    de: 'Wähle ein Profil für parallele Arbeit oder stelle die Schritte selbst zusammen.',
+    en: 'Choose a profile for parallel work or set up your own steps.',
+    fr: 'Choisissez un profil pour travailler en parallèle ou définissez les étapes vous-même.',
+    'zh-CN': '选择用于并行执行的配置，或自行设置步骤。', ru: 'Выберите профиль для параллельной работы или настройте шаги вручную.',
+  },
   implementationStep: {
     de: 'Für die Umsetzung reicht „{0}“. Wähle die Spalte und dann einen Agenten. Bei „Manuell“ bist du selbst dran.',
     en: 'For implementation, choose “{0}” and then an agent. Choose “Manual” to do the work yourself.',
@@ -859,6 +885,13 @@ const labels = {
     ru: 'Все результаты этого шага включены в проект.',
   },
   stepViewProject: { de: 'Ergebnisse ansehen', en: 'View results', fr: 'Voir les résultats', 'zh-CN': '查看结果', ru: 'Посмотреть результаты' },
+  stepRecording: {
+    de: 'Lauf beendet · Ergebnis wird erfasst',
+    en: 'Run ended · Recording the result',
+    fr: 'Exécution terminée · Enregistrement du résultat',
+    'zh-CN': '运行已结束 · 正在记录结果',
+    ru: 'Запуск завершён · Сохраняем результат',
+  },
   stepCheckInput: {
     de: 'Vorher Änderungen von „{0}“ prüfen', en: 'First review the changes from “{0}”',
     fr: 'Vérifier d’abord les modifications de « {0} »', 'zh-CN': '请先检查“{0}”的更改',

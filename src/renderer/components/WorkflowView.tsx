@@ -29,7 +29,7 @@ import { WorkflowDraftDialog } from './WorkflowDraftDialog';
 import { useWorkflowCards, type TaskCardSelection } from './ConversationPlan';
 import { WorkflowStepRows, stepColumn } from './WorkflowStepRows';
 import { WorkflowRunEvidencePanel } from './WorkflowRunEvidencePanel';
-import { WorkflowStepCards, workflowStepProgress } from './WorkflowStepCards';
+import { WorkflowStepCards, workflowStepProgress, revealWorkflowStep } from './WorkflowStepCards';
 import { WorkflowStepHaltpointControl } from './WorkflowStepHaltpointControl';
 import { QueueResultsPanel } from './QueueResultsPanel';
 import { QueueNextCards, QueueTakenCards, QueueWidthField } from './QueueCards';
@@ -187,12 +187,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     if (!openWorkflow) return;
     const card = document.getElementById(`workflow-${openWorkflow.id}`);
     card?.focus({ preventScroll: true });
-    card?.scrollIntoView?.({ block: 'center' });
-    // With a tall list, centring the article can leave just half the next
-    // action visible. Keep focus on the article so Enter never starts it.
-    if (card?.querySelector('.wf-step-cards')) {
-      card.querySelector(':scope > .workflow-actions')?.scrollIntoView?.({ block: 'nearest' });
-    }
+    if (card) revealWorkflowStep(card);
   }, [openWorkflow?.id, openWorkflow?.token, snapshot.project.id]);
 
   function toggle(id: string, values: string[], update: (next: string[]) => void) {
@@ -395,7 +390,14 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
 
     {showForm && <WorkflowDraftDialog key={snapshot.project.id} snapshot={snapshot} editing={!!editingWorkflowId}
       language={language} name={name} onName={setName} cardIds={cardIds} onCards={setCardIds}
-      fromPlan={!!fromPlan && fromPlan.cardIds.every(id => cardIds.includes(id))} steps={stepIds.length} needsProof={unprovenStep}
+      fromPlan={!!fromPlan && fromPlan.cardIds.length === cardIds.length && fromPlan.cardIds.every(id => cardIds.includes(id))}
+      steps={stepIds.length} needsProof={unprovenStep}
+      onPrepareParallel={(id, agentId) => {
+        setStepIds([id]);
+        setAgentByColumn({ [id]: agentId });
+        setWorktreeIds([id]);
+        setParallelIds([id]);
+      }}
       withCopies={stepIds.some(id => worktreeIds.includes(id))} onClose={() => setShowForm(false)} onSave={create}>
       {editingWorkflowId && stepIds.length > 0 && <p className="inline-note">{t('order')} {
         orderedStepColumns(columns, stepIds, snapshot.workflows.find(workflow => workflow.id === editingWorkflowId)?.steps)
