@@ -94,7 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -120,20 +120,20 @@ jobs:
         env:
           BASE_SHA: ${{ needs.scope.outputs.base_sha }}
           CI_SHARD_INDEX: ${{ matrix.shard }}
-          CI_SHARD_COUNT: 5
+          CI_SHARD_COUNT: ${{ strategy.job-total }}
         run: node scripts/ci-mobile-test-needed.mjs
       - name: Install iPhone dependencies when selected tests need them
         if: steps.mobile-tests.outputs.selected == 'true'
         run: npm ci --prefix mobile
-      - name: Run affected tests (shard ${{ matrix.shard }}/5)
+      - name: Run affected tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
         shell: pwsh
         env:
           BASE_SHA: ${{ needs.scope.outputs.base_sha }}
         run: |
           if ($env:BASE_SHA) {
-            npx vitest run --changed=$env:BASE_SHA --shard=${{ matrix.shard }}/5 --passWithNoTests
+            npx vitest run --changed=$env:BASE_SHA --shard=${{ matrix.shard }}/${{ strategy.job-total }} --passWithNoTests
           } else {
-            npm test -- --shard=${{ matrix.shard }}/5
+            npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
           }
           exit $LASTEXITCODE
 
