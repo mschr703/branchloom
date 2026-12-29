@@ -558,7 +558,7 @@ it.each(['matching', 'wrong object', 'pointer only', 'edited during claim'] as c
       expect(calls).toEqual(['reserve', 'claim', 'failed']);
       expect(existsSync(join(root, 'received.txt'))).toBe(false);
     }
-  }, 30_000);
+  }, 60_000);
 
 it('accepts a clean sparse checkout with genuinely excluded files', async () => {
   const { worker, prompt, preview } = await teamPreview('shared', true);

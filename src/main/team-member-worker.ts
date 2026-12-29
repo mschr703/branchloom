@@ -51,7 +51,7 @@ import { readNeeds } from './need-report';
 import { FINAL_ANSWER, handoffQuestion, requestedHandoff } from './run-handoff';
 import { QUESTION_LENGTH, RESULT_LENGTH } from '../shared/agent-post';
 import { clip } from './memory-passage';
-import { MissingLfsObject, matchesEarlierWork, materializedWork, packEarlierWork, REWORK_BASE_MOVED, unpackEarlierWork, type MemberRework } from './team-rework';
+import { MissingLfsObject, matchesEarlierWork, materializedWork, packEarlierWork, prepareEarlierWork, REWORK_BASE_MOVED, unpackEarlierWork, type MemberRework } from './team-rework';
 import { handoffFields } from '../shared/run-handoff';
 import type { TeamRunNotes } from '../shared/team-earlier-run';
 import { fixedTask } from '../shared/team-card-task';
@@ -600,6 +600,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   };
   let claimed = false;
   let bridge: TeamAgentBridge | undefined;
+  let prepared: Awaited<ReturnType<typeof prepareEarlierWork>>;
   try {
     if (input.signal?.aborted) throw new Error('Member run was stopped before claim.');
     if (run.state !== 'reserved') throw new Error('This member run has already been claimed or completed.');
@@ -666,7 +667,10 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     selected = [...(choice?.selected ?? [])];
     createCheckout({ root, path, branch, commit: run.baseCommit, running: choice?.running ?? 0, selected });
     if (git(path, ['rev-parse', '--verify', 'HEAD']) !== run.baseCommit) throw new Error('Member worktree was created at an unexpected Git base.');
-    if (earlier) await unpackEarlierWork(path, earlier);
+    if (earlier) {
+      await unpackEarlierWork(path, earlier);
+      prepared = await prepareEarlierWork(path, earlier, input.signal);
+    }
     const expanded = earlier || expected !== undefined
       ? await materializedWork(path, earlier?.head ?? run.baseCommit, input.signal).catch((error: unknown) => {
         if (input.signal?.aborted) throw new Error('Member run was stopped before claim.');
@@ -914,12 +918,13 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
           try {
             const point = captureRunGit(path, 'card-worktree');
             if (point.head !== (earlier?.head ?? run.baseCommit) || point.dirty === null ||
-              (earlier || expanded?.size ? !matchesEarlierWork(path, earlier ?? { head: run.baseCommit }, expanded) : point.dirty))
+              (earlier || expanded?.size ? !matchesEarlierWork(path, earlier ?? { head: run.baseCommit }, expanded, prepared) : point.dirty))
               throw Error(MEMBER_TASK_CHANGED);
             // The final agreement and any shortening determine the actual CLI folders.
             if (expected !== undefined) materials = memberMaterialVersions(start.parts, parts);
             verifyTask(response.run, true);
           } catch { startError = MEMBER_TASK_CHANGED; }
+          finally { prepared?.close(); }
         }
         if (args && launcher && !startError) checkCodexReserve(agent?.kind);
         if (args && !startError) emit('state', 'Local agent starting in an isolated worktree.');
@@ -1088,5 +1093,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       catch { /* The coordinator may be unreachable or the claim may be uncertain. */ }
     }
     throw error;
-  } finally { bridge?.close(); input.trace?.close(); }
+  } finally {
+    try { prepared?.close(); }
+    finally { bridge?.close(); input.trace?.close(); }
+  }
 }

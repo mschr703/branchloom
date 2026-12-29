@@ -1,6 +1,6 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream, lstatSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { createReadStream, lstatSync, realpathSync, rmSync } from 'node:fs';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -10,6 +10,7 @@ import { TEAM_REWORK_MESSAGES } from '../shared/team-card-check';
 import { copyGitIndex } from './git-index-copy';
 import { shareableTeamMemberPath } from './team-member-changes';
 import { disabledHooks, gitOptions, localGitEnvironment, names } from './worktree-inspection';
+import { gitPathOptions, requireCompleteGitPaths } from './git-long-paths';
 
 const execFileAsync = promisify(execFile);
 const DEADLINE_MS = 60_000;
@@ -30,9 +31,13 @@ export interface MemberRework {
 /** `tree` also holds what was not committed. Only a clean start can prove new lines relative to HEAD. */
 export interface PackedWork { head: string; tree: string; clean: boolean }
 
-const git = async (cwd: string, args: string[], environment: Record<string, string> = {}) => (await execFileAsync('git', ['-c', disabledHooks, '-c', 'core.fsmonitor=false', ...(process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : []), ...args], {
-  cwd, encoding: 'utf8', timeout: DEADLINE_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true, env: { ...localGitEnvironment(), ...environment },
-})).stdout.trim();
+const git = async (cwd: string, args: string[], environment: Record<string, string> = {}) => {
+  const { stdout, stderr } = await execFileAsync('git', ['-c', disabledHooks, '-c', 'core.fsmonitor=false', ...gitPathOptions, ...args], {
+    cwd, encoding: 'utf8', timeout: DEADLINE_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true, env: { ...localGitEnvironment(), ...environment },
+  });
+  requireCompleteGitPaths(args, stderr);
+  return stdout.trim();
+};
 const repository = async (cwd: string) => realpath(await git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
 
 /** Before anything is reserved, because a start that is called off would hide the review. The earlier folder is only read. */
@@ -76,7 +81,7 @@ const lfsPath = ':(attr:filter=lfs)';
 export async function materializedWork(cwd: string, head: string, stop?: AbortSignal): Promise<Materialized> {
   const files: Materialized = new Map(), root = realpathSync.native(cwd);
   const deadline = AbortSignal.timeout(DEADLINE_MS), signal = stop ? AbortSignal.any([deadline, stop]) : deadline;
-  const { stdout, stderr } = await execFileAsync('git', [...gitOptions, '-c', 'core.longpaths=true',
+  const { stdout, stderr } = await execFileAsync('git', [...gitOptions,
     'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', lfsPath], {
     cwd, signal, encoding: 'utf8', windowsHide: true, maxBuffer: 512 * 1024, env: localGitEnvironment(),
   });
@@ -123,18 +128,80 @@ function expanded(line: string, files: Materialized): boolean {
   return !!match && files.get(match[3]!)?.blob === match[2];
 }
 
-/** Compare the new folder with the packed tree, including deliberately uncommitted changes.
- * Never add files to Git just to check them. Only the temporary index is populated. */
-export function matchesEarlierWork(cwd: string, { head, tree }: { head: string; tree?: string }, files: Materialized = new Map()): boolean {
-  const temp = mkdtempSync(join(tmpdir(), 'branchloom-rework-check-')), index = join(temp, 'index');
+const comparisonOptions = [...gitOptions, '-c', 'core.splitIndex=false',
+  '-c', 'core.sparseCheckout=false', '-c', 'core.ignoreStat=false'];
+
+interface EarlierIndex {
+  current(cwd: string, head: string, tree: string): string | undefined;
+  close(): void;
+}
+
+/** Start with this checkout's cached metadata and its original age, not a cold
+ * index. Only the comparison index is prepared before claim, never the verdict. */
+export async function prepareEarlierWork(cwd: string, { head, tree, clean }: PackedWork, stop?: AbortSignal): Promise<EarlierIndex | undefined> {
+  if (clean) return;
+  const deadline = AbortSignal.timeout(DEADLINE_MS), signal = stop ? AbortSignal.any([deadline, stop]) : deadline;
+  const home = await mkdtemp(join(tmpdir(), 'branchloom-rework-check-')), index = join(home, 'index');
+  let closed = false;
+  function close() {
+    if (closed) return;
+    rmSync(home, { recursive: true, force: true, maxRetries: 2 });
+    closed = true;
+  }
+  try {
+    const root = realpathSync.native(cwd), folder = lstatSync(root, { bigint: true });
+    const read = async (args: string[], staged = false) => {
+      const { stdout, stderr } = await execFileAsync('git', [...comparisonOptions, ...args], {
+        cwd: root, signal, encoding: 'utf8', windowsHide: true, maxBuffer: 8 * 1024 * 1024,
+        env: { ...localGitEnvironment(), ...(staged && { GIT_INDEX_FILE: index }) },
+      });
+      if (stderr.trim()) throw Error(REWORK_BASE_MOVED);
+      return stdout;
+    };
+    copyGitIndex((await read(['rev-parse', '--path-format=absolute', '--git-path', 'index'])).trim(), index);
+    await read(['read-tree', '-i', '-m', tree], true);
+    const version = () => {
+      const file = lstatSync(index, { bigint: true });
+      if (!file.isFile() || file.nlink !== 1n) throw Error(REWORK_BASE_MOVED);
+      return [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join('/');
+    };
+    const stamp = version();
+    // A hidden marker might disappear from the real index before the final
+    // capture. Rework always requires a full, unmarked checkout.
+    const entries = await read(['ls-files', '--cached', '-v', '-z', '--full-name', '--', ':/'], true);
+    if (entries.includes('\uFFFD')) throw Error(REWORK_BASE_MOVED);
+    for (let at = 0; at < entries.length;) {
+      const end = entries.indexOf('\0', at);
+      if (end <= at + 2 || !entries.startsWith('H ', at)) throw Error(REWORK_BASE_MOVED);
+      at = end + 1;
+    }
+    signal.throwIfAborted();
+    return { close, current(path, expectedHead, expectedTree) {
+      if (closed || expectedHead !== head || expectedTree !== tree || realpathSync.native(path) !== root) return;
+      const now = lstatSync(root, { bigint: true });
+      return now.dev === folder.dev && now.ino === folder.ino && version() === stamp ? index : undefined;
+    } };
+  } catch {
+    close();
+    if (stop?.aborted) throw Error('Member run was stopped before claim.');
+    throw Error(REWORK_BASE_MOVED);
+  }
+}
+
+/** Compare the folder again immediately before launch. A clean handover uses
+ * HEAD directly, so any staged change is unexpected. */
+export function matchesEarlierWork(cwd: string, work: { head: string; tree?: string; clean?: boolean },
+  files: Materialized = new Map(), prepared?: EarlierIndex): boolean {
+  const { head } = work, tree = work.clean ? undefined : work.tree;
   const end = performance.now() + 3600;
   try {
+    const index = tree ? prepared?.current(cwd, head, tree) : undefined;
+    if ((tree && !index) || (!tree && (prepared || work.clean === false))) return false;
     const env = localGitEnvironment();
     const read = (args: string[], staged = false) => {
       const timeout = Math.floor(end - performance.now());
       if (timeout <= 0) throw Error(REWORK_BASE_MOVED);
-      const result = spawnSync('git', [...gitOptions, '-c', 'core.longpaths=true', '-c', 'core.splitIndex=false',
-        '-c', 'core.sparseCheckout=false', '-c', 'core.ignoreStat=false', ...args], {
+      const result = spawnSync('git', [...comparisonOptions, ...args], {
         cwd, encoding: 'utf8', timeout, maxBuffer: 512 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
         env: staged ? { ...env, GIT_INDEX_FILE: index } : env,
       });
@@ -142,13 +209,7 @@ export function matchesEarlierWork(cwd: string, { head, tree }: { head: string; 
       return result.stdout;
     };
     // unpackEarlierWork resets the real index to HEAD. No new staging is authorized.
-    if (tree) {
-      read(['diff', '--cached', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', head, '--']);
-      // Keep stat data from this checkout, including the age needed for same-size edits.
-      // An empty index forces Git to open every file, even for a one-line correction.
-      copyGitIndex(read(['rev-parse', '--path-format=absolute', '--git-path', 'index']).trim(), index);
-      read(['read-tree', '-i', '-m', tree], true);
-    }
+    if (tree) read(['diff', '--cached', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', head, '--']);
     if (files.size) {
       // A filter can even leave an incorrect expansion with a clean stat cache.
       // Resolve the intended blobs in the comparison index, including reworked files.
@@ -168,6 +229,6 @@ export function matchesEarlierWork(cwd: string, { head, tree }: { head: string; 
     return rows.includes('# branch.oid ' + head) && rows.every(line =>
       line.startsWith('# ') || (!!tree && /^1 [MADT]\. /.test(line)) ||
       ((!!tree || line.startsWith('1 .M ')) && expanded(line, files))) &&
-      [...files.values()].every(file => file.current());
-  } finally { rmSync(temp, { recursive: true, force: true, maxRetries: 2 }); }
+      [...files.values()].every(file => file.current()) && (!tree || prepared?.current(cwd, head, tree) === index);
+  } catch { throw Error(REWORK_BASE_MOVED); }
 }

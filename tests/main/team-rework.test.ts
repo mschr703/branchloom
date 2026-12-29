@@ -1,27 +1,32 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import * as gitIndex from '../../src/main/git-index-copy';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { localMemberWorktreePath } from '../../src/main/team-member-device';
 import { runTeamMemberWorker, type TeamMemberRunRemote, type TeamMemberWorkerInput } from '../../src/main/team-member-worker';
-import { matchesEarlierWork, packEarlierWork, REWORK_BASE_MOVED } from '../../src/main/team-rework';
+import { matchesEarlierWork, materializedWork, packEarlierWork, prepareEarlierWork, REWORK_BASE_MOVED } from '../../src/main/team-rework';
 import { memberStartParts } from '../../src/main/team-start-package';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
 import type { ReworkPoints } from '../../src/shared/design-review';
 import type { TeamCardTask } from '../../src/shared/team-card-task';
+import { previewTeamMemberResult } from '../../src/main/team-member-result-preview';
+import { saveOpenMemberResult } from '../../src/main/team-member-result-saving';
 import { commit, git, lines, put } from './finished-card';
 
 const points: ReworkPoints[] = [{ about: 'design', command: null, reason: 'The stops are hard to read.', points: [{ place: 'src/stops.css', text: 'Use the text color.' }] }];
 
 /** A member whose agent has worked on a card once. Git and the worker are real, the agent and the team server are simulated. */
-async function fixture(work = "write('src/stops.css', 'blue\\n'); write('src/new.txt', 'new\\n')", more: Partial<TeamMemberRun> = {}) {
+async function fixture(work = "write('src/stops.css', 'blue\\n'); write('src/new.txt', 'new\\n')", more: Partial<TeamMemberRun> = {},
+  beforeInit?: (checkout: string) => void) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-rework-')), checkoutPath = join(root, 'checkout'), worktreeBase = join(root, 'worktrees');
   onTestFinished(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
   mkdirSync(checkoutPath);
+  beforeInit?.(checkoutPath);
   git(checkoutPath, 'init', '-q', '-b', 'main');
   git(checkoutPath, 'config', 'core.autocrlf', 'false');
+  if (beforeInit) git(checkoutPath, 'config', 'core.longpaths', 'false');
   put(checkoutPath, 'src/stops.css', lines(3));
   put(checkoutPath, 'src/old.txt', 'old\n');
   put(checkoutPath, '.gitignore', 'secret.txt\n');
@@ -50,8 +55,55 @@ async function fixture(work = "write('src/stops.css', 'blue\\n'); write('src/new
   const first = await start(), from = { folder: localMemberWorktreePath(worktreeBase, base.projectId, first.runId)!, base: git(checkoutPath, 'rev-parse', 'HEAD'), ownBase: false };
   calls.length = 0;
   return { remote, worktreeBase, root, checkoutPath, agent, start, first, from, calls, base, received: () => readFileSync(received, 'utf8'),
+    lastRun: () => run,
     again: (code: string, input: Partial<TeamMemberWorkerInput['rework']> = {}) => { agent(code); return start({ rework: { points, runId: first.runId, from, ...input } }); } };
 }
+
+it.runIf(process.platform === 'win32')('keeps a long tracked neighbour through team rework, preview and save', async () => {
+  const settings = '[user]\n\tname = Synthetic\n\temail = synthetic@example.invalid\n';
+  let retained = '';
+  onTestFinished(() => { vi.unstubAllEnvs(); });
+  const f = await fixture("write('src/stops.css', 'draft');", {}, checkout => {
+    const home = join(checkout, '..');
+    for (const key of Object.keys(process.env)) if (/^GIT_/i.test(key)) vi.stubEnv(key, undefined);
+    for (const key of ['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME']) vi.stubEnv(key, home);
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    vi.stubEnv('GIT_CONFIG_GLOBAL', join(home, '.gitconfig'));
+    writeFileSync(join(home, '.gitconfig'), settings);
+    // Fits the original checkout. Only the project and run IDs push the copies over MAX_PATH.
+    retained = 'src/' + 'a'.repeat(Math.max(1, 220 - join(checkout, 'src', 'keep.txt').length)) + 'keep.txt';
+    put(checkout, retained, 'untouched\n');
+  });
+  const changedPaths = ['src/stops.css'];
+  expect(join(f.checkoutPath, retained).length).toBeLessThan(260);
+  expect(f.first.state).toBe('succeeded');
+  const next = await f.again(`if (fs.readFileSync('src/stops.css', 'utf8') !== 'draft') process.exit(2);
+    write('src/stops.css', 'fixed');`);
+  expect(next.state).toBe('succeeded');
+  expect(next.worktreePath).not.toBe(f.from.folder);
+  for (const path of [f.from.folder, next.worktreePath]) expect(join(path, retained).length).toBeGreaterThan(260);
+  const input = { run: f.lastRun(), worktreeBase: f.worktreeBase };
+  expect(input.run.id).toBe(next.runId);
+  const preview = previewTeamMemberResult(input);
+  expect(preview).toMatchObject({ blockers: [], changedPaths, open: { paths: changedPaths } });
+  const saved = saveOpenMemberResult({ ...input, headCommit: preview.headCommit, seen: preview.open!.seen });
+  expect(git(f.checkoutPath, 'diff', '--name-only', f.from.base, saved)).toBe('src/stops.css');
+  expect(git(f.checkoutPath, 'show', saved + ':src/stops.css')).toBe('fixed');
+  const blob = (commit: string) => git(f.checkoutPath, 'rev-parse', '--verify', commit + ':' + retained);
+  expect(blob(saved)).toBe(blob(f.from.base));
+  const after = previewTeamMemberResult(input);
+  expect(after).toMatchObject({ blockers: [], changedPaths, headCommit: saved, commitCount: 1 });
+  expect(after.open).toBeUndefined();
+  expect(f.first.changedPaths).toEqual(changedPaths);
+  expect(next.changedPaths).toEqual(changedPaths);
+  for (const path of [f.checkoutPath, f.from.folder, next.worktreePath])
+    expect(readFileSync(join(path, retained), 'utf8')).toBe('untouched\n');
+  expect(readFileSync(join(f.from.folder, 'src/stops.css'), 'utf8')).toBe('draft');
+  expect(readFileSync(join(f.checkoutPath, 'src/stops.css'), 'utf8')).toBe(lines(3));
+  expect(git(f.checkoutPath, 'rev-parse', 'HEAD')).toBe(f.from.base);
+  expect(git(f.checkoutPath, 'config', '--get', 'core.longpaths')).toBe('false');
+  expect(readFileSync(join(f.root, '.gitconfig'), 'utf8')).toBe(settings);
+}, 120_000);
 
 it('continues with everything the earlier run left, committed or not, in a folder of its own', async () => {
   const f = await fixture(`write('src/stops.css', 'blue\\n'); git('commit', '-qam', 'Blue stops'); write('src/stops.css', 'dark blue\\n'); write('src/new.txt', 'new\\n'); fs.unlinkSync('src/old.txt'); write('secret.txt', 'own');`);
@@ -83,14 +135,84 @@ it('compares the unchanged handover without reading or writing an unrelated inhe
     expect(packed.clean).toBe(false);
     const copy = vi.spyOn(gitIndex, 'copyGitIndex');
     try {
-      expect(matchesEarlierWork(cwd, packed)).toBe(true);
-      // Start from this checkout's cached metadata instead of re-reading the whole project.
-      expect(copy).toHaveBeenCalledExactlyOnceWith(index, expect.any(String));
+      const prepared = await prepareEarlierWork(cwd, packed);
+      try {
+        expect(copy).toHaveBeenCalledExactlyOnceWith(index, expect.any(String));
+        expect(matchesEarlierWork(cwd, packed, undefined, prepared)).toBe(true);
+        expect(matchesEarlierWork(cwd, packed)).toBe(false);
+        expect(matchesEarlierWork(f.checkoutPath, packed, undefined, prepared)).toBe(false);
+        expect(matchesEarlierWork(cwd, { ...packed, head: packed.tree }, undefined, prepared)).toBe(false);
+        expect(matchesEarlierWork(cwd, { ...packed, tree: packed.head }, undefined, prepared)).toBe(false);
+        put(cwd, 'src/old.txt', 'bad\n');
+        expect(matchesEarlierWork(cwd, packed, undefined, prepared)).toBe(false);
+        expect(copy).toHaveBeenCalledOnce();
+      } finally { prepared?.close(); }
+      expect(existsSync(dirname(copy.mock.calls[0]![1]))).toBe(false);
+      expect(matchesEarlierWork(cwd, packed, undefined, prepared)).toBe(false);
+      copy.mockImplementationOnce(() => { throw Error('Cannot copy the index'); });
+      await expect(prepareEarlierWork(cwd, packed)).rejects.toThrow(REWORK_BASE_MOVED);
+      expect(existsSync(dirname(copy.mock.calls[1]![1]))).toBe(false);
     } finally { copy.mockRestore(); }
   } finally { vi.unstubAllEnvs(); }
   expect(readFileSync(external, 'utf8')).toBe('untouched');
   expect(readFileSync(index)).toEqual(before);
 }, 30_000);
+
+it('uses HEAD without copying a clean handover and still rejects ignored files and new staging', async () => {
+  const f = await fixture(''), cwd = f.from.folder;
+  const packed = await packEarlierWork(f.checkoutPath, f.from);
+  expect(packed.clean).toBe(true);
+  const copy = vi.spyOn(gitIndex, 'copyGitIndex');
+  try {
+    expect(await prepareEarlierWork(cwd, packed)).toBeUndefined();
+    expect(matchesEarlierWork(cwd, packed)).toBe(true);
+    put(cwd, 'secret.txt', 'unexpected');
+    expect(matchesEarlierWork(cwd, packed)).toBe(false);
+    rmSync(join(cwd, 'secret.txt'));
+    put(cwd, 'src/old.txt', 'staged only');
+    git(cwd, 'add', '--', 'src/old.txt');
+    expect(matchesEarlierWork(cwd, packed)).toBe(false);
+    expect(copy).not.toHaveBeenCalled();
+  } finally { copy.mockRestore(); }
+}, 30_000);
+
+it('checks the expanded object against the packed tree, then checks the file again after claim', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-packed-lfs-'));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  git(root, 'init', '-q', '-b', 'main');
+  put(root, '.gitattributes', '*.mesh filter=lfs -text\n');
+  commit(root, 'base');
+  const head = git(root, 'rev-parse', 'HEAD'), path = 'train body.mesh', bytes = 'local train';
+  put(root, path, 'version https://git-lfs.github.com/spec/v1\noid sha256:' +
+    createHash('sha256').update(bytes).digest('hex') + '\nsize ' + bytes.length + '\n');
+  git(root, '-c', 'filter.lfs.process=', '-c', 'filter.lfs.clean=', '-c', 'filter.lfs.required=false', 'add', '--', path);
+  const packed = { head, tree: git(root, 'write-tree'), clean: false };
+  git(root, 'restore', '--staged', '--', path);
+  put(root, path, bytes);
+  const prepared = await prepareEarlierWork(root, packed);
+  try {
+    const files = await materializedWork(root, head);
+    expect(files.has(path)).toBe(true);
+    expect(matchesEarlierWork(root, packed, files, prepared)).toBe(true);
+    put(root, path, 'edited while claiming');
+    expect(matchesEarlierWork(root, packed, files, prepared)).toBe(false);
+  } finally { prepared?.close(); }
+}, 30_000);
+
+it('prepares before claim and removes the private index even if the server never confirms', async () => {
+  const f = await fixture(), copy = vi.spyOn(gitIndex, 'copyGitIndex');
+  let file = '';
+  f.remote.claimMemberRun = async () => {
+    file = copy.mock.calls.at(-1)![1];
+    expect(existsSync(file)).toBe(true);
+    throw Error('claim failed');
+  };
+  try {
+    await expect(f.again('')).rejects.toThrow('claim failed');
+    expect(existsSync(dirname(file))).toBe(false);
+    expect(f.calls).toEqual(['reserve', 'cancel']);
+  } finally { copy.mockRestore(); }
+}, 60_000);
 
 it.each(['extra', 'ignored', 'modified', 'same length', 'deleted', 'staging'])('rejects %s work added after unpacking a dirty handover', async change => {
   const f = await fixture(), claimed = vi.fn(), prior = f.received();
