@@ -56,6 +56,8 @@ interface Row {
   started_at: string | null;
   ended_at: string | null;
   exit_code: number | null;
+  process_exited_at: string | null;
+  process_exit_code: number | null;
 }
 
 /** Read only recorded progress. No transcript or inferred completion is returned. */
@@ -70,12 +72,13 @@ export function workflowRunEvidence(store: StudioStore, input: { projectId: stri
       card.title AS card_title, progress.state AS progress_state,
       progress.session_id AS linked_session_id, session.id AS session_id,
       agent.name AS agent_name, session.state AS session_state,
-      session.started_at, session.ended_at, session.exit_code
+      session.started_at, session.ended_at, session.exit_code, receipt.process_exited_at, receipt.process_exit_code
     FROM workflow_progress progress
     LEFT JOIN cards card ON card.id = progress.card_id AND card.project_id = ?
     LEFT JOIN sessions session ON session.id = progress.session_id
       AND session.project_id = ? AND session.card_id = progress.card_id
     LEFT JOIN agents agent ON agent.id = session.agent_id
+    LEFT JOIN session_finalizations receipt ON receipt.session_id = session.id AND session.state = 'stopped'
     WHERE progress.workflow_id = ?
     ORDER BY progress.step_index, progress.rowid
     LIMIT ?`).all(input.projectId, input.projectId, input.workflowId, MAX_ROWS + 1) as Row[];
@@ -94,7 +97,8 @@ export function workflowRunEvidence(store: StudioStore, input: { projectId: stri
         state: row.session_state,
         startedAt: row.started_at,
         endedAt: row.ended_at,
-        exitCode: row.exit_code,
+        exitCode: row.process_exited_at ? row.process_exit_code : row.exit_code,
+        ...(row.session_state === 'stopped' && { stopConfirmed: !!row.process_exited_at }),
       } : null,
       missingSession: row.linked_session_id !== null && row.session_id === null,
     })),

@@ -291,10 +291,12 @@ describe('workflows', () => {
     expect(rest(host, language)).toEqual([]);
     expect(host.textContent).toContain(say(language, 'Exit-Code: {0}', 0));
     expect(host.textContent).toContain(say(language, 'Entfernter Agent'));
+    expect(host.textContent).toContain(say(language, 'Stopp vermerkt. Das Ende des Laufs ist noch nicht bestätigt.'));
     await clearShown();
     const empty = await show(language, { workflowRunEvidence: async () => ({ ...evidence, rows: [], moreAvailable: false }) }, panel);
     await press(empty, 'button');
-    expect(empty.textContent).toContain(say(language, 'Noch kein Schrittfortschritt gespeichert.'));
+    expect(empty.textContent).toContain(say(language, 'Für diesen Ablauf ist noch kein Fortschritt gespeichert.'));
+    expect(empty.textContent).not.toContain('SQLite');
     await clearShown();
     const failed = await show(language, { workflowRunEvidence: refuse('Workflow gehört zu einem anderen Projekt.') }, panel);
     await press(failed, 'button');

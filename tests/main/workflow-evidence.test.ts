@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { workflowRunEvidence } from '../../src/main/workflow-evidence';
+import { recordProcessExited, recordStopRequested } from '../../src/main/session-finalization';
 import { StudioStore } from '../../src/main/store';
 
 const roots: string[] = [];
@@ -46,6 +47,25 @@ describe('read-only workflow run evidence', () => {
     const reopened = new StudioStore(dbPath);
     expect(workflowRunEvidence(reopened, { projectId: project.id, workflowId: flow.id })).toEqual(before);
     reopened.close();
+  });
+
+  it('distinguishes a requested stop from a confirmed exit, including after restart', () => {
+    const { dbPath, store, project, card, agent, flow } = fixture();
+    const read = (db: StudioStore) => workflowRunEvidence(db, { projectId: project.id, workflowId: flow.id }).rows[0]!;
+    try {
+      store.ensureWorkflowProgress(flow.id, 0, [card.id]);
+      const run = store.createSession({ cardId: card.id, agentId: agent.id });
+      store.beginWorkflowCard(flow.id, 0, card.id, run.id);
+      store.finishWorkflowCard(run.id, false);
+      recordStopRequested(store, run.id);
+      store.finishSession(run.id, 'stopped', null);
+      expect(read(store)).toMatchObject({ state: 'needs_review', session: { state: 'stopped', stopConfirmed: false, exitCode: null } });
+      recordProcessExited(store, run.id, 1);
+    } finally { store.close(); }
+    const reopened = new StudioStore(dbPath);
+    try {
+      expect(read(reopened)).toMatchObject({ state: 'needs_review', session: { state: 'stopped', stopConfirmed: true, exitCode: 1 } });
+    } finally { reopened.close(); }
   });
 
   it('rejects a different project and does not expose a foreign linked session', () => {
