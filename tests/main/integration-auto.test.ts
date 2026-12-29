@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { attestIntegrationReview, runIntegrationTest, setIntegrationTestScript } from '../../src/main/integration-evidence';
@@ -223,6 +223,33 @@ describe('opt-in automatic integration', () => {
         state: 'integrated', integratedHead: first.head, approvalMode: 'automatic' }]);
       expect(git(f.repo, ['rev-parse', 'HEAD'])).toBe(first.head);
     } finally { f.store.close(); }
+  }, 120_000);
+
+  it('leaves a card that Git holds up alone for a minute, because every look holds up the whole app', async () => {
+    const f = fixture(), clock = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+    try {
+      const { card, head } = f.completedCard('Login', 'login.txt'), mine = join(f.repo, 'login.txt');
+      setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'verify' });
+      setIntegrationPolicy(f.store, { projectId: f.project.id, mode: 'automatic', confirm: true });
+      attestIntegrationReview(f.store, { cardId: card.id, confirm: true });
+      await runIntegrationTest(f.store, card.id);
+      const heldUp = () => {
+        writeFileSync(mine, 'my own open work');
+        expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
+        expect(integrationQueue(f.store, f.project.id)[0]).toMatchObject({ state: 'ready', reason: expect.stringContaining('login.txt') });
+        unlinkSync(mine);
+      };
+      heldUp();
+      clock.mockReturnValue(60_000);
+      expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
+      clock.mockReturnValue(61_000);
+      // The minute is over, and the file is in the way again.
+      heldUp();
+      expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
+      // Somebody prepared the card again, so it does not wait any longer.
+      expect(prepareIntegration(f.store, card.id)).toMatchObject({ state: 'ready', reason: null });
+      expect(advanceAutomaticIntegrations(f.store)).toMatchObject([{ cardId: card.id, state: 'integrated', integratedHead: head }]);
+    } finally { clock.mockRestore(); f.store.close(); }
   }, 120_000);
 
   it('respects project pause and adopts nothing with a stale base', async () => {
