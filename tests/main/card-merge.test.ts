@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -50,7 +50,7 @@ describe('merging the project into a card', () => {
   const status = () => git(path, 'status', '--porcelain');
 
   beforeEach(async () => {
-    root = mkdtempSync(join(tmpdir(), 'branchloom-card-merge-'));
+    root = mkdtempSync(join(realpathSync.native(tmpdir()), 'branchloom-card-merge-'));
     repo = join(root, 'repo');
     mkdirSync(repo); mkdirSync(join(root, 'data'));
     git(repo, 'init', '-q', '-b', 'main');

@@ -471,7 +471,8 @@ it('leaves the steps of a shared workflow to that workflow', async () => {
   expect(f.store.card(first).columnId).toBe(f.column('Done'));
   f.store.db.prepare(`INSERT INTO card_dependency_releases (child_card_id, prerequisite_card_id, content_revision, session_id, reopened, released_at, released_by)
     VALUES (?, ?, ?, NULL, 0, '2099-01-01T00:00:00.000Z', ?)`).run(next, first, f.revision(first), f.owner.id);
-  expect(cardWaits(f.store, f.projectId)[next]).toEqual([{ cardId: first, title: 'Prepare', source: 'plan', state: 'open', revision: f.revision(first) }]);
+  expect(cardWaits(f.store, f.projectId)[next]).toEqual([{ cardId: first, title: 'Prepare', source: 'plan', state: 'open', revision: f.revision(first),
+    reason: 'Der vorherige Team-Ablauf ist noch nicht bestätigt.' }]);
   expect(cardRunGate(f.store, next).dependencies[0]!.hand).toBeUndefined();
   await plans({ action: 'confirm', ...step(selected), step: 1, stepRevision: selected.cards[0]!.progress!.revision });
   expect(cardWaits(f.store, f.projectId)[next]).toEqual([{ cardId: first, title: 'Prepare', source: 'plan', state: 'done', revision: f.revision(first) }]);
