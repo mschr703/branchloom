@@ -66,7 +66,7 @@ import { approvedDesignContext } from './design-guide';
 import { styleContext } from './project-style';
 import type { DesignProofCollector } from './design-proofs';
 import { predecessorCode } from './predecessor-code';
-import { cardStartParts, composeStart, openFindings, projectRulePart, type StartPart, type StartRequest } from './start-package';
+import { cardStartParts, composeStart, includedFileArgs, openFindings, projectRulePart, type StartPart, type StartRequest } from './start-package';
 import { assertCardComponentChoiceResume, cardComponentChoiceContext, recordSessionComponentChoices } from './card-component-choice';
 import { assertCardApiContractResume, cardApiContractContext, recordSessionApiContract } from './api-contract';
 import { assertCardWireframeReady } from './card-wireframe-gate';
@@ -399,7 +399,7 @@ export class SessionRunner {
     if (!hasText) {
       // An empty task opens the program without a word. Its card still must not name credentials.
       assertSafeModelContext([{ field: 'Kartentitel', text: card.title }, { field: 'Kartenbeschreibung', text: card.description }]);
-      return { ...context, pictures: null, skillArgs: [], text: '', characters: 0, surplus: 0, parts: [], left: [], missingCode: [], drafts: [], points: null, material: null };
+      return { ...context, pictures: null, fileSources: [], text: '', characters: 0, surplus: 0, parts: [], left: [], missingCode: [], drafts: [], points: null, material: null };
     }
     const proofInstructions = !input.previewApproval && browserInstructions && designContext.includes('BRANCHLOOM_DESIGN_SCREENSHOT')
       ? '\nFor a real screenshot of a visible change, use the approved browser GET with &proof=1 on the final route. The last capture is saved locally with this card.' : '';
@@ -447,7 +447,7 @@ export class SessionRunner {
     // The hint belongs to the words of this one start.
     const drafts = [...parts, tools];
     if (tools.text || hint) parts.push(hint ? { ...tools, text: (tools.text + hint).trim(), shorter: () => tools } : tools);
-    return { ...context, pictures, skillArgs: [...skills?.args ?? [], ...creations?.args ?? [], ...blocks?.args ?? []], ...composeStart(parts, input.leaveOut, input.expectedRules, context.reports), drafts, points, material: creations?.part && !onlyReads ? creations.built : null };
+    return { ...context, pictures, fileSources: [skills, creations, blocks, pictures], ...composeStart(parts, input.leaveOut, input.expectedRules, context.reports), drafts, points, material: creations?.part && !onlyReads ? creations.built : null };
   }
 
   start(input: CardStart): Session {
@@ -562,8 +562,8 @@ export class SessionRunner {
       browserEnv = withoutHelpers ? {} : this.browserBridge?.environment(row.id, input.previewApproval) ?? {};
       const codexAccess = input.mode === 'one-shot' && agent.kind === 'codex'
         ? projectCodexWorkflowAccess(this.store, project.id).mode : 'workspace';
-      args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow, ...start.skillArgs,
-        ...(parts.some(part => part.id === 'pictures') ? start.pictures?.args ?? [] : []),
+      args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow,
+        ...includedFileArgs(parts, ...start.fileSources),
         ...(studio && agent.kind === 'codex' ? studioCodexArgs(studioEnv) : []),
         ...(teamEnv.BRANCHLOOM_TEAM_URL && agent.kind === 'codex' ? teamCodexArgs(teamEnv) : []),
         ...(onlyReads && !finalFile

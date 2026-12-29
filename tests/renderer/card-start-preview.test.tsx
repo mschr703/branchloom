@@ -49,6 +49,33 @@ describe('preview of a card start', () => {
     expect(current.blocked).toBe(false);
   });
 
+  it('explains a mixed picture folder before expansion, without offering access or blocking the start', async () => {
+    answer = { ...full, attachments: 0, left: [{ id: 'pictures', reason: 'folder' }] };
+    await show(request);
+    expect(host.querySelector('details')!.open).toBe(false);
+    expect(host.querySelector('.card-start-preview > p[role=status]')?.textContent)
+      .toBe('Bilder ausgelassen. In diesem Ordner liegen auch andere Dateien.');
+    expect(host.querySelector('summary')!.textContent).not.toContain('Bild');
+    expect(boxes().map(box => box.closest('label')!.textContent)).toEqual(['Dateien, Ordner und Links (2)']);
+    expect(current.blocked).toBe(false);
+    expect(current.request).toEqual(request);
+
+    answer = { ...full, left: [{ id: 'pictures', reason: 'absent' }] };
+    await show(request, '2');
+    expect(host.textContent).not.toContain('andere Dateien');
+    expect(host.textContent).toContain('noch nicht auf diesem Gerät geladen');
+  });
+
+  it('keeps the folder reason distinct in saved start receipts in all five languages', () => {
+    const folder = { id: 'pictures', reason: 'folder', count: 2 } as const;
+    for (const [language, message] of [
+      ['de', 'Ordner enthält auch andere Dateien'], ['en', 'the folder also contains other files'],
+      ['fr', 'le dossier contient aussi d’autres fichiers'], ['zh-CN', '该文件夹中还有其他文件'], ['ru', 'в папке есть и другие файлы'],
+    ] as const) {
+      expect(startPreviewText.receipt(language, { ...full, left: [folder] })).toContain(message);
+    }
+  });
+
   it('lets only optional parts stay behind, for this start alone', async () => {
     await show(request);
     expect(boxes().map((box) => box.closest('label')!.textContent)).toEqual(['Dateien, Ordner und Links (2)']);

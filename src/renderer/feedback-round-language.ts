@@ -123,8 +123,8 @@ export const feedbackPhrases = phraseBook({
   'Diese Fehler verwerfen? Das Bild wird gelöscht.': ['Discard these errors? The picture is deleted.', 'Abandonner ces erreurs ? L’image sera supprimée.', '放弃这些错误？画面将被删除。', 'Отбросить эти ошибки? Снимок будет удалён.'],
 
   'Bilder vom Testen': ['Pictures from testing', 'Images des essais', '测试时的图片', 'Снимки при проверке'],
-  'Der Agent bekommt diese Bilder beim Start.': ['The agent gets these pictures at the start.', 'L’agent reçoit ces images au lancement.', '智能体启动时会收到这些图片。', 'Агент получит эти снимки при запуске.'],
-  'Nur auf diesem Computer. Ein Agent, den du hier startest, bekommt sie.': ['Only on this computer. An agent you start here gets them.', 'Uniquement sur cet ordinateur. Un agent lancé ici les reçoit.', '仅在这台电脑上。你在这里启动的智能体会收到它们。', 'Только на этом компьютере. Их получит агент, которого вы запустите здесь.'],
+  'Nur auf diesem Computer.': ['Only on this computer.', 'Uniquement sur cet ordinateur.', '仅在这台电脑上。', 'Только на этом компьютере.'],
+  'Prüfe in der Startvorschau, ob Bilder mitgehen.': ['Check the launch preview to see whether pictures are included.', 'Vérifiez dans l’aperçu de lancement si les images sont incluses.', '请在启动预览中查看是否包含图片。', 'Перед запуском проверьте в предпросмотре, включены ли снимки.'],
   'Dazu gesagt: „{0}“': ['Said about it: “{0}”', 'Dit à ce sujet : « {0} »', '相关原话：“{0}”', 'Сказано об этом: «{0}»'],
   'Bild {0} entfernen': ['Remove picture {0}', 'Supprimer l’image {0}', '移除图片 {0}', 'Удалить снимок {0}'],
   'Dieses Bild von der Karte entfernen? Es wird gelöscht.': ['Remove this picture from the card? It is deleted.', 'Retirer cette image de la carte ? Elle sera supprimée.', '从卡片移除此图片？它将被删除。', 'Удалить этот снимок с карточки? Он будет удалён.'],

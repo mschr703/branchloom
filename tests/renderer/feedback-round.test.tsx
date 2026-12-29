@@ -323,9 +323,12 @@ describe('the pictures at a card', () => {
 
   it('shows them with the words, but does not repeat what the card says', async () => {
     cardFeedback.mockResolvedValue([picture('p1', 'Die Theke soll größer sein.')]);
-    await card(); expect(host.textContent).toContain('Dazu gesagt: „Die Theke soll größer sein.“'); expect(host.textContent).toContain('Der Agent bekommt diese Bilder beim Start.');
+    await card(); expect(host.textContent).toContain('Dazu gesagt: „Die Theke soll größer sein.“');
+    const hint = 'Prüfe in der Startvorschau, ob Bilder mitgehen.';
+    expect(host.querySelector('.card-feedback > .section-copy')?.textContent).toBe(hint);
     await card({ description: 'Gesagt: „Die Theke soll größer sein.“' }); expect(host.textContent).not.toContain('Dazu gesagt');
-    await card({ cardId: 'k2', workspaceId: 'team' }); expect(host.textContent).toContain('Nur auf diesem Computer.');
+    await card({ cardId: 'k2', workspaceId: 'team', locked: true });
+    expect(host.querySelector('.card-feedback > .section-copy')?.textContent).toBe('Nur auf diesem Computer. ' + hint);
   });
 
   it('does not say that a picture of the test game comes from a round', async () => {

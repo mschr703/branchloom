@@ -110,6 +110,24 @@ it('shows and hands over the pictures of a feedback round that lie on this devic
   expect(startPictures(f.device, { cardId: f.card.id }, 'claude')).toEqual({ part: null, args: [] });
 }, 30_000);
 
+it('does not grant Claude access to an omitted picture folder even if it is still on the device', async () => {
+  const f = await fixture(), scope = { cardId: f.card.id, workspaceId: f.scope.workspaceId };
+  const picture = join(tmpdir(), `synthetic-${randomUUID()}.png`);
+  writeFileSync(picture, 'synthetic picture');
+  onTestFinished(() => { rmSync(picture, { force: true }); vi.restoreAllMocks(); });
+  givePictures(f.device, scope, [{ path: picture, said: 'PRIVATE_TEST_MARKER', marked: false, takenAt: new Date().toISOString() }]);
+  const claude = f.device.saveAgent({ ...f.agent, id: undefined, kind: 'claude' });
+  const pictures = startPictures(f.device, scope, 'claude');
+  expect(pictures.args[0]).toContain('--add-dir=');
+  vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: f.agent.args.slice(0, 1) });
+  writeFileSync(join(pictures.part!.folder!, 'unrelated.txt'), 'unrelated');
+  expect((await f.preview({ agentId: claude.id }))!.left).toContainEqual({ id: 'pictures', reason: 'folder' });
+  rmSync(join(pictures.part!.folder!, 'unrelated.txt'));
+  const started = await f.run({ agentId: claude.id, leaveOut: ['pictures'] }, { agent: claude, pictures });
+  expect(started.args.join(' ')).not.toContain(pictures.part!.folder);
+  expect(started.args.join(' ')).not.toContain('PRIVATE_TEST_MARKER');
+}, 60_000);
+
 it('shows and hands over the icons that hang on the card', async () => {
   const f = await fixture(), claude = f.device.saveAgent({ ...f.agent, id: undefined, kind: 'claude' });
   const creations = startCreations(f.device, f.card.id, { items: [{ id: 'a', kind: 'icon', name: 'Münze', svg: '<svg/>', png: Buffer.from('png') }] }, 'claude');

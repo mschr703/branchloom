@@ -35,7 +35,7 @@ export function ruleVersions(parts: readonly StartPartInfo[]): string {
 export interface StartPartLeft {
   id: StartPartId;
   /** `size` for want of room, `sensitive` for what looks like credentials, `chosen` by the person, `absent` for what this device could not load yet. */
-  reason: 'size' | 'sensitive' | 'chosen' | 'absent';
+  reason: 'size' | 'sensitive' | 'chosen' | 'absent' | 'folder';
   /** Entries that are missing while the rest of the part went along. */
   count?: number;
 }
