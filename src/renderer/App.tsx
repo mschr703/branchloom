@@ -652,7 +652,8 @@ export function App() {
   }, []);
 
   const refresh = useCallback(async () => {
-    if (!projectId || !window.studio) return;
+    // A late call from the project before must not cancel the load of the open one.
+    if (!projectId || !window.studio || activeProjectId.current !== projectId) return;
     const request = ++snapshotRequest.current;
     const data = await window.studio.snapshot(projectId);
     if (request === snapshotRequest.current && activeProjectId.current === projectId) setSnapshot(data);
