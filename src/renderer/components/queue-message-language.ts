@@ -36,9 +36,9 @@ export const queueMessages = {
   'Prüfe die offenen Änderungen. Sichere sie unter „Änderungen“ mit „Diese Karte vormerken“, bevor du bestätigst.': [
     'Review the pending changes. In “Changes”, choose “Queue this card” to save them before confirming.', 'Vérifiez les modifications en attente. Dans « Modifications », choisissez « Ajouter cette carte à la file » pour les enregistrer avant de confirmer.',
     '请检查待处理的更改。在“更改”中选择“加入此卡片”保存更改，再确认。', 'Проверьте изменения. Перед подтверждением сохраните их, выбрав «Добавить эту карточку» в разделе «Изменения».'],
-  'Der gesicherte Stand lässt sich dem letzten Lauf nicht eindeutig zuordnen. Prüfe die Änderungen erneut.': [
-    'The saved revision cannot be linked reliably to the last run. Review the changes again.', 'Impossible d’associer avec certitude la version enregistrée à la dernière exécution. Revérifiez les modifications.',
-    '无法确认已保存的版本是否对应上次运行。请重新检查更改。', 'Не удалось однозначно связать сохранённую версию с последним запуском. Проверьте изменения ещё раз.'],
+  'Der gesicherte Stand lässt sich dem letzten Lauf nicht eindeutig zuordnen. Prüfe die Änderungen und übernimm diese Karte bei Bedarf einzeln ins Projekt.': [
+    'The saved revision cannot be linked reliably to the last run. Review the changes, then apply this card individually if needed.', 'Impossible d’associer avec certitude la version enregistrée à la dernière exécution. Vérifiez les modifications et intégrez cette carte séparément si nécessaire.',
+    '无法确认已保存的版本是否对应上次运行。请检查更改，必要时将这张卡片单独合入项目。', 'Не удалось однозначно связать сохранённую версию с последним запуском. Проверьте изменения и при необходимости перенесите эту карточку в проект отдельно.'],
   'Öffne „{0}“. Prüfe den Worktree und übernimm seine Änderungen ins Projekt, bevor du fortfährst.': [
     'Open “{0}”. Review its working copy and apply the changes to the project before continuing.', 'Ouvrez « {0} ». Vérifiez la copie de travail et intégrez ses modifications au projet avant de continuer.',
     '打开“{0}”。请检查其工作副本并将更改合入项目，再继续。', 'Откройте «{0}». Проверьте рабочую копию и примените её изменения к проекту, прежде чем продолжить.'],
@@ -203,4 +203,13 @@ export const queueMessages = {
   'In der Team-Absprache sind noch Fragen offen.': ['The team agreement still has open questions.', 'L’accord d’équipe comporte encore des questions ouvertes.', '团队约定中仍有未解决的问题。', 'В командной договорённости ещё есть открытые вопросы.'],
   'Es ist nicht belegt, dass der fragende Lauf die Antwort im Team-Memory abgerufen hat. Prüfe das Ergebnis vor der Freigabe.': ['There is no evidence that the asking run read the answer in the team memory. Check the result before you approve it.', 'Rien ne prouve que l’exécution qui a posé la question a lu la réponse dans la mémoire d’équipe. Vérifiez le résultat avant de l’approuver.', '没有证据表明提问的运行已读取团队记忆中的答案。批准之前请检查结果。', 'Нет подтверждения, что запуск, задавший вопрос, прочитал ответ в памяти команды. Проверьте результат перед одобрением.'],
   'Die Feldprüfung belegt nicht diesen Git-Stand. Prüft die Integration manuell.': ['The field check does not cover this Git state. Check the integration by hand.', 'La vérification des champs ne porte pas sur cet état Git. Vérifiez l’intégration manuellement.', '字段检查不能证明此 Git 状态。请手动检查集成。', 'Проверка полей не подтверждает это состояние Git. Проверьте интеграцию вручную.'],
+} as const satisfies Phrases;
+
+
+// Pauses persist across upgrades. Old runs may still carry the earlier instruction.
+export const savedQueueMessages = {
+  ...queueMessages,
+  'Der gesicherte Stand lässt sich dem letzten Lauf nicht eindeutig zuordnen. Prüfe die Änderungen erneut.': [
+    'The saved revision cannot be linked reliably to the last run. Review the changes again.', 'Impossible d’associer avec certitude la version enregistrée à la dernière exécution. Revérifiez les modifications.',
+    '无法确认已保存的版本是否对应上次运行。请重新检查更改。', 'Не удалось однозначно связать сохранённую версию с последним запуском. Проверьте изменения ещё раз.'],
 } as const satisfies Phrases;

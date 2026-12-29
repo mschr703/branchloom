@@ -97,6 +97,7 @@ it('keeps actionable workflow input checks in all languages, also in a joined hi
     'Prüfe den letzten Lauf und den Worktree dieser Karte vor dem manuellen Abschluss erneut.',
     'Prüfe die offenen Änderungen. Sichere sie unter „Änderungen“ mit „Diese Karte vormerken“, bevor du bestätigst.',
     'Der gesicherte Stand lässt sich dem letzten Lauf nicht eindeutig zuordnen. Prüfe die Änderungen erneut.',
+    'Der gesicherte Stand lässt sich dem letzten Lauf nicht eindeutig zuordnen. Prüfe die Änderungen und übernimm diese Karte bei Bedarf einzeln ins Projekt.',
     'Öffne „Menü“. Prüfe den Worktree und übernimm seine Änderungen ins Projekt, bevor du fortfährst.',
     'Prüfe die Zuordnung zum Worktree der Vorgängerkarte „Menü“ erneut.',
     'Der gesicherte Abschluss einer Vorgängerkarte fehlt im Projekt. Prüfe den übernommenen Stand.',
