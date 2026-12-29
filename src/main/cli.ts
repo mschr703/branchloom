@@ -264,7 +264,7 @@ export class SessionRunner {
   private readonly pendingFirstTurn = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly unsentInput = new Set<string>();
   private readonly submissions = new Map<string, string[]>();
-  /** Claude Code names its limit only while it runs. Kept until the end of the run has been reported. */
+  /** Structured CLI failures, available only to observers of the closing session. */
   private readonly limits = new Map<string, CodexUsageLimit>();
   private readonly finalMessageFiles = new Map<string, { directory: string; path: string }>();
   private readonly stopAwaitingExit = new Set<string>();
@@ -624,7 +624,9 @@ export class SessionRunner {
       // Missing CLIs, nonzero exits and uncertain outcomes never enter retry.
       throw new AgentSpawnError(error instanceof Error ? error.message : String(error));
     }
-    this.attachProcess(row, child, { executable: launcher.executable, cwd: worktree?.cwd ?? project.path }, leavesFinalMessage(agent.kind, input.mode) ? agent.kind === 'codex' ? 'codex-json' : streamsClaude(args) ? 'claude-json' : 'answer' : 'terminal', Boolean(conversation), Boolean(commands));
+    this.attachProcess(row, child, { executable: launcher.executable, cwd: worktree?.cwd ?? project.path },
+      leavesFinalMessage(agent.kind, input.mode) ? agent.kind === 'codex' ? 'codex-json' : streamsClaude(args) ? 'claude-json' : 'answer' : 'terminal',
+      { kept: Boolean(conversation), commands: Boolean(commands), round: Boolean(input.beforeRoundSpawn) });
     if (filesOnly) this.noteSetup(row.projectId, null, true);
     this.sessionCheckoutKeys.set(row.id, checkoutKey);
     const mode = input.mode ?? 'interactive';
@@ -801,7 +803,8 @@ export class SessionRunner {
     try { noteClaudeRun(this.store.db, { projectId, signIn, filesOnly }); } catch { /* Then there is no hint. */ }
   }
 
-  private attachProcess(row: Session, child: AgentProcess, spawned: { executable: string; cwd: string }, writes: 'terminal' | 'codex-json' | 'claude-json' | 'answer' = 'terminal', kept = false, commands = false): void {
+  private attachProcess(row: Session, child: AgentProcess, spawned: { executable: string; cwd: string },
+    writes: 'terminal' | 'codex-json' | 'claude-json' | 'answer' = 'terminal', { kept = false, commands = false, round = false } = {}): void {
     const evidence = new CommandEvidence();
     const claude = writes === 'claude-json' ? new ClaudeJsonlOutput(kept, commands, evidence) : null;
     const decoder = writes === 'codex-json' ? new CodexJsonlOutput(row.codexEphemeral === true && !kept, undefined, evidence) : claude;
@@ -921,6 +924,7 @@ export class SessionRunner {
         ?? this.beginCheckoutCapture(this.sessionCheckoutKeys.get(row.id) ?? this.checkoutKey(checkoutPath));
       this.pendingCaptureForSession.delete(row.id);
       let finished: Session | null;
+      let limit: CodexUsageLimit | null = null;
       try {
         recordProcessExited(this.store, row.id, Number.isInteger(exitCode) ? exitCode : null);
         const patchIncomplete = decoder?.incompleteFileChange() === true;
@@ -946,8 +950,9 @@ export class SessionRunner {
           try { suggestRules(this.store, { projectId: finished.projectId, cardId: finished.cardId, sessionId: finished.id }, said.rules, cardCorrections(this.store, finished.cardId, corrected)); }
           catch { /* A suggestion is an extra. The run has ended either way. */ }
         }
-        const limit = kept && finished?.state === 'failed' ? claude?.usageLimit() : null;
-        if (limit) this.limits.set(row.id, limit);
+        // A work round must stop even when it deliberately has no conversation to resume.
+        if (!denied && finished?.state === 'failed' && exitCode > 0)
+          limit = (round ? decoder : kept ? claude : null)?.usageLimit() ?? null;
         try { this.proofs?.finish(row.id, finished?.state === 'exited'); }
         catch { this.store.appendOutput(row.id, '\n[Kein Screenshot gespeichert.]\n'); }
         if (finished) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state',
@@ -985,8 +990,13 @@ export class SessionRunner {
           const moved = settleDirectAutoReview(this.store, row.id);
           if (moved) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Card moved to configured Review column' });
         }
-        try { if (!this.disposed && finished) await this.onFinished(finished, runSourceLost(this.store.db, row.id, false) ? null : finalMessage); }
-        finally {
+        try {
+          if (!this.disposed && finished) {
+            const withdrawn = runSourceLost(this.store.db, row.id, false);
+            if (!withdrawn && limit) this.limits.set(row.id, limit);
+            await this.onFinished(finished, withdrawn ? null : finalMessage);
+          }
+        } finally {
           this.limits.delete(row.id);
           if (!this.disposed) this.onReleased?.(row.id);
         }

@@ -67,6 +67,7 @@ export class ClaudeJsonlOutput {
   private ended = false;
   private conversation: string | null = null;
   private limit: CodexUsageLimit | null = null;
+  private limitSession: string | null = null;
   private readonly calls = new Map<string, string>();
   private readonly running = new OpenCommands();
   private readonly refused = new Set<string>();
@@ -137,7 +138,7 @@ export class ClaudeJsonlOutput {
   }
 
   /** The missing line can be the end of a command, so none counts as running any more. */
-  private lost(): void { this.partial = true; this.changed = true; this.running.forget(); this.evidence?.forget(); }
+  private lost(): void { this.limit = null; this.partial = true; this.changed = true; this.running.forget(); this.evidence?.forget(); }
 
   private line(source: string, end: string): string {
     const text = source.replace(/\r$/, '');
@@ -146,19 +147,44 @@ export class ClaudeJsonlOutput {
       try { event = fields(JSON.parse(text)); } catch { this.running.forget(); this.evidence?.forget(); /* Shown as it came. It can have been the end of a command. */ }
     }
     if (!event || typeof event.type !== 'string') {
+      if (text.trim()) this.limit = null;
       // Kept to the length of a closing answer, which stands at the end.
       this.plain = (this.plain + text + (end && '\n')).slice(-16_000);
       return text + end;
     }
     if (!this.begun) { this.begun = true; this.changed = true; }
+    this.observeLimit(event);
     if (event.type === 'system') return this.start(event);
     if (event.type === 'assistant') return this.assistant(event);
     if (event.type === 'user') return this.toolResults(event);
-    if (event.type === 'rate_limit_event') {
-      this.limit = claudeUsageLimit(fields(event.rate_limit_info) ?? {});
-      return '';
-    }
     return event.type === 'result' ? this.result(event) : '';
+  }
+
+  // Only the parent run can stop the round. The ID, when present, stays inside this decoder.
+  private observeLimit(event: Fields): void {
+    if (this.answer !== undefined || event.parent_tool_use_id != null) {
+      this.limit = null;
+      return;
+    }
+    if (event.type === 'system' && event.subtype === 'init') this.limit = null;
+    else if (event.type !== 'assistant' && event.type !== 'rate_limit_event' && event.type !== 'result') return;
+    if (event.session_id !== undefined) {
+      const id = event.session_id;
+      if (typeof id !== 'string' || !id || id.length > 128 || (this.limitSession && id !== this.limitSession)) {
+        this.limit = null;
+        return;
+      }
+      this.limitSession = id;
+    }
+    if (event.type === 'rate_limit_event') this.limit = claudeUsageLimit(fields(event.rate_limit_info) ?? {});
+    if (event.type === 'assistant') {
+      // Some Claude Code failures have an SDK error code but no separate reset event.
+      if (event.error === 'rate_limit' && fields(event.message) && event.is_api_error_message !== false)
+        this.limit ??= { reachedAt: new Date().toISOString(), reachedType: null, windows: [] };
+      else this.limit = null;
+    }
+    if (event.type === 'result' && (event.is_error !== true || (event.subtype !== 'success' && event.subtype !== 'error_during_execution')))
+      this.limit = null;
   }
 
   private start(event: Fields): string {
