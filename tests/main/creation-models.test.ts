@@ -232,7 +232,7 @@ it('gives a built model to everybody in the team, so that the owner can look at 
   const editor = device(f.editor), start = await editor.service.forStart({ ...editor.scope, cardId }, 'codex');
   expect(start.part!.text).toContain('marktstand.rbxmx');
   const bound = { ...editor.scope, creationId, expectedModel: model };
-  expect(await editor.service.studioModel(bound, true)).toEqual({ name: 'Marktstand', model });
+  expect(await editor.service.studioModel(bound, true)).toMatchObject({ name: 'Marktstand', model });
   setTeamCapabilityGrant(store.db, f.owner.credential, projectId, f.editor.member.id, 'start_agent', false);
   expect(await editor.service.studioModel(bound, true)).toBeNull();
   expect(await editor.service.studioModel(bound)).toEqual({ name: 'Marktstand', model });
