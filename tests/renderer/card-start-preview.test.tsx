@@ -141,6 +141,44 @@ describe('preview of a card start', () => {
     expect(host.querySelector('summary')!.textContent).toContain('2.000 Zeichen');
   });
 
+  it('waits longer for the end of a sentence where reading holds up the app, but not once the hand leaves the keyboard', async () => {
+    const write = async (prompt: string, ms: number) => {
+      await act(async () => root.render(<Harness input={{ ...request, prompt }} />));
+      await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    };
+    // Git answers for every earlier card.
+    read.mockImplementation((_input) => new Promise((resolve) => setTimeout(() => resolve(full), 350)));
+    try {
+      await show(request);
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      expect(read).toHaveBeenCalledTimes(1);
+      await write('Beet', 900);
+      expect(read).toHaveBeenCalledTimes(1);
+      await write('Beet 2', 900);
+      expect(read).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(current.blocked).toBe(false);
+
+      // On the way to the button: read as early as before, and only once.
+      for (const [index, event] of ['pointermove', 'focusin'].entries()) {
+        await write(`Beet ${index + 3}`, 200);
+        await act(async () => { window.dispatchEvent(new Event(event)); await vi.advanceTimersByTimeAsync(150); });
+        expect(read).toHaveBeenCalledTimes(2 + index);
+        await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+        expect(read).toHaveBeenCalledTimes(3 + index);
+        await act(async () => { window.dispatchEvent(new Event(event)); await vi.advanceTimersByTimeAsync(3_000); });
+        expect(read).toHaveBeenCalledTimes(3 + index);
+        expect(current.blocked).toBe(false);
+      }
+
+      // Nobody is writing here, so nothing waits longer.
+      await act(async () => root.render(<Harness input={{ ...request, prompt: 'Beet 4' }} revision="2" />));
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      expect(read).toHaveBeenCalledTimes(5);
+    } finally { read.mockImplementation(async () => { if (answer instanceof Error) throw answer; return answer; }); }
+  });
+
   it('passes on why nothing can start and stays away without an agent or a new enough app', async () => {
     answer = new Error("Error invoking remote method 'studio:previewCardStart': Error: Modellübergabe gesperrt: Kartentitel, Zeile 1 (API-Schlüssel). Entferne sensible Werte und versuche es erneut.");
     await show(request);

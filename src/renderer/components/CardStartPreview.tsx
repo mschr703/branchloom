@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState, type ReactNode } from 'react';
+import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { optionalStartParts, ruleVersions, startPartIds, type CardStartRequest, type MissingPredecessorCode, type OptionalStartPart, type StartPackagePreview, type StartPartChoice, type StartPartInfo } from '../../shared/start-package';
 import { languageLocale } from '../language';
@@ -8,6 +8,7 @@ import './card-start-preview.css';
 const isOptional = (id: string): id is OptionalStartPart => (optionalStartParts as readonly string[]).includes(id);
 const nothing: OptionalStartPart[] = [];
 const allThere: MissingPredecessorCode[] = [];
+const PAUSE = 400, LONGEST_PAUSE = 1_500;
 
 /** Where a preview comes from. Cards of this device are the default. */
 interface PreviewSource<Request> {
@@ -33,15 +34,28 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
   const read = source ? source.read : typeof window !== 'undefined' && typeof window.studio?.previewCardStart === 'function'
     ? (input: Request) => window.studio.previewCardStart(input as unknown as CardStartRequest) : undefined;
   const asked = start && read ? JSON.stringify(start) : '';
+  const written = (request as Partial<CardStartRequest> | null)?.prompt, last = useRef({ written, took: 0 });
 
   useEffect(() => {
     if (!asked || !read) return;
+    const writing = written !== last.current.written, soonest = performance.now() + PAUSE;
+    last.current.written = written;
     let active = true;
-    const timer = window.setTimeout(() => {
+    const ask = () => {
+      stop();
+      const began = performance.now();
       read(JSON.parse(asked) as Request)
-        .then((preview) => { if (active) setAnswer({ asked, preview }); }, (error: unknown) => { if (active) setAnswer({ asked, error }); });
-    }, 400);
-    return () => { active = false; window.clearTimeout(timer); };
+        .then((preview) => { if (active) setAnswer({ asked, preview }); }, (error: unknown) => { if (active) setAnswer({ asked, error }); })
+        .finally(() => { last.current.took = performance.now() - began; });
+    };
+    // Reading the code of earlier cards holds up the whole app. The longer it takes, the longer it waits for the end of a sentence.
+    let timer = window.setTimeout(ask, writing ? Math.min(LONGEST_PAUSE, Math.max(PAUSE, 3 * last.current.took)) : PAUSE);
+    // Once the mouse moves or another field has the focus, the writing is over, and the start button waits for this answer.
+    const hurry = () => { window.clearTimeout(timer); timer = window.setTimeout(ask, Math.max(0, soonest - performance.now())); };
+    const signs = writing ? ['pointermove', 'focusin'] as const : [];
+    const stop = () => { window.clearTimeout(timer); for (const sign of signs) window.removeEventListener(sign, hurry); };
+    for (const sign of signs) window.addEventListener(sign, hurry);
+    return () => { active = false; stop(); };
   }, [asked, revision, again]);
 
   // While someone writes, the last answer stays in place. It counts only for the very start it was read for.
