@@ -399,6 +399,7 @@ const labels = {
   enableQueue: { de: 'Queue aktivieren', en: 'Enable queue', fr: 'Activer la file', 'zh-CN': '启用队列', ru: 'Включить очередь' },
   pauseQueue: { de: 'Queue pausieren', en: 'Pause queue', fr: 'Suspendre la file', 'zh-CN': '暂停队列', ru: 'Приостановить очередь' },
   disable: { de: 'Ausschalten', en: 'Turn off', fr: 'Désactiver', 'zh-CN': '关闭', ru: 'Выключить' },
+  otherSaved: { de: 'Weitere gespeicherte Workflows', en: 'Other saved workflows', fr: 'Autres flux enregistrés', 'zh-CN': '其他已保存的工作流', ru: 'Другие сохранённые процессы' },
   saved: { de: 'Gespeicherte Workflows', en: 'Saved workflows', fr: 'Flux enregistrés', 'zh-CN': '已保存的工作流', ru: 'Сохранённые процессы' },
   empty: { de: 'Noch kein Workflow', en: 'No workflows yet', fr: 'Aucun flux pour le moment', 'zh-CN': '暂无工作流', ru: 'Процессов пока нет' },
   emptyHint: {

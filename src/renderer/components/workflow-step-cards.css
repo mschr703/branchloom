@@ -1,3 +1,4 @@
+.workflow-card.search-target > .workflow-actions { scroll-margin-block: 14px; }
 .wf-step-cards {
   min-width: 0;
   margin: 14px 0 0;

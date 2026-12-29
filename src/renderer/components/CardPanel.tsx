@@ -30,7 +30,7 @@ import { flushSync } from 'react-dom';
 import { useChatBesideCard } from './useChatPlacement';
 import { useEscapeWithoutFocus } from '../use-escape';
 import { useKeptFocus } from '../use-kept-focus';
-import { AlignLeft, Archive, Bot, CircleStop, FlaskConical, GitBranch, LockKeyhole, Mic, MicOff, Play, RotateCcw, Send, Terminal, Trash2, UsersRound, X } from 'lucide-react';
+import { AlignLeft, Archive, ArrowLeft, Bot, CircleStop, FlaskConical, GitBranch, LockKeyhole, Mic, MicOff, Play, RotateCcw, Send, Terminal, Trash2, UsersRound, X } from 'lucide-react';
 import type { Card, CardPriority, ProjectSnapshot, Session, WorktreeReview } from '../../shared/types';
 import type { WorktreeCleanupPreview } from '../../shared/worktree-cleanup';
 import type { ConflictRadarResult } from '../../shared/conflict-radar';
@@ -115,6 +115,7 @@ import { ManagerCardNotice } from './ManagerCardNotice';
 import './card-panel.css';
 
 interface Props {
+  onBackToWorkflow?: () => void;
   onOpenAgents?: () => void;
   onOpenProjectSettings?: () => void;
   focusDisclosureReview?: { id: string; token: number } | null;
@@ -164,7 +165,7 @@ function showGitArea(area: HTMLElement | null) {
   area?.scrollIntoView?.({ block: 'start' });
 }
 
-export function CardPanel({ onOpenAgents, onOpenProjectSettings, onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, onOpenHistory, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenWorktree = onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged, ownerMemberId }: Props) {
+export function CardPanel({ onBackToWorkflow, onOpenAgents, onOpenProjectSettings, onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, onOpenHistory, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenWorktree = onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged, ownerMemberId }: Props) {
   const language = useUiLanguage();
   const targetText = startTargetText.speak(language);
   const t = cardPanelCopy[language];
@@ -748,7 +749,11 @@ export function CardPanel({ onOpenAgents, onOpenProjectSettings, onOpenWorkChat,
       if (!first || !last) return;
       if (event.shiftKey && (document.activeElement === first || document.activeElement === event.currentTarget)) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    }}><header className="drawer-header"><div><small title={card.id}>{t.card} #{card.id.slice(0, 6)} · {snapshot.columns.find((column) => column.id === card.columnId)?.name}{card.archivedAt ? ` · ${t.archived}` : ''}</small><h2 id={`card-dialog-title-${card.id}`}>{card.title}</h2><div className="card-header-tools">
+    }}><header className="drawer-header"><div>
+          {onBackToWorkflow && <button type="button" className="text-button return-to-workflow" onClick={() => {
+            if (closePanel()) onBackToWorkflow();
+          }}><ArrowLeft size={15} aria-hidden />{d('backToWorkflow')}</button>}
+          <small title={card.id}>{t.card} #{card.id.slice(0, 6)} · {snapshot.columns.find((column) => column.id === card.columnId)?.name}{card.archivedAt ? ` · ${t.archived}` : ''}</small><h2 id={`card-dialog-title-${card.id}`}>{card.title}</h2><div className="card-header-tools">
           <CardConversationActions card={card} onOpenWorkChat={onOpenWorkChat} onOpenPrivateChat={onOpenPrivateChat} onOpenTeamChat={onOpenTeamChat} />
           </div></div><span className="card-header-actions">{preview.button}<button ref={closeButtonRef} className="icon-button" type="button" aria-label={t.close} onClick={closePanel}><X size={19} /></button></span></header>
       <div className="drawer-content">

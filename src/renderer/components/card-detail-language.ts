@@ -1,6 +1,7 @@
 import type { LanguagePreference } from '../language';
 
 const copy = {
+  backToWorkflow: ['Zurück zum Workflow', 'Back to workflow', 'Retour au workflow', '返回工作流', 'Вернуться к процессу'],
   tabs: ['Bereiche der Karte', 'Card sections', 'Sections de la carte', '卡片分区', 'Разделы карточки'],
   details: ['Details', 'Details', 'Détails', '详情', 'Детали'],
   talk: ['Gespräch', 'Discussion', 'Discussion', '讨论', 'Обсуждение'],

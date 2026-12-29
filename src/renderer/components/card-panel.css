@@ -54,6 +54,12 @@
 
 /* Header: name and conversations on the left, preview and close on the right. */
 .card-drawer .drawer-header > div { min-width: 0; }
+.card-drawer .drawer-header .return-to-workflow {
+  display: inline-flex; min-height: 32px; padding: 0; margin: 0 14px 0 0; font-size: 13px;
+}
+@media (max-width: 520px) {
+  .card-drawer .drawer-header .return-to-workflow { min-height: 44px; }
+}
 .card-drawer .card-header-tools { flex-wrap: wrap; gap: 4px 18px; margin: 7px 0 0 -1px; }
 .card-drawer .card-header-tools .text-button { min-height: 28px; padding: 0; font-weight: 500; }
 .card-header-actions { display: flex; flex: none; align-items: center; gap: 4px; }
