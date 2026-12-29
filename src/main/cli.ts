@@ -513,7 +513,7 @@ export class SessionRunner {
     const checkoutKey = this.checkoutKey(worktree?.path ?? project.path);
     this.assertCheckoutCaptureComplete(checkoutKey);
     if (worktree && componentContext) cardComponentChoiceContext(this.store, card.id, worktree.cwd);
-    const runGit = captureRunGit(worktree?.cwd ?? project.path, worktree ? 'card-worktree' : 'project');
+    const runGit = captureRunGit(worktree?.path ?? project.path, worktree ? 'card-worktree' : 'project');
     if (memory?.target) assertMemoryCheckout(memory.target, worktree?.cwd ?? project.path, runGit.head);
     const codexNarrow = onlyReads && agent.kind === 'codex' ? codexWithoutHelpers(launcher, input.mode === 'one-shot' ? null : agent.args, worktree?.cwd ?? project.path) : [];
     const row = reserveCardSession(this.store, { cardId: card.id, agentId, worktreePath: worktree?.path,
@@ -731,7 +731,7 @@ export class SessionRunner {
     this.assertCheckoutCaptureComplete(checkoutKey);
     if (worktree) cardComponentChoiceContext(this.store, card.id, worktree.cwd);
     if (previous.worktreePath && worktree?.path !== previous.worktreePath) throw new Error('Der ursprüngliche Karten-Worktree stimmt nicht mehr überein.');
-    const runGit = captureRunGit(worktree?.cwd ?? project.path, worktree ? 'card-worktree' : 'project');
+    const runGit = captureRunGit(worktree?.path ?? project.path, worktree ? 'card-worktree' : 'project');
     const codexNarrow = onlyReads ? codexWithoutHelpers(launcher, [], worktree?.cwd ?? project.path) : [];
     // Serialize the last receipt check with the session claim. Another connection may have
     // advanced the checkout while Git or the launcher was being inspected.

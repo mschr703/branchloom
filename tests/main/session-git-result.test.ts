@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -96,7 +96,8 @@ it('rejects a checkout that advances while collecting result paths and keeps ind
     let collecting = false;
     let overlapped = false;
     let advanced = false;
-    const collect = () => recordSessionGitResult(store, session.id, root, { command: async (_, [name]) => {
+    const collect = () => recordSessionGitResult(store, session.id, root, { command: async (_, [name, flag]) => {
+      if (name === 'ls-files' && flag === '--cached') return 'H tracked.txt\0';
       if (name === 'rev-parse') return head;
       if (name === 'cat-file') return 'commit';
       if (name === 'status') return '?? created.txt';
@@ -206,16 +207,22 @@ it('records the finished work when Git answers slowly on a busy computer', async
     const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Four agents at once' });
     const agent = store.agents()[0]!;
     const session = store.createSession({ cardId: card.id, agentId: agent.id });
+    const launch = captureRunGit(root, 'project');
+    expect(launch.dirty, 'expected clean baseline before the simulated slow exit').toBe(false);
     recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind,
       mode: 'one-shot', configuredModel: null, configuredEffort: null, profileArgumentCount: 0,
-      sources: ['card-text'], promptDelivery: 'argv', git: captureRunGit(root, 'project') });
+      sources: ['card-text'], promptDelivery: 'argv', git: launch });
     writeFileSync(join(root, 'offen.mjs'), 'one\ntwo\n');
     git('add', 'offen.mjs');
     git('-c', 'user.name=Example', '-c', 'user.email=qa@example.invalid', 'commit', '-qm', 'Finished work');
     store.finishSession(session.id, 'exited', 0);
-    const captured = await recordSessionGitResult(store, session.id, root, { command: async (_cwd, args) => {
+    const captured = await recordSessionGitResult(store, session.id, root, { command: async (cwd, args, signal) => {
       await new Promise(done => setTimeout(done, 900));
-      try { return git(...args); } catch { return null; }
+      // Real result scans overlap independent Git calls and share their cancellation signal.
+      return new Promise<string | null>(resolveCommand => {
+        execFile('git', args, { cwd, encoding: 'utf8', windowsHide: true, signal },
+          (error, stdout) => resolveCommand(error ? null : stdout));
+      });
     } });
     expect(captured).toBe(true);
     expect(sessionRunEvidence(store, { projectId: project.id, sessionId: session.id }).gitResult)

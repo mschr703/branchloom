@@ -2,10 +2,9 @@ import { spawnSync } from 'node:child_process';
 import type { SaveCardWork, SavedCardWork } from '../shared/integration-queue';
 import { mayHoldSecrets } from '../shared/worktree-extras';
 import { recoverCardMerge } from './card-merge-steps';
-import { cardContent, MAX_NEW_FILES } from './diff-review';
+import { cardContent, cardSaveSnapshot, MAX_NEW_FILES } from './diff-review';
 import { withoutHooks } from './divergent-integration';
 import { filesInFolder } from './finished-work';
-import { reviewCardWorktree } from './git-worktree';
 import { latestRunEnd } from './latest-run';
 import { cardSessionOccupied } from './local-session-occupancy';
 import { assertProjectCanStart } from './project-pause';
@@ -20,7 +19,7 @@ function git(cwd: string, args: string[], answers: readonly number[] = [0]): { o
     maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
   if (result.error || !answers.includes(result.status ?? -1))
     throw new Error(`Git-Worktree: ${String(result.stderr || result.error?.message || 'Git-Aufruf fehlgeschlagen').trim().slice(0, 500)}`);
-  return { output: result.stdout.trim(), status: result.status! };
+  return { output: args.includes('-z') ? result.stdout : result.stdout.trim(), status: result.status! };
 }
 
 /** The title of the card on one line, as Git expects it. */
@@ -37,8 +36,9 @@ export function saveCardWork(store: StudioStore, { cardId, fingerprint }: SaveCa
   if (card.archivedAt) throw new Error('Archived cards cannot be queued for integration.');
   assertProjectCanStart(store, card.projectId);
   recoverCardMerge(store, cardId);
-  const review = reviewCardWorktree(store, cardId), before = review && cardContent(store, cardId);
-  if (!review || !before) throw new Error('A saved worktree with new commits and an active target branch is required.');
+  const before = cardSaveSnapshot(store, cardId);
+  if (!before) throw new Error('A saved worktree with new commits and an active target branch is required.');
+  const { review } = before;
   const { path, sourceHead } = review, { files, untracked, open, merge } = before.preview;
   // The batch picker saw an unsaved result, not the contents of its patch. This check can only restrict a save.
   if (picked && (!open || picked.fingerprint !== before.preview.fingerprint ||
@@ -77,9 +77,11 @@ export function saveCardWork(store: StudioStore, { cardId, fingerprint }: SaveCa
   const run = store.latestSession(cardId);
   if (run) {
     const names = (from: string) => git(path, ['diff', '--name-only', '--no-ext-diff', '-z', from, head]).output.split('\0').filter(Boolean);
-    const now = new Set(names(sourceHead)), earlier = savedContents(store.db, sourceHead);
+    const changed = names(sourceHead), base = beforeSaves(store.db, sourceHead);
+    const now = new Set(changed), earlier = savedContents(store.db, sourceHead);
     const known = new Map([...earlier].filter(([file]) => !now.has(file)));
-    recordRunSave(store.db, { sessionId: run.id, parent: sourceHead, head, merge: !!merge, contents: filesInFolder(path, names(beforeSaves(store.db, sourceHead)), known) });
+    const files = base === sourceHead ? changed : names(base);
+    recordRunSave(store.db, { sessionId: run.id, parent: sourceHead, head, merge: !!merge, contents: filesInFolder(path, files, known) });
   }
   // Somebody may have written into the folder in this very moment. Then the comparison has to be looked at again.
   return { saved: true, head, same: cardContent(store, cardId)?.content === before.content };

@@ -10,7 +10,7 @@ import type { StudioStore } from './store';
 import { installCardMerges, openMerge, shownMerge } from './card-merge';
 import { cardBase } from './git-defaults';
 import { copyGitIndex } from './git-index-copy';
-import { lookAtCard } from './git-worktree';
+import { lookAtCard, type CardLook } from './git-worktree';
 import { remembered } from './remembered';
 import { beforeSaves } from './run-saves';
 import { removeFolder } from './remove-folder';
@@ -310,7 +310,7 @@ const folderContents = (path: string) => (files: ChangedPath[]): ChangedPath[] =
 
 /** `raw` stands for the content alone. The fingerprint also names where the card and its base stand. */
 interface ReadDiff { preview: CardDiffPreview; raw: string; run: DiffGit; range: string[] }
-function readCardDiff<T>(store: StudioStore, cardId: string, input: CardDiffView, work: (read: ReadDiff) => T): T | null {
+function readCardDiff<T>(store: StudioStore, cardId: string, input: CardDiffView, work: (read: ReadDiff, review: CardLook['review']) => T): T | null {
   const view = checkedDiffView(input);
   const look = lookAtCard(store, cardId);
   if (!look) return null;
@@ -341,7 +341,7 @@ function readCardDiff<T>(store: StudioStore, cardId: string, input: CardDiffView
       ...(view.scope === 'base' ? [] : [view.scope])])).digest('hex');
     return work({ raw, run, range, preview: { ...view, cardId, sourceHead, targetHead, targetBranch, baseHead, from, head,
       fingerprint, files, open: review.sourceStatus.length > 0 || !!merge,
-      ...(merge && { merge: shownMerge(merge) }), untracked: { count: missing.length, paths: missing.slice(0, MAX_UNTRACKED_NAMES) } } });
+      ...(merge && { merge: shownMerge(merge) }), untracked: { count: missing.length, paths: missing.slice(0, MAX_UNTRACKED_NAMES) } } }, review);
   });
 }
 
@@ -352,6 +352,11 @@ export function previewCardDiff(store: StudioStore, cardId: string, view: CardDi
 /** The complete comparison and a text that stays the same as long as the content does, whether it is committed or not. */
 export function cardContent(store: StudioStore, cardId: string): { preview: CardDiffPreview; content: string } | null {
   return readCardDiff(store, cardId, FULL_CARD_DIFF, ({ preview, raw }) => ({ preview, content: raw }));
+}
+
+/** Only the saver needs the worktree checks from the very same comparison. */
+export function cardSaveSnapshot(store: StudioStore, cardId: string) {
+  return readCardDiff(store, cardId, FULL_CARD_DIFF, ({ preview, raw }, review) => ({ preview, content: raw, review }));
 }
 
 export function expandCardDiff(store: StudioStore, input: ExpandCardDiff): ExpandedCardDiff {
