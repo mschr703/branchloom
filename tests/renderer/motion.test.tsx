@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
@@ -124,6 +124,18 @@ it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('contains no German text in %s', a
   await click('graphics'); await systemAsks(true);
   expect(host.textContent!.length).toBeGreaterThan(40);
   expect(host.textContent).not.toMatch(/[äöüß]|Bewegung|Grafik|undefined/);
+});
+
+it('never moves anything endlessly through the layout, because the window would work as long as an agent does', () => {
+  const styles = readdirSync('src/renderer', { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.css'))
+    .map(name => readFileSync(`src/renderer/${name}`, 'utf8')).join('\n');
+  const changes = new Map([...styles.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)/g)]
+    .map(([, name, steps]) => [name, [...steps!.matchAll(/([\w-]+)\s*:/g)].map(([, property]) => property!)]));
+  const endless = [...new Set([...styles.matchAll(/animation:([^;}]*\binfinite\b)/g)]
+    .map(([, value]) => value!.split(/\s+/).find(word => changes.has(word))))];
+  expect(endless).toContain('board-card-working');
+  // The browser moves and fades without drawing anew. The two others last only while a person speaks or waits for one picture.
+  expect(endless.filter(name => changes.get(name)!.some(property => !['transform', 'opacity'].includes(property))).sort()).toEqual(['creation-sketch', 'pulse']);
 });
 
 it('stops every animation and transition in the whole app when the switch is on', () => {

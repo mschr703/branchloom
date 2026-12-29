@@ -547,7 +547,8 @@
 .task-card-finished > svg { margin-right: 4px; color: var(--positive); vertical-align: -2px; }
 /* Nothing shows that this one gets anywhere, so nothing moves. */
 :root[data-theme] .board-card-wrap > .task-card[data-standstill]::after { width: 100%; background: var(--warning); animation: none; }
-@keyframes board-card-working { to { left: 58%; } }
+/* Up to the right edge, in widths of the line itself. A new `left` for every frame would draw the card anew as long as an agent works. */
+@keyframes board-card-working { to { transform: translateX(calc(100% * 58 / 42)); } }
 @media (prefers-reduced-motion: reduce) {
   :root[data-theme] .board-card-wrap > .task-card.is-running::after { animation: none; width: 100%; }
 }
