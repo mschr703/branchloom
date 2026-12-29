@@ -199,7 +199,8 @@ export class WorkflowEngine {
       const waiting = old.cardIds.flatMap(cardId => pendingWorkflowTasks(this.store.db, cardId));
       if (waiting.length) throw new Error('Workflow wartet auf ' + waiting.join(', ') + '.');
       if (!this.deviceOnline()) throw new Error('Gerät meldet offline. Automatische Workflow-Schritte erst nach erneuter Prüfung bewusst fortsetzen.');
-      if (old.state === 'paused' && this.store.workflowProgress(old.id, old.currentStep).some((row) => row.state === 'running' && row.sessionId && this.store.session(row.sessionId).state === 'running')) {
+      // Re-read under this transaction before resetting any review or approval.
+      if (old.waitingForExit) {
         throw new Error('Der bisherige Agentenprozess läuft noch. Warte auf sein Ende oder stoppe ihn bewusst, bevor du den Workflow fortsetzt.');
       }
       if (isQueueRoute(old)) throw new Error('Dieser Ablauf gehört zur Warteschlange. Schalte sie am Board ein.');

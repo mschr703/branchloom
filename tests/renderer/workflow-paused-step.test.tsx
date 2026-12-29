@@ -185,6 +185,21 @@ describe('paused multi-step workflow view', () => {
     expect(buttons).not.toContain('Prüfe Git');
   });
 
+  it('keeps restart unavailable while the earlier process still holds a paused step', () => {
+    const article = (flow: Workflow) => {
+      const html = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, workflows: [flow] }, mutate }));
+      return html.slice(html.indexOf('id="workflow-workflow"')).split('</article>')[0]!;
+    };
+    const pending = article({ ...workflow, waitingForExit: true });
+    expect(pending).toContain('Der bisherige Lauf ist noch aktiv.');
+    const restart = (html: string) => html.split('<button').find(part => part.split('</button>')[0]?.includes('Schritt erneut starten'));
+    expect(restart(pending)?.split('>')[0]).toContain('disabled');
+    const ready = article(workflow);
+    expect(ready).not.toContain('Der bisherige Lauf ist noch aktiv.');
+    expect(ready).toContain('Schritt erneut starten');
+    expect(restart(ready)?.split('>')[0]).not.toContain('disabled');
+  });
+
   it('shows a persisted prelaunch error on the paused workflow', () => {
     const failed = { ...workflow, pauseReason: 'user' as const, startError: { message: 'Kein Git-Repository gefunden.', at } };
     const html = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, workflows: [failed] }, mutate }));

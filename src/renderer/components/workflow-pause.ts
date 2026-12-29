@@ -43,6 +43,7 @@ export function onlyWaitingForSlot(flow: Workflow) {
 
 export function workflowPauseDescription(workflow: Workflow, language: LanguagePreference = 'de'): string {
   const t = workflowLabels(language);
+  if (workflow.waitingForExit) return t('stepProcessLive');
   if (workflow.limitWait) return limitDescription(language, workflow.limitWait);
   if (workflow.stepCards && workflow.startError?.message.startsWith('Karte „')) {
     if (changedSinceCardWait(workflow)) return t('stepCheckAgain');

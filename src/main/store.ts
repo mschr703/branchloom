@@ -1743,6 +1743,10 @@ export class StudioStore {
     if (value.state !== 'paused') return value;
     const step = value.steps[value.currentStep];
     const progress = this.workflowProgress(value.id, value.currentStep);
+    // Pausing marks an in-flight row for review before the stop request can
+    // settle. Keep its session linked until the process actually exits.
+    if (progress.some(row => (row.state === 'running' || row.state === 'needs_review') &&
+      row.sessionId && cardSessionOccupied(this.db, row.cardId))) value.waitingForExit = true;
     const pauseReason: NonNullable<Workflow['pauseReason']> = value.haltpoint?.state === 'reached'
       ? 'haltpoint'
       : stepNeedsApproval(this, value) && !this.isStepApproved(value.id, value.currentStep)

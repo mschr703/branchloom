@@ -54,6 +54,13 @@ const labels = {
     'zh-CN': '设计获批后继续',
     ru: 'Продолжить после одобрения дизайна',
   },
+  stepProcessLive: {
+    de: 'Der bisherige Lauf ist noch aktiv. Sobald er beendet ist, kannst du den Schritt prüfen und neu starten.',
+    en: 'The previous run is still active. Once it ends, you can review and restart the step.',
+    fr: 'L’exécution précédente est encore active. Une fois terminée, vous pourrez vérifier et relancer l’étape.',
+    'zh-CN': '上一次运行尚未结束。结束后，您可以检查并重新启动这一步。',
+    ru: 'Предыдущий запуск ещё активен. После его завершения можно проверить и перезапустить шаг.',
+  },
   pausedHint: {
     de: 'Der Workflow ist pausiert. Du kannst ihn fortsetzen.',
     en: 'The workflow is paused. You can resume it.',

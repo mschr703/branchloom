@@ -317,7 +317,7 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, onQuestion
         <div className="wf-plan-tools">
           {!ended && current.state !== 'done' && <StepAction key={[current.id, current.currentStep, current.updatedAt, current.state, current.cardReview?.stamp].join('/')}
             flow={current} language={language} mutate={mutate} action={action}
-            disabled={busy || !!activeRun || waiting.length > 0 || (!active && (hasManualIssue(snapshot, current) || !!card?.archivedAt || snapshot.runPause?.state === 'paused' || snapshot.runPause?.state === 'requested'))}
+            disabled={busy || !!activeRun || !!current.waitingForExit || waiting.length > 0 || (!active && (hasManualIssue(snapshot, current) || !!card?.archivedAt || snapshot.runPause?.state === 'paused' || snapshot.runPause?.state === 'requested'))}
             label={active ? w('pause') : current.state === 'paused' ? pause.action : w('start')} />}
           <button type="button" className="text-button" onClick={() => {
             const article = document.getElementById('workflow-' + current.id);
