@@ -117,6 +117,19 @@ function roundBases(store: StudioStore, projectId: string) {
   };
 }
 
+/** Advance only this card's next step, using the revision observed by the
+ * launcher at exit. Never adopt the live HEAD at the time of the next start. */
+export function continuedRoundBase(store: StudioStore, sessionId: string, expected: RoundBase): RoundBase {
+  const result = store.db.prepare(`SELECT e.git_scope AS scope, e.git_head AS before, r.git_head AS after
+    FROM session_run_evidence e JOIN session_run_git_result r ON r.session_id=e.session_id AND r.git_scope=e.git_scope
+    WHERE e.session_id=?`).get(sessionId) as { scope: string; before: string | null; after: string | null } | undefined;
+  if (!result?.after || !oid.test(result.after)) return expected;
+  if (result.scope === 'project' && result.before === expected.head) return { ...expected, head: result.after };
+  if (result.scope === 'card-worktree' && result.before === (expected.fixed ?? expected.head))
+    return { ...expected, fixed: result.after };
+  return expected;
+}
+
 /** A successful exit cannot identify the author of an intervening commit.
  * An approved adoption followed by a fresh preview binds the new baseline. */
 export function checkRoundBase(store: StudioStore, flow: Workflow, expected: RoundBase | undefined, prepared: boolean) {
@@ -129,17 +142,14 @@ export function checkRoundBase(store: StudioStore, flow: Workflow, expected: Rou
   }
   const project = checkout(store.project(flow.projectId).path);
   if (!expected && !project) return;
-  // A later step of this same card may build on its own commits. Changing the
-  // project folder, repository or branch was never part of that permission.
-  const earlier = flow.steps.slice(0, index);
   if (!expected || !project || expected.repository !== project.repository || expected.root !== project.root ||
-      expected.folder !== project.folder || expected.branch !== project.branch ||
-      (expected.head !== project.head && !earlier.some(step => !step.useWorktree))) throw Error(changedBase);
-  const workedInCopy = earlier.some(step => step.useWorktree);
+      expected.folder !== project.folder || expected.branch !== project.branch || expected.head !== project.head)
+    throw Error(changedBase);
+  const workedInCopy = flow.steps.slice(0, index).some(step => step.useWorktree);
   if (isolated && (prepared || workedInCopy)) {
     const tree = store.cardWorktree(cardId), actual = tree && checkout(tree.path);
     if (!actual || actual.repository !== project.repository || actual.branch !== 'refs/heads/jarvis/card-' + cardId ||
-        (!workedInCopy && actual.head !== (expected.fixed ?? expected.head))) throw Error(changedBase);
+        actual.head !== (expected.fixed ?? expected.head)) throw Error(changedBase);
   }
 }
 

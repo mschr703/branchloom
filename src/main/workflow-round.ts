@@ -4,7 +4,7 @@ import type { WorkflowRoundEnd, WorkflowRoundLimits, WorkflowRoundPreview, Workf
 import { runSourceLost } from './run-source-access';
 import { assertNoWorkflowRound, closeWorkflowRound, openWorkflowRound, waitingForProvider } from './workflow-round-ledger';
 import { checkPlanInputs } from './workflow-plan-inputs';
-import { checkRoundBase, checkRoundInputs, checkRoundProject, checkRoundTests, digest, draftEvidence, openRoundQuestion, reviewRemaining,
+import { checkRoundBase, continuedRoundBase, checkRoundInputs, checkRoundProject, checkRoundTests, digest, draftEvidence, openRoundQuestion, reviewRemaining,
   reviewRound, roundLimits, roundReceipt, taskScope } from './workflow-round-review';
 import { studioPlace } from './roblox-studio';
 import { localProject } from './worktree-basis';
@@ -267,6 +267,9 @@ export class WorkflowRounds {
     if (completed && openRoundQuestion(this.store, session.id)) {
       this.store.saveWorkflowStartError(flow.id, new Error('Eine Rückfrage wurde nicht nachweislich beantwortet. Prüfe den Verlauf.'));
       completed = false;
+    }
+    if (completed && reviewed?.basis && flow.currentStep + 1 < flow.steps.length) {
+      reviewed.basis = continuedRoundBase(this.store, session.id, reviewed.basis);
     }
     db.prepare('UPDATE workflow_round_attempts SET completed = ? WHERE session_id = ?').run(Number(completed), session.id);
     return completed;

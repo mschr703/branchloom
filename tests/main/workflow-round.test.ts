@@ -36,7 +36,7 @@ import { StaticSite } from '../../src/main/team-joint-project';
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-function setup(mode: 'normal' | 'manual' | 'approval' | 'independent' = 'normal', checkout?: 'project' | 'own') {
+function setup(mode: 'normal' | 'manual' | 'approval' | 'independent' = 'normal', checkout?: 'project' | 'own' | 'switch') {
   const root = mkdtempSync(join(tmpdir(), 'workflow-round-'));
   const file = join(root, 'test.sqlite');
   const store = new StudioStore(file);
@@ -50,7 +50,8 @@ function setup(mode: 'normal' | 'manual' | 'approval' | 'independent' = 'normal'
     requireApproval: false, instruction: 'Build a sample', ...(checkout === 'own' && { useWorktree: true }) };
   const review: WorkflowPlanStep = mode === 'manual'
     ? { columnId: check!.id, role: null, requireApproval: false, instruction: 'Check the sample' }
-    : { ...build, columnId: check!.id, requireApproval: true, instruction: 'Review the sample' };
+    : { ...build, columnId: check!.id, requireApproval: true, instruction: 'Review the sample',
+      ...(checkout === 'switch' && { useWorktree: true }) };
   const task = (id: string, after: string[], steps: WorkflowPlanStep[] = [build]) =>
     ({ id, title: id, description: 'Sample', after, steps });
   const tasks = mode === 'independent' ? Array.from({ length: 10 }, (_, i) => task('part-' + i, []))
@@ -87,7 +88,7 @@ function setup(mode: 'normal' | 'manual' | 'approval' | 'independent' = 'normal'
   return { store, engine, file, agent, projectId, scope, status, flow, card, preview, confirm, finish, start };
 }
 
-function gitRound(mode: 'project' | 'own', steps: 'independent' | 'normal' = 'independent') {
+function gitRound(mode: 'project' | 'own' | 'switch', steps: 'independent' | 'normal' = 'independent') {
   const f = setup(steps, mode);
   const repo = f.store.project(f.projectId).path;
   const command = (cwd: string, ...args: string[]) => execFileSync('git', [...gitOptions, '-c', 'user.name=Round test',
@@ -103,6 +104,22 @@ function gitRound(mode: 'project' | 'own', steps: 'independent' | 'normal' = 'in
   run('init', '-q', '--template=', '--initial-branch=development');
   const first = commit('first');
   return { ...f, repo, command, run, commit, first };
+}
+
+async function finishGitStep(f: ReturnType<typeof gitRound>, path: string, edit: () => void, afterCapture?: () => void) {
+  const session = f.store.activeSessionForProject(f.projectId)!;
+  recordSessionLaunch(f.store, { sessionId: session.id, agentName: 'Build', agentKind: 'custom', mode: 'one-shot',
+    configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: ['card-text'],
+    promptDelivery: 'argv', git: captureRunGit(path, path === f.repo ? 'project' : 'card-worktree') });
+  edit();
+  f.store.appendOutput(session.id, DONE_MARKER);
+  recordProcessExited(f.store, session.id, 0);
+  const ended = f.store.finishSession(session.id, 'exited', 0);
+  const captured = await recordSessionGitResult(f.store, session.id, path);
+  expect(captured).toBe(true);
+  recordGitCaptureSettled(f.store, session.id, captured);
+  afterCapture?.();
+  f.engine.onSessionFinished(ended);
 }
 
 function evidence(f: ReturnType<typeof setup>, a: ReturnType<typeof f.finish>, b: ReturnType<typeof f.finish>,
@@ -584,17 +601,52 @@ describe('explicit local workflow rounds', () => {
     expect(f.status().reason).toBe('changed');
   });
 
-  it('keeps the approved card checkout after the first agent commits its own work', () => {
+  it('keeps the approved card checkout after the first agent commits its own work', async () => {
     const f = gitRound('own', 'normal');
     f.confirm();
     const folder = f.store.cardWorktree(f.card('plan'))!.path;
-    writeFileSync(join(folder, 'added.txt'), 'new work');
-    f.command(folder, 'add', '--', 'added.txt');
-    f.command(folder, 'commit', '-qm', 'Build');
-    f.finish();
+    await finishGitStep(f, folder, () => {
+      writeFileSync(join(folder, 'added.txt'), 'new work');
+      f.command(folder, 'add', '--', 'added.txt');
+      f.command(folder, 'commit', '-qm', 'Build');
+    });
     expect(f.start).toHaveBeenCalledTimes(2);
     expect(f.store.activeSessionForProject(f.projectId)?.worktreePath).toBe(folder);
-  });
+  }, 90_000);
+
+  it('creates a new checkout from the project step actually observed at exit', async () => {
+    const f = gitRound('switch', 'normal');
+    f.confirm();
+    await finishGitStep(f, f.repo, () => f.commit('first delivered'));
+    const folder = f.store.activeSessionForProject(f.projectId)?.worktreePath;
+    expect(folder).toBeTruthy();
+    expect(f.command(folder!, 'rev-parse', 'HEAD')).toBe(f.run('rev-parse', 'HEAD'));
+  }, 90_000);
+
+  it('holds a second step before moving when another commit appears after capture', async () => {
+    const f = gitRound('project', 'normal');
+    f.confirm();
+    const before = f.store.card(f.card('plan')).columnId;
+    await finishGitStep(f, f.repo, () => f.commit('sent'), () => f.commit('new'));
+    expect(f.status().reason).toBe('changed');
+    expect(f.store.card(f.card('plan')).columnId).toBe(before);
+    expect(f.start).toHaveBeenCalledOnce();
+  }, 90_000);
+
+  it('holds a second launch when another commit appears after reservation', async () => {
+    const f = gitRound('project', 'normal');
+    f.confirm();
+    const spawned = vi.fn();
+    f.start.mockImplementationOnce(input => {
+      f.commit('late');
+      input.beforeRoundSpawn!();
+      spawned();
+      throw Error('unexpected');
+    });
+    await finishGitStep(f, f.repo, () => f.commit('sent'));
+    expect(spawned).not.toHaveBeenCalled();
+    expect(f.status().reason).toBe('changed');
+  }, 90_000);
 
   it('checks the prepared card checkout just before spawn even on an independent first step', () => {
     const f = gitRound('own');
@@ -616,18 +668,7 @@ describe('explicit local workflow rounds', () => {
   it('does not silently approve another project commit just because the preceding tool exited successfully', async () => {
     const f = gitRound('project');
     f.confirm();
-    const session = f.store.activeSessionForProject(f.projectId)!;
-    recordSessionLaunch(f.store, { sessionId: session.id, agentName: 'Build', agentKind: 'custom', mode: 'one-shot',
-      configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: ['card-text'],
-      promptDelivery: 'argv', git: captureRunGit(f.repo, 'project') });
-    f.commit('manual change during work');
-    f.store.appendOutput(session.id, DONE_MARKER);
-    recordProcessExited(f.store, session.id, 0);
-    const ended = f.store.finishSession(session.id, 'exited', 0);
-    const captured = await recordSessionGitResult(f.store, session.id, f.repo);
-    expect(captured).toBe(true);
-    recordGitCaptureSettled(f.store, session.id, captured);
-    f.engine.onSessionFinished(ended);
+    await finishGitStep(f, f.repo, () => f.commit('manual change during work'));
     expect(f.status().reason).toBe('changed');
     expect(f.flow('part-1').state).toBe('draft');
     expect(f.start).toHaveBeenCalledTimes(1);
