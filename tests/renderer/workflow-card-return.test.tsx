@@ -10,7 +10,7 @@ vi.mock('../../src/renderer/components/TeamPresenceReporter', () => ({ TeamPrese
 vi.mock('../../src/renderer/components/NotificationCenter', () => ({ NotificationCenter: () => null }));
 vi.mock('../../src/renderer/components/LazySessionTerminal', () => ({ LazySessionTerminal: () => null }));
 
-async function openWorkflow(example: 'review' | 'profile') {
+async function openWorkflow(example: 'review' | 'profile' | 'cached', check?: Promise<void>) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   Element.prototype.scrollIntoView = vi.fn();
   const at = '2026-12-25T10:00:00.000Z', projectId = 'cafe';
@@ -55,9 +55,12 @@ async function openWorkflow(example: 'review' | 'profile') {
   };
   let installed = false;
   const save = vi.fn().mockResolvedValue({ id: 'alternate' }), detect = vi.fn();
-  if (example === 'profile') {
+  let visible = false;
+  const refresh = vi.fn(async (_ids: string[]) => { await check; visible = installed; });
+  if (example !== 'review') {
     // The card overrides its column. The route itself names a different agent.
     const extra = { ...snapshot.agents[0]!, id: 'alternate', name: 'Local writer', kind: 'custom' as const, command: 'my-writer', args: ['{prompt}'] };
+    if (example === 'cached') extra.command = 'claude';
     snapshot.agents.push(extra);
     snapshot.columns[0]!.agentId = 'agent';
     snapshot.cardAgents = { choices: { agentId: 'alternate', model: null, effort: null } };
@@ -65,10 +68,13 @@ async function openWorkflow(example: 'review' | 'profile') {
     flow.startError = { at, message: 'Das Programm für „Local writer“ fehlt. Prüfe unter „Agenten“ den Programmpfad und versuche es erneut.' };
     Object.assign(studio, {
       saveAgent: save, detectAgents: detect, agentCapabilityEvidence: empty,
-      locateAgents: async () => snapshot.agents.map(({ id, kind, command }) => {
-        const available = id !== 'alternate' || installed;
-        return { profileId: id, kind, command, status: available ? 'found' : 'missing', available };
-      }),
+      locateAgents: async ({ profileIds, refresh: force }: { profileIds?: string[]; refresh?: boolean } = {}) => {
+        if (force && profileIds?.includes('alternate')) await refresh(profileIds);
+        return snapshot.agents.map(({ id, kind, command }) => {
+          const available = id !== 'alternate' || (example === 'cached' ? visible : installed);
+          return { profileId: id, kind, command, status: available ? 'found' : 'missing', available };
+        });
+      },
     });
   }
   const loading = () => new Promise<never>(() => {});
@@ -86,8 +92,40 @@ async function openWorkflow(example: 'review' | 'profile') {
   await element('#board-card-choices');
   const workflows = [...mount.querySelectorAll('nav button')].find(item => (item.getAttribute('aria-label') ?? item.textContent)?.trim() === 'Workflows');
   await act(async () => (workflows as HTMLButtonElement).click());
-  return { mount, click, element, change, start, save, detect, fixed: () => { installed = true; } };
+  return { mount, click, element, change, start, save, detect, refresh, fixed: () => { installed = true; } };
 }
+
+it('refreshes only the blocked standard command on return after an external repair', async () => {
+  const { click, element, fixed, refresh, change, start, save, detect } = await openWorkflow('cached');
+  await click('#workflow-target .wf-profile-help');
+  expect(refresh).not.toHaveBeenCalled();
+  fixed();
+  await click('.agent-overview .return-to-workflow');
+  expect(refresh).toHaveBeenCalledExactlyOnceWith(['alternate']);
+  expect((await element('#workflow-target')).textContent).toContain('Programm für „Local writer“ gefunden');
+  expect(save).not.toHaveBeenCalled();
+  expect(detect).not.toHaveBeenCalled();
+  expect(change).not.toHaveBeenCalled();
+  expect(start).not.toHaveBeenCalled();
+});
+
+it('ignores a delayed profile return after leaving the agent view', async () => {
+  let finish!: () => void;
+  const check = new Promise<void>(resolve => { finish = resolve; });
+  const { click, element, mount, refresh, start, change } = await openWorkflow('cached', check);
+  await click('#workflow-target .wf-profile-help');
+  await click('.agent-overview .return-to-workflow');
+  expect(refresh).toHaveBeenCalledExactlyOnceWith(['alternate']);
+  const board = [...mount.querySelectorAll<HTMLButtonElement>('nav button')].find(item =>
+    (item.getAttribute('aria-label') ?? item.textContent)?.trim() === 'Board')!;
+  await act(async () => board.click());
+  await element('#board-card-choices');
+  await act(async () => finish());
+  expect(mount.querySelector('#board-card-choices')).toBeTruthy();
+  expect(mount.querySelector('#workflow-target')).toBeNull();
+  expect(change).not.toHaveBeenCalled();
+  expect(start).not.toHaveBeenCalled();
+});
 
 it('opens the actual blocked card profile and returns to a fresh check, never to an automatic retry', async () => {
   const { click, element, change, start, mount, fixed, save, detect } = await openWorkflow('profile');

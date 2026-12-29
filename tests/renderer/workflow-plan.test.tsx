@@ -263,22 +263,26 @@ it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', '
   });
 
 
-it.each(['draft', 'disabled', 'override', 'duplicate', 'legacy', 'unrelated'] as const)(
+it.each(['draft', 'disabled', 'fixed', 'fixed duplicate', 'fixed removed', 'override', 'duplicate', 'legacy', 'unrelated'] as const)(
   'offers a safe path to profile settings for a %s workflow', async kind => {
     const f = setup(), help = vi.fn();
-    const available = { ...agents[0]!, id: 'second', name: 'Bee', command: 'bee' };
+    const fixed = kind.startsWith('fixed');
+    const available = { ...agents[0]!, id: 'second', name: 'Bee', command: 'bee', enabled: !fixed };
     f.snapshot.agents = [{ ...agents[0]!, enabled: kind !== 'disabled' }, available];
     const draft = kind === 'draft' || kind === 'override';
     const message = kind === 'legacy' ? 'Agent executable or supported Node shim not found: /fixture/location'
       : kind === 'unrelated' ? 'Review is open'
+      : fixed ? 'Der fest gewählte Agent „Bee“ ist abgeschaltet. Schalte ihn ein oder wähle an der Karte einen anderen oder „Nach Spalte“.'
       : kind === 'disabled' ? 'Das Profil „Alex“ ist deaktiviert. Prüfe die Auswahl unter „Agenten“.'
       : 'Das Programm für „Alex“ fehlt. Prüfe unter „Agenten“ den Programmpfad und versuche es erneut.';
     if (kind === 'duplicate') f.snapshot.agents.push({ ...agents[0]!, id: 'duplicate' });
-    if (kind === 'override') f.snapshot.cardAgents = { existing: { agentId: 'second', model: null, effort: null } };
+    if (kind === 'fixed duplicate') f.snapshot.agents.push({ ...available, id: 'another' });
+    if (kind === 'override' || kind === 'fixed' || kind === 'fixed duplicate')
+      f.snapshot.cardAgents = { existing: { agentId: 'second', model: null, effort: null } };
     f.snapshot.workflows = [{ id: 'flow', projectId, name: 'Build', cardIds: ['existing'], state: draft ? 'draft' : 'paused',
       currentStep: 0, createdAt: time, updatedAt: time,
       ...(!draft && { startError: { at: time, message } }),
-      steps: [{ id: 'step', columnId: 'step1', agentId: 'builder', cardAgentFirst: true, requireApproval: false }] }];
+      steps: [{ id: 'step', columnId: 'step1', agentId: kind === 'fixed removed' ? 'second' : 'builder', cardAgentFirst: true, requireApproval: false }] }];
     const locateAgents = vi.fn(async () => f.snapshot.agents.map(({ id, kind: type, command }) => ({
       profileId: id, kind: type, command, status: id === 'second' ? 'found' : 'missing', available: id === 'second',
     })));
@@ -297,7 +301,8 @@ it.each(['draft', 'disabled', 'override', 'duplicate', 'legacy', 'unrelated'] as
       expect(link?.textContent?.trim()).toBe('Check profile');
       expect(flow.textContent).not.toContain('Ready for the first run.');
       await act(async () => link!.click());
-      expect(help).toHaveBeenCalledWith('flow', kind === 'duplicate' || kind === 'legacy' ? undefined : 'builder');
+      const expected = kind === 'fixed' ? 'second' : fixed || kind === 'duplicate' || kind === 'legacy' ? undefined : 'builder';
+      expect(help).toHaveBeenCalledWith('flow', expected);
     }
     expect(f.api.setWorkflowState).not.toHaveBeenCalled();
   });

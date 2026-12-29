@@ -5,5 +5,8 @@ export function agentProgramMessage(name: string, enabled: boolean): string {
     : `Das Profil „${name}“ ist deaktiviert. Prüfe die Auswahl unter „Agenten“.`;
 }
 
+export const disabledCardAgentMessage = (name: string) =>
+  `Der fest gewählte Agent „${name}“ ist abgeschaltet. Schalte ihn ein oder wähle an der Karte einen anderen oder „Nach Spalte“.`;
+
 export const legacyProgramFailure = (reason?: string) =>
   !!reason?.startsWith('Agent executable or supported Node shim not found:');

@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Check, FileCode2, Pencil, Plus, Radar, RefreshCw, RotateCcw, Settings2, Terminal, Trash2, X } from 'lucide-react';
 import type { AgentCapability, AgentCapabilityEvidence, AgentDetection, AgentPreset, ProjectSnapshot } from '../../shared/types';
 import { canAdvise } from '../../shared/advice';
+import { agentPrograms } from '../../shared/agent-program';
 import { keptAgents, type AgentUse } from '../../shared/agent-removal';
 import type { AgentCardMetadataAudit } from '../../shared/agent-card-metadata';
 import { boardLabels } from '../board-language';
@@ -89,8 +90,17 @@ function LocalAgentView({ libraryTarget, fromWorkflow, snapshot, mutate, onOpenB
   const target = agents.find(agent => agent.id === fromWorkflow?.agentId);
   const returnButton = useRef<HTMLButtonElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
+  const returnRequest = useRef(0);
   const back = fromWorkflow && <button type="button" className="text-button return-to-workflow"
-    ref={returnButton} onClick={fromWorkflow.back}>{cardDetailLabels(language)('backToWorkflow')}</button>;
+    ref={returnButton} onClick={async () => {
+      const button = returnButton.current, request = ++returnRequest.current;
+      // Only standard commands can have a cached lookup. Refresh just the profile we opened.
+      if (target?.enabled && Object.values(agentPrograms).some(item => item.command === target.command)) {
+        try { await window.studio.locateAgents({ profileIds: [target.id], refresh: true }); }
+        catch { /* The workflow will still do its own passive lookup. */ }
+      }
+      if (button && button === returnButton.current && request === returnRequest.current) fromWorkflow.back();
+    }}>{cardDetailLabels(language)('backToWorkflow')}</button>;
   const [uses, setUses] = useState<AgentUse[]>([]);
   const [justRemoved, setJustRemoved] = useState('');
   const removedList = useRef<HTMLDetailsElement>(null);
@@ -118,6 +128,7 @@ function LocalAgentView({ libraryTarget, fromWorkflow, snapshot, mutate, onOpenB
   }, [arriving, target?.id]);
   useEffect(() => {
     if (draft) {
+      returnRequest.current++; // A late lookup must not close a newly opened editor.
       if (target && draft.id === target.id) afterEdit.current = 'edit';
       return;
     }

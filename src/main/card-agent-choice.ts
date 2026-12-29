@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { stepFollowsColumn, type CardAgentChoice } from '../shared/card-agent-choice';
 import { agentLevels, columnSettings } from '../shared/column-settings';
 import type { AgentKind } from '../shared/team-card-agent';
+import { disabledCardAgentMessage } from '../shared/agent-program-message';
 import type { AgentPreset, Column, ColumnEffort, Workflow } from '../shared/types';
 import { isCardReference } from './card-reference-lock';
 import type { StudioStore } from './store';
@@ -94,7 +95,7 @@ function fixedAgent(store: StudioStore, choice: CardAgentChoice): AgentPreset {
   const agent = store.agents().find(item => item.id === choice.agentId);
   if (!agent) throw new Error('Der fest gewählte Agent dieser Karte ist nicht mehr eingerichtet. Wähle an der Karte einen anderen oder „Nach Spalte“.');
   if (choice.team && agent.kind !== choice.team.kind) throw new Error(`Das Profil „${agent.name}“ nutzt inzwischen ein anderes Programm, als das Team an dieser Karte festgelegt hat. Wähle an der Karte neu.`);
-  if (!agent.enabled) throw new Error(`Der fest gewählte Agent „${agent.name}“ ist abgeschaltet. Schalte ihn ein oder wähle an der Karte einen anderen oder „Nach Spalte“.`);
+  if (!agent.enabled) throw new Error(disabledCardAgentMessage(agent.name));
   return agent;
 }
 
