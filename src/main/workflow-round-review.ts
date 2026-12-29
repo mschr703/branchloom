@@ -117,30 +117,50 @@ function roundBases(store: StudioStore, projectId: string) {
   };
 }
 
+/** A person may adopt a finished card while the round goes on. Follow only the commits
+ * Branchloom recorded for that. Any other new commit still ends the round. */
+function adoptedSince(store: StudioStore, projectId: string, { head: approved, branch }: RoundBase, head: string): boolean {
+  if (head === approved) return true;
+  const after = store.db.prepare(`SELECT integrated_head FROM integration_items WHERE project_id=@projectId
+      AND state='integrated' AND target_head=@at AND 'refs/heads/' || target_branch=@branch
+    UNION SELECT result_head FROM integration_batches WHERE project_id=@projectId
+      AND integrated_at IS NOT NULL AND target_head=@at AND 'refs/heads/' || target_branch=@branch`).pluck();
+  const seen = new Set([approved]);
+  for (const at of seen) for (const next of after.all({ projectId, at, branch })) {
+    if (next === head) return true;
+    if (typeof next === 'string') seen.add(next);
+  }
+  return false;
+}
+
 /** Advance only this card's next step, using the revision observed by the
  * launcher at exit. Never adopt the live HEAD at the time of the next start. */
 export function continuedRoundBase(store: StudioStore, sessionId: string, expected: RoundBase): RoundBase {
-  const result = store.db.prepare(`SELECT e.git_scope AS scope, e.git_head AS before, r.git_head AS after
+  const result = store.db.prepare(`SELECT s.project_id AS projectId, e.git_scope AS scope, e.git_head AS before, r.git_head AS after
     FROM session_run_evidence e JOIN session_run_git_result r ON r.session_id=e.session_id AND r.git_scope=e.git_scope
-    WHERE e.session_id=?`).get(sessionId) as { scope: string; before: string | null; after: string | null } | undefined;
-  if (!result?.after || !oid.test(result.after)) return expected;
-  if (result.scope === 'project' && result.before === expected.head) return { ...expected, head: result.after };
-  if (result.scope === 'card-worktree' && result.before === (expected.fixed ?? expected.head))
-    return { ...expected, fixed: result.after };
+    JOIN sessions s ON s.id=e.session_id WHERE e.session_id=?`).get(sessionId) as
+    { projectId: string; scope: string; before: string | null; after: string | null } | undefined;
+  if (!result?.before || !result.after || !oid.test(result.after)) return expected;
+  // The folder of a card may have been created after an adoption.
+  const known = result.scope === 'card-worktree' && expected.fixed ? result.before === expected.fixed
+    : adoptedSince(store, result.projectId, expected, result.before);
+  if (known && result.scope === 'project') return { ...expected, head: result.after };
+  if (known && result.scope === 'card-worktree') return { ...expected, fixed: result.after };
   return expected;
 }
 
-/** A successful exit cannot identify the author of an intervening commit.
- * An approved adoption followed by a fresh preview binds the new baseline. */
-export function checkRoundBase(store: StudioStore, flow: Workflow, expected: RoundBase | undefined, prepared: boolean) {
+/** A successful exit cannot identify the author of an intervening commit. Only an adoption
+ * recorded by Branchloom carries the approval on, anything else needs a fresh preview. */
+export function checkRoundBase(store: StudioStore, flow: Workflow, approved: RoundBase | undefined, prepared: boolean) {
   const cardId = flow.cardIds[0]!, index = flow.currentStep;
   const isolated = !!flow.steps[index]!.useWorktree;
+  const since = (head: string | undefined) => approved && head && adoptedSince(store, flow.projectId, approved, head) ? { ...approved, head } : approved;
   if (!prepared && index === 0) {
     const next = roundBases(store, flow.projectId)(cardId, flow.steps.some(step => step.useWorktree));
-    if (digest(next ?? null) !== digest(expected ?? null)) throw Error(changedBase);
+    if (digest(next ?? null) !== digest(since(next?.head) ?? null)) throw Error(changedBase);
     return;
   }
-  const project = checkout(store.project(flow.projectId).path);
+  const project = checkout(store.project(flow.projectId).path), expected = since(project?.head);
   if (!expected && !project) return;
   if (!expected || !project || expected.repository !== project.repository || expected.root !== project.root ||
       expected.folder !== project.folder || expected.branch !== project.branch || expected.head !== project.head)
