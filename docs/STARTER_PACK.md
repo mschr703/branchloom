@@ -6,6 +6,8 @@ Das Startpaket schlägt Regeln für die Agenten, Einstellungen und passende [Ski
 
 Beim ersten Start kannst du dein Ziel in einem Satz beschreiben. Wähle **Lokal starten**, einen Projektordner und **Entwurf öffnen**. Im Ideenraum kannst du den Text noch ändern und das Profil des Teammanagers auswählen. Erst **Vorschlag anfordern** sendet deinen Auftrag. Wenn du bereits einen Ordner hast, kannst du auch **Vorhandenes Projekt öffnen** wählen.
 
+Für ein weiteres Projekt öffne die Projektauswahl und wähle **Neues Projekt planen**. Gib dein Ziel ein und wähle einen eigenen Ordner.
+
 Auf dem leeren Board öffnet **Mit dem Teammanager planen** den Entwurf wieder. Ungesendete Änderungen am ersten Satz bleiben in diesem Fenster erhalten. Mit **Etappe speichern** kannst du einen Aufgabenvorschlag nach einem Neustart weiterbearbeiten. **Im Chat besprechen** und **Im Team besprechen** öffnen ein eigenes Gespräch. Dein Entwurf wird dabei nicht mitgeschickt.
 
 Bei der Übernahme ins Kanban wird der **Kurze Test** auf jeder neuen lokalen Karte als Abnahmekriterium gespeichert. Auf Teamkarten und beim Ergänzen einer bestehenden Karte steht der Test in der Beschreibung.

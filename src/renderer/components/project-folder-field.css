@@ -3,3 +3,30 @@
 .project-folder-field-row input{min-width:0;flex:1}
 .project-folder-field-row button{white-space:nowrap}
 @media(max-width:520px){.project-folder-field-row{flex-wrap:wrap}.project-folder-field-row button{width:100%}}
+
+.project-folder-modal {
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  border: 0;
+  padding: 0;
+  color: var(--text);
+  background: transparent;
+  overflow: visible;
+}
+.project-folder-modal::backdrop { background: rgb(24 23 25 / 38%); }
+.project-folder-modal .dialog {
+  width: min(490px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overscroll-behavior: contain;
+}
+.project-folder-modal textarea { resize: vertical; min-height: 76px; line-height: 1.45; }
+.project-folder-modal .dialog :is(button,input,textarea):focus-visible {
+  outline: 2px solid var(--focus, var(--accent));
+  outline-offset: 2px;
+}
+@media (max-width: 560px) {
+  .project-folder-modal .dialog { padding: 16px; }
+  .project-folder-modal :is(input,button) { min-height: 44px; }
+  .project-folder-modal .dialog-actions { flex-wrap: wrap; }
+}
