@@ -949,6 +949,7 @@ export interface StudioAPI {
   startAgentHandoff(input: { preview: AgentHandoffPreview; selected: AgentHandoffSelection[] }): Promise<Session>;
   agentHandoffReceipt(input: { projectId: string; sessionId: string }): Promise<AgentHandoffReceipt | null>;
   workflowPlans(projectId: string): Promise<import('./workflow-plan').SavedWorkflowPlan[]>;
+  workflowRoundTrialPage(input: import('./workflow-round-results').RoundTrialPage): Promise<import('./workflow-round-results').RoundTrialView>;
   workflowRoundResults(input: import('./workflow-round-results').RoundResultRequest): Promise<import('./workflow-round-results').WorkflowRoundResults | null>;
   workflowRound(input: import('./workflow-round').WorkflowRoundRequest): Promise<import('./workflow-round').WorkflowRoundPreview | null>;
   saveWorkflowPlan(input: import('./workflow-plan').SaveWorkflowPlan): Promise<import('./workflow-plan').SavedWorkflowPlan>;

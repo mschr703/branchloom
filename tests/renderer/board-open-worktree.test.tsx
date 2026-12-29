@@ -17,7 +17,8 @@ vi.mock('../../src/renderer/components/CardPanel', () => ({
 
 function setup() {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('studio', { hostedTeamMemberActivity: async () => null });
+  vi.stubGlobal('studio', { hostedTeamMemberActivity: async () => null,
+    cardRunGate: async (cardId: string) => ({ projectId: 'p', cardId, dependencies: [] }) });
   const mount = document.body.appendChild(document.createElement('div')), root = createRoot(mount);
   const card = { projectId: 'p', columnId: 'todo', description: '', priority: 'none', labels: [], createdAt: '', updatedAt: '', archivedAt: null, assigneeMemberId: null, wireframeRequired: false, position: 0 } as const;
   const snapshot = { project: { id: 'p', name: 'Garten', path: '/synthetic', createdAt: '' },
@@ -62,7 +63,7 @@ it.each(['kanban', 'table'] as const)('returns to the right card from results in
   await close();
   expect(document.activeElement).toBe(card('beds'));
 
-  card('harvest').focus();
+  await act(async () => card('harvest').focus());
   await act(async () => card('harvest').click());
   await click('.merge');
   await close();

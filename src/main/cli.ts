@@ -399,7 +399,7 @@ export class SessionRunner {
     if (!hasText) {
       // An empty task opens the program without a word. Its card still must not name credentials.
       assertSafeModelContext([{ field: 'Kartentitel', text: card.title }, { field: 'Kartenbeschreibung', text: card.description }]);
-      return { ...context, skillArgs: [], text: '', characters: 0, surplus: 0, parts: [], left: [], missingCode: [], drafts: [], points: null, material: null };
+      return { ...context, pictures: null, skillArgs: [], text: '', characters: 0, surplus: 0, parts: [], left: [], missingCode: [], drafts: [], points: null, material: null };
     }
     const proofInstructions = !input.previewApproval && browserInstructions && designContext.includes('BRANCHLOOM_DESIGN_SCREENSHOT')
       ? '\nFor a real screenshot of a visible change, use the approved browser GET with &proof=1 on the final route. The last capture is saved locally with this card.' : '';
@@ -447,7 +447,7 @@ export class SessionRunner {
     // The hint belongs to the words of this one start.
     const drafts = [...parts, tools];
     if (tools.text || hint) parts.push(hint ? { ...tools, text: (tools.text + hint).trim(), shorter: () => tools } : tools);
-    return { ...context, skillArgs: [...skills?.args ?? [], ...pictures?.args ?? [], ...creations?.args ?? [], ...blocks?.args ?? []], ...composeStart(parts, input.leaveOut, input.expectedRules, context.reports), drafts, points, material: creations?.part && !onlyReads ? creations.built : null };
+    return { ...context, pictures, skillArgs: [...skills?.args ?? [], ...creations?.args ?? [], ...blocks?.args ?? []], ...composeStart(parts, input.leaveOut, input.expectedRules, context.reports), drafts, points, material: creations?.part && !onlyReads ? creations.built : null };
   }
 
   start(input: CardStart): Session {
@@ -485,6 +485,7 @@ export class SessionRunner {
     const { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands, filesOnly, studio } = start;
     const references = memory?.receipt.filter(source => source.kind === 'reference').map(source => source.id) ?? [];
     const assertCurrent = () => {
+      if (parts.some(part => part.id === 'pictures')) start.pictures?.assertCurrent?.();
       if (!start.text) return;
       if (references.length && input.memory) resolveCardMemory(this.store,
         { projectId: card.projectId, cardId: card.id, agentId: agent.id, prompt: input.prompt, useWorktree: input.useWorktree }, input.memory, input.memoryGit);
@@ -562,6 +563,7 @@ export class SessionRunner {
       const codexAccess = input.mode === 'one-shot' && agent.kind === 'codex'
         ? projectCodexWorkflowAccess(this.store, project.id).mode : 'workspace';
       args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow, ...start.skillArgs,
+        ...(parts.some(part => part.id === 'pictures') ? start.pictures?.args ?? [] : []),
         ...(studio && agent.kind === 'codex' ? studioCodexArgs(studioEnv) : []),
         ...(teamEnv.BRANCHLOOM_TEAM_URL && agent.kind === 'codex' ? teamCodexArgs(teamEnv) : []),
         ...(onlyReads && !finalFile
@@ -672,7 +674,12 @@ export class SessionRunner {
       this.pendingFirstTurn.set(row.id, setTimeout(() => {
         try {
           if (this.processes.has(row.id)) {
-            assertCurrent();
+            try { assertCurrent(); }
+            catch {
+              this.store.appendOutput(row.id, '\n[Auftrag oder Freigabe geändert. Stopp angefordert.]\n');
+              this.stop(row.id);
+              return;
+            }
             if (runSourceLost(this.store.db, row.id, false)) { this.stop(row.id); return; }
             this.submit(row.id, child, prompt);
             recordSessionPromptWrite(this.store, row.id);

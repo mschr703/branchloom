@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight, GitMerge } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
@@ -23,6 +23,7 @@ function Patch({ diff }: { diff: string }) {
 
 interface BatchProps {
   projectId: string; language: LanguagePreference; onIntegrated: () => void; version: number;
+  referenceKey?: string;
   onOpenCard?: (id: string) => void;
 }
 
@@ -30,7 +31,7 @@ export function BatchResults(props: BatchProps) {
   return <BatchPanel key={props.projectId} {...props} />;
 }
 
-function BatchPanel({ projectId, language, onIntegrated, onOpenCard, version }: BatchProps) {
+function BatchPanel({ projectId, language, onIntegrated, onOpenCard, version, referenceKey }: BatchProps) {
   const t = presentationText(language);
   const [expanded, setExpanded] = useState(false);
   const [options, setOptions] = useState<ResultBatchCard[]>();
@@ -45,6 +46,20 @@ function BatchPanel({ projectId, language, onIntegrated, onOpenCard, version }: 
   const [problem, setProblem] = useState('');
   const [attempt, setAttempt] = useState(0);
   const task = useRef(0);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const previous = useRef(referenceKey);
+  const refreshed = useRef(version);
+
+  // Hide the old image, feedback and diff before paint, even if the new access check is slow.
+  useLayoutEffect(() => {
+    if (previous.current === referenceKey) return;
+    previous.current = referenceKey;
+    task.current++;
+    trialRead.current++;
+    if (toggle.current?.closest('section')?.contains(document.activeElement)) toggle.current?.focus({ preventScroll: true });
+    setTrial(null); setTrialFailed(false); setEditing(false);
+    setOptions(undefined); setPlan(undefined); setProblem('');
+  }, [referenceKey]);
 
   function readTrial() {
     if (!window.studio.lastResultTrial) return;
@@ -58,10 +73,23 @@ function BatchPanel({ projectId, language, onIntegrated, onOpenCard, version }: 
       if (token === trialRead.current) { setTrial(null); setTrialFailed(true); }
     });
   }
+  // A dialog refresh must not replace the report under an open feedback draft, even
+  // if the previous read was already in flight when the person started editing.
+  useLayoutEffect(() => {
+    if (editing) trialRead.current++;
+  }, [editing]);
   useEffect(() => {
-    readTrial();
+    if (!busy && !editing) readTrial();
     return () => { trialRead.current++; };
-  }, [projectId, version, expanded]);
+  }, [projectId, version, expanded, referenceKey]);
+
+  // A running card can leave the chooser empty. Retry on an explicit refresh only,
+  // without invalidating the shared action token or an existing choice.
+  useEffect(() => {
+    if (refreshed.current === version) return;
+    refreshed.current = version;
+    if (expanded && !busy && !editing && !plan && (!options || options.length < 2)) setAttempt(n => n + 1);
+  }, [version, expanded, busy, editing, plan, options]);
 
   useEffect(() => {
     let open = true;
@@ -80,7 +108,7 @@ function BatchPanel({ projectId, language, onIntegrated, onOpenCard, version }: 
       if (rows.length === 2) setSelected(rows.map(row => row.cardId));
     }).catch(error => { if (token === task.current) setProblem(String(error)); });
     return () => { task.current++; };
-  }, [projectId, expanded, attempt]);
+  }, [projectId, expanded, attempt, referenceKey]);
 
   if (!window.studio.resultBatchCandidates) return null;
   const chosen = options?.filter(row => selected.includes(row.cardId)) ?? [];
@@ -118,10 +146,13 @@ function BatchPanel({ projectId, language, onIntegrated, onOpenCard, version }: 
         setPlan(undefined);
         if (action === 'test') readTrial();
       }
-    } finally { if (token === task.current) setBusy(undefined); }
+    } finally {
+      // Only this action holds the lock, including when its response was discarded.
+      setBusy(undefined);
+    }
   }
   return <section className="batch-results">
-    <button className="result-action-title" type="button" aria-expanded={expanded} disabled={!!busy}
+    <button ref={toggle} className="result-action-title" type="button" aria-expanded={expanded} disabled={!!busy}
       onClick={() => setExpanded(!expanded)}><GitMerge size={16} />{t('merge')}<ChevronRight size={16} /></button>
     {expanded && <div className="batch-selection" inert={editing}>
       {problem ? <><p role="alert">{shownFailure(language, problem)}</p>

@@ -25,6 +25,7 @@ import './project-result-view.css';
 import { TeamJointResults } from './TeamJointResults';
 import { LiveProject } from './LiveProject';
 import { BatchResults } from './BatchResults';
+import { ProjectRoundResults } from './WorkflowRoundResults';
 
 interface Props {
   projectId: string;
@@ -253,6 +254,8 @@ function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
   const generation = useRef(0);
   const preparing = useRef(false);
   const cards = new Map(snapshot.cards.filter(card => card.projectId === projectId && !card.archivedAt).map(card => [card.id, card]));
+  // Reference cards can change while a saved result is open. Keep ordinary board polls stable.
+  const referenceKey = JSON.stringify([...new Set(snapshot.references)].sort().map(id => [id, cards.get(id)?.updatedAt]));
   const updates = items.filter(item => item.source === 'local' && item.projectId === projectId &&
     !item.superseded && item.canOpenCard !== false && cards.has(item.cardId))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
@@ -413,7 +416,10 @@ function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
       source={live && !stale ? { kind: 'window', id: receipt.id, commit: receipt.head } : undefined} />
     </>}>
     {!snapshot.team && <BatchResults projectId={projectId} language={props.language} version={version} onOpenCard={onOpenCard}
-      onIntegrated={() => setVersion(v => v + 1)} />}
+      referenceKey={referenceKey} onIntegrated={() => setVersion(v => v + 1)} />}
+    {!snapshot.team && snapshot.workflowRound?.endedAt &&
+      <ProjectRoundResults key={snapshot.workflowRound.id} snapshot={snapshot} language={props.language}
+        onOpenCard={onOpenCard} onQuestion={props.onQuestion} />}
     {!snapshot.team && cards.size > 0 && <SavedCaptures key={JSON.stringify([version, ...cards.keys()])}
       projectId={projectId} cards={cards} t={t} onCheck={props.onCheck} />}
     <section>

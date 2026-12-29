@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { saveCardWork } from '../../src/main/card-work-commit';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { enqueueIntegration, integrationQueue } from '../../src/main/integration-queue';
@@ -112,8 +113,9 @@ describe('local trial before integration', () => {
     const projectId = store.createProject({ name: 'Synthetic transfer', path: root }).id;
     const card = store.createCard({ projectId, title: 'Page', columnId: store.snapshot(projectId).columns[0]!.id });
     const key = { cardId: card.id };
+    const source = store.createSession({ cardId: card.id, agentId: store.agents()[0]!.id });
     store.db.transaction(() => attachTrialPicture(store, card.id, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-      Buffer.from('local'), 'Local trial', '2026-04-04T10:00:00Z'))();
+      Buffer.from('local'), 'Local trial', '2026-04-04T10:00:00Z', [source.id]))();
     const picture = cardPictures(store, key)[0]!;
     expect(cardPictureBytes(store, key, picture.id).toString()).toBe('local');
     store.db.exec('CREATE TABLE project_team_transfers (project_id TEXT)');
@@ -171,6 +173,54 @@ describe('local trial before integration', () => {
     finally { reopened.close(); }
   }, 120_000);
 
+  it('keeps feedback on B when a new trial replaces A+B but hides its picture once A loses access', async () => {
+    const f = await fixture(false, 'node --check verify.js');
+    const { store, projectId, b } = f;
+    const source = await f.finish('Page A', 'index.html', '<p>First page</p>');
+    store.db.prepare('INSERT INTO run_reference_access(run_id,member,source_id) VALUES (?,0,?)')
+      .run(source.session.id, 'page-source');
+    const testPair = (cardIds: string[]) => {
+      const pair = { projectId, cardIds };
+      const { previewToken } = previewResultBatch(store, pair);
+      return testResultBatch(store, { ...pair, previewToken, testOnly: true });
+    };
+    const first = await testPair([source.card.id, b.card.id]);
+    const page = { projectId, id: first.id, page: 'index.html', viewport: 'mobile' } as const;
+    vi.spyOn(StaticSite.prototype, 'frame').mockResolvedValue({ kind: 'image', image: 'data:image/png;base64,QQ==',
+      width: 390, height: 800, clipped: false, incomplete: false, links: [] });
+    const feedback = new TrialFeedback(store, bytes => bytes);
+    const viewed = feedback.opened(await resultTrialPage(store, page));
+    const key = { projectId, cardId: b.card.id };
+    const receipt = feedback.save({ ...page, cardId: key.cardId, feedbackId: viewed.feedbackId!, text: 'Move the label.',
+      withPicture: true, confirm: true, language: 'en' });
+    const picture = cardPictures(store, key)[0]!;
+    expect(cardPictureBytes(store, key, picture.id).toString()).toBe('A');
+
+    // Neither card from the first report participates in the replacement.
+    const other = await f.finish('Another page', 'index.html', '<p>Second page</p>');
+    const second = await testPair([other.card.id, f.a.card.id]);
+    expect(second.id).not.toBe(first.id);
+    store.close();
+    const reopened = new StudioStore(f.dbPath);
+    try {
+      expect(lastResultTrial(reopened, projectId)?.id).toBe(second.id);
+      expect(taskRevisionHistory(reopened, key).revisions[0]?.trial).toEqual(receipt);
+      expect(cardPictureBytes(reopened, key, picture.id).toString()).toBe('A');
+      const pending = startPictures(reopened, key, 'codex');
+      expect(pending.part?.text).toContain('mobile · index.html');
+      expect(pending.part?.reports).toContain(source.session.id);
+      expect(() => pending.assertCurrent!()).not.toThrow();
+      expect(reopened.db.prepare('UPDATE run_reference_access SET withdrawn=1 WHERE member=0 AND run_id=?')
+        .run(source.session.id).changes).toBe(1);
+      expect(lastResultTrial(reopened, projectId)?.id).toBe(second.id);
+      expect(() => pending.assertCurrent!()).toThrow();
+      expect(cardPictures(reopened, key)).toEqual([]);
+      expect(() => cardPictureBytes(reopened, key, picture.id)).toThrow();
+      for (const kind of ['codex', 'claude'] as const)
+        expect(startPictures(reopened, key, kind)).toEqual({ part: null, args: [] });
+    } finally { reopened.close(); }
+  }, 180_000);
+
   it('rejects changed source, task, trial and access after opening a page, with no silent fallback to a different target', async () => {
     const f = await fixture(), { store, repo, projectId, selection, a, b } = f;
     commit(repo, 'index.html', '<p>Checked</p>');
@@ -214,9 +264,22 @@ describe('local trial before integration', () => {
     await expect(collectTrialSite(repo, blocked)).rejects.toThrow('nicht sicher');
     const details = { projectId, cards: resultBatchCandidates(store, projectId), targetBranch: 'main', targetHead: f.base,
       resultHead: head, testedAt: new Date().toISOString(), scriptName: 'verify', changes: [] };
-    const early = beginTrial(store, projectId);
-    const saved = beginTrial(store, projectId)(details, site, () => undefined);
+    const sessions = details.cards.map(card => card.cardId === f.a.card.id ? f.a.session.id : f.b.session.id);
+    const early = beginTrial(store, projectId, sessions);
+    const saved = beginTrial(store, projectId, sessions)(details, site, () => undefined);
     expect(() => early(details, site, () => undefined)).toThrow('geändert');
+    expect(lastResultTrial(store, projectId)).toEqual(saved);
+    const page = { projectId, id: saved.id, page: 'index.html', viewport: 'desktop' as const };
+    store.db.prepare('DELETE FROM result_trial_sources WHERE session_id=?').run(sessions[0]);
+    expect(() => lastResultTrial(store, projectId)).toThrow('geändert');
+    await expect(resultTrialPage(store, page)).rejects.toThrow('geändert');
+    store.db.exec('DELETE FROM result_trial_sources');
+    expect(lastResultTrial(store, projectId)).toBeNull();
+    await expect(resultTrialPage(store, page)).rejects.toThrow('geändert');
+    store.db.exec('DROP TABLE result_trial_sources');
+    expect(lastResultTrial(store, projectId)).toBeNull();
+    await expect(resultTrialPage(store, page)).rejects.toThrow('geändert');
+    beginTrial(store, projectId, sessions)(details, site, () => undefined);
     expect(lastResultTrial(store, projectId)).toEqual(saved);
     store.db.prepare('DELETE FROM cards WHERE id=?').run(f.a.card.id);
     expect(lastResultTrial(store, projectId)).toBeNull();
@@ -268,6 +331,63 @@ describe('local trial before integration', () => {
     } finally { db.close(); }
   }, 120_000);
 
+  it.each(['commit', 'save', 'later-save', 'missing-exit'])('withdraws a page after its writer loses access despite a later unchanged run (%s)', async mode => {
+    const f = await fixture();
+    const { store, projectId, selection, a } = f;
+    const agent = store.agents()[0]!;
+    const start = (reference?: string) => {
+      const session = reserveCardSession(store, { cardId: a.card.id, agentId: agent.id, worktreePath: a.path });
+      recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind, mode: 'one-shot',
+        configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: ['manual-prompt'],
+        promptDelivery: 'argv', git: captureRunGit(a.path, 'card-worktree') });
+      if (reference) store.db.prepare('INSERT INTO run_reference_access(run_id,member,source_id) VALUES (?,0,?)')
+        .run(session.id, reference);
+      return session.id;
+    };
+    const finish = async (id: string) => {
+      store.finishSession(id, 'exited', 0);
+      expect(await recordSessionGitResult(store, id, a.path)).toBe(true);
+    };
+    const writer = start('page-source');
+    const page = '<p>Reviewed text</p>\n';
+    if (mode === 'commit') commit(a.path, 'index.html', page);
+    else writeFileSync(join(a.path, 'index.html'), page);
+    if (mode === 'missing-exit') store.finishSession(writer, 'exited', 0);
+    else await finish(writer);
+    // The writer left the page open. A different commit precedes its explicit save.
+    if (mode === 'later-save') commit(a.path, 'other.txt', 'Independent change\n');
+    if (mode !== 'commit') {
+      const saved = saveCardWork(store, { cardId: a.card.id });
+      expect(saved.saved).toBe(true);
+      expect(store.db.prepare('SELECT follows_run FROM session_run_saves WHERE session_id=? AND head=?')
+        .pluck().get(writer, saved.head)).toBe(mode === 'save' ? 1 : 0);
+      expect(git(a.path, 'show', saved.head + ':index.html')).toBe(page.trim());
+    }
+    const head = git(a.path, 'rev-parse', 'HEAD');
+    // An intervening observer has a different private reference and contributes no changes.
+    const observer = start('unrelated');
+    await finish(observer);
+    const latest = start();
+    await finish(latest);
+    expect(git(a.path, 'rev-parse', 'HEAD')).toBe(head);
+    expect(store.db.prepare('SELECT 1 FROM run_reference_access WHERE run_id=?').get(latest)).toBeUndefined();
+    const trial = await testResultBatch(store, { ...selection, previewToken: f.preview().previewToken, testOnly: true });
+    expect(trial.cards).toHaveLength(2);
+    expect(trial.cards[0]!.sourceHead).toBe(head);
+    const bound = store.db.prepare('SELECT session_id FROM result_trial_sources WHERE project_id=?').pluck().all(projectId);
+    expect(new Set(bound)).toEqual(new Set([latest, f.b.session.id, writer, a.session.id]));
+    const view = vi.spyOn(StaticSite.prototype, 'frame').mockResolvedValue({ kind: 'script-shell' });
+    const input = { projectId, id: trial.id, page: 'index.html', viewport: 'desktop' } as const;
+    const revoke = store.db.prepare('UPDATE run_reference_access SET withdrawn=1 WHERE member=0 AND run_id=?');
+    expect(revoke.run(observer).changes).toBe(1);
+    expect(await resultTrialPage(store, input)).toMatchObject({ id: trial.id });
+    expect(revoke.run(writer).changes).toBe(1);
+    expect(lastResultTrial(store, projectId)).toBeNull();
+    await expect(resultTrialPage(store, input)).rejects.toThrow();
+    expect(view).toHaveBeenCalledOnce();
+    expect(store.db.prepare('SELECT 1 FROM result_trial_files WHERE project_id=?').get(projectId)).toBeUndefined();
+  }, 120_000);
+
   it('preserves the last pass on failed, stale and mixed-consent retries and never promotes it', async () => {
     const f = await fixture();
     const { store, repo, projectId, selection } = f;
@@ -313,6 +433,38 @@ describe('local trial before integration', () => {
 });
 
 describe('joint local results', () => {
+  it.each(['before', 'during'])('rejects withdrawal of an earlier writer %s the joint integration test', async timing => {
+    const f = await fixture();
+    const { store, a, repo, projectId } = f;
+    store.db.prepare('INSERT INTO run_reference_access(run_id,member,source_id) VALUES (?,0,?)')
+      .run(a.session.id, 'earlier-writer');
+    // A later successful run observes the same commit with no references of its own.
+    const agent = store.agents()[0]!;
+    const later = reserveCardSession(store, { cardId: a.card.id, agentId: agent.id, worktreePath: a.path });
+    recordSessionLaunch(store, { sessionId: later.id, agentName: agent.name, agentKind: agent.kind, mode: 'one-shot',
+      configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: ['manual-prompt'],
+      promptDelivery: 'argv', git: captureRunGit(a.path, 'card-worktree') });
+    store.finishSession(later.id, 'exited', 0);
+    expect(await recordSessionGitResult(store, later.id, a.path)).toBe(true);
+    const plan = f.preview();
+    const revoke = () => store.db.prepare('UPDATE run_reference_access SET withdrawn=1 WHERE member=0 AND run_id=?')
+      .run(a.session.id).changes;
+    if (timing === 'before') expect(revoke()).toBe(1);
+    // apply reserves both cards synchronously and then awaits the actual npm child.
+    const pending = f.apply(plan.previewToken);
+    const tests = store.db.prepare('SELECT state FROM integration_test_runs').pluck();
+    const running = tests.all();
+    if (timing === 'during') expect(revoke()).toBe(1);
+    await expect(pending).rejects.toThrow('geändert');
+    expect(running).toEqual(timing === 'before' ? [] : ['running', 'running']);
+    expect(tests.all()).toEqual(timing === 'before' ? [] : ['stale', 'stale']);
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(f.base);
+    expect(existsSync(join(repo, 'a.txt'))).toBe(false);
+    expect(resultBatchHistory(store, projectId)).toEqual([]);
+    expect(integrationQueue(store, projectId).map(item => item.state)).toEqual(timing === 'before' ? [] : ['blocked', 'blocked']);
+    expect(f.preview).toThrow('geändert');
+  }, 120_000);
+
   it('previews without touching refs, tests the combined tree and records a single fast-forward for both cards', async () => {
     const f = await fixture();
     const before = git(f.repo, 'show-ref');

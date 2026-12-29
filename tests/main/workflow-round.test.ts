@@ -25,12 +25,13 @@ import { ProjectQueueEngine } from '../../src/main/queue';
 import * as git from '../../src/main/git-worktree';
 import { teamRunGate, TEAM_RUN_BLOCKED } from '../../src/main/team-run-gate';
 import { setProjectStudio } from '../../src/main/roblox-studio';
-import { beginTrial } from '../../src/main/result-trial';
+import { saveRoundTrial, workflowRoundTrialPage } from '../../src/main/workflow-round-trial';
+import { beginTrial, lastResultTrial } from '../../src/main/result-trial';
 import { StaticSite } from '../../src/main/team-joint-project';
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-function setup(mode: 'normal' | 'manual' | 'approval' = 'normal') {
+function setup(mode: 'normal' | 'manual' | 'approval' | 'independent' = 'normal') {
   const root = mkdtempSync(join(tmpdir(), 'workflow-round-'));
   const file = join(root, 'test.sqlite');
   const store = new StudioStore(file);
@@ -45,7 +46,8 @@ function setup(mode: 'normal' | 'manual' | 'approval' = 'normal') {
     : { ...build, columnId: check!.id, requireApproval: true, instruction: 'Review the sample' };
   const task = (id: string, after: string[], steps: WorkflowPlanStep[] = [build]) =>
     ({ id, title: id, description: 'Sample', after, steps });
-  const tasks = [task('plan', [], [mode === 'approval' ? review : build, review]),
+  const tasks = mode === 'independent' ? Array.from({ length: 10 }, (_, i) => task('part-' + i, []))
+    : [task('plan', [], [mode === 'approval' ? review : build, review]),
     task('logic', ['plan']), task('hud', ['plan']), task('join', ['logic', 'hud'])];
   const saved = saveWorkflowPlan(store, { projectId, plan: { name: 'Game', tasks }, previous: null });
   const runId = applyWorkflowPlan(store, { ...saved, requestId: 'run', bindings: tasks.map(item => ({ taskId: item.id, card: null })) });
@@ -75,6 +77,22 @@ function setup(mode: 'normal' | 'manual' | 'approval' = 'normal') {
     rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   });
   return { store, engine, file, agent, projectId, scope, status, flow, card, preview, confirm, finish, start };
+}
+
+function evidence(f: ReturnType<typeof setup>, a: ReturnType<typeof f.finish>, b: ReturnType<typeof f.finish>,
+  targetHead: string, testedAt: string, seed = 0) {
+  const db = f.store.db;
+  return [a, b].map((session, index) => {
+    const sourceHead = seed ? (seed * 2 + index).toString(16).padStart(40, '0') : (index ? 'c' : 'b').repeat(40);
+    db.prepare(`INSERT OR REPLACE INTO session_run_evidence (session_id,agent_name,agent_kind,mode,
+      profile_argument_count,sources_json,prompt_delivery,git_scope,git_head,git_dirty,git_checked_at,
+      version_check,recorded_at) VALUES (?, 'Agent', 'custom', 'card', 0, '[]', 'none',
+      'card-worktree', ?, 0, ?, 'none', ?)`).run(session.id, targetHead, testedAt, testedAt);
+    db.prepare(`INSERT OR REPLACE INTO session_run_git_result
+      (session_id,git_scope,git_head,git_dirty,git_checked_at,files_json,file_count,truncated,preexisting_changes)
+      VALUES (?, 'card-worktree', ?, 0, ?, '["sample.txt"]', 1, 0, 0)`).run(session.id, sourceHead, testedAt);
+    return { sessionId: session.id, card: { cardId: session.cardId!, sourceHead } };
+  });
 }
 
 describe('explicit local workflow rounds', () => {
@@ -621,25 +639,225 @@ describe('explicit local workflow rounds', () => {
     expect(f.status().attempts).toHaveLength(when === 'before' ? 4 : 5);
   });
 
-  it('reports the last successful separate snapshot of plan cards without implying approval or exposing its contents', () => {
+  it('keeps older round receipts after preview eviction and ignores successful tests without pages for the limit', () => {
+    const f = setup('independent');
+    const { store, projectId } = f;
+    const targetHead = 'f'.repeat(40);
+    const ids: string[] = [];
+    const read = (index: number) => workflowRoundResults(store, { ...f.scope, activationId: ids[index]! })!.trial!;
+    for (let i = 1; i <= 5; i++) {
+      f.confirm(f.preview({ maxStarts: 2 }).token);
+      const a = f.finish(), b = f.finish(), testedAt = new Date().toISOString();
+      ids.push(f.status().id);
+      const sources = evidence(f, a, b, targetHead, testedAt, i);
+      for (const session of [a, b])
+        store.db.prepare(`INSERT OR REPLACE INTO session_run_git_lines
+          (session_id, added, removed, uncounted, mixed, keys_json) VALUES (?,1,0,0,0,'[]')`).run(session.id);
+      const site = new StaticSite();
+      if (i !== 4) site.put('index.html', 'text/html', Buffer.from('<h1>Test ' + i + '</h1>'));
+      const resultHead = String(i).repeat(40);
+      store.db.transaction(() => saveRoundTrial(store, { projectId, targetHead, resultHead, testedAt, sources }, site, sources.map(s => s.sessionId))).immediate();
+      expect(read(i - 1).resultHead).toBe(resultHead);
+      if (i === 4) expect(read(0).pages).toEqual(['index.html']);
+    }
+    expect(new Set(ids).size).toBe(5);
+    expect(read(0)).toMatchObject({ resultHead: '1'.repeat(40), pages: [] });
+    expect(read(3).pages).toEqual([]);
+    for (const index of [1, 2, 4]) expect(read(index).pages).toEqual(['index.html']);
+    expect(store.db.prepare('SELECT COUNT(*) FROM workflow_round_trial_files').pluck().get()).toBe(3);
+  });
+
+  function trialWithEarlierRun() {
+    const f = setup('independent');
+    f.confirm(f.preview({ maxStarts: 3 }).token);
+    const first = f.finish(), a = f.finish(), b = f.finish();
+    const { store, projectId } = f, { db } = store;
+    const targetHead = 'a'.repeat(40), now = Date.now(), earlier = new Date(now).toISOString();
+    const testedAt = new Date(now + 1000).toISOString(), later = new Date(now + 2000).toISOString();
+    evidence(f, first, a, targetHead, earlier, 3);
+    const sources = evidence(f, a, b, targetHead, testedAt);
+    for (const session of [a, b]) db.prepare(`INSERT OR REPLACE INTO session_run_git_lines
+      (session_id, added, removed, uncounted, mixed, keys_json) VALUES (?,1,0,0,0,'[]')`).run(session.id);
+    const test = { projectId, targetHead, resultHead: 'd'.repeat(40), testedAt, sources };
+    const scope = { ...f.scope, activationId: f.status().id };
+    const record = () => db.transaction(() => saveRoundTrial(store, test, new StaticSite(), [a.id, b.id])).immediate();
+    const read = (source = store) => workflowRoundResults(source, scope)!.trial;
+    return { f, first, a, store, db, earlier, later, testedAt, targetHead, head: sources[0]!.card.sourceHead, record, read };
+  }
+
+  it('does not credit a fast-forward to a commit saved for another session in this project, even after reopening', () => {
+    const { f, first, store, db, earlier, targetHead, head, record, read } = trialWithEarlierRun();
+    // The author stopped with open files. Only Branchloom's later save mentions the new head.
+    db.prepare('UPDATE session_run_git_result SET git_head=?,git_dirty=1 WHERE session_id=?').run(targetHead, first.id);
+    db.prepare(`INSERT INTO session_run_saves (head,parent,session_id,follows_run,saved_at,contents_json)
+      VALUES (?,?,?,1,?,'{}')`).run(head, targetHead, first.id, earlier);
+    record();
+    expect(read()).toBeUndefined();
+    db.prepare('UPDATE session_run_saves SET follows_run=0 WHERE head=?').run(head);
+    record();
+    expect(read()).toBeUndefined();
+
+    const project = store.createProject({ name: 'Other', path: mkdtempSync(join(store.project(f.projectId).path, 'other-')) });
+    const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Unrelated' });
+    const other = store.createSession({ cardId: card.id, agentId: f.agent.id });
+    store.finishSession(other.id, 'exited', 0);
+    db.prepare('UPDATE session_run_saves SET session_id=?,follows_run=1 WHERE head=?').run(other.id, head);
+    record();
+    const accepted = read();
+    expect(accepted).toBeDefined();
+    f.engine.rounds.dispose();
+    store.close();
+    const reopened = new StudioStore(f.file);
+    try {
+      expect(read(reopened)).toEqual(accepted);
+      reopened.db.prepare('UPDATE session_run_saves SET session_id=? WHERE head=?').run(first.id, head);
+      expect(read(reopened)).toBeUndefined();
+    } finally { reopened.close(); }
+  });
+
+  it('orders overlapping runs by observations of the head and keeps a receipt valid for later readers', () => {
+    const { db, first, a, testedAt, later, head, record, read } = trialWithEarlierRun();
+    db.prepare('UPDATE sessions SET started_at=? WHERE id=?').run(a.startedAt, first.id);
+    db.prepare('UPDATE session_run_git_result SET git_head=? WHERE session_id=?').run(head, first.id);
+    record();
+    expect(read()).toBeUndefined();
+    const finish = (at: string) => db.prepare('UPDATE session_run_git_result SET git_checked_at=? WHERE session_id=?').run(at, first.id);
+    finish(testedAt);
+    record();
+    expect(read()).toBeUndefined();
+    finish(later);
+    // Even if that other session ended later, it had already seen the same commit at launch.
+    db.prepare('UPDATE session_run_evidence SET git_head=? WHERE session_id=?').run(head, first.id);
+    record();
+    expect(read()).toBeUndefined();
+    db.prepare('UPDATE session_run_evidence SET git_checked_at=? WHERE session_id=?').run(later, first.id);
+    record();
+    expect(read()).toBeDefined();
+  });
+
+  it('only assigns tested work of the same closed activation and can still open it after another project test', async () => {
     const f = setup();
+    f.confirm(f.preview({ maxStarts: 4 }).token);
+    const planSession = f.finish(); f.finish();
+    const a = f.finish(), b = f.finish();
+    const activationId = f.status().id;
+    const db = f.store.db;
+    const targetHead = 'a'.repeat(40), testedAt = new Date().toISOString();
+    const sources = evidence(f, a, b, targetHead, testedAt);
+    const read = () => workflowRoundResults(f.store, { ...f.scope, activationId })!.trial;
+    const test = { projectId: f.projectId, targetHead, resultHead: 'd'.repeat(40), testedAt, sources };
+    const site = new StaticSite();
+    site.put('index.html', 'text/html', Buffer.from('<h1>Sample</h1>'));
+    site.put('help.html', 'text/html', Buffer.from('<h1>Help</h1>'));
+    const record = (input = test, ids = input.sources.map(s => s.sessionId)) =>
+      db.transaction(() => saveRoundTrial(f.store, input, site, ids)).immediate();
+    record();
+    expect(read()).toBeUndefined();
+    for (const session of [a, b]) db.prepare(`INSERT OR REPLACE INTO session_run_git_lines
+      (session_id, added, removed, uncounted, mixed, keys_json) VALUES (?, 1, 0, 0, 0, '[]')`).run(session.id);
+    db.prepare('UPDATE session_run_git_result SET git_head=? WHERE session_id=?').run(sources[0]!.card.sourceHead, b.id);
+    record({ ...test, sources: sources.map(row => ({ ...row, card: { ...row.card, sourceHead: sources[0]!.card.sourceHead } })) });
+    expect(read()).toBeUndefined();
+    db.prepare('UPDATE session_run_git_result SET git_head=? WHERE session_id=?').run(sources[1]!.card.sourceHead, b.id);
+    record({ ...test, sources: [...sources].map(row => ({ ...row, sessionId: a.id })) });
+    expect(read()).toBeUndefined();
+    const update = (base: string) => db.prepare('UPDATE session_run_evidence SET git_head=? WHERE session_id=?').run(base, b.id);
+    // A reviewer that started with the other author's commit may not claim it.
+    update(sources[1]!.card.sourceHead);
+    record();
+    expect(read()).toBeUndefined();
+    update(targetHead);
+    db.prepare('UPDATE session_run_git_result SET git_dirty=1 WHERE session_id=?').run(b.id);
+    record();
+    expect(read()).toBeUndefined();
+    db.prepare('UPDATE session_run_git_result SET git_dirty=0 WHERE session_id=?').run(b.id);
+    record();
+    const receipt = read()!;
+    const extraWriter = { ...test, resultHead: '9'.repeat(40) };
+    record(extraWriter, [a.id, b.id, planSession.id]);
+    expect(read()).toEqual(receipt);
+    record(extraWriter, [planSession.id, b.id]);
+    expect(read()).toEqual(receipt);
+    expect(receipt).toMatchObject({ resultHead: test.resultHead, testedAt, pages: ['help.html', 'index.html'],
+      cardIds: sources.map(s => s.card.cardId) });
+    expect(receipt.id).toMatch(/^[a-f0-9]{64}$/);
+    const input = { ...f.scope, activationId, id: receipt.id!, page: 'index.html', viewport: 'desktop' as const };
+    const frame = vi.spyOn(StaticSite.prototype, 'frame').mockResolvedValue({ kind: 'missing' });
+    // The global project view changes without changing the historical receipt.
+    beginTrial(f.store, f.projectId, [planSession.id])({ projectId: f.projectId, targetBranch: 'private-branch', targetHead,
+      resultHead: 'f'.repeat(40), scriptName: 'private-test', testedAt, changes: [],
+      cards: [{ cardId: f.card('plan'), title: 'Private', sourceHead: targetHead }] }, new StaticSite(), () => {});
+    expect(read()).toEqual(receipt);
+    await expect(workflowRoundTrialPage(f.store, { ...input, runId: 'other' })).rejects.toThrow();
+    await expect(workflowRoundTrialPage(f.store, { ...input, activationId: 'other' })).rejects.toThrow();
+    await expect(workflowRoundTrialPage(f.store, { ...input, page: '../index.html' })).rejects.toThrow();
+    expect(frame).not.toHaveBeenCalled();
+    const opening = workflowRoundTrialPage(f.store, input);
+    const skipped = workflowRoundTrialPage(f.store, { ...input, viewport: 'mobile' });
+    const latest = workflowRoundTrialPage(f.store, { ...input, page: 'help.html' });
+    expect(frame).toHaveBeenCalledTimes(1);
+    await expect(skipped).rejects.toThrow();
+    const page = await opening;
+    await expect(latest).resolves.toMatchObject({ page: 'help.html' });
+    expect(frame).toHaveBeenCalledTimes(2);
+    expect(page).toEqual({ ...input, frame: { kind: 'missing' } });
+    expect(page).not.toHaveProperty('feedbackId');
+    f.confirm(); f.finish();
+    expect(workflowRoundResults(f.store, f.scope)!.trial).toBeUndefined();
+    expect(read()).toEqual(receipt);
+    db.prepare('INSERT INTO run_reference_access (run_id,member,source_id,withdrawn) VALUES (?,0,?,0)').run(b.id, randomUUID());
+    frame.mockImplementationOnce(async () => {
+      db.prepare('UPDATE run_reference_access SET withdrawn=1 WHERE run_id=?').run(b.id);
+      return { kind: 'missing' as const };
+    });
+    await expect(workflowRoundTrialPage(f.store, input)).rejects.toThrow();
+    expect(read()).toBeUndefined();
+    expect(db.prepare('SELECT COUNT(*) FROM workflow_round_trials').pluck().get()).toBe(0);
+    expect(db.prepare('SELECT COUNT(*) FROM workflow_round_trial_files').pluck().get()).toBe(0);
+    expect(lastResultTrial(f.store, f.projectId)?.resultHead).toBe('f'.repeat(40));
+  });
+
+  it('removes the general static snapshot on withdrawal even before a new project trial', () => {
+    const f = setup();
+    f.confirm(f.preview({ maxStarts: 1 }).token);
+    const session = f.finish();
+    const db = f.store.db;
+    const site = new StaticSite();
+    site.put('index.html', 'text/html', Buffer.from('local content'));
+    const record = () => beginTrial(f.store, f.projectId, [session.id])({
+      projectId: f.projectId, targetBranch: 'local', targetHead: 'b'.repeat(40), resultHead: 'c'.repeat(40),
+      scriptName: 'test', testedAt: new Date().toISOString(), changes: [],
+      cards: [{ cardId: session.cardId!, title: 'Local', sourceHead: 'd'.repeat(40) }],
+    }, site, () => {});
+    const receipt = record();
+    expect(lastResultTrial(f.store, f.projectId)?.id).toBe(receipt.id);
+    db.prepare('INSERT INTO run_reference_access (run_id,member,source_id,withdrawn) VALUES (?,0,?,0)').run(session.id, randomUUID());
+    db.prepare('UPDATE run_reference_access SET withdrawn=1 WHERE run_id=?').run(session.id);
+    expect(lastResultTrial(f.store, f.projectId)).toBeNull();
+    expect(db.prepare('SELECT COUNT(*) FROM result_trial_files').pluck().get()).toBe(0);
+    expect(() => record()).toThrow();
+    expect(lastResultTrial(f.store, f.projectId)).toBeNull();
+  });
+
+  it('never attributes a project test based on matching card ids alone', () => {
+    const f = setup('independent');
     const limits = f.preview({ maxStarts: 2 }).limits;
     f.confirm(f.preview(limits).token);
-    f.finish(); f.finish();
+    const sessions = [f.finish(), f.finish()];
     const read = () => workflowRoundResults(f.store, f.scope)!;
     expect(read()).toMatchObject({ limits, unanswered: 0 });
     expect(read().trial).toBeUndefined();
-    const commit = (ids: string[]) => beginTrial(f.store, f.projectId)({
+    const commit = (ids: string[]) => beginTrial(f.store, f.projectId, sessions.map(s => s.id))({
       projectId: f.projectId, targetBranch: 'private-branch', targetHead: 'b'.repeat(40),
       resultHead: 'a'.repeat(40), scriptName: 'private-test', testedAt: new Date().toISOString(),
       changes: [], cards: ids.map(cardId => ({ cardId, title: 'private-title', sourceHead: 'c'.repeat(40) })),
     }, new StaticSite(), () => {});
-    const ids = [f.card('plan'), f.card('logic')];
-    const saved = commit(ids);
-    expect(read().trial).toEqual({ resultHead: saved.resultHead, testedAt: saved.testedAt, cardIds: ids });
+    const ids = sessions.map(s => s.cardId);
+    commit(ids);
+    expect(read().trial).toBeUndefined();
     expect(JSON.stringify(read())).not.toContain('private-');
-    const other = f.store.createCard({ projectId: f.projectId, columnId: f.flow('plan').steps[0]!.columnId, title: 'Other' });
-    commit([ids[0]!, other.id]);
+    const other = f.store.createCard({ projectId: f.projectId, columnId: f.flow('part-0').steps[0]!.columnId, title: 'Other' });
+    expect(() => commit([ids[0]!, other.id])).toThrow('geändert');
     expect(read().trial).toBeUndefined();
     expect(f.start).toHaveBeenCalledTimes(2);
   });

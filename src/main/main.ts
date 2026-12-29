@@ -312,6 +312,7 @@ import { checkedSnapshotTarget, SNAPSHOT_TOO_LARGE } from './team-plan-copy';
 import { openPlanFile, savePlanFile } from './team-plan-file';
 import { applyWorkflowPlan, confirmWorkflowPlanProfile, deleteWorkflowPlan, discardWorkflowPlanRun, saveWorkflowPlan, workflowPlans } from './workflow-plan';
 import { workflowRunEvidence } from './workflow-evidence';
+import { workflowRoundTrialPage } from './workflow-round-trial';
 import { workflowRoundResults } from './workflow-round-results';
 import { openResultDirectory } from './open-result-directory';
 import { localRunEvidence } from './local-session-report';
@@ -2590,6 +2591,12 @@ function installIpc(): void {
   };
   bind('resultBatchCandidates', async (id: string) => { await localBatch(id); return batchWorker(db, { action: 'list', projectId: id }); });
   bind('resultBatchHistory', async (id: string) => { await localBatch(id); return resultBatchHistory(db, id); });
+  bind('workflowRoundTrialPage', async (input: Parameters<StudioAPI['workflowRoundTrialPage']>[0]) => {
+    await localBatch(input.projectId);
+    const page = await workflowRoundTrialPage(db, input);
+    await localBatch(input.projectId);
+    return page;
+  });
   bind('lastResultTrial', async (id: string) => { await localBatch(id); return lastResultTrial(db, id); });
   bind('testResultBatch', async (input: Parameters<StudioAPI['testResultBatch']>[0]) => {
     await localBatch(input.projectId);

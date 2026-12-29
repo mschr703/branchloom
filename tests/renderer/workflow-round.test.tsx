@@ -7,6 +7,7 @@ import { WorkflowPlanLibrary } from '../../src/renderer/components/WorkflowPlanL
 import type { ProjectSnapshot, Workflow } from '../../src/shared/types';
 import type { WorkflowRoundResults } from '../../src/shared/workflow-round-results';
 import type { WorkflowRoundLimits } from '../../src/shared/workflow-round';
+import type { LanguagePreference } from '../../src/renderer/language';
 
 vi.mock('../../src/renderer/components/CardPanel', () => ({
   CardPanel: ({ card, focusWorktree, onClose }: {
@@ -41,10 +42,11 @@ function setup() {
           profile: { name: 'Dev', kind: 'codex', role: 'coding', effort: 'xhigh', argumentCount: 1, access: 'full', editMetadata: true } }] : [] },
     ] } : null);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('studio', { workflowPlans: vi.fn().mockResolvedValue([]), workflowRound });
+  vi.stubGlobal('studio', { workflowPlans: vi.fn().mockResolvedValue([]), workflowRound,
+    cardRunGate: async (cardId: string) => ({ projectId, cardId, dependencies: [] }) });
   onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
   const openCard = vi.fn(), openSession = vi.fn(), openWorktree = vi.fn(), onQuestion = vi.fn();
-  const render = () => act(async () => root.render(<WorkflowPlanLibrary language="en" snapshot={snapshot}
+  const render = (language: LanguagePreference = 'en') => act(async () => root.render(<WorkflowPlanLibrary language={language} snapshot={snapshot}
     onOpenCard={openCard} onQuestion={onQuestion} onOpenSession={openSession} onOpenWorktree={openWorktree}
     mutate={fn => fn()} pauseCopy={() => ({ action: 'Allow', description: 'Confirm' })} />));
   const button = (name: string) => Array.from(host.querySelectorAll('button')).find(item => item.textContent?.trim() === name);
@@ -108,6 +110,174 @@ it('reviews only the interrupted activation and requires an explicit confirmatio
   await f.render();
   expect(f.button('Review remaining work')).toBeUndefined();
   expect(f.button('Plan a round')).toBeDefined();
+});
+
+function limited(program: 'Codex' | 'Claude Code', resetsAt: string | null) {
+  const f = setup();
+  const at = new Date().toISOString();
+  const limits = { maxStarts: 4, approveSteps: true, continueIndependent: true,
+    endAt: new Date(Date.now() + 60 * 60_000).toISOString() };
+  f.snapshot.workflowRound = {
+    id: 'limited', runId: 'run', startedAt: at, endedAt: at, reason: 'usageLimit', usageLimit: { program, resetsAt },
+    limits, canReviewRemaining: true,
+    attempts: [{ workflowId: 'hud', stepIndex: 0, startedAt: at, sessionId: 'previous', approved: false, completed: false }],
+  };
+  f.snapshot.workflows[1]!.state = 'paused';
+  return { ...f, limits };
+}
+
+it('only previews the remainder during the reported wait and requires another review and explicit start after it', async () => {
+  const until = Date.now() + 300_000;
+  const f = limited('Codex', new Date(until).toISOString());
+  const remaining = (await f.workflowRound({ action: 'preview', limits: { ...f.limits, maxStarts: 3 } }))!;
+  remaining.tasks.push({ ...remaining.tasks[0]!, title: 'Paused task', workflowId: 'hud', cardId: 'hud', boundary: 'paused', steps: [] });
+  f.workflowRound.mockClear().mockResolvedValueOnce(remaining).mockResolvedValueOnce({ ...remaining, token: 'new-review' });
+  await f.render();
+  const round = f.host.querySelector('.wf-round')!;
+  expect(round.textContent).toContain('Usage limit reached');
+  expect(round.textContent).toContain('Codex · Reported reset');
+  expect(round.textContent).toContain(new Date(until).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'long' }));
+  expect(round.textContent).toContain('Approval has expired. This round will not resume automatically.');
+  expect(round.textContent).toContain('opens a preview only');
+  expect(f.workflowRound).not.toHaveBeenCalled();
+  await f.click('Review remaining work');
+  const review = { action: 'remaining', projectId: 'local', runId: 'run', activationId: 'limited' };
+  expect(f.workflowRound).toHaveBeenCalledExactlyOnceWith(review);
+  expect(round.querySelector('.wf-round-review')?.textContent).toContain('Paused task');
+  expect(round.textContent).toContain('Wait until the reported reset');
+  expect(f.button('Approve and start remaining work')).toBeUndefined();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(until + 1);
+  try {
+    await f.render();
+    expect(f.workflowRound).toHaveBeenCalledTimes(1);
+    expect(f.button('Approve and start remaining work')).toBeUndefined();
+    await f.click('Review again');
+    expect(f.workflowRound.mock.calls).toEqual([[review], [review]]);
+    await f.click('Approve and start remaining work');
+    expect(f.workflowRound).toHaveBeenLastCalledWith({
+      action: 'start', token: 'new-review', projectId: 'local', runId: 'run', confirmed: true,
+    });
+  } finally { clock.mockRestore(); }
+});
+
+it('also holds a new round for the same provider and discards a preview if the receipt changes', async () => {
+  const f = limited('Codex', new Date(Date.now() + 600_000).toISOString());
+  await f.render();
+  await f.click('Plan a round');
+  await act(async () => f.host.querySelector<HTMLInputElement>('.wf-round input[type="checkbox"]')!.click());
+  await f.click('Review scope');
+  expect(f.button('Start this round')).toBeUndefined();
+  expect(f.button('Review again')).toBeTruthy();
+  f.snapshot.workflowRound!.usageLimit = { program: 'Claude Code', resetsAt: new Date(Date.now() + 600_000).toISOString() };
+  await f.render();
+  expect(f.button('Review again')).toBeUndefined();
+  await f.click('Plan a round');
+  await act(async () => f.host.querySelector<HTMLInputElement>('.wf-round input[type="checkbox"]')!.click());
+  await f.click('Review scope');
+  expect(f.button('Start this round')?.disabled).toBe(false);
+  expect(f.workflowRound.mock.calls.map(([request]) => request.action)).toEqual(['preview', 'preview']);
+});
+
+it('holds a scoped preview when the latest project receipt belongs to a different plan', async () => {
+  const f = limited('Claude Code', null);
+  f.snapshot.workflowRound!.runId = 'other-run';
+  const reset = Date.now() + 300_000;
+  const draft = (await f.workflowRound({ action: 'preview', limits: f.limits }))!;
+  const held = { ...draft, usageLimit: { program: 'Codex', resetsAt: new Date(reset).toISOString() } };
+  f.workflowRound.mockClear().mockResolvedValueOnce(held).mockResolvedValueOnce({ ...draft, token: 'fresh' });
+  await f.render();
+  await f.click('Plan a round');
+  await act(async () => f.host.querySelector<HTMLInputElement>('.wf-round input[type="checkbox"]')!.click());
+  await f.click('Review scope');
+  const round = f.host.querySelector('.wf-round')!;
+  expect(round.textContent).toContain('Usage limit reached · Codex · Reported reset');
+  expect(round.textContent).toContain(new Date(reset).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'long' }));
+  expect(round.textContent).not.toContain('Claude Code');
+  expect(f.button('Start this round')).toBeUndefined();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(reset + 1);
+  try {
+    await f.render();
+    expect(f.button('Start this round')).toBeUndefined();
+    expect(f.workflowRound).toHaveBeenCalledTimes(1);
+    await f.click('Review again');
+    expect(f.workflowRound.mock.calls.map(([request]) => request.action)).toEqual(['preview', 'preview']);
+    await f.click('Start this round');
+    expect(f.workflowRound).toHaveBeenLastCalledWith({
+      action: 'start', token: 'fresh', projectId: 'local', runId: 'run', confirmed: true,
+    });
+  } finally { clock.mockRestore(); }
+});
+
+it('keeps the original offline stop, invalidates a preview on a late limit and shows the new blocker separately', async () => {
+  const f = limited('Claude Code', null);
+  const status = f.snapshot.workflowRound!;
+  status.reason = 'offline';
+  delete status.usageLimit;
+  const draft = (await f.workflowRound({ action: 'preview', limits: f.limits }))!;
+  const held = { ...draft, usageLimit: { program: 'Codex', resetsAt: null } };
+  f.workflowRound.mockClear().mockResolvedValueOnce(draft).mockResolvedValueOnce(held);
+  await f.render();
+  await f.click('Review remaining work');
+  expect(f.button('Approve and start remaining work')).toBeDefined();
+  status.usageLimit = { program: 'Claude Code', resetsAt: new Date(Date.now() + 300_000).toISOString() };
+  await f.render();
+  const round = f.host.querySelector('.wf-round')!;
+  expect(round.textContent).toContain('Connection lost');
+  expect(round.textContent).toContain('Usage limit reached · Claude Code · Reported reset');
+  expect(f.button('Approve and start remaining work')).toBeUndefined();
+  await f.click('Review remaining work');
+  expect(round.textContent).toContain('Usage limit reached · Codex · The reset time is unknown.');
+  expect(round.textContent).toContain('Review the scope again before starting.');
+  expect(round.textContent).not.toContain('Wait until the reported reset');
+  expect(f.button('Review again')).toBeDefined();
+  expect(f.button('Approve and start remaining work')).toBeUndefined();
+  expect(f.workflowRound.mock.calls.map(([request]) => request.action)).toEqual(['remaining', 'remaining']);
+});
+
+it('uses only the selected round receipt and never estimates a missing reset or provider', async () => {
+  const f = ended();
+  f.report.reason = 'usageLimit';
+  f.report.usageLimit = { program: 'Claude Code', resetsAt: null };
+  await f.render();
+  await f.click('Round results');
+  const panel = f.host.querySelector('.wf-round-results')!;
+  expect(panel.textContent).toContain('Claude Code · The reset time is unknown.');
+  expect(panel.textContent).toContain('This round will not resume automatically.');
+  f.read.mockResolvedValueOnce({ ...f.report, id: 'previous', usageLimit: { program: 'Codex', resetsAt: '2026-03-01T10:00:00Z' } });
+  await f.click('Previous round');
+  expect(panel.textContent).toContain('Codex · Reported reset');
+  expect(panel.textContent).not.toContain('Claude Code');
+  for (const usageLimit of [undefined, { program: 'Unconfirmed', resetsAt: '2026-03-01T10:00:00Z' },
+    { program: 'Codex', resetsAt: 'tomorrow' }]) {
+    f.read.mockResolvedValueOnce({ ...f.report, id: 'previous', usageLimit });
+    await f.click('Refresh');
+    expect(panel.textContent).toContain('The reset time is unknown.');
+    expect(panel.textContent).not.toMatch(/Invalid Date|Unconfirmed|Reported reset|tomorrow/);
+  }
+  for (const [reason, label] of [['offline', 'Connection lost'], ['stopped', 'Stopped']] as const) {
+    f.read.mockResolvedValueOnce({ ...f.report, id: 'previous', reason });
+    await f.click('Refresh');
+    expect(panel.textContent).toContain(label);
+    expect(panel.textContent).toContain('Usage limit reached · Claude Code · The reset time is unknown.');
+  }
+  f.read.mockResolvedValueOnce({ ...f.report, id: 'previous', reason: 'budget', usageLimit: undefined });
+  await f.click('Refresh');
+  expect(panel.textContent).toContain('Launch limit reached');
+  expect(panel.textContent).not.toMatch(/Claude Code|Usage limit reached|reset time/);
+  expect(f.workflowRound).not.toHaveBeenCalled();
+});
+
+it('labels usage limits distinctly in every app language', async () => {
+  const f = limited('Claude Code', null);
+  for (const [language, heading] of [['de', 'Nutzungsgrenze erreicht'], ['en', 'Usage limit reached'],
+    ['fr', 'Limite d’utilisation atteinte'], ['zh-CN', '已达到用量上限'], ['ru', 'Достигнут лимит использования']] as const) {
+    await f.render(language);
+    const status = f.host.querySelector('.wf-round [role=status]')!;
+    expect(status.textContent).toContain(heading);
+    expect(status.textContent).toContain('Claude Code');
+    expect(status.textContent).not.toMatch(/undefined|Invalid Date/);
+  }
+  expect(f.workflowRound).not.toHaveBeenCalled();
 });
 
 it('shows actual receipts and sends a scoped stop without allowing a competing manual launch', async () => {
@@ -208,6 +378,112 @@ it('distinguishes the tested copy from current progress and rejects out-of-plan 
   expect(f.workflowRound).not.toHaveBeenCalled();
 });
 
+const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+const image = { kind: 'image', image: png, width: 1, height: 1, incomplete: false, clipped: false, links: [] };
+
+function withTrial() {
+  const f = ended();
+  const trial = { id: 'a'.repeat(64), resultHead: 'b'.repeat(40), testedAt: f.report.endedAt, cardIds: ['logic'],
+    pages: ['help.html', 'index.html'] };
+  f.report.trial = trial;
+  const page = vi.fn().mockImplementation(async input => ({ ...input, frame: image }));
+  const other = vi.fn();
+  vi.stubGlobal('studio', { ...window.studio, workflowRoundTrialPage: page,
+    resultTrialPage: other, openTrialApp: other, saveTrialFeedback: other });
+  return { ...f, trial, page, other };
+}
+
+it('opens only the selected round’s static image on request and restores focus on Escape', async () => {
+  const f = withTrial();
+  await f.render();
+  await f.click('Round results');
+  f.read.mockResolvedValueOnce({ ...f.report, id: 'previous', trial: { ...f.trial, id: 'c'.repeat(64) } });
+  await f.click('Previous round');
+  expect(f.page).not.toHaveBeenCalled();
+  const request = { projectId: 'local', runId: 'run', activationId: 'previous', id: 'c'.repeat(64),
+    page: 'index.html', viewport: 'desktop' };
+  const button = f.button('Open static preview')!;
+  button.focus();
+  await f.click('Open static preview');
+  expect(f.page).toHaveBeenCalledExactlyOnceWith(request);
+  const panel = f.host.querySelector('.wf-round-trial')!;
+  expect(panel.querySelector('img')?.getAttribute('src')).toBe(png);
+  expect(panel.querySelector('a, iframe, textarea')).toBeNull();
+  const [page, viewport] = panel.querySelectorAll('select');
+  await act(async () => { page!.value = 'help.html'; page!.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(f.page).toHaveBeenLastCalledWith({ ...request, page: 'help.html' });
+  viewport!.focus();
+  await act(async () => { viewport!.value = 'mobile'; viewport!.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(f.page).toHaveBeenLastCalledWith({ ...request, page: 'help.html', viewport: 'mobile' });
+  expect(panel.querySelector('img')?.alt).toContain('help.html · Mobile');
+  await act(async () => { viewport!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+  expect(document.activeElement).toBe(button);
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  expect(panel.querySelector('img')).toBeNull();
+  expect(f.other).not.toHaveBeenCalled();
+  expect(f.workflowRound).not.toHaveBeenCalled();
+});
+
+it('keeps test evidence without pages and distinguishes it from a round with no recorded trial', async () => {
+  const f = withTrial();
+  f.trial.pages = [];
+  await f.render();
+  await f.click('Round results');
+  expect(f.host.textContent).toContain('Tested copy from this round · #bbbbbbbbbb');
+  expect(f.host.textContent).toContain('No local preview is available for this copy.');
+  expect(f.button('Open static preview')).toBeUndefined();
+  f.read.mockResolvedValueOnce({ ...f.report, id: 'previous', trial: undefined });
+  await f.click('Previous round');
+  expect(f.host.textContent).toContain('No tested copy is recorded for this round.');
+  expect(f.host.textContent).not.toContain('#bbbbbbbbbb');
+  expect(f.page).not.toHaveBeenCalled();
+});
+
+it('rejects mismatched receipts, network addresses, malformed PNGs, unbounded sizes and missing images', async () => {
+  const f = withTrial();
+  await f.render();
+  await f.click('Round results');
+  const panel = f.host.querySelector('.wf-round-trial')!;
+  for (const change of [{ id: 'other' }, { projectId: 'other' }, { runId: 'other' }, { activationId: 'other' },
+    { page: 'help.html' }, { viewport: 'mobile' }, { frame: { kind: 'missing' } },
+    { frame: { ...image, image: 'https://example.invalid/image.png' } }, { frame: { ...image, width: 2 } },
+    { frame: { ...image, height: 2801 } }, { frame: { ...image, image: 'data:image/png;base64,QQ==' } }]) {
+    f.page.mockImplementationOnce(async input => ({ ...input, frame: image, ...change }));
+    await f.click('Open static preview');
+    expect(panel.querySelector('img')).toBeNull();
+    expect(panel.querySelector('[role=alert]')?.textContent).toContain('This page of the tested copy is unavailable.');
+    await f.click('Close preview');
+  }
+  f.page.mockRejectedValueOnce(Error('private-path'));
+  await f.click('Open static preview');
+  expect(panel.querySelector('[role=alert]')).toBeTruthy();
+  expect(panel.textContent).not.toContain('private-path');
+  expect(f.other).not.toHaveBeenCalled();
+});
+
+it('drops delayed local images after closing the preview or moving to a different round', async () => {
+  const f = withTrial();
+  let resolve!: () => void;
+  f.page.mockImplementation(input => new Promise(done => { resolve = () => done({ ...input, frame: image }); }));
+  await f.render();
+  await f.click('Round results');
+  await f.click('Open static preview');
+  const first = resolve;
+  await f.click('Close preview');
+  await f.click('Open static preview');
+  await act(async () => first());
+  expect(f.host.querySelector('.wf-round-trial img')).toBeNull();
+  expect(f.host.textContent).toContain('Loading preview');
+  f.read.mockResolvedValueOnce({ ...f.report, id: 'previous', trial: { ...f.trial, id: 'd'.repeat(64) } });
+  await f.click('Previous round');
+  const trigger = f.button('Open static preview')!;
+  trigger.focus();
+  await act(async () => resolve());
+  expect(f.host.querySelector('.wf-round-trial img')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  expect(f.page).toHaveBeenCalledTimes(2);
+});
+
 it('opens the exact question, keeps the handoff tied to its step and distinguishes older and undelivered questions', async () => {
   const f = ended();
   const row = f.report.tasks[0]!;
@@ -261,7 +537,13 @@ it('navigates older rounds and filters current tasks without manufacturing an in
   expect(f.read).toHaveBeenLastCalledWith({ projectId: 'local', runId: 'run', activationId: 'previous' });
   expect(panel.textContent).toContain('Ended on restart');
   expect(panel.textContent).not.toContain('Saved card integration');
+  f.button('Next round')!.focus();
   await f.click('Next round');
+  expect(document.activeElement).toBe(f.button('Round results'));
+  const refresh = Array.from(panel.querySelectorAll('button')).find(button => button.textContent === 'Refresh')!;
+  refresh.focus();
+  await act(async () => refresh.click());
+  expect(document.activeElement).toBe(f.button('Round results'));
   expect(f.read).toHaveBeenLastCalledWith({ projectId: 'local', runId: 'run', activationId: 'recent' });
   expect(f.workflowRound).not.toHaveBeenCalled();
 });
