@@ -74,6 +74,8 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
       chip.click();
       await wait(() => !document.querySelector('.project-agent-picker'), 'closed agent choice');
     };
+    // Planning with the team manager stands first. The free conversation opens on request.
+    (await wait(() => document.querySelector('.ideas-conversation .brainstorm-toggle[aria-expanded="false"]'), 'free conversation')).click();
     await verifySetup(false);
     const firstNote = [...document.querySelectorAll('.ideas-note')]
       .find((item) => item.textContent?.includes('Review the first screen'));
