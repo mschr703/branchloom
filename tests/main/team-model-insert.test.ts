@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { TeamModelInsert } from '../../src/main/team-model-insert';
+import { TeamRemoteAccessDeniedError } from '../../src/main/team-remote-client';
 import { inspectArea, mountScript } from '../../src/main/studio-placement-script';
 import { writeModel } from '../../src/shared/block-model';
 import type { RobloxStudio } from '../../src/main/roblox-studio';
@@ -61,6 +62,18 @@ it('binds an exact game and grants one addition through the real team coordinato
   expect(results.map(x => x.status)).toEqual(['live-present', 'changed']);
   expect(await api.request(inspect)).toEqual({ status: 'live-present' });
   expect(state).toMatchObject({ inserted: 1, read: 2 });
+});
+
+it('reports lost permission separately from a failed target check before dispatch', async () => {
+  const { owner, state, api, inspect } = await setup();
+  const send = vi.spyOn(owner, 'teamStudioPlacement');
+  for (const status of [401, 403] as const) {
+    send.mockRejectedValueOnce(new TeamRemoteAccessDeniedError(status));
+    expect(await api.request(inspect)).toEqual({ status: 'blocked' });
+  }
+  send.mockRejectedValueOnce(Error('Connection failed'));
+  expect(await api.request(inspect)).toEqual({ status: 'live-target' });
+  expect(state.inserted).toBe(0);
 });
 
 it('recovers a missing Studio response only by reading across a server and app restart', async () => {

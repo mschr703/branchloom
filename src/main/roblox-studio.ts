@@ -130,7 +130,7 @@ const AT_ONCE = 'anthropic/alwaysLoad';
 const always = new Set(['script_read', 'multi_edit', 'execute_luau', 'search_game_tree', 'start_stop_play', 'get_console_output', 'screen_capture']);
 
 /** `twice`: two windows show the same game, and nothing tells which one is meant. `view` is what the window shows: the game being built, the player or the server. */
-interface FoundPlace extends OpenStudioPlace { id: string; file?: string; localCopy: boolean; edits: boolean; twice: boolean; view: string }
+interface FoundPlace extends OpenStudioPlace { id: string; file?: string; cloudTarget: boolean; edits: boolean; twice: boolean; view: string }
 
 /** What the test game wrote. A picture only exists while it runs, because the game being built shows no error. */
 export interface PlayTest { place: string; playing: boolean; output: string; picture: Buffer | null }
@@ -158,8 +158,9 @@ function openPlaces(answer: StudioAnswer, requireEdit = false): FoundPlace[] {
     const sameName = local && localNames.get(basename(local).toLowerCase());
     if (sameName) sameName.twice = true;
     const next = { id: String(id), key, file: local, name: local ? basename(String(name)) : String(name),
-      // A downloaded copy can retain its original place ID. Never use it as the live destination.
-      localCopy: file !== undefined || item.persistedToCloud === false,
+      // A downloaded copy can retain its place ID. Require an explicit cloud flag
+      // and no local file even if an older Studio omits some of these fields.
+      cloudTarget: item.persistedToCloud === true && item.file == null && item.filePath == null,
       edits: requireEdit ? /^edit$/i.test(String(mode)) && !/Current Studio Mode:\s*(?!Edit\b)\w/i.test(String(item.state)) :
         mode === undefined || /^edit$/i.test(String(mode)), twice: !!sameName || places.has(key),
       view: /Focused DataModel in the viewport: (\w+)/.exec(String(item.state))?.[1] ?? 'Client',
@@ -380,7 +381,7 @@ export class RobloxStudio {
         const open = openPlaces(await this.connection().call('list_roblox_studios', {}), true)
           .filter(p => /^place:[1-9]\d{0,15}$/.test(p.key));
         const game = open[0];
-        if (!active() || !game || game.localCopy || !game.edits || game.twice || open.length !== 1) throw failure();
+        if (!active() || !game || !game.cloudTarget || !game.edits || game.twice || open.length !== 1) throw failure();
         return game;
       };
       const window = await current(), placeId = window.key.slice(6);

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { CreationStudioCall, MountPlan, MountRequest, MountResult } from '../shared/creations';
 import type { TeamStudioRequest, TeamStudioScope } from '../shared/team-studio-placement';
-import type { TeamRemoteClient } from './team-remote-client';
+import { TeamRemoteAccessDeniedError, type TeamRemoteClient } from './team-remote-client';
 import type { CreationService } from './creation-service';
 import type { RobloxStudio } from './roblox-studio';
 import { modelParts } from '../shared/block-model';
@@ -114,7 +114,9 @@ export class TeamModelInsert {
         if (outcome !== 'PRESENT' && outcome !== 'ADDED') return unknown;
         return verify(result.id);
       });
-    } catch { return plan?.stage === 'reserved' ? unknown : { status: 'live-target' }; }
-    finally { if (plan?.stage === 'checking') this.pending.delete(plan.preview.token); }
+    } catch (reason) {
+      if (plan?.stage === 'reserved') return unknown;
+      return { status: reason instanceof TeamRemoteAccessDeniedError ? 'blocked' : 'live-target' };
+    } finally { if (plan?.stage === 'checking') this.pending.delete(plan.preview.token); }
   }
 }
