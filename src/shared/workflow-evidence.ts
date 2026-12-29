@@ -2,6 +2,15 @@ import type { SessionState } from './types';
 
 export type WorkflowProgressState = 'pending' | 'running' | 'complete' | 'needs_review' | 'manual_wait';
 
+/** Current step of an active local workflow. Only IDs, no transcript or path. */
+export interface WorkflowStepCard {
+  cardId: string;
+  sessionId: string | null;
+  /** Verified adoption of this run, even after it left the runnable route. */
+  adoptedAt?: string;
+  state: WorkflowProgressState;
+}
+
 export interface WorkflowRunEvidenceRow {
   stepIndex: number;
   cardId: string;

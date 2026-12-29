@@ -506,6 +506,11 @@ describe('optional card worktree in workflow steps', () => {
       const run = () => engine.setState({ id, state: 'running' });
       expect(run().state).toBe('running');
       expect(launched).toHaveLength(1);
+      const stepCards = () => store.snapshot(project.id).workflows.find(flow => flow.id === id)?.stepCards;
+      expect(stepCards()).toEqual([
+        { cardId: card.id, state: 'running', sessionId: store.latestSession(card.id)!.id },
+        { cardId: dependent.id, state: 'pending', sessionId: null },
+      ]);
       const first = launched[0]!;
       writeFileSync(join(first, 'tracked.txt'), 'Menu with prices');
       const session = store.latestSession(card.id)!;
@@ -514,6 +519,10 @@ describe('optional card worktree in workflow steps', () => {
       expect(launched).toHaveLength(1);
       expect(store.workflow(id).state).toBe('paused');
       expect(store.card(dependent.id).columnId).toBe(card.columnId);
+      expect(stepCards()).toEqual([
+        { cardId: card.id, state: 'complete', sessionId: session.id },
+        { cardId: dependent.id, state: 'pending', sessionId: null },
+      ]);
       expect(store.latestSession(dependent.id)).toBeNull();
       expect(store.cardWorktree(dependent.id)).toBeFalsy();
       git(first, ['-c', 'user.name=Studio Test', '-c', 'user.email=synthetic@example.invalid',

@@ -171,6 +171,33 @@ describe('the route of an adopted card', () => {
     expect(f.store.db.prepare("SELECT count(*) FROM workflow_progress WHERE workflow_id = ? AND state = 'complete'").pluck().get(flow.id)).toBe(0);
   });
 
+  it('keeps an adopted result in the current step display without offering its card to the runner again', () => {
+    const f = setup(), a = f.card('A'), b = f.card('B');
+    const flow = f.route([a, b], ['Executing', f.agent.id]);
+    const sessionId = f.work(a);
+    f.store.setWorkflowState(flow.id, 'paused');
+    f.store.ensureWorkflowProgress(flow.id, 0, [a, b]);
+    f.store.db.prepare("UPDATE workflow_progress SET state='complete', session_id=? WHERE workflow_id=? AND card_id=?")
+      .run(sessionId, flow.id, a);
+    f.store.saveWorkflowStartError(flow.id, new Error('Karte „B“: Übernimm zuerst das Ergebnis.'));
+    const shown = () => f.store.snapshot(f.projectId).workflows.find(item => item.id === flow.id)!;
+    expect(shown().stepCards?.[0]?.adoptedAt).toBeUndefined();
+    f.adopt(a);
+    f.restart();
+    expect(shown()).toMatchObject({ state: 'paused', cardIds: [b], stepCards: [
+      { cardId: a, state: 'complete', sessionId, adoptedAt: expect.any(String) },
+      { cardId: b, state: 'pending', sessionId: null },
+    ] });
+    expect(f.store.workflowProgress(flow.id, 0).map(row => row.cardId)).toEqual([b]);
+    expect(f.store.workflow(flow.id).cardIds).toEqual([b]);
+    expect(f.store.workflow(flow.id).stepCards).toBeUndefined();
+
+    // A card reopened by its owner no longer has the same accepted state.
+    f.store.moveCard({ id: a, columnId: f.column('To Do') });
+    expect(shown().stepCards).toBeUndefined();
+    expect(f.store.workflowProgress(flow.id, 0).map(row => row.cardId)).toEqual([b]);
+  });
+
   it('goes on with the other cards when it holds several', () => {
     const f = setup(), a = f.card('A'), b = f.card('B');
     const flow = f.route([a, b], ['Executing', f.agent.id], ['Testing', null]);

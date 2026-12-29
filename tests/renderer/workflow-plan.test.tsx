@@ -218,6 +218,71 @@ it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel'] a
     expect(starterCards).not.toHaveBeenCalled();
   });
 
+it.each(['running', 'paused', 'done', 'stale', 'archived', 'team', 'other-project'] as const)(
+  'shows the real multi-card step and opens only a matching session or its review (%s)', async mode => {
+    const f = setup();
+    Object.assign(f.api, {
+      workflowAgentSettings: vi.fn().mockResolvedValue({ agentId: '', model: '', effort: '' }),
+      projectGitSetup: vi.fn().mockResolvedValue({ path: 'example', root: 'example', status: 'connected' }),
+      reviewedPlans: vi.fn().mockResolvedValue([]), reviewRules: vi.fn().mockResolvedValue([]),
+      queueOutlook: vi.fn().mockResolvedValue(null), queueResults: vi.fn().mockResolvedValue(null),
+    });
+    const first = f.snapshot.cards[0]!;
+    f.snapshot.cards = [{ ...first, archivedAt: mode === 'archived' ? time : null }, { ...first, id: 'later', title: 'Show prices' }];
+    if (mode === 'team') f.snapshot.team = { workspaceId: 'w' } as NonNullable<ProjectSnapshot['team']>;
+    const running = mode === 'running';
+    const done = mode === 'done';
+    const flow: Workflow = { id: 'case', projectId, name: 'Checkout', cardIds: [first.id, 'later'],
+      state: done ? 'done' : running ? 'running' : 'paused', currentStep: done ? 1 : 0, createdAt: time, updatedAt: time,
+      steps: [{ id: 'do', columnId: 'step1', agentId: 'builder', useWorktree: true, parallel: true, requireApproval: false }],
+      stepCards: [{ cardId: first.id, state: running ? 'running' : 'complete', sessionId: 'real' },
+        { cardId: 'later', state: done ? 'complete' : 'pending', sessionId: null }],
+      ...(!done && !running && { startError: { at: time, message: 'Save the earlier work first.' } }) };
+    f.snapshot.workflows = [flow];
+    f.snapshot.cardWaits = { later: [{ cardId: first.id, title: 'Board card', revision: 1, source: 'manual', state: running ? 'open' : 'done' }] };
+    f.snapshot.sessions = [{ id: 'real', projectId: mode === 'other-project' ? 'other' : projectId,
+      cardId: mode === 'stale' ? 'other' : first.id, agentId: 'builder', state: running ? 'running' : 'exited',
+      startedAt: time, endedAt: running ? null : time, exitCode: running ? null : 0, output: '', worktreePath: 'private-folder' }];
+    const onOpenCard = vi.fn(), onOpenSession = vi.fn(), onOpenWorktree = vi.fn();
+    const render = () => act(async () => f.root.render(<UiLanguageContext.Provider value="en">
+      <WorkflowView snapshot={{ ...f.snapshot }} mutate={fn => fn()} onOpenCard={onOpenCard}
+        onOpenSession={onOpenSession} onOpenWorktree={onOpenWorktree} />
+    </UiLanguageContext.Provider>));
+    await render();
+    const rows = () => f.host.querySelector<HTMLElement>('.workflow-list .wf-step-cards');
+    if (mode === 'team' || mode === 'archived') {
+      expect(rows()?.textContent ?? '').not.toContain('Board card');
+      return;
+    }
+    expect(rows()?.textContent).toContain((running ? '0' : done ? '2' : '1') + ' of 2 cards processed');
+    expect(rows()?.textContent).not.toContain('private-folder');
+    const review = () => rows()!.querySelector<HTMLButtonElement>('.wf-step-review');
+    if (mode === 'stale' || mode === 'other-project') {
+      expect(review()).toBeNull();
+      expect(rows()?.textContent).not.toContain('View run');
+      return;
+    }
+    if (running) {
+      expect(review()).toBeNull();
+      expect(rows()?.textContent).toContain('Waiting for Board card');
+      await act(async () => rows()!.querySelector<HTMLButtonElement>('.wf-step-run')!.click());
+      expect(onOpenSession).toHaveBeenCalledExactlyOnceWith('real');
+      expect(onOpenWorktree).not.toHaveBeenCalled();
+    } else {
+      expect(rows()?.textContent).not.toContain('Waiting for Board card');
+      await act(async () => review()!.click());
+      expect(onOpenWorktree).toHaveBeenCalledExactlyOnceWith(first.id, 'integration');
+      expect(onOpenSession).not.toHaveBeenCalled();
+    }
+    await act(async () => rows()!.querySelector<HTMLButtonElement>('.wf-step-title')!.click());
+    expect(onOpenCard).toHaveBeenCalledExactlyOnceWith(first.id);
+    expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+    f.snapshot.workflows = [{ ...flow, stepCards: flow.stepCards!.slice(0, 1) }];
+    await render();
+    expect(rows()).toBeNull();
+  },
+);
+
 it.each(['plain', 'missing', 'connected', 'direct', 'paused'] as const)('checks the project once before showing a runnable checkout (%s)', async mode => {
   const f = setup();
   const gate = Promise.withResolvers<unknown>();

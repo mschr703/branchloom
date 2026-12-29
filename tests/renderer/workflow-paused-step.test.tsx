@@ -28,6 +28,50 @@ const snapshot: ProjectSnapshot = {
 const mutate = async <T,>(action: () => Promise<T>): Promise<T> => action();
 
 describe('paused multi-step workflow view', () => {
+  it('shows a completed handoff next to its remaining cards and labels the old error as historical', () => {
+    const remaining = { ...snapshot.cards[0]!, id: 'later', title: 'Desserts' };
+    const recent: Workflow = { ...workflow, cardIds: [remaining.id], pauseReason: 'user',
+      startError: { message: 'Karte „Desserts“: Übernimm zuerst das Ergebnis.', at },
+      stepCards: [{ cardId: 'card', sessionId: 'first', state: 'complete', adoptedAt: '2026-11-24T05:00:00.000Z' },
+        { cardId: remaining.id, state: 'pending', sessionId: null }] };
+    const html = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot,
+      cards: [...snapshot.cards, remaining], workflows: [recent] }, mutate, onOpenWorktree: () => undefined }));
+    expect(html).toContain('1 von 2 Karten bearbeitet');
+    expect(html).toContain('Karten 2 · Schritte 2');
+    expect(html).toContain('Ins Projekt übernommen');
+    expect(html).toContain('<summary>Letzter Startversuch</summary>');
+    expect(html).toContain('Übernimm zuerst das Ergebnis.');
+    const buttons = html.slice(html.lastIndexOf('class="workflow-actions"'));
+    expect(buttons).toContain('Beim Fortsetzen prüft Branchloom');
+    expect(buttons).not.toContain('Übernimm zuerst das Ergebnis.');
+    expect(html).not.toContain('wf-step-review');
+    const more: Workflow = { ...recent, state: 'running', slotWait: 'project', pauseReason: undefined, startError: undefined,
+      stepCards: [recent.stepCards![0]!, { cardId: remaining.id, state: 'running', sessionId: 'second' }] };
+    const running = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot,
+      cards: [...snapshot.cards, remaining], workflows: [more] }, mutate }));
+    expect(running).toContain('state-badge running');
+    expect(running).not.toContain('Wartet auf Platz');
+  });
+
+  it('keeps the right prerequisite visible after an unrelated card was taken into the project', () => {
+    const link = { ...snapshot.cards[0]!, id: 'choices', title: 'Auswahl' };
+    const next = { ...link, id: 'total', title: 'Summe' };
+    const paused: Workflow = { ...workflow, cardIds: [link.id, next.id], pauseReason: 'user',
+      startError: { message: 'Karte „Summe“: Übernimm zuerst das Ergebnis.', at },
+      stepCards: [{ cardId: 'card', sessionId: 'first', state: 'complete', adoptedAt: '2026-11-24T05:00:00.000Z' },
+        { cardId: link.id, state: 'complete', sessionId: 'second' }, { cardId: next.id, state: 'pending', sessionId: null }] };
+    const session = { id: 'second', cardId: link.id, projectId: next.projectId, agentId: 'agent', state: 'exited',
+      exitCode: 0, worktreePath: '/synthetic/selection', startedAt: at, endedAt: at } as ProjectSnapshot['sessions'][number];
+    const render = (flow: Workflow) => renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot,
+      cards: [...snapshot.cards, link, next], workflows: [flow], sessions: [session],
+      cardWaits: { total: [{ cardId: link.id, title: link.title, source: 'manual', state: 'done', revision: 1 }] } },
+      mutate, onOpenWorktree: () => undefined }));
+    expect(render(paused)).toContain('Vorher Änderungen von „Auswahl“ prüfen');
+    expect(render({ ...paused, state: 'running', startError: undefined })).not.toContain('Vorher Änderungen');
+    expect(render({ ...paused, cardIds: [next.id], stepCards: paused.stepCards!.map(row =>
+      row.cardId === link.id ? { ...row, adoptedAt: '2026-11-24T06:00:00.000Z' } : row) })).not.toContain('Vorher Änderungen');
+  });
+
   it('marks the paused step by name and exposes an explicit resume action', () => {
     const html = renderToStaticMarkup(createElement(WorkflowView, { snapshot, mutate }));
     expect(html).toContain('Executing');
@@ -58,6 +102,21 @@ describe('paused multi-step workflow view', () => {
     expect(html).toContain('Team-Memory');
     expect(html).not.toContain('Start vor dem Agentenlauf fehlgeschlagen');
     expect(html).not.toContain('Prüfe Git');
+  });
+
+  it('keeps older combined card blockers readable without obscuring the first useful step', () => {
+    const message = 'Karte „Preise“: Übernimm zuerst das Ergebnis. Karte „Summe“: Die Preise fehlen noch.';
+    const failed: Workflow = { ...workflow, cardIds: ['card', 'next'], pauseReason: 'user', startError: { message, at },
+      stepCards: [{ cardId: 'card', sessionId: 'run', state: 'complete' }, { cardId: 'next', sessionId: null, state: 'pending' }] };
+    const html = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot,
+      cards: [...snapshot.cards, { ...snapshot.cards[0]!, id: 'next', title: 'Preise' }], workflows: [failed] }, mutate }));
+    expect(html).toContain('1 von 2 Karten bearbeitet');
+    expect(html).toContain('<summary>Letzter Startversuch</summary>');
+    expect(html).toContain(message);
+    const buttons = html.slice(html.lastIndexOf('class="workflow-actions"'));
+    expect(buttons).toContain('Übernimm zuerst das Ergebnis.');
+    expect(buttons).not.toContain('Die Preise fehlen noch.');
+    expect(buttons).not.toContain('Prüfe Git');
   });
 
   it('shows a persisted prelaunch error on the paused workflow', () => {

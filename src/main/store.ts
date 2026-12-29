@@ -17,6 +17,7 @@ import { validCalendarDate, type CardScheduleEvent } from '../shared/card-schedu
 import { columnSettings } from '../shared/column-settings';
 import { normalizedWorkflowStep, workflowStepSettings } from '../shared/workflow-step-settings';
 import { validateWorkflowProposal } from './workflow-proposal';
+import { addStepCards } from './workflow-evidence';
 import { installTeamWorkflowPlans } from './team-workflow-plan';
 import { installWorkflowPlans, workflowPlanMember } from './workflow-plan';
 import { installWorkflowRounds, latestWorkflowRound } from './workflow-round-ledger';
@@ -727,6 +728,8 @@ export class StudioStore {
     const rules = projectPhaseRules(this.db, projectId, columns), waits = phaseWaits(this, projectId);
     const shared = Object.entries(phaseRuns(this, projectId)).flatMap(([id, run]) => run?.shared ? [{ id, run }] : []), busy = shared.filter(item => item.run.running).map(item => item.id);
     const confirmed = stateSources(this.db, projectId), fromManager = managerCards(this.db, projectId), gaps = managerGaps(this.db, projectId), counts = criteriaCounts(this.db, projectId), proofs = proofCounts(this.db, projectId), questions = openQuestionCounts(this.db, projectId), looks = finishedRunsByCard(this.db, projectId);
+    const workflows = (this.db.prepare('SELECT * FROM workflows WHERE project_id = ? ORDER BY created_at DESC').all(projectId) as WorkflowRow[]).map(row => this.hydrateWorkflow(row));
+    if (!team) addStepCards(this.db, projectId, workflows);
     return {
       project: this.project(projectId),
       ...(trash ? { trash } : {}),
@@ -754,7 +757,7 @@ export class StudioStore {
       agents: this.agents(),
       sessions: visibleSessions.map(session),
       interruptedSessions: this.interruptedSessions(projectId),
-      workflows: (this.db.prepare('SELECT * FROM workflows WHERE project_id = ? ORDER BY created_at DESC').all(projectId) as WorkflowRow[]).map((row) => this.hydrateWorkflow(row)),
+      workflows,
       notes: (this.db.prepare(`${noteSelect} WHERE n.project_id = ? ORDER BY n.updated_at DESC`).all(projectId) as NoteRow[]).map(note),
       queue: this.projectQueue(projectId),
       workflowRound: latestWorkflowRound(this.db, projectId),
@@ -1939,8 +1942,8 @@ export class StudioStore {
     const insert = this.db.prepare("INSERT OR IGNORE INTO workflow_progress (workflow_id, step_index, card_id, session_id, state) VALUES (?, ?, ?, NULL, 'pending')");
     this.db.transaction(() => { for (const cardId of cardIds) insert.run(id, stepIndex, cardId); })();
   }
-  workflowProgress(id: string, stepIndex: number): Array<{ cardId: string; sessionId: string | null; state: 'pending' | 'running' | 'complete' | 'needs_review' | 'manual_wait' }> {
-    const rows = this.db.prepare(`SELECT card_id, session_id, state FROM workflow_progress WHERE workflow_id = ? AND step_index = ? AND ${stillInRoute} ORDER BY rowid`).all(id, stepIndex) as Array<{ card_id: string; session_id: string | null; state: 'pending' | 'running' | 'complete' | 'needs_review' | 'manual_wait' }>;
+  workflowProgress(id: string, stepIndex: number): import('../shared/workflow-evidence').WorkflowStepCard[] {
+    const rows = this.db.prepare(`SELECT card_id, session_id, state FROM workflow_progress WHERE workflow_id = ? AND step_index = ? AND ${stillInRoute} ORDER BY rowid`).all(id, stepIndex) as Array<{ card_id: string; session_id: string | null; state: import('../shared/workflow-evidence').WorkflowProgressState }>;
     return rows.map((row) => ({ cardId: row.card_id, sessionId: row.session_id, state: row.state }));
   }
   beginWorkflowCard(id: string, stepIndex: number, cardId: string, sessionId: string): void {

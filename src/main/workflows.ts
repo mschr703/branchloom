@@ -377,6 +377,7 @@ export class WorkflowEngine {
           continue;
         }
         const blocked: string[] = [];
+        let firstInputIssue: string | undefined;
         let launched = false;
         let waitingForPrerequisite = false;
         // Only one card at a time gets into Studio. The others of this step do not wait for it.
@@ -411,7 +412,7 @@ export class WorkflowEngine {
               checkLinkedWorkflowInputs(this.store, workflow, card.id, this.inOwnFolder(workflow, card.id),
                 gate.dependencies.map(edge => edge.prerequisiteCardId));
             } catch (error) {
-              blocked.push(`Karte „${card.title}“: ${error instanceof Error ? error.message : 'Prüfe den Stand der Vorgängerkarten.'}`);
+              firstInputIssue ??= `Karte „${card.title}“: ${error instanceof Error ? error.message : 'Prüfe den Stand der Vorgängerkarten.'}`;
               continue;
             }
           }
@@ -505,7 +506,10 @@ export class WorkflowEngine {
         if (launched) continue;
         if (running || waitingForPrerequisite) return;
         this.store.setWorkflowState(id, 'paused');
-        if (blocked.length) this.store.saveWorkflowStartError(id, new Error(blocked.join(' ').slice(0, 500)));
+        // Prefer a concrete input issue over all its downstream waits. A chain
+        // of blocked card titles used to cut off the actual reason at 500 chars.
+        const reason = firstInputIssue ?? blocked[0];
+        if (reason) this.store.saveWorkflowStartError(id, new Error(reason));
         return;
       }
       throw new Error('Workflow exceeded its immediate transition limit');
