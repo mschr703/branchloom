@@ -128,6 +128,16 @@ it('knows every reason why a work round does not start or go on', () => {
   expect(book.message('en', 'Prüfe zuerst die Profilzuordnung für „Menü“.')).toBe('First check which profile is assigned to “Menü”.');
 });
 
+it('says in every language why a card gets no folder of its own', () => {
+  const source = ['git-long-paths', 'git-worktree', 'worktree-space'].map(name => readFileSync(resolve('src/main', `${name}.ts`), 'utf8')).join('\n');
+  const reasons = [...source.matchAll(/Error\('([^'\n]+\.)'\)/g)].map(match => match[1]!);
+  const space = 'Zu wenig freier Speicher für eine eigene Arbeitskopie mit Reserve. Gib Speicher frei oder wähle weniger Dateien.';
+  expect(reasons).toContain(space);
+  expect(reasons).toContain('Git kann einen langen Windows-Pfad nicht lesen. Kürze den Ordnernamen oder prüfe die Git-Einstellung für lange Pfade.');
+  expect(reasons.filter(reason => new Set(languages.map(language => book.message(language, reason))).size < languages.length)).toEqual([]);
+  expect(coreFailure('en', space)).toBe('There is not enough free disk space for a separate working copy with a reserve. Free up space or choose fewer files.');
+});
+
 it('translates the known parts of a joined message', () => {
   expect(book.message('de', 'The card is archived. · fatal: bad object HEAD')).toBe('Die Karte ist archiviert. · fatal: bad object HEAD');
 });
