@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReviewAnswer } from '../../src/shared/design-review';
@@ -74,6 +74,38 @@ describe('a queue whose cards get a design review', () => {
     await f.succeed('Karte 1', false);
     await vi.waitFor(() => expect(f.running()).toEqual(names(2, 3)));
     expect(f.reviewed).toEqual([]);
+  }, TIME);
+
+  it.each(['--assume-unchanged', '--skip-worktree'])('does not send an isolated change to automatic review after %s invalidates the closing scan', async flag => {
+    const f = await reviewing({ cards: 3 });
+    f.start();
+    const session = f.sessionOf('Karte 1'), folder = session.worktreePath!;
+    expect(f.store.db.prepare('SELECT git_scope, git_dirty FROM session_run_evidence WHERE session_id=?').get(session.id))
+      .toEqual({ git_scope: 'card-worktree', git_dirty: 0 });
+    f.git(folder, 'update-index', flag, 'package.json');
+    writeFileSync(join(folder, 'package.json'), '{}');
+    writeFileSync(join(folder, 'visible.txt'), 'Visible change');
+    await f.succeed('Karte 1', false);
+    expect(f.store.db.prepare('SELECT git_capture_state FROM session_finalizations WHERE session_id=?').pluck().get(session.id)).toBe('failed');
+    await vi.waitFor(() => expect(f.running()).toEqual(names(2, 3)), { timeout: 10_000 });
+    expect(f.reviewed).toEqual([]);
+    expect(corrections(f)).toEqual([]);
+  }, TIME);
+
+  it('does not send an unverified correction to the automatic follow-up review', async () => {
+    const f = await reviewing({ cards: 3 });
+    f.start();
+    await f.succeed('Karte 1'); await started(f, 1); await answer(f, improve);
+    expect(corrections(f)).toEqual(names(1));
+    const session = f.sessionOf('Karte 1'), folder = session.worktreePath!;
+    f.git(folder, 'update-index', '--assume-unchanged', 'package.json');
+    writeFileSync(join(folder, 'package.json'), '{}');
+    writeFileSync(join(folder, 'correction.css'), 'body { color: currentColor; }');
+    await f.succeed('Karte 1', false);
+    expect(f.store.db.prepare('SELECT git_capture_state FROM session_finalizations WHERE session_id=?').pluck().get(session.id)).toBe('failed');
+    await vi.waitFor(() => expect(f.running()).toEqual(names(2, 3)), { timeout: 10_000 });
+    expect(f.reviewed).toHaveLength(1);
+    expect(corrections(f)).toEqual(names(1));
   }, TIME);
 
   it('works the same with one card at a time', async () => {

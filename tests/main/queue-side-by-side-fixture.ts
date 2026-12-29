@@ -75,7 +75,8 @@ export function board(options: BoardOptions = {}) {
       if (agent.kind === 'codex') store.linkCodexThread(session.id, input.conversation?.id ?? randomUUID());
       recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind, mode: 'one-shot',
         configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: [], promptDelivery: 'argv',
-        git: { scope: 'project', head: options.git === false ? null : git(folder ?? path, 'rev-parse', 'HEAD'), dirty: null, checkedAt: new Date(state.now).toISOString() } });
+        git: options.git === false ? { scope: 'project', head: null, dirty: null, checkedAt: new Date(state.now).toISOString() }
+          : captureRunGit(folder ?? path, folder ? 'card-worktree' : 'project') });
       starts.push({ ...input, sessionId: session.id, title: store.card(input.cardId).title, folder });
       return store.session(session.id);
     },
@@ -120,6 +121,8 @@ export function board(options: BoardOptions = {}) {
     if (output) store.appendOutput(sessionId, output);
     recordProcessExited(store, sessionId, exitCode);
     const session = store.finishSession(sessionId, exitCode === 0 ? 'exited' : 'failed', exitCode);
+    const captured = await recordSessionGitResult(store, sessionId, session.worktreePath ?? path);
+    recordGitCaptureSettled(store, sessionId, captured);
     await monitor.runEnded(session);
     design.ending(session);
     workflows.onSessionFinished(session, message);
@@ -182,8 +185,7 @@ export async function runByHand(f: Board, title: string, leaves: { own?: boolean
   if (leaves.loose) writeFileSync(join(folder, leaves.loose), title);
   recordProcessExited(store, id, 0);
   store.finishSession(id, 'exited', 0);
-  await recordSessionGitResult(store, id, folder);
-  recordGitCaptureSettled(store, id, true);
+  recordGitCaptureSettled(store, id, await recordSessionGitResult(store, id, folder));
 }
 
 /** A person moves the card to the finished ones and confirms that the waiting card may start. */

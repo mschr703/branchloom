@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { recordUnstartedSession } from '../../src/main/local-launch-observations';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,10 +25,10 @@ describe('what a card really changed', () => {
       configuredEffort: null, profileArgumentCount: 0, sources: ['card-text'], promptDelivery: 'argv', git: captureRunGit(cwd, scope) });
     work();
     store.finishSession(session.id, 'exited', 0);
-    await recordSessionGitResult(store, session.id, cwd);
+    const captured = await recordSessionGitResult(store, session.id, cwd);
     const at = new Date().toISOString();
     store.db.prepare(`INSERT OR REPLACE INTO session_finalizations(session_id, process_exited_at, process_exit_code, git_capture_state, git_capture_finished_at)
-      VALUES (?, ?, 0, 'captured', ?)`).run(session.id, at, at);
+      VALUES (?, ?, 0, ?, ?)`).run(session.id, at, captured ? 'captured' : 'failed', at);
     return session.id;
   };
   const read = async (card = cardId) => {
@@ -158,6 +159,83 @@ describe('what a card really changed', () => {
     const work = await read();
     expect(work).toMatchObject({ mixed: true, open: true });
     expect(short(work)).toEqual([['extra.css', 'added', 4, 0]]);
+  }, 45_000);
+
+  it('keeps an isolated card visible but marks missing, contradictory or failed Git evidence as mixed', async () => {
+    const { path } = ensureCardWorktree(store, cardId);
+    const id = await run(cardId, path, () => put(path, 'new.css', lines(4)), 'card-worktree');
+    const initial = await read();
+    expect(initial).toMatchObject({ scope: 'card-worktree', mixed: false, open: true });
+    for (const change of [
+      'UPDATE session_run_evidence SET git_head=NULL, git_dirty=NULL',
+      'UPDATE session_run_evidence SET git_dirty=NULL',
+      "UPDATE session_run_evidence SET git_scope='project'",
+      "UPDATE session_run_git_result SET git_scope='project'",
+      'UPDATE session_run_git_result SET preexisting_changes=1',
+      'UPDATE session_run_git_lines SET mixed=1',
+      "UPDATE session_finalizations SET git_capture_state='failed'",
+      "UPDATE session_finalizations SET git_capture_state='pending'",
+      'DELETE FROM session_run_evidence',
+      'DELETE FROM session_run_git_result',
+    ]) {
+      store.db.exec('SAVEPOINT incomplete');
+      try {
+        expect(store.db.prepare(change + ' WHERE session_id=?').run(id).changes).toBe(1);
+        const work = await read();
+        expect(work.mixed, change).toBe(true);
+        expect(work.files).toEqual(initial.files);
+      } finally { store.db.exec('ROLLBACK TO incomplete; RELEASE incomplete'); }
+    }
+    // A pair of consistent Git receipts is enough for older sessions without a finalization row.
+    store.db.prepare('DELETE FROM session_finalizations WHERE session_id=?').run(id);
+    expect((await read()).mixed).toBe(false);
+    await run(cardId, path, () => put(path, 'new.css', lines(6)), 'card-worktree');
+    expect((await read()).mixed).toBe(false);
+  }, 45_000);
+
+  it.each(['card-worktree', 'project'] as const)('does not attribute changes between runs to the next agent in %s', async scope => {
+    const folder = scope === 'project' ? repo : ensureCardWorktree(store, cardId).path;
+    await run(cardId, folder, () => { put(folder, 'first.css', lines(6)); commit(folder); }, scope);
+    expect((await read()).mixed).toBe(false);
+    put(folder, 'between.css', lines(4));
+    await run(cardId, folder, () => put(folder, 'mine.css', lines(5)), scope);
+    const work = await read();
+    expect(work.mixed).toBe(true);
+    expect(work.files.map(file => file.path)).toEqual(expect.arrayContaining(['between.css', 'first.css', 'mine.css']));
+  }, 45_000);
+
+  it('recognises a different clean commit between two runs', async () => {
+    const { path } = ensureCardWorktree(store, cardId);
+    await run(cardId, path, () => { put(path, 'first.css', lines(6)); commit(path); }, 'card-worktree');
+    put(path, 'between.css', lines(4)); commit(path);
+    const base = git(path, 'rev-parse', 'HEAD');
+    await run(cardId, path, () => put(path, 'mine.css', lines(5)), 'card-worktree');
+    const work = await read();
+    expect(work).toMatchObject({ base, mixed: false, earlier: true });
+    expect(short(work)).toEqual([['mine.css', 'added', 5, 0]]);
+  }, 45_000);
+
+  it('begins again after an incomplete scan only from a new verified clean start', async () => {
+    const { path } = ensureCardWorktree(store, cardId);
+    const id = await run(cardId, path, () => { put(path, 'earlier.css', lines(6)); commit(path); }, 'card-worktree');
+    store.db.prepare("UPDATE session_finalizations SET git_capture_state='failed' WHERE session_id=?").run(id);
+    expect((await read()).mixed).toBe(true);
+    await run(cardId, path, () => put(path, 'mine.css', lines(4)), 'card-worktree');
+    const work = await read();
+    expect(work).toMatchObject({ base: git(path, 'rev-parse', 'HEAD'), mixed: false, earlier: true });
+    expect(short(work)).toEqual([['mine.css', 'added', 4, 0]]);
+    const blocked = store.createSession({ cardId, agentId: store.agents()[0]!.id, worktreePath: null });
+    recordUnstartedSession(store, blocked.id);
+    expect(await read()).toEqual(work);
+  }, 45_000);
+
+  it('does not attribute open work to the first agent in an isolated folder', async () => {
+    const { path } = ensureCardWorktree(store, cardId);
+    put(path, 'before.css', lines(4));
+    await run(cardId, path, () => put(path, 'mine.css', lines(5)), 'card-worktree');
+    const work = await read();
+    expect(work.mixed).toBe(true);
+    expect(work.files.map(file => file.path)).toEqual(['before.css', 'mine.css']);
   }, 45_000);
 
   it('says when foreign changes cannot be told apart', async () => {

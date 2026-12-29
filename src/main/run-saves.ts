@@ -41,9 +41,13 @@ export const RUN_SAVE = `(SELECT head FROM session_run_saves WHERE session_id = 
 export const BEFORE_FOLDER_SAVE = 'refs/worktree/branchloom-before-save';
 
 /** The commit an agent or a person made last. Saving the same files as a commit does not make other work of them. */
-export function beforeSaves(db: Database.Database, head: string): string {
+export function beforeSaves(db: Database.Database, head: string, boundary?: string): string {
   const parent = db.prepare('SELECT parent FROM session_run_saves WHERE head = ?').pluck();
   const seen = new Set<string>();
-  for (let next: string | undefined = head; next && !seen.has(next); next = parent.get(head) as string | undefined) { seen.add(next); head = next; }
+  for (let next: string | undefined = head; next && !seen.has(next); next = parent.get(head) as string | undefined) {
+    head = next;
+    if (next === boundary) break;
+    seen.add(next);
+  }
   return head;
 }

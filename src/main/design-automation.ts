@@ -345,8 +345,9 @@ export class DesignAutomation {
     if (this.open.get(cardId) !== stage) return null;
     const last = this.store.db.prepare("SELECT surface FROM design_reviews WHERE card_id = ? AND kind = 'design' AND state = 'done' ORDER BY started_at DESC, rowid DESC LIMIT 1").pluck().get(cardId) as string | null | undefined;
     if (surface !== null && surface === last && latestReview(this.store.db, cardId, 'design', surface)?.current === true) return null;
-    if (stage.follows) return 'review';
     stage.mixed = work.mixed;
+    // A previous review is not evidence that the new changes belong to that run.
+    if (stage.follows) return work.mixed ? null : 'review';
     const { action, reason } = designDecisionFor(this.store, this.store.card(cardId), work).decision;
     // Small work gets pictures for the person, but no agent.
     if (action === 'image') return 'pages';
