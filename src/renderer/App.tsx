@@ -161,6 +161,7 @@ export function App() {
   const [projectId, setProjectId] = useState<string | null>(null);
   const [taskDraftReturn, setTaskDraftReturn] = useState<{ projectId: string; draft: TaskDraftState } | null>(null);
   const [remoteBoard, setRemoteBoard] = useState<SharedProjectTarget & {
+    focusWorkflow?: { planId: string; memberId: string };
     focusCardId?: string; focusStart?: boolean; focusToken?: number } | null>(null);
   const activeRemoteBoard = useRef(remoteBoard);
   activeRemoteBoard.current = remoteBoard;
@@ -203,6 +204,10 @@ export function App() {
   const [projectDetailsOpen, setProjectDetailsOpen] = useState(false);
   const [deviceRunsOpen, setDeviceRunsOpen] = useState(false);
   const [libraryTarget, setLibraryTarget] = useState<LibraryTarget>();
+  const [workflowProfile, setWorkflowProfile] = useState<{ projectId: string; workflowId: string; agentId?: string }>();
+  useEffect(() => {
+    if (workflowProfile && (view !== 'agents' || workflowProfile.projectId !== projectId)) setWorkflowProfile(undefined);
+  }, [workflowProfile, view, projectId]);
   const [resultsFor, setResultsFor] = useState<string | null>(null);
   const [resultStart, setResultStart] = useState<ResultStart>();
   const [resultChat, setResultChat] = useState(false);
@@ -265,7 +270,7 @@ export function App() {
   const [teamFocusDiscussion, setTeamFocusDiscussion] = useState<{ workspaceId: string; projectId: string;
     topicCardId: string | null; runId?: string; token: number } | null>(null);
   const [teamWorkflowFocus, setTeamWorkflowFocus] = useState<{ workspaceId: string; projectId: string;
-    memberId: string; planId: string; token: number } | null>(null);
+    memberId: string; planId: string; cardId?: string; token: number } | null>(null);
   const [teamCalendarFocus, setTeamCalendarFocus] = useState<{ workspaceId: string; projectId: string;
     eventId?: string; startsAt?: string; token: number } | null>(null);
   const [teamWhiteboardFocus, setTeamWhiteboardFocus] = useState<{ workspaceId: string; projectId: string;
@@ -409,7 +414,7 @@ export function App() {
     if (view !== 'whiteboard') setTeamWhiteboardFocus(null);
     if (view !== 'board') {
       setTeamReviewFocus(null);
-      setRemoteBoard((current) => current?.focusCardId ? { ...current, focusCardId: undefined, focusToken: undefined } : current);
+      setRemoteBoard((current) => current?.focusCardId ? { ...current, focusCardId: undefined, focusToken: undefined, focusWorkflow: undefined } : current);
       setNavigationTarget((old) => old?.kind === 'card' ? null : old);
     }
   }, [view]);
@@ -543,10 +548,11 @@ export function App() {
   useEffect(() => { if (remoteBoard?.projectId && !accessLost) rememberProject({ ...remoteBoard, expectedMemberId: remoteMemberId }); },
     [remoteBoard?.workspaceId, remoteBoard?.projectId, remoteMemberId, accessLost]);
 
-  const openProjectCard = (cardId: string, requestId?: string, start = false) => {
+  const openProjectCard = (cardId: string, requestId?: string, start = false,
+    focusWorkflow?: { planId: string; memberId: string }) => {
     if (!setView('board')) return false;
     setTeamReviewFocus((current) => requestId ? { cardId, requestId, token: (current?.token ?? 0) + 1 } : null);
-    if (remoteBoard) setRemoteBoard({ ...remoteBoard, focusCardId: cardId, focusStart: start, focusToken: (remoteBoard.focusToken ?? 0) + 1 });
+    if (remoteBoard) setRemoteBoard({ ...remoteBoard, focusCardId: cardId, focusWorkflow, focusStart: start, focusToken: (remoteBoard.focusToken ?? 0) + 1 });
     else {
       void refresh().catch((reason) => setError(messageOf(reason)));
       setNavigationTarget((old) => ({ kind: 'card', id: cardId, token: (old?.token ?? 0) + 1 }));
@@ -560,11 +566,11 @@ export function App() {
       setTeamWorkflowFocus(null);
   }, [teamWorkflowFocus, view, remoteBoard, remoteMemberId, accessLost]);
 
-  function showTeamWorkflow(planId: string, reader: string) {
+  function showTeamWorkflow(planId: string, reader: string, cardId?: string) {
     if (!remoteBoard || accessLost || reader !== remoteMemberId ||
       !setView('workflows', true)) return false;
     setTeamWorkflowFocus(previous => ({ workspaceId: remoteBoard.workspaceId, projectId: remoteBoard.projectId,
-      memberId: reader, planId, token: (previous?.token ?? 0) + 1 }));
+      memberId: reader, planId, cardId, token: (previous?.token ?? 0) + 1 }));
     return true;
   }
 
@@ -1359,6 +1365,7 @@ export function App() {
     const scope = { workspaceId: target.workspaceId, projectId: target.projectId, expectedMemberId: target.expectedMemberId };
     const focus = teamWorkflowFocus?.workspaceId === scope.workspaceId && teamWorkflowFocus.projectId === scope.projectId
       && teamWorkflowFocus.memberId === scope.expectedMemberId ? teamWorkflowFocus : null;
+    const source = !accessLost && target.focusWorkflow?.memberId === scope.expectedMemberId ? target.focusWorkflow : undefined;
     const openAgents = () => setView('agents');
     const proofCardId = !accessLost && teamProofFocus?.workspaceId === scope.workspaceId &&
       teamProofFocus.projectId === scope.projectId && teamProofFocus.memberId === scope.expectedMemberId
@@ -1367,6 +1374,9 @@ export function App() {
       ...common,
       board: () => <RemoteTeamBoardView {...target} onSourceCard={visitTeamSource} language={language} prompts={quickPrompts(true)} onStarterPack={showStarter} teamReviewFocus={teamReviewFocus} teamPresence={teammates}
         onRefused={teamProjects.refresh} onOpenHistory={openCardHistory}
+        onReturnToWorkflow={source && target.focusCardId ? cardId => {
+          if (cardId === target.focusCardId) showTeamWorkflow(source.planId, source.memberId, cardId);
+        } : undefined}
         firstPlan={firstPlan} onOpenAgents={openAgents} onOpenProjectSettings={() => openSettings('agents')}
         registerLeaveGuard={register.board}
         onOpenDesignProofs={!scope.expectedMemberId || accessLost ? undefined : (cardId, memberId) => {
@@ -1381,7 +1391,12 @@ export function App() {
         onTeam={(nodeId) => { if (nodeId) showWhiteboard(nodeId); else setView('team'); }} />,
       ideas: () => <SharedIdeasView {...scope} starterPlan={starterPlan} refreshed={teamEpoch} onOpenAgents={openAgents} registerLeaveGuard={register.ideas} onOpenWhiteboard={showWhiteboard} onOpenCard={openProjectCard} />,
       whiteboard: () => collaboration('whiteboard'),
-      workflows: () => <TeamWorkflowView key={focus?.token} {...scope} initialPlanId={focus?.planId} onOpenCard={openProjectCard} registerLeaveGuard={register.workflows}
+      workflows: () => <TeamWorkflowView key={focus?.token} {...scope} initialPlanId={focus?.planId} initialCardId={focus?.cardId}
+        onOpenCard={openProjectCard} registerLeaveGuard={register.workflows}
+        onOpenWorkflowCard={!scope.expectedMemberId || accessLost ? undefined : (cardId, planId) => {
+          if (scope.expectedMemberId && scope.expectedMemberId === remoteMemberId)
+            openProjectCard(cardId, undefined, false, { planId, memberId: scope.expectedMemberId });
+        }}
         onOpenAgents={openAgents} onOpenDecisions={() => setView('decisions')} />,
       decisions: () => collaboration('reviews'),
       memory: () => <div className="standard-page"><div className="view-header"><h2>{text.teamMemory}</h2></div>
@@ -1425,13 +1440,21 @@ export function App() {
       changelog: () => <ChangelogView key={snapshot.project.id} projectId={snapshot.project.id} cardTitles={snapshot.cards} cardId={historyCardId}
         onOpenCard={(id) => navigateToEntity('card', id)} onOpenQaReport={navigateToQaReport} onOpenSession={(id) => void openSessionFromMemory(id)} />,
       workflows: () => <WorkflowView snapshot={snapshot} mutate={mutate} onOpenWorktree={openCardTarget} onShowProject={accessLost ? undefined : showProject}
+        onOpenProfile={snapshot.team || accessLost ? undefined : (workflowId, agentId) => {
+          if (snapshot.project.id !== activeProjectId.current || !setView('agents')) return;
+          setWorkflowProfile({ projectId: snapshot.project.id, workflowId, agentId });
+        }}
         onOpenStepSession={(id, workflowId) => void openSessionFromMemory(id, workflowId)}
         onOpenStepCard={(id, workflowId, target) => openCardTarget(id, target, undefined, workflowId)} onQuestion={openFeedQuestion} registerLeaveGuard={register.workflows} openWorkflow={navigationTarget?.kind === 'workflow' ? navigationTarget : null} openPlan={openPlan} queueCommand={queueCommand?.projectId === snapshot.project.id ? queueCommand : null} onQueueCommandHandled={() => setQueueCommand(null)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenSession={(id) => void openSessionFromMemory(id)} language={language} />,
       decisions: () => <DecisionInbox mutate={mutate} onOpenNote={(id) => navigateToEntity('note', id)} onOpenRules={navigateToQueue} focusQuestion={feedQuestion?.projectId === snapshot.project.id ? feedQuestion.id : undefined} onFocusConsumed={() => setFeedQuestion(undefined)} teamReviews={selectedWorkspace && collaboration('reviews')} snapshot={snapshot} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onOpenQueue={() => setView('board')} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenDiffComment={navigateToDiffComment} onOpenQaReport={navigateToQaReport} onOpenPlan={(id) => { if (setView('workflows')) setOpenPlan((old) => ({ id, token: (old?.token ?? 0) + 1 })); }} onAcknowledgeSession={(id) => void acknowledgeInterruptedSession(id)} onRetryQueueCard={(input) => mutate(() => window.studio.retryQueueCard(input))} onOpenGlobalItem={openGlobalItem} onOpenTeamPlanRequest={async (target) => { if (await openTeamTarget(target, 'decisions')) setTeamFocusRequest(target); }} />,
       whiteboard: () => <WhiteboardView snapshot={snapshot} mutate={mutate} openNodeId={whiteboardOpenNodeId} sketch={sketchHandoff.sketch} onSketchClosed={sketchHandoff.close} onOpenCard={(id) => navigateToEntity('card', id)} onOpenIdea={(id) => { if (setView('ideas')) setIdeaOpenId(id); }} onOpenAgents={() => setView('agents')} registerLeaveGuard={register.whiteboard} />,
       memory: () => <MemoryView key={snapshot.project.id} workspaceId={localLink?.workspaceId} registerLeaveGuard={register.memory} snapshot={snapshot} mutate={mutate} openNote={navigationTarget?.kind === 'note' ? navigationTarget : null} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} onAsk={promptScope ? openPrivatePrompt : undefined} />,
       milestones: () => <MilestonesView key={snapshot.project.id} projectId={snapshot.project.id} />,
-      agents: () => <>{taskDraftReturn?.projectId === snapshot.project.id ? <div className="first-run-settings-back"><button className="secondary-button" type="button" onClick={() => setView('board')}>{text.backToDraft}</button></div> : null}<AgentView libraryTarget={libraryTarget} snapshot={snapshot} mutate={mutate} onOpenConversation={target => {
+      agents: () => <>{taskDraftReturn?.projectId === snapshot.project.id ? <div className="first-run-settings-back"><button className="secondary-button" type="button" onClick={() => setView('board')}>{text.backToDraft}</button></div> : null}<AgentView libraryTarget={libraryTarget} snapshot={snapshot} mutate={mutate}
+        fromWorkflow={!snapshot.team && !accessLost && workflowProfile?.projectId === snapshot.project.id
+          && snapshot.workflows.some(flow => flow.projectId === snapshot.project.id && flow.id === workflowProfile.workflowId)
+          ? { agentId: workflowProfile.agentId, back: () => navigateToEntity('workflow', workflowProfile.workflowId) } : undefined}
+        onOpenConversation={target => {
         if (setView(target) && target === 'design') setStartDesignChat(true);
       }} onOpenBrowserSettings={() => openSettings('browser')} /></>,
       settings: () => <ProjectSettingsView project={snapshot.project} teamLinked={Boolean(localLink?.workspaceId)} language={language} onLanguageChange={setLanguage} key={settingsTarget.key} initialSection={settingsTarget.section} initialTarget={settingsTarget.target} onOpenAgents={() => setView('agents')} onAgentsChanged={() => void refresh().catch(() => undefined)} onNavigate={setView} theme={theme} onThemeChange={setTheme}
@@ -1525,6 +1548,7 @@ export function App() {
       manager={cloudChat && !activeTeamProject?.archived}
       onManage={(remoteBoard || localSnapshot) && !accessLost ? target => {
         if (setView('agents')) {
+          setWorkflowProfile(undefined);
           setLibraryTarget(target);
           setExtensionsOpen(false);
         }
@@ -1580,7 +1604,7 @@ export function App() {
               if (!route) return;
               setTeamReviewFocus(null);
               if (route === 'shared') setRemoteBoard(current => current?.workspaceId === target.workspaceId && current.projectId === target.projectId
-                ? { ...current, focusCardId: target.cardId, focusToken: (current.focusToken ?? 0) + 1 } : current);
+                ? { ...current, focusCardId: target.cardId, focusWorkflow: undefined, focusToken: (current.focusToken ?? 0) + 1 } : current);
               else setNavigationTarget((old) => ({ kind: 'card', id: target.cardId, token: (old?.token ?? 0) + 1 }));
             }} />
           {selectedProject && <TerminalLauncher language={language} projectId={projectId} shared={remoteBoard}

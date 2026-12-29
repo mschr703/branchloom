@@ -76,6 +76,16 @@ const labels = {
     'zh-CN': '请打开相关卡片并查看团队记忆。',
     ru: ' Откройте соответствующую карточку и проверьте память команды.',
   },
+  checkProfile: {
+    de: 'Profil prüfen', en: 'Check profile', fr: 'Vérifier le profil', 'zh-CN': '检查配置', ru: 'Проверить профиль',
+  },
+  programFoundAgain: {
+    de: 'Programm für „{0}“ gefunden. Mit „Fortsetzen“ kannst du den Start erneut versuchen.',
+    en: 'Program found for “{0}”. Select Resume to try again.',
+    fr: 'Programme trouvé pour « {0} ». Choisissez Reprendre pour réessayer.',
+    'zh-CN': '已找到“{0}”的程序。选择“继续”以重试。',
+    ru: 'Программа для профиля «{0}» найдена. Нажмите «Продолжить», чтобы попробовать снова.',
+  },
   missingProgram: {
     de: 'Das Agentenprogramm fehlt. Prüfe unter „Agenten“ den Programmpfad und versuche es erneut.',
     en: 'The agent program is missing. Check its path under “Agents” and try again.',

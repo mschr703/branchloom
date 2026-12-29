@@ -609,6 +609,29 @@ it('keeps a confirmed card pending if the host does not return it even with an e
   } finally { await view.cleanup(); }
 });
 
+it('offers a team workflow return only for the bound card opened from that workflow', async () => {
+  const view = setup(false);
+  const back = vi.fn(), memberId = uuid('000000000097');
+  const workspace = await view.teamWorkspace();
+  view.teamWorkspace.mockResolvedValue({ ...workspace, member: { ...workspace.member, workspaceId } });
+  view.teamBoard.mockResolvedValue({ ...board, cards: board.cards.map(card => ({ ...card, workflowBound: true })) });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} expectedMemberId={memberId}
+      focusCardId={cardId} focusToken={1} onReturnToWorkflow={back} />); });
+    expect(view.host.querySelector('.remote-team-card-detail')).not.toBeNull();
+    const target = '.remote-team-card-detail .return-to-workflow';
+    const link = view.host.querySelector<HTMLButtonElement>(target)!;
+    expect(link?.textContent).toContain('Zurück zum Workflow');
+    await act(async () => link.click());
+    expect(back).toHaveBeenCalledExactlyOnceWith(cardId);
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[aria-label="Karte schließen"]')!.click());
+    await act(async () => view.host.querySelector<HTMLElement>('.task-card')!.click());
+    expect(view.host.querySelector('.remote-team-card-detail')).not.toBeNull();
+    expect(view.host.querySelector(target)).toBeNull();
+  } finally { await view.cleanup(); }
+});
+
 it('opens an explicitly focused card from a rechecked team reminder', async () => {
   const view = setup(false);
   try {

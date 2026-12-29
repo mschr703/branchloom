@@ -256,6 +256,39 @@ function templates(role = 'admin') {
 }
 
 
+it('returns to the same team workflow card and names only its visible, still blocked prerequisite', async () => {
+  const f = templates('editor');
+  const target = vi.fn();
+  const entry = { id: 'live', name: 'Neue Seite', active: true, size: 2, revision: 1 };
+  const selected = { ...f.selected, ...entry, cards: f.board.cards.map(card => ({
+    cardId: card.id, step: 0, progress: { state: 'waiting', columnId: 'planning', cardRevision: card.revision, revision: 1 },
+  })) };
+  for (const card of f.board.cards) Object.assign(card, { columnId: 'planning', workflowBound: true });
+  Object.assign(f.board.cards[1]!, { runGate: { cardId: 'next', canStart: false, dependencies: [
+    { prerequisiteCardId: 'first', status: 'blocked', source: 'manual' },
+    { prerequisiteCardId: 'missing', status: 'blocked', source: 'manual' },
+  ] } });
+  f.plans.mockReset().mockResolvedValue({ ...scope, memberId: f.member.id, entries: [entry],
+    selected, receipt: null, supportsConfirmedSteps: true });
+  await act(async () => f.root.render(<TeamWorkflowView {...scope} initialPlanId="live" initialCardId="next"
+    onOpenWorkflowCard={target} onOpenCard={f.open} onOpenAgents={vi.fn()} onOpenDecisions={vi.fn()} />));
+  const inspector = f.host.querySelector('.wf-plan-inspector')!;
+  expect(inspector.querySelector('strong')?.textContent).toContain('Anzeige');
+  expect(document.activeElement).toBe(inspector);
+  expect(inspector.textContent).toContain('Wartet auf Preis festlegen');
+  expect(inspector.textContent).not.toContain('missing');
+  await f.click('Zur Karte');
+  expect(target).toHaveBeenCalledExactlyOnceWith('next', 'live');
+  const predecessor = inspector.querySelector<HTMLButtonElement>('.team-plan-waits button');
+  expect(predecessor?.textContent).toContain('Preis festlegen');
+  await act(async () => predecessor!.click());
+  expect(inspector.querySelector('strong')?.textContent).toContain('Preis festlegen');
+  expect(document.activeElement).toBe(inspector);
+  expect(f.open).not.toHaveBeenCalled();
+  expect(f.api.startWorkflow).not.toHaveBeenCalled();
+  expect(f.plans.mock.calls.every(([call]) => call.operation.action === 'read')).toBe(true);
+});
+
 it('distinguishes a team template from the running workflow with the same name', async () => {
   const f = templates('editor');
   const template = { name: 'Kurskalender', id: 'template', active: false, size: 2, revision: 1 };

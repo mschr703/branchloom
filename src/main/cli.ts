@@ -1,3 +1,4 @@
+import { agentProgramMessage } from '../shared/agent-program-message';
 import { TEAM_BASE_OWN_FOLDER } from '../shared/team-card-base';
 import { cardWorkspace } from './card-workspace';
 import { queueKeepsAlone } from './queue-width';
@@ -457,9 +458,8 @@ export class SessionRunner {
    * checks the executable again since it can disappear after this read. */
   checkAgentProgram(agentId: string): void {
     const agent = this.store.agent(agentId);
-    if (!agent.enabled) throw new Error(`Das Profil „${agent.name}“ ist deaktiviert. Prüfe die Auswahl unter „Agenten“.`);
-    if (!resolveAgentLauncher(agent.command)) {
-      throw new Error(`Das Programm für „${agent.name}“ fehlt. Prüfe unter „Agenten“ den Programmpfad und versuche es erneut.`);
+    if (!agent.enabled || !resolveAgentLauncher(agent.command)) {
+      throw new Error(agentProgramMessage(agent.name, agent.enabled));
     }
   }
 

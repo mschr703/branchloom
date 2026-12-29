@@ -1,3 +1,4 @@
+import { legacyProgramFailure } from '../../shared/agent-program-message';
 import type { Workflow } from '../../shared/types';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
@@ -51,7 +52,7 @@ export function workflowPauseDescription(workflow: Workflow, language: LanguageP
     return shownFailure(language, message);
   }
   const reason = workflow.startError?.message;
-  if (reason?.startsWith('Agent executable or supported Node shim not found:')) return t('missingProgram');
+  if (legacyProgramFailure(reason)) return t('missingProgram');
   if (reason && (reason.startsWith('Das Programm für „') || reason.startsWith('Das Profil „')) && reason.includes('unter „Agenten“'))
     return shownFailure(language, reason);
   if (workflow.startError && /Team-(?:Absprache|Memory)/i.test(workflow.startError.message))
