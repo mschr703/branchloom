@@ -116,6 +116,17 @@ it('preserves the original seconds and zone when editing only the title', async 
     startsAt: saved.startsAt, endsAt: saved.endsAt, timeZone: saved.timeZone }));
 });
 
+it('names the limit of one day before it saves', async () => {
+  const { render, click, input, localCalendar, el } = fixture();
+  await render(); await click('.local-new');
+  await input('dialog input[maxlength="160"]', 'Synthetic night train');
+  await input('dialog [aria-label="Anfang – Datum"]', '2027-01-12');
+  await input('dialog [aria-label="Ende – Datum"]', '2027-01-14');
+  await click('dialog button[type="submit"]');
+  expect(el.querySelector('[role=alert]')?.textContent).toBe('Ein Termin darf höchstens 24 Stunden dauern.');
+  expect(localCalendar).toHaveBeenCalledTimes(1);
+});
+
 it('shows the same moments again instead of saving other ones when the device moves to another timezone', async () => {
   const { render, click, input, localCalendar, el } = fixture();
   const oldZone = process.env.TZ;

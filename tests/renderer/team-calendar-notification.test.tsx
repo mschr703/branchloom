@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { BackgroundReminders } from '../../src/main/background-reminders';
 import { NotificationCenter } from '../../src/renderer/components/NotificationCenter';
 import { TeamCalendarView } from '../../src/renderer/components/TeamCalendarView';
@@ -296,6 +296,19 @@ describe('the bell after Windows reminded for the closed app', () => {
     expect(bell()).toEqual({ count: '1', rows: ['Abgesagt'] });
   });
 
+  it('is done with a move at once when its event opens from Windows', async () => {
+    seen = false;
+    events = [{ ...events[0]!, startsAt: day + '14:00:00.000Z', endsAt: day + '15:00:00.000Z', revision: 2 }];
+    await check('09:00');
+    await openWindow('09:05');
+    expect(bell()).toEqual({ count: '1', rows: ['Verschoben'] });
+    await act(async () => {
+      activate({ ...account, projectId, eventId: events[0]!.id, startsAt: events[0]!.startsAt });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(bell()).toEqual({ count: undefined, rows: [] });
+  });
+
   it('does not take back what it counted before the person left the window', async () => {
     await openWindow('09:45');
     await check('09:45');
@@ -360,6 +373,7 @@ describe('moved and cancelled events in the bell', () => {
     expect(entries()[0]!.querySelector('.notification-item-meta')!.textContent).toContain(clock(startsAt));
     expect(entries()[0]!.querySelector('.notification-item-detail')!.textContent).toMatch(new RegExp(`^Vorher: .*${clock(first!.startsAt)}`));
     // Nothing is due, and a change is nothing for later.
+    expect(host.querySelector('.notification-list-heading')!.textContent).toBe('Teamkalender');
     expect(entries()[0]!.textContent).not.toContain('Später');
     await act(async () => { host.querySelector<HTMLButtonElement>('.notification-reminder-open')!.click(); });
     expect(open).toHaveBeenCalledWith({ workspaceId, projectId, eventId: first!.id, startsAt });
@@ -393,6 +407,9 @@ describe('moved and cancelled events in the bell', () => {
     const labels = entries().map((entry) => entry.querySelector('.notification-new')!.textContent);
     expect([count(), labels.filter((label) => label === 'Fällig').length, labels.filter((label) => label === 'Abgesagt').length]).toEqual(['12', 5, 5]);
     expect(host.querySelector('.notification-more')!.textContent).toBe('Weitere Hinweise warten.');
+    // The sixth cancellation was not in sight, so it still counts.
+    await trigger();
+    expect(count()).toBe('7');
   });
 
   it('names the year when a meeting moves to the same day of another year', async () => {
@@ -404,16 +421,34 @@ describe('moved and cancelled events in the bell', () => {
     expect(entries()[0]!.querySelector('.notification-item-detail')!.textContent).toContain(String(year(first!.startsAt)));
   });
 
-  it('can postpone the reminder for a new time that is already due', async () => {
+  it('counts the reminder for a new time that is already due until it is postponed, also after the move was read', async () => {
     const soon = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
     events = [{ ...events[0]!, startsAt: soon(5), endsAt: soon(35), revision: 2 }];
     await changed();
     expect(entries()).toHaveLength(1);
     expect(entries()[0]!.querySelector('.notification-new')!.textContent).toBe('Verschoben');
     expect(host.querySelector('.notification-list-heading')!.textContent).toContain('1 fällig');
+    await trigger();
+    expect(count()).toBe('1');
+    await trigger();
+    expect(entries()[0]!.querySelector('.notification-new')!.textContent).toBe('Fällig');
     await press('Später (10 Min.)');
     await changed();
     expect(entries()).toHaveLength(0);
+  });
+
+  it('has told what stood in the open bell when the person leaves the window', async () => {
+    events = [{ ...events[0]!, revision: 2, cancelledAt: new Date().toISOString() }];
+    await changed();
+    expect(count()).toBe('1');
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    onTestFinished(() => hidden.mockRestore());
+    const look = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await look();
+    expect(allTeamReminderMarks(window.localStorage).heard).toMatchObject([{ id: events[0]!.id, revision: 2 }]);
+    hidden.mockReturnValue(false);
+    await look();
+    expect([count(), entries().length]).toEqual([undefined, 1]);
   });
 
   it('shows a cancellation without a way to open it until the person settles it', async () => {

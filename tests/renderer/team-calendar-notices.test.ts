@@ -290,11 +290,11 @@ describe('moved and cancelled events in the bell', () => {
       id: [8, 4, 4, 4, 12].map((length, part) => (['', '', '4', '8', ''][part] + digit.repeat(12)).slice(0, length)).join('-'),
       startsAt: '2026-12-05T' + start + ':00.000Z', endsAt: '2026-12-05T' + start.slice(0, 2) + ':59:00.000Z', ...patch });
     const soon = at('7', '09:10');
-    answer(at('8', '12:00'), at('9', '14:00'), soon);
+    answer(at('6', '15:00'), at('8', '12:00'), at('9', '14:00'), soon);
     await read();
-    answer(at('8', '16:00', { revision: 2 }), at('9', '10:00', { revision: 2 }), soon);
+    answer(at('6', '13:00', { revision: 2 }), at('8', '16:00', { revision: 2 }), at('9', '10:00', { revision: 2 }), soon);
     expect((await read()).map((notice) => [notice.event.id[0], notice.change?.was.slice(11, 16)]))
-      .toEqual([['7', undefined], ['9', '14:00'], ['8', '12:00']]);
+      .toEqual([['7', undefined], ['9', '14:00'], ['8', '12:00'], ['6', '15:00']]);
   });
 
   it('says nothing about a new invitation, a new title or a change of the person', async () => {

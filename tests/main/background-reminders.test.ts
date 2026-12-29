@@ -362,6 +362,18 @@ describe('background reminders after Branchloom was closed', () => {
     expect(duringDelivery).toEqual([`${eventId}@2026-12-22T10:00:00.000Z`]);
   });
 
+  it('never repeats a notification that Windows only left unconfirmed', async () => {
+    const { world, check } = await enabled();
+    world.delivery = 'unknown';
+    world.read = confirmed(meeting());
+    world.now = '2026-12-22T09:45:00.000Z';
+    await check(); await check();
+    expect(world.toasts).toHaveLength(1);
+    world.read = confirmed(meeting({ startsAt: '2026-12-22T14:00:00.000Z', endsAt: '2026-12-22T15:00:00.000Z', revision: 2 }));
+    await check(); await check();
+    expect(world.toasts).toHaveLength(2);
+  });
+
   it('keeps its promises when the clock of this device was wrong for a moment', async () => {
     const { world, start } = device(), check = () => start().check();
     world.read = confirmed(meeting());
