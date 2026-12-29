@@ -42,8 +42,8 @@ async function open(options: { messages?: TeamProjectMessage[]; protects?: boole
   document.body.append(host);
   const root = createRoot(host);
   onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
-  const render = (managerDraft: ManagerDraft | null = null) => act(async () => root.render(<TeamProjectDiscussion workspaceId="ws" projectId="p"
-    memberId="me" active canPost canPropose canPlanProject canAskManager={owner} localOwner={false} managerDraft={managerDraft} onDraftHandled={onDraftHandled}
+  const render = (managerDraft: ManagerDraft | null = null, canUseDescriptions = owner) => act(async () => root.render(<TeamProjectDiscussion workspaceId="ws" projectId="p"
+    memberId="me" active canPost canPropose canUseDescriptions={canUseDescriptions} canPlanProject canAskManager={owner} localOwner={false} managerDraft={managerDraft} onDraftHandled={onDraftHandled}
     onDiscussMessage={onDiscussMessage} onQuestionWork={onQuestionWork} />));
   /** The person has read the answer in the private view and takes it over. */
   const take = async (source: TeamProjectMessage, usesDescriptions = true) => {
@@ -143,6 +143,24 @@ it('refuses a receipt that names another text or an open one', async () => {
     expect(f.host.querySelector('.manager-question-answer [role=alert]')).not.toBeNull();
     expect(f.editor()!.value).toBe(prepared);
   }
+});
+
+it.each([remark, question])('closes a protected reply to $id on revocation and rejects a late transfer', async source => {
+  const f = await open();
+  await f.take(source);
+  expect(f.editor()!.value).toBe(prepared);
+  await f.render(null, false);
+  expect(f.editor()).toBeNull();
+  expect(f.composer()!.value).toBe('');
+  expect(f.onQuestionWork).toHaveBeenLastCalledWith(false);
+  await f.render({ source, memberId: 'me', workspaceId: 'ws', answer: secret,
+    sender: { agentId: 'a', revision: 1, current: () => true, usesDescriptions: true } }, false);
+  expect(f.onDraftHandled).toHaveBeenLastCalledWith('denied');
+  await f.render(null, false);
+  expect(f.editor()).toBeNull();
+  expect(f.composer()!.value).toBe('');
+  expect(f.api.answerTeamManagerQuestion).not.toHaveBeenCalled();
+  expect(f.api.postTeamProjectMessage).not.toHaveBeenCalled();
 });
 
 it('asks before a protected draft is thrown away and never leaves it in the open composer', async () => {

@@ -197,6 +197,54 @@ it('removes the answer and the planning draft made from it as soon as the right 
   expect(host.querySelector('.team-chat-planning-draft')).toBeNull();
 });
 
+it('clears the cited answer and its plan when the workspace withdraws descriptions before the next page arrives', async () => {
+  const full = saved({ citedCards: twins });
+  let finishOld!: () => void, finishCurrent!: () => void;
+  const replies = vi.fn().mockResolvedValueOnce([full])
+    .mockImplementationOnce(() => new Promise(resolve => { finishOld = () => resolve([full]); }))
+    .mockImplementationOnce(() => new Promise(resolve => { finishCurrent = () => resolve([restricted]); }))
+    .mockResolvedValue([restricted]);
+  const workspace = (canStartAgent: boolean) => ({ member: { id: 'member', role: 'developer' },
+    projects: [{ id: 'project', canEditDraft: true, canProposePlan: true, canStartAgent }] });
+  const teamWorkspace = vi.fn().mockResolvedValue(workspace(true));
+  connect({ teamWorkspace, listTeamManagerReplies: replies });
+  await act(async () => root.render(<TeamProjectChatPane projectId="project" remoteWorkspaceId="team" active onOpenCard={vi.fn()} />));
+  await write('Mein eigener ungesendeter Text');
+  await click(button('Planung aus Antwort vorschlagen'));
+  expect(host.querySelector('.team-chat-planning-draft')!.textContent).toContain('leuchtet neben dem Münzeinwurf');
+  expect(host.querySelector('.team-manager-card-source button')).not.toBeNull();
+  await click(host.querySelector<HTMLButtonElement>('[aria-label="Teamgespräch aktualisieren"]')!);
+  teamWorkspace.mockResolvedValue(workspace(false));
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(choice()).toBeUndefined();
+  expect(host.textContent).not.toContain('Münzeinwurf');
+  expect(host.querySelector('.team-chat-planning-draft, .team-manager-card-source')).toBeNull();
+  await act(async () => finishOld());
+  expect(host.textContent).not.toContain('Münzeinwurf');
+  await act(async () => finishCurrent());
+  expect(host.querySelector('.team-manager-reply')?.textContent).toContain('Du kannst sie lesen');
+  expect(host.querySelector<HTMLTextAreaElement>('#team-discussion-body')?.value).toBe('Mein eigener ungesendeter Text');
+});
+
+it('ignores a delayed manager answer requested from the composer before loss of description access', async () => {
+  let complete!: () => void;
+  const request = vi.fn((input: { mutationId: string; sourceMessageId: string }) => new Promise(resolve => {
+    complete = () => resolve({ repeated: false, reply: saved({ mutationId: input.mutationId, sourceMessageId: input.sourceMessageId }) });
+  }));
+  const api = connect({ requestTeamManagerReply: request });
+  await discussion();
+  await write('Wo steht der Preis?');
+  await click(button('Manager fragen'));
+  expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ includeDescriptions: true }));
+  await discussion({ canUseDescriptions: false });
+  const reads = api.listTeamManagerReplies.mock.calls.length;
+  await act(async () => complete());
+  expect(api.listTeamManagerReplies).toHaveBeenCalledTimes(reads);
+  expect(host.querySelector('.team-manager-ask')).toBeNull();
+  expect(host.querySelector<HTMLTextAreaElement>('#team-discussion-body')?.value).toBe('');
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
 it('passes the member’s current right from the project and withdraws the offer after a change', async () => {
   const project = { id: 'project', canEditDraft: true, canProposePlan: true, canStartAgent: true };
   const teamWorkspace = vi.fn().mockResolvedValue({ member: { id: 'member', role: 'developer' }, projects: [project] });

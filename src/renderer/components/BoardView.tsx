@@ -114,6 +114,7 @@ interface Props {
   onOpenHistory?: (cardId: string) => void;
   teamReviewFocus?: TeamReviewFocus | null;
   onTeamCardChanged?: () => Promise<void>;
+  onSourceCard?: (id: string | null, closed?: boolean) => boolean;
   /** The prompt list belongs to the app, its button to the board's own actions. */
   prompts?: ReactNode;
   onStarterPack?: () => void;
@@ -141,7 +142,7 @@ export function boardEmptyMessage(index: number, hasActiveCards: boolean, filter
 
 const NO_LABELS: readonly ProjectLabel[] = [];
 
-export function BoardView({ snapshot, prompts, onStarterPack, firstPlan, onOpenAgents, onOpenProjectSettings, onReturnToWorkflow, mutate, language = 'de', openCard, teamReviewFocus, onTeamCardChanged, decisionCount, decisionHasMore, onNavigate, onOpenQueue, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenDesignOverview, onOpenBrowser, onOpenQaReport, teamPresence, onOpenWorkChat, onOpenPrivateChat, onOpenTeamCard, onOpenHistory, resumeTaskDraft, onResumeTaskDraftConsumed, onTaskDraftOpenAgents }: Props) {
+export function BoardView({ snapshot, onSourceCard, prompts, onStarterPack, firstPlan, onOpenAgents, onOpenProjectSettings, onReturnToWorkflow, mutate, language = 'de', openCard, teamReviewFocus, onTeamCardChanged, decisionCount, decisionHasMore, onNavigate, onOpenQueue, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenDesignOverview, onOpenBrowser, onOpenQaReport, teamPresence, onOpenWorkChat, onOpenPrivateChat, onOpenTeamCard, onOpenHistory, resumeTaskDraft, onResumeTaskDraftConsumed, onTaskDraftOpenAgents }: Props) {
   const t = boardLabels(language);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [fromWorkflow, setFromWorkflow] = useState<string | null>(null);
@@ -414,6 +415,7 @@ export function BoardView({ snapshot, prompts, onStarterPack, firstPlan, onOpenA
     setFocusSession(showSession);
     setFocusSessionId(sessionId);
     setFromWorkflow(null);
+    onSourceCard?.(cardId);
     setSelectedId(cardId);
   }
 
@@ -439,6 +441,7 @@ export function BoardView({ snapshot, prompts, onStarterPack, firstPlan, onOpenA
     focusBeforeDrawer.current = null;
     setFromWorkflow(null);
     setSelectedId(null);
+    if (onSourceCard?.(selectedId, true)) return;
     requestAnimationFrame(() => {
       if (document.activeElement && document.activeElement !== document.body) return;
       for (const target of targets) {

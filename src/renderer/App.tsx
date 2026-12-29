@@ -1108,6 +1108,22 @@ export function App() {
   const localChatReady = !!(localSnapshot && !localSnapshot.team && localLink && !localLink.error && !localLink.workspaceId);
   const feedScope = feed.pulse?.team;
   const reader = remoteMemberId ?? feedScope?.expectedMemberId;
+  // A citation can cover its own conversation on a small screen. Only an explicit
+  // close of that card may bring it back. A fresh launcher click still opens unread work.
+  const citedCard = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    citedCard.current = null;
+  }, [selectedProject, selectedWorkspace, reader, connection?.memberId, accessLost]);
+  useLayoutEffect(() => {
+    if (view !== 'board' || resultPage || chatVisible || chatScope !== 'team' || creatingProject)
+      citedCard.current = null;
+  }, [view, resultPage, chatVisible, chatScope, creatingProject]);
+  const visitTeamSource = useCallback((id: string | null, closed = false) => {
+    const returning = closed && id !== null && citedCard.current === id;
+    if (closed || id !== citedCard.current) citedCard.current = null;
+    if (returning) setChatDockOpen(true);
+    return returning;
+  }, []);
   const workTeam = selectedWorkspace && selectedProject && reader && !accessLost && !feed.unavailable &&
     feedScope?.workspaceId === selectedWorkspace && feedScope.projectId === selectedProject && feedScope.expectedMemberId === reader
     ? { workspaceId: selectedWorkspace, projectId: selectedProject, expectedMemberId: reader } : undefined;
@@ -1340,7 +1356,7 @@ export function App() {
       ? teamProofFocus.cardId : undefined;
     return {
       ...common,
-      board: () => <RemoteTeamBoardView {...target} language={language} prompts={quickPrompts(true)} onStarterPack={showStarter} teamReviewFocus={teamReviewFocus} teamPresence={teammates}
+      board: () => <RemoteTeamBoardView {...target} onSourceCard={visitTeamSource} language={language} prompts={quickPrompts(true)} onStarterPack={showStarter} teamReviewFocus={teamReviewFocus} teamPresence={teammates}
         onRefused={teamProjects.refresh} onOpenHistory={openCardHistory}
         firstPlan={firstPlan} onOpenAgents={openAgents} onOpenProjectSettings={() => openSettings('agents')}
         registerLeaveGuard={register.board}
@@ -1383,7 +1399,7 @@ export function App() {
         openTeamDiscussion({ workspaceId: selectedWorkspace, projectId: snapshot.project.id, memberId, topicCardId: cardId, runId })} />;
     return {
       ...common,
-      board: () => <BoardView onReturnToWorkflow={id => navigateToEntity('workflow', id)} firstPlan={firstPlan} onOpenAgents={() => setView('agents')} onOpenProjectSettings={() => openSettings('rights')} prompts={quickPrompts(true)} onStarterPack={showStarter} onTeamCardChanged={refresh} teamReviewFocus={teamReviewFocus} key={snapshot.project.id} snapshot={snapshot} mutate={mutate} openCard={navigationTarget?.kind === 'card' ? navigationTarget : null} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onNavigate={setView} onOpenQueue={navigateToQueue} onOpenIdea={(id) => { setIdeaOpenId(id); setView('ideas'); }} onOpenWhiteboard={(nodeId) => { setWhiteboardOpenNodeId(nodeId); setView('whiteboard'); }} onOpenDesignOverview={() => { setDesignCardId(null); setView('design'); }} onOpenDesign={(cardId) => { setDesignCardId(cardId); setView('design'); }} onOpenBrowser={() => setView('browser')} onOpenQaReport={navigateToQaReport} language={language} resumeTaskDraft={taskDraftReturn?.projectId === snapshot.project.id ? taskDraftReturn.draft : null} onResumeTaskDraftConsumed={() => setTaskDraftReturn(null)} onTaskDraftOpenAgents={(draft) => { setTaskDraftReturn({ projectId: snapshot.project.id, draft }); setView('agents'); }}
+      board: () => <BoardView onSourceCard={visitTeamSource} onReturnToWorkflow={id => navigateToEntity('workflow', id)} firstPlan={firstPlan} onOpenAgents={() => setView('agents')} onOpenProjectSettings={() => openSettings('rights')} prompts={quickPrompts(true)} onStarterPack={showStarter} onTeamCardChanged={refresh} teamReviewFocus={teamReviewFocus} key={snapshot.project.id} snapshot={snapshot} mutate={mutate} openCard={navigationTarget?.kind === 'card' ? navigationTarget : null} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onNavigate={setView} onOpenQueue={navigateToQueue} onOpenIdea={(id) => { setIdeaOpenId(id); setView('ideas'); }} onOpenWhiteboard={(nodeId) => { setWhiteboardOpenNodeId(nodeId); setView('whiteboard'); }} onOpenDesignOverview={() => { setDesignCardId(null); setView('design'); }} onOpenDesign={(cardId) => { setDesignCardId(cardId); setView('design'); }} onOpenBrowser={() => setView('browser')} onOpenQaReport={navigateToQaReport} language={language} resumeTaskDraft={taskDraftReturn?.projectId === snapshot.project.id ? taskDraftReturn.draft : null} onResumeTaskDraftConsumed={() => setTaskDraftReturn(null)} onTaskDraftOpenAgents={(draft) => { setTaskDraftReturn({ projectId: snapshot.project.id, draft }); setView('agents'); }}
         teamPresence={navigationPresence?.projectId === projectId && navigationPresence.workspaceId === selectedWorkspace ? navigationPresence.members : []}
         onOpenTeamCard={selectedWorkspace ? (id) => openCardChat(id, 'team') : undefined}
         onOpenHistory={openCardHistory}
@@ -1710,7 +1726,11 @@ export function App() {
               onPrivateWork={setPrivateChatWork} onQuestionWork={setPublicQuestionWork} onDraftWork={setTeamDraftWork}
               onManagerNavigate={remoteBoard && !accessLost ? managerNavigate : undefined} onAskPrivately={cloudChat ? askManager : undefined}
               onOpenCard={(id, start, result) => {
-                if (openProjectCard(id, result, start) && !chatWindow.onSideChange) setChatDockOpen(false);
+                if (openProjectCard(id, result, start) && !chatWindow.onSideChange) {
+                  if (!start && !result && !accessLost && chatVisible && chatScope === 'team' && !privateManager)
+                    citedCard.current = id;
+                  setChatDockOpen(false);
+                }
               }}
               active={chatScope === 'team' && (chatVisible || view === 'chat')}
               onDeviceManager={openTeamManager} />

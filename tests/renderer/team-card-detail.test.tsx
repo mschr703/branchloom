@@ -173,8 +173,25 @@ it('starts with the agent saved for this project and shows none without the righ
   const other = await open({ role: 'developer' });
   await other.openCard(price);
   expect(other.panel().querySelector('.remote-member-worker-agent')).toBeNull();
-  expect(other.panel().textContent).toContain('darfst du keinen Agenten starten');
+  expect(other.panel().textContent).toContain('Um hier eigene Agenten zu starten, brauchst du eine Freigabe.');
+  expect(other.find('Freigabe anfragen', other.panel())?.disabled).toBe(false);
+  expect(other.panel().textContent).not.toContain('darfst du keinen Agenten starten');
   expect(other.panel().textContent).not.toContain('Start vorbereiten');
+});
+
+it('shows the restriction without an agent request to a read-only viewer', async () => {
+  const role = 'viewer';
+  const reader = await open({ role, studio: {
+    teamWorkspace: async () => ({ member: { id: memberId, displayName: 'Sam', role }, projects: [{ id: projectId, name: 'Shop',
+      canEditDraft: false, canManageTask: false, canStartAgent: false, canShareResult: false, canProposePlan: false, canAcceptPlan: false }] }),
+    teamProjectMembers: async () => [{ ...member(memberId, 'Sam', role), projectAccess: 'read', canEditDraft: false }, member(mia, 'Mia', 'developer')],
+  } });
+  await reader.openCard(price);
+  const panel = reader.panel();
+  expect(panel.textContent).toContain('darfst du keinen Agenten starten');
+  expect(reader.find('Freigabe anfragen', panel)).toBeUndefined();
+  expect(panel.querySelector('.remote-member-worker-agent')).toBeNull();
+  expect(panel.textContent).not.toContain('Start vorbereiten');
 });
 
 it('shows a team card’s real Studio target and prevents an unapproved profile from starting there', async () => {

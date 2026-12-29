@@ -396,16 +396,17 @@ try {
     /Automaten zu sehen|Münzeinwurf/.test(JSON.stringify(memberCopy)))
     throw new Error('A member without the right received content from a card description.');
   await owner.page.command('Page.bringToFront');
-  await owner.page.evaluate(`document.querySelector('.team-manager-card-source button').click()`);
+  const citedSource = `dialog.project-chat-layer[open] [data-manager-reply-id="${ownerCopy.id}"] .team-manager-card-source`;
+  await owner.page.evaluate(`document.querySelector(${JSON.stringify(citedSource + ' button')}).click()`);
   await waitFor(() => owner.page.evaluate(`document.querySelector(${JSON.stringify(`.card-drawer #card-dialog-title-${twins[0].id}`)})?.checkVisibility()`),
     'exact cited card on the owner board');
-  // A wide window keeps the chat beside the card. A narrow one reopens it from the launcher.
+  // Closing a citation returns to its source. Don't use the launcher here:
+  // opening a new chat may intentionally select the other unread conversation.
   await owner.page.evaluate(`document.querySelector('.card-drawer button[aria-label="Karte schließen"]').click()`);
   await waitFor(() => owner.page.evaluate(`(() => {
     if (document.querySelector('.card-drawer')) return false;
-    if (!document.querySelector('dialog.project-chat-layer[open]')) { document.querySelector('.project-chat-launcher')?.click(); return false; }
     return document.querySelector('.team-discussion-topic select')?.value === ${JSON.stringify(card.id)} &&
-      document.querySelector('.team-manager-card-source')?.checkVisibility();
+      document.querySelector(${JSON.stringify(citedSource)})?.checkVisibility();
   })()`), 'same conversation after closing the cited card');
   await owner.page.evaluate(`[...document.querySelectorAll('.team-discussion-messages li')]
     .find((item) => item.textContent.includes(${JSON.stringify(sourceBody)})).querySelector('.team-manager-ask-link').click()`);

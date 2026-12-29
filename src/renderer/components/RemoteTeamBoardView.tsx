@@ -168,6 +168,7 @@ type CardPart = 'details' | 'changes' | 'talk' | 'review' | 'history';
 const noLabels: TeamLabel[] = [];
 
 interface RemoteTeamBoardProps {
+  onSourceCard?: (id: string | null, closed?: boolean) => boolean;
   firstPlan?: BoardPlan;
   onOpenAgents?: () => void;
   onOpenProjectSettings?: () => void;
@@ -235,7 +236,7 @@ function RemoteProjectBoard(props: RemoteTeamBoardProps) {
 }
 
 function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expectedMemberId: pinnedReader, projectName, onTeam, onOpenChat, talk, onOpenBrowser, onOpenHistory, onOpenWhiteboard, teamPresence, onRefused, onOpenAgents, onOpenProjectSettings,
-  focusCardId, focusToken, focusStart, prompts, onStarterPack, teamReviewFocus, initialCardId, restart, registerLeaveGuard, onOpenDesignProofs }: RemoteTeamBoardProps & {
+  focusCardId, focusToken, focusStart, onSourceCard, prompts, onStarterPack, teamReviewFocus, initialCardId, restart, registerLeaveGuard, onOpenDesignProofs }: RemoteTeamBoardProps & {
     initialCardId?: string; restart: (cardId?: string) => void;
   }) {
   const t = boardLabels(language), detailText = cardDetailLabels(language);
@@ -319,10 +320,11 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
   const boardPending = useRef(false);
   const [focusNotice, setFocusNotice] = useState('');
   const selectCard = useCallback((id: string | null) => {
+    onSourceCard?.(id);
     focusedCard.current = id ?? undefined;
     setSelectedId(id); setProposalFocusCardId(null); setReviewFocus(null); setChosenPart(undefined);
     setFocusNotice(''); setNotice('');
-  }, []);
+  }, [onSourceCard]);
 
   useEffect(() => {
     const target = teamReviewFocus?.cardId ?? focusCardId;
@@ -344,10 +346,11 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
   mayLeave.current = preview.mayLeave;
   const switchDetail = useCallback((target: string | null): void | false => {
     if (target !== selectedId && (hasDraft && !window.confirm(t('discard')) || !mayLeave.current())) return false;
+    if (!target && selectedId) onSourceCard?.(selectedId, true);
     selectCard(target);
     // The drawer can open a filtered card directly. Only a card outside the snapshot needs a focused read.
     if (target && !board?.cards.some((card) => card.id === target)) setReloadToken((value) => value + 1);
-  }, [hasDraft, selectedId, selectCard, board, language]);
+  }, [hasDraft, selectedId, selectCard, board, language, onSourceCard]);
   const closeDetails = useCallback(() => { switchDetail(null); }, [switchDetail]);
   /** Opens the changes of a card where they can be taken over or released, and its details where there are none. */
   const openResult = (cardId: string) => {
