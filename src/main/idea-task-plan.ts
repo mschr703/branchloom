@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { CARD_PRIORITIES } from '../shared/card-metadata';
+import { titleFromNote } from '../shared/ideas';
 import { TASK_BATCH_LIMIT, TASK_MESSAGE_LIMIT, TASK_SOURCE_LIMIT, TASK_RESULT_LIMIT, TASK_TEST_LIMIT,
   planDepths, taskRoles, type PlanDepth, type TaskRequest } from '../shared/idea-task-plan';
 import type { PlanningCard, PlanningProfile, PlanningScope } from '../shared/project-planning';
@@ -61,6 +62,8 @@ export function selectedTaskText(cards: PlanningCard[], ids: string[]) {
   });
   return planningRows(chosen).map(({ title, description, withheld }) => {
     if (withheld) throw Error('Review the selected ideas.');
+    // A one-field note already starts with its generated title. Preserve the full checked body.
+    if (description && title === titleFromNote(description)) return description;
     return [title, description].filter(Boolean).join('\n');
   }).join('\n\n');
 }

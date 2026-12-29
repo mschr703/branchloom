@@ -22,6 +22,13 @@
 .shared-idea-shelf, .shared-idea-chat { min-width: 0; overflow-wrap: anywhere; }
 .shared-idea-chat { max-width: 760px; }
 .shared-idea-chat > p { margin: 0 0 12px; color: var(--muted); }
+/* On a single column, keep the entry in reach above a long list of notes. */
+@container idea-room (width < 932px) {
+  .shared-idea-chat:has(.idea-plan-entry[data-start]) { order: -1; }
+}
+@container ideas (max-width: 820px) {
+  .ideas-side:not(.has-note):has(.idea-plan-entry[data-start]) { order: -1; }
+}
 @container idea-room (min-width: 932px) {
   .shared-idea-content { grid-template-columns: minmax(0, 1fr) clamp(340px, 34%, 420px); }
   .shared-idea-chat {

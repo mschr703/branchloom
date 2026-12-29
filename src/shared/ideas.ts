@@ -7,6 +7,12 @@ export type IdeaCategory = 'idea' | 'backlog' | 'roadmap';
 /** Matches the card description limit, so a collected source keeps its complete text on the way to the board. */
 export const IDEA_NOTES_LIMIT = 30_000;
 
+/** A note can be captured in one field while the existing titled idea format stays intact. */
+export function titleFromNote(body: string): string {
+  const firstLine = body.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? '';
+  return firstLine.replace(/\s+/g, ' ').slice(0, 100);
+}
+
 export interface IdeaPlacementBoardRow {
   id: string;
   title: string;

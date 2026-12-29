@@ -99,6 +99,7 @@ function TeamIdeas({ starterPlan, workspaceId, projectId, onOpenAgents, onOpenWh
   const planBlocked = busy || writing || !!proposal || !!message.trim();
   const planner = !access.archived && <>
     {access.plan && !access.limitation && <IdeaTaskPlan scope={{ projectId, team }} chosen={chosen} handoff={chat.handoff} starterPlan={starterPlan}
+      roomHasEntry={!chosen}
       disabled={planBlocked} onOpenCard={onOpenCard} onApplied={() => setPublished(crypto.randomUUID())} />}
     <ProjectPlanningButton scope={{ projectId, team, source: 'ideas' }} ideaPicker
     disabled={planBlocked} limitation={access.limitation} className="text-button" chosen={chosen}
