@@ -35,7 +35,7 @@ Die Seite darf nicht mehr als der Agent. Führt ein Klick ohne das Recht „Zu a
 - Gehört der Port inzwischen zur Vorschau einer anderen Karte, bleibt er gesperrt, auch beim Lesen.
 - War die Adresse die Vorschau dieser Karte, endet der Zugriff mit ihr, auch mitten im Lauf. Ein Neustart der Vorschau bekommt meist einen neuen Port, den du dann neu freigibst. Was später unter der alten Adresse antwortet, erreicht dieser Lauf nicht mehr.
 
-Jeder Lauf hat höchstens eine offene Seite mit einer neuen Sitzung im Arbeitsspeicher. Sie schließt mit dem Lauf und nach fünf Minuten ohne Schritt. Pro Lauf sind 60 Schritte möglich, einer nach dem anderen.
+Jeder Lauf hat höchstens eine offene Seite mit einer neuen Sitzung im Arbeitsspeicher. Sie schließt mit dem Lauf und nach fünf Minuten ohne Schritt. Auf dem Gerät können fünf solche Seiten gleichzeitig offen sein, also so viele, wie in einem Projekt höchstens Karten parallel laufen. Pro Lauf sind 60 Schritte möglich, einer nach dem anderen.
 
 An der Karte zeigt **Browserschritte des Agenten** im Reiter **Testen** unter der Vorschau, was der Agent im neuesten Lauf wirklich getan hat und was gesperrt war. Die Liste schreibt Branchloom selbst. Eingegebener Text steht nicht darin, nur seine Länge. Gespeichert werden die letzten 500 Schritte auf diesem Gerät.
 

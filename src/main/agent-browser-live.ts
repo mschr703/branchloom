@@ -1,12 +1,13 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { BrowserWindow, session } from 'electron';
 import type { AgentBrowserElement, AgentBrowserLivePage, AgentBrowserStep } from '../shared/agent-browser';
+import { MAX_PROJECT_CAPACITY } from '../shared/parallel-runs';
 import { diagnosticSource } from './browser-policy';
 import { ELEMENT_NAMES } from './page-element';
 import { pageMayAsk, pageMayGo, type LiveBrowser, type LiveRun } from './agent-browser-steps';
 
 const WORLD = 1021;
-const LOAD_TIMEOUT_MS = 15_000, ANSWER_TIMEOUT_MS = 5_000, IDLE_MS = 5 * 60_000, MAX_PAGES = 4;
+const LOAD_TIMEOUT_MS = 15_000, ANSWER_TIMEOUT_MS = 5_000, IDLE_MS = 5 * 60_000;
 
 /** Lists what a person could use right now and remembers it out of reach of the page. Fields that hold secrets are named, never read. */
 const look = (state: string): string => `(() => {${ELEMENT_NAMES}
@@ -140,6 +141,7 @@ class LivePage {
 }
 
 export class AgentBrowserLive implements LiveBrowser {
+  /** Every card that may run at once in a project can have its page. */
   private readonly pages = new Map<string, { page: LivePage; idle: NodeJS.Timeout }>();
 
   async run(run: LiveRun, step: AgentBrowserStep, allowed: () => boolean) {
@@ -148,7 +150,7 @@ export class AgentBrowserLive implements LiveBrowser {
     if (step.action === 'open' || entry && !entry.page.matches(run)) { this.close(run.sessionId); entry = undefined; }
     if (!entry) {
       if (step.action !== 'open') throw new Error('No page is open. Start with "open".');
-      if (this.pages.size >= MAX_PAGES) throw new Error('Too many agent pages are open right now. Try again later.');
+      if (this.pages.size >= MAX_PROJECT_CAPACITY) throw new Error('Too many agent pages are open right now. Try again later.');
       this.pages.set(run.sessionId, entry = { page: new LivePage(run), idle: setTimeout(() => undefined, 0) });
     }
     clearTimeout(entry.idle);
