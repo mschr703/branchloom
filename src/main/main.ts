@@ -4221,7 +4221,7 @@ function createWindow(): void {
           if (sourceApplied.localTitle !== 'Trello-Idee aktualisiert' || sourceApplied.sourceChange !== 'changed' || !(await window.studio.ideas(project.id)).some((item) => item.id === staged.created[0].id && item.title === sourceApplied.localTitle)) throw new Error('Selektive Trello-Quellenübernahme änderte die lokale Idee nicht korrekt.');
           const candidates = await window.studio.queueCandidates(project.id);
           const initialRunGate = await window.studio.cardRunGate(card.id);
-          if (initialRunGate.capacity !== 2 || initialRunGate.runningCount !== 0 || !initialRunGate.canStart) throw new Error('Parallele Startbedingungen fehlen im IPC.');
+          if (initialRunGate.capacity !== 4 || initialRunGate.runningCount !== 0 || !initialRunGate.canStart) throw new Error('Parallele Startbedingungen fehlen im IPC.');
           if (await window.studio.setProjectRunCapacity({ projectId: project.id, capacity: 3 }) !== 3
             || (await window.studio.cardRunGate(card.id)).capacity !== 3) throw new Error('Projektkapazität wurde nicht gespeichert.');
           const extraDependency = await window.studio.setCardRunDependencies({ cardId: card.id, prerequisiteCardIds: [ideaCard.id] });

@@ -10,7 +10,7 @@ import { applyWorkflowPlan, saveWorkflowPlan } from '../../src/main/workflow-pla
 import { WorkflowEngine } from '../../src/main/workflows';
 import { globalInboxItems } from '../../src/main/global-inbox';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
-import { reserveCardSession, setCardRunDependencies } from '../../src/main/parallel-runs';
+import { reserveCardSession, setCardRunDependencies, setProjectRunCapacity } from '../../src/main/parallel-runs';
 import { reviewedWorkflows } from '../../src/main/workflow-card-review';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { recordGitCaptureSettled, recordProcessExited } from '../../src/main/session-finalization';
@@ -361,6 +361,8 @@ describe('optional card worktree in workflow steps', () => {
     const flow = store.createWorkflow({ projectId: project.id, name: 'Parallel step', cardIds: [card.id, second.id], steps: [
       { id: 'execute', columnId: column.id, agentId: agent.id, requireApproval: false, useWorktree: true, parallel: true },
     ] });
+    // With more than two places Windows starts the second program a moment later.
+    setProjectRunCapacity(store, { projectId: project.id, capacity: 2 });
     let engine!: WorkflowEngine;
     const runner = new SessionRunner(store, () => undefined, (session, finalMessage) => engine.onSessionFinished(session, finalMessage));
     engine = new WorkflowEngine(store, runner);

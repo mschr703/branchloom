@@ -65,6 +65,7 @@ describe('per-card Git worktrees', () => {
     const { store, project, card } = fixture();
     const second = store.createCard({ projectId: project.id, columnId: card.columnId, title: 'Second card' });
     const third = store.createCard({ projectId: project.id, columnId: card.columnId, title: 'Third card' });
+    setProjectRunCapacity(store, { projectId: project.id, capacity: 2 });
     const agent = store.saveAgent({ name: 'Waiting fixture', kind: 'custom', command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], model: null, enabled: true });
     const runner = new SessionRunner(store, () => undefined, () => undefined);
     try {

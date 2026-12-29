@@ -92,7 +92,7 @@ describe('own limit for this device', () => {
     reserveCardSession(store, { cardId: a.card('First').id, agentId: agent.id });
     const next = b.card('Second');
     const gate = cardRunGate(store, next.id);
-    expect(gate).toMatchObject({ runningCount: 0, capacity: 2, canStart: false, waitsForSlot: true, device: { limit: 1, running: 1 } });
+    expect(gate).toMatchObject({ runningCount: 0, capacity: 4, canStart: false, waitsForSlot: true, device: { limit: 1, running: 1 } });
     expect(gate.blockers).toEqual(['Obergrenze dieses Geräts erreicht: 1 von 1 Plätzen belegt.']);
     expect(() => reserveCardSession(store, { cardId: next.id, agentId: agent.id })).toThrow('Obergrenze dieses Geräts');
     expect(store.latestSession(next.id)).toBeNull();
@@ -371,12 +371,16 @@ describe('overview of this device', () => {
     expect(view.waiting[0]!.since).toMatch(/^\d{4}-/);
     expect(view.projects.map(item => [item.projectName, item.running, item.capacity, item.effective])).toEqual([
       ['A', 1, 1, { value: 1, source: 'project' }],
-      ['B', 1, 2, { value: 2, source: 'device' }],
-      ['C', 0, 2, { value: 2, source: 'device' }],
-      ['D', 0, 2, { value: 2, source: 'device' }]]);
+      ['B', 1, 4, { value: 2, source: 'device' }],
+      ['C', 0, 4, { value: 2, source: 'device' }],
+      ['D', 0, 4, { value: 2, source: 'device' }]]);
+    const deciding = (limit: number) => {
+      setDeviceRunLimit(store.db, limit);
+      return deviceRunOverview(store).projects.map(item => item.effective.source);
+    };
     // All projects share the places of the device, so it decides when both numbers are equal.
-    setDeviceRunLimit(store.db, 3);
-    expect(deviceRunOverview(store).projects.map(item => item.effective.source)).toEqual(['project', 'project', 'project', 'project']);
+    expect(deciding(4)).toEqual(['project', 'device', 'device', 'device']);
+    expect(deciding(5)).toEqual(['project', 'project', 'project', 'project']);
   });
 
   it('names a serial step and an unfinished predecessor as their own reasons', () => {
