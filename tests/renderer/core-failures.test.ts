@@ -98,6 +98,7 @@ it('keeps actionable workflow input checks in all languages, also in a joined hi
     'Prüfe die offenen Änderungen. Sichere sie unter „Änderungen“ mit „Diese Karte vormerken“, bevor du bestätigst.',
     'Der gesicherte Stand lässt sich dem letzten Lauf nicht eindeutig zuordnen. Prüfe die Änderungen erneut.',
     'Öffne „Menü“. Prüfe den Worktree und übernimm seine Änderungen ins Projekt, bevor du fortfährst.',
+    'Prüfe die Zuordnung zum Worktree der Vorgängerkarte „Menü“ erneut.',
     'Der gesicherte Abschluss einer Vorgängerkarte fehlt im Projekt. Prüfe den übernommenen Stand.',
     'Aktualisiere die gewählte Basis der Folgekarte auf den gemeinsamen Projektstand.',
     'Karte „Menü“ wartet auf die aktuelle Wireframe-Freigabe.',

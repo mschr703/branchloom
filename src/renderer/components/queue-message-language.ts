@@ -42,6 +42,9 @@ export const queueMessages = {
   'Öffne „{0}“. Prüfe den Worktree und übernimm seine Änderungen ins Projekt, bevor du fortfährst.': [
     'Open “{0}”. Review its working copy and apply the changes to the project before continuing.', 'Ouvrez « {0} ». Vérifiez la copie de travail et intégrez ses modifications au projet avant de continuer.',
     '打开“{0}”。请检查其工作副本并将更改合入项目，再继续。', 'Откройте «{0}». Проверьте рабочую копию и примените её изменения к проекту, прежде чем продолжить.'],
+  'Prüfe die Zuordnung zum Worktree der Vorgängerkarte „{0}“ erneut.': [
+    'Check which working copy is linked to the preceding card “{0}”.', 'Vérifiez quelle copie de travail est associée à la carte précédente « {0} ».',
+    '请重新检查前置卡片“{0}”所关联的工作副本。', 'Проверьте, какая рабочая копия связана с предыдущей карточкой «{0}».'],
   'Der gesicherte Abschluss einer Vorgängerkarte fehlt im Projekt. Prüfe den übernommenen Stand.': [
     'The project is missing the saved result of an earlier card. Check the revision that was applied.', 'Le résultat enregistré d’une carte précédente manque dans le projet. Vérifiez la version intégrée.',
     '项目中缺少前置卡片保存的成果。请检查合入的版本。', 'В проекте нет сохранённого результата предыдущей карточки. Проверьте применённую версию.'],
