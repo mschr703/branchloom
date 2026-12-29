@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +10,7 @@ import { localCardReferences } from '../../src/main/card-reference';
 import type { ReferenceRequest } from '../../src/shared/card-reference';
 import { ProjectPlanningService } from '../../src/main/project-planning-service';
 import { taskSections } from '../../src/main/idea-task-sections';
+import { deferSection } from '../../src/shared/idea-task-ancestors';
 import { checkedTaskPlan, taskLayers, type TaskNode } from '../../src/shared/idea-task-plan';
 import { cardRunGate } from '../../src/main/parallel-runs';
 import { removeFolder } from '../../src/main/remove-folder';
@@ -20,7 +21,8 @@ import { StarterPack } from '../../src/main/starter-pack';
 import { StudioStore } from '../../src/main/store';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
-import { bootstrapHostedWorkspace, requireHostedAccount } from '../../src/main/team-hosted-accounts';
+import { bootstrapHostedWorkspace, claimHostedTeamInvite, requireHostedAccount } from '../../src/main/team-hosted-accounts';
+import { createTeamMemberInvite, setTeamProjectAccess } from '../../src/main/team-workspace';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { teamRunGate } from '../../src/main/team-run-gate';
@@ -44,10 +46,13 @@ function local() {
 }
 
 /** A real team server and client. `answer` can lose or change what comes back over the wire. */
-async function cloud(send = (url: string, init?: RequestInit) => fetch(url, init)) {
+async function cloud(send = (url: string, init?: RequestInit) => fetch(url, init), asAdmin = false) {
   const own = local(), root = mkdtempSync(join(tmpdir(), 'branchloom-starter-team-')), store = new StudioStore(join(root, 'team.sqlite'));
   const { workspaceId, projectId, credentialFile } = bootstrapHostedWorkspace(store, { dataDirectory: root, workspaceName: 'Synthetic', projectName: 'Shop', ownerName: 'Owner' });
-  const credential = readFileSync(credentialFile, 'utf8').trim(), { memberId } = requireHostedAccount(store.db, credential);
+  const owner = readFileSync(credentialFile, 'utf8').trim(), credential = asAdmin ? randomBytes(32).toString('base64url') : owner;
+  if (asAdmin) claimHostedTeamInvite(store.db, { credential, requestId: randomUUID(), displayName: 'Planner',
+    inviteSecret: createTeamMemberInvite(store.db, owner, workspaceId, 'admin', projectId).secret });
+  const { memberId } = requireHostedAccount(store.db, credential);
   const server = new TeamCoordinatorHttp(store, undefined, Date.now, undefined, null, true), coordinatorUrl = await server.start();
   onTestFinished(async () => { await server.close(); store.close(); removeFolder(root); });
   let answer = async (_path: string, response: Response) => response;
@@ -57,6 +62,7 @@ async function cloud(send = (url: string, init?: RequestInit) => fetch(url, init
   const scope = { projectId, team: { workspaceId, expectedMemberId: memberId } }, columnId = store.snapshot(projectId).columns[0]!.id;
   const board = () => store.snapshot(projectId).cards.sort((a, b) => a.position - b.position);
   return { own, store, remote, projectId, columnId, scope, board, titles: () => board().map(({ title }) => title), via(next: typeof answer) { answer = next; },
+    access: (value: 'read' | 'edit') => setTeamProjectAccess(store.db, owner, projectId, memberId, value),
     switchMember(next = memberId) { currentMember = next; },
     post: (path: string, body: object) => fetch(`${coordinatorUrl}/v1/projects/${projectId}/${path}`, {
       method: 'POST', headers: { Authorization: `Bearer ${credential}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -1169,6 +1175,125 @@ it.each([false, true])('restores one approved graph of 26 tasks and every cross-
     expect(team.store.db.prepare('SELECT 1 FROM team_member_runs WHERE project_id=?').get(projectId)).toBeUndefined();
   }
 }, 60_000);
+
+it('restores a team selection of 16 stops and separately approves 15 connections against the current stop IDs', async () => {
+  const f = await cloud(undefined, true), { own, scope, projectId, store, pack } = f;
+  const source = { ...scope, source: 'ideas', ideaIds: [] as string[] } as const;
+  const read = { ...scope, action: 'read' } as const;
+  const stops = Array.from({ length: 16 }, (_, i): TaskNode => ({
+    key: 'stop' + i, title: 'Station ' + (i + 1), result: 'Mark stop ' + (i + 1) + ' on the route',
+    test: 'The map lists platform ' + (i + 1), after: [], role: 'manual', priority: 'high', later: false,
+  }));
+  const legs = stops.slice(1).map((stop, i): TaskNode => ({
+    key: 'leg' + i, title: 'Connect stations ' + (i + 1) + ' and ' + (i + 2), result: 'Add a direct connection',
+    test: 'A train can go from ' + stops[i]!.title + ' to ' + stop.title, after: [stops[i]!.key, stop.key],
+    role: 'manual', priority: 'medium', later: true,
+  }));
+  const plan = checkedTaskPlan({ concept: 'Regional line', question: '', tasks: [...stops, ...legs] });
+  const layers = taskLayers(plan.tasks);
+  expect(layers.map(layer => layer.length)).toEqual([16, 15]);
+  const active = layers.flat().filter(task => !task.later);
+  const card = ({ key, title, result, test, after, priority }: TaskNode) => ({
+    key, title, priority, after, description: [result, 'Check · ' + test, 'Do it myself'].join('\n\n'),
+  });
+  expect(active).toEqual(stops);
+  const planning = new ProjectPlanningService(own.store, f.remote);
+  const preview = await planning.handle({ ...source, action: 'prepareTasks', checkPlan: plan });
+  expect(preview.canApply).toBe(true);
+  expect(preview.taskIdentity).toMatchObject({ bound: false, reserved: [] });
+  const section = { ...source, action: 'taskSection', selection: preview.taskSelection! } as const;
+  const saved = await planning.handle({ ...section, operation: 'save', confirmed: true, id: randomUUID(),
+    section: { plan, depth: 'full', text: 'Build a line with sixteen stations' } });
+  planning.dispose();
+  const planId = preview.taskIdentity!.transferId;
+  expect(saved.taskSections).toMatchObject([{ count: 31, transferId: planId, bound: false }]);
+  expect(saved.digest).toBe(preview.digest);
+  expect(f.board()).toHaveLength(0);
+  const first = await pack().submit({ ...f.create, columnId: preview.ideaColumns![0]!.id, cards: active.map(card),
+    plan: { id: planId, sourceIds: [], digest: preview.digest, confirmed: true } });
+  expect(first.failure).toBeUndefined();
+  const stopIds = f.board().map(row => row.id);
+  expect(first.cards).toEqual(stops.map(({ key, title }, i) => ({ key, title, cardId: stopIds[i] })));
+  expect(stopIds).toHaveLength(16);
+
+  own.reopen();
+  // Neither another session nor the original admin with only read access can continue.
+  f.switchMember(randomUUID());
+  await expect(pack().taskTransfer(read)).rejects.toThrow('Reload');
+  f.switchMember();
+  f.access('read');
+  await expect(pack().taskTransfer(read)).rejects.toThrow('Reload');
+  await expect(pack().taskTransfer({ ...scope, action: 'acknowledge', planId })).rejects.toThrow('Reload');
+  f.access('edit');
+  expect(await pack().taskTransfer(read)).toEqual({ state: 'complete', planId, cardIds: stopIds, deferredCount: 15 });
+  const restored = new ProjectPlanningService(own.store, f.remote);
+  onTestFinished(() => restored.dispose());
+  const current = await restored.handle({ ...source, action: 'prepareTasks' });
+  expect(current.taskSelection).toBe(section.selection);
+  expect(current.taskSections).toMatchObject([{ id: saved.taskSavedId, transferId: planId, bound: true, count: 31 }]);
+  const opened = await restored.handle({ ...section, operation: 'open', id: saved.taskSavedId! });
+  const stage = opened.taskSection!, receipt = opened.taskIdentity!;
+  expect(receipt.transferId).toBe(planId);
+  expect(receipt.applied).toEqual(stops.map(({ key, title }, i) => ({ key, cardId: stopIds[i], currentTitle: title, revision: 0 })));
+  const taken = taskLayers(stage.plan.tasks).flat().filter(task => !task.later);
+  const rest = deferSection(stage.plan, taken, receipt, stage.ancestors);
+  expect(rest.plan.tasks.map(task => task.key)).toEqual(legs.map(task => task.key));
+  expect(rest.plan.tasks.every(task => task.later && !task.after.length)).toBe(true);
+  expect(rest.ancestors).toHaveLength(30);
+  expect(rest.ancestors.every(item => item.cardId && item.revision === 0)).toBe(true);
+  expect(await pack().taskTransfer({ ...scope, action: 'acknowledge', planId })).toBeNull();
+
+  // An edit after reopening must surface in the review, even though the original title is still in the draft.
+  const currentTitle = 'Central junction', cardId = stopIds[7]!;
+  await f.remote.setCardTitle({ ...scope.team, projectId, cardId, expectedRevision: 0, mutationId: randomUUID(), title: currentTitle });
+  const checkPlan = checkedTaskPlan({ ...rest.plan, tasks: rest.plan.tasks.map(task => ({ ...task, later: false })) });
+  const checkAncestors = rest.ancestors.map(({ child, key, title, transferId, cardId }) => ({ child, key, title, transferId, cardId }));
+  const review = () => restored.handle({ ...source, action: 'prepareTasks', checkPlan, checkAncestors });
+  const changed = await review();
+  expect(changed.taskSection!.ancestors!.filter(item => item.cardId === cardId)).toEqual(
+    ['leg6', 'leg7'].map(child => ({ child, key: 'stop7', title: stops[7]!.title, transferId: planId, cardId, currentTitle, revision: 1 })));
+  const fresh = await review();
+  expect(fresh.canApply && fresh.canPlan).toBe(true);
+  expect(fresh.taskSection!.ancestors).toEqual(changed.taskSection!.ancestors);
+  expect(fresh.taskIdentity).toMatchObject({ bound: false, reserved: [] });
+  expect(fresh.taskIdentity!.transferId).not.toBe(planId);
+  expect(await pack().taskTransfer(read)).toBeNull();
+  expect(f.board().map(row => row.id)).toEqual(stopIds);
+
+  const next = { ...f.create, columnId: fresh.ideaColumns![0]!.id,
+    cards: checkPlan.tasks.map(task => ({ ...card(task), existing: fresh.taskSection!.ancestors!
+      .filter(item => item.child === task.key).map(item => ({ cardId: item.cardId!, revision: item.revision! })) })),
+    plan: { id: fresh.taskIdentity!.transferId, sourceIds: [] as string[], digest: fresh.digest, confirmed: true as const } };
+  await expect(pack().submit({ ...next, plan: { ...next.plan, confirmed: false as never } })).rejects.toThrow('Reload');
+  expect(f.board().map(row => row.id)).toEqual(stopIds);
+  const second = await pack().submit(next);
+  expect(second.failure).toBeUndefined();
+  const ids = f.board().map(row => row.id);
+  expect(ids.slice(0, 16)).toEqual(stopIds);
+  expect(ids).toHaveLength(31);
+  expect(new Set(ids).size).toBe(31);
+  expect(second.cards).toEqual(legs.map(({ key, title }, i) => ({ key, title, cardId: ids[16 + i] })));
+  expect(await pack().taskTransfer(read)).toEqual({ state: 'complete', planId: next.plan.id, cardIds: ids.slice(16) });
+  expect(await pack().submit(next)).toEqual(second);
+  expect(f.board().map(row => row.id)).toEqual(ids);
+  expect(store.card(cardId).title).toBe(currentTitle);
+  expect(store.db.prepare('SELECT DISTINCT actor_id FROM team_card_creations WHERE project_id=?').pluck().all(projectId))
+    .toEqual([scope.team.expectedMemberId]);
+  const byKey = new Map(stops.map(({ key }, i) => [key, stopIds[i]!]));
+  for (const [i, id] of ids.entries()) {
+    const gate = teamRunGate(store, projectId, id, true);
+    const expected = plan.tasks[i]!;
+    expect(store.card(id).description).toBe(card(expected).description);
+    const parents = expected.after.map(key => byKey.get(key)!).sort();
+    expect(gate.canStart).toBe(!parents.length);
+    expect(gate.dependencies.map(d => d.prerequisiteCardId).sort()).toEqual(parents);
+    expect(gate.dependencies.every(d => d.source === 'manual' && d.status === 'blocked')).toBe(true);
+  }
+  expect(own.store.snapshot(own.project.id).sessions).toEqual([]);
+  expect(store.snapshot(projectId).sessions).toEqual([]);
+  expect(store.db.prepare('SELECT 1 FROM team_member_runs WHERE project_id=?').get(projectId)).toBeUndefined();
+  expect(store.db.prepare('SELECT 1 FROM team_agent_launches WHERE project_id=?').get(projectId)).toBeUndefined();
+}, 90_000);
 
 it('reads only the current team receipt cards and rechecks access before showing a title', async () => {
   const f = await cloud(), service = new ProjectPlanningService(f.own.store, f.remote);
