@@ -15,12 +15,13 @@ export function claudeConversationSaved(id: string, env: NodeJS.ProcessEnv = pro
 
 /** What stays true for a card beyond one run. Everything else belongs to a single start. */
 const lasting: readonly StartPartId[] = ['area', 'criteria', 'next-step', 'goal', 'split', 'predecessors', 'change', 'findings', 'answers', 'decisions', 'references', 'blocks', 'rules', 'role', 'skills', 'design', 'style', 'wireframe',
-  'api-contract', 'components', 'whiteboard', 'corrections', 'tools'];
+  'api-contract', 'components', 'pictures', 'creations', 'whiteboard', 'corrections', 'tools'];
 /** Without a word the agent would go on with these. The others end by themselves, like a finding that is done. */
-const revocable: readonly StartPartId[] = ['area', 'description', 'criteria', 'next-step', 'goal', 'split', 'decisions', 'blocks', 'rules', 'role', 'skills', 'design', 'style', 'wireframe', 'api-contract', 'components'];
+const revocable: readonly StartPartId[] = ['area', 'description', 'criteria', 'next-step', 'goal', 'split', 'decisions', 'blocks', 'rules', 'role', 'skills', 'design', 'style', 'wireframe', 'api-contract', 'components', 'pictures', 'creations'];
 
 type Told = Partial<Record<StartPartId, string>>;
 const print = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 24);
+const partPrint = (part: StartPart) => part.revision ? print(JSON.stringify([part.text, part.revision])) : print(part.text);
 
 /** A continuation without a fresh task inherits only the rules of this card's own thread.
  * A later message may have sent just a delta. In that case told_json carries the effective text stamps. */
@@ -87,7 +88,7 @@ export function conversationFileParts(store: StudioStore, cardId: string, agentI
 /** Fingerprints of what an agent was told with this start. Never the text, it can hold private words of the card. */
 export function recordTold(store: StudioStore, sessionId: string, cardId: string, drafts: readonly StartPart[],
   readable: readonly StartPartInfo[], left: readonly StartPartLeft[]): void {
-  const told = Object.fromEntries(lastingParts(store, cardId, drafts).map(part => [part.id, print(part.text)]));
+  const told = Object.fromEntries(lastingParts(store, cardId, drafts).map(part => [part.id, partPrint(part)]));
   store.db.prepare('UPDATE session_start_packages SET told_json = ? WHERE session_id = ?')
     .run(JSON.stringify({ ...told, fileReads: recordedReads(readable, left) }), sessionId);
 }
@@ -102,7 +103,7 @@ export function conversationMessage(store: StudioStore, input: { cardId: string;
     .pluck().get(input.conversation, input.cardId) as string | undefined;
   if (!saved) return null;
   const told = JSON.parse(saved) as Told, now = lastingParts(store, input.cardId, input.drafts);
-  const changed = now.filter(part => told[part.id] !== print(part.text));
+  const changed = now.filter(part => told[part.id] !== partPrint(part));
   const gone = revocable.filter(id => told[id] && !now.some(part => part.id === id));
   const reports: string[] = [];
   const start = composeStart([...changed, { id: 'own-task', text: `New message from the user on this card:\n${input.message}`, check: [{ field: 'Agentenauftrag', text: input.message }] }], [], undefined, reports);

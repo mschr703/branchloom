@@ -36,6 +36,8 @@ import { quotedLength } from './windows-command-line';
 import { localProject } from './worktree-basis';
 
 export interface StartPart {
+  /** Local content identity of an attachment, never text or another directory grant. */
+  revision?: string;
   /** Internal IDs of report sources, excluded from receipts and prompt text. */
   reports?: string[];
   decisions?: { id: string; what: string; why: string }[];

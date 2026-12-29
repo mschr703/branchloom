@@ -1,15 +1,19 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import * as launchers from '../../src/main/agent-launcher';
-import { saveOwnSkills, saveSkillText } from '../../src/main/agent-skills';
+import { rulePath, saveOwnSkills, saveSkillText } from '../../src/main/agent-skills';
 import { cardCriteria, createCardCriterion, deleteCardCriterion } from '../../src/main/card-acceptance';
 import { cardConversation, sendCardMessage, sendWaitingMessage, takeBackCardMessage } from '../../src/main/card-conversation';
+import { cardPictures, givePictures, removeCardPicture } from '../../src/main/card-feedback';
 import { setClaudeCommands } from '../../src/main/claude-commands';
 import { SessionRunner } from '../../src/main/cli';
+import { changeCreations } from '../../src/main/creations';
 import { keepDecision } from '../../src/main/decisions';
 import { reviewTask } from '../../src/main/design-review-material';
+import { feedbackFolder } from '../../src/main/feedback-rounds';
 import * as worktrees from '../../src/main/git-worktree';
 import { setDeviceRunLimit } from '../../src/main/device-runs';
 import { reserveCardSession } from '../../src/main/parallel-runs';
@@ -96,7 +100,7 @@ function board(agentChange: Partial<AgentPreset> = {}) {
     get store() { return store; }, get runner() { return runner; },
     starts: () => readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line) as { args: string[]; prompt: string; resumed: string | null; cwd: string }),
     /** The button on the card. */
-    start: async (more: { prompt?: string; model?: string; effort?: ColumnEffort; leaveOut?: 'skills'[] } = {}) =>
+    start: async (more: { prompt?: string; model?: string; effort?: ColumnEffort; leaveOut?: ('skills' | 'pictures')[] } = {}) =>
       ended(runner.start({ cardId: card.id, agentId: agent.id, mode: 'one-shot', useWorktree: true, directCardStart: true, ...more }).id),
     write: async (text: string) => ended(sendCardMessage(store, runner, input(view(), text)).sessionId!),
     restart: () => {
@@ -285,6 +289,84 @@ describe('writing on a card after Claude Code has worked on it', () => {
     expect(f.starts()[7]!.prompt).toContain('No longer part of the task: skills.');
     expect(f.starts().slice(6).every(turn => turn.args.every(a => !a.startsWith('--add-dir=')))).toBe(true);
   });
+
+  it('sends an added card picture on the next message only, including after a silent resume', async () => {
+    const f = board(), first = await f.start(), scope = { cardId: f.card.id };
+    const path = join(f.root, 'note.png'), said = 'The date is missing under this bed';
+    writeFileSync(path, 'synthetic picture');
+    givePictures(f.store, scope, [{ path, said, marked: true, takenAt: new Date().toISOString() }]);
+    const folder = join(feedbackFolder(f.store.worktreeBase), 'cards', scope.cardId);
+    const file = join(folder, readdirSync(folder)[0]!);
+    await f.ended(f.runner.start({ ...scope, agentId: f.agent.id, useWorktree: true, mode: 'one-shot',
+      conversation: { id: first.codexThreadId! } }).id);
+    const sent = await f.write('Review the date');
+    f.restart();
+    const next = await f.write('Keep the size');
+    removeCardPicture(f.store, scope, cardPictures(f.store, scope)[0]!.id);
+    await f.write('Finish it');
+    const starts = f.starts();
+    expect(starts).toHaveLength(5);
+    expect(starts.slice(1).every(turn => turn.resumed === first.codexThreadId)).toBe(true);
+    expect(starts.map(turn => turn.args.filter(arg => arg.startsWith('--add-dir='))))
+      .toEqual([[], [], ['--add-dir=' + folder], [], []]);
+    expect(starts[2]!.args).toContain('--disallowedTools=Edit(' + rulePath(folder) + '/**)');
+    for (const text of [file, said]) expect(starts.map(turn => turn.prompt.includes(text)))
+      .toEqual([false, false, true, false, false]);
+    expect(starts[4]!.prompt).toMatch(/No longer part of the task: [^\n]*pictures/);
+    const receipt = (sessionId: string) => sessionRunEvidence(f.store, { projectId: f.project.id, sessionId }).startPackage!;
+    expect(receipt(sent.id).parts).toContainEqual(expect.objectContaining({ id: 'pictures', count: 1 }));
+    expect(receipt(next.id).parts.some(part => part.id === 'pictures')).toBe(false);
+  }, 30_000);
+
+  it('delivers changed material even at the same path, without carrying its folder into other turns', async () => {
+    const f = board(), first = await f.start(), cardId = f.card.id, projectId = f.project.id;
+    function attach(fill: string) {
+      const creationId = randomUUID();
+      changeCreations(f.store, projectId, { action: 'keepCreation', creationId, kind: 'icon', name: 'Harvest',
+        svg: '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="' + fill + '"/></svg>' });
+      changeCreations(f.store, projectId, { action: 'hangCreation', creationId, cardId, on: true });
+      return creationId;
+    }
+    const original = attach('#e8b04a');
+    const sent = await f.write('Use that icon');
+    const folder = join(dirname(f.store.worktreeBase), 'creations', 'cards', cardId), file = join(folder, 'harvest.svg');
+    const before = readFileSync(file, 'utf8');
+    await f.write('Leave its position alone');
+    changeCreations(f.store, projectId, { action: 'removeCreation', creationId: original });
+    const replacement = attach('#006644');
+    const changed = await f.write('Use the replacement');
+    expect(readFileSync(file, 'utf8')).not.toBe(before);
+    changeCreations(f.store, projectId, { action: 'removeCreation', creationId: replacement });
+    await f.write('No icon now');
+    const starts = f.starts();
+    expect(starts).toHaveLength(5);
+    expect(starts.slice(1).every(turn => turn.resumed === first.codexThreadId)).toBe(true);
+    expect(starts.map(turn => turn.args.filter(arg => arg.startsWith('--add-dir='))))
+      .toEqual([[], ['--add-dir=' + folder], [], ['--add-dir=' + folder], []]);
+    expect(starts.map(turn => turn.prompt.includes(file))).toEqual([false, true, false, true, false]);
+    expect(starts[4]!.prompt).toMatch(/No longer part of the task: [^\n]*creations/);
+    for (const [index, sessionId] of [[1, sent.id], [3, changed.id]] as const) {
+      expect(starts[index]!.args).toContain('--disallowedTools=Edit(' + rulePath(folder) + '/**)');
+      expect(sessionRunEvidence(f.store, { projectId, sessionId }).startPackage!.parts)
+        .toContainEqual(expect.objectContaining({ id: 'creations', count: 1 }));
+    }
+  }, 30_000);
+
+  it('never restores an explicitly omitted picture from the unchanged card on a later message', async () => {
+    const f = board(), path = join(f.root, 'excluded.png'), said = 'Private view of the shed';
+    writeFileSync(path, 'synthetic picture');
+    givePictures(f.store, { cardId: f.card.id }, [{ path, said, marked: false, takenAt: new Date().toISOString() }]);
+    const first = await f.start({ leaveOut: ['pictures'] });
+    expect(sessionRunEvidence(f.store, { projectId: f.project.id, sessionId: first.id }).startPackage!.left)
+      .toContainEqual({ id: 'pictures', reason: 'chosen' });
+    f.restart();
+    await f.write('Continue with the text');
+    expect(f.starts()).toHaveLength(2);
+    for (const turn of f.starts()) {
+      expect(turn.args.some(arg => arg.startsWith('--add-dir='))).toBe(false);
+      expect(turn.prompt).not.toContain(said);
+    }
+  }, 15_000);
 
   it('starts every run with the rights that hold then, and says so when they are others', async () => {
     const f = board();
