@@ -1,4 +1,4 @@
-import { mkdirSync, symlinkSync, unlinkSync } from 'node:fs';
+import { mkdirSync, renameSync, symlinkSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_SURFACE } from '../../src/shared/design-surface';
@@ -23,6 +23,15 @@ describe('the state of the changed design files', () => {
     expect(await state()).toBe(before);
     put(card.folder(), 'server.ts', lines(3));
     expect(await state()).toBe(before);
+  });
+
+  it('stays the same when a moved design file is only committed', async () => {
+    await card.run(cwd => renameSync(join(cwd, 'page.css'), join(cwd, 'shop.css')));
+    const before = await state();
+    commit(card.folder());
+    expect(await state()).toBe(before);
+    renameSync(join(card.folder(), 'shop.css'), join(card.folder(), 'start.css'));
+    expect(await state()).not.toBe(before);
   });
 
   it('changes with the text, a picture, a new file and a deleted one', async () => {
