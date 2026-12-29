@@ -3,6 +3,7 @@ import { RoleLibraryPanel } from './RoleLibraryPanel';
 import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { useEscape } from '../use-escape';
+import { cardDetailLabels } from './card-detail-language';
 import { agentLabels } from './agent-language';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Check, FileCode2, Pencil, Plus, Radar, RefreshCw, RotateCcw, Settings2, Terminal, Trash2, X } from 'lucide-react';
@@ -25,7 +26,7 @@ import { runRightsLine, runRightsText } from './agent-run-rights-language';
 import { TeamManagerDialog, TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
 import type { Mutate } from './shared';
 
-interface Props { libraryTarget?: LibraryTarget; snapshot: ProjectSnapshot; mutate: Mutate; onOpenBrowserSettings?: () => void; onOpenConversation?: OpenConversation }
+interface Props { fromWorkflow?: { agentId?: string; back: () => void }; libraryTarget?: LibraryTarget; snapshot: ProjectSnapshot; mutate: Mutate; onOpenBrowserSettings?: () => void; onOpenConversation?: OpenConversation }
 export function AgentCapabilityRows({ agent, evidence }: { agent: AgentPreset; evidence: AgentCapabilityEvidence[] }) {
   const language = useUiLanguage();
   const t = agentLabels(language);
@@ -79,12 +80,17 @@ export function AgentView(props: Props) {
   return <LocalAgentView key={props.snapshot.project.id} {...props} />;
 }
 
-function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings, onOpenConversation }: Props) {
+function LocalAgentView({ libraryTarget, fromWorkflow, snapshot, mutate, onOpenBrowserSettings, onOpenConversation }: Props) {
   const language = useUiLanguage();
   const t = agentLabels(language);
   const board = boardLabels(language);
   const agents = useMemo(() => keptAgents(snapshot.agents), [snapshot.agents]);
   const removed = snapshot.agents.filter(agent => agent.removed);
+  const target = agents.find(agent => agent.id === fromWorkflow?.agentId);
+  const returnButton = useRef<HTMLButtonElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const back = fromWorkflow && <button type="button" className="text-button return-to-workflow"
+    ref={returnButton} onClick={fromWorkflow.back}>{cardDetailLabels(language)('backToWorkflow')}</button>;
   const [uses, setUses] = useState<AgentUse[]>([]);
   const [justRemoved, setJustRemoved] = useState('');
   const removedList = useRef<HTMLDetailsElement>(null);
@@ -102,6 +108,31 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
   const [selectedAgentId, setSelectedAgentId] = useState(agents[0]?.id ?? '');
   const [draft, setDraft] = useState<Draft | null>(null);
   useEscape(draft !== null, () => setDraft(null));
+  const arriving = !!fromWorkflow;
+  const afterEdit = useRef<'edit' | 'back' | null>(null);
+  useEffect(() => {
+    if (!arriving) return;
+    const button = editButton.current ?? returnButton.current;
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView?.({ block: 'start' });
+  }, [arriving, target?.id]);
+  useEffect(() => {
+    if (draft) {
+      if (target && draft.id === target.id) afterEdit.current = 'edit';
+      return;
+    }
+    if (!afterEdit.current) return;
+    const button = afterEdit.current === 'back' ? returnButton.current : editButton.current;
+    afterEdit.current = null;
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView?.({ block: 'nearest' });
+  }, [draft, target?.id]);
+  useEffect(() => {
+    // Program details can make earlier rows taller after the first paint.
+    const button = document.activeElement;
+    if (button && (button === editButton.current || button === returnButton.current))
+      button.scrollIntoView?.({ block: button === editButton.current ? 'start' : 'nearest' });
+  }, [detections]);
   const [metadataEnabled, setMetadataEnabled] = useState<boolean | null>(null);
   const [metadataAvailable, setMetadataAvailable] = useState<boolean | null>(null);
   const [metadataAudit, setMetadataAudit] = useState<AgentCardMetadataAudit[]>([]);
@@ -167,7 +198,11 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
     event.preventDefault();
     if (!draft) return;
     const saved = await mutate(() => window.studio.saveAgent(agentProfileInput(draft)));
-    if (saved) { setDraft(null); void detect(); }
+    if (saved) {
+      if (target && draft.id === target.id) afterEdit.current = 'back';
+      setDraft(null);
+      void detect();
+    }
   }
 
   async function remove(id: string, name: string) {
@@ -192,6 +227,7 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
     <RoleLibraryPanel reveal={libraryTarget?.panel === 'roles' ? libraryTarget : undefined} key={snapshot.project.id} projectId={snapshot.project.id} reload={profileRevision} />
     <ReviewSkills reveal={libraryTarget?.panel === 'skills' ? libraryTarget : undefined} projectId={snapshot.project.id} onDesignChange={() => setProfileRevision(value => value + 1)} />
     <section className="agent-project-profiles" aria-label={t('profiles')}>
+      {!target && back}
       <div className="agent-profiles-head"><h3>{t('saved')}</h3>
         <button className="text-button" type="button" aria-label={t('detect')}
           disabled={detecting} onClick={() => void detect(true)}>
@@ -205,10 +241,11 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
         const rights = profileRights(agent);
         return <li key={agent.id}>
           <div className="agent-profile-description">
-            <button type="button" className="preset-item" onClick={() => edit(agent)}
+            <button type="button" className="preset-item" ref={target === agent ? editButton : undefined} onClick={() => edit(agent)}
               aria-label={t('editProfile', agent.name)}>
               <AgentIdentity agent={agent} /><Pencil size={14} aria-hidden="true" />
             </button>
+            {target === agent && back}
             <p>{agentKindName(agent.kind, language)} · {agentRoleName(agent.role, language)}{agent.model && ` · ${agent.model}`}</p>
             <p className="agent-profile-rights" title={runRightsText(language, rights)}>{runRightsLine(language, rights)}</p>
             <span className="agent-profile-state" title={check?.available && agent.enabled ? check.version ?? undefined : agentProfileSummary(agent, check, language)}>
