@@ -31,10 +31,10 @@ describe('a queue that keeps several cards running', () => {
     expect(f.now()).toMatchObject({ state: 'running', activeWorkflowId: null, activeWorkflowIds: [], completedCount: 10, pauseReason: null });
   }, TIME);
 
-  it('takes two cards at a time when nobody has set a number', () => {
-    const f = board({ cards: 3 });
+  it('takes four cards at a time when nobody has set a number', () => {
+    const f = board({ cards: 5 });
     f.start();
-    expect(f.running()).toEqual(names(1, 2));
+    expect(f.running()).toEqual(names(1, 2, 3, 4));
   }, TIME);
 
   it('works on one card at a time and in the project folder when the project is set to one', async () => {

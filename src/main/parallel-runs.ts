@@ -21,7 +21,7 @@ import { producerWorkflows, workflowPrerequisites } from './team-workflow-progre
 import { handFinish, installCardReleases } from './card-releases';
 import { sparseProject } from './worktree-extras';
 
-const DEFAULT_CAPACITY = 2;
+const DEFAULT_CAPACITY = 4;
 
 export function installParallelRuns(db: Database.Database): void {
   const cardColumns = db.pragma('table_info(cards)') as Array<{ name: string }>;
