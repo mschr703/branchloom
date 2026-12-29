@@ -19,6 +19,7 @@ import { BoardReviews, ReviewFilter, ReviewMarks, ReviewRail, ReviewToggle, useR
 import { useBoardReviewData } from './useBoardReviewData';
 import { useBoardCardDrag } from '../use-board-card-drag';
 import { boardLabels, boardCount } from '../board-language';
+import { finishedCardRun } from '../finished-card-run';
 import { BoardGlide } from './BoardGlide';
 import { BoardViewGlide } from './BoardViewGlide';
 import { ColumnCards } from './ColumnCards';
@@ -912,8 +913,8 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
   const manager = snapshot.managerCards?.[card.id], watchText = managerWatchText.useText(), points = snapshot.criteriaCounts?.[card.id], proof = snapshot.proofCounts?.[card.id], asks = snapshot.cardQuestions?.[card.id], cardWords = useCardText(), proofWords = pointProofText.useText();
   const hasRunLine = reference ? active || sessions.length > 0 : sessions.length > 0 ||
     Boolean(assignedAgent || reportedRun || snapshot.phaseWaits?.[card.id] || manager?.held) || cardAgent?.problem === 'unreleased';
-  // Nobody else has its turn on this card, so the finished work waits for a person.
-  const finished = latestSession?.state === 'exited' && (!assignedAgent || assignedAgent.id === latestSession.agentId);
+  const finished = !assignedAgent || assignedAgent.id === latestSession?.agentId
+    ? finishedCardRun(snapshot, card, latestSession, column.name) : undefined;
   const destination = destinations.find((item) => item.id === destinationId);
   const onEntry = destination ? agentOfCard(snapshot, card, destination.id) : null;
   const starts = Boolean(destination?.autoStart && destination.agentId) && !reference;
@@ -993,7 +994,8 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
           : manager?.held ? watchText('wartet auf deinen Start')
           : latestSession?.state === 'failed' || latestSession?.state === 'stopped'
             ? <>{latestAgent ? <AgentIdentity agent={latestAgent} /> : t('agent')} · {latestSession.state === 'failed' ? t('failed') : t('stopped')}</>
-            : finished && !card.completedAt ? <span className="task-card-finished"><CircleCheck size={13} aria-hidden="true" />{t('finishedWaits')}</span>
+            : finished === 'finishedWaits' ? <span className="task-card-finished"><CircleCheck size={13} aria-hidden="true" />{t(finished)}</span>
+            : finished ? t(finished)
             : cardAgent?.problem === 'unreleased' ? `${agentKindName(cardAgent.kind!, language)} · ${cardAgentCopy(language)('unreleasedShort')}`
             : assignedAgent ? <><AgentIdentity agent={assignedAgent} /> {cardAgent?.source === 'card' ? '· ' + cardAgentCopy(language)(cardAgent.problem ? 'unavailable' : 'fixedShort') : column.autoStart ? '· ' + t('onMove') : '· ' + t('ready')}</>
               : t('runDone')}</span></span>

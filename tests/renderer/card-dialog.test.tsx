@@ -187,7 +187,7 @@ describe('card dialog accessibility', () => {
   });
 
   it('does not present a finished agent process as a finished card', () => {
-    const withRun: ProjectSnapshot = { ...snapshot, sessions: [{
+    const withRun: ProjectSnapshot = { ...snapshot, finishedRuns: { [card.id]: { sessionId: 'run', at: stamp } }, sessions: [{
       id: 'run', projectId: card.projectId, cardId: card.id, agentId: 'unknown', state: 'exited',
       startedAt: stamp, endedAt: stamp, exitCode: 0, output: '',
     }] };

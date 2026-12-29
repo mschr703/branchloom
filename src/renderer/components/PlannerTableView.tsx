@@ -8,6 +8,7 @@ import { ReferenceMark } from './CardReference';
 import { CardWaitsLine } from './CardWaits';
 import { LocalCardMenu, type LocalCardCommands } from './LocalCardMenu';
 import { boardLabels, boardCount } from '../board-language';
+import { finishedCardRun } from '../finished-card-run';
 import { heldRunLabel } from './UsageLimit';
 import { TeamQuestionHint } from './TeamQuestionHint';
 import { Fragment, useState } from 'react';
@@ -56,14 +57,14 @@ function responsibility(card: Card, members: TeamProjectMember[] | null, languag
   return { name: member.displayName, initials: member.displayName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toLocaleUpperCase()).join('') };
 }
 
-function nextStep(card: Card, session: Session | null, language: LanguagePreference): { label: string; tone: string } {
+function nextStep(card: Card, session: Session | null, language: LanguagePreference, finished: ReturnType<typeof finishedCardRun>): { label: string; tone: string } {
   const t = boardLabels(language);
   if (card.archivedAt) return { label: t('archived'), tone: 'muted' };
-  if (card.completedAt) return { label: t('completed'), tone: 'complete' };
+  if (card.completedAt && !finished) return { label: t('completed'), tone: 'complete' };
   if (card.nextStep?.trim()) return { label: card.nextStep.trim(), tone: 'planned' };
   if (session?.state === 'running') return { label: heldRunLabel(language, session) ?? t('agentRunning'), tone: 'running' };
   if (session?.state === 'failed') return { label: t('failed'), tone: 'failed' };
-  if (session?.state === 'exited') return { label: t('finishedWaits'), tone: 'finished' };
+  if (finished) return { label: t(finished), tone: finished === 'finishedWaits' ? 'finished' : finished === 'runEnded' ? 'muted' : 'complete' };
   return { label: t('notSet'), tone: 'muted' };
 }
 
@@ -142,7 +143,8 @@ export function PlannerTableView({ commands, reportedRuns, coordinationByCard, c
           <tbody>{group.cards.map((card) => {
             const person = responsibility(card, projectMembers, language);
             const session = latestCardSession(sessions, card.id);
-            const next = nextStep(card, session, language);
+            const column = columns.find(item => item.id === card.columnId);
+            const next = nextStep(card, session, language, finishedCardRun(commands?.snapshot, card, session, column?.name));
             const report = reportedRuns?.get(card.id);
             const runStatus = card.nextStep?.trim() && !card.archivedAt && !card.completedAt ? observedRunStatus(session, language) : null;
             const date = dueDate(card.plannedDueDate, language);

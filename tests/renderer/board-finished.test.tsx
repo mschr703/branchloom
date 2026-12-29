@@ -16,7 +16,7 @@ const run = (change: Partial<Session> = {}) => ({ id: 'run', projectId: 'p', car
 const board = (change: { card?: Partial<Card>; sessions?: Session[]; agentId?: string } = {}) => ({
   project: { id: 'p', name: 'Sample', path: '/sample', createdAt: at(0) },
   columns: [{ id: 'todo', projectId: 'p', name: 'To Do', position: 0, autoStart: false, agentId: change.agentId ?? null, model: null, effort: null }],
-  cards: [{ ...card, ...change.card }], agents, sessions: change.sessions ?? [run()], workflows: [], notes: [],
+  cards: [{ ...card, ...change.card }], finishedRuns: { card: { sessionId: 'run', at: at(2) } }, agents, sessions: change.sessions ?? [run()], workflows: [], notes: [],
   queue: { projectId: 'p', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null },
 }) as unknown as ProjectSnapshot;
 const mutate = async <T,>(action: () => Promise<T>) => action();
@@ -110,12 +110,74 @@ it('leaves a finished card alone', async () => {
   expect(state()).toBeUndefined();
 });
 
+const tableStep = (snapshot: ProjectSnapshot) => {
+  const page = document.createElement('div');
+  const noop = () => {};
+  const commands = { snapshot, language: 'de' as const, mutate, activity: null, bulk: false, onOpenSession: noop,
+    onAnnounce: noop, onNotice: noop, onTeamChange: noop };
+  page.innerHTML = renderToStaticMarkup(<PlannerTableView cards={snapshot.cards} columns={snapshot.columns}
+    commands={commands} sessions={snapshot.sessions} projectMembers={null} groupBy="stage" language="de" onOpenCard={noop} />);
+  return page.querySelector('.planner-table-next')!.textContent;
+};
+
+const accepted = (cardChange: Partial<Card> = {}, runChange: Partial<Session> = {}) => {
+  const view = board({ card: cardChange, sessions: [run(runChange)] });
+  delete view.finishedRuns;
+  view.columns[0].name = 'Done';
+  view.workflows = [{ id: 'five', name: 'Menu', projectId: 'p', state: 'done', cardIds: ['other'], currentStep: 1,
+    steps: [], createdAt: at(1), updatedAt: at(3), stepCards: [
+      { cardId: 'card', sessionId: 'run', state: 'complete', adoptedAt: at(3) },
+      { cardId: 'other', sessionId: 'second', state: 'complete' },
+    ] }];
+  return view;
+};
+
+it('shows the verified adoption of this run in Kanban and the table, keeping a handwritten next step', () => {
+  const view = accepted();
+  expect(line(view).textContent).toBe('Ins Projekt übernommen');
+  expect(tableStep(view)).toBe('Ins Projekt übernommen');
+  expect(tableStep(accepted({ nextStep: 'Show it to Kim' }))).toBe('Show it to Kim');
+});
+
+it.each(['Done', 'Erledigt', 'Terminé', '已完成', 'Готово'])('does not infer an adoption or an open decision from column %s', name => {
+  const view = accepted();
+  view.columns[0].name = name;
+  view.workflows = [];
+  expect(line(view).textContent).toBe('Fertig');
+  expect(tableStep(view)).toBe('Fertig');
+});
+
+it('does not call an ended run an open decision or a finished card without evidence', () => {
+  const view = board();
+  delete view.finishedRuns;
+  expect(line(view).textContent).toBe('Lauf beendet');
+  expect(tableStep(view)).toBe('Lauf beendet');
+});
+
+it('checks current card, result, project, date, and scope before showing an adoption', () => {
+  const otherProject = accepted(), team = accepted(), otherCard = accepted();
+  otherProject.workflows[0].projectId = 'different';
+  team.team = { workspaceId: 'team', revisions: {} };
+  otherCard.workflows[0].stepCards![0].cardId = 'deleted';
+  for (const view of [otherProject, team, otherCard, accepted({ updatedAt: at(4) }), accepted({}, { exitCode: 1 }),
+    accepted({}, { id: 'newer' }), accepted({}, { endedAt: at(4) })]) {
+    expect(line(view).textContent).toBe('Fertig');
+    expect(tableStep(view)).toBe('Fertig');
+  }
+});
+
+it('keeps a genuine later decision visible even in Done with an earlier completion', () => {
+  const view = accepted({ completedAt: at(4) }, { id: 'later', startedAt: at(5), endedAt: at(6) });
+  view.finishedRuns = { card: { sessionId: 'later', at: at(6) } };
+  expect(line(view).textContent).toBe('Fertig, wartet auf dich');
+  expect(tableStep(view)).toBe('Fertig, wartet auf dich');
+  view.finishedRuns.card.sessionId = 'run';
+  expect(line(view).textContent).not.toContain('wartet auf dich');
+  expect(tableStep(view)).not.toContain('wartet auf dich');
+});
+
 it('says the same in the table, unless a person has planned the next step', () => {
-  const step = (change: Partial<Card> = {}) => {
-    const page = document.createElement('div');
-    page.innerHTML = renderToStaticMarkup(<PlannerTableView cards={[{ ...card, ...change }]} columns={board().columns} sessions={[run()]} projectMembers={null} groupBy="stage" language="de" onOpenCard={() => {}} />);
-    return page.querySelector('.planner-table-next')!.textContent;
-  };
+  const step = (change: Partial<Card> = {}) => tableStep(board({ card: change }));
   expect(step()).toBe('Fertig, wartet auf dich');
   expect(step({ nextStep: 'Show it to Kim' })).toBe('Show it to Kim');
   expect(step({ completedAt: at(5) })).toBe('Erledigt');
