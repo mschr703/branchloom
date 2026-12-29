@@ -47,6 +47,8 @@ export type Suggestion = Drawing | Painting | Built;
 /** What an agent can make from a few words. */
 export type MadeKind = Exclude<CreationKind, 'sound'>;
 export const madeKind = ({ svg, model, map }: Suggestion): MadeKind => svg !== undefined ? 'icon' : model === undefined ? 'picture' : map === true ? 'map' : 'model';
+/** With a basis the words say what should be different about it. */
+export interface CreationQuestion { kind: MadeKind; words: string; basis?: string }
 /** One answer of the agent. It stays on the device of the person who asked. */
 export interface CreationRound {
   id: string;
@@ -135,6 +137,7 @@ export const isFolderChange = (call: { action: string }): call is FolderChange =
 export const FOLDER_CHANGED = 'Die Sammlung hat sich geändert. Prüfe den Ordner noch einmal.';
 export const CREATION_DENIED = 'Dafür fehlt dir das Recht in diesem Projekt.';
 export const VERSION_CHANGED = 'Der Entwurf hat sich geändert. Öffne die aktuelle Fassung.';
+export const VERSION_SAME = 'Diese Datei ist schon die neueste Fassung.';
 export const VERSION_UNSUPPORTED = 'Für Fassungen muss der Teamserver aktualisiert werden.';
 export const FOLDER_TAKEN = 'Diesen Ordnernamen gibt es hier schon.';
 export const FOLDER_FULL = 'Hier kannst du keinen weiteren Ordner anlegen.';
@@ -158,6 +161,8 @@ export interface CreationsView {
   rounds: CreationRound[];
   asking?: { kind: MadeKind; wish: string; change?: string; finer?: true };
   failure?: string;
+  /** What somebody asked for and got no answer to, so that nobody has to write it again. */
+  unanswered?: CreationQuestion;
 }
 type Kept<A extends 'keepCreation' | 'keepCreationInFolder' | 'keepCreationVersion' = 'keepCreation'> = { action: A; creationId: string; name: string; folderId?: string; versionOf?: string; /** The version that somebody gave back and that this one replaces, on its cards as well. */ instead?: string }
   & ({ kind: 'icon'; svg: string } | { kind: FileKind; file: CreationFile } | { kind: 'model' | 'map'; model: string } | { kind: 'sound'; roblox: string });
@@ -241,8 +246,8 @@ export type MountResult = MountPlan | { status: 'unavailable' | 'changed' | 'sel
   | 'outside' | 'protected' | 'busy' | 'read-error' | 'moved' | 'uncertain' | 'edited' | 'present' | 'absent' };
 export type StudioPreviewResult = 'started' | 'missing' | 'unavailable' | 'changed' | 'failed';
 export type CreationFileCall = CreationScope & { creationId: string; format: CreationFormat };
-/** The person chooses a file. With a card it hangs there right away, with a need it is what was missing. `creationId` puts the same file on this device as well. */
-export type AddCreationFileCall = CreationScope & { kind?: CreationKind; name?: string; cardId?: string; needId?: string; creationId?: string; folderId?: string };
+/** The person chooses a file. With a card it hangs there right away, with a need it is what was missing. `creationId` puts the same file on this device as well, `versionOf` makes it the next version. */
+export type AddCreationFileCall = CreationScope & { kind?: CreationKind; name?: string; cardId?: string; needId?: string; creationId?: string; folderId?: string; versionOf?: string };
 
 /** The drawing of an icon or the parts of a model or map. */
 export type Drawn = { id: string; svg: string; model?: undefined } | { id: string; model: string; svg?: undefined };
@@ -284,7 +289,9 @@ export const fitsNeed = (need: CreationKind, kind: CreationKind) => need === kin
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export const isCreationId = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
-const wrong = () => new Error('Ungültige Sammlung.');
+/** Also what an app says that is too old for the collection of a team server. */
+export const COLLECTION_WRONG = 'Ungültige Sammlung.';
+const wrong = () => new Error(COLLECTION_WRONG);
 
 /** One line, so that nothing in it can look like a part of a task. */
 export function creationLine(value: unknown, most: number): string {
@@ -301,6 +308,21 @@ export const isCreationKind = (value: unknown): value is CreationKind => (creati
 export const fileEnding = (file: string) => file.slice(file.lastIndexOf('.') + 1).toLowerCase();
 /** What kind of file this is, going by its name. */
 export const kindOfFile = (file: string): FileKind | undefined => (Object.keys(creationEndings) as FileKind[]).find(kind => file.includes('.') && creationEndings[kind].includes(fileEnding(file)));
+/** The files that this device can make of something in the collection. */
+export const creationFormats = ({ svg, model, file, here }: Pick<Creation, 'svg' | 'model' | 'file' | 'here'>): readonly CreationFormat[] =>
+  svg !== undefined ? ['png', 'svg'] : model !== undefined ? ['glb', 'rbxmx'] : file && here ? ['file'] : [];
+/** What a file has to end with so that it can be the next version. Sounds have none, and a map always comes from its parts. */
+export const nextEndings = (kind: CreationKind): readonly string[] => kind === 'icon' ? ['svg'] : kind === 'picture' || kind === 'model' ? creationEndings[kind] : [];
+/** All versions of the same thing, the newest first. Without any other it is only this one. */
+export const seriesOf = ({ id, version }: Creation, items: readonly Creation[]): Creation[] =>
+  items.filter(item => item.id === id || version !== undefined && item.version?.seriesId === version.seriesId).sort((a, b) => (b.version?.number ?? 0) - (a.version?.number ?? 0));
+/** What the collection shows for this version by now: itself, a newer one, or nothing any more. */
+export function currentVersion(id: string, { collection, past = [] }: Pick<CreationsView, 'collection' | 'past'>): Creation | undefined {
+  const source = collection.find(item => item.id === id) ?? past.find(item => item.id === id);
+  return source && seriesOf(source, collection)[0];
+}
+/** Whether this person can put a new version in its place. While somebody still has to look at it, nothing comes after it. */
+export const canFollow = ({ mine, waits, notYet }: Creation): boolean => mine && (!waits || notYet !== undefined);
 
 export function checkedFile(value: unknown, kind: FileKind): CreationFile {
   const { file, size, sha256 } = (value ?? {}) as Partial<CreationFile>;

@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
-import { BACK_SECRET, backWords, CREATION_CARD_GONE, CREATION_GONE, CREATION_PASSED, isCreationId, isCreationKind, type CardCheckOverrides, type CheckChange, type CreationChecks, type CreationKind } from '../shared/creations';
+import { BACK_SECRET, backWords, CREATION_CARD_GONE, CREATION_GONE, CREATION_PASSED, isCreationId, isCreationKind, VERSION_CHANGED, type CardCheckOverrides, type CheckChange, type CreationChecks, type CreationKind } from '../shared/creations';
+import { standForSeries } from './creation-versions';
 import type { StudioStore } from './store';
 import { containsKnownCredential } from './team-member-content-scan';
 
@@ -44,6 +45,7 @@ export function askForCheck(store: Store, projectId: string, { id, kind }: { id:
 }
 
 export function changeChecks({ db }: Store, projectId: string, change: CheckChange): void {
+  const pass = (id: string) => { db.prepare('DELETE FROM creation_checks WHERE creation_id = ?').run(id); standForSeries(db, id); };
   db.transaction(() => {
     if (change.action === 'setCardCheck') {
       const { cardId, kind, on } = change;
@@ -55,8 +57,11 @@ export function changeChecks({ db }: Store, projectId: string, change: CheckChan
     }
     if (change.action !== 'setChecks') {
       if (!isCreationId(change.creationId)) throw wrong();
-      if (!db.prepare('SELECT 1 FROM project_creations WHERE id = ? AND project_id = ?').get(change.creationId, projectId)) throw new Error(CREATION_GONE);
-      if (change.action === 'passCreation') { db.prepare('DELETE FROM creation_checks WHERE creation_id = ?').run(change.creationId); return; }
+      const archived = db.prepare('SELECT coalesce(v.archived, 0) FROM project_creations p LEFT JOIN creation_versions v ON v.creation_id = p.id WHERE p.id = ? AND p.project_id = ?').pluck().get(change.creationId, projectId);
+      if (archived === undefined) throw new Error(CREATION_GONE);
+      // Somebody handed in another one in the meantime, and that is the one to look at.
+      if (archived) throw new Error(VERSION_CHANGED);
+      if (change.action === 'passCreation') { pass(change.creationId); return; }
       const words = change.say === undefined ? '' : backWords(change.say);
       if (containsKnownCredential(words)) throw new Error(BACK_SECRET);
       if (!db.prepare('UPDATE creation_checks SET not_yet = ? WHERE creation_id = ?').run(words, change.creationId).changes) throw new Error(CREATION_PASSED);
@@ -68,7 +73,7 @@ export function changeChecks({ db }: Store, projectId: string, change: CheckChan
     db.prepare('INSERT INTO creation_rules VALUES (?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET kinds = excluded.kinds, people = excluded.people')
       .run(projectId, JSON.stringify([...new Set(kinds)]), JSON.stringify([...new Set(people)].filter(id => known.get(id))));
     // Nobody looks at the other kinds any more, so nothing of them has to wait.
-    db.prepare('DELETE FROM creation_checks WHERE creation_id IN (SELECT id FROM project_creations WHERE project_id = ? AND kind NOT IN (SELECT value FROM json_each(?)))').run(projectId, JSON.stringify(kinds));
+    for (const id of db.prepare('SELECT w.creation_id FROM creation_checks w JOIN project_creations p ON p.id = w.creation_id WHERE p.project_id = ? AND p.kind NOT IN (SELECT value FROM json_each(?))').pluck().all(projectId, JSON.stringify(kinds)) as string[]) pass(id);
   }).immediate();
 }
 

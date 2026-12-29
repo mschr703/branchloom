@@ -46,19 +46,27 @@ export function useCreations(scope: CreationScope, host?: string) {
     return () => clearInterval(timer);
   }, [asking]);
 
-  /** Whether it worked is the answer. What went wrong stays until the next step. */
-  const attempt = useCallback(async (work: () => Promise<unknown>): Promise<boolean> => {
-    setBusy(true); setError(undefined);
+  /** Whether it worked is the answer. What went wrong stays until the next step. With `aside` everything else can be pressed meanwhile and then waits for its turn. */
+  const attempt = useCallback(async (work: () => Promise<unknown>, aside = false): Promise<boolean> => {
+    if (!aside) setBusy(true);
+    setError(undefined);
     try { await work(); return true; }
     catch (reason) {
       if (live.current) setError(reason);
       // Somebody else may have been faster. The next try needs the current state.
       if (read.current) await send({ action: 'read' }).catch(() => {});
       return false;
-    } finally { if (live.current) setBusy(false); }
+    } finally { if (live.current && !aside) setBusy(false); }
   }, []);
+  /** Saved when somebody leaves the field, often with a click on the next thing. That click has to count. */
+  const rename = useCallback((creationId: string, name: string) => attempt(() => send({ action: 'renameCreation', creationId, name }), true), []);
   const run = useCallback((step: Step, before?: () => Promise<unknown>) => attempt(async () => { await before?.(); await send(step); }), []);
-  const add = useCallback((call: Omit<AddCreationFileCall, keyof CreationScope> = {}) => attempt(async () => { if (await window.studio.addCreationFile({ ...scope, ...call })) await send({ action: 'read' }); }), []);
+  /** Answers with what is in the collection now. */
+  const add = useCallback(async (call: Omit<AddCreationFileCall, keyof CreationScope> = {}) => {
+    let added: string | undefined;
+    await attempt(async () => { const made = await window.studio.addCreationFile({ ...scope, ...call }); if (made) { await send({ action: 'read' }); added = made.creationId; } });
+    return added;
+  }, []);
   const save = useCallback((creationId: string, format: CreationFormat) => attempt(() => window.studio.saveCreation({ ...scope, creationId, format })), []);
-  return { view, error, busy, asking, look, run, add, save };
+  return { view, error, busy, asking, look, run, rename, add, save };
 }

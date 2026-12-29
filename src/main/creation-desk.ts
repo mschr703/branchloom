@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { CREATION_ROUNDS, type CreationFile, type CreationRound, type CreationScope } from '../shared/creations';
+import { CREATION_ROUNDS, type CreationFile, type CreationQuestion, type CreationRound, type CreationScope } from '../shared/creations';
 import { creationShelf } from './creation-own-files';
 import type { StudioStore } from './store';
 import { HERE, place, PLACE_COLUMNS } from './style-desk';
@@ -12,7 +12,9 @@ export function installCreationDesk(db: Database.Database): void {
   CREATE TRIGGER IF NOT EXISTS creation_rounds_project_gone AFTER DELETE ON projects BEGIN
     DELETE FROM creation_rounds WHERE project_id = OLD.id AND workspace_id = '';
     DELETE FROM creation_files WHERE project_id = OLD.id AND workspace_id = '';
-  END`);
+  END;
+  CREATE TABLE IF NOT EXISTS creation_questions (${PLACE_COLUMNS}, question_json TEXT NOT NULL, PRIMARY KEY (project_id, workspace_id, member_id));
+  CREATE TRIGGER IF NOT EXISTS creation_questions_project_gone AFTER DELETE ON projects BEGIN DELETE FROM creation_questions WHERE project_id = OLD.id AND workspace_id = ''; END`);
   if (!(db.pragma('table_info(creation_rounds)') as { name: string }[]).some(({ name }) => name === 'instead')) db.exec('ALTER TABLE creation_rounds ADD COLUMN instead TEXT');
   if (!(db.pragma('table_info(creation_rounds)') as { name: string }[]).some(({ name }) => name === 'version_of')) db.exec('ALTER TABLE creation_rounds ADD COLUMN version_of TEXT');
 }
@@ -38,6 +40,17 @@ export class CreationDesk {
       this.db.prepare(`DELETE FROM creation_rounds WHERE ${HERE} AND id NOT IN (SELECT id FROM creation_rounds WHERE ${HERE} ORDER BY rowid DESC LIMIT ?)`).run(...place(scope), ...place(scope), CREATION_ROUNDS);
     })();
     this.sweep();
+  }
+
+  /** Stays until the answer is here, in case the app closes before that. */
+  ask(scope: CreationScope, question: CreationQuestion): void {
+    this.db.prepare('INSERT OR REPLACE INTO creation_questions (project_id, workspace_id, member_id, question_json) VALUES (?, ?, ?, ?)').run(...place(scope), JSON.stringify(question));
+  }
+  answered(scope: CreationScope): void { this.db.prepare(`DELETE FROM creation_questions WHERE ${HERE}`).run(...place(scope)); }
+  /** For the start of the app: what an agent was still working on when it closed. Each is told once. */
+  interrupted(): { scope: CreationScope; question: CreationQuestion }[] {
+    return (this.db.prepare('DELETE FROM creation_questions RETURNING project_id AS projectId, workspace_id AS workspaceId, member_id AS expectedMemberId, question_json AS question').all() as
+      { projectId: string; workspaceId: string; expectedMemberId: string; question: string }[]).map(({ projectId, question, ...team }) => ({ scope: { projectId, ...(team.workspaceId && { team }) }, question: JSON.parse(question) }));
   }
 
   forget(scope: CreationScope, roundId: string): void {

@@ -25,7 +25,7 @@ Fehlt dem Agenten etwas, an das niemand gedacht hat, trägt er es selbst ein. Da
 3. Klicke einen Vorschlag an. Willst du etwas anders haben, schreib es in dasselbe Feld, zum Beispiel „dickerer Rand“, und klicke auf **Nachbessern**. Frühere Vorschläge findest du mit den Pfeilen wieder. Branchloom merkt sich die letzten 20 Runden.
 4. **In die Sammlung** behält das Icon. Mit dem Pfeil daneben speicherst du es als PNG.
 
-Kommt keine brauchbare Zeichnung zurück oder brichst du ab, stehen deine Worte wieder im Feld.
+Kommt keine brauchbare Zeichnung zurück oder brichst du ab, stehen deine Worte wieder im Feld. Das gilt auch, wenn du solange woanders warst oder Branchloom geschlossen wurde, bevor der Agent fertig war. Dann steht dort auch, woran es lag.
 
 Der Agent bekommt deine Worte, den Projektnamen, den [Stil fürs Projekt](PROJECT_STYLE.md), freigegebene Designregeln und die zwei neuesten Icons der Sammlung, damit alles zusammenpasst. Beim Nachbessern kommen das Icon und ein Bild davon dazu. Er arbeitet ohne Werkzeuge und außerhalb des Projektordners. Er soll keine fremden Icons, Logos oder Figuren nachzeichnen. Das ist eine Anweisung an den Agenten, kein Filter. Prüfe das Ergebnis.
 
@@ -109,6 +109,19 @@ Im geöffneten Eintrag kannst du genauer hinsehen:
 
 Eine Website prüfst du nicht hier, sondern im Design-Tab unter **Laufende App prüfen**. Dort zeigt [Drei Größen prüfen](DESIGN_INSPECTION.md) dieselbe Seite für Desktop, Tablet und Handy.
 
+## Mehrere Fassungen
+
+In der Sammlung steht immer die neueste Fassung. Die früheren findest du im geöffneten Eintrag unter **Fassungen**. Du kannst sie weiter ansehen und speichern.
+
+Eine neue Fassung entsteht auf zwei Wegen:
+
+- **Nachbessern** lässt den Agenten daran weiterarbeiten. Gefällt dir das Ergebnis, klicke auf **Neue Fassung speichern**.
+- **Eigene Datei als neue Fassung** nimmt eine Datei, die du in einem anderen Programm geändert hast. Sie muss von derselben Art sein.
+
+Ein Name, den du vergeben hast, bleibt dabei. Hängt die bisherige Fassung an einer Karte, bleibt sie dort und steht so lange neben der neuen, bis du die Karte umhängst. Deine übrigen Entwürfe ändern sich nicht.
+
+Hat inzwischen jemand anderes eine neuere Fassung gespeichert, sagt Branchloom das zuerst. Sieh sie dir an und klicke dann noch einmal. Entfernst du den Eintrag aus der Sammlung, gehen auch seine früheren Fassungen.
+
 ## Immer erst prüfen
 
 Manches sollen Agenten auf Karten gar nicht erst selbst machen. Unter **Erstellen** stellst du bei **Immer erst prüfen** für Icons, Bilder, Sounds, 3D-Modelle und Spielwelten einzeln ein, dass sie von Menschen kommen. Am Anfang ist alles aus.
@@ -119,7 +132,9 @@ Für eine einzelne Aufgabe kannst du an der Karte unter **Material → Platzhalt
 
 Im Team stellt das nur der Owner ein. Er bestimmt auch, wer außer ihm **Passt** sagen darf. Nimmt jemand anderes etwas von dieser Art auf, steht es unter **Zu prüfen**, und an der Karte steht **Wartet auf „Passt“**. Ein Agent bekommt es erst nach dem **Passt**. Bis dahin gilt es als fehlend, und eine Karte, deren Agent darauf warten soll, startet nicht.
 
-Wer **Passt** sagen darf, findet alles Wartende auch auf der Seite **Entscheidungen**, dort gleich mit **Passt** und **Noch nicht**. Auf dem Computer, auf dem das Teamprojekt liegt, zählt es an diesem Eintrag in der Seitenleiste mit. Zu **Noch nicht** kannst du einen Satz schreiben, was anders sein soll. Wer es gemacht hat, liest ihn im Design-Tab und an der Karte, und bei **Nachbessern** steht er schon im Feld. Was daraus entsteht, heißt dann **Neue Fassung abgeben**: Es tritt an die Stelle der zurückgegebenen Fassung, auch an ihren Karten, und wartet selbst wieder auf ein **Passt**. Die alte Fassung ist danach nicht mehr in der Sammlung. Statt nachzubessern könnt ihr sie auch entfernen, dann gilt wieder als fehlend, wofür sie an der Karte hing.
+Wer **Passt** sagen darf, findet alles Wartende auch auf der Seite **Entscheidungen**, dort gleich mit **Passt** und **Noch nicht**. Auf dem Computer, auf dem das Teamprojekt liegt, zählt es an diesem Eintrag in der Seitenleiste mit. Zu **Noch nicht** kannst du einen Satz schreiben, was anders sein soll. Wer es gemacht hat, liest ihn im Design-Tab und an der Karte, und bei **Nachbessern** steht er schon im Feld. Was daraus entsteht, heißt dann **Neue Fassung abgeben**: Es tritt an die Stelle der zurückgegebenen Fassung, auch an ihren Karten, und wartet selbst wieder auf ein **Passt**. Die alte steht danach unter **Fassungen**. Statt nachzubessern könnt ihr sie auch entfernen, dann gilt wieder als fehlend, wofür sie an der Karte hing.
+
+Wartet eine neue Fassung von etwas, das schon freigegeben ist, bleibt die freigegebene so lange daneben stehen. Mit dem **Passt** tritt die neue an ihre Stelle, außer an Karten. Dort hängst du sie selbst um.
 
 Was schon in der Sammlung liegt, wenn du eine Art einschaltest, muss niemand mehr prüfen. Schaltest du sie aus, wartet nichts mehr davon. Gezeichnete Icons und gebaute 3D-Modelle der anderen siehst du beim Prüfen so wie sie, das Modell kannst du drehen. Eigene Dateien und gemalte Bilder siehst du nur mit Name, Art und Größe, denn die Datei bleibt auf ihrem Computer.
 
@@ -134,5 +149,7 @@ Der Teil **Material** lässt sich in der [Vorschau vor dem Start](CARD_CONTEXT.m
 Die Sammlung und die Liste **Fehlt noch** gehören dem Projekt, alle Mitglieder sehen sie. Ändern kann sie, wer dort Agenten starten oder Karten verwalten darf. Umbenennen und aus der Sammlung entfernen können nur der Owner und wer es aufgenommen hat. Vorschläge bleiben auf dem Computer, auf dem sie entstanden sind. Jeder zeichnet, malt und baut mit seinem eigenen Agenten.
 
 Gezeichnete Icons und gebaute 3D-Modelle bekommt jeder. Gemalte Bilder und eigene Dateien bleiben auf dem Computer, auf dem sie entstanden sind oder ausgewählt wurden, das Team sieht nur Name, Art und Größe. Startet jemand anderes die Karte, arbeitet der Agent dort weiter mit dem Platzhalter. Hat diese Person dieselbe Datei auch, wählt sie sie an der Karte oder in der Sammlung aus. Branchloom vergleicht den Inhalt und nimmt keine andere.
+
+Antwortet der Teamserver beim Start einer Karte nicht, beginnt der Agent nicht. Sonst würde er ohne Material arbeiten, auf das er vielleicht warten soll.
 
 Ein älterer Teamserver kennt die Sammlung noch nicht. Dann kannst du trotzdem zeichnen, malen und bauen lassen und das Ergebnis als Datei speichern. Mitglieder mit einer älteren App können die Sammlung nicht mehr öffnen, sobald ein gebautes 3D-Modell oder ein Sound von Roblox darin liegt. Mitglieder mit einer älteren App sehen nicht, dass eine Karte warten soll oder etwas noch zu prüfen ist, und können sie trotzdem starten. Ziehst du ein Projekt in ein Cloud-Projekt um, kommt die Sammlung nicht mit. Speichere vorher, was du brauchst.

@@ -335,8 +335,15 @@ it('has the files ready before an agent starts on the card, here and in a team',
   // One of a colleague that does not arrive is named as missing.
   f.server.items.push({ id: '70000000-0000-4000-8000-000000000000', kind: 'icon', name: 'Herz', cards: [CARD], mine: false }); f.server.broken = true;
   expect((await start(true)).part).toMatchObject({ count: 1, absent: 1 });
+  // Whether something is missing is unknown as long as the team server says nothing, so nothing starts.
+  f.teamCreations.mockRejectedValue(new Error('Offline'));
+  await expect(start()).rejects.toThrow('Offline');
+  // An app that is too old for this collection starts without it, as the ones before it did.
+  f.teamCreations.mockRejectedValue(new Error('Ungültige Sammlung.'));
+  expect(await start()).toEqual({ part: null, args: [], built: [], waits: [] });
   // An older team server has none.
   f.teamCreations.mockRejectedValue(new Error('Old'));
+  f.server.known = false;
   expect(await start()).toEqual({ part: null, args: [], built: [], waits: [] });
 });
 

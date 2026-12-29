@@ -39,13 +39,23 @@ export function recordCreationVersion(db: Database.Database, projectId: string, 
   if (old.returned) {
     db.prepare('UPDATE creation_cards SET creation_id = ? WHERE creation_id = ?').run(next, source);
     moveNeeds({ db }, source, next);
-  } else if (old.linked || db.prepare('SELECT 1 FROM creation_checks WHERE creation_id = ?').get(next)) {
-    // An approved card keeps exactly the version its author chose. A pending version never hides an approved one.
-    return;
+    archive(db, source);
   }
-  db.prepare('DELETE FROM creation_checks WHERE creation_id = ?').run(source);
-  db.prepare('DELETE FROM creation_locations WHERE creation_id = ?').run(source);
-  db.prepare('UPDATE creation_versions SET archived = 1 WHERE creation_id = ?').run(source);
+  standForSeries(db, next);
+}
+
+function archive(db: Database.Database, id: string): void {
+  db.prepare('DELETE FROM creation_checks WHERE creation_id = ?').run(id);
+  db.prepare('DELETE FROM creation_locations WHERE creation_id = ?').run(id);
+  db.prepare('UPDATE creation_versions SET archived = 1 WHERE creation_id = ?').run(id);
+}
+
+/** As soon as nobody has to look at a version any more, it alone stands for its series. A pending version never hides an approved one, and an approved card keeps exactly the version its author chose. */
+export function standForSeries(db: Database.Database, id: string): void {
+  const waits = 'EXISTS (SELECT 1 FROM creation_checks WHERE creation_id = v.creation_id)';
+  const own = db.prepare(`SELECT series_id AS seriesId, number FROM creation_versions v WHERE creation_id = ? AND archived = 0 AND NOT ${waits}`).get(id) as { seriesId: string; number: number } | undefined;
+  if (own) for (const earlier of db.prepare(`SELECT creation_id FROM creation_versions v WHERE series_id = ? AND number < ? AND archived = 0 AND NOT ${waits}
+    AND NOT EXISTS (SELECT 1 FROM creation_cards WHERE creation_id = v.creation_id)`).pluck().all(own.seriesId, own.number) as string[]) archive(db, earlier);
 }
 
 /** Removing the last visible item also removes its private-to-this-series previews. */

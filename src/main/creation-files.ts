@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { creationKinds, fileEnding, type BuiltNeed, type CardCheckOverrides, type CardNeed, type CreationKind } from '../shared/creations';
 import { ICON_SIDE } from '../shared/icon-svg';
@@ -59,7 +59,12 @@ export function startCreations(store: Store, cardId: string, { items, needs = []
     const wanted = files.flatMap(({ written }) => written), kept = new Set(wanted.map(({ file }) => file));
     mkdirSync(folder, { recursive: true });
     for (const name of readdirSync(folder)) try { if (!kept.has(name)) rmSync(join(folder, name), { force: true }); } catch { /* Something old that stays there stops no start. The agent goes by the names it reads. */ }
-    for (const piece of wanted) if ('from' in piece) copyFileSync(piece.from, join(folder, piece.file)); else writeFileSync(join(folder, piece.file), piece.content);
+    for (const piece of wanted) {
+      const path = join(folder, piece.file);
+      // Only a plain file is written over. A folder or a link of an agent in its place goes first.
+      if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) removeFolder(path);
+      if ('from' in piece) copyFileSync(piece.from, path); else writeFileSync(path, piece.content);
+    }
     utimesSync(folder, new Date(), new Date());
   }
   const arrived = new Set(here.map(({ id }) => id)), open = needs.filter(({ creationId }) => !creationId || !arrived.has(creationId)), named = new Set(open.map(({ creationId }) => creationId));
