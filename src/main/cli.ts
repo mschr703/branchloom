@@ -30,7 +30,7 @@ import { resolveCardMemory } from './card-memory';
 import { assertMemoryCheckout, type MemoryGitInspection } from './card-memory-git';
 import { checkAgentLevel, columnSettings } from '../shared/column-settings';
 import { StudioStore } from './store';
-import { ensureCardWorktree } from './git-worktree';
+import { ensureCardWorktree, requireWorktreeRepository } from './git-worktree';
 import { sharedFolders } from './worktree-extras';
 import { assertBasisResume } from './worktree-basis-receipts';
 import { assertNoWorkflowRound } from './workflow-round-ledger';
@@ -450,6 +450,10 @@ export class SessionRunner {
     return { ...context, pictures, fileSources: [skills, creations, blocks, pictures], ...composeStart(parts, input.leaveOut, input.expectedRules, context.reports), drafts, points, material: creations?.part && !onlyReads ? creations.built : null };
   }
 
+  checkWorktreeBase(projectId: string): void {
+    requireWorktreeRepository(this.store.project(projectId).path);
+  }
+
   start(input: CardStart): Session {
     const card = this.store.card(input.cardId);
     if (!input.beforeRoundSpawn) assertNoWorkflowRound(this.store.db, card.projectId);
@@ -706,6 +710,7 @@ export class SessionRunner {
     if (previous.codexEphemeral) throw new Error('Dieser Einzellauf lässt sich nicht als Gespräch öffnen. Starte für die Karte einen neuen Lauf.');
     const card = this.store.card(previous.cardId);
     if (coordinationForCard(this.store, card.id)) throw new Error('Für die aktuelle Team-Absprache bitte einen neuen Kartenlauf starten.');
+    assertNoTeamMemberRun(this.store.db, card.id);
     if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
     const project = this.store.project(card.projectId);
     const agent = this.store.agent(previous.agentId);
@@ -718,6 +723,7 @@ export class SessionRunner {
     const exactId = input.picker === true ? null : previous.codexThreadId ?? null;
     if (input.continueTurn && !exactId) throw new Error('Für diesen Lauf gibt es kein gespeichertes Codex-Gespräch. Wähle das Gespräch selbst aus.');
     const checkRules = () => {
+      if (!previous.worktreePath && cardWorkspace(this.store.db, card.id)?.team) throw new Error(TEAM_BASE_OWN_FOLDER);
       const current: StartPart[] = [];
       const rules = projectRulePart(this.store, card.projectId);
       const design = approvedDesignContext(this.store, card.projectId).trim();

@@ -1,12 +1,15 @@
-import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { ListChecks } from 'lucide-react';
 import { WORKFLOW_GOAL_LIMIT, type WorkflowSuggestionScope } from '../../shared/workflow-plan';
 import { useUiLanguage } from '../ui-language';
 import { workflowPlanLabels } from './workflow-plan-language';
 
 type Goal = { key: string; text: string; shortened: boolean; token: string };
+export type TaskCardSelection = { planId: string; cardIds: string[] };
+type CardSelection = TaskCardSelection & { key: string };
+type Handoff = Goal | CardSelection;
 const Planning = createContext<{
-  start?: (goal: Goal) => void; pageKey?: string | null; pending?: Goal; consumed: () => void;
+  start?: (goal: Handoff) => boolean; pageKey?: string | null; pending?: Handoff; consumed: () => void;
 }>({ consumed: () => undefined });
 
 const scopeKey = ({ projectId, team }: WorkflowSuggestionScope) => team
@@ -16,11 +19,15 @@ const scopeKey = ({ projectId, team }: WorkflowSuggestionScope) => team
 export function ConversationPlanProvider({ pageKey, workflows, open, children }: {
   pageKey?: string | null; workflows: boolean; open: () => boolean; children: ReactNode;
 }) {
-  const [pending, setPending] = useState<Goal>();
+  const [pending, setPending] = useState<Handoff>();
   const current = workflows && pending?.key === pageKey ? pending : undefined;
   useLayoutEffect(() => { if (pending && !current) setPending(undefined); }, [pending, current]);
   return <Planning.Provider value={{ pageKey, pending: current, consumed: () => setPending(undefined),
-    start: pageKey ? goal => { if (goal.key === pageKey && open()) setPending(goal); } : undefined }}>
+    start: pageKey ? goal => {
+      if (goal.key !== pageKey || !open()) return false;
+      setPending(goal);
+      return true;
+    } : undefined }}>
     {children}
   </Planning.Provider>;
 }
@@ -44,10 +51,28 @@ export function useConversationPlan(scope: WorkflowSuggestionScope, enter: (goal
   const { pending, consumed } = useContext(Planning);
   const key = scopeKey(scope);
   useLayoutEffect(() => {
-    if (!pending || pending.key !== key || !ready) return;
+    if (!pending || 'cardIds' in pending || pending.key !== key || !ready) return;
     consumed();
     enter(pending);
   }, [pending, key, ready]);
+}
+
+/** Unlike a template suggestion, this uses the existing local cards. No conversation or profile is carried over. */
+export function useTaskWorkflow(scope: WorkflowSuggestionScope) {
+  const { start, pageKey } = useContext(Planning);
+  if (!start || scope.team || pageKey !== scope.projectId || typeof window === 'undefined' ||
+      typeof window.studio?.createWorkflow !== 'function') return;
+  return ({ planId, cardIds }: TaskCardSelection) => start({ key: scope.projectId, planId, cardIds: [...cardIds] });
+}
+
+export function useWorkflowCards(projectId: string, enter: (selection: TaskCardSelection) => void) {
+  const { pending, consumed } = useContext(Planning);
+  // Run after the project's normal reset. Reopening Workflows must not replay this action.
+  useEffect(() => {
+    if (!pending || !('cardIds' in pending) || pending.key !== projectId) return;
+    consumed();
+    enter({ planId: pending.planId, cardIds: pending.cardIds });
+  }, [pending, projectId]);
 }
 
 export type ConversationGoal = Pick<Goal, 'text' | 'shortened' | 'token'>;

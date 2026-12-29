@@ -364,6 +364,9 @@ export function BoardView({ snapshot, prompts, onStarterPack, firstPlan, onOpenA
   useEffect(() => {
     if (!openCard || !requestedCardAvailable) return;
     openBoardCard(openCard.id);
+    // Closing a results dialog can restore its navigation button before this effect runs.
+    // The destination card is the return target for a cross-view request.
+    focusBeforeDrawer.current = cardTrigger(openCard.id) ?? null;
     if (openCard.designReviewId) setCheckTarget({ kind: 'design', cardId: openCard.id, id: openCard.designReviewId, token: openCard.token });
     else if (openCard.disclosureReviewId) setCheckTarget({ kind: 'disclosure', cardId: openCard.id, id: openCard.disclosureReviewId, token: openCard.token });
     else if (openCard.worktree && (!snapshot.team || openCard.worktree === 'adopt'))

@@ -58,11 +58,13 @@ describe('Git setup in project settings', () => {
     call.mockResolvedValueOnce({ ...plain, preview: { kind: 'create', token: 'first', included: [], excluded: [] } });
     await press('Git hier einrichten');
     expect(text()).toContain('Der erste Commit bleibt leer.');
+    expect(text()).not.toContain('prüfe die Liste');
     await press('Abbrechen');
     expect(answer).not.toHaveBeenCalled();
     call.mockResolvedValueOnce({ ...plain, preview: { kind: 'create', token: 'second', included: ['README.md'], excluded: ['.env'] } });
     await press('Git hier einrichten');
     expect(text()).toContain('README.md');
+    expect(text()).toContain('prüfe die Liste auf private Dateien');
     expect(document.activeElement).toBe(host.querySelector('.project-git-setup h3'));
     expect(host.querySelector('details')?.open).toBe(true);
     expect(text()).toContain('.env');

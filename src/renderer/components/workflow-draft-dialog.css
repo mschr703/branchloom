@@ -1,0 +1,107 @@
+.workflow-draft-modal {
+  margin: auto;
+  padding: 0;
+  border: 0;
+  max-width: none;
+  max-height: none;
+  color: var(--text);
+  background: transparent;
+  overflow: visible;
+}
+.workflow-draft-modal::backdrop { background: rgb(24 23 25 / 38%); }
+.workflow-draft-modal .dialog.wide {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
+  padding: 0;
+  gap: 0;
+}
+.workflow-draft-modal .dialog-heading,
+.workflow-draft-modal .dialog-actions {
+  flex: none;
+  margin: 0;
+  padding: 14px 20px;
+}
+.workflow-draft-modal .dialog-heading { border-bottom: 1px solid var(--border); }
+.workflow-draft-modal .dialog-actions {
+  flex-wrap: wrap;
+  align-items: center;
+  border-top: 1px solid var(--border);
+}
+.workflow-draft-modal .dialog-actions small {
+  margin-inline-end: auto;
+  flex: 1 1 180px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.workflow-draft-modal .wf-draft-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+}
+.workflow-draft-modal .wf-draft-body {
+  display: grid;
+  min-height: 0;
+  min-width: 0;
+  gap: 18px;
+  margin: 0;
+  border: 0;
+  padding: 16px 20px;
+}
+.workflow-draft-modal :is(.wf-draft-body,.form-section) > * { min-width: 0; overflow-wrap: anywhere; }
+.workflow-draft-modal .form-section h3 { margin: 0; font-size: 15px; font-weight: 580; }
+.workflow-draft-modal .form-section > p { font-size: 13px; margin: 6px 0 10px; line-height: 1.5; }
+.workflow-draft-modal .option-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px,100%),1fr)); gap: 6px; }
+.workflow-draft-modal .option-grid:not([data-long]) { max-height: none; overflow: visible; }
+.workflow-draft-modal .check-option { min-height: 44px; cursor: pointer; }
+.workflow-draft-modal .check-option span { min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.workflow-draft-modal .step-form-list { display: grid; gap: 8px; }
+.workflow-draft-modal .step-main { cursor: pointer; min-width: 0; }
+.workflow-draft-modal .step-main span { overflow-wrap: anywhere; }
+.workflow-draft-modal .approval-check { white-space: normal; cursor: pointer; min-height: 32px; }
+.workflow-draft-modal .workflow-step-row:not([data-selected]) { padding-block: 0; background: var(--surface); }
+.workflow-draft-modal .workflow-step-row:not([data-selected]) .workflow-step-row-head { margin: 0; }
+.workflow-draft-modal .workflow-step-row:not([data-selected]) .step-main { width: 100%; min-height: 42px; }
+/* The old shared form forces display: flex on approval labels. Only show options for a selected step. */
+.workflow-draft-modal .workflow-step-row:not([data-selected]) :is(.approval-check,.workflow-step-row-settings) { display: none !important; }
+.workflow-draft-modal .workflow-step-row[data-selected] .step-main { font-weight: 600; }
+.workflow-draft-modal .workflow-step-row:not([data-agent]) .workflow-step-row-settings { grid-template-columns: minmax(0,1fr); }
+.workflow-draft-modal .workflow-step-row:not([data-agent]) .workflow-step-row-settings > :not(:first-child) { display: none; }
+.workflow-draft-modal .workflow-step-row:not([data-agent]) .approval-check:not(:nth-child(2)) { display: none !important; }
+.workflow-draft-modal .workflow-step-row-settings :is(input,select) { width: 100%; }
+.workflow-draft-modal :is(button,input,select,summary):focus-visible {
+  outline: 2px solid var(--focus, var(--accent));
+  outline-offset: 2px;
+}
+@media (max-width: 620px) {
+  .workflow-draft-modal .dialog-heading,
+  .workflow-draft-modal .dialog-actions,
+  .workflow-draft-modal .wf-draft-body { padding: 12px 14px; }
+  .workflow-draft-modal .dialog-actions small { flex: 1 0 100%; }
+  .workflow-draft-modal :is(input:not([type=checkbox]),select,button,.step-main,.approval-check) { min-height: 44px; }
+  .workflow-draft-modal .workflow-step-row-head { gap: 2px; }
+  .workflow-draft-modal .workflow-step-row-settings { grid-template-columns: minmax(0, 1fr); }
+  .workflow-draft-modal .dialog-actions button { min-width: 0; white-space: normal; }
+}
+
+.workflow-git-check:not([hidden]) {
+  margin-block: 12px;
+  padding-block: 8px;
+  border-block: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.workflow-git-check h3 { scroll-margin-block: 20px; }
+.workflow-card[tabindex="-1"]:focus-visible {
+  outline: 2px solid var(--focus, var(--accent));
+  outline-offset: -2px;
+}
+@media (max-width: 620px) {
+  .workflow-list .workflow-actions button,
+  .workflow-git-check button { min-height: 44px; min-width: 0; white-space: normal; }
+}

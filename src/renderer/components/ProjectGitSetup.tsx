@@ -32,9 +32,11 @@ interface Props {
   onRead?: (view: ProjectGitLocation) => void;
   onChanged?: () => void;
   onSaving?: (saving: boolean) => void;
+  /** In a workflow or card draft, never offer to move the project to a different folder. */
+  currentOnly?: boolean;
 }
 
-export function ProjectGitSetup({ projectId, language, disabled, onRead, onChanged, onSaving }: Props) {
+export function ProjectGitSetup({ projectId, language, disabled, onRead, onChanged, onSaving, currentOnly }: Props) {
   const t = setupPhrases.speak(language);
   const [location, setLocation] = useState<ProjectGitLocation>();
   const [problem, setProblem] = useState<GitSetupProblem>();
@@ -46,6 +48,7 @@ export function ProjectGitSetup({ projectId, language, disabled, onRead, onChang
   const blocked = !!busy || disabled;
 
   async function run(action: ProjectGitSetupCall['action']) {
+    if (currentOnly && (action === 'choose' || action === 'restore' || action === 'apply' && preview?.kind !== 'create')) return;
     if (action === 'apply' && (!preview || !location || !window.confirm(preview.kind === 'create'
       ? t('In „{0}“ Git einrichten und den ersten Stand lokal speichern?', location.path)
       : t('Für dieses Projekt zu „{0}“ wechseln?', preview.path)))) return;
@@ -53,7 +56,8 @@ export function ProjectGitSetup({ projectId, language, disabled, onRead, onChang
     setBusy(action); setProblem(undefined); setSaved(undefined);
     if (action === 'apply') onSaving?.(true);
     try {
-      const result = await window.studio.projectGitSetup(action === 'apply' ? { action, projectId, token: preview!.token } : { action, projectId });
+      const result = await window.studio.projectGitSetup(action === 'apply' ? { action, projectId, token: preview!.token }
+        : { action: currentOnly && action === 'read' ? 'inspect' : action, projectId });
       if (turn !== request.current) return;
       if ('problem' in result) {
         setProblem(result.problem);
@@ -101,7 +105,8 @@ export function ProjectGitSetup({ projectId, language, disabled, onRead, onChang
         {preview.included.length ? files(t('Im ersten Commit ({0})', preview.included.length), preview.included) : <p>{t('Der erste Commit bleibt leer.')}</p>}
         {files(t('Ausgeschlossen ({0})', preview.excluded.length), preview.excluded)}
         {preview.excluded.length > 0 && <p>{t('Neben den Regeln aus .gitignore gelten lokale Ausschlüsse, etwa für erkannte Zugangsdaten und Dateien über 5 MiB.')}</p>}
-        <p>{t('Bitte prüfe die Liste auf private Dateien. Git speichert den Verlauf nur in .git. Deine Dateien bleiben unverändert.')}</p>
+        <p>{preview.included.length ? t('Bitte prüfe die Liste auf private Dateien. Git speichert den Verlauf nur in .git. Deine Dateien bleiben unverändert.')
+          : t('Git speichert den Verlauf nur im Ordner .git. Deine Dateien bleiben unverändert.')}</p>
         <p>{t('Wenn du Git später nicht mehr brauchst, kannst du .git mit dem Verlauf aus dem Projektordner verschieben.')}</p>
       </> : <>
         {path(t('Neuer Projektordner'), preview.path)}
@@ -114,19 +119,21 @@ export function ProjectGitSetup({ projectId, language, disabled, onRead, onChang
         <button type="button" className="text-button" disabled={blocked} onClick={() => void run('read')}>{t('Abbrechen')}</button>
       </div>
     </> : location && <>
-      {location.status === 'plain' && <p>{t('Dieser Ordner hat noch kein Git. Ideen kannst du auch ohne Git sammeln.')}</p>}
+      {location.status === 'plain' && <p>{t(currentOnly ? 'Arbeitskopien brauchen einen ersten gemeinsamen Stand. Prüfe vor dem Speichern die Dateien.'
+        : 'Dieser Ordner hat noch kein Git. Ideen kannst du auch ohne Git sammeln.')}</p>}
+      {location.missingCommit && <p>{t('In diesem Git-Projekt fehlt der erste Commit. Speichere ihn im Projektordner und prüfe dann erneut.')}</p>}
       {location.status === 'noGit' && <p>{t('Installiere Git auf diesem Gerät und starte Branchloom neu.')}</p>}
       {location.status === 'unavailable' && <p>{t('Prüfe, ob du den Ordner öffnen kannst und Zugriff auf Git hast.')}</p>}
       <div>
-        {location.status !== 'noGit' && <button type="button" className="secondary-button" disabled={blocked} onClick={() => void run('choose')}>
+        {!currentOnly && location.status !== 'noGit' && <button type="button" className="secondary-button" disabled={blocked} onClick={() => void run('choose')}>
           {location.status === 'connected' ? t('Anderes Repository auswählen') : t('Vorhandenes Repository auswählen')}</button>}
         {location.status === 'plain' && <button type="button" className="secondary-button" disabled={blocked} onClick={() => void run('preview')}>{t('Git hier einrichten')}</button>}
-        {location.previous && <button type="button" className="text-button" disabled={blocked} onClick={() => void run('restore')}>{t('Zum vorigen Ordner zurück')}</button>}
+        {!currentOnly && location.previous && <button type="button" className="text-button" disabled={blocked} onClick={() => void run('restore')}>{t('Zum vorigen Ordner zurück')}</button>}
       </div>
     </>}
     {busy && <p role="status">{busy === 'apply' ? t('Änderung wird gespeichert …') : t('Ordner wird geprüft …')}</p>}
     {problem && <p role="alert">{t(problems[problem])}</p>}
-    {(problem || location?.status === 'unavailable' || location?.status === 'noGit') && <div>
+    {(problem || location?.status === 'unavailable' || location?.status === 'noGit' || currentOnly && !preview && (location?.missingCommit || location?.status === 'plain')) && <div>
       <button type="button" className="text-button" disabled={blocked} onClick={() => void run('read')}>{t('Noch einmal prüfen')}</button>
     </div>}
   </section>;

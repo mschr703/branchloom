@@ -59,7 +59,18 @@
 .itp-editor .text-button, .itp-list .text-button { display: flex; text-align: left; }
 .itp-editor legend { padding: 0; }
 .itp-list { background: var(--surface-2); }
-.itp-map { display: block; width: 100%; max-height: 112px; }
+.itp-map-area { max-height: 168px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.itp-map { display: block; margin-inline: auto; }
+.itp-editor textarea[aria-invalid=true] { border-color: var(--danger); }
+.itp-dialog .itp-repair {
+  white-space: normal;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  min-height: 36px;
+}
+.itp-dialog .itp-repair svg { flex: 0 0 auto; }
+.itp-dialog .itp-message:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .itp-map path { fill: none; stroke: var(--muted); stroke-width: 1.5; }
 .itp-map path[data-linked] { stroke: var(--focus); stroke-width: 2.25; }
 .itp-map circle { fill: var(--surface); stroke: var(--border); stroke-width: 2; }
@@ -97,4 +108,14 @@
 @media (prefers-reduced-motion: reduce) {
   .itp-dialog :is(.primary-button,.secondary-button):enabled:active { transform: none; }
   .itp-dialog button:enabled { transition: none; }
+}
+
+.itp-receipt { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.itp-dialog .itp-created { margin: 0; padding-inline-start: 24px; }
+.itp-created li { padding-inline-start: 3px; }
+.itp-created li + li { margin-top: 8px; }
+.itp-created li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
+.itp-complete .text-button { margin-inline-start: auto; }
+@media (max-width: 560px) {
+  .itp-dialog .itp-complete button { width: 100%; justify-content: center; min-height: 44px; }
 }

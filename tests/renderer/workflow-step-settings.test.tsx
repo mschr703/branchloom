@@ -25,7 +25,7 @@ describe('workflow step controls', () => {
     expect(html).toContain('aria-label="Denkstufe für Executing"');
     expect(html).toContain('aria-valuetext="High"');
     expect(html).toContain('Low (Spalte)');
-    expect(html).toContain('aria-label="Karten-Worktree für Executing" checked=""');
+    expect(html).toContain('aria-label="Eigene Arbeitskopie für Executing" checked=""');
     expect(html).toContain('aria-label="Karten in Executing parallel bearbeiten" checked=""');
   });
 
@@ -37,7 +37,7 @@ describe('workflow step controls', () => {
     }));
     expect(html).toMatch(/aria-label="Modell für Executing"[^>]*disabled/);
     expect(html).toMatch(/aria-label="Denkstufe für Executing"[^>]*disabled/);
-    expect(html).toMatch(/aria-label="Karten-Worktree für Executing"[^>]*disabled/);
+    expect(html).toMatch(/aria-label="Eigene Arbeitskopie für Executing"[^>]*disabled/);
     const steps = stepsFromForm([column], ['execute'], [{ id: 'old-step', columnId: 'execute', agentId: 'codex', requireApproval: false }], {}, { execute: 'step-model' }, { execute: 'high' }, ['execute']);
     expect(steps).toEqual([{ id: 'old-step', columnId: 'execute', agentId: 'codex', model: 'step-model', effort: 'high', requireApproval: true, useWorktree: false, parallel: false, qualityReview: false }]);
     expect(stepsFromForm([column], ['execute'], [], {}, {}, {}, [], ['execute'])[0]?.useWorktree).toBe(true);

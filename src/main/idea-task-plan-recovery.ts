@@ -1,5 +1,5 @@
-import type { AsideStatus, TaskTransfer, TaskTransferRequest } from '../shared/idea-task-plan';
-import { MAX_STARTER_CARDS, STARTER_TITLE, type StarterCards, type StarterScope } from '../shared/starter-pack';
+import { TASK_BATCH_LIMIT, type AsideStatus, type TaskTransfer, type TaskTransferRequest } from '../shared/idea-task-plan';
+import { STARTER_TITLE, type StarterCards, type StarterScope } from '../shared/starter-pack';
 import { MANUAL_CARD_UNSUPPORTED, MANUAL_COLUMN_REQUIRED } from './manual-card-column';
 import { PLANNING_CHANGED } from './project-planning-store';
 import type { StarterPackParts } from './starter-pack';
@@ -38,6 +38,21 @@ export class TaskPlanRecovery {
     const current = this.find(scope);
     if (current && current.approval !== approval) throw Error(PLANNING_CHANGED);
     this.parts.store.db.prepare('INSERT OR IGNORE INTO task_plan_unseen (approval) VALUES (?)').run(approval);
+  }
+
+  /** Cancel, a failed save or a restart must leave the same cards available. A repeated save
+   * after a lost reply must not create another draft. Only local transfers can be used here. */
+  saveDraft(planId: string, draft: Parameters<StarterPackParts['store']['createWorkflow']>[0]) {
+    const { store } = this.parts;
+    return store.db.transaction(() => {
+      const current = this.find({ projectId: draft.projectId });
+      if (!current?.receipt || !uuid(planId) || current.planId !== planId) throw Error(PLANNING_CHANGED);
+      const ids: unknown = JSON.parse(current.receipt);
+      if (!Array.isArray(ids) || ids.length < 2 || !ids.some(id => draft.cardIds.includes(id))) throw Error(PLANNING_CHANGED);
+      const saved = store.createWorkflow(draft);
+      this.forget(current.approval);
+      return saved;
+    }).immediate();
   }
 
   forget(approval: string) {
@@ -95,14 +110,14 @@ export class TaskPlanRecovery {
       const appended = addition ? { appended: true as const } : {};
       if (current.receipt) {
         const cardIds: unknown = JSON.parse(current.receipt);
-        if (!Array.isArray(cardIds) || !cardIds.length || cardIds.length > MAX_STARTER_CARDS ||
+        if (!Array.isArray(cardIds) || !cardIds.length || cardIds.length > TASK_BATCH_LIMIT ||
             !cardIds.every(uuid) || new Set(cardIds).size !== cardIds.length) throw Error(PLANNING_CHANGED);
         if (action === 'acknowledge') { this.forget(approval); return null; }
         return { state: 'complete', planId, cardIds, ...appended };
       }
       const left = this.work(placeOf(scope));
       if (action === 'acknowledge' || !team || left?.approval !== approval || !left.cards.length ||
-          left.cards.length > MAX_STARTER_CARDS || left.cards.some(card => typeof card.title !== 'string' || card.title.length > STARTER_TITLE))
+          left.cards.length > TASK_BATCH_LIMIT || left.cards.some(card => typeof card.title !== 'string' || card.title.length > STARTER_TITLE))
         throw Error(PLANNING_CHANGED);
       return { state: 'pending', planId, titles: left.cards.map(card => card.title), ...appended, ...(deliveryId && { deliveryId }), ...(failure && { failure }) };
     } catch { throw Error(PLANNING_CHANGED); }

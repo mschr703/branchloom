@@ -3,9 +3,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionRunner } from '../../src/main/cli';
+import { cardRunGate, reserveCardSession } from '../../src/main/parallel-runs';
 import { addStarterRules, listReviewRules, updateReviewRule } from '../../src/main/review-rules';
 import { sessionRunEvidence } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
+import { setHostCardBase, teamCardBase } from '../../src/main/team-card-base';
+import { TEAM_BASE_OWN_FOLDER } from '../../src/shared/team-card-base';
+import { teamRunFixture } from './team-run-fixture';
 
 const mock = vi.hoisted(() => ({
   launches: [] as Array<{ executable: string; args: string[]; cwd: string; writes: string[];
@@ -85,6 +89,75 @@ describe('explicit Codex conversation picker', () => {
       runner.dispose(); reopened.close(); store.close();
     }
   });
+
+  it('keeps a local Codex conversation closed during a team member run and reopens it after confirmed exit', async () => {
+    const f = await teamRunFixture();
+    const { store, card } = f;
+    const agent = store.saveAgent({ name: 'Local Codex', kind: 'codex', command: process.execPath, args: [], model: null, enabled: true });
+    const target = { cardId: card.id, agentId: agent.id };
+    const previous = store.createSession(target);
+    const thread = '01a20afb-b90e-7e43-aabe-7d0a76dc3b63';
+    store.linkCodexThread(previous.id, thread);
+    store.finishSession(previous.id, 'stopped', null);
+    const runner = new SessionRunner(store, () => undefined, () => undefined);
+    try {
+      expect(cardRunGate(store, card.id).canStart).toBe(true);
+      const run = await f.start(f.editor);
+      const client = f.client(f.editor);
+      // A member claimed the card after the host's initial checks, before the final reservation.
+      expect(() => reserveCardSession(store, target)).toThrow('team member has reserved');
+      await client.reportMemberRun({ ...f.act(run), state: 'running' });
+      const resume = { sessionId: previous.id };
+      expect(() => runner.resumeCodex(resume)).toThrow('team member has reserved');
+      expect(() => runner.resumeCodex({ ...resume, picker: true })).toThrow('team member has reserved');
+      expect(store.latestSession(card.id)?.id).toBe(previous.id);
+      expect(mock.launches).toHaveLength(0);
+
+      await client.reportMemberRun({ ...f.act(run), state: 'succeeded', exitCode: 0 });
+      const next = runner.resumeCodex(resume);
+      expect(next.codexThreadId).toBe(thread);
+      expect(mock.launches.map(launch => launch.args)).toEqual([['resume', thread]]);
+    } finally { runner.dispose(); }
+  });
+
+  it('rechecks the team base before resuming an old project conversation and never moves it silently', async () => {
+    const f = await teamRunFixture();
+    const { store, card } = f;
+    f.git('branch', 'release/2');
+    f.git('commit', '--allow-empty', '-qm', 'Project moves ahead');
+    const agent = store.saveAgent({ name: 'Local Codex', kind: 'codex', command: process.execPath, args: [], model: null, enabled: true });
+    const previous = store.createSession({ cardId: card.id, agentId: agent.id });
+    const thread = '01a20afb-b90e-7e43-aabe-7d0a76dc3b63';
+    store.linkCodexThread(previous.id, thread);
+    store.finishSession(previous.id, 'stopped', null);
+    const choose = (ref: string | null) => setHostCardBase(store, {
+      credential: f.owner.credential, workspaceId: f.scope.workspaceId, memberId: f.scope.expectedMemberId,
+    }, { projectId: f.projectId, cardId: card.id, ref, seenAt: teamCardBase(store.db, card.id)?.at ?? null });
+    const runner = new SessionRunner(store, () => undefined, () => undefined);
+    const resume = { sessionId: previous.id };
+    const evidence = await import('../../src/main/session-evidence');
+    const read = evidence.captureRunGit;
+    const capture = vi.spyOn(evidence, 'captureRunGit').mockImplementationOnce((cwd, scope) => {
+      const observed = read(cwd, scope);
+      // The owner fixes the base after preflight but before the local session is claimed.
+      choose('refs/heads/release/2');
+      return observed;
+    });
+    try {
+      expect(() => runner.resumeCodex(resume)).toThrow(TEAM_BASE_OWN_FOLDER);
+      expect(teamCardBase(store.db, card.id)?.branch).toBe('release/2');
+      expect(() => runner.resumeCodex({ ...resume, picker: true })).toThrow(TEAM_BASE_OWN_FOLDER);
+      expect(() => runner.resumeCodex({ ...resume, continueTurn: true })).toThrow(TEAM_BASE_OWN_FOLDER);
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(store.latestSession(card.id)?.id).toBe(previous.id);
+      expect(store.cardWorktree(card.id)).toBeFalsy();
+      expect(mock.launches).toHaveLength(0);
+
+      choose(null);
+      expect(runner.resumeCodex(resume).codexThreadId).toBe(thread);
+      expect(mock.launches).toMatchObject([{ cwd: f.path, args: ['resume', thread] }]);
+    } finally { capture.mockRestore(); runner.dispose(); }
+  }, 30_000);
 
   it('adds one short message only when the conversation has to go on by itself, never the old task', () => {
     const { store, card, agent } = fixture();

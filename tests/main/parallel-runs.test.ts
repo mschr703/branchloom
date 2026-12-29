@@ -5,6 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
 import { cardWaits } from '../../src/main/card-waits';
+import { boardReviewData } from '../../src/main/board-reviews';
+import type { BoardReviewChange } from '../../src/shared/board-reviews';
+import { applyWorkflowPlan, saveWorkflowPlan } from '../../src/main/workflow-plan';
+import { endWorkflowPlanRun } from '../../src/main/workflow-plan-end';
+import { WorkflowEngine } from '../../src/main/workflows';
+import { DONE_MARKER, type SessionRunner } from '../../src/main/cli';
 import { approveCardDependency, cardRunGate, reserveCardSession, setCardRunDependencies, setProjectRunCapacity } from '../../src/main/parallel-runs';
 
 const roots: string[] = [];
@@ -209,6 +215,69 @@ describe('parallel session reservation and dependency gate', () => {
     store.db.prepare('UPDATE cards SET title = ? WHERE id = ?').run('Changed after QA', first.id);
     expect(contentRevision()).toBe(beforeMove + 2);
     store.close();
+  });
+
+  it.each(['manual', 'signature', 'cancel'])('keeps an explicit board link separate from plan progress (%s)', order => {
+    const { store, project, first, second, agent } = fixture();
+    try {
+      const projectId = project.id;
+      const [, working, testing] = store.snapshot(projectId).columns;
+      const other = store.createCard({ projectId, columnId: second.columnId, title: 'Independent' });
+      store.saveAgent({ ...agent, role: 'coding', args: ['{prompt}'] });
+      const plan = saveWorkflowPlan(store, { projectId, previous: null, plan: { name: 'Station', tasks: [
+        { id: 'ticket', title: first.title, description: '', after: [], steps: [
+          { columnId: working!.id, role: 'coding', agentId: agent.id, requireApproval: false, instruction: 'Validate the ticket' },
+          { columnId: testing!.id, role: null, requireApproval: false, instruction: 'Verify by hand' },
+        ] },
+      ] } });
+      const runId = applyWorkflowPlan(store, { ...plan, requestId: 'station', bindings: [{ taskId: 'ticket', card: first }] });
+      setCardRunDependencies(store, { cardId: second.id, prerequisiteCardIds: [first.id] });
+      const reviews = (change: BoardReviewChange = { action: 'list' }) => boardReviewData(store.db, projectId, change, true, null);
+      reviews({ action: 'assign', revision: 0, role: 'qa', cardIds: [first.id], required: true });
+      const sign = () => {
+        const { reviews: [row], revision } = reviews();
+        const signed = reviews({ action: 'sign', id: row!.id, version: row!.version, revision, confirmed: true });
+        expect(signed.reviews[0]?.status).toBe('approved');
+      };
+      const start = () => reserveCardSession(store, { cardId: first.id, agentId: agent.id });
+      const engine = new WorkflowEngine(store, { start } as unknown as SessionRunner);
+      const id = store.snapshot(projectId).workflows[0]!.id;
+      const advance = () => engine.setState({ id, state: 'running' });
+      expect(advance().state).toBe('running');
+      const session = store.latestSession(first.id)!;
+      store.appendOutput(session.id, DONE_MARKER);
+      engine.onSessionFinished(store.finishSession(session.id, 'exited', 0));
+      expect(store.workflow(id).pauseReason).toBe('manual');
+      const status = () => cardRunGate(store, second.id).dependency?.status;
+      const ready = () => store.runnableQueueCandidates(projectId).map(card => card.id);
+      const reserve = () => reserveCardSession(store, { cardId: second.id, agentId: agent.id });
+      const qaReportId = addQa(store, first.id, projectId, 'passed', '2099-01-01T00:00:00.000Z');
+      const approve = () => approveCardDependency(store, { cardId: second.id, qaReportId, note: 'Checked separately' });
+      expect(status()).toBe('blocked');
+      if (order === 'manual') expect(advance().state).toBe('done');
+      else sign();
+      const reason = order === 'manual' ? 'Pflichtprüfung' : 'manueller Schritt';
+      expect(status()).toBe('blocked');
+      expect(ready()).toEqual([other.id]);
+      expect(reserve).toThrow(reason);
+      expect(approve).toThrow(reason);
+      if (order === 'cancel') {
+        const { token } = endWorkflowPlanRun(store, { projectId, runId, action: 'preview' });
+        endWorkflowPlanRun(store, { projectId, runId, action: 'end', token, confirmed: true });
+        expect(status()).toBe('blocked');
+        expect(approve().dependency?.status).toBe('approved');
+        return;
+      }
+      if (order === 'manual') sign();
+      else expect(advance().state).toBe('done');
+      expect(status()).toBe('workflow');
+      expect(ready()).toContain(second.id);
+      const { revision, reviews: [row] } = reviews();
+      reviews({ action: 'update', revision, id: row!.id, required: true, instruction: 'Also verify the return trip' });
+      expect(reserve).toThrow('Pflichtprüfung');
+      sign();
+      store.finishSession(reserve().id, 'exited', 0);
+    } finally { store.close(); }
   });
 
   it('accepts a linked completed workflow result only while it is the latest run', () => {

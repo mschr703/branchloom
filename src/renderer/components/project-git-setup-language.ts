@@ -1,6 +1,16 @@
 import { phraseBook } from '../phrase-book';
 
 export const setupPhrases = phraseBook({
+  'Arbeitskopien brauchen einen ersten gemeinsamen Stand. Prüfe vor dem Speichern die Dateien.': [
+    'Working copies need a shared starting point. Review the files before saving.',
+    'Les copies de travail nécessitent une base commune. Vérifiez les fichiers avant de les enregistrer.',
+    '工作副本需要共同的初始版本。请先核对要保存的文件。',
+    'Для рабочих копий нужна общая исходная версия. Проверьте файлы перед сохранением.'],
+  'In diesem Git-Projekt fehlt der erste Commit. Speichere ihn im Projektordner und prüfe dann erneut.': [
+    'This Git project needs its first commit. Create it in the project folder, then check again.',
+    'Créez le premier commit dans le dossier du projet Git, puis vérifiez à nouveau.',
+    '此 Git 项目尚无首次提交。请在项目文件夹中提交后重新检查。',
+    'В этом Git-проекте ещё нет первого коммита. Создайте его в папке проекта и повторите проверку.'],
   'Git einrichten': ['Set up Git', 'Configurer Git', '设置 Git', 'Настроить Git'],
   'Git-Repository gefunden': ['Git repository found', 'Dépôt Git détecté', '已找到 Git 仓库', 'Найден репозиторий Git'],
   'Anderes Repository auswählen': ['Choose a different repository', 'Choisir un autre dépôt', '选择其他仓库', 'Выбрать другой репозиторий'],
@@ -18,6 +28,9 @@ export const setupPhrases = phraseBook({
   'Ausgeschlossen ({0})': ['Excluded ({0})', 'Exclus ({0})', '已排除 ({0})', 'Исключено ({0})'],
   'Neben den Regeln aus .gitignore gelten lokale Ausschlüsse, etwa für erkannte Zugangsdaten und Dateien über 5 MiB.': ['Local exclusions supplement .gitignore rules, for example for detected credentials and files over 5 MiB.', 'Les exclusions locales complètent les règles de .gitignore, notamment pour les identifiants détectés et les fichiers de plus de 5 Mio.', '除 .gitignore 的规则外，本地还会排除检测到的凭据、超过 5 MiB 的文件等。', 'Кроме правил .gitignore действуют локальные исключения, например для обнаруженных данных доступа и файлов больше 5 МиБ.'],
   'Bitte prüfe die Liste auf private Dateien. Git speichert den Verlauf nur in .git. Deine Dateien bleiben unverändert.': ['Check the list for private files. Git stores history only in .git. Your files stay as they are.', 'Vérifiez que la liste ne contient aucun fichier privé. Git garde l’historique dans .git. Vos fichiers restent intacts.', '请检查列表中是否有私人文件。Git 仅将历史保存在 .git 中。现有文件保持不变。', 'Проверьте, нет ли личных файлов в списке. Git сохраняет историю только в .git. Ваши файлы не изменятся.'],
+  'Git speichert den Verlauf nur im Ordner .git. Deine Dateien bleiben unverändert.': ['Git stores the history only in .git. Your files stay as they are.',
+    'Git conserve l’historique dans .git uniquement. Vos fichiers restent intacts.', 'Git 仅将历史保存在 .git 文件夹中。现有文件保持不变。',
+    'Git сохраняет историю только в папке .git. Ваши файлы не изменятся.'],
   'Wenn du Git später nicht mehr brauchst, kannst du .git mit dem Verlauf aus dem Projektordner verschieben.': ['To stop using Git later, move .git and its history out of the project folder.', 'Pour quitter Git plus tard, déplacez .git et son historique hors du dossier du projet.', '如不再使用 Git，可将包含历史记录的 .git 移出项目文件夹。', 'Если Git больше не нужен, перенесите .git вместе с историей за пределы папки проекта.'],
   'Neuer Projektordner': ['New project folder', 'Nouveau dossier du projet', '新项目文件夹', 'Новая папка проекта'],
   'Board, Karten und Projekteinstellungen bleiben erhalten. Branchloom verschiebt keine Dateien.': ['You keep your board, cards and project settings. Branchloom moves no files.', 'Vous gardez le tableau, les cartes et les réglages du projet. Branchloom ne déplace aucun fichier.', '看板、卡片和项目设置都会保留。Branchloom 不会移动文件。', 'Доска, карточки и настройки проекта сохранятся. Branchloom не перемещает файлы.'],

@@ -13,19 +13,27 @@ const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-/** A round links the session before exit. Its completion marker is only processed after Git capture. */
+/** A plan links its own session before exit. A standalone plan step only needs this proof
+ * for its final human review. Keep the round receipt mandatory for every round attempt. */
 function checkout(db: Database.Database, sessionId: string, parent: string) {
   return db.prepare(`SELECT t.path, s.ended_at AS ended FROM sessions s
     JOIN card_worktrees t ON t.project_id=s.project_id AND t.card_id=s.card_id AND t.path=s.worktree_path
       AND t.branch='jarvis/card-' || s.card_id
     JOIN session_run_evidence e ON e.session_id=s.id AND e.git_scope='card-worktree' AND e.git_head=? AND e.git_dirty=0
-    JOIN workflow_round_attempts a ON a.session_id=s.id
-    JOIN workflow_rounds r ON r.id=a.activation_id AND r.project_id=s.project_id
-    JOIN workflow_plan_members m ON m.run_id=r.run_id AND m.workflow_id=a.workflow_id AND m.card_id=s.card_id
-    JOIN session_usage_origins o ON o.session_id=s.id AND o.origin='workflow' AND o.workflow_id=m.workflow_id
-    JOIN workflow_progress p ON p.workflow_id=m.workflow_id AND p.card_id=m.card_id AND p.step_index=a.step_index
+    JOIN session_usage_origins o ON o.session_id=s.id AND o.origin='workflow'
+    JOIN workflow_plan_members m ON m.workflow_id=o.workflow_id AND m.card_id=s.card_id
+    JOIN workflow_progress p ON p.workflow_id=m.workflow_id AND p.card_id=m.card_id
       AND p.session_id=s.id AND p.state IN ('running','complete')
     WHERE s.id=? AND s.state='exited' AND s.exit_code=0 AND s.interrupted_at IS NULL
+      AND (EXISTS (SELECT 1 FROM workflow_round_attempts a JOIN workflow_rounds r ON r.id=a.activation_id
+        WHERE a.session_id=s.id AND a.workflow_id=m.workflow_id AND a.step_index=p.step_index
+          AND r.project_id=s.project_id AND r.run_id=m.run_id)
+        OR (NOT EXISTS (SELECT 1 FROM workflow_round_attempts WHERE session_id=s.id)
+          AND EXISTS (SELECT 1 FROM workflows w WHERE w.id=m.workflow_id AND w.project_id=s.project_id
+            AND w.state IN ('running','paused') AND json_array_length(w.steps_json)=p.step_index+2
+            AND json_extract(w.steps_json,'$[#-2].agentId')=s.agent_id
+            AND json_extract(w.steps_json,'$[#-2].useWorktree')=1
+            AND json_extract(w.steps_json,'$[#-1].agentId') IS NULL)))
       AND NOT EXISTS (SELECT 1 FROM team_projects WHERE project_id=s.project_id)
       AND NOT EXISTS (SELECT 1 FROM sessions newer WHERE newer.card_id=s.card_id AND newer.rowid>s.rowid)`)
     .get(parent, sessionId) as { path: string; ended: string } | undefined;

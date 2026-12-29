@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { ResultModelService } from './result-model-service';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
-import type { AgentPreset, CommandTerminalEvent, QueueState, Session, SessionEvent, StudioAPI, TeamDraftWindowEvent, WorkflowAgentSettings, WorkflowProposal, WorkflowStep } from '../shared/types';
+import type { AgentPreset, CommandTerminalEvent, QueueState, Session, SessionEvent, StudioAPI, TeamDraftWindowEvent, WorkflowAgentSettings, WorkflowProposal } from '../shared/types';
 import type { TeamWhiteboardWindowEvent } from '../shared/team-whiteboard';
 import { TeamBoardWatches } from './team-board-watch';
 import { PersonalAccountClient } from './personal-account';
@@ -2289,7 +2289,6 @@ function installIpc(): void {
   bind('confirmManualPlanResult', (input: Parameters<StudioAPI['confirmManualPlanResult']>[0]) => confirmManualPlanResult(db, input));
   bind('endWorkflowPlanRun', (input: Parameters<StudioAPI['endWorkflowPlanRun']>[0]) => endWorkflowPlanRun(db, input));
   bind('discardWorkflowPlanRun', (input: Parameters<StudioAPI['discardWorkflowPlanRun']>[0]) => discardWorkflowPlanRun(db, input));
-  bind('createWorkflow', (input: { projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[] }) => db.createWorkflow(input));
   bind('updateDraftWorkflow', (input: Parameters<StudioAPI['updateDraftWorkflow']>[0]) => {
     const result = db.updateDraftWorkflow(input);
     queueEngine.onBoardChanged(result.projectId);
@@ -2855,6 +2854,7 @@ function installIpc(): void {
   bind('cardFeedback', (input: Parameters<StudioAPI['cardFeedback']>[0]) => feedback!.cardPictures(input));
   bind('removeCardFeedbackPicture', (input: Parameters<StudioAPI['removeCardFeedbackPicture']>[0]) => feedback!.removeCardPicture(input));
   const starterPack = new StarterPack({ store: db, remote: teamRemoteClient, boardChanged: projectId => queueEngine.onBoardChanged(projectId) });
+  bind('createWorkflow', (input: Parameters<StudioAPI['createWorkflow']>[0]) => starterPack.createWorkflow(input));
   bind('starterCards', (input: Parameters<StudioAPI['starterCards']>[0]) => starterPack.submit(input));
   bind('taskTransfer', (input: Parameters<StudioAPI['taskTransfer']>[0]) => starterPack.taskTransfer(input));
   const goals = new ProjectGoals(db, projectId => queueEngine.onBoardChanged(projectId));
@@ -5610,13 +5610,16 @@ function createWindow(): void {
               if (!(await sessionsUnchanged())) throw new Error('Globale Inbox startete einen Agenten.');
               document.querySelector('.project-actions summary')?.click();
               [...document.querySelectorAll('.project-actions-menu button')].find((item) => item.textContent?.includes('Codeordner hinzufügen'))?.click();
-              for (let attempt = 0; attempt < 100 && !document.querySelector('.modal-backdrop form.dialog'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              const form = document.querySelector('.modal-backdrop form.dialog');
-              const inputs = form?.querySelectorAll('input');
+              const projectForm = 'dialog.project-folder-modal[open] form.dialog';
+              for (let attempt = 0; attempt < 100 && !document.querySelector(projectForm); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              const form = document.querySelector(projectForm);
+              const name = form?.querySelector('input[placeholder="Mein Projekt"]');
+              const folder = form?.querySelector('#new-project-folder');
               const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-              if (!form || inputs?.length !== 2 || !inputSetter) throw new Error('Zweitprojekt-Dialog fehlt.');
-              inputSetter.call(inputs[0], 'Smoke-Zweitprojekt'); inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
-              inputSetter.call(inputs[1], ${JSON.stringify(secondProjectPath)}); inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
+              if (!(form instanceof HTMLFormElement) || !(name instanceof HTMLInputElement)
+                  || !(folder instanceof HTMLInputElement) || name === folder || !inputSetter) throw new Error('Zweitprojekt-Dialog fehlt.');
+              inputSetter.call(name, 'Smoke-Zweitprojekt'); name.dispatchEvent(new Event('input', { bubbles: true }));
+              inputSetter.call(folder, ${JSON.stringify(secondProjectPath)}); folder.dispatchEvent(new Event('input', { bubbles: true }));
               form.requestSubmit();
               let secondProject;
               for (let attempt = 0; attempt < 100; attempt++) {
@@ -7230,8 +7233,8 @@ function createWindow(): void {
             let folderPickerOpened = false;
             try {
               dialog.showOpenDialog = (async (...args: unknown[]) => {
-                const options = args.at(-1) as { title?: string; properties?: string[] };
-                if (options.title !== 'Vorhandenen Codeordner auswählen' || !options.properties?.includes('openDirectory')) throw new Error('Project folder picker used unexpected native dialog options.');
+                const options = args.at(-1) as { properties?: string[] };
+                if (options.properties?.length !== 1 || options.properties[0] !== 'openDirectory') throw new Error('Project folder picker used unexpected native dialog options.');
                 folderPickerOpened = true;
                 return { canceled: false, filePaths: [smokeProject.path] };
               }) as typeof dialog.showOpenDialog;
@@ -7249,8 +7252,9 @@ function createWindow(): void {
               await smokeWindow.webContents.executeJavaScript(`(async () => {
                 for (let attempt = 0; attempt < 100 && document.querySelector('#new-project-folder')?.value !== ${JSON.stringify(smokeProject.path)}; attempt++) await new Promise((resolve) => setTimeout(resolve, 20));
                 if (document.querySelector('#new-project-folder')?.value !== ${JSON.stringify(smokeProject.path)}) throw new Error('Chosen folder did not populate the project form.');
-                if (!document.querySelector('.modal-backdrop input[placeholder="Mein Projekt"]')?.value) throw new Error('Chosen folder did not suggest a project name.');
-                const cancel = [...document.querySelectorAll('.modal-backdrop button')].find((button) => button.textContent?.trim() === 'Abbrechen');
+                const form = document.querySelector('dialog.project-folder-modal[open] form.dialog');
+                if (!form?.querySelector('input[placeholder="Mein Projekt"]')?.value) throw new Error('Chosen folder did not suggest a project name.');
+                const cancel = [...form.querySelectorAll('.dialog-actions button[type="button"]')].find((button) => button.textContent?.trim() === 'Abbrechen');
                 if (!(cancel instanceof HTMLButtonElement)) throw new Error('Project form cancel action is missing.');
                 cancel.click();
               })()`);

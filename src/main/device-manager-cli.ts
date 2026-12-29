@@ -203,8 +203,14 @@ function parse(source: string) {
   return value;
 }
 
+// Task drafts can contain dozens of independently reviewed results and tests.
+// Keep every other message, including diagnostic output, on the ordinary budget.
+type TextReply = 'standard' | 'task-plan';
+const ordinaryBytes = 64 * 1024;
+
 function receive<T>(child: CodexPipeProcess, signal: AbortSignal, validate: (value: unknown) => T,
-  onUsage?: (usage: CodexTokenUsage) => void, onStarted?: () => void, limit = answerTime()): Promise<T> {
+  onUsage?: (usage: CodexTokenUsage) => void, onStarted?: () => void, limit = answerTime(), reply: TextReply = 'standard'): Promise<T> {
+  const maxBytes = reply === 'task-plan' ? 1024 * 1024 : ordinaryBytes;
   return new Promise((resolve, reject) => {
     let phase: 'thread' | 'turn' | 'items' | 'end' = 'thread';
     let answer: T | undefined;
@@ -264,10 +270,15 @@ function receive<T>(child: CodexPipeProcess, signal: AbortSignal, validate: (val
       }
     }
     child.onExit(({ exitCode }) => finish(exitCode));
-    child.onDiagnostic(data => { if ((bytes += Buffer.byteLength(data)) > 64 * 1024) stop(failure); });
+    let diagnostics = 0;
+    child.onDiagnostic(data => {
+      if (stopped || finished) return;
+      const size = Buffer.byteLength(data);
+      if ((diagnostics += size) > ordinaryBytes || (bytes += size) > maxBytes) stop(failure);
+    });
     child.onData(data => {
       if (stopped || finished) return;
-      if ((bytes += Buffer.byteLength(data)) > 64 * 1024) return stop(failure);
+      if ((bytes += Buffer.byteLength(data)) > maxBytes) return stop(failure);
       const lines = (pending + data).split('\n');
       pending = lines.pop()!;
       try { for (const source of lines) if (source.trim()) line(source); }
@@ -342,7 +353,7 @@ export async function runDeviceManager({ agent, signal, question, cards, advice,
 export async function runIsolatedTextReview<T>(agent: DeviceManagerInput['agent'], signal: AbortSignal, schema: object,
   prompt: string, validate: (value: unknown) => T, onUsage?: (usage: CodexTokenUsage) => void,
   onStarted?: () => void, effort?: DeviceManagerInput['effort'] | null, limit = answerTime(effort),
-  images: { name: string; png: Buffer }[] = []): Promise<T> {
+  images: { name: string; png: Buffer }[] = [], reply: TextReply = 'standard'): Promise<T> {
   if (signal.aborted) throw new Error(cancelled);
   if (agent.kind === 'claude') {
     try { return await runIsolatedClaudeReview(agent, { role: ADVISER_ROLE, signal, schema, prompt, images, effort: effort ?? null, limit, validate, onUsage, waiting: true }); }
@@ -367,7 +378,7 @@ export async function runIsolatedTextReview<T>(agent: DeviceManagerInput['agent'
     const call = beginModelCall(agent);
     let tokens: CodexTokenUsage | null = null;
     try {
-      const answer = await receive(child, signal, validate, usage => { tokens = usage; onUsage?.(usage); }, onStarted, limit);
+      const answer = await receive(child, signal, validate, usage => { tokens = usage; onUsage?.(usage); }, onStarted, limit, reply);
       call.end(true, tokens);
       return answer;
     } finally { call.end(false, tokens); }

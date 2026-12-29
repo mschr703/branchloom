@@ -22,7 +22,7 @@ describe('workflow planner', () => {
     }));
     expect(html).toContain('Verbinde Karten oder plane die Schritte für jede Aufgabe.');
     expect(html).toContain('Vorhandene Karten verbinden');
-    expect(html).toContain('Spaltenfolge anlegen');
+    expect(html).toContain('Workflow für vorhandene Karten');
     expect(html).toContain('Neuer Workflow');
     expect(html).toContain('Route mit einem Agenten entwerfen');
     expect(html).toContain('Karten automatisch abarbeiten');

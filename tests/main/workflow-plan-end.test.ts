@@ -63,7 +63,7 @@ it('releases unfinished cards only, keeps other gates and session receipts, and 
     'card_run_dependencies','card_column_events','session_card_revisions'].map(table =>
     f.store.db.prepare('SELECT * FROM ' + table + ' ORDER BY rowid').all());
   const source = f.flow('Source'), middle = f.flow('Middle'), before = read();
-  expect(cardRunGate(f.store, f.observer.id).dependencies[0]?.status).toBe('workflow');
+  expect(cardRunGate(f.store, f.observer.id).dependencies[0]?.status).toBe('blocked');
   expect(cardRunGate(f.store, f.child.id).blockers.some(item => item.includes('Middle'))).toBe(true);
   const view = f.preview();
   expect(view).toMatchObject({ completed: 1, endedAt: null, releases: [
@@ -87,7 +87,7 @@ it('releases unfinished cards only, keeps other gates and session receipts, and 
   const gate = cardRunGate(f.store, f.child.id);
   expect(gate.blockers.some(item => item.includes('Middle'))).toBe(false);
   expect(gate.dependencies).toMatchObject([{ prerequisiteCardId: f.extra.id, status: 'blocked' }]);
-  expect(cardRunGate(f.store, f.observer.id).dependencies[0]?.status).toBe('workflow');
+  expect(cardRunGate(f.store, f.observer.id).dependencies[0]?.status).toBe('blocked');
   expect(f.store.queueCandidates(projectId).some(card => card.id === f.child.id)).toBe(true);
   expect(applyWorkflowPlan(f.store, { ...f.input, requestId: 'replacement' })).toBe('replacement');
   expect(f.start).toHaveBeenCalledTimes(1);

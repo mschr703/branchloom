@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
+import { WORKTREE_REPOSITORY_REQUIRED } from '../shared/project-git-setup';
 import type { WorktreeReview } from '../shared/types';
 import type { WorktreeCleanupPreview } from '../shared/worktree-cleanup';
 import { cardMergeRow, committedConflicts } from './card-merge';
@@ -39,7 +40,7 @@ function within(parent: string, child: string): boolean {
 
 function gitRoot(path: string): string {
   try { return realpathSync(git(path, ['rev-parse', '--show-toplevel'])); }
-  catch { throw new Error('Für einen isolierten Worktree muss der Projektordner in einem Git-Repository liegen.'); }
+  catch { throw new Error(WORKTREE_REPOSITORY_REQUIRED); }
 }
 
 /** Where a folder belongs and what it stands on. If Git refuses, the single questions say why. */
@@ -76,6 +77,11 @@ function verifyExisting(record: CardWorktree, project: Standing, expectedPath: s
   if (!sameDirectory(folder.root, record.path) || !sameDirectory(folder.commonDir, project.commonDir)) throw new Error('Der Worktree gehört zu einem anderen Git-Repository.');
   if (folder.branch !== record.branch) throw new Error('Der Worktree steht nicht mehr auf seinem Karten-Branch.');
   return folder;
+}
+
+/** Read only. A workflow must not move cards before Git can supply their starting files. */
+export function requireWorktreeRepository(path: string): void {
+  standingIn(path);
 }
 
 /** Create or reuse an isolated, per-card checkout. Never remove a worktree or reset its branch. */

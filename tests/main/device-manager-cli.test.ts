@@ -6,6 +6,8 @@ import type { DeviceManagerCard, DeviceManagerDescription, DeviceManagerInput, D
 import { checkedDeviceManagerResult, deviceManagerPromptSize, runDeviceManager, runIsolatedTextReview } from '../../src/main/device-manager-cli';
 import { resolveAgentLauncher } from '../../src/main/cli';
 import { runTeamSpecialist } from '../../src/main/team-manager-specialist-cli';
+import { draftTasks } from '../../src/main/idea-task-plan';
+import { TASK_BATCH_LIMIT } from '../../src/shared/idea-task-plan';
 
 const fake = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), data: (_text: string) => {},
   diagnostic: (_text: string) => {}, exit: (_event: { exitCode: number }) => {} }));
@@ -336,6 +338,36 @@ describe('with approved descriptions', () => {
 });
 
 describe('device manager response boundary', () => {
+  it('accepts a full multilingual task-plan reply without widening ordinary messages or diagnostics', async () => {
+    const draft = { concept: 'Museum', question: '', stage: 'Exhibition', next: [], assumptions: [], gaps: [],
+      tasks: Array.from({ length: TASK_BATCH_LIMIT }, (_, i) => ({
+        key: 'id' + i, title: 'Ausstellung ' + (i + 1), result: 'Die Ausstellung zeigt ein neues Bild. '.repeat(15).trim(),
+        test: '画面上可以看到展览。'.repeat(35), priority: 'medium', role: 'design', later: false,
+        after: i ? ['id' + (i - 1)] : [],
+      })) };
+    const wire = start + message(JSON.stringify(draft)) + end;
+    expect(Buffer.byteLength(wire)).toBeGreaterThan(64 * 1024);
+    const plan = draftTasks(runIsolatedTextReview, input.signal, 'Test', input.agent);
+    const [, args, { cwd }] = fake.start.mock.calls[0]!;
+    expect(args).toContain('--output-schema');
+    expect(args[args.indexOf('--output-schema') + 1]).toBe('schema.json');
+    expect(JSON.parse(readFileSync(join(cwd, 'schema.json'), 'utf8'))).toMatchObject({
+      properties: { tasks: { maxItems: 64, items: { properties: { after: { maxItems: 8 } } } } },
+    });
+    for (let i = 0; i < wire.length; i += 1024) fake.data(wire.slice(i, i + 1024));
+    fake.exit({ exitCode: 0 });
+    await expect(plan).resolves.toEqual(draft);
+    const ordinary = runIsolatedTextReview(input.agent, input.signal, {}, 'fixture', value => value);
+    fake.data(wire);
+    await expect(ordinary).rejects.toThrow(closed);
+    const diagnostic = draftTasks(runIsolatedTextReview, input.signal, 'Test', input.agent);
+    fake.diagnostic('x'.repeat(65_537));
+    await expect(diagnostic).rejects.toThrow(closed);
+    const oversize = draftTasks(runIsolatedTextReview, input.signal, 'Test', input.agent);
+    fake.data('x'.repeat(1024 * 1024 + 1));
+    await expect(oversize).rejects.toThrow(closed);
+  });
+
   const rows = Array.from({ length: 12 }, (_, i) => card(i + 1));
   it('accepts empty suggestions or disjoint groups using only fixed relation identifiers', () => {
     const empty = { answer: 'Die Angaben reichen dafür noch nicht aus.', references: [], proposals: [] };

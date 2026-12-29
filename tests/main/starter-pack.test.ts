@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { protectLocalProfile, recoverLocalCopy } from '../../src/main/local-profile-backup';
+import { cardCriteria } from '../../src/main/card-acceptance';
+import { ProjectPlanningService } from '../../src/main/project-planning-service';
+import { checkedTaskPlan, taskLayers, type TaskNode } from '../../src/shared/idea-task-plan';
 import { cardRunGate } from '../../src/main/parallel-runs';
 import { removeFolder } from '../../src/main/remove-folder';
 import { addStarterRules, createReviewRuleFromComment, deleteReviewRule, listReviewRules, reviewRulePromptContext } from '../../src/main/review-rules';
@@ -478,6 +481,36 @@ it('keeps a dropped team transfer from silently issuing fresh card commands unde
   expect(f.titles()).toEqual([]);
 });
 
+it('acknowledges local cards only in the same commit as their saved workflow draft', async () => {
+  const f = local(), projectId = f.project.id, planId = randomUUID();
+  const { digest } = projectPlanningData(f.store, projectId, { action: 'read', source: 'ideas', whole: true });
+  const read = { projectId, action: 'read' as const };
+  const submit = { action: 'create' as const, projectId, columnId: f.columnId, ordered: true, cards,
+    plan: { id: planId, confirmed: true as const, digest } };
+  const cardIds = (await f.pack().submit(submit)).cards.map(card => card.cardId!);
+  const input = { projectId, taskPlanId: planId, name: 'Pages', cardIds,
+    steps: [{ id: randomUUID(), columnId: f.columnId, agentId: null, requireApproval: false }] };
+  // An unrelated project, a stale receipt and invalid steps must not consume the handoff.
+  const path = join(f.project.path, 'other');
+  mkdirSync(path);
+  const other = f.store.createProject({ name: 'Other', path });
+  expect(() => f.pack().createWorkflow({ ...input, projectId: other.id })).toThrow();
+  expect(() => f.pack().createWorkflow({ ...input, taskPlanId: randomUUID() })).toThrow();
+  expect(() => f.pack().createWorkflow({ ...input, steps: [] })).toThrow();
+  f.reopen();
+  expect(await f.pack().taskTransfer(read)).toEqual({ state: 'complete', planId, cardIds });
+  expect(f.store.snapshot(projectId).workflows).toHaveLength(0);
+  const picked = cardIds.slice(0, 2);
+  const draft = f.pack().createWorkflow({ ...input, cardIds: picked });
+  expect(draft).toMatchObject({ state: 'draft', cardIds: picked });
+  f.reopen();
+  expect(await f.pack().taskTransfer(read)).toBeNull();
+  expect(() => f.pack().createWorkflow(input)).toThrow();
+  expect(f.store.snapshot(projectId).workflows.map(item => item.id)).toEqual([draft.id]);
+  expect(f.store.snapshot(projectId).sessions).toHaveLength(0);
+  expect(f.titles()).toEqual(cards.map(card => card.title));
+});
+
 it('finds an unseen local receipt after reopening the database without the original request or any plan text', async () => {
   const f = local(), projectId = f.project.id, planId = randomUUID();
   const { digest } = projectPlanningData(f.store, projectId, { action: 'read', source: 'ideas', whole: true });
@@ -584,6 +617,34 @@ it('checks current team access before showing or resuming a transfer and never s
   expect(f.store.snapshot(projectId).sessions).toEqual([]);
 });
 
+it.each(['single', 'archived single', 'archived independent'] as const)(
+  'checks every card after losing the last creation reply, including a plan without any links (%s)', async mode => {
+    const f = await cloud(), planId = randomUUID();
+    const { digest } = await f.remote.projectPlanning({ projectId: f.projectId, ...f.scope.team }, { action: 'read', source: 'ideas', whole: true });
+    const batch = mode === 'archived independent' ? [cards[0]!, cards[1]!, { ...cards[2]!, after: [] }] : [cards[0]!];
+    const call = { ...f.create, cards: batch, plan: { id: planId, confirmed: true as const, digest } };
+    let writes = 0;
+    const link = vi.spyOn(f.remote, 'changeTeamRunOrder');
+    f.via(async (path, response) => {
+      if (response.ok && path.endsWith('/cards') && ++writes === batch.length) throw Error('Lost');
+      return response;
+    });
+    expect((await f.pack().submit(call)).failure).toBeTruthy();
+    const cardIds = f.board().map(card => card.id);
+    expect(cardIds).toHaveLength(batch.length);
+    if (mode !== 'single') f.store.setCardArchived({ id: cardIds.at(-1)!, archived: true });
+
+    // The old record only has creation commands. It has not saved an order yet.
+    f.own.reopen();
+    const result = await f.pack().taskTransfer({ ...f.scope, action: 'resume', planId });
+    if (mode === 'single') expect(result).toEqual({ state: 'complete', planId, cardIds });
+    else expect(result).toMatchObject({ state: 'pending', planId });
+    expect(f.own.store.db.prepare('SELECT count(*) FROM task_plan_receipts').pluck().get()).toBe(mode === 'single' ? 1 : 0);
+    expect(f.store.db.prepare('SELECT count(*) FROM team_card_creations').pluck().get()).toBe(batch.length);
+    expect(writes).toBe(batch.length + 1);
+    expect(link).not.toHaveBeenCalled();
+  });
+
 it('recovers the exact team draft including links after a lost order reply and a restart', async () => {
   const f = await cloud();
   const { digest } = await f.remote.projectPlanning({ projectId: f.projectId, ...f.scope.team }, { action: 'read', source: 'ideas', whole: true });
@@ -607,3 +668,133 @@ it('recovers the exact team draft including links after a lost order reply and a
   expect(f.before(cards[2]!.title)).toEqual([cards[1]!.title, cards[0]!.title]);
   expect(f.store.snapshot(f.projectId).sessions).toEqual([]);
 });
+
+// One reviewed draft. Its first twenty tasks fan out from the programme.
+// Each of the six booking views needs four specific outputs from that first part.
+function workshopPlan() {
+  const subjects = ['Glass', 'Clay', 'Paper', 'Metal', 'Wood', 'Ink'];
+  const task = (key: string, title: string, result: string, test: string, after: string[]): TaskNode =>
+    ({ key, title, result, test, after, later: false, role: 'manual', priority: after.length ? 'medium' : 'high' });
+  return checkedTaskPlan({ concept: 'Choose a workshop', question: '', stage: 'Open day', tasks: [
+    task('programme', 'Open the programme', 'Show workshops by subject', 'Opening the day lists six workshops', []),
+    task('picker', 'Choose a workshop', 'Remember the chosen workshop', 'Pick a different subject and see the selection change', ['programme']),
+    ...subjects.flatMap((name, i) => [
+      task('room' + i, name + ' room', 'Label room ' + (i + 1), name + ' shows room ' + (i + 1), ['programme']),
+      task('time' + i, name + ' time', 'Show the start time', name + ' starts at ' + (10 + i) + ':00', ['programme']),
+      task('free' + i, name + ' availability', 'Show free seats', name + ' has ' + (12 - i) + ' seats', ['programme']),
+    ]),
+    ...subjects.map((name, i) => task('book' + i, 'Reserve a place for ' + name,
+      'Confirm the selected room and time', 'Booking ' + name + ' shows room ' + (i + 1) + ' and leaves ' + (11 - i) + ' seats',
+      ['picker', 'room' + i, 'time' + i, 'free' + i])),
+  ] });
+}
+
+it('keeps the ordinary starter template at twenty cards even when a reviewed plan may be larger', async () => {
+  const f = local(), pack = f.pack();
+  const template = Array.from({ length: 21 }, (_, i) => ({
+    key: 'part' + i, title: 'Volume ' + i, description: 'Add volume ' + i, after: i ? ['part' + (i - 1)] : [],
+  }));
+  const call = { action: 'create', projectId: f.project.id, columnId: f.columnId, ordered: true } as const;
+  await expect(pack.submit({ ...call, cards: template })).rejects.toThrow();
+  expect(f.titles()).toEqual([]);
+  expect((await pack.submit({ ...call, cards: template.slice(0, 20) })).cards).toHaveLength(20);
+  expect(f.store.snapshot(f.project.id).sessions).toEqual([]);
+});
+
+it.each([false, true])('restores one approved graph of 26 tasks and every cross-boundary prerequisite (team %s)', async shared => {
+  const team = shared ? await cloud() : undefined;
+  const device = team?.own ?? local(), pack = team?.pack ?? device.pack;
+  const scope = team?.scope ?? { projectId: device.project.id }, { projectId } = scope;
+  const store = () => team?.store ?? device.store;
+  const board = () => store().snapshot(projectId).cards.sort((a, b) => a.position - b.position);
+  const planning = () => new ProjectPlanningService(device.store, team?.remote ?? ({} as TeamRemoteClient));
+  const source = { ...scope, source: 'ideas', ideaIds: [] as string[] } as const;
+  const plan = workshopPlan(), section = { text: 'Open day for six workshops', plan, depth: 'full' } as const;
+  const initial = planning();
+  const { taskSelection } = await initial.handle({ ...source, action: 'prepareTasks' });
+  const base = { ...source, action: 'taskSection', selection: taskSelection! } as const;
+  const saved = await initial.handle({ ...base, operation: 'save', id: randomUUID(), confirmed: true, section });
+  expect(saved.taskSections).toMatchObject([{ count: 26, bound: false }]);
+  initial.dispose();
+  device.reopen();
+  const restored = planning();
+  const opened = await restored.handle({ ...base, operation: 'open', id: saved.taskSavedId! });
+  expect(opened.taskSection).toEqual(section);
+  const reviewed = await restored.handle({ ...source, action: 'prepareTasks', checkPlan: opened.taskSection!.plan });
+  restored.dispose();
+  const planId = reviewed.taskIdentity!.transferId;
+  expect(planId).toBe(saved.taskSections![0]!.transferId);
+  const planned = taskLayers(opened.taskSection!.plan.tasks).flat();
+  expect(planned[20]!.after).toEqual(['picker', 'room0', 'time0', 'free0']);
+  const items = planned.map(({ key, title, result, test, after, priority }) => ({
+    key, title, after, priority, description: [result, ...(team ? ['Check · ' + test] : []), 'Do it myself'].join('\n\n'),
+    ...(!team && { criterion: test }),
+  }));
+  const create = { ...scope, action: 'create' as const, columnId: reviewed.ideaColumns![0]!.id, ordered: true, cards: items };
+  const submit = { ...create, plan: { id: planId, sourceIds: [] as string[], confirmed: true as const, digest: reviewed.digest } };
+  const read = { ...scope, action: 'read' as const }, resume = { ...scope, action: 'resume' as const, planId };
+  await expect(pack().submit({ ...submit, plan: { ...submit.plan, confirmed: false as never } })).rejects.toThrow();
+  if (team) await expect(pack().submit({ ...create, cards: items.slice(0, 21) })).rejects.toThrow();
+  expect(await pack().taskTransfer(read)).toBeNull();
+  expect(board()).toEqual([]);
+
+  let writes = 0, links = 0;
+  team?.via(async (path, response) => {
+    // Drop successful replies only, first for card 21, then halfway through that card's four links.
+    if (response.ok && path.endsWith('/cards') && ++writes === 21) throw Error('Lost creation reply');
+    if (response.ok && path.endsWith('/manager/order') && ++links === 21) throw Error('Lost order reply');
+    return response;
+  });
+  const result = await pack().submit(submit);
+  if (team) {
+    expect(result.failure).toBeTruthy();
+    expect(result.cards.filter(item => item.cardId)).toHaveLength(20);
+    const pending = { state: 'pending', planId, titles: planned.map(t => t.title) };
+    device.reopen();
+    expect(await pack().taskTransfer(read)).toEqual(pending);
+    expect([writes, links, board().length]).toEqual([21, 0, 21]);
+    const created = board().map(card => card.id);
+    expect(await pack().taskTransfer(resume)).toEqual(pending);
+    device.reopen();
+    expect(await pack().taskTransfer(read)).toEqual(pending);
+    expect([writes, links, board().length]).toEqual([27, 21, 26]);
+    expect(board().slice(0, 21).map(card => card.id)).toEqual(created);
+    expect(team.before(planned[20]!.title)).toEqual([planned[1]!.title, planned[2]!.title].sort());
+    expect(await pack().taskTransfer(resume)).toMatchObject({ state: 'complete', planId });
+  } else {
+    expect(result.failure).toBeUndefined();
+    expect(result.cards).toHaveLength(26);
+  }
+
+  device.reopen();
+  const rows = board(), cardIds = rows.map(row => row.id);
+  expect(cardIds).toHaveLength(26);
+  expect(new Set(cardIds).size).toBe(26);
+  const receipt = { state: 'complete', planId, cardIds };
+  expect(await pack().taskTransfer(read)).toEqual(receipt);
+  expect(await pack().taskTransfer(resume)).toEqual(receipt);
+  expect(await pack().submit(submit)).toEqual({ cards: planned.map(({ key, title }, i) => ({ key, title, cardId: cardIds[i] })) });
+  expect(await pack().taskTransfer({ ...scope, action: 'acknowledge', planId })).toBeNull();
+  expect(await pack().taskTransfer(read)).toBeNull();
+  const after = planning();
+  const revisited = await after.handle({ ...base, operation: 'open', id: saved.taskSavedId! });
+  after.dispose();
+  expect(revisited.taskIdentity).toEqual({ transferId: planId, bound: true, reserved: planned.map(t => t.key) });
+  expect(board().map(c => c.title)).toEqual(plan.tasks.map(t => t.title));
+  const ids = new Map(planned.map((task, i) => [task.key, cardIds[i]!]));
+  for (const [i, id] of cardIds.entries()) {
+    const item = items[i]!;
+    expect(store().card(id)).toMatchObject({ title: item.title, description: item.description, priority: item.priority });
+    expect(cardCriteria(store(), id).map(row => row.text)).toEqual(team ? [] : [plan.tasks[i]!.test]);
+    const gate = team ? teamRunGate(store(), projectId, id, true) : cardRunGate(store(), id);
+    expect(gate.dependencies.map(d => d.prerequisiteCardId).sort()).toEqual(item.after.map(key => ids.get(key)!).sort());
+    expect(gate.canStart).toBe(i === 0);
+  }
+  expect(store().snapshot(projectId).sessions).toEqual([]);
+  if (team) {
+    expect([writes, links]).toEqual([27, 43]);
+    expect(device.store.snapshot(device.project.id).sessions).toEqual([]);
+    expect(team.store.db.prepare('SELECT 1 FROM team_agent_launches WHERE project_id=?').get(projectId)).toBeUndefined();
+    expect(team.store.db.prepare('SELECT 1 FROM team_member_runs WHERE project_id=?').get(projectId)).toBeUndefined();
+  }
+}, 60_000);

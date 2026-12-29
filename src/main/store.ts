@@ -1667,6 +1667,8 @@ export class StudioStore {
     if (input.codexThreadId && (this.agent(input.agentId).kind !== 'codex' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.codexThreadId))) throw new Error('Ungültige Codex-Gesprächs-ID.');
     const value: Session = { id: randomUUID(), projectId: source.projectId, cardId: source.id, agentId: input.agentId, state: 'running', startedAt: now(), endedAt: null, exitCode: null, output: '', lastOutputAt: null, worktreePath: input.worktreePath ?? null, codexThreadId: input.codexThreadId ?? null, codexEphemeral: input.codexEphemeral === true };
     this.db.transaction(() => {
+      // A member device may have claimed this card during local launch preparation.
+      assertNoTeamMemberRun(this.db, source.id);
       this.db.prepare('INSERT INTO sessions (id, project_id, card_id, agent_id, state, started_at, ended_at, exit_code, output, worktree_path, codex_thread_id, codex_ephemeral) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(value.id, value.projectId, value.cardId, value.agentId, value.state, value.startedAt, value.endedAt, value.exitCode, value.output, value.worktreePath, value.codexThreadId, Number(value.codexEphemeral));
       this.db.prepare("INSERT INTO session_usage_origins (session_id, origin, agent_name, agent_role) VALUES (?, 'direct', ?, ?)")
         .run(value.id, selectedAgent.name, selectedAgent.role ?? null);

@@ -71,6 +71,129 @@ async function fixture(team: boolean, configured: boolean, recover: (request: Ta
   return { ...api, open, onApplied, onOpenCard, confirm, scope, inventory, render };
 }
 
+it.each([false, true])('checks program paths locally without running the manager or losing a draft (team %s)', async team => {
+  const f = await fixture(team, true);
+  await click('Schließen');
+  const lookup = Promise.withResolvers<unknown[]>();
+  const locateAgents = vi.fn().mockReturnValueOnce(lookup.promise).mockResolvedValue([{ profileId: 'manager', kind: 'codex',
+    command: 'local-only', status: 'found', available: true }]);
+  Object.assign(window.studio, { locateAgents });
+  await click('Mit dem Teammanager planen');
+  expect(locateAgents).toHaveBeenCalledExactlyOnceWith({ profileIds: ['manager'], refresh: false });
+  expect(button('Vorschlag anfordern').disabled).toBe(true);
+  await type('.itp-talk textarea', 'Text bleibt lokal');
+  await act(async () => lookup.resolve([{ profileId: 'manager', kind: 'codex', command: 'local-only', status: 'missing', available: false }]));
+  expect(document.querySelector('.itp-recipient option:checked')?.textContent).toContain('Programm fehlt');
+  expect(document.body.textContent).not.toContain('local-only');
+  expect(button('Vorschlag anfordern').disabled).toBe(true);
+  expect(button('Selbst planen').disabled).toBe(false);
+  await click('Pfad erneut prüfen');
+  expect(locateAgents).toHaveBeenLastCalledWith({ profileIds: ['manager'], refresh: true });
+  expect(document.querySelector('.itp-recipient option:checked')?.textContent).toContain('Programm gefunden');
+  expect(button('Vorschlag anfordern').disabled).toBe(false);
+  expect(f.projectPlanning.mock.calls.every(([call]) => call.action === 'prepareTasks')).toBe(true);
+  await click('Vorschlag anfordern');
+  expect(f.projectPlanning).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'draftTasks', text: 'Text bleibt lokal' }));
+  expect(document.activeElement).toBe(document.querySelector('.itp-node button[aria-pressed=true]'));
+  expect(f.starterCards).not.toHaveBeenCalled();
+});
+
+it.each(['confirmed', 'retry', 'late'] as const)('waits for the manager to stop, ignores late proposals and retains edits (%s)', async mode => {
+  const f = await fixture(false, true);
+  type Answer = Awaited<ReturnType<typeof f.projectPlanning>>;
+  const reply = Promise.withResolvers<Answer>(), stop = Promise.withResolvers<Answer>();
+  f.projectPlanning.mockReturnValueOnce(reply.promise);
+  if (mode === 'retry') f.projectPlanning.mockRejectedValueOnce(Error('No reply'));
+  f.projectPlanning.mockReturnValueOnce(stop.promise);
+  await type('.itp-talk textarea', 'Bitte bewahren');
+  await click('Vorschlag anfordern');
+  expect(document.activeElement).toBe(button('Anfrage stoppen'));
+  expect(document.querySelector('.itp-dialog header')?.textContent).not.toContain('Noch nichts gestartet');
+  const call = f.projectPlanning.mock.calls.at(-1)![0];
+  if (call.action !== 'draftTasks') throw Error();
+  if (mode === 'retry') {
+    await click('Anfrage stoppen');
+    expect(document.querySelector('.itp-dialog [role=alert]')?.textContent).toContain('erneut');
+    expect(button('Anfrage stoppen').disabled).toBe(false);
+  }
+  await act(async () => { const trigger = button('Anfrage stoppen'); trigger.click(); trigger.click(); });
+  expect(f.projectPlanning).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'stopTasks', requestId: call.requestId }));
+  expect(f.projectPlanning.mock.calls.filter(([op]) => op.action === 'stopTasks')).toHaveLength(mode === 'retry' ? 2 : 1);
+  expect(document.body.textContent).toContain('Anfrage wird gestoppt');
+  expect(document.body.textContent).not.toContain('Planung gestoppt');
+  const stopped = { ...f.inventory, status: 'stopped' };
+  await act(async () => { stop.resolve(stopped); });
+  expect(button('Vorschlag anfordern').matches(':disabled')).toBe(true);
+  await act(async () => { reply.resolve(mode === 'late'
+    ? { ...f.inventory, status: 'ready', taskPlan: { concept: 'Im Zug', question: '', tasks: initial } }
+    : stopped); });
+  expect(document.querySelector('.itp-node')).toBeNull();
+  expect(document.querySelector<HTMLTextAreaElement>('.itp-talk textarea')?.value).toBe('Bitte bewahren');
+  expect(button('Vorschlag anfordern').disabled).toBe(false);
+  expect(document.body.textContent).toContain(mode === 'late' ? 'Antwort verworfen' : 'Planung gestoppt');
+  expect(document.querySelector('.itp-message')?.getAttribute('role')).toBe('status');
+  expect(document.querySelector('.itp-message button')).toBeNull();
+  expect(f.starterCards).not.toHaveBeenCalled();
+});
+
+it('explains why a stopped revision needs attention before accepting the unmodified plan', async () => {
+  const f = await fixture(false, true);
+  await click('Vorschlag anfordern');
+  await click('Gespräch');
+  await type('.itp-change', 'Keine Bahnhöfe vergessen');
+  const reply = Promise.withResolvers<Awaited<ReturnType<typeof f.projectPlanning>>>();
+  const stopped = { ...f.inventory, status: 'stopped' };
+  f.projectPlanning.mockReturnValueOnce(reply.promise).mockResolvedValueOnce(stopped);
+  await click('Entwurf ändern');
+  await click('Anfrage stoppen');
+  await act(async () => reply.resolve(stopped));
+  expect(button('Ins Kanban übernehmen').disabled).toBe(true);
+  await click('Bearbeiten');
+  await click('Nachricht senden oder leeren');
+  const message = document.querySelector<HTMLTextAreaElement>('.itp-change')!;
+  expect(document.activeElement).toBe(message);
+  expect(message.value).toBe('Keine Bahnhöfe vergessen');
+  await type('.itp-change', '');
+  expect(document.querySelector('.itp-message')).toBeNull();
+  expect(document.querySelector('.itp-repair')).toBeNull();
+  expect(button('Ins Kanban übernehmen').disabled).toBe(false);
+  expect(f.starterCards).not.toHaveBeenCalled();
+  expect(f.projectPlanning.mock.calls.filter(([call]) => call.action === 'draftTasks')).toHaveLength(2);
+});
+
+it('points to invalid edits, normalizes pasted lines and draws long links around intervening tasks', async () => {
+  const f = await fixture(false, true);
+  const items = [...initial, card('end', 'Aussteigen', ['ride', 'cup'])];
+  f.projectPlanning.mockResolvedValueOnce({ ...f.inventory, status: 'ready', taskPlan: { concept: 'Im Zug', question: '', tasks: items } });
+  await click('Vorschlag anfordern');
+  expect(document.querySelectorAll('.itp-map circle')).toHaveLength(5);
+  expect(document.querySelectorAll('.itp-map path')).toHaveLength(5);
+  expect(document.querySelectorAll('.itp-map path[data-bypass]')).toHaveLength(1);
+  await type('.itp-editor textarea[data-field=result]', 'Im Café\n  sitzen\tund bestellen');
+  await type('.itp-editor textarea[data-field=test]', 'Kurz\nprüfen');
+  await type('.itp-title', 'AM BAHNHOF HALTEN');
+  expect(button('Ins Kanban übernehmen').disabled).toBe(true);
+  await click('3. Kaffee bestellen');
+  const issue = document.querySelector<HTMLButtonElement>('.itp-repair')!;
+  expect(issue.textContent).toContain('#1');
+  expect(issue.textContent).toContain('Titel bereits vergeben');
+  await act(async () => issue.click());
+  expect(document.activeElement).toBe(document.querySelector('.itp-title'));
+  expect(document.activeElement?.getAttribute('aria-describedby')).toBe(issue.id);
+  await type('.itp-title', 'Einsteigen');
+  await type('.itp-editor textarea[data-field=test]', ' ');
+  expect(document.querySelector('.itp-repair')?.textContent).toContain('Kurzer Test');
+  await act(async () => document.querySelector<HTMLButtonElement>('.itp-repair')!.click());
+  expect(document.activeElement).toBe(document.querySelector('.itp-editor textarea[data-field=test]'));
+  await type('.itp-editor textarea[data-field=test]', 'Kurz\nprüfen');
+  expect(document.querySelector('.itp-repair')).toBeNull();
+  await click('Ins Kanban übernehmen');
+  expect(f.starterCards).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cards: expect.arrayContaining([
+    expect.objectContaining({ title: 'Einsteigen', description: expect.stringContaining('Im Café sitzen und bestellen'), criterion: 'Kurz prüfen' }),
+    expect.objectContaining({ key: 'end', after: ['ride', 'cup'] }),
+  ]) }));
+});
+
 it.each([false, true])('previews handoff separately from private discussion and rechecks the selection (team %s)', async team => {
   const f = await fixture(team, true);
   await click('Schließen');

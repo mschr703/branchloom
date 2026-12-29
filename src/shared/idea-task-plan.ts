@@ -1,9 +1,11 @@
 import type { CardPriority } from './types';
 import type { PlanningRole } from './project-planning';
-import { MAX_STARTER_CARDS, STARTER_TITLE, type StarterScope } from './starter-pack';
+import { STARTER_TITLE, type StarterScope } from './starter-pack';
 import { CARD_PRIORITIES } from './card-metadata';
 
 export const TASK_IDEA_LIMIT = 80;
+/** A single editable response, independent of fixed starter templates. Longer projects continue in saved stages. */
+export const TASK_BATCH_LIMIT = 64;
 export const TASK_SOURCE_LIMIT = 32_000;
 export const TASK_MESSAGE_LIMIT = 2_000;
 export const TASK_RESULT_LIMIT = 600;
@@ -65,6 +67,10 @@ export function missingTasks(tasks: TaskNode[]): TaskNode[] {
   return tasks.filter(task => task.later && needed.has(task.key));
 }
 
+export function taskTitleKey(title: string): string {
+  return title.trim().normalize('NFKC').toLowerCase();
+}
+
 export function checkedTaskPlan(value: unknown): TaskPlan {
   const invalid = () => { throw Error('Invalid task draft.'); };
   const clean = (s: string, limit: number, optional = false) => {
@@ -76,14 +82,14 @@ export function checkedTaskPlan(value: unknown): TaskPlan {
     if (!Array.isArray(items) || items.length > 16) throw Error('Invalid task stage.');
     return [...new Set(items.map(item => clean(item, 240)))];
   };
-  if (!Array.isArray(tasks) || tasks.length > MAX_STARTER_CARDS || !tasks.length && !clean(question, TASK_RESULT_LIMIT, true)) invalid();
+  if (!Array.isArray(tasks) || tasks.length > TASK_BATCH_LIMIT || !tasks.length && !clean(question, TASK_RESULT_LIMIT, true)) invalid();
   const names = new Set<string>();
   const nodes = tasks.map(({ key, title, result, test, after, priority, role, later }) => {
     if (typeof key !== 'string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(key) ||
         !taskRoles.includes(role) || !CARD_PRIORITIES.some(p => p.value === priority) ||
         !Array.isArray(after) || after.length > 8 || new Set(after).size !== after.length ||
         typeof later !== 'boolean') invalid();
-    const name = clean(title, STARTER_TITLE).normalize('NFKC').toLowerCase();
+    const name = taskTitleKey(clean(title, STARTER_TITLE));
     if (names.has(name)) invalid();
     names.add(name);
     return { key, title: title.trim(), result: clean(result, TASK_RESULT_LIMIT), test: clean(test, TASK_TEST_LIMIT),

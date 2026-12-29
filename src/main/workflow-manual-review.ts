@@ -96,13 +96,23 @@ export function planInputBlocker(store: StudioStore, flow: Workflow): string | u
   }
 }
 
-/** Only ancestors of unfinished steps can need a new decision. Leave unrelated historical runs alone. */
-export function workflowManualIssues(store: StudioStore, projectId: string): WorkflowManualIssue[] {
-  const rows = store.db.prepare(`WITH RECURSIVE needed(id, run) AS (
+const neededInputs = `WITH RECURSIVE needed(id, run) AS (
     SELECT parent.value,m.run_id FROM workflows w JOIN workflow_plan_members m ON m.workflow_id=w.id
       JOIN json_each(m.after_json) parent WHERE w.project_id=? AND w.state NOT IN ('done','cancelled')
     UNION SELECT parent.value,m.run_id FROM needed n JOIN workflow_plan_members m ON m.workflow_id=n.id AND m.run_id=n.run
-      JOIN json_each(m.after_json) parent)
+      JOIN json_each(m.after_json) parent)`;
+
+/** Applying results for one plan must not silently change the basis of pending
+ * descendants. Include indirect predecessors, but leave finished runs alone. */
+export function pendingPlanUses(store: StudioStore, projectId: string, cardId: string): string[] {
+  return store.db.prepare(`${neededInputs}
+    SELECT m.workflow_id FROM workflow_plan_members m JOIN needed n ON n.id=m.workflow_id AND n.run=m.run_id
+    WHERE m.card_id=?`).pluck().all(projectId, cardId) as string[];
+}
+
+/** Only ancestors of unfinished steps can need a new decision. Leave unrelated historical runs alone. */
+export function workflowManualIssues(store: StudioStore, projectId: string): WorkflowManualIssue[] {
+  const rows = store.db.prepare(`${neededInputs}
     SELECT w.id FROM needed n JOIN workflows w ON w.id=n.id
       JOIN workflow_plan_members m ON w.id=m.workflow_id AND m.run_id=n.run
       WHERE w.project_id=? AND w.state='done' AND NOT EXISTS (

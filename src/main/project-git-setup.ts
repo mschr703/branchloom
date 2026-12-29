@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { gitIn } from './project-git';
 import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import type { ProjectGitLocation, ProjectGitSetupCall, ProjectGitSetupResult } from '../shared/project-git-setup';
@@ -77,7 +78,8 @@ export function projectGitSetup(store: StudioStore, choose: () => Promise<string
     if (!id || typeof id !== 'string') return { problem: 'changed' };
     if (applying.has(id)) return { problem: 'busy' };
     const plan = pending.get(id);
-    pending.delete(id);
+    // A background worktree check must not consume a reviewed, one-use setup preview.
+    if (input.action !== 'inspect') pending.delete(id);
     const previousKey = 'git_previous_folder:' + id;
     const current = () => folder(store.project(id).path);
     const previous = () => readSetting(store, previousKey) as Pick<Folder, 'path' | 'identity'> | null;
@@ -88,6 +90,12 @@ export function projectGitSetup(store: StudioStore, choose: () => Promise<string
     try {
       if (team(store, id)) return { path: '', root: null, status: 'team' };
       const from = current();
+      if (input.action === 'inspect') {
+        const { path, root, status } = from;
+        const missingCommit = status === 'connected' &&
+          gitIn(path)(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { answers: [0, 1] }).status === 1;
+        return { path, root, status, ...(missingCommit && { missingCommit: true as const }) };
+      }
       if (input.action === 'read') return view(from);
       checkIdle(store, id);
       const token = randomUUID();
