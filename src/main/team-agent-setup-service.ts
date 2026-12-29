@@ -8,6 +8,8 @@ import { validProjectPath, type CheckedProjectPath } from '../shared/team-agent-
 import { pathsInCommit } from './git-paths';
 import type { ReviewBaseLocal } from '../shared/team-review-base';
 import { reviewBaseMessages } from '../shared/team-review-base';
+import { teamTerminalMessages } from '../shared/team-terminal';
+import { heldMemberRuns, heldReviews } from './device-runs';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import { COMMIT, jointHash } from './team-joint-files';
 import { discardReviewCandidate, hasLocalReviewCommit, makeReviewCheckout, reviewCheckoutPath } from './team-joint-checkout';
@@ -15,7 +17,7 @@ import { installLocalReviewBase, savedStage, stageKey } from './team-review-base
 import { localMemberWorktreePath, type TeamMemberDevice } from './team-member-device';
 import type { TeamRemoteClient } from './team-remote-client';
 import { emptyTeamCommit } from './team-agent-seed';
-import { needsShortCheckout, prepareEmptyTeamCheckout, readTeamCheckoutHead } from './team-agent-checkout';
+import { needsShortCheckout, prepareEmptyTeamCheckout, readTeamCheckoutHead, stillAtTeamCheckout } from './team-agent-checkout';
 
 type Remote = Pick<TeamRemoteClient, 'workspace' | 'teamAgentBase' | 'saveTeamAgentBase' | 'checkoutSession' | 'memberRunForCard' | 'jointResult'>;
 type Device = Pick<TeamMemberDevice, 'checkout' | 'setCheckout' | 'deviceId'>;
@@ -48,7 +50,7 @@ export class TeamAgentSetupService {
     const { workspaceId, projectId } = scope;
     const actor = previous ?? await this.remote.checkoutSession(workspaceId);
     if (scope.expectedMemberId !== undefined && scope.expectedMemberId !== actor.memberId) throw new Error(denied);
-    const workspace = await this.remote.workspace(workspaceId);
+    const workspace = await this.remote.workspace(workspaceId, actor);
     const project = workspace.projects.find((item) => item.id === projectId);
     if (workspace.member.id !== actor.memberId || !project?.canStartAgent ||
       (ownerOnly && workspace.member.role !== 'owner')) throw new Error(denied);
@@ -186,7 +188,7 @@ export class TeamAgentSetupService {
   }
 
   /** Link a private copy of the exact current commit. Never reset, switch or clean a user's checkout. */
-  async useLocalReviewBase(input: ReviewBaseLocal): Promise<TeamAgentSetup> {
+  async useLocalReviewBase(input: ReviewBaseLocal, checkoutInUse: () => boolean | 'worker' = () => false): Promise<TeamAgentSetup> {
     if (!input || input.confirmed !== true || ![input.workspaceId, input.projectId, input.memberId].every(validManagerId)
       || typeof input.commit !== 'string' || !COMMIT.test(input.commit)
       || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1) throw Error(changed);
@@ -198,8 +200,21 @@ export class TeamAgentSetupService {
     const selected = this.device.checkout(workspaceId, projectId, memberId);
     if (!selected) throw Error(reviewBaseMessages.missing);
     const head = await readTeamCheckoutHead(selected);
+    // The local choice can change between displaying the confirmation and the first access check.
+    const expected = input.expectedCheckout;
+    if (expected !== undefined && (!expected || expected.path !== selected || expected.head !== head || head === commit))
+      throw Error(changed);
+    const requireIdle = () => {
+      const busy = checkoutInUse();
+      if (busy === 'worker') throw Error(reviewBaseMessages.active);
+      if (busy) throw Error(teamTerminalMessages.active);
+      if (this.db && (heldMemberRuns(this.db).some(run => run.workspaceId === workspaceId && run.projectId === projectId)
+        || heldReviews(this.db).some(run => run.projectId === projectId))) throw Error(reviewBaseMessages.active);
+    };
+    if (head !== commit) requireIdle();
     const key = stageKey(input, device, actor.fingerprint, commit, expectedRevision);
     const local = head === commit || await hasLocalReviewCommit(selected, commit);
+    if (expected && !local) throw Error(reviewBaseMessages.missing);
     // Prefer a separately acquired Git object over a prior (possibly withdrawn) transfer.
     // A prepared folder is a separate repository and cannot supply objects to the selected one.
     const stage = !local && this.db ? savedStage(this.db, key, input, commit) : null;
@@ -207,7 +222,8 @@ export class TeamAgentSetupService {
       if (await readTeamCheckoutHead(selected) !== head) throw Error(changed);
       await this.access(project, false, actor, reviewBaseMessages.denied);
       const current = await this.remote.teamAgentBase(project, actor.memberId);
-      if (current.kind !== 'commit' || current.commit !== commit || current.revision !== expectedRevision) throw Error(changed);
+      if (current.kind !== 'commit' || current.repositoryRequired || current.commit !== commit || current.revision !== expectedRevision)
+        throw Error(changed);
       if (stage) {
         if (stage.original !== jointHash([selected, head])) throw Error(changed);
         const approval = await this.remote.jointResult(stage.scope, { action: 'review-base-active', confirmed: true,
@@ -231,10 +247,14 @@ export class TeamAgentSetupService {
       const directory = await reviewCheckoutPath(this.userDataDirectory, copy);
       const current = await verify();
       if (await reviewCheckoutPath(this.userDataDirectory, copy) !== directory) throw Error(changed);
-      await this.remote.checkoutSession(workspaceId, actor);
-      if (this.device.deviceId() !== device || this.device.checkout(workspaceId, projectId, memberId) !== selected)
-        throw Error(changed);
+      // Reading the shared base alone does not require the right to start agents.
+      await this.access(project, false, actor, reviewBaseMessages.denied);
+      // Do not yield between checking the final HEAD and binding this member's new copy.
+      if (!stillAtTeamCheckout(selected, head)) throw Error(changed);
       const link = () => {
+        if (this.device.deviceId() !== device || this.device.checkout(workspaceId, projectId, memberId) !== selected)
+          throw Error(changed);
+        requireIdle();
         this.device.setCheckout(workspaceId, projectId, memberId, directory);
         this.db?.prepare('DELETE FROM local_review_base_stages WHERE id = ?').run(key);
       };

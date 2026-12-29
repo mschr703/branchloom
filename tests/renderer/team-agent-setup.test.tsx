@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TeamProjectMember } from '../../src/main/team-remote-client';
 import type { TeamAgentSetup } from '../../src/shared/team-agent-setup';
+import { teamTerminalMessages } from '../../src/shared/team-terminal';
 import { TeamAgentSetupPanel } from '../../src/renderer/components/TeamAgentSetupPanel';
 import { TeamWorkspaceView } from '../../src/renderer/components/TeamWorkspaceView';
 
@@ -359,6 +360,60 @@ it('confirms the exact peer copy locally and never republishes the project base'
     confirmed: true, expectedRevision: 3 });
   expect(onCheckoutChange).toHaveBeenLastCalledWith(copy);
   expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('offers an optional private copy when Git already knows the shared commit (compact %s)', async compact => {
+  const next = 'e'.repeat(40), copy = 'C:\\synthetic\\copy';
+  const known: TeamAgentSetup = { ...ready, kind: 'commit', revision: 3, commit: next, canManage: false };
+  const { api, click, render, button, host } = setup(known, { ...developer, canStartAgent: true });
+  const onCheckoutChange = vi.fn();
+  const panel = (disabled = false) => render(<TeamAgentSetupPanel {...scope} memberId={developer.id} compact={compact}
+    disabled={disabled} onCheckoutChange={onCheckoutChange} />);
+  api.useLocalReviewBase.mockResolvedValue({ ...known, localCommit: next, checkoutPath: copy });
+  await panel();
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(checkoutPath);
+  expect(host.textContent).toContain('Im Ordner ist ein anderer Stand geöffnet.');
+  await click('Getrennte Kopie wählen …');
+  expect(host.textContent).toContain(commit.slice(0, 12));
+  expect(host.textContent).toContain(next.slice(0, 12));
+  expect(host.textContent).toContain('Dein bisheriger Ordner und deine Änderungen bleiben erhalten.');
+  await click('Zurück');
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(checkoutPath);
+  await click('Getrennte Kopie wählen …');
+  await panel(true);
+  await click('Arbeitskopie verwenden');
+  expect(api.useLocalReviewBase).not.toHaveBeenCalled();
+  await panel();
+  await click('Arbeitskopie verwenden');
+  expect(api.useLocalReviewBase).toHaveBeenCalledExactlyOnceWith({ ...scope, memberId: developer.id, commit: next,
+    expectedRevision: 3, confirmed: true, expectedCheckout: { path: checkoutPath, head: commit } });
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(copy);
+  expect(button('Getrennte Kopie wählen …')).toBeUndefined();
+  expect(api.fetchTeamProjectState).not.toHaveBeenCalled();
+  expect(api.chooseTeamAgentFolder).not.toHaveBeenCalled();
+  expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
+});
+
+it('drops a separate-copy confirmation on member change and keeps a blocked switch explicit', async () => {
+  const known: TeamAgentSetup = { ...ready, kind: 'commit', commit: 'e'.repeat(40), canManage: false };
+  const { api, click, render, button, host } = setup(known);
+  const onCheckoutChange = vi.fn();
+  const panel = (memberId: string) => render(<TeamAgentSetupPanel {...scope} memberId={memberId} compact
+    onCheckoutChange={onCheckoutChange} />);
+  await panel(owner.id);
+  await click('Getrennte Kopie wählen …');
+  await panel(developer.id);
+  expect(button('Arbeitskopie verwenden')).toBeUndefined();
+  expect(api.useLocalReviewBase).not.toHaveBeenCalled();
+  api.useLocalReviewBase.mockRejectedValueOnce(Error(teamTerminalMessages.active));
+  await click('Getrennte Kopie wählen …');
+  await click('Arbeitskopie verwenden');
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('Warte, bis das Teamterminal');
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(null);
+  await click('Erneut prüfen');
+  expect(button('Arbeitskopie verwenden')).toBeUndefined();
+  expect(api.useLocalReviewBase).toHaveBeenCalledOnce();
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(checkoutPath);
 });
 
 it('fetches the new shared state into the own folder with one click, and offers it again after a failure', async () => {

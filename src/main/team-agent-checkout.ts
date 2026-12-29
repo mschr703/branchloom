@@ -1,7 +1,8 @@
 import { gitPathOptions } from './git-long-paths';
 import type { TransferGit } from '../shared/team-plan-transfer';
 import { createHash } from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { lstatSync, realpathSync } from 'node:fs';
 import { agentProbeEnvironment } from './agent-run-environment';
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
@@ -13,15 +14,41 @@ const emptyConfig = process.platform === 'win32' ? 'NUL' : '/dev/null';
 const setupError = 'Die lokale Arbeitskopie konnte nicht eingerichtet werden. Bitte prüfe Git und die Schreibrechte.';
 class CheckoutError extends Error {}
 
-function git(directory: string, args: string[], failure = setupError, input = ''): Promise<string> {
-  const env = agentProbeEnvironment('custom');
-  return new Promise((accept, reject) => {
-    const child = execFile('git', [...gitPathOptions, '-C', directory, '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + emptyConfig,
-      '-c', 'core.logAllRefUpdates=false', ...args], {
-      windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024, encoding: 'utf8',
-      env: { ...env, GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: '1', GIT_NO_REPLACE_OBJECTS: '1',
+function gitCommand(directory: string, args: string[]) {
+  return {
+    args: [...gitPathOptions, '-C', directory, '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + emptyConfig,
+      '-c', 'core.logAllRefUpdates=false', ...args],
+    options: {
+      windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024, encoding: 'utf8' as const,
+      env: { ...agentProbeEnvironment('custom'), GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: '1', GIT_NO_REPLACE_OBJECTS: '1',
         GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1' },
-    }, (error, stdout) => {
+    },
+  };
+}
+
+/** Final local check directly before linking, with the same isolated Git configuration as preparation. */
+export function stillAtTeamCheckout(directory: string, expected: string): boolean {
+  try {
+    // Resolve Windows short names without accepting a junction swapped in during the last request.
+    const path = resolve(directory);
+    let current = parse(path).root;
+    for (const part of path.slice(current.length).split(sep)) {
+      current = join(current, part);
+      if (lstatSync(current).isSymbolicLink()) return false;
+    }
+    const root = realpathSync.native(path);
+    if (lstatSync(join(root, '.git')).isSymbolicLink()) return false;
+    const cmd = gitCommand(root, ['rev-parse', '--show-toplevel', '--verify', 'HEAD^{commit}']);
+    const [top, head, extra] = execFileSync('git', cmd.args, { ...cmd.options, stdio: ['ignore', 'pipe', 'ignore'] })
+      .replace(/\r?\n$/, '').split(/\r?\n/);
+    return !!top && isAbsolute(top) && !relative(root, top) && head === expected && extra === undefined;
+  } catch { return false; }
+}
+
+function git(directory: string, args: string[], failure = setupError, input = ''): Promise<string> {
+  const cmd = gitCommand(directory, args);
+  return new Promise((accept, reject) => {
+    const child = execFile('git', cmd.args, cmd.options, (error, stdout) => {
       if (error) reject(new CheckoutError(error.code === 'ENOENT'
         ? 'Git wurde nicht gefunden. Bitte installiere Git und starte Branchloom neu.' : failure));
       else accept(stdout.replace(/\r?\n$/, ''));

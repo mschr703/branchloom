@@ -1200,7 +1200,10 @@ function installIpc(): void {
   bind('stopTeamFollow', (input: Parameters<StudioAPI['stopTeamFollow']>[0]) => followPilot.stop(input));
   bind('prepareReviewBase', (input: Parameters<StudioAPI['prepareReviewBase']>[0]) => jointResults.prepareReviewBase(input));
   bind('promoteReviewBase', (input: Parameters<StudioAPI['promoteReviewBase']>[0]) => jointResults.promoteReviewBase(input));
-  bind('useLocalReviewBase', (input: Parameters<StudioAPI['useLocalReviewBase']>[0]) => agentSetup.useLocalReviewBase(input));
+  bind('useLocalReviewBase', (input: Parameters<StudioAPI['useLocalReviewBase']>[0]) =>
+    agentSetup.useLocalReviewBase(input, () =>
+      [...memberWorkerControllers.keys()].some(key => key.startsWith(`${input.workspaceId}:${input.projectId}:`))
+        ? 'worker' : teamTerminal.usesCheckout(input)));
   bind('teamHandoffPreview', (input: Parameters<StudioAPI['teamHandoffPreview']>[0]) => teamRemoteClient.teamHandoffPreview(input));
   bind('reviewBaseHistory', (input: Parameters<StudioAPI['reviewBaseHistory']>[0]) => teamRemoteClient.reviewBaseHistory(input));
   bind('reviewBaseSharing', (input: Parameters<StudioAPI['reviewBaseSharing']>[0]) => jointResults.reviewBaseSharing(input));

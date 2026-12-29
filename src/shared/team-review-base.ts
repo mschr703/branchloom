@@ -22,6 +22,8 @@ export interface ReviewBasePreview {
 export interface ReviewBasePromote extends JointOpen { approval: string }
 export interface ReviewBaseLocal extends JointProject {
   commit: string; expectedRevision: number; confirmed: true;
+  /** Local comparison only. Never use a renderer path as the source for Git. */
+  expectedCheckout?: { path: string; head: string };
 }
 
 /** Separate from the permission to put the reviewed result on the owner's local branch. */

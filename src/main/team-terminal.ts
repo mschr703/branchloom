@@ -83,6 +83,13 @@ export function spawnTeamShell(shell: CommandShell, cwd: string, start = spawn):
 export class TeamTerminalService {
   private session?: Session;
   get busy() { return !!(this.session?.child || this.session?.pending); }
+  // A stop releases the console immediately. Keep its folder bound until the PTY actually exits.
+  private readonly shells = new Set<TeamTerminalTarget>();
+  usesCheckout({ workspaceId, projectId, memberId }: { workspaceId: string; projectId: string; memberId: string }) {
+    const matches = (target: TeamTerminalTarget) => target.workspaceId === workspaceId
+      && target.projectId === projectId && target.expectedMemberId === memberId;
+    return !!(this.session?.pending && matches(this.session.target)) || [...this.shells].some(matches);
+  }
   private generation = 0;
   private disposed = false;
 
@@ -190,8 +197,12 @@ export class TeamTerminalService {
       session.child = child;
       session.pending = false;
       session.checked = Date.now();
+      this.shells.add(session.target);
+      child.onExit(({ exitCode }) => {
+        this.shells.delete(session.target);
+        this.end(session, exitCode === 0 ? 'exited' : 'failed', exitCode);
+      });
       child.onData(data => this.buffer(session, data));
-      child.onExit(({ exitCode }) => this.end(session, exitCode === 0 ? 'exited' : 'failed', exitCode));
     } catch {
       this.end(session, 'failed');
       throw Error(messages.start);
