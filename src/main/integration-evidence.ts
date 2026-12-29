@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { IntegrationEvidence, IntegrationTestEvidence, IntegrationTestState, UntestedResult } from '../shared/integration-evidence';
@@ -19,7 +19,7 @@ import { assertProjectCanStart } from './project-pause';
 import { discardFolder, removeFolder, removeFolderLater } from './remove-folder';
 import { copyPackages } from './state-copy';
 import { letGoOnceStopped } from './stopped-output';
-import { localGitEnvironment } from './worktree-inspection';
+import { disabledHooks, localGitEnvironment } from './worktree-inspection';
 import { agentProbeEnvironment } from './agent-run-environment';
 
 const MAX_OUTPUT = 8_000;
@@ -240,8 +240,8 @@ export function attestIntegrationReview(store: StudioStore, input: { cardId: str
   return readIntegrationEvidence(store, input.cardId, verified);
 }
 
-function git(cwd: string, args: string[], emptyHooks: string): string {
-  const result = spawnSync('git', ['-c', `core.hooksPath=${emptyHooks}`, '-c', 'core.fsmonitor=false',
+function git(cwd: string, args: string[]): string {
+  const result = spawnSync('git', ['-c', disabledHooks, '-c', 'core.fsmonitor=false',
     '-c', `core.attributesFile=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`, ...args], {
     cwd, encoding: 'utf8', windowsHide: true, timeout: 30_000,
     env: { ...localGitEnvironment(),
@@ -447,13 +447,11 @@ async function testPrepared(store: StudioStore, cardId: string, timeoutMs: numbe
   const root = mkdtempSync(join(tmpdir(), 'branchloom-integration-test-'));
   const checkout = join(root, 'checkout');
   const dependencyCopy = join(checkout, 'node_modules');
-  const emptyHooks = join(root, 'hooks');
-  mkdirSync(emptyHooks);
   let worktreeAdded = false;
   let testId: number | null = null;
   try {
     checkFullCopy(prepared.worktreePath, prepared.item.sourceHead, root, deviceRunCount(store.db));
-    git(prepared.worktreePath, ['-c', 'core.sparseCheckout=false', 'worktree', 'add', '--detach', '--', checkout, prepared.item.sourceHead], emptyHooks);
+    git(prepared.worktreePath, ['-c', 'core.sparseCheckout=false', 'worktree', 'add', '--detach', '--', checkout, prepared.item.sourceHead]);
     worktreeAdded = true;
     requireFullCopy(checkout);
     const script = scriptDefinition(checkout, scriptName);
@@ -497,7 +495,7 @@ async function testPrepared(store: StudioStore, cardId: string, timeoutMs: numbe
     let output = signal.aborted ? (result.output + '\n[Test stopped.]').slice(-MAX_OUTPUT) : result.output;
     try {
       if (copied && lstatSync(checkout).isDirectory()) await removeFolderLater(dependencyCopy);
-      if (git(checkout, ['rev-parse', 'HEAD'], emptyHooks) !== prepared.item.sourceHead || git(checkout, ['status', '--porcelain', '--untracked-files=normal'], emptyHooks)) {
+      if (git(checkout, ['rev-parse', 'HEAD']) !== prepared.item.sourceHead || git(checkout, ['status', '--porcelain', '--untracked-files=normal'])) {
         state = 'stale'; output = (output + '\n[Test changed its isolated source checkout.]').slice(-MAX_OUTPUT);
       }
       const fresh = currentPreparedIntegration(store, cardId);
@@ -526,7 +524,7 @@ async function testPrepared(store: StudioStore, cardId: string, timeoutMs: numbe
         // Git for Windows deletes through a junction that the test script may have made. So the files go first and Git
         // merely forgets the entry.
         removeFolder(checkout);
-        git(prepared.worktreePath, ['worktree', 'remove', '--force', '--', checkout], emptyHooks);
+        git(prepared.worktreePath, ['worktree', 'remove', '--force', '--', checkout]);
       } catch { /* Keep a failed cleanup's Git registration for explicit inspection. */ }
     }
     cleanTemporaryRoot(root);

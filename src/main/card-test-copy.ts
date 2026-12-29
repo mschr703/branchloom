@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync } from 'node:fs';
 import { readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
@@ -9,7 +9,7 @@ import type { StudioStore } from './store';
 import { checkoutSize, requireFullCopy, reserveCopy } from './worktree-space';
 import { deviceRunCount } from './device-runs';
 import { copyGitIndex } from './git-index-copy';
-import { localGitEnvironment } from './worktree-inspection';
+import { disabledHooks, localGitEnvironment } from './worktree-inspection';
 import { copyPackages } from './state-copy';
 import { removeFolderLater } from './remove-folder';
 
@@ -20,7 +20,7 @@ const PREFIX = 'branchloom-card-test-', named = new RegExp(`^${PREFIX}(\\d+)-`),
 /** Without blocking the app, and never through a link into the packages of the project. */
 const clear = (folder: string) => rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 
-const git = async (cwd: string, args: string[], environment: Record<string, string> = {}) => (await execFileAsync('git', ['-c', 'core.fsmonitor=false', ...args], {
+const git = async (cwd: string, args: string[], environment: Record<string, string> = {}) => (await execFileAsync('git', ['-c', 'core.fsmonitor=false', '-c', disabledHooks, ...args], {
   cwd, encoding: 'utf8', timeout: DEADLINE_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true, env: { ...localGitEnvironment(), ...environment },
 })).stdout.trim();
 
@@ -57,11 +57,10 @@ async function remove({ home, copy, packages, root }: { home: string; copy: stri
 export async function withWorkCopy<T>(store: StudioStore, work: FinishedWork, job: (folder: string) => Promise<T>): Promise<T> {
   const project = store.project(store.card(work.cardId).projectId).path;
   // Windows may hand out a shortened name for the temporary folder. Git only finds a copy that is already gone by its full name.
-  const home = realpathSync.native(mkdtempSync(join(tmpdir(), `${PREFIX}${process.pid}-`))), hooks = join(home, 'hooks'), copy = join(home, 'copy'), packages: string[] = [];
-  mkdirSync(hooks);
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), `${PREFIX}${process.pid}-`))), copy = join(home, 'copy'), packages: string[] = [];
   try {
     const release = reserveCopy(home, checkoutSize(work.root, work.head), deviceRunCount(store.db));
-    try { await git(work.root, ['-c', `core.hooksPath=${hooks}`, '-c', 'core.sparseCheckout=false', 'worktree', 'add', '--detach', '--', copy, work.head]); }
+    try { await git(work.root, ['-c', 'core.sparseCheckout=false', 'worktree', 'add', '--detach', '--', copy, work.head]); }
     finally { release(); }
     requireFullCopy(copy);
     if (work.open) {

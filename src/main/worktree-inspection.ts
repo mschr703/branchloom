@@ -19,7 +19,10 @@ export function gitEnvironment(source: NodeJS.ProcessEnv = process.env) {
 /** Local checkout and test operations need no provider credentials or parent process flags. */
 export const localGitEnvironment = () => gitEnvironment(agentProbeEnvironment('custom'));
 
-export const gitOptions = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null',
+// Git LFS installs hooks at core.hooksPath during clean/smudge. On Windows it treats
+// /dev/null as a directory inside the checkout. Even a temporary empty folder is writable.
+export const disabledHooks = 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null');
+export const gitOptions = ['-c', 'core.fsmonitor=false', '-c', disabledHooks,
   '-c', 'submodule.recurse=false', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0',
   '-c', 'filter.lfs.clean=', '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.process=', '-c', 'filter.lfs.required=false'];
 

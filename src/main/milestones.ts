@@ -7,6 +7,7 @@ import type { MilestoneCheckout, MilestoneComparison, ProjectMilestone } from '.
 import { diagnosticSource } from './browser-policy';
 import { captureLocalMilestonePreview, normalizeMilestonePreviewUrl, type MilestonePreviewImage } from './milestone-preview';
 import type { StudioStore } from './store';
+import { disabledHooks } from './worktree-inspection';
 
 type Row = { id: string; project_id: string; label: string; repository: string; branch: string | null; commit_hash: string; created_at: string; preview_available: number; preview_source: string | null; preview_captured_at: string | null };
 const rowColumns = 'id, project_id, label, repository, branch, commit_hash, created_at, preview_source, preview_captured_at, CASE WHEN preview_png IS NOT NULL THEN 1 ELSE 0 END AS preview_available';
@@ -55,7 +56,7 @@ function branch(cwd: string): string | null {
 }
 
 function head(cwd: string): string { return git(cwd, 'rev-parse', '--verify', 'HEAD^{commit}'); }
-function clean(cwd: string): boolean { return git(cwd, 'status', '--porcelain=v1', '--untracked-files=all') === ''; }
+function clean(cwd: string): boolean { return git(cwd, '-c', disabledHooks, 'status', '--porcelain=v1', '--untracked-files=all') === ''; }
 function milestone(store: StudioStore, projectId: string, id: string): ProjectMilestone {
   store.project(projectId);
   const row = store.db.prepare(`SELECT ${rowColumns} FROM project_milestones WHERE id = ? AND project_id = ?`).get(id, projectId) as Row | undefined;
@@ -169,7 +170,7 @@ export function checkoutMilestone(store: StudioStore, input: { projectId: string
     if (head(path) !== item.commit) throw new Error('Das bestehende separate Checkout wurde auf einen anderen Commit verschoben.');
     return { path, commit: item.commit, reused: true, workingTreeClean: clean(path) };
   }
-  git(root, 'worktree', 'add', '--detach', path, item.commit);
+  git(root, '-c', disabledHooks, 'worktree', 'add', '--detach', path, item.commit);
   if (!within(resolvedBase, realpathSync(path)) || !sameDirectory(commonDir(path), commonDir(root)) || head(path) !== item.commit) throw new Error('Das isolierte Checkout konnte nicht verifiziert werden.');
   return { path, commit: item.commit, reused: false, workingTreeClean: clean(path) };
 }
