@@ -8,6 +8,8 @@ import { requireMemberResultReviews } from '../../src/main/board-reviews';
 import { decisionContext, decisionsPrompt } from '../../src/main/chat-decisions';
 import { decideDecisionDraft, suggestDecisions } from '../../src/main/decisions';
 import { decideDesignGuide } from '../../src/main/design-guide';
+import { decideProjectStyle, setCardStyle, styleContext } from '../../src/main/project-style';
+import { emptyStyle } from '../../src/shared/project-style';
 import { addStarterRules, updateReviewRule } from '../../src/main/review-rules';
 import { cardFingerprint } from '../../src/main/integration-queue';
 import { rememberReader } from '../../src/main/run-proof';
@@ -53,6 +55,132 @@ function fixture() {
 
 const read = { decisions: 'read' };
 const reply = (receipt: string, outcome = 'considered') => ({ decisions: 'reply', receipt, outcome });
+
+function styledProject() {
+  const f = fixture();
+  const { store, projectId } = f;
+  const choose = (expectedRevision: number, summary: string) => decideProjectStyle(store, {
+    projectId, action: 'useStyle', expectedRevision, card: { ...emptyStyle(), summary },
+  });
+  const task = (cardId: string, omit = false) => composeStart([
+    { id: 'title', text: 'Task' }, { id: 'style', text: styleContext(store, projectId, cardId) },
+  ], omit ? ['style'] : []);
+  const start = (cardId: string, omit = false) => {
+    const { id } = store.createSession({ cardId, agentId: store.agents()[0]!.id });
+    const launch = task(cardId, omit);
+    bindDecisionSources(store, id, null, [], undefined, launch);
+    recordSessionStartPackage(store, id, launch);
+    return id;
+  };
+  return { ...f, choose, task, start };
+}
+
+it('binds changes and withdrawal to the delivered style and expires a prior receipt', () => {
+  const { store, projectId, menu, checkout, start, choose } = styledProject();
+  expect(managerDecisionBasis(store, menu.id)).toEqual([]);
+  choose(0, 'Warm paper');
+  setCardStyle(store, checkout.id, false);
+  const id = start(menu.id);
+  const basis = managerDecisionBasis(store, menu.id);
+  expect(basis).toHaveLength(1);
+  expect(managerDecisionBasis(store, checkout.id)).toEqual([]);
+  expect(exchangeManagerDecisions(store, id, read)).toEqual({ status: 'unchanged' });
+  choose(1, 'Plain wood');
+  expect(managerDecisionBasis(store, menu.id)).not.toEqual(basis);
+  expect(decisionDeliveries(store, projectId)).toMatchObject([{ card: menu.title, status: 'waiting' }]);
+  expect(() => requireCurrentManagerRevision(store, menu.id)).toThrow('decision');
+  const first = exchangeManagerDecisions(store, id, read) as { receipt: string };
+  expect(first).toMatchObject({ style: styleContext(store, projectId, menu.id), complete: true });
+  expect(JSON.stringify(first)).not.toContain('Warm paper');
+  expect(JSON.stringify(store.db.prepare('SELECT * FROM manager_run_decisions').all())).not.toMatch(/Warm paper|Plain wood/);
+  setCardStyle(store, menu.id, false);
+  expect(() => exchangeManagerDecisions(store, id, reply(first.receipt))).toThrow('expired');
+  const off = exchangeManagerDecisions(store, id, read) as { receipt: string };
+  expect(off).toMatchObject({ style: '' });
+  exchangeManagerDecisions(store, id, reply(off.receipt));
+  choose(2, 'Cool stone');
+  expect(managerDecisionStale(store, id)).toBe(false);
+  setCardStyle(store, menu.id, true);
+  const next = exchangeManagerDecisions(store, id, read) as { receipt: string };
+  expect(next).toMatchObject({ style: expect.stringContaining('Cool stone') });
+  exchangeManagerDecisions(store, id, reply(next.receipt));
+  decideProjectStyle(store, { projectId, action: 'stopStyle', expectedRevision: 3 });
+  expect(managerDecisionStale(store, id)).toBe(true);
+  expect(exchangeManagerDecisions(store, id, read)).toMatchObject({ style: '' });
+});
+
+it.each(['chosen', 'size', 'sensitive'])('keeps a style omitted for %s out of later rule deliveries', reason => {
+  const { store, projectId, menu, choose, start } = styledProject();
+  choose(0, 'Private palette');
+  const id = start(menu.id, true);
+  store.db.prepare('UPDATE session_start_packages SET left_json=?, told_json=? WHERE session_id=?')
+    .run(JSON.stringify([{ id: 'style', reason }]), JSON.stringify({ style: 'draft' }), id);
+  choose(1, 'Updated palette');
+  expect(managerDecisionStale(store, id)).toBe(false);
+  expect(managerDecisionBasis(store, menu.id)).toEqual([]);
+  addStarterRules(store, { projectId, rules: ['Keep all routes.'] });
+  const update = exchangeManagerDecisions(store, id, read) as { receipt: string };
+  expect(update).toMatchObject({ style: '', projectRules: ['Keep all routes.'] });
+  expect(JSON.stringify(update)).not.toContain('palette');
+  exchangeManagerDecisions(store, id, reply(update.receipt));
+  expect(managerDecisionStale(store, id)).toBe(false);
+});
+
+it('recovers only proven launch versions on an older database and never substitutes today’s style', () => {
+  const { store, file, menu, checkout, station, choose, start } = styledProject();
+  choose(0, 'Yellow');
+  const old = start(menu.id);
+  choose(1, 'Orange');
+  const current = start(checkout.id), unknown = start(station.id);
+  store.db.prepare('UPDATE session_start_packages SET parts_json=? WHERE session_id=?')
+    .run(JSON.stringify([{ id: 'style', characters: 20 }]), unknown);
+  store.db.exec("UPDATE manager_run_decisions SET original='[]', offered='[]', outcome='considered'");
+  store.close();
+  const reopened = new StudioStore(file);
+  try {
+    expect(managerDecisionStale(reopened, old)).toBe(true);
+    expect(managerDecisionStale(reopened, current)).toBe(false);
+    expect(managerDecisionStale(reopened, unknown)).toBe(true);
+  } finally { reopened.close(); }
+});
+
+it('refuses silent continuation or a stale style at spawn but accepts a confirmed replacement in the new task', () => {
+  const { store, menu, choose, start, task } = styledProject();
+  choose(0, 'Green');
+  const id = start(menu.id), thread = randomUUID(), oldTask = task(menu.id);
+  store.db.prepare('UPDATE sessions SET codex_thread_id=? WHERE id=?').run(thread, id);
+  store.finishSession(id, 'exited', 0);
+  choose(1, 'Blue');
+  const next = store.createSession({ cardId: menu.id, agentId: store.agents()[0]!.id });
+  expect(() => bindDecisionSources(store, next.id, thread, [])).toThrow('Projektstil');
+  expect(() => bindDecisionSources(store, next.id, thread, [], undefined, oldTask)).toThrow('Projektstil');
+  const replacement = task(menu.id);
+  bindDecisionSources(store, next.id, thread, [], undefined, replacement);
+  recordSessionStartPackage(store, next.id, replacement);
+  expect(managerDecisionStale(store, next.id)).toBe(false);
+});
+
+it('only binds a team-approved style to a member result and never forwards a private palette', () => {
+  const { store, projectId, menu, checkout, choose, run } = styledProject();
+  choose(0, 'Personal palette');
+  const { credential } = createTeamWorkspace(store.db, { workspaceName: 'Cafe team', projectId, ownerName: 'Owner' });
+  changeTeamAgentBase(store, credential, projectId, true, { kind: 'commit', commit: 'a'.repeat(40), expectedRevision: 0 });
+  const local = run(checkout.id);
+  expect(styleContext(store, projectId, menu.id)).toBe('');
+  expect(exchangeManagerDecisions(store, local, read)).toEqual({ status: 'unchanged' });
+  choose(1, 'Team palette');
+  const update = exchangeManagerDecisions(store, local, read);
+  expect(update).toMatchObject({ style: expect.stringContaining('Team palette') });
+  expect(JSON.stringify(update)).not.toContain('Personal palette');
+  store.finishSession(local, 'exited', 0);
+  const reserved = reserveTeamMemberRun(store, { credential, projectId, cardId: menu.id, expectedRevision: 0, deviceId: randomUUID(),
+    mutationId: randomUUID(), coordinationVersion: 1 }, new Date(), true).run;
+  const claim = claimTeamMemberRun(store, { credential, projectId, deviceId: reserved.deviceId, runId: reserved.id }, true);
+  expect(JSON.stringify(claim)).toContain('Team palette');
+  expect(JSON.stringify(claim)).not.toContain('Personal palette');
+  choose(2, 'Revised palette');
+  expect(() => requireMemberResultReviews(store.db, projectId, menu.id, reserved.id)).toThrow('team decision');
+});
 
 it('keeps proposals private, relays only an approved exception, and requires a separate current receipt from each affected card', async () => {
   const { store, bridge, projectId, menu, checkout, station, run, propose, keep, call } = fixture();
