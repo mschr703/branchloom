@@ -62,7 +62,11 @@ Unter **Übernommene Abläufe** kannst du für einen frischen Ablauf **Arbeitsru
 
 Übernimmst du während der Runde eine fertige Karte, geht es mit dem neuen Stand weiter. Ein anderer Commit oder ein Wechsel des Branches im Projektordner beendet die Runde.
 
-Die Freigabe erlischt bei Projektpause, Offline-Unterbrechung oder Neustart. Die Runde führt keine automatischen Git-Übernahmen, Veröffentlichungen oder zusätzlichen Testskripte aus. Die lokale Warteschlange und eine Arbeitsrunde können im selben Projekt nicht gleichzeitig laufen.
+Die Freigabe erlischt bei Projektpause, Offline-Unterbrechung oder Neustart und am Nutzungslimit von Codex oder Claude Code. Die Runde führt keine automatischen Git-Übernahmen, Veröffentlichungen oder zusätzlichen Testskripte aus. Die lokale Warteschlange und eine Arbeitsrunde können im selben Projekt nicht gleichzeitig laufen.
+
+Endet die Runde am Nutzungslimit, nennt sie das Programm und, wenn es sie meldet, die Uhrzeit der Rücksetzung. Von selbst geht sie danach nicht weiter, auch wenn noch Zeit und Startversuche übrig sind. Bis zu dieser Uhrzeit beginnt in diesem Ablauf keine neue Runde mit demselben Programm. Angefangene Karten bleiben stehen, bis du sie selbst weiterführst.
+
+**Rest prüfen** zeigt nach einem Neustart oder einer Offline-Unterbrechung die Aufgaben, die noch nicht begonnen haben. Nach einem Nutzungslimit gibt es das nur, wenn unabhängige Zweige weiterlaufen durften. Die bisherige Endzeit gilt weiter, und verbrauchte Startversuche sind abgezogen. Erst deine neue Freigabe startet etwas. In allen anderen Fällen planst du eine neue Arbeitsrunde.
 
 ## Offene Schritte eines begonnenen Ablaufs abbrechen
 
