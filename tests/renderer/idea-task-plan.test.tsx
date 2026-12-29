@@ -41,7 +41,7 @@ async function fixture(team: boolean, configured: boolean, recover: (request: Ta
   const scope = { projectId: crypto.randomUUID(), ...(team && { team: { workspaceId: 'w', expectedMemberId: 'm' } }) };
   const pageKey = team ? JSON.stringify(['w', scope.projectId, 'm']) : scope.projectId;
   const open = vi.fn(() => true), editWorkflow = vi.fn(), onOpenCard = vi.fn(), onApplied = vi.fn();
-  const confirm = vi.fn(() => true);
+  const confirm = vi.fn((_message?: string) => true);
   const inventory = {
     status: 'idle', taskText: 'Gewählte Idee', taskSources: [{ id: 'idea', text: 'Gewählte Idee' }], canPlan: true, canApply: true, digest: 'stamp',
     agents: [{ id: 'manager', name: 'Lou', kind: 'codex', model: 'chosen' }], recipients: { manager: 'exact' },
@@ -350,6 +350,9 @@ it.each([false, true])('previews an addition without disclosing the conversation
   await click('Beschreibung ergänzen');
   expect(f.starterCards.mock.calls.at(-1)?.[0]).toMatchObject({ action: 'create', plan: { append: target, confirmed: true },
     cards: [{ description: addition }] });
+  const appended = f.starterCards.mock.calls.at(-1)![0];
+  if (appended.action !== 'create') throw Error('Expected a confirmed addition');
+  expect(appended.cards[0]).not.toHaveProperty('criterion');
   expect(JSON.stringify(f.starterCards.mock.calls)).not.toMatch(/Meine Fahrt|Schon geplant/);
   expect(document.querySelector('#itp-heading')?.textContent).toBe('Beschreibung ergänzt');
   expect(f.onApplied).toHaveBeenCalledOnce();
@@ -485,10 +488,21 @@ it.each([[false, false], [false, true], [true, false], [true, true]])('reviews, 
   await click('Ins Kanban übernehmen');
   expect(f.starterCards).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...f.scope, ordered: true, columnId: 'safe',
     plan: expect.objectContaining({ digest: 'stamp', confirmed: true }),
-    cards: [expect.objectContaining({ title: 'Vom Einstieg zum Sitz', priority: 'high', description: expect.stringContaining('Kurzer Test') }),
+    cards: [expect.objectContaining({ title: 'Vom Einstieg zum Sitz', priority: 'high', description: expect.stringContaining('sichtbar') }),
       expect.objectContaining({ key: 'ride', after: ['seat'] })] }));
   expect(f.onApplied).toHaveBeenCalledOnce();
   const submitted = f.starterCards.mock.calls[0]![0];
+  if (submitted.action !== 'create') throw Error('Expected new cards');
+  for (const card of submitted.cards) {
+    if (team) {
+      expect(card).not.toHaveProperty('criterion');
+      expect(card.description).toContain('Kurzer Test · Einmal prüfen');
+    } else {
+      expect(card.criterion).toBe('Einmal prüfen');
+      expect(card.description).not.toContain('Einmal prüfen');
+      expect(f.confirm.mock.calls.at(-1)?.[0]).toContain('Abnahmekriterium');
+    }
+  }
   expect(f.taskTransfer.mock.calls.map(([call]) => call.action)).toEqual(['read', 'read']);
   await click('Erste Aufgabe öffnen');
   expect(f.taskTransfer).toHaveBeenLastCalledWith({ ...f.scope, action: 'acknowledge', planId: submitted.action === 'create' && submitted.plan?.id });

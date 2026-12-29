@@ -9,6 +9,8 @@ export const MAX_STARTER_CARDS = 20, MAX_STARTER_RULES = 15;
 export const STARTER_TITLE = 120, STARTER_RULE = 500;
 
 export interface StarterCard { key: string; title: string; description: string; priority?: import('./types').CardPriority;
+  /** One reviewed test for a new local task. Team cards and additions keep their test in the description. */
+  criterion?: string;
   /** Keys of cards that stand further up and have to be done first. */ after: string[] }
 /** What is on its way to the board. Without cards nothing waits. */
 export interface StarterCards { cards: { key: string; title: string; /** `null`: not there yet. */ cardId: string | null }[];

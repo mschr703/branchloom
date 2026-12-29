@@ -296,7 +296,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
         const confirmation = append ? [column.name + ' · ' + append.title, addition, scope.team && t('shareAppend'),
           t('unchanged'), preserve && t('saveWithApproval'), t('appendAsk')] :
           [active.map(node => node.title).join('\n'), p('target') + ' · ' + column.name,
-            scope.team ? t('team') : '', t('onlyNew'), p('safe'), preserve && t('saveWithApproval'), t('approve')];
+            scope.team ? t('team') : t('localCriteria'), t('onlyNew'), p('safe'), preserve && t('saveWithApproval'), t('approve')];
         if (!window.confirm(confirmation.filter(Boolean).join('\n\n'))) return;
         if (preserve) {
           const saved = await window.studio.projectPlanning({ ...props, action: 'taskSection', operation: 'save',
@@ -317,8 +317,11 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
             ...(append && { append: append.target, confirmationId: crypto.randomUUID() }),
             ...(fresh.taskSelection && { sourceIds: fresh.taskSources?.map(source => source.id) ?? [] }) },
           cards: active.map(({ key, title, result, test, after, priority, role }) => ({
-            key, title: title.trim(), after, priority, description: append ? addition! : [result.trim(), t('test') + ' · ' + test.trim(),
-              role === 'manual' ? t('myself') : p('byRole') + ' · ' + p(role)].join('\n\n'),
+            key, title: title.trim(), after, priority,
+            // A local card has one editable source of truth for its test, including after a review.
+            ...(!append && !scope.team && { criterion: test.trim() }),
+            description: append ? addition! : [result.trim(), scope.team && t('test') + ' · ' + test.trim(),
+              role === 'manual' ? t('myself') : p('byRole') + ' · ' + p(role)].filter(Boolean).join('\n\n'),
           })) };
         // A successful write can lose its reply, even if this dialog unmounts during the request.
         const confirmed = { ...draft, sectionId, approval: call };
