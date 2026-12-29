@@ -34,7 +34,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const MAX_CONTEXT = 8;
 const MAX_EARLIER_REPLIES = 3;
 const MAX_MATCHING_CARDS = 8;
-const MAX_REPLIES_PER_PROJECT = 500;
 const MAX_VISIBLE_REPLIES = 100;
 const MAX_MEMBER_REPLIES_PER_DAY = 20;
 const MEMBER_REPLY_WINDOW_MS = 24 * 60 * 60 * 1_000;
@@ -553,9 +552,6 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
   const agent = store.agent(settings.agentId);
   if (!canAdvise(agent)) throw new Error('Manager replies require an enabled Codex CLI or Claude Code agent.');
   const launcher = adviceLauncher(agent, 'The selected team manager CLI is unavailable.');
-  const count = (store.db.prepare('SELECT COUNT(*) AS count FROM team_manager_replies WHERE project_id = ?')
-    .get(input.projectId) as { count: number }).count;
-  if (count >= MAX_REPLIES_PER_PROJECT) throw new Error('The team manager reply limit is reached.');
   // Scope context to the selected human message and a few older messages in the same topic.
   // Private Project Chat, CLI output, and messages written after the selection are never sent.
   const context = (store.db.prepare(`SELECT rowid AS sequence, * FROM team_project_messages WHERE project_id = ?
@@ -640,9 +636,6 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
           return { reply: fromRow(old, describes), repeated: true };
         }
         if (current.role !== 'owner') assertMemberReplyAllowance(store, current.workspaceId, current.id);
-        const currentCount = (store.db.prepare('SELECT COUNT(*) AS count FROM team_manager_replies WHERE project_id = ?')
-          .get(input.projectId) as { count: number }).count;
-        if (currentCount >= MAX_REPLIES_PER_PROJECT) throw new Error('The team manager reply limit is reached.');
         const id = randomUUID();
         const createdAt = new Date().toISOString();
         store.db.prepare(`INSERT INTO team_manager_replies (id, workspace_id, project_id, mutation_id,
