@@ -476,6 +476,8 @@ if (smokeTeamExternal && (!devDataDirectory || !isAbsolute(devDataDirectory) ||
   !resolve(devDataDirectory).startsWith(resolve(tmpdir()) + sep)))
   throw new Error('The external team smoke requires a profile under the temporary directory.');
 if (smokeDataDirectory) {
+  // Whoever started this check removes the folder afterwards, see scripts/smoke-profile.mjs.
+  console.log(`STUDIO_SMOKE_PROFILE ${smokeDataDirectory}`);
   app.setPath('userData', smokeDataDirectory);
   const haltpointCounter = join(smokeDataDirectory, 'f07-launches.txt');
   writeFileSync(join(smokeDataDirectory, 'f07-agent.cmd'), [

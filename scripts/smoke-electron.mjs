@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { removeProfileAfter } from './smoke-profile.mjs';
 
 const require = createRequire(import.meta.url);
 const explicitIndex = process.argv.indexOf('--executable');
@@ -57,6 +58,7 @@ const child = spawn(executable, args, {
     ...(chatIdea ? { BRANCHLOOM_CHAT_IDEA_OUTPUT: chatIdeaDirectory } : {}) },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
+void removeProfileAfter(child);
 let stdout = '';
 let stderr = '';
 let firstFailure = '';
