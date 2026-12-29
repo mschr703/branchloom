@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agentForEntry, agentForStep, cardAgentChoice, launchSettings, setCardAgentChoice } from '../../src/main/card-agent-choice';
 import { ProjectQueueEngine } from '../../src/main/queue';
+import { setCardRunDependencies } from '../../src/main/parallel-runs';
 import { queueStartPreview, startReviewedProjectQueue } from '../../src/main/queue-start-review';
 import { StudioStore } from '../../src/main/store';
 import { DONE_MARKER, SessionRunner, runLaunchSettings } from '../../src/main/cli';
@@ -185,6 +186,33 @@ describe('workflow and queue', () => {
     const flow = store.createWorkflow({ projectId: project.id, name: 'Route', cardIds: [card.id], steps: [step(columns[2]!.id, builder.id, more)] });
     choose({ agentId: fixed.id, model: null, effort: null });
     expect(agentForStep(store, flow, 0, card.id)).toEqual({ agentId: builder.id, replaces: null });
+    store.close();
+  });
+
+  it('keeps linked writers in draft before a shared final review but allows independent cards', () => {
+    const { store, project, columns, card, builder, reviewer } = fixture();
+    const next = store.createCard({ projectId: project.id, columnId: card.columnId, title: 'Collect the payment' });
+    const other = store.createCard({ projectId: project.id, columnId: card.columnId, title: 'Paint the bench' });
+    setCardRunDependencies(store, { cardId: next.id, prerequisiteCardIds: [card.id] });
+    const flow = store.createWorkflow({
+      projectId: project.id, name: 'Write and review', cardIds: [card.id, next.id], steps: [
+        step(columns[2]!.id, builder.id, { useWorktree: true }),
+        step(columns[3]!.id, reviewer.id, { useWorktree: true, qualityReview: true }),
+      ],
+    });
+    const { starts, engine } = recorder(store);
+    const start = () => engine.setStateFromView({ id: flow.id, state: 'running' });
+    expect(start).toThrow(/zwei getrennte Abläufe/);
+    expect(store.workflow(flow.id).state).toBe('draft');
+    expect(store.workflowProgress(flow.id, 0)).toEqual([]);
+    expect(store.card(card.id).columnId).toBe(card.columnId);
+    expect(starts).toEqual([]);
+
+    // A link to a card outside the edited draft must not replace the ordinary approval gate.
+    store.updateDraftWorkflow({ id: flow.id, name: flow.name, cardIds: [other.id, next.id],
+      steps: [{ ...flow.steps[0]!, requireApproval: true }, flow.steps[1]!] });
+    expect(start()).toMatchObject({ state: 'paused', pauseReason: 'approval' });
+    expect(starts).toEqual([]);
     store.close();
   });
 

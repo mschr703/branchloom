@@ -26,7 +26,7 @@ import { RUN_SAVE } from './run-saves';
 import { runSourceLost } from './run-source-access';
 import { basisSessionBlocker } from './worktree-basis-receipts';
 import { requireCurrentManagerRevision } from './manager-run-decisions';
-import { openRoundQuestion } from './workflow-plan-inputs';
+import { openRoundQuestion, requireBatchPlanResult } from './workflow-plan-inputs';
 import type { StudioStore } from './store';
 
 const changed = 'Der Stand hat sich geändert. Prüfe die gemeinsame Vorschau erneut.';
@@ -67,6 +67,7 @@ function sourceRun(store: StudioStore, projectId: string, cardId: string) {
     .get(cardId) as { id: string; ended_at: string; worktree_path: string; git_head: string; open: number } | undefined;
   if (!run || basisSessionBlocker(store, run.id) || openRoundQuestion(store, run.id))
     throw Error('Für „' + card.title + '“ fehlt ein aktuelles, erfolgreiches Ergebnis ohne offene Fragen.');
+  requireBatchPlanResult(store, projectId, cardId, run);
   return { card, run };
 }
 

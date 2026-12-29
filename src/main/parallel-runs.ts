@@ -16,6 +16,7 @@ import { studioWait } from './roblox-studio';
 import { correctionRuns } from './manager-action-store';
 import { deviceFullMessage, deviceRunCount, deviceRunLimit, heldReviews, heldStarts } from './device-runs';
 import { pendingReview, PENDING_REVIEW_TEXT } from './pending-reviews';
+import { pendingBoardReviews, pendingReview as pendingSignature } from './board-reviews';
 import { workflowPrerequisites } from './team-workflow-progress';
 import { handFinish, installCardReleases } from './card-releases';
 import { sparseProject } from './worktree-extras';
@@ -105,6 +106,10 @@ export function setProjectRunCapacity(store: StudioStore, input: { projectId: st
   return input.capacity;
 }
 
+// A plan can pause between the agent's message and a later personal decision.
+const manualStepAhead = `EXISTS (SELECT 1 FROM json_each(flow.steps_json) step
+  WHERE step.key >= flow.current_step AND json_extract(step.value, '$.agentId') IS NULL)`;
+
 function verifiedWorkflowResult(store: StudioStore, prerequisiteCardId: string, contentRevision: number, latestSessionId: string | null): boolean {
   if (!latestSessionId) return false;
   // Corrections belong to the work that was reviewed, as long as they ended well.
@@ -120,6 +125,9 @@ function verifiedWorkflowResult(store: StudioStore, prerequisiteCardId: string, 
     WHERE progress.card_id = ? AND progress.session_id = ? AND progress.state = 'complete'
       AND session.state = 'exited' AND session.exit_code = 0
       AND revision.content_revision = ? AND flow.state IN ('paused', 'running', 'done', 'cancelled')
+      -- Ending an unfinished plan releases the card, but does not approve the agent's partial result.
+      AND (flow.state <> 'cancelled' OR NOT EXISTS (SELECT 1 FROM workflow_plan_members m
+        WHERE m.workflow_id = flow.id AND m.card_id = progress.card_id AND ${manualStepAhead}))
     LIMIT 1`).get(prerequisiteCardId, latestSessionId, contentRevision));
 }
 
@@ -159,17 +167,32 @@ export function runDependencyRows(store: StudioStore, cardIds: readonly string[]
 export function cardRunDependencies(store: StudioStore, cardId: string, rows = runDependencyRows(store, [cardId])) {
   const card = store.card(cardId);
   const coordination = new Map<string, string>();
+  if (!rows.length) return { items: [] as RunDependency[], coordination };
+  // An ordinary board edge can point at a plan card without being part of its plan.
+  // Check only this predecessor, even before its first session. Team handoffs have their own gate.
+  const read = store.db.prepare(`SELECT s.id, s.state, s.ended_at AS endedAt,
+    CASE WHEN EXISTS (SELECT 1 FROM team_projects WHERE project_id=c.project_id) THEN NULL
+      WHEN EXISTS (SELECT 1 FROM workflow_plan_members m JOIN workflows flow ON flow.id=m.workflow_id
+        WHERE m.card_id=c.id AND flow.project_id=c.project_id AND flow.state NOT IN ('done','cancelled')
+          AND ${manualStepAhead}) THEN 'manual'
+      WHEN EXISTS (SELECT 1 FROM board_reviews WHERE card_id=c.id AND required=1) THEN 'required'
+    END AS review
+    FROM cards c LEFT JOIN sessions s ON s.rowid=(SELECT rowid FROM sessions
+      WHERE card_id=c.id ORDER BY started_at DESC, rowid DESC LIMIT 1)
+    WHERE c.id=?`);
   const items = rows.map((row): RunDependency => {
     if (row.child_card_id !== card.id || row.project_id !== card.projectId) throw new Error('Vorgänger gehört nicht zum Projekt der Karte.');
     const active = cardSessionOccupied(store.db, row.prerequisite_id);
-    const latest = store.db.prepare(`SELECT id, state, ended_at AS endedAt FROM sessions
-      WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`).get(row.prerequisite_id) as
-      Pick<Session, 'id' | 'state' | 'endedAt'> | undefined;
+    const source = read.get(row.prerequisite_id) as { review: 'manual' | 'required' | null } &
+      (Pick<Session, 'id' | 'state' | 'endedAt'> | { id: null });
+    const latest = source.id === null ? undefined : source;
     // Both a completed workflow and an older manual QA approval can release a dependent card.
     // A prior basis invalidates both automatic workflow evidence and manual QA for that session.
     const pending = pendingReview(store.db, row.prerequisite_id);
-    const reason = pending ? PENDING_REVIEW_TEXT[pending] : active ? null : (latest && basisSessionBlocker(store, latest.id))
-      ?? teamCoordinationBlocker(store, row.prerequisite_id, latest?.id);
+    const reason = pending ? PENDING_REVIEW_TEXT[pending] : active ? null
+      : source.review === 'manual' ? 'Ein manueller Schritt im Ablauf ist noch offen.'
+      : source.review === 'required' && pendingBoardReviews(store.db, card.projectId, row.prerequisite_id) ? pendingSignature
+      : (latest && basisSessionBlocker(store, latest.id)) ?? teamCoordinationBlocker(store, row.prerequisite_id, latest?.id);
     if (reason) coordination.set(row.prerequisite_id, reason);
     const after = basisReviewCutoff(store, row.prerequisite_id, latest?.endedAt);
     const reports = store.db.prepare(`SELECT id, ended_at FROM card_qa_reports
@@ -430,7 +453,7 @@ export function reserveCardSession(store: StudioStore, input: ReserveCardSession
     if (!input.worktreePath && sparseProject(store, store.project(gate.projectId).path))
       throw new Error('Für die gewählten Dateien ist eine eigene Arbeitskopie nötig. Starte die Karte in einem eigenen Ordner.');
     // Both direct card starts and resumes use this final reservation, including after a stopped round.
-    checkPlanCardInputs(store, input.cardId, !!input.worktreePath);
+    checkPlanCardInputs(store, input.cardId, !!input.worktreePath, undefined, gate.dependencies.map(edge => edge.prerequisiteCardId));
     if (input.worktreePath) {
       const saved = store.cardWorktree(input.cardId);
       if (!saved || saved.path.toLocaleLowerCase() !== input.worktreePath.toLocaleLowerCase()) {

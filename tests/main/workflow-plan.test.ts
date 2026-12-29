@@ -15,7 +15,7 @@ import { validateWorkflowPlan, workflowPlanLevels, type WorkflowPlan, type Workf
 
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); });
-function setup() {
+function setup(useWorktree = true) {
   const root = mkdtempSync(join(tmpdir(), 'workflow-plan-'));
   const file = join(root, 'test.sqlite');
   let store = new StudioStore(file);
@@ -24,7 +24,7 @@ function setup() {
   const [todo, working, testing] = store.snapshot(projectId).columns;
   const agent = store.saveAgent({ name: 'Build', kind: 'custom', command: 'synthetic', args: ['--task={prompt}'], enabled: true, role: 'coding', model: null });
   const manual: WorkflowPlanStep = { columnId: testing!.id, role: null, requireApproval: false, instruction: 'Check the result' };
-  const automated: WorkflowPlanStep = { columnId: working!.id, role: 'coding', agentId: agent.id, requireApproval: true, instruction: 'Build the sample', useWorktree: true };
+  const automated: WorkflowPlanStep = { columnId: working!.id, role: 'coding', agentId: agent.id, requireApproval: true, instruction: 'Build the sample', useWorktree };
   const task = (id: string, after: string[], steps = [manual]) => ({ id, after, title: id, description: 'Sample', steps });
   const plan: WorkflowPlan = { name: 'Release', tasks: [
     task('setup', [], [automated, manual]), task('A', ['setup']), task('B', ['setup']), task('review', ['A', 'B']), task('docs', []),
@@ -150,8 +150,26 @@ describe('local workflow card review', () => {
 });
 
 describe('reusable project workflows', () => {
-  it('protects applied routes, waits for entire branches, survives a restart and asks for every task start', () => {
+  it('requires the requested isolated checkout before offering the final manual step', () => {
     const f = setup();
+    applyWorkflowPlan(f.store, f.input);
+    const start = vi.fn(({ cardId, agentId }: { cardId: string; agentId: string }) =>
+      reserveCardSession(f.store, { cardId, agentId })); // Deliberately missing the requested worktree.
+    const engine = new WorkflowEngine(f.store, { start } as unknown as SessionRunner);
+    const run = () => engine.setState({ id: f.flow('setup').id, state: 'running' });
+    expect(run().pauseReason).toBe('approval');
+    expect(run().state).toBe('running');
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ useWorktree: true, agentId: f.agent.id }));
+    const session = start.mock.results[0]!.value;
+    engine.onSessionFinished(f.store.finishSession(session.id, 'exited', 0), DONE_MARKER);
+    expect(f.flow('setup').pauseReason).not.toBe('manual');
+    expect(f.flow('setup').startError?.message).toContain('Worktree');
+    expect(run).toThrow('Worktree');
+    expect(cardRunGate(f.store, f.flow('A').cardIds[0]!).canStart).toBe(false);
+  });
+
+  it('protects applied routes, waits for entire branches, survives a restart and asks for every task start', () => {
+    const f = setup(false);
     expect(f.store.snapshot(f.projectId).workflows).toHaveLength(0);
     expect(workflowPlanLevels(f.plan.tasks).map(level => level.map(task => task.id))).toEqual([['setup', 'docs'], ['A', 'B'], ['review']]);
     applyWorkflowPlan(f.store, f.input);
@@ -173,7 +191,7 @@ describe('reusable project workflows', () => {
     expect(() => engine.setState({ id: first.id, state: 'running', expected: first })).toThrow('changed');
     expect(start).not.toHaveBeenCalled();
     expect(run('setup').state).toBe('running');
-    expect(start).toHaveBeenCalledWith(expect.objectContaining({ agentId: f.agent.id, useWorktree: true, stage: expect.objectContaining({ instruction: 'Build the sample' }) }));
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ agentId: f.agent.id, useWorktree: false, stage: expect.objectContaining({ instruction: 'Build the sample' }) }));
     const session = start.mock.results[0]!.value;
     store.appendOutput(session.id, DONE_MARKER);
     engine.onSessionFinished(store.finishSession(session.id, 'exited', 0));
@@ -365,7 +383,7 @@ it('rejects concurrent reservations before moving, approving or confirming a man
 });
 
 it('checks a changed predecessor before both entering and confirming a manual successor after restart', () => {
-  const f = setup();
+  const f = setup(false);
   applyWorkflowPlan(f.store, f.input);
   const start = vi.fn(({ cardId, agentId }: { cardId: string; agentId: string }) =>
     reserveCardSession(f.store, { cardId, agentId }));
@@ -392,7 +410,7 @@ it('checks a changed predecessor before both entering and confirming a manual su
 });
 
 it.each([false, true])('revalidates a shared agent ancestor behind completed manual branches (edited=%s)', changed => {
-  const f = setup();
+  const f = setup(false);
   applyWorkflowPlan(f.store, f.input);
   const start = vi.fn(({ cardId, agentId }: { cardId: string; agentId: string }) =>
     reserveCardSession(f.store, { cardId, agentId }));

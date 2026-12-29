@@ -1,19 +1,20 @@
 import { isQueueRoute } from '../shared/queue-route';
 import { sessionProcess } from './session-processes';
 import { basisSessionBlocker, basisWorkflowBlocker } from './worktree-basis-receipts';
-import { stepNeedsApproval } from './phase-rules';
+import { phaseRules, stepNeedsApproval } from './phase-rules';
 import { queueWorkflowIds, waitsForALook } from '../shared/queue-cards';
 import type { Session, Workflow } from '../shared/types';
 import { planInputBlocker, recordManualPlanResult } from './workflow-manual-review';
 import { WorkflowCardClaim, reviewedWorkflows, staleCardReview } from './workflow-card-review';
 import { assertWorkflowPlanProfile } from './workflow-plan';
 import { WorkflowRounds } from './workflow-round';
-import { checkPlanCardInputs } from './workflow-plan-inputs';
+import { checkLinkedWorkflowInputs, checkPlanCardInputs } from './workflow-plan-inputs';
+import { localProject } from './worktree-basis';
 import { assertNoWorkflowRound } from './workflow-round-ledger';
 import { DONE_MARKER, SessionRunner } from './cli';
 import { StudioStore } from './store';
 import { wireframeStartBlockReason } from './card-wireframe-gate';
-import { cardRunGate, pendingWorkflowTasks } from './parallel-runs';
+import { cardRunGate, pendingWorkflowTasks, runDependencyRows } from './parallel-runs';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { wasTaskRevisedDuringSession } from './task-revisions';
 import { busyCards, teamCoordinationBlocker } from './team-coordination';
@@ -29,6 +30,22 @@ import { cardWorkspace } from './card-workspace';
 import { stepUsesOwnFolder } from '../shared/card-workspace';
 import { stepConversation } from './usage-limit-route';
 import { closeLimitWait } from './usage-limit-wait';
+
+/** A column route finishes every card before its final review. Adopting a
+ * predecessor for the next card would remove the diff that review needs. */
+function checkLinkedReview(store: StudioStore, flow: Workflow): void {
+  if (flow.plan || flow.cardIds.length < 2 || !flow.steps.at(-1)?.qualityReview || !localProject(store, flow.projectId)) return;
+  const cards = new Set(flow.cardIds);
+  const links = runDependencyRows(store, flow.cardIds).filter(edge => cards.has(edge.prerequisite_id));
+  if (!links.length) return;
+  const writers = flow.steps.filter(step => step.agentId && !step.qualityReview && phaseRules(store, step.columnId).access !== 'read-only');
+  for (const edge of links) {
+    const folder = cardWorkspace(store.db, edge.prerequisite_id)?.folder;
+    if (!writers.some(step => stepUsesOwnFolder(step, flow.plan, folder))) continue;
+    const next = store.card(edge.child_card_id).title;
+    throw new Error(`Lege zwei getrennte Abläufe an. Prüfe zuerst „${edge.title}“ und übernimm das Ergebnis ins Projekt. Erst dann kann „${next}“ mit eigener Prüfung darauf aufbauen.`);
+  }
+}
 
 /** Last-line gate: the marker in the initial instruction or an earlier echo is not completion. */
 export function hasCompletionMarker(output: string): boolean {
@@ -119,7 +136,7 @@ export class WorkflowEngine {
       // Check rights before inspecting the destination of a resumed checkout change.
       if (flow.plan) assertWorkflowPlanProfile(this.store, flow);
       for (const cardId of flow.cardIds)
-        checkPlanCardInputs(this.store, cardId, this.inOwnFolder(flow, cardId));
+        checkPlanCardInputs(this.store, cardId, this.inOwnFolder(flow, cardId), flow.id);
     }
     return this.claim(input);
   }
@@ -192,6 +209,7 @@ export class WorkflowEngine {
       if (overlapping) throw new Error(`Card is already running in workflow ${overlapping.name}`);
       if (old.state !== 'running') {
         this.checkPlanStep(old);
+        if (old.state === 'draft') checkLinkedReview(this.store, old);
         const blocker = planInputBlocker(this.store, old);
         if (blocker) throw Error(blocker);
       }
@@ -378,10 +396,22 @@ export class WorkflowEngine {
             if (cardClaim) this.heldClaims.set(id, cardClaim);
             return;
           }
-          if (step.parallel && gate) {
-            if (!gate.canStart) {
-              blocked.push(`Karte „${card.title}“: ${gate.blockers.join(' ')}`);
-              if (gate.dependency?.status === 'blocked' && gate.running.some((session) => session.cardId === gate.dependency?.prerequisiteCardId)) waitingForPrerequisite = true;
+          // A plan may also have extra links from the board. Check those before
+          // moving a card or creating its folder. Queues have their own claim.
+          const linked = gate && gate.dependencies.length > 0 && localProject(this.store, workflow.projectId)
+            && !this.store.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id=?').get(id);
+          if (gate && (step.parallel || linked) && !gate.canStart) {
+            blocked.push(`Karte „${card.title}“: ${gate.blockers.join(' ')}`);
+            if (gate.dependencies.some(edge => edge.status === 'blocked' && gate.running.some(s => s.cardId === edge.prerequisiteCardId)))
+              waitingForPrerequisite = true;
+            continue;
+          }
+          if (gate && linked) {
+            try {
+              checkLinkedWorkflowInputs(this.store, workflow, card.id, this.inOwnFolder(workflow, card.id),
+                gate.dependencies.map(edge => edge.prerequisiteCardId));
+            } catch (error) {
+              blocked.push(`Karte „${card.title}“: ${error instanceof Error ? error.message : 'Prüfe den Stand der Vorgängerkarten.'}`);
               continue;
             }
           }
@@ -406,7 +436,8 @@ export class WorkflowEngine {
             if (workflow.plan && step.agentId) attempt = this.rounds.reserve(workflow);
             // The round already verified its inputs. Individual and legacy routes must do so
             // before a column move, including a manual step with no process to launch.
-            if (!attempt) checkPlanCardInputs(this.store, card.id, this.inOwnFolder(workflow, card.id));
+            if (!attempt) checkPlanCardInputs(this.store, card.id, this.inOwnFolder(workflow, card.id),
+              starting.agentId ? undefined : workflow.id);
             if (cardClaim) cardClaim.move(workflow, step.columnId);
             else if (card.columnId !== step.columnId) this.store.moveCard({ id: card.id, columnId: step.columnId });
           } catch (error) {
