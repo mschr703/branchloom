@@ -118,6 +118,16 @@ it('keeps actionable workflow input checks in all languages, also in a joined hi
   expect(both).toContain('Card “Orders”: Review “Menü”.');
 });
 
+it('knows every reason why a work round does not start or go on', () => {
+  const source = ['workflow-round', 'workflow-round-review'].map(name => readFileSync(resolve('src/main', `${name}.ts`), 'utf8')).join('\n')
+    .replace("' + card.title + '", 'Menü');
+  const reasons = [...source.matchAll(/'(\p{Lu}[^'\n]+\.)'/gu)].map(match => match[1]!);
+  expect(reasons).toContain('Die Git-Basis hat sich geändert oder ist nicht lesbar. Prüfe den Projektstand und plane die Arbeitsrunde neu.');
+  expect(reasons).toContain('Prüfe zuerst die Profilzuordnung für „Menü“.');
+  expect(reasons.filter(reason => new Set(languages.map(language => book.message(language, reason))).size < languages.length)).toEqual([]);
+  expect(book.message('en', 'Prüfe zuerst die Profilzuordnung für „Menü“.')).toBe('First check which profile is assigned to “Menü”.');
+});
+
 it('translates the known parts of a joined message', () => {
   expect(book.message('de', 'The card is archived. · fatal: bad object HEAD')).toBe('Die Karte ist archiviert. · fatal: bad object HEAD');
 });

@@ -163,9 +163,10 @@ export class WorkflowRounds {
           || draftEvidence(this.store, next.cardId) !== original.evidence
           || this.store.card(next.cardId).updatedAt !== original.cardUpdatedAt || taskScope(this.store, flow) !== original.scope)
           return this.end(round, 'changed');
+        // Set first, so a refusal is written on the card it kept from starting.
+        round.current = flow.id;
         // Confirmation already re-read the first task. Later ones may have waited for a prior run.
         if (round.attempts) checkRoundBase(this.store, flow, original.basis, false);
-        round.current = flow.id;
         round.skipped.add(flow.id);
         try { this.launch(flow); }
         catch (error) {
