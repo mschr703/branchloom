@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { gitIn } from './project-git';
+import { terminalOccupied } from './local-launch-observations';
+import { occupiedSessions, pendingExits } from './local-session-occupancy';
+import { openWorkflowRound } from './workflow-round-ledger';
 import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import type { ProjectGitLocation, ProjectGitSetupCall, ProjectGitSetupResult } from '../shared/project-git-setup';
@@ -40,7 +43,10 @@ function checkIdle(store: StudioStore, id: string) {
   const occupied = (table: string, filter: string) =>
     store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)
     && store.db.prepare('SELECT 1 FROM ' + table + ' WHERE project_id=? AND ' + filter).get(id);
-  if (['sessions', 'command_terminals', 'workflows', 'project_queues'].some(table => occupied(table, "state='running'"))
+  // A stopped process can still own the directory until the actual exit arrives.
+  if (store.db.prepare(`SELECT 1 FROM ${occupiedSessions} WHERE project_id=@id LIMIT 1`).get({ id, ...pendingExits(store.db) })
+    || terminalOccupied(store.db, id) || openWorkflowRound(store.db, id)
+    || ['workflows', 'project_queues'].some(table => occupied(table, "state='running'"))
     || occupied('card_worktrees', '1') || occupied('dev_environment_runs', "state IN ('starting','ready')")
     || occupied('integration_items', "state!='integrated'")) throw new SetupError('busy');
 }

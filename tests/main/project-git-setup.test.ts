@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { projectGitSetup } from '../../src/main/project-git-setup';
+import { holdTerminalUntilExit, releaseExitedTerminal } from '../../src/main/local-launch-observations';
+import { holdSessionUntilExit, releaseExitedSession } from '../../src/main/local-session-occupancy';
 import { localSnapshot } from '../../src/main/project-git-snapshot';
 import { npmScriptApprovalHash, setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { saveDevEnvironmentProfile } from '../../src/main/dev-environment';
@@ -48,6 +50,35 @@ afterEach(() => {
 });
 
 describe('local project Git setup', () => {
+  it.each(['terminal', 'agent', 'round'])('keeps the folder in place while the %s has not actually finished', async owner => {
+    const plan = await preview();
+    const other = join(home, 'elsewhere');
+    mkdirSync(other);
+    const { columns, agents } = store.snapshot(projectId);
+    const card = store.createCard({ projectId, columnId: columns[0]!.id, title: 'Bread' });
+    const run = store.createSession({ cardId: card.id, agentId: agents[0]!.id });
+    store.finishSession(run.id, 'stopped', null);
+    store.db.prepare("INSERT INTO command_terminals(id,project_id,shell,state,started_at) VALUES ('closing',?,'cmd','stopped','now')").run(projectId);
+    if (owner === 'terminal') holdTerminalUntilExit('closing');
+    if (owner === 'agent') holdSessionUntilExit(store.db, run.id);
+    if (owner === 'round') store.db.prepare("INSERT INTO workflow_rounds(id,project_id,run_id,started_at,limits_json) VALUES ('open',?,'r','now','{}')").run(projectId);
+    try {
+      expect(await apply(plan)).toEqual({ problem: 'busy' });
+      expect(await preview()).toEqual({ problem: 'busy' });
+      expect(await setup({ projectId, action: 'choose' })).toEqual({ problem: 'busy' });
+      expect(store.project(projectId).path).toBe(path);
+      expect(existsSync(join(path, '.git'))).toBe(false);
+      const another = store.createProject({ name: 'Another', path: other });
+      expect(await setup({ projectId: another.id, action: 'preview' })).toMatchObject({ preview: { kind: 'create' } });
+    } finally {
+      if (owner === 'terminal') releaseExitedTerminal('closing');
+      if (owner === 'agent') releaseExitedSession(store.db, run.id);
+      if (owner === 'round') store.db.prepare("UPDATE workflow_rounds SET ended_at='later' WHERE id='open'").run();
+    }
+    expect(await preview()).toMatchObject({ preview: { kind: 'create' } });
+    expect(await apply(plan)).toEqual({ problem: 'changed' });
+  });
+
   it('checking workflow readiness neither starts Git nor invalidates an explicit preview', async () => {
     const inspect = () => setup({ projectId, action: 'inspect' });
     const plan = await preview();
