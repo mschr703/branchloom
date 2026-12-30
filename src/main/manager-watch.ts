@@ -182,7 +182,7 @@ export class ManagerWatch {
     };
     try {
       assertCurrent();
-      const { drafts, result, judged, quiet } = await withModelCalls(db, 'managerWatch', { projectId }, () => lookAtProject(this.store, input, start, this.options.execute, assertCurrent));
+      const { drafts, result, judged, quiet } = await withModelCalls(db, 'managerWatch', { projectId }, () => lookAtProject(this.store, input, start, this.options.execute, assertCurrent, this.awake));
       assertCurrent();
       db.transaction(() => {
         // The person may have changed what it is allowed to do while it was looking.

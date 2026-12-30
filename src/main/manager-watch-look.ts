@@ -47,7 +47,7 @@ type WorkStamp = Pick<FinishedWork, 'fingerprint' | 'mixed' | 'earlier'> | null;
 interface Material extends ReviewTask { work: WorkStamp; updatedAt: string; /** What the agent pointed at, looked up by Branchloom. */ shown: string; /** The result is part of the project, so nobody works on this card again. */ taken: boolean; cardId: string; title: string; criteria: { id: string; text: string }[]; evidence: string; tests: string; testFailed: boolean; reviews: string; change: ShownFile[] }
 
 /** Open questions, failures and standstill, as they are saved. A card is named once, with what is most urgent. */
-function hintsOf(store: StudioStore, projectId: string, since: string, now: number): WatchHint[] {
+function hintsOf(store: StudioStore, projectId: string, since: string, now: number, awake: number): WatchHint[] {
   const found: WatchHint[] = [], named = new Set<string>();
   const latest = store.db.prepare('SELECT id FROM sessions WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1').pluck();
   for (const kind of EVENT_KINDS) {
@@ -56,7 +56,7 @@ function hintsOf(store: StudioStore, projectId: string, since: string, now: numb
       if (owner !== projectId || key.startsWith('waiting:look:') || cards.some(id => named.has(id))) continue;
       // Someone has started the card again since.
       if (kind === 'crash' && latest.get(cards[0]) !== key.slice('crash:'.length)) continue;
-      if (kind === 'silent' && now - Date.parse(at) < QUIET_RUN) continue;
+      if (kind === 'silent' && now - Math.max(Date.parse(at), awake) < QUIET_RUN) continue;
       const cardId = open.kind === 'card' ? open.sourceId : cards.length === 1 ? cards[0]! : null;
       if (cardId && store.card(cardId).completedAt) continue;
       cards.forEach(id => named.add(id));
@@ -241,11 +241,11 @@ function readDrafts(store: StudioStore, projectId: string, raw: string, cards: R
   });
 }
 
-/** One look at everything that has come to rest since the last one. A model is only asked about cards whose evidence is new. */
-export async function lookAtProject(store: StudioStore, input: LookInput, now: number, execute?: PlannerExecutor, assertCurrent: () => void = () => {}): Promise<{ result: WatchResult; judged: Judged[]; drafts: CardDraft[]; quiet: boolean }> {
+/** One look at everything that has come to rest since the last one. A model is only asked about cards whose evidence is new. `awake`: since when the computer has not slept. */
+export async function lookAtProject(store: StudioStore, input: LookInput, now: number, execute?: PlannerExecutor, assertCurrent: () => void = () => {}, awake = -Infinity): Promise<{ result: WatchResult; judged: Judged[]; drafts: CardDraft[]; quiet: boolean }> {
   assertCurrent();
   const { projectId } = input, since = watchSince(store.db, projectId, now), earlier = lastKnown(store.db, projectId);
-  const hints = hintsOf(store, projectId, since, now), withheld: WatchResult['withheld'] = [];
+  const hints = hintsOf(store, projectId, since, now, awake), withheld: WatchResult['withheld'] = [];
   const cards = new Map<string, Material>(), resting = restingCards(store, projectId, since);
   const revised = (cardId: string) => {
     if (!managerRevisionBlocker(store, cardId)) return false;
