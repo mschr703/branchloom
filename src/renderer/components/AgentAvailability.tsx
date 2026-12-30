@@ -84,10 +84,11 @@ export function ProgramStatus({ state, kind, refresh, team, disabled }: {
   const programs = programLabels(language);
   const [failed, setFailed] = useState(false);
   if (!state) return null;
-  if (state === 'pending' || state === 'customPrompt') return <p className="field-help" role="status">{t(state)}</p>;
-  const missing = state !== 'found';
+  if (state === 'customPrompt') return <p className="field-help" role="status">{t(state)}</p>;
+  const checking = state === 'pending';
+  const missing = !checking && state !== 'found';
   return <div className="field-help agent-availability">
-    <span role="status">{t(state)} · {t(missing ? team ? 'teamRepair' : 'repair' : 'scope')}</span>{' '}
+    <span role="status">{t(state)}{!checking && ' · ' + t(missing ? team ? 'teamRepair' : 'repair' : 'scope')}</span>{' '}
     {missing && kind && kind !== 'custom' && typeof window.studio?.agentProgramAction === 'function' && <>
       <button type="button" className="text-button" disabled={disabled} title={agentPrograms[kind].guide}
         onClick={() => {
@@ -96,8 +97,9 @@ export function ProgramStatus({ state, kind, refresh, team, disabled }: {
             .catch(() => setFailed(true));
         }}>{agentPrograms[kind].provider} · {programs('guide')}</button>{' '}
     </>}
-    <button type="button" className="text-button" disabled={disabled}
-      onClick={() => { setFailed(false); refresh(); }}>{t('recheck')}</button>
+    {/* Keep this button and its focus in place while the program lookup runs. */}
+    <button key="retry" type="button" className="text-button" disabled={disabled} aria-disabled={checking || undefined}
+      onClick={() => { if (!checking) { setFailed(false); refresh(); } }}>{t('recheck')}</button>
     {failed && <small className="inline-error" role="alert">{programs('failed')}</small>}
   </div>;
 }

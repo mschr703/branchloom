@@ -18,6 +18,8 @@ Wenn du eine Anfrage stoppst, wartet Branchloom auf die Rückmeldung. Deine bish
 
 Eine Etappe fasst bis zu 64 Aufgaben. Schlägt der Teammanager mehr vor, stehen die übrigen unter **Weitere Etappen**. Kommt kein Vorschlag zustande, nennt die Meldung den Grund, zum Beispiel eine abgelaufene Zeit, eine unbrauchbare Antwort oder deine Codex-Reserve. Dein Text bleibt stehen und du kannst ihn noch einmal senden.
 
+Wenn du nur einen Teil übernimmst, kannst du nach dem Anlegen der Karten oder nach einem Neustart **Zurückgestellte Aufgaben bearbeiten** wählen. Mit **Nächste Etappe auswählen** markierst du zusammengehörige Aufgaben. **Auswahl aufheben** macht das rückgängig. Prüfe, welche früheren Karten zuerst fertig sein müssen. Erst die bestätigte Übernahme legt neue Karten an.
+
 Bei der Übernahme ins Kanban wird der **Kurze Test** auf jeder neuen lokalen Karte als Abnahmekriterium gespeichert. Auf Teamkarten und beim Ergänzen einer bestehenden Karte steht der Test in der Beschreibung.
 
 ### Mit den übernommenen Karten weiterarbeiten

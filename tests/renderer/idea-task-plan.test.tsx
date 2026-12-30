@@ -10,6 +10,7 @@ import { ConversationPlanProvider } from '../../src/renderer/components/Conversa
 import { IdeaTaskPlan } from '../../src/renderer/components/IdeaTaskPlan';
 import { IdeasView } from '../../src/renderer/components/IdeasView';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
+import { questionText } from '../../src/renderer/question-text';
 
 let root: ReturnType<typeof createRoot>, host: HTMLDivElement, restore: Array<() => void>;
 const card = (key: string, title: string, after: string[] = []) => ({
@@ -132,7 +133,12 @@ it.each([false, true])('checks program paths locally without running the manager
   expect(document.body.textContent).not.toContain('local-only');
   expect(button('Vorschlag anfordern').disabled).toBe(true);
   expect(button('Selbst planen').disabled).toBe(false);
+  expect(document.querySelector('.itp-first-actions')?.textContent).toContain('Du kannst auch ohne Agenten selbst planen.');
+  const retry = button('Pfad erneut prüfen');
+  retry.focus();
   await click('Pfad erneut prüfen');
+  expect(document.activeElement).toBe(retry);
+  expect(document.querySelector('.itp-first-actions')?.textContent).toContain('Ein Modellaufruf mit deinem Text');
   expect(locateAgents).toHaveBeenLastCalledWith({ profileIds: ['manager'], refresh: true });
   expect(document.querySelector('.itp-recipient option:checked')?.textContent).toContain('Programm gefunden');
   expect(button('Vorschlag anfordern').disabled).toBe(false);
@@ -768,6 +774,7 @@ it('selects only a bounded prefix of a wide team continuation and leaves interna
   await click('Mit dem Teammanager planen');
   await click('Bahnhöfe (64)');
   await click('Zurückgestellte Aufgaben bearbeiten (43)');
+  expect(document.activeElement).toBe(document.querySelector('.itp-node button[aria-pressed=true]'));
   const next = button('Nächste Etappe auswählen (22)');
   next.focus();
   await click('Nächste Etappe auswählen');
@@ -783,6 +790,24 @@ it('selects only a bounded prefix of a wide team continuation and leaves interna
   expect(button('Nächste Etappe auswählen')).toBeUndefined();
   expect(f.starterCards).not.toHaveBeenCalled();
   expect(f.taskTransfer.mock.calls.every(([call]) => call.action === 'read')).toBe(true);
+});
+
+it('offers a reversible local stage with earlier dependencies before any write', async () => {
+  const f = await splitReceipt(false);
+  await click(restButton);
+  expect(document.querySelector('.itp-dialog header')?.textContent).toContain('Wähle die Aufgaben für die nächste Etappe.');
+  expect(button('Ins Kanban übernehmen (0)').disabled).toBe(true);
+  await click('Nächste Etappe auswählen (2)');
+  expect(document.querySelector('.itp-dialog header')?.textContent).toContain('Nächste Etappe · 2 von 2 ausgewählt');
+  expect(button('Ins Kanban übernehmen (2)').disabled).toBe(false);
+  expect(document.querySelectorAll('.itp-ancestors dd > bdi')).toHaveLength(2);
+  await click('Auswahl aufheben');
+  expect(document.querySelector('.itp-node input:checked, .itp-ancestors')).toBeNull();
+  await selectRest('ride');
+  expect(button('Nächste Etappe auswählen')).toBeUndefined();
+  expect(restBox('coffee').checked).toBe(false);
+  expect(f.confirm).not.toHaveBeenCalled();
+  expect(f.starterCards).not.toHaveBeenCalled();
 });
 
 it('rechecks earlier card access after selecting a complete continuation', async () => {
@@ -903,8 +928,8 @@ it.each([false, true])('previews an addition without disclosing the conversation
   await click('Vorschlag anfordern');
   const target = { id: cardId, columnId: 'safe', revision: 3, source: 'stamp', board: 'board' };
   f.starterCards.mockImplementation(async call => {
-    if (call.action === 'targets') return !call.cardId ? { cards: [], targets: [{ id: cardId, column: 'To Do', title: 'Reise' }] }
-      : { cards: [], preview: { title: 'Reise', description: 'Schon geplant', target } };
+    if (call.action === 'targets') return !call.cardId ? { cards: [], targets: [{ id: cardId, column: 'To Do', title: 'Reise löschen?' }] }
+      : { cards: [], preview: { title: 'Reise löschen?', description: 'Schon geplant', target } };
     if (call.action !== 'create') throw Error();
     return { cards: call.cards.map(({ key, title }) => ({ key, title, cardId })) };
   });
@@ -918,6 +943,9 @@ it.each([false, true])('previews an addition without disclosing the conversation
   expect(JSON.stringify(f.starterCards.mock.calls)).not.toMatch(/Fensterplatz|Meine Fahrt/);
   f.confirm.mockReturnValueOnce(false);
   await click('Beschreibung ergänzen');
+  const prompt = questionText(f.confirm.mock.calls.at(-1)![0]!, 'de');
+  expect(prompt).toMatchObject({ title: 'Diesen Text an die Beschreibung der Karte anhängen?', yes: 'Anhängen', danger: false });
+  expect(prompt.detail).toContain('To Do · Reise löschen?');
   expect(f.confirm).toHaveBeenLastCalledWith(expect.stringContaining('Diesen Text an die Beschreibung'));
   expect(f.confirm).not.toHaveBeenLastCalledWith(expect.stringContaining('Karten anlegen'));
   expect(f.starterCards.mock.calls.some(([request]) => request.action === 'create')).toBe(false);
@@ -1151,6 +1179,7 @@ it('defers dependants together, checks a missing prerequisite and keeps workflow
   const box = (row: number) => document.querySelectorAll<HTMLInputElement>('.itp-node input')[row]!;
   await act(async () => box(0).click());
   expect(document.querySelector('.itp-list')!.textContent).toContain('Später · 4');
+  expect(button('Nächste Etappe auswählen')).toBeUndefined();
   await act(async () => box(1).click());
   expect(button('Ins Kanban übernehmen').disabled).toBe(true);
   expect(document.querySelector('.itp-missing')!.textContent).toContain('Zum Fensterplatz gehen');
@@ -1163,6 +1192,24 @@ it('defers dependants together, checks a missing prerequisite and keeps workflow
   expect(f.starterCards).not.toHaveBeenCalled();
 });
 
+it.each([false, true])('keeps the requested action in the heading when a task title asks a different question (team %s)', async team => {
+  const f = await fixture(team, true);
+  f.projectPlanning.mockResolvedValueOnce({ ...f.inventory, status: 'ready',
+    taskPlan: { concept: 'Im Zug', question: '', tasks: [card('meal', 'Zutaten löschen?')] } });
+  await click('Vorschlag anfordern');
+  f.confirm.mockReturnValueOnce(false);
+  const submit = button('Ins Kanban übernehmen');
+  submit.focus();
+  await click('Ins Kanban übernehmen');
+  expect(document.activeElement).toBe(submit);
+  const prompt = questionText(f.confirm.mock.calls.at(-1)![0]!, 'de');
+  expect(prompt).toMatchObject({ title: 'Ausgewählte Aufgaben mit ihren Abhängigkeiten als neue Karten anlegen?',
+    yes: 'Anlegen', danger: false });
+  expect(prompt.detail).toContain('1. Zutaten löschen?\n\nZielspalte · To Do');
+  expect(prompt.detail).toContain('Bestehende Karten bleiben unverändert.\n\n');
+  expect(f.starterCards).not.toHaveBeenCalled();
+});
+
 it('allows a verifiable manual task without requesting a model', async () => {
   const f = await fixture(false, false);
   await click('Selbst planen'); await click('Aufgabe hinzufügen');
@@ -1172,6 +1219,7 @@ it('allows a verifiable manual task without requesting a model', async () => {
   await type('.itp-editor label:nth-of-type(3) textarea', 'Nach dem Scan öffnet das Tor einmal.');
   await click('Ins Kanban übernehmen');
   expect(f.starterCards).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(document.querySelector('.itp-created'));
   expect(f.projectPlanning.mock.calls.map(([call]) => call.action)).toEqual(['prepareTasks', 'prepareTasks']);
 });
 

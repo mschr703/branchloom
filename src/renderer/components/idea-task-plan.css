@@ -77,7 +77,7 @@
   min-height: 36px;
 }
 .itp-dialog .itp-repair svg { flex: 0 0 auto; }
-.itp-dialog .itp-message:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.itp-dialog :is(.itp-message,.itp-created):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .itp-map path { fill: none; stroke: var(--muted); stroke-width: 1.5; }
 .itp-map path[data-linked] { stroke: var(--focus); stroke-width: 2.25; }
 .itp-map circle { fill: var(--surface); stroke: var(--border); stroke-width: 2; }
@@ -123,7 +123,7 @@
 }
 
 .itp-receipt { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.itp-dialog .itp-created { margin: 0; padding-inline-start: 24px; }
+.itp-dialog .itp-created { margin: 0; padding: 6px 6px 6px 28px; border-radius: 6px; }
 .itp-created li { padding-inline-start: 3px; }
 .itp-created li + li { margin-top: 8px; }
 .itp-created li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
