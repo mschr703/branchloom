@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Card } from '../../shared/types';
 import type { Mutate } from './shared';
 import { useCardText } from './card-phrases-language';
+import { useTypedText } from '../typed-text';
 import './card-planning-editor.css';
 
 /** Planning text is saved independently from agent/run state and does not launch work. */
@@ -26,6 +27,7 @@ export function CardPlanningEditor({ card, mutate }: { card: Card; mutate: Mutat
   const areaChanged = area.trim() !== savedArea;
   const stepChanged = nextStep.trim() !== savedStep;
   const changed = areaChanged || stepChanged;
+  useTypedText(changed);
   const areaConflict = areaChanged && areaDraft && areaDraft.base !== savedArea;
   const stepConflict = stepChanged && stepDraft && stepDraft.base !== savedStep;
   async function save(event: React.FormEvent<HTMLFormElement>) {

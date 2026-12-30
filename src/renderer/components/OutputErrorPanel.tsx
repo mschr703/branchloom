@@ -3,6 +3,7 @@ import type { Card, Column } from '../../shared/types';
 import type { OutputErrorPreview, OutputErrorSourceKind } from '../../shared/output-errors';
 import { failureText } from '../failure-text';
 import { useTaskToolText, type TaskToolPhrase } from './task-tool-phrases-language';
+import { useTypedText } from '../typed-text';
 import './output-errors.css';
 
 export function OutputErrorPanel({ projectId, sourceKind, sourceId, columns, onCreated, quiet }: {
@@ -14,6 +15,7 @@ export function OutputErrorPanel({ projectId, sourceKind, sourceId, columns, onC
   const [candidateId, setCandidateId] = useState('');
   const [columnId, setColumnId] = useState('');
   const [reproduction, setReproduction] = useState('');
+  useTypedText(!!reproduction.trim());
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -37,6 +39,8 @@ export function OutputErrorPanel({ projectId, sourceKind, sourceId, columns, onC
     setBusy(true); setError(''); setNotice(null);
     try {
       const card = await window.studio.createOutputErrorCard({ projectId, sourceKind, sourceId, candidateId: selected.id, columnId, reproduction });
+      // The new card has the steps now. It opens next, and that must not ask about them.
+      setReproduction('');
       setNotice('Fehlerkarte gespeichert. Ein Agent wurde nicht gestartet.');
       await onCreated?.(card);
     } catch (reason) { setError(failureText(reason)); }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { PrDraftPreview } from '../../shared/types';
 import { usePrDraftText } from './pr-draft-phrases-language';
 import { CardPullRequest } from './CardPullRequest';
+import { useTypedText } from '../typed-text';
 
 export function PrDraftPanel({ cardId }: { cardId: string }) {
   const t = usePrDraftText();
@@ -10,6 +11,7 @@ export function PrDraftPanel({ cardId }: { cardId: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const [copied, setCopied] = useState(false);
+  useTypedText(!!preview && text !== preview.text && !copied);
 
   useEffect(() => { setPreview(null); setText(''); setError(undefined); setCopied(false); }, [cardId]);
 

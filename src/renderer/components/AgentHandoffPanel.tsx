@@ -3,6 +3,7 @@ import type { AgentHandoffPreview, AgentHandoffReceipt, AgentHandoffSelection } 
 import type { Card, Session } from '../../shared/types';
 import type { Mutate } from './shared';
 import { useCardText } from './card-phrases-language';
+import { useTypedText } from '../typed-text';
 import './agent-handoff.css';
 
 export function AgentHandoffPanel({ card, sourceSession, targetAgentId, useWorktree, queueRunning, mutate }: {
@@ -64,6 +65,7 @@ export function AgentHandoffPanel({ card, sourceSession, targetAgentId, useWorkt
   const canPrepare = Boolean(sourceSession && sourceSession.state !== 'running' && targetAgentId && targetAgentId !== sourceSession.agentId && !card.archivedAt && !queueRunning);
   const activePreview = preview && preview.cardId === card.id && preview.sourceSessionId === sourceSession?.id
     && preview.targetAgentId === targetAgentId && preview.useWorktree === useWorktree && !card.archivedAt ? preview : null;
+  useTypedText(!!activePreview?.passages.some(item => (edits[item.id] ?? item.text) !== item.text));
   const selectedLength = activePreview?.passages.filter((item) => selected[item.id]).reduce((total, item) => total + (edits[item.id] ?? item.text).length, 0) ?? 0;
   return <details className="agent-handoff">
     <summary>{t('Kontext an anderen Agenten übergeben')}</summary>

@@ -3,6 +3,7 @@ import type { PreviewCommand, PreviewStatus, PreviewImageRequest, OfflineAction,
 import { maxOfflineDemoSteps } from '../../shared/agent-preview';
 import { AgentPreviewDemo } from './AgentPreviewDemo';
 import { previewText } from './agent-preview-language';
+import { useTypedText } from '../typed-text';
 import './agent-preview.css';
 
 interface Props {
@@ -102,6 +103,7 @@ function PreviewTools({ cardId, cardTitle, sessionId, language }: Props) {
   const step = current ? { ...scope, instanceId: current.instanceId, revision: current.revision } : null;
   const proposal = current?.proposal;
   const owner = current?.owner;
+  useTypedText(owner === 'user' && !!note.trim());
   const validFrame = frame?.key === frameKey;
   const demo = current?.demo;
   const canMove = !busy && validFrame && (!demo || (demo.state === 'recording' && demo.steps.length < maxOfflineDemoSteps));

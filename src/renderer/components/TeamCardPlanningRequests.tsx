@@ -7,6 +7,7 @@ import { validCalendarDate } from '../../shared/card-schedule';
 import { teamFailure } from '../team-failure';
 import { languageLocale } from '../language';
 import { cardProposalLabels } from './team-card-proposal-language';
+import { useTypedText } from '../typed-text';
 import './team-card-planning-requests.css';
 
 const hidden = '[Sensitive planning text hidden]';
@@ -47,6 +48,11 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
   const protectedText = card.planningArea === hidden || card.nextStep === hidden;
   const started = area !== (base.planningArea ?? '') || step !== (base.nextStep ?? '') || date !== (base.plannedDueDate ?? '') || !!rationale;
   const staleDraft = card.revision !== base.revision && started;
+  // A sent proposal stays in its fields, although nothing of it can be lost any more.
+  const [sent, setSent] = useState('');
+  const proposal = JSON.stringify([area, step, date]);
+  useTypedText(!!rationale.trim() || started && proposal !== sent
+    || requests.some((request) => request.status === 'pending' && !!decisionReason[request.id]?.trim()));
   const follow = () => {
     setArea(card.planningArea ?? ''); setStep(card.nextStep ?? ''); setDate(card.plannedDueDate ?? '');
     setBase(card); proposalMutation.current = null;
@@ -117,7 +123,7 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
         rationale: rationale.trim(),
         baseRevision: base.revision, mutationId: proposalMutation.current ??= crypto.randomUUID() });
       proposalMutation.current = null;
-      setRationale(''); setNotice(t('submitted'));
+      setRationale(''); setSent(proposal); setNotice(t('submitted'));
       setRefresh((value) => value + 1);
     } catch (reason) { setError(teamFailure(reason, language)); }
     finally { setBusy(false); }

@@ -4,6 +4,7 @@ import { PROJECT_CAPACITIES, type CardRunGate } from '../../shared/parallel-runs
 import type { Card } from '../../shared/types';
 import type { Mutate } from './shared';
 import { useCardText } from './card-phrases-language';
+import { useTypedText } from '../typed-text';
 
 export function ParallelRunPanel({ card, waits, mutate, onGate }: { card: Card; waits?: CardWait[]; mutate: Mutate; onGate: (gate: CardRunGate | null) => void }) {
   const t = useCardText();
@@ -57,6 +58,7 @@ export function ParallelRunPanel({ card, waits, mutate, onGate }: { card: Card; 
 
   const blockedWithQa = gate?.dependencies.filter((item) => item.status === 'blocked' && item.reports.length) ?? [];
   const selected = blockedWithQa.find((item) => item.prerequisiteCardId === dependencyId) ?? blockedWithQa[0];
+  useTypedText(!!selected && !!note.trim());
 
   async function approve(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();

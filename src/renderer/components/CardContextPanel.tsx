@@ -7,6 +7,7 @@ import { DESIGN_CONTEXT_DRAG_TYPE } from '../design-context-drag';
 import { WhiteboardContextSources } from './WhiteboardContextSources';
 import { DesignContextSources } from './DesignContextSources';
 import { useCardText, type CardText } from './card-phrases-language';
+import { useTypedText } from '../typed-text';
 import './card-context.css';
 const referenceNote = (t: CardText, item: CardContextReference): string => {
   if (item.kind === 'url') return t('Adresse gespeichert, Inhalt nicht geprüft');
@@ -34,6 +35,8 @@ export function CardContextPanel({ card, attachmentRequest, onChanged }: { card:
   const [dragActive, setDragActive] = useState(false);
   const targetInput = useRef<HTMLInputElement>(null);
   const noteInput = useRef<HTMLInputElement>(null);
+  // What a button filled in is only a click away.
+  useTypedText(!!target.trim() && !prepared || !!designNote.trim());
 
   useEffect(() => {
     let live = true;

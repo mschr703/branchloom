@@ -1,6 +1,7 @@
 import { Check } from 'lucide-react';
 import { useId, useState } from 'react';
 import { QUESTION_LIMITS, type DraftQuestion } from '../../shared/card-questions';
+import { useTypedText } from '../typed-text';
 import { cardQuestionText } from './card-questions-language';
 import './card-questions.css';
 
@@ -10,6 +11,7 @@ export function QuestionChoice({ question: { text, options, answer }, note, disa
 }) {
   const t = cardQuestionText.useText(), id = useId();
   const [own, setOwn] = useState<string>(), [changing, setChanging] = useState(false);
+  useTypedText(!!own?.trim() && own.trim() !== answer);
   function give(value: string) {
     if (!value.trim() || disabled) return;
     setChanging(false); setOwn(undefined);

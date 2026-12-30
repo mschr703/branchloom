@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { HANDOFF_LIMIT, handoffFields, handoffLength, type HandoffGit, type HandoffNotes, type RunHandoff } from '../../shared/run-handoff';
 import { languageLocale } from '../language';
 import { handoffLabels, useHandoffText } from './run-handoff-language';
+import { useTypedText } from '../typed-text';
 import './session-evidence.css';
 import './run-handoff.css';
 
@@ -45,6 +46,7 @@ export function RunHandoffPanel({ projectId, cardId, archived, revision, team = 
   }, [projectId, cardId, revision, t]);
 
   const run = runs.find((item) => item.sessionId === (draft?.sessionId ?? choice)) ?? runs[0];
+  useTypedText(!!draft && handoffFields.some(field => draft.notes[field] !== run?.notes?.[field]));
   if (!run) return error ? <p className="inline-error" role="alert">{error}</p> : null;
   const { notes, git } = run;
 

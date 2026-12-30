@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ManualMergePreview, ManualRevision } from '../../shared/manual-revision';
 import { useCheckText } from './check-phrases-language';
+import { useTypedText } from '../typed-text';
 import './manual-revision.css';
 
 export function ManualConflictChoices({ preview, busy, onChoose, editingConflictId, editedText, onEdit, onEditText, onCancelEdit }: {
@@ -44,6 +45,8 @@ export function ManualRevisionPanel({ cardId }: { cardId: string }) {
   const [error, setError] = useState('');
   const [editingConflictId, setEditingConflictId] = useState<string | null>(null);
   const [editedText, setEditedText] = useState('');
+  const edited = preview?.conflicts.find(conflict => conflict.id === editingConflictId);
+  useTypedText(!!edited && editedText !== (edited.customText ?? edited.manual));
 
   useEffect(() => {
     if (editingConflictId && !preview?.conflicts.some((conflict) => conflict.id === editingConflictId)) setEditingConflictId(null);
