@@ -42,10 +42,11 @@ function knownReason(message: string): boolean {
   return paths.length <= 3 && paths.every(displayableName);
 }
 
+/** The scan checked these names before it reported them. A path outside the project, an invisible character or a key stays hidden all the same. */
 function displayableName(path: string): boolean {
-  return path.length <= 300 && path.split('/').every(part =>
-      part !== '.' && part !== '..' && part === part.trim() && /^[\p{L}\p{M}\p{N}_.() +~-]+$/u.test(part)) &&
-    !/(?:BL[CS]?1\.|(?:[a-z0-9]{4}-){3}[a-z0-9]{4}|(?:^|[/._ -])sk-|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{12}|eyJ[A-Z0-9]{6}|[a-z0-9]{30}|(?:token|secret|bearer|password|api[_-]?key|invite)[ _-])/i.test(path);
+  return path.length <= 300 && !/[\\:*?"<>|\p{C}\p{Zl}\p{Zp}\ufffd]/u.test(path) &&
+    path.split('/').every(part => part && part !== '.' && part !== '..' && part === part.trim()) &&
+    !/(?<![a-z0-9])(?:sk-[\w-]{20}|gh[pousr]_\w{10}|github_pat_|AKIA[A-Z0-9]{12}|BL[CS]?1\.[\w-]{12}|(?:[0-9A-HJKMNP-TV-Z]{4}-){3}[0-9A-HJKMNP-TV-Z]{4}(?![a-z0-9]))/i.test(path);
 }
 
 function problem(reason: unknown, fallback: Problem): Problem {

@@ -183,6 +183,13 @@ it('shows revised files without exposing hidden paths and pins consent to the di
     ...target, transferId: manifest.transferId, confirmedFileSet: fileReview.token });
 });
 
+it('names ordinary files in the revised list, because it has to be checked', async () => {
+  const names = { added: ['app/[slug]/page.tsx'], removed: ['src/auth/password-reset.ts'] };
+  studio.previewTeamMemberResult!.mockResolvedValue({ ...preview, fileReview: { ...fileReview, ...names } });
+  await show();
+  expect(host.querySelector('.own-result > .adoption-more pre')?.textContent).toBe('+ app/[slug]/page.tsx\n− src/auth/password-reset.ts');
+});
+
 it('waits for the revised file list and its comparison when the outbox loads first', async () => {
   let read!: (value: typeof preview & { fileReview: typeof fileReview }) => void;
   let compare!: (value: typeof diff) => void;
@@ -642,6 +649,15 @@ it.each([
   expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
 });
 
+it.each(['locales/sk-SK.json', 'app/[slug]/data.json', 'packages/@map/data.json', 'src/data/Straßen & Wege.json', 'src/token_store.ts',
+  'src/task-dependency-graph-view.tsx', 'src/AbstractSingletonProxyFactoryBean.java', 'images/0f8fad5b-d9cb-469f-a165-70867728950e.png',
+])('names an ordinary file that holds the result back: %s', async path => {
+  studio.prepareTeamMemberResultShare!.mockRejectedValueOnce(new Error('Programs cannot be sent: ' + path));
+  await show();
+  await press('An Mara senden');
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe('Programme lassen sich nicht senden: ' + path);
+});
+
 it('offers only the working folder and local discard when this run has three deliveries (HTTP 422)', async () => {
   studio.sendTeamMemberResultShare!.mockRejectedValueOnce(Error(
     "Error invoking remote method 'sendTeamMemberResultShare': Error: The team server has three results of this run already. Let the card run again to send another one."));
@@ -695,6 +711,9 @@ it.each([
   'Programs cannot be sent: tools/../Private/app.exe',
   'Programs cannot be sent: tools/ghp_PrivateValue.exe',
   'Programs cannot be sent: app.exe\nBearer Private',
+  'Programs cannot be sent: tools/\u202eexe.Private',
+  `Programs cannot be sent: tools/sk-Private${'0'.repeat(20)}.exe`,
+  `Programs cannot be sent: tools/BLC1.Private${'0'.repeat(20)}.exe`,
   'Could not open the isolated review folder: Private',
   'Internal failure at Private',
 ])('never repeats private details in an error: %s', async reason => {
