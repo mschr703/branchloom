@@ -496,7 +496,10 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
     ...(choosesMode ? { mode: startMode } : {}),
     ...(memory ? { memory } : {}),
     ...(ownText && !includeDescription ? { leaveOut: ['description'] } : {}),
-  }, JSON.stringify([card.updatedAt, session?.id, session?.state, contextRevision, snapshot.cardWaits?.[card.id], studioChoices, questionView.questions]), asked);
+  }, {
+    revision: JSON.stringify([card.updatedAt, session?.id, session?.state, contextRevision, snapshot.cardWaits?.[card.id], studioChoices]),
+    questions: questionView.questions,
+  }, asked);
   const chooseMemory = useCallback((selection: CardMemorySelection | null) => {
     setMemoryChoice(selection ? { key: memoryKey, selection } : null);
     setMemoryNotice('');

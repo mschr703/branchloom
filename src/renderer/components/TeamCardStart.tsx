@@ -45,8 +45,8 @@ export function TeamCardStart({ request, revision, language, disabled, agreement
   const read = typeof window.studio.previewTeamMemberStart === 'function' ? (input: MemberStartRequest) => window.studio.previewTeamMemberStart(input) : undefined;
   const questions = useCardQuestions(asked?.card ?? null, revision);
   const t = useStartPreviewText();
-  const { request: start, blocked: pending, memberCodeBlocked, memberApartTask, refresh, reset, view, missing } = useStartPreview(request, JSON.stringify([revision, questions.questions]), disabled,
-    { read, message: (error) => memberRunReport(language, failureText(error)) });
+  const { request: start, blocked: pending, memberCodeBlocked, memberApartTask, refresh, reset, view, missing } = useStartPreview(request,
+    { revision, questions: questions.questions }, disabled, { read, message: (error) => memberRunReport(language, failureText(error)) });
   const blocked = pending || !!(memberApartTask && (agreement || !asked || !missing.length));
   const launch = (decision?: string) => {
     // An earlier question or a message in chat cannot consent to a newly missing file.

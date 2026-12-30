@@ -17,7 +17,7 @@ let host: HTMLElement, root: Root, answer: StartPackagePreview | Error, current:
 const read = vi.fn(async (_input: CardStartRequest) => { if (answer instanceof Error) throw answer; return answer; });
 
 function Harness({ input, revision = '1' }: { input: CardStartRequest | null; revision?: string }) {
-  current = useStartPreview(input, revision, false);
+  current = useStartPreview(input, { revision }, false);
   return <main>{current.view}</main>;
 }
 const show = async (input: CardStartRequest | null, revision?: string) => {
@@ -124,6 +124,20 @@ describe('preview of a card start', () => {
     expect(current.blocked).toBe(false);
   });
 
+  it('waits for the revised card even when the prompt is unchanged', async () => {
+    await show(request);
+    expect(current.blocked).toBe(false);
+    let finish!: (value: StartPackagePreview) => void;
+    read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await show(request, '2');
+    expect(current.blocked).toBe(true);
+    expect(host.querySelector('summary')).toBeNull();
+    expect(host.querySelector('[role=status]')?.textContent).toContain('Vorschau wird gelesen');
+    await act(async () => finish({ ...full, characters: 2_345 }));
+    expect(current.blocked).toBe(false);
+    expect(host.querySelector('summary')?.textContent).toContain('2.345 Zeichen');
+  });
+
   it('reads again after a change on the card, once typing pauses, and never shows an answer that is out of date', async () => {
     await show(request);
     await act(async () => root.render(<Harness input={{ ...request, prompt: 'B' }} />));
@@ -204,7 +218,7 @@ describe('preview of a start for a team card', () => {
   const member: MemberStartRequest = { workspaceId: 'w', projectId: 'p', cardId: 'beet', expectedMemberId: 'm', expectedRevision: 2, agentId: 'worker' };
   const preview = vi.fn(async (_input: MemberStartRequest): Promise<StartPackagePreview | null> => null);
   const started = vi.fn((_leaveOut: StartPartChoice[] | undefined) => undefined);
-  const open = async (more: { request?: MemberStartRequest | null; agreement?: boolean } = {}) => {
+  const open = async (more: { request?: MemberStartRequest | null; agreement?: boolean; revision?: string } = {}) => {
     await act(async () => root.render(<TeamCardStart request={member} revision="1" language="de" disabled={false} agreement={false} fallback="Der Agent bekommt die Beschreibung." note="Der Entwurf zählt nicht." code={{ owner: null, fixed: false, here: true, onOpen: () => undefined }}
       asked={{ card: { id: 'beet', projectId: 'p', title: 'Beet', team: { workspaceId: 'w', expectedMemberId: 'm', expectedRevision: 2 } }, active: true, locked: false, start: started }} {...more}>
       {({ blocked, press }) => <button disabled={blocked} onClick={press}>Start</button>}</TeamCardStart>));
@@ -229,6 +243,21 @@ describe('preview of a start for a team card', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(600); });
     await act(async () => button().click());
     expect(started.mock.calls).toEqual([[['split'], undefined], [undefined, undefined]]);
+  });
+
+  it('prevents a team start with a task preview from an earlier revision', async () => {
+    preview.mockResolvedValue({ ...full, attachments: 0, parts, memberTask: 'old-task' });
+    await open();
+    expect(button().disabled).toBe(false);
+    let finish!: (value: StartPackagePreview) => void;
+    preview.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await open({ revision: '2' });
+    expect(button().disabled).toBe(true);
+    await act(async () => button().click());
+    expect(started).not.toHaveBeenCalled();
+    await act(async () => finish({ ...full, attachments: 0, parts, memberTask: 'current-task' }));
+    await act(async () => button().click());
+    expect(started.mock.calls).toEqual([[undefined, undefined, 'current-task']]);
   });
 
   it('warns about unverifiable rules on older servers or apps only when starting an agent', async () => {

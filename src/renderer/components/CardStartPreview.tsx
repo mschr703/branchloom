@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
+import type { CardQuestion } from '../../shared/card-questions';
 import { optionalStartParts, ruleVersions, startPartIds, type CardStartRequest, type MissingPredecessorCode, type OptionalStartPart, type StartPackagePreview, type StartPartChoice, type StartPartInfo } from '../../shared/start-package';
 import { languageLocale } from '../language';
 import { startPreviewText, useStartPreviewText } from './card-start-language';
@@ -16,8 +17,14 @@ interface PreviewSource<Request> {
   message: (error: unknown) => string;
 }
 
+interface PreviewContext {
+  revision: string;
+  /** Answers refresh the text within a start the person already confirmed. */
+  questions?: readonly CardQuestion[];
+}
+
 /** Shows what a start would hand over. Without a request, or where nobody can tell yet, it stays away. */
-export function useStartPreview<Request extends { cardId: string; leaveOut?: StartPartChoice[] } = CardStartRequest>(request: Request | null, revision: string, disabled: boolean,
+export function useStartPreview<Request extends { cardId: string; leaveOut?: StartPartChoice[] } = CardStartRequest>(request: Request | null, { revision, questions }: PreviewContext, disabled: boolean,
   source?: PreviewSource<Request>): {
   /** Exactly what the preview was asked for, to start with. */
   request: Request | null; blocked: boolean; memberCodeBlocked?: true; memberApartTask?: string; reset: () => void; view: ReactNode;
@@ -27,13 +34,14 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
   const t = useStartPreviewText();
   const [choice, setChoice] = useState<{ cardId: string; leaveOut: OptionalStartPart[] } | null>(null);
   const [again, readAgain] = useReducer((count: number) => count + 1, 0);
-  const [answer, setAnswer] = useState<{ asked: string; again: number } & ({ preview: StartPackagePreview | null } | { error: unknown }) | null>(null);
+  const [answer, setAnswer] = useState<{ asked: string; revision: string; again: number } & ({ preview: StartPackagePreview | null } | { error: unknown }) | null>(null);
   const leaveOut = choice && choice.cardId === request?.cardId ? choice.leaveOut : nothing;
   const all = [...(request?.leaveOut ?? []), ...leaveOut];
   const start = request && all.length ? { ...request, leaveOut: all } : request;
   const read = source ? source.read : typeof window !== 'undefined' && typeof window.studio?.previewCardStart === 'function'
     ? (input: Request) => window.studio.previewCardStart(input as unknown as CardStartRequest) : undefined;
   const asked = start && read ? JSON.stringify(start) : '';
+  const questionText = JSON.stringify(questions);
   const written = (request as Partial<CardStartRequest> | null)?.prompt, last = useRef({ written, took: 0 });
 
   useEffect(() => {
@@ -46,7 +54,7 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
       stop();
       const began = performance.now();
       read(JSON.parse(asked) as Request)
-        .then((preview) => { if (active) setAnswer({ asked, again, preview }); }, (error: unknown) => { if (active) setAnswer({ asked, again, error }); })
+        .then((preview) => { if (active) setAnswer({ asked, revision, again, preview }); }, (error: unknown) => { if (active) setAnswer({ asked, revision, again, error }); })
         .finally(() => { last.current.took = performance.now() - began; });
     };
     // Reading the code of earlier cards holds up the whole app. The longer it takes, the longer it waits for the end of a sentence.
@@ -57,10 +65,11 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
     const stop = () => { window.clearTimeout(timer); for (const sign of signs) window.removeEventListener(sign, hurry); };
     for (const sign of signs) window.addEventListener(sign, hurry);
     return () => { active = false; stop(); };
-  }, [asked, revision, again]);
+  }, [asked, revision, questionText, again]);
 
-  // While someone writes, the last answer stays in place. It counts only for the very start it was read for.
-  const cardId = request?.cardId, known = asked && answer && (JSON.parse(answer.asked) as Request).cardId === cardId ? answer : null;
+  // Keep the summary while typing, but never offer an earlier revision of the card or its prerequisites.
+  const cardId = request?.cardId, known = asked && answer && answer.revision === revision &&
+    (JSON.parse(answer.asked) as Request).cardId === cardId ? answer : null;
   const missing = known && 'preview' in known ? known.preview?.missingCode.filter(({ accepted }) => !accepted) ?? allThere : allThere;
   const waiting = missing.length > 0;
   // A commit or a merge outside of this window can settle the question.
