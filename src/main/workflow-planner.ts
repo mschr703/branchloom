@@ -30,7 +30,6 @@ export type PlannerExecutor = (invocation: PlannerInvocation) => Promise<void>;
 export const executePlanner: PlannerExecutor = (invocation) => invocation.claude
   ? adviseWithClaude(invocation, answerTime(invocation.patient || invocation.claude.patient ? 'xhigh' : null)) : new Promise<void>((resolve, reject) => {
   checkCodexReserve('codex');
-  const call = beginModelCall(invocation.profile, invocation.topicCardId);
   const events = new CodexJsonlOutput();
   const child = spawn(invocation.executable, invocation.args.flatMap(arg => arg === 'exec' ? [arg, '--json'] : [arg]), {
     cwd: invocation.cwd,
@@ -40,6 +39,7 @@ export const executePlanner: PlannerExecutor = (invocation) => invocation.claude
     stdio: ['pipe', 'pipe', 'ignore'],
     signal: invocation.signal,
   });
+  const call = beginModelCall(invocation.profile, invocation.topicCardId);
   const finish = (code: number | string | null) => {
     call.end(code === 0, events.tokenUsage());
     if (code === 0) resolve();

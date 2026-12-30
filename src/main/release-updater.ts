@@ -1,5 +1,6 @@
 import type { ReleaseUpdateState } from '../shared/release-update';
 import type { StudioAPI } from '../shared/types';
+import { modelCalls } from './model-calls';
 
 // These foreground checks remain active until their IPC result settles. Detached tasks
 // and member workers instead expose their actual lifetime, including cancellation.
@@ -29,7 +30,7 @@ export class ReleaseUpdateActivity {
   }
 
   idle(workers: ReadonlyMap<string, AbortController>, ...services: { readonly busy: boolean }[]) {
-    return !this.pending && !workers.size && services.every(service => !service.busy);
+    return !this.pending && !modelCalls.busy && !workers.size && services.every(service => !service.busy);
   }
 }
 

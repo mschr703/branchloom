@@ -55,7 +55,11 @@ export function withSpecialistCall<T>(role: 'design' | 'disclosure', cardId: str
   return owner ? scope.run({ ...owner, purpose: role === 'design' ? 'design' : 'review', cardId }, run) : run();
 }
 
-/** Call when the process starts. Counting is optional and never fails the call itself. */
+let answering = 0;
+/** Whether an agent is answering anywhere in the app right now, also without a project. */
+export const modelCalls = { get busy() { return answering > 0; } };
+
+/** Only once the process has started, because a call without an end holds back every update. The receipt is optional and never fails the call itself. */
 export function beginModelCall(agent?: CallProfile, topicCardId?: string | null): { end: (completed: boolean, tokens: CodexTokenUsage | null) => void } {
   const owner = scope.getStore();
   const profile = agent && callProfile(agent);
@@ -68,10 +72,13 @@ export function beginModelCall(agent?: CallProfile, topicCardId?: string | null)
   }
   const startedAt = new Date().toISOString();
   const start = performance.now();
-  let open = Boolean(owner);
+  let open = true;
+  answering++;
   return { end: (completed, tokens) => {
-    if (!open || !owner) return;
+    if (!open) return;
     open = false;
+    answering--;
+    if (!owner) return;
     try {
       const { db, projectId, purpose } = owner;
       db.prepare('DELETE FROM model_calls WHERE started_at < ?').run(new Date(Date.now() - USAGE_DAYS * 86_400_000).toISOString());
