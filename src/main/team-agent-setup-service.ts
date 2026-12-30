@@ -319,7 +319,13 @@ export class TeamAgentSetupService {
     const copy = correction?.checkout ?? stage?.checkout ?? await makeReviewCheckout(this.userDataDirectory, selected, commit)
       .catch(() => { throw Error(reviewBaseMessages.missing); });
     const reviewCopy = () => reviewCheckoutPath(this.userDataDirectory, copy).catch(reason => {
-      if (correction) throw Error(reviewBaseMessages.missing);
+      if (correction) {
+        // Do not keep offering a copy that failed verification. The user may have moved
+        // or edited it. Forget only our matching receipt and never touch the folder.
+        if (this.db?.open) this.db.prepare('DELETE FROM local_correction_stages WHERE id = ? AND receipt = ?')
+          .run(key, JSON.stringify(correction));
+        throw Error(reviewBaseMessages.missing);
+      }
       throw reason;
     });
     let linked = false;

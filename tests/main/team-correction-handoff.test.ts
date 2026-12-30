@@ -179,8 +179,13 @@ it('hands a corrected file to the owner, survives a lost reply and switches both
   expect(owner.checkout()).toBe(old[0]);
   expect(readFileSync(candidate, 'utf8')).toBe('local edit after review');
   owner.remote.checkResultAdoption = check;
-  writeFileSync(candidate, 'nine');
+  expect(await owner.setup.read(f.scope())).not.toHaveProperty('correctionReady');
+  const approved = await owner.adoption.look(input);
+  expect(approved.adopted).toBe(true);
+  await owner.adoption.adopt({ ...apply, prepareOnly: true, token: approved.token });
+  expect(await owner.setup.read(f.scope())).toMatchObject({ correctionReady: true });
   const changed = await owner.setup.useLocalReviewBase(confirmation);
+  expect(readFileSync(candidate, 'utf8')).toBe('local edit after review');
   expect(changed.ready).toBe(true);
   await author.setup.useLocalReviewBase(choose(f.developer.id, old[1]!));
   for (const person of [owner, author]) {
