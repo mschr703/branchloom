@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueueStartPreview } from '../../src/renderer/components/QueueStartPreview';
 import { WorkflowView } from '../../src/renderer/components/WorkflowView';
@@ -42,6 +43,15 @@ const studio = (answer: QueueOutlook) => ({
   workflowAgentSettings: vi.fn(async () => ({ agentId: null, model: null, effort: null })), detectAgents: vi.fn(async () => []),
   reviewedPlans: vi.fn(async () => []), reviewRules: vi.fn(async () => []),
 });
+async function toggleRules(host: HTMLElement) {
+  const section = host.querySelector<HTMLDetailsElement>('#workflow-queue')!;
+  await act(async () => {
+    const changed = new Promise<void>(resolve => section.addEventListener('toggle', () => resolve(), { once: true }));
+    section.querySelector('summary')!.click();
+    await changed;
+  });
+}
+
 const page = async (board: ProjectSnapshot, answer = outlook(), language: LanguagePreference = 'de', opened = vi.fn()) => {
   const api = studio(answer);
   const host = await show(language, api, <WorkflowView snapshot={board} mutate={mutate} language={language} onOpenCard={opened} />);
@@ -56,6 +66,35 @@ const active = busy.map(item => item.id);
 const failedTest = 'Automatischer Kartentest nicht bestanden: verify';
 
 describe('the number of cards at once', () => {
+  it('waits for the closed rules to be opened before checking folders for a disabled queue', async () => {
+    const api = studio(outlook());
+    // The usual translation helper opens every details element on mount.
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('studio', api);
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    try {
+      const render = () => act(async () => root.render(<WorkflowView snapshot={snapshot({ state: 'off' })} mutate={mutate} language="de" />));
+      await render();
+      await render();
+      expect(api.queueOutlook).not.toHaveBeenCalled();
+      expect(api.queueResults).not.toHaveBeenCalled();
+      await toggleRules(host);
+      expect(api.queueOutlook).toHaveBeenCalledExactlyOnceWith('project');
+      expect(api.queueResults).toHaveBeenCalledExactlyOnceWith('project');
+      expect(setting(host).value).toBe('4');
+      await toggleRules(host);
+      await render();
+      expect(api.queueOutlook).toHaveBeenCalledTimes(1);
+      api.queueOutlook.mockResolvedValueOnce(outlook({ width: { cards: 2, set: 2, reason: null } }));
+      await toggleRules(host);
+      expect(api.queueOutlook).toHaveBeenCalledTimes(2);
+      expect(api.queueResults).toHaveBeenCalledTimes(2);
+      expect(setting(host).value).toBe('2');
+      expect(api.setProjectRunCapacity).not.toHaveBeenCalled();
+    } finally { await act(async () => root.unmount()); }
+  });
+
   it('is set for the project, also while the queue runs', async () => {
     const { api, host, part } = await page(snapshot({}));
     expect(setting(host).value).toBe('4');

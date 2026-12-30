@@ -92,8 +92,13 @@ function QueueRule({ short, children, all }: { short: string; children: string; 
 export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflow, openPlan, queueCommand, onQueueCommandHandled, onOpenCard, onQuestion, onOpenSession, onOpenWorktree, onOpenStepCard, onOpenStepSession, onShowProject, onOpenProfile, language: preference }: Props) {
   const plannerSection = useRef<HTMLDetailsElement>(null);
   const queueSection = useRef<HTMLDetailsElement>(null);
+  const [rulesProject, setRulesProject] = useState<string>();
+  // The disabled queue has no live summary. Its hidden preview can otherwise
+  // block unrelated work on synchronous Git checks on every board update.
+  const readQueue = snapshot.queue.state !== 'off' || rulesProject === snapshot.project.id;
   useLayoutEffect(() => {
     if (queueSection.current && (snapshot.queue.state !== 'off' || queueCommand)) queueSection.current.open = true;
+    setRulesProject(queueSection.current?.open ? snapshot.project.id : undefined);
   }, [snapshot.project.id, snapshot.queue.state, queueCommand?.token]);
   useLayoutEffect(() => {
     if (openPlan && plannerSection.current) plannerSection.current.open = true;
@@ -172,6 +177,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     } catch (reason) { setQueueUntilError(deadlineError(reason, language)); }
   }
   useEffect(() => {
+    if (!readQueue) { setOutlookAnswer(null); return; }
     let active = true;
     const projectId = snapshot.project.id;
     void window.studio.queueOutlook(projectId).then(
@@ -179,8 +185,9 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       (error: unknown) => { if (active) setOutlookAnswer({ projectId, outlook: null, error: error instanceof Error ? error.message : t('previewMissing') }); },
     );
     return () => { active = false; };
-  }, [snapshot]);
+  }, [snapshot, readQueue]);
   useEffect(() => {
+    if (!readQueue) { setQueueReport(null); return; }
     let active = true;
     const projectId = snapshot.project.id;
     void window.studio.queueResults(projectId).then(
@@ -188,7 +195,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       (error: unknown) => { if (active) setQueueReport({ projectId, results: null, error: error instanceof Error ? error.message : t('resultsMissing') }); },
     );
     return () => { active = false; };
-  }, [snapshot, queueReportRetry]);
+  }, [snapshot, queueReportRetry, readQueue]);
 
   useEffect(() => {
     if (!openWorkflow) return;
@@ -397,7 +404,8 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     {queueStartRequest?.projectId === snapshot.project.id ? <QueueStartPreview {...queueStartRequest} language={language} mutate={mutate} onClose={closeQueueStart} /> : null}
     {deleteWorkflow ? <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDeleteWorkflowId(null); }}><div className="dialog" role="dialog" aria-modal="true" aria-label={t('deleteTitle')}><div className="dialog-heading"><h2>{t('deleteQuestion')}</h2><button className="icon-button" type="button" onClick={() => setDeleteWorkflowId(null)} aria-label={t('close')}><X size={18} aria-hidden /></button></div><p><strong>{deleteWorkflow.name}</strong></p><p>{t('deleteHint')}</p><div className="dialog-actions"><button className="secondary-button" type="button" onClick={() => setDeleteWorkflowId(null)}>{t('cancel')}</button><button className="danger-button" type="button" onClick={() => void deleteDraftWorkflow()}>{t('deleteForever')}</button></div></div></div> : null}
 
-    <details ref={queueSection} id="workflow-queue" key={'queue-' + snapshot.project.id} className="wf-queue-disclosure" aria-label={t('queue')}>
+    <details ref={queueSection} id="workflow-queue" key={'queue-' + snapshot.project.id} className="wf-queue-disclosure" aria-label={t('queue')}
+      onToggle={event => setRulesProject(event.currentTarget.open ? snapshot.project.id : undefined)}>
       <summary>{q('Tests und weitere Regeln')}</summary>
       <section className="workflow-card">
         <p>{t('queueHint')}</p>
