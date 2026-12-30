@@ -954,8 +954,8 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
       ...(typeof card.workflowBound === 'boolean' ? { workflowBound: card.workflowBound } : {}),
       ...(card.workflowStep !== undefined ? { workflowStep: checkedStepRef(card.workflowStep) } : {}),
       ...(card.runGate !== undefined ? { runGate: releases && card.handFinished !== undefined
-        ? gateWithHands(checkedTeamRunGate(card.runGate, card.id, item.supportsExternalWorkflowGates === true), card.handFinished)
-        : checkedTeamRunGate(card.runGate, card.id, item.supportsExternalWorkflowGates === true) } : {}),
+        ? gateWithHands(checkedTeamRunGate(card.runGate, card.id, item.supportsExternalWorkflowGates === true, card.overlappingInputs), card.handFinished)
+        : checkedTeamRunGate(card.runGate, card.id, item.supportsExternalWorkflowGates === true, card.overlappingInputs) } : {}),
       ...(card.supplement !== undefined ? { supplement: checkedSupplementLink(card.supplement) } : {}),
       ...(item.supportsReviewTasks === true && card.reviewSource !== undefined ? { reviewSource: checkedReviewSource(card.reviewSource) } : {}),
       ...(link ? { coordination: { id: String(link.id), openQuestions: Number(link.openQuestions),

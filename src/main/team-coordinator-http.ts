@@ -299,7 +299,8 @@ function sentGate(gate: TeamRunGate | undefined, workflowGates: boolean) {
   if (!workflowGates) for (const edge of runGate.dependencies) {
     if (edge.detail === TEAM_RUN_WAITING.plan) edge.source = 'plan';
   }
-  return { runGate, ...(handFinished.length && { handFinished }) };
+  const overlappingInputs = gate.dependencies.filter(edge => edge.overlap).map(edge => edge.prerequisiteCardId);
+  return { runGate, ...(handFinished.length && { handFinished }), ...(overlappingInputs.length && { overlappingInputs }) };
 }
 
 /** One authenticated coordinator listener, bound to an explicitly selected interface. */

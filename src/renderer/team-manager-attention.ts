@@ -6,6 +6,7 @@ import { obviousTerminalColumnName } from '../shared/review-destination';
 import type { LanguagePreference } from './language';
 import { jointDiscrepancy } from './manager-joint-checks';
 import { areaConflict } from './team-work-areas';
+import { needsOverlapReview, teamWaitDetail } from './components/joint-message-language';
 import { hintText } from './components/manager-hint-language';
 
 type Card = CollaborativeTeamBoard['cards'][number];
@@ -151,15 +152,18 @@ export function managerSignals(board: CollaborativeTeamBoard, overview: TeamMana
         : overview?.canManage ? t('Prüfe die gemeinsame Absprache vor dem ersten Start.') : t('Ein Projekt-Admin kann die Absprache bestätigen.'),
       target: pair[0]!.id, cards: pair, proposal: !busy && overview?.canManage ? proposal : undefined });
   }
+  // A later adoption can affect a prerequisite that is already in Done.
+  const visible = active.length === board.cards.length ? cards : new Map(board.cards.map(c => [c.id, c]));
   for (const child of active) {
     const gate = child.runGate;
     if (!gate || occupied(child)) continue;
     // Routine suggestions and sibling cards can share a prerequisite. Neither resolves this child's blocker.
     const blocked = gate.dependencies.find(d => d.status === 'blocked' && d.detail !== TEAM_RUN_WAITING.active
-      && d.detail !== TEAM_RUN_WAITING.missing && cards.has(d.prerequisiteCardId));
+      && d.detail !== TEAM_RUN_WAITING.missing && (needsOverlapReview(d) ? visible : cards).has(d.prerequisiteCardId));
     if (blocked) {
-      const source = cards.get(blocked.prerequisiteCardId)!;
-      add({ id: 'blocked/' + child.id, kind: 'blocked', title: t('Voraussetzung offen'), reason: t.message(blocked.detail), cause: blocked.detail,
+      const source = visible.get(blocked.prerequisiteCardId)!;
+      const cause = teamWaitDetail(blocked, 'manager');
+      add({ id: 'blocked/' + child.id, kind: 'blocked', title: t('Voraussetzung offen'), reason: t.message(cause), cause,
         next: t('Prüfe zuerst die Vorgängerkarte.'), target: source.id, cards: [source, child] });
     } else if (!covered.has(child.id) && gate.canStart && child.coordination && gate.dependencies.length === 1) {
       const previous = gate.dependencies[0]!;

@@ -177,6 +177,29 @@ it('says what else is missing and where a run stands behind a card', async () =>
   expect(rows()).toEqual(['SpeisekarteErledigt, seit der Freigabe geändert' + TEAM_RUN_WAITING.failed]);
 });
 
+it('points to an overlapping prerequisite without offering a manual release', async () => {
+  const overlap = link('menu', { detail: TEAM_RUN_WAITING.supplement, overlap: true });
+  const cards = [card('order', 'Bestellung', [overlap]), menu];
+  const reason = 'Prüfe die Vorgängerkarte erneut, weil eine spätere Übernahme dieselben Dateien betrifft.';
+  for (const language of ['de', 'en', 'fr', 'zh-CN', 'ru'] as const) {
+    await show(cards, { language });
+    const text = jointText.message(language, reason);
+    if (language !== 'de') expect(text).not.toBe(reason);
+    expect(rows()[0]).toContain(text);
+    expect(field().querySelector('[data-state=confirm]')).toBeNull();
+    expect(strip()).toBe('');
+  }
+  await show(cards);
+  expect(button('Freigeben')).toBeUndefined();
+  await click(button('Speisekarte'));
+  expect(onOpenCard).toHaveBeenCalledExactlyOnceWith('menu');
+  expect(releaseTeamCards).not.toHaveBeenCalled();
+  await show([card('order', 'Bestellung', [link('menu', { detail: TEAM_RUN_WAITING.supplement }),
+    link('pay', { detail: TEAM_RUN_WAITING.question, overlap: true })]), menu, pay]);
+  expect(rows()[0]).toContain(TEAM_RUN_WAITING.supplement);
+  expect(rows()[1]).toContain(TEAM_RUN_WAITING.question);
+});
+
 it('names a card that is not on the loaded board as well as it can', async () => {
   const waits = [link('a1b2c3d4'), link('ffff0000', { detail: TEAM_RUN_WAITING.archived })];
   await show([card('order', 'Bestellung', waits)]);

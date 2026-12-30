@@ -43,7 +43,7 @@ export function releaseTeamCards(store: StudioStore, credential: string, value: 
       if (!released) { dropRelease(db, child, cardId); continue; }
       const known = before!.get(child)?.dependencies.find(item => item.prerequisiteCardId === cardId);
       // An outside link keeps its original source while waiting for the producer's workflow.
-      if (!known || known.source === 'plan' || known.detail === TEAM_RUN_WAITING.plan) throw new Error(TEAM_RELEASE_CHANGED);
+      if (!known || known.source === 'plan' || known.detail === TEAM_RUN_WAITING.plan || known.detail === TEAM_RUN_WAITING.supplement) throw new Error(TEAM_RELEASE_CHANGED);
       if (known.status !== 'released') saveRelease(db, link, by);
     }
     const gates = teamRunGates(store, projectId, cardIds, hosted);

@@ -3,10 +3,10 @@ import { localTeamDecisionState, teamDecisionStale } from './manager-run-decisio
 import type Database from 'better-sqlite3';
 import { isCardReference } from './card-reference-lock';
 import { agreementHold, finishedByHand, handFinish } from './card-releases';
-import { correctionPathsForBasis, supersededInputs } from './team-run-handoff';
+import { supersededInputs } from './team-run-handoff';
 import type { TeamFinishedCorrection } from '../shared/team-finished-card';
 import { needsSupplementReview } from './team-run-supplement-store';
-import { currentRunBase } from './team-review-base';
+import { TeamAdoptions } from './team-adoption-chain';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import { matchesJoin } from './team-manager-check';
 import { validManagerProof } from '../shared/team-manager-check-validation';
@@ -104,13 +104,13 @@ function memberCoordination(store: StudioStore, cardId: string, run: MemberRecei
   return null;
 }
 
-type Evidence = Pick<TeamRunDependency, 'status' | 'detail' | 'runId'>;
+type Evidence = Pick<TeamRunDependency, 'status' | 'detail' | 'runId' | 'overlap'>;
 
 /** Null delegates to the existing host workflow and per-edge QA checks. */
 function producerEvidence(store: StudioStore, projectId: string, id: string,
   base: () => Pick<RunBase, 'commit' | 'revision'>, run: MemberReceipt | undefined, stale: Set<string>, liveGroup?: string,
   plan?: { child: string; planId: string; confirmation: string | null }, confirmingUnchanged?: string,
-  corrections?: Map<string, TeamFinishedCorrection>): Evidence | null {
+  corrections?: Map<string, TeamFinishedCorrection>, adoptions = new TeamAdoptions(store.db)): Evidence | null {
   const block = (reason: keyof typeof TEAM_RUN_WAITING): Evidence =>
     ({ status: 'blocked', detail: TEAM_RUN_WAITING[reason], runId: null });
   const card = store.card(id);
@@ -135,26 +135,22 @@ function producerEvidence(store: StudioStore, projectId: string, id: string,
   if (run.stopped || run.state !== 'succeeded' || run.exit_code !== 0) return block('failed');
   if (needsSupplementReview(store.db, run.id) || teamDecisionStale(store.db, projectId, id, run.id, true)) return block('supplement');
   if (!run.attributed || !run.confirmed || (local?.id ?? null) !== run.latest_session_id) return block('unverified');
-  const target = base();
-  const validBase = currentRunBase(store.db, projectId, target, run);
-  let correction: TeamFinishedCorrection | undefined;
-  if (validBase && run.group_id === null && target.revision !== run.base_revision) {
-    correction = correctionPathsForBasis(store.db, projectId, id, run.id, target.commit, target.revision);
-    // An invalidated delivery is not a missing run which a manual completion may replace.
-    if (!correction || !teamMemberHasProjectCapability(store.db, run.actor_id, projectId, 'share_result'))
-      return block('supplement');
-  }
+  const match = adoptions.match(projectId, base(), run, id);
+  if (match.reason === 'overlap') return { ...block('supplement'), overlap: true };
+  if (match.reason === 'supplement') return block('supplement');
+  if (match.reason === null && match.correction &&
+    !teamMemberHasProjectCapability(store.db, run.actor_id, projectId, 'share_result')) return block('supplement');
   if (!run.current_role || !teamMemberHasProjectCapability(store.db, run.actor_id, projectId, 'start_agent')) return block('access');
   if (run.card_plan_context !== savedCardPlanningContext(card)) return block('changed');
   if (!run.current_revision && !(plan?.confirmation && confirmedManualMoves(store.db, plan.planId, id, plan.confirmation, run.id)))
     return block('changed');
-  if (!validBase) return block('base');
+  if (match.reason !== null) return block(match.reason);
   const reason = memberCoordination(store, id, run, liveGroup);
   if (reason) return block(reason);
   if (stale.has(run.id)) return block('changed');
   if (!run.path_count && confirmingUnchanged !== run.id && !unchangedStepAllowed(store.db, id, run.id, plan))
     return block('unverified');
-  if (correction) corrections?.set(run.id, correction);
+  if (match.correction) corrections?.set(run.id, match.correction);
   return { status: 'member', detail: TEAM_RUN_READY.member, runId: run.id };
 }
 
@@ -164,10 +160,10 @@ export function currentMemberEvidence(store: StudioStore, projectId: string,
   if (!runs.length || new Set(runs.map(r => r.cardId)).size !== runs.length) return false;
   const latest = latestMembers(store, projectId, runs.map(r => r.cardId));
   const stale = supersededInputs(store.db, runs.map(r => r.id));
-  const base = resolveTeamAgentBase(store, projectId, hosted);
+  const base = resolveTeamAgentBase(store, projectId, hosted), adoptions = new TeamAdoptions(store.db);
   return runs.every(r => {
     const proof = producerEvidence(store, projectId, r.cardId, () => base, latest.get(r.cardId), stale,
-      undefined, undefined, confirmingUnchanged);
+      undefined, undefined, confirmingUnchanged, undefined, adoptions);
     return proof?.runId === r.id && proof.status === 'member';
   });
 }
@@ -221,7 +217,7 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
     const receipts = latestMembers(store, projectId, parents);
     const stale = supersededInputs(store.db, [...receipts.values()].flatMap(r => r?.state === 'succeeded' ? [r.id] : []));
     // The result has to fit the card that would start. A card with an own base cannot build on files from another commit.
-    const own = sharedCardBases(store.db, projectId);
+    const own = sharedCardBases(store.db, projectId), adoptions = new TeamAdoptions(store.db);
     for (const edge of edges) {
       const { child_card_id: child, prerequisite_id: id, source } = edge;
       const gate = gates.get(child)!;
@@ -236,7 +232,7 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
       const fixed = own.get(child);
       const key = (fixed ? fixed.commit + '/' : '') + (plan?.confirmation ? id + '/' + plan.confirmation + (receipts.get(id)?.path_count ? '' : '/' + child) : id);
       if (!producers.has(key)) producers.set(key, producerEvidence(store, projectId, id, fixed ? () => ({ commit: fixed.commit, revision: 0 }) : base,
-        receipts.get(id), stale, undefined, plan, undefined, corrections));
+        receipts.get(id), stale, undefined, plan, undefined, corrections, adoptions));
       let evidence = producers.get(key);
       // The file transfer is not part of this child's starting point yet. Keep the
       // run itself verifiable so it can still pass review and become that input.

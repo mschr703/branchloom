@@ -652,3 +652,141 @@ it('keeps a card-specific branch separate from the corrected project revision, e
   choose(null);
   expect(finishedTeamCards(f.store, child, true)).toMatchObject([{ cardId: f.card, code: { commit: after, reason: null } }]);
 });
+
+
+// Append to tests/main/team-member-correction.test.ts. No new top-level imports.
+// Synthetic package bytes and reports, real hosted coordinator and SQLite.
+// Git itself must separately prove rename/deletion coverage.
+async function stationAfterRoute(f: Project, changedPath: string, expectedRevision = 2,
+  baseCommit = after, headCommit = 'c'.repeat(40)) {
+  const { projectId, workspaceId, admin } = f, cardId = f.create('Station'), deviceId = randomUUID();
+  setTeamCapabilityGrant(f.store.db, f.owner.credential, projectId, admin.id, 'share_result', true);
+  const scope = { projectId, credential: admin.credential, deviceId };
+  const { run } = reserveTeamMemberRun(f.store, { ...scope, cardId, expectedRevision: f.revision(cardId),
+    mutationId: randomUUID() }, new Date(), true);
+  expect(run.baseCommit).toBe(baseCommit);
+  const runId = run.id, target = { ...scope, runId };
+  claimTeamMemberRun(f.store, target, true);
+  reportTeamMemberRun(f.store, { ...target, state: 'running' });
+  const changedPaths = [changedPath];
+  reportTeamMemberRun(f.store, { ...target, state: 'succeeded', exitCode: 0, changedPaths });
+  const bundle = Buffer.from('second contributor'), transferId = randomUUID();
+  const manifest = { protocolVersion: 1 as const, transferId, workspaceId, projectId, cardId, runId, deviceId,
+    memberId: admin.id, baseCommit, headCommit, changedPaths, createdAt: new Date().toISOString(),
+    bundleBytes: bundle.length, bundleSha256: createHash('sha256').update(bundle).digest('hex') };
+  await f.client(admin).uploadMemberResult({ workspaceId, manifest, bundle });
+  const approved = await f.raw('/member-results/' + transferId + '/correction', {
+    runId, cardId, baseCommit, headCommit, expectedRevision, confirmed: true });
+  expect(approved.status).toBe(200);
+  return manifest;
+}
+
+it('keeps only the approved paths across another member’s adoption, including frozen inputs', async () => {
+  const { finishedTeamCards } = await import('../../src/main/team-finished-cards');
+  const f = await project(), a = await send(f, undefined, ['docs/old.ts']);
+  const check = await f.client().inspectMemberCorrection({ ...f.scope(), cardId: f.card, transferId: a.manifest.transferId });
+  expect((await a.approve({ expectedAmendment: check.amendment!.token })).status).toBe(200);
+  const b = await stationAfterRoute(f, 'docs/old.ts');
+  const both = f.create('Both'), justB = f.create('Only station'), justA = f.create('Only route');
+  setCardRunDependencies(f.store, { cardId: justA, prerequisiteCardIds: [f.card] });
+  setCardRunDependencies(f.store, { cardId: both, prerequisiteCardIds: [f.card, b.cardId] });
+  setCardRunDependencies(f.store, { cardId: justB, prerequisiteCardIds: [b.cardId] });
+  await f.restart();
+  const gate = (card: string) => teamRunGate(f.store, f.projectId, card, true);
+  expect(gate(justA).canStart).toBe(true);
+  expect(gate(both).canStart).toBe(true);
+  const { checkedFinishedCards } = await import('../../src/shared/team-finished-card');
+  const cards = checkedFinishedCards(finishedTeamCards(f.store, both, true));
+  expect(cards.find(item => item.cardId === f.card)).toMatchObject({
+    correction: { runId: a.manifest.runId, transferId: a.manifest.transferId, paths: ['src/route.ts'],
+      revision: 2, commit: after, carriedTo: { commit: b.headCommit, revision: 3 } },
+    code: { reason: null, commit: b.headCommit } });
+  expect(cards.find(item => item.cardId === b.cardId)?.correction).not.toHaveProperty('carriedTo');
+  const original = cards.find(item => item.cardId === f.card)!;
+  for (const carriedTo of [{ commit: b.headCommit, revision: 2 }, { commit: after, revision: 3 },
+    { commit: 'e'.repeat(40), revision: 3 }, { revision: 3 }, { commit: b.headCommit }, undefined]) {
+    expect(() => checkedFinishedCards([{ ...original, correction: { ...original.correction, carriedTo } }])).toThrow();
+  }
+  // An old approval remains evidence only. Replaying it must not replace the current publication.
+  expect((await a.approve()).ok).toBe(false);
+  const cap = { projectId: f.projectId, credential: f.owner.credential, deviceId: randomUUID() };
+  const { run } = await f.client().reserveMemberRun({ workspaceId: f.workspaceId, projectId: f.projectId, deviceId: cap.deviceId,
+    cardId: both, expectedRevision: f.revision(both), mutationId: randomUUID() });
+  expect(run.task?.predecessors).toContainEqual(original);
+  const child = { ...cap, runId: run.id };
+  claimTeamMemberRun(f.store, child, true);
+  reportTeamMemberRun(f.store, { ...child, state: 'running' });
+  reportTeamMemberRun(f.store, { ...child, state: 'succeeded', exitCode: 0, changedPaths: ['built.ts'] });
+  const stale = () => hasSupersededInput(f.store.db, run.id);
+  expect(stale()).toBe(false);
+  const db = f.store.db;
+  const key = b.transferId;
+  const stamp = db.prepare('SELECT manifest_hash FROM team_member_result_transfers WHERE transfer_id=?').pluck().get(key);
+  const replace = db.prepare('UPDATE team_member_result_transfers SET manifest_hash=? WHERE transfer_id=?');
+  replace.run('0'.repeat(64), key);
+  expect(stale()).toBe(true);
+  expect(gate(justA).canStart).toBe(false);
+  replace.run(stamp, key);
+  expect(stale()).toBe(false);
+  expect(gate(justA).canStart).toBe(true);
+  permissions(f, 'share_result', false);
+  expect(stale()).toBe(true);
+  permissions(f, 'share_result', true);
+  expect(stale()).toBe(true);
+  expect(gate(both).canStart).toBe(false);
+  expect(gate(justB).canStart).toBe(true);
+  expect(await f.client().teamAgentBase(f.scope())).toMatchObject({ commit: b.headCommit, revision: 3 });
+});
+
+it('does not bridge a manual announcement of the exact same SHA between two real approvals', async () => {
+  const f = await project(), a = await send(f);
+  expect((await a.approve()).status).toBe(200);
+  changeTeamAgentBase(f.store, f.owner.credential, f.projectId, true,
+    { kind: 'commit', commit: after, expectedRevision: 2 });
+  const b = await stationAfterRoute(f, 'src/station.ts', 3);
+  const follow = (parent: string) => {
+    const cardId = f.create('Follow ' + parent);
+    setCardRunDependencies(f.store, { cardId, prerequisiteCardIds: [parent] });
+    return teamRunGate(f.store, f.projectId, cardId, true).canStart;
+  };
+  expect(follow(f.card)).toBe(false);
+  expect(follow(b.cardId)).toBe(true);
+});
+
+it('carries an untouched file through two updates to another path and rejects a repeated head', async () => {
+  const f = await project(), a = await send(f);
+  expect((await a.approve()).status).toBe(200);
+  const child = f.create('Follow route');
+  setCardRunDependencies(f.store, { cardId: child, prerequisiteCardIds: [f.card] });
+  const gate = () => teamRunGate(f.store, f.projectId, child, true);
+  const b = await stationAfterRoute(f, 'src/station.ts');
+  const c = await stationAfterRoute(f, 'src/station.ts', 3, b.headCommit, 'd'.repeat(40));
+  expect(gate().canStart).toBe(true);
+  // No real Git ancestry can contain such a cycle. The server sees only receipts.
+  await stationAfterRoute(f, 'assets/gate.ts', 4, c.headCommit, b.headCommit);
+  expect(gate().canStart).toBe(false);
+});
+
+it.each(['src/route.ts', 'SRC/ROUTE.ts', 'src/route.ts/child', 'src'])(
+  'does not automatically count an earlier input touched by a later correction at %s', async path => {
+    const f = await project(), a = await send(f);
+    expect((await a.approve()).status).toBe(200);
+    const child = f.create('Needs the original route');
+    setCardRunDependencies(f.store, { cardId: child, prerequisiteCardIds: [f.card] });
+    expect(teamRunGate(f.store, f.projectId, child, true).canStart).toBe(true);
+    await stationAfterRoute(f, path);
+    const gate = teamRunGate(f.store, f.projectId, child, true);
+    expect(gate.canStart).toBe(false);
+    expect(gate.dependencies[0]).toMatchObject({ status: 'blocked', overlap: true });
+    const onBoard = (await f.client().board(f.scope())).cards.find(card => card.id === child);
+    expect(onBoard?.runGate).toEqual(gate);
+    const raw = await (await f.raw('/board')).json();
+    const card = raw.cards.find((entry: { id: string }) => entry.id === child);
+    expect(card.overlappingInputs).toEqual([f.card]);
+    expect(card.runGate.dependencies[0]).not.toHaveProperty('overlap');
+    changeTeamAgentBase(f.store, f.owner.credential, f.projectId, true,
+      { kind: 'commit', commit: 'd'.repeat(40), expectedRevision: 3 });
+    const manual = teamRunGate(f.store, f.projectId, child, true);
+    expect(manual.canStart).toBe(false);
+    expect(manual.dependencies[0]).not.toHaveProperty('overlap');
+  });

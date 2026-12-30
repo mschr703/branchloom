@@ -19,6 +19,8 @@ export interface TeamRunDependency {
   runId: string | null;
   /** A person finished the card. Never part of the older gate on the wire, see `olderRunGate`. */
   hand?: TeamHandFinish;
+  /** Separate from the stable wire format. Never sufficient to grant a release. */
+  overlap?: true;
   /** What would still be missing without the confirmation. */
   waits?: string;
 }
@@ -64,7 +66,7 @@ function exact(value: unknown, fields: string[]) {
   return value as Record<string, unknown>;
 }
 
-export function checkedTeamRunGate(value: unknown, cardId: string, workflowGates = false): TeamRunGate {
+export function checkedTeamRunGate(value: unknown, cardId: string, workflowGates = false, overlappingInputs?: unknown): TeamRunGate {
   const gate = exact(value, ['cardId', 'canStart', 'dependencies']);
   if (!validManagerId(cardId) || gate.cardId !== cardId || !Array.isArray(gate.dependencies) || gate.dependencies.length > 8) invalid();
   const cards = new Set([cardId.toLowerCase()]);
@@ -86,6 +88,14 @@ export function checkedTeamRunGate(value: unknown, cardId: string, workflowGates
     } else if (runId !== null) invalid();
     return { prerequisiteCardId, source, status, detail, runId: runId as string | null };
   });
+  if (overlappingInputs !== undefined) {
+    if (!Array.isArray(overlappingInputs) || overlappingInputs.length > dependencies.length) invalid();
+    for (const id of overlappingInputs) {
+      const match = dependencies.find(item => item.prerequisiteCardId === id);
+      if (!match || match.overlap || match.status !== 'blocked' || match.detail !== TEAM_RUN_WAITING.supplement) invalid();
+      match.overlap = true;
+    }
+  }
   const canStart = dependencies.every(item => item.status !== 'blocked');
   if (gate.canStart !== canStart) invalid();
   return { cardId, canStart, dependencies };

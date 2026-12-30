@@ -30,7 +30,7 @@ export function finishedTeamCards(store: StudioStore, cardId: string, hosted: bo
     const { done: end, at, changed, corrected, notes, git, reports: sources } = cardFacts(store, card, code, runs);
     const correction = runId && corrections.get(runId);
     if (correction && (end !== 'run' || runs[0]?.sessionId !== runId || code?.reason !== null ||
-      code.commit !== correction.commit || base !== correction.commit)) throw Error(TEAM_RUN_BLOCKED);
+      code.commit !== (correction.carriedTo?.commit ?? correction.commit) || base !== code.commit)) throw Error(TEAM_RUN_BLOCKED);
     // A clipped Git summary is useful for display only. Do not invent a CLI report.
     const preview = correction && runs[0]?.git ? { head: correction.commit, committed: true, dirty: false,
       files: correction.paths.slice(0, 8), fileCount: correction.paths.length } : null;

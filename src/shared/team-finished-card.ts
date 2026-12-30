@@ -33,13 +33,19 @@ export interface TeamFinishedCorrection {
   revision: number;
   commit: string;
   paths: string[];
+  /** A verified later basis. The original delivery's revision and commit never change. */
+  carriedTo?: { commit: string; revision: number };
 }
 
 export function checkedFinishedCorrection(value: unknown, expected: string | null | undefined): TeamFinishedCorrection {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid();
-  const { runId, transferId, revision, commit, paths } = value as Partial<TeamFinishedCorrection>;
+  const { runId, transferId, revision, commit, paths, carriedTo } = value as Partial<TeamFinishedCorrection>;
   if (!validManagerId(runId) || !validManagerId(transferId) || typeof revision !== 'number' ||
-    !Number.isSafeInteger(revision) || revision < 2 || typeof commit !== 'string' || commit !== expected ||
+    !Number.isSafeInteger(revision) || revision < 2 || typeof commit !== 'string' ||
+    (carriedTo === undefined ? commit !== expected : !carriedTo || typeof carriedTo !== 'object' || Array.isArray(carriedTo) ||
+      typeof carriedTo.commit !== 'string' || carriedTo.commit !== expected || carriedTo.commit.length !== commit.length ||
+      !/^[0-9a-f]+$/.test(carriedTo.commit) || /^0+$/.test(carriedTo.commit) || carriedTo.commit === commit ||
+      !Number.isSafeInteger(carriedTo.revision) || carriedTo.revision <= revision) ||
     !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit) || /^0+$/.test(commit) ||
     !Array.isArray(paths) || !paths.length || paths.length > 100) return invalid();
   const names = new Set<string>();
@@ -50,7 +56,8 @@ export function checkedFinishedCorrection(value: unknown, expected: string | nul
     if (names.has(key)) return invalid();
     names.add(key);
   }
-  return { runId, transferId, revision, commit, paths: [...paths] };
+  return { runId, transferId, revision, commit, paths: [...paths],
+    ...(carriedTo && { carriedTo: { commit: carriedTo.commit, revision: carriedTo.revision } }) };
 }
 
 /** Read only known fields. A newer team server may say more. */

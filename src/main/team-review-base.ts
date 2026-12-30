@@ -4,6 +4,7 @@ import { TEAM_CARD_LIMIT } from '../shared/team-coordination';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { StudioStore } from './store';
 import { requireTeamProjectCapability } from './team-workspace';
+import { TeamAdoptions } from './team-adoption-chain';
 import { COMMIT, JOINT_INVALID } from './team-joint-files';
 
 /** No file data or paths. Withdrawing any contribution deletes its grant. Changing a branch
@@ -42,7 +43,7 @@ export function installTeamReviewBase(db: Database.Database): void {
     PRIMARY KEY (project_id, base_revision),
     CHECK (base_revision = previous_revision + 1 AND previous_revision > 0 AND base_commit <> previous_commit)
   );
-  -- Both the start gate and later checks on the frozen inputs need exactly the same one-step proof.
+  -- Every adoption chain starts with one exact source receipt.
   -- A single run has no group and never counts as a joint approval.
   CREATE VIEW IF NOT EXISTS team_run_adoptions AS
     SELECT project_id, base_revision, base_commit, previous_revision, previous_commit, run_id, group_id, group_revision
@@ -97,13 +98,7 @@ export function currentRunBase(db: Database.Database, projectId: string,
   current: { commit: string | null; revision: number },
   source: { id: string; base_commit: string; base_revision: number; group_id: string | null; group_revision: number | null }
 ): boolean {
-  if (current.commit && current.commit === source.base_commit && current.revision === source.base_revision) return true;
-  if (!current.commit || current.revision !== source.base_revision + 1 || current.commit === source.base_commit) return false;
-  return !!db.prepare(`SELECT 1 FROM team_run_adoptions
-    WHERE project_id = ? AND base_revision = ? AND run_id = ? AND base_commit = ?
-      AND previous_revision = ? AND previous_commit = ? AND group_id IS ? AND group_revision IS ?`)
-    .get(projectId, current.revision, source.id, current.commit, source.base_revision, source.base_commit,
-      source.group_id, source.group_revision);
+  return new TeamAdoptions(db).match(projectId, current, source).reason === null;
 }
 
 /** Retain only the fact of an adoption. Historic timestamps are never inferred from uploads or

@@ -3,6 +3,7 @@ import type { CollaborativeTeamBoard } from '../main/team-remote-client';
 import { handCanRelease, TEAM_RELEASE_UNSUPPORTED } from '../shared/team-card-releases';
 import { TEAM_RUN_READY, TEAM_RUN_WAITING, type TeamRunDependency } from '../shared/team-run-gate';
 import { awaitsWork, type ShownWait, type WaitActions, type WaitBoard } from './card-waits';
+import { teamWaitDetail } from './components/joint-message-language';
 import type { Mutate } from './components/shared';
 
 type Names = Readonly<Record<string, string>>;
@@ -13,7 +14,7 @@ function shownWait(team: CollaborativeTeamBoard, board: WaitBoard, names: Names,
   // The state already says it, unless a finished card still lacks something a person has to know about.
   const finished = place >= 0 && !hand && !board.references?.includes(cardId) && !awaitsWork(board, board.cards[place]!);
   const reason = finished && !team.supportsCardReleases && handCanRelease(dependency) ? TEAM_RELEASE_UNSUPPORTED
-    : detail === TEAM_RUN_WAITING.archived || detail === TEAM_RUN_WAITING.missing && !finished || detail === TEAM_RUN_READY.released || detail === TEAM_RUN_READY.workflow ? undefined : detail;
+    : detail === TEAM_RUN_WAITING.archived || detail === TEAM_RUN_WAITING.missing && !finished || detail === TEAM_RUN_READY.released || detail === TEAM_RUN_READY.workflow ? undefined : teamWaitDetail(dependency);
   return { cardId, source, title: card?.title ?? '#' + cardId.slice(0, 6), revision: card?.revision ?? 0, state: status !== 'blocked' ? 'done' : hand ? 'confirm' : 'open',
     ...(hand?.releasedAt && { releasedAt: hand.releasedAt, by: hand.by && names[hand.by] }), ...(hand?.again && { again: true as const }), ...(reason && { reason }), ...(runId && { runId }),
     ...(!card && { away: detail === TEAM_RUN_WAITING.archived ? 'archive' as const : team.truncated ? 'partial' as const : 'trash' as const }) };
