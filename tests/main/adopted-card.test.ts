@@ -172,6 +172,46 @@ describe('the route of an adopted card', () => {
     expect(f.store.db.prepare("SELECT count(*) FROM workflow_progress WHERE workflow_id = ? AND state = 'complete'").pluck().get(flow.id)).toBe(0);
   });
 
+  it('keeps a revised card in the count after a later run in its own folder, without relabelling the step run', () => {
+    const f = setup(), a = f.card('Names'), b = f.card('Ranking');
+    const flow = f.route([a, b], ['Executing', f.agent.id]);
+    const original = f.work(a);
+    f.store.setWorkflowState(flow.id, 'paused');
+    f.store.ensureWorkflowProgress(flow.id, 0, [a, b]);
+    f.store.db.prepare("UPDATE workflow_progress SET state='complete', session_id=? WHERE workflow_id=? AND card_id=?")
+      .run(original, flow.id, a);
+    const shown = () => f.store.snapshot(f.projectId).workflows.find(item => item.id === flow.id)!;
+    const later = f.work(a);
+    expect(shown().stepCards?.[0]).toEqual({ cardId: a, state: 'complete', sessionId: original });
+    f.adopt(a);
+    f.restart();
+    expect(shown()).toMatchObject({ state: 'paused', cardIds: [b], stepCards: [
+      { cardId: a, state: 'complete', sessionId: original, revisedCardAdoptedAt: expect.any(String) },
+      { cardId: b, state: 'pending', sessionId: null },
+    ] });
+    expect(shown().stepCards?.[0]).not.toHaveProperty('adoptedAt');
+    expect(f.store.workflowProgress(flow.id, 0).map(row => row.cardId)).toEqual([b]);
+    expect(f.store.workflow(flow.id).cardIds).toEqual([b]);
+    expect(f.store.latestSession(a)?.id).toBe(later);
+    // Each single mismatch must be enough to withhold the additional card.
+    const db = f.store.db;
+    for (const sql of [
+      "UPDATE sessions SET worktree_path='other' WHERE id=?",
+      "UPDATE sessions SET state='failed', exit_code=1 WHERE id=?",
+      "UPDATE sessions SET ended_at='2999-01-01T00:00:00.000Z' WHERE id=?",
+      "UPDATE session_card_revisions SET content_revision=content_revision+1 WHERE session_id=?",
+    ]) {
+      db.exec('SAVEPOINT changed');
+      try {
+        expect(db.prepare(sql).run(later).changes).toBe(1);
+        expect(shown().stepCards).toBeUndefined();
+      } finally { db.exec('ROLLBACK TO changed; RELEASE changed'); }
+    }
+    expect(shown().stepCards).toHaveLength(2);
+    f.store.moveCard({ id: a, columnId: f.column('To Do') });
+    expect(shown().stepCards).toBeUndefined();
+  });
+
   it('keeps an adopted result in the current step display without offering its card to the runner again', () => {
     const f = setup(), a = f.card('A'), b = f.card('B');
     setCardRunDependencies(f.store, { cardId: b, prerequisiteCardIds: [a] });

@@ -6,6 +6,7 @@ import { onlyWaitingForSlot, workflowPauseAction, workflowPauseDescription } fro
 import { QueueSwitchDialog, runningQueueCards } from './QueueSwitch';
 import { queueSwitchText } from './queue-switch-language';
 import { isQueueRoute } from '../../shared/queue-route';
+import { stepCardAdoption } from '../../shared/workflow-evidence';
 import { queueWorkflowIds, waitsForALook, type QueueOutlook } from '../../shared/queue-cards';
 import { queueStoppedAtLimit } from '../../shared/usage-limit';
 import { FixedCardAgents } from './CardAgentChoice';
@@ -329,10 +330,10 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     (flow.stepCards?.length ?? flow.cardIds.length) > 1);
   const current = localSteps.find(flow => flow.id === openWorkflow?.id)
     ?? localSteps.find(flow => flow.state === 'paused' || flow.state === 'running')
-    ?? localSteps.find(flow => flow.state === 'done' && flow.stepCards?.some(row => !row.adoptedAt &&
+    ?? localSteps.find(flow => flow.state === 'done' && flow.stepCards?.some(row => !stepCardAdoption(row) &&
       row.state === 'complete' && row.sessionId && snapshot.finishedRuns?.[row.cardId]?.sessionId === row.sessionId))
     ?? localSteps.find(flow => flow.state === 'draft')
-    ?? localSteps.find(flow => flow.state === 'done' && flow.stepCards?.every(row => row.adoptedAt));
+    ?? localSteps.find(flow => flow.state === 'done' && flow.stepCards?.every(stepCardAdoption));
   const remaining = current ? sorted.filter(flow => flow.id !== current.id) : sorted;
 
   function renderWorkflow(workflow: Workflow) {

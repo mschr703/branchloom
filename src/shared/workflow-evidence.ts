@@ -8,8 +8,12 @@ export interface WorkflowStepCard {
   sessionId: string | null;
   /** Verified adoption of this run, even after it left the runnable route. */
   adoptedAt?: string;
+  /** A later run in this card's copy preceded the adoption. The original run stays in the step history. */
+  revisedCardAdoptedAt?: string;
   state: WorkflowProgressState;
 }
+
+export const stepCardAdoption = (row: WorkflowStepCard) => row.adoptedAt ?? row.revisedCardAdoptedAt;
 
 export interface WorkflowRunEvidenceRow {
   stepIndex: number;

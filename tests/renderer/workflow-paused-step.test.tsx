@@ -117,6 +117,35 @@ describe('paused multi-step workflow view', () => {
     expect(included.indexOf('id="workflow-workflow"')).toBeLessThan(included.indexOf('class="queue-summary"'));
   });
 
+  it('names the later work on the same card without offering it as the original review', () => {
+    const step: Workflow = { ...workflow, cardIds: ['card', 'later'], pauseReason: 'user',
+      stepCards: [{ cardId: 'card', sessionId: 'original', state: 'complete' }, { cardId: 'later', sessionId: null, state: 'pending' }] };
+    const source = { id: 'original', projectId: workflow.projectId, cardId: 'card', agentId: 'agent', state: 'exited' as const,
+      worktreePath: '/synthetic/names', exitCode: 0, startedAt: at, endedAt: at, output: '' };
+    const updated = { ...source, id: 'updated', startedAt: '2026-11-24T04:02:00.000Z', endedAt: '2026-11-24T04:03:00.000Z' };
+    const view = (latest: ProjectSnapshot['sessions'][number], flow = step) => renderToStaticMarkup(createElement(WorkflowView, {
+      snapshot: { ...snapshot, cards: [...snapshot.cards, { ...snapshot.cards[0]!, id: 'later', title: 'Desserts' }],
+        workflows: [flow], sessions: [latest, source] },
+      mutate, onOpenWorktree: () => undefined, onOpenSession: () => undefined,
+    }));
+    expect(view(updated)).toContain('Aktuellen Stand ansehen · Synthetic card');
+    expect(view(updated)).not.toContain('wf-step-review');
+    expect(view(updated)).not.toContain('Ins Projekt übernommen');
+    const running = view({ ...updated, state: 'running', endedAt: null, exitCode: null });
+    expect(running).toContain('Weiterer Lauf aktiv');
+    expect(running).toContain('Lauf ansehen · Synthetic card');
+    expect(running).not.toContain('wf-step-current');
+    expect(view({ ...updated, state: 'failed', exitCode: 1 })).toContain('Weiterer Lauf fehlgeschlagen');
+    expect(view({ ...updated, worktreePath: '/synthetic/other' })).not.toContain('wf-step-current');
+    expect(view({ ...updated, startedAt: '2026-11-23T00:00:00.000Z' })).not.toContain('wf-step-current');
+    const adopted = view(updated, { ...step, cardIds: ['later'],
+      stepCards: [{ ...step.stepCards![0]!, revisedCardAdoptedAt: updated.endedAt }, step.stepCards![1]!] });
+    expect(adopted).toContain('1 von 2 Karten bearbeitet');
+    expect(adopted).toContain('Überarbeitete Karte im Projekt');
+    expect(adopted).not.toContain('wf-step-current');
+    expect(adopted).not.toContain('wf-step-review');
+  });
+
   it('highlights a review that releases a waiting card rather than an unrelated parallel result', () => {
     const card = (id: string) => ({ ...snapshot.cards[0]!, id, title: id });
     const batch: Workflow = { ...workflow, cardIds: ['filter', 'choices', 'total', 'export'], pauseReason: 'user',

@@ -1,5 +1,6 @@
 import { legacyProgramFailure } from '../../shared/agent-program-message';
 import type { Workflow } from '../../shared/types';
+import { stepCardAdoption } from '../../shared/workflow-evidence';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { limitDescription } from './UsageLimit';
@@ -35,7 +36,7 @@ export function firstCardWait(message: string): string {
 export function changedSinceCardWait(workflow: Workflow) {
   const wait = workflow.startError;
   return !!wait && wait.message.startsWith('Karte „') &&
-    !!workflow.stepCards?.some(row => row.adoptedAt && row.adoptedAt > wait.at);
+    !!workflow.stepCards?.some(row => (stepCardAdoption(row) ?? '') > wait.at);
 }
 
 export function onlyWaitingForSlot(flow: Workflow) {
