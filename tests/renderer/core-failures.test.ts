@@ -160,6 +160,9 @@ it('says in every language why a card does not start or its result is not taken 
     // Here the German interface was the one with a sentence in another language.
     'Resolve the open question on this card before automatic integration.', 'A linked project source is unavailable. Review the card context before automatic integration.',
     'A related project source changed during this run. Check the current interface before automatic integration.',
+    'A decision, rule or source permission changed or could not be verified. Check the current requirement with the agent or start a new run before integrating.',
+    'A team decision, rule or source permission changed or could not be verified. Start a new run with the current requirements.',
+    'An earlier integration folder is still being removed.', 'Klärt zuerst die gemeinsame Entscheidung für diese Karten.',
   ];
   expect([...new Set([...reasons, ...examples])].filter(reason => new Set(languages.map(language => book.message(language, reason))).size < languages.length)).toEqual([]);
   expect(coreFailure('de', 'Resolve the open question on this card before automatic integration.')).toBe('Kläre zuerst die offene Rückfrage an dieser Karte. Erst danach ist die automatische Übernahme möglich.');
