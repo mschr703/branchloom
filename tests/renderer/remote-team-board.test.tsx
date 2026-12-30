@@ -2406,7 +2406,8 @@ it('keeps a device-level preview rejection visible without showing result detail
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.own-result-notice button')!.click(); });
     expect(view.host.querySelector('.own-result [role="alert"]')?.textContent)
-      .toContain('another device');
+      .toContain('Öffne den Ordner auf dem Gerät, auf dem der Agent gearbeitet hat.');
+    expect(view.host.textContent).not.toContain('The member run belongs to another device.');
     expect(view.host.querySelector('.own-result .review-diff')).toBeNull();
   } finally { await view.cleanup(); }
 });

@@ -53,7 +53,7 @@ function problem(reason: unknown, fallback: Problem): Problem {
   const obstacle = correctionObstacle(message);
   if (obstacle?.team) return obstacle.text === missingTeamAccess ? 'session' : 'permission';
   if (/not permitted|access denied|permission revoked/i.test(message)) return 'permission';
-  if (/unavailable on this device|unavailable for the saved member/i.test(message)) return 'folder';
+  if (message === 'The member run belongs to another device.' || /unavailable on this device|unavailable for the saved member/i.test(message)) return 'folder';
   return knownReason(message) ? { known: message } : fallback;
 }
 

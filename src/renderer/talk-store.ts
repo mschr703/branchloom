@@ -16,5 +16,5 @@ export function talkStore<T extends object>(blank: T, limit = 24, pending?: (tal
     }
     readers.forEach(reader => reader());
   }
-  return { get: (key: string) => talks.get(key), change, use: (key: string) => useSyncExternalStore(subscribe, () => talks.get(key) ?? blank) };
+  return { get: (key: string) => talks.get(key), change, use: (key: string) => useSyncExternalStore(subscribe, () => talks.get(key) ?? blank, () => blank) };
 }
