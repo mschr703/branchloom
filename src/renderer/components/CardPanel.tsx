@@ -686,9 +686,12 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   const trashChange = trashBoardCard(mutate, snapshot, card, ownerMemberId);
   async function send(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!session || sessionInputMode !== 'interactive' || !message.trim()) return;
-    const sent = await mutate(() => window.studio.sendSession({ sessionId: session.id, text: message.trim() }));
-    if (sent !== null) setMessage('');
+    const text = message.trim();
+    if (!session || sessionInputMode !== 'interactive' || !text) return;
+    // Empty at once, so a second Enter sends nothing and the next message can be typed. A refused one comes back.
+    setMessage('');
+    const sent = await mutate(() => window.studio.sendSession({ sessionId: session.id, text }));
+    if (sent === null && lastCard.current.id === card.id) setMessage(next => next ? text + ' ' + next : text);
   }
 
   const runHandoff = <RunHandoffPanel key={`run-handoff-${card.id}`} projectId={card.projectId} cardId={card.id} archived={Boolean(card.archivedAt)}

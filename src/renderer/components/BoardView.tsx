@@ -174,6 +174,7 @@ export function BoardView({ snapshot, registerLeaveGuard, onSourceCard, prompts,
   const [managedColumn, setManagedColumn] = useState<string | null>();
   const [labelView, setLabelView] = useState<'list' | { cardIds: string[] }>();
   const [newColumn, setNewColumn] = useState('');
+  const adding = useRef(false);
   const [showImport, setShowImport] = useState(false);
   const importedIdeas = useRef(false);
   const [showTaskDraft, setShowTaskDraft] = useState(Boolean(resumeTaskDraft));
@@ -409,9 +410,16 @@ export function BoardView({ snapshot, registerLeaveGuard, onSourceCard, prompts,
     if (target) { target.focus(); setFocusMoved(null); }
   }, [focusMoved, snapshot.cards, visibleCards, filterColumnId]);
 
+  /** Saving and reading the project again takes a moment. A second click in that time must not add the same once more. */
+  async function addOnce<T>(create: () => Promise<T>): Promise<T | null> {
+    if (adding.current) return null;
+    adding.current = true;
+    try { return await mutate(create); } finally { adding.current = false; }
+  }
+
   async function addCard(event: React.FormEvent<HTMLFormElement>, columnId: string) {
     event.preventDefault();
-    const created = await mutate(() => window.studio.createCard({ projectId: snapshot.project.id, columnId, title: title.trim() }));
+    const created = await addOnce(() => window.studio.createCard({ projectId: snapshot.project.id, columnId, title: title.trim() }));
     if (created) showCreated(created.id, columnId);
   }
 
@@ -475,7 +483,7 @@ export function BoardView({ snapshot, registerLeaveGuard, onSourceCard, prompts,
 
   async function addColumn(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const created = await mutate(() => window.studio.createColumn({ projectId: snapshot.project.id, name: newColumn.trim() }));
+    const created = await addOnce(() => window.studio.createColumn({ projectId: snapshot.project.id, name: newColumn.trim() }));
     if (created) setNewColumn('');
   }
 
