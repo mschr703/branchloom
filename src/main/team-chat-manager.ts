@@ -18,6 +18,7 @@ import { isManagerQuestion, managerReadOnlyMessage, type TeamProjectMessage } fr
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { ProjectChatInput } from '../shared/project-chat';
 import type { AgentPreset } from '../shared/types';
+import { awakeTime } from './awake-time';
 import { checkedClaim, privateBoard } from './cloud-private-chat';
 import { MANUAL_CARD_UNSUPPORTED, MANUAL_COLUMN_REQUIRED } from './manual-card-column';
 import { meantDecisions, teamDecisionContext } from './chat-decisions';
@@ -158,6 +159,7 @@ export class TeamChatManager {
   private readonly looking = new Set<string>();
   private readonly seen = new Map<string, { last: string; at: number; first: number }>();
   private timer?: ReturnType<typeof setInterval>;
+  private readonly awake: () => number;
   private readonly watch: TeamChatWatch;
   private readonly goals: TeamChatGoals;
 
@@ -171,7 +173,8 @@ export class TeamChatManager {
     );
     CREATE INDEX IF NOT EXISTS team_chat_turns_recent ON team_chat_turns(scope, started_at);`);
     installTeamRuleSuggestions(store.db);
-    this.watch = new TeamChatWatch(store, remote, () => this.now());
+    this.awake = awakeTime(() => this.now());
+    this.watch = new TeamChatWatch(store, remote, () => this.now(), this.awake);
     this.goals = new TeamChatGoals(store.db);
   }
 
@@ -271,6 +274,8 @@ export class TeamChatManager {
 
   /** One look at every chat that somebody switched on. */
   async tick(): Promise<void> {
+    // Only who asks every time notices that the computer slept.
+    this.awake();
     const rows = this.store.db.prepare('SELECT * FROM team_chat_manager WHERE retry_at <= ?').all(this.now()) as Row[];
     await Promise.all(rows.filter(row => !this.looking.has(row.scope) && !this.device.paused(row.project_id)).map(async row => {
       this.looking.add(row.scope);

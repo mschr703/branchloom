@@ -118,6 +118,19 @@ describe('an agent that does not get on', () => {
     expect(notices()).toHaveLength(1);
   });
 
+  it('is not called silent by the first look after the computer slept', async () => {
+    card.store.saveAgent({ ...card.store.agent(card.agentId), command: process.execPath });
+    card.store.saveWorkflowAgentSettings({ agentId: card.agentId, model: null, effort: null });
+    watch.save({ projectId: card.projectId, goal: 'Schau nach', everyHours: 3, level: 'report', language: 'de', recipientKey: projectChatSettings(card.store).recipient!.key });
+    await wait(3);
+    begin();
+    const look = () => view().reports.find(report => report.by === 'plan')!, { startedAt } = look();
+    now += 8 * 60 * MINUTE;
+    await wait(1);
+    expect(look().startedAt).not.toBe(startedAt);
+    expect(look().hints).toEqual([]);
+  });
+
   it('is reported when the same error came four times in a row, and nobody stops it', async () => {
     const run = begin();
     fail(run.id, 3); await wait(3);

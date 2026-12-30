@@ -69,7 +69,7 @@ One look covers up to 20 cards of the project whose last run ended well since th
 
 A card whose text, change, test or report looks like it contains a secret is not sent. The report names it. Archived cards, information cards, completed cards and cards that somebody is working on or reviewing are left out. If nothing has happened since the last look, no agent is asked.
 
-Questions, failed runs, failed checks, waiting workflows and agents without output for 30 minutes come from the records of this device, without a model.
+Questions, failed runs, failed checks, waiting workflows and agents without output for 30 minutes come from the records of this device, without a model. Time in which the computer slept does not count as silence.
 
 ## What a report says
 

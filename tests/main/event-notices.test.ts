@@ -42,7 +42,9 @@ function fixture() {
     cleanup.push(() => notices.dispose());
     return notices;
   };
-  return { root, store, project, columns, agents, card, run, notify, signal, open, wait: (ms: number) => { time += ms; } };
+  return { root, store, project, columns, agents, card, run, notify, signal, open, wait: (ms: number) => { time += ms; },
+    /** The app keeps looking, so the computer is awake. */
+    pass: (notices: EventNotices, minutes: number) => { for (; minutes > 0; minutes--) { time += 60_000; notices.look(); } } };
 }
 
 it('announces a finished card by its own name and opens the card', () => {
@@ -239,21 +241,41 @@ describe('event notices', () => {
   });
 
   it('announce ten minutes without output once and again after new output', () => {
-    const { store, card, run, notify, open, wait } = fixture();
+    const { store, card, run, notify, open, pass } = fixture();
     const notices = open();
     notices.save({ events: allOn });
     const session = run(card().id);
     store.appendOutput(session.id, 'Working');
-    wait(9 * 60_000); notices.look();
+    pass(notices, 9);
     expect(notify).not.toHaveBeenCalled();
-    wait(2 * 60_000); notices.look(); notices.look();
+    pass(notices, 2); notices.look();
     expect(notify).toHaveBeenCalledTimes(1);
     expect(kinds(notices.status())).toEqual(['silent']);
     store.db.prepare('UPDATE sessions SET last_output_at = ? WHERE id = ?').run(new Date(Date.now() + 11 * 60_000).toISOString(), session.id);
     notices.look();
     expect(notify).toHaveBeenCalledTimes(1);
-    wait(11 * 60_000); notices.look();
+    pass(notices, 11);
     expect(notify).toHaveBeenCalledTimes(2);
+  });
+
+  it('do not count the time in which the computer slept as silence', () => {
+    const { store, card, run, notify, open, wait, pass } = fixture();
+    const notices = open();
+    notices.save({ events: allOn });
+    const session = run(card().id);
+    store.appendOutput(session.id, 'Working');
+    pass(notices, 5);
+    wait(8 * 3_600_000); notices.look();
+    pass(notices, 9);
+    expect(notify).not.toHaveBeenCalled();
+    pass(notices, 1);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(kinds(notices.status())).toEqual(['silent']);
+    // It is still the same silence after the next night.
+    wait(8 * 3_600_000); notices.look();
+    expect(kinds(notices.status())).toEqual(['silent']);
+    pass(notices, 12);
+    expect(notify).toHaveBeenCalledTimes(1);
   });
 
   it('do not report silence while the agent waits for the answer to its question', () => {
@@ -358,13 +380,13 @@ describe('event notices', () => {
 
   it('announce that an agent does not get on once, under its own kind if that is on', () => {
     for (const both of [true, false]) {
-      const { store, card, run, notify, open, wait } = fixture();
+      const { store, card, run, notify, open, wait, pass } = fixture();
       const notices = open();
       notices.save({ events: both ? allOn : { report: allOn.report! } });
       const session = run(card().id), now = Date.now();
       store.appendOutput(session.id, 'Working');
       const at = store.db.prepare('SELECT last_output_at FROM sessions WHERE id = ?').pluck().get(session.id) as string;
-      wait(11 * 60_000); notices.look();
+      pass(notices, 11);
       expect(notify).toHaveBeenCalledTimes(both ? 1 : 0);
       // What the manager writes into the chat after 15 minutes.
       const { news } = saveStandstills(store.db, [{ key: `silent:${session.id}:${at}`, sessionId: session.id, projectId: session.projectId, cardId: session.cardId, title: '', kind: 'silent', since: at, text: '' }], now);
