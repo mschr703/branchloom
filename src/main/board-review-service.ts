@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { ReviewerLevel } from '../shared/design-review';
-import { deviceManagerEfforts } from '../shared/device-manager';
+import { answerTime, deviceManagerEfforts } from '../shared/device-manager';
 import type { BoardReviewChange, BoardReviewRequest, BoardReviewState, BoardReviewer } from '../shared/board-reviews';
 import type { RoleScope } from '../shared/custom-roles';
 import type { TeamRemoteClient } from './team-remote-client';
@@ -152,7 +152,7 @@ export class BoardReviewService {
       if (excerpt) assertSafeModelContext([{ field:'Excerpt',text:excerpt }]);
       const controller = new AbortController();
       this.active = { controller,key,id:request.id,projectId };
-      const deadline = setTimeout(()=>controller.abort(), 90_000);
+      let deadline: ReturnType<typeof setTimeout> | undefined;
       const guard = () => {
         if (controller.signal.aborted || this.closed || projectPauseRequested(this.store,projectId)) throw Error(changed);
       };
@@ -187,6 +187,8 @@ export class BoardReviewService {
         const context = JSON.stringify({ title, discipline:role.name, mission:role.mission, instruction:item.instruction, excerpt });
         assertSafeModelContext([{ field:'Review',text:context }]);
         if (role.kind === 'custom' && role.level) checkedRoleLevel(agent, role.level);
+        // The call ends itself after the time of its level and says so. This limit only stands around it.
+        deadline = setTimeout(()=>controller.abort(), answerTime(role.level?.effort) + 5_000);
         const text = await this.run({ ...agent, model: role.level?.model ?? agent.model }, controller.signal, modelSchema,
           (excerpt ? 'Critique the user-provided result excerpt only, with one concrete finding and one next check. ' :
             'Give one short, concrete review plan or question for this discipline. Only the title and instructions are available. ') +

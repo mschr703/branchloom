@@ -1,4 +1,4 @@
-import { expect, it, onTestFinished } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -341,6 +341,28 @@ it('uses the role model for an opinion and invalidates it on changes to the leve
   expect((await service.handle({ ...choose, level: { model: 'gpt-design', effort: 'low' } })).opinions).toHaveLength(0);
   expect(JSON.stringify(read())).not.toContain('gpt-design');
   service.dispose();
+});
+
+it('gives a reviewer on Extra High the longer time of that level, and lets the call itself say when it took too long', async () => {
+  const {store, projectId, a, read} = fixture();
+  const agentId = store.saveAgent({kind:'codex',enabled:true,name:'Reviewer',command:'codex',args:[],model:'gpt-design'}).id;
+  const row = read({action:'assign',role:'design',required:true,cardIds:[a],revision:0}).reviews[0]!;
+  const answerAfter = async (seconds: number, effort: 'high' | 'xhigh') => {
+    const service = new BoardReviewService(store, {} as never, async (_agent, signal, _schema, _prompt, parse) => {
+      vi.advanceTimersByTime(seconds * 1000);
+      signal.throwIfAborted();
+      return parse({ text: 'Is there a visible focus ring?' });
+    });
+    await service.handle({ projectId, action: 'profile', role: 'design', agentId, level: { model: 'gpt-design', effort } });
+    const asked = service.handle({ projectId, action: 'consult', id: row.id, revision: 1, confirmed: true, agentId, version: row.version });
+    return (await asked.finally(() => service.dispose())).opinions.length;
+  };
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  expect(await answerAfter(240, 'xhigh')).toBe(1);
+  expect(await answerAfter(90, 'high')).toBe(1);
+  await expect(answerAfter(300, 'xhigh')).rejects.toThrow();
+  await expect(answerAfter(120, 'high')).rejects.toThrow();
 });
 
 it('binds an optional result excerpt to one explicit opinion without writing it into the shared instruction',async()=>{

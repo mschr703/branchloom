@@ -41,7 +41,7 @@ export function ProfileSelect({ role, model }: { role: BoardReviewer; model: Rev
 }
 
 export function ReviewError({ model }: { model: ReviewData }) {
-  return <div className="review-error" role="alert">{model.t('error')}
+  return <div className="review-error" role="alert">{model.error}
     <button className="text-button" type="button" onClick={() => void model.request({ action: 'list' })}>
       {boardLabels(model.language)('reload')}</button></div>;
 }

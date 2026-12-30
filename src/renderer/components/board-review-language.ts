@@ -1,4 +1,8 @@
+import { deviceManagerErrors as codes } from '../../shared/device-manager';
+import { failureText } from '../failure-text';
 import type { LanguagePreference } from '../language';
+import { coreFailure } from '../phrase-book';
+import { teamFailure } from '../team-failure';
 
 const copy = {
   reviewers: ['Prüfer', 'Reviewers', 'Vérificateurs', '审核员', 'Проверяющие'],
@@ -55,6 +59,8 @@ const copy = {
   reset: ['Ändern oder Entfernen hebt die Freigabe auf.', 'Editing or removing this review clears its approval.', 'Modifier ou retirer cette vérification annule sa validation.', '修改或移除此审核将取消批准。', 'Изменение или удаление проверки отменит одобрение.'],
   send: ['An Codex senden', 'Send to Codex', 'Envoyer à Codex', '发送给 Codex', 'Отправить в Codex'],
   stop: ['Anfrage stoppen', 'Stop request', 'Arrêter la demande', '停止请求', 'Остановить запрос'],
+  late: ['Der Prüfer hat zu lange gebraucht. Frag noch einmal oder wähle eine niedrigere Denkstufe.', 'The reviewer took too long. Ask again or choose a lower reasoning level.', 'Le vérificateur a mis trop de temps. Redemandez ou choisissez un niveau de raisonnement plus bas.', '审核员用时过长。请重新询问，或选择较低的推理强度。', 'Проверяющий отвечал слишком долго. Спросите ещё раз или выберите меньшую глубину рассуждений.'],
+  silent: ['Keine brauchbare Antwort vom Prüfer. Frag noch einmal oder prüfe die Anmeldung und das Modell seines Profils.', 'No usable answer from the reviewer. Ask again, or check the sign-in and the model of its profile.', 'Aucune réponse exploitable du vérificateur. Redemandez ou vérifiez la connexion et le modèle de son profil.', '审核员没有给出可用的回答。请重新询问，或检查其配置的登录状态和模型。', 'Нет пригодного ответа от проверяющего. Спросите ещё раз или проверьте вход и модель его профиля.'],
   opinion: ['Rückmeldung', 'Feedback', 'Avis écrit', '文字意见', 'Мнение по тексту'],
   blank: ['Ohne Prüfer', 'No reviewers', 'Sans vérificateur', '未安排审核员', 'Без проверяющих'],
   error: ['Prüfungen konnten nicht aktualisiert werden. Lade den Stand neu.', 'Reviews could not be updated. Reload the latest version.', 'Échec de la mise à jour. Rechargez les vérifications.', '无法更新审核。请重新加载。', 'Не удалось обновить проверки. Загрузите данные заново.'],
@@ -62,3 +68,12 @@ const copy = {
 
 export const reviewCopy = (language: LanguagePreference) =>
   (key: keyof typeof copy) => copy[key][({de:0, en:1, fr:2,'zh-CN':3, ru:4} as const)[language]];
+
+/** Why a reviewer gave no opinion. Loading the board again helps only when the board has changed. */
+export function noOpinion(language: LanguagePreference, reason: unknown): string {
+  const own = failureText(reason), t = reviewCopy(language);
+  if (own === codes.timeout) return t('late');
+  if (own.startsWith('DEVICE_MANAGER_') && own !== codes.cancelled) return t('silent');
+  const team = teamFailure(own, language);
+  return coreFailure(language, own) ?? (team === own ? t('error') : team);
+}
