@@ -2,7 +2,7 @@ import { checkedTeamCardRelease, TEAM_RELEASE_AGREEMENT, TEAM_RELEASE_BUSY, TEAM
   type TeamCardRelease, type TeamCardReleaseResult } from '../shared/team-card-releases';
 import { TEAM_RUN_WAITING } from '../shared/team-run-gate';
 import { isCardReference } from './card-reference-lock';
-import { agreementHold, dropRelease, finishedByHand, saveRelease } from './card-releases';
+import { agreementHold, dropRelease, finishedByHand, handFinish, saveRelease } from './card-releases';
 import { runDependencyRows } from './parallel-runs';
 import type { StudioStore } from './store';
 import { busyCards } from './team-coordination';
@@ -39,6 +39,15 @@ export function releaseTeamCards(store: StudioStore, credential: string, value: 
       if (agreementHold(store, cardId)) throw new Error(TEAM_RELEASE_AGREEMENT);
     }
     const before = released ? teamRunGates(store, projectId, cardIds, hosted) : null;
+    // A retry can arrive after a local session's supporting information changed.
+    // Acknowledge only existing, identical local receipts. Never refresh them or unlock a card.
+    if (hosted === false && before && cardIds.every(child => {
+      const known = before.get(child)?.dependencies.find(item => item.prerequisiteCardId === cardId);
+      return known?.source === 'manual' && known.status === 'blocked' && known.detail === TEAM_RUN_WAITING.supplement
+        && handFinish(store, links.get(child)!)?.by === by
+        && !!db.prepare(`SELECT 1 FROM card_dependency_releases WHERE child_card_id=? AND prerequisite_card_id=?
+          AND content_revision=? AND session_id IS NOT NULL AND member_run_id IS NULL`).get(child, cardId, input.expectedRevision);
+    })) return { cardId, released, cardIds, free: [] };
     for (const [child, link] of links) {
       if (!released) { dropRelease(db, child, cardId); continue; }
       const known = before!.get(child)?.dependencies.find(item => item.prerequisiteCardId === cardId);
