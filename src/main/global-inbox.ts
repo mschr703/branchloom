@@ -77,8 +77,7 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
         GROUP BY step.workflowId
         HAVING sum(step.state = 'pending') = 1 AND count(step.finishedAt) = count(*) - 1
           AND count(DISTINCT step.cardId) = count(*) AND sum(step.finishedAt > flows.card_wait_at) = 1
-          AND (count(*) = 2 OR max(step.solePrerequisiteId) =
-            max(CASE WHEN step.finishedAt > flows.card_wait_at THEN step.cardId END))
+          AND max(step.solePrerequisiteId) = max(CASE WHEN step.finishedAt > flows.card_wait_at THEN step.cardId END)
       ) THEN 'Seit dem letzten Startversuch wurde eine Karte übernommen. Prüfe den nächsten Schritt im Workflow.'
       ELSE detail END AS detail, recorded_at, agent_id FROM flows
     WHERE finished_card IS NULL OR category <> 'manual'

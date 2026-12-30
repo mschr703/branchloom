@@ -1,17 +1,19 @@
 import { stepCardAdoption, type WorkflowRunEvidence, type WorkflowRunEvidenceRow, type WorkflowStepCard } from '../shared/workflow-evidence';
 import type { Workflow } from '../shared/types';
 import type { StudioStore } from './store';
+import { runDependencyQuery } from './run-dependency-query';
 
 const MAX_ROWS = 200;
 
 /** Reuse the same revision and receipt checks for the project and the cross-project inbox.
  * Scope the outer query by projectId or workflowId. Never add a row back to the runnable route. */
 export const workflowStepRows = `SELECT w.id AS workflowId, w.project_id AS projectId, p.rowid AS position, p.card_id AS cardId, p.session_id AS sessionId, p.state,
-      CASE WHEN p.state='pending' AND w.state='paused' THEN (
+      CASE WHEN p.state='pending' AND w.state='paused'
+        AND EXISTS (SELECT 1 FROM workflow_start_errors e WHERE e.workflow_id=w.id) THEN (
         SELECT CASE WHEN count(*)=1 AND max(d.created_at)<=(
           SELECT e.failed_at FROM workflow_start_errors e WHERE e.workflow_id=w.id
-        ) THEN min(d.prerequisite_card_id) END
-        FROM card_run_dependencies d WHERE d.child_card_id=p.card_id
+        ) THEN min(d.prerequisite_id) END
+        FROM (WITH targets AS (SELECT p.card_id) ${runDependencyQuery()}) d
       ) END AS solePrerequisiteId,
       CASE WHEN a.item_id IS NOT NULL AND a.column_id=c.column_id
         AND c.completed_at IS a.completed_at AND c.updated_at<=a.finished_at

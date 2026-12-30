@@ -236,6 +236,39 @@ describe('the route of an adopted card', () => {
     expect(shown().startError?.message).toBe(reason);
     // A different dependency and a replacement link must not dismiss the old blocker.
     const db = f.store.db;
+    // The runner also sees links from split cards and the whiteboard. Neither
+    // should be mistaken for a single manual handoff after adopting Middle.
+    const extraParent = (insert: (createdAt: string) => void) => {
+      db.exec('SAVEPOINT extra_parent');
+      try {
+        const createdAt = db.prepare('SELECT created_at FROM card_run_dependencies WHERE child_card_id=?').pluck().get(c) as string;
+        insert(createdAt);
+        expect(cardRunGate(f.store, c).dependencies.map(edge => edge.prerequisiteCardId).sort()).toEqual([a, b].sort());
+        expect(shown().stepCards?.find(row => row.cardId === c)?.solePrerequisiteId).toBeUndefined();
+        expect(detail()).toContain(reason);
+        // Only the split or whiteboard link remains. The later adoption of B
+        // does not satisfy A, whatever the two card titles happen to be.
+        expect(db.prepare('DELETE FROM card_run_dependencies WHERE child_card_id=?').run(c).changes).toBe(1);
+        expect(shown().stepCards?.find(row => row.cardId === c)?.solePrerequisiteId).toBe(a);
+        expect(detail()).toContain(reason);
+      } finally { db.exec('ROLLBACK TO extra_parent; RELEASE extra_parent'); }
+      expect(shown().stepCards?.find(row => row.cardId === c)?.solePrerequisiteId).toBe(b);
+    };
+    extraParent(at => {
+      const parent = f.card('Original');
+      db.prepare(`INSERT INTO card_splits (id, parent_card_id, child_card_id, depends_on_card_id, position, created_at)
+        VALUES ('part-1', ?, ?, NULL, 0, ?), ('part-2', ?, ?, ?, 1, ?)`).run(parent, a, at, parent, c, a, at);
+    });
+    extraParent(at => {
+      const node = db.prepare(`INSERT INTO whiteboard_nodes (id, project_id, title, description, x, y, reference_kind, card_id, created_at, updated_at)
+        VALUES (?, ?, ?, '', ?, 0, 'card', ?, ?, ?)`);
+      node.run('from', f.projectId, 'First', 0, a, at, at);
+      node.run('to', f.projectId, 'Last', 350, c, at, at);
+      db.prepare(`INSERT INTO whiteboard_edges (id, project_id, source_id, target_id, label, end_marker, created_at, updated_at)
+        VALUES ('edge', ?, 'from', 'to', '', 'arrow', ?, ?)`).run(f.projectId, at, at);
+      db.prepare(`INSERT INTO whiteboard_edge_dependencies (edge_id, child_card_id, prerequisite_card_id, created_at)
+        VALUES ('edge', ?, ?, ?)`).run(c, a, at);
+    });
     db.exec('SAVEPOINT changed_link');
     try {
       expect(db.prepare('UPDATE card_run_dependencies SET prerequisite_card_id=? WHERE child_card_id=?').run(a, c).changes).toBe(1);
