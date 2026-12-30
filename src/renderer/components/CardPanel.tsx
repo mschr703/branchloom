@@ -10,6 +10,7 @@ import { failureMessage } from '../failure-message';
 import { agentOfCard, suggestedRunAgent } from '../../shared/card-agent-choice';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { boardCount, boardLabels } from '../board-language';
+import { TypedText, useTypedFields } from '../typed-text';
 import { viewName } from '../project-views';
 import { useVoiceClip } from '../use-voice-clip';
 import { voiceText } from '../voice-language';
@@ -246,6 +247,10 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
     jumpTo('prompt');
   }
   const [editing, setEditing] = useState(false);
+  const [typedFields, countTyped] = useTypedFields();
+  // The title of a team card is typed and saved in a field of its own.
+  const [titleTyped, setTitleTyped] = useState(false);
+  const [titleRound, dropTitle] = useReducer((round: number) => round + 1, 0);
   const [nextRun, setNextRun] = useState<{ cardId: string; open: boolean }>();
   const nextRunOpen = nextRun?.cardId === card.id && nextRun.open;
   const setNextRunOpen = (open: boolean) => setNextRun({ cardId: card.id, open });
@@ -423,7 +428,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   const lookup = useAgentAvailability(!card.archivedAt && !hasRunningSession ? enabledAgents : [],
     JSON.stringify(['local', card.projectId, card.id]));
   const textChanged = title.trim() !== card.title || description !== card.description;
-  const textOpen = !card.archivedAt && (editing || textChanged);
+  const textOpen = !card.archivedAt && (editing || textChanged || titleTyped);
   const unsavedCard = textChanged || priority !== card.priority
     || labels.join('\n') !== card.labels.join('\n');
   // The saved card always goes along. Only what the person adds for this run travels from here.
@@ -495,7 +500,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
     // The code of an earlier card is the next thing the person decides about.
     start: (withoutCode) => { if (withoutCode || !missingCode.length) void startAgent(withoutCode); } });
   // The same for every way out of the card. A pressed start takes its task along, so that is not lost.
-  const unsaved = textChanged || (hasRunningSession && Boolean(message.trim())) || (written && Boolean(ownText) && !asked && !beforeStart.looking);
+  const unsaved = textChanged || titleTyped || typedFields > 0 || (hasRunningSession && Boolean(message.trim())) || (written && Boolean(ownText) && !asked && !beforeStart.looking);
   const note = [teamEditing && t.discardTeam, preview.unsent && pageMarkCopy(language)('leave'), unsentComment && d('discardComment'),
     unsaved && board('discard')].filter(Boolean).join('\n\n');
   const mayDiscard = useCallback((question = '') => {
@@ -591,7 +596,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
     descriptionField.current?.focus({ preventScroll: true });
   }
   function closeText() {
-    setTitle(card.title); setDescription(card.description); setEditing(false);
+    setTitle(card.title); setDescription(card.description); setEditing(false); dropTitle();
     closeButtonRef.current?.focus();
   }
 
@@ -689,7 +694,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
     if (changed && drawerRef.current && lastCard.current.id === card.id) onClose();
   }
 
-  const unsavedTrash = !!pending || unsentComment || preview.unsent || unsavedCard || teamEditing || !!prompt.trim() || !!message.trim();
+  const unsavedTrash = !!pending || unsentComment || preview.unsent || unsavedCard || teamEditing || titleTyped || typedFields > 0 || !!prompt.trim() || !!message.trim();
   const trashChange = trashBoardCard(mutate, snapshot, card, ownerMemberId);
   async function send(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -704,9 +709,9 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   const runHandoff = <RunHandoffPanel key={`run-handoff-${card.id}`} projectId={card.projectId} cardId={card.id} archived={Boolean(card.archivedAt)}
     revision={`${sessions[0]?.id}:${sessions[0]?.state}:${memberRun}`} team={Boolean(snapshot.team)} />;
   const textEditor = <div className="card-text-editor" hidden={!textOpen}>
-        {workspaceId && !card.archivedAt && revision !== null ? <TeamCardTitleControl key={`team-title-${card.id}`}
+        {workspaceId && !card.archivedAt && revision !== null ? <TeamCardTitleControl key={`team-title-${card.id}-${titleRound}`}
           workspaceId={workspaceId} projectId={card.projectId} card={{ id: card.id, title: card.title, revision }}
-          onReload={refreshTeamCard} /> : null}
+          onReload={refreshTeamCard} onEditing={setTitleTyped} /> : null}
         <form className="stacked-form card-content-editor" onSubmit={(event) => void saveCard(event)}><fieldset className="archive-fieldset" disabled={Boolean(card.archivedAt)}>
           {!workspaceId ? <label>{t.title}<input value={title} disabled={workspaceId === undefined} required maxLength={160} onChange={(event) => setTitle(event.target.value)} /></label> : null}
           <label>{t.description}<textarea ref={descriptionField} rows={7} value={description} onChange={(event) => setDescription(event.target.value)} placeholder={t.descriptionHint} /></label>
@@ -829,7 +834,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   // Shared cards have their own way to answer an agent.
   const talkArea = workspaceId === null && !snapshot.team && !card.archivedAt && sessions.some(item => snapshot.agents.some(agent => agent.id === item.agentId && agent.kind === 'claude'))
     && <CardTalk key={`talk-${card.id}`} snapshot={snapshot} card={card} refresh={async () => { await mutate(async () => null); }} onShown={setTalking} />;
-  return <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !closePanel()) event.preventDefault(); }}>
+  return <TypedText.Provider value={countTyped}><div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !closePanel()) event.preventDefault(); }}>
     {preview.pane}
     <aside ref={drawerRef} tabIndex={-1} className="card-drawer" role="dialog" aria-modal={besideChat ? undefined : true} aria-labelledby={`card-dialog-title-${card.id}`} onKeyDown={(event) => {
       if (event.key === 'Escape') { event.stopPropagation(); closePanel(); return; }
@@ -1022,5 +1027,5 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
       </div>
       <CardWidthHandle language={language} />
     </aside>
-  </div>;
+  </div></TypedText.Provider>;
 }

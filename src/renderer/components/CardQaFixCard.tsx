@@ -3,6 +3,7 @@ import type { Card, CardQaReport, Column } from '../../shared/types';
 import type { QaFixCardPreview } from '../../shared/qa-fix-card';
 import { failureText } from '../failure-text';
 import { useTaskToolText } from './task-tool-phrases-language';
+import { useTypedText } from '../typed-text';
 
 /** A report remains the source; opening this editor neither creates a card nor starts an agent. */
 export function CardQaFixCard({ sourceCard, report }: { sourceCard: Card; report: CardQaReport }) {
@@ -16,6 +17,7 @@ export function CardQaFixCard({ sourceCard, report }: { sourceCard: Card; report
   const [error, setError] = useState('');
   const [created, setCreated] = useState<Card | null>(null);
 
+  useTypedText(!!draft && (title !== draft.title || description !== draft.description));
   if (report.status === 'passed') return null;
 
   async function prepare() {

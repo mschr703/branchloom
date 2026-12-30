@@ -4,6 +4,7 @@ import type { Card, Column, ProjectQueue } from '../../shared/types';
 import type { CardSplitDraftItem, CardSplitLinks, CardSplitPreview, CardSplitResult } from '../../shared/card-split';
 import type { Mutate } from './shared';
 import { useCardText } from './card-phrases-language';
+import { useTypedText } from '../typed-text';
 import './card-split.css';
 
 const blank = (): CardSplitDraftItem => ({ title: '', description: '', dependsOnIndex: null });
@@ -35,6 +36,8 @@ export function CardSplitPanel({ card, columns, queue, mutate, onOpenCard, propo
   const safeColumns = columns.filter((column) => !column.autoStart && !(column.name.trim().toLocaleLowerCase('de-DE') === 'to do' && (queue?.state ?? 'off') !== 'off'));
   const initialColumn = safeColumns.find(column => column.name === 'Planning')?.id ?? safeColumns[0]?.id ?? '';
   const input = { cardId: card.id, columnId, items, ...(proposal && { expectedUpdatedAt: proposal.updatedAt }) };
+
+  useTypedText(!proposal && editing && items.some(item => !!item.title.trim() || !!item.description.trim()));
 
   useEffect(() => {
     let active = true;

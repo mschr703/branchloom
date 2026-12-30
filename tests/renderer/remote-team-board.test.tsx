@@ -1071,6 +1071,35 @@ it('keeps a late stop receipt on its original card when the admin opens another 
   } finally { confirm.mockRestore(); resolveA({ run: runA, repeated: false }); await view.cleanup(); }
 });
 
+it('asks before a typed proposal is lost with the card, and no more once it is sent', async () => {
+  const view = setup(false, false, false, 'editor', { canProposePlan: true });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  const propose = vi.fn(async () => ({}));
+  Object.assign(window.studio, { proposeTeamCardPlanning: propose });
+  const type = (selector: string, text: string) => act(async () => {
+    const field = view.host.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, text);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const click = (selector: string) => act(async () => { view.host.querySelector<HTMLElement>(selector)!.click(); });
+  const step = '[aria-label="Vorgeschlagener nächster Schritt"]';
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await click('.task-card');
+    await type(step, 'Set the pillars first');
+    await click('[aria-label="Karte schließen"]');
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(view.host.querySelector<HTMLInputElement>(step)!.value).toBe('Set the pillars first');
+    await type('.team-planning-requests form textarea', 'The bank is firm.');
+    await click('.team-planning-requests form button[type="submit"]');
+    expect(propose).toHaveBeenCalledOnce();
+    expect(view.host.querySelector<HTMLInputElement>(step)!.value).toBe('Set the pillars first');
+    await click('[aria-label="Karte schließen"]');
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(view.host.querySelector('.remote-team-card-detail')).toBeNull();
+  } finally { confirm.mockRestore(); await view.cleanup(); }
+});
+
 it('shows a local terminal report awaiting coordinator confirmation without offering a second start', async () => {
   const view = setup(false);
   const runId = uuid('000000000099');

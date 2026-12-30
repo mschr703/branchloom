@@ -11,6 +11,7 @@ import { managerWatchText } from './manager-watch-language';
 import { PointProof, ProofHead, ProofList, proofMarks } from './PointProof';
 import { pointProofText } from './point-proof-language';
 import { useCardText } from './card-phrases-language';
+import { useTypedText } from '../typed-text';
 import './card-acceptance.css';
 
 /** The saved checks and comments of a card that can prove a point. */
@@ -39,6 +40,7 @@ export function CardAcceptancePanel({ card, agents, count = 0, proofCount, run, 
   const [check, setCheck] = useState<CardWatchCheck | null>(null);
   const [proof, setProof] = useState<CardProof | null>(null);
   const [draft, setDraft] = useState('');
+  useTypedText(!!draft.trim());
   const [open, setOpen] = useState(count > 0 || !!proofCount);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -124,6 +126,7 @@ function CriterionRow({ criterion, check, proof, sources, disabled, archived, on
   const [text, setText] = useState(criterion.text);
   const [sourceKey, setSourceKey] = useState('');
   const [note, setNote] = useState('');
+  useTypedText(text.trim() !== criterion.text || !!note.trim());
   useEffect(() => { setText(criterion.text); }, [criterion.text]);
   const watched = managerWatchText.useText(), point = check?.points.find(item => item.criterionId === criterion.id && item.text === criterion.text);
   // Only what the manager proved gets a tick, and only as long as nobody has worked on the card since.

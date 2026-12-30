@@ -5,6 +5,7 @@ import { TeamMemberRunSummary, teamMemberRunStateLabel } from './TeamMemberRunSu
 import { TeamMemberStopControl } from './TeamMemberStopControl';
 import { useTeamRunText } from './team-run-phrases-language';
 import { failureText } from '../failure-text';
+import { useTypedText } from '../typed-text';
 
 /** Host-side recovery stays visible on the canonical card and requires a deliberate owner decision. */
 export function CardMemberRunSection({ projectId, cardId, onState }: { projectId: string; cardId: string;
@@ -45,9 +46,10 @@ export function CardMemberRunSection({ projectId, cardId, onState }: { projectId
 
   const state = run && run.projectId === projectId && run.cardId === cardId ? `${run.id}:${run.state}` : '';
   useEffect(() => { onState?.(state); }, [onState, state]);
+  const uncertain = run?.state === 'dispatching' || run?.state === 'running';
+  useTypedText(!!state && uncertain && !!reason.trim());
 
   if (!run || run.projectId !== projectId || run.cardId !== cardId) return null;
-  const uncertain = run.state === 'dispatching' || run.state === 'running';
   return <details className="card-detail-group"><summary>{t('Agent auf Mitgliedergerät')} · {t(teamMemberRunStateLabel(run.state))}</summary>
     <div className="card-detail-group-content">
       <TeamMemberRunSummary run={run} collisionAssessment={collisions} />

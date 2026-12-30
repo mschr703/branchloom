@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useVisibleInboxRefresh } from '../inbox-refresh';
 import { useDecisionPart } from './DecisionParts';
 import { ruleSuggestionText } from './rule-suggestion-language';
+import { useTypedText } from '../typed-text';
 import './rule-suggestions.css';
 
 export type DraftChoice = { accept: true; text?: string } | { accept: false };
@@ -22,6 +23,7 @@ export function SuggestionDrafts<T extends { id: string }>({ read, decide, chang
   const [open, setOpen] = useState<T[]>([]);
   const [editing, setEditing] = useState<{ id: string; text: string }>();
   const [busy, setBusy] = useState(false), [kept, setKept] = useState(false), [error, setError] = useState('');
+  useTypedText(!!editing && open.some(item => item.id === editing.id && editing.text !== text(item)));
   const latest = useRef(0), told = useRef<HTMLParagraphElement>(null);
   async function look() {
     const turn = ++latest.current;

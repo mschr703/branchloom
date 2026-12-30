@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AgentPreviewPanel, usePreviewChoice } from '../../src/renderer/components/AgentPreviewPanel';
 import { previewText } from '../../src/renderer/components/agent-preview-language';
+import { TypedText } from '../../src/renderer/typed-text';
 import { mountOfflineDocument } from '../../src/main/agent-preview-document';
 import type { PreviewCommand, PreviewStatus } from '../../src/shared/agent-preview';
 
@@ -71,7 +72,9 @@ it('shows ownership, accepts one proposed step, takes control, and closes the ex
   });
   const image = vi.fn(async () => 'data:image/png;base64,YnJhbmNobG9vbQ==');
   vi.stubGlobal('studio', { agentPreviewCommand: command, agentPreviewImage: image });
-  await act(async () => root.render(<AgentPreviewPanel cardId="c" cardTitle="Demo card" sessionId="s" language="de" initiallyOpen />));
+  let typed = 0;
+  await act(async () => root.render(<TypedText.Provider value={change => { typed += change; }}>
+    <AgentPreviewPanel cardId="c" cardTitle="Demo card" sessionId="s" language="de" initiallyOpen /></TypedText.Provider>));
   expect(image).not.toHaveBeenCalled();
   await click(t.prepare);
   expect(host.textContent).toContain(t.review);
@@ -92,7 +95,9 @@ it('shows ownership, accepts one proposed step, takes control, and closes the ex
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'Continue here');
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  expect(typed).toBe(1);
   await click(t.submit);
+  expect(typed).toBe(0);
   expect(host.textContent).toContain(t.pending);
   expect(host.textContent).not.toContain(t.acknowledged);
   await act(async () => root.render(null));

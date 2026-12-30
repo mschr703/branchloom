@@ -5,6 +5,7 @@ import { PlanFromBoard, type BoardPlan } from './PlanFromBoard';
 import { StarterPackButton } from './StarterPack';
 import { ActiveFilters, FilterBar } from './FilterMenu';
 import { boardLabels, boardCount } from '../board-language';
+import { TypedText, useTypedFields } from '../typed-text';
 import { failureText, isTransportOutage, isUnanswered } from '../failure-text';
 import { teamAccessDenied } from '../../shared/team-access';
 import { JoinAgain } from './JoinAgain';
@@ -297,7 +298,8 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
   /** Another number reads again what this device has sent. */
   const [, setSentRuns] = useState(0);
   const ownText = useOwnResultText(), resultText = useTeamResultText();
-  const hasDraft = teamEditing || titleEditing || planningEditing || supplementEditing;
+  const [typedFields, countTyped] = useTypedFields();
+  const hasDraft = teamEditing || titleEditing || planningEditing || supplementEditing || typedFields > 0;
   const [selectedId, setSelectedId] = useState<string | null>(initialCardId ?? null);
   const [proposalFocusCardId, setProposalFocusCardId] = useState<string | null>(null);
   const [reviewFocus, setReviewFocus] = useState<TeamReviewFocus | null>(null);
@@ -1311,7 +1313,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
     {trash && <TrashChangeDialog team change={trash.change} language={language}
       close={stale => { setTrash(null); if (stale) void reload().catch(() => undefined); }}
       done={() => { setTrash(null); cardChanged(trash.cardId, trashDone(trash.change.intent, language)); }} />}
-    {selected && rights && board ? <dialog ref={detail} className="remote-team-card-backdrop" role="dialog"
+    {selected && rights && board ? <TypedText.Provider value={countTyped}><dialog ref={detail} className="remote-team-card-backdrop" role="dialog"
       aria-modal={besideChat ? undefined : true} aria-label={t('cardTitle', shownText(language, selected.title))}
       onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); closeDetails(); } }}
       onMouseDown={(event) => { if (event.target === event.currentTarget) closeDetails(); }}>
@@ -1622,7 +1624,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
       {(offline || notice || moveFeedback) && <div className="remote-card-notice">{moveFeedback}
         {offline && <p className="inline-note" role="status">{t('draftsOffline')}</p>}
         {notice && !offline && <p className="inline-note" role="status">{notice}</p>}</div>}
-    </aside><CardWidthHandle language={language} /></dialog> : previous && adoptTarget && maker !== null ?
+    </aside><CardWidthHandle language={language} /></dialog></TypedText.Provider> : previous && adoptTarget && maker !== null ?
       <dialog ref={detail} className="remote-team-card-backdrop" aria-modal={besideChat ? undefined : true}
         aria-label={resultText('Ergebnis von {0}', maker)} onCancel={event => { event.preventDefault(); closeDetails(); }}>
         <aside className="remote-team-card-detail">

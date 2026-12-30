@@ -5,6 +5,7 @@ import { useWhiteboardRecipient, WhiteboardRecipient } from './WhiteboardRecipie
 import { criteriaProposalText } from './criteria-proposals-language';
 import { DECISIONS_CHANGED } from './DecisionDrafts';
 import { QuestionChoice } from './QuestionChoice';
+import { useTypedText } from '../typed-text';
 import './criteria-proposals.css';
 
 interface Props {
@@ -72,8 +73,9 @@ export function CriteriaProposals({ projectId, agents, cardIds, askedAbove, onTa
     if (answer.proposals.some(item => item.question)) window.dispatchEvent(new Event(DECISIONS_CHANGED));
   });
 
-  if (!overview) return error ? <p role="alert" className="inline-error">{error}</p> : null;
   const pointsOf = (item: CriteriaProposal) => points[`${item.cardId}:${item.createdAt}`] ?? [];
+  useTypedText(!!overview?.proposals.some(item => pointsOf(item).some((point, index) => point.text !== item.points[index])));
+  if (!overview) return error ? <p role="alert" className="inline-error">{error}</p> : null;
   const ready = overview.proposals.map(item => ({ cardId: item.cardId, points: chosen(pointsOf(item)) })).filter(item => item.points.length);
   // Nobody has to read a question twice, and what is answered already stands on the card.
   const listed = overview.proposals.filter(item => !item.question || (cardIds ? item.question.answer === undefined : !askedAbove?.includes(item.cardId)));
