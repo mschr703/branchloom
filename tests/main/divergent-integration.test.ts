@@ -10,6 +10,7 @@ import { divergentIntegration, divergentIntegrationDiff, finishAttempts, joinDiv
 import { leftIntegrationPath, leftIntegrations, removeLeftIntegration } from '../../src/main/left-integration';
 import { attestIntegrationReview, integrationEvidence, runIntegrationTest, setIntegrationTestScript, stopIntegrationTest } from '../../src/main/integration-evidence';
 import { createCardCriterion } from '../../src/main/card-acceptance';
+import { addStarterRules } from '../../src/main/review-rules';
 import { checkoutHelpers } from './checkout-helpers';
 
 const roots: string[] = [];
@@ -88,6 +89,34 @@ const conflict = { first: ['shared.txt', 'first'] as [string, string], second: [
 const folders = ({ store, project }: World) => readdirSync(join(store.worktreeBase, project.id)).filter(name => name.includes('integration'));
 
 describe('several cards that worked at the same time', () => {
+  it('joins parallel results prepared under the same starter rule', () => {
+    const world = fixture(), { repo, store, project, card, finish } = world;
+    try {
+      addStarterRules(store, { projectId: project.id, rules: ['Keep both route files independent.'] });
+      const first = card('First'), second = card('Second');
+      const { head } = finish(first.id, 'first.txt', 'first');
+      finish(second.id, 'second.txt', 'second');
+      adopt(world, first.id);
+      enqueueIntegration(store, second.id);
+      expect(prepareIntegration(store, second.id).state).toBe('blocked');
+      expect(joinDivergentIntegration(store, second.id)).toMatchObject({ state: 'ready', conflicts: [] });
+      expect(prepareIntegration(store, second.id).state).toBe('ready');
+      expect(git(repo, ['rev-parse', 'HEAD'])).toBe(head);
+      expect(existsSync(join(repo, 'second.txt'))).toBe(false);
+    } finally { store.close(); }
+  }, 240_000);
+
+  it('refuses to join parallel results if a starter rule was added after preparation', () => {
+    const world = diverged(), { repo, store, project, second, a, b } = world;
+    try {
+      addStarterRules(store, { projectId: project.id, rules: ['Use one shared route file.'] });
+      expect(() => joinDivergentIntegration(store, second.id)).toThrow('Card changed since preparation. Prepare again.');
+      expect(folders(world)).toEqual([]);
+      expect(git(repo, ['rev-parse', 'HEAD'])).toBe(a.head);
+      expect(git(b.tree.path, ['rev-parse', 'HEAD'])).toBe(b.head);
+    } finally { store.close(); }
+  }, 240_000);
+
   it('lets a finished card pass one that cannot go on', () => {
     const world = fixture(), { repo, store, card, finish } = world;
     try {
