@@ -6,7 +6,9 @@ In einem gespeicherten lokalen Entwurf mit mehreren Karten zeigt **Karten und Ab
 
 Wartet eine ausgewählte Karte auf frühere Arbeit, zeigt die lokale Kartenauswahl die fehlenden Karten mit Namen. Du kannst offene, noch unbearbeitete Karten gemeinsam auswählen. **Zusätzliche Auswahl aufheben** stellt die vorige Auswahl wieder her. Braucht eine Karte eine Freigabe oder war sie schon in Arbeit, prüfe sie auf dem Board. Der Entwurf erteilt keine Freigaben.
 
-Die Abkürzung **Parallel vorbereiten** erscheint bei einer einzelnen, noch nicht eingerichteten Spalte **Executing**. Sie bleibt verfügbar, wenn du die vorgeschlagenen früheren Karten gemeinsam hinzunimmst. Bei einer anderen manuellen Auswahl entfällt die Abkürzung. Bei einer anderen Spaltenaufteilung kannst du die Schritte selbst auswählen.
+Wenn du eine Aufgabe im Plan selbst übernehmen wolltest, steht ein Hinweis am Ende der Kartenbeschreibung. Solange dieser Absatz unverändert ist, erkennst du die Karte auch im lokalen Entwurf. Mit **Eigene Aufgaben abwählen** kannst du solche Karten aus einer gemischten Auswahl nehmen. Sie bleiben auf dem Board. Abhängige Karten warten weiter auf sie. Du kannst die Auswahl vor dem Speichern wiederherstellen.
+
+Für **Parallel vorbereiten** brauchst du mindestens zwei Karten aus dem übernommenen Plan und eine einzelne, noch nicht eingerichtete Spalte **Executing**. Du kannst einen Teil des Plans auswählen und vorgeschlagene frühere Karten zusammen hinzunehmen. Wenn du andere Karten hinzufügst oder deine Spalten anders aufgebaut sind, wählst du die Schritte selbst aus.
 
 Unter **Workflows → Workflow für vorhandene Karten** oder **Entwurf bearbeiten** wählst du je Schritt eine Board-Spalte und einen Agenten. Bei einem Agentenschritt kannst du zusätzlich **Modell** und, für Codex, Claude Code oder Antigravity CLI, **Denkstufe** setzen. Ein Schritt ohne Agent bleibt manuell; beide Felder sind dafür deaktiviert. Die Auswahl wird mit dem Workflow gespeichert und bleibt nach einem App-Neustart erhalten. Gestartete Workflows und die Route einer aktiven Queue lassen sich weiterhin nicht bearbeiten.
 

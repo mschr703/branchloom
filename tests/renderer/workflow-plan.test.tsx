@@ -126,17 +126,26 @@ function goalSuggestion() {
   ] } };
 }
 
-it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', 'parallel', 'earlier', 'manual', 'ambiguous', 'disabled', 'configured'] as const)(
+it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', 'parallel', 'earlier', 'mine', 'allMine', 'manual', 'ambiguous', 'disabled', 'configured'] as const)(
   'hands only confirmed local cards to the existing workflow form (%s)', async mode => {
     const f = setup();
     const card = f.snapshot.cards[0]!;
-    if (['parallel', 'earlier', 'manual', 'ambiguous', 'disabled', 'configured', 'missing'].includes(mode)) {
+    if (['parallel', 'earlier', 'mine', 'allMine', 'manual', 'ambiguous', 'disabled', 'configured', 'missing'].includes(mode)) {
       f.snapshot.columns = columns.map((col, index) => index === 1 || (mode === 'ambiguous' && index === 2)
         ? { ...col, name: 'Executing', agentId: mode === 'configured' ? 'builder' : null } : col);
       f.snapshot.agents = [{ ...agents[0]!, enabled: mode !== 'disabled' }, { ...agents[0]!, id: 'hidden', enabled: false }];
     }
     if (mode !== 'missing') f.snapshot.cards.push({ ...card, id: 'later', title: 'Preview' });
     f.snapshot.cards.push({ ...card, id: 'else', title: 'Other work' });
+    const personal = mode === 'mine' || mode === 'allMine';
+    if (personal) {
+      // The English UI can reopen cards originally created in German.
+      const phrase = 'Ich erledige und bestätige den Schritt selbst';
+      const marked = 'Check the menu\r\n\r\n' + phrase;
+      card.description = mode === 'mine' ? marked + '\n\nReassigned' : marked;
+      f.snapshot.cards[1]!.description = mode === 'mine' ? 'Suggest a test using ' + phrase : marked;
+      f.snapshot.cards.push({ ...card, id: 'phone', title: 'Phone check', description: marked });
+    }
     if (mode === 'earlier') {
       f.snapshot.cards.push({ ...card, id: 'menu', title: 'Menu' }, { ...card, id: 'prices', title: 'Prices' });
       f.snapshot.cardWaits = {
@@ -146,7 +155,7 @@ it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', '
       };
     }
     const team = mode === 'team' ? { workspaceId: 'w', expectedMemberId: 'm' } : undefined;
-    const receipt = { state: 'complete', planId: 'receipt', cardIds: ['existing', 'later'], appended: mode === 'append' };
+    const receipt = { state: 'complete', planId: 'receipt', cardIds: ['existing', 'later', ...(personal ? ['phone'] : [])], appended: mode === 'append' };
     const transfer = vi.fn().mockResolvedValueOnce(receipt);
     if (mode === 'denied') transfer.mockRejectedValueOnce(Error('Changed scope'));
     else transfer.mockResolvedValueOnce(mode === 'replaced' ? { ...receipt, cardIds: ['existing', 'else'] } : receipt);
@@ -199,6 +208,50 @@ it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', '
     expect(form.querySelectorAll('.step-main :checked')).toHaveLength(0);
     const quick = () => form.querySelector<HTMLSelectElement>('.wf-parallel-setup select');
     const prepare = () => form.querySelector<HTMLButtonElement>('.wf-parallel-setup button');
+    if (personal) {
+      const row = (name: string) => Array.from(form.querySelectorAll<HTMLInputElement>('.option-grid input'))
+        .find(el => el.parentElement!.textContent?.startsWith(name))!;
+      const skip = () => form.querySelector<HTMLButtonElement>('.wf-own-cards button');
+      expect(form.querySelectorAll('.wf-own-task')).toHaveLength(mode === 'mine' ? 1 : 3);
+      expect(row('Phone check').checked).toBe(true);
+      expect(form.querySelector('.wf-own-cards')?.textContent).toContain('every selected card');
+      expect(quick()?.value).toBe('');
+      if (mode === 'allMine') {
+        expect(skip()).toBeNull();
+        expect(create).not.toHaveBeenCalled();
+        return;
+      }
+      skip()!.focus();
+      await act(async () => skip()!.click());
+      expect(document.activeElement).toBe(skip());
+      expect(row('Phone check').checked).toBe(false);
+      expect(row('Other work').checked).toBe(false);
+      expect(form.querySelector('.wf-own-cards')?.textContent).toContain('stay on the board');
+      expect(quick()?.value).toBe('');
+      await act(async () => skip()!.click());
+      expect(row('Phone check').checked).toBe(true);
+      expect(document.activeElement).toBe(skip());
+      await act(async () => row('Phone check').click());
+      expect(quick()?.value).toBe('');
+      await act(async () => row('Other work').click());
+      expect(quick()).toBeNull();
+      await act(async () => row('Other work').click());
+      await act(async () => row('Preview').click());
+      expect(quick()).toBeNull();
+      await act(async () => row('Preview').click());
+      expect(quick()?.value).toBe('');
+      await f.change('.wf-parallel-setup select', 'builder');
+      await act(async () => prepare()!.click());
+      expect(create).not.toHaveBeenCalled();
+      await act(async () => submit.click());
+      expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        cardIds: ['existing', 'later'], taskPlanId: receipt.planId,
+        steps: [expect.objectContaining({ agentId: 'builder', parallel: true, useWorktree: true })],
+      }));
+      expect(starterCards).not.toHaveBeenCalled();
+      expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+      return;
+    }
     if (mode === 'earlier') {
       const earlier = () => form.querySelector<HTMLButtonElement>('.wf-prerequisites button')!;
       const chosen = () => Array.from(form.querySelectorAll('.option-grid input:checked'), el => el.parentElement!.textContent);

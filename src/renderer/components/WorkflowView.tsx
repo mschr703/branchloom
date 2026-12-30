@@ -437,7 +437,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
 
     {showForm && <WorkflowDraftDialog key={'draft-' + snapshot.project.id} snapshot={snapshot} editing={!!editingWorkflowId}
       language={language} name={name} onName={setName} cardIds={cardIds} onCards={setCardIds}
-      fromPlan={!!fromPlan && fromPlan.cardIds.length === cardIds.length && fromPlan.cardIds.every(id => cardIds.includes(id))}
+      planCardIds={fromPlan?.cardIds}
       steps={stepIds.length} needsProof={unprovenStep} reviewProblem={reviewProblem} programs={programs} unavailable={unavailable?.name}
       onPrepareParallel={(id, agentId) => {
         setStepIds([id]);

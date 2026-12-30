@@ -264,4 +264,12 @@ const labels = {
   stop: line('Anfrage stoppen', 'Stop request', 'Arrêter la demande', '停止请求', 'Остановить запрос'),
   asking: line('Teammanager plant …', 'Team manager is planning…', 'Le responsable prépare un plan…', '团队经理正在规划…', 'Менеджер готовит план…'),
 };
+// A hint about the final paragraph the plan editor puts on the card. The card
+// may have been written in another UI language. This never assigns a task.
+const personalNotes = new Set<string>(Object.values(labels.myself));
+export function hasPersonalNote(description: string) {
+  const paragraphs = description?.trimEnd().split(/\r?\n\r?\n/);
+  return !!paragraphs && paragraphs.length > 1 && personalNotes.has(paragraphs.at(-1)!);
+}
+
 export const taskText = (language: LanguagePreference) => (key: keyof typeof labels) => labels[key][language];

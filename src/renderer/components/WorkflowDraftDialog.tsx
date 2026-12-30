@@ -7,6 +7,7 @@ import { failureMessage } from '../failure-message';
 import { AgentAvailability, type useAgentAvailability } from './AgentAvailability';
 import { ProjectGitSetup } from './ProjectGitSetup';
 import { workflowLabels } from './workflow-language';
+import { hasPersonalNote } from './idea-task-language';
 import { workflowPrerequisites } from './workflow-prerequisites';
 import './workflow-draft-dialog.css';
 
@@ -14,7 +15,7 @@ interface Props {
   snapshot: ProjectSnapshot;
   language: LanguagePreference;
   editing: boolean;
-  fromPlan: boolean;
+  planCardIds?: readonly string[];
   name: string;
   onName: (name: string) => void;
   cardIds: string[];
@@ -61,7 +62,7 @@ function ParallelSetup({ snapshot, language, column, onPrepareParallel, programs
 }
 
 /** All entries edit an unsent draft. Starting it remains a separate action on the saved workflow. */
-export function WorkflowDraftDialog({ snapshot, language, editing, fromPlan, name, onName, cardIds,
+export function WorkflowDraftDialog({ snapshot, language, editing, planCardIds, name, onName, cardIds,
   onCards, steps, needsProof, reviewProblem, withCopies, onPrepareParallel, programs, unavailable, onSave, onClose, children }: Props) {
   const t = workflowLabels(language);
   const title = useId(), help = useId();
@@ -75,6 +76,14 @@ export function WorkflowDraftDialog({ snapshot, language, editing, fromPlan, nam
   const cards = snapshot.cards.filter(card => !card.archivedAt || editing && cardIds.includes(card.id));
   const cardSet = new Set(cards.map(card => card.id));
   const implementations = snapshot.columns.filter(column => column.projectId === snapshot.project.id && column.name.trim().toLowerCase() === 'executing');
+  const fromPlan = !!planCardIds?.length && cardIds.length > 0 && cardIds.every(id => planCardIds.includes(id));
+  const own = useMemo(() => new Set(snapshot.team ? [] : snapshot.cards
+    .filter(card => !card.archivedAt && card.projectId === snapshot.project.id && hasPersonalNote(card.description))
+    .map(card => card.id)), [snapshot]);
+  const ownCount = cardIds.filter(id => own.has(id)).length;
+  const [excluded, setExcluded] = useState<{ before: string[]; ids: string[] }>();
+  const kept = excluded && excluded.ids.length === cardIds.length && excluded.ids.every((id, i) => cardIds[i] === id)
+    && excluded.before.every(id => cardIds.includes(id) || own.has(id)) ? excluded : undefined;
   const [expansion, setExpansion] = useState<{ before: string[]; ids: string[]; fromPlan: boolean }>();
   const expanded = expansion && expansion.ids.length === cardIds.length && expansion.ids.every((id, i) => cardIds[i] === id)
     ? expansion : undefined;
@@ -88,6 +97,15 @@ export function WorkflowDraftDialog({ snapshot, language, editing, fromPlan, nam
   const additional = earlier.filter(item => item.action === 'select');
   function select(ids: string[]) {
     setExpansion(undefined);
+    setExcluded(undefined);
+    onCards(ids);
+  }
+  function toggleOwn() {
+    if (busy) return;
+    if (kept) { setExcluded(undefined); onCards(kept.before); return; }
+    const ids = cardIds.filter(id => !own.has(id));
+    if (!ids.length || ids.length === cardIds.length) return;
+    setExcluded({ before: cardIds, ids });
     onCards(ids);
   }
   function toggleEarlier() {
@@ -95,6 +113,7 @@ export function WorkflowDraftDialog({ snapshot, language, editing, fromPlan, nam
     if (expanded) { select(expanded.before); return; }
     if (!additional.length) return;
     const ids = [...additional.map(item => item.id), ...cardIds];
+    setExcluded(undefined);
     setExpansion({ before: cardIds, ids, fromPlan });
     onCards(ids);
   }
@@ -144,7 +163,7 @@ export function WorkflowDraftDialog({ snapshot, language, editing, fromPlan, nam
         <label>{t('name')}<input required maxLength={100} value={name} onChange={event => onName(event.target.value)} placeholder={t('nameHint')} /></label>
         <section className="form-section">
           <h3>{t('cards')} · {cardIds.length}</h3>
-          {fromPlan && !missing.length && !earlier.length && <p>{t('cardPlan')}</p>}
+          {fromPlan && planCardIds?.length === cardIds.length && !missing.length && !earlier.length && !ownCount && <p>{t('cardPlan')}</p>}
           {!missing.length && (earlier.length > 0 || expanded) && <div className="wf-prerequisites">
             <div role="status">
               {expanded && <strong>{t('includedEarlier', expanded.ids.length - expanded.before.length)}</strong>}
@@ -165,7 +184,14 @@ export function WorkflowDraftDialog({ snapshot, language, editing, fromPlan, nam
           </p>}
           <div className="option-grid" data-long={cards.length > 6 || undefined}>{cards.length ? cards.map(card => <label className="check-option" key={card.id}>
             <input type="checkbox" checked={cardIds.includes(card.id)} onChange={() => select(cardIds.includes(card.id) ? cardIds.filter(id => id !== card.id) : [...cardIds, card.id])} />
-            <span>{card.title}</span></label>) : <span className="field-help">{t('firstCard')}</span>}</div>
+            <span><bdi>{card.title}</bdi>{own.has(card.id) && <small className="wf-own-task">{t('ownTask')}</small>}</span>
+          </label>) : <span className="field-help">{t('firstCard')}</span>}</div>
+          {!missing.length && (!!ownCount || kept) && <div className="wf-own-cards">
+            <p role="status">{t(kept ? 'ownTasksKept' : 'ownTasksSelected')}</p>
+            {(kept || ownCount < cardIds.length) && <button className="secondary-button" type="button" onClick={toggleOwn}>
+              {kept ? t('ownTasksUndo') : t('ownTasksExclude', ownCount)}
+            </button>}
+          </div>}
         </section>
         <section className="form-section">
           <h3>{t('steps')} · {steps}</h3>
