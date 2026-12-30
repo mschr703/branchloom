@@ -268,8 +268,10 @@ describe('activity data', () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.parse(t1));
     try {
-      const show = (section: 'activity' | 'usage') => act(async () => root.render(<ActivityView section={section} onSection={next => void show(next)}
-        snapshot={source} onOpenCard={vi.fn()} onOpenWorkflow={vi.fn()} />));
+      // A section change triggered by a click already runs inside that click's act().
+      const renderSection = (section: 'activity' | 'usage') => root.render(<ActivityView section={section} onSection={renderSection}
+        snapshot={source} onOpenCard={vi.fn()} onOpenWorkflow={vi.fn()} />);
+      const show = (section: 'activity' | 'usage') => act(async () => renderSection(section));
       const openAgent = async () => {
         await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.usage-tabs button')].find(button => button.textContent === 'Agent')!.click());
         await click('.usage-group-open');
@@ -297,6 +299,145 @@ describe('activity data', () => {
       vi.unstubAllGlobals();
       host.remove();
     }
+  });
+
+  describe('workflow run overview', () => {
+    const launch = { mode: 'one-shot', agentKind: 'codex' };
+    const recent = { at: '2026-01-01T10:02:15.000Z', kind: 'file-change', fileCount: 2, result: 'completed' };
+    const evidence = { projectId: 'p', cardId: 'c1', sessionId: 'running', launch, recentEvents: [recent] };
+    const final = { ...snapshot.sessions[1]!, state: 'exited' as const, endedAt: '2026-01-01T10:03:00.000Z', exitCode: 0 };
+    async function checkOverview(
+      read: (input: { projectId: string; sessionId: string }) => Promise<unknown>,
+      run: (view: {
+        dialog: () => HTMLElement;
+        click: (label: string) => Promise<void>;
+        open: (id?: string, data?: ProjectSnapshot, workflow?: boolean) => Promise<void>;
+        updates: (sessionId: string, type?: 'evidence' | 'output') => void;
+        calls: () => number;
+      }) => Promise<void>,
+    ) {
+      const mount = document.createElement('div'); document.body.append(mount);
+      const root = createRoot(mount);
+      const dialog = () => mount.querySelector<HTMLElement>('.activity-transcript-dialog')!;
+      const sessionRunEvidence = vi.fn(read), sessionRawLog = vi.fn();
+      const listeners = new Set<(e: { sessionId: string; cardId: string; type: string }) => void>();
+      vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+      vi.stubGlobal('studio', { sessionRunEvidence, sessionRawLog,
+        onSessionEvent: (fn: Parameters<typeof listeners.add>[0]) => { listeners.add(fn); return () => listeners.delete(fn); } });
+      let token = 0;
+      try {
+        await run({ dialog, calls: () => sessionRunEvidence.mock.calls.length,
+          open: (id = 'running', data = snapshot, workflow = true) => act(async () => {
+            root.render(<ActivityView snapshot={data} openSession={{ id, token: ++token, fromWorkflowId: workflow ? 'w' : undefined }}
+              onOpenCard={vi.fn()} onOpenWorkflow={vi.fn()} />);
+          }),
+          click: label => act(async () => {
+            [...dialog().querySelectorAll('button')].find(el => el.textContent === label)!.click();
+          }),
+          updates: (sessionId, type = 'evidence') => listeners.forEach(fn => fn({ sessionId, type, cardId: 'c1' })),
+        });
+        expect(sessionRawLog).not.toHaveBeenCalled();
+      } finally {
+        await act(async () => { root.unmount(); });
+        mount.remove();
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+        expect(listeners.size).toBe(0);
+      }
+    }
+
+    it('opens the short view from the workflow and leaves the full output one click away', async () => {
+      await checkOverview(async input => {
+        expect(input).toEqual({ projectId: 'p', sessionId: 'running', overviewCardId: 'c1' });
+        return { ...evidence, finalMessage: 'still in progress', progressMessage: 'Ich prüfe die Breite.' };
+      }, async ({ open, dialog, click }) => {
+        await open('running', { ...snapshot, cards: [{ ...snapshot.cards[0]!, description: 'Die Tabelle soll auch am Handy passen.' }] });
+        expect(dialog().querySelector('button[aria-pressed=true]')?.textContent).toBe('Überblick');
+        expect(dialog().textContent).toContain('Die Tabelle soll auch am Handy passen.');
+        expect(dialog().textContent).toContain('Ich prüfe die Breite.');
+        expect(dialog().textContent).toContain('Dateiänderung gemeldet');
+        expect(dialog().textContent).not.toMatch(/private output|still in progress|Als Text speichern/);
+        await click('Lesbare Ausgabe');
+        expect(dialog().textContent).toContain('private output');
+        await click('Überblick');
+        expect(dialog().textContent).not.toContain('private output');
+      });
+    });
+
+    it('shows only the saved closing reply for the right completed run and never a claim from a failed run', async () => {
+      const finalMessage = JSON.stringify({ summary: 'Die Tabelle passt.', tests: ['Breite geprüft'], other: 'hidden envelope' });
+      await checkOverview(async input => ({ ...evidence, sessionId: input.sessionId, finalMessage }), async ({ open, dialog }) => {
+        await open('running', { ...snapshot, sessions: [final] });
+        expect(dialog().textContent).toContain('Agentenbericht');
+        expect(dialog().textContent).toContain('Die Tabelle passt.');
+        expect(dialog().textContent).toContain('Breite geprüft');
+        expect(dialog().textContent).not.toMatch(/hidden envelope|private output|summary/);
+        await open('failed');
+        expect(dialog().textContent).not.toContain('Die Tabelle passt.');
+        expect(dialog().textContent).toContain('Fehlgeschlagen');
+      });
+    });
+
+    it('retains the ordinary transcript for activity and shared work, without loading overview data', async () => {
+      await checkOverview(async () => evidence, async ({ open, dialog, calls }) => {
+        await open('running', snapshot, false);
+        expect(dialog().textContent).toContain('private output');
+        await open('running', { ...snapshot, team: { id: 'team' } as unknown as ProjectSnapshot['team'] });
+        expect(dialog().textContent).not.toContain('Überblick');
+        expect(calls()).toBe(0);
+      });
+    });
+
+    it.each(['projectId', 'cardId', 'sessionId', 'unavailable'])('ignores a missing or mismatched receipt (%s)', async field => {
+      await checkOverview(async () => {
+        if (field === 'unavailable') throw new Error('do not show');
+        return { ...evidence, finalMessage: 'other result', [field]: 'other' };
+      }, async ({ open, dialog, click }) => {
+        await open('running', { ...snapshot, sessions: [final] });
+        expect(dialog().textContent).not.toMatch(/other result|Dateiänderung gemeldet|do not show/);
+        expect(dialog().textContent).toContain('Kein Bericht');
+        await click('Lesbare Ausgabe');
+        expect(dialog().textContent).toContain('private output');
+      });
+    });
+
+    it('drops a late reply when the user has switched to the next task', async () => {
+      let release!: (v: unknown) => void;
+      const slow = new Promise(resolve => { release = resolve; });
+      await checkOverview(async input => input.sessionId === 'running' ? slow : null, async ({ open, dialog, calls }) => {
+        await open('running', { ...snapshot, sessions: [final] });
+        await open('failed');
+        await act(async () => { release({ ...evidence, finalMessage: 'wrong task' }); });
+        expect(calls()).toBe(2);
+        expect(dialog().textContent).not.toMatch(/wrong task|Dateiänderung gemeldet/);
+      });
+    });
+
+    it('refreshes for the selected run, avoids a request per log line and stops on a view change', async () => {
+      vi.useFakeTimers();
+      let changed = false;
+      await checkOverview(async () => changed ? evidence : { ...evidence, recentEvents: [] },
+        async ({ open, dialog, click, calls, updates }) => {
+          await open();
+          expect(calls()).toBe(1);
+          changed = true;
+          await act(async () => {
+            updates('other');
+            for (let i = 0; i < 40; i++) updates('running', 'output');
+            await vi.advanceTimersByTimeAsync(500);
+          });
+          expect(calls()).toBe(1);
+          await act(async () => {
+            for (let i = 0; i < 10; i++) updates('running');
+            await vi.advanceTimersByTimeAsync(1200);
+          });
+          expect(calls()).toBe(2);
+          expect(dialog().textContent).toContain('Dateiänderung gemeldet');
+          await click('Lesbare Ausgabe');
+          await act(async () => { updates('running'); await vi.advanceTimersByTimeAsync(12000); });
+          expect(calls()).toBe(2);
+        });
+    });
   });
 
   it('fetches raw events only on request and never shows or exports a prior session after switching', async () => {

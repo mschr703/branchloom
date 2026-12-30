@@ -13,6 +13,7 @@ import { readableSessionOutput, serializeSessionTranscript, sessionTranscriptFil
 import { usageStart, type UsagePeriod } from '../usage-data';
 import { UsagePanel, type OpenTeamRun } from './UsagePanel';
 import { SessionTerminal } from './LazySessionTerminal';
+import { ActivityRunOverview } from './ActivityRunOverview';
 import '../activity.css';
 
 interface Props { snapshot: ProjectSnapshot;
@@ -153,7 +154,7 @@ export function ActivityView({ snapshot, section = 'activity', onSection, openSe
   const [externalSession, setExternalSession] = useState<Session | null>(null);
   const [sessionLoading, setSessionLoading] = useState(false);
   const [sessionError, setSessionError] = useState('');
-  const [transcriptMode, setTranscriptMode] = useState<'readable' | 'raw'>('readable');
+  const [preferredMode, setTranscriptMode] = useState<'auto' | 'overview' | 'readable' | 'raw'>('auto');
   const [rawLog, setRawLog] = useState<SessionRawLog | null>(null);
   const [rawLoading, setRawLoading] = useState(false);
   const [rawError, setRawError] = useState('');
@@ -171,7 +172,9 @@ export function ActivityView({ snapshot, section = 'activity', onSection, openSe
   const selectedInSnapshot = Boolean(selectedSessionId && snapshot.sessions.some((item) => item.id === selectedSessionId));
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(timer); }, []);
   useEffect(() => { setAgentFilter(null); setSelectedSessionId(null); setExternalSession(null); setTerminalSnapshot(null); transcriptOpener.current = null; }, [snapshot.project.id]);
-  useEffect(() => { setTranscriptMode('readable'); setRawRequestTarget(null); setRawLog(null); setRawLoading(false); setRawError(''); }, [snapshot.project.id, selectedSessionId]);
+  useEffect(() => {
+    setTranscriptMode('auto'); setRawRequestTarget(null); setRawLog(null); setRawLoading(false); setRawError('');
+  }, [snapshot.project.id, selectedSessionId, openSession?.token]);
   useEffect(() => {
     if (openSession) {
       // Deep links can arrive after their original view has unmounted. Return
@@ -256,6 +259,10 @@ export function ActivityView({ snapshot, section = 'activity', onSection, openSe
   const terminalCopyReady = Boolean(selectedSession && terminalSnapshot?.sessionId === selectedSession.id && terminalSnapshot.text.trim());
   const selectedAgent = selectedSession && snapshot.agents.find((agent) => agent.id === selectedSession.agentId);
   const rawEligible = Boolean(selectedSession && !terminalScreen && selectedAgent?.kind === 'codex');
+  const overviewAvailable = rawEligible && !snapshot.team && !workspaceId && selectedSession?.projectId === snapshot.project.id &&
+    typeof window.studio?.sessionRunEvidence === 'function';
+  const transcriptMode = preferredMode === 'auto' ? (sourceWorkflow && overviewAvailable ? 'overview' : 'readable')
+    : (preferredMode === 'overview' && !overviewAvailable || preferredMode === 'raw' && !rawEligible) ? 'readable' : preferredMode;
   const selectedRawTarget = selectedSession ? `${snapshot.project.id}:${selectedSession.cardId}:${selectedSession.id}` : null;
   const visibleRawLog = rawLog?.projectId === snapshot.project.id && rawLog?.cardId === selectedSession?.cardId && rawLog?.sessionId === selectedSession?.id ? rawLog : null;
   useEffect(() => {
@@ -390,10 +397,14 @@ export function ActivityView({ snapshot, section = 'activity', onSection, openSe
           {selectedSession.exitCode !== null ? <span>{t.exitCode} {selectedSession.exitCode}</span> : null}
         </div> : null}
         {selectedSession && rawEligible ? <div className="activity-transcript-switch" role="group" aria-label={t.outputView}>
+          {overviewAvailable && <button type="button" aria-pressed={transcriptMode === 'overview'} onClick={() => setTranscriptMode('overview')}>{t.overview}</button>}
           <button type="button" aria-pressed={transcriptMode === 'readable'} onClick={() => setTranscriptMode('readable')}>{t.readable}</button>
           <button type="button" aria-pressed={transcriptMode === 'raw'} onClick={() => { setRawRequestTarget(selectedRawTarget); setTranscriptMode('raw'); }}>{t.raw}</button>
         </div> : null}
-        {transcriptMode === 'raw' && selectedSession && rawEligible ? <><p className="activity-raw-notice">{t.rawHint} {visibleRawLog?.truncatedCharacters ? `${activityFormats[language].numbers.format(visibleRawLog.truncatedCharacters)} ${t.truncated}` : ''}</p><pre className="activity-transcript-output" role="log">{rawLoading ? t.rawLoading : rawError || visibleRawLog?.text || t.noRaw}</pre></> : terminalScreen && selectedSession ? <div className="activity-terminal-output"><p>{t.terminalHint}</p>
+        {transcriptMode === 'overview' && selectedSession && overviewAvailable ?
+          <ActivityRunOverview key={selectedRawTarget} session={selectedSession}
+            task={snapshot.cards.find(card => card.id === selectedSession.cardId && card.projectId === snapshot.project.id)?.description} />
+          : transcriptMode === 'raw' && selectedSession && rawEligible ? <><p className="activity-raw-notice">{t.rawHint} {visibleRawLog?.truncatedCharacters ? `${activityFormats[language].numbers.format(visibleRawLog.truncatedCharacters)} ${t.truncated}` : ''}</p><pre className="activity-transcript-output" role="log">{rawLoading ? t.rawLoading : rawError || visibleRawLog?.text || t.noRaw}</pre></> : terminalScreen && selectedSession ? <div className="activity-terminal-output"><p>{t.terminalHint}</p>
           <Suspense fallback={<p role="status">{t.terminalLoading}</p>}>
             <SessionTerminal key={selectedSession.id} session={selectedSession} allowInput={false} autoFocus={false} ariaLabel={t.terminal} onRenderedText={(text) => setTerminalSnapshot((old) => old?.sessionId === selectedSession.id && old.text === text ? old : { sessionId: selectedSession.id, text })} />
           </Suspense>

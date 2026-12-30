@@ -2294,7 +2294,8 @@ function installIpc(): void {
   bind('runHandoffs', (input: Parameters<StudioAPI['runHandoffs']>[0]) => runHandoffs(db, input));
   bind('editRunHandoff', (input: Parameters<StudioAPI['editRunHandoff']>[0]) => editRunHandoff(db, input));
   bind('deleteRunHandoff', (input: Parameters<StudioAPI['deleteRunHandoff']>[0]) => deleteRunHandoff(db, input));
-  bind('sessionRunEvidence', (input: Parameters<StudioAPI['sessionRunEvidence']>[0]) => localRunEvidence(db, input));
+  bind('sessionRunEvidence', (input: Parameters<StudioAPI['sessionRunEvidence']>[0]) =>
+    localRunEvidence(db, input, id => runner?.currentCodexMessage(id) ?? null));
   bind('linkSessionQa', (input: Parameters<StudioAPI['linkSessionQa']>[0]) => linkSessionQa(db, input));
   bind('unlinkSessionQa', (input: Parameters<StudioAPI['unlinkSessionQa']>[0]) => unlinkSessionQa(db, input));
   bind('previewAgentHandoff', (input: Parameters<StudioAPI['previewAgentHandoff']>[0]) => previewAgentHandoff(db, input));

@@ -949,7 +949,7 @@ export interface StudioAPI {
   runHandoffs(input: { projectId: string; cardId: string }): Promise<RunHandoff[]>;
   editRunHandoff(input: EditRunHandoff): Promise<RunHandoff[]>;
   deleteRunHandoff(input: { projectId: string; sessionId: string }): Promise<RunHandoff[]>;
-  sessionRunEvidence(input: { projectId: string; sessionId: string }): Promise<SessionRunEvidence>;
+  sessionRunEvidence(input: { projectId: string; sessionId: string; overviewCardId?: string }): Promise<SessionRunEvidence>;
   linkSessionQa(input: { projectId: string; sessionId: string; reportId: string }): Promise<SessionRunEvidence>;
   unlinkSessionQa(input: { projectId: string; sessionId: string; reportId: string }): Promise<SessionRunEvidence>;
   previewAgentHandoff(input: { projectId: string; cardId: string; sourceSessionId: string; targetAgentId: string; useWorktree: boolean }): Promise<AgentHandoffPreview>;

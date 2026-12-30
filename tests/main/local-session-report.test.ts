@@ -115,6 +115,43 @@ it('bounds long text without breaking Unicode or persisting an incomplete JSON d
   expect(localRunEvidence(store, input(finished.id)).finalMessage).toBe(prefix + '…');
 });
 
+it('shows only a requested live update for the matching local card without saving it as an answer', () => {
+  const { store, input, start, projectId } = fixture();
+  const run = start();
+  const scope = { ...input(run.id), overviewCardId: run.cardId };
+  const draft = 'Checking the smaller layout.';
+  const send = (id: string) => { expect(id).toBe(run.id); return draft; };
+  const once = localRunEvidence(store, scope, send);
+  expect(once.progressMessage).toBe(draft);
+  expect(once).not.toHaveProperty('finalMessage');
+  expect(localRunEvidence(store, scope)).not.toHaveProperty('progressMessage');
+  expect(sessionRunEvidence(store, scope)).not.toHaveProperty('progressMessage');
+  const deny = () => { throw new Error('must not inspect this stream'); };
+  expect(localRunEvidence(store, input(run.id), deny)).not.toHaveProperty('progressMessage');
+  expect(localRunEvidence(store, { ...scope, overviewCardId: 'other' }, deny)).not.toHaveProperty('progressMessage');
+  expect(() => localRunEvidence(store, { ...scope, projectId: projectId + 'x' }, send)).toThrow();
+  for (const hidden of ['{"type":"item.completed","text":"hidden"}', '<analysis>hidden</analysis>', 'x'.repeat(8001)]) {
+    expect(localRunEvidence(store, scope, () => hidden)).not.toHaveProperty('progressMessage');
+  }
+  store.finishSession(run.id, 'exited', 0);
+  expect(localRunEvidence(store, scope, deny)).not.toHaveProperty('progressMessage');
+  expect(localRunEvidence(store, scope, deny)).not.toHaveProperty('finalMessage');
+  const interactive = start('interactive');
+  expect(localRunEvidence(store, { ...input(interactive.id), overviewCardId: interactive.cardId }, deny))
+    .not.toHaveProperty('progressMessage');
+});
+
+it('does not request a private progress message for a project shared with a team', () => {
+  const { store, input, start, projectId } = fixture();
+  const run = start();
+  const at = new Date().toISOString();
+  store.db.prepare("INSERT INTO team_workspaces (id, name, created_at) VALUES ('w', 'Team', ?)").run(at);
+  store.db.prepare("INSERT INTO team_projects (project_id, workspace_id, added_at) VALUES (?, 'w', ?)").run(projectId, at);
+  expect(localRunEvidence(store, { ...input(run.id), overviewCardId: run.cardId }, () => {
+    throw new Error('shared project');
+  })).not.toHaveProperty('progressMessage');
+});
+
 it('exposes only the four latest observed event metadata rows for the selected session', () => {
   const { store, start, input } = fixture();
   const session = start();

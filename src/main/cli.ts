@@ -1101,6 +1101,14 @@ export class SessionRunner {
     return stream ? { at: stream.at, command: stream.decoder.openCommand() } : null;
   }
 
+  /** Only a completed agent message in this live stream. Never read a terminal buffer for the overview. */
+  currentCodexMessage(sessionId: string): string | null {
+    if (this.disposed || !this.processes.has(sessionId) || this.stopAwaitingExit.has(sessionId)) return null;
+    const decoder = this.streams.get(sessionId)?.decoder;
+    if (!(decoder instanceof CodexJsonlOutput) || runSourceLost(this.store.db, sessionId, false)) return null;
+    return decoder.finalMessage();
+  }
+
   /** Text that a person typed into the terminal and has not sent yet. */
   hasUnsentInput(sessionId: string): boolean { return this.unsentInput.has(sessionId); }
 

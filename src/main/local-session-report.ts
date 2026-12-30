@@ -68,7 +68,8 @@ export function recordFinalReport(store: StudioStore, session: Session, message:
 
 // Only the project-scoped local renderer gets the report. Reviews, exports and
 // team traffic continue using the regular, metadata-only evidence projection.
-export function localRunEvidence(store: StudioStore, input: { projectId: string; sessionId: string }): SessionRunEvidence {
+export function localRunEvidence(store: StudioStore, input: { projectId: string; sessionId: string; overviewCardId?: string },
+  currentMessage?: (sessionId: string) => string | null): SessionRunEvidence {
   const evidence = sessionRunEvidence(store, input);
   const saved = store.db.prepare(`SELECT message FROM session_local_reports WHERE session_id IN
     (SELECT s.id ${completedLaunch})`).get(evidence.sessionId, evidence.projectId, evidence.cardId) as { message: string } | undefined;
@@ -76,5 +77,17 @@ export function localRunEvidence(store: StudioStore, input: { projectId: string;
   const activity = store.db.prepare(`SELECT kind, observed_at AS at, result, file_count AS fileCount
     FROM codex_observed_events WHERE session_id = ? ORDER BY id DESC LIMIT 4`)
     .all(evidence.sessionId) as NonNullable<SessionRunEvidence['recentEvents']>;
-  return { ...evidence, ...(finalMessage ? { finalMessage } : {}), ...(activity.length ? { recentEvents: activity } : {}) };
+  // Opt in for one local card only. Do not retain the progress message as a
+  // report, or add it to the ordinary evidence used in reviews and exports.
+  let progressMessage: string | undefined;
+  if (currentMessage && input.overviewCardId === evidence.cardId && evidence.launch?.mode === 'one-shot'
+    && evidence.launch.agentKind === 'codex' && store.db.prepare(`SELECT 1 FROM sessions s
+      WHERE s.id = ? AND s.project_id = ? AND s.card_id = ? AND s.state = 'running' AND s.codex_ephemeral = 1
+        AND NOT EXISTS (SELECT 1 FROM team_projects t WHERE t.project_id = s.project_id)`)
+      .get(evidence.sessionId, evidence.projectId, evidence.cardId)) {
+    const message = currentMessage(evidence.sessionId);
+    if (message && message.length <= limit) progressMessage = safeReportText(message);
+  }
+  return { ...evidence, ...(finalMessage ? { finalMessage } : {}), ...(activity.length ? { recentEvents: activity } : {}),
+    ...(progressMessage ? { progressMessage } : {}) };
 }
