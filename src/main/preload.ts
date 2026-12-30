@@ -1133,6 +1133,11 @@ const studio: StudioAPI = {
   },
   setSearchShortcuts: (combos) => invoke('setSearchShortcuts', combos),
   askQuestion: (question) => ipcRenderer.sendSync('studio:question', question),
+  onUnsavedAsked: (callback) => {
+    const listener = (): void => ipcRenderer.send('studio:unsaved-answer', callback());
+    ipcRenderer.on('studio:unsaved-asked', listener);
+    return () => ipcRenderer.removeListener('studio:unsaved-asked', listener);
+  },
   onCloseAsked: (callback) => { ipcRenderer.on('studio:close-asked', (_event, agents: number) => ipcRenderer.send('studio:close-answer', callback(agents))); },
   onBrowserSearchShortcut: (callback) => {
     const listener = (): void => callback();

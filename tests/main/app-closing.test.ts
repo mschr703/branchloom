@@ -7,7 +7,7 @@ vi.mock('electron', async () => {
   electron.ipc = new Emitter();
   return { app: { getLocale: () => 'de-DE' }, ipcMain: electron.ipc, dialog: { showMessageBox: (...args: any[]) => electron.native(...args) } };
 });
-import { AppClosing, askToClose } from '../../src/main/app-closing';
+import { AppClosing, askToClose, hasUnsaved } from '../../src/main/app-closing';
 
 const later = () => new Promise(resolve => setImmediate(resolve));
 
@@ -55,10 +55,10 @@ it('closes even if ending the agents fails, and never asks before an update that
 const frame = {};
 const page = Object.assign(new EventEmitter(), { mainFrame: frame, send: vi.fn() });
 const window: any = { webContents: page, isDestroyed: () => false };
-const reply = (answer: unknown, from: object = { sender: page, senderFrame: frame }) => electron.ipc.emit('studio:close-answer', from, answer);
+const reply = (answer: unknown, from: object = { sender: page, senderFrame: frame }, to = 'studio:close-answer') => electron.ipc.emit(to, from, answer);
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); page.send.mockClear(); electron.native = vi.fn(async () => ({ response: 1 })); });
-afterEach(() => { expect(electron.ipc.listenerCount('studio:close-answer')).toBe(0); vi.useRealTimers(); });
+afterEach(() => { for (const name of ['close', 'unsaved']) expect(electron.ipc.listenerCount(`studio:${name}-answer`)).toBe(0); vi.useRealTimers(); });
 
 it.each([true, false])('lets the page ask and takes its answer %s', async answer => {
   const asked = askToClose(window, 3, () => false);
@@ -91,6 +91,20 @@ it('lets the system ask when the page hangs or could not ask, with the safe answ
   reply(null);
   expect(await failed).toBe(true);
   expect(electron.native).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])('asks the page before an update whether something is not saved, and believes only the page itself: %s', async answer => {
+  const asked = hasUnsaved(window, () => false), to = 'studio:unsaved-answer';
+  expect(page.send).toHaveBeenCalledExactlyOnceWith('studio:unsaved-asked');
+  reply(!answer, { sender: {}, senderFrame: frame }, to); reply(!answer, { sender: page, senderFrame: {} }, to);
+  reply(answer, undefined, to);
+  expect(await asked).toBe(answer);
+});
+
+it.each([false, true])('does not let a page that hangs keep an update away, but one that waits for an answer: %s', async open => {
+  const asked = hasUnsaved(window, () => open);
+  await vi.advanceTimersByTimeAsync(3_000);
+  expect(await asked).toBe(open);
 });
 
 it('does not put a second question behind one that is still open', async () => {

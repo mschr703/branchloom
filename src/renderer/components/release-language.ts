@@ -58,7 +58,8 @@ const de = {
   checkFailed: 'Die Updateprüfung ist fehlgeschlagen. Später erneut prüfen.',
   installFailed: 'Die Installation konnte nicht gestartet werden. Versuche es erneut.',
   downloadFailed: 'Der Download ist fehlgeschlagen. Du kannst es erneut versuchen.',
-  closeWork: 'Schließe laufende Agenten, Terminals und Workflows. Danach kannst du das Update installieren.',
+  closeWork: 'Es laufen noch Agenten, Terminals oder Workflows. Sobald sie fertig oder beendet sind, kannst du das Update installieren.',
+  unsaved: 'Im Fenster ist vielleicht noch etwas nicht gespeichert. Sichere es, bevor du das Update installierst.',
 };
 
 export const releaseCopy = {
@@ -121,7 +122,8 @@ export const releaseCopy = {
     checkFailed: 'The update check failed. Check again later.',
     installFailed: 'Installation could not start. Try again.',
     downloadFailed: 'Download failed. You can try again.',
-    closeWork: 'Close active agents, terminals and workflows before installing the update.',
+    closeWork: 'Agents, terminals or workflows are still running. Once they have finished or been closed, you can install the update.',
+    unsaved: 'Something in the window may not be saved yet. Save it before you install the update.',
   },
   fr: {
     appVersion: 'Version de l’application',
@@ -181,7 +183,8 @@ export const releaseCopy = {
     checkFailed: 'La vérification des mises à jour a échoué. Réessayez plus tard.',
     installFailed: 'Impossible de lancer l’installation. Réessayez.',
     downloadFailed: 'Le téléchargement a échoué. Vous pouvez réessayer.',
-    closeWork: 'Fermez les agents, terminaux et flux de travail en cours avant d’installer la mise à jour.',
+    closeWork: 'Des agents, des terminaux ou des flux de travail sont encore en cours. Dès qu’ils seront terminés ou fermés, vous pourrez installer la mise à jour.',
+    unsaved: 'Un élément de la fenêtre n’est peut-être pas encore enregistré. Enregistrez-le avant d’installer la mise à jour.',
   },
   'zh-CN': {
     appVersion: '应用版本',
@@ -241,7 +244,8 @@ export const releaseCopy = {
     checkFailed: '检查更新失败。请稍后重试。',
     installFailed: '无法启动安装。请重试。',
     downloadFailed: '下载失败。你可以重试。',
-    closeWork: '请先关闭运行中的智能体、终端和工作流，再安装更新。',
+    closeWork: '仍有智能体、终端或工作流在运行。等它们完成或关闭后，即可安装更新。',
+    unsaved: '窗口中可能还有未保存的内容。请先保存，再安装更新。',
   },
   ru: {
     appVersion: 'Версия приложения',
@@ -301,6 +305,7 @@ export const releaseCopy = {
     checkFailed: 'Не удалось проверить обновления. Повторите позже.',
     installFailed: 'Не удалось начать установку. Повторите попытку.',
     downloadFailed: 'Загрузка не удалась. Можно повторить попытку.',
-    closeWork: 'Перед установкой обновления завершите работу агентов, терминалов и процессов.',
+    closeWork: 'Агенты, терминалы или процессы ещё работают. Когда они завершатся или будут остановлены, можно будет установить обновление.',
+    unsaved: 'Возможно, в окне ещё не всё сохранено. Сохраните изменения перед установкой обновления.',
   },
 } satisfies Record<LanguagePreference, Record<keyof typeof de, string>>;
