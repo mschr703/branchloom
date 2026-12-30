@@ -176,8 +176,7 @@ export function IdeaTaskGraph({ nodes, external, focus, select, change, issue, i
           onChange={event => patch(node, { later: !event.target.checked }, true)} /></label>
         <button ref={node === selected ? row : undefined} type="button" aria-pressed={node === selected} onClick={() => open(node.key)}>
           <strong>{label(node.key)}</strong>
-          {related(node) === 'before' ? <small>{copy('before')} · #{number}</small> :
-            related(node) === 'next' ? <small>{copy('after')} · #{number}</small> : null}
+          {related(node) === 'before' && <small>{copy('before')} · #{number}</small>}
           {node.after.length > 0 && <span>{t('waits')} {node.after.map(key => '#' + (index(key) + 1)).join(', ')}</span>}
           <small>{b(node.priority)} · {node.role === 'manual' ? t('myself') : p(node.role)}</small>
         </button>
@@ -264,10 +263,20 @@ function TaskMap({ layers, selected, label, select, disabled }: {
   const columns = new Map(layers.flatMap((layer, col) => layer.map(node => [node.key, col] as const)));
   const skips = layers.some((layer, col) => layer.some(node => node.after.some(key => col - columns.get(key)! > 1)));
   const pad = skips ? 18 : 4;
-  const width = Math.max(180, layers.length * 80), rows = Math.max(...layers.map(layer => layer.length)) * 52;
+  // Use the gaps before adding a scrollbar. Scaling the SVG would also shrink
+  // the labels and their 44 px hit targets. Wider plans still pan to the selection.
+  const [available, setAvailable] = useState(0);
+  const preferred = Math.max(180, layers.length * 80);
+  const gaps = layers.length - 1;
+  const width = Math.max(48 + gaps * 46, Math.min(available || preferred, preferred));
+  const margin = gaps ? Math.max(24, Math.min(40, (width - gaps * 80) / 2)) : width / 2;
+  const spacing = gaps ? (width - margin * 2) / gaps : 80;
+  const bend = Math.min(30, spacing / 2);
+  const corner = Math.min(10, bend - 15);
+  const rows = Math.max(...layers.map(layer => layer.length)) * 52;
   const height = rows + pad * 2;
   const points = layers.flatMap((layer, col) => layer.map((node, row) => ({
-    node, col, x: (col + .5) * width / layers.length, y: (row + .5) * rows / layer.length + pad,
+    node, col, x: margin + col * spacing, y: (row + .5) * rows / layer.length + pad,
   })));
   const byKey = new Map(points.map(item => [item.node.key, item]));
   const { x, y } = byKey.get(selected.key)!;
@@ -275,6 +284,8 @@ function TaskMap({ layers, selected, label, select, disabled }: {
   useLayoutEffect(() => {
     const port = viewport.current!;
     const center = () => {
+      if (!port.clientWidth) return;
+      setAvailable(port.clientWidth);
       port.scrollLeft = x - port.clientWidth / 2;
       port.scrollTop = y - port.clientHeight / 2;
     };
@@ -299,9 +310,10 @@ function TaskMap({ layers, selected, label, select, disabled }: {
           const side = start.y + y <= height ? -1 : 1;
           const edge = side === -1 ? 8 : height - 8, end = y + side * 9;
           const route = bypass
-            ? `M${start.x + 15} ${start.y + side * 9} Q${start.x + 30} ${start.y + side * 13} ${start.x + 30} ${edge - side * 10} ` +
-              `Q${start.x + 30} ${edge} ${start.x + 40} ${edge} H${x - 40} Q${x - 30} ${edge} ${x - 30} ${edge - side * 10} ` +
-              `Q${x - 30} ${end + side * 4} ${x - 18} ${end} m-4 ${side * 6} l4 ${-side * 6} -6 ${-side * 3}`
+            ? `M${start.x + 15} ${start.y + side * 9} Q${start.x + bend} ${start.y + side * 13} ${start.x + bend} ${edge - side * corner} ` +
+              `Q${start.x + bend} ${edge} ${start.x + bend + corner} ${edge} H${x - bend - corner} ` +
+              `Q${x - bend} ${edge} ${x - bend} ${edge - side * corner} ` +
+              `Q${x - bend} ${end + side * 4} ${x - 18} ${end} m-4 ${side * 6} l4 ${-side * 6} -6 ${-side * 3}`
             : `M${start.x + 17} ${start.y} C${mid} ${start.y} ${mid} ${y} ${x - 20} ${y} m-6 -4 l6 4 -6 4`;
           return <path key={node.key + '/' + id} data-linked={node === selected || id === selected.key || undefined}
             data-bypass={bypass || undefined} d={route} />;
