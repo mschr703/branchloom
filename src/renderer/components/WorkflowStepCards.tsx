@@ -63,8 +63,9 @@ export function workflowStepProgress(snapshot: ProjectSnapshot, workflow: Workfl
     row.state === 'running' || followUp?.state === 'running' ? 1 :
       followUp || (input && state === 'paused') ? 2 : stepCardAdoption(row) ? 5 : row.state === 'pending' ? 4 : 3;
   if (rows.length > 5) rows.sort((a, b) => rank(a) - rank(b));
-  const inProject = state === 'done' && rows.every(item => stepCardAdoption(item.row) && item.row.state === 'complete');
-  return { snapshot, workflow, cards, rows, complete, next, inProject, needsReview: state === 'done' && !!next };
+  const adopted = rows.filter(({ row }) => row.state === 'complete' && stepCardAdoption(row)).length;
+  const inProject = state === 'done' && adopted === rows.length;
+  return { snapshot, workflow, cards, rows, complete, adopted, next, inProject, needsReview: state === 'done' && !!next };
 }
 
 /** Keep the same target after the asynchronous folder check. The article
@@ -82,7 +83,7 @@ export function revealWorkflowStep(article: Element) {
 }
 
 export function WorkflowStepCards({ progress, language, onOpenCard, onOpenSession, onOpenWorktree }: Props) {
-  const { snapshot, workflow, rows, complete, cards, next } = progress;
+  const { snapshot, workflow, rows, complete, adopted, cards, next } = progress;
   const { state } = workflow;
   const t = workflowLabels(language);
 
@@ -131,7 +132,8 @@ export function WorkflowStepCards({ progress, language, onOpenCard, onOpenSessio
   const full = workflow.startError?.message;
   const olderWaits = state === 'paused' && full && (changedSinceWait || firstCardWait(full) !== full);
   return <section className="wf-step-cards" aria-label={t('cards')}>
-    <strong role="status">{t('stepCardsProcessed', complete, rows.length)}</strong>
+    <strong role="status">{t('stepCardsProcessed', complete, rows.length)}
+      {adopted > 0 && <span> · {t('stepCardsAdopted', adopted)}</span>}</strong>
     {list(rows.slice(0, 5))}
     {rows.length > 5 && <details><summary>{t('stepMoreCards', rows.length - 5)}</summary>{list(rows.slice(5))}</details>}
     {olderWaits && <details><summary>{t('stepLastAttempt')}</summary><p>{shownFailure(language, full)}</p></details>}

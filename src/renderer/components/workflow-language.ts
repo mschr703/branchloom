@@ -1055,6 +1055,10 @@ const labels = {
     'zh-CN': '继续时，Branchloom 会重新检查前置条件，并启动接下来可执行的卡片。',
     ru: 'При продолжении Branchloom проверит зависимости и запустит следующие доступные карточки.',
   },
+  stepCardsAdopted: {
+    de: '{0} ins Projekt übernommen', en: '{0} added to the project', fr: '{0} intégrées au projet',
+    'zh-CN': '已合入项目 {0} 张', ru: 'Включено в проект {0}',
+  },
   stepCardsProcessed: {
     de: '{0} von {1} Karten bearbeitet', en: '{0} of {1} cards processed', fr: '{0} cartes traitées sur {1}',
     'zh-CN': '已处理 {0} 张卡片，共 {1} 张', ru: 'Обработано карточек {0} из {1}',

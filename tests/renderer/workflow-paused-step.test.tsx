@@ -103,6 +103,7 @@ describe('paused multi-step workflow view', () => {
       snapshot: { ...snapshot, cards, workflows: [current] }, mutate }));
     const first = html.split('class="wf-step-cards"')[1]!.split('<details>')[0]!;
     expect(first).toContain('5 von 8 Karten bearbeitet');
+    expect(first).toContain('5 ins Projekt übernommen');
     expect(first).toContain('Task 5');
     expect(first).toContain('Task 6');
     expect(first).toContain('Task 7');
@@ -125,6 +126,9 @@ describe('paused multi-step workflow view', () => {
       mutate, onOpenWorktree: () => undefined, onShowProject: () => undefined }));
     const waiting = page(recent, 'second');
     expect(waiting).toContain('Prüfung offen');
+    expect(waiting).toContain('2 von 2 Karten bearbeitet');
+    expect(waiting).toContain('1 ins Projekt übernommen');
+    expect(waiting).not.toContain('2 ins Projekt übernommen');
     expect(waiting).toContain('Prüfe die Änderungen und entscheide');
     expect(waiting).toContain('class="primary-button small wf-step-review"');
     expect(waiting).not.toContain('Alle Schritte abgeschlossen.');
@@ -132,6 +136,7 @@ describe('paused multi-step workflow view', () => {
     expect(page(recent, 'outdated')).not.toContain('Prüfung offen');
     const included = page({ ...recent, stepCards: recent.stepCards!.map(row => ({ ...row, adoptedAt: at })) }, 'second');
     expect(included).toContain('Alle Ergebnisse dieses Schritts sind im Projekt.');
+    expect(included).toContain('2 ins Projekt übernommen');
     expect(included).toContain('Ergebnisse ansehen');
     expect(included).not.toContain('Prüfung offen');
     expect(included).not.toContain('wf-step-review');
