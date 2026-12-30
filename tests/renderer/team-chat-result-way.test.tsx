@@ -41,6 +41,17 @@ it('promises nobody else anything', async () => {
   expect((await way('owner', true, { noResultPickup: true })).pickup).toBe('closed');
 });
 
+it('uses the selected project for corrections, including when its permissions change', async () => {
+  const wayIn = (changes: object) => way('developer', true, {
+    resultPickup: true, projects: [{ ...project, id: 'other', memberCorrections: true }, { ...project, ...changes }],
+  });
+  expect(await wayIn({})).toEqual({ pickup: 'open', maySend: true });
+  expect(await wayIn({ memberCorrections: true })).toEqual({ pickup: 'open', maySend: true, memberCorrections: true });
+  for (const blocked of [{ canStartAgent: false }, { canShareResult: false }, { archived: true }]) {
+    expect(await wayIn({ memberCorrections: true, ...blocked })).toEqual({ pickup: 'open', maySend: false });
+  }
+});
+
 it('offers a new review in the chat only when the server and member support corrections and a newer board lacks the prior receipt', async () => {
   const pickup = { resultPickup: true, memberCorrections: true };
   const enabled = await way('developer', true, pickup);

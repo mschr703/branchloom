@@ -743,7 +743,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
       {(error || workspace) && status}
     </>}>{selectedProject && <>
       {owner && <TeamWaitingResults board={board} members={members} memberId={memberId}
-        includeOwn={!!workspace?.memberCorrections && !!workspace.resultPickup && !workspace.noResultPickup && !localOwner &&
+        includeOwn={!!workspace?.resultPickup && !!(workspace.memberCorrections || selectedProject.memberCorrections) && !workspace.noResultPickup && !localOwner &&
           !board?.repositoryBases && !archived && !codeLimit && !error}
         onOpen={(cardId, transferId) => onOpenCard?.(cardId, transferId)} />}
       {owner && <TeamAgentRequests {...scoped} members={members} onChanged={refreshMembers} />}

@@ -728,7 +728,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
               canCreateCard: current.canCreateCard && canCreateCard,
               codeLimit: codeLimitFor(workspace.member, project) ?? current.codeLimit,
               noResultPickup: current.noResultPickup ?? workspace.noResultPickup, adoptsHere: current.adoptsHere && adoptsHere,
-              memberCorrections: current.memberCorrections && !!workspace.resultPickup && !!workspace.memberCorrections,
+              memberCorrections: current.memberCorrections && !!workspace.resultPickup && !!(workspace.memberCorrections || project.memberCorrections),
               ownerCorrectionPickup: current.ownerCorrectionPickup && workspace.ownerCorrectionPickup === true,
             });
             if (!canManageAsAdmin) { setCanRequestStop(false); setCanApplyPlanning(false); }
@@ -744,7 +744,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
       const wasThere = cardsRead.current.some((card) => card.id === target);
       cardsRead.current = next.cards;
       setBoard(next); setRights({ ...project, canCreateCard, codeLimit: codeLimitFor(workspace.member, project),
-        noResultPickup: workspace.noResultPickup, memberCorrections: !!workspace.resultPickup && !!workspace.memberCorrections,
+        noResultPickup: workspace.noResultPickup, memberCorrections: !!workspace.resultPickup && !!(workspace.memberCorrections || project.memberCorrections),
         ownerCorrectionPickup: workspace.ownerCorrectionPickup === true, adoptsHere });
       setCanRequestStop(canManageAsAdmin);
       setCanApplyPlanning(canManageAsAdmin);
@@ -752,7 +752,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
       if (target && focusedCard.current === target)
         setUnlisted(next.cards.some(card => card.id === target) ? undefined : wasThere ? 'gone' : 'notOnBoard');
       return { board: next, memberId: workspace.member.id,
-        mayRenew: workspace.resultPickup && workspace.memberCorrections && !workspace.noResultPickup &&
+        mayRenew: workspace.resultPickup && (workspace.memberCorrections || project.memberCorrections) && !workspace.noResultPickup &&
           project.canStartAgent && project.canShareResult && !project.archived };
     } catch (reason) {
       if (generation !== boardRead.current) return null;

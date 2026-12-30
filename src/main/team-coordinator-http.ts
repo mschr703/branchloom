@@ -155,7 +155,7 @@ import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
 import { RESULTS_FULL, RESULTS_OF_RUN_FULL, TeamMemberTransferStore, type MemberTransferManifest, type MemberTransferReceipt } from './team-member-transfer-store';
 import { checkedRetention, cleanMemberResults, RESULT_CLEANING_PAUSE, type ResultRetention } from './team-member-result-cleaning';
 import { currentOwnerCopy, manageOwnerCopy } from './team-owner-copy';
-import { inspectMemberCorrection, installCorrectionGrants, ownerCorrectionState, receiveCorrection, recoverySource, requireCorrectionRun, shareMemberCorrection } from './team-member-correction';
+import { correctionProject, inspectMemberCorrection, installCorrectionGrants, ownerCorrectionState, receiveCorrection, recoverySource, requireCorrectionRun, shareMemberCorrection } from './team-member-correction';
 import { checkResultAdoption, decideMemberResult, installMemberResults, lastCardResults, listMemberResults, memberResultPackage, RESULT_ADOPTED, RESULT_DENIED, RESULT_GONE } from './team-member-results';
 import { assertProjectCanStart, PROJECT_PAUSE_MESSAGE } from './project-pause';
 import { claimHostedTeamInvite, requireHostedAccount } from './team-hosted-accounts';
@@ -308,6 +308,7 @@ function sentGate(gate: TeamRunGate | undefined, workflowGates: boolean) {
 export class TeamCoordinatorHttp {
   static readonly supportsProjectWriteGuard = true;
   static readonly supportsMemberCorrections = true;
+  static readonly supportsProjectCorrections = true;
   static readonly supportsCorrectionPaths = true;
   static readonly supportsOwnerCorrectionPickup = true;
   private server: Server | null = null;
@@ -336,16 +337,18 @@ export class TeamCoordinatorHttp {
     private readonly boardMaintenance?: TeamBoardMaintenance,
     // The service in front has to pass the results of members on. Until it says so, nobody is offered to send one.
     // It may also say how long a package stays after the decision. Otherwise every package stays.
-    private readonly resultPickup: boolean | ResultRetention | 'corrections' = false) {
-    if (resultPickup === 'corrections' && !hostedAccountsRequired) throw Error('A hosted account is required for corrections.');
+    private readonly resultPickup: boolean | ResultRetention | 'corrections' | 'project' = false) {
+    const protectedCopies = resultPickup === 'corrections' || resultPickup === 'project';
+    if (protectedCopies && !hostedAccountsRequired) throw Error('A hosted account is required for corrections.');
     // A restart must not reopen an existing correction through the less restrictive pickup protocol.
-    if (resultPickup !== 'corrections' && store.db.prepare(`SELECT 1 WHERE
+    if (!protectedCopies && store.db.prepare(`SELECT 1 WHERE
       EXISTS (SELECT 1 FROM team_correction_offers) OR EXISTS (SELECT 1 FROM team_member_corrections)`).get())
       throw Error('This team store requires correction support.');
     this.keptResults = typeof resultPickup === 'object' ? checkedRetention(resultPickup) : null;
     this.memberTransfers = new TeamMemberTransferStore(store.db, dirname(store.worktreeBase));
     installMemberResults(store.db);
-    if (resultPickup === 'corrections') installCorrectionGrants(store.db);
+    if (protectedCopies) installCorrectionGrants(store.db, resultPickup);
+    else store.db.exec('DROP TRIGGER IF EXISTS temp.await_member_result');
     installTeamStudio(store.db);
   }
 
@@ -354,10 +357,24 @@ export class TeamCoordinatorHttp {
     return invocation => withModelCalls(this.store.db, 'requestTeamManagerReply', projectId, () => this.managerExecutor!(invocation));
   }
 
+  /** Mixed deployments keep a normal Git project on its original review,
+   * upload and undo path. The current published source selects the special path. */
+  private corrections(projectId: string): boolean {
+    return this.resultPickup === 'corrections' ||
+      (this.resultPickup === 'project' && correctionProject(this.store.db, projectId));
+  }
+
+  /** A manual base change never downgrades an earlier protected package
+   * into a normal handover, even after its original grant has gone away. */
+  private protectedRun(runId: string): boolean {
+    return this.resultPickup === 'project' && !!this.store.db.prepare(
+      'SELECT 1 FROM team_protected_result_runs WHERE run_id=?').get(runId);
+  }
+
   /** A saved checkout or a running pilot can outlive setup. Negotiate the file list
    * on reserve and claim as well. This hint never authorizes a run or selects a base. */
   private requireCorrectionPaths(request: IncomingMessage, credential: string, projectId: string): void {
-    if (this.resultPickup !== 'corrections' ||
+    if (!this.corrections(projectId) ||
       request.headers.accept?.split(',').some(value => value.trim() === CORRECTION_PATHS_ACCEPT)) return;
     if (!this.store.db.prepare(`SELECT 1 FROM team_project_agent_bases b JOIN team_member_corrections c
       ON c.project_id=b.project_id AND c.base_revision=b.revision AND c.base_commit=b.base_commit
@@ -754,7 +771,7 @@ export class TeamCoordinatorHttp {
           'SELECT transfer_id FROM team_member_corrections WHERE project_id=? AND base_revision=? AND base_commit=?')
           .pluck().get(projectId, base.revision, base.commit);
         if (!correctionId) return reply(response, 200, base);
-        const source = request.method === 'GET' && this.resultPickup === 'corrections' && base.canManage && !base.repositoryRequired &&
+        const source = request.method === 'GET' && this.corrections(projectId) && base.canManage && !base.repositoryRequired &&
           typeof correctionId === 'string' && recoverySource(this.store, this.memberTransfers, actorCredential, projectId, correctionId);
         // Older desktop clients can automatically fast-forward a normal commit.
         return reply(response, 200, { ...base, kind: 'correction', ...source && { correctionSource: source } });
@@ -822,22 +839,25 @@ export class TeamCoordinatorHttp {
           const receipt = this.memberTransfers.receipt(transferId);
           if (!receipt) return reply(response, 404, { error: 'Member result transfer not found' });
           this.assertMemberTransfer(actorCredential, projectId, transferId, receipt.manifest);
-          if (this.resultPickup === 'corrections') {
+          if (this.corrections(projectId) || this.protectedRun(receipt.manifest.runId)) {
             requireHostedAccount(this.store.db, actorCredential);
             requireCorrectionRun(this.store, actorCredential, receipt.manifest, 'receipt');
           }
           return reply(response, 200, receipt);
         }
         const consent = request.headers['x-branchloom-owner-share'];
-        if (consent !== undefined && (consent !== '1' || this.resultPickup !== 'corrections')) throw Error('Invalid request body');
+        const corrections = this.corrections(projectId);
+        if (consent !== undefined && (consent !== '1' || !corrections)) throw Error('Invalid request body');
         const manifest = memberManifestHeader(request);
         this.assertMemberTransfer(actorCredential, projectId, transferId, manifest);
-        if (this.resultPickup === 'corrections') requireCorrectionRun(this.store, actorCredential, manifest, 'send');
+        if (corrections) requireCorrectionRun(this.store, actorCredential, manifest, 'send');
+        else if (this.protectedRun(manifest.runId)) throw Error(RESULT_GONE);
         const bytes = await memberBundleBody(request, manifest.bundleBytes);
         assertWritable();
         this.assertMemberTransfer(actorCredential, projectId, transferId, manifest);
-        if (this.resultPickup === 'corrections') requireHostedAccount(this.store.db, actorCredential);
-        const receipt = this.resultPickup === 'corrections'
+        if (corrections !== this.corrections(projectId) || (!corrections && this.protectedRun(manifest.runId))) throw Error(RESULT_GONE);
+        if (corrections) requireHostedAccount(this.store.db, actorCredential);
+        const receipt = corrections
           ? receiveCorrection(this.store, this.memberTransfers, actorCredential, manifest, bytes, consent === '1')
           : this.memberTransfers.receive(manifest, bytes);
         reply(response, 201, receipt);
@@ -846,9 +866,9 @@ export class TeamCoordinatorHttp {
       }
       // A named recipient may collect only the currently approved delta. These
       // endpoints never authorize inspection of the inbox or an adoption.
-      const copy = this.resultPickup === 'corrections' &&
+      const copy = (this.resultPickup === 'corrections' || this.resultPickup === 'project') &&
         /^\/v1\/projects\/([0-9a-f-]{36})\/member-results\/(?:current-release|([0-9a-f-]{36})\/(checkout|release))$/.exec(path);
-      if (copy && UUID.test(copy[1]!) && (!copy[2] || UUID.test(copy[2])) &&
+      if (copy && UUID.test(copy[1]!) && (!copy[2] || UUID.test(copy[2])) && this.corrections(copy[1]!) &&
         request.method === (copy[3] === 'release' ? 'POST' : 'GET')) {
         const projectId = copy[1]!, transferId = copy[2];
         if (request.url !== path || request.headers['content-encoding'] || request.headers['transfer-encoding'] ||
@@ -858,6 +878,7 @@ export class TeamCoordinatorHttp {
         if (transferId && copy[3] === 'release') {
           const command = await body(request, 1536);
           requireHostedAccount(this.store.db, actorCredential);
+          if (!this.corrections(projectId)) throw Error(RESULT_GONE);
           if (command.action !== 'list') assertWritable();
           const result = manageOwnerCopy(this.store, this.memberTransfers, actorCredential, projectId, transferId,
             command, this.instance, projectRevision);
@@ -876,24 +897,30 @@ export class TeamCoordinatorHttp {
       // On the device of the owner the packages lie next to the project, so only a hosted team server hands them over.
       const results = this.resultPickup && /^\/v1\/projects\/([0-9a-f-]{36})\/member-results(?:\/([0-9a-f-]{36})\/(package|inspection|decision|correction))?$/.exec(path);
       if (results && [results[1]!, results[2] ?? results[1]!].every(id => UUID.test(id)) &&
-        (!['correction', 'inspection'].includes(results[3] ?? '') || this.resultPickup === 'corrections') &&
+        (!['correction', 'inspection'].includes(results[3] ?? '') || this.corrections(results[1]!)) &&
         request.method === (results[3] === 'decision' || results[3] === 'correction' ? 'POST' : 'GET')) {
         const [, projectId, transferId, part] = results as unknown as [string, string, string, string?];
         if (request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
-        if (!part) return reply(response, 200, { results: listMemberResults(this.store.db, this.memberTransfers, actorCredential, projectId, this.keptResults, this.resultPickup === 'corrections') });
+        const corrections = this.corrections(projectId);
+        if (!part) return reply(response, 200, { results: listMemberResults(this.store.db, this.memberTransfers,
+          actorCredential, projectId, this.keptResults, corrections, !corrections && this.resultPickup === 'project') });
         if (part === 'inspection') {
           requireHostedAccount(this.store.db, actorCredential);
           return reply(response, 200, inspectMemberCorrection(this.store, this.memberTransfers, actorCredential, projectId, transferId, new Date(this.now()).toISOString()));
         }
         if (part === 'package') {
           const packet = memberResultPackage(this.store.db, this.memberTransfers, actorCredential, projectId, transferId);
-          if (this.resultPickup === 'corrections') requireCorrectionRun(this.store, actorCredential, packet.receipt.manifest, 'read');
+          if (corrections) requireCorrectionRun(this.store, actorCredential, packet.receipt.manifest, 'read');
+          else if (this.protectedRun(packet.receipt.manifest.runId)) throw Error(RESULT_GONE);
           return void sendPackage(response, packet);
         }
         requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read_code');
         const command = await body(request, part === 'correction' ? 1536 : 256);
         requireHostedAccount(this.store.db, actorCredential);
-        if (part === 'decision' && this.resultPickup === 'corrections') {
+        if (corrections !== this.corrections(projectId)) throw Error(RESULT_GONE);
+        if (part === 'decision' && !corrections && this.resultPickup === 'project' &&
+          this.protectedRun(this.memberTransfers.listed(transferId).manifest.runId)) throw Error(RESULT_GONE);
+        if (part === 'decision' && corrections) {
           if (command.decision !== 'declined') throw Error('Invalid request body');
           // Rejecting a delivery needs its authorized identity, not a successful Git import.
           const receipt = this.memberTransfers.listed(transferId);
@@ -974,7 +1001,8 @@ export class TeamCoordinatorHttp {
           protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1, cardReferences: 1, boardReferences: 1, ideaList: 1, ideaTransfer: 1, boardSorting: 1, cardKnowledge: 1, runKnowledge: 1, ideaSorting: 1, planningTexts: 1,
             taskDraft: 1, taskAppend: 1, taskAppendStop: 1, manualCardCreation: 1, chatCardCreation: 1,
             ...(this.hostedAccountsRequired && { agentContext: 1 }), ...(this.resultPickup === 'corrections'
-              ? { memberCorrections: 1, ownerCorrectionPickup: 1 } : this.resultPickup && { memberResults: 1 }) },
+              ? { memberCorrections: 1, ownerCorrectionPickup: 1 } : this.resultPickup === 'project'
+                ? { projectCorrections: 1, ownerCorrectionPickup: 1, memberResults: 1 } : this.resultPickup && { memberResults: 1 }) },
           projects: projects.map((project) => {
           let canEditDraft = true;
           let canManageTask = true;
@@ -998,6 +1026,7 @@ export class TeamCoordinatorHttp {
           try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'accept_plan'); }
           catch { canAcceptPlan = false; }
           return { id: project.id, name: sharedProjectTitle(project.name),
+            ...(this.resultPickup === 'project' && this.corrections(project.id) && { memberCorrections: 1 }),
             canEditDraft, canManageTask, canStartAgent, canShareResult, canReadCode, canProposePlan, canAcceptPlan };
         }) });
       }
@@ -1487,7 +1516,9 @@ export class TeamCoordinatorHttp {
               updatedAt: string; exitCode: number | null; stopRequestedAt: string | null }> : [];
           const lastMemberRuns = lastEndedRuns(this.store.db, board[1]!, visibleCardIds);
           // Without a service in front the project lies on this device, together with everything handed over.
-          const cardResults = this.resultPickup || !this.hostedAccountsRequired ? lastCardResults(this.store.db, board[1]!, new Set(visibleCardIds), !this.resultPickup, this.resultPickup === 'corrections') : null;
+          const corrections = this.corrections(board[1]!);
+          const cardResults = this.resultPickup || !this.hostedAccountsRequired ? lastCardResults(this.store.db,
+            board[1]!, new Set(visibleCardIds), !this.resultPickup, corrections, !corrections && this.resultPickup === 'project') : null;
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
           return { ...snapshot, totalCards, dataState: this.dataState, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
             supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, supportsCardAgents: true, supportsCardBases: true, supportsPhaseRules: true, supportsCardReleases: true,
@@ -1538,7 +1569,7 @@ export class TeamCoordinatorHttp {
       const memberRuns = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/member-runs$/.exec(path);
       if (memberRuns && request.method === 'GET') {
         const run = teamMemberRunForCard(this.store.db, actorCredential, memberRuns[1]!, memberRuns[2]!);
-        const ownerCorrection = run && this.resultPickup === 'corrections' && ownerCorrectionState(this.store, actorCredential, run);
+        const ownerCorrection = run && this.corrections(memberRuns[1]!) && ownerCorrectionState(this.store, actorCredential, run);
         if (ownerCorrection === 'earlier') return reply(response, 200, { run: { ...run, earlierCorrection: true } });
         return reply(response, 200, { run: ownerCorrection ? { ...run, ownerCorrection } : run });
       }
@@ -1608,7 +1639,7 @@ export class TeamCoordinatorHttp {
             (transferId !== null && (typeof transferId !== 'string' || !UUID.test(transferId)))) throw Error('Invalid request body');
           if (transferId !== null && !this.resultPickup) throw Error(RESULT_GONE);
           if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
-          if (transferId !== null && this.resultPickup === 'corrections') {
+          if (transferId !== null && this.corrections(id)) {
             const { receipt } = memberResultPackage(this.store.db, this.memberTransfers, actorCredential, id, transferId);
             if (receipt.manifest.cardId !== cardId || receipt.manifest.runId !== runId) throw Error(RESULT_GONE);
             const proof = requireCorrectionRun(this.store, actorCredential, receipt.manifest, 'approve');
@@ -1619,7 +1650,7 @@ export class TeamCoordinatorHttp {
           } else {
             checkResultAdoption(this.store.db, actorCredential, id, cardId, runId, transferId);
             // A legacy client cannot put an owner's private branch ahead of the approved team copy.
-            if (this.resultPickup === 'corrections' && this.store.db.prepare(
+            if (this.protectedRun(runId) || this.resultPickup === 'corrections' && this.store.db.prepare(
               'SELECT 1 FROM team_correction_offers WHERE run_id=?').get(runId)) throw Error(RESULT_GONE);
           }
           return reply(response, 200, { checked: true, projectId: id, cardId, runId, transferId });

@@ -32,11 +32,23 @@ function withdraw(where: (actor: string) => string) {
     DELETE FROM team_correction_grants WHERE ${where('member_id')};`;
 }
 
+/** Only the currently published revision determines the protocol. A manual
+ * re-publication, even of the same commit, must not inherit a past approval. */
+const correctionBasis = `b.kind='commit' AND (
+  EXISTS (SELECT 1 FROM team_review_base_sources s
+    WHERE s.project_id=b.project_id AND s.base_revision=b.revision AND s.base_commit=b.base_commit)
+  OR EXISTS (SELECT 1 FROM team_member_corrections c
+    WHERE c.project_id=b.project_id AND c.base_revision=b.revision AND c.base_commit=b.base_commit))`;
+
+export function correctionProject(db: Database.Database, projectId: string): boolean {
+  return !!db.prepare(`SELECT 1 FROM team_project_agent_bases b WHERE b.project_id=? AND ${correctionBasis}`).get(projectId);
+}
+
 /** Grant a specific new handover, never a package received before this protocol existed.
  * Removing and restoring permissions requires a fresh, deliberate handover. */
-export function installCorrectionGrants(db: Database.Database): void {
+export function installCorrectionGrants(db: Database.Database, mode: 'project' | 'corrections' = 'corrections'): void {
   db.transaction(() => {
-    installGrantTriggers(db);
+    installGrantTriggers(db, mode === 'project');
     installOwnerCopies(db);
     // A previous release could record a successful member run, with or without a package,
     // before this connection installed its trigger. Carry over the wait, never the consent.
@@ -53,6 +65,7 @@ export function installCorrectionGrants(db: Database.Database): void {
       LEFT JOIN team_member_review_candidates move ON move.run_id=r.id AND move.moved_at IS NOT NULL
         AND move.committed_revision=r.card_revision+1 AND move.target_column_id=c.column_id
       WHERE r.base_commit=b.base_commit AND r.base_revision=b.revision
+        ${mode === 'project' ? 'AND ' + correctionBasis : ''}
         AND r.card_title=c.title AND r.card_brief=c.description
         AND c.content_revision=coalesce(move.committed_revision,r.card_revision)
         AND m.revoked_at IS NULL AND r.base_branch IS NULL AND r.read_only=0
@@ -68,12 +81,17 @@ export function installCorrectionGrants(db: Database.Database): void {
   }).immediate();
 }
 
-function installGrantTriggers(db: Database.Database): void {
+function installGrantTriggers(db: Database.Database, byProject: boolean): void {
   // A dependent task must not start on the old commit in the gap between a successful run
   // and a deliberate upload. The trigger belongs to this hosted connection, not to an exported DB.
-  db.exec(`CREATE TEMP TRIGGER IF NOT EXISTS await_member_result AFTER UPDATE OF state ON main.team_member_runs
+  // A new coordinator can reuse the connection with a different pickup mode.
+  db.exec(`DROP TRIGGER IF EXISTS temp.await_member_result;
+    CREATE TEMP TRIGGER await_member_result AFTER UPDATE OF state ON main.team_member_runs
     WHEN NEW.state='succeeded' AND NEW.exit_code=0 AND NEW.read_only=0 AND NEW.base_branch IS NULL
       AND NEW.base_revision>0 AND json_array_length(NEW.changed_paths_json)>0
+      ${byProject ? `AND EXISTS (SELECT 1 FROM team_project_agent_bases b
+        WHERE b.project_id=NEW.project_id AND b.revision=NEW.base_revision
+          AND b.base_commit=NEW.base_commit AND ${correctionBasis})` : ''}
       AND EXISTS (SELECT 1 FROM team_member_start_scopes s WHERE s.run_id=NEW.id
         AND s.group_id IS NULL AND s.group_revision IS NULL)
     BEGIN INSERT OR IGNORE INTO team_correction_offers(run_id) VALUES (NEW.id); END;`);

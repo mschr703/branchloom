@@ -146,7 +146,7 @@ export class TeamMemberResultSharing {
     }
     const workspace = await this.deps.remote.workspace(input.workspaceId);
     const project = workspace.projects.find((item) => item.id === input.projectId);
-    const correction = workspace.resultPickup === true && workspace.memberCorrections === true;
+    const correction = workspace.resultPickup === true && !!(project?.memberCorrections || workspace.memberCorrections);
     if (workspace.member.id !== local.memberId || workspace.member.workspaceId !== input.workspaceId ||
       (input.allowOwnerShare !== undefined && (input.allowOwnerShare !== true || !correction ||
         workspace.ownerCorrectionPickup !== true || workspace.member.role === 'owner')) ||

@@ -59,6 +59,14 @@ export function installTeamReviewBase(db: Database.Database): void {
     UNION ALL
     SELECT project_id, base_revision, base_commit, previous_revision, previous_commit, run_id, NULL, NULL
       FROM team_member_corrections;
+  -- Protect the starting revision even if the worker finished after a
+  -- deliberate switch back to an ordinary Git base. The old run must never
+  -- be collected as a normal result just because its grant expired.
+  CREATE VIEW IF NOT EXISTS team_protected_result_runs AS
+    SELECT run_id FROM team_correction_offers
+    UNION ALL SELECT r.id AS run_id FROM team_member_runs r WHERE r.base_revision>0 AND EXISTS (
+      SELECT 1 FROM team_run_adoptions a WHERE a.project_id=r.project_id
+        AND a.base_revision=r.base_revision AND a.base_commit=r.base_commit);
   CREATE TABLE IF NOT EXISTS team_review_base_history (
     project_id TEXT NOT NULL REFERENCES team_projects(project_id) ON DELETE CASCADE,
     base_revision INTEGER NOT NULL CHECK(base_revision > 1), base_commit TEXT NOT NULL,

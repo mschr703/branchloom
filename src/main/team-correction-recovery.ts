@@ -94,7 +94,7 @@ export class TeamCorrectionRecovery {
       const project = workspace.projects.find(item => item.id === projectId);
       if (workspace.member.id !== memberId || workspace.member.revokedAt ||
         (grantId ? !workspace.ownerCorrectionPickup || workspace.member.role === 'owner' : workspace.member.role !== 'owner') ||
-        !workspace.memberCorrections || !project?.canReadCode || !project.canStartAgent || project.archived) throw Error(denied);
+        !(workspace.memberCorrections || project?.memberCorrections) || !project?.canReadCode || !project.canStartAgent || project.archived) throw Error(denied);
       const base = await remote.teamAgentBase(scope, memberId);
       if (base.kind !== 'commit' || !base.corrected || base.repositoryRequired ||
         base.commit !== commit || base.revision !== expectedRevision ||

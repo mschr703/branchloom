@@ -64,6 +64,10 @@ const visibleCorrection = `AND (decision.decision IS NOT NULL OR EXISTS (
     JOIN cards c ON c.id=r.card_id AND c.project_id=g.project_id
     WHERE g.transfer_id=transfer.transfer_id AND r.actor_id=g.member_id AND ${latestCardRun}))`;
 
+// Legacy review must not pick up a package from an older, protected project revision.
+const ordinaryTransfers = `AND NOT EXISTS (SELECT 1 FROM team_protected_result_runs o
+    WHERE o.run_id=json_extract(transfer.manifest_json,'$.runId'))`;
+
 // These SQL fragments only apply on a server that has enabled corrections.
 const earlierSubmission = `CASE WHEN decision.decision IS NULL AND EXISTS (
   SELECT 1 FROM team_member_runs r JOIN team_project_agent_bases b ON b.project_id=r.project_id
@@ -94,7 +98,7 @@ export function otherCorrectionWork(db: Database.Database, manifest: MemberTrans
 }
 
 /** The owner sees every result of the project, anybody else who may send only the own ones. Undecided ones come first. */
-export function listMemberResults(db: Database.Database, transfers: TeamMemberTransferStore, credential: string, projectId: string, keep: ResultRetention | null = null, corrections = false): MemberResult[] {
+export function listMemberResults(db: Database.Database, transfers: TeamMemberTransferStore, credential: string, projectId: string, keep: ResultRetention | null = null, corrections = false, ordinaryOnly = false): MemberResult[] {
   const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
   if (actor.role === 'owner') requireOwner(db, credential, projectId);
   else requireTeamProjectCapability(db, credential, projectId, 'share_result');
@@ -102,7 +106,7 @@ export function listMemberResults(db: Database.Database, transfers: TeamMemberTr
       ${corrections ? earlierSubmission : '0'} AS outdated FROM team_member_result_transfers transfer
     LEFT JOIN team_member_result_decisions decision ON decision.transfer_id = transfer.transfer_id
     WHERE json_extract(manifest_json, '$.projectId') = ? AND json_extract(manifest_json, '$.workspaceId') = ? AND (? OR json_extract(manifest_json, '$.memberId') = ?)
-    ${corrections ? visibleCorrection : ''}
+    ${corrections ? visibleCorrection : ordinaryOnly ? ordinaryTransfers : ''}
     ORDER BY decision.decision IS NOT NULL, outdated, received_at DESC, transfer.transfer_id DESC LIMIT ?`)
     .all(projectId, actor.workspaceId, actor.role === 'owner' ? 1 : 0, actor.id, MAX_LISTED) as { id: string; outdated: number; decision: MemberResultDecision | null; decidedAt: string | null }[];
   return rows.map(row => {
@@ -189,12 +193,12 @@ export function noteOwnDecision(db: Database.Database, { transferId, cardId }: {
 }
 
 /** The newest result of every card. `own`: the project lies on this device. */
-export function lastCardResults(db: Database.Database, projectId: string, cardIds: ReadonlySet<string>, own = false, corrections = false): Map<string, CardResult> {
+export function lastCardResults(db: Database.Database, projectId: string, cardIds: ReadonlySet<string>, own = false, corrections = false, ordinaryOnly = false): Map<string, CardResult> {
   const rows = db.prepare(`SELECT transfer.transfer_id AS transferId, json_extract(manifest_json, '$.cardId') AS cardId, json_extract(manifest_json, '$.runId') AS runId,
       json_extract(manifest_json, '$.memberId') AS memberId, received_at AS receivedAt, decision.decision,
       ${corrections ? earlierSubmission : '0'} AS outdated
     FROM team_member_result_transfers transfer LEFT JOIN team_member_result_decisions decision ON decision.transfer_id = transfer.transfer_id
-    WHERE json_extract(manifest_json, '$.projectId') = ? ${corrections ? visibleCorrection : ''}
+    WHERE json_extract(manifest_json, '$.projectId') = ? ${corrections ? visibleCorrection : ordinaryOnly ? ordinaryTransfers : ''}
     ORDER BY received_at, transfer.transfer_id`).all(projectId) as (Omit<CardResult, 'outdated'> & { cardId: string; outdated: number })[];
   const last = new Map(rows.filter(row => cardIds.has(row.cardId)).map(({ cardId, outdated, ...result }) =>
     [cardId, { ...result, ...(outdated && { outdated: true as const }) }] as const));

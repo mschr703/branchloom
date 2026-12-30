@@ -23,8 +23,8 @@ function deviceEligible(project: { archived?: boolean; canAcceptPlan: boolean; c
 }
 /** `here`: the team runs on this device, so its owner has every result right here. */
 const resultWayOf = (workspace: { resultPickup?: true; noResultPickup?: true; memberCorrections?: true; member: { role: string } },
-  project: { canShareResult: boolean; canStartAgent: boolean; archived?: boolean }, here: boolean): Access['resultWay'] => {
-  const memberCorrections = workspace.resultPickup && workspace.memberCorrections && !workspace.noResultPickup && workspace.member.role !== 'owner';
+  project: { canShareResult: boolean; canStartAgent: boolean; archived?: boolean; memberCorrections?: true }, here: boolean): Access['resultWay'] => {
+  const memberCorrections = workspace.resultPickup && (workspace.memberCorrections || project.memberCorrections) && !workspace.noResultPickup && workspace.member.role !== 'owner';
   const maySend = project.canShareResult && (!memberCorrections || (project.canStartAgent && !project.archived));
   return { pickup: workspace.resultPickup || here && workspace.member.role === 'owner' ? 'open' : workspace.noResultPickup ? 'closed' : undefined,
     maySend, ...(memberCorrections && maySend && { memberCorrections: true }) };

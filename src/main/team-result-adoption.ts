@@ -266,7 +266,8 @@ export class TeamResultAdoption {
     const session = await remote.checkoutSession(input.workspaceId, previous), workspace = await remote.workspace(input.workspaceId);
     if ((input.expectedMemberId !== undefined && input.expectedMemberId !== session.memberId) || workspace.member.id !== session.memberId
       || workspace.member.role !== 'owner' || !workspace.projects.some(project => project.id === input.projectId)) throw new Error(RESULT_DENIED);
-    const corrections = !this.given.books && workspace.memberCorrections === true;
+    const corrections = !this.given.books && (workspace.memberCorrections === true ||
+      workspace.projects.some(project => project.id === input.projectId && project.memberCorrections));
     return { ...session, corrections };
   }
 

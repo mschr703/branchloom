@@ -149,7 +149,7 @@ export class TeamAgentSetupService {
     if (!known && base.corrected && !base.canManage && !base.repositoryRequired && this.remote.currentOwnerCopy) {
       const workspace = await this.remote.workspace(scope.workspaceId, actor);
       const project = workspace.projects.find(item => item.id === scope.projectId);
-      if (workspace.memberCorrections && workspace.ownerCorrectionPickup && workspace.member.id === actor.memberId &&
+      if ((workspace.memberCorrections || project?.memberCorrections) && workspace.ownerCorrectionPickup && workspace.member.id === actor.memberId &&
         !workspace.member.revokedAt && workspace.member.role !== 'owner' && !project?.archived &&
         project?.canStartAgent && project.canReadCode) {
         const incoming = await this.remote.currentOwnerCopy({ ...scope, expectedMemberId: actor.memberId });
@@ -233,8 +233,9 @@ export class TeamAgentSetupService {
     // A project with no shared base can still use a folder for local path and branch lookups.
     // Once there is a pinned base, the normal chooser must verify it, even for an old open dialog.
     const base = await this.remote.teamAgentBase(scope, actor.memberId).catch(async error => {
-      if (!(error instanceof Error) || error.message !== 'Bitte den Teamserver aktualisieren.' ||
-        (await this.remote.workspace(scope.workspaceId, actor)).memberCorrections) throw error;
+      if (!(error instanceof Error) || error.message !== 'Bitte den Teamserver aktualisieren.') throw error;
+      const workspace = await this.remote.workspace(scope.workspaceId, actor);
+      if (workspace.memberCorrections || workspace.projects.some(p => p.id === scope.projectId && p.memberCorrections)) throw error;
       return null;
     });
     if (base && (base.repositoryRequired || base.commit || base.kind !== 'unset' && base.kind !== 'host')) throw Error(changed);

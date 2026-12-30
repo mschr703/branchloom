@@ -1538,6 +1538,8 @@ export class TeamRemoteClient {
       workspaceName.length > 80 || /[\x00-\x1f\x7f]/.test(workspaceName))) {
       throw new Error('Coordinator returned an invalid workspace name.');
     }
+    const offers = record(value.protocolCapabilities);
+    const perProject = offers?.projectCorrections === 1;
     const projects = value.projects.map((item) => {
       const project = record(item);
       if (!project || typeof project.id !== 'string' || !UUID.test(project.id) ||
@@ -1545,6 +1547,7 @@ export class TeamRemoteClient {
         typeof project.canManageTask !== 'boolean' || typeof project.canStartAgent !== 'boolean' ||
         typeof project.canShareResult !== 'boolean' || typeof project.canProposePlan !== 'boolean' ||
         (project.canReadCode !== undefined && typeof project.canReadCode !== 'boolean') ||
+        (perProject && project.memberCorrections !== undefined && project.memberCorrections !== 1) ||
         typeof project.canAcceptPlan !== 'boolean' || (project.archived !== undefined && typeof project.archived !== 'boolean')) {
         throw new Error('Coordinator returned an invalid project.');
       }
@@ -1554,17 +1557,19 @@ export class TeamRemoteClient {
         canEditDraft: false, canManageTask: false, canStartAgent: false, canShareResult: false,
         canProposePlan: false, canAcceptPlan: false };
       return { id: project.id, name: project.name, canReadCode, canEditDraft: project.canEditDraft,
+        ...perProject && project.memberCorrections === 1 && { memberCorrections: true as const },
         canManageTask: project.canManageTask, canStartAgent: project.canStartAgent,
         canShareResult: project.canShareResult, canProposePlan: project.canProposePlan,
         canAcceptPlan: project.canAcceptPlan };
     });
-    const offers = record(value.protocolCapabilities);
     return { member, projects, ...(workspaceName === undefined ? {} : { workspaceName: workspaceName.trim() }),
       ...(offers?.planningRole === 1 && { planningRole: true as const }),
       ...(offers?.githubInvites === 1 && { githubInvites: true as const }),
       ...(offers?.githubDeadlines === 1 && { githubDeadlines: true as const }),
       // A team on somebody's own device shows received results there. A cloud has to hand them over.
-      ...(offers?.memberCorrections === 1 ? { resultPickup: true as const, memberCorrections: true as const,
+      ...(perProject ? { resultPickup: true as const,
+        ...offers.ownerCorrectionPickup === 1 && { ownerCorrectionPickup: true as const } }
+        : offers?.memberCorrections === 1 ? { resultPickup: true as const, memberCorrections: true as const,
         ...offers.ownerCorrectionPickup === 1 && { ownerCorrectionPickup: true as const } }
         : connection.coordinatorUrl.endsWith('/cloud') && (offers?.memberResults === 1 ? { resultPickup: true as const } : { noResultPickup: true as const })), ...dueMark(value.member as Record<string, unknown>) };
   }
