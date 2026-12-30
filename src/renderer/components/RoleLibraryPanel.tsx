@@ -4,6 +4,8 @@ import type { RoleDraft, RoleLibrary, RoleRequest, RoleScope } from '../../share
 import { deviceManagerEfforts } from '../../shared/device-manager';
 import type { ColumnEffort } from '../../shared/types';
 import { AgentModelFields, levelName, levelNeedsProof, useCodexModels } from './AgentSetup';
+import { failureText } from '../failure-text';
+import { coreFailure } from '../phrase-book';
 import type { LibraryTarget } from '../team-extensions';
 import { useUiLanguage } from '../ui-language';
 import { extensionCopy } from './extension-copy';
@@ -32,12 +34,12 @@ export function RoleLibraryPanel(props: RoleScope & { reveal?: Extract<LibraryTa
   const [draft,setDraft] = useState<RoleDraft>();
   const [library,setLibrary] = useState<RoleLibrary>();
   const [busy,setBusy] = useState(false);
-  const [failed,setFailed] = useState(false);
+  const [failed,setFailed] = useState<string>();
   const epoch = useRef(0);
 
   async function send(request:RoleRequest) {
     const id = ++epoch.current;
-    setBusy(true); setFailed(false);
+    setBusy(true); setFailed(undefined);
     try {
       const result = await window.studio.customRoles(request);
       if (epoch.current !== id) return;
@@ -45,11 +47,11 @@ export function RoleLibraryPanel(props: RoleScope & { reveal?: Extract<LibraryTa
       wanted.current = undefined;
       setLibrary(result);
       setDraft(start && (start === 'own' || !usesTemplate(result.roles, start)) ? fresh(result, start) : undefined);
-    } catch { if (epoch.current === id) setFailed(true); }
+    } catch (reason) { if (epoch.current === id) setFailed(failureText(reason)); }
     finally { if (epoch.current === id) setBusy(false); }
   }
   useEffect(() => {
-    setLibrary(undefined); setDraft(undefined); setFailed(false);
+    setLibrary(undefined); setDraft(undefined); setFailed(undefined);
     if (open) void send({ ...scope, action:'list' });
     return () => { ++epoch.current; };
   },[projectId,team?.workspaceId,team?.expectedMemberId,owner,reload,open]);
@@ -78,7 +80,7 @@ export function RoleLibraryPanel(props: RoleScope & { reveal?: Extract<LibraryTa
       <ChevronRight size={16} aria-hidden />{t('title')}
     </button>
     {open && <div aria-busy={busy}>
-      {failed && <p role="alert">{t('error')} <button type="button" className="text-button"
+      {failed !== undefined && <p role="alert">{coreFailure(language, failed) ?? t('error')} <button type="button" className="text-button"
         onClick={()=>void send({...scope,action:'list'})}>{t('retry')}</button></p>}
       {library && <>
         <p>{t('help')}</p>

@@ -74,8 +74,11 @@ export class CustomRoles {
         library.roles = [...library.roles.filter(item => item.id !== role.id), role];
         if (library.roles.length > 32) throw Error('Too many roles');
       } else if (request.action === 'remove' && library.roles.some(item => item.id === request.id)) {
-        if (!request.team && this.store.db.prepare('SELECT 1 FROM board_reviews WHERE project_id=? AND role=? LIMIT 1')
-          .get(request.projectId,request.id)) throw Error('Remove the card assignments before deleting this role.');
+        const card = request.team ? undefined : this.store.db.prepare(`SELECT c.title,c.archived_at archived FROM board_reviews r JOIN cards c ON c.id=r.card_id
+          WHERE r.project_id=? AND r.role=? ORDER BY c.archived_at IS NOT NULL,c.updated_at DESC LIMIT 1`)
+          .get(request.projectId,request.id) as { title: string; archived: string | null } | undefined;
+        if (card) throw Error(card.archived ? `The card “${card.title}” is in the archive or trash and still has this role as a reviewer. Restore it and remove the role there first.`
+          : `The card “${card.title}” still has this role as a reviewer. Remove it there first.`);
         library.roles = library.roles.filter(item => item.id !== request.id);
       } else throw Error('Invalid operation');
       library.revision++;

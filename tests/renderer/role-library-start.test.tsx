@@ -120,6 +120,22 @@ it('keeps the wish when the first read fails', async () => {
   expect(name()).toBe('Prüfer');
 });
 
+it('says which card still needs a role that cannot be deleted', async () => {
+  const { host, customRoles, show, click } = panel({ roles: [{ id: 'mine', name: 'Freigabe', mission: 'Aufgabe', agentId: 'one', mode: 'manual', skills: [], tools: [], advisor: null }] });
+  const alert = () => host.querySelector('[role=alert]')?.textContent;
+  await show({ panel: 'roles' });
+  await act(async () => host.querySelector<HTMLButtonElement>('.role-line')!.click());
+  customRoles.mockRejectedValueOnce(Error("Error invoking remote method 'studio:customRoles': Error: The card “Menü” still has this role as a reviewer. Remove it there first."));
+  await click('Entfernen');
+  expect(alert()).toContain('Bei der Karte „Menü“ ist diese Rolle noch als Prüfer eingetragen. Entferne sie dort zuerst.');
+  expect(alert()).not.toContain('Rollen konnten nicht aktualisiert werden.');
+  customRoles.mockRejectedValueOnce(Error('Stale roles'));
+  await click('Entfernen');
+  expect(alert()).toContain('Rollen konnten nicht aktualisiert werden.');
+  await click('Neu laden');
+  expect(alert()).toBeUndefined();
+});
+
 it('explains why nothing can be created while every agent is taken', async () => {
   const taken = agents.map((agent, index) => ({ id: 'role' + index, name: 'Rolle ' + index, mission: 'Aufgabe', agentId: agent.id, mode: 'manual' as const, skills: [], tools: [], advisor: null }));
   const { host, show } = panel({ roles: taken });
