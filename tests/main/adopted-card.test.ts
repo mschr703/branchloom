@@ -299,6 +299,21 @@ describe('the route of an adopted card', () => {
         expect(db.prepare('DELETE FROM workflow_progress WHERE workflow_id=? AND card_id=?').run(flow.id, a).changes).toBe(1);
         expect(shown().stepCards?.some(row => row.cardId === a)).toBe(false);
         hint(true);
+        variant(() => {
+          // Only C is in the step. A is linked by the whiteboard, B by a split.
+          const parent = f.card('Original');
+          expect(db.prepare('DELETE FROM workflow_progress WHERE workflow_id=? AND card_id=?').run(flow.id, b).changes).toBe(1);
+          expect(db.prepare('DELETE FROM card_run_dependencies WHERE child_card_id=?').run(c).changes).toBe(1);
+          db.prepare(`INSERT INTO card_splits (id, parent_card_id, child_card_id, depends_on_card_id, position, created_at)
+            VALUES ('part-1', ?, ?, NULL, 0, ?), ('part-2', ?, ?, ?, 1, ?)`).run(parent, b, created, parent, c, b, created);
+          expect(cardRunGate(f.store, c).dependencies.map(edge => edge.prerequisiteCardId).sort()).toEqual([a, b].sort());
+          expect(shown().cardIds).toEqual([c]);
+          hint(true);
+          for (const id of [a, b]) variant(() => {
+            expect(db.prepare('DELETE FROM card_adoptions WHERE card_id=?').run(id).changes).toBe(1);
+            hint(false);
+          });
+        });
       }
       expect(db.prepare('DELETE FROM card_adoptions WHERE card_id=?').run(a).changes).toBe(1);
       hint(false);

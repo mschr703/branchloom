@@ -15,13 +15,14 @@ export function changedSinceCardWait(workflow: Workflow) {
   return workflow.state === 'paused' && !workflow.waitingForExit && !workflow.limitWait &&
     !workflow.queueHold && !workflow.queueReturned && !workflow.queueSkip &&
     (workflow.pauseReason ?? 'user') === 'user' && !!wait && adoptionRequest(wait.message) &&
-    lastHandoff(workflow.stepCards, wait.at);
+    lastHandoff(workflow, wait.at);
 }
 
 // Every waiting card must have complete evidence. A newly adopted parallel
 // card by itself tells us nothing about the inputs that caused the pause.
-function lastHandoff(rows: Workflow['stepCards'], at: string) {
-  if (!rows || rows.length < 2 || new Set(rows.map(row => row.cardId)).size !== rows.length) return false;
+function lastHandoff({ stepCards: rows, cardIds }: Workflow, at: string) {
+  if (!rows?.length || new Set(rows.map(row => row.cardId)).size !== rows.length) return false;
+  if (rows.length === 1 && (cardIds.length !== 1 || cardIds[0] !== rows[0]!.cardId)) return false;
   return rows.every(row => row.state === 'pending' ? !!row.inputs : row.state === 'complete') &&
     rows.some(row => row.state === 'pending' && (row.inputs?.adoptedAt ?? '') > at);
 }

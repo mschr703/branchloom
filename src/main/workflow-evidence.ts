@@ -58,10 +58,12 @@ export const workflowStepRows = `SELECT w.id AS workflowId, w.project_id AS proj
     ${receiptJoins} AND p.state='complete'
     LEFT JOIN sessions s ON a.item_id IS NOT NULL AND s.id=p.session_id AND s.project_id=w.project_id AND s.card_id=p.card_id
     WHERE w.state IN ('running','paused','done')
-      AND EXISTS (SELECT 1 FROM workflow_progress sibling WHERE sibling.workflow_id=w.id
-        AND sibling.step_index=p.step_index AND sibling.card_id<>p.card_id)`;
+      AND (EXISTS (SELECT 1 FROM workflow_progress sibling WHERE sibling.workflow_id=w.id
+        AND sibling.step_index=p.step_index AND sibling.card_id<>p.card_id)
+        OR (w.state='paused' AND p.state='pending' AND failure.failed_at IS NOT NULL
+          AND json_array_length(w.card_ids_json)=1 AND json_extract(w.card_ids_json,'$[0]')=p.card_id))`;
 
-/** Attach only the current multi-card step to a local snapshot. The workflow
+/** Attach the current multi-card step or a single card's verified external inputs. The workflow
  * engine deliberately removes a card from the route after adoption. Reunite
  * its recorded result here, without putting its ID back into the runnable set.
  * A project-wide read avoids one extra history query per saved workflow. */
@@ -83,7 +85,8 @@ export function addStepCards(db: StudioStore['db'], projectId: string, workflows
   for (const flow of relevant) {
     const ids = new Set(flow.cardIds);
     const cards = steps.get(flow.id)?.filter(item => stepCardAdoption(item) || ids.has(item.cardId));
-    if (!cards || cards.length < 2 || new Set(cards.map(row => row.cardId)).size !== cards.length) continue;
+    if (!cards?.length || new Set(cards.map(row => row.cardId)).size !== cards.length) continue;
+    if (cards.length === 1 && (!cards[0]!.inputs?.adoptedAt || flow.cardIds.length !== 1)) continue;
     if (cards.filter(item => ids.has(item.cardId)).length === ids.size) flow.stepCards = cards;
   }
 }
