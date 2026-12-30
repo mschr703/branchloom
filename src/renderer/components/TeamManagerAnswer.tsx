@@ -21,6 +21,7 @@ type Props = {
   scope: DeviceManagerScope; source: TeamProjectMessage; question: string; chat: TeamChatLine[]; prepared: PreparedAnswers;
   /** Set for the question of a colleague. The server then links the answer to it. */ questions?: ManagerQuestionScope;
   /** Nothing else is being sent and the conversation is confirmed. */ ready: boolean;
+  /** The person is still writing to a colleague. Until then the chat sends no other message. */ waits: boolean;
   /** This device answers one question at a time. */ turn: boolean; onWorking: (working: boolean) => void;
   onPost: (body: string) => void; onAnswered: () => void; onError: (reason: unknown) => void; onClose: () => void;
   onOpenCard?: (id: string) => void; onManage?: () => void; onPrivate?: (question: string) => void; onProfile?: () => void;
@@ -31,7 +32,7 @@ const sameQuestion = (a: TeamProjectMessage, b: TeamProjectMessage) => a.id === 
   a.authorId === b.authorId && a.body === b.body && a.mutationId === b.mutationId && a.createdAt === b.createdAt;
 
 /** The manager answers below the question. Only this person sees it. Nothing reaches the team before they send it. */
-export function TeamManagerAnswer({ scope, source, question, chat, prepared, questions, ready, turn, onWorking, onPost, onAnswered, onError, onClose, onOpenCard, onManage, onPrivate, onProfile }: Props) {
+export function TeamManagerAnswer({ scope, source, question, chat, prepared, questions, ready, waits, turn, onWorking, onPost, onAnswered, onError, onClose, onOpenCard, onManage, onPrivate, onProfile }: Props) {
   const language = useUiLanguage();
   const t = teamMentionText.useText(), reply = managerReplyLabel(language);
   const [answer, setAnswer] = useState<Answer | undefined>(() => { const saved = prepared.get(source.id); return typeof saved === 'object' ? saved : undefined; });
@@ -120,7 +121,7 @@ export function TeamManagerAnswer({ scope, source, question, chat, prepared, que
   }, []);
 
   async function send() {
-    if (!answer?.text.trim() || !ready) return;
+    if (!answer?.text.trim() || !ready || waits) return;
     const body = managerPost(answer.agent, answer.text);
     if (body.length > TEAM_MESSAGE_LIMIT) return;
     if (!questions) { prepared.delete(source.id); onPost(body); return; }
@@ -175,12 +176,13 @@ export function TeamManagerAnswer({ scope, source, question, chat, prepared, que
     {phase === 'answered' && <p role="alert">{t('Auf diese Frage gibt es inzwischen eine Antwort. Deine wurde nicht gesendet.')}</p>}
     {phase === 'gone' && <p role="alert">{t('Die Frage hat sich geändert oder ist nicht mehr da.')}</p>}
     {(phase === 'failed' || phase === 'ready') && failure && <p role="alert">{failure}</p>}
+    {phase === 'ready' && waits && <small role="status">{t('Du beantwortest gerade noch eine andere Frage. Danach kannst du diese Antwort senden.')}</small>}
     <div className="team-manager-answer-actions">
       {(phase === 'asking' || phase === 'stopping') && <button type="button" disabled={phase === 'stopping'} onClick={stop}><Square size={13} aria-hidden />{t('Abbrechen')}</button>}
       {phase === 'choose' && (chosen ? <button type="button" className="is-main" onClick={() => void choose()}>
         {t('{0} antworten lassen', view!.profiles.find(item => item.id === chosen)?.name ?? '')}</button>
         : onManage && <button type="button" className="is-main" onClick={onManage}>{t('Agent einrichten')}</button>)}
-      {answer && ['ready', 'sending', 'uncertain'].includes(phase) && <button type="button" className="is-main" disabled={!ready || phase === 'sending' || over || !answer.text.trim()}
+      {answer && ['ready', 'sending', 'uncertain'].includes(phase) && <button type="button" className="is-main" disabled={!ready || waits || phase === 'sending' || over || !answer.text.trim()}
         onClick={() => void send()}><Send size={14} aria-hidden />{phase === 'sending' ? t('Wird gesendet …') : t('An das Team senden')}</button>}
       {answer && phase === 'ready' && !editing && <button type="button" onClick={() => setEditing(true)}>{t('Bearbeiten')}</button>}
       {phase === 'failed' && <button type="button" className="is-main" disabled={!turn} onClick={() => void start()}>{t('Noch einmal fragen')}</button>}

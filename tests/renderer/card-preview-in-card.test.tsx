@@ -15,6 +15,8 @@ const snapshot = { project: { id: 'project', name: 'Beispielprojekt', path: '/sy
 const url = 'http://127.0.0.1:4310/';
 const run = { id: 'run-1', cardId: card.id, state: 'ready', managed: true, url, port: 4310, error: null, output: '' };
 const browser = { tabs: [{ id: 'tab', url, title: 'Kasse', loading: false, canGoBack: false, canGoForward: false, error: null, card: { id: card.id, title: card.title } }], activeTabId: 'tab', url, title: 'Kasse', loading: false, canGoBack: false, canGoForward: false, error: null, diagnostics: [], space: { key: 'project:project', showsEarlier: false, earlier: null } };
+const agent = { id: 'worker', kind: 'claude' as const, name: 'Beispielagent', command: 'claude', args: [], model: null, enabled: true };
+const session = { id: 'session', projectId: 'project', cardId: card.id, agentId: 'worker', command: 'claude', cwd: '/synthetic', worktreePath: null, state: 'running', output: '', exitCode: null, startedAt: at, endedAt: null };
 let mode = 'interactive';
 const sendSession = vi.fn(), close = vi.fn(), openBrowser = vi.fn(), cardRun = vi.fn();
 let mount: HTMLDivElement, root: ReturnType<typeof createRoot>;
@@ -109,9 +111,28 @@ it('asks once for the preview note and the revision on a card link, without carr
   expect(sendSession).not.toHaveBeenCalled();
 });
 
+it('sends a message to the running agent once, keeps what is typed next and gives a refused one back', async () => {
+  const answers: Array<(sent: boolean) => void> = [];
+  sendSession.mockImplementation(() => new Promise<void>((resolve, reject) => { answers.push(sent => sent ? resolve() : reject(Error('Session is not running'))); }));
+  await act(async () => { root.render(<CardPanel card={card} snapshot={{ ...snapshot, agents: [agent], sessions: [session] } as unknown as ProjectSnapshot}
+    mutate={async <T,>(action: () => Promise<T>) => action().catch(() => null)} onClose={close} onOpenCard={() => undefined} />); });
+  await act(async () => { await Promise.resolve(); });
+  const field = mount.querySelector<HTMLInputElement>('.terminal-controls input')!;
+  const write = (text: string) => act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text); field.dispatchEvent(new Event('input', { bubbles: true })); });
+  const enter = () => act(async () => { field.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  await write('Nimm bitte Blau.');
+  await enter(); await enter();
+  expect(sendSession.mock.calls).toEqual([[{ sessionId: 'session', text: 'Nimm bitte Blau.' }]]);
+  await write('Und einen');
+  await act(async () => { answers[0]!(true); });
+  expect(field.value).toBe('Und einen');
+  await enter();
+  await write('Schatten.');
+  await act(async () => { answers[1]!(false); });
+  expect(field.value).toBe('Und einen Schatten.');
+});
+
 it('hands a note on a marked spot to the running agent or to the instructions, and asks before an unsent one is lost', async () => {
-  const agent = { id: 'worker', kind: 'claude' as const, name: 'Beispielagent', command: 'claude', args: [], model: null, enabled: true };
-  const session = { id: 'session', projectId: 'project', cardId: card.id, agentId: 'worker', command: 'claude', cwd: '/synthetic', worktreePath: null, state: 'running', output: '', exitCode: null, startedAt: at, endedAt: null };
   const show = (sessions: unknown[]) => act(async () => { root.render(<CardPanel card={card} snapshot={{ ...snapshot, agents: [agent], sessions } as unknown as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onClose={close} onOpenCard={() => undefined} />); });
   const mark = async (note: string) => {
     await click('Stelle markieren');

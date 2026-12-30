@@ -2,7 +2,8 @@ import { ChatStamp } from './ChatStamp';
 import { useUiLanguage } from '../ui-language';
 import { feedCopy } from './agent-feed-copy';
 import { agentLabels } from './agent-language';
-import { projectChatText } from './project-chat-language';
+import { chatSourceKinds, projectChatText } from './project-chat-language';
+import { chatSavedText } from './chat-saved-text-language';
 import { languageLocale } from '../language';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, ArrowUp, ChevronDown, History, Lightbulb, LockKeyhole, Plus, Trash2, Clock3 } from 'lucide-react';
@@ -13,7 +14,7 @@ import { recipientChanged, type ChatSource, type ProjectChatFinding, type Projec
 import type { PlanningScope } from '../../shared/project-planning';
 import type { SketchRequest } from '../chat-sketch-layout';
 import type { DraftQuestion } from '../../shared/card-questions';
-import { prepareChatCanvasNode } from '../project-chat-canvas';
+import { outlineText, prepareChatCanvasNode } from '../project-chat-canvas';
 import { shownFailure } from '../phrase-book';
 import { chatProblemText, type ChatProblem } from './chat-problem';
 import { isQueueTimeCommand, parseQueueDeadline, queueDurationHours } from '../../shared/queue-deadline';
@@ -143,7 +144,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const onTeam = teamSketchText.useText();
   const phrase = privateChatText.useText();
   const locale = languageLocale(language);
-  const kindName = { task: t.task, conversation: t.agentRun, commit: t.commit, code: t.code, idea: t.idea, decision: t.decision } as const;
+  const kindName = chatSourceKinds(t);
   const overviewName = { board: t.boardOverview, ideas: t.ideasOverview, agents: t.agentsOverview, history: t.historyOverview } as const;
   const ideaCategories: Record<IdeaCategory, string> = { idea: t.idea, backlog: t.backlog, roadmap: t.roadmap };
   const projectId = snapshot.project.id;
@@ -212,7 +213,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const [usedFocus, setUsedFocus] = useState<number | null>(null);
   const card = focusCard && usedFocus !== focusCard.token
     ? snapshot.cards.find(item => item.id === focusCard.cardId && !item.archivedAt) : null;
-  const cardIntro = card ? `Zur Karte „${card.title}“ (#${card.id.slice(0, 6)}): ` : '';
+  const cardIntro = card ? `${chatSavedText.text(language, 'Zur Karte „{0}“ (#{1}):', card.title, card.id.slice(0, 6))} ` : '';
   const historyAvailable = typeof window !== 'undefined' && typeof window.studio?.listProjectChatThreads === 'function';
   const queueRequest = Boolean(!runScope && onQueueCommand && isQueueTimeCommand(message));
   const watch = useManagerWatch({ projectId, orders: !snapshot.team && workspaceId === undefined, active, settled: !busy, turns });
@@ -262,7 +263,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const sketch = onShowSketch ? draft?.sketch : undefined;
   let canvasProblem = '';
   if (draft?.kind === 'canvas') {
-    try { prepareChatCanvasNode(projectId, draftReply, draft); }
+    try { prepareChatCanvasNode(projectId, draftReply, draft, language); }
     catch (reason) { canvasProblem = shownFailure(language, reason); }
   }
 
@@ -522,11 +523,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   async function saveTask() {
     if (!onSaveTask || !draft || draft.kind !== 'task' || !draft.title.trim() || !draft.body.trim() || busy) return;
     setBusy(true); setProblem(undefined);
-    const steps = draft.steps.map((step) => step.trim()).filter(Boolean);
-    const description = [draft.body.trim(), steps.length ? `Schritte:\n${steps.map((step) => `- ${step}`).join('\n')}` : '']
-      .filter(Boolean).join('\n\n');
     const epoch = projectEpoch.current;
-    try { await onSaveTask(draft.title.trim(), description, draft.questions ?? []); if (epoch === projectEpoch.current) setSaved(true); }
+    try { await onSaveTask(draft.title.trim(), outlineText(draft, language), draft.questions ?? []); if (epoch === projectEpoch.current) setSaved(true); }
     catch (reason) { if (epoch === projectEpoch.current) setProblem({ reason }); }
     finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
@@ -591,7 +589,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     if (!onSaveCanvas || busy || saved || savingCanvas.current !== null) return;
     setProblem(undefined);
     let prepared;
-    try { prepared = prepareChatCanvasNode(projectId, draftReply, draft); }
+    try { prepared = prepareChatCanvasNode(projectId, draftReply, draft, language); }
     catch (reason) { setProblem({ reason }); return; }
     const epoch = projectEpoch.current;
     savingCanvas.current = epoch;

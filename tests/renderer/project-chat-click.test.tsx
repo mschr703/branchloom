@@ -74,8 +74,8 @@ it('saves an edited, source-backed chat canvas only after the visible click and 
     expect(mount.textContent).toContain('Im Whiteboard gespeichert');
     const [node] = whiteboardSnapshot(store, project.id).nodes;
     expect(node).toMatchObject({ title: 'Edited outline', reference: null });
-    expect(node!.description).toContain(`task:${card.id}`);
-    expect(node!.description).toContain(indexAt);
+    expect(node!.description).toContain(`- Aufgabe · Queue boundary (#${card.id.slice(0, 8)})`);
+    expect(node!.description).toContain(new Date(indexAt).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }));
     expect(store.snapshot(project.id).cards).toHaveLength(1);
     store.close();
     const reopened = new StudioStore(dbPath);

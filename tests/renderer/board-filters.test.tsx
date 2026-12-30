@@ -161,6 +161,18 @@ describe('board filters and archive visibility', () => {
     expect(createCard).toHaveBeenCalledExactlyOnceWith({ projectId, columnId: 'review', title: 'Verify sign-in' });
   });
 
+  it.each([['card', '.new-card-form', 'createCard'], ['column', '.new-column-form', 'createColumn']])('adds one %s when its button is pressed twice', async (_kind, form, call) => {
+    const { host } = await filteredBoard('Kanban', false);
+    // The first attempt is refused. The second one is still being saved when the third press arrives.
+    const create = vi.fn().mockResolvedValueOnce(null).mockReturnValue(new Promise(() => undefined));
+    Object.assign(window.studio, { [call]: create });
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Clear all filters"]')!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-column-id="review"] .column-add-task')!.click(); });
+    await enterTitle(host.querySelector<HTMLInputElement>(form + ' input')!, 'Verify sign-in');
+    for (let press = 0; press < 3; press++) await send(host.querySelector<HTMLFormElement>(form)!);
+    expect(create).toHaveBeenCalledTimes(2);
+  });
+
   it('saves the table date through the canonical local card API', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
