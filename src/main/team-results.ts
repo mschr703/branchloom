@@ -92,6 +92,8 @@ export class TeamResults {
   adopt = (input: Seen<AdoptTeamResult>): Promise<AdoptedTeamResult> => this.at(input).adopt(input);
   shared = (scope: { workspaceId: string; projectId: string }): Promise<void> => this.at(scope).shared(scope);
   decline = (input: Seen<{ transferId: string }>): Promise<void> => this.at(input).decline(input);
+  importApproved = (input: TeamResultTarget, verified: import('./team-correction-local').InspectedCorrection, source: string) =>
+    this.at(input).importApproved(input, verified, source);
   recoverTakeBacks(): void { this.cloud.recoverTakeBacks(); }
 
   /** Cards of this device leave the project on one way, whoever worked on them. Only the newest result of the card can, so this has to be it. */

@@ -313,6 +313,20 @@ export class TeamResultAdoption {
     return { path: reviewPath, objects: [...reviewPath.split(sep), '.git', 'objects'].join('/'), head: manifest.headCommit, base: manifest.baseCommit, foreign: true };
   }
 
+  /** Recovery reads the already-approved transfer for the current member. A folder
+   * supplied here is a source chosen in the desktop file picker, never an active binding. */
+  async importApproved(input: TeamResultTarget, verified: import('./team-correction-local').InspectedCorrection,
+    source: string): Promise<string> {
+    const session = await this.access(input);
+    if (!session.corrections || !input.expectedMemberId || verified.receipt.decision !== 'adopted')
+      throw Error(RESULT_DENIED);
+    const current = await inspectCorrection(this.given.remote, input, session.memberId);
+    if (!sameInspection(verified, current) || !stillAtTeamCheckout(source, current.correction.baseCommit))
+      throw Error(RESULT_MOVED);
+    await this.given.remote.checkoutSession(input.workspaceId, session);
+    return (await this.fetched(input, current.receipt, source, true)).path;
+  }
+
   private async own(input: TeamResultTarget, { session, at: project }: Place): Promise<Source> {
     const { remote, device, worktreeBase } = this.given, run = await remote.memberRunForCard(input);
     if (!run || run.id !== input.runId || run.actorId !== session.memberId || run.deviceId !== device.deviceId()) throw new Error(RESULT_GONE);
@@ -401,7 +415,7 @@ export class TeamResultAdoption {
       // Changing test scripts must invalidate the previous preview and any evidence collected for it.
       const token = sha(JSON.stringify([input.workspaceId, input.projectId, place.session.memberId, this.script(input),
         input.cardId, input.transferId ?? input.runId, root, branch, target, head, stamp, joined.conflicts.length ? joined.conflicts : joined.tree,
-        ...(correction ? [correction.expectedRevision, correction.impact?.token, base, place.deviceId, place.session.fingerprint, place.selected, adopted] : []),
+        ...(correction ? [correction.expectedRevision, correction.impact?.token, correction.amendment?.token, base, place.deviceId, place.session.fingerprint, place.selected, adopted] : []),
         ...(books ? [books.stamp(input)] : [])]));
       const shown = view && compared(diff, range, head, view, token);
       const test = !scripts || joined.conflicts.length ? null : this.testOf(input, scripts(target, PACKAGE), scripts(joined.tree, PACKAGE), token);
@@ -473,12 +487,12 @@ export class TeamResultAdoption {
       return { test: state.test, session: place.session, deviceId: place.deviceId, inspected, selection: this.script(input), approved: testHash, ...copy };
     }, 'test');
     const { token } = input;
+    const sameSession = this.given.remote.sessionGuard?.(input.workspaceId);
+    const localSession = async () => {
+      await this.given.remote.checkoutSession(input.workspaceId, session);
+      if (sameSession?.() === false || this.given.device.deviceId() !== deviceId) throw Error(RESULT_DENIED);
+    };
     try {
-      const sameSession = this.given.remote.sessionGuard?.(input.workspaceId);
-      const localSession = async () => {
-        await this.given.remote.checkoutSession(input.workspaceId, session);
-        if (sameSession?.() === false || this.given.device.deviceId() !== deviceId) throw Error(RESULT_DENIED);
-      };
       const check = async () => {
         stopper.signal.throwIfAborted();
         const current = await this.access(input, session);
@@ -501,6 +515,8 @@ export class TeamResultAdoption {
     } catch (error) {
       this.evidence.delete(token);
       if (!stopper.signal.aborted) throw error;
+      // Stopping the process discards its output, but the reply still describes the old script.
+      await localSession();
     } finally { discardFolder(folder); }
     const found = this.evidence.get(token);
     return { ...test, state: found?.state ?? 'open', output: found?.output ?? '' };
@@ -551,7 +567,8 @@ export class TeamResultAdoption {
     if (!checked.adopted) {
       const result = await remote.shareMemberCorrection({ workspaceId, projectId, expectedMemberId: memberId,
         cardId, transferId, runId, baseCommit, headCommit, expectedRevision, confirmed: true,
-        ...(correction.impact && { expectedImpact: correction.impact.token }) }, session, sameSession);
+        ...(correction.impact && { expectedImpact: correction.impact.token }),
+        ...(correction.amendment && { expectedAmendment: correction.amendment.token }) }, session, sameSession);
       if (result.commit !== headCommit || result.revision !== done.revision || result.cardId !== cardId ||
         result.transferId !== transferId || result.runId !== runId || result.projectId !== projectId) throw Error(RESULT_MOVED);
     }

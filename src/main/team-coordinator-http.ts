@@ -78,7 +78,7 @@ import { changeTeamRunOrder, saveOrderedTeamCoordination, TEAM_ORDER_CYCLE, TEAM
 import { checkedTeamRunOrderChange } from '../shared/team-run-order';
 import { handLinks, olderRunGate, TEAM_RELEASE_ANSWERS, TEAM_RELEASE_BUSY, TEAM_RELEASE_BYTES, TEAM_RELEASE_DENIED, TEAM_RELEASE_INVALID } from '../shared/team-card-releases';
 import { releaseTeamCards } from './team-card-releases';
-import { TEAM_RUN_WAITING, WORKFLOW_GATE_ACCEPT, type TeamRunGate } from '../shared/team-run-gate';
+import { TEAM_RUN_WAITING, WORKFLOW_GATE_ACCEPT, CORRECTION_PATHS_ACCEPT, type TeamRunGate } from '../shared/team-run-gate';
 import { checkedTeamCardBefore } from '../shared/team-run-order';
 import { insertTeamCardBefore } from './team-run-order';
 import { selectedWorkerSteps } from './team-workflow-worker';
@@ -154,7 +154,7 @@ import type { TeamPlanBundleInput, TeamWhiteboardMove, TeamWhiteboardMutationRes
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
 import { RESULTS_FULL, RESULTS_OF_RUN_FULL, TeamMemberTransferStore, type MemberTransferManifest, type MemberTransferReceipt } from './team-member-transfer-store';
 import { checkedRetention, cleanMemberResults, RESULT_CLEANING_PAUSE, type ResultRetention } from './team-member-result-cleaning';
-import { inspectMemberCorrection, installCorrectionGrants, receiveCorrection, requireCorrectionRun, shareMemberCorrection } from './team-member-correction';
+import { inspectMemberCorrection, installCorrectionGrants, receiveCorrection, recoverySource, requireCorrectionRun, shareMemberCorrection } from './team-member-correction';
 import { checkResultAdoption, decideMemberResult, installMemberResults, lastCardResults, listMemberResults, memberResultPackage, RESULT_ADOPTED, RESULT_DENIED, RESULT_GONE } from './team-member-results';
 import { assertProjectCanStart, PROJECT_PAUSE_MESSAGE } from './project-pause';
 import { claimHostedTeamInvite, requireHostedAccount } from './team-hosted-accounts';
@@ -306,6 +306,7 @@ function sentGate(gate: TeamRunGate | undefined, workflowGates: boolean) {
 export class TeamCoordinatorHttp {
   static readonly supportsProjectWriteGuard = true;
   static readonly supportsMemberCorrections = true;
+  static readonly supportsCorrectionPaths = true;
   private server: Server | null = null;
   private dataState = '';
   private readonly subscribers = new Set<DraftSubscriber>();
@@ -348,6 +349,19 @@ export class TeamCoordinatorHttp {
   /** A request over the network has no local sender. These calls run on this device, so they count for its project here. */
   private countedManager(projectId: string): PlannerExecutor {
     return invocation => withModelCalls(this.store.db, 'requestTeamManagerReply', projectId, () => this.managerExecutor!(invocation));
+  }
+
+  /** A saved checkout or a running pilot can outlive setup. Negotiate the file list
+   * on reserve and claim as well. This hint never authorizes a run or selects a base. */
+  private requireCorrectionPaths(request: IncomingMessage, credential: string, projectId: string): void {
+    if (this.resultPickup !== 'corrections' ||
+      request.headers.accept?.split(',').some(value => value.trim() === CORRECTION_PATHS_ACCEPT)) return;
+    if (!this.store.db.prepare(`SELECT 1 FROM team_project_agent_bases b JOIN team_member_corrections c
+      ON c.project_id=b.project_id AND c.base_revision=b.revision AND c.base_commit=b.base_commit
+      WHERE b.project_id=? AND b.kind='commit'`).get(projectId)) return;
+    requireTeamProjectCapability(this.store.db, credential, projectId, 'start_agent');
+    // Older workers already map this 409 to a request to check for an update.
+    throw new Error('Team coordination needs review.');
   }
 
   /** Recheck live rights and the exact completed run before and after receiving bytes. */
@@ -647,6 +661,7 @@ export class TeamCoordinatorHttp {
       if (follow && request.method === 'POST') {
         if (!UUID.test(follow[1]!) || requestUrl.search) throw new Error('Invalid request body');
         const requestBody = await body(request, 4096);
+        if (requestBody.action === 'reserve') this.requireCorrectionPaths(request, actorCredential, follow[1]!);
         return reply(response, 200, teamFollowStartRequest(this.store, actorCredential, follow[1]!,
           requestBody as import('../shared/team-follow-start').FollowRequest, this.hostedAccountsRequired,
           new Date(), request.headers['x-branchloom-join-point'] === '1'));
@@ -655,6 +670,7 @@ export class TeamCoordinatorHttp {
       if (repair && request.method === 'POST') {
         if (!UUID.test(repair[1]!) || requestUrl.search) throw new Error('Invalid request body');
         const requestBody = await body(request, 4096);
+        if (requestBody.action === 'reserve') this.requireCorrectionPaths(request, actorCredential, repair[1]!);
         return reply(response, 200, teamRepairRequest(this.store, actorCredential, repair[1]!,
           requestBody as import('../shared/team-repair').RepairRequest, this.hostedAccountsRequired));
       }
@@ -730,11 +746,14 @@ export class TeamCoordinatorHttp {
         const base = request.method === 'GET'
           ? readTeamAgentBase(this.store, actorCredential, projectId, this.hostedAccountsRequired)
           : changeTeamAgentBase(this.store, actorCredential, projectId, this.hostedAccountsRequired, await body(request));
-        const corrected = base.kind === 'commit' &&
-          this.store.db.prepare('SELECT 1 FROM team_member_corrections WHERE project_id=? AND base_revision=? AND base_commit=?')
-            .get(projectId, base.revision, base.commit);
+        const correctionId = base.kind === 'commit' && this.store.db.prepare(
+          'SELECT transfer_id FROM team_member_corrections WHERE project_id=? AND base_revision=? AND base_commit=?')
+          .pluck().get(projectId, base.revision, base.commit);
+        if (!correctionId) return reply(response, 200, base);
+        const source = request.method === 'GET' && this.resultPickup === 'corrections' && base.canManage && !base.repositoryRequired &&
+          typeof correctionId === 'string' && recoverySource(this.store, this.memberTransfers, actorCredential, projectId, correctionId);
         // Older desktop clients can automatically fast-forward a normal commit.
-        return reply(response, 200, corrected ? { ...base, kind: 'correction' } : base);
+        return reply(response, 200, { ...base, kind: 'correction', ...source && { correctionSource: source } });
       }
       const agentStart = /^\/v1\/projects\/([0-9a-f-]{36})\/members\/([0-9a-f-]{36})\/agent-start$/.exec(path);
       if (agentStart && request.method === 'POST') {
@@ -1488,6 +1507,7 @@ export class TeamCoordinatorHttp {
       }
       if (memberRuns && request.method === 'POST') {
         const value = await body(request);
+        this.requireCorrectionPaths(request, actorCredential, memberRuns[1]!);
         const result = reserveTeamMemberRun(this.store, { credential: actorCredential,
           projectId: memberRuns[1]!, cardId: memberRuns[2]!, deviceId: value.deviceId as string,
           repository: value.repository as RunRepository | undefined, agent: value.agent, access: value.access,
@@ -1667,11 +1687,14 @@ export class TeamCoordinatorHttp {
         const value = await body(request, memberRunAction[3] === 'report' ? 128 * 1024 : MAX_BODY);
         const input = { credential: actorCredential, projectId: memberRunAction[1]!,
           runId: memberRunAction[2]!, deviceId: value.deviceId as string };
-        if (memberRunAction[3] === 'claim') return reply(response, 200, claimTeamMemberRun(this.store, {
-          ...input, coordination: value.coordination as import('../shared/team-coordination').TeamCoordinationRef | undefined,
-          repository: value.repository as RunRepository | undefined,
-          supplementDigest: value.supplementDigest as string | undefined, knowledge: value.knowledge },
-          this.hostedAccountsRequired));
+        if (memberRunAction[3] === 'claim') {
+          this.requireCorrectionPaths(request, actorCredential, memberRunAction[1]!);
+          return reply(response, 200, claimTeamMemberRun(this.store, {
+            ...input, coordination: value.coordination as import('../shared/team-coordination').TeamCoordinationRef | undefined,
+            repository: value.repository as RunRepository | undefined,
+            supplementDigest: value.supplementDigest as string | undefined, knowledge: value.knowledge },
+            this.hostedAccountsRequired));
+        }
         if (memberRunAction[3] === 'cancel') return reply(response, 200, { run: cancelTeamMemberRun(this.store, input) });
         return reply(response, 200, { run: reportTeamMemberRun(this.store, { ...input,
           managerProof: value.managerProof as TeamManagerProof | undefined,

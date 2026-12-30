@@ -68,6 +68,7 @@ import { ProjectRepositories } from './project-repositories';
 import { githubFromDevice } from './project-github-device';
 import type { RepoScope } from '../shared/project-repositories';
 import { TeamAgentSetupService } from './team-agent-setup-service';
+import { TeamCorrectionRecovery } from './team-correction-recovery';
 import { TeamJoinAttemptStore } from './team-join-attempt';
 import { TeamDraftOutboxStore } from './team-draft-outbox';
 import { TeamWhiteboardOutboxStore } from './team-whiteboard-outbox';
@@ -1140,12 +1141,19 @@ function installIpc(): void {
   }
   bind('projectRepositories', async (input: Parameters<StudioAPI['projectRepositories']>[0]) =>
     (await repositories(input)).execute(input));
-  const agentSetup = new TeamAgentSetupService(teamRemoteClient, teamMemberDevice, userDataDirectory, async () => {
+  const pickTeamFolder = async () => {
     if (!window || window.isDestroyed()) throw new Error('Das Fenster ist nicht mehr verfügbar.');
     const choice = await dialog.showOpenDialog(window, { title: 'Projektordner mit Git auswählen', properties: ['openDirectory'] });
     return choice.canceled ? null : choice.filePaths[0] ?? null;
-  }, db.db, (input): boolean | 'worker' => [...memberWorkerControllers.keys()].some(key => key.startsWith(`${input.workspaceId}:${input.projectId}:`))
+  };
+  const agentSetup = new TeamAgentSetupService(teamRemoteClient, teamMemberDevice, userDataDirectory, pickTeamFolder,
+    db.db, (input): boolean | 'worker' => [...memberWorkerControllers.keys()].some(key => key.startsWith(`${input.workspaceId}:${input.projectId}:`))
     ? 'worker' : teamTerminal.usesCheckout(input));
+  const correctionRecovery = new TeamCorrectionRecovery({
+    remote: teamRemoteClient, device: teamMemberDevice, db: db.db, appData: userDataDirectory,
+    pickFolder: pickTeamFolder, importApproved: teamResults.importApproved,
+    requireIdle: (scope, memberId) => agentSetup.requireIdle(scope, memberId),
+  });
   const stateFetch = new TeamStateFetch(db, agentSetup);
   stateFetch.start();
   app.once('before-quit', () => stateFetch.stop());
@@ -1207,6 +1215,8 @@ function installIpc(): void {
   bind('promoteReviewBase', (input: Parameters<StudioAPI['promoteReviewBase']>[0]) => jointResults.promoteReviewBase(input));
   bind('useLocalReviewBase', (input: Parameters<StudioAPI['useLocalReviewBase']>[0]) =>
     agentSetup.useLocalReviewBase(input));
+  bind('recoverTeamCorrection', (input: Parameters<StudioAPI['recoverTeamCorrection']>[0]) =>
+    correctionRecovery.handle(input));
   bind('teamHandoffPreview', (input: Parameters<StudioAPI['teamHandoffPreview']>[0]) => teamRemoteClient.teamHandoffPreview(input));
   bind('reviewBaseHistory', (input: Parameters<StudioAPI['reviewBaseHistory']>[0]) => teamRemoteClient.reviewBaseHistory(input));
   bind('reviewBaseSharing', (input: Parameters<StudioAPI['reviewBaseSharing']>[0]) => jointResults.reviewBaseSharing(input));

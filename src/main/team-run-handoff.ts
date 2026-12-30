@@ -8,6 +8,9 @@ import type { StudioStore } from './store';
 import { planHash } from './team-coordination';
 import { producerWorkflows, unchangedStepAllowed, workflowPrerequisites } from './team-workflow-progress';
 import { confirmedManualMoves } from './team-workflow-moves';
+import { runSourceLost } from './run-source-access';
+import { validatedTransferReceipt } from './team-member-transfer-store';
+import { checkedFinishedCorrection, type TeamFinishedCorrection } from '../shared/team-finished-card';
 
 export function installTeamRunHandoff(db: Database.Database) {
   db.exec(`CREATE TABLE IF NOT EXISTS team_member_prerequisites (
@@ -23,6 +26,44 @@ export function installTeamRunHandoff(db: Database.Database) {
   // The confirmation a run relied on. Without a run or session of the card before it, this is its only basis.
   if (!columns.some(column => column.name === 'released_at'))
     db.exec('ALTER TABLE team_member_prerequisites ADD COLUMN released_at TEXT');
+}
+
+/** Keep the accepted file list separate from the historical report of the CLI.
+ * The caller supplies the exact basis at which this one-step adoption is needed.
+ * Quarantine bytes may have expired. The bound receipt and grant must still exist. */
+export function correctionPathsForBasis(db: Database.Database, projectId: string, cardId: string, runId: string,
+  commit: string | null, revision: number): TeamFinishedCorrection | undefined {
+  if (!commit || revision < 2) return;
+  try {
+    const row = db.prepare(`SELECT t.manifest_json,t.manifest_hash,t.received_at,t.transfer_id,
+        r.workspace_id,r.actor_id,r.device_id,r.base_commit
+      FROM team_member_corrections c
+      JOIN team_member_runs r ON r.id=c.run_id AND r.project_id=c.project_id AND r.card_id=?
+        AND r.base_commit=c.previous_commit AND r.base_revision=c.previous_revision
+        AND r.state='succeeded' AND r.exit_code=0 AND r.stop_requested_at IS NULL
+        AND r.base_branch IS NULL AND r.read_only=0 AND json_array_length(r.changed_paths_json)>0
+      JOIN team_member_start_scopes s ON s.run_id=r.id AND s.group_id IS NULL AND s.group_revision IS NULL
+      JOIN team_members m ON m.id=r.actor_id AND m.workspace_id=r.workspace_id AND m.role_revision=s.role_revision
+        AND m.revoked_at IS NULL AND (m.role='admin' OR (m.role IN ('editor','developer') AND EXISTS (
+          SELECT 1 FROM team_project_capability_grants cap WHERE cap.project_id=c.project_id
+            AND cap.member_id=r.actor_id AND cap.capability='share_result')))
+      JOIN team_member_result_transfers t ON t.transfer_id=c.transfer_id
+      JOIN team_member_result_decisions d ON d.transfer_id=c.transfer_id AND d.decision='adopted' AND d.decided_at=c.adopted_at
+      JOIN team_correction_grants g ON g.transfer_id=c.transfer_id AND g.project_id=c.project_id AND g.member_id=r.actor_id
+      WHERE c.project_id=? AND c.run_id=? AND c.base_commit=? AND c.base_revision=?`)
+      .get(cardId, projectId, runId, commit, revision) as (Parameters<typeof validatedTransferReceipt>[0] & {
+        transfer_id: string; workspace_id: string; actor_id: string; device_id: string; base_commit: string;
+      }) | undefined;
+    if (!row || runSourceLost(db, runId, true)) return;
+    const { manifest } = validatedTransferReceipt(row, row.transfer_id);
+    if (manifest.workspaceId !== row.workspace_id || manifest.projectId !== projectId || manifest.cardId !== cardId ||
+      manifest.runId !== runId || manifest.memberId !== row.actor_id || manifest.deviceId !== row.device_id ||
+      manifest.baseCommit !== row.base_commit || manifest.headCommit !== commit) return;
+    return checkedFinishedCorrection({ runId, transferId: row.transfer_id, revision, commit, paths: manifest.changedPaths }, commit);
+  } catch {
+    // An unavailable or corrupt receipt must never fall back to the original path report.
+    return;
+  }
 }
 
 /** Bind the exact shared receipts before handing out a launch. No peer prompts or repository paths. */
@@ -85,6 +126,7 @@ type InputRow = {
   runId: string; predecessorId: string | null; groupId: string | null; stale: number;
   cardId: string; manualPlan: string | null; confirmation: string | null;
   child: string; planId: string | null; pathCount: number | null;
+  projectId: string; correctionCommit: string | null; correctionRevision: number;
   plan: string | null; planningArea: string | null; nextStep: string | null; plannedDueDate: string | null;
 };
 type Peer = {
@@ -127,6 +169,9 @@ export function supersededInputs(db: Database.Database, roots: string[], liveRun
         WHERE predecessor_id IS NOT NULL LIMIT @limit
     )
     SELECT p.run_id AS runId, p.predecessor_id AS predecessorId, g.id AS groupId,
+      child.project_id AS projectId, child.base_revision AS correctionRevision,
+      CASE WHEN scope.group_id IS NULL AND (source.base_commit <> child.base_commit OR source.base_revision <> child.base_revision)
+        THEN child.base_commit END AS correctionCommit,
       p.card_id AS cardId,child.card_id AS child,step.confirmation,step.plan_id AS planId,json_array_length(source.changed_paths_json) AS pathCount,
       CASE WHEN moved.run_id IS NULL AND p.revision<>source.card_revision THEN step.plan_id END AS manualPlan,
       source.card_plan_context AS plan, c.planning_area AS planningArea, c.next_step AS nextStep,
@@ -195,10 +240,19 @@ export function supersededInputs(db: Database.Database, roots: string[], liveRun
   const groups = staleGroups(db, new Set(rows.flatMap(row => row.groupId ? [row.groupId] : [])), liveRun);
   const consumers = new Map<string, string[]>();
   const verifiedMoves = new Map<string, boolean>();
+  const verifiedCorrections = new Map<string, boolean>();
   for (const row of rows) {
     if (row.stale || (row.groupId && groups.has(row.groupId))
       || (row.predecessorId && row.plan !== savedCardPlanningContext(row))) stale.add(row.runId);
     if (!row.predecessorId) continue;
+    if (row.correctionCommit && !row.stale) {
+      // Check the basis this child actually used, even after the project has moved on.
+      // Only the evidence for dependent work is affected, never the published checkout.
+      const key = JSON.stringify([row.projectId, row.cardId, row.predecessorId, row.correctionCommit, row.correctionRevision]);
+      if (!verifiedCorrections.has(key)) verifiedCorrections.set(key, !!correctionPathsForBasis(db, row.projectId,
+        row.cardId, row.predecessorId, row.correctionCommit, row.correctionRevision));
+      if (!verifiedCorrections.get(key)) stale.add(row.runId);
+    }
     if (!row.pathCount && !unchangedStepAllowed(db, row.cardId, row.predecessorId,
       row.planId ? { child: row.child, planId: row.planId, confirmation: row.confirmation } : undefined)) stale.add(row.runId);
     if (row.manualPlan) {

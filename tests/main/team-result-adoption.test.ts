@@ -359,13 +359,14 @@ it('says when the result changes the test itself', async () => {
   expect((await f.adoption.look(target)).test).toMatchObject({ script: 'test', changed: 'exit 0', state: 'open' });
 });
 
-it('discards npm output and evidence when the owner session changes during the test', async () => {
+it.each([false, true])('discards npm output and evidence when the owner session changes during the test (stop: %s)', async (stopped) => {
   const f = await team({ 'package.json': script('node -v') });
   const { target } = f.ownRun({ 'new.txt': 'new\n' });
   const { token } = await f.adoption.look(target);
   let generation = 0;
   Object.assign(f.remote, { sessionGuard: () => { const atStart = generation; return () => atStart === generation; } });
   const run = vi.spyOn(integrationEvidence, 'runNpm').mockImplementationOnce(async () => {
+    if (stopped) f.adoption.stopTest({ ...target, token });
     generation++;
     return { exitCode: 0, output: 'private output', timedOut: false };
   });

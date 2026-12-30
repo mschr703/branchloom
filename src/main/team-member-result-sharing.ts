@@ -4,7 +4,7 @@ import type { TeamConnectionStore } from './team-connection-store';
 import type { TeamMemberDevice } from './team-member-device';
 import { discardPreparedMemberBundle, prepareTeamMemberBundle } from './team-member-bundle';
 import type { MemberBundleIdentity, PendingTeamMemberBundle, TeamMemberBundleOutboxStore } from './team-member-bundle-outbox';
-import { previewTeamMemberResult } from './team-member-result-preview';
+import { memberFileReview, previewTeamMemberResult } from './team-member-result-preview';
 import { RESULT_CHANGED, saveOpenMemberResult } from './team-member-result-saving';
 import type { TeamRemoteClient } from './team-remote-client';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
@@ -29,10 +29,25 @@ export interface MemberResultTarget {
 export interface PrepareMemberResult extends MemberResultTarget {
   confirmedHeadCommit: string;
   confirmedOpen?: string;
+  confirmedFileSet?: string;
 }
 
 export interface MemberResultTransferTarget extends MemberResultTarget {
   transferId: string;
+  confirmedFileSet?: string;
+}
+
+function fileSetKey(token?: string): string {
+  if (token !== undefined && (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token))) throw new Error(RESULT_CHANGED);
+  return token ?? '';
+}
+
+function requireReviewedFiles(correction: boolean, run: TeamMemberRunSummary, paths: string[],
+  confirmed?: string, packaged?: string[]): void {
+  // The old pickup protocol and an owner's own local result don't use a correction report.
+  const review = correction ? memberFileReview(run, paths) : undefined;
+  if (review ? review.state !== 'changed' || review.token !== confirmed : confirmed !== undefined) throw new Error(RESULT_CHANGED);
+  if (correction && packaged && JSON.stringify(paths) !== JSON.stringify(packaged)) throw new Error(RESULT_CHANGED);
 }
 
 export interface TeamMemberResultSharingDependencies {
@@ -56,6 +71,10 @@ function checkedTarget(input: MemberResultTarget, transferId?: string): void {
     .every((id) => typeof id === 'string' && UUID.test(id))) {
     throw new Error('Invalid member result sharing target.');
   }
+}
+
+function replyManifest(value: MemberTransferReceipt | MemberTransferManifest): MemberTransferManifest {
+  return 'manifest' in value ? value.manifest : value;
 }
 
 function sameManifest(left: MemberTransferManifest, right: MemberTransferManifest): boolean {
@@ -101,7 +120,7 @@ export class TeamMemberResultSharing {
   /** Outbox writes can finish after a sign-out. Check the shared promise before any window
    * sees the reply, outside the write's cleanup path so a saved package remains intact. */
   private async localReply<T extends MemberTransferManifest | MemberTransferReceipt | null>(
-    input: MemberResultTarget, work: () => Promise<T>,
+    input: MemberResultTarget, work: (check: () => void) => Promise<T>,
   ): Promise<T> {
     const current = this.deps.connections.sessionGuard?.(input.workspaceId);
     const device = this.deps.device.deviceId();
@@ -109,9 +128,9 @@ export class TeamMemberResultSharing {
     const check = () => {
       if (current?.() === false || this.deps.device.deviceId() !== device) throw unavailable();
     };
-    const value = await work().catch((error: unknown) => { check(); throw error; });
+    const value = await work(check).catch((error: unknown) => { check(); throw error; });
     if (value) {
-      const manifest = 'manifest' in value ? value.manifest : value;
+      const manifest = replyManifest(value);
       const local = await this.localIdentity(input);
       if (local.memberId !== manifest.memberId || local.deviceId !== manifest.deviceId) throw unavailable();
     }
@@ -134,7 +153,7 @@ export class TeamMemberResultSharing {
     return { ...local, noPickup: workspace.noResultPickup === true, correction };
   }
 
-  private async currentRun(input: MemberResultTarget): Promise<TeamMemberRunSummary> {
+  private async currentRun(input: MemberResultTarget): Promise<{ run: TeamMemberRunSummary; correction: boolean }> {
     const local = await this.currentGrant(input);
     // A package that nobody can collect would only look delivered.
     if (local.noPickup) throw new Error('Nobody can pick up results in this cloud project yet. Your result stays on this device.');
@@ -146,7 +165,7 @@ export class TeamMemberResultSharing {
       typeof run.baseCommit !== 'string' || !HASH.test(run.baseCommit)) {
       throw new Error('This member result is not the current confirmed run on this device.');
     }
-    return run;
+    return { run, correction: local.correction };
   }
 
   private async saved(input: MemberResultTarget, local?: { memberId: string; deviceId: string }): Promise<PendingTeamMemberBundle | null> {
@@ -175,19 +194,19 @@ export class TeamMemberResultSharing {
       (input.confirmedOpen !== undefined && (typeof input.confirmedOpen !== 'string' || !HASH.test(input.confirmedOpen)))) {
       throw new Error('Invalid inspected member result HEAD.');
     }
-    const key = this.runKey(input), head = `${input.confirmedHeadCommit}:${input.confirmedOpen ?? ''}`;
+    const key = this.runKey(input), head = `${input.confirmedHeadCommit}:${input.confirmedOpen ?? ''}:${fileSetKey(input.confirmedFileSet)}`;
     const active = this.active.get(key);
     if (active?.kind === 'preparing' && active.head === head) return active.promise;
     this.requireIdle(key);
-    const task = this.localReply(input, () => this.prepareOnce(input)).finally(() => { this.active.delete(key); });
+    const task = this.localReply(input, (check) => this.prepareOnce(input, check)).finally(() => { this.active.delete(key); });
     this.active.set(key, { kind: 'preparing', head, promise: task });
     return task;
   }
 
-  private async prepareOnce(input: PrepareMemberResult): Promise<MemberTransferManifest> {
+  private async prepareOnce(input: PrepareMemberResult, check: () => void): Promise<MemberTransferManifest> {
     const original = await this.localIdentity(input);
     const existing = await this.saved(input, original);
-    const run = await this.currentRun(input);
+    const { run, correction } = await this.currentRun(input);
     const current = await this.localIdentity(input);
     if (run.actorId !== original.memberId || run.deviceId !== original.deviceId ||
       current.memberId !== original.memberId || current.deviceId !== original.deviceId) {
@@ -199,6 +218,8 @@ export class TeamMemberResultSharing {
     if (!preview.eligibleForContentReview || preview.headCommit !== head || preview.open?.seen !== input.confirmedOpen) {
       throw new Error(RESULT_CHANGED);
     }
+    requireReviewedFiles(correction, run, preview.changedPaths, input.confirmedFileSet);
+    check();
     // A pending package holds an older state then, and only the member may give it up.
     if (preview.open && !existing) {
       head = (this.deps.save ?? saveOpenMemberResult)({ run, worktreeBase: this.deps.worktreeBase, headCommit: head, seen: preview.open.seen });
@@ -219,8 +240,11 @@ export class TeamMemberResultSharing {
     const prepared = await build({ run, worktreeBase: this.deps.worktreeBase,
       appDataDirectory: this.deps.appDataDirectory, confirmedHeadCommit: head });
     try {
-      const current = await this.currentRun(input);
+      const { run: current, correction: stillCorrection } = await this.currentRun(input);
+      if (correction !== stillCorrection) throw new Error(RESULT_CHANGED);
       const after = inspect({ run: current, worktreeBase: this.deps.worktreeBase });
+      requireReviewedFiles(correction, current, after.changedPaths, input.confirmedFileSet, prepared.manifest.changedPaths);
+      check();
       // Saving the approved files must leave exactly that commit, with nothing newer beside it.
       if (after.open || after.headCommit !== head) throw new Error(RESULT_CHANGED);
       if (current.baseCommit !== prepared.manifest.baseCommit ||
@@ -268,12 +292,13 @@ export class TeamMemberResultSharing {
     return receipt;
   }
 
-  private async finalize(item: PendingTeamMemberBundle, identity: MemberBundleIdentity): Promise<void> {
+  private async finalize(item: PendingTeamMemberBundle, identity: MemberBundleIdentity, check: () => void): Promise<void> {
     // The active account can change while a receipt or permission check is in flight.
     const current = await this.localIdentity(identity);
     if (current.memberId !== identity.memberId || current.deviceId !== identity.deviceId) {
       throw new Error('This result is unavailable for the saved member and device.');
     }
+    check();
     if (existsSync(item.bundlePath)) {
       (this.deps.discardBundle ?? discardPreparedMemberBundle)({
         appDataDirectory: this.deps.appDataDirectory, bundlePath: item.bundlePath });
@@ -288,13 +313,13 @@ export class TeamMemberResultSharing {
     this.requireIdle(key);
     this.active.set(key, { kind: 'settling' });
     try {
-      return await this.localReply(input, async () => {
+      return await this.localReply(input, async (check) => {
         const { item, identity } = await this.checkedPending(input, true);
         await this.currentGrant(input, identity);
         const receipt = await this.confirmedReceipt(input, item);
         if (!receipt) return null;
         await this.currentGrant(input, identity);
-        await this.finalize(item, identity);
+        await this.finalize(item, identity, check);
         return receipt;
       });
     } finally { this.active.delete(key); }
@@ -303,27 +328,30 @@ export class TeamMemberResultSharing {
   /** The second deliberate click sends only the exact saved package and transfer ID. */
   async send(input: MemberResultTransferTarget): Promise<MemberTransferReceipt> {
     checkedTarget(input, input.transferId);
-    const key = this.runKey(input);
+    const key = this.runKey(input), transfer = `${input.transferId}:${fileSetKey(input.confirmedFileSet)}`;
     const active = this.active.get(key);
-    if (active?.kind === 'sending' && active.transfer === input.transferId) return active.promise;
+    if (active?.kind === 'sending' && active.transfer === transfer) return active.promise;
     this.requireIdle(key);
-    const task = this.localReply(input, () => this.sendOnce(input)).finally(() => { this.active.delete(key); });
-    this.active.set(key, { kind: 'sending', transfer: input.transferId, promise: task });
+    const task = this.localReply(input, (check) => this.sendOnce(input, check)).finally(() => { this.active.delete(key); });
+    this.active.set(key, { kind: 'sending', transfer, promise: task });
     return task;
   }
 
-  private async sendOnce(input: MemberResultTransferTarget): Promise<MemberTransferReceipt> {
+  private async sendOnce(input: MemberResultTransferTarget, check: () => void): Promise<MemberTransferReceipt> {
     const { item, identity } = await this.checkedPending(input);
     const grant = await this.currentGrant(input, identity);
     const prior = await this.confirmedReceipt(input, item);
     if (prior) {
       await this.currentGrant(input, identity);
-      await this.finalize(item, identity);
+      await this.finalize(item, identity, check);
       return prior;
     }
-    const run = await this.currentRun(input);
+    const { run, correction } = await this.currentRun(input);
+    if (correction !== grant.correction) throw new Error(RESULT_CHANGED);
+    requireReviewedFiles(correction, run, item.manifest.changedPaths, input.confirmedFileSet);
     // Check the worktree after the asynchronous read. An edit need not move HEAD.
     const bytes = await (this.deps.readBundle ?? readFile)(item.bundlePath);
+    check();
     const current = await this.currentGrant(input, identity);
     if (current.noPickup || grant.correction !== current.correction ||
       run.actorId !== identity.memberId || run.deviceId !== identity.deviceId) {
@@ -334,14 +362,16 @@ export class TeamMemberResultSharing {
       preview.baseCommit !== item.manifest.baseCommit) {
       throw new Error('The local result changed after packaging. Cancel and inspect it again.');
     }
+    requireReviewedFiles(correction, run, preview.changedPaths, input.confirmedFileSet, item.manifest.changedPaths);
     // The client rehashes bytes, while the coordinator rechecks the live grant and run.
+    check();
     const receipt = await this.deps.remote.uploadMemberResult({ workspaceId: input.workspaceId,
-      manifest: item.manifest, bundle: bytes });
+      manifest: item.manifest, bundle: bytes }, check);
     if (!sameManifest(receipt.manifest, item.manifest)) {
       throw new Error('The coordinator receipt does not match this saved package.');
     }
     await this.currentGrant(input, identity);
-    await this.finalize(item, identity);
+    await this.finalize(item, identity, check);
     return receipt;
   }
 
@@ -352,8 +382,11 @@ export class TeamMemberResultSharing {
     this.requireIdle(key);
     this.active.set(key, { kind: 'settling' });
     try {
-      const { item, identity } = await this.checkedPending(input, true);
-      await this.finalize(item, identity);
+      await this.localReply(input, async (check) => {
+        const { item, identity } = await this.checkedPending(input, true);
+        await this.finalize(item, identity, check);
+        return null;
+      });
     } finally { this.active.delete(key); }
   }
 }

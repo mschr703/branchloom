@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { posix } from 'node:path';
 import { expect, it } from 'vitest';
 import { setCardRunDependencies } from '../../src/main/parallel-runs';
 import { teamRunGate } from '../../src/main/team-run-gate';
@@ -124,6 +125,21 @@ it('requires the current impact before publishing and keeps the displaced result
   expect((await list()).find(row => row.manifest.transferId === second.manifest.transferId)?.decision).toBe('declined');
   expect(await state()).toMatchObject({ commit: first.manifest.headCommit, revision: 2 });
   expect(gate(mapChild).canStart).toBe(false);
+});
+
+it('uses the same redaction for a competing legacy title as the team board before shortening it', async () => {
+  const { f, first, second } = await waitingPair('corrections');
+  const exampleFile = posix.join('/home', 'example', 'private', 'map');
+  const title = 'Station ' + 'x'.repeat(90) + ' ' + exampleFile;
+  // Model an old, still matching run. A real title edit increments the card revision
+  // and would deliberately remove this delivery from the pending set.
+  f.store.db.prepare('UPDATE cards SET title=? WHERE id=?').run(title, second.manifest.cardId);
+  f.store.db.prepare('UPDATE team_member_runs SET card_title=?, card_revision=? WHERE id=?')
+    .run(title, f.revision(second.manifest.cardId), second.manifest.runId);
+  const scope = { ...f.scope(), transferId: first.manifest.transferId, cardId: f.card };
+  const inspection = await f.client().inspectMemberCorrection(scope);
+  expect(inspection.impact?.titles).toEqual(['[Sensitive title hidden]']);
+  expect(JSON.stringify(inspection)).not.toContain('example/private');
 });
 
 it('requires a new choice after a competing handover is withdrawn', async () => {

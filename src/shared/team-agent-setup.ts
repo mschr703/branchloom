@@ -4,7 +4,29 @@ export interface TeamAgentScope {
   projectId: string;
 }
 
+/** The current owner's recovery route. The transfer still needs a fresh grant check when it is opened. */
+export interface TeamCorrectionSource {
+  transferId: string;
+  cardId: string;
+  runId: string;
+  baseCommit: string;
+}
+
+/** No filesystem path crosses from the renderer. The desktop chooses any missing source folder. */
+export type RecoverTeamCorrection = Required<TeamAgentScope> & {
+  transferId: string; expectedRevision: number; commit: string;
+} & (
+  | { action: 'prepare'; pickPrevious: boolean }
+  | { action: 'use'; choiceId: string; confirmed: true }
+);
+
+export type CorrectionRecovery =
+  | { step: 'review'; choiceId: string; baseCommit: string; commit: string; revision: number;
+      files: string[]; fileCount: number; sourceName: string }
+  | { step: 'active'; setup: TeamAgentSetup };
+
 export interface TeamAgentBase {
+  correctionSource?: TeamCorrectionSource;
   repositoryRequired?: boolean;
   /** A reviewed correction is selected as a separate copy. Never fast-forward an existing folder. */
   corrected?: true;

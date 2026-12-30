@@ -215,6 +215,7 @@ const studio: StudioAPI = {
   prepareReviewBase: (input) => invoke('prepareReviewBase', input),
   promoteReviewBase: (input) => invoke('promoteReviewBase', input),
   useLocalReviewBase: (input) => invoke('useLocalReviewBase', input),
+  recoverTeamCorrection: (input) => invoke('recoverTeamCorrection', input),
   teamHandoffPreview: (input) => invoke('teamHandoffPreview', input),
   reviewBaseHistory: (input) => invoke('reviewBaseHistory', input),
   reviewBaseSharing: (input) => invoke('reviewBaseSharing', input),

@@ -1,4 +1,4 @@
-import type { TeamFinishedCard } from '../shared/team-finished-card';
+import { checkedFinishedCorrection, type TeamFinishedCard } from '../shared/team-finished-card';
 import { pathsInCommit } from './git-paths';
 import { shareableTeamMemberPath } from './team-member-changes';
 import type { TeamMemberWorkerInput } from './team-member-worker';
@@ -15,20 +15,31 @@ export async function requireSelectedResults(input: Pick<TeamMemberWorkerInput, 
   selected: readonly string[], session?: { memberId: string; fingerprint: string }) {
   const { workspaceId, projectId } = input;
   const paths = new Set<string>();
-  await Promise.all(cards.map(async ({ cardId, at: ended, code, git }) => {
+  await Promise.all(cards.map(async ({ cardId, at: ended, code, git, correction }) => {
     const included = seen.get(cardId) ?? code;
+    if (correction !== undefined && (!code || code.reason !== null || !at || at !== code.commit ||
+      included?.reason !== null || included.commit !== code.commit)) throw unavailable();
     if (!included?.commit || included.reason !== null) return;
     let files = git?.files;
-    // The short report can be clipped. An approved pair normally has no individual Git notes.
-    if (!git || !git.committed || git.dirty || git.head !== included.commit || !git.fileCount || git.files.length !== git.fileCount) {
+    // Keep checking visibility and the live run even with a complete Git summary.
+    if (correction !== undefined || !git || !git.committed || git.dirty || git.head !== included.commit ||
+      !git.fileCount || git.files.length !== git.fileCount) {
       const current = await input.remote.memberRunForCard?.({ workspaceId, projectId, cardId }, session).catch(error => {
         if (error instanceof TeamRemoteAccessDeniedError) throw error;
         throw unavailable();
       });
       if (!current?.id || current.workspaceId !== workspaceId || current.projectId !== projectId || current.cardId !== cardId ||
         current.updatedAt !== ended || current.state !== 'succeeded' || current.exitCode !== 0 || current.stopRequestedAt !== null ||
-        current.codeHidden || !current.changedPaths?.length || current.changedPaths.length >= 100) throw unavailable();
-      files = current.changedPaths;
+        current.codeHidden) throw unavailable();
+      if (correction !== undefined) {
+        const accepted = checkedFinishedCorrection(correction, included.commit);
+        if (accepted.runId !== current.id) throw unavailable();
+        files = accepted.paths;
+      } else {
+        // Old run summaries are capped, unlike the exact manifest accepted above.
+        if (!current.changedPaths?.length || current.changedPaths.length >= 100) throw unavailable();
+        files = current.changedPaths;
+      }
     }
     for (const file of files ?? []) {
       if (shareableTeamMemberPath(file) !== file || /[:\ufffd]/.test(file)) throw unavailable();

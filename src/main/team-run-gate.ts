@@ -3,7 +3,8 @@ import { localTeamDecisionState, teamDecisionStale } from './manager-run-decisio
 import type Database from 'better-sqlite3';
 import { isCardReference } from './card-reference-lock';
 import { agreementHold, finishedByHand, handFinish } from './card-releases';
-import { supersededInputs } from './team-run-handoff';
+import { correctionPathsForBasis, supersededInputs } from './team-run-handoff';
+import type { TeamFinishedCorrection } from '../shared/team-finished-card';
 import { needsSupplementReview } from './team-run-supplement-store';
 import { currentRunBase } from './team-review-base';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
@@ -108,7 +109,8 @@ type Evidence = Pick<TeamRunDependency, 'status' | 'detail' | 'runId'>;
 /** Null delegates to the existing host workflow and per-edge QA checks. */
 function producerEvidence(store: StudioStore, projectId: string, id: string,
   base: () => Pick<RunBase, 'commit' | 'revision'>, run: MemberReceipt | undefined, stale: Set<string>, liveGroup?: string,
-  plan?: { child: string; planId: string; confirmation: string | null }, confirmingUnchanged?: string): Evidence | null {
+  plan?: { child: string; planId: string; confirmation: string | null }, confirmingUnchanged?: string,
+  corrections?: Map<string, TeamFinishedCorrection>): Evidence | null {
   const block = (reason: keyof typeof TEAM_RUN_WAITING): Evidence =>
     ({ status: 'blocked', detail: TEAM_RUN_WAITING[reason], runId: null });
   const card = store.card(id);
@@ -133,16 +135,26 @@ function producerEvidence(store: StudioStore, projectId: string, id: string,
   if (run.stopped || run.state !== 'succeeded' || run.exit_code !== 0) return block('failed');
   if (needsSupplementReview(store.db, run.id) || teamDecisionStale(store.db, projectId, id, run.id, true)) return block('supplement');
   if (!run.attributed || !run.confirmed || (local?.id ?? null) !== run.latest_session_id) return block('unverified');
+  const target = base();
+  const validBase = currentRunBase(store.db, projectId, target, run);
+  let correction: TeamFinishedCorrection | undefined;
+  if (validBase && run.group_id === null && target.revision !== run.base_revision) {
+    correction = correctionPathsForBasis(store.db, projectId, id, run.id, target.commit, target.revision);
+    // An invalidated delivery is not a missing run which a manual completion may replace.
+    if (!correction || !teamMemberHasProjectCapability(store.db, run.actor_id, projectId, 'share_result'))
+      return block('supplement');
+  }
   if (!run.current_role || !teamMemberHasProjectCapability(store.db, run.actor_id, projectId, 'start_agent')) return block('access');
   if (run.card_plan_context !== savedCardPlanningContext(card)) return block('changed');
   if (!run.current_revision && !(plan?.confirmation && confirmedManualMoves(store.db, plan.planId, id, plan.confirmation, run.id)))
     return block('changed');
-  if (!currentRunBase(store.db, projectId, base(), run)) return block('base');
+  if (!validBase) return block('base');
   const reason = memberCoordination(store, id, run, liveGroup);
   if (reason) return block(reason);
   if (stale.has(run.id)) return block('changed');
   if (!run.path_count && confirmingUnchanged !== run.id && !unchangedStepAllowed(store.db, id, run.id, plan))
     return block('unverified');
+  if (correction) corrections?.set(run.id, correction);
   return { status: 'member', detail: TEAM_RUN_READY.member, runId: run.id };
 }
 
@@ -174,7 +186,8 @@ export function canDiscussHandoff(store: StudioStore, projectId: string, cardId:
 
 /** Call only after project authorization. Reuse the local graph and its QA/workflow checks.
  * The board needs at most one base lookup, and no Git or history reads for unrelated cards. */
-export function teamRunGates(store: StudioStore, projectId: string, cardIds: readonly string[], hosted = false): Map<string, TeamRunGate> {
+export function teamRunGates(store: StudioStore, projectId: string, cardIds: readonly string[], hosted = false,
+  corrections?: Map<string, TeamFinishedCorrection>): Map<string, TeamRunGate> {
   return store.db.transaction(() => {
     const gates = new Map<string, TeamRunGate>();
     let current: ReturnType<typeof resolveTeamAgentBase> | undefined;
@@ -223,7 +236,7 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
       const fixed = own.get(child);
       const key = (fixed ? fixed.commit + '/' : '') + (plan?.confirmation ? id + '/' + plan.confirmation + (receipts.get(id)?.path_count ? '' : '/' + child) : id);
       if (!producers.has(key)) producers.set(key, producerEvidence(store, projectId, id, fixed ? () => ({ commit: fixed.commit, revision: 0 }) : base,
-        receipts.get(id), stale, undefined, plan));
+        receipts.get(id), stale, undefined, plan, undefined, corrections));
       let evidence = producers.get(key);
       // The file transfer is not part of this child's starting point yet. Keep the
       // run itself verifiable so it can still pass review and become that input.

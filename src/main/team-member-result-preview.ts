@@ -1,4 +1,5 @@
 import { gitPathOptions, requireCompleteGitPaths } from './git-long-paths';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
@@ -8,6 +9,7 @@ import type { StudioAPI } from '../shared/types';
 import { MAX_NEW_FILES } from './diff-review';
 import { withFolderTree } from './folder-tree';
 import { memberGitEnvironment } from './team-member-content-scan';
+import { disabledHooks, localGitEnvironment } from './worktree-inspection';
 import { localMemberWorktreePath } from './team-member-device';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -32,12 +34,31 @@ export interface TeamMemberResultPreview {
   blockers: string[];
   /** Git shape only. Content scanning and explicit authorization are still required before transfer. */
   eligibleForContentReview: boolean;
+  /** Local review only. Never replace the run's original report or put this in the bundle. */
+  fileReview?: { state: 'hidden' | 'none' | 'empty' }
+    | { state: 'changed'; before: number; added: string[]; removed: string[]; token: string };
+}
+
+/** A file-set confirmation travels alongside the exact HEAD/tree or the exact saved transfer ID. */
+export function memberFileReview(run: TeamMemberRunSummary, paths: string[]): TeamMemberResultPreview['fileReview'] {
+  if (run.codeHidden || !Array.isArray(run.changedPaths)) return { state: 'hidden' };
+  if (!run.changedPaths.length) return { state: 'none' };
+  if (!paths.length) return { state: 'empty' };
+  const before = [...run.changedPaths].sort(), after = [...paths].sort();
+  const added = after.filter(path => !before.includes(path)), removed = before.filter(path => !after.includes(path));
+  if (!added.length && !removed.length) return;
+  const token = createHash('sha256').update(JSON.stringify([run.workspaceId, run.projectId, run.cardId,
+    run.id, run.actorId, run.deviceId, run.baseCommit, before, after])).digest('hex');
+  return { state: 'changed', before: before.length, added, removed, token };
 }
 
 function git(cwd: string, args: string[], allowNonzero = false): { status: number; output: string } {
-  const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', ...args], {
+  // Worktree reads need the same conversion and exclude rules as checkout.
+  // Committed content and the transfer itself stay isolated from user settings.
+  const workingFiles = args[0] === 'status' || args[0] === 'ls-files';
+  const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', disabledHooks, ...args], {
     cwd, encoding: 'utf8', timeout: 30_000, maxBuffer: 1024 * 1024,
-    windowsHide: true, env: memberGitEnvironment(),
+    windowsHide: true, env: workingFiles ? localGitEnvironment() : memberGitEnvironment(),
   });
   requireCompleteGitPaths(args, result.stderr);
   if (result.error || result.status === null || (!allowNonzero && result.status !== 0)) {
@@ -214,5 +235,7 @@ export async function previewOwnTeamMemberResult(input: {
   if (run.state !== 'succeeded' || run.exitCode !== 0) {
     throw new Error('The coordinator has not confirmed a successful member run.');
   }
-  return previewTeamMemberResult({ run, worktreeBase: input.worktreeBase });
+  const preview = previewTeamMemberResult({ run, worktreeBase: input.worktreeBase });
+  const review = memberFileReview(run, preview.changedPaths);
+  return review ? { ...preview, fileReview: review } : preview;
 }

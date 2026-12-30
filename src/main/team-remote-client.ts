@@ -36,7 +36,7 @@ import { checkedRunHandoff, type TeamRunHandoff } from '../shared/team-run-hando
 import type { TeamRunNotes } from '../shared/team-earlier-run';
 import { checkedFollowStatus, type FollowRequest } from '../shared/team-follow-start';
 import { checkedStepRef, STEP_CHANGED, type StepRef } from '../shared/team-worker-step';
-import { checkedTeamRunGate, WORKFLOW_GATE_ACCEPT, type TeamRunGate } from '../shared/team-run-gate';
+import { checkedTeamRunGate, WORKFLOW_GATE_ACCEPT, CORRECTION_PATHS_ACCEPT, type TeamRunGate } from '../shared/team-run-gate';
 import { checkSupplementAction, checkedSupplementLink, supplementScope, type SupplementAction,
   type SupplementLink, type SupplementWorker } from '../shared/team-run-supplement';
 import { checkedSupplementReport, checkedSupplementReceipt } from './team-run-supplement-channel';
@@ -56,7 +56,7 @@ import type { TeamStyleChange } from '../shared/project-style';
 import { checkedCreations, creationAnswers, type SharedCreations, type TeamCreationsRequest } from '../shared/creations';
 import type { TeamStudioRequest, TeamStudioResult, TeamStudioScope } from '../shared/team-studio-placement';
 import { studioAnswer, studioCommand } from './team-studio-wire';
-import { CORRECTION_UNKNOWN } from '../shared/team-result-adoption';
+import { CORRECTION_UNKNOWN, validCorrectionAmendment, type CorrectionAmendment, type CorrectionImpact } from '../shared/team-result-adoption';
 import { reviewBaseAction, reviewBaseMessages, type ReviewBaseHistory } from '../shared/team-review-base';
 import type { JointScope, JointShareGrant } from '../shared/team-joint-result';
 import { jointScope, JOINT_MAX_BODY } from './team-joint-files';
@@ -292,7 +292,16 @@ function checkedAgentBase(projectId: string, value: unknown): TeamAgentBase {
     || (kind === 'host' && item.canManage)) {
     throw new Error('Der Teamserver hat einen ungültigen Projektstand gemeldet.');
   }
+  let correctionSource: TeamAgentBase['correctionSource'];
+  if (item.correctionSource !== undefined) {
+    const source = record(item.correctionSource);
+    if (!source || !corrected || !item.canManage || item.repositoryRequired === true ||
+      !coordinationId(source.transferId) || !coordinationId(source.cardId) || !coordinationId(source.runId) ||
+      !validBaseId(source.baseCommit) || source.baseCommit === item.commit) throw Error(INVALID_RESULTS);
+    correctionSource = { transferId: source.transferId, runId: source.runId, cardId: source.cardId, baseCommit: source.baseCommit };
+  }
   return { kind, commit: item.commit as string | null, revision: Number(item.revision), canManage: item.canManage,
+    ...correctionSource && { correctionSource },
     ...(corrected && { corrected: true as const }), ...(item.repositoryRequired === true && { repositoryRequired: true }) };
 }
 
@@ -1323,13 +1332,15 @@ export class TeamRemoteClient {
     private readonly messageOutbox?: TeamProjectMessageOutboxStore,
     private readonly cardCreateOutbox?: TeamCardCreateOutboxStore) {}
 
-  private async guardedRequest(target: string, init: RequestInit, afterTailnetCheck?: () => Promise<void>): Promise<Response> {
+  private async guardedRequest(target: string, init: RequestInit,
+    afterTailnetCheck?: () => Promise<void>, beforeSend?: () => void): Promise<Response> {
     // A disconnected tailnet must not fall back to a plain route before sending a bearer token.
     if (teamCoordinatorTransport(new URL(target).origin) === 'tailnet') {
       await this.checkTailnet();
       if (afterTailnetCheck) await afterTailnetCheck();
     }
     if (isLanHttpsOrigin(new URL(target).origin) && this.request === fetch) enableLanSystemTrust();
+    beforeSend?.();
     return this.request(target, { ...init, redirect: 'error' });
   }
 
@@ -2516,7 +2527,7 @@ export class TeamRemoteClient {
 
   /** Upload bytes only after the caller deliberately prepared and approved this exact package. */
   async uploadMemberResult(input: { workspaceId: string; manifest: MemberTransferManifest;
-    bundle: Buffer }): Promise<MemberTransferReceipt> {
+    bundle: Buffer }, checkSession?: () => void): Promise<MemberTransferReceipt> {
     const manifest = checkedMemberTransferManifest(input.manifest);
     if (manifest.workspaceId !== input.workspaceId || !Buffer.isBuffer(input.bundle) ||
       input.bundle.length !== manifest.bundleBytes ||
@@ -2524,6 +2535,7 @@ export class TeamRemoteClient {
       throw new Error('Member result bundle does not match its approved manifest.');
     }
     const connection = await this.connections.get(input.workspaceId);
+    checkSession?.();
     if (!connection || connection.memberId !== manifest.memberId) {
       throw new Error('This member cannot share that result from this device.');
     }
@@ -2536,8 +2548,9 @@ export class TeamRemoteClient {
         method: 'PUT', headers: { Authorization: `Bearer ${connection.credential}`,
           'Content-Type': 'application/octet-stream', 'X-Branchloom-Manifest': encoded },
         body: new Uint8Array(input.bundle), signal: AbortSignal.timeout(PACKAGE_TIME),
-      });
+      }, undefined, checkSession);
     } catch {
+      checkSession?.();
       throw new Error('Member result upload status is uncertain. Check this transfer ID before retrying the same package.');
     }
     if (response.status === 401 || response.status === 403) throw new Error('Team result sharing was revoked or denied.');
@@ -2641,7 +2654,7 @@ export class TeamRemoteClient {
   /** The owner can inspect this exact handover, even if it is outside the first page. */
   async inspectMemberCorrection(scope: { workspaceId: string; projectId: string; expectedMemberId: string;
     transferId: string; cardId: string }): Promise<{ receipt: MemberResult; revision: number;
-    impact?: import('../shared/team-result-adoption').CorrectionImpact }> {
+    impact?: CorrectionImpact; amendment?: CorrectionAmendment }> {
     const { workspaceId, projectId, expectedMemberId, transferId, cardId } = scope;
     if (![workspaceId, projectId, expectedMemberId, transferId, cardId].every(coordinationId)) throw Error(INVALID_RESULTS);
     const value = record(await this.projectRead(scope, `/v1/projects/${projectId}/member-results/${transferId}/inspection`,
@@ -2655,6 +2668,10 @@ export class TeamRemoteClient {
       || (decision === null ? decidedAt !== null : typeof decidedAt !== 'string' || !Number.isFinite(Date.parse(decidedAt))))
       throw Error(INVALID_RESULTS);
     const impact = value.impact === undefined ? undefined : record(value.impact);
+    const amendment = value.amendment;
+    if (amendment !== undefined && (value.outdated || decision !== null || !validCorrectionAmendment(amendment) ||
+      amendment.added > manifest.changedPaths.length || manifest.changedPaths.length - amendment.added + amendment.removed < 1))
+      throw Error(INVALID_RESULTS);
     if ((value.outdated !== undefined && (value.outdated !== true || decision !== null)) ||
       (value.impact !== undefined && (!impact || value.outdated || decision !== null ||
         typeof impact.token !== 'string' || !/^[0-9a-f]{64}$/.test(impact.token) ||
@@ -2662,18 +2679,19 @@ export class TeamRemoteClient {
         !Array.isArray(impact.titles) || impact.titles.length !== Math.min(impact.count, 5) ||
         impact.titles.some(title => typeof title !== 'string' || title.length > 120 || /[\u0000-\u001f\u007f]/.test(title))))) throw Error(INVALID_RESULTS);
     return { receipt: { ...receipt, decision, decidedAt: decidedAt as string | null, ...(value.outdated === true && { outdated: true as const }) },
-      revision, ...(impact && { impact: { token: impact.token as string, count: impact.count as number, titles: impact.titles as string[] } }) };
+      revision, ...(amendment && { amendment }), ...(impact && { impact: { token: impact.token as string, count: impact.count as number, titles: impact.titles as string[] } }) };
   }
 
   /** Confirm only the exact transfer and project revision verified in the comparison. */
   async shareMemberCorrection(input: { workspaceId: string; projectId: string; expectedMemberId: string;
     transferId: string; cardId: string; runId: string; baseCommit: string; headCommit: string;
-    expectedRevision: number; confirmed: true; expectedImpact?: string }, expectedSession?: { memberId: string; fingerprint: string },
+    expectedRevision: number; confirmed: true; expectedImpact?: string; expectedAmendment?: string }, expectedSession?: { memberId: string; fingerprint: string },
     current?: () => boolean) {
     const { workspaceId, projectId, expectedMemberId, transferId, cardId, runId,
-      baseCommit, headCommit, expectedRevision, confirmed, expectedImpact } = input;
+      baseCommit, headCommit, expectedRevision, confirmed, expectedImpact, expectedAmendment } = input;
     if (![workspaceId, projectId, expectedMemberId, transferId, cardId, runId].every(coordinationId)
-      || (expectedImpact !== undefined && (typeof expectedImpact !== 'string' || !/^[0-9a-f]{64}$/.test(expectedImpact)))
+      || [expectedImpact, expectedAmendment].some(token => token !== undefined &&
+        (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)))
       || !validBaseId(baseCommit) || !validBaseId(headCommit) || headCommit === baseCommit || confirmed !== true
       || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1 || expectedRevision === Number.MAX_SAFE_INTEGER)
       throw Error(INVALID_RESULTS);
@@ -2682,7 +2700,8 @@ export class TeamRemoteClient {
     try {
       value = record(await this.authenticated(workspaceId,
         `/v1/projects/${projectId}/member-results/${transferId}/correction`,
-        { cardId, runId, baseCommit, headCommit, expectedRevision, confirmed, ...(expectedImpact && { expectedImpact }) }, 2_048, expectedMemberId, 15_000, session, false, current));
+        { cardId, runId, baseCommit, headCommit, expectedRevision, confirmed, ...(expectedImpact && { expectedImpact }),
+          ...(expectedAmendment && { expectedAmendment }) }, 2_048, expectedMemberId, 15_000, session, false, current));
     } finally {
       await this.checkoutSession(workspaceId, session);
     }
@@ -4205,11 +4224,14 @@ export class TeamRemoteClient {
       throw new Error('Team account changed before the request was sent.');
     if (current && !current()) throw new TeamRemoteAccessDeniedError(403);
     const correction = !!body && /\/member-results\/[0-9a-f-]{36}\/correction$/i.test(path);
+    const worker = !!body && (path.endsWith('/member-runs') || /\/member-runs\/[0-9a-f-]{36}\/claim$/i.test(path) ||
+      body.action === 'reserve' && (path.endsWith('/manager/follow') || path.endsWith('/manager/repair')));
     let response: Response;
     try {
       response = await this.guardedRequest(`${connection.coordinatorUrl}${path}`, {
         method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${connection.credential}`,
           ...(!body && /^\/v1\/projects\/[^/]+\/board(?:\?|$)/.test(path) ? { Accept: WORKFLOW_GATE_ACCEPT } : {}),
+          ...(worker ? { Accept: CORRECTION_PATHS_ACCEPT + ', application/json' } : {}),
           ...(body && (path.endsWith('/member-runs') || path.endsWith('/manager/follow')) ? { 'X-Branchloom-Join-Point': '1' } : {}),
           ...(body && path.endsWith('/manager/coordination') ? { 'X-Branchloom-Manager-Order': '1' } : {}),
           ...(!body && path.endsWith('/manager/coordination') ? {

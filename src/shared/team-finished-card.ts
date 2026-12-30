@@ -16,6 +16,7 @@ export interface TeamFinishedCard {
   corrected: boolean;
   notes: HandoffNotes | null;
   git: TeamEarlierRun['git'];
+  correction?: TeamFinishedCorrection;
   /** Whether its code is in the commit the next run starts from, and in which commit. Null if it left no code. */
   code: { commit: string | null; reason: 'apart' | 'unknown' | null } | null;
 }
@@ -24,17 +25,47 @@ export interface TeamFinishedCard {
 const MOST = 8;
 const invalid = (): never => { throw Error('Team card results are invalid.'); };
 
+/** The exact delivered files of an adopted single result. The original run report
+ * remains historical and can name different paths or have no Git summary at all. */
+export interface TeamFinishedCorrection {
+  runId: string;
+  transferId: string;
+  revision: number;
+  commit: string;
+  paths: string[];
+}
+
+export function checkedFinishedCorrection(value: unknown, expected: string | null | undefined): TeamFinishedCorrection {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid();
+  const { runId, transferId, revision, commit, paths } = value as Partial<TeamFinishedCorrection>;
+  if (!validManagerId(runId) || !validManagerId(transferId) || typeof revision !== 'number' ||
+    !Number.isSafeInteger(revision) || revision < 2 || typeof commit !== 'string' || commit !== expected ||
+    !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit) || /^0+$/.test(commit) ||
+    !Array.isArray(paths) || !paths.length || paths.length > 100) return invalid();
+  const names = new Set<string>();
+  for (const path of paths) {
+    if (typeof path !== 'string' || !path.trim() || path.length > 300 || /[\\:\u0000-\u001f\u007f\ufffd]/u.test(path) ||
+      path.split('/').some(part => !part || part === '.' || part === '..' || /^\.git$/i.test(part))) return invalid();
+    const key = path.normalize('NFC').toLowerCase();
+    if (names.has(key)) return invalid();
+    names.add(key);
+  }
+  return { runId, transferId, revision, commit, paths: [...paths] };
+}
+
 /** Read only known fields. A newer team server may say more. */
 export function checkedFinishedCards(value: unknown): TeamFinishedCard[] {
   if (!Array.isArray(value) || value.length > MOST) return invalid();
   return value.map((item) => {
-    const { cardId, title, done, at, changed, corrected, notes, git, code } = (item && typeof item === 'object' ? item : invalid()) as Partial<TeamFinishedCard>;
+    const { cardId, title, done, at, changed, corrected, notes, git, code, correction } = (item && typeof item === 'object' ? item : invalid()) as Partial<TeamFinishedCard>;
     if (!validManagerId(cardId) || typeof title !== 'string' || !title.trim() || title.length > 200 || done !== 'run' && done !== 'confirmed' && done !== 'user'
       || typeof at !== 'string' || at.length > 40 || at !== '' && Number.isNaN(Date.parse(at))
       || typeof changed !== 'boolean' || typeof corrected !== 'boolean') return invalid();
     if (code !== null && (!code || typeof code !== 'object' || code.commit !== null && (typeof code.commit !== 'string' || !/^[0-9a-f]{40,64}$/i.test(code.commit))
       || code.reason !== null && code.reason !== 'apart' && code.reason !== 'unknown')) return invalid();
     return { cardId, title, done, at, changed, corrected, notes: checkedRunNotes({ notes }).notes, git: checkedRunGit(git ?? null),
-      code: code && { commit: code.commit, reason: code.reason } };
+      code: code && { commit: code.commit, reason: code.reason },
+      ...(correction !== undefined && { correction: checkedFinishedCorrection(correction,
+        done === 'run' && code?.reason === null ? code.commit : null) }) };
   });
 }

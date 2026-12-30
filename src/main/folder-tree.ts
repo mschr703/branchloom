@@ -2,15 +2,16 @@ import { gitPathOptions, requireCompleteGitPaths } from './git-long-paths';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
+import { disabledHooks, localGitEnvironment } from './worktree-inspection';
 import { DiffTooLarge, type DiffGit } from './diff-review';
 import { copyGitIndex } from './git-index-copy';
 import { removeFolder } from './remove-folder';
 
 function run(cwd: string, args: string[], maxBuffer: number, env: NodeJS.ProcessEnv = {}): string {
-  const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'diff.suppressBlankEmpty=false', ...args], {
+  const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', disabledHooks, '-c', 'core.quotePath=false', '-c', 'diff.suppressBlankEmpty=false', ...args], {
     cwd, encoding: 'utf8', timeout: 30_000, maxBuffer, windowsHide: true,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1', ...env },
+    env: { ...localGitEnvironment(), ...env },
   });
   if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS') throw new DiffTooLarge();
   if (result.error || result.status !== 0) throw new Error('Could not read the files of this folder.');
@@ -28,7 +29,7 @@ export function withFolderTree<T>(path: string, work: (tree: string, git: DiffGi
   const folder = mkdtempSync(join(tmpdir(), 'branchloom-folder-tree-'));
   try {
     const objects = join(folder, 'objects'), env = { GIT_INDEX_FILE: join(folder, 'index'), GIT_OBJECT_DIRECTORY: objects,
-      GIT_ALTERNATE_OBJECT_DIRECTORIES: [line(path, ['rev-parse', '--path-format=absolute', '--git-path', 'objects']), process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES].filter(Boolean).join(delimiter) };
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: line(path, ['rev-parse', '--path-format=absolute', '--git-path', 'objects']) };
     mkdirSync(objects);
     copyGitIndex(line(path, ['rev-parse', '--path-format=absolute', '--git-path', 'index']), env.GIT_INDEX_FILE);
     const git: DiffGit = (args, maxBuffer) => run(path, args, maxBuffer, env);

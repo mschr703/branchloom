@@ -5,6 +5,8 @@ import { validManagerId } from './team-manager-check-validation';
 export const TEAM_RUN_BLOCKED = 'Team card prerequisites are not ready.';
 /** Ask for the original source of an ordinary link held by a separate workflow. */
 export const WORKFLOW_GATE_ACCEPT = 'application/vnd.branchloom.team-board+json; workflow-gates=1';
+/** A worker that uses the accepted file list when preparing dependent tasks. */
+export const CORRECTION_PATHS_ACCEPT = 'application/json; branchloom-correction-paths=1';
 
 
 export interface TeamRunDependency {

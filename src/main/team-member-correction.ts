@@ -3,11 +3,13 @@ import { createHash } from 'node:crypto';
 import type { StudioStore } from './store';
 import { requireMemberResultReviews } from './board-reviews';
 import { assertProjectCanStart } from './project-pause';
+import { sharedTeamTitle } from './sensitive-content';
 import { validTeamAgentBase } from './team-agent-base';
 import { decideMemberResult, memberResultPackage, otherCorrectionWork, outstandingCorrection, RESULT_DENIED, RESULT_GONE } from './team-member-results';
 import { newestHandovers, type MemberTransferManifest, type TeamMemberTransferStore } from './team-member-transfer-store';
 import { currentMemberEvidence } from './team-run-gate';
 import { changeTeamAgentBase, readTeamAgentBase, requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
+import { checkedFinishedCorrection } from '../shared/team-finished-card';
 import { validManagerId } from '../shared/team-manager-check-validation';
 
 const changed = 'Team coordination changed. Reload before retrying.';
@@ -27,6 +29,39 @@ function withdraw(where: (actor: string) => string) {
 /** Grant a specific new handover, never a package received before this protocol existed.
  * Removing and restoring permissions requires a fresh, deliberate handover. */
 export function installCorrectionGrants(db: Database.Database): void {
+  db.transaction(() => {
+    installGrantTriggers(db);
+    // A previous release could record a successful member run, with or without a package,
+    // before this connection installed its trigger. Carry over the wait, never the consent.
+    // Recheck on reopening: an older service can have used a previously empty store.
+    // Claims re-read the gate. The snapshots of runs already dispatched stay intact.
+    db.exec(`INSERT OR IGNORE INTO team_correction_offers(run_id)
+      SELECT r.id FROM team_project_agent_bases b
+      JOIN cards c ON c.project_id=b.project_id AND c.archived_at IS NULL
+      JOIN team_member_runs r ON r.id=(
+        SELECT id FROM team_member_runs WHERE project_id=b.project_id AND card_id=c.id
+          ORDER BY created_at DESC,rowid DESC LIMIT 1)
+      JOIN team_member_start_scopes s ON s.run_id=r.id AND s.group_id IS NULL AND s.group_revision IS NULL
+      JOIN team_members m ON m.id=r.actor_id AND m.workspace_id=r.workspace_id AND m.role_revision=s.role_revision
+      LEFT JOIN team_member_review_candidates move ON move.run_id=r.id AND move.moved_at IS NOT NULL
+        AND move.committed_revision=r.card_revision+1 AND move.target_column_id=c.column_id
+      WHERE r.base_commit=b.base_commit AND r.base_revision=b.revision
+        AND r.card_title=c.title AND r.card_brief=c.description
+        AND c.content_revision=coalesce(move.committed_revision,r.card_revision)
+        AND m.role<>'owner' AND m.revoked_at IS NULL AND r.base_branch IS NULL AND r.read_only=0
+        AND r.state='succeeded' AND r.exit_code=0 AND r.stop_requested_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM team_correction_offers WHERE run_id=r.id)
+        AND CASE WHEN json_valid(r.changed_paths_json) THEN json_array_length(r.changed_paths_json)>0 ELSE 0 END
+        AND NOT EXISTS (SELECT 1 FROM team_member_run_resolutions WHERE run_id=r.id)
+        AND EXISTS (SELECT 1 FROM team_member_run_events a JOIN team_member_run_events z
+          ON z.run_id=a.run_id AND z.sequence>a.sequence AND z.kind='succeeded'
+          WHERE a.run_id=r.id AND a.kind='running'
+            AND a.actor_id=r.actor_id AND a.project_id=r.project_id AND a.card_id=r.card_id
+            AND z.actor_id=r.actor_id AND z.project_id=r.project_id AND z.card_id=r.card_id)`);
+  }).immediate();
+}
+
+function installGrantTriggers(db: Database.Database): void {
   // A dependent task must not start on the old commit in the gap between a successful run
   // and a deliberate upload. The trigger belongs to this hosted connection, not to an exported DB.
   db.exec(`CREATE TEMP TRIGGER IF NOT EXISTS await_member_result AFTER UPDATE OF state ON main.team_member_runs
@@ -85,6 +120,10 @@ export function receiveCorrection(store: StudioStore, transfers: TeamMemberTrans
         .run(projectId, memberId, manifest.runId);
       store.db.prepare('INSERT INTO team_correction_grants(transfer_id,project_id,member_id) VALUES (?,?,?)')
         .run(transferId, projectId, memberId);
+      // A review signed against the run report or an older package cannot authorize
+      // new content. Invalidate legacy time-based approvals even on a clock skew.
+      store.db.prepare('UPDATE board_reviews SET content_token=hex(randomblob(16)) WHERE project_id=? AND card_id=?')
+        .run(projectId, manifest.cardId);
     }
     return receipt;
   }).immediate();
@@ -115,13 +154,26 @@ export function requireCorrectionRun(store: StudioStore, credential: string, man
       AND r.base_commit=? AND r.base_revision>0 AND r.read_only=0 AND r.base_branch IS NULL
       AND s.group_id IS NULL AND s.group_revision IS NULL`)
     .get(runId, workspaceId, projectId, cardId, memberId, deviceId, baseCommit) as { revision: number; paths: string } | undefined;
-  if (!run || JSON.stringify((JSON.parse(run.paths) as string[]).sort()) !== JSON.stringify([...changedPaths].sort())) throw Error(changed);
+  // A no-file outcome may have already released work as an explicitly unchanged step.
+  // Never turn it into a delivery. For real work the owner's Git import verifies the final
+  // files. The original report stays immutable even if a member cleans up before sending.
+  if (!run || !changedPaths.length) throw Error(changed);
+  const reported: unknown = JSON.parse(run.paths);
+  if (!Array.isArray(reported) || !reported.length || reported.some(path => typeof path !== 'string')) throw Error(changed);
   if (purpose !== 'send' && newestHandovers(db, projectId, cardId).get(runId)?.transferId !== transferId) throw Error(changed);
   const accepted = base.commit === headCommit && base.revision === run.revision + 1 &&
     !!db.prepare(`SELECT 1 FROM team_member_corrections c WHERE project_id=? AND run_id=? AND transfer_id=?
-        AND EXISTS (SELECT 1 FROM team_member_result_decisions d WHERE d.transfer_id=c.transfer_id AND d.decision='adopted')
+        AND EXISTS (SELECT 1 FROM team_member_result_decisions d WHERE d.transfer_id=c.transfer_id
+          AND d.decision='adopted' AND d.decided_at=c.adopted_at)
         AND previous_commit=? AND previous_revision=? AND base_commit=? AND base_revision=?`)
       .get(projectId, runId, transferId, baseCommit, run.revision, headCommit, base.revision);
+  // A published file list must also be usable by the next worker. Keep older
+  // pending offers inspectable so that the owner can still decline them.
+  if (purpose === 'send' || purpose === 'approve' || accepted) {
+    try {
+      checkedFinishedCorrection({ runId, transferId, revision: run.revision + 1, commit: headCommit, paths: changedPaths }, headCommit);
+    } catch { throw Error(changed); }
+  }
   // This is recovery of the current immutable publication, not a second decision on an old task.
   // Keep the access, grant and transfer checks above even after the task has been archived or reopened.
   if (accepted) return { accepted, revision: run.revision };
@@ -143,7 +195,7 @@ export function requireCorrectionRun(store: StudioStore, credential: string, man
         .get(cardId, step.plan_id, step.step, step.step_revision + 1, runId)) throw Error(changed);
     } else if (db.prepare('SELECT 1 FROM team_workflow_bindings WHERE card_id=?').get(cardId)) throw Error(changed);
   }
-  return { accepted, revision: run.revision };
+  return { accepted, revision: run.revision, reported: reported as string[] };
 }
 
 /** Bind the owner's choice to all the other handovers on this exact revision,
@@ -154,10 +206,44 @@ function correctionImpact(db: Database.Database, manifest: MemberTransferManifes
   const token = createHash('sha256').update(JSON.stringify([manifest.projectId, manifest.transferId,
     manifest.headCommit, revision, others])).digest('hex');
   const titles = others.slice(0, 5).map(({ title }) => {
-    const clean = title.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+    const clean = sharedTeamTitle(title);
     return clean.length <= 120 ? clean : clean.slice(0, 119).replace(/[\uD800-\uDBFF]$/, '') + '…';
   });
   return { token, count: others.length, titles };
+}
+
+/** Bind the owner's renewed approval to the actual file set and, for workflow
+ * work, to the exact final step confirmation. The original run is not rewritten. */
+function correctionAmendment(db: Database.Database, manifest: MemberTransferManifest, reported: string[] | undefined) {
+  if (!reported) return undefined;
+  const original = new Set(reported), current = new Set(manifest.changedPaths);
+  const added = manifest.changedPaths.filter(path => !original.has(path)).length;
+  const removed = reported.filter(path => !current.has(path)).length;
+  if (!added && !removed) return undefined;
+  const step = db.prepare(`SELECT plan_id,step,revision,confirmation FROM team_workflow_confirmations
+    WHERE card_id=? AND member_id=? AND step=total`).get(manifest.cardId, manifest.runId);
+  const token = createHash('sha256').update(JSON.stringify([manifest.projectId, manifest.runId, manifest.transferId,
+    manifest.headCommit, manifest.bundleSha256, reported, manifest.changedPaths, step ?? null])).digest('hex');
+  return { token, added, removed };
+}
+
+/** A link to the current accepted correction, independent of the order or size of the inbox.
+ * Discovery is for the owner only. A link never substitutes for the live checks on each operation. */
+export function recoverySource(store: StudioStore, transfers: TeamMemberTransferStore,
+  credential: string, projectId: string, transferId: string) {
+  try {
+    const { receipt: { manifest }, decision } = inspectMemberCorrection(store, transfers, credential, projectId, transferId);
+    if (decision !== 'adopted') return;
+    const { cardId, runId, baseCommit } = manifest;
+    return { transferId, cardId, runId, baseCommit };
+  } catch (reason) {
+    // Missing or damaged quarantine metadata only removes this optional link.
+    // Direct inspection and approval still require a valid, matching receipt.
+    if (reason instanceof SyntaxError || reason instanceof Error && [RESULT_GONE, RESULT_DENIED, changed, moved,
+      'Invalid member transfer id.', 'Invalid member transfer manifest.', 'Quarantined member result receipt is invalid.']
+      .includes(reason.message)) return;
+    throw reason;
+  }
 }
 
 /** Inspect one current package by id. Do not rely on the order or the size of the inbox. */
@@ -177,17 +263,19 @@ export function inspectMemberCorrection(store: StudioStore, transfers: TeamMembe
     .get(transferId) as { decision: string; decidedAt: string } | undefined;
   if (proof.accepted !== (decision?.decision === 'adopted')) throw Error(changed);
   const impact = !proof.outdated && !decision && correctionImpact(db, receipt.manifest, proof.revision);
+  const amendment = !proof.outdated && !decision && correctionAmendment(db, receipt.manifest, proof.reported);
   return { receipt, decision: decision?.decision ?? null, decidedAt: decision?.decidedAt ?? null, revision: proof.revision,
-    ...(proof.outdated && { outdated: true }), ...(impact && { impact }) };
+    ...(proof.outdated && { outdated: true }), ...(impact && { impact }), ...(amendment && { amendment }) };
 }
 
 /** Keep publication, the owner's decision and the one-step dependency receipt in one transaction.
  * The server has no checkout and never runs the submitted package. */
 export function shareMemberCorrection(store: StudioStore, transfers: TeamMemberTransferStore,
   credential: string, projectId: string, transferId: string, input: Record<string, unknown>, at: string) {
-  const { runId, cardId, expectedRevision, baseCommit, headCommit, confirmed, expectedImpact } = input;
-  if (Object.keys(input).length !== (expectedImpact === undefined ? 6 : 7) ||
-    (expectedImpact !== undefined && (typeof expectedImpact !== 'string' || expectedImpact.length > 128)) || confirmed !== true || !validManagerId(runId) || !validManagerId(cardId)
+  const { runId, cardId, expectedRevision, baseCommit, headCommit, confirmed, expectedImpact, expectedAmendment } = input;
+  const checks = [expectedImpact, expectedAmendment].filter(token => token !== undefined);
+  if (Object.keys(input).length !== 6 + checks.length ||
+    checks.some(token => typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) || confirmed !== true || !validManagerId(runId) || !validManagerId(cardId)
     || typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1
     || !validTeamAgentBase(projectId, 'commit', baseCommit) || !validTeamAgentBase(projectId, 'commit', headCommit)) {
     throw Error('Invalid request body');
@@ -203,7 +291,8 @@ export function shareMemberCorrection(store: StudioStore, transfers: TeamMemberT
     const revision = expectedRevision + 1;
     if (!proof.accepted) {
       assertProjectCanStart(store, projectId);
-      if (correctionImpact(store.db, manifest, expectedRevision)?.token !== expectedImpact) throw Error(changed);
+      if (correctionImpact(store.db, manifest, expectedRevision)?.token !== expectedImpact ||
+        correctionAmendment(store.db, manifest, proof.reported)?.token !== expectedAmendment) throw Error(changed);
       decideMemberResult(store.db, credential, projectId, transferId, 'adopted', at);
       changeTeamAgentBase(store, credential, projectId, true, { kind: 'commit', commit: headCommit, expectedRevision });
       store.db.prepare(`INSERT INTO team_member_corrections

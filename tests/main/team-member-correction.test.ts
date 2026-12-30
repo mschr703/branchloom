@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { CORRECTION_UNKNOWN } from '../../src/shared/team-result-adoption';
 import { reviewBaseMessages } from '../../src/shared/team-review-base';
+import { TEAM_RUN_BLOCKED } from '../../src/shared/team-run-gate';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { setCardRunDependencies } from '../../src/main/parallel-runs';
 import { currentMemberEvidence, teamRunGate } from '../../src/main/team-run-gate';
@@ -26,11 +27,11 @@ function start(f: Project, cardId = f.card) {
 }
 
 // The coordinator checks the receipt and never checks out other people's code.
-async function send(f: Project, beforeUpload?: () => void) {
+async function send(f: Project, beforeUpload?: () => void, reported = ['src/route.ts'], final = ['src/route.ts']) {
   permissions(f, 'share_result', true);
   const { runId, deviceId } = start(f), { projectId, workspaceId, card: cardId } = f;
-  const changedPaths = ['src/route.ts'], bundle = Buffer.from('synthetic package');
-  reportTeamMemberRun(f.store, { credential: f.developer.credential, projectId, runId, deviceId, state: 'succeeded', exitCode: 0, changedPaths });
+  const changedPaths = final, bundle = Buffer.from('synthetic package');
+  reportTeamMemberRun(f.store, { credential: f.developer.credential, projectId, runId, deviceId, state: 'succeeded', exitCode: 0, changedPaths: reported });
   const transferId = randomUUID(), manifest = { protocolVersion: 1 as const, transferId, workspaceId, projectId, cardId, runId,
     memberId: f.developer.id, deviceId, baseCommit: before, headCommit: after, bundleBytes: bundle.length,
     bundleSha256: createHash('sha256').update(bundle).digest('hex'), changedPaths, createdAt: new Date().toISOString() };
@@ -68,6 +69,85 @@ it('negotiates the separate single-result path and keeps the ordinary pickup con
   }
 });
 
+it('negotiates the accepted file list again on reserve and claim, even with a cached checkout', async () => {
+  const f = await project(), { workspaceId, projectId, developer } = f, deviceId = randomUUID();
+  const client = f.client(developer);
+  const request = (cardId: string) => ({ deviceId, mutationId: randomUUID(), expectedRevision: f.revision(cardId) });
+  const denied = async (response: Response) => {
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: 'Team coordination needs review.' });
+  };
+  const failed = { deviceId, state: 'failed', exitCode: 1 };
+
+  // Before any correction the previous client can still reserve, claim and report.
+  const plain = f.create('Read the original map');
+  const legacy = await f.raw('/cards/' + plain + '/member-runs', request(plain), developer);
+  expect(legacy.status).toBe(201);
+  const old = '/member-runs/' + ((await legacy.json()) as { run: { id: string } }).run.id;
+  expect((await f.raw(old + '/claim', { deviceId }, developer)).status).toBe(200);
+  expect((await f.raw(old + '/report', failed, developer)).status).toBe(200);
+
+  const child = f.create('Use the changed route');
+  setCardRunDependencies(f.store, { cardId: child, prerequisiteCardIds: [f.card] });
+  const item = await send(f, undefined, ['docs/removed.ts']);
+  const { amendment } = await f.client().inspectMemberCorrection({ ...f.scope(), cardId: f.card, transferId: item.manifest.transferId });
+  expect((await item.approve({ expectedAmendment: amendment!.token })).status).toBe(200);
+  const endpoint = '/cards/' + child + '/member-runs', value = request(child);
+  const scope = { projectId, workspaceId, cardId: child };
+  await denied(await f.raw(endpoint, value, developer));
+  await denied(await f.raw(endpoint, value, developer, { Accept: 'application/json; branchloom-correction-paths=10' }));
+  const pilot = { ...scope, memberId: developer.id, action: 'reserve', deviceId, mutationId: randomUUID(), permitId: randomUUID() };
+  await denied(await f.raw('/manager/follow', pilot, developer));
+  await denied(await f.raw('/manager/repair', { ...pilot, groupId: randomUUID(), revision: 1, sourceId: randomUUID(),
+    peerId: randomUUID(), digest: 'd'.repeat(64) }, developer));
+  expect(await client.memberRunForCard(scope)).toBeNull();
+
+  // A new worker needs neither setup nor any extra field in the JSON body.
+  const { run, repeated } = await client.reserveMemberRun({ ...scope, ...value });
+  expect(repeated).toBe(false);
+  expect(run.task?.predecessors?.[0]?.correction?.paths).toEqual(['src/route.ts']);
+  const saved = await client.memberRunForCard(scope), path = '/member-runs/' + run.id;
+  expect(saved).toMatchObject({ id: run.id, state: 'reserved', baseCommit: after });
+  await denied(await f.raw(path + '/claim', { deviceId }, developer));
+  expect(await client.memberRunForCard(scope)).toEqual(saved);
+  const accept = 'application/json, application/json; branchloom-correction-paths=1';
+  expect((await f.raw(path + '/claim', { deviceId }, f.viewer, { Accept: accept })).status).toBe(403);
+  expect(await client.memberRunForCard(scope)).toEqual(saved);
+  expect((await f.raw(endpoint, value, developer, { Accept: accept })).status).toBe(200);
+  expect(await client.claimMemberRun({ workspaceId, projectId, runId: run.id, deviceId }))
+    .toMatchObject({ claimed: true, run: { baseCommit: after, state: 'dispatching' } });
+  expect((await f.raw(path + '/report', failed, developer)).status).toBe(200);
+});
+
+it('preserves the original JSON, join-point and read capabilities alongside the worker header', async () => {
+  const f = await project(), { developer, workspaceId, projectId, card: cardId } = f;
+  const seen: { accept: string | null; join: string | null; body?: unknown }[] = [];
+  const remote = f.client(developer, async (_url, init) => {
+    const headers = new Headers(init?.headers);
+    seen.push({ accept: headers.get('accept'), join: headers.get('x-branchloom-join-point'),
+      ...(init?.body && { body: JSON.parse(String(init.body)) }) });
+    return new Response(null, { status: 403 });
+  });
+  const session = await remote.checkoutSession(workspaceId);
+  const scope = { workspaceId, projectId, memberId: developer.id, cardId, deviceId: randomUUID() };
+  const follow = { ...scope, action: 'reserve' as const, permitId: randomUUID(), mutationId: randomUUID() };
+  const repair = { ...follow, groupId: randomUUID(), revision: 1, sourceId: randomUUID(), peerId: randomUUID(), digest: 'd'.repeat(64) };
+  const inspect = { ...scope, action: 'inspect' as const };
+  await expect(remote.reserveFollow(follow, session)).rejects.toThrow();
+  await expect(remote.reserveRepair(repair, session)).rejects.toThrow();
+  await expect(remote.followStatus(inspect, session)).rejects.toThrow();
+  await expect(remote.repairStatus(inspect, session)).rejects.toThrow();
+  await expect(remote.board(f.scope(developer))).rejects.toThrow();
+  await expect(remote.teamManagerCoordination(f.scope(developer))).rejects.toThrow();
+  const accept = 'application/json; branchloom-correction-paths=1, application/json';
+  expect(seen).toEqual([
+    { accept, join: '1', body: follow }, { accept, join: null, body: repair },
+    { accept: null, join: '1', body: inspect }, { accept: null, join: null, body: inspect },
+    { accept: 'application/vnd.branchloom.team-board+json; workflow-gates=1', join: null },
+    { accept: 'application/json; branchloom-manager-checks=1', join: '1' },
+  ]);
+});
+
 it('rejects a replaced owner session before dispatch and distinguishes refusal from a lost reply', async () => {
   const f = await project(), item = await send(f);
   const target = { ...f.scope(), ...item.confirmation, confirmed: true as const, transferId: item.manifest.transferId };
@@ -89,6 +169,42 @@ it('rejects a replaced owner session before dispatch and distinguishes refusal f
   await expect(unreliable.shareMemberCorrection(target, session)).rejects.toThrow(CORRECTION_UNKNOWN);
   expect((await remote.inspectMemberCorrection(target)).receipt.decision).toBe('adopted');
   expect(f.store.db.prepare('SELECT count(*) FROM team_member_corrections').pluck().get()).toBe(1);
+});
+
+it('keeps only the pending work on the same base when switching a running team to correction pickup', async () => {
+  // This store already knows the table layout. No transfer or correction has been recorded yet.
+  const f = await project();
+  await f.restart(true);
+  const oldCard = f.create('No longer in use');
+  reportTeamMemberRun(f.store, { ...start(f, oldCard), state: 'succeeded', exitCode: 0, changedPaths: ['docs.ts'] });
+  f.store.setCardArchived({ id: oldCard, archived: true });
+  const active = f.create('In progress'), pending = f.create('Reserved'), next = f.create('Fresh');
+  for (const cardId of [active, pending, next])
+    setCardRunDependencies(f.store, { cardId, prerequisiteCardIds: [f.card] });
+  const old = await send(f);
+  const started = start(f, active);
+  const actor = { credential: f.developer.credential, projectId: f.projectId, deviceId: randomUUID() };
+  const reserved = reserveTeamMemberRun(f.store, { ...actor, cardId: pending,
+    expectedRevision: f.revision(pending), mutationId: randomUUID() }, new Date(), true);
+  expect(teamRunGate(f.store, f.projectId, next, true).canStart).toBe(true);
+  await f.restart('corrections');
+  const offers = () => f.store.db.prepare('SELECT run_id FROM team_correction_offers').pluck().all();
+  expect(offers()).toEqual([old.manifest.runId]);
+  expect(f.store.db.prepare('SELECT 1 FROM team_correction_grants').get()).toBeUndefined();
+  expect(teamRunGate(f.store, f.projectId, next, true).canStart).toBe(false);
+  expect(() => start(f, next)).toThrow(TEAM_RUN_BLOCKED);
+  expect(() => claimTeamMemberRun(f.store, { ...actor, runId: reserved.run.id }, true)).toThrow(TEAM_RUN_BLOCKED);
+  reportTeamMemberRun(f.store, { ...started, state: 'succeeded', exitCode: 0, changedPaths: [] });
+  expect(hasSupersededInput(f.store.db, started.runId)).toBe(false);
+  expect(currentMemberEvidence(f.store, f.projectId, [{ id: old.manifest.runId, cardId: f.card }], true)).toBe(true);
+  expect(await f.client().memberResults(f.scope())).toEqual([]);
+  expect((await old.approve()).status).not.toBe(200);
+  await f.restart();
+  expect(offers()).toEqual([old.manifest.runId]);
+  const fresh = { ...old.manifest, transferId: randomUUID(), createdAt: new Date().toISOString() };
+  await old.transmit(fresh);
+  expect((await f.client().memberResults(f.scope())).map(item => item.manifest.transferId)).toEqual([fresh.transferId]);
+  expect(teamRunGate(f.store, f.projectId, next, true).canStart).toBe(false);
 });
 
 it('binds one exact result to one new base even after a restart and repeated confirmation', async () => {
@@ -114,7 +230,9 @@ it('binds one exact result to one new base even after a restart and repeated con
   await f.restart();
   expect(await (await item.approve()).json()).toEqual(receipt);
   expect(await (await f.raw('/agent-base')).json()).toMatchObject({ kind: 'correction', revision: 2 });
-  expect(await f.client().teamAgentBase(f.scope())).toMatchObject({ kind: 'commit', commit: after, revision: 2, corrected: true });
+  expect(await f.client().teamAgentBase(f.scope())).toMatchObject({ kind: 'commit', commit: after, revision: 2,
+    corrected: true, correctionSource: { transferId, cardId: f.card, runId, baseCommit: before } });
+  expect(await (await f.raw('/agent-base', undefined, f.developer)).json()).not.toHaveProperty('correctionSource');
   for (const mode of [true, false]) expect(() => new TeamCoordinatorHttp(f.store, undefined, Date.now,
     undefined, null, true, undefined, undefined, undefined, mode)).toThrow('requires correction support');
   expect(await f.client().inspectMemberCorrection(target)).toMatchObject({ receipt: { decision: 'adopted' }, revision: 1 });
@@ -137,7 +255,9 @@ it('recovers the exact current publication after archiving, while still enforcin
   await f.restart();
   expect(await f.client().checkResultAdoption(target)).toMatchObject({ accepted: true, revision: 1 });
   expect((await f.client().inspectMemberCorrection(target)).receipt.decision).toBe('adopted');
+  expect((await f.client().teamAgentBase(f.scope())).correctionSource?.transferId).toBe(item.manifest.transferId);
   permissions(f, 'share_result', false);
+  expect(await f.client().teamAgentBase(f.scope())).not.toHaveProperty('correctionSource');
   permissions(f, 'share_result', true);
   await expect(f.client().checkResultAdoption(target)).rejects.toThrow();
   await expect(f.client().inspectMemberCorrection(target)).rejects.toThrow();
@@ -210,6 +330,116 @@ it('invalidates an outstanding reviewer signature across a temporary loss of pro
   await admin.boardReviews(scope, { action: 'sign', revision: stale.revision, id, version: stale.reviews[0]!.version, confirmed: true });
   expect((await item.approve()).status).toBe(200);
   expect(await check()).toMatchObject({ accepted: true, revision: 1, headCommit: after });
+});
+
+it('requires a new owner confirmation for files corrected after the run without rewriting the report', async () => {
+  const f = await project(), client = f.client(), reported = ['config/sample.json', 'src/route.ts'];
+  const item = await send(f, undefined, reported, ['src/route.ts', 'maps/stop.json']);
+  const { transferId, runId, cardId } = item.manifest;
+  const target = { ...f.scope(), transferId, cardId };
+  const proposal = await client.inspectMemberCorrection(target);
+  expect(proposal.amendment).toEqual({ token: expect.any(String), added: 1, removed: 1 });
+  expect(proposal.receipt.manifest.changedPaths).toEqual(['src/route.ts', 'maps/stop.json']);
+  expect((await item.approve()).status).toBe(409);
+  expect((await item.approve({ expectedAmendment: 'e'.repeat(64) })).status).toBe(409);
+  await unchanged(f);
+  await f.restart();
+  const expectedAmendment = proposal.amendment!.token;
+  expect((await f.client().inspectMemberCorrection(target)).amendment?.token).toBe(expectedAmendment);
+  await expect(f.client().shareMemberCorrection({ ...target, ...item.confirmation, confirmed: true, expectedAmendment }))
+    .resolves.toMatchObject({ commit: after, revision: 2, runId });
+  expect((await f.client().inspectMemberCorrection(target)).amendment).toBeUndefined();
+  expect((await item.approve({ expectedAmendment })).status).toBe(200);
+  expect(JSON.parse(f.store.db.prepare('SELECT changed_paths_json FROM team_member_runs WHERE id=?').pluck().get(runId) as string))
+    .toEqual(reported);
+});
+
+it('can drop a file from a pending delivery but must renew the required review for the new package', async () => {
+  const f = await project(), scope = f.scope(), client = f.client();
+  const reported = ['src/route.ts', 'config/sample.json'];
+  const item = await send(f, undefined, reported, reported);
+  const reviews = await client.boardReviews(scope, { action: 'list' });
+  const marked = await client.boardReviews(scope, { action: 'assign', revision: reviews.revision,
+    role: 'qa', cardIds: [f.card], instruction: 'Check the route', required: true });
+  const sign = async (result: typeof marked) => {
+    const { id, version } = result.reviews[0]!;
+    await client.boardReviews(scope, { action: 'sign', revision: result.revision, id, version, confirmed: true });
+  };
+  await sign(marked);
+  const transferId = randomUUID(), headCommit = 'd'.repeat(40);
+  await item.transmit({ ...item.manifest, headCommit, transferId, changedPaths: ['src/route.ts'] });
+  const target = { ...scope, transferId, cardId: f.card };
+  const { amendment } = await client.inspectMemberCorrection(target);
+  expect(amendment).toMatchObject({ added: 0, removed: 1 });
+  const approve = () => client.shareMemberCorrection({ ...target, ...item.confirmation, headCommit,
+    expectedAmendment: amendment!.token, confirmed: true });
+  await expect(approve()).rejects.toThrow();
+  expect((await item.approve()).ok).toBe(false);
+  await unchanged(f);
+  const latest = await client.boardReviews(scope, { action: 'list' });
+  expect(latest.reviews[0]?.status).toBe('stale');
+  await sign(latest);
+  await expect(approve()).resolves.toMatchObject({ commit: headCommit, revision: 2 });
+});
+
+it.each([
+  { paths: ['src/ä.ts', 'src/a\u0308.ts'] },
+  { paths: ['docs/file:info'] },
+])('rejects a correction that a dependent worker cannot consume ($paths)', async ({ paths }) => {
+  const f = await project();
+  await expect(send(f, undefined, ['src/route.ts'], paths)).rejects.toThrow();
+  expect(f.store.db.prepare('SELECT count(*) FROM team_member_result_transfers').pluck().get()).toBe(0);
+  await unchanged(f);
+});
+
+it('allows inspection and refusal of a legacy offer with ambiguous paths but never publishes it', async () => {
+  const f = await project(), item = await send(f);
+  const { transferId, cardId } = item.manifest, db = f.store.db;
+  // Simulate a valid receipt from before the follow-up worker required unambiguous Unicode names.
+  const saved = db.prepare('SELECT manifest_json FROM team_member_result_transfers WHERE transfer_id=?').pluck().get(transferId) as string;
+  const updated = JSON.stringify({ ...JSON.parse(saved), changedPaths: ['src/ä.ts', 'src/a\u0308.ts'] });
+  db.prepare('UPDATE team_member_result_transfers SET manifest_json=?, manifest_hash=? WHERE transfer_id=?')
+    .run(updated, createHash('sha256').update(updated).digest('hex'), transferId);
+  const proposal = await f.client().inspectMemberCorrection({ ...f.scope(), transferId, cardId });
+  expect(proposal.amendment).toMatchObject({ added: 2, removed: 1 });
+  expect((await item.approve({ expectedAmendment: proposal.amendment!.token })).status).toBe(409);
+  await unchanged(f);
+  expect(await (await f.raw(item.path + '/decision', { decision: 'declined' })).json())
+    .toMatchObject({ transferId, decision: 'declined' });
+});
+
+it('keeps the team revision readable without authorizing recovery from an inconsistent receipt', async () => {
+  const f = await project(), child = f.create('Read the route');
+  setCardRunDependencies(f.store, { cardId: child, prerequisiteCardIds: [f.card] });
+  const item = await send(f), { transferId, cardId } = item.manifest;
+  expect((await item.approve()).status).toBe(200);
+  const client = f.client(), scope = f.scope(), db = f.store.db;
+  expect((await client.teamAgentBase(scope)).correctionSource?.transferId).toBe(transferId);
+  expect(teamRunGate(f.store, f.projectId, child, true).canStart).toBe(true);
+  const unavailable = async () => {
+    const base = await client.teamAgentBase(scope);
+    expect(base).toMatchObject({ commit: after, revision: 2, corrected: true });
+    expect(base).not.toHaveProperty('correctionSource');
+    await expect(client.inspectMemberCorrection({ ...scope, transferId, cardId })).rejects.toThrow();
+    expect((await item.approve()).ok).toBe(false);
+    expect(teamRunGate(f.store, f.projectId, child, true).canStart).toBe(false);
+  };
+  db.prepare('UPDATE team_member_result_decisions SET decided_at=? WHERE transfer_id=?')
+    .run('2000-01-01T00:00:00.000Z', transferId);
+  await unavailable();
+  db.prepare(`UPDATE team_member_result_decisions SET decided_at=(
+    SELECT adopted_at FROM team_member_corrections WHERE transfer_id=?) WHERE transfer_id=?`).run(transferId, transferId);
+  expect((await client.teamAgentBase(scope)).correctionSource?.transferId).toBe(transferId);
+  db.prepare('UPDATE team_member_result_transfers SET manifest_hash=? WHERE transfer_id=?').run('0'.repeat(64), transferId);
+  await unavailable();
+});
+
+it('cannot convert a no-file completion into a new result after the fact', async () => {
+  const f = await project();
+  await expect(send(f, undefined, [])).rejects.toThrow();
+  expect(await f.client().memberResults(f.scope())).toHaveLength(0);
+  expect(f.store.db.prepare('SELECT count(*) FROM team_member_result_transfers').pluck().get()).toBe(0);
+  await unchanged(f);
 });
 
 it('does not use a superseded package or a newer run even without a mandatory reviewer', async () => {
@@ -285,11 +515,20 @@ it('checks the corrected files against the next agent’s selected folders even 
   const paths = await import('../../src/main/git-paths');
   const f = await project(), child = f.create('Use the route');
   setCardRunDependencies(f.store, { cardId: child, prerequisiteCardIds: [f.card] });
-  const item = await send(f);
-  expect((await item.approve()).status).toBe(200);
+  const item = await send(f, undefined, ['docs/removed.ts']);
+  const { amendment } = await f.client().inspectMemberCorrection({ ...f.scope(), cardId: f.card, transferId: item.manifest.transferId });
+  expect((await item.approve({ expectedAmendment: amendment!.token })).status).toBe(200);
   await f.restart();
-  const cards = finishedTeamCards(f.store, child, true);
-  expect(cards).toMatchObject([{ cardId: f.card, done: 'run', git: null, code: { commit: after, reason: null } }]);
+  const { checkedFinishedCards } = await import('../../src/shared/team-finished-card');
+  const cards = checkedFinishedCards(finishedTeamCards(f.store, child, true));
+  const { runId, transferId } = item.manifest;
+  const accepted = { runId, transferId, revision: 2, commit: after, paths: ['src/route.ts'] };
+  expect(cards).toMatchObject([{ cardId: f.card, done: 'run', git: null, code: { commit: after, reason: null }, correction: accepted }]);
+  const gate = JSON.stringify(teamRunGate(f.store, f.projectId, child, true));
+  expect(gate).not.toContain('src/route.ts');
+  expect(gate).not.toContain(transferId);
+  for (const bad of [{ paths: [] }, { paths: ['../local'] }, { paths: ['A', 'a'] }, { revision: 1 }, { commit: before }])
+    expect(() => checkedFinishedCards([{ ...cards[0]!, correction: { ...accepted, ...bad } }])).toThrow();
   const input = { projectId: f.projectId, workspaceId: f.workspaceId, remote: f.client() };
   const folder = f.store.project(f.projectId).path;
   const check = (selected: string[]) => requireSelectedResults(input, cards, new Map(), folder, after, selected);
@@ -302,9 +541,75 @@ it('checks the corrected files against the next agent’s selected folders even 
     await expect(check(selected)).rejects.toThrow('Die Git-Auswahl lässt Dateien der Vorgänger aus');
     expect(lookup).toHaveBeenCalledWith(folder, after, ['src/route.ts']);
     expect(selected).toEqual(['docs']);
+    const source = cards[0]!;
+    const summary = await input.remote.memberRunForCard({ ...f.scope(), cardId: f.card });
+    if (!summary) throw Error('Run missing');
+    const remote = vi.spyOn(input.remote, 'memberRunForCard');
+    try {
+      // The old processor reported a different list. Neither that list nor a
+      // complete-looking short Git note can replace the reviewed receipt.
+      const legacy = { ...summary, changedPaths: ['docs/removed.ts'] };
+      const clipped = [{ ...source, git: { head: after, committed: true, dirty: false,
+        files: legacy.changedPaths, fileCount: 1 } }];
+      const exact = (folders: string[]) => requireSelectedResults(input, clipped, new Map(), folder, after, folders);
+      remote.mockResolvedValue(legacy);
+      lookup.mockClear();
+      await expect(exact(['src'])).resolves.toBeUndefined();
+      expect(lookup).not.toHaveBeenCalled();
+      await expect(exact(['docs'])).rejects.toThrow('Die Git-Auswahl lässt Dateien der Vorgänger aus');
+      expect(lookup).toHaveBeenLastCalledWith(folder, after, ['src/route.ts']);
+      remote.mockResolvedValueOnce({ ...summary, id: randomUUID() });
+      await expect(exact(['src'])).rejects.toThrow('Dateiliste');
+      remote.mockResolvedValueOnce({ ...summary, codeHidden: true, changedPaths: [] });
+      await expect(exact(['src'])).rejects.toThrow('Dateiliste');
+      await expect(requireSelectedResults(input, cards, new Map(), folder, before, ['src'])).rejects.toThrow('Dateiliste');
+      const { correction: _receipt, ...without } = source;
+      await expect(requireSelectedResults(input, checkedFinishedCards([without]), new Map(), folder, after, ['docs']))
+        .resolves.toBeUndefined();
+    } finally { remote.mockRestore(); }
     lookup.mockReturnValue([]);
     await expect(check(selected)).resolves.toBeUndefined();
   } finally { lookup.mockRestore(); }
+
+  const db = f.store.db;
+  const hash = db.prepare('SELECT manifest_hash FROM team_member_result_transfers WHERE transfer_id=?').pluck().get(transferId);
+  const replace = db.prepare('UPDATE team_member_result_transfers SET manifest_hash=? WHERE transfer_id=?');
+  replace.run('0'.repeat(64), transferId);
+  expect(teamRunGate(f.store, f.projectId, child, true).canStart).toBe(false);
+  expect(finishedTeamCards(f.store, child, true)).toEqual([]);
+  replace.run(hash, transferId);
+  expect(teamRunGate(f.store, f.projectId, child, true).canStart).toBe(true);
+
+  // The owner runs both descendants. Losing the author's sharing grant must
+  // invalidate the frozen input even though the children's own grants survive.
+  const grandchild = f.create('Check the route');
+  setCardRunDependencies(f.store, { cardId: grandchild, prerequisiteCardIds: [child] });
+  const startOwner = (cardId: string) => {
+    const owner = { projectId: f.projectId, credential: f.owner.credential, deviceId: randomUUID() };
+    const { run } = reserveTeamMemberRun(f.store, { ...owner, cardId, expectedRevision: f.revision(cardId),
+      mutationId: randomUUID() }, new Date(), true);
+    const target = { ...owner, runId: run.id };
+    claimTeamMemberRun(f.store, target, true);
+    reportTeamMemberRun(f.store, { ...target, state: 'running' });
+    return target;
+  };
+  const direct = startOwner(child);
+  reportTeamMemberRun(f.store, { ...direct, state: 'succeeded', exitCode: 0, changedPaths: ['src/child.ts'] });
+  const indirect = startOwner(grandchild);
+  const stale = () => [direct, indirect].map(run => hasSupersededInput(db, run.runId));
+  expect(stale()).toEqual([false, false]);
+  replace.run('0'.repeat(64), transferId);
+  expect(stale()).toEqual([true, true]);
+  replace.run(hash, transferId);
+  expect(stale()).toEqual([false, false]);
+  permissions(f, 'share_result', false);
+  expect(teamRunGate(f.store, f.projectId, child, true).canStart).toBe(false);
+  expect(stale()).toEqual([true, true]);
+  permissions(f, 'share_result', true);
+  expect(finishedTeamCards(f.store, child, true)).toEqual([]);
+  expect(stale()).toEqual([true, true]);
+  expect(db.prepare('SELECT state FROM team_member_runs WHERE id=?').pluck().get(direct.runId)).toBe('succeeded');
+  expect(await f.client().teamAgentBase(f.scope())).toMatchObject({ commit: after, revision: 2 });
 });
 
 it('does not present an older correction as current after publishing the same commit again', async () => {

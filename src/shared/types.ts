@@ -222,6 +222,7 @@ export interface StudioAPI {
   prepareReviewBase(input: import('./team-joint-result').JointOpen): Promise<import('./team-review-base').ReviewBasePreview>;
   promoteReviewBase(input: import('./team-review-base').ReviewBasePromote): Promise<import('./team-agent-setup').TeamAgentSetup>;
   useLocalReviewBase(input: import('./team-review-base').ReviewBaseLocal): Promise<import('./team-agent-setup').TeamAgentSetup>;
+  recoverTeamCorrection(input: import('./team-agent-setup').RecoverTeamCorrection): Promise<import('./team-agent-setup').CorrectionRecovery | null>;
   teamHandoffPreview(input: import('./team-coordination').TeamCoordinationTarget & { expectedMemberId: string }): Promise<import('./team-handoff-preview').TeamHandoffPreview>;
   reviewBaseHistory(input: { workspaceId: string; projectId: string; expectedMemberId: string }): Promise<import('./team-review-base').ReviewBaseHistory>;
   reviewBaseSharing(input: import('./team-joint-result').JointOpen): Promise<import('./team-review-base').ReviewBaseSharing | null>;
@@ -410,8 +411,8 @@ export interface StudioAPI {
     question: string; mutationId: string; expectedManagerRevision?: number; expectedManagerId?: string;
     includeDescriptions?: boolean; language?: import('./answer-language').AnswerLanguage }):
     Promise<import('../main/team-manager-replies').TeamManagerReplyResult>;
-  teamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
-  chooseTeamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
+  teamMemberCheckout(input: import('./team-agent-setup').TeamAgentScope): Promise<string | null>;
+  chooseTeamMemberCheckout(input: import('./team-agent-setup').TeamAgentScope): Promise<string | null>;
   teamMemberRunForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<import('../main/team-workspace').TeamMemberRunSummary | null>;
   requestTeamMemberRunStop(input: { workspaceId: string; projectId: string; runId: string; mutationId: string }): Promise<{ run: import('../main/team-workspace').TeamMemberRunSummary; repeated: boolean }>;
   previewTeamMemberResult(input: { workspaceId: string; projectId: string; cardId: string; runId: string; expectedMemberId?: string }): Promise<import('../main/team-member-result-preview').TeamMemberResultPreview>;
@@ -439,9 +440,9 @@ export interface StudioAPI {
   takeBack(input: import('./take-back').TakeBackTarget & import('./take-back').TakeBackConsent): Promise<import('./take-back').TakenBack>;
   /** New runs of everybody start from the commit that the owner's project folder has now. */
   shareTeamProjectState(input: TeamAgentScope & { commit: string }): Promise<TeamAgentSetup>;
-  prepareTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; confirmedHeadCommit: string; confirmedOpen?: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest>;
+  prepareTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; confirmedHeadCommit: string; confirmedOpen?: string; confirmedFileSet?: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest>;
   pendingTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest | null>;
-  sendTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt>;
+  sendTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string; confirmedFileSet?: string }): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt>;
   checkTeamMemberResultShareReceipt(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt | null>;
   cancelTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string }): Promise<void>;
   pendingTeamMemberReportForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<PendingMemberReport | null>;

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentSetup } from '../shared/team-agent-setup';
+import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentSetup, TeamCorrectionSource } from '../shared/team-agent-setup';
 import type Database from 'better-sqlite3';
 import { validBaseCommit, type TeamBaseBranches, type TeamBaseSetting } from '../shared/team-card-base';
 import { branches, commitOf, movedBranch, repositoryOf } from './git-defaults';
@@ -39,6 +39,13 @@ const notFetched: Record<GitFetchProblem, string> = {
 };
 const notUploaded = 'Der neue Stand ist noch nicht hochgeladen. Bitte den Owner, ihn hochzuladen, zum Beispiel zu GitHub.';
 
+// Two different deliveries can point at exactly the same Git commit. Older
+// coordinators supply no source, so the final approval check remains mandatory.
+function matchesCorrectionSource(candidate: TeamCorrectionSource, source?: TeamCorrectionSource) {
+  return !source || (candidate.transferId === source.transferId && candidate.cardId === source.cardId &&
+    candidate.runId === source.runId && candidate.baseCommit === source.baseCommit);
+}
+
 export class TeamAgentSetupService {
   // A candidate is never an active checkout until the owner confirms the pinned commit.
   private readonly candidates = new Map<string, {
@@ -52,7 +59,7 @@ export class TeamAgentSetupService {
     if (db) { installLocalReviewBase(db); installCorrectionStages(db); }
   }
 
-  private requireIdle(scope: TeamAgentScope, memberId: string, extra?: () => boolean | 'worker') {
+  requireIdle(scope: TeamAgentScope, memberId: string, extra?: () => boolean | 'worker') {
     const { workspaceId, projectId } = scope;
     const busy = this.checkoutBusy?.({ workspaceId, projectId, memberId }) || extra?.();
     if (busy === 'worker') throw Error(reviewBaseMessages.active);
@@ -116,7 +123,8 @@ export class TeamAgentSetupService {
     const fetchable = !known && !base.corrected && !base.repositoryRequired && !!checkoutPath && !!localCommit && base.kind !== 'empty' &&
       this.canFetch(scope, base, actor, checkoutPath, localCommit);
     return { ...base, checkoutPath, localCommit, ready: known && !reprepare, ...fetchable && { canFetch: true as const },
-      ...candidate && candidate.original === jointHash([checkoutPath, localCommit]) && { correctionReady: true as const } };
+      ...candidate && matchesCorrectionSource(candidate, base.correctionSource) &&
+        candidate.original === jointHash([checkoutPath, localCommit]) && { correctionReady: true as const } };
   }
 
   private canFetch(scope: TeamAgentScope, base: TeamAgentBase, actor: Session, path: string, head: string): boolean {
@@ -293,7 +301,8 @@ export class TeamAgentSetupService {
         throw Error(changed);
       if (current.corrected && head !== commit && (!expected || stage)) throw Error(changed);
       if (correction) {
-        if (!current.corrected || !current.canManage || correction.original !== jointHash([selected, head]) ||
+        if (!current.corrected || !current.canManage || !matchesCorrectionSource(correction, current.correctionSource) ||
+          correction.original !== jointHash([selected, head]) ||
           correction.baseCommit !== head || !this.remote.checkResultAdoption) throw Error(changed);
         const proof = await this.remote.checkResultAdoption({ ...project, expectedMemberId: memberId, cardId: correction.cardId,
           runId: correction.runId, transferId: correction.transferId });

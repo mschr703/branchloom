@@ -28,7 +28,7 @@ export async function inspectCorrection(remote: Remote, input: TeamResultTarget,
   if (!transferId || !remote.inspectMemberCorrection || !remote.teamAgentBase || !remote.shareMemberCorrection)
     throw Error(reviewBaseMessages.legacy);
   const scope = { workspaceId, projectId, expectedMemberId: memberId };
-  const { receipt, revision, impact } = await remote.inspectMemberCorrection({ ...scope, transferId, cardId });
+  const { receipt, revision, impact, amendment } = await remote.inspectMemberCorrection({ ...scope, transferId, cardId });
   if (receipt.outdated) throw Error(changed);
   const { manifest: { baseCommit, headCommit } } = receipt;
   const base = await remote.teamAgentBase(scope, memberId);
@@ -36,13 +36,14 @@ export async function inspectCorrection(remote: Remote, input: TeamResultTarget,
   if (!base.canManage || base.repositoryRequired || (base.kind !== 'empty' && base.kind !== 'commit')
     || base.revision !== revision + Number(accepted) || base.commit !== (accepted ? headCommit : baseCommit)
     || (accepted && !base.corrected)) throw Error(changed);
-  return { receipt, correction: { baseCommit, headCommit, expectedRevision: revision, ...(impact && { impact }) } };
+  return { receipt, correction: { baseCommit, headCommit, expectedRevision: revision, ...(impact && { impact }), ...(amendment && { amendment }) } };
 }
 
 export function sameCorrection(expected: TeamCorrection, actual: TeamCorrection | undefined) {
   return actual && expected.baseCommit === actual.baseCommit && expected.headCommit === actual.headCommit
     && expected.expectedRevision === actual.expectedRevision && expected.impact?.token === actual.impact?.token
-    && expected.impact?.count === actual.impact?.count
+    && expected.amendment?.token === actual.amendment?.token && expected.amendment?.added === actual.amendment?.added
+    && expected.amendment?.removed === actual.amendment?.removed && expected.impact?.count === actual.impact?.count
     && JSON.stringify(expected.impact?.titles) === JSON.stringify(actual.impact?.titles);
 }
 
@@ -73,7 +74,7 @@ export function correctionStage(db: Database.Database, key: string, commit: stri
 
 type StageInput = TeamCorrection & {
   workspaceId: string; projectId: string; memberId: string; deviceId: string; fingerprint: string;
-  transferId: string; runId: string; cardId: string; path: string; head: string; reviewPath: string;
+  transferId: string; runId: string; cardId: string; path: string; head: string; reviewPath: string | (() => Promise<string>);
 };
 
 /** Keep the exact copy through a lost response. No path is supplied by the renderer.
@@ -86,7 +87,8 @@ export async function prepareCorrectionStage(db: Database.Database, appData: str
   if (prior && prior.original === original && prior.runId === runId && prior.transferId === transferId
     && prior.cardId === cardId && prior.baseCommit === baseCommit
     && await reviewCheckoutPath(appData, prior.checkout).catch(() => null)) return { key, stage: prior };
-  const checkout = await makeReviewCheckout(appData, input.reviewPath, headCommit);
+  const source = typeof input.reviewPath === 'function' ? await input.reviewPath() : input.reviewPath;
+  const checkout = await makeReviewCheckout(appData, source, headCommit);
   const stage = { cardId, runId, transferId, baseCommit, original, checkout };
   try {
     db.transaction(() => {

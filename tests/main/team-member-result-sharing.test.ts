@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it, vi } from 'vitest';
 import type { TeamMemberRunSummary } from '../../src/main/team-workspace';
-import type { TeamMemberResultPreview } from '../../src/main/team-member-result-preview';
+import { memberFileReview, type TeamMemberResultPreview } from '../../src/main/team-member-result-preview';
 import type { MemberTransferManifest, MemberTransferReceipt } from '../../src/main/team-member-transfer-store';
 import type { PendingTeamMemberBundle } from '../../src/main/team-member-bundle-outbox';
 import { TeamMemberResultSharing, type TeamMemberResultSharingDependencies } from '../../src/main/team-member-result-sharing';
@@ -129,7 +129,7 @@ it('prepares once, exposes no local path and uploads the exact saved package on 
     projectId: f.target.projectId, transferId: f.manifest.transferId });
   expect(f.uploadMemberResult).toHaveBeenCalledTimes(1);
   expect(f.uploadMemberResult).toHaveBeenCalledWith({ workspaceId: f.target.workspaceId,
-    manifest: f.manifest, bundle: f.bundle });
+    manifest: f.manifest, bundle: f.bundle }, expect.any(Function));
   expect(await f.sharing.pending(f.target)).toBeNull();
 });
 
@@ -169,6 +169,52 @@ it('blocks revoked sharing rights and stale or edited worktrees, while allowing 
 });
 
 const uncommitted = { paths: ['src/late.ts'], more: false, seen: 'c'.repeat(40) };
+
+it('requires the exact revised file list before saving and before sending a pending correction', async () => {
+  const f = fixture({ resultPickup: true, memberCorrections: true });
+  const run = { ...f.run, changedPaths: ['src/removed.ts'] };
+  f.setRun(run);
+  const review = memberFileReview(run, f.preview.changedPaths);
+  expect(review).toMatchObject({ state: 'changed', before: 1, added: ['src/example.ts'], removed: ['src/removed.ts'] });
+  if (review?.state !== 'changed') throw Error('Expected a changed file list.');
+  const input = { ...f.target, confirmedHeadCommit: f.preview.headCommit, confirmedOpen: uncommitted.seen };
+  const open = { ...f.preview, open: { ...uncommitted, paths: f.preview.changedPaths } };
+  f.setPreview(open);
+  await expect(f.sharing.prepare(input)).rejects.toThrow('changed after inspection');
+  const other = memberFileReview({ ...run, deviceId: randomUUID() }, f.preview.changedPaths);
+  if (other?.state !== 'changed') throw Error('Expected another file list.');
+  await expect(f.sharing.prepare({ ...input, confirmedFileSet: other.token })).rejects.toThrow('changed after inspection');
+  expect(f.save).not.toHaveBeenCalled();
+  expect(f.buildBundle).not.toHaveBeenCalled();
+  f.inspect.mockReturnValue(f.preview).mockReturnValueOnce(open);
+  await expect(f.sharing.prepare({ ...input, confirmedFileSet: review.token })).resolves.toEqual(f.manifest);
+  const delivery = { ...f.target, transferId: f.manifest.transferId };
+  await expect(f.sharing.send(delivery)).rejects.toThrow('changed after inspection');
+  expect(f.uploadMemberResult).not.toHaveBeenCalled();
+  expect(f.pending()?.manifest).toEqual(f.manifest);
+  await expect(f.sharing.send({ ...delivery, confirmedFileSet: review.token })).resolves.toEqual(f.receipt);
+  expect(f.uploadMemberResult).toHaveBeenCalledOnce();
+});
+
+it.each(['hidden', 'none', 'empty'] as const)('rejects a correction with a %s file list before a local save', async state => {
+  const f = fixture({ resultPickup: true, memberCorrections: true });
+  const run = state === 'empty' ? f.run : { ...f.run, changedPaths: [], ...(state === 'hidden' && { codeHidden: true as const }) };
+  const paths = state === 'empty' ? [] : f.preview.changedPaths;
+  expect(memberFileReview(run, paths)).toEqual({ state });
+  f.setRun(run);
+  f.setPreview({ ...f.preview, changedPaths: paths, open: uncommitted });
+  await expect(f.sharing.prepare({ ...f.target, confirmedHeadCommit: f.preview.headCommit, confirmedOpen: uncommitted.seen }))
+    .rejects.toThrow('changed after inspection');
+  expect(f.save).not.toHaveBeenCalled();
+  expect(f.buildBundle).not.toHaveBeenCalled();
+});
+
+it('keeps ordinary member pickup independent of the originally reported file names', async () => {
+  const f = fixture({ resultPickup: true });
+  f.setRun({ ...f.run, changedPaths: [] });
+  await expect(f.sharing.prepare({ ...f.target, confirmedHeadCommit: f.preview.headCommit })).resolves.toEqual(f.manifest);
+  await expect(f.sharing.send({ ...f.target, transferId: f.manifest.transferId })).resolves.toEqual(f.receipt);
+});
 
 it('blocks individual corrections when the start grant is revoked before preparation, before sending or while reading the bundle', async () => {
   const f = fixture({ resultPickup: true, memberCorrections: true });
@@ -327,6 +373,29 @@ it.each(['check', 'prior', 'sent'] as const)('leaves the right outbox intact whe
   await expect(f.sharing.checkReceipt(transfer)).resolves.toEqual(f.receipt);
   expect(f.outbox.acknowledge).toHaveBeenCalledOnce();
 });
+
+it.each(['read', 'prior', 'sent', 'check'] as const)(
+  'keeps the package if the same member signs in again during %s and reconciles by receipt only', async step => {
+    const f = fixture({ resultPickup: true, memberCorrections: true });
+    const transfer = { ...f.target, transferId: f.manifest.transferId };
+    await f.sharing.prepare({ ...f.target, confirmedHeadCommit: f.manifest.headCommit });
+    const renewAtReceipt = async () => { f.renewSession(); return f.receipt; };
+    if (step === 'read') f.readBundle.mockImplementationOnce(async () => { f.renewSession(); return f.bundle; });
+    else if (step === 'sent') f.uploadMemberResult.mockImplementationOnce(renewAtReceipt);
+    else f.memberResultReceipt.mockImplementationOnce(renewAtReceipt);
+    await expect(step === 'check' ? f.sharing.checkReceipt(transfer) : f.sharing.send(transfer))
+      .rejects.toThrow('member and device');
+    expect(f.outbox.acknowledge).not.toHaveBeenCalled();
+    expect(f.discardBundle).not.toHaveBeenCalled();
+    expect(f.uploadMemberResult).toHaveBeenCalledTimes(step === 'sent' ? 1 : 0);
+    expect(await f.sharing.pending(f.target)).toEqual(f.manifest);
+    if (step === 'read') return;
+    f.setReceipt(f.receipt);
+    await expect(f.sharing.checkReceipt(transfer)).resolves.toEqual(f.receipt);
+    expect(f.outbox.acknowledge).toHaveBeenCalledOnce();
+    expect(f.readBundle).toHaveBeenCalledTimes(step === 'sent' ? 1 : 0);
+    expect(f.uploadMemberResult).toHaveBeenCalledTimes(step === 'sent' ? 1 : 0);
+  });
 
 it('does not send after the local device changes during package reading', async () => {
   const f = fixture({ resultPickup: true, memberCorrections: true });

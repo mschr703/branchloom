@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { beforeEach, expect, it, onTestFinished } from 'vitest';
+import { TeamCorrectionRecovery } from '../../src/main/team-correction-recovery';
+import { teamTerminalMessages } from '../../src/shared/team-terminal';
 import { TeamMemberDevice, memberWorktreeDestination } from '../../src/main/team-member-device';
 import { TeamMemberBundleOutboxStore } from '../../src/main/team-member-bundle-outbox';
 import { TeamMemberResultSharing } from '../../src/main/team-member-result-sharing';
@@ -166,6 +168,17 @@ it('hands a corrected file to the owner, survives a lost reply and switches both
   expect(owner.checkout()).toBe(old[0]);
   // A local edit while the last authorization is on the wire must prevent the switch.
   const row = owner.db.prepare('SELECT receipt FROM local_correction_stages').pluck().get() as string;
+  // A prior interrupted attempt can share the commit and revision, but not
+  // the source receipt. It must not hide recovery of the accepted transfer.
+  const replaceReceipt = owner.db.prepare('UPDATE local_correction_stages SET receipt = ? WHERE receipt = ?');
+  const stale = JSON.stringify({ ...JSON.parse(row), transferId: randomUUID() });
+  expect(replaceReceipt.run(stale, row).changes).toBe(1);
+  const mismatch = await owner.setup.read(f.scope());
+  expect(mismatch.correctionSource?.transferId).toBe(input.transferId);
+  expect(mismatch.correctionReady).not.toBe(true);
+  await expect(owner.setup.useLocalReviewBase(confirmation)).rejects.toThrow(reviewBaseMessages.changed);
+  expect(owner.checkout()).toBe(old[0]);
+  expect(replaceReceipt.run(row, stale).changes).toBe(1);
   const candidate = join(ownerHome, 'review-bases', JSON.parse(row).checkout.directory, 'map.txt');
   expect(readFileSync(candidate, 'utf8')).toBe('nine');
   const check = owner.remote.checkResultAdoption.bind(owner.remote);
@@ -199,4 +212,82 @@ it('hands a corrected file to the owner, survives a lost reply and switches both
   expect(f.store.db.prepare('SELECT count(*) FROM team_member_runs').pluck().get()).toBe(1);
   expect(f.store.db.prepare('SELECT count(*) FROM team_member_corrections').pluck().get()).toBe(1);
   expect(owner.db.prepare('SELECT count(*) FROM local_correction_stages').pluck().get()).toBe(0);
+}, 300_000);
+
+it('recovers the approved correction from a chosen previous copy without binding it, even after the inbox was closed', async () => {
+  const { owner, author, ownerHome, f, input, cardId, projectId, profile, baseCommit, headCommit, old, state, unchanged, apply } = current;
+  await owner.adoption.adopt(apply);
+  f.store.setCardArchived({ id: cardId, archived: true });
+  await f.restart();
+  let fresh = profile(join(ownerHome, '..', 'next-owner-device'), f.owner);
+  const scope = { ...f.scope(), transferId: input.transferId, expectedRevision: 2, commit: headCommit };
+  const make = (user: typeof owner, picker: () => Promise<string | null>, busy = () => false) =>
+    new TeamCorrectionRecovery({ device: user.device, remote: user.remote, db: user.db, appData: user.home,
+      pickFolder: picker, requireIdle: (target, id) => user.setup.requireIdle(target, id, busy),
+      importApproved: (target, approved, source) => user.adoption.importApproved(target, approved, source) });
+  const prepare = { ...scope, action: 'prepare' as const, pickPrevious: true };
+  const denied = make(author, async () => { throw Error('must not open the picker'); });
+  await expect(denied.handle({ ...prepare, expectedMemberId: f.developer.id })).rejects.toThrow(reviewBaseMessages.denied);
+  await expect(make(fresh, async () => null).handle(prepare)).resolves.toBeNull();
+  const picked = old[0]!;
+  let active = false;
+  const first = make(fresh, async () => picked);
+  await expect(first.handle({ ...prepare, expectedRevision: 9 })).rejects.toThrow(reviewBaseMessages.changed);
+  const preview = await first.handle(prepare);
+  expect(preview).toMatchObject({ step: 'review', revision: 2, commit: headCommit, baseCommit, files: ['map.txt'], fileCount: 1 });
+  expect(JSON.stringify(preview)).not.toContain(ownerHome);
+  expect(fresh.checkout()).toBeNull();
+  if (preview?.step !== 'review') throw Error('Review missing');
+  const oldChoice = { ...scope, action: 'use' as const, confirmed: true as const, choiceId: preview.choiceId };
+  const saved = () => fresh.db.prepare('SELECT receipt FROM local_correction_stages').pluck().get();
+  const staged = saved();
+  expect(typeof staged).toBe('string');
+  fresh.db.close();
+  fresh = profile(fresh.home, f.owner);
+  fresh.adoption.importApproved = async () => { throw Error('A verified copy must not need a second import'); };
+  const recovery = make(fresh, async () => picked, () => active);
+  await expect(recovery.handle(oldChoice)).rejects.toThrow(reviewBaseMessages.changed);
+  const resumed = await recovery.handle(prepare);
+  if (resumed?.step !== 'review') throw Error('Fresh review missing');
+  expect(resumed.choiceId).not.toBe(preview.choiceId);
+  expect(saved()).toBe(staged);
+  expect(fresh.checkout()).toBeNull();
+  const use = { ...oldChoice, choiceId: resumed.choiceId };
+  active = true;
+  await expect(recovery.handle(use)).rejects.toThrow(teamTerminalMessages.active);
+  expect(fresh.checkout()).toBeNull();
+  active = false;
+  await expect(recovery.handle(use)).resolves.toMatchObject({ step: 'active', setup: { ready: true, localCommit: headCommit } });
+  await expect(recovery.handle(use)).rejects.toThrow(reviewBaseMessages.changed);
+  expect(fresh.checkout()).not.toBe(picked);
+  expect(read(fresh.checkout(), 'map.txt')).toBe('nine');
+  expect(git(fresh.checkout(), 'rev-parse', 'HEAD')).toBe(headCommit);
+  expect(owner.checkout()).toBe(old[0]);
+
+  // A different checkout X was selected before the owner chose A as the source.
+  // Advancing X in place must cancel the choice, even though A and B are intact.
+  const other = join(ownerHome, '..', 'seed');
+  git(other, 'commit', '--allow-empty', '-qm', 'Intermediate work');
+  owner.device.setCheckout(f.workspaceId, projectId, f.owner.id, other);
+  const replacement = make(owner, async () => picked);
+  const check = await replacement.handle(prepare);
+  if (check?.step !== 'review') throw Error('Replacement review missing');
+  git(other, 'commit', '--allow-empty', '-qm', 'More local work');
+  const advanced = git(other, 'rev-parse', 'HEAD');
+  await expect(replacement.handle({ ...use, choiceId: check.choiceId })).rejects.toThrow(reviewBaseMessages.changed);
+  expect(owner.checkout()).toBe(other);
+  expect(git(other, 'rev-parse', 'HEAD')).toBe(advanced);
+
+  // A previously moved folder must not leave the owner permanently stuck.
+  const missing = join(ownerHome, 'moved-away');
+  owner.device.setCheckout(f.workspaceId, projectId, f.owner.id, missing);
+  const retry = await replacement.handle(prepare);
+  if (retry?.step !== 'review') throw Error('Moved folder review missing');
+  expect(owner.checkout()).toBe(missing);
+  await expect(replacement.handle({ ...use, choiceId: retry.choiceId })).resolves.toMatchObject({
+    step: 'active', setup: { ready: true, localCommit: headCommit },
+  });
+  expect(owner.checkout()).not.toBe(picked);
+  expect(old.map(state)).toEqual(unchanged);
+  expect(f.store.db.prepare('SELECT count(*) FROM team_member_corrections').pluck().get()).toBe(1);
 }, 300_000);

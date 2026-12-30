@@ -118,6 +118,29 @@ it('offers a result without any commit and writes nothing into the repository fo
   expect(again()).not.toBe(preview.open!.seen);
 });
 
+it('previews just the open edit using the selected worktree, global line endings and ignores', () => {
+  const f = fixture();
+  writeFileSync(join(f.root, '.gitconfig'), '[core]\n\tautocrlf = true\n\texcludesFile = ~/member.ignore\n');
+  writeFileSync(join(f.root, 'member.ignore'), 'generated.txt\n');
+  vi.stubEnv('HOME', f.root);
+  vi.stubEnv('XDG_CONFIG_HOME', f.root);
+  vi.stubEnv('GIT_CONFIG_GLOBAL', undefined);
+  try {
+    writeFileSync(join(f.path, 'base.txt'), 'first\nsecond\n');
+    f.commit('Seed LF');
+    const run = { ...f.run, baseCommit: f.git(f.path, ['rev-parse', 'HEAD']) };
+    writeFileSync(join(f.path, 'base.txt'), 'first\r\nsecond\r\n');
+    writeFileSync(join(f.path, 'generated.txt'), 'ignored');
+    writeFileSync(join(f.path, 'edit.txt'), 'intentional');
+    vi.stubEnv('GIT_DIR', join(f.checkout, '.git'));
+    vi.stubEnv('GIT_WORK_TREE', f.checkout);
+    vi.stubEnv('GIT_INDEX_FILE', join(f.checkout, '.git', 'index'));
+    expect(previewTeamMemberResult({ run, worktreeBase: f.worktreeBase })).toMatchObject({
+      changedPaths: ['edit.txt'], open: { paths: ['edit.txt'] }, eligibleForContentReview: true, blockers: [],
+    });
+  } finally { vi.unstubAllEnvs(); }
+});
+
 it('names what is open next to the commits, and nothing once the last commit holds it', () => {
   const f = fixture();
   writeFileSync(join(f.path, 'first.txt'), 'first');

@@ -57,6 +57,7 @@ import type { TeamRunNotes } from '../shared/team-earlier-run';
 import { fixedTask } from '../shared/team-card-task';
 import { collectTeamMemberChangedPaths } from './team-member-changes';
 import { memberGitEnvironment } from './team-member-content-scan';
+import { disabledHooks, localGitEnvironment } from './worktree-inspection';
 import { gitPathOptions, requireCompleteGitPaths } from './git-long-paths';
 import { collectManagerProof } from './team-manager-check';
 import type { TeamManagerCheck, TeamManagerProof } from '../shared/team-manager-coordination';
@@ -204,8 +205,8 @@ export interface TeamMemberWorkerResult {
 }
 
 function git(cwd: string, args: string[]): string {
-  const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', timeout: 30_000,
-    maxBuffer: 256 * 1024, windowsHide: true, env: memberGitEnvironment() });
+  const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', disabledHooks, ...args], { cwd, encoding: 'utf8', timeout: 30_000,
+    maxBuffer: 256 * 1024, windowsHide: true, env: args[0] === 'status' || args[0] === 'diff' ? localGitEnvironment() : memberGitEnvironment() });
   if (result.error || result.status !== 0) {
     if (process.platform === 'win32' && /filename too long|git_dir too big/i.test(result.stderr ?? ''))
       throw new Error('Der Git-Pfad ist für Windows zu lang. Wähle einen kürzeren Projektpfad.');
@@ -226,7 +227,13 @@ export function interruptedWork(path: string | null, base: string, { sharePaths,
 function runGit(path: string, base: string): TeamRunNotes['git'] {
   try {
     const head = git(path, ['rev-parse', '--verify', 'HEAD']);
-    return { head, committed: head !== base, dirty: git(path, ['status', '--porcelain', '--untracked-files=normal']) !== '' };
+    const changes = git(path, ['status', '--porcelain=v2', '-z', '--untracked-files=normal']).split('\0').filter(Boolean);
+    // Status can mark plain files as modified based on size alone after a CRLF
+    // rewrite. Confirm these against the index using the checkout's conversion rules.
+    // Keep staged, deleted, untracked, submodule and conflicted files dirty.
+    const dirty = changes.some(line => !line.startsWith('1 .M N... ')) ||
+      (changes.length > 0 && !!git(path, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', '--']));
+    return { head, committed: head !== base, dirty };
   } catch { return null; }
 }
 
@@ -840,7 +847,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       const previous = start.parts.some(part => part.id === 'previous') ? response.run.task?.previous : undefined;
       // A producer can lose permission or its workflow confirmation without
       // stopping this consumer's dispatch, even if it sent no handoff text.
-      const parents = expected !== undefined && !repo ? response.run.task?.predecessors : undefined;
+      const inputs = !repo ? response.run.task?.predecessors : undefined;
+      const parents = expected !== undefined || inputs?.some(card => card.correction) ? inputs : undefined;
       if (args && !startError && (previous?.notes || reports.length || parents?.length)) {
         startError = MEMBER_TASK_CHANGED;
         await localSession();
@@ -851,7 +859,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
           // A fresh brief drops blocked results. Compare the selected basis and
           // evidence only. Omitted private reports never enter this comparison.
           const evidence = (cards: NonNullable<typeof parents>) => JSON.stringify(cards.map(
-            ({ cardId, title, done, at, changed, git, code }) => [cardId, title, done, at, changed, git, code]));
+            ({ cardId, title, done, at, changed, git, code, correction }) =>
+              [cardId, title, done, at, changed, git, code, ...(correction ? [correction] : [])]));
           if (base !== (expected?.startsWith('legacy:') ? undefined : run.baseCommit) ||
             task.canStartApart !== response.run.task?.canStartApart ||
             task.completionVersion !== response.run.task?.completionVersion ||

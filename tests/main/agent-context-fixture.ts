@@ -49,8 +49,9 @@ export async function hostedProject(commit = 'a'.repeat(40), guard?: (projectId:
     headers: { Authorization: `Bearer ${member.credential}`, 'Content-Type': 'application/json', ...extra }, ...(body !== undefined && { body: JSON.stringify(body) }) });
   return { get store() { return store; }, workspaceId, projectId, owner, admin, developer, viewer, card, create, client, scope, target, raw, revision,
     task: async (member = developer, cardId = card) => (await client(member).cardBrief({ ...target(member, cardId), withTask: true }))!.task!,
-    async restart() {
+    async restart(nextPickup = pickup) {
       await server.close(); store.close();
+      pickup = nextPickup;
       store = new StudioStore(file); server = new TeamCoordinatorHttp(store, undefined, Date.now, undefined, null, true, guard, undefined, undefined, pickup);
       coordinatorUrl = await start();
     } };

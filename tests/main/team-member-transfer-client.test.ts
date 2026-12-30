@@ -28,6 +28,27 @@ function fixture(request: typeof fetch) {
   return { client, bundle, manifest, receipt, connection };
 }
 
+it.each(['lookup', 'tailnet'] as const)('does not upload after the same account signs back in during %s', async step => {
+  let generation = 0, checks = 0, requests = 0;
+  const request: typeof fetch = async () => { requests++; return new Response(null, { status: 403 }); };
+  const { connection, manifest, bundle } = fixture(request);
+  const connections = { get: async () => {
+    if (step === 'lookup') generation++;
+    return { ...connection, coordinatorUrl: 'http://100.64.1.2:4567' };
+  } } as unknown as TeamConnectionStore;
+  const client = new TeamRemoteClient(connections, {} as TeamJoinAttemptStore, request, undefined, async () => {
+    checks++;
+    if (step === 'tailnet') generation++;
+    return '100.64.1.1';
+  });
+  const start = generation;
+  await expect(client.uploadMemberResult({ workspaceId: manifest.workspaceId, manifest, bundle }, () => {
+    if (start !== generation) throw new Error('Session changed');
+  })).rejects.toThrow('Session changed');
+  expect(checks).toBe(step === 'tailnet' ? 1 : 0);
+  expect(requests).toBe(0);
+});
+
 it('sends exact bundle bytes once with bearer and bounded manifest header, then validates receipt', async () => {
   let calls = 0;
   let sample: ReturnType<typeof fixture>;
