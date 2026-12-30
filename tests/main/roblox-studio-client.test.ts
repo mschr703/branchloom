@@ -43,6 +43,19 @@ it('lists tools and calls them, also several at once', async () => {
   expect(answers[2].isError).toBe(true);
 });
 
+it('keeps every call and every change while the test and the stand-in write at the same time', async () => {
+  const studio = studioStandIn(), client = connect(studio.command), rounds = 100;
+  await client.tools();
+  const calls = Promise.allSettled(Array.from({ length: rounds }, () => client.call('get_console_output', { studio_id: 'studio-1' })));
+  for (let round = 1; round <= rounds; round++) {
+    studio.change({ gameId: String(round) });
+    await new Promise(done => setImmediate(done));
+    expect(studio.read().gameId).toBe(String(round));
+  }
+  expect((await calls).filter(call => call.status === 'rejected')).toEqual([]);
+  expect(studio.calls()).toHaveLength(rounds);
+});
+
 it('gives up on a call that gets no answer, on a run that ended and on a program that is gone', async () => {
   const studio = studioStandIn(), client = connect(studio.command);
   studio.change({ silent: ['get_console_output'] });
