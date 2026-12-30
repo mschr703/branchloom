@@ -9,6 +9,24 @@ export type HandoffNotes = Record<HandoffField, string>;
 export const HANDOFF_LIMIT = 1_600;
 export const handoffLength = (notes: HandoffNotes) => handoffFields.reduce((sum, field) => sum + notes[field].length, 0);
 
+export const handoffHeading = /^[\s#*_-]*handoff[\s*_:]*$/i;
+export const handoffLabel = /^[\s*_-]*(new|use|checked|open)[\s*_]*:[\s*_]*(.*)$/i;
+
+/** Split a labeled handoff from already filtered text. No heading means a regular answer. */
+export function splitHandoff(text: string): { notes: HandoffNotes; rest: string } | undefined {
+  const notes: HandoffNotes = { new: '', use: '', checked: '', open: '' };
+  const lines = text.split(/\r\n?|\n/);
+  const at = lines.map((line) => handoffHeading.test(line)).lastIndexOf(true);
+  if (at < 0) return;
+  let field: keyof HandoffNotes = 'new';
+  for (const line of lines.slice(at + 1)) {
+    const found = handoffLabel.exec(line);
+    if (found) field = found[1]!.toLowerCase() as keyof HandoffNotes;
+    notes[field] = `${notes[field]}\n${(found ? found[2]! : line).trim()}`.trim();
+  }
+  return { notes, rest: lines.slice(0, at).join('\n').trim() };
+}
+
 /** Facts from Git at the end of the run. The agent never supplies them. */
 export interface HandoffGit {
   head: string;

@@ -378,6 +378,26 @@ describe('activity data', () => {
       });
     });
 
+    it('reads a handoff-only report in the chosen language and keeps an open check first', async () => {
+      const handoffOpen = 'Den nächsten Spielstand noch öffnen.';
+      const finalMessage = ['## Handoff', 'New: Geteilte Plätze', '- Beide stehen auf Platz eins.', '',
+        'Use: Die Summe entscheidet.', 'Checked: Drei Namen und zwei Runden.', 'Open: ' + handoffOpen].join('\r\n');
+      await checkOverview(async () => ({ ...evidence, finalMessage, handoffOpen }), async ({ open, dialog }) => {
+        await open('running', { ...snapshot, sessions: [final] });
+        const text = dialog().querySelector('.activity-run-overview')!.textContent!;
+        expect(text).toContain('Agentenbericht');
+        expect(text).toContain('Geteilte Plätze');
+        expect(text).toContain('Beide stehen auf Platz eins.');
+        expect(text).toContain('Geprüft, laut Agent');
+        expect(text).toContain('Drei Namen und zwei Runden.');
+        expect(text).toContain('Beim Weiterbauen wichtig');
+        expect(text).toContain('Die Summe entscheidet.');
+        expect(text.split(handoffOpen)).toHaveLength(2);
+        expect(text.indexOf(handoffOpen)).toBeLessThan(text.indexOf('Geteilte Plätze'));
+        expect(text).not.toMatch(/Handoff|New:|Use:|Checked:|Open:/);
+      });
+    });
+
     it('puts a remaining check before a positive summary, without duplicating an existing blocker', async () => {
       const handoffOpen = 'Der Browser ist nicht gestartet.';
       const answer = { handoffOpen, finalMessage: 'Der Umbau ist fertig.' };

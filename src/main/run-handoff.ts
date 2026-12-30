@@ -1,7 +1,10 @@
 import { runSourceLost } from './run-source-access';
 import { spawnSync } from 'node:child_process';
 import type Database from 'better-sqlite3';
-import { HANDOFF_LIMIT, handoffFields, handoffLength, type EditRunHandoff, type HandoffNotes, type RunHandoff } from '../shared/run-handoff';
+import {
+  HANDOFF_LIMIT, handoffFields, handoffLength, handoffHeading as heading, handoffLabel as label, splitHandoff,
+  type EditRunHandoff, type HandoffNotes, type RunHandoff,
+} from '../shared/run-handoff';
 import { takeProof } from '../shared/run-proof';
 import type { AgentPreset, Session } from '../shared/types';
 import { safeReportText } from './local-session-report';
@@ -51,9 +54,6 @@ Only facts, no list of files, at most ${HANDOFF_LIMIT} characters. Leave out lin
   tool: `Before you finish, leave a short handoff for whoever continues: POST {"handoff":{"new":"…","use":"what to know when building on it, with exact names and limits","checked":"what you checked, with the result","open":"what is still missing, one plain line each"}} to the question tool above, without requestId and question. Write "new" as ${plainNews}. Only facts, no list of files, at most ${HANDOFF_LIMIT} characters together. Leave out empty fields. A later one replaces it.`,
 } as const;
 
-const heading = /^[\s#*_-]*handoff[\s*_:]*$/i;
-const label = /^[\s*_-]*(new|use|checked|open)[\s*_]*:[\s*_]*(.*)$/i;
-
 /** Reads the final message of a one-shot run, never terminal text. `rest` is what remains for the reader. */
 export function readHandoff(message: string | null | undefined): { notes: HandoffNotes; rest: string } | null {
   if (!message || message.length > 64_000) return null;
@@ -67,16 +67,9 @@ export function readHandoff(message: string | null | undefined): { notes: Handof
     Object.assign(notes, { new: joined(data.summary, data.changes), use: joined(data.use), checked: joined(data.tests), open: joined(data.blockers ?? data.blocker) });
     return hasText(notes) ? { notes, rest: text } : null;
   }
-  const lines = text.split('\n');
-  const at = lines.map((line) => heading.test(line)).lastIndexOf(true);
-  if (at < 0) return text ? { notes: { ...notes, new: text }, rest: text } : null;
-  let field: keyof HandoffNotes = 'new';
-  for (const line of lines.slice(at + 1)) {
-    const found = label.exec(line);
-    if (found) field = found[1]!.toLowerCase() as keyof HandoffNotes;
-    notes[field] = `${notes[field]}\n${(found ? found[2]! : line).trim()}`.trim();
-  }
-  return hasText(notes) ? { notes, rest: lines.slice(0, at).join('\n').trim() } : null;
+  const parsed = splitHandoff(text);
+  if (!parsed) return text ? { notes: { ...notes, new: text }, rest: text } : null;
+  return hasText(parsed.notes) ? parsed : null;
 }
 
 const question = /^[\s*_-]*question[\s*_]*:[\s*_]*(.*)$/i;

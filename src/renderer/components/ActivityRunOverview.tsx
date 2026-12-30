@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { Session } from '../../shared/types';
 import type { SessionRunEvidence } from '../../shared/session-evidence';
+import { handoffLength, splitHandoff } from '../../shared/run-handoff';
+import { handoffLabels, useHandoffText } from './run-handoff-language';
 import { readableCardReply } from '../agent-run-reports';
 import { useUiLanguage } from '../ui-language';
 import { activityFormats, activityText } from './activity-language';
@@ -59,9 +61,14 @@ export function ActivityRunOverview({ session, task }: { session: Session; task?
   const report = useLocalReport(session);
   const running = session.state === 'running';
   const reply = running ? report?.progressMessage : report?.finalMessage;
-  const message = readableCardReply(reply ?? null, language);
+  const handoffText = useHandoffText();
+  const readable = readableCardReply(reply ?? null, language);
+  // A run can finish with just its handoff. Keep the saved reply intact for history.
+  const parsed = !running && readable ? splitHandoff(readable) : undefined;
+  const notes = parsed && !parsed.rest && handoffLength(parsed.notes) ? parsed.notes : undefined;
+  const message = notes ? notes.new : readable;
   const events = report?.recentEvents?.filter(item => Date.parse(item.at) >= Date.parse(session.startedAt)).slice(0, 4);
-  const open = !running && report?.handoffOpen;
+  const open = !running && (report?.handoffOpen || notes?.open);
   const body = task?.trim();
   return <section className="activity-run-overview" aria-label={t.overview} tabIndex={0}>
     {open && !message?.includes(open) && <div>
@@ -72,7 +79,11 @@ export function ActivityRunOverview({ session, task }: { session: Session; task?
       <h3>{running ? t.agentUpdate : event('report')}</h3>
       <p aria-live="polite"><ModelAnswerText text={message} /></p>
     </div>}
-    {!message && !open && (!running || !events?.length) && <p role="status">{!report ? t.historyLoading : running ? t.noSteps : t.noReport}</p>}
+    {notes && (['checked', 'use'] as const).map(field => notes[field] && <div key={field}>
+      <h3>{handoffText(handoffLabels[field])}</h3>
+      <p><ModelAnswerText text={notes[field]} /></p>
+    </div>)}
+    {!message && !notes && !open && (!running || !events?.length) && <p role="status">{!report ? t.historyLoading : running ? t.noSteps : t.noReport}</p>}
     {!!events?.length && <div>
       <h3>{t.recentSteps}</h3>
       <ol>
