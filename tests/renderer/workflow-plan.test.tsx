@@ -126,17 +126,25 @@ function goalSuggestion() {
   ] } };
 }
 
-it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', 'parallel', 'manual', 'ambiguous', 'disabled', 'configured'] as const)(
+it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', 'parallel', 'earlier', 'manual', 'ambiguous', 'disabled', 'configured'] as const)(
   'hands only confirmed local cards to the existing workflow form (%s)', async mode => {
     const f = setup();
     const card = f.snapshot.cards[0]!;
-    if (['parallel', 'manual', 'ambiguous', 'disabled', 'configured', 'missing'].includes(mode)) {
+    if (['parallel', 'earlier', 'manual', 'ambiguous', 'disabled', 'configured', 'missing'].includes(mode)) {
       f.snapshot.columns = columns.map((col, index) => index === 1 || (mode === 'ambiguous' && index === 2)
         ? { ...col, name: 'Executing', agentId: mode === 'configured' ? 'builder' : null } : col);
       f.snapshot.agents = [{ ...agents[0]!, enabled: mode !== 'disabled' }, { ...agents[0]!, id: 'hidden', enabled: false }];
     }
     if (mode !== 'missing') f.snapshot.cards.push({ ...card, id: 'later', title: 'Preview' });
     f.snapshot.cards.push({ ...card, id: 'else', title: 'Other work' });
+    if (mode === 'earlier') {
+      f.snapshot.cards.push({ ...card, id: 'menu', title: 'Menu' }, { ...card, id: 'prices', title: 'Prices' });
+      f.snapshot.cardWaits = {
+        existing: [{ cardId: 'prices', title: 'Prices', source: 'manual', state: 'open', revision: 1 }],
+        later: [{ cardId: 'existing', title: 'Board card', source: 'manual', state: 'open', revision: 1 }],
+        prices: [{ cardId: 'menu', title: 'Menu', source: 'manual', state: 'open', revision: 1 }],
+      };
+    }
     const team = mode === 'team' ? { workspaceId: 'w', expectedMemberId: 'm' } : undefined;
     const receipt = { state: 'complete', planId: 'receipt', cardIds: ['existing', 'later'], appended: mode === 'append' };
     const transfer = vi.fn().mockResolvedValueOnce(receipt);
@@ -191,6 +199,37 @@ it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', '
     expect(form.querySelectorAll('.step-main :checked')).toHaveLength(0);
     const quick = () => form.querySelector<HTMLSelectElement>('.wf-parallel-setup select');
     const prepare = () => form.querySelector<HTMLButtonElement>('.wf-parallel-setup button');
+    if (mode === 'earlier') {
+      const earlier = () => form.querySelector<HTMLButtonElement>('.wf-prerequisites button')!;
+      const chosen = () => Array.from(form.querySelectorAll('.option-grid input:checked'), el => el.parentElement!.textContent);
+      expect(chosen()).toEqual(['Board card', 'Preview']);
+      expect(earlier().textContent).toContain('(2)');
+      expect(form.querySelector('.wf-prerequisites')?.textContent).toContain('Menu');
+      expect(form.querySelector('.wf-prerequisites')?.textContent).toContain('Prices');
+      earlier().focus();
+      await act(async () => earlier().click());
+      expect(document.activeElement).toBe(earlier());
+      expect(chosen()).toEqual(['Board card', 'Preview', 'Menu', 'Prices']);
+      expect(earlier().textContent).toContain('Undo');
+      await act(async () => earlier().click());
+      expect(chosen()).toEqual(['Board card', 'Preview']);
+      expect(document.activeElement).toBe(earlier());
+      expect(create).not.toHaveBeenCalled();
+      expect(git).not.toHaveBeenCalled();
+      await act(async () => earlier().click());
+      expect(quick()?.value).toBe('');
+      await f.change('.wf-parallel-setup select', 'builder');
+      await act(async () => prepare()!.click());
+      expect(create).not.toHaveBeenCalled();
+      await act(async () => submit.click());
+      expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        cardIds: ['menu', 'prices', 'existing', 'later'], taskPlanId: receipt.planId,
+        steps: [expect.objectContaining({ agentId: 'builder', parallel: true, useWorktree: true })],
+      }));
+      expect(starterCards).not.toHaveBeenCalled();
+      expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+      return;
+    }
     if (mode === 'parallel' || mode === 'manual') {
       expect(quick()?.value).toBe('');
       expect(prepare()?.disabled).toBe(true);

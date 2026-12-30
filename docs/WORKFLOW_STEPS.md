@@ -2,7 +2,9 @@
 
 Wenn du den Plan des Teammanagers mit mehreren Karten ins lokale Board übernommen hast, wähle **Workflow planen**. Für ein neues Projekt wählst du bei **Agent für Executing** das Profil aus und klickst auf **Parallel vorbereiten**. Das setzt im Entwurf die Häkchen für **Executing**, **Eigene Arbeitskopie** und **Karten parallel**. Kontrolliere die Auswahl. **Workflow anlegen** speichert sie. Erst **Starten** beginnt die Arbeit. Karten mit offenen Voraussetzungen warten. Änderungen der ersten Karte kannst du über **Änderungen prüfen** ins Projekt übernehmen.
 
-Die Abkürzung erscheint bei unveränderter Kartenauswahl und einer einzelnen, noch nicht eingerichteten Spalte **Executing**. Bei einer anderen Spaltenaufteilung kannst du die Schritte selbst auswählen.
+Wartet eine ausgewählte Karte auf frühere Arbeit, zeigt der neue lokale Entwurf die fehlenden Karten mit Namen. Du kannst offene, noch unbearbeitete Karten gemeinsam auswählen. **Zusätzliche Auswahl aufheben** stellt die vorige Auswahl wieder her. Braucht eine Karte eine Freigabe oder war sie schon in Arbeit, prüfe sie auf dem Board. Der Entwurf erteilt keine Freigaben.
+
+Die Abkürzung **Parallel vorbereiten** erscheint bei einer einzelnen, noch nicht eingerichteten Spalte **Executing**. Sie bleibt verfügbar, wenn du die vorgeschlagenen früheren Karten gemeinsam hinzunimmst. Bei einer anderen manuellen Auswahl entfällt die Abkürzung. Bei einer anderen Spaltenaufteilung kannst du die Schritte selbst auswählen.
 
 Unter **Workflows → Workflow für vorhandene Karten** oder **Entwurf bearbeiten** wählst du je Schritt eine Board-Spalte und einen Agenten. Bei einem Agentenschritt kannst du zusätzlich **Modell** und, für Codex, Claude Code oder Antigravity CLI, **Denkstufe** setzen. Ein Schritt ohne Agent bleibt manuell; beide Felder sind dafür deaktiviert. Die Auswahl wird mit dem Workflow gespeichert und bleibt nach einem App-Neustart erhalten. Gestartete Workflows und die Route einer aktiven Queue lassen sich weiterhin nicht bearbeiten.
 

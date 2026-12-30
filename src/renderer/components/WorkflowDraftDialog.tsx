@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { LanguagePreference } from '../language';
@@ -7,6 +7,7 @@ import { failureMessage } from '../failure-message';
 import { AgentAvailability, type useAgentAvailability } from './AgentAvailability';
 import { ProjectGitSetup } from './ProjectGitSetup';
 import { workflowLabels } from './workflow-language';
+import { workflowPrerequisites } from './workflow-prerequisites';
 import './workflow-draft-dialog.css';
 
 interface Props {
@@ -74,10 +75,29 @@ export function WorkflowDraftDialog({ snapshot, language, editing, fromPlan, nam
   const cards = snapshot.cards.filter(card => !card.archivedAt || editing && cardIds.includes(card.id));
   const cardSet = new Set(cards.map(card => card.id));
   const implementations = snapshot.columns.filter(column => column.projectId === snapshot.project.id && column.name.trim().toLowerCase() === 'executing');
-  const suggested = fromPlan && !editing && !snapshot.team && implementations.length === 1 ? implementations[0] : undefined;
+  const [expansion, setExpansion] = useState<{ before: string[]; ids: string[]; fromPlan: boolean }>();
+  const expanded = expansion && expansion.ids.length === cardIds.length && expansion.ids.every((id, i) => cardIds[i] === id)
+    ? expansion : undefined;
+  const suggested = (fromPlan || expanded?.fromPlan) && !editing && !snapshot.team && implementations.length === 1
+    ? implementations[0] : undefined;
   const [untouched, setUntouched] = useState(true);
   const focusAgent = useRef(false);
   const missing = cardIds.filter(id => !cardSet.has(id));
+  const earlier = useMemo(() => editing || missing.length ? [] : workflowPrerequisites(snapshot, cardIds),
+    [snapshot, cardIds, editing, missing.length]);
+  const additional = earlier.filter(item => item.action === 'select');
+  function select(ids: string[]) {
+    setExpansion(undefined);
+    onCards(ids);
+  }
+  function toggleEarlier() {
+    if (busy) return;
+    if (expanded) { select(expanded.before); return; }
+    if (!additional.length) return;
+    const ids = [...additional.map(item => item.id), ...cardIds];
+    setExpansion({ before: cardIds, ids, fromPlan });
+    onCards(ids);
+  }
   const quick = untouched && !steps && !missing.length && cardIds.length > 1 && suggested && !suggested.autoStart &&
     !suggested.agentId && !suggested.model && !suggested.effort && snapshot.agents.some(agent => agent.enabled);
   const ready = !!name.trim() && cardIds.length > 0 && !missing.length && steps > 0 && !needsProof && !reviewProblem;
@@ -124,12 +144,27 @@ export function WorkflowDraftDialog({ snapshot, language, editing, fromPlan, nam
         <label>{t('name')}<input required maxLength={100} value={name} onChange={event => onName(event.target.value)} placeholder={t('nameHint')} /></label>
         <section className="form-section">
           <h3>{t('cards')} · {cardIds.length}</h3>
-          {fromPlan && !missing.length && <p>{t('cardPlan')}</p>}
+          {fromPlan && !missing.length && !earlier.length && <p>{t('cardPlan')}</p>}
+          {!missing.length && (earlier.length > 0 || expanded) && <div className="wf-prerequisites">
+            <div role="status">
+              {expanded && <strong>{t('includedEarlier', expanded.ids.length - expanded.before.length)}</strong>}
+              {earlier.length > 0 && <>
+                <p>{t('needsEarlier')}</p>
+                <ul>{earlier.map(item => <li key={item.id}>
+                  <bdi>{item.title}</bdi>
+                  {item.action !== 'select' && <span> · {t(item.action === 'confirm' ? 'earlierConfirm' : 'earlierCheck')}</span>}
+                </li>)}</ul>
+              </>}
+            </div>
+            {(expanded || additional.length > 0) && <button type="button" className="secondary-button" onClick={toggleEarlier}>
+              {expanded ? t('undoEarlier') : t('selectEarlier', additional.length)}
+            </button>}
+          </div>}
           {missing.length > 0 && <p role="alert" className="inline-error">{t('checkCards')}
-            <button type="button" className="text-button" onClick={() => onCards(cardIds.filter(id => !missing.includes(id)))}>{t('removeMissing')}</button>
+            <button type="button" className="text-button" onClick={() => select(cardIds.filter(id => !missing.includes(id)))}>{t('removeMissing')}</button>
           </p>}
           <div className="option-grid" data-long={cards.length > 6 || undefined}>{cards.length ? cards.map(card => <label className="check-option" key={card.id}>
-            <input type="checkbox" checked={cardIds.includes(card.id)} onChange={() => onCards(cardIds.includes(card.id) ? cardIds.filter(id => id !== card.id) : [...cardIds, card.id])} />
+            <input type="checkbox" checked={cardIds.includes(card.id)} onChange={() => select(cardIds.includes(card.id) ? cardIds.filter(id => id !== card.id) : [...cardIds, card.id])} />
             <span>{card.title}</span></label>) : <span className="field-help">{t('firstCard')}</span>}</div>
         </section>
         <section className="form-section">

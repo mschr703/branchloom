@@ -62,6 +62,18 @@
 .workflow-draft-modal :is(.wf-draft-body,.form-section) > * { min-width: 0; overflow-wrap: anywhere; }
 .workflow-draft-modal .form-section h3 { margin: 0; font-size: 15px; font-weight: 580; }
 .workflow-draft-modal .form-section > p { font-size: 13px; margin: 6px 0 10px; line-height: 1.5; }
+.wf-prerequisites {
+  display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center;
+  margin-block: 8px 12px; font-size: 13px; line-height: 1.5;
+}
+.wf-prerequisites > [role="status"] { min-width: 0; flex: 1 1 270px; }
+.wf-prerequisites p { margin: 0; }
+.wf-prerequisites ul { margin: 4px 0 0; padding-inline-start: 18px; max-height: 9em; overflow-y: auto; }
+.wf-prerequisites li span { color: var(--muted); }
+.wf-prerequisites button { min-width: 0; min-height: 40px; white-space: normal; }
+@media (max-width: 620px), (pointer: coarse) {
+  .wf-prerequisites button { min-height: 44px; }
+}
 .wf-parallel-setup {
   padding-block: 6px 12px;
   margin-bottom: 12px;
