@@ -20,6 +20,8 @@ Er bekommt dafür diese Karte, ihr Ziel, den Namen des Projekts, die [Projektreg
 
 Die letzte Antwort startet den Agenten, wenn du vorher auf **Agent starten** oder im Team-Chat auf **Starten** geklickt hast. Sonst speichert ein Tipp nur die Antwort. Sie steht in der Karte unter **Vor dem Start geklärt**, übersteht einen Neustart und lässt sich mit **Ändern** ersetzen. Der Agent bekommt sie im [Startauftrag](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt), auch bei jedem späteren Lauf.
 
+Solange der Manager liest, kannst du in einen anderen Reiter der Karte schauen. Der Start gilt weiter. Seine Frage steht dann unter **Agent**, bei einer lokalen Karte auch unter **Details**.
+
 Startest du ohne Antwort, geht die Frage mit. Der Agent nimmt dann den ersten Vorschlag und sagt dir am Ende, dass er das angenommen hat.
 
 Karten mit offenen Fragen tragen am Board ein Fragezeichen mit der Zahl. Im Fenster **Automatik** stehen die Fragen der nächsten Karten beisammen. Die [Warteschlange](QUEUE.md) und Workflows warten nicht darauf und rufen den Manager auch nicht: Automatische Starts fragen nie.

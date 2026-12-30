@@ -116,30 +116,33 @@ export function useStartQuestions<Go>(card: Pick<Card, 'id' | 'projectId' | 'tit
   }
 
   const looking = step?.kind === 'looking', asks = open.length > 0 && step?.kind !== 'passed' && !looking;
+  // Said wherever the questions stand, because an answer counts there too.
+  const follows = step?.kind === 'asked' && asks ? t(open.length > 1 ? 'Nach deinen Antworten startet der Agent.' : 'Nach deiner Antwort startet der Agent.') : undefined;
   const listed = view.questions.filter(question => open.includes(question) || here.includes(question.id));
   const block = (disabled: boolean, more?: ReactNode) => !looking && !asks ? null : <section ref={area} tabIndex={-1} className="start-questions" aria-label={looking ? undefined : t(listed.length > 1 ? 'Zwei kurze Fragen vor dem Start' : 'Kurze Frage vor dem Start')}>
     {looking ? <><p role="status"><LoaderCircle size={16} aria-hidden="true" />{t('{0} liest die Karte …', manager?.name ?? '')}</p>
       <p className="field-help">{t('Fehlt etwas Wichtiges, kommt gleich eine kurze Frage. Sonst startet der Agent.')}</p></>
       : <><strong id={id} role={step ? 'status' : undefined}>{t(listed.length > 1 ? 'Zwei kurze Fragen vor dem Start' : 'Kurze Frage vor dem Start')}</strong>
         {listed.map(question => <QuestionChoice key={question.id} question={question} disabled={view.busy} onAnswer={text => void answer(question, text)} />)}
-        <p className="field-help">{step && `${t(open.length > 1 ? 'Nach deinen Antworten startet der Agent.' : 'Nach deiner Antwort startet der Agent.')} `}{t('Ohne Antwort nimmt der Agent den ersten Vorschlag und sagt es dir am Ende.')}</p></>}
+        <p className="field-help">{follows && `${follows} `}{t('Ohne Antwort nimmt der Agent den ersten Vorschlag und sagt es dir am Ende.')}</p></>}
     {view.error && <p className="inline-error" role="alert">{view.error}</p>}
     <div className="agent-actions"><button type="button" className="secondary-button" disabled={disabled || view.busy} onClick={() => go(step?.go)}><Play size={16} aria-hidden="true" /> {t('Trotzdem starten')}</button>
       {step && <button type="button" className="text-button" onClick={() => setStep(undefined)}>{t('Abbrechen')}</button>}{more}</div>
   </section>;
-  return { holds, block, waits: looking || asks,
+  return { holds, block, waits: looking || asks, answer, follows,
     /** Said beside the button, so nobody wonders who reads the card. */
     hint: reads && manager ? t('Die Karte sagt noch wenig. {0} liest sie vor dem Start und fragt nach, wenn etwas Wichtiges fehlt.', manager.name) : '' };
 }
 
 /** What was settled before an agent began, on the card itself. */
-export function CardQuestionNotes({ view, locked, note }: { view: CardQuestionView; locked: boolean; note?: string }) {
+export function CardQuestionNotes({ view, locked, note, onAnswer = (question, text) => view.answer(question.id, text) }: { view: CardQuestionView; locked: boolean; note?: string;
+  /** Where a pressed start waits for the answers, the last one lets it go. */ onAnswer?: (question: CardQuestion, text: string) => Promise<unknown> }) {
   const t = cardQuestionText.useText(), id = useId(), open = openQuestions(view.questions), shown = locked ? view.questions.filter(question => question.answer !== undefined) : view.questions;
   if (!shown.length) return null;
   return <section className="card-question-notes" aria-labelledby={id}>
     <h3 id={id}>{t(!open.length || locked ? 'Vor dem Start geklärt' : open.length > 1 ? 'Zwei kurze Fragen vor dem Start' : 'Kurze Frage vor dem Start')}</h3>
     {shown.map(question => <QuestionChoice key={question.id} question={question} note={question.passed ? t('Ohne Antwort gestartet') : undefined} disabled={view.busy}
-      onAnswer={locked ? undefined : text => void view.answer(question.id, text)} />)}
+      onAnswer={locked ? undefined : text => void onAnswer(question, text)} />)}
     {note && <p className="field-help">{note}</p>}
     {view.error && <p className="inline-error" role="alert">{view.error}</p>}
   </section>;

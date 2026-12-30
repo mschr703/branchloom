@@ -514,7 +514,10 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   const beforeStart = useStartQuestions<string[]>(card, questionView, { active: !card.archivedAt && !hasRunningSession, said: Boolean(ownText), agent: chosenAgent,
     // The code of an earlier card is the next thing the person decides about.
     start: (withoutCode) => { if (withoutCode || !missingCode.length) void startAgent(withoutCode); } });
-  function pressStart(withoutCode?: string[]) { if (!beforeStart.holds(withoutCode)) void startAgent(withoutCode); }
+  function pressStart(withoutCode?: string[]) {
+    // The suggestion ends with its tab. Whoever pressed start has chosen this agent and may look elsewhere while the manager reads.
+    if (beforeStart.holds(withoutCode)) setAgentId(chosenAgentId); else void startAgent(withoutCode);
+  }
   async function startAgent(withoutCode?: string[]) {
     const { request: start } = startPreview;
     if (!start || cannotStart || launching.current) return;
@@ -860,7 +863,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
           </ReviewCardLink>}
           whiteboardContent={onOpenWhiteboard ? <CardWhiteboardLinks cardId={card.id} onOpenWhiteboard={onOpenWhiteboard} /> : null}
           sourceContent={onOpenIdea ? <CardIdeaSources projectId={card.projectId} cardId={card.id} onOpenIdea={onOpenIdea} /> : null} />
-        <CardQuestionNotes view={questionView} locked={Boolean(card.archivedAt) || hasRunningSession} />
+        <CardQuestionNotes view={questionView} locked={Boolean(card.archivedAt) || hasRunningSession} note={beforeStart.follows} onAnswer={beforeStart.answer} />
         <CardFeedback cardId={card.id} description={card.description} locked={Boolean(card.archivedAt)} />
         {!card.archivedAt && <CardStyle projectId={card.projectId} cardId={card.id} mayChange />}
         {!card.archivedAt && <CardCreations projectId={card.projectId} cardId={card.id} title={card.title} host={workspaceId} runs={snapshot.sessions.some(item => item.cardId === card.id && item.state === 'running')}
