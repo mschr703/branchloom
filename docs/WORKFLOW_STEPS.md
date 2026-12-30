@@ -36,6 +36,8 @@ Arbeiten zwei Karten an derselben Datei, kann beim Übernehmen ein Konflikt ents
 
 Bei vielen Karten zeigt der Workflow zuerst die laufenden und noch zu bearbeitenden Karten. Unter **Weitere Karten** findest du die übrigen.
 
+Fehlt beim Prüfen noch etwas? Öffne die betreffende lokale Karte über den Workflow. Nach einem beendeten Lauf mit eigener Arbeitskopie findest du unter **Agent** die Aktion **Nacharbeit vorbereiten**. Beschreibe, was noch fehlt, und prüfe vor dem Start den Arbeitsordner. Das Öffnen des Formulars lässt deine Ordnerwahl unverändert.
+
 Wenn du die Karte in derselben Arbeitskopie weiterbearbeiten lässt, zeigt der Workflow den weiteren Lauf an. Öffne anschließend **Aktuellen Stand ansehen**, um die Dateien zu prüfen. Nach der Übernahme zählt die überarbeitete Karte weiter zum Schritt, sofern die App sie sicher zuordnen kann. Im Verlauf bleibt der ursprüngliche Lauf erhalten.
 
 Bei ausgeschalteter Automatik steht ein aktueller lokaler Workflow mit mehreren Karten direkt unter der Überschrift. Ist die Automatik eingeschaltet oder pausiert, bleiben ihre Bedienelemente oben erreichbar. Öffne eine Karte über ihren Titel oder über **Änderungen prüfen**. **Zurück zum Workflow** bringt dich zum selben Ablauf. Das Schließen der Karte mit dem Kreuz führt wie bisher aufs Board. Die Rückkehr startet keinen Agenten.

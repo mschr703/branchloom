@@ -539,6 +539,8 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   const optionsOpen = optionsChoice ?? (!card.archivedAt && !hasRunningSession && (needsFolder || letsGoInOptions(place)));
   // After a run its result comes first, and the next start waits folded below it.
   const resultFirst = !hasRunningSession && !waiting && sessions[0]?.state === 'exited';
+  const workflowFollowUp = resultFirst && onBackToWorkflow && workspaceId === null && !snapshot.team && !talking
+    && !card.archivedAt && !card.completedAt && !!sessions[0]?.worktreePath;
   // Nobody has to decide about a start that has to wait for more than a place.
   const missingCode = place && (place.canStart || place.waitsForSlot) ? startPreview.missing : [];
   const checkedFrom = useRef<{ id: string; button: HTMLButtonElement } | null>(null);
@@ -680,7 +682,11 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
         </fieldset></form>
   </div>;
   const startArea = <details key="start" className="card-start" open={!hasRunningSession && (!(talking || resultFirst) || Boolean(waiting)) || nextRunOpen}>
-        <summary hidden={!hasRunningSession && !talking && !resultFirst} onClick={(event) => { event.preventDefault(); setNextRunOpen(!nextRunOpen); }}>{s(hasRunningSession ? 'nextRun' : 'freshRun')}</summary>
+        <summary hidden={!hasRunningSession && !talking && !resultFirst} onClick={(event) => {
+          event.preventDefault();
+          if (workflowFollowUp && !nextRunOpen) jumpTo('prompt');
+          else setNextRunOpen(!nextRunOpen);
+        }}>{s(hasRunningSession ? 'nextRun' : workflowFollowUp ? 'followUp' : 'freshRun')}</summary>
         <div className="card-start-content">
         {waiting && <CardStartWait start={waiting} agent={snapshot.agents.find(({ id }) => id === waiting.agentId)} base={cardAgent} text={t} onEnd={() => void endWait()} />}
         <div className="card-start-form" hidden={Boolean(waiting)}>
@@ -910,8 +916,8 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
           { id: 'agent', label: board('agent'), icon: Bot, live: hasRunningSession ? heldRunLabel(language, overviewSession!) ?? board('agentRunning') : undefined, content: <div className="card-part">
             {talkArea}
             {!card.archivedAt && <RuleSuggestions key={`rules-${card.id}`} projectId={card.projectId} cardId={card.id} stamp={sessions[0] && `${sessions[0].id} ${sessions[0].state}`} />}
-            {/* A run in progress and a result come first. Without them the start does. */}
-            {hasRunningSession || resultFirst ? [runArea, startArea] : [startArea, runArea]}
+            {/* Keep the collapsed follow-up above the transcript when checking a workflow result. */}
+            {hasRunningSession || (resultFirst && !workflowFollowUp) ? [runArea, startArea] : [startArea, runArea]}
           </div> },
           { id: 'test', label: s('test'), icon: FlaskConical, content: <div className="card-part">
         {shownPart === 'test' && typeof window.studio?.designCheck === 'function' && <CardProjectTest key={`test-${card.id}`} projectId={card.projectId} cardId={card.id}

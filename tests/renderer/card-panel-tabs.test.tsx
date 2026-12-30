@@ -256,6 +256,49 @@ it('begins the testing part with the test of the project and leaves Git alone un
   expect(host.querySelector('.card-project-test')!.textContent).toContain('sobald ein Agent an dieser Karte gearbeitet hat');
 });
 
+it('brings the next prompt before the output for a local workflow correction, without changing folders or starting', async () => {
+  const request = vi.fn();
+  const setCardWorkspace = vi.fn();
+  Object.assign(studio, { startSession: request, startWhenFree: request, setCardWorkspace });
+  const result = { ...session('exited'), worktreePath: 'worktree', exitCode: 0 };
+  const draft = { ...snapshot, sessions: [result] };
+  await show({ snapshot: draft, onBackToWorkflow: vi.fn() });
+  await act(async () => tabs()[1]!.click());
+  const form = host.querySelector<HTMLDetailsElement>('.card-start')!;
+  const toggle = form.querySelector('summary')!;
+  const output = host.querySelector('.card-run')!;
+  expect(toggle.textContent).toBe('Nacharbeit vorbereiten');
+  expect(form.compareDocumentPosition(output) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(form.open).toBe(false);
+  await act(async () => toggle.click());
+  const prompt = form.querySelector<HTMLTextAreaElement>('label.field-label > textarea')!;
+  expect(document.activeElement).toBe(prompt);
+  await type(prompt, 'Bitte das erste falsche Feld markieren.');
+  await act(async () => toggle.click());
+  expect(form.open).toBe(false);
+  await act(async () => toggle.click());
+  expect([document.activeElement === prompt, prompt.value, prompt.selectionStart]).toEqual(
+    [true, 'Bitte das erste falsche Feld markieren.', prompt.value.length]);
+  expect(request).not.toHaveBeenCalled();
+  expect(setCardWorkspace).not.toHaveBeenCalled();
+  expect(updateCard).not.toHaveBeenCalled();
+});
+
+it('keeps the usual order outside a local workflow correction', async () => {
+  const result = { ...session('exited'), worktreePath: 'worktree', exitCode: 0 };
+  const workflow = { onBackToWorkflow: vi.fn() };
+  const summary = () => host.querySelector('details.card-start > summary')?.textContent;
+  await show({ snapshot: { ...snapshot, sessions: [result] } });
+  await act(async () => tabs()[1]!.click());
+  expect(summary()).toBe('Neu anfangen');
+  await show({ ...workflow, snapshot: { ...snapshot, sessions: [session('exited')] } });
+  expect(summary()).toBe('Neu anfangen');
+  await show({ ...workflow, snapshot: { ...snapshot, sessions: [{ ...result, ...session('running') }] } });
+  expect(summary()).toBe('Nächsten Lauf vorbereiten');
+  expect(host.querySelector('.card-run')!.compareDocumentPosition(host.querySelector('.card-start')!)
+    & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 it('puts the conversation with Claude Code before the form for a new start', async () => {
   const talk = { projectId: 'p', cardId: 'card', agentId: 'second', token: 'one', sessionId: 'run-card', checkout: 'worktree', access: 'workspace', route: 'continue', blockedCode: null,
     blockedReason: null, pendingRevisionId: null, remembers: true, interrupted: false, waiting: null, opening: null, turns: [], latestReply: 'Die Brücke steht.', truncated: false };
