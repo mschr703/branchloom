@@ -122,11 +122,12 @@ export async function checkTeamLaunchGit(cwd: string, expected: string, signal: 
   return { dirty };
 }
 
-/** Bound the complete launch check, including the second HEAD read, to one deadline. */
+/** Bound the complete launch check, including the second HEAD read, to one deadline. On a busy computer each question
+    can take more than a second. Without an answer most reviews no longer start by themselves and the next run hears nothing of this one. */
 export function captureRunGit(cwd: string, scope: RunGitPoint['scope']): RunGitPoint {
   const checkedAt = new Date().toISOString();
   const unknown = { scope, head: null, dirty: null, checkedAt };
-  const end = performance.now() + 3600;
+  const end = performance.now() + 10_000;
   const env = localGitEnvironment();
   function read(args: string[], maxBuffer = 512 * 1024) {
     const timeout = Math.floor(end - performance.now());

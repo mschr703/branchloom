@@ -86,7 +86,7 @@ export function assertMemoryCheckout(expected: Checkout, cwd: string, observedHe
   try {
     if (observedHead !== expected.head) throw new Error(CARD_MEMORY_STALE);
     const output = execFileSync('git', [...gitOptions, ...identify], { cwd, windowsHide: true,
-      encoding: 'utf8', env: gitEnvironment(), timeout: 1_200, maxBuffer: 32_768, stdio: ['ignore', 'pipe', 'ignore'] });
+      encoding: 'utf8', env: gitEnvironment(), timeout: 10_000, maxBuffer: 32_768, stdio: ['ignore', 'pipe', 'ignore'] });
     const actual = checkout(output, cwd);
     if (actual.head === expected.head && actual.common === expected.common &&
       actual.root === expected.root && actual.prefix === expected.prefix) return;
