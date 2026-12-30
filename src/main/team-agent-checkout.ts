@@ -108,13 +108,17 @@ export async function readTeamCheckoutHead(directory: string): Promise<string> {
     if ((await entry(join(root, '.git')))?.isSymbolicLink()) {
       throw new CheckoutError('Der Git-Ordner darf keine Verknüpfung sein.');
     }
-    const top = await git(root, ['rev-parse', '--show-toplevel'], 'Der Ordner ist keine lesbare Git-Arbeitskopie.');
-    if (!isAbsolute(top) || relative(root, await realDirectory(top))) {
+    // Read the root and commit together. With an unborn branch rev-parse fails,
+    // so recover just the root then to distinguish a subdirectory from a missing HEAD.
+    const unreadable = 'Der Ordner ist keine lesbare Git-Arbeitskopie.';
+    const [top, head, extra] = await git(root, ['rev-parse', '--show-toplevel', '--verify', 'HEAD^{commit}'], unreadable)
+      .then(info => info.split(/\r?\n/))
+      .catch(async () => [await git(root, ['rev-parse', '--show-toplevel'], unreadable)]);
+    if (!top || !isAbsolute(top) || relative(root, await realDirectory(top))) {
       throw new CheckoutError('Bitte wähle den Stammordner der Git-Arbeitskopie statt eines Unterordners.');
     }
     const missing = 'Die Git-Arbeitskopie hat noch keinen lesbaren Commit (HEAD).';
-    const head = await git(root, ['rev-parse', '--verify', 'HEAD^{commit}'], missing);
-    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head)) throw new CheckoutError(missing);
+    if (!head || extra !== undefined || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head)) throw new CheckoutError(missing);
     return head;
   } catch (error) {
     if (error instanceof CheckoutError) throw error;

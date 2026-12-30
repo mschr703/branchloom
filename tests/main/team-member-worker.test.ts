@@ -1163,6 +1163,23 @@ it('names the missing commit before claim when the checkout does not know the fi
   expect(existsSync(f.input.worktreeBase)).toBe(false);
 });
 
+it('rejects a fixed base found only in the parent process object directory before claim', async () => {
+  const f = fixture(), other = fixture().input.checkoutPath;
+  repoGit(other, 'commit', '--allow-empty', '-qm', 'Only in the other repository');
+  const baseCommit = repoGit(other, 'rev-parse', 'HEAD');
+  const remote = { ...f.remote, async reserveMemberRun() {
+    f.calls.push('reserve'); return { run: { ...f.run, baseCommit, baseBranch: 'release/2' }, repeated: false };
+  } };
+  vi.stubEnv('GIT_ALTERNATE_OBJECT_DIRECTORIES', join(other, '.git', 'objects'));
+  try {
+    // An ordinary Git process inherits this extra source and would falsely accept the commit.
+    expect(repoGit(f.input.checkoutPath, 'rev-parse', '--verify', `${baseCommit}^{commit}`)).toBe(baseCommit);
+    await expect(runTeamMemberWorker({ ...f.input, remote })).rejects.toThrow('does not contain the fixed base');
+    expect(f.calls).toEqual(['reserve', 'cancel']);
+    expect(existsSync(f.input.worktreeBase)).toBe(false);
+  } finally { vi.unstubAllEnvs(); }
+});
+
 it('never launches a second process when the claim is already consumed', async () => {
   const f = fixture();
   const remote = { ...f.remote, async claimMemberRun() {
@@ -1329,6 +1346,23 @@ it('tells about a run that was cut off what is in its folder, and only what the 
   expect(interruptedWork(f.input.checkoutPath, base, { sharePaths: true, handoff: true })).toEqual({ changedPaths: ['half.txt'], handoff: { notes: null, git: { head: base, committed: false, dirty: true } } });
   expect(interruptedWork(f.input.checkoutPath, base, { sharePaths: false, handoff: false })).toEqual({ changedPaths: [] });
   expect(interruptedWork(null, base, { sharePaths: true, handoff: true })).toEqual({ changedPaths: [] });
+});
+
+it('reads the interrupted checkout HEAD and index despite inherited Git paths', () => {
+  const f = fixture(), selected = f.input.checkoutPath, other = fixture().input.checkoutPath;
+  const tracked = join(selected, 'tracked.txt');
+  writeFileSync(tracked, 'first');
+  commitFiles(selected, 'Only in the selected checkout');
+  const head = repoGit(selected, 'rev-parse', 'HEAD');
+  const report = () => interruptedWork(selected, f.run.baseCommit, { sharePaths: false, handoff: true }).handoff?.git;
+  vi.stubEnv('GIT_DIR', join(other, '.git'));
+  vi.stubEnv('GIT_WORK_TREE', other);
+  vi.stubEnv('GIT_INDEX_FILE', join(other, '.git', 'index'));
+  try {
+    expect(report()).toEqual({ head, committed: true, dirty: false });
+    writeFileSync(tracked, 'edited');
+    expect(report()).toEqual({ head, committed: true, dirty: true });
+  } finally { vi.unstubAllEnvs(); }
 });
 
 it('keeps a pending report when the coordinator returns the same state with different evidence', async () => {

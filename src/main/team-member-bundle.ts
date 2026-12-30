@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { TeamMemberRunSummary } from './team-workspace';
 import { localMemberWorktreePath } from './team-member-device';
 import { previewTeamMemberResult } from './team-member-result-preview';
-import { containsKnownCredential, scanTeamMemberCommittedContent } from './team-member-content-scan';
+import { containsKnownCredential, memberGitEnvironment, scanTeamMemberCommittedContent } from './team-member-content-scan';
 import { contentRefusal } from './team-member-content-refusal';
 
 const HASH = /^[0-9a-f]{40,64}$/i;
@@ -39,8 +39,7 @@ export interface PreparedMemberBundle {
 function git(cwd: string, args: string[], maxBuffer = MAX_METADATA_BYTES): string {
   const result = spawnSync('git', ['-c', 'core.fsmonitor=false', ...args], {
     cwd, encoding: 'utf8', timeout: 60_000, maxBuffer, windowsHide: true,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0',
-      GIT_NO_REPLACE_OBJECTS: '1' },
+    env: memberGitEnvironment(),
   });
   if (result.error || result.status !== 0 || typeof result.stdout !== 'string') {
     throw new Error('Could not prepare the local member result.');

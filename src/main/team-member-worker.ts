@@ -56,6 +56,8 @@ import { handoffFields } from '../shared/run-handoff';
 import type { TeamRunNotes } from '../shared/team-earlier-run';
 import { fixedTask } from '../shared/team-card-task';
 import { collectTeamMemberChangedPaths } from './team-member-changes';
+import { memberGitEnvironment } from './team-member-content-scan';
+import { gitPathOptions, requireCompleteGitPaths } from './git-long-paths';
 import { collectManagerProof } from './team-manager-check';
 import type { TeamManagerCheck, TeamManagerProof } from '../shared/team-manager-coordination';
 import { TeamRemoteAccessDeniedError } from './team-remote-client';
@@ -202,14 +204,14 @@ export interface TeamMemberWorkerResult {
 }
 
 function git(cwd: string, args: string[]): string {
-  const options = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
-  const result = spawnSync('git', [...options, ...args], { cwd, encoding: 'utf8', timeout: 30_000,
-    maxBuffer: 256 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', timeout: 30_000,
+    maxBuffer: 256 * 1024, windowsHide: true, env: memberGitEnvironment() });
   if (result.error || result.status !== 0) {
     if (process.platform === 'win32' && /filename too long|git_dir too big/i.test(result.stderr ?? ''))
       throw new Error('Der Git-Pfad ist für Windows zu lang. Wähle einen kürzeren Projektpfad.');
     throw new Error('Local Git command failed. Inspect the selected checkout.');
   }
+  requireCompleteGitPaths(args, result.stderr);
   return result.stdout.trim();
 }
 
