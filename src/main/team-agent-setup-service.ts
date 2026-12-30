@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { ManageOwnerCopy, TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentSetup, TeamCorrectionSource } from '../shared/team-agent-setup';
+import { teamGitVersionMissing, type ManageOwnerCopy, type TeamAgentBase, type TeamAgentScope,
+  type PublishTeamAgentBase, type TeamAgentSetup, type TeamCorrectionSource } from '../shared/team-agent-setup';
 import type Database from 'better-sqlite3';
 import { validBaseCommit, type TeamBaseBranches, type TeamBaseSetting } from '../shared/team-card-base';
 import { branches, commitOf, movedBranch, repositoryOf } from './git-defaults';
@@ -39,7 +40,6 @@ const notFetched: Record<GitFetchProblem, string> = {
   offline: 'Das Repository ist gerade nicht erreichbar. Prüfe deine Internetverbindung.',
   failed: 'Der neue Stand ließ sich nicht holen. Hole ihn selbst in deinen Ordner, zum Beispiel mit „Fetch origin“ in GitHub Desktop.',
 };
-const notUploaded = 'Der neue Stand ist noch nicht hochgeladen. Bitte den Owner, ihn hochzuladen, zum Beispiel zu GitHub.';
 
 // Two different deliveries can point at exactly the same Git commit. Older
 // coordinators supply no source, so the final approval check remains mandatory.
@@ -222,7 +222,7 @@ export class TeamAgentSetupService {
       }
       const problem = await fetchCheckout(path, automatic);
       if (problem) throw new Error(notFetched[problem]);
-      if (!await hasLocalReviewCommit(path, base.commit)) throw new Error(notUploaded);
+      if (!await hasLocalReviewCommit(path, base.commit)) throw new Error(teamGitVersionMissing);
     }
     // A changed project, session or folder must never inherit the old ready state.
     const current = await this.remote.teamAgentBase(scope, actor.memberId);

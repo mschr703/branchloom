@@ -1,7 +1,33 @@
 import { phraseBook } from '../phrase-book';
 
 const copy = phraseBook({
+  'Einmal über Git holen': ['Fetch once via Git', 'Récupérer une fois via Git', '通过 Git 获取一次', 'Получить через Git один раз'],
+  '„{0}“ lädt dein freigegebenes Paket. Die Dateien in deinem Ordner bleiben unverändert.': [
+    '“{0}” downloads the package shared with you. The files in your folder stay unchanged.',
+    '« {0} » télécharge le paquet partagé avec vous. Les fichiers de votre dossier restent inchangés.',
+    '“{0}”会下载与你共享的团队包。文件夹中的文件不会被修改。',
+    '«{0}» скачает пакет, к которому вам открыли доступ. Файлы в вашей папке не изменятся.',
+  ],
+  'Git hat die Korrektur nicht geliefert. Versuche das freigegebene Paket über „{0}“.': [
+    'Git did not return the correction. Try the shared package with “{0}”.',
+    'Git n’a pas fourni la correction. Essayez le paquet partagé avec « {0} ».',
+    '未能从 Git 获取此次修正。请点击“{0}”尝试获取共享包。',
+    'Исправления не получены через Git. Нажмите «{0}», чтобы попробовать скачать доступный вам пакет.',
+  ],
+  'Im Quellordner geöffnet': ['Open in the source folder', 'Version ouverte dans le dossier source', '源文件夹中打开的版本', 'В исходной папке открыта версия'],
+  'Wähle einen Git-Ordner, der den vorherigen Teamstand enthält. Ein anderer Stand darf geöffnet bleiben. Der Ordner bleibt unverändert.': [
+    'Choose a Git folder that contains the previous team version. You can leave a different version open. The folder stays unchanged.',
+    'Choisissez un dossier Git contenant la version précédente de l’équipe. Une autre version peut rester ouverte. Le dossier restera intact.',
+    '请选择包含上一团队版本的 Git 文件夹。可以保留当前打开的其他版本。文件夹不会被修改。',
+    'Выберите папку Git с предыдущей версией команды. В ней можно оставить открытой другую версию. Папка не изменится.',
+  ],
   'Kopie teilen …': ['Share copy…', 'Partager une copie…', '共享副本…', 'Поделиться копией…'],
+  '„Neuen Stand holen“ stellt die Korrektur für künftige Agentenläufe bereit. Die Dateien in deinem Ordner bleiben unverändert.': [
+    '“Get new version” makes the correction available for future agent runs. The files in your folder stay unchanged.',
+    '« Récupérer la nouvelle version » rend la correction disponible pour les prochains agents. Les fichiers de votre dossier restent inchangés.',
+    '“获取新版本”可让智能体在以后的运行中使用修正版本。文件夹中的文件保持不变。',
+    '«Получить новую версию» сделает исправление доступным для последующих запусков агентов. Файлы в вашей папке останутся без изменений.',
+  ],
   'Freigaben prüfen …': ['Review access…', 'Vérifier les accès…', '查看授权…', 'Проверить доступ…'],
   'Du kannst Freigaben widerrufen. Für neue Freigaben öffne zuerst diese Fassung auf deinem Gerät.': [
     'You can revoke access. To grant new access, first open this version on your device.',
@@ -69,6 +95,24 @@ const copy = phraseBook({
   'Freigeben …': ['Share…', 'Partager…', '共享…', 'Открыть доступ…'],
   'Zugriff widerrufen': ['Revoke access', 'Révoquer l’accès', '撤销访问权限', 'Отозвать доступ'],
   'Diese Fassung freigeben': ['Share this version', 'Partager cette version', '共享此版本', 'Поделиться этой версией'],
+  'Teamstand {0} ist in diesem Ordner gerade nicht verfügbar.': [
+    'Team version {0} is currently unavailable in this folder.',
+    'La version d’équipe {0} n’est pas disponible dans ce dossier pour le moment.',
+    '当前文件夹中暂时找不到团队版本 {0}。',
+    'Версия команды {0} сейчас недоступна в этой папке.',
+  ],
+  'Unter „Team → Mitglieder“ kannst du mit „{0}“ den Ordner für Teamstand {1} auswählen.': [
+    'In Team → Members, use “{0}” to select the folder for team version {1}.',
+    'Dans Équipe → Membres, utilisez « {0} » pour choisir le dossier de la version d’équipe {1}.',
+    '在“团队 → 成员”中，使用“{0}”选择团队版本 {1} 所在的文件夹。',
+    'В разделе «Команда → Участники» нажмите «{0}» и выберите папку с версией команды {1}.',
+  ],
+  'Eine getrennte Kopie von Teamstand {0} reicht. Mit „{1}“ nutzt du sie nur als Quelle. Du musst sie in Branchloom nicht aktivieren.': [
+    'A separate copy of team version {0} is enough. “{1}” uses it only as a source. You don’t need to activate it in Branchloom.',
+    'Une copie séparée de la version d’équipe {0} suffit. « {1} » l’utilise uniquement comme source. Vous n’avez pas à l’activer dans Branchloom.',
+    '只需单独保存的团队版本 {0} 副本。点击“{1}”仅将其用作来源，无需在 Branchloom 中启用。',
+    'Достаточно отдельной копии версии команды {0}. Действие «{1}» использует её только как источник. Активировать копию в Branchloom не нужно.',
+  ],
   'Prüfe die freigegebene Kopie unter „Team → Mitglieder“.': [
     'Review the shared copy under Team → Members.', 'Vérifiez la copie partagée sous Équipe → Membres.',
     '在“团队 → 成员”中检查共享副本。', 'Проверьте доступную копию в разделе «Команда → Участники».',

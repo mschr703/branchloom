@@ -159,10 +159,17 @@ const stays = {
 } as const satisfies Record<NonNullable<TeamStateFollow['stays']>, string>;
 
 /** The other side: a colleague gets what the owner shared. Everybody decides that for their own device. */
-export function TeamStateSwitch({ follow, disabled, onChange }: { follow: TeamStateFollow; disabled: boolean; onChange: (on: boolean) => void }) {
+export function TeamStateSwitch({ follow, disabled, onChange, showGit = true, corrected, onPackets }: {
+  follow: TeamStateFollow; disabled: boolean; onChange: (on: boolean) => void;
+  showGit?: boolean; corrected?: boolean; onPackets?: (on: boolean) => void;
+}) {
   const t = useGitUploadText(), language = useUiLanguage();
   return <div className="git-upload-setting">
-    <SettingSwitch name="teamStateFollow" label={t('Neuen Stand automatisch holen')} hint={t('Dein Ordner geht nur mit, wenn darin nichts verloren gehen kann.')} checked={follow.on} disabled={disabled} onChange={onChange} />
+    {showGit && <SettingSwitch name="teamStateFollow" label={t('Neuen Stand automatisch holen')}
+      hint={corrected ? t('Nur über Git. Bei Korrekturen bleiben die Dateien in deinem Ordner unverändert.') : t('Dein Ordner geht nur mit, wenn darin nichts verloren gehen kann.')}
+      checked={follow.on} disabled={disabled} onChange={onChange} />}
+    {onPackets && <SettingSwitch name="teamPacketFollow" label={t('Freigegebene Team-Pakete in diesem Ordner automatisch holen')}
+      hint={t('Nur Pakete, die der Owner für dich freigibt. Ein Widerruf entfernt bereits geladene Kopien nicht.')} checked={follow.packets === true} disabled={disabled} onChange={onPackets} />}
     {(follow.problem || follow.stays) && <p className="git-upload-state" role="status">{follow.problem ? shownFailure(language, follow.problem) : t(stays[follow.stays!])}</p>}
   </div>;
 }

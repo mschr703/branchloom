@@ -1,3 +1,5 @@
+export const teamGitVersionMissing = 'Der neue Stand ist noch nicht hochgeladen. Bitte den Owner, ihn hochzuladen, zum Beispiel zu GitHub.';
+
 export interface TeamAgentScope {
   expectedMemberId?: string;
   workspaceId: string;

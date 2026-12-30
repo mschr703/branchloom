@@ -1155,6 +1155,7 @@ function installIpc(): void {
     requireIdle: (scope, memberId) => agentSetup.requireIdle(scope, memberId),
   });
   const stateFetch = new TeamStateFetch(db, agentSetup);
+  teamMemberDevice.onCheckoutChange = scope => stateFetch.checkoutChanged(scope);
   stateFetch.start();
   app.once('before-quit', () => stateFetch.stop());
   const teamTerminal = new TeamTerminalService(agentSetup, teamRemoteClient, teamMemberDevice, event => {

@@ -27,9 +27,9 @@ The comparison names the size of every file without lines, before and after. The
 
 Both sides need a version of the app that knows this. An older app of the owner refuses to open a result with such files, and the result stays on the server until the app is updated.
 
-The team service advertises its capabilities before the app enables sending. `memberCorrections` supports individual corrections on the agreed version. Sharing by name also requires `ownerCorrectionPickup` and compatible apps. An older service may offer only the original `memberResults` flow, or local review with sending disabled. A receipt for an earlier submission stays on the server.
+A team can have both regular Git projects and projects with jointly approved work. A regular project keeps the existing branch, upload and undo controls. After a joint publication, check the selected project's `memberCorrections` flag before sending a follow-up. Sharing with a specific person also requires `ownerCorrectionPickup` and compatible apps. Earlier services may offer only `memberResults`, or local review with sending disabled.
 
-For a hosted coordinator, pass `'corrections'` as the result pickup option of `TeamCoordinatorHttp` and forward the matching authenticated endpoints. The default keeps pickup off. Once the service stores protected correction records, it refuses to open the same database in the older pickup mode.
+For a hosted coordinator with mixed projects, pass `'project'` as the result pickup option of `TeamCoordinatorHttp` and forward the matching authenticated endpoints. The service advertises `projectCorrections` and chooses the route for the current revision of each project. Reserve `'corrections'` for a service that deliberately uses that route everywhere. Pickup is off by default. Once protected correction records exist, the coordinator refuses to open the database in the older pickup mode.
 
 ## Coordinator and host path
 
@@ -84,7 +84,9 @@ Losing permission to start agents or read code ends the grant. Copies already do
 
 Open **Team → Mitglieder → Gemeinsamer Projektstand**. A named recipient can also follow **Team öffnen** from the card. Wait for active runs and terminals to finish before changing folders.
 
-- If this device already has the approved commit or a prepared copy, choose **Getrennte Kopie wählen …** where offered. Check the version and confirm with **Arbeitskopie verwenden**.
+- **Neuen Stand holen** makes an approved commit available for future runs. If the owner shared a package with you, Branchloom checks the grant, the previous commit and the selected repository. The files you are editing, your branch and the staging area stay as they were. A previous version in the same Git repository works even if you are editing an earlier commit.
+- **Neuen Stand automatisch holen** uses your Git remote. **Freigegebene Team-Pakete in diesem Ordner automatisch holen** is a separate choice for one person, project and folder on this device. Both options require the app to be running. A new approved package still needs a personal grant. Turning this off stops future pickup. Copies already received stay on the device.
+- To work directly in the new version, choose **Getrennte Kopie wählen …** where offered. Check the version and confirm with **Arbeitskopie verwenden**.
 - To restore your copy as owner or review a package shared with you by name, choose **Korrektur prüfen** when the current folder is on the exact previous version. Otherwise choose **Bisherige Kopie wählen** and match **Quelle** against the version number and the first 12 characters of the commit. Restoring version 4 requires a folder on version 3. Versions 1 and 2 cannot supply the missing steps.
 - Check the source, target and file names in the preview. Press **Esc** to cancel, or choose **Arbeitskopie verwenden** to switch this device to a separate copy. The previous folder keeps its staged, unstaged and untracked files. This starts no agent.
 - If the grant disappears, ask the owner to check your access to this version.

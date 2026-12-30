@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { TeamAgentScope, TeamAgentSetup, TeamStateFollow } from '../shared/team-agent-setup';
 import { reviewBaseMessages } from '../shared/team-review-base';
 import { heldMemberRuns, heldReviews, heldStarts } from './device-runs';
@@ -94,7 +94,7 @@ function offered(setup: TeamAgentSetup) {
 // A manual pickup can carry a grant. Never pass it through to an automatic Git request.
 const identity = ({ workspaceId, projectId, expectedMemberId }: TeamAgentScope) => ({ workspaceId, projectId, expectedMemberId });
 interface Saved {
-  on: boolean; packetConsent?: string | null;
+  on: boolean; packetConsent?: string | null; packetSelection?: string;
   attempt: string | null; problem: string | null; wait: number; nextAt: string | null;
 }
 const idle = { attempt: null, problem: null, wait: 0, nextAt: null };
@@ -123,6 +123,15 @@ export class TeamStateFetch {
   }
   private save(key: string, change: Partial<Saved>): void { if (this.store.db.open) writeSetting(this.store, key, { ...this.read(key), ...change }); }
 
+  /** A switch away and back can happen between polls. Invalidate a pending opt-in
+   * in SQLite too, so a failed outer transaction leaves the original choice intact. */
+  checkoutChanged(scope: Required<TeamAgentScope>): void {
+    const key = this.key(scope);
+    if (!key || !this.store.db.inTransaction) throw Error(reviewBaseMessages.changed);
+    if (this.read(key).packetConsent || this.changing.get(key)?.target)
+      this.save(key, { packetConsent: null, packetSelection: randomUUID(), ...idle });
+  }
+
   /** What the window learns about it, for a folder that has something to get. */
   private shown(key: string, setup: TeamAgentSetup): TeamAgentSetup {
     if (separate(setup) || setup.kind !== 'commit' || !this.store.db.open) return setup;
@@ -146,6 +155,7 @@ export class TeamStateFetch {
     this.changing.set(key, token);
     let setup: TeamAgentSetup;
     try {
+      const selection = packets === true && this.store.db.open ? this.read(key).packetSelection : undefined;
       // Stopping a local download must survive an offline server or lost project access.
       // The following read refreshes the UI only. It must not be a condition for revocation.
       if (packets === false && packetTarget === undefined && typeof on === 'boolean' &&
@@ -155,7 +165,8 @@ export class TeamStateFetch {
       if (this.changing.get(key) !== token || token.cancelled || this.stopped || !this.store.db.open ||
           typeof on !== 'boolean' || (packets !== undefined && typeof packets !== 'boolean') ||
           (packets !== true && packetTarget !== undefined) ||
-          (packets === true && (!validTarget(packetTarget) || packetTarget !== offered(setup)?.packetTarget)))
+          (packets === true && (selection !== this.read(key).packetSelection ||
+            !validTarget(packetTarget) || packetTarget !== offered(setup)?.packetTarget)))
         throw Error(reviewBaseMessages.changed);
       // A packet toggle never changes a Git setting from another window, or vice versa.
       this.save(key, packets === undefined ? { on, ...idle } : { packetConsent: packets ? packetTarget : null, ...idle });

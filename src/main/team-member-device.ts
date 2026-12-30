@@ -2,11 +2,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type Database from 'better-sqlite3';
+import type { TeamAgentScope } from '../shared/team-agent-setup';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /** Member checkout paths and the worker identity remain in this device's local database. */
 export class TeamMemberDevice {
+  /** Synchronous, in the same local transaction as the change of folder. */
+  onCheckoutChange?: (scope: Required<TeamAgentScope>) => void;
+
   constructor(private readonly db: Database.Database) {
     // Older team_member_checkouts rows contain no member identity. Leave those
     // rows and folders intact, but never guess who selected one of them.
@@ -40,9 +44,14 @@ export class TeamMemberDevice {
     this.checkIds(workspaceId, projectId, memberId);
     if (typeof path !== 'string' || !isAbsolute(path) || path.includes('\0')) throw new Error('Choose an absolute local checkout path.');
     const normalized = resolve(path);
-    this.db.prepare(`INSERT INTO team_member_checkouts_by_member (workspace_id, project_id, member_id, checkout_path)
-      VALUES (?, ?, ?, ?) ON CONFLICT(workspace_id, project_id, member_id) DO UPDATE SET checkout_path = excluded.checkout_path`)
-      .run(workspaceId, projectId, memberId, normalized);
+    this.db.transaction(() => {
+      const previous = this.checkout(workspaceId, projectId, memberId);
+      this.db.prepare(`INSERT INTO team_member_checkouts_by_member (workspace_id, project_id, member_id, checkout_path)
+        VALUES (?, ?, ?, ?) ON CONFLICT(workspace_id, project_id, member_id) DO UPDATE SET checkout_path = excluded.checkout_path`)
+        .run(workspaceId, projectId, memberId, normalized);
+      if (previous && previous !== normalized)
+        this.onCheckoutChange?.({ workspaceId, projectId, expectedMemberId: memberId });
+    }).immediate();
     return normalized;
   }
 

@@ -172,6 +172,13 @@ const labels = {
     'zh-CN': '无法检查修正。请重新检查团队版本和之前的副本。',
     ru: 'Не удалось проверить исправление. Снова проверьте версию команды и прежнюю копию.',
   },
+  correctionForRuns: {
+    de: 'Teamstand {revision} ist für neue Agentenläufe verfügbar. In „{folder}“ bleiben deine bisherigen Dateien und Änderungen erhalten. Zum Wechsel wähle „{action}“.',
+    en: 'New agent runs can use team version {revision}. Your existing files and changes stay in “{folder}”. To switch, select “{action}”.',
+    fr: 'Les agents peuvent utiliser la version {revision} de l’équipe pour leurs prochaines tâches. Vos fichiers et modifications restent dans « {folder} ». Pour changer de version, sélectionnez « {action} ».',
+    'zh-CN': '新的智能体任务可使用团队版本 {revision}。“{folder}”中的原有文件和改动都会保留。要切换版本，请选择“{action}”。',
+    ru: 'Для новых запусков агентов доступна версия команды {revision}. Ваши файлы и изменения остаются в папке «{folder}». Чтобы перейти на новую версию, нажмите «{action}».',
+  },
   correctionAvailable: {
     de: 'Die Korrektur ist für eine getrennte Kopie bereit. Dein bisheriger Ordner bleibt unverändert.',
     en: 'The correction is ready to use in a separate copy. Your current folder will stay unchanged.',

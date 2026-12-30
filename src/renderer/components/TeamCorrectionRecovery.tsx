@@ -53,6 +53,7 @@ type Props = {
   children: ReactNode;
   ownerControls: ReactNode;
   preparedPanel: ReactNode;
+  missingFromFolder?: boolean;
 };
 
 // Only the original folder name and relative file names belong in the review.
@@ -61,6 +62,8 @@ const nameOnly = (value: string) => typeof value === 'string' && value.trim() !=
 
 function validPreview(view: Preview, target: Props['target']) {
   return view.revision === target.revision && view.baseCommit === target.baseCommit && view.commit === target.commit
+    && (view.sourceHead === undefined || (!!target.grantId && target.pickPrevious && validBaseCommit(view.sourceHead)
+      && view.sourceHead !== view.baseCommit && view.sourceHead !== view.commit))
     && typeof view.choiceId === 'string' && !!view.choiceId.trim() && nameOnly(view.sourceName)
     && Number.isSafeInteger(view.fileCount) && view.fileCount > 0 && Array.isArray(view.files)
     && view.files.length === Math.min(8, view.fileCount) && new Set(view.files).size === view.files.length
@@ -69,7 +72,7 @@ function validPreview(view: Preview, target: Props['target']) {
 
 /** The owner or a named recipient can rebuild a separate local copy from an earlier version. Only a
  * second click can select it. No path or local choice is sent to the team. */
-export function TeamCorrectionRecovery({ scope, target, onSelected, onReload, onChooseFolder, children, ownerControls, preparedPanel }: Props) {
+export function TeamCorrectionRecovery({ scope, target, onSelected, onReload, onChooseFolder, children, ownerControls, preparedPanel, missingFromFolder }: Props) {
   const language = useUiLanguage(), t = teamPeopleText[language], resultText = useTeamResultText();
   const copy = useTeamCopyText();
   const [preview, show] = useState<Preview>();
@@ -77,7 +80,7 @@ export function TeamCorrectionRecovery({ scope, target, onSelected, onReload, on
   const [busy, setBusy] = useState(false);
   const [canUse, setCanUse] = useState(false);
   const pending = useRef(false), mounted = useRef(false);
-  const { bar, requestFocus } = useResultFocus(true, busy || (!!preview && !canUse));
+  const { bar, requestFocus } = useResultFocus(true, busy || (!!preview && !canUse), missingFromFolder);
   useLayoutEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -145,24 +148,29 @@ export function TeamCorrectionRecovery({ scope, target, onSelected, onReload, on
     }}>
     <div className="team-agent-summary">
       <h3>{t.sharedVersion}</h3>
-      {start && target.grantId && <p>{copy('Der Owner hat Teamstand {0} für dich freigegeben. Zur Prüfung lädt Branchloom die Änderungen in eine getrennte Kopie.', target.revision)}</p>}
+      {start && missingFromFolder && <p role="alert">{copy('Teamstand {0} ist in diesem Ordner gerade nicht verfügbar.', target.revision - 1)}</p>}
+      {start && !missingFromFolder && target.grantId && <p>{copy('Der Owner hat Teamstand {0} für dich freigegeben. Zur Prüfung lädt Branchloom die Änderungen in eine getrennte Kopie.', target.revision)}</p>}
       {busy ? <p role="status">{t.checkingVersion}</p> : error ? <p className="inline-error" role="alert">{error.text}</p>
         : preview ? <>
           <p role="status"><strong>{t.recoveryVersion} {preview.revision}</strong> · {t.recoverySource} <bdi>{preview.sourceName}</bdi></p>
+          {preview.sourceHead && <div className="team-agent-commit">{copy('Im Quellordner geöffnet')}{' '}
+            <code title={preview.sourceHead}>{preview.sourceHead.slice(0, 12)}</code></div>}
           <div className="team-agent-commit">{t.recoveryBase} <code title={preview.baseCommit}>{preview.baseCommit.slice(0, 12)}</code>
             → <code title={preview.commit}>{preview.commit.slice(0, 12)}</code></div>
           <details open><summary>{t.recoveryFiles} · {preview.files.length}/{preview.fileCount}</summary>
             <ul>{preview.files.map(file => <li key={file}><bdi>{file}</bdi></li>)}</ul>
           </details>
           <p>{t.recoveryHint}</p>
-        </> : target.pickPrevious ? <p>{t.previousHint}</p> : <>
+        </> : target.pickPrevious ? <p>{target.grantId
+          ? copy('Wähle einen Git-Ordner, der den vorherigen Teamstand enthält. Ein anderer Stand darf geöffnet bleiben. Der Ordner bleibt unverändert.')
+          : t.previousHint}</p> : <>
           {!target.grantId && <p>{t.inspectHint}</p>}
           <div className="team-agent-commit">{t.teamCommit}<ChangelogRevision hash={target.commit} /></div>
         </>}
       {target.pickPrevious && (start || error?.missingSource) && <>
         <div className="team-agent-commit">{t.recoverySource} · {t.recoveryVersion} {target.revision - 1}{' '}
           <code title={target.baseCommit}>{target.baseCommit.slice(0, 12)}</code></div>
-        <p>{t.previousExact}</p>
+        <p>{target.grantId ? copy('Eine getrennte Kopie von Teamstand {0} reicht. Mit „{1}“ nutzt du sie nur als Quelle. Du musst sie in Branchloom nicht aktivieren.', target.revision - 1, t.choosePrevious) : t.previousExact}</p>
         <div className="team-agent-commit">{t.recoveryTarget} · {t.recoveryVersion} {target.revision}<ChangelogRevision hash={target.commit} /></div>
         <p>{t.currentCopyInstead}</p>
       </>}

@@ -8,6 +8,7 @@ import { holdMemberRun, holdStart } from '../../src/main/device-runs';
 import { commitOf, repositoryOf } from '../../src/main/git-defaults';
 import { fetchCheckout } from '../../src/main/git-fetch';
 import { StudioStore } from '../../src/main/store';
+import { TeamMemberDevice } from '../../src/main/team-member-device';
 import { agentWorksIn, goForward, TeamStateFetch } from '../../src/main/team-state-fetch';
 import type { TeamAgentSetupService } from '../../src/main/team-agent-setup-service';
 import type { TeamAgentSetup } from '../../src/shared/team-agent-setup';
@@ -290,9 +291,76 @@ describe('personal correction downloads', () => {
       checkoutPath: root, corrected: true, ready: false, canManage: false, packetTarget, incomingCorrection: source };
     const ready = { ...setup, ready: true, incomingCorrection: undefined };
     const service = { read: vi.fn(async () => setup), fetchShared: vi.fn<TeamAgentSetupService['fetchShared']>(async () => ready) };
-    const open = () => new TeamStateFetch(store, service);
-    return { scope, setup, ready, packetTarget, source, service, open, fetches: open() };
+    const device = new TeamMemberDevice(store.db);
+    const bind = (path: string, member = scope.expectedMemberId) => device.setCheckout(scope.workspaceId, scope.projectId, member, path);
+    bind(root);
+    const open = () => {
+      const fetches = new TeamStateFetch(store, service);
+      device.onCheckoutChange = selected => fetches.checkoutChanged(selected);
+      return fetches;
+    };
+    return { scope, setup, ready, packetTarget, source, service, open, fetches: open(), bind, root, device, store };
   }
+
+  it('ends only packet consent on a round trip between polls, including after reopening', async () => {
+    const { fetches, scope, setup, ready, service, packetTarget, open, bind, root } = personal();
+    await fetches.set(scope, true);
+    await fetches.set(scope, false, true, packetTarget);
+    const other = join(root, 'other'), member = randomUUID();
+    bind(root + '/same/..');
+    bind(root, member);
+    bind(other, member);
+    expect((await fetches.after(scope, ready)).follow).toEqual({ on: true, packets: true, packetTarget });
+    bind(other);
+    bind(root);
+    fetches.stop();
+    const restarted = open();
+    await restarted.tick();
+    expect((await restarted.after(scope, setup)).follow).toEqual({ on: true, packets: false, packetTarget });
+    expect(service.fetchShared).toHaveBeenCalledOnce();
+    service.read.mockResolvedValue({ ...setup, canFetch: true });
+    await restarted.tick();
+    expect(service.fetchShared).toHaveBeenLastCalledWith(scope, true);
+    restarted.stop();
+  });
+
+  it('rolls back both the folder and consent if either part of the change fails', async () => {
+    const { fetches, scope, ready, packetTarget, bind, root, store, device } = personal();
+    await fetches.set(scope, false, true, packetTarget);
+    const change = () => bind(join(root, 'other'));
+    expect(store.db.transaction(() => { change(); throw Error('cancel'); })).toThrow('cancel');
+    expect((await fetches.after(scope, ready)).follow?.packets).toBe(true);
+    store.db.exec(`CREATE TEMP TRIGGER fail_choice BEFORE UPDATE ON settings
+      WHEN NEW.key GLOB 'team_state_fetch:*' BEGIN SELECT RAISE(ABORT, 'no save'); END;`);
+    expect(change).toThrow('no save');
+    expect(device.checkout(scope.workspaceId, scope.projectId, scope.expectedMemberId)).toBe(root);
+    expect((await fetches.after(scope, ready)).follow?.packets).toBe(true);
+  });
+
+  it('cannot revive a pending opt-in by returning to the same folder before the response', async () => {
+    const { fetches, scope, setup, packetTarget, bind, root, service } = personal();
+    let reply!: (result: TeamAgentSetup) => void;
+    service.read.mockReturnValueOnce(new Promise<TeamAgentSetup>(resolve => { reply = resolve; }));
+    const first = fetches.set(scope, false, true, packetTarget);
+    bind(join(root, 'other'));
+    bind(root);
+    reply(setup);
+    await expect(first).rejects.toThrow(reviewBaseMessages.changed);
+    await fetches.tick();
+    expect(service.fetchShared).not.toHaveBeenCalled();
+  });
+
+  it('invalidates an in-flight packet on a folder round trip but not on an aborted change', async () => {
+    const { request, first, finish, ready, bind, root, store } = await pendingPacket();
+    const other = join(root, 'other');
+    expect(store.db.transaction(() => { bind(other); throw Error('cancel'); })).toThrow('cancel');
+    expect(request.current()).toBe(true);
+    bind(other);
+    bind(root);
+    expect(request.current()).toBe(false);
+    finish(ready);
+    await expect(first).rejects.toThrow(reviewBaseMessages.changed);
+  });
 
   it('keeps prior Git consent separate and strips manual pickup fields before automatic requests', async () => {
     const { fetches, scope, setup, service, packetTarget, source } = personal();
