@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,13 +16,21 @@ export function studioStandIn(studios: StandInPlace[] = [{ id: 'studio-1', name:
   const root = mkdtempSync(join(tmpdir(), 'branchloom-studio-stand-in-'));
   // The stand-in lives in this folder. Under Windows it stays in use until the program has ended, and that needs the event loop.
   onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
-  const file = join(root, 'state.json'), script = join(root, 'studio.cjs');
-  const read = () => JSON.parse(readFileSync(file, 'utf8')) as State;
-  const change = (next: Partial<State>) => writeFileSync(file, JSON.stringify({ ...read(), ...next }));
+  const file = join(root, 'state.json'), turn = join(root, 'turn'), script = join(root, 'studio.cjs');
+  // The test and the stand-in both rewrite this file. Without taking turns, one reads it half written or undoes what the other just wrote.
+  // The turn belongs to whoever could make the folder. It ends after a while, in case its owner is gone.
+  const alone = <T>(work: () => T): T => {
+    for (let tries = 0; tries < 20_000; tries++) { try { mkdirSync(turn); break; } catch { /* the other one is at it */ } }
+    try { return work(); } finally { rmSync(turn, { recursive: true, force: true, maxRetries: 10 }); }
+  };
+  const load = () => JSON.parse(readFileSync(file, 'utf8')) as State, read = () => alone(load);
+  const change = (next: Partial<State>) => alone(() => writeFileSync(file, JSON.stringify({ ...load(), ...next })));
   writeFileSync(file, JSON.stringify({ studios, calls: [], starts: 0 } satisfies State));
-  writeFileSync(script, `const fs = require('node:fs'), file = ${JSON.stringify(file)};
+  writeFileSync(script, `const fs = require('node:fs'), file = ${JSON.stringify(file)}, turn = ${JSON.stringify(turn)};
 const read = () => JSON.parse(fs.readFileSync(file, 'utf8')), write = state => fs.writeFileSync(file, JSON.stringify(state));
-{ const state = read(); state.starts++; write(state); }
+const alone = work => { for (let tries = 0; tries < 20000; tries++) { try { fs.mkdirSync(turn); break; } catch {} }
+  try { return work(); } finally { fs.rmSync(turn, { recursive: true, force: true, maxRetries: 10 }); } };
+alone(() => { const state = read(); state.starts++; write(state); });
 const tool = (name, properties = {}, required = []) => ({ name, description: name + ' of the stand-in', inputSchema: { type: 'object',
   properties: { ...properties, ...(name !== 'list_roblox_studios' && { studio_id: { type: 'string' } }) }, required: [...required, ...(name !== 'list_roblox_studios' ? ['studio_id'] : [])] } });
 const tools = [tool('list_roblox_studios'), tool('script_read', { target_file: { type: 'string' } }), tool('multi_edit', { file_path: { type: 'string' }, datamodel_type: { type: 'string' }, edits: { type: 'array' } }, ['file_path']),
@@ -59,7 +67,7 @@ process.stdin.on('data', data => { rest += data; let end; while ((end = rest.ind
   const message = JSON.parse(line), say = result => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }) + '\\n');
   if (message.method === 'initialize') { process.stdout.write('Starting up, this line is no message.\\n'); say({ protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'Stand-in', version: '1' } }); }
   else if (message.method === 'tools/list') say({ tools });
-  else if (message.method === 'tools/call') { const answer = call(message.params.name, message.params.arguments ?? {});
+  else if (message.method === 'tools/call') { const answer = alone(() => call(message.params.name, message.params.arguments ?? {}));
     if (answer !== null) say({ content: (Array.isArray(answer) && ['save_place', 'screen_capture'].includes(message.params.name) ? answer : [answer]).map(part => part.type ? part : ({ type: 'text', text: typeof part === 'string' ? part : JSON.stringify(part) })), isError: Boolean(answer.error) }); }
 } });
 process.stdin.on('end', () => process.exit(0));
