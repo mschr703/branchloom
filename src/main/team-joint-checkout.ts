@@ -46,7 +46,7 @@ async function git(root: string, args: string[], input: Buffer | string = '', fe
   return new TextDecoder('utf-8', { fatal: true }).decode(result).replace(/\r?\n$/, '');
 }
 
-async function privateRoot(appData: string, name: 'joint-previews' | 'review-bases' = 'joint-previews') {
+async function privateRoot(appData: string, name: 'joint-previews' | 'review-bases' | 'corrections' = 'joint-previews') {
   if (!isAbsolute(appData)) throw Error(INVALID);
   const root = await realpath(appData);
   const folder = join(root, name);
@@ -61,6 +61,13 @@ const inside = (parent: string, child: string) => {
   const part = relative(parent, child);
   return !isAbsolute(part) && part !== '..' && !part.startsWith('..' + sep);
 };
+
+/** A managed checkout may already live under app data. Keep imports in a disjoint sibling. */
+export async function correctionReviewRoot(appData: string, checkout: string) {
+  const parent = join(await realpath(appData), 'corrections'), selected = await realpath(checkout);
+  if (inside(selected, parent) || inside(parent, selected)) throw Error(INVALID);
+  return privateRoot(appData, 'corrections');
+}
 
 async function readBase(root: string, base: string, checkout: string) {
   const format = base.length === 64 ? 'sha256' : 'sha1';

@@ -123,6 +123,56 @@ it('keeps the previous private files untouched when the same person rejoins with
   } finally { await t.dispose(); }
 }, 30_000);
 
+it('checks the open folder dialog against a new team base, an occupied device and the current grant', async () => {
+  const t = await fixture();
+  const { owner, scope, guest, grant } = t;
+  try {
+    const shared = await owner.setup.publish({ ...scope, kind: 'empty', commit: null, expectedRevision: 0 });
+    await owner.remote.setTeamAgentStart(grant);
+    const original = (await guest.setup.prepare(scope)).checkoutPath;
+    const saved = () => guest.device.checkout(scope.workspaceId, scope.projectId, grant.memberId);
+    const busy = vi.fn<() => boolean | 'worker'>(() => false);
+    const setup = new TeamAgentSetupService(guest.remote, guest.device, guest.dir, guest.picker, guest.db.db, busy);
+    const selection = { ...scope, expectedMemberId: grant.memberId };
+    const same = setup.followGuard(selection, original!);
+    expect(same()).toBe(true);
+    expect(setup.followGuard(scope, original!)()).toBe(false);
+    expect(setup.followGuard(selection, shared.checkoutPath!)()).toBe(false);
+    busy.mockReturnValue('worker');
+    expect(same()).toBe(false);
+    busy.mockReturnValue(false);
+    let loggedIn = true;
+    const watched = vi.spyOn(guest.remote, 'sessionGuard').mockImplementation(() => () => loggedIn);
+    const guarded = setup.followGuard(selection, original!);
+    expect(guarded()).toBe(true);
+    loggedIn = false;
+    expect(guarded()).toBe(false);
+    watched.mockRestore();
+    guest.picker.mockResolvedValue(shared.checkoutPath);
+    // Stale compact UI cannot use the old pre-coordinator path to skip a revision check.
+    await expect(setup.chooseLegacy(scope)).rejects.toThrow(reviewBaseMessages.changed);
+    expect(saved()).toBe(original);
+    const base = await guest.remote.teamAgentBase(scope);
+    const after = { ...base, revision: base.revision + 1, kind: 'commit' as const, corrected: true as const };
+    const read = vi.spyOn(guest.remote, 'teamAgentBase').mockResolvedValueOnce(base).mockResolvedValue(after);
+    await expect(setup.choose(scope)).rejects.toThrow(reviewBaseMessages.changed);
+    expect(saved()).toBe(original);
+    busy.mockReturnValue(true);
+    await expect(setup.choose(scope)).rejects.toThrow(teamTerminalMessages.active);
+    busy.mockReturnValue('worker');
+    await expect(setup.choose(scope)).rejects.toThrow(reviewBaseMessages.active);
+    expect(saved()).toBe(original);
+    busy.mockReturnValue(false);
+    read.mockRestore();
+    guest.picker.mockImplementationOnce(async () => {
+      await owner.remote.setTeamAgentStart({ ...grant, expectedCanStartAgent: true, grant: false });
+      return shared.checkoutPath;
+    });
+    await expect(setup.choose(scope)).rejects.toThrow();
+    expect(saved()).toBe(original);
+  } finally { await t.dispose(); }
+}, 120_000);
+
 it('rejects identity changes during folder selection and stale reads even for a refreshed credential', async () => {
   const t = await fixture();
   const { owner, scope, guest, grant } = t;
@@ -200,11 +250,14 @@ it('shares only a confirmed commit, rejects stale selections and keeps the previ
     expect(owner.device.checkout(scope.workspaceId, scope.projectId, actor)).toBeNull();
     expect(selected?.ready).toBe(false);
     expect((await owner.setup.read(scope)).kind).toBe('unset');
-    const request = { ...scope, kind: 'commit' as const, expectedRevision: 0, commit: selected!.localCommit };
+    const request = { ...scope, kind: 'commit' as const, expectedRevision: 0, commit: selected!.localCommit, choiceId: selected!.choiceId };
     git('-C', repo, 'commit', '--allow-empty', '-qm', 'two');
     await expect(owner.setup.publish(request)).rejects.toThrow('lokale Stand');
     const fresh = await owner.setup.choose({ ...scope, forPublication: true });
-    const saved = await owner.setup.publish({ ...request, commit: fresh!.localCommit });
+    expect(fresh?.choiceId).toBeTruthy();
+    await expect(owner.setup.publish({ ...request, commit: fresh!.localCommit })).rejects.toThrow('Git-Ordner erneut');
+    await expect(owner.setup.publish({ ...request, commit: fresh!.localCommit, choiceId: undefined })).rejects.toThrow('Git-Ordner erneut');
+    const saved = await owner.setup.publish({ ...request, commit: fresh!.localCommit, choiceId: fresh!.choiceId });
     expect(saved.ready).toBe(true);
     await owner.remote.setTeamAgentStart(grant);
     expect(await guest.setup.choose(scope)).toBeNull();
@@ -248,8 +301,9 @@ async function withPersonalCheckout(check: (f: {
     git('init', '-q', '--template=', repo);
     git('-C', repo, 'commit', '--allow-empty', '-qm', 'team');
     owner.picker.mockResolvedValue(repo);
-    const commit = (await owner.setup.choose({ ...scope, forPublication: true }))!.localCommit!;
-    const shared = await owner.setup.publish({ ...scope, kind: 'commit', expectedRevision: 0, commit });
+    const selection = (await owner.setup.choose({ ...scope, forPublication: true }))!;
+    const commit = selection.localCommit!;
+    const shared = await owner.setup.publish({ ...scope, kind: 'commit', expectedRevision: 0, commit, choiceId: selection.choiceId });
     await owner.remote.setTeamAgentStart(grant);
     git('clone', '-q', '--template=', repo, path);
     git('-C', path, 'commit', '--allow-empty', '-qm', 'personal');
@@ -362,8 +416,9 @@ it('keeps a folder usable that went on, and lets the owner share its new state w
   try {
     git(root, 'init', '-q', repo); git(repo, 'commit', '--allow-empty', '-qm', 'one');
     owner.picker.mockResolvedValue(repo);
-    const one = (await owner.setup.choose({ ...scope, forPublication: true }))!.localCommit!;
-    await owner.setup.publish({ ...scope, kind: 'commit', expectedRevision: 0, commit: one });
+    const selection = (await owner.setup.choose({ ...scope, forPublication: true }))!;
+    const one = selection.localCommit!;
+    await owner.setup.publish({ ...scope, kind: 'commit', expectedRevision: 0, commit: one, choiceId: selection.choiceId });
     await owner.remote.setTeamAgentStart(grant);
     git(root, 'clone', '-q', repo, copy); guest.picker.mockResolvedValue(copy); await guest.setup.choose(scope);
 
@@ -397,8 +452,9 @@ it('fetches a new shared state into the folder of a member with one step, and sa
     git(repo, 'remote', 'add', 'origin', hub);
     expect((await owner.setup.choose({ ...scope, forPublication: true }))!.uploaded).toBe(false);
     git(repo, 'push', '-qu', 'origin', 'main');
-    expect((await owner.setup.choose({ ...scope, forPublication: true }))!.uploaded).toBe(true);
-    await owner.setup.publish({ ...sent, kind: 'commit', expectedRevision: 0, commit: one });
+    const selection = (await owner.setup.choose({ ...scope, forPublication: true }))!;
+    expect(selection.uploaded).toBe(true);
+    await owner.setup.publish({ ...sent, kind: 'commit', expectedRevision: 0, commit: one, choiceId: selection.choiceId });
     await owner.remote.setTeamAgentStart(grant);
     git(root, 'clone', '-q', hub, copy); guest.picker.mockResolvedValue(copy);
     expect(await guest.setup.choose(scope)).toMatchObject({ ready: true });
@@ -439,8 +495,9 @@ it('accepts every folder that has the shared state, or can fetch it, and no othe
     git(root, 'init', '-q', '--bare', '-b', 'main', hub); git(root, 'init', '-q', '-b', 'main', repo); git(repo, 'remote', 'add', 'origin', hub);
     const one = commit('one'); git(repo, 'push', '-qu', 'origin', 'main'); git(root, 'clone', '-q', hub, join(root, 'early'));
     const two = commit('two'); git(repo, 'push', '-q');
-    owner.picker.mockResolvedValue(repo); await owner.setup.choose({ ...scope, forPublication: true });
-    await owner.setup.publish({ ...scope, kind: 'commit', expectedRevision: 0, commit: two });
+    owner.picker.mockResolvedValue(repo);
+    const selection = (await owner.setup.choose({ ...scope, forPublication: true }))!;
+    await owner.setup.publish({ ...scope, kind: 'commit', expectedRevision: 0, commit: two, choiceId: selection.choiceId });
     await owner.remote.setTeamAgentStart(grant);
     const three = commit('three'); git(repo, 'push', '-q'); git(root, 'clone', '-q', hub, join(root, 'late'));
 

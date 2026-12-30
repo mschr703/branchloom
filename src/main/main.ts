@@ -1144,7 +1144,8 @@ function installIpc(): void {
     if (!window || window.isDestroyed()) throw new Error('Das Fenster ist nicht mehr verfügbar.');
     const choice = await dialog.showOpenDialog(window, { title: 'Projektordner mit Git auswählen', properties: ['openDirectory'] });
     return choice.canceled ? null : choice.filePaths[0] ?? null;
-  }, db.db);
+  }, db.db, (input): boolean | 'worker' => [...memberWorkerControllers.keys()].some(key => key.startsWith(`${input.workspaceId}:${input.projectId}:`))
+    ? 'worker' : teamTerminal.usesCheckout(input));
   const stateFetch = new TeamStateFetch(db, agentSetup);
   stateFetch.start();
   app.once('before-quit', () => stateFetch.stop());
@@ -1205,9 +1206,7 @@ function installIpc(): void {
   bind('prepareReviewBase', (input: Parameters<StudioAPI['prepareReviewBase']>[0]) => jointResults.prepareReviewBase(input));
   bind('promoteReviewBase', (input: Parameters<StudioAPI['promoteReviewBase']>[0]) => jointResults.promoteReviewBase(input));
   bind('useLocalReviewBase', (input: Parameters<StudioAPI['useLocalReviewBase']>[0]) =>
-    agentSetup.useLocalReviewBase(input, () =>
-      [...memberWorkerControllers.keys()].some(key => key.startsWith(`${input.workspaceId}:${input.projectId}:`))
-        ? 'worker' : teamTerminal.usesCheckout(input)));
+    agentSetup.useLocalReviewBase(input));
   bind('teamHandoffPreview', (input: Parameters<StudioAPI['teamHandoffPreview']>[0]) => teamRemoteClient.teamHandoffPreview(input));
   bind('reviewBaseHistory', (input: Parameters<StudioAPI['reviewBaseHistory']>[0]) => teamRemoteClient.reviewBaseHistory(input));
   bind('reviewBaseSharing', (input: Parameters<StudioAPI['reviewBaseSharing']>[0]) => jointResults.reviewBaseSharing(input));

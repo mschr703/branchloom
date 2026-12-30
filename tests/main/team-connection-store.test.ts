@@ -30,6 +30,26 @@ it('roundtrips the fixed HTTPS account endpoint while rejecting arbitrary coordi
   }
 });
 
+it('invalidates pending local writes on logout or replacement even when the member signs back in', async () => {
+  const store = new TeamConnectionStore(fixture(), secure);
+  const input = { workspaceId: randomUUID(), memberId: randomUUID(), displayName: 'Colleague',
+    role: 'editor' as const, coordinatorUrl: 'https://team.example.com', credential: randomBytes(32).toString('base64url') };
+  await store.save(input);
+  const original = store.sessionGuard(input.workspaceId);
+  const other = { ...input, workspaceId: randomUUID(), memberId: randomUUID() };
+  await store.save(other);
+  await expect(store.remove(input.workspaceId, 'unexpected')).rejects.toThrow('CLOUD_CONFLICT');
+  expect(original()).toBe(true);
+  await store.remove(input.workspaceId);
+  expect(original()).toBe(false);
+  await store.save(input);
+  expect(original()).toBe(false);
+  const next = store.sessionGuard(input.workspaceId);
+  await store.save({ ...input, credential: randomBytes(32).toString('base64url') });
+  expect(next()).toBe(false);
+  expect(store.sessionGuard(input.workspaceId)()).toBe(true);
+});
+
 it('saves a team credential encrypted outside the repository and restores it after restart', async () => {
   const root = fixture();
   const input = { workspaceId: randomUUID(), memberId: randomUUID(), displayName: 'Colleague',

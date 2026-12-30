@@ -10,6 +10,7 @@ import { fetchCheckout } from '../../src/main/git-fetch';
 import { StudioStore } from '../../src/main/store';
 import { agentWorksIn, goForward, TeamStateFetch } from '../../src/main/team-state-fetch';
 import type { TeamAgentSetup } from '../../src/shared/team-agent-setup';
+import { reviewBaseMessages } from '../../src/shared/team-review-base';
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -51,7 +52,7 @@ function fixture() {
     const ready = commitOf(path, shared.commit) !== null;
     return { kind: 'commit', commit: shared.commit, revision: 1, canManage: false, checkoutPath: path, localCommit: head(), ready, ...!ready && { canFetch: true as const } };
   };
-  const service = { read: vi.fn(read), fetchShared: vi.fn(async (_scope: unknown, automatic?: boolean) => {
+  const service = { read: vi.fn(read), followGuard: vi.fn(() => () => true), fetchShared: vi.fn(async (_scope: unknown, automatic?: boolean) => {
     const problem = await fetchCheckout(path, automatic);
     if (problem) throw new Error(`Problem: ${problem}`);
     if (!commitOf(path, shared.commit)) throw new Error('Der neue Stand ist noch nicht hochgeladen.');
@@ -62,6 +63,69 @@ function fixture() {
 }
 
 describe('getting the shared state by itself', () => {
+  it('checks the same member and current team version just before advancing a known commit', async () => {
+    const { fetches, scope, read, next, service, head, path } = fixture(), before = head();
+    await fetches.set(scope, true);
+    const two = next();
+    git(path, 'fetch', '-q');
+    const ordinary = await read();
+    // Nothing to fetch. The second read is the only chance to learn of a late correction.
+    const correction = { ...ordinary, corrected: true as const, revision: ordinary.revision + 1 };
+    service.read.mockResolvedValueOnce(correction);
+    expect(await fetches.after(scope, ordinary)).toEqual(correction);
+    expect(service.read).toHaveBeenLastCalledWith(scope);
+    expect(service.followGuard).toHaveBeenCalledWith(scope, path);
+    expect(service.fetchShared).not.toHaveBeenCalled();
+    expect(head()).toBe(before);
+    service.read.mockResolvedValueOnce({ ...ordinary, revision: ordinary.revision + 1 });
+    await fetches.after(scope, ordinary);
+    expect(head()).toBe(before);
+    service.read.mockRejectedValueOnce(Error('Access revoked'));
+    await expect(fetches.after(scope, ordinary)).rejects.toThrow('Access revoked');
+    expect(head()).toBe(before);
+    expect((await fetches.after(scope, ordinary)).localCommit).toBe(two);
+  });
+
+  it('does not follow a different folder returned by a fetch or use a stale session after the final read', async () => {
+    const { fetches, scope, read, next, service, head, path, owner } = fixture(), before = head();
+    await fetches.set(scope, true);
+    next();
+    const pending = await read();
+    git(path, 'fetch', '-q');
+    const ready = await read();
+    service.fetchShared.mockResolvedValueOnce(ready);
+    await fetches.after(scope, { ...pending, checkoutPath: owner });
+    expect(head()).toBe(before);
+    let signedIn = true;
+    service.followGuard.mockReturnValueOnce(() => signedIn);
+    service.read.mockImplementationOnce(async () => { signedIn = false; return ready; });
+    await expect(fetches.after(scope, ready)).rejects.toThrow(reviewBaseMessages.changed);
+    expect(head()).toBe(before);
+    expect(readFileSync(join(path, 'app.txt'), 'utf8')).toBe('one\n');
+  });
+
+  it('leaves a branch or local files changed during the last permission check in place', async () => {
+    const { fetches, scope, read, next, service, head, path } = fixture(), before = head();
+    await fetches.set(scope, true);
+    next();
+    git(path, 'fetch', '-q');
+    const ready = await read();
+    service.read.mockImplementationOnce(async () => {
+      git(path, 'switch', '-qc', 'mine');
+      return ready;
+    });
+    expect((await fetches.after(scope, ready)).follow?.stays).toBe('own');
+    expect(git(path, 'symbolic-ref', 'HEAD')).toBe('refs/heads/mine');
+    expect(head()).toBe(before);
+    service.read.mockImplementationOnce(async () => {
+      writeFileSync(join(path, 'notes.txt'), 'keep this\n');
+      return ready;
+    });
+    expect((await fetches.after(scope, ready, new Date(), true)).follow?.stays).toBe('changes');
+    expect(head()).toBe(before);
+    expect(readFileSync(join(path, 'notes.txt'), 'utf8')).toBe('keep this\n');
+  });
+
   it('keeps a clean branch in place for an individual correction, even with following turned on', async () => {
     const { fetches, scope, read, next, service, head, path } = fixture(), before = head();
     await fetches.set(scope, true);

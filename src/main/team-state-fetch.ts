@@ -1,9 +1,11 @@
 import { execFile } from 'node:child_process';
 import type { TeamAgentScope, TeamAgentSetup, TeamStateFollow } from '../shared/team-agent-setup';
+import { reviewBaseMessages } from '../shared/team-review-base';
 import { heldMemberRuns, heldReviews, heldStarts } from './device-runs';
 import { checkedOutRef, commitOf, readSetting, repositoryOf, writeSetting } from './git-defaults';
 import { linkedFolders } from './linked-folders';
 import type { StudioStore } from './store';
+import { stillAtTeamCheckout } from './team-agent-checkout';
 import type { TeamAgentSetupService } from './team-agent-setup-service';
 import { gitEnvironment, gitOptions } from './worktree-inspection';
 
@@ -11,6 +13,11 @@ const LOOK_MS = 60_000, LONGEST_WAIT_MS = 60 * 60_000;
 const PREFIX = 'team_state_fetch:';
 
 type Stays = NonNullable<TeamStateFollow['stays']>;
+interface AdvanceGuard {
+  head: string;
+  recheck(): Promise<boolean>;
+  blocked(): Stays | null;
+}
 
 /** Git without the network and without a time limit, because a checkout must not end halfway. */
 const run = (cwd: string, ...args: string[]) => new Promise<{ code: number; output: string }>(resolve => {
@@ -19,17 +26,33 @@ const run = (cwd: string, ...args: string[]) => new Promise<{ code: number; outp
 });
 
 /** Moves the branch and the files of a folder on to a commit that Git already has there. Only forwards, and only if nothing of the person is in the way. */
-export async function goForward(path: string, commit: string): Promise<Stays | null> {
-  const { root } = repositoryOf(path);
-  if (!checkedOutRef(root)?.startsWith('refs/heads/')) return 'own';
-  if ((await run(root, 'merge-base', '--is-ancestor', commit, 'HEAD')).code === 0) return null;
-  if ((await run(root, 'merge-base', '--is-ancestor', 'HEAD', commit)).code !== 0) return 'own';
+export async function goForward(path: string, commit: string, guard?: AdvanceGuard): Promise<Stays | null> {
+  const { root, id } = repositoryOf(path);
+  const branch = checkedOutRef(root), head = guard?.head ?? 'HEAD';
+  if (!branch?.startsWith('refs/heads/')) return 'own';
+  if ((await run(root, 'merge-base', '--is-ancestor', commit, head)).code === 0) return null;
+  if ((await run(root, 'merge-base', '--is-ancestor', head, commit)).code !== 0) return 'own';
   // Such files need a program of the person, for example Git LFS with a sign-in. Without it only a stand-in would lie there.
-  for (const state of ['HEAD', commit]) if ((await run(root, 'grep', '-q', 'filter=', state, '--', ':(glob)**/.gitattributes')).code !== 1) return 'filter';
-  const status = await run(root, 'status', '--porcelain', '--untracked-files=all');
-  if (status.code !== 0 || status.output) return 'changes';
-  const coming = (await run(root, 'diff', '--name-only', '--no-renames', '-z', 'HEAD', commit)).output.split('\0').filter(Boolean);
-  try { if (linkedFolders(root, { coming }).size) return 'changes'; } catch { return 'changes'; }
+  for (const state of [head, commit]) if ((await run(root, 'grep', '-q', 'filter=', state, '--', ':(glob)**/.gitattributes')).code !== 1) return 'filter';
+  const diff = await run(root, 'diff', '--name-only', '--no-renames', '-z', head, commit);
+  if (diff.code !== 0) return 'changes';
+  // The team may have accepted a correction while Git inspected the ordinary update.
+  if (guard && !await guard.recheck()) return 'changes';
+  const status = await run(root, 'status', '--porcelain=v2', '--branch', '--no-ahead-behind', '--untracked-files=all', '-z');
+  const rows = status.output.split('\0').filter(Boolean);
+  if (status.code !== 0 || rows.some(row => !row.startsWith('# '))) return 'changes';
+  if (!rows.includes('# branch.head ' + branch.slice('refs/heads/'.length))) return 'own';
+  if (guard && !rows.includes('# branch.oid ' + head)) return 'changes';
+  // No await between checking the original checkout, device and session and starting Git.
+  try {
+    const now = repositoryOf(path);
+    if (now.id !== id || now.root !== root || linkedFolders(root, { coming: diff.output.split('\0').filter(Boolean) }).size) return 'changes';
+  } catch { return 'changes'; }
+  if (guard) {
+    const blocked = guard.blocked();
+    if (blocked) return blocked;
+    if (!stillAtTeamCheckout(path, head)) return 'changes';
+  }
   const { code } = await run(root, 'merge', '--quiet', '--ff-only', '--no-overwrite-ignore', '--no-autostash', commit);
   return code === 0 && commitOf(root, 'HEAD') === commit ? null : 'changes';
 }
@@ -45,11 +68,11 @@ export function agentWorksIn(store: StudioStore, projectId: string, repositoryId
 }
 
 // A correction belongs in a separate copy. Named repositories have their own selection and update path.
-const separate = (setup: TeamAgentSetup) => setup.corrected || setup.repositoryRequired || !!setup.repositoryName;
-const places = ({ commit, localCommit }: TeamAgentSetup) => `${commit}:${localCommit}`;
+const separate = (setup: TeamAgentSetup) => setup.corrected || setup.repositoryRequired || !!setup.repositoryName || !!setup.choiceId;
+const places = ({ revision, commit, checkoutPath, localCommit }: TeamAgentSetup) => JSON.stringify([revision, commit, checkoutPath, localCommit]);
 interface Saved { on: boolean; commit: string | null; problem: string | null; wait: number; nextAt: string | null }
 const idle: Omit<Saved, 'on'> = { commit: null, problem: null, wait: 0, nextAt: null };
-type Service = Pick<TeamAgentSetupService, 'read' | 'fetchShared'>;
+type Service = Pick<TeamAgentSetupService, 'read' | 'fetchShared'> & Partial<Pick<TeamAgentSetupService, 'followGuard'>>;
 
 /** Gets a new shared state by itself for everybody who switched that on, on this device and in one project. It never changes anything that is not saved yet. */
 export class TeamStateFetch {
@@ -70,6 +93,7 @@ export class TeamStateFetch {
 
   /** What the window learns about it, for a folder that has something to get. */
   private shown(key: string, setup: TeamAgentSetup): TeamAgentSetup {
+    if (separate(setup) || setup.kind !== 'commit' || !this.store.db.open) return setup;
     const { on, problem } = this.read(key), stays = this.stays.get(key);
     return { ...setup, follow: { on, ...on && !setup.ready && problem && { problem }, ...on && setup.ready && stays?.at === places(setup) && { stays: stays.why } } };
   }
@@ -98,6 +122,9 @@ export class TeamStateFetch {
 
   private async bring(key: string, scope: TeamAgentScope, setup: TeamAgentSetup, now: Date): Promise<TeamAgentSetup> {
     const { commit } = setup;
+    if (!scope.expectedMemberId || !setup.checkoutPath || this.stopped) return setup;
+    const current = this.service.followGuard?.(scope, setup.checkoutPath);
+    const matches = (value: TeamAgentSetup) => value.kind === 'commit' && !separate(value) && value.ready && places(value) === places(setup);
     let next = setup;
     if (!next.ready) {
       try { next = await this.service.fetchShared(scope, true); this.save(key, idle); }
@@ -108,8 +135,22 @@ export class TeamStateFetch {
       }
     }
     const { checkoutPath: path, localCommit } = next;
-    if (separate(next) || !next.ready || !path || !next.commit || localCommit === next.commit || !this.read(key).on) return next;
-    const why = this.busy(scope.projectId, path) ? 'agent' : await goForward(path, next.commit);
+    const enabled = () => !this.stopped && this.store.db.open && this.read(key).on;
+    if (!matches(next) || !path || !next.commit || !localCommit || localCommit === next.commit || !enabled()) return next;
+    const blocked = (): Stays | null => {
+      if (!enabled()) return 'changes';
+      if (this.busy(scope.projectId, path)) return 'agent';
+      if (current?.() === false) throw Error(reviewBaseMessages.changed);
+      return null;
+    };
+    const why = blocked() ?? await goForward(path, next.commit, {
+      head: localCommit, blocked,
+      recheck: async () => {
+        next = await this.service.read(scope);
+        return enabled() && matches(next);
+      },
+    });
+    if (!matches(next) || !enabled()) return next;
     if (why) { this.stays.set(key, { why, at: places(next) }); return next; }
     this.stays.delete(key);
     return { ...next, localCommit: commitOf(path, 'HEAD') ?? localCommit };

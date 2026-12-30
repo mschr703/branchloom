@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
+import { CORRECTION_UNKNOWN } from '../../src/shared/team-result-adoption';
+import { reviewBaseMessages } from '../../src/shared/team-review-base';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { setCardRunDependencies } from '../../src/main/parallel-runs';
 import { currentMemberEvidence, teamRunGate } from '../../src/main/team-run-gate';
@@ -64,6 +66,29 @@ it('negotiates the separate single-result path and keeps the ordinary pickup con
     else expect((await f.raw(item.path + '/decision', { decision: 'adopted' })).status).not.toBe(200);
     await unchanged(f);
   }
+});
+
+it('rejects a replaced owner session before dispatch and distinguishes refusal from a lost reply', async () => {
+  const f = await project(), item = await send(f);
+  const target = { ...f.scope(), ...item.confirmation, confirmed: true as const, transferId: item.manifest.transferId };
+  const session = await f.client().checkoutSession(f.workspaceId);
+  let sends = 0;
+  const remote = f.client(f.owner, async (url, init) => { ++sends; return fetch(url, init); });
+  await expect(remote.shareMemberCorrection(target, { ...session, fingerprint: 'previous' })).rejects.toMatchObject({ status: 403 });
+  await expect(remote.shareMemberCorrection(target, session, () => false)).rejects.toMatchObject({ status: 403 });
+  expect(sends).toBe(0);
+  await expect(remote.shareMemberCorrection({ ...target, expectedRevision: 7 }, session)).rejects.toThrow(reviewBaseMessages.changed);
+  expect(sends).toBe(1);
+  await unchanged(f);
+  const unreliable = f.client(f.owner, async (url, init) => {
+    const saved = await fetch(url, init);
+    expect(saved.ok).toBe(true);
+    await saved.arrayBuffer();
+    return new Response('cut');
+  });
+  await expect(unreliable.shareMemberCorrection(target, session)).rejects.toThrow(CORRECTION_UNKNOWN);
+  expect((await remote.inspectMemberCorrection(target)).receipt.decision).toBe('adopted');
+  expect(f.store.db.prepare('SELECT count(*) FROM team_member_corrections').pluck().get()).toBe(1);
 });
 
 it('binds one exact result to one new base even after a restart and repeated confirmation', async () => {

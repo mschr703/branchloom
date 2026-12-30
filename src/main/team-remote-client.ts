@@ -56,6 +56,7 @@ import type { TeamStyleChange } from '../shared/project-style';
 import { checkedCreations, creationAnswers, type SharedCreations, type TeamCreationsRequest } from '../shared/creations';
 import type { TeamStudioRequest, TeamStudioResult, TeamStudioScope } from '../shared/team-studio-placement';
 import { studioAnswer, studioCommand } from './team-studio-wire';
+import { CORRECTION_UNKNOWN } from '../shared/team-result-adoption';
 import { reviewBaseAction, reviewBaseMessages, type ReviewBaseHistory } from '../shared/team-review-base';
 import type { JointScope, JointShareGrant } from '../shared/team-joint-result';
 import { jointScope, JOINT_MAX_BODY } from './team-joint-files';
@@ -2657,19 +2658,26 @@ export class TeamRemoteClient {
   /** Confirm only the exact transfer and project revision verified in the comparison. */
   async shareMemberCorrection(input: { workspaceId: string; projectId: string; expectedMemberId: string;
     transferId: string; cardId: string; runId: string; baseCommit: string; headCommit: string;
-    expectedRevision: number; confirmed: true }) {
+    expectedRevision: number; confirmed: true }, expectedSession?: { memberId: string; fingerprint: string },
+    current?: () => boolean) {
     const { workspaceId, projectId, expectedMemberId, transferId, cardId, runId,
       baseCommit, headCommit, expectedRevision, confirmed } = input;
     if (![workspaceId, projectId, expectedMemberId, transferId, cardId, runId].every(coordinationId)
       || !validBaseId(baseCommit) || !validBaseId(headCommit) || headCommit === baseCommit || confirmed !== true
       || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1 || expectedRevision === Number.MAX_SAFE_INTEGER)
       throw Error(INVALID_RESULTS);
-    const value = record(await this.projectRead({ workspaceId, expectedMemberId },
-      `/v1/projects/${projectId}/member-results/${transferId}/correction`,
-      { cardId, runId, baseCommit, headCommit, expectedRevision, confirmed }, 15_000, 2_048));
+    const session = await this.checkoutSession(workspaceId, expectedSession);
+    let value;
+    try {
+      value = record(await this.authenticated(workspaceId,
+        `/v1/projects/${projectId}/member-results/${transferId}/correction`,
+        { cardId, runId, baseCommit, headCommit, expectedRevision, confirmed }, 2_048, expectedMemberId, 15_000, session, false, current));
+    } finally {
+      await this.checkoutSession(workspaceId, session);
+    }
     if (value?.transferId !== transferId || value.projectId !== projectId || value.runId !== runId ||
       value.cardId !== cardId || value.commit !== headCommit || value.revision !== expectedRevision + 1)
-      throw Error(INVALID_RESULTS);
+      throw Error(CORRECTION_UNKNOWN);
     return { projectId, transferId, runId, cardId, commit: headCommit, revision: expectedRevision + 1 };
   }
 
@@ -3003,6 +3011,10 @@ export class TeamRemoteClient {
   }
 
   /** Local guard only. Never return the session fingerprint to the renderer or coordinator. */
+  sessionGuard(workspaceId: string) {
+    return this.connections.sessionGuard?.(workspaceId);
+  }
+
   async checkoutSession(workspaceId: string, expected?: { memberId: string; fingerprint: string }, localOnly = false) {
     const connection = await this.connections.get(workspaceId);
     if (!connection) throw new TeamRemoteAccessDeniedError(401);
@@ -3312,14 +3324,15 @@ export class TeamRemoteClient {
       `/v1/projects/${input.projectId}/agent-base`, undefined, 2048, expectedMemberId));
   }
 
-  async saveTeamAgentBase(input: PublishTeamAgentBase & { commit: string }, expectedMemberId?: string): Promise<TeamAgentBase> {
+  async saveTeamAgentBase(input: PublishTeamAgentBase & { commit: string }, expectedMemberId?: string,
+    expectedSession?: { memberId: string; fingerprint: string }): Promise<TeamAgentBase> {
     checkSetupScope(input);
     const { workspaceId, projectId, kind, commit, expectedRevision } = input;
     if ((kind !== 'empty' && kind !== 'commit') || !validBaseId(commit)
       || (kind === 'empty' && commit !== emptyTeamCommit(projectId))
       || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error('Ungültiger Projektstand.');
     const saved = checkedAgentBase(projectId, await this.authenticated(workspaceId,
-      `/v1/projects/${projectId}/agent-base`, { kind, commit, expectedRevision }, 2048, expectedMemberId));
+      `/v1/projects/${projectId}/agent-base`, { kind, commit, expectedRevision }, 2048, expectedMemberId, 15_000, expectedSession));
     if (saved.commit !== commit || saved.kind !== kind || !saved.canManage || saved.revision < expectedRevision) {
       throw new Error('Der Server hat die Änderung des Projektstands nicht bestätigt.');
     }
@@ -4180,6 +4193,7 @@ export class TeamRemoteClient {
     if (expectedMemberId && connection.memberId !== expectedMemberId)
       throw new Error('Team account changed before the request was sent.');
     if (current && !current()) throw new TeamRemoteAccessDeniedError(403);
+    const correction = !!body && /\/member-results\/[0-9a-f-]{36}\/correction$/i.test(path);
     let response: Response;
     try {
       response = await this.guardedRequest(`${connection.coordinatorUrl}${path}`, {
@@ -4195,7 +4209,7 @@ export class TeamRemoteClient {
             ? { 'X-Branchloom-Invite': 'compact-v1' } : {}),
           ...(body ? { 'Content-Type': 'application/json' } : {}) },
         body: body ? this.namedState(workspaceId, body) : undefined, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
-      }, expectedSession && (path.endsWith('/prompt-templates') || path === `/v1/workspace/members/${expectedMemberId}/revoke`
+      }, expectedSession && (correction || path.endsWith('/agent-base') || path.endsWith('/prompt-templates') || path === `/v1/workspace/members/${expectedMemberId}/revoke`
         || path.endsWith('/assignee') || path.endsWith('/column')
         || (path.endsWith('/joint-results') && body?.action === 'card-note')) ? async () => {
         await this.checkoutSession(workspaceId, expectedSession);
@@ -4203,9 +4217,16 @@ export class TeamRemoteClient {
       } : undefined);
     } catch (error) {
       if (error instanceof TeamRemoteAccessDeniedError) throw error;
-      throw new Error(teamOutage(connection.coordinatorUrl));
+      throw new Error(correction ? CORRECTION_UNKNOWN : teamOutage(connection.coordinatorUrl));
     }
     if (response.status === 409) this.learnState(workspaceId, await limitedJson(response.clone(), 2_048).catch(() => null));
+    if (correction) {
+      if (response.status === 401 || response.status === 403) throw new TeamRemoteAccessDeniedError(response.status);
+      if (response.status === 404) throw Error(RESULT_GONE);
+      if (response.status === 409 || response.status === 400) throw Error(reviewBaseMessages.changed);
+      if (!response.ok) throw Error(CORRECTION_UNKNOWN);
+      return limitedJson(response, maxResponse).catch(() => { throw Error(CORRECTION_UNKNOWN); });
+    }
     // A hosting service can ask for a confirmed GitHub account before someone gets more rights for code.
     if (response.status === 409 && /\/(?:role|agent-start|result-sharing|repositories)$/.test(path)) {
       const reason = memberGithubReason(record(await limitedJson(response.clone(), 2_048).catch(() => null))?.githubIssue);

@@ -1,10 +1,11 @@
-import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve, sep } from 'node:path';
 import type Database from 'better-sqlite3';
 import { FULL_CARD_DIFF, type CardDiffView, type DiffPicture, type DiffPreview, type ExpandCardDiff, type ExpandedCardDiff } from '../shared/diff-review';
 import type { TakeBackConsent, TakeBackLook, TakeBackTest, TakenBack } from '../shared/take-back';
+import { reviewBaseMessages } from '../shared/team-review-base';
 import type { AdoptedTeamResult, AdoptTeamResult, TeamResultLook, TeamResultTarget, TeamResultTest } from '../shared/team-result-adoption';
 import { checkedDiffPaths, checkedDiffView, DiffTooLarge, expandChanges, MAX_NEW_FILES, readCommit, readFittingChanges, withSizes, type DiffGit } from './diff-review';
 import { diffPictures, storedBytes } from './diff-pictures';
@@ -24,6 +25,9 @@ import { RESULT_DENIED, RESULT_GONE, type MemberResult } from './team-member-res
 import { BEFORE_FOLDER_SAVE } from './run-saves';
 import { finishAdoptedCard, releaseBehind, reopenCard, type AdoptionScope } from './team-adopted-card';
 import type { TeamRemoteClient } from './team-remote-client';
+import { correctionReviewRoot, reviewCheckoutPath } from './team-joint-checkout';
+import { correctionStage, inspectCorrection, installCorrectionStages, prepareCorrectionStage, sameCorrection, sameInspection } from './team-correction-local';
+import { stillAtTeamCheckout } from './team-agent-checkout';
 import type { TeamMemberRunSummary } from './team-workspace';
 import { expandWithout, lookWithout, moveWithout, picturesWithout, stepWith, TAKE_BACK_MOVED, testWithout, without, type Change, type Span } from './without-change';
 
@@ -161,9 +165,9 @@ function linked(root: string, path: string): boolean {
 }
 
 /** What keeps Git from moving the branch, or what nobody should let into the own folder. */
-function blockerOf({ root, at: { gitDir, branch, head: target } }: Place, open: OpenFile[], git: Git, source: Source, { tree, conflicts }: Joined): TeamResultLook['blocker'] {
+function blockerOf({ root, at: { gitDir, branch, head: target } }: Place, open: OpenFile[], git: Git, source: Source, { tree, conflicts }: Joined, separate = false): TeamResultLook['blocker'] {
   const own = gitIn(root), block = (reason: string, files: string[] = []) => ({ reason, files: files.slice(0, MAX_NAMED) });
-  if (!branch) return block('Ziel-Checkout hat keinen aktiven Branch.');
+  if (!separate && !branch) return block('Ziel-Checkout hat keinen aktiven Branch.');
   if (gitBusy(own, gitDir) || undecided(open)) return block('Im Ziel-Checkout läuft bereits ein Git-Vorgang.');
   if (source.foreign) {
     const changed = names(git(['diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', source.base, source.head, '--']).output);
@@ -178,7 +182,8 @@ function blockerOf({ root, at: { gitDir, branch, head: target } }: Place, open: 
     }
     if (picked.length) return block(DRIVERS, [...new Set(picked)]);
   }
-  if (conflicts.length) return null;
+  // A separate checkout cannot overwrite the user's open files.
+  if (conflicts.length || separate) return null;
   const changes = readChanges(git([...CHANGES, target, tree, '--']).output), inTheWay = overlap(root, open, changes);
   if (source.foreign) inTheWay.push(...changes.filter(({ path, added }) => added && !inTheWay.includes(path) && linked(root, path)).map(({ path }) => path));
   return inTheWay.length ? block(OPEN_OVERLAP, inTheWay) : null;
@@ -215,7 +220,8 @@ export interface ResultBooks {
   arrived: (input: TeamResultTarget, step: ResultStep) => void;
 }
 interface Dependencies {
-  remote: Pick<TeamRemoteClient, 'checkoutSession' | 'workspace' | 'memberResults' | 'memberResultPackage' | 'checkResultAdoption' | 'decideMemberResult' | 'memberRunForCard' | 'board' | 'moveCard' | 'releaseTeamCards'>;
+  remote: Pick<TeamRemoteClient, 'checkoutSession' | 'workspace' | 'memberResults' | 'memberResultPackage' | 'checkResultAdoption' | 'decideMemberResult' | 'memberRunForCard' | 'board' | 'moveCard' | 'releaseTeamCards'>
+    & Partial<Pick<TeamRemoteClient, 'teamAgentBase' | 'shareMemberCorrection' | 'inspectMemberCorrection' | 'sessionGuard'>>;
   device: Pick<TeamMemberDevice, 'deviceId' | 'checkout'>;
   appDataDirectory: string;
   worktreeBase: string;
@@ -229,7 +235,7 @@ interface Dependencies {
   books?: ResultBooks;
 }
 type Session = Awaited<ReturnType<TeamRemoteClient['checkoutSession']>>;
-interface Place { session: Session; root: string; at: Standing }
+interface Place { session: Session & { corrections: boolean }; root: string; at: Standing; selected: string; deviceId: string }
 /** What is true right now, and what somebody sees of the result besides that. Only `shown` needs the comparison. */
 type State = Omit<TeamResultLook, keyof DiffPreview>;
 interface Found { stamp: string; sameLocks: boolean; testHash?: string; state: State; shown: DiffPreview | null; git: DiffGit; range: string[]; place: Place; source: Source; receipt?: MemberResult; joined: Joined; settings: NodeJS.ProcessEnv }
@@ -247,18 +253,20 @@ export class TeamResultAdoption {
 
   constructor(private readonly given: Dependencies) {
     this.adoptions = new TeamAdoptions(given.db, given.adopted);
+    if (!given.books) installCorrectionStages(given.db);
     given.db.exec(`CREATE TABLE IF NOT EXISTS team_result_test_scripts (
       workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, script_name TEXT NOT NULL, PRIMARY KEY(workspace_id, project_id)
     )`);
   }
 
-  private async access(input: TeamResultTarget, previous?: Session): Promise<Session> {
+  private async access(input: TeamResultTarget, previous?: Session) {
     const { remote } = this.given;
     if (!input || ![input.workspaceId, input.projectId, input.cardId, input.transferId ?? input.runId].every(id => typeof id === 'string' && UUID.test(id))) throw new Error(RESULT_GONE);
     const session = await remote.checkoutSession(input.workspaceId, previous), workspace = await remote.workspace(input.workspaceId);
     if ((input.expectedMemberId !== undefined && input.expectedMemberId !== session.memberId) || workspace.member.id !== session.memberId
       || workspace.member.role !== 'owner' || !workspace.projects.some(project => project.id === input.projectId)) throw new Error(RESULT_DENIED);
-    return session;
+    const corrections = !this.given.books && workspace.memberCorrections === true;
+    return { ...session, corrections };
   }
 
   private async place(input: TeamResultTarget): Promise<Place> {
@@ -267,7 +275,7 @@ export class TeamResultAdoption {
     const root = realpathSync.native(path), at = standingOf(root);
     // Nobody chooses another folder for a project that lies on this device.
     if (relativeTo(root, at.root)) throw new Error(this.given.books ? NOT_THE_ROOT : RESULT_NO_FOLDER);
-    return { session, root, at };
+    return { session, root, at, selected: path, deviceId: this.given.device.deviceId() };
   }
 
   private package(transferId: string) { return join(this.given.appDataDirectory, 'team-result-packages', `${transferId}.bundle`); }
@@ -279,17 +287,28 @@ export class TeamResultAdoption {
   }
 
   /** Fetches the package once and checks it like every other result from the team, in a folder of its own. */
-  private async fetched(input: TeamResultTarget, receipt: MemberResult, root: string): Promise<Source> {
-    const { manifest } = receipt, path = this.package(manifest.transferId);
+  private async fetched(input: TeamResultTarget, receipt: MemberResult, root: string, isolated = false, switched = false): Promise<Source> {
+    const { manifest } = receipt;
+    const directory = isolated ? await correctionReviewRoot(this.given.appDataDirectory, root) : this.given.appDataDirectory;
+    const path = isolated ? join(directory, manifest.transferId + '.bundle') : this.package(manifest.transferId);
+    if (isolated && existsSync(path)) {
+      const file = lstatSync(path);
+      if (!file.isFile() || file.nlink !== 1 || file.size !== manifest.bundleBytes || relativeTo(path, path))
+        throw Error(RESULT_GONE);
+    }
     if (!existsSync(path) || sha(readFileSync(path)) !== manifest.bundleSha256) {
-      if (receipt.missing) throw new Error(RESULT_GONE);
+      if ((isolated && existsSync(path)) || receipt.missing) throw new Error(RESULT_GONE);
       const bytes = await this.given.remote.memberResultPackage(input, receipt);
+      if (isolated && directory !== await correctionReviewRoot(this.given.appDataDirectory, root)) throw Error(RESULT_MOVED);
       mkdirSync(join(path, '..'), { recursive: true, mode: 0o700 });
-      writeFileSync(`${path}.part`, bytes, { mode: 0o600 });
-      renameSync(`${path}.part`, path);
+      const incoming = path + '.' + randomUUID() + '.part';
+      try {
+        writeFileSync(incoming, bytes, { mode: 0o600, flag: 'wx' });
+        renameSync(incoming, path);
+      } finally { if (existsSync(incoming)) unlinkSync(incoming); }
     }
     const { reviewPath } = await importTeamMemberResultInTurns({ transferStore: { bundleForImport: () => ({ receipt, path }) },
-      transferId: manifest.transferId, hostCheckoutPath: root, appDataDirectory: this.given.appDataDirectory });
+      transferId: manifest.transferId, hostCheckoutPath: root, appDataDirectory: directory, ...switched && { viewingAdopted: true as const } });
     // The copy was cloned here, so it keeps its objects itself. Git writes such a path with plain slashes, also on Windows.
     return { path: reviewPath, objects: [...reviewPath.split(sep), '.git', 'objects'].join('/'), head: manifest.headCommit, base: manifest.baseCommit, foreign: true };
   }
@@ -312,12 +331,24 @@ export class TeamResultAdoption {
   private async read<T>(input: TeamResultTarget, view: CardDiffView | null, work: (found: Found) => T, purpose: 'detail' | 'look' | 'test' | 'adopt'): Promise<T> {
     const place = await this.place(input), { root, at: { head: target, branch } } = place;
     let source: Source, receipt: MemberResult | undefined, known = false;
+    // A client cannot downgrade a correction to a legacy in-place Git operation.
+    if (purpose === 'adopt' && input.transferId &&
+      place.session.corrections !== ('correction' in input && input.correction !== undefined)) throw Error(RESULT_MOVED);
+    const inspected = input.transferId && place.session.corrections
+      ? await inspectCorrection(this.given.remote, input, place.session.memberId) : undefined;
+    const correction = inspected?.correction;
     if (input.transferId !== undefined) {
-      receipt = await this.receipt(input);
+      receipt = inspected?.receipt ?? await this.receipt(input);
       const { baseCommit: base, headCommit: head } = receipt.manifest;
-      // What is in the project already needs no package any more.
-      known = contains(gitIn(root), head, target);
-      source = known ? { path: root, objects: place.at.objects, head, base, foreign: true } : await this.fetched(input, receipt, root);
+      if (correction) {
+        const switched = receipt.decision === 'adopted' && target === head;
+        if (!switched && target !== base) throw Error(RESULT_OTHER_REPOSITORY);
+        // Even a locally known commit is not proof that the owner's copy passed the package checks.
+        source = await this.fetched(input, receipt, root, true, switched);
+      } else {
+        known = contains(gitIn(root), head, target);
+        source = known ? { path: root, objects: place.at.objects, head, base, foreign: true } : await this.fetched(input, receipt, root);
+      }
     } else source = await this.own(input, place);
     // The own state may have been left behind while the package was on its way.
     await this.given.remote.checkoutSession(input.workspaceId, place.session);
@@ -325,10 +356,10 @@ export class TeamResultAdoption {
     const result = await withBoth(place, source, async (git, settings) => {
       const keep = purpose === 'test' || purpose === 'adopt';
       const { base, run } = source, left = run ? openFiles(source.path) : [], open = left.length ? openCommit(source, left, keep ? {} : settings) : undefined;
-      const head = open?.head ?? source.head, ancestry = known ? 'inside' : ancestryOf(git, target, head);
+      const head = open?.head ?? source.head, ancestry = known ? 'inside' : correction ? 'ahead' : ancestryOf(git, target, head);
       // What another card brought stays out, also when it was in the project while this one was at work.
-      const { books } = this.given, out = (books ?? this.adoptions).out(input, git, target).filter(row => row.card_id === input.cardId && stillHas(git, head, row));
-      const adopted = !open?.blocker && head !== base && ancestry === 'inside' && !out.some(row => row.result_head === head);
+      const { books } = this.given, out = correction ? [] : (books ?? this.adoptions).out(input, git, target).filter(row => row.card_id === input.cardId && stillHas(git, head, row));
+      const adopted = correction ? receipt?.decision === 'adopted' : !open?.blocker && head !== base && ancestry === 'inside' && !out.some(row => row.result_head === head);
       const joined: Joined = adopted ? { tree: treeOf(git, target), joined: false, ancestry, conflicts: [], parents: [], back: [] } : joinStates(git, target, head, out, ancestry);
       const range = adopted || joined.conflicts.length ? [base, head] : [target, joined.tree];
       const diff: DiffGit = (args, max) => git(args, { max }).output;
@@ -341,32 +372,43 @@ export class TeamResultAdoption {
       // The assignment may have changed since preview or while the package was downloading.
       // Check before the final synchronous inspection of the folder and the subsequent Git move.
       let reviewBlocker: string | undefined;
-      if ((purpose === 'look' || purpose === 'adopt') && !books && !adopted) {
+      if ((purpose === 'look' || purpose === 'adopt' || correction && purpose === 'test') && !books && !adopted) {
         try {
-          await this.given.remote.checkResultAdoption({ workspaceId: input.workspaceId, projectId: input.projectId,
+          const proof = await this.given.remote.checkResultAdoption({ workspaceId: input.workspaceId, projectId: input.projectId,
             expectedMemberId: place.session.memberId, cardId: input.cardId, runId: receipt?.manifest.runId ?? input.runId!,
             transferId: input.transferId ?? null });
+          if (correction ? !proof || proof.accepted || proof.baseCommit !== base || proof.headCommit !== head ||
+            proof.revision !== correction.expectedRevision : !!proof) throw Error(RESULT_MOVED);
         } catch (error) {
-          if (purpose === 'adopt') throw error;
-          // Keep the comparison visible, including in an archived project.
+          if (purpose !== 'look') throw error;
+          // The owner can inspect a package while its review is still pending.
           reviewBlocker = error instanceof Error ? error.message : RESULT_DENIED;
         }
         await this.given.remote.checkoutSession(input.workspaceId, place.session);
       }
-
+      if (inspected) {
+        // A cached comparison is still private. Bind it to a live, authorized receipt even for a detail request.
+        const { session, selected } = place;
+        const now = await inspectCorrection(this.given.remote, input, session.memberId);
+        await this.given.remote.checkoutSession(input.workspaceId, session);
+        if (!sameInspection(inspected, now) || this.given.device.deviceId() !== place.deviceId ||
+          this.given.device.checkout(input.workspaceId, input.projectId, session.memberId) !== selected ||
+          relativeTo(root, selected) || !stillAtTeamCheckout(selected, target)) throw Error(RESULT_MOVED);
+      }
       // A running agent owns these unsaved files. Keep them out of the owner's view and refuse any write.
       const occupied = !adopted && this.given.occupied(root);
       const kept = adopted || occupied ? [] : openFiles(root), stamp = projectStamp(root, kept);
       // Changing test scripts must invalidate the previous preview and any evidence collected for it.
       const token = sha(JSON.stringify([input.workspaceId, input.projectId, place.session.memberId, this.script(input),
         input.cardId, input.transferId ?? input.runId, root, branch, target, head, stamp, joined.conflicts.length ? joined.conflicts : joined.tree,
+        ...(correction ? [correction.expectedRevision, base, place.deviceId, place.session.fingerprint, place.selected, adopted] : []),
         ...(books ? [books.stamp(input)] : [])]));
       const shown = view && compared(diff, range, head, view, token);
       const test = !scripts || joined.conflicts.length ? null : this.testOf(input, scripts(target, PACKAGE), scripts(joined.tree, PACKAGE), token);
       // First, because what an agent has open there would look like changes of the owner.
       const reason = adopted ? null : occupied ? AGENT_THERE : reviewBlocker ?? (receipt && books?.blocker(input, receipt));
-      const blocker = adopted ? null : reason ? { reason, files: [] } : open?.blocker ?? blockerOf(place, kept, git, source, joined);
-      const state: State = { token, adopted, branch, joined: joined.joined, conflicts: joined.conflicts, blocker, test,
+      const blocker = adopted ? null : reason ? { reason, files: [] } : open?.blocker ?? blockerOf(place, kept, git, source, joined, !!correction);
+      const state: State = { token, adopted, branch, ...correction && { correction }, joined: joined.joined, conflicts: joined.conflicts, blocker, test,
         ...(scripts && !test && otherScripts(scripts(joined.tree, PACKAGE)) && { others: true }), ...(kept.length > 0 && { openFiles: true }) };
       if (adopted && books && receipt && receipt.decision !== 'adopted')
         books.arrived(input, { receipt, head, root, branch: branch ?? '', repositoryKey: repositoryKey(place.at.commonDir), token, span: stepWith(git, head, base, target), back: [] });
@@ -374,6 +416,7 @@ export class TeamResultAdoption {
       return { adopted, out: out.some(row => row.result_head === head), answer: work({ stamp, sameLocks, testHash, state, shown, git: diff, range, place, source: { ...source, head }, receipt, joined, settings }) };
     });
     // The server did not hear about it the last time.
+    if (correction) return result.answer;
     if (result.adopted && receipt && receipt.decision !== 'adopted') await this.tell(input);
     else if (receipt?.decision === 'adopted' && result.out) await this.untell(input);
     return result.answer;
@@ -420,19 +463,22 @@ export class TeamResultAdoption {
   /** Runs the test in a copy that is thrown away. It executes the code of the result on this device, so a person starts it. */
   async test(input: TeamResultTarget & { token: string }): Promise<TeamResultTest> {
     const stopper = new AbortController(), startedAt = new Date().toISOString();
-    const { test, folder, checkout, packages, locked, session, selection, approved } = await this.read(input, null, ({ state, place, source, joined, sameLocks, testHash }) => {
+    const { test, folder, checkout, packages, locked, session, selection, approved, inspected } = await this.read(input, null, ({ state, place, source, joined, sameLocks, testHash, receipt }) => {
       if (state.token !== input.token) throw new Error(RESULT_MOVED);
       if (!state.test || state.blocker || !testHash) throw new Error(state.blocker?.reason ?? RESULT_NO_TEST);
       if (state.test.state === 'running') throw new Error('This test is already running.');
       const copy = makeCopy(place, source, joined, sameLocks);
       this.evidence.set(state.token, { state: 'running', output: '', startedAt, stopper });
-      return { test: state.test, session: place.session, selection: this.script(input), approved: testHash, ...copy };
+      const inspected = state.correction && receipt ? { receipt, correction: state.correction } : null;
+      return { test: state.test, session: place.session, inspected, selection: this.script(input), approved: testHash, ...copy };
     }, 'test');
     const { token } = input;
     try {
       const check = async () => {
         stopper.signal.throwIfAborted();
         const current = await this.access(input, session);
+        if (inspected && (!current.corrections ||
+          !sameInspection(inspected, await inspectCorrection(this.given.remote, input, session.memberId)))) throw Error(RESULT_MOVED);
         if (current.memberId !== session.memberId || selection !== this.script(input) ||
             npmScriptApprovalHash(checkout, test.script) !== approved) throw new Error(RESULT_MOVED);
       };
@@ -452,15 +498,67 @@ export class TeamResultAdoption {
   }
   stopTest({ token }: { token: string }): void { this.evidence.get(token)?.stopper?.abort(); }
 
+  /** A correction is published as the new team base. No reference in the selected folder is moved. */
+  private async adoptCorrection(input: TeamResultTarget & AdoptTeamResult): Promise<AdoptedTeamResult> {
+    const { remote, device, db, appDataDirectory } = this.given;
+    const { workspaceId, projectId, transferId, cardId, correction } = input;
+    if (!correction || !transferId || this.given.books || !remote.shareMemberCorrection) throw Error(RESULT_MOVED);
+    const checked = await this.read(input, null, ({ stamp, place, source, state, receipt }) => {
+      if (!receipt || !place.session.corrections || !sameCorrection(correction, state.correction)
+        || (input.prepareOnly !== undefined && (input.prepareOnly !== true || !state.adopted))
+        || state.token !== input.token || state.conflicts.length) throw Error(RESULT_MOVED);
+      if (state.blocker) throw Error(state.blocker.reason);
+      if (!state.adopted && (state.test ? state.test.state !== 'passed' : input.untested !== true))
+        throw Error(state.test ? RESULT_UNTESTED : RESULT_NO_TEST);
+      if (this.given.busy(repositoryKey(place.at.commonDir))) throw Error(RESULT_MOVED);
+      return { place, stamp, receipt, reviewPath: source.path, adopted: state.adopted, script: this.script(input) };
+    }, 'adopt');
+    const { session, at, selected, root, deviceId } = checked.place;
+    const { memberId, fingerprint } = session;
+    const { runId } = checked.receipt.manifest;
+    const sameSession = remote.sessionGuard?.(workspaceId);
+    const { baseCommit, headCommit, expectedRevision } = correction;
+    const done = { commit: headCommit, branch: '', told: true, revision: expectedRevision + 1 };
+    if (checked.adopted && at.head === headCommit) return done;
+
+    // Persist the local copy first. A crash or lost response can then be resolved by checking
+    // this exact transfer again, without ever having to guess which files the owner approved.
+    const { key, stage } = await prepareCorrectionStage(db, appDataDirectory, { workspaceId, projectId, cardId,
+      memberId, fingerprint, runId, deviceId, transferId, baseCommit, headCommit, expectedRevision,
+      head: at.head, path: selected, reviewPath: checked.reviewPath });
+    const now = await inspectCorrection(remote, input, memberId);
+    if (!sameInspection({ receipt: checked.receipt, correction }, now)) throw Error(RESULT_MOVED);
+    const actor = await this.access(input, session);
+    await remote.checkoutSession(workspaceId, session);
+    // Another window or an editor can change the pending copy during those requests.
+    await reviewCheckoutPath(appDataDirectory, stage.checkout);
+    if (sameSession?.() === false) throw Error(reviewBaseMessages.denied);
+    if (JSON.stringify(correctionStage(db, key, headCommit)) !== JSON.stringify(stage)
+      || !actor.corrections || actor.memberId !== memberId || device.deviceId() !== deviceId
+      || device.checkout(workspaceId, projectId, memberId) !== selected || relativeTo(root, selected)
+      || this.given.busy(repositoryKey(at.commonDir)) || this.given.occupied(root)
+      || this.script(input) !== checked.script || !stillAtTeamCheckout(selected, at.head)
+      || (!checked.adopted && checked.stamp !== projectStamp(root, openFiles(root)))) throw Error(RESULT_MOVED);
+    if (!checked.adopted) {
+      const result = await remote.shareMemberCorrection({ workspaceId, projectId, expectedMemberId: memberId,
+        cardId, transferId, runId, baseCommit, headCommit, expectedRevision, confirmed: true }, session, sameSession);
+      if (result.commit !== headCommit || result.revision !== done.revision || result.cardId !== cardId ||
+        result.transferId !== transferId || result.runId !== runId || result.projectId !== projectId) throw Error(RESULT_MOVED);
+    }
+    this.evidence.delete(input.token);
+    return done;
+  }
+
   /** The one place that moves the branch of the project, and only forwards. Everything is looked at again right before. */
   async adopt(input: TeamResultTarget & AdoptTeamResult): Promise<AdoptedTeamResult> {
     if (input?.confirm !== true) throw new Error(RESULT_MOVED);
+    if (input.correction !== undefined || input.prepareOnly !== undefined) return this.adoptCorrection(input);
     const { books } = this.given;
     let memberId = '', head = '', column: string | null = null;
     const done = await this.read(input, null, ({ stamp, state, place, source, receipt, joined }) => {
       const { root, at: { head: target, branch, commonDir } } = place;
       memberId = place.session.memberId;
-      if (state.token !== input.token) throw new Error(RESULT_MOVED);
+      if (state.correction || state.token !== input.token) throw new Error(RESULT_MOVED);
       if (state.adopted) return { branch: branch ?? '', commit: target };
       if (joined.conflicts.length) throw new Error(RESULT_CONFLICTS);
       if (state.blocker) throw new Error(state.blocker.reason);
@@ -510,6 +608,7 @@ export class TeamResultAdoption {
   /** What the project went through with one result, or `null` when it is not in there. */
   private async change(input: TeamResultTarget): Promise<(Change & { head: string; row?: TeamAdoption; scope: AdoptionScope; title: string }) | null> {
     const { remote, busy, occupied } = this.given, place = await this.place(input), { root } = place, git = gitIn(root), { workspaceId, projectId, cardId } = input;
+    if (place.session.corrections && input.transferId) return null;
     const receipts = await remote.memberResults(input), own = input.transferId === undefined ? await this.own(input, place) : undefined;
     const manifest = own ? undefined : (await this.receipt(input)).manifest, head = own?.head ?? manifest!.headCommit, base = own?.base ?? manifest!.baseCommit;
     const scope = { workspaceId, projectId, expectedMemberId: place.session.memberId }, cards = await remote.board({ ...scope, cards: 'all' }).then(board => board.cards, () => []);
@@ -567,9 +666,11 @@ export class TeamResultAdoption {
 
   /** The colleague reads that it did not go into the project. It can still be adopted later. */
   async decline(input: TeamResultTarget & { transferId: string }): Promise<void> {
-    await this.access(input);
-    await this.receipt(input);
-    await this.given.remote.decideMemberResult(input, 'declined');
+    const session = await this.access(input);
+    if (session.corrections) await inspectCorrection(this.given.remote, input, session.memberId);
+    else await this.receipt(input);
+    await this.given.remote.decideMemberResult({ ...input, expectedMemberId: session.memberId }, 'declined');
+    if (session.corrections) return;
     this.discard(input.transferId);
   }
 

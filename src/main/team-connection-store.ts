@@ -75,6 +75,7 @@ export class TeamConnectionStore {
   private readonly file: string;
   private pending: Promise<void> = Promise.resolve();
   private readonly listeners: ((workspaceId: string) => void)[] = [];
+  private readonly generations = new Map<string, symbol>();
 
   constructor(userDataDirectory: string, private readonly secure: Encryptor) {
     this.file = join(userDataDirectory, 'team-connections.bin');
@@ -83,7 +84,15 @@ export class TeamConnectionStore {
   /** Called after a connection was saved, replaced or removed, whatever caused it. */
   watch(listener: (workspaceId: string) => void) { this.listeners.push(listener); }
 
+  /** Stamp after authentication. Check synchronously after a final async disk scan, before local writes. */
+  sessionGuard(workspaceId: string): () => boolean {
+    const generation = this.generations.get(workspaceId) ?? Symbol();
+    this.generations.set(workspaceId, generation);
+    return () => this.generations.get(workspaceId) === generation;
+  }
+
   private changed(workspaceId: string) {
+    this.generations.delete(workspaceId);
     for (const listener of this.listeners) {
       try { listener(workspaceId); } catch { /* The change itself is already saved. */ }
     }

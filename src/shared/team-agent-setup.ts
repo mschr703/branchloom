@@ -17,6 +17,8 @@ export interface TeamAgentBase {
 // Paths and local readiness never leave this computer.
 export interface TeamAgentSetup extends TeamAgentBase {
   repositoryName?: string;
+  /** Local, single-choice confirmation. Never sent to the team server. */
+  choiceId?: string;
   checkoutPath: string | null;
   localCommit: string | null;
   ready: boolean;
@@ -40,6 +42,8 @@ export interface TeamStateFollow {
 }
 
 export interface PublishTeamAgentBase extends TeamAgentScope {
+  /** Required when confirming a folder in the desktop app. */
+  choiceId?: string;
   kind: 'empty' | 'commit';
   expectedRevision: number;
   commit: string | null;

@@ -41,7 +41,7 @@ export async function hostedProject(commit = 'a'.repeat(40), guard?: (projectId:
   // The app and its server share this process. While Git holds it up, the server must not hang up on a connection that the app uses next.
   const start = async () => { const url = await server.start(); server['server']!.keepAliveTimeout = 120_000; return url; };
   let coordinatorUrl = await start();
-  const client = (member = owner) => new TeamRemoteClient({ get: async () => ({ workspaceId, projectId, memberId: member.id, credential: member.credential, coordinatorUrl }) } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore);
+  const client = (member = owner, request?: typeof fetch) => new TeamRemoteClient({ get: async () => ({ workspaceId, projectId, memberId: member.id, credential: member.credential, coordinatorUrl }) } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore, request);
   const scope = (member = owner) => ({ workspaceId, projectId, expectedMemberId: member.id });
   const revision = (cardId: string) => store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(cardId) as number;
   const target = (member = developer, cardId = card) => ({ ...scope(member), cardId, expectedRevision: revision(cardId) });
