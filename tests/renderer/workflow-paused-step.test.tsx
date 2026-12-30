@@ -54,6 +54,22 @@ describe('paused multi-step workflow view', () => {
     expect(running).not.toContain('Wartet auf Platz');
   });
 
+  it('keeps a wireframe approval visible after adopting an independent parallel card', () => {
+    const other = { ...snapshot.cards[0]!, id: 'later', title: 'Desserts' };
+    const recent: Workflow = { ...workflow, cardIds: [other.id], pauseReason: 'user',
+      startError: { message: 'Karte „Desserts“ wartet auf die aktuelle Wireframe-Freigabe.', at },
+      stepCards: [{ cardId: 'card', sessionId: 'first', state: 'complete', adoptedAt: '2026-11-24T05:00:00.000Z' },
+        { cardId: other.id, state: 'pending', sessionId: null }] };
+    const html = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot,
+      cards: [...snapshot.cards, other], workflows: [recent] }, mutate }));
+    expect(html).toContain('Ins Projekt übernommen');
+    expect(html).not.toContain('<summary>Letzter Startversuch</summary>');
+    const article = html.slice(html.indexOf('id="workflow-workflow"')).split('</article>')[0]!;
+    const buttons = article.slice(article.indexOf('class="workflow-actions"'));
+    expect(buttons).toContain('Wireframe-Freigabe');
+    expect(buttons).not.toContain('Beim Fortsetzen prüft Branchloom');
+  });
+
   it('keeps the right prerequisite visible after an unrelated card was taken into the project', () => {
     const link = { ...snapshot.cards[0]!, id: 'choices', title: 'Auswahl' };
     const next = { ...link, id: 'total', title: 'Summe' };

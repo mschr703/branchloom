@@ -235,6 +235,14 @@ describe('the route of an adopted card', () => {
     expect(crossProject()).toBe('Seit dem letzten Startversuch wurde eine Karte übernommen. Prüfe den nächsten Schritt im Workflow.');
     expect(globalInboxItems(f.store, { query: 'Übernimm zuerst' }).items).toHaveLength(0);
     expect(shown().startError?.message).toContain('Übernimm zuerst');
+    // Keep the original timestamp and the exact same adoption receipt.
+    f.store.db.exec('SAVEPOINT wireframe');
+    try {
+      const reason = 'Karte „B“ wartet auf die aktuelle Wireframe-Freigabe.';
+      expect(f.store.db.prepare('UPDATE workflow_start_errors SET message=? WHERE workflow_id=?').run(reason, flow.id).changes).toBe(1);
+      expect(crossProject()).toContain(reason);
+      expect(globalInboxItems(f.store, { query: 'Wireframe' }).items.some(item => item.sourceId === flow.id)).toBe(true);
+    } finally { f.store.db.exec('ROLLBACK TO wireframe; RELEASE wireframe'); }
     expect(freeCards(f.store).has(b)).toBe(true);
     expect(shown()).toMatchObject({ state: 'paused', cardIds: [b], stepCards: [
       { cardId: a, state: 'complete', sessionId, adoptedAt: expect.any(String) },

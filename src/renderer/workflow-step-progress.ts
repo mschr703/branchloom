@@ -1,14 +1,22 @@
 import type { ProjectSnapshot, Workflow } from '../shared/types';
 import { stepCardAdoption } from '../shared/workflow-evidence';
 
+// Wireframe checks and other blockers have the same card prefix. Never
+// identify a card by its title or dismiss combined diagnostics from old builds.
+function adoptionRequest(message: string) {
+  return !message.includes(' Karte „') &&
+    /^Karte „[^“]+“: (?:Übernimm zuerst [^“]+\.|Sichere die offenen Änderungen von „[^“]+“ und übernimm sie ins Projekt\.)$/.test(message);
+}
+
 /** An earlier wait still belongs in the history. Resuming remains an explicit
  * action and will check the actual project and all its prerequisites again. */
 export function changedSinceCardWait(workflow: Workflow) {
   const wait = workflow.startError;
   return workflow.state === 'paused' && !workflow.waitingForExit && !workflow.limitWait &&
     !workflow.queueHold && !workflow.queueReturned && !workflow.queueSkip &&
-    (workflow.pauseReason ?? 'user') === 'user' && !!wait && wait.message.startsWith('Karte „') &&
-    !!workflow.stepCards?.some(row => (stepCardAdoption(row) ?? '') > wait.at);
+    (workflow.pauseReason ?? 'user') === 'user' && !!wait && adoptionRequest(wait.message) &&
+    workflow.stepCards?.length === 2 && workflow.stepCards.some(row => row.state === 'pending') &&
+    workflow.stepCards.some(row => row.state === 'complete' && (stepCardAdoption(row) ?? '') > wait.at);
 }
 
 /** Use the same persisted step and current session for the badge, instructions

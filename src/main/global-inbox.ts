@@ -56,7 +56,10 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
       CASE WHEN start_error.message IS NOT NULL THEN 'Workflow-Start fehlgeschlagen: ' || substr(start_error.message, 1, 300)
         ELSE 'Workflow ist pausiert; Verlauf vor Fortsetzung prüfen.' END AS detail, w.updated_at AS recorded_at,
       NULL AS agent_id,
-      CASE WHEN substr(start_error.message, 1, 7) = 'Karte „' AND NOT EXISTS
+      CASE WHEN (start_error.message GLOB 'Karte „?*“: Übernimm zuerst ?*.' OR
+        start_error.message GLOB 'Karte „?*“: Sichere die offenen Änderungen von „?*“ und übernimm sie ins Projekt.')
+        AND start_error.message NOT GLOB '*“: Übernimm zuerst *“*'
+        AND instr(start_error.message, ' Karte „') = 0 AND NOT EXISTS
         (SELECT 1 FROM workflow_plan_members m WHERE m.workflow_id = w.id) THEN start_error.failed_at END AS card_wait_at,
       CASE WHEN w.current_step > 0 AND w.current_step = json_array_length(w.steps_json) - 1 AND json_array_length(w.card_ids_json) = 1
         AND json_extract(w.steps_json, '$[' || w.current_step || '].agentId') IS NULL AND start_error.message IS NULL
@@ -70,7 +73,9 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
     SELECT id, kind, category, project_id, project_name, source_id, title,
       CASE WHEN category = 'paused' AND card_wait_at IS NOT NULL AND EXISTS (
         SELECT 1 FROM (${workflowStepRows}) step
-        WHERE step.workflowId = flows.source_id AND step.finishedAt > flows.card_wait_at
+        WHERE step.workflowId = flows.source_id
+        GROUP BY step.workflowId
+        HAVING count(*) = 2 AND sum(step.state = 'pending') = 1 AND max(step.finishedAt) > flows.card_wait_at
       ) THEN 'Seit dem letzten Startversuch wurde eine Karte übernommen. Prüfe den nächsten Schritt im Workflow.'
       ELSE detail END AS detail, recorded_at, agent_id FROM flows
     WHERE finished_card IS NULL OR category <> 'manual'
