@@ -16,7 +16,8 @@ import { gitLineFeedDigest } from './run-save-proof';
 import type { StudioStore } from './store';
 
 const execFileAsync = promisify(execFile);
-const DEADLINE_MS = 10_000;
+/** All questions to Git about one card together. On a busy computer each of them can take more than a second to start. */
+const DEADLINE_MS = 30_000;
 const MAX_OUTPUT = 8 * 1024 * 1024;
 const MAX_HASHED_BYTES = 64 * 1024 * 1024;
 const MAX_COUNTED_BYTES = 20 * 1024 * 1024;
