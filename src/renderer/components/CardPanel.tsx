@@ -300,16 +300,23 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
     void workspace.save(choice, () => mutate(() => window.studio.setCardWorkspace({ projectId: card.projectId, cardId: card.id, choice })));
   }
   /** Work that is not in the project yet lies in the folder of the card. A run that has to change it must not start anywhere else. */
-  const [staysInFolder, setStaysInFolder] = useState<string | null>(null);
-  const stayInFolder = () => setStaysInFolder(card.id);
+  const [folderRequest, setFolderRequest] = useState<{ cardId: string; attempted: boolean }>();
+  const stayInFolder = () => setFolderRequest({ cardId: card.id, attempted: false });
+  const requiredFolder = folderRequest?.cardId === card.id ? folderRequest : undefined;
+  const retryFolder = requiredFolder?.attempted && workspace.view?.existing && !workspace.own && !workspace.saving;
   /** Somebody began to adopt the result elsewhere, so the card says at once what is still in the way. */
   const adoption = focusWorktree?.target === 'adopt' && !focusWorktree.draft
     ? JSON.stringify([card.projectId, card.id, focusWorktree.token]) : undefined;
   useEffect(() => {
-    if (staysInFolder !== card.id || !workspace.view || workspace.saving) return;
-    setStaysInFolder(null);
-    if (workspace.view.existing && !workspace.own) workInOwnFolder();
-  }, [staysInFolder, card.id, workspace.view, workspace.saving]);
+    if (!requiredFolder || !workspace.view || workspace.saving) return;
+    if (!workspace.view.existing || workspace.own) {
+      setFolderRequest(undefined);
+    } else if (!requiredFolder.attempted) {
+      // A refused save leaves the old folder selected. Wait for a deliberate retry.
+      setFolderRequest({ ...requiredFolder, attempted: true });
+      workInOwnFolder();
+    }
+  }, [requiredFolder, workspace.view, workspace.saving]);
   const [message, setMessage] = useState('');
   const [sessionChoice, setSessionChoice] = useState<string | null>(focusSessionId ?? null);
   const [clockNow, setClockNow] = useState(() => Date.now());
@@ -360,7 +367,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
     if (previous.labels.join('\n') !== card.labels.join('\n'))
       setLabels((value) => value.join('\n') === previous.labels.join('\n') ? card.labels : value);
   }, [card]);
-  useEffect(() => { setEditing(false); setNextRun(undefined); setTalking(false); setOptionsChoice(null); }, [card.id]);
+  useEffect(() => { setEditing(false); setNextRun(undefined); setFolderRequest(undefined); setTalking(false); setOptionsChoice(null); }, [card.id]);
   useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setAgentId(''); setPrompt(''); setIncludeDescription(true); setModeChoice(null); setMessage(''); setTrash(undefined); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
   // Wait for the native dialog to unmount. An inert drawer cannot accept focus.
   useEffect(() => {
@@ -444,7 +451,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   // The saved card always goes along. Only what the person adds for this run travels from here.
   const ownText = prompt.trim() || undefined;
   const tooLong = (ownText?.length ?? 0) > START_TEXT_LIMIT;
-  const folderKnown = !resultFirst || Boolean(workspace.view && !workspace.saving && staysInFolder !== card.id);
+  const folderKnown = !requiredFolder && (!resultFirst || Boolean(workspace.view && !workspace.saving));
   const memoryAvailable = folderKnown && !tooLong && chosenAgent && chosenAgent.kind !== 'custom' && !card.archivedAt && !hasRunningSession;
   const alone = chosenAgent ? worksAlone(chosenAgent) : false, choosesMode = chosenAgent?.kind === 'codex' || chosenAgent?.kind === 'claude';
   const startMode = modeChoice && modeChoice.agentId === chosenAgentId ? modeChoice.mode : chosenAgent?.kind === 'claude' && !alone ? 'interactive' : 'one-shot';
@@ -482,7 +489,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   const memory = memoryAvailable && !unsavedCard && memoryChoice?.key === memoryKey ? memoryChoice.selection : undefined;
   const questionView = useCardQuestions(card, JSON.stringify([card.updatedAt, session?.id, session?.state, snapshot.cardQuestions?.[card.id]]));
   // Reading another start can involve Git in every preceding checkout.
-  const hiddenFollowUp = resultFirst && (shownPart !== 'agent' || !nextRunOpen || !folderKnown);
+  const hiddenFollowUp = !folderKnown || (resultFirst && (shownPart !== 'agent' || !nextRunOpen));
   const startPreview = useStartPreview(!chosenAgent || card.archivedAt || hasRunningSession || target.blocked || hiddenFollowUp ? null : {
     cardId: card.id, agentId: chosenAgentId, prompt: ownText, useWorktree, ...target.request,
     ...(previewChoice.approval ? { previewApproval: previewChoice.approval } : {}),
@@ -732,8 +739,11 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
         {memoryNotice && !hasRunningSession && <p className="inline-note" role="status">{t[memoryNotice]}</p>}
         {resultFirst && nextRunOpen && !workspace.view && !workspace.failed &&
           <p className="field-help" role="status">{cardWorkspaceCopy(language)('checkingFolder')}</p>}
+        {retryFolder && <p className="inline-error" role="alert">{cardWorkspaceCopy(language)('ownRequired')}{' '}
+          <button type="button" className="text-button" onClick={() => { stayInFolder(); jumpTo('prompt'); }}>{cardWorkspaceCopy(language)('retryOwn')}</button>
+        </p>}
         {startPreview.view}
-        {workspace.view && target.target(cardWorkspaceCopy(language)(useWorktree ? 'own' : 'project'))}
+        {folderKnown && workspace.view && target.target(cardWorkspaceCopy(language)(useWorktree ? 'own' : 'project'))}
         {needsFolder && !optionsOpen && <button type="button" className="text-button" onClick={() => setOptionsChoice(true)}>{cardWorkspaceCopy(language)('title')}</button>}
         {beforeStart.block(cannotStart) ?? (missingCode.length > 0 ? <MissingPredecessorCode missing={missingCode} disabled={cannotStart} starting={starting} startLabel={t.starting}
           checking={startPreview.checking} onCheck={button => {

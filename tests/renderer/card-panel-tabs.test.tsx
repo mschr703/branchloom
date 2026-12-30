@@ -345,7 +345,7 @@ it('reads the next start only for an open follow-up and checks again after retur
   } finally { vi.useRealTimers(); }
 });
 
-it('prepares a requested correction in the existing folder before asking for a start preview', async () => {
+it.each([false, true])('prepares a requested correction in its own folder before a preview (retry %s)', async retry => {
   vi.useFakeTimers();
   try {
     const before = { ...await window.studio.cardWorkspace(card.id), repository: true, existing: true,
@@ -353,8 +353,10 @@ it('prepares a requested correction in the existing folder before asking for a s
     const read = vi.fn(async () => before);
     let finish!: () => void;
     const pending = new Promise<void>(resolve => { finish = resolve; });
+    let failed = false;
     const save = vi.fn(async () => {
       await pending;
+      if (retry && !failed) { failed = true; throw Error('Could not save this folder'); }
       return { ...before, own: true, choice: { ...before.choice, folder: 'own' } };
     });
     const preview = vi.fn(window.studio.previewCardStart);
@@ -381,6 +383,21 @@ it('prepares a requested correction in the existing folder before asking for a s
     expect(preview).not.toHaveBeenCalled();
     await act(async () => { finish(); });
     await pass();
+    if (retry) {
+      expect(preview).not.toHaveBeenCalled();
+      expect(form.querySelector<HTMLButtonElement>('.agent-actions .primary-button')!.disabled).toBe(true);
+      expect(form.querySelector<HTMLTextAreaElement>('label.field-label > textarea')!.value).toBe(draft);
+      expect(save).toHaveBeenCalledTimes(1);
+      const again = button('Arbeitskopie erneut wählen');
+      again.focus();
+      expect(document.activeElement).toBe(again);
+      await act(async () => again.click());
+      await pass();
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(document.activeElement).toBe(form.querySelector('label.field-label > textarea'));
+      expect(form.querySelector<HTMLTextAreaElement>('label.field-label > textarea')!.value).toBe(draft);
+      expect(form.textContent).not.toContain('Arbeitskopie erneut wählen');
+    }
     expect(preview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: card.id, prompt: draft, useWorktree: true }));
     expect(launch).not.toHaveBeenCalled();
   } finally { vi.useRealTimers(); }
