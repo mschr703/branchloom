@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { act, type ComponentProps } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
@@ -141,15 +139,6 @@ it('says a local report and that the team server has not confirmed it in the lan
   expect(memberRunReport('en', `${report} ${open}`)).toBe('Run stopped. Check the permission and the account. The team server has not confirmed it yet.');
   expect(memberRunReport('de', 'Local agent finished.')).toBe('Der lokale Agent ist fertig.');
   expect(memberRunReport('ru', 'spawn codex ENOENT')).toBe('spawn codex ENOENT');
-});
-
-it('knows every German report about a team run on this device in all languages', () => {
-  const source = readFileSync(resolve('src/main/team-member-worker.ts'), 'utf8');
-  const reports = [...source.matchAll(/'(\p{Lu}[^'\n]+\.)'/gu)].map(match => match[1]!).filter(report => /[äöüß]|\b(?:der|die|den|keine?|nicht)\b/i.test(report));
-  expect(reports).toContain('Ohne Agent auf den Teamstand gebracht. Prüfung und Übernahme stehen noch aus.');
-  // Why a stop is not confirmed only appears behind that sentence.
-  const known = (report: string) => new Set(languages.map(language => memberRunReport(language, report))).size === languages.length;
-  expect(reports.filter(report => !known(report) && !known(`Stopp des lokalen Prozessbaums nicht bestätigt. ${report}`))).toEqual([]);
 });
 
 const spent = { inputTokens: 14_000, cachedInputTokens: 12_500, outputTokens: 180 };

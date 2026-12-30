@@ -12,7 +12,6 @@ Im Reiter **Änderungen** steht oben eine Leiste mit genau einem nächsten Schri
 | Zusammengeführt, aber das Projekt hat keinen Test | [**Ohne Test übernehmen**](G02_DIVERGENT_INTEGRATION.md#ohne-automatischen-test) nach einer Warnung |
 | Der letzte Lauf wurde gestoppt | [**Trotzdem übernehmen**](#nach-einem-gestoppten-lauf) nach einer Warnung, oder **Neuen Lauf vorbereiten** |
 | Der letzte Lauf ist gescheitert | **Neuen Lauf vorbereiten** |
-| Eine Entscheidung, Regel oder Quelle für die Karte hat sich [nach dem Lauf geändert](DECISION_INBOX.md#wenn-sich-eine-vorgabe-während-der-arbeit-ändert) | **Neuen Lauf vorbereiten**. Der Agent arbeitet dann mit der aktuellen Vorgabe |
 | Test nicht bestanden | **Vom Agenten beheben lassen** oder **Test wiederholen** |
 | Alles belegt | **Geprüft, jetzt übernehmen** schreibt ins Projekt. Ist das Ziel nicht `main` oder `master`, steht der Branch dabei |
 | Eine Datei lässt sich nicht mitnehmen | Die Leiste nennt sie, **Ordner öffnen** |

@@ -13,7 +13,7 @@ const obstacles: [Obstacle, RegExp][] = [
   ['commit', /Worktree hat nicht committete Änderungen/],
   ['files', /im Arbeitsordner der Karte\.$|in \.gitignore|Git-Konflikt offen/],
   ['target', /eigene Änderungen im Projektordner überschreiben/],
-  ['rerun', /latest card run (must finish|is no longer)|decision, rule or source permission changed/],
+  ['rerun', /latest card run (must finish|is no longer)/],
   ['qa', /browser QA report failed/],
   ['review', /Öffne die Prüfer der Karte/],
   ['order', /Another card is going into/],

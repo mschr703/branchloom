@@ -483,11 +483,10 @@ describe('work without a commit', () => {
 });
 
 describe('what is in the way', () => {
-  const requirement = 'A decision, rule or source permission changed or could not be verified. Check the current requirement with the agent or start a new run before integrating.';
   it.each([
     ['Worktree hat nicht committete Änderungen.', 'commit'], ['Worktree hat nicht committete Änderungen. ' + diverged, 'commit'],
     ['Auf dieser Karte oder im Ziel-Checkout läuft noch ein Agent.', 'agent'], [diverged, 'merge'],
-    [diverged + ' Das Ergebnis würde eigene Änderungen im Projektordner überschreiben: a.txt.', 'target'], [diverged + ' Im Ziel-Checkout läuft bereits ein Git-Vorgang.', 'other'], ['The latest card run is no longer a successful worktree run.', 'rerun'], [requirement, 'rerun'],
+    [diverged + ' Das Ergebnis würde eigene Änderungen im Projektordner überschreiben: a.txt.', 'target'], [diverged + ' Im Ziel-Checkout läuft bereits ein Git-Vorgang.', 'other'], ['The latest card run is no longer a successful worktree run.', 'rerun'],
     ['The latest saved browser QA report failed. Review it before integration.', 'qa'],
     ['„inner/“ lässt sich nicht mit übernehmen. Verschiebe oder lösche es im Arbeitsordner der Karte.', 'files'],
     ['Hier liegen 900 neue Dateien. Meist fehlt dann ein Ordner wie node_modules in .gitignore.', 'files'],
@@ -499,16 +498,6 @@ describe('what is in the way', () => {
     const view = await mount({ blocked });
     await view.press('Übernehmen'); await view.press(label);
     expect(view.onOpenPart).toHaveBeenCalledWith(part);
-  });
-
-  it('says in plain words that a requirement changed after the run, and leads to a new one', async () => {
-    const view = await mount({ blocked: requirement });
-    await view.press('Übernehmen');
-    expect(view.bar()!.textContent).toContain('Eine Entscheidung, Regel oder Quelle für diese Karte hat sich geändert oder ließ sich nicht bestätigen. Starte den Agenten noch einmal mit der aktuellen Vorgabe');
-    expect(view.bar()!.textContent).not.toContain('permission');
-    expect(view.buttons()).toContain('Erneut prüfen');
-    await view.press('Neuen Lauf vorbereiten');
-    expect(view.onOpenPart).toHaveBeenCalledWith('agent');
   });
 
   it('names the open files of the project folder that Git must not overwrite', async () => {

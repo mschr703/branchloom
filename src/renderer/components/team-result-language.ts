@@ -11,19 +11,19 @@ export const teamResultText = phraseBook({
   'Korrektur auf Teamstand {0}': ['Correction to team version {0}', 'Correction de la version d’équipe {0}', '团队版本 {0} 的修正', 'Исправление версии команды {0}'],
   'Dein Ordner hat einen anderen Stand und bleibt unverändert.': [
     'Your folder is on a different version and will stay unchanged.',
-    'Votre dossier contient une autre version et restera intact.',
+    'Ton dossier contient une autre version et restera intact.',
     '你的文件夹使用的是其他版本，内容将保持不变。',
     'В вашей папке другая версия. Папка останется без изменений.',
   ],
   'Wähle unter „Team → Mitglieder“ erst „{0}“, dann „{1}“. Prüfe die Korrektur in der Kopie erneut.': [
     'Under Team → Members, select “{0}”, then “{1}”. Review the correction again in that copy.',
-    'Dans Équipe → Membres, choisissez « {0} », puis « {1} ». Vérifiez à nouveau la correction dans cette copie.',
+    'Dans Équipe → Membres, choisis « {0} », puis « {1} ». Vérifie à nouveau la correction dans cette copie.',
     '在“团队 → 成员”中，先选择“{0}”，再选择“{1}”。请在该副本中重新检查修正。',
     'В разделе «Команда → Участники» выберите «{0}», затем «{1}». Ещё раз проверьте исправление в этой копии.',
   ],
   'Wähle unter „Team → Mitglieder“ eine getrennte Kopie oder einen Ordner mit dem bestätigten Teamstand. Öffne die Korrektur danach erneut.': [
     'Under Team → Members, choose a separate copy or a folder with the confirmed team version. Then reopen the correction.',
-    'Dans Équipe → Membres, choisissez une copie distincte ou un dossier contenant la version d’équipe confirmée. Rouvrez ensuite la correction.',
+    'Dans Équipe → Membres, choisis une copie distincte ou un dossier contenant la version d’équipe confirmée. Rouvre ensuite la correction.',
     '在“团队 → 成员”中选择单独的副本或包含已确认团队版本的文件夹，然后重新打开修正。',
     'В разделе «Команда → Участники» выберите отдельную копию или папку с подтверждённой версией команды. Затем снова откройте исправление.',
   ],
