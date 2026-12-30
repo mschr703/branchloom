@@ -44,7 +44,7 @@ export const executePictures: PictureExecutor = ({ executable, args, cwd, env, s
     return '';
   });
   checkCodexReserve('codex');
-  const call = beginModelCall(profile), child = new CodexPipeProcess(executable, args, { cwd, env, stdin });
+  const child = new CodexPipeProcess(executable, args, { cwd, env, stdin }), call = beginModelCall(profile);
   const finish = (well: boolean) => {
     if (over) return;
     over = true;

@@ -1,4 +1,8 @@
+import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
+import { beginModelCall } from '../../src/main/model-calls';
+import { executePictures } from '../../src/main/picture-proposal';
+import { executePlanner } from '../../src/main/workflow-planner';
 import { ReleaseUpdateActivity, ReleaseUpdateController, type ReleaseUpdateBackend } from '../../src/main/release-updater';
 import type { ReleaseUpdateState } from '../../src/shared/release-update';
 
@@ -71,6 +75,34 @@ describe('release updates', () => {
     finish();
     await run;
     expect(idle()).toBe(true);
+  });
+
+  it('stays ready while an agent answers, whatever it was asked for', async () => {
+    const activity = new ReleaseUpdateActivity();
+    const item = fixture(() => activity.idle(new Map()));
+    item.emit('available', '0.2.0');
+    let answer!: ReturnType<typeof beginModelCall>;
+    // The person goes on working during the download and asks the manager.
+    vi.mocked(item.backend.download).mockImplementationOnce(async () => { answer = beginModelCall(); });
+    expect((await item.controller.update()).phase).toBe('blocked');
+    const other = beginModelCall();
+    other.end(false, null);
+    other.end(false, null);
+    expect((await item.controller.update()).phase).toBe('blocked');
+    expect(item.backend.install).not.toHaveBeenCalled();
+    answer.end(true, null);
+    await item.controller.update();
+    expect(item.backend.download).toHaveBeenCalledOnce();
+    expect(item.backend.install).toHaveBeenCalledOnce();
+  });
+
+  it('does not wait for an agent that could not even start', async () => {
+    const activity = new ReleaseUpdateActivity();
+    // Node refuses such an argument before there is a process.
+    const call = { executable: process.execPath, args: ['\0'], cwd: tmpdir() };
+    await expect(executePlanner({ ...call, outputPath: '' })).rejects.toThrow('null bytes');
+    await expect(executePictures({ ...call, env: {}, stdin: '', signal: new AbortController().signal })).rejects.toThrow('null bytes');
+    expect(activity.idle(new Map())).toBe(true);
   });
 
   it('does not download or install when an update is merely found', async () => {
