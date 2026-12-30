@@ -17,6 +17,7 @@ afterEach(() => {
   for (const runner of runners.splice(0)) runner.dispose();
   for (const store of stores.splice(0)) store.close();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  vi.restoreAllMocks();
 });
 
 function git(cwd: string, ...args: string[]): void { execFileSync('git', args, { cwd, windowsHide: true, stdio: 'pipe' }); }
@@ -49,7 +50,7 @@ function fixture() {
 }
 
 async function ready(runner: DevEnvironmentRunner, cardId: string) {
-  // The runner has its own bounded 20-second readiness/ownership deadline.
+  // The runner has its own bounded readiness/ownership deadline.
   // Leave time for that result instead of failing after 60 polls, which can
   // take less than its deadline on a busy Windows CI host.
   const deadline = Date.now() + 30_000;
@@ -141,10 +142,11 @@ describe('manual card development environments', () => {
     writeFileSync(join(worktree.cwd, 'idle-server.js'), 'setInterval(() => {}, 1000);');
     saveDevEnvironmentProfile(store, { ...profile, args: ['idle-server.js', '--host', '127.0.0.1', '--port', '{port}'] });
     const runner = new DevEnvironmentRunner(store); runners.push(runner);
-    const started = await runner.start(first.id);
+    const started = await runner.start(first.id), now = Date.now;
+    vi.spyOn(Date, 'now').mockImplementation(() => now() + 60_000);
     const settled = await ready(runner, first.id);
     expect(settled?.state).toBe('failed');
-    expect(settled?.output).toContain('Readiness marker was not found within 20 seconds.');
+    expect(settled?.output).toContain('Readiness marker was not found within 60 seconds.');
     expect(() => runner.verifyCurrentPreview(first.id, started.id)).toThrow('no longer managed');
   });
 

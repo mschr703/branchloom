@@ -1,7 +1,7 @@
 import type { PageProblem, PreviewApproval } from '../shared/design-review';
 import type { CardQaViewport } from '../shared/types';
 import { cardQaFree, runCardQa } from './card-qa';
-import { devEnvironmentProfile, type DevEnvironmentRunner } from './dev-environment';
+import { devEnvironmentProfile, PREVIEW_START_MS, type DevEnvironmentRunner } from './dev-environment';
 import type { FinishedWork } from './finished-work';
 import { verifiedCardWorktreePath } from './git-worktree';
 import type { StudioStore } from './store';
@@ -27,7 +27,7 @@ export class PagePictures {
   private readonly startWithin: number;
 
   constructor(private readonly store: StudioStore, private readonly runner: Runner,
-    { capture = runCardQa, free = cardQaFree, every = 250, startWithin = 25_000 }: { capture?: Capture; free?: (cardId: string) => boolean; every?: number; startWithin?: number } = {}) {
+    { capture = runCardQa, free = cardQaFree, every = 250, startWithin = PREVIEW_START_MS + 5_000 }: { capture?: Capture; free?: (cardId: string) => boolean; every?: number; startWithin?: number } = {}) {
     this.capture = capture; this.free = free; this.every = every; this.startWithin = startWithin;
   }
 
