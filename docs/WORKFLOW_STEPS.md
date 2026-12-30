@@ -38,6 +38,8 @@ Bei vielen Karten zeigt der Workflow zuerst die laufenden und noch zu bearbeiten
 
 Unter **Verlauf → Aktivität** zählt der Workflow auch die bereits übernommenen Karten des angezeigten Schritts. Wenn die Agenten fertig sind und für eine der Arbeitskopien noch eine Entscheidung aussteht, siehst du **Prüfung offen**. Öffne den Workflow und wähle **Änderungen prüfen** bei der betreffenden Karte.
 
+Sobald alle Ergebnisse des letzten gemeinsamen Schritts übernommen sind, bringt dich **Ergebnisse ansehen** direkt zum **Projektstand**. Unter **Karten** findest du die einzelnen Beiträge. Bei einer Webseite mit einer gespeicherten `index.html` zeigt **Wie probiere ich die Seite aus?** die Möglichkeiten mit und ohne Server. Die statische Vorschau führt keine Skripte aus.
+
 Fehlt beim Prüfen noch etwas? Öffne die betreffende lokale Karte über den Workflow. Nach einem beendeten Lauf mit eigener Arbeitskopie findest du unter **Agent** die Aktion **Nacharbeit vorbereiten**. Beschreibe, was noch fehlt, und prüfe vor dem Start den Arbeitsordner. Das Öffnen des Formulars lässt deine Ordnerwahl unverändert. Branchloom liest die Startvorschau erst, wenn du die Nacharbeit aufklappst. Wechselst du beim Schreiben zwischen den Reitern derselben Karte, bleibt dein Text erhalten. Beim Zurückkehren prüft Branchloom die Voraussetzungen erneut.
 
 Wenn du die Karte in derselben Arbeitskopie weiterbearbeiten lässt, zeigt der Workflow den weiteren Lauf an. Öffne anschließend **Aktuellen Stand ansehen**, um die Dateien zu prüfen. Nach der Übernahme zählt die überarbeitete Karte weiter zum Schritt, sofern die App sie sicher zuordnen kann. Im Verlauf bleibt der ursprüngliche Lauf erhalten.

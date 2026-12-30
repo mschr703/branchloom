@@ -404,6 +404,12 @@ function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
         <ResultFiles files={commit?.files?.map(file => file.path)} label={resultPreviewCopy(props.language)('commitFiles')} />
         {stale ? <p role="alert">{t.stale}</p> : preview ? available && <p>{t.staticHint}</p>
           : <p role="alert">{t.previewError}</p>}
+        {available && !snapshot.team && typeof window.studio.openResultDirectory === 'function' &&
+          <details className="project-result-how" key={head}>
+            <summary>{t.trySite}</summary>
+            <p>{t.tryLocalFile}</p>
+            {onBrowser && <p>{t.checkRunning}</p>}
+          </details>}
         {(available || live || typeof window.studio.openResultDirectory === 'function') && <div className="project-result-actions">
           {available && <button className="primary-button project-result-static" type="button" disabled={!!action}
             onClick={() => void openStatic()}><PanelsTopLeft size={16} aria-hidden="true" />{t.staticOpen}</button>}

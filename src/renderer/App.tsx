@@ -1447,7 +1447,7 @@ export function App() {
       usage: () => history('usage'),
       changelog: () => <ChangelogView key={snapshot.project.id} projectId={snapshot.project.id} cardTitles={snapshot.cards} cardId={historyCardId}
         onOpenCard={(id) => navigateToEntity('card', id)} onOpenQaReport={navigateToQaReport} onOpenSession={(id) => void openSessionFromMemory(id)} />,
-      workflows: () => <WorkflowView snapshot={snapshot} mutate={mutate} onOpenWorktree={openCardTarget} onShowProject={accessLost ? undefined : showProject}
+      workflows: () => <WorkflowView snapshot={snapshot} mutate={mutate} onOpenWorktree={openCardTarget} onShowProject={accessLost ? undefined : () => openResults({ tab: 'project' })}
         onOpenProfile={snapshot.team || accessLost ? undefined : (workflowId, agentId) => {
           if (snapshot.project.id !== activeProjectId.current || !setView('agents')) return;
           setWorkflowProfile({ projectId: snapshot.project.id, workflowId, agentId });

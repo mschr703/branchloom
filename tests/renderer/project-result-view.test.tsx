@@ -708,6 +708,29 @@ it.each([false, true])('shows one part at a time, keeps the others mounted and s
   expect((document.activeElement as HTMLElement).dataset.tab).toBe('cards');
 });
 
+it('lands on the finished project and explains how to try a website without opening a file or starting a preview', async () => {
+  const api = Object.assign(studio(), { openResultDirectory: vi.fn().mockResolvedValue(undefined) });
+  const { onBrowser } = await mount(api, { start: { tab: 'project' } });
+  expect(node('[data-tab=project]')?.getAttribute('aria-selected')).toBe('true');
+  const help = node('details.project-result-how') as HTMLDetailsElement;
+  expect(help.open).toBe(false);
+  await act(async () => help.querySelector('summary')!.click());
+  expect(help.open).toBe(true);
+  expect(help.textContent).toContain('index.html');
+  expect(help.textContent).toContain('vertraust');
+  expect(help.textContent).toContain('Webvorschau');
+  expect(api.startProjectStaticPreview).not.toHaveBeenCalled();
+  expect(api.openProjectStaticPreview).not.toHaveBeenCalled();
+  expect(api.openResultDirectory).not.toHaveBeenCalled();
+  expect(onBrowser).not.toHaveBeenCalled();
+  await click('directory');
+  expect(api.openResultDirectory).toHaveBeenCalledWith(projectId);
+  await tab('cards');
+  expect(node('[data-tab=cards]')?.getAttribute('aria-selected')).toBe('true');
+  await tab('project');
+  expect(help.open).toBe(true);
+});
+
 it('links separate Git and draft evidence and opens only the selected static revision on request', async () => {
   const { api, onOpenCard, onClose, onFeed, onChanges } = await mount();
   const dialog = document.querySelector('dialog')!;
@@ -1011,6 +1034,7 @@ it('shows a script without a website, image or Studio, separates agent claims fr
   expect(text()).not.toMatch(/Studio verbinden|index\.html|Im Git-Verlauf dieses Stands/);
   expect(api.resultWebsiteFrame).not.toHaveBeenCalled();
   expect(api.resultStudioTargets).not.toHaveBeenCalled();
+  expect(node('.project-result-how')).toBeNull();
   await act(async () => node('.result-revise')!.click());
   expect(onWork).toHaveBeenCalledWith(item, 'revise');
   await click('directory');

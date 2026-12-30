@@ -1,3 +1,6 @@
+/* The workbench has no horizontal padding inside a workflow. Keep its focus
+   ring outside the first letter and the last action on return from a card. */
+.workflow-workbench .workflow-card:focus { outline: 2px solid var(--focus); outline-offset: 3px; }
 .workflow-card.search-target > .workflow-actions { scroll-margin-block: 14px; }
 .wf-step-cards {
   min-width: 0;
