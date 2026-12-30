@@ -140,6 +140,34 @@ it('selects only the project whose current revision and commit match, including 
   expect(ready()).toBe(true);
 });
 
+it('guides the author of a hidden pre-joint upload to the new base without offering to resend it', async () => {
+  const f = await hostedProject(a, undefined, 'project');
+  const source = finish(f, f.card);
+  const old = f.create('Ordinary upload'), decided = f.create('Already declined');
+  const pending = await submit(f, old, c, 1), declined = await submit(f, decided, c, 1);
+  expect((await f.raw(declined.path + '/decision', { decision: 'declined' })).status).toBe(200);
+  const ownStatus = (cardId: string) => f.client(f.developer).memberRunForCard({ ...f.scope(f.developer), cardId });
+  expect(await ownStatus(old)).not.toHaveProperty('earlierCorrection');
+  expect(await f.client().memberResults(f.scope())).toHaveLength(2);
+  publish(f, b, 1);
+  jointMarker(f, source.id);
+
+  expect(await ownStatus(old)).toMatchObject({ id: pending.runId, earlierCorrection: true });
+  expect(await f.client().memberRunForCard({ ...f.scope(), cardId: old })).not.toHaveProperty('earlierCorrection');
+  expect(await ownStatus(decided)).not.toHaveProperty('earlierCorrection');
+  expect(await f.client().memberResults(f.scope())).toMatchObject([
+    { manifest: { transferId: declined.transferId }, decision: 'declined' },
+  ]);
+  expect((await f.raw(pending.path + '/package')).ok).toBe(false);
+  await expect(pending.resend()).rejects.toThrow();
+  expect(offers(f)).toEqual([]);
+  await f.restart();
+  expect(await ownStatus(old)).toMatchObject({ id: pending.runId, earlierCorrection: true });
+  const active = f.create('Current upload'), incoming = await submit(f, active, c, 2);
+  expect(await ownStatus(active)).not.toHaveProperty('earlierCorrection');
+  expect(offers(f)).toEqual([incoming.runId]);
+});
+
 it('backfills only current joint work and never grants a pre-existing package', async () => {
   const f = await hostedProject(a, undefined, true);
   const source = finish(f, f.card);

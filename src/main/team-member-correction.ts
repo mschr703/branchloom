@@ -145,10 +145,13 @@ export function ownerCorrectionState(store: StudioStore, credential: string,
   if (row.group_id !== null || row.group_revision !== null) return actor.role === 'owner' ? 'group' : undefined;
   const base = readTeamAgentBase(store, credential, run.projectId, true);
   if (actor.role !== 'owner') {
-    // A worker can finish after a concurrent adoption. Never offer its old
-    // starting revision as a fresh handover. Sent work still has a receipt.
-    if (!base.repositoryRequired && base.commit && row.base_revision < base.revision &&
-        !runSourceLost(db, run.id, true) && !newestHandovers(db, run.projectId, run.cardId).has(run.id)) return 'earlier';
+    // A previous upload may predate the first joint publication. Only a
+    // decision or a still visible delivery can guide its author at this point.
+    if (!base.repositoryRequired && base.commit && row.base_revision < base.revision && !runSourceLost(db, run.id, true)) {
+      const delivery = newestHandovers(db, run.projectId, run.cardId).get(run.id);
+      if (!delivery || (!db.prepare('SELECT 1 FROM team_member_result_decisions WHERE transfer_id=?').get(delivery.transferId) &&
+        !outstandingCorrection(db, run.projectId, delivery.transferId))) return 'earlier';
+    }
     return;
   }
   if (!base.canManage || base.repositoryRequired || !base.commit) return 'unavailable';
