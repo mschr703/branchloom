@@ -91,6 +91,9 @@ it.each(['departure', 'withdrawal', 'departure after QA'] as const)('reviews the
   for (const cardId of [next, sibling]) setCardRunDependencies(f.store, { cardId, prerequisiteCardIds: [f.card] });
   const { grant, gate, review, inspect, approve, finish, reserve } = await withdrawnInput(f, f.card, next, undefined, true);
   const { manifest } = (await f.client().memberResults(f.scope()))[0]!;
+  // A marker for a private reference in the old run, never an input for this one.
+  const source = randomUUID();
+  f.store.db.prepare('INSERT INTO run_reference_access(run_id, member, source_id) VALUES (?,1,?)').run(manifest.runId, source);
   const leave = () => revokeTeamMember(f.store.db, f.developer.credential, f.developer.id);
   if (reason === 'departure') leave();
   else grant(false);
@@ -118,9 +121,18 @@ it.each(['departure', 'withdrawal', 'departure after QA'] as const)('reviews the
   expect(run.task?.predecessors).toMatchObject([{ cardId: f.card, done: 'confirmed', notes: null, git: null,
     code: { commit: manifest.headCommit, reason: null }, reviewed: { revision: 2, paths: ['src/route.ts'] } }]);
   expect(run.task?.predecessors?.[0]).not.toHaveProperty('correction');
+  expect(f.store.db.prepare('SELECT predecessor_id FROM team_member_prerequisites WHERE run_id=? AND card_id=?')
+    .pluck().get(run.id, f.card)).toBeNull();
+  expect(f.store.db.prepare('SELECT 1 FROM run_reference_access WHERE run_id=? AND source_id=?').get(run.id, source)).toBeUndefined();
   expect(hasSupersededInput(f.store.db, run.id)).toBe(false);
   expect(teamMemberHasProjectCapability(f.store.db, f.developer.id, f.projectId, 'share_result')).toBe(false);
   expect(currentMemberEvidence(f.store, f.projectId, [{ id: manifest.runId, cardId: f.card }], true)).toBe(false);
   expect((await f.client().teamAgentBase(f.scope())).correctionSource).toBeUndefined();
   expect((await f.raw('/member-results/' + manifest.transferId + '/package')).ok).toBe(false);
+  if (reason === 'withdrawal') {
+    f.store.db.prepare('UPDATE run_reference_access SET withdrawn=1 WHERE run_id=? AND source_id=?').run(manifest.runId, source);
+    expect(gate().canStart).toBe(false);
+    await expect(inspect()).rejects.toThrow();
+    await expect(approve(proof.token)).rejects.toThrow();
+  }
 });
