@@ -1,3 +1,4 @@
+import { gitComparisonLines } from '../shared/pr-draft-language';
 import { accessFailure } from './access-failures';
 import { boardFailure } from './board-failures';
 import { boardMessages } from './board-message-language';
@@ -303,4 +304,4 @@ const revision = {
 export const coreFailures: Failures = { ...preview, ...integration, ...revision, ...memberResult, ...resultHandover, ...takeBackFailures, ...memberRun, ...taskTool, ...boardFailure, ...accessFailure, ...conversationFailure, ...whiteboardFailure, ...teamWhiteboardFailure, ...deviceFailure };
 
 /** Failures that come in German only and are not tied to one view, by their German wording. */
-export const coreMessages: Phrases = { ...cardMessages, ...savedQueueMessages, ...boardMessages, ...startMessages, ...toolMessages, ...conversationMessages, ...whiteboardMessages, ...teamWhiteboardMessages, ...deviceMessages, ...studioMessages };
+export const coreMessages: Phrases = { ...gitComparisonLines, ...cardMessages, ...savedQueueMessages, ...boardMessages, ...startMessages, ...toolMessages, ...conversationMessages, ...whiteboardMessages, ...teamWhiteboardMessages, ...deviceMessages, ...studioMessages };

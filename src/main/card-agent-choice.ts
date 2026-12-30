@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import { stepFollowsColumn, type CardAgentChoice } from '../shared/card-agent-choice';
 import { agentLevels, columnSettings } from '../shared/column-settings';
 import type { AgentKind } from '../shared/team-card-agent';
-import { disabledCardAgentMessage } from '../shared/agent-program-message';
+import { disabledAgentMessage, disabledCardAgentMessage } from '../shared/agent-program-message';
 import type { AgentPreset, Column, ColumnEffort, Workflow } from '../shared/types';
 import { isCardReference } from './card-reference-lock';
 import type { StudioStore } from './store';
@@ -59,7 +59,7 @@ export function cardAgentChoice(db: Database.Database, cardId: string): CardAgen
 }
 
 export function checkedChoice(agent: AgentPreset, input: { model: unknown; effort: unknown }): CardAgentChoice {
-  if (!agent.enabled) throw new Error(`„${agent.name}“ ist abgeschaltet. Schalte das Profil ein oder wähle ein anderes.`);
+  if (!agent.enabled) throw new Error(disabledAgentMessage(agent.name));
   const model = typeof input.model === 'string' ? input.model.trim() || null : null;
   if ((input.model != null && typeof input.model !== 'string') || (model && (agent.kind === 'custom' || model.length > 200 || !/^[^\s\x00-\x1f\x7f-][^\s\x00-\x1f\x7f]*$/.test(model))))
     throw new Error(`Dieses Modell geht mit „${agent.name}“ nicht.`);

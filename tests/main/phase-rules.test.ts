@@ -256,6 +256,24 @@ describe('preview of one phase', () => {
     store.close();
   });
 
+  it('gives the reason the start itself would give when the agent is switched off or gone', () => {
+    const { store, project, work, card, agent, builder, rule } = fixture();
+    const look = () => phasePreview(store, { projectId: project.id, columnId: work.id, cardId: card.id }).entry.blockers;
+    rule({ start: 'ask' });
+    store.saveAgent({ ...builder, enabled: false });
+    expect(look()).toEqual(['„Builder“ ist abgeschaltet. Schalte das Profil ein oder wähle ein anderes.']);
+    store.updateColumn({ id: work.id, agentId: null });
+    expect(look()).toEqual([]);
+    store.db.prepare("INSERT INTO team_column_agents (column_id, kind) VALUES (?, 'codex')").run(work.id);
+    expect(look()).toEqual(['Wähle für diese Spalte zuerst einen Agenten.']);
+    const fixed = agent('Fixed');
+    setCardAgentChoice(store, { projectId: project.id, cardId: card.id, choice: { agentId: fixed.id, model: null, effort: null } });
+    expect(look()).toEqual([]);
+    store.saveAgent({ ...fixed, enabled: false });
+    expect(look()).toEqual(['Der fest gewählte Agent „Fixed“ ist abgeschaltet. Schalte ihn ein oder wähle an der Karte einen anderen oder „Nach Spalte“.']);
+    store.close();
+  });
+
   it('says what happens after the run and before leaving as it works today', () => {
     const { store, project, columns, work, card, rule } = fixture();
     const look = () => phasePreview(store, { projectId: project.id, columnId: work.id, cardId: card.id });

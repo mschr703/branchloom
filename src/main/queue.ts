@@ -70,8 +70,9 @@ export async function testCompletedQueueCard(store: StudioStore, projectId: stri
     WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`).get(projectId) as { id: string } | undefined;
   if (!activation) throw new Error('The active queue start has no saved provenance.');
   const test = await runIntegrationTest(store, cardId, undefined, policy.hash, activation.id);
+  if (test.state === 'failed') throw new Error(`„npm run ${test.scriptName}“ ist fehlgeschlagen. Was er geschrieben hat, steht an der Karte.`);
   if (test.state !== 'passed' || !test.current)
-    throw new Error(`npm run ${test.scriptName} endete mit ${test.state}${test.current ? '' : ' oder veraltetem Git-Stand'}.`);
+    throw new Error(`Das Ergebnis von „npm run ${test.scriptName}“ gilt nicht. Während der Test lief, haben sich Dateien, die Karte oder das Projekt geändert.`);
 }
 const CONNECTION_PAUSE_PREFIX = 'Gerät meldete offline.';
 
@@ -743,11 +744,12 @@ export class ProjectQueueEngine {
       if (this.disposed) return;
       const queue = this.store.projectQueue(projectId);
       if (error !== null && queue.state === 'running' && queueWorkflowIds(queue).includes(flow.id) && this.activation(projectId) === activation) {
-        const detail = errorText(error).slice(0, 300);
+        // In the note of a paused queue the reason ends with the full stop of that note.
+        const detail = errorText(error).slice(0, 300), inside = detail.replace(/\.$/, '');
         // Somebody reads a failed test first, and what is wrong may still be corrected.
         if (kind === 'qa' || !this.design?.helps(flow.cardIds[0]!)) this.refuse(projectId, flow, kind === 'test'
-          ? { pause: `Automatischer Kartentest angehalten: ${detail}. Test- und Git-Stand prüfen; Queue bewusst fortsetzen.`, hold: `Automatischer Kartentest nicht bestanden: ${detail}` }
-          : { pause: `Automatische Browser-QA angehalten: ${detail}. Bericht und Vorschau prüfen; Queue bewusst fortsetzen.`, hold: `Automatische Browser-QA nicht bestanden: ${detail}` },
+          ? { pause: `Automatischer Kartentest angehalten: ${inside}. Test- und Git-Stand prüfen; Queue bewusst fortsetzen.`, hold: `Automatischer Kartentest nicht bestanden: ${detail}` }
+          : { pause: `Automatische Browser-QA angehalten: ${inside}. Bericht und Vorschau prüfen; Queue bewusst fortsetzen.`, hold: `Automatische Browser-QA nicht bestanden: ${detail}` },
         queueTakesSeveral(this.store, projectId));
       }
       this.pump(projectId);

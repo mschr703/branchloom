@@ -49,6 +49,25 @@ it('says in every language that a card waits for the test, the design review or 
     for (const language of foreign) expect(shownFailure(language, text), text).not.toMatch(/geprüft|nachgebessert|steht noch aus|Vorgänger|Wartet/);
 });
 
+it('says in every language why the test of a card failed or does not count, also in the note of a paused queue', () => {
+  const failed = '„npm run verify“ ist fehlgeschlagen. Was er geschrieben hat, steht an der Karte.';
+  const changed = 'Das Ergebnis von „npm run verify“ gilt nicht. Während der Test lief, haben sich Dateien, die Karte oder das Projekt geändert.';
+  const paused = (reason: string) => `Automatischer Kartentest angehalten: ${reason} Test- und Git-Stand prüfen; Queue bewusst fortsetzen.`;
+  for (const reason of [failed, changed]) {
+    expect(readFileSync(resolve('src/main/queue.ts'), 'utf8')).toContain(reason.replace('verify', '${test.scriptName}'));
+    for (const text of [`Automatischer Kartentest nicht bestanden: ${reason}`, paused(reason)]) {
+      const shown = foreign.map(language => shownFailure(language, text));
+      expect(shownFailure('de', text)).toBe(text);
+      expect(new Set([text, ...shown]).size).toBe(5);
+      for (const item of shown) { expect(item).toContain('npm run verify'); expect(item).not.toMatch(/fehlgeschlagen|gilt nicht|Während|geschrieben|\.\.|。\.|。。/); }
+    }
+  }
+  expect(shownFailure('en', paused(failed))).toBe('Automatic card test stopped: “npm run verify” failed. What it wrote is on the card. Check the test and Git state, then continue the queue yourself.');
+  // A report that comes without a full stop, and one that was saved before this wording.
+  expect(shownFailure('de', paused('Project not found.'))).not.toContain('not found');
+  expect(shownFailure('en', paused('npm run verify endete mit failed..'))).toBe('Automatic card test stopped: npm run verify endete mit failed.. Check the test and Git state, then continue the queue yourself.');
+});
+
 it('keeps titles and numbers inside a reason', () => {
   const failed = 'Drei Karten nacheinander sind gescheitert, zuletzt „Tomaten“. Es starten keine neuen Karten. Prüfe die Ursache, bevor du die Warteschlange fortsetzt.';
   expect(shownFailure('en', failed)).toBe('Three cards in a row have failed, most recently “Tomaten”. No new cards start. Check the cause before you continue the queue.');

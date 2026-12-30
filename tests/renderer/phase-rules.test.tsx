@@ -78,6 +78,16 @@ it('names what would stop the start', async () => {
   expect(host.textContent).toContain('2');
 });
 
+it('says in the language of the app what would stop the start', async () => {
+  preview.mockResolvedValue(seen({ outcome: 'starts', blockers: ['„Planer“ ist abgeschaltet. Schalte das Profil ein oder wähle ein anderes.',
+    'Diese Spalte erlaubt nur Lesen. Bei „Gemini“ kann Branchloom das nicht durchsetzen. Wähle einen Codex- oder Claude-Agenten oder ändere die Rechte der Spalte.',
+    'Vorgänger „Suche“ – Ein manueller Schritt im Ablauf ist noch offen.'] }));
+  await act(async () => root.render(<PhaseRulesSettings language="en" column={snapshot().columns.find(item => item.id === 'plan')!} snapshot={snapshot()} mutate={mutate} />));
+  expect([...host.querySelectorAll('li')].map(item => item.textContent)).toEqual(['“Planer” is switched off. Switch the profile on or choose another one.',
+    'This column allows reading only. Branchloom cannot enforce that for “Gemini”. Choose a Codex or Claude agent or change the rights of the column.',
+    'Prerequisite “Suche”: A manual step in the workflow is still open.']);
+});
+
 it('needs an agent for a start and a program that can be kept from writing', async () => {
   await show(snapshot(), 'build');
   const option = (label: string, value: string) => [...select(label).options].find(item => item.value === value)!;

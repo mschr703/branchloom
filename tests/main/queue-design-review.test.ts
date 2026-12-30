@@ -377,7 +377,7 @@ describe('a queue whose tests somebody reads', () => {
     await f.succeed('Karte 1'); await started(f, 1); await answer(f, improve);
     await f.succeed('Karte 1');
     await vi.waitFor(() => expect(f.active()).toEqual(names(2)));
-    expect(f.store.db.prepare(HELD).pluck().all()).toEqual([expect.stringContaining('Automatischer Kartentest nicht bestanden')]);
+    expect(f.store.db.prepare(HELD).pluck().all()).toEqual(['Automatischer Kartentest nicht bestanden: „npm run verify“ ist fehlgeschlagen. Was er geschrieben hat, steht an der Karte.']);
     expect(f.reviewed).toHaveLength(1);
     expect(corrections(f)).toEqual(names(1));
   }, TIME);
@@ -414,7 +414,8 @@ describe('a queue whose tests somebody reads', () => {
       for (const folder of folders.slice(1)) if (fs.realpathSync(folder) !== fs.realpathSync('.')) fs.appendFileSync(path.join(folder, 'late.txt'), 'late'); process.exit(1);`);
     await f.succeed('Karte 1');
     // With one card at a time the queue waits for the person.
-    await vi.waitFor(() => expect(f.now()).toMatchObject({ state: 'paused', pauseReason: expect.stringContaining('Automatischer Kartentest angehalten') }));
+    await vi.waitFor(() => expect(f.now()).toMatchObject({ state: 'paused',
+      pauseReason: 'Automatischer Kartentest angehalten: Das Ergebnis von „npm run verify“ gilt nicht. Während der Test lief, haben sich Dateien, die Karte oder das Projekt geändert. Test- und Git-Stand prüfen; Queue bewusst fortsetzen.' }));
     expect(readFileSync(join(f.store.cardWorktree(f.id('Karte 1'))!.path, 'late.txt'), 'utf8')).toBe('late');
     expect(f.reviewed).toEqual([]);
   }, TIME);

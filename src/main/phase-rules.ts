@@ -96,7 +96,7 @@ function checkPhaseRules(store: StudioStore, column: Column, rules: PhaseRules, 
     || !['project', 'stay', 'move', 'approval'].includes(rules.next) || rules.nextColumnId !== null && typeof rules.nextColumnId !== 'string'
     || rules.nextColumnId !== null && !['move', 'approval'].includes(rules.next)) throw new Error('Diese Regeln sind ungültig.');
   const agent = columnAgent(store, column);
-  if (rules.start !== 'none' && !agent) throw new PhaseRuleRefused('agent', 'Wähle für diese Spalte zuerst einen Agenten.');
+  if (rules.start !== 'none' && !agent) throw new PhaseRuleRefused('agent', COLUMN_NEEDS_AGENT);
   if (rules.access === 'read-only' && agent && !canOnlyRead(agent.kind)) throw new PhaseRuleRefused('reader', readOnlyRefusal(agent.name));
   if (rules.next === 'move' && rules.access === 'read-only') throw new PhaseRuleRefused('reads', 'Wer nur liest, hinterlässt keine Änderung als Beleg. Wähle hier das Weitergehen mit deiner Freigabe.');
   // A next column that was deleted or sorted away does not stand in the way of the other rules.
@@ -106,6 +106,8 @@ function checkPhaseRules(store: StudioStore, column: Column, rules: PhaseRules, 
   if (rules.next === 'approval') return;
   if (!safeReviewDestination(store, column.projectId, next.id)) throw new PhaseRuleRefused('unsafe', 'Von selbst geht keine Karte in die letzte Spalte oder in eine Spalte, die sofort einen Agenten startet.');
 }
+
+export const COLUMN_NEEDS_AGENT = 'Wähle für diese Spalte zuerst einen Agenten.';
 
 export const readOnlyRefusal = (name: string) =>
   `Diese Spalte erlaubt nur Lesen. Bei „${name}“ kann Branchloom das nicht durchsetzen. Wähle einen Codex- oder Claude-Agenten oder ändere die Rechte der Spalte.`;
