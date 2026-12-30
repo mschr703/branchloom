@@ -164,9 +164,11 @@ export function scanTeamMemberCommittedContent(input: {
   };
 
   try {
-    // Resolve both objects before using them; a hash-shaped string alone is not proof.
-    git(['cat-file', '-e', `${input.baseCommit}^{commit}`]);
-    git(['cat-file', '-e', `${input.headCommit}^{commit}`]);
+    // Check both immutable IDs together. Batch mode reports missing objects even on a successful exit.
+    const expected = [input.baseCommit, input.headCommit].map(id => id.toLowerCase());
+    const objects = git(['cat-file', '--batch-check=%(objectname) %(objecttype)'], MAX_GIT_OUTPUT,
+      expected.map(id => `${id}^{commit}\n`).join(''));
+    if (objects.toString('latin1') !== expected.map(id => `${id} commit\n`).join('')) throw new Error('inspection-limit');
     const currentHead = git(['rev-parse', '--verify', 'HEAD^{commit}']).toString('ascii').trim();
     if (!input.notYetHead && currentHead.toLowerCase() !== input.headCommit.toLowerCase()) {
       add('[history]', 'invalid-history'); return finish();

@@ -338,10 +338,12 @@ it('migrates a pre-setup database, retaining a genuine Git reservation and check
   expect((await f.request(f.owner, 'agent-base', publish)).status).toBe(403);
   const first = await f.reserve(f.owner);
   expect(first).toMatchObject({ status: 201, body: { run: { baseCommit: commit } } });
-  f.db.exec('DROP TABLE team_project_agent_bases; ALTER TABLE team_member_runs DROP COLUMN base_revision');
+  // Recreate the legacy layout, before both revision checks and the protection view existed.
+  f.db.exec('DROP VIEW team_protected_result_runs; DROP TABLE team_project_agent_bases; ALTER TABLE team_member_runs DROP COLUMN base_revision');
   await f.restart(false);
   expect(f.db.prepare('SELECT * FROM team_project_agent_bases').all()).toEqual([]);
   expect(f.db.prepare('SELECT base_revision FROM team_member_runs').get()).toEqual({ base_revision: 0 });
+  expect(f.db.prepare('SELECT run_id FROM team_protected_result_runs WHERE run_id=?').get(first.body.run.id)).toBeUndefined();
   expect(await f.request(f.owner, 'agent-base')).toEqual({ status: 200, body: host });
   expect((await f.request(f.owner, 'agent-base', publish)).status).toBe(403);
   const id = first.body.run.id;

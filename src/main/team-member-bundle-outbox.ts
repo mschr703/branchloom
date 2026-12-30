@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { createReadStream, realpathSync } from 'node:fs';
 import { lstat, open, readFile, realpath, rename, rm, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { MemberTransferManifest } from './team-member-transfer-store';
@@ -90,7 +90,8 @@ export class TeamMemberBundleOutboxStore {
     if (typeof userDataDirectory !== 'string' || !isAbsolute(userDataDirectory)) {
       throw new Error('Pending member bundles need an absolute app-data directory.');
     }
-    const root = resolve(userDataDirectory);
+    // Match prepareTeamMemberBundle even for a short path or a profile junction.
+    const root = realpathSync.native(resolve(userDataDirectory));
     this.file = join(root, 'team-member-bundle-outbox.bin');
     this.packageDirectory = join(root, 'team-member-bundles');
   }

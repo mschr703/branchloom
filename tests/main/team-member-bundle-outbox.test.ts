@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import type { MemberTransferManifest } from '../../src/main/team-member-transfer-store';
 import { TeamMemberBundleOutboxStore } from '../../src/main/team-member-bundle-outbox';
@@ -18,7 +18,7 @@ const secure = {
 };
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'branchloom-member-bundle-outbox-'));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'branchloom-member-bundle-outbox-')));
   roots.push(root);
   const folder = join(root, 'team-member-bundles', `bundle-${randomUUID()}`);
   mkdirSync(folder, { recursive: true });
@@ -59,6 +59,28 @@ it('retains the exact encrypted transfer intent across restart without storing b
   expect(existsSync(f.file)).toBe(false);
   // The caller discards the exact package only after confirming the remote receipt.
   expect(existsSync(f.bundlePath)).toBe(true);
+});
+
+it('accepts a profile alias but rejects an outside bundle root pointing to the same file', async () => {
+  const other = realpathSync.native(mkdtempSync(join(tmpdir(), 'branchloom-outbox-other-')));
+  roots.push(other);
+  const f = fixture();
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  const alias = join(other, 'profile');
+  symlinkSync(f.root, alias, linkType);
+  const outbox = new TeamMemberBundleOutboxStore(alias, secure);
+
+  // The trusted profile may have an alias. An untrusted package path must still be exact.
+  const outside = join(other, 'team-member-bundles');
+  symlinkSync(join(f.root, 'team-member-bundles'), outside, linkType);
+  const wrong = join(outside, basename(dirname(f.bundlePath)), 'result.bundle');
+  expect(realpathSync.native(wrong)).toBe(f.bundlePath);
+  await expect(outbox.enqueue({ manifest: f.manifest, bundlePath: wrong })).rejects.toThrow('unsafe');
+  expect(existsSync(f.file)).toBe(false);
+
+  const prepared = { manifest: f.manifest, bundlePath: f.bundlePath };
+  await outbox.enqueue(prepared);
+  expect(await new TeamMemberBundleOutboxStore(f.root, secure).get(f.identity)).toEqual(prepared);
 });
 
 it('rejects a second package for the same run and keeps the original intent', async () => {
