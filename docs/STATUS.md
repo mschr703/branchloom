@@ -22,6 +22,8 @@ Opening a local Codex run from a workflow shows recent activity and an available
 
 A paused workflow keeps its previous run linked until the attached process exits. Restarting a step is a separate action. A stop request saved before an app interruption can lack a confirmed exit. Check the [step history](WORKFLOW_STEPS.md) and the affected files before repeating work.
 
+For a team start from a confirmed preview or a revision, the final Git checks run asynchronously. Stop can cancel them before the agent launches. A slow check triggers one fresh dispatch confirmation and another checkout comparison within the same 30-second budget. A timeout blocks launch and requires another explicit attempt. These checks do not lock the folder against other programs.
+
 Team assignment recovery uses the original device and membership. It requires the complete board, unbound cards and support for confirmed workflow steps. A missing save reply requires a manual check against the team library. A revised or removed template cannot be applied from an old receipt.
 
 Experimental features may change between releases. Check the release notes and the relevant feature guide before relying on a particular workflow.

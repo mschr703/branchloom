@@ -43,7 +43,7 @@ import { memberPoints } from './ready-points';
 import { lookUpPoints, safeClaims } from './run-proof';
 import { CommandEvidence, type RunSign } from './open-commands';
 import type { RunLook } from './team-chat-agent';
-import { captureRunGit } from './session-evidence';
+import { checkTeamLaunchGit } from './session-evidence';
 import { memberMaterialVersions, memberTaskStamp, missingTeamResult, PredecessorReportError, requirePredecessorReports, seenPredecessorCode } from './team-predecessor-code';
 import { memberCardText, memberStartParts, showsPoints, type MemberStart } from './team-start-package';
 import type { FoundNeed } from '../shared/creations';
@@ -75,6 +75,18 @@ const MAX_PRINTED = 4_000_000;
 const AGREEMENT_TOO_LONG = 'Agent nicht gestartet. Auftrag und Team-Absprache sind zusammen zu lang. Kürze die Beschreibung der Karte.';
 const MEMBER_TASK_CHANGED = 'Agent nicht gestartet. Prüfe die Vorschau erneut. Auftrag, Vorgänger, Projektstand oder Programm ließen sich nicht bestätigen.';
 const RUN_UNCONFIRMED = 'Agent nicht gestartet. Prüfe den aktuellen Lauf auf der Karte und deinen Teamzugriff.';
+
+/** A late read-only reply must never release a stopped launch. */
+async function whileStarting<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  let stop: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    stop = () => reject(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+  });
+  try { return await Promise.race([read(), cancelled]); }
+  finally { signal.removeEventListener('abort', stop!); }
+}
 
 type WorkerTarget = { workspaceId: string; projectId: string; runId: string; deviceId: string };
 
@@ -880,17 +892,20 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       }
       // Reading a predecessor can still succeed after this worker lost the right to start.
       // Real clients have this endpoint. Only an unbound local adapter may have no status reader.
-      if (!startError && (input.remote.memberRunForCard || session || expected !== undefined)) {
+      const confirmDispatch = async (signal = localSignal) => {
+        if (!input.remote.memberRunForCard && !session && expected === undefined) return;
         startError = RUN_UNCONFIRMED;
-        const current = await input.remote.memberRunForCard?.({ workspaceId: run.workspaceId, projectId: run.projectId, cardId: run.cardId }, session);
-        await localSession();
-        localSignal.throwIfAborted();
+        const current = input.remote.memberRunForCard && await whileStarting(signal, () =>
+          input.remote.memberRunForCard!({ workspaceId: run.workspaceId, projectId: run.projectId, cardId: run.cardId }, session));
+        await whileStarting(signal, localSession);
+        signal.throwIfAborted();
         if (!current || current.id !== run.id || current.actorId !== run.actorId || current.deviceId !== run.deviceId ||
           (session && current.actorId !== session.memberId) || current.workspaceId !== run.workspaceId || current.projectId !== run.projectId || current.cardId !== run.cardId ||
           current.cardRevision !== run.cardRevision || current.baseCommit !== run.baseCommit || current.state !== 'dispatching' ||
           current.codeHidden || current.stopRequestedAt !== null) throw Error(startError);
         startError = undefined;
-      }
+      };
+      if (!startError) await confirmDispatch();
       if (input.correction && !startError) {
         startError = 'Keine Korrektur übernommen. Prüfe die Freigabe, die Dateien und den Modellbefund.';
         childAlive = true;
@@ -909,9 +924,41 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         processResult = 0;
         startError = undefined;
       } else {
-        // From here to spawn, all checks are local and synchronous.
         // The bridge to the team adds to the line, so the whole of it is only known here.
         if (args && launcher && !startError && commandLineSurplus(launcher.executable, args)) startError = AGREEMENT_TOO_LONG;
+        if (args && launcher && !startError && (expected !== undefined || earlier)) {
+          // A slow checkout must leave the main process free to accept Stop. Both comparisons
+          // share one deadline. No claim or launch is repeated.
+          const deadline = AbortSignal.timeout(30_000);
+          const signal = AbortSignal.any([localSignal, deadline]);
+          const checkFolder = async () => {
+            startError = MEMBER_TASK_CHANGED;
+            const point = await checkTeamLaunchGit(path, earlier?.head ?? run.baseCommit, signal);
+            const matches = earlier || expanded?.size
+              ? await matchesEarlierWork(path, earlier ?? { head: run.baseCommit }, expanded, prepared, signal)
+              : !point.dirty;
+            if (!matches) throw Error(MEMBER_TASK_CHANGED);
+            signal.throwIfAborted();
+          };
+          try {
+            const began = performance.now();
+            await checkFolder();
+            // The dispatch may have been withdrawn during a long scan. Read it again once,
+            // then cover changes made in the folder during that server round trip as well.
+            if (performance.now() - began > 3600 && input.remote.memberRunForCard) {
+              await confirmDispatch(signal);
+              await checkFolder();
+            }
+            await whileStarting(signal, localSession);
+            signal.throwIfAborted();
+            startError = undefined;
+          } catch (error) {
+            if (deadline.aborted) startError = 'Agent nicht gestartet. Die Prüfung des Arbeitsordners und der Freigabe hat länger als 30 Sekunden gedauert. Öffne die Karte erneut und versuche es noch einmal.';
+            throw error;
+          } finally { prepared?.close(); }
+        }
+        // Check the remaining local choices after the last await, immediately before spawn.
+        localSignal.throwIfAborted();
         if (args && launcher && !startError) {
           try { assertSkillAccess(start.parts, input.skills); }
           catch { startError = 'Die Skills für diesen Auftrag haben sich geändert oder sind nicht mehr lesbar. Prüfe den Auftrag erneut.'; }
@@ -927,15 +974,10 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         }
         if (args && launcher && !startError && (expected !== undefined || earlier)) {
           try {
-            const point = captureRunGit(path, 'card-worktree');
-            if (point.head !== (earlier?.head ?? run.baseCommit) || point.dirty === null ||
-              (earlier || expanded?.size ? !matchesEarlierWork(path, earlier ?? { head: run.baseCommit }, expanded, prepared) : point.dirty))
-              throw Error(MEMBER_TASK_CHANGED);
             // The final agreement and any shortening determine the actual CLI folders.
             if (expected !== undefined) materials = memberMaterialVersions(start.parts, parts);
             verifyTask(response.run, true);
           } catch { startError = MEMBER_TASK_CHANGED; }
-          finally { prepared?.close(); }
         }
         if (args && launcher && !startError) checkCodexReserve(agent?.kind);
         if (args && !startError) emit('state', 'Local agent starting in an isolated worktree.');

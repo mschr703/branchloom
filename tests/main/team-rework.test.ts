@@ -138,17 +138,17 @@ it('compares the unchanged handover without reading or writing an unrelated inhe
       const prepared = await prepareEarlierWork(cwd, packed);
       try {
         expect(copy).toHaveBeenCalledExactlyOnceWith(index, expect.any(String));
-        expect(matchesEarlierWork(cwd, packed, undefined, prepared)).toBe(true);
-        expect(matchesEarlierWork(cwd, packed)).toBe(false);
-        expect(matchesEarlierWork(f.checkoutPath, packed, undefined, prepared)).toBe(false);
-        expect(matchesEarlierWork(cwd, { ...packed, head: packed.tree }, undefined, prepared)).toBe(false);
-        expect(matchesEarlierWork(cwd, { ...packed, tree: packed.head }, undefined, prepared)).toBe(false);
+        expect(await matchesEarlierWork(cwd, packed, undefined, prepared)).toBe(true);
+        expect(await matchesEarlierWork(cwd, packed)).toBe(false);
+        expect(await matchesEarlierWork(f.checkoutPath, packed, undefined, prepared)).toBe(false);
+        expect(await matchesEarlierWork(cwd, { ...packed, head: packed.tree }, undefined, prepared)).toBe(false);
+        expect(await matchesEarlierWork(cwd, { ...packed, tree: packed.head }, undefined, prepared)).toBe(false);
         put(cwd, 'src/old.txt', 'bad\n');
-        expect(matchesEarlierWork(cwd, packed, undefined, prepared)).toBe(false);
+        expect(await matchesEarlierWork(cwd, packed, undefined, prepared)).toBe(false);
         expect(copy).toHaveBeenCalledOnce();
       } finally { prepared?.close(); }
       expect(existsSync(dirname(copy.mock.calls[0]![1]))).toBe(false);
-      expect(matchesEarlierWork(cwd, packed, undefined, prepared)).toBe(false);
+      expect(await matchesEarlierWork(cwd, packed, undefined, prepared)).toBe(false);
       copy.mockImplementationOnce(() => { throw Error('Cannot copy the index'); });
       await expect(prepareEarlierWork(cwd, packed)).rejects.toThrow(REWORK_BASE_MOVED);
       expect(existsSync(dirname(copy.mock.calls[1]![1]))).toBe(false);
@@ -165,13 +165,13 @@ it('uses HEAD without copying a clean handover and still rejects ignored files a
   const copy = vi.spyOn(gitIndex, 'copyGitIndex');
   try {
     expect(await prepareEarlierWork(cwd, packed)).toBeUndefined();
-    expect(matchesEarlierWork(cwd, packed)).toBe(true);
+    expect(await matchesEarlierWork(cwd, packed)).toBe(true);
     put(cwd, 'secret.txt', 'unexpected');
-    expect(matchesEarlierWork(cwd, packed)).toBe(false);
+    expect(await matchesEarlierWork(cwd, packed)).toBe(false);
     rmSync(join(cwd, 'secret.txt'));
     put(cwd, 'src/old.txt', 'staged only');
     git(cwd, 'add', '--', 'src/old.txt');
-    expect(matchesEarlierWork(cwd, packed)).toBe(false);
+    expect(await matchesEarlierWork(cwd, packed)).toBe(false);
     expect(copy).not.toHaveBeenCalled();
   } finally { copy.mockRestore(); }
 }, 30_000);
@@ -193,9 +193,9 @@ it('checks the expanded object against the packed tree, then checks the file aga
   try {
     const files = await materializedWork(root, head);
     expect(files.has(path)).toBe(true);
-    expect(matchesEarlierWork(root, packed, files, prepared)).toBe(true);
+    expect(await matchesEarlierWork(root, packed, files, prepared)).toBe(true);
     put(root, path, 'edited while claiming');
-    expect(matchesEarlierWork(root, packed, files, prepared)).toBe(false);
+    expect(await matchesEarlierWork(root, packed, files, prepared)).toBe(false);
   } finally { prepared?.close(); }
 }, 30_000);
 
@@ -246,6 +246,24 @@ it.each(['extra', 'ignored', 'modified', 'same length', 'deleted', 'staging'])('
   expect(readFileSync(separate, 'utf8')).toBe(marker);
   expect(objectIds(result.worktreePath)).toBe(objects);
 }, 30_000);
+
+it('checks the packed tree for ignored additions made while the server confirmed dispatch', async () => {
+  const f = await fixture(), claimed = vi.fn(), prior = f.received();
+  f.remote.memberRunForCard = async () => {
+    const run = f.lastRun();
+    const path = localMemberWorktreePath(f.worktreeBase, f.base.projectId, run.id)!;
+    put(path, 'secret.txt', 'added during dispatch');
+    return run;
+  };
+  const result = await f.again("write('src/new.txt', 'must not run');", { claimed });
+  expect(result).toMatchObject({ state: 'failed', changedPaths: [], exitCode: null, reportConfirmed: true,
+    startError: expect.stringContaining('Prüfe die Vorschau erneut') });
+  expect(claimed).not.toHaveBeenCalled();
+  expect(f.calls).toEqual(['reserve', 'claim', 'failed']);
+  expect(f.received()).toBe(prior);
+  expect(readFileSync(join(f.from.folder, 'src/new.txt'), 'utf8')).toBe('new\n');
+  expect(readFileSync(join(result.worktreePath, 'src/new.txt'), 'utf8')).toBe('new\n');
+}, 60_000);
 
 it('keeps the answer unconsumed and the earlier paths private when a claimed rework cannot start', async () => {
   const f = await fixture("write('src/new.txt', 'pending');");
