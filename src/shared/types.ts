@@ -822,6 +822,7 @@ export interface StudioAPI {
   createCardSplit(input: import('./card-split').CardSplitInput & { token: string; confirm: boolean }): Promise<import('./card-split').CardSplitResult>;
   cardCriteria(cardId: string): Promise<CardCriterion[]>;
   criteriaOverview(input: import('./criteria-proposals').CriteriaRequest): Promise<import('./criteria-proposals').CriteriaOverview>;
+  projectCheck(input: import('./project-check').ProjectCheckRequest): Promise<import('./project-check').ProjectCheckView>;
   managerWatch(projectId: string): Promise<import('./manager-watch').WatchOverview>;
   saveManagerWatch(input: import('./manager-watch').WatchRequest): Promise<import('./manager-watch').WatchOverview>;
   stopManagerWatch(projectId: string): Promise<import('./manager-watch').WatchOverview>;

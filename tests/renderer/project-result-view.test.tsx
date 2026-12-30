@@ -284,6 +284,59 @@ it('refreshes for confirmed run changes and rechecks only the latest local workt
   expect(api.resultModels.mock.calls.every(([request]) => !request.studioId)).toBe(true);
 });
 
+it.each([false, true])('opens the optional check only on request with the verified project scope (team %s)', async team => {
+  const api = Object.assign(studio(), { projectCheck: vi.fn().mockResolvedValue({
+    profiles: [], targets: [], revision: 'r1', phase: 'idle', message: '', history: [], calls: 0, canRepair: false,
+  }) });
+  api.teamWorkspace.mockResolvedValue({ projects: [{ id: projectId, canStartAgent: true, canReadCode: true }],
+    member: { id: remote.expectedMemberId, workspaceId: remote.workspaceId, revokedAt: null } });
+  const { onClose } = await mount(api, team ? { remote, snapshot: null } : {});
+  expect(api.projectCheck).not.toHaveBeenCalled();
+  await act(async () => { node('.project-check-open')!.click(); });
+  expect(api.projectCheck.mock.calls).toEqual([[{ scope: team ? remote : { projectId }, action: 'view' }]]);
+  expect(node('.project-check')).toBeTruthy();
+  if (team) {
+    // The same reader can still see the project, but can no longer run a check.
+    api.teamWorkspace.mockResolvedValue({ projects: [{ id: projectId, canStartAgent: false, canReadCode: true }],
+      member: { id: remote.expectedMemberId, workspaceId: remote.workspaceId, revokedAt: null } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(node('.result-preview-switch')).toBeTruthy();
+    expect(node('.project-check-open')).toBeNull();
+  } else {
+    await act(async () => { node('.project-check')!.dispatchEvent(new Event('cancel', { cancelable: true })); });
+    expect(document.activeElement).toBe(node('.project-check-open'));
+  }
+  expect(node('.project-check')).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(api.projectCheck).toHaveBeenCalledTimes(1);
+});
+
+it('does not open a project check without affirmative read permission even with team start rights', async () => {
+  const api = Object.assign(studio(), { projectCheck: vi.fn() });
+  await mount(api, { remote, snapshot: null });
+  expect(node('.result-preview-switch')).toBeTruthy();
+  expect(node('.project-check-open')).toBeNull();
+  expect(api.projectCheck).not.toHaveBeenCalled();
+});
+
+it.each(['owner', 'editor'])('requires a confirmed owner before checking a locally hosted team project (%s)', async role => {
+  const api = Object.assign(studio(), { projectCheck: vi.fn().mockResolvedValue({
+    profiles: [], targets: [], revision: 'r1', phase: 'idle', message: '', history: [], calls: 0, canRepair: false,
+  }) });
+  api.teamWorkspace.mockResolvedValue({ projects: [{ id: projectId, canStartAgent: true, canReadCode: true }],
+    member: { id: remote.expectedMemberId, role, workspaceId: remote.workspaceId, revokedAt: null } });
+  await mount(api, { snapshot: { ...snapshot, team: { workspaceId: remote.workspaceId, revisions: {} } } });
+  expect(api.projectCheck).not.toHaveBeenCalled();
+  if (role === 'owner') {
+    await act(async () => { node('.project-check-open')!.click(); });
+    expect(api.projectCheck).toHaveBeenCalledWith({ scope: remote, action: 'view' });
+    api.teamWorkspace.mockRejectedValue(new Error('revoked'));
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+  }
+  expect(node('.project-check-open')).toBeNull();
+  expect(node('.project-check')).toBeNull();
+});
+
 it('never queries a personal checkout for a remote project and clears model access on revocation', async () => {
   const api = Object.assign(studio(), { resultModels: vi.fn().mockResolvedValue({ models: [], rejected: 0 }) });
   await mount(api, { remote, snapshot: null });

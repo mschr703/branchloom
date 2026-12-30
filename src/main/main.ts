@@ -153,6 +153,8 @@ import { activeTailnetIPv4, probeTeamTailnet, testTailnetListener } from './team
 import { bugScenarios, bugScenarioRuns, runBugScenario, saveBugScenario } from './bug-replay';
 import { qaCoverageRoutes, saveQaCoverageRoute, removeQaCoverageRoute, runQaCoverageCell } from './qa-coverage';
 import { cardCriteria, createCardCriterion, updateCardCriterion, deleteCardCriterion, linkCardCriterionEvidence, unlinkCardCriterionEvidence } from './card-acceptance';
+import { ProjectChecks } from './project-check';
+import { createProjectCheckBoard } from './project-check-board';
 import { ManagerWatch } from './manager-watch';
 import { cardWatchCheck } from './manager-watch-store';
 import { cardProof } from './run-proof';
@@ -811,6 +813,10 @@ function installIpc(): void {
     workflowEngine.onSessionFinished(stopped);
     queueEngine.onSessionFinished(stopped);
   };
+  const projectChecks = new ProjectChecks(db, createProjectCheckBoard(db, teamRemoteClient,
+    (projectId, cardId) => boardChanged(db, projectId, [cardId])), join(app.getPath('appData'), 'Branchloom', 'studio-writers'));
+  teamConnections.watch(workspaceId => projectChecks.connectionChanged(workspaceId));
+  app.once('before-quit', () => projectChecks.dispose());
   const managerWatch = new ManagerWatch(db, { takesPoints: cardId => designAutomation.takesPoints(cardId), complete: (cardId, missing) => designAutomation.complete(cardId, missing),
     launch: input => runner!.start(input), retry: input => { queueEngine.retryCard(input); }, stop: stopSession, boardChanged: projectId => queueEngine.onBoardChanged(projectId), sign: sessionId => runner?.lastSign(sessionId) ?? null },
   { online: () => net.isOnline(), onReport: () => {
@@ -2039,6 +2045,7 @@ function installIpc(): void {
   });
   bind('acceptCriteria', (input: Parameters<StudioAPI['acceptCriteria']>[0]) => acceptCriteria(db, input));
   bind('dismissCriteria', (input: Parameters<StudioAPI['dismissCriteria']>[0]) => dismissCriteria(db, input));
+  bind('projectCheck', (input: Parameters<StudioAPI['projectCheck']>[0]) => projectChecks.request(input));
   bind('managerWatch', (projectId: string) => managerWatch.overview(projectId));
   bind('saveManagerWatch', (input: Parameters<StudioAPI['saveManagerWatch']>[0]) => managerWatch.save(input));
   bind('stopManagerWatch', (projectId: string) => managerWatch.stop(projectId));

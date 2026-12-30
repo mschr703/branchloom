@@ -15,7 +15,7 @@ const purposes: Record<string, ModelCallPurpose> = {
   discussWhiteboardSelection: 'whiteboard', discussTeamWhiteboardSelection: 'whiteboard', discussWhiteboardLevel: 'whiteboard', discussTeamWhiteboardLevel: 'whiteboard',
   discussDesign: 'design', discussTeamDesign: 'design', projectStyle: 'design', creations: 'design', proposeCardWireframe: 'design',
   runExplanation: 'results',
-  boardReviews: 'review', startCardSpecialists: 'review', managerReviewTask: 'review', startVisualCheck: 'review', designCheck: 'review', teamCardCheck: 'review',
+  projectCheck: 'review', boardReviews: 'review', startCardSpecialists: 'review', managerReviewTask: 'review', startVisualCheck: 'review', designCheck: 'review', teamCardCheck: 'review',
 };
 
 interface Scope { db: Database.Database; projectId: string; purpose: ModelCallPurpose; cardId?: string }

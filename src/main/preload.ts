@@ -607,6 +607,7 @@ const studio: StudioAPI = {
   proposeCriteria: (input) => invoke('proposeCriteria', input),
   acceptCriteria: (input) => invoke('acceptCriteria', input),
   dismissCriteria: (input) => invoke('dismissCriteria', input),
+  projectCheck: (input) => invoke('projectCheck', input),
   managerWatch: (projectId) => invoke('managerWatch', projectId),
   saveManagerWatch: (input) => invoke('saveManagerWatch', input),
   stopManagerWatch: (projectId) => invoke('stopManagerWatch', projectId),

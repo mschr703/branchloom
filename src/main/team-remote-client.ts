@@ -2170,8 +2170,9 @@ export class TeamRemoteClient {
       all ? MAX_BOARD_RESPONSE : MAX_RESPONSE), all ? MAX_FULL_TEAM_BOARD_CARDS : MAX_TEAM_BOARD_CARDS);
   }
 
-  private async cardCreationSession({ workspaceId, expectedMemberId }: { workspaceId: string; expectedMemberId?: string }) {
-    const session = await this.checkoutSession(workspaceId);
+  private async cardCreationSession({ workspaceId, expectedMemberId }: { workspaceId: string; expectedMemberId?: string },
+    expectedSession?: { memberId: string; fingerprint: string }) {
+    const session = await this.checkoutSession(workspaceId, expectedSession);
     if (expectedMemberId !== undefined && session.memberId !== expectedMemberId)
       throw new TeamRemoteAccessDeniedError(403);
     return session;
@@ -2179,7 +2180,8 @@ export class TeamRemoteClient {
 
   async createCard(input: { workspaceId: string; projectId: string; expectedMemberId?: string; columnId: string; title: string;
     mutationId: string; details?: TeamCardDetails; manualOnly?: boolean; onBehalfOf?: ChatCardSource },
-    /** False: the caller keeps the command itself and repeats it. */ keep = true): Promise<{ cardId: string; repeated: boolean }> {
+    /** False: the caller keeps the command itself and repeats it. */ keep = true,
+    expectedSession?: { memberId: string; fingerprint: string }): Promise<{ cardId: string; repeated: boolean }> {
     // Manual creations keep their own command and recheck the target before each retry.
     const manual = input.manualOnly;
     const source = input.onBehalfOf === undefined ? undefined : checkedChatCardSource(input.onBehalfOf);
@@ -2192,7 +2194,7 @@ export class TeamRemoteClient {
     const entered = input.details && checkedCardDetails(input.details);
     if (entered && withheldCardDescription(entered.description)) throw Error(CARD_DETAILS_PROTECTED);
     const details = entered && !emptyCardDetails(entered) && { details: entered };
-    const session = await this.cardCreationSession(input);
+    const session = await this.cardCreationSession(input, expectedSession);
     const requireManualSupport = async () => {
       const workspace = record(await this.authenticated(input.workspaceId, '/v1/workspace', undefined, MAX_RESPONSE, session.memberId, 15_000, session));
       const capabilities = record(workspace?.protocolCapabilities);
