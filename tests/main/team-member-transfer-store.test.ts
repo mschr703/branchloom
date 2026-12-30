@@ -60,6 +60,22 @@ it('rejects changed bytes or metadata under the same transfer ID', () => {
   expect(f.store.receipt(f.manifest.transferId)?.manifest).toEqual(f.manifest);
 });
 
+it('distinguishes a missing package from an invalid receipt before allowing a decision', () => {
+  const { db, store, manifest, bundle } = fixture();
+  const id = manifest.transferId;
+  store.receive(manifest, bundle);
+  rmSync(store.bundleForImport(id)!.path);
+  expect(store.listed(id)).toMatchObject({ manifest, missing: true });
+  const put = db.prepare('UPDATE team_member_result_transfers SET manifest_json=?, manifest_hash=?, received_at=? WHERE transfer_id=?');
+  const same = JSON.stringify(manifest), other = JSON.stringify({ ...manifest, transferId: randomUUID() });
+  const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+  for (const [body, digest, time] of [[same, 'a'.repeat(64), manifest.createdAt],
+    [same, hash(same), 'invalid'], [other, hash(other), manifest.createdAt]]) {
+    put.run(body, digest, time, id);
+    expect(() => store.listed(id)).toThrow('receipt is invalid');
+  }
+});
+
 it('does not acknowledge an altered or missing quarantine file on replay', () => {
   const f = fixture();
   f.store.receive(f.manifest, f.bundle);

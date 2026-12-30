@@ -224,17 +224,23 @@ export class TeamMemberTransferStore {
     }
   }
 
-  private checkedReceipt(row: TransferRow, transferId: string, verifyHash = true): MemberTransferReceipt {
+  private validatedReceipt(row: TransferRow, transferId: string): MemberTransferReceipt {
     const manifest = checkedManifest(JSON.parse(row.manifest_json) as unknown);
     if (manifest.transferId !== transferId || digest(JSON.stringify(manifest)) !== row.manifest_hash ||
       !Number.isFinite(Date.parse(row.received_at))) throw new Error('Quarantined member result receipt is invalid.');
+    return { manifest, state: 'quarantined', receivedAt: row.received_at };
+  }
+
+  private checkedReceipt(row: TransferRow, transferId: string, verifyHash = true): MemberTransferReceipt {
+    const receipt = this.validatedReceipt(row, transferId);
     // The receipt outlives the package.
-    if (this.removed(transferId)) return { manifest, state: 'quarantined', receivedAt: row.received_at };
+    if (this.removed(transferId)) return receipt;
+    const { manifest } = receipt;
     // Inbox discovery is metadata-only: hashing 50 * 32 MiB synchronously would
     // block the coordinator. Explicit receipt lookup and import still rehash.
     if (verifyHash) this.checkedFile(this.file(transferId), manifest.bundleBytes, manifest.bundleSha256);
     else this.checkedFileMetadata(this.file(transferId), manifest.bundleBytes);
-    return { manifest, state: 'quarantined', receivedAt: row.received_at };
+    return receipt;
   }
 
   /** Return metadata only. Never serialize the private quarantine filename to a member. */
@@ -262,9 +268,12 @@ export class TeamMemberTransferStore {
   listed(transferId: string): MemberTransferReceipt & { missing?: true; removed?: true } {
     const row = this.row(transferId);
     if (!row) throw new Error('Invalid member transfer id.');
-    const manifest = checkedManifest(JSON.parse(row.manifest_json) as unknown), receipt = { manifest, state: 'quarantined' as const, receivedAt: row.received_at };
+    // A missing file can be declined. Corrupt metadata must never authorize a decision.
+    const receipt = this.validatedReceipt(row, transferId);
     if (this.removed(transferId)) return { ...receipt, missing: true, removed: true };
-    try { return this.checkedReceipt(row, transferId, false); } catch { return { ...receipt, missing: true }; }
+    try { this.checkedFileMetadata(this.file(transferId), receipt.manifest.bundleBytes); }
+    catch { return { ...receipt, missing: true }; }
+    return receipt;
   }
 
   /** Trusted host-only consumer for a later, explicitly authorized isolated import. */
