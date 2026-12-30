@@ -5,6 +5,7 @@ import { approvalTarget, canOnlyRead, columnRules, laterColumns, moveApproval, w
 import type { TeamPhaseRules } from '../../shared/team-phase-rules';
 import type { Card, Column, ProjectSnapshot } from '../../shared/types';
 import type { LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { levelName } from './AgentSetup';
 import { phaseRulesCopy } from './phase-rules-language';
 import type { Mutate } from './shared';
@@ -127,7 +128,7 @@ export function PhaseStepList({ language, t, preview, rules, startsThere }: { la
   return <dl className="phase-rules-steps" aria-label={t('preview')}>
     <dt>{t('entry')}</dt>
     <dd>{t(entry.outcome, { agent })}{run && details && <small>{details}</small>}
-      {entry.blockers.length > 0 && <>{' '}{t(entry.outcome === 'asks' ? 'blockedAsk' : 'blockedAuto')}<ul>{entry.blockers.map(item => <li key={item}>{item}</li>)}</ul></>}</dd>
+      {entry.blockers.length > 0 && <>{' '}{t(entry.outcome === 'asks' ? 'blockedAsk' : 'blockedAuto')}<ul>{entry.blockers.map(item => <li key={item}>{shownFailure(language, item)}</li>)}</ul></>}</dd>
     <dt>{t('turnEnd')}</dt>
     <dd>{turnEnd.outcome === 'moves' ? t('moves', { column: turnEnd.column.name }) : t(turnEnd.outcome === 'waits' ? 'waitsToGo' : 'stays')}</dd>
     <dt>{t('leave')}</dt>

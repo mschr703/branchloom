@@ -1,7 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
+import { readOnlyRefusal } from '../../src/main/phase-rules';
 import { boardMessages } from '../../src/renderer/board-message-language';
+import { cardDiagnostic } from '../../src/renderer/components/card-panel-language';
 import { queueMessages } from '../../src/renderer/components/queue-message-language';
 import { conversationMessages } from '../../src/renderer/conversation-failures';
 import { coreFailures } from '../../src/renderer/core-failures';
@@ -12,6 +14,7 @@ import { startMessages } from '../../src/renderer/start-message-language';
 import { toolMessages } from '../../src/renderer/tool-message-language';
 import { teamWhiteboardMessages } from '../../src/renderer/team-whiteboard-message-language';
 import { whiteboardMessages } from '../../src/renderer/whiteboard-message-language';
+import { prDraftIn } from '../../src/shared/pr-draft-language';
 
 const book = phraseBook({ Karte: ['Card', 'Carte', '卡片', 'Карточка'] } as const);
 const languages = ['de', 'en', 'fr', 'zh-CN', 'ru'] as const;
@@ -166,6 +169,33 @@ it('says in every language why a card does not start or its result is not taken 
   ];
   expect([...new Set([...reasons, ...examples])].filter(reason => new Set(languages.map(language => book.message(language, reason))).size < languages.length)).toEqual([]);
   expect(coreFailure('de', 'Resolve the open question on this card before automatic integration.')).toBe('Kläre zuerst die offene Rückfrage an dieser Karte. Erst danach ist die automatische Übernahme möglich.');
+});
+
+it('says in every language what the comparison of a card with the project found', () => {
+  const [comparison, cleanup] = readFileSync(resolve('src/main/git-worktree.ts'), 'utf8').split('export function previewCardWorktreeCleanup');
+  const found = (source: string) => [...source.matchAll(/blockers\.push\(['`]([^'`\n]+\.)['`]\)/g)].flatMap(([, reason]) => [...new Set(['Ziel-Checkout', 'Worktree'].map(label => reason!.replace('${label}', label)))]);
+  const reasons = [...found(comparison!), 'Das Ergebnis würde eigene Änderungen im Projektordner überschreiben.'];
+  expect(reasons).toHaveLength(10);
+  expect(reasons).toContain('Git verwendet Ersatzobjekte. Prüfe die Projekthistorie vor der Übernahme.');
+  expect(reasons).toContain('Im Worktree läuft bereits ein Git-Vorgang.');
+  const alike = (say: (language: typeof languages[number], reason: string) => string) => (reason: string) => new Set(languages.map(language => say(language, reason))).size < languages.length;
+  // In the bar for taking over a result, on the card and in the draft of a pull request.
+  expect(reasons.filter(alike((language, reason) => book.message(language, reason)))).toEqual([]);
+  expect([...reasons, ...found(cleanup!)].filter(alike(cardDiagnostic))).toEqual([]);
+  expect(reasons.filter(alike((language, reason) => prDraftIn(language).report(reason)))).toEqual([]);
+  // Several of them stand in one line there.
+  expect(coreFailure('en', 'Worktree hat nicht committete Änderungen. Keine neuen Commits im Worktree.')).toBe('The worktree has uncommitted changes. There are no new commits in the worktree.');
+});
+
+it('says in every language what keeps a card or a column from starting', () => {
+  const reasons = ['Vorgänger „Menü“ – Ein manueller Schritt im Ablauf ist noch offen.', 'Auf der Vorgängerkarte läuft noch eine Aufgabe.', readOnlyRefusal('Menü')];
+  for (const reason of reasons) {
+    const versions = languages.map(language => book.message(language, reason));
+    expect(versions[0]).toBe(reason);
+    expect(new Set(versions).size, reason).toBe(5);
+    for (const version of versions) expect(version.includes('Menü')).toBe(reason.includes('Menü'));
+    for (const version of versions.slice(1)) expect(version).not.toMatch(/Vorgänger|Schritt|Aufgabe|Spalte/);
+  }
 });
 
 it('translates the known parts of a joined message', () => {

@@ -1,5 +1,6 @@
 import type { AgentPreset } from '../../shared/types';
 import type { LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { AGENT_KIND_NAMES, agentOptionLabel } from './AgentIdentity';
 
 const de = {
@@ -979,7 +980,7 @@ const diagnosticKeys = new Map(diagnostics.map(key => [de[key], key]));
 
 export function cardDiagnostic(language: LanguagePreference, message: string): string {
   const key = diagnosticKeys.get(message);
-  return key ? cardPanelCopy[language][key] : message;
+  return key ? cardPanelCopy[language][key] : shownFailure(language, message);
 }
 
 export function cardAgentLabel(language: LanguagePreference, agent: AgentPreset): string {

@@ -71,8 +71,11 @@ let messagePatterns: Pattern[] | undefined;
 const known = (wordings: Phrases, patterns: () => Pattern[], own: string) => Object.hasOwn(wordings, own) ? [own, []] as const : match(patterns(), own);
 
 /** A value after a colon or in front of a sentence can be a report itself. Names stand in quotes and stay as they are. */
-const inner = (language: LanguagePreference, key: string, values: readonly string[]) => values.map((value, index) =>
-  value && new RegExp(`(?:^|[:.)–] )\\{${index}\\}`).test(key) ? coreFailure(language, value) ?? value : value);
+const inner = (language: LanguagePreference, key: string, values: readonly string[]) => values.map((value, index) => {
+  if (!value || !new RegExp(`(?:^|[:.)–] )\\{${index}\\}`).test(key)) return value;
+  // In front of a full stop, the last sentence of a report shares it with the wording around.
+  return coreFailure(language, value) ?? (key.includes(`{${index}}.`) ? coreFailure(language, `${value}.`)?.replace(/[.。]$/, '') : undefined) ?? value;
+});
 
 function oneReport(language: LanguagePreference, own: string): string | undefined {
   const english = known(coreFailures, () => failurePatterns ??= patternsOf(Object.keys(coreFailures)), own);

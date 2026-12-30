@@ -1,3 +1,4 @@
+import { disabledAgentMessage } from '../shared/agent-program-message';
 import { canOnlyRead, type PhasePreview, type PhaseRules } from '../shared/phase-rules';
 import { cardAgentChoice, launchSettings, phaseAgent } from './card-agent-choice';
 import { isCardReference } from './card-reference-lock';
@@ -5,7 +6,7 @@ import { wireframeStartBlockReason } from './card-wireframe-gate';
 import { destinationAfterTurn } from './direct-auto-review';
 import { startsInOwnFolder } from './git-defaults';
 import { cardRunGate } from './parallel-runs';
-import { phaseRules, readOnlyRefusal } from './phase-rules';
+import { COLUMN_NEEDS_AGENT, phaseRules, readOnlyRefusal } from './phase-rules';
 import { pendingBoardReviews } from './board-reviews';
 import type { StudioStore } from './store';
 import { checkPlanCardInputs } from './workflow-plan-inputs';
@@ -36,10 +37,11 @@ function entryOf(store: StudioStore, column: ReturnType<StudioStore['column']>, 
   if (card?.columnId === column.id) return { ...entry, outcome: 'here' };
   if (rules.start === 'none') return entry;
   entry.outcome = rules.start === 'ask' ? 'asks' : 'starts';
+  // In the words of the start itself, which also say what to do.
+  const refused = choice ? reasonOf(() => phaseAgent(store, card!.id, column))
+    : !agent ? [COLUMN_NEEDS_AGENT] : !agent.enabled ? [disabledAgentMessage(agent.name)] : [];
   entry.blockers = [...new Set([
-    ...(choice?.team && !choice.agentId ? reasonOf(() => phaseAgent(store, card!.id, column))
-      : !agent ? ['Der gewählte Agent ist nicht mehr eingerichtet.'] : !agent.enabled ? [`„${agent.name}“ ist abgeschaltet.`]
-      : rules.access === 'read-only' && !canOnlyRead(agent.kind) ? [readOnlyRefusal(agent.name)] : []),
+    ...(refused.length ? refused : agent && rules.access === 'read-only' && !canOnlyRead(agent.kind) ? [readOnlyRefusal(agent.name)] : []),
     ...(card ? [wireframeStartBlockReason(store, card.id) ?? '', ...cardRunGate(store, card.id, entry.own ? undefined : null).blockers,
       ...reasonOf(() => checkPlanCardInputs(store, card.id, entry.own!))] : []),
   ].filter(Boolean))];

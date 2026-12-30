@@ -1,7 +1,22 @@
 import type { AnswerLanguage } from './answer-language';
 
+/** What the comparison of a card with the project reports, see reviewCardWorktree. The app shows it on the card, in the bar for adopting a result and in the draft. */
+export const gitComparisonLines = {
+  'Git verwendet Ersatzobjekte. Prüfe die Projekthistorie vor der Übernahme.': ['Git uses replacement objects. Check the project history before adopting the result.', 'Git utilise des objets de remplacement. Vérifiez l’historique du projet avant l’intégration.', 'Git 使用了替换对象。请在集成前检查项目历史。', 'Git использует объекты замены. Проверьте историю проекта перед переносом.'],
+  'Ziel-Checkout hat keinen aktiven Branch.': ['The target checkout has no active branch.', 'Le checkout cible n’a pas de branche active.', '目标检出没有活动分支。', 'В целевой рабочей копии нет активной ветки.'],
+  'Worktree hat nicht committete Änderungen.': ['The worktree has uncommitted changes.', 'Le worktree contient des modifications sans commit.', '工作树中有未提交的更改。', 'В рабочем дереве есть изменения без коммита.'],
+  'Keine neuen Commits im Worktree.': ['There are no new commits in the worktree.', 'Il n’y a aucun nouveau commit dans le worktree.', '工作树中没有新提交。', 'В рабочем дереве нет новых коммитов.'],
+  'In dieser Karte ist noch ein Git-Konflikt offen.': ['This card still has an open Git conflict.', 'Cette carte a encore un conflit Git ouvert.', '此卡片仍有未解决的 Git 冲突。', 'В этой карточке ещё есть неразрешённый конфликт Git.'],
+  'Branches sind auseinander gelaufen; nur Fast-Forward ist erlaubt.': ['The branches have diverged. Only fast-forward is allowed.', 'Les branches ont divergé. Seul le fast-forward est autorisé.', '分支已分叉，只允许快进合并。', 'Ветки разошлись. Разрешён только fast-forward.'],
+  'Auf dieser Karte oder im Ziel-Checkout läuft noch ein Agent.': ['An agent is still running on this card or in the target checkout.', 'Un agent est encore en cours sur cette carte ou dans le checkout cible.', '此卡片或目标检出中仍有智能体在运行。', 'На этой карточке или в целевой рабочей копии ещё работает агент.'],
+  'Im Worktree läuft bereits ein Git-Vorgang.': ['A Git operation is already running in the worktree.', 'Une opération Git est déjà en cours dans le worktree.', '工作树中已有 Git 操作在进行。', 'В рабочем дереве уже выполняется операция Git.'],
+  'Im Ziel-Checkout läuft bereits ein Git-Vorgang.': ['A Git operation is already running in the target checkout.', 'Une opération Git est déjà en cours dans le checkout cible.', '目标检出中已有 Git 操作在进行。', 'В целевой рабочей копии уже выполняется операция Git.'],
+  'Das Ergebnis würde eigene Änderungen im Projektordner überschreiben.': ['The result would overwrite your own changes in the project folder.', 'Le résultat écraserait vos propres modifications dans le dossier du projet.', '该结果会覆盖你在项目文件夹中的更改。', 'Результат перезапишет ваши собственные изменения в папке проекта.'],
+} as const satisfies Record<string, readonly [string, string, string, string]>;
+
 /** The draft for a pull request by its German wording: English, French, Chinese, Russian. Card text, paths and commits are only ever values. */
 export const prDraftLines = {
+  ...gitComparisonLines,
   'Änderung': ['Change', 'Modification', '更改', 'Изменение'],
   Ausgangspunkt: ['Starting point', 'Point de départ', '起点', 'Исходное состояние'],
   'Karte: {0}': ['Card: {0}', 'Carte : {0}', '卡片：{0}', 'Карточка: {0}'],
@@ -31,14 +46,6 @@ export const prDraftLines = {
   'Lokale Browser-QA: kein gespeicherter Bericht an dieser Karte.': ['Local browser QA: no saved report on this card.', 'Tests locaux du navigateur : aucun rapport enregistré sur cette carte.', '本地浏览器测试：此卡片没有已保存的报告。', 'Локальная проверка в браузере: у этой карточки нет сохранённого отчёта.'],
   'Hinweis: Der Worktree hat nicht committete Änderungen. Sie sind nicht Teil dieses Entwurfs.': ['Note: The worktree has uncommitted changes. They are not part of this draft.', 'Remarque : le worktree contient des modifications sans commit. Elles ne font pas partie de ce brouillon.', '注意：工作树中有未提交的更改。它们不属于此草稿。', 'Примечание: в рабочем дереве есть изменения без коммита. В этот черновик они не входят.'],
   'Merge-Status: {0}': ['Merge status: {0}', 'État de la fusion : {0}', '合并状态：{0}', 'Состояние слияния: {0}'],
-  // What the Git comparison reports, see reviewCardWorktree.
-  'Ziel-Checkout hat keinen aktiven Branch.': ['The target checkout has no active branch.', 'Le checkout cible n’a pas de branche active.', '目标检出没有活动分支。', 'В целевой рабочей копии нет активной ветки.'],
-  'Worktree hat nicht committete Änderungen.': ['The worktree has uncommitted changes.', 'Le worktree contient des modifications sans commit.', '工作树中有未提交的更改。', 'В рабочем дереве есть изменения без коммита.'],
-  'Branches sind auseinander gelaufen; nur Fast-Forward ist erlaubt.': ['The branches have diverged. Only fast-forward is allowed.', 'Les branches ont divergé. Seul le fast-forward est autorisé.', '分支已分叉，只允许快进合并。', 'Ветки разошлись. Разрешён только fast-forward.'],
-  'Auf dieser Karte oder im Ziel-Checkout läuft noch ein Agent.': ['An agent is still running on this card or in the target checkout.', 'Un agent est encore en cours sur cette carte ou dans le checkout cible.', '此卡片或目标检出中仍有智能体在运行。', 'На этой карточке или в целевой рабочей копии ещё работает агент.'],
-  'Im Worktree läuft bereits ein Git-Vorgang.': ['A Git operation is already running in the worktree.', 'Une opération Git est déjà en cours dans le worktree.', '工作树中已有 Git 操作在进行。', 'В рабочем дереве уже выполняется операция Git.'],
-  'Im Ziel-Checkout läuft bereits ein Git-Vorgang.': ['A Git operation is already running in the target checkout.', 'Une opération Git est déjà en cours dans le checkout cible.', '目标检出中已有 Git 操作在进行。', 'В целевой рабочей копии уже выполняется операция Git.'],
-  'Das Ergebnis würde eigene Änderungen im Projektordner überschreiben.': ['The result would overwrite your own changes in the project folder.', 'Le résultat écraserait vos propres modifications dans le dossier du projet.', '该结果会覆盖你在项目文件夹中的更改。', 'Результат перезапишет ваши собственные изменения в папке проекта.'],
 } as const satisfies Record<string, readonly [string, string, string, string]>;
 
 type Line = keyof typeof prDraftLines;
