@@ -1,4 +1,5 @@
 import { HeaderTools, ToolbarMenu } from './components/HeaderTools';
+import { linkedTeamReview, type TeamCardRequest, type LinkedTeamReview } from './team-card-focus';
 import { useCreationJump } from './creation-aim';
 import { extensionsLabel } from './components/extension-copy';
 import { LanguageSuggestion } from './components/LanguageSuggestion';
@@ -299,7 +300,7 @@ export function App() {
   }, [projectId, remoteBoard?.workspaceId, remoteBoard?.projectId, remoteMemberId]);
   const [teamLink, setTeamLink] = useState<{ projectId: string; workspaceId?: string; error?: string } | null>(null);
   const [calendarTasks, setCalendarTasks] = useState(false);
-  const [teamReviewFocus, setTeamReviewFocus] = useState<{ cardId: string; requestId: string; token: number } | null>(null);
+  const [teamReviewFocus, setTeamReviewFocus] = useState<LinkedTeamReview | null>(null);
   const localLink = teamLink?.projectId === projectId ? teamLink : null;
   const selectedWorkspace = remoteBoard?.workspaceId ?? localLink?.workspaceId;
   const selectedProject = remoteBoard?.projectId ?? projectId ?? undefined;
@@ -552,10 +553,10 @@ export function App() {
   useEffect(() => { if (remoteBoard?.projectId && !accessLost) rememberProject({ ...remoteBoard, expectedMemberId: remoteMemberId }); },
     [remoteBoard?.workspaceId, remoteBoard?.projectId, remoteMemberId, accessLost]);
 
-  const openProjectCard = (cardId: string, requestId?: string, start = false,
+  const openProjectCard = (cardId: string, request?: TeamCardRequest, start = false,
     focusWorkflow?: { planId: string; memberId: string }) => {
     if (!setView('board')) return false;
-    setTeamReviewFocus((current) => requestId ? { cardId, requestId, token: (current?.token ?? 0) + 1 } : null);
+    setTeamReviewFocus(current => linkedTeamReview(cardId, request, (current?.token ?? 0) + 1));
     if (remoteBoard) setRemoteBoard({ ...remoteBoard, focusCardId: cardId, focusWorkflow, focusStart: start, focusToken: (remoteBoard.focusToken ?? 0) + 1 });
     else {
       void refresh().catch((reason) => setError(messageOf(reason)));

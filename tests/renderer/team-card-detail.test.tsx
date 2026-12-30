@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { TeamStartArea } from '../../src/renderer/components/TeamStartArea';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
+import { linkedTeamReview } from '../../src/renderer/team-card-focus';
 import { memberAgentPreferenceKey } from '../../src/renderer/member-agent-preference';
 import { pressStartElsewhere } from '../../src/renderer/start-asker';
 import { rememberSentResult } from '../../src/renderer/sent-results';
@@ -351,7 +352,7 @@ const transferId = uuid(81);
 const handedOver = { transferId, runId: uuid(82), memberId: mia, receivedAt: '2026-12-22T09:00:00.000Z', decision: 'adopted' };
 const prior = { manifest: { transferId, runId: handedOver.runId, memberId: mia, cardId: shop, workspaceId, projectId },
   decision: 'adopted', receivedAt: handedOver.receivedAt, state: 'quarantined', correction: true };
-const toResult = (requestId = transferId) => ({ teamReviewFocus: { cardId: shop, requestId, token: 1 } });
+const toResult = (requestId = transferId) => ({ teamReviewFocus: linkedTeamReview(shop, requestId, 1) });
 function correctionStudio(project: object = {}, role = 'owner') {
   return {
     teamWorkspace: async () => ({ member: member(memberId, 'Sam', role), resultPickup: true, memberCorrections: true,
@@ -361,6 +362,35 @@ function correctionStudio(project: object = {}, role = 'owner') {
     openTeamResult: vi.fn(async (_input: unknown) => { throw Error('The run belongs to another project folder.'); }),
   };
 }
+
+it.each(['table', 'decisions'] as const)('opens the proposal from %s without hiding the member’s waiting delivery', async origin => {
+  const studio = { ...correctionStudio({ canManageTask: true, canAcceptPlan: true }),
+    pendingCardPlanningDecisions: async () => ({ items: [{ requestId: asked, cardId: shop, cardTitle: 'Shop',
+      authorName: 'Mia', createdAt: observedAt, hasSource: false }], truncated: false }) };
+  const lastResult = { ...handedOver, decision: null };
+  const props = origin === 'table' ? {} : { teamReviewFocus: linkedTeamReview(shop, { proposalId: asked }, 7) };
+  const f = await open({ layout: 'table', cards: [{ ...card(shop, 'Shop'), lastResult }], studio, props });
+  if (origin === 'table') await f.click(f.find('1 Vorschlag prüfen', f.host));
+  expect(f.active()).toContain('Prüfung');
+  expect(f.tabs().map(item => item.textContent)).toContain('Änderungen');
+  const notice = f.find('Ergebnis von Mia', f.sheet());
+  expect(notice).toBeDefined();
+  expect(studio.teamResults).not.toHaveBeenCalled();
+  await f.click(notice);
+  expect(f.active()).toBe('Änderungen');
+  expect(studio.openTeamResult).toHaveBeenCalledWith(expect.objectContaining({ cardId: shop, transferId }));
+});
+
+it('keeps the author’s own changes visible on a linked proposal without looking up an old transfer', async () => {
+  const studio = correctionStudio();
+  const f = await open({ cards: [{ ...card(shop, 'Shop'), lastMemberRun: { runId: run, actorId: memberId, actorName: 'Sam',
+    state: 'succeeded', exitCode: 0, updatedAt: observedAt } }], studio,
+    props: { teamReviewFocus: linkedTeamReview(shop, { proposalId: asked }, 3) } });
+  expect(f.active()).toContain('Prüfung');
+  expect(studio.teamResults).not.toHaveBeenCalled();
+  await f.click(f.tabs().find(item => item.textContent === 'Änderungen'));
+  expect(studio.openTeamResult).toHaveBeenCalledWith(expect.objectContaining({ cardId: shop, runId: run }));
+});
 
 it.each(['handover', 'own run'] as const)('opens exactly the linked %s even when the ordinary priority differs', async kind => {
   const studio = correctionStudio(), onTeam = vi.fn();
@@ -375,6 +405,60 @@ it.each(['handover', 'own run'] as const)('opens exactly the linked %s even when
   await f.click(f.find('Team öffnen', f.panel()));
   expect(onTeam).toHaveBeenCalledExactlyOnceWith();
   expect(f.sheet()).toBeNull();
+});
+
+it('shows the received older version on its author’s card without offering another send', async () => {
+  const prepareTeamMemberResultShare = vi.fn(), sendTeamMemberResultShare = vi.fn();
+  const lastResult = { ...handedOver, runId: run, memberId, decision: null, outdated: true };
+  const f = await open({ role: 'developer', cards: [{ ...card(shop, 'Shop'), lastResult }], studio: {
+    ...correctionStudio({ canShareResult: true }, 'developer'),
+    teamProjectMembers: async () => [member(memberId, 'Sam', 'developer'), member(mia, 'Mia', 'owner')],
+    previewTeamMemberResult: async () => { throw Error('This member result is unavailable on this device.'); },
+    prepareTeamMemberResultShare, sendTeamMemberResultShare,
+  } });
+  await f.openCard(shop);
+  expect(f.sheet().querySelector('.own-result-notice')?.textContent).toContain('älteren Teamstand');
+  await f.click(f.find('Ergebnis ansehen', f.sheet()));
+  expect(f.panel().textContent).toContain('Abgleich mit dem aktuellen Teamstand');
+  expect(f.find('An Mia senden', f.panel())).toBeUndefined();
+  expect(f.find('Nicht übernehmen', f.panel())).toBeUndefined();
+  expect(prepareTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(sendTeamMemberResultShare).not.toHaveBeenCalled();
+});
+
+it.each(['current', 'behind a newer result'] as const)('shows a deferred transfer for exactly the linked version (%s)', async kind => {
+  const studio = correctionStudio();
+  const earlier = { ...prior, decision: null, outdated: true };
+  const lastResult = kind === 'current' ? { ...handedOver, decision: null, outdated: true }
+    : { ...handedOver, transferId: uuid(84), runId: uuid(85), decision: null };
+  const teamResults = vi.fn(async () => [earlier]);
+  const declineTeamResult = vi.fn(), adoptTeamResult = vi.fn();
+  const f = await open({ cards: [{ ...card(shop, 'Shop'), lastResult }], props: toResult(),
+    studio: { ...studio, teamResults, declineTeamResult, adoptTeamResult } });
+  expect(f.panel().textContent).toContain('Abgleich mit dem aktuellen Teamstand');
+  expect(f.sheet().querySelector('.own-result-notice')?.textContent).toContain('Abgleich nötig');
+  if (kind === 'current') {
+    const tile = f.host.querySelector('[data-card-id="' + shop + '"] .task-card');
+    expect(tile?.textContent).toContain('auf älterem Stand');
+    expect(tile?.textContent).not.toContain('wartet auf dich');
+    expect(tile?.querySelector('[data-waits-for-you]')).toBeNull();
+    expect(teamResults).not.toHaveBeenCalled();
+  } else expect(teamResults).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: memberId });
+  await f.click(f.find('Nicht übernehmen', f.panel()));
+  expect(f.find('Ablehnung bestätigen', f.panel())?.disabled).toBe(true);
+  await f.click(f.find('Abbrechen', f.panel()));
+  expect(declineTeamResult).not.toHaveBeenCalled();
+  expect(studio.openTeamResult).not.toHaveBeenCalled();
+  expect(adoptTeamResult).not.toHaveBeenCalled();
+});
+
+it('does not make a deferred result actionable through an archive link', async () => {
+  const studio = correctionStudio(), declineTeamResult = vi.fn();
+  const teamResults = vi.fn(async () => [{ ...prior, decision: null, outdated: true }]);
+  const f = await open({ cards: [], props: toResult(), studio: { ...studio, teamResults, declineTeamResult } });
+  expect(f.host.textContent).not.toContain('Nicht übernehmen');
+  expect(studio.openTeamResult).not.toHaveBeenCalled();
+  expect(declineTeamResult).not.toHaveBeenCalled();
 });
 
 it.each(['archived', 'newer handover'] as const)('resolves an adopted correction by its exact decision when the card has a %s', async kind => {
@@ -403,6 +487,10 @@ it.each(['disabled project', 'code locked', 'different owner', 'other card', 'un
       studio: { ...studio, teamResults }, props: toResult() });
     expect(studio.openTeamResult).not.toHaveBeenCalled();
     if (exact) expect(teamResults).not.toHaveBeenCalled();
+    else {
+      expect(f.active()).toBe('Details');
+      expect(f.sheet().textContent).toContain('Dieses Ergebnis ist nicht mehr verfügbar.');
+    }
     expect(f.tabs().map(tab => tab.textContent)).not.toContain('Änderungen');
   });
 

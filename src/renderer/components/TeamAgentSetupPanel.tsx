@@ -1,5 +1,6 @@
 import { useUiLanguage } from '../ui-language';
 import { teamPeopleText } from './team-people-language';
+import { correctionObstacle, useTeamResultText } from './team-result-language';
 import { repositoryText } from './repository-language';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { TeamProjectMember } from '../../main/team-remote-client';
@@ -13,6 +14,7 @@ import type { ReviewBaseLocal } from '../../shared/team-review-base';
 import { phraseBook, shownFailure } from '../phrase-book';
 import { jointMessages } from './joint-message-language';
 import { ChangelogRevision } from './ChangelogInspector';
+import { recoveryTarget, TeamCorrectionRecovery } from './TeamCorrectionRecovery';
 import { GitUploadSwitch, TeamStateSwitch } from './GitUpload';
 import './team-agent-setup.css';
 
@@ -27,6 +29,16 @@ function messageOf(reason: unknown, t = teamPeopleText.de) {
 
 type Checkout = TeamAgentSetup | { kind: 'legacy'; checkoutPath: string | null };
 type Step = 'overview' | 'change' | 'empty' | 'commit' | 'local';
+
+function sameCorrectionChoice(before: TeamAgentSetup, after: Checkout) {
+  const source = before.correctionSource;
+  return after.kind === 'commit' && after.corrected && !after.repositoryName && !after.repositoryRequired &&
+    after.commit === before.commit && after.revision === before.revision && after.canManage === before.canManage &&
+    after.checkoutPath === before.checkoutPath && after.localCommit === before.localCommit &&
+    after.ready === before.ready && after.correctionReady === before.correctionReady &&
+    source?.transferId === after.correctionSource?.transferId && source?.baseCommit === after.correctionSource?.baseCommit &&
+    source?.cardId === after.correctionSource?.cardId && source?.runId === after.correctionSource?.runId;
+}
 interface Props extends TeamAgentScope {
   memberId?: string;
   owner?: boolean;
@@ -106,6 +118,8 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
   const [step, setStep] = useState<Step>('overview');
   const [canSwitch, setCanSwitch] = useState(false);
   const switching = useRef(false);
+  const ownChange = useRef<Event | null>(null);
+  const checkoutSelection = useRef(0);
   const focusCopy = useRef(false);
   const confirmCopy = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState('');
@@ -128,6 +142,14 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
     && validBaseCommit(setup.localCommit) && setup.commit !== setup.localCommit
     ? { path: setup.checkoutPath, head: setup.localCommit } : undefined;
   const choosingCopy = step === 'local' && !!alternate;
+  const correctionChoice = step === 'local' && setup?.kind === 'commit' && setup.corrected ? setup : null;
+  const [rechecking, setRechecking] = useState(false);
+  const [staleChoice, setStaleChoice] = useState(false);
+  const readingChoice = useRef(false);
+  const issue = correctionObstacle(error), resultText = useTeamResultText();
+  useEffect(() => {
+    if (disabled && !busy && correctionChoice) { focusCopy.current = false; setStep('overview'); }
+  }, [disabled, busy, correctionChoice]);
 
   useEffect(() => {
     setCanSwitch(false);
@@ -136,11 +158,11 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
     return () => window.clearTimeout(timer);
   }, [choosingCopy, locked, setup]);
 
-  useEffect(() => {
-    if (!choosingCopy || locked || !canSwitch || !focusCopy.current) return;
+  useLayoutEffect(() => {
+    if (!choosingCopy || locked || rechecking || !canSwitch || !focusCopy.current) return;
     focusCopy.current = false;
     if (document.activeElement === document.body) confirmCopy.current?.focus({ preventScroll: true });
-  }, [choosingCopy, locked, canSwitch]);
+  }, [choosingCopy, locked, rechecking, canSwitch]);
 
   useLayoutEffect(() => {
     onCheckoutChange?.(busy || error ? null : path);
@@ -156,7 +178,7 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
   }
   useEffect(() => {
     let active = true;
-    setSetup(null); setStep('overview'); setError(''); setUnread(false);
+    setSetup(null); setStep('overview'); setError(''); setUnread(false); setStaleChoice(false);
     void readSetup({ workspaceId, projectId, expectedMemberId: memberId }, compact).then((value) => {
       if (active) setSetup(value);
     }).catch((reason) => { if (active) readFailed(reason); });
@@ -164,34 +186,65 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
   }, [workspaceId, projectId, compact, refresh]);
 
   useEffect(() => {
-    const changed = () => { if (!locked && step === 'overview') setRefresh(value => value + 1); };
+    const changed = (event: Event) => {
+      if (event !== ownChange.current && !locked && step === 'overview') setRefresh(value => value + 1);
+    };
     window.addEventListener('branchloom:team-base-changed', changed);
     return () => window.removeEventListener('branchloom:team-base-changed', changed);
   }, [locked, step]);
 
-  // A different device can change the project base. Never replace an open confirmation.
+  // A corrected copy can change in another window or on another device. Recheck
+  // an open choice in place, but never silently substitute a new confirmation.
   useEffect(() => {
-    if (step !== 'overview' || locked || !unread && (!setup || setup.kind === 'legacy' || error)) return;
-    let active = true;
-    let reading = false;
+    if ((step !== 'overview' && !correctionChoice) || locked || !unread && (!setup || setup.kind === 'legacy' || error)) return;
+    let active = true, reading = false, again = false;
+    const selection = checkoutSelection.current;
+    const current = () => active && checkoutSelection.current === selection;
     const check = () => {
-      if (document.hidden || reading) return;
+      if (!current() || document.hidden || switching.current) return;
+      if (reading) { again = true; return; }
       reading = true;
+      if (correctionChoice) {
+        readingChoice.current = true;
+        if (document.activeElement === confirmCopy.current) focusCopy.current = true;
+        setRechecking(true);
+      }
       void readSetup({ workspaceId, projectId, expectedMemberId: memberId }, compact).then((next) => {
-        if (active) { setSetup(next); if (unread) { setUnread(false); setError(''); } }
+        if (!current() || switching.current) return;
+        if (correctionChoice) {
+          if (sameCorrectionChoice(correctionChoice, next)) return;
+          focusCopy.current = false; setCanSwitch(false); setStaleChoice(true); setStep('overview');
+        }
+        setSetup(next);
+        if (unread) { setUnread(false); setError(''); }
       }).catch((reason) => {
-        if (active) readFailed(reason);
-      }).finally(() => { reading = false; });
+        if (!current() || switching.current) return;
+        if (correctionChoice) { focusCopy.current = false; setCanSwitch(false); setStep('overview'); }
+        readFailed(reason);
+      }).finally(() => {
+        reading = false;
+        if (!current()) return;
+        if (correctionChoice) { readingChoice.current = false; setRechecking(false); }
+        if (again) { again = false; check(); }
+      });
     };
     if (unread) check();
     const timer = setInterval(check, unread ? 5_000 : 15_000);
     document.addEventListener('visibilitychange', check);
-    return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', check); };
-  }, [workspaceId, projectId, compact, step, locked, setup, error, unread]);
+    if (correctionChoice) window.addEventListener('branchloom:team-base-changed', check);
+    return () => {
+      active = false; clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+      if (correctionChoice) {
+        window.removeEventListener('branchloom:team-base-changed', check);
+        readingChoice.current = false; setRechecking(false);
+      }
+    };
+  }, [workspaceId, projectId, memberId, compact, step, locked, setup, error, unread, correctionChoice]);
 
   async function run(label: string, operation: () => Promise<Checkout | null>, share = false) {
     if (locked || !setup) return;
-    setBusy(label);
+    setStaleChoice(false); setBusy(label);
     try {
       const next = await operation();
       if (!next) return;
@@ -208,7 +261,7 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
   function chooseLocal() {
     void run(t.checkingFolder, async () => {
       if (setup?.kind !== 'legacy') return window.studio.chooseTeamAgentFolder(localScope);
-      const checkoutPath = await window.studio.chooseTeamMemberCheckout(scope);
+      const checkoutPath = await window.studio.chooseTeamMemberCheckout(localScope);
       return checkoutPath ? { kind: 'legacy', checkoutPath } : null;
     });
   }
@@ -218,7 +271,7 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
     const commit = step === 'commit' ? setup.localCommit : null;
     if (step === 'commit' && !commit) return;
     void run(t.savingVersion, () => window.studio.publishTeamAgentBase({
-      ...scope, kind: step, commit, expectedRevision: setup.revision,
+      ...localScope, kind: step, commit, expectedRevision: setup.revision,
       ...step === 'commit' && setup.choiceId && { choiceId: setup.choiceId },
     }));
   }
@@ -232,8 +285,10 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
     if (setup?.kind === 'unset' && !manage && onOpenTeam)
       return <button type="button" className="secondary-button" disabled={locked} onClick={onOpenTeam}>{t.openTeam}</button>;
     if (error || (setup?.kind === 'unset' && !manage)) {
-      return <button type="button" className="secondary-button" disabled={locked}
-        onClick={() => setRefresh((value) => value + 1)}>{error ? t.retry : t.refresh}</button>;
+      return <>{issue?.team && onOpenTeam &&
+        <button type="button" className="secondary-button" disabled={locked} onClick={onOpenTeam}>{t.openTeam}</button>}
+        <button type="button" className="secondary-button" disabled={locked}
+          onClick={() => setRefresh((value) => value + 1)}>{error ? t.retry : t.refresh}</button></>;
     }
     if (!setup) return null;
     const cancel = <button type="button" className="text-button" disabled={locked} onClick={() => {
@@ -244,8 +299,8 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
       const commit = setup.commit;
       return <>
         <button key="confirm-copy" ref={confirmCopy} type="button" className="primary-button team-setup-confirm-local"
-          disabled={locked || (choosingCopy && !canSwitch)} onClick={event => {
-            if (event.detail > 1 || locked || switching.current || (choosingCopy && !canSwitch)) return;
+          disabled={locked || rechecking || (choosingCopy && !canSwitch)} onClick={event => {
+            if (event.detail > 1 || locked || switching.current || readingChoice.current || (choosingCopy && !canSwitch)) return;
             switching.current = true;
             void run(t.checkingVersion, async () => {
               try {
@@ -260,6 +315,7 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
                 return next;
               } catch (reason) {
                 if (messageOf(reason) === teamTerminalMessages.active) throw Error(t.waitTerminal);
+                if (correctionObstacle(failureText(reason))?.team) throw Error(failureText(reason));
                 throw Error(reviewBaseMessage(reason));
               }
             }).finally(() => { switching.current = false; });
@@ -275,7 +331,7 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
       {setup.kind !== 'empty' && <button type="button" className="secondary-button" disabled={locked}
         onClick={() => setStep('empty')}>{t.noCode}</button>}
       <button type="button" className="secondary-button" disabled={locked}
-        onClick={() => void run(t.checkingFolder, () => window.studio.chooseTeamAgentFolder({ ...scope, forPublication: true }), true)}>{t.gitFolder}</button>
+        onClick={() => void run(t.checkingFolder, () => window.studio.chooseTeamAgentFolder({ ...localScope, forPublication: true }), true)}>{t.gitFolder}</button>
       {step === 'change' && cancel}
     </>;
     return <>
@@ -286,6 +342,7 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
         <button key="open-copy" type="button" className="secondary-button team-setup-local" disabled={locked}
           onClick={event => {
             if (event.detail > 1) return;
+            setStaleChoice(false);
             focusCopy.current = event.detail === 0;
             setCanSwitch(false);
             setStep('local');
@@ -299,11 +356,14 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
     </>;
   }
 
-  return <section className="team-agent-setup" data-compact={compact}
+  const upload = manage && step === 'overview' && memberId && setup?.kind === 'commit' && setup.checkoutPath &&
+    <GitUploadSwitch scope={{ ...scope, memberId }} />;
+  const panel = <section className="team-agent-setup" data-compact={compact}
     aria-label={compact ? t.localCopy : t.sharedVersion}>
     <div className="team-agent-summary">
       {!compact && <h3>{t.sharedVersion}</h3>}
-      {error ? <p className="inline-error" role="alert">{setupMessages.message(language, error)}</p> :
+      {staleChoice && !error && step === 'overview' && <p role="status">{resultText('Deine Auswahl gilt nicht mehr. Prüfe den aktuellen Stand vor dem Wechsel.')}</p>}
+      {error ? <p className="inline-error" role="alert">{issue?.team ? resultText(issue.text) : setupMessages.message(language, error)}</p> :
         <p role="status">{busy || (required ? repository('chooseSource')
           : setup ? checkoutStatus(setup, manage, step, compact, t, alternate) : t.checkingBase)}</p>}
       {!compact && !busy && step === 'overview' && (setup?.kind === 'commit' || setup?.kind === 'host') && setup.commit && <>
@@ -319,8 +379,23 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
       if (event.repeat && event.key === 'Enter') event.preventDefault();
     }}>{actions()}</div>
     {follow && <TeamStateSwitch follow={follow} disabled={locked} onChange={on => void run(on ? t.fetchingState : t.checkingFolder, () => window.studio.setTeamStateFollow({ ...localScope, on }))} />}
-    {manage && step === 'overview' && memberId && setup?.kind === 'commit' && setup.checkoutPath && <GitUploadSwitch scope={{ ...scope, memberId }} />}
+    {upload}
   </section>;
+
+  const recovery = !locked && manage && step === 'overview' && setup?.kind === 'commit' && recoveryTarget(setup);
+  // A different member, project, source or shared version discards both the dialog and its local choice.
+  if (!memberId || !recovery) return panel;
+  return <TeamCorrectionRecovery key={JSON.stringify([refresh, recovery])}
+    preparedPanel={setup?.kind === 'commit' && setup.correctionReady && panel}
+    target={recovery} scope={{ ...scope, expectedMemberId: memberId }} upload={upload} onReload={() => setRefresh(value => value + 1)}
+    onChooseFolder={chooseLocal}
+    onSelected={next => {
+      // A read of the previous folder may settle before the old effect cleans up.
+      checkoutSelection.current++;
+      setSetup(next);
+      ownChange.current = new Event('branchloom:team-base-changed');
+      try { window.dispatchEvent(ownChange.current); } finally { ownChange.current = null; }
+    }}>{actions()}</TeamCorrectionRecovery>;
 }
 
 export function TeamAgentStartControl({ workspaceId, projectId, member, onSaved }: TeamAgentScope & {

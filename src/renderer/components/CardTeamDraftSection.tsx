@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import type { LinkedTeamReview } from '../team-card-focus';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPlanningRequests } from './TeamCardPlanningRequests';
 import { failureText } from '../failure-text';
@@ -8,7 +9,7 @@ import { useUiLanguage } from '../ui-language';
 import { cardProposalLabels } from './team-card-proposal-language';
 import './card-team-draft.css';
 
-export interface TeamReviewFocus { cardId: string; requestId: string; token: number }
+export type TeamReviewFocus = LinkedTeamReview;
 interface Props {
   projectId: string;
   cardId: string;

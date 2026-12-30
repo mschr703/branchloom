@@ -182,10 +182,14 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   const locale = languageLocale(language);
   const diagnostic = (message: string) => cardDiagnostic(language, message);
   const [title, setTitle] = useState(card.title);
-  const colleague = colleagueResult(snapshot, card.id), reviewsText = teamReviewFocus?.cardId === card.id && teamReviewFocus.requestId !== colleague?.transferId;
+  const colleague = colleagueResult(snapshot, card.id);
+  const missingDelivery = teamReviewFocus?.cardId === card.id && teamReviewFocus.proposal === false &&
+    teamReviewFocus.requestId !== colleague?.transferId;
+  const reviewsText = !missingDelivery && teamReviewFocus?.cardId === card.id &&
+    (teamReviewFocus.proposal || teamReviewFocus.requestId !== colleague?.transferId);
   // A linked place opens the part it is in. Without one a card shows its running agent, otherwise its details.
   const linkedPart: CardPart | null = focusWorktree?.draft ? 'agent' : focusWorktree || focusReviewComment ? 'changes' : focusQaSetup !== undefined || focusQaReport ? 'test'
-    : focusSession ? 'agent' : focusDesignReview || focusDisclosureReview || reviewsText ? 'details' : teamReviewFocus?.cardId === card.id ? 'changes' : null;
+    : focusSession ? 'agent' : focusDesignReview || focusDisclosureReview || reviewsText || missingDelivery ? 'details' : teamReviewFocus?.cardId === card.id ? 'changes' : null;
   const link = JSON.stringify([card.id, linkedPart, focusSession, focusSessionId, focusQaSetup, focusWorktree?.token, focusReviewComment?.token,
     focusQaReport?.token, focusDesignReview?.token, focusDisclosureReview?.token, teamReviewFocus?.token]);
   const [part, setPart] = useState<{ cardId: string; link: string; id: CardPart; chosen?: boolean }>();

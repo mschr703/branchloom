@@ -62,6 +62,7 @@ import { decisionCopy } from './decision-language';
 import { CreationDecisions } from './CreationDecisions';
 import { DecisionParts } from './DecisionParts';
 import { TeamManagerDecisionOverview } from './TeamManagerDecisionOverview';
+import type { TeamCardRequest } from '../team-card-focus';
 import { TeamDecisionDrafts, TeamDecisionList } from './TeamDecisions';
 import { TeamCalendarView } from './TeamCalendarView';
 import { TeamMemberRemoveButton, TeamMemberRemoveDialog } from './TeamMemberRemove';
@@ -448,7 +449,7 @@ interface Props {
   onEntryBusyChange?: (busy: boolean) => void;
   onConnected?: (workspaceId: string, linkedProject?: string) => void;
   onSignedOut?: (workspaceId: string) => void;
-  onOpenCard?: (cardId: string, requestId?: string) => void;
+  onOpenCard?: (cardId: string, request?: TeamCardRequest) => void;
   onOpenDiscussion?: (target: { workspaceId: string; projectId: string; memberId: string;
     topicCardId: string | null; runId?: string; /** Text for the empty message field. */ draft?: string }) => void;
   onOpenWhiteboard?: (nodeId: string) => void;
@@ -746,7 +747,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
       {admin && selectedProject.canAcceptPlan && <TeamManagerDecisionOverview {...scoped} memberId={memberId} onOpenNode={openNode}
         onOpenCard={(id, request) => {
           if (!onOpenCard) return false;
-          onOpenCard(id, request); return true;
+          onOpenCard(id, { proposalId: request }); return true;
         }} />}
       <CreationDecisions scope={{ projectId, ...(!localOwner && { team: { workspaceId, expectedMemberId: memberId } }) }} host={workspaceId} cards={board?.cards} onOpenCard={onOpenCard} />
       <TeamPlanRequestInbox {...scoped} board={board} canDecide={selectedProject.canAcceptPlan} focusRequestId={requestId} onOpenNode={openNode} />

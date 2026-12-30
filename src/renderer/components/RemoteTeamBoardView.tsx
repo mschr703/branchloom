@@ -150,6 +150,7 @@ import type { ReferenceChoice } from '../../shared/card-reference';
 import { TeamJointResults } from './TeamJointResults';
 import { TeamMemberActivityDock } from './TeamMemberActivityDock';
 import { TeamPlannerTableView } from './TeamPlannerTableView';
+import type { LinkedTeamReview, TeamReviewFocus } from '../team-card-focus';
 import './team-workspace-view.css';
 import { BoardDependencyTrace } from './BoardDependencyTrace';
 import './remote-team-board.css';
@@ -189,7 +190,7 @@ interface RemoteTeamBoardProps {
   onOpenDesignProofs?: (cardId: string, memberId: string) => void;
   onTeam: (nodeId?: string) => void; onOpenWhiteboard?: () => void;
   focusCardId?: string; focusToken?: number; /** Leads to the start of an agent on that card. */ focusStart?: boolean;
-  teamReviewFocus?: { cardId: string; requestId: string; token: number } | null;
+  teamReviewFocus?: LinkedTeamReview | null;
   /** The prompt list belongs to the app, its button to the board's own actions. */
   prompts?: ReactNode;
   onStarterPack?: () => void;
@@ -297,10 +298,10 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
   const hasDraft = teamEditing || titleEditing || planningEditing || supplementEditing;
   const [selectedId, setSelectedId] = useState<string | null>(initialCardId ?? null);
   const [proposalFocusCardId, setProposalFocusCardId] = useState<string | null>(null);
-  const [reviewFocus, setReviewFocus] = useState<{ cardId: string; requestId: string; token?: number } | null>(null);
+  const [reviewFocus, setReviewFocus] = useState<TeamReviewFocus | null>(null);
   const [unlisted, setUnlisted] = useState<'gone' | 'notOnBoard'>();
   const [previousResult, setPreviousResult] = useState<{ link: typeof reviewFocus; reader: string;
-    result: NonNullable<CollaborativeTeamBoard['cards'][number]['lastResult']> }>();
+    result: NonNullable<CollaborativeTeamBoard['cards'][number]['lastResult']> | null }>();
   const [pendingPlanning, setPendingPlanning] = useState<TeamCardPlanningDecision[]>([]);
   const [pendingPlanningCoverage, setPendingPlanningCoverage] = useState<'loading' | 'complete' | 'truncated' | 'error'>('loading');
   const [query, setQuery] = useState('');
@@ -342,7 +343,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
     if (focusCardId && !teamReviewFocus && onReturnToWorkflow) setWorkflowCard(focusCardId);
     if (teamReviewFocus) setReviewFocus(teamReviewFocus);
     else setRunJump(focusStart ? { card: target, start: true } : null);
-  }, [focusToken, focusCardId, teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.token, selectCard]);
+  }, [focusToken, focusCardId, teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.proposal, teamReviewFocus?.token, selectCard]);
 
   const news = useTeamNews();
   /** Answers with `false` when the person stays for other changes on the card. */
@@ -367,7 +368,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
   const openResult = (cardId: string) => {
     if (switchDetail(cardId) === false) return;
     const requestId = board?.cards.find(card => card.id === cardId)?.lastResult?.transferId ?? lastRuns.get(cardId)?.runId;
-    if (requestId) setReviewFocus({ cardId, requestId });
+    if (requestId) setReviewFocus({ cardId, requestId, proposal: false });
   };
 
   useEffect(() => { setPreferredAgentId(null); }, [workspaceId, projectId, ownMemberId]);
@@ -523,7 +524,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
 
   const selected = board?.cards.find((card) => card.id === selectedId);
   const visibleMemberRun = memberRun?.projectId === projectId && memberRun.cardId === selected?.id ? memberRun : null;
-  const requested = reviewFocus?.cardId === selectedId ? reviewFocus.requestId : undefined;
+  const requested = reviewFocus?.cardId === selectedId && !reviewFocus.proposal ? reviewFocus.requestId : undefined;
   const resultsAllowed = !!rights && !rights.archived && !rights.codeLimit;
   const exact = !!requested && !!selected && [selected.lastResult?.transferId, selected.lastResult?.runId,
     lastRuns.get(selected.id)?.runId, visibleMemberRun?.id].includes(requested);
@@ -531,13 +532,18 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
   // that link with the latest run, or reconstruct a card which left the board.
   const lookBack = !!requested && reviewFocus?.token !== undefined && !exact && !!(selected || unlisted) && resultsAllowed && rights?.adoptsHere &&
     rights.memberCorrections && !rights.noResultPickup && !error && !!ownMemberId && typeof window.studio.teamResults === 'function';
-  const previous = lookBack && previousResult && previousResult.link === reviewFocus && previousResult.reader === ownMemberId
-    ? previousResult.result : undefined;
+  const listedForReview = !!selected;
+  const linkedDelivery = lookBack && previousResult && previousResult.link === reviewFocus && previousResult.reader === ownMemberId
+    ? previousResult : undefined;
+  const previous = linkedDelivery?.result && (!linkedDelivery.result.outdated || listedForReview) ? linkedDelivery.result : undefined;
+  const resultLink = !!requested && reviewFocus?.proposal === false;
+  const unavailableLink = resultLink && !exact && (!lookBack || linkedDelivery?.result === null);
   useEffect(() => {
     let active = true;
     function unavailable() {
       if (!active) return;
-      setPreviousResult(undefined);
+      setPreviousResult(lookBack && reviewFocus && ownMemberId && !unlisted
+        ? { link: reviewFocus, reader: ownMemberId, result: null } : undefined);
       if (unlisted) { selectCard(null); setFocusNotice(t(unlisted)); }
     }
     if (!lookBack || !reviewFocus || !ownMemberId) { unavailable(); return; }
@@ -545,14 +551,15 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
       if (!active) return;
       const found = results.find(({ manifest }) => manifest?.transferId === reviewFocus.requestId &&
         manifest.cardId === reviewFocus.cardId && manifest.projectId === projectId && manifest.workspaceId === workspaceId);
-      if (!found?.correction || found.state !== 'quarantined' || found.decision !== 'adopted' || found.missing || found.removed ||
-          !found.manifest.memberId || found.manifest.memberId === ownMemberId) return unavailable();
+      const deferred = listedForReview && found?.outdated === true && found.decision === null;
+      if (!found?.correction || found.state !== 'quarantined' || (!deferred && found.decision !== 'adopted') || found.missing || found.removed ||
+          !found.manifest.memberId || found.manifest.memberId === ownMemberId || !found.manifest.runId) return unavailable();
       const { memberId, runId, transferId } = found.manifest;
       setPreviousResult({ link: reviewFocus, reader: ownMemberId,
-        result: { transferId, runId, memberId, receivedAt: found.receivedAt, decision: found.decision } });
+        result: { transferId, runId, memberId, receivedAt: found.receivedAt, decision: found.decision, ...(deferred && { outdated: true as const }) } });
     }).catch(unavailable);
     return () => { active = false; };
-  }, [lookBack, reviewFocus, unlisted, ownMemberId, workspaceId, projectId, selectCard, language]);
+  }, [lookBack, listedForReview, reviewFocus, unlisted, ownMemberId, workspaceId, projectId, selectCard, language]);
   const detail = useRef<HTMLDialogElement>(null);
   const detailTitle = useRef<HTMLHeadingElement>(null);
   const detailOpen = Boolean((selected || previous) && rights && board);
@@ -579,9 +586,9 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
   }, [selected?.id]);
   // A linked request opens the review part. Any other card, and the same card later on, starts with its details.
   const asked = !!selectedId && (reviewFocus?.cardId === selectedId || proposalFocusCardId === selectedId);
-  const partKey = JSON.stringify([selectedId, asked && (reviewFocus?.requestId ?? 'proposal'), asked && reviewFocus?.token]);
+  const partKey = JSON.stringify([selectedId, asked && (reviewFocus?.requestId ?? 'proposal'), asked && reviewFocus?.token, asked && reviewFocus?.proposal]);
   const comesForResult = exact || !!previous;
-  const wantedPart = chosenPart?.card === partKey ? chosenPart.part : comesForResult ? 'changes' : asked ? 'review' : 'details';
+  const wantedPart = chosenPart?.card === partKey ? chosenPart.part : comesForResult ? 'changes' : asked && !resultLink ? 'review' : 'details';
   const choosePart = (next: CardPart) => { setNotice(''); setChosenPart({ card: partKey, part: next }); };
   const executionTitle = useRef<HTMLHeadingElement>(null);
   const showExecution = () => { choosePart('details'); setRunJump(selectedId ? { card: selectedId } : null); };
@@ -767,7 +774,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
     load();
     const timer = setInterval(() => { if (!document.hidden && !boardPending.current && readDue()) load(); }, 3_000);
     return () => { boardRead.current++; clearInterval(timer); };
-  }, [readBoard, readDue, reloadToken, focusToken, focusCardId, teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.token]);
+  }, [readBoard, readDue, reloadToken, focusToken, focusCardId, teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.proposal, teamReviewFocus?.token]);
 
   useEffect(() => {
     if (!ownMemberId) return;
@@ -1146,7 +1153,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
       pendingRequests={rights?.canAcceptPlan && canApplyPlanning && !offline ? pendingPlanning : []}
       reviewCoverage={pendingPlanningCoverage}
       onOpenProposal={(cardId) => { selectCard(cardId); setProposalFocusCardId(cardId); }}
-      onReviewRequest={(cardId, requestId) => { selectCard(cardId); setReviewFocus({ cardId, requestId }); }}
+      onReviewRequest={(cardId, requestId) => { selectCard(cardId); setReviewFocus({ cardId, requestId, proposal: true }); }}
       onOpenCard={selectCard} /> : <ColumnOrder columns={board.columns} language={language} revision={board.columnOrderRevision}
         scope={JSON.stringify([workspaceId, projectId, ownMemberId])}
         enabled={canManage && !queueRuns && canApplyPlanning && !!ownMemberId && !offline && !moving && !selection.selecting &&
@@ -1275,8 +1282,11 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
           move={movable(selected) ? () => openMove(selected) : undefined} {...cardChanges(selected)} />}
         <button className="icon-button" type="button" onClick={closeDetails} aria-label={t('closeCard')}><X size={18} aria-hidden /></button></span></header>
       <TeamReferenceNotice cardId={selected.id} revision={selected.revision} />
-      {(ownResult || received) && !selected.memberRun && !selected.runningSince && (!selected.completedAt || received?.decision === null)
-        ? adoptTarget ? <TeamResultNotice key={adoptable} name={maker} decision={adopted} open={part === 'changes'} onOpen={() => choosePart('changes')} />
+      {unavailableLink && <p className="inline-note" role="status">{resultText('Dieses Ergebnis ist nicht mehr verfügbar.')}
+        {resultsAllowed && <button type="button" className="text-button" onClick={() => setReviewFocus(null)}>
+          {resultText('Aktuelle Karte anzeigen')}</button>}</p>}
+      {(ownResult || received) && !selected.memberRun && !selected.runningSince && (!selected.completedAt || received?.decision === null || delivered?.outdated)
+        ? adoptTarget ? <TeamResultNotice key={adoptable} name={maker} decision={adopted} outdated={received?.outdated} open={part === 'changes'} onOpen={() => choosePart('changes')} />
           : <OwnResultNotice key={ownResult!.id} runId={ownResult!.id} rights={handover} received={delivered} open={part === 'changes'} onOpen={() => choosePart('changes')} />
         : !offline && !cutFreed && <OpenCardActivity language={language} key={`activity:${selected.id}`} card={selected} ended={lastRuns.get(selected.id)} observedAt={board.observedAt}
           members={members} memberId={ownMemberId} onOpenRun={showExecution} />}
@@ -1510,8 +1520,15 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
         </> },
         ...ownResult || received ? [{ id: 'changes' as const, label: cardSectionCopy(language)('changes'), icon: GitBranch, content: adoptTarget
           ? <TeamResultAdoption key={rights?.memberCorrections && received
-            ? received.transferId + ':' + (received.decision ?? 'pending') : adoptable} target={adoptTarget} name={maker} declined={adopted === 'declined'} active={part === 'changes'} offline={offline}
-            onDecided={() => { if (!received) rememberAdoptedRun(ownResult!.id, new Date().toISOString()); setSentRuns(value => value + 1); void reload().catch(() => undefined); }}
+            ? received.transferId + ':' + (received.decision ?? 'pending') : adoptable} target={adoptTarget} name={maker}
+            declined={adopted === 'declined'} outdated={received?.outdated} active={part === 'changes'}
+            offline={offline || Boolean(received?.outdated && (!rights?.memberCorrections || error))}
+            onDecided={() => {
+              if (!received) rememberAdoptedRun(ownResult!.id, new Date().toISOString());
+              if (previous?.outdated) setPreviousResult(current => current && current.result === previous
+                ? { ...current, result: { ...previous, decision: 'declined', outdated: undefined } } : current);
+              setSentRuns(value => value + 1); void reload().catch(() => undefined);
+            }}
             onTakenBack={() => { if (!received) forgetAdoptedRun(ownResult!.id); setSentRuns(value => value + 1); void reload().catch(() => undefined); }} onOpenCard={switchDetail} onOpenTeam={onOpenTeam} />
           : <TeamMemberResultPreview key={ownResult!.id} workspaceId={workspaceId} projectId={projectId} cardId={selected.id} runId={ownResult!.id}
             onOpenGroup={selected.coordination && !rights.archived && !rights.codeLimit ? () => choosePart('review') : undefined}
@@ -1531,7 +1548,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
           <TeamCardPlanningRequests key={`planning-requests:${selected.id}`} workspaceId={workspaceId}
             projectId={projectId} card={selected} canPropose={rights.canProposePlan} canDecide={rights.canAcceptPlan && canApplyPlanning}
             offline={offline} onReload={reload} focusProposal={proposalFocusCardId === selected.id}
-            focusRequestId={reviewFocus?.cardId === selected.id && !comesForResult ? reviewFocus.requestId : null}
+            focusRequestId={reviewFocus?.cardId === selected.id && !comesForResult && !resultLink ? reviewFocus.requestId : null}
             focusToken={reviewFocus?.cardId === selected.id ? reviewFocus.token : undefined} />
           <div className="remote-card-evidence">
             <ReviewCardLink id={selected.id} worked={Boolean(visibleMemberRun)} />

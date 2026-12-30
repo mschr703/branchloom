@@ -117,7 +117,7 @@ it.each(languages)('shows the own result and its way to the owner in %s', async 
   for (const owner of [members[3]!, null]) {
     const host = await open({}, { owner }); await wait();
     const found = left(host);
-    await pressOwn(host, 'Ordner öffnen'); found.push(...left(host));
+    await pressOwn(host, 'Ordner dieses Laufs öffnen'); found.push(...left(host));
     await (owner ? pressOwn(host, 'An {0} senden', owner) : pressOwn(host, 'Zum Übernehmen bereitlegen')); found.push(...left(host));
     expect(host.querySelector('.adoption-done')).not.toBeNull();
     expect(found).toEqual([]);

@@ -20,6 +20,7 @@ export function TeamWaitingResults({ board, members, memberId, onOpen }: {
     <ul>{waiting.map(item => <li key={item.transferId}>
       <div><strong><bdi>{shownText(language, item.title)}</bdi></strong>
         <small><span className="team-waiting-from">{t('Ergebnis von {0}', members?.find(member => member.id === item.memberId)?.displayName ?? t('Ein Mitglied'))}</span>
+          {item.outdated && <span>{t('Abgleich nötig')}</span>}
           <time dateTime={item.receivedAt}>{t.date(item.receivedAt, { dateStyle: 'short', timeStyle: 'short' })}</time></small></div>
       <button type="button" className="secondary-button" aria-description={item.title} onClick={() => onOpen(item.id, item.transferId)}>{t('Ansehen')}</button>
     </li>)}</ul>

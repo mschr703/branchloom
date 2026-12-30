@@ -2,11 +2,35 @@ import { teamAccessDenied } from '../../shared/team-access';
 import { reviewBaseMessages } from '../../shared/team-review-base';
 import type { LanguagePreference } from '../language';
 import { phraseBook } from '../phrase-book';
+import { ownResultText } from './own-result-language';
+
+export const missingTeamAccess = 'Dein Teamzugang fehlt oder hat sich geändert. Prüfe dein Konto oben rechts. Melde dich bei Bedarf erneut an und öffne das Projekt wieder.';
 
 /** The way of a result into the project folder of the owner. {0} is the name of the colleague unless it says otherwise. */
 export const teamResultText = phraseBook({
+  'Dieses Ergebnis ist nicht mehr verfügbar.': ['This result is no longer available.', 'Ce résultat n’est plus disponible.', '此结果已不可用。', 'Этот результат больше недоступен.'],
+  'Aktuelle Karte anzeigen': ['Show current card', 'Afficher la carte actuelle', '查看当前卡片', 'Показать текущую карточку'],
+  'Nach dem Agentenlauf geändert': ['Updated after the agent run', 'Modifié après le passage de l’agent', '代理运行后有更新', 'Изменено после работы агента'],
+  'Dateiliste seit Laufende · {0} hinzugefügt, {1} weggelassen. Prüfe den Vergleich vor der Freigabe.': [
+    'File list since the run · {0} added, {1} removed. Review the current changes before approval.',
+    'Fichiers depuis la fin du travail · {0} en plus, {1} en moins. Vérifiez les changements avant de les approuver.',
+    '与运行报告相比，新增 {0} 个文件，移除 {1} 个。批准前请核对当前更改。',
+    'По сравнению с отчётом добавлено файлов — {0}, исключено — {1}. Проверьте текущие изменения перед одобрением.',
+  ],
+  'Weitere Ergebnisse auf diesem Stand ({0})': ['Other results on this version ({0})', 'Autres résultats sur cette version ({0})', '基于此版本的其他成果（{0}）', 'Другие результаты на этой версии ({0})'],
+  'Die Freigabe ändert den Teamstand. Diese Ergebnisse bleiben erhalten und müssen vor der Übernahme mit dem neuen Stand abgeglichen werden.': ['Publishing changes the team version. These results are kept and need to be compared with the new version before acceptance.', 'La publication change la version de l’équipe. Ces résultats sont conservés et devront être comparés à la nouvelle version avant leur intégration.', '发布将更新团队版本。这些成果会保留，采纳前需要与新版本核对。', 'После публикации версия команды изменится. Эти результаты сохранятся. Перед принятием их нужно сверить с новой версией.'],
+  'Abgleich nötig': ['Comparison needed', 'Comparaison nécessaire', '需要核对', 'Нужна сверка'],
+  'Ergebnis von {0} auf älterem Stand': ['Result from {0} based on an earlier version', 'Résultat de {0} basé sur une version antérieure', '{0} 的成果基于旧版本', 'Результат от {0} основан на предыдущей версии'],
+  'Dein Ergebnis basiert auf einem älteren Teamstand.': ['Your result is based on an earlier team version.', 'Votre résultat repose sur une version antérieure de l’équipe.', '你的成果基于旧的团队版本。', 'Ваш результат основан на прошлой версии команды.'],
+  'Das Ergebnis bleibt erhalten. Vor der Übernahme ist ein Abgleich mit dem aktuellen Teamstand nötig.': ['The result is kept. It needs to be compared with the current team version before acceptance.', 'Le résultat est conservé. Il faudra le comparer à la version actuelle de l’équipe avant de l’intégrer.', '此成果已保留。采纳前需要与当前团队版本核对。', 'Результат сохранён. Перед принятием его нужно сверить с текущей версией команды.'],
+  'Älteres Ergebnis von {0} ablehnen?': ['Decline the earlier result from {0}?', 'Refuser le résultat antérieur de {0} ?', '要拒绝 {0} 提交的旧版成果吗？', 'Отклонить предыдущий результат от {0}?'],
+  'Der Teamstand und deine lokalen Dateien bleiben unverändert.': ['The team version and your local files stay unchanged.', 'La version de l’équipe et vos fichiers locaux restent inchangés.', '团队版本和你的本地文件不会改变。', 'Версия команды и ваши локальные файлы останутся без изменений.'],
+  'Ablehnung bestätigen': ['Confirm decline', 'Confirmer le refus', '确认拒绝', 'Подтвердить отказ'],
+  'Die Ablehnung ist nicht bestätigt. Öffne das Ergebnis erneut, um die Entscheidung zu prüfen.': ['The decline is unconfirmed. Reopen the result to check the decision.', 'Le refus n’est pas confirmé. Rouvrez le résultat pour vérifier la décision.', '拒绝操作尚未确认。请重新打开此成果，查看决定。', 'Отказ не подтверждён. Снова откройте результат, чтобы проверить решение.'],
+  'Öffne das Ergebnis erneut, sobald das Team erreichbar ist.': ['Reopen the result when your team is connected again.', 'Rouvrez le résultat dès que la connexion à l’équipe est rétablie.', '团队重新连接后，请再次打开此成果。', 'Снова откройте результат, когда подключение к команде восстановится.'],
   'Team öffnen': ['Open team', 'Ouvrir l’équipe', '打开团队', 'Открыть команду'],
-  'Dein Teamzugang fehlt oder hat sich geändert. Prüfe dein Konto unter „Team“.': ['Your team connection is missing or has changed. Check your account under Team.', 'Votre accès à l’équipe manque ou a changé. Vérifiez votre compte dans Équipe.', '团队访问凭据缺失或已更改。请在“团队”中检查你的账号。', 'Нет доступа к команде или он изменился. Проверьте аккаунт в разделе «Команда».'],
+  [missingTeamAccess]: ['Your team connection is missing or has changed. Check your account at the top right. Sign in again if needed, then reopen the project.', 'Votre accès à l’équipe manque ou a changé. Vérifiez votre compte en haut à droite. Reconnectez-vous si nécessaire, puis rouvrez le projet.', '团队访问凭据缺失或已更改。请检查右上角的账号。如有需要，请重新登录并再次打开项目。', 'Нет доступа к команде или он изменился. Проверьте аккаунт вверху справа. При необходимости войдите снова и откройте проект.'],
+  'Deine Auswahl gilt nicht mehr. Prüfe den aktuellen Stand vor dem Wechsel.': ['Your previous choice is no longer valid. Check the current version before switching.', 'Votre choix n’est plus valide. Vérifiez la version actuelle avant de changer de copie.', '之前的选择已失效。切换前请检查当前版本。', 'Предыдущий выбор устарел. Перед переключением проверьте текущую версию.'],
   'Dir fehlt die Freigabe für diese Korrektur. Prüfe deine Rechte unter „Team“.': ['You do not have permission for this correction. Check your access under Team.', 'Vous n’avez pas les droits nécessaires pour cette correction. Vérifiez vos accès dans Équipe.', '你没有操作此修正的权限。请在“团队”中检查访问权限。', 'У вас нет прав на это исправление. Проверьте права в разделе «Команда».'],
   'Dieses Ergebnis liegt nicht mehr auf dem Teamserver. Öffne das aktuelle Ergebnis.': ['The team server no longer has this result. Open the latest result.', 'Ce résultat n’est plus disponible sur le serveur de l’équipe. Ouvrez le dernier résultat.', '团队服务器上已无此结果。请打开最新结果。', 'На сервере команды больше нет этого результата. Откройте свежий результат.'],
   'Prüfe die Korrektur erneut, bevor du sie freigibst.': ['Review the correction again before publishing it.', 'Vérifiez à nouveau la correction avant de la publier.', '请重新检查修正后再发布。', 'Повторно проверьте исправление перед публикацией.'],
@@ -91,7 +115,7 @@ export function correctionObstacle(reason: string) {
       /^(Team action is not permitted|Team result sharing was revoked|Coordinator request failed \(HTTP 403\))/.test(reason))
     return { team: true, text: 'Dir fehlt die Freigabe für diese Korrektur. Prüfe deine Rechte unter „Team“.' } as const;
   if (teamAccessDenied(reason))
-    return { team: true, text: 'Dein Teamzugang fehlt oder hat sich geändert. Prüfe dein Konto unter „Team“.' } as const;
+    return { team: true, text: missingTeamAccess } as const;
   if ([reviewBaseMessages.changed, 'The result or the project changed since it was shown.',
     'Team agent base changed. Reload before saving.', 'Team coordination changed. Reload before retrying.'].includes(reason))
     return { team: false, text: 'Der Teamstand hat sich geändert. Öffne das aktuelle Ergebnis.' } as const;
@@ -100,8 +124,9 @@ export function correctionObstacle(reason: string) {
 }
 
 /** What the card says about the last result of a colleague, for whoever reads it. */
-export function resultReport(language: LanguagePreference, decision: string | null, name: string | undefined, owner: { mine: boolean; name?: string }): string {
+export function resultReport(language: LanguagePreference, decision: string | null, name: string | undefined, owner: { mine: boolean; name?: string }, outdated = false): string {
   const t = teamResultText.speak(language), from = name || t('Ein Mitglied');
+  if (outdated && decision === null) return t('Ergebnis von {0} auf älterem Stand', from);
   return decision === 'adopted' ? t('Ergebnis von {0} übernommen', from) : decision === 'declined' ? t('Ergebnis von {0} nicht übernommen', from)
-    : owner.mine ? t('Ergebnis von {0} wartet auf dich', from) : t('Ergebnis von {0} wartet auf {1}', from, owner.name ?? 'Owner');
+    : owner.mine ? t('Ergebnis von {0} wartet auf dich', from) : t('Ergebnis von {0} wartet auf {1}', from, owner.name?.trim() || ownResultText.text(language, 'Owner'));
 }

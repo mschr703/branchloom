@@ -144,8 +144,9 @@ export function CardRunReport({ card, ended, observedAt, offline, members, membe
   const t = boardLabels(language), time = (at: string) => new Date(at).toLocaleString(languageLocale(language), { dateStyle: 'medium', timeStyle: 'short' });
   const run = card.memberRun, end = shownEnd(card, ended), result = shownResult(card, ended);
   if (result) {
-    const owner = members?.find(member => member.role === 'owner'), mine = result.decision === null && !!owner && owner.id === memberId;
-    const report = resultReport(language, result.decision, members?.find(member => member.id === result.memberId)?.displayName, { mine, name: owner?.displayName });
+    const outdated = result.decision === null && result.outdated === true;
+    const owner = members?.find(member => member.role === 'owner'), mine = !outdated && result.decision === null && !!owner && owner.id === memberId;
+    const report = resultReport(language, result.decision, members?.find(member => member.id === result.memberId)?.displayName, { mine, name: owner?.displayName }, outdated);
     return <>
       <span className="team-member-avatar remote-card-bot" aria-hidden="true" data-color={projectMemberColor(result.memberId, members)}><Bot size={14} /></span>
       <span data-waits-for-you={mine || undefined} title={report + ' · ' + time(result.receivedAt)}>{offline ? t('last') + ' · ' : ''}{report}</span>

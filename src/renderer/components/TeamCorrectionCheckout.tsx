@@ -10,7 +10,7 @@ import { phraseBook } from '../phrase-book';
 import { jointMessages } from './joint-message-language';
 import { useUiLanguage } from '../ui-language';
 import { teamPeopleText } from './team-people-language';
-import { correctionObstacle, useTeamResultText } from './team-result-language';
+import { correctionObstacle, missingTeamAccess, useTeamResultText } from './team-result-language';
 
 const explanation = phraseBook({}, jointMessages);
 type Props = { active: boolean; target: TeamResultTarget; correction: TeamCorrection; offline: boolean; onOpenTeam?: () => void; focusOnReady?: boolean };
@@ -48,6 +48,7 @@ export function TeamCorrectionCheckout({ target, correction, offline, active, on
   const revision = expectedRevision + 1;
   const [step, setStep] = useState<Step>('checking');
   const [original, setOriginal] = useState<{ path: string; head: string }>();
+  const [activePath, setActivePath] = useState<string>();
   const [refresh, setRefresh] = useState(0);
   const [canSwitch, setCanSwitch] = useState(false);
   const [message, setMessage] = useState('');
@@ -67,6 +68,9 @@ export function TeamCorrectionCheckout({ target, correction, offline, active, on
     setStep(reason.team ? 'access' : 'stale');
     return true;
   };
+  function selected(path: string) {
+    setOriginal(undefined); setActivePath(path); setStep('current');
+  }
   const inspect = (setup: TeamAgentSetup) => {
     setOriginal(undefined);
     if (!memberId || !setup.canManage) { setMessage(t('Es fehlt die Freigabe für diese Kopie. Lade den Teamstand neu.')); return setStep('access'); }
@@ -74,7 +78,7 @@ export function TeamCorrectionCheckout({ target, correction, offline, active, on
       || setup.repositoryName || setup.commit !== headCommit || setup.revision !== revision)
       return setStep('stale');
     if (!setup.checkoutPath || !setup.localCommit) return setStep('folder');
-    if (setup.localCommit === headCommit && setup.ready) return setStep('current');
+    if (setup.localCommit === headCommit && setup.ready) return selected(setup.checkoutPath);
     if (setup.localCommit !== baseCommit) return setStep('different');
     setOriginal({ path: setup.checkoutPath, head: baseCommit });
     setStep(setup.correctionReady || setup.ready ? 'ready' : 'prepare');
@@ -82,7 +86,7 @@ export function TeamCorrectionCheckout({ target, correction, offline, active, on
   useEffect(() => {
     let current = true;
     if (!active || offline) { setStep('checking'); return; }
-    if (!memberId) { setMessage(t('Dein Teamzugang fehlt oder hat sich geändert. Prüfe dein Konto unter „Team“.')); setStep('access'); return; }
+    if (!memberId) { setMessage(t(missingTeamAccess)); setStep('access'); return; }
     setMessage(''); setStep('checking');
     void window.studio.teamAgentSetup({ workspaceId, projectId, expectedMemberId: memberId })
       .then(setup => { if (current) inspect(setup); })
@@ -107,9 +111,9 @@ export function TeamCorrectionCheckout({ target, correction, offline, active, on
     try {
       if (prepare) {
         const updated = await window.studio.openTeamResult(target);
-        if (updated.adopted !== true || !showsCorrection(updated, correction))
+        if (updated.adopted !== true || !updated.correction || !showsCorrection(updated, correction))
           return setStep('stale');
-        const result = await window.studio.adoptTeamResult({ ...target, token: updated.token, prepareOnly: true, correction, confirm: true });
+        const result = await window.studio.adoptTeamResult({ ...target, token: updated.token, prepareOnly: true, correction: updated.correction, confirm: true });
         if (!result.told || result.revision !== revision || result.commit !== headCommit) return setStep('stale');
         setRefresh(previous => previous + 1);
       } else {
@@ -120,7 +124,7 @@ export function TeamCorrectionCheckout({ target, correction, offline, active, on
           !result.corrected || !result.ready || !result.checkoutPath || result.checkoutPath === original.path
           || result.commit !== headCommit || result.localCommit !== headCommit || result.revision !== revision)
           return setStep('retry');
-        setStep('current');
+        selected(result.checkoutPath);
         window.dispatchEvent(new Event('branchloom:team-base-changed'));
       }
     } catch (error) {
@@ -141,24 +145,27 @@ export function TeamCorrectionCheckout({ target, correction, offline, active, on
   const again = () => { go('checking'); setRefresh(previous => previous + 1); };
   const action = step === 'ready' ? t('In einer neuen Kopie weiterarbeiten') : step === 'confirm'
     ? t('Kopie prüfen und wechseln') : step === 'prepare' ? t('Kopie erneut vorbereiten') : t('Teamstand neu laden');
-  const folder = original?.path.split(/[\\/]/).at(-1);
+  const path = offline ? undefined : step === 'current' ? activePath
+    : step === 'ready' || step === 'confirm' || step === 'prepare' ? original?.path : undefined;
+  const folder = path?.split(/[\\/]/).filter(Boolean).at(-1);
   const note = offline || step === 'retry' ? t('Lade den Teamstand neu, um diese Kopie zu prüfen.')
     : step === 'folder' ? t('Hier fehlt der Projektordner. Wähle unter „Team“ die Kopie mit der Korrektur.')
     : step === 'different' ? t('Dein Ordner hat einen anderen Stand. Wähle unter „Team“ die passende Kopie. Deine Dateien bleiben erhalten.')
     : busy ? t('Branchloom prüft die Kopie auf diesem Gerät …') : step === 'stale'
     ? t('Der Teamstand hat sich geändert. Öffne das aktuelle Ergebnis.') : step === 'current'
-    ? t('Diese Kopie ist auf deinem Gerät aktiv.') : t('„{0}“ bleibt mit allen eigenen Änderungen erhalten. Es startet kein Agent.', folder ?? '');
+    ? <>{t('Diese Kopie ist auf deinem Gerät aktiv.')} <bdi>{folder}</bdi></> : t('„{0}“ bleibt mit allen eigenen Änderungen erhalten. Es startet kein Agent.', folder ?? '');
+  const newer = step === 'stale' && !!onOpenTeam;
   const confirmed = !offline && !busy && step !== 'retry' && step !== 'stale' && step !== 'access';
   return <div className="adoption-bar" ref={bar} role="group" tabIndex={-1} aria-busy={busy && !offline}
     aria-label={confirmed ? t('Teamstand {0} ist freigegeben.', String(revision)) : t('Korrektur für dein Team prüfen')}
     onKeyDown={event => { if (event.repeat && event.key === 'Enter') event.preventDefault(); }}>
     <p role={message ? 'alert' : 'status'}>{confirmed &&
       <span className="adoption-done"><Check size={16} aria-hidden />
-        {t('Teamstand {0} ist freigegeben.', String(revision))}</span>}<small title={original?.path}>{message || note}</small></p>
+        {t('Teamstand {0} ist freigegeben.', String(revision))}</span>}<small title={path}>{message || note}</small></p>
     {active && !offline && !busy && step !== 'current' && <span className="adoption-buttons">
-      {(step === 'folder' || step === 'different' || step === 'access') && onOpenTeam &&
-        <button type="button" className="secondary-button" onClick={onOpenTeam}>{labels.openTeam}</button>}
-      <button type="button" className="primary-button" disabled={step === 'confirm' && !canSwitch} onClick={event => {
+      {(step === 'folder' || step === 'different' || step === 'access' || newer) && onOpenTeam &&
+        <button type="button" className={newer ? 'primary-button' : 'secondary-button'} onClick={onOpenTeam}>{labels.openTeam}</button>}
+      <button type="button" className={newer ? 'secondary-button' : 'primary-button'} disabled={step === 'confirm' && !canSwitch} onClick={event => {
         if (event.detail > 1) return;
         if (step === 'ready') go('confirm');
         else if (step === 'retry' || step === 'stale' || step === 'folder' || step === 'different' || step === 'access') again();
