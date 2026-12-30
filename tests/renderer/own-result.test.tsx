@@ -227,6 +227,47 @@ it('holds a prepared version back if the member loses permission during saving',
   expect(studio.sendTeamMemberResultShare).toHaveBeenCalledExactlyOnceWith({ ...target, transferId: manifest.transferId });
 });
 
+it.each([
+  ['Programs cannot be sent: tools/setup.exe', 'Programme lassen sich nicht senden: tools/setup.exe'],
+  ['These files seem to contain credentials, so the result cannot be sent: config/keys.json', 'In diesen Dateien stehen vermutlich Zugangsdaten, deshalb lässt sich das Ergebnis nicht senden: config/keys.json'],
+  ['Git submodules cannot be sent: engine/a, app/b, lib/c (+3)', 'Git-Submodule lassen sich nicht senden: engine/a, app/b, lib/c (+3)'],
+  ['The member result bundle exceeds the transfer limit.', 'Das Paket ist zu groß für die Übertragung.'],
+  ['Wait for the current member package preparation to finish.', 'Die Dateien werden noch für den Versand vorbereitet.'],
+  ['Wait for the current member result upload to finish.', 'Das Ergebnis wird noch gesendet.'],
+  ['Wait for the current receipt check or cancellation to finish.', 'Branchloom prüft noch den Eingang oder bricht den Versand ab.'],
+])('names the known reason for refusing to prepare the transfer: %s', async (reason, shown) => {
+  studio.prepareTeamMemberResultShare!.mockRejectedValueOnce(new Error("Error invoking remote method 'prepare': Error: " + reason));
+  await show();
+  await press('An Mara senden');
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(shown);
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+});
+
+it('explains a full team server and keeps the same result available', async () => {
+  studio.sendTeamMemberResultShare!.mockRejectedValueOnce(new Error('The team server has no room left for results. Your result stays on this device.'));
+  await show();
+  await press('An Mara senden');
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe('Auf dem Teamserver ist kein Platz mehr für Ergebnisse. Dein Ergebnis bleibt auf diesem Gerät.');
+  expect(button('Nochmal versuchen')).toBeTruthy();
+  expect(studio.sendTeamMemberResultShare).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  'Programs cannot be sent: C:\\Users\\Private\\app.exe',
+  'Programs cannot be sent: tools/app.exe, /Private/app.exe',
+  'Programs cannot be sent: tools/../Private/app.exe',
+  'Programs cannot be sent: tools/ghp_PrivateValue.exe',
+  'Programs cannot be sent: app.exe\nBearer Private',
+  'Could not open the isolated review folder: Private',
+  'Internal failure at Private',
+])('never repeats private details in an error: %s', async reason => {
+  studio.prepareTeamMemberResultShare!.mockRejectedValueOnce(new Error(reason));
+  await show();
+  await press('An Mara senden');
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe('Prüfe die Dateien im Ordner und versuche es erneut.');
+  expect(host.textContent).not.toContain('Private');
+});
+
 it('sends the same package after an interruption, also after a restart, or gives it up', async () => {
   studio.sendTeamMemberResultShare!.mockRejectedValueOnce(new Error('Could not reach the coordinator.'));
   await show();

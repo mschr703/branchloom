@@ -5,6 +5,8 @@ import type { TeamMemberResultPreview as Preview } from '../../main/team-member-
 import type { CardResult } from '../../main/team-member-results';
 import type { MemberTransferManifest, MemberTransferReceipt } from '../../main/team-member-transfer-store';
 import type { CardDiffView, ExpandCardDiff } from '../../shared/diff-review';
+import { coreFailures, coreMessages } from '../core-failures';
+import { resultHandover } from '../result-handover-failures';
 import { failureText } from '../failure-text';
 import { rememberSentResult, sentResult } from '../sent-results';
 import { useOwnResultText } from './own-result-language';
@@ -26,13 +28,26 @@ const problems = {
   cancel: 'Der Versand ließ sich nicht verwerfen. Versuche es erneut.',
   permission: 'Prüfe deine Freigaben unter „Team → Mitglieder“.',
 } as const;
-type Problem = keyof typeof problems;
+type Problem = keyof typeof problems | { known: string };
+
+/** Only the content scanner's fixed reports take file names. Never interpolate arbitrary IPC or server errors. */
+function knownReason(message: string): boolean {
+  if (message.length > 1200 || message.includes('{')) return false;
+  if (Object.hasOwn(coreFailures, message) || Object.hasOwn(coreMessages, message)) return true;
+  const marker = message.indexOf(': ');
+  if (marker < 0 || !Object.hasOwn(resultHandover, message.slice(0, marker) + ': {0}')) return false;
+  const paths = message.slice(marker + 2).replace(/ \(\+[1-9]\d{0,3}\)$/u, '').split(', ');
+  return paths.length <= 3 && paths.every(path =>
+    path.length <= 300 && path.split('/').every(part =>
+      part !== '.' && part !== '..' && part === part.trim() && /^[\p{L}\p{M}\p{N}_.() +~-]+$/u.test(part)) &&
+    !/(?:BL[CS]?1\.|(?:[a-z0-9]{4}-){3}[a-z0-9]{4}|(?:^|[/._ -])sk-|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{12}|eyJ[A-Z0-9]{6}|[a-z0-9]{30}|(?:token|secret|bearer|password|api[_-]?key|invite)[ _-])/i.test(path));
+}
 
 function problem(reason: unknown, fallback: Problem): Problem {
   const message = failureText(reason);
   if (/not permitted|access denied|permission revoked/i.test(message)) return 'permission';
   if (/unavailable on this device|unavailable for the saved member/i.test(message)) return 'folder';
-  return fallback;
+  return knownReason(message) ? { known: message } : fallback;
 }
 
 /** What stands between a result and its owner, apart from the result itself. */
@@ -237,6 +252,10 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, activ
 
   if (!seen) return null;
   const message = error ?? previewError;
+  const explain = (reason: unknown) => {
+    const detail = failureText(reason);
+    return knownReason(detail) ? t.message(detail) : t(problems.read);
+  };
   const sent = received || (!missing && (sentAt || step === 'sent'));
   const cancel = pending && interrupted && !checking && <button type="button" className="text-button"
     title={t('Verwirf den alten Versand und prüfe die Änderungen erneut. Deine Dateien bleiben erhalten.')}
@@ -328,9 +347,9 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, activ
       <p role="status">{text}{note && <small>{note}</small>}</p>
       <span className="adoption-buttons">{folder}{buttons}{!permitted && cancel}</span>
     </div>
-    {message && <p className="inline-error" role="alert">{t(problems[message])}</p>}
-    {!nothing && blockers.length > 0 && step === 'ready' && <ul className="own-result-blockers">{blockers.map(blocker => <li key={blocker}>{t.message(blocker)}</li>)}</ul>}
+    {message && <p className="inline-error" role="alert">{typeof message === 'string' ? t(problems[message]) : t.message(message.known)}</p>}
+    {!nothing && blockers.length > 0 && step === 'ready' && <ul className="own-result-blockers">{blockers.map(blocker => <li key={blocker}>{explain(blocker)}</li>)}</ul>}
     {preview && <DiffComparison title={t('Was dein Agent geändert hat')} hint="" source={source} scopes={[]} onShown={setDiff}
-      describe={() => ({ summary: '', warning: null, empty: t('Dein Agent hat nichts geändert.') })} explain={reason => t.message(reason)} />}
+      describe={() => ({ summary: '', warning: null, empty: t('Dein Agent hat nichts geändert.') })} explain={explain} />}
   </section>;
 }
