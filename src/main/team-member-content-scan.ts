@@ -68,7 +68,8 @@ function safePath(path: string): string {
   if (!path || path.length > 300 || branchloomAccessCode.test(path) || path.startsWith('/') || /^[a-z]:/i.test(path) ||
       /[\\\x00-\x1f\x7f\ufffd]/.test(path) ||
       path.split('/').some((part) => !part || part === '.' || part === '..') ||
-      /(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})/.test(path)) {
+      // Only where a word begins. Otherwise names with task- or risk- would pass for a key.
+      /(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})/.test(path)) {
     return '[unsafe path]';
   }
   return path;
