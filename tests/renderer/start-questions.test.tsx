@@ -20,10 +20,10 @@ vi.mock('../../src/renderer/components/SessionTerminal', () => ({ SessionTermina
 const at = '2026-01-01T00:00:00.000Z';
 const base = { projectId: 'booking', columnId: 'todo', description: '', priority: 'none' as const, labels: [], position: 0, createdAt: at, updatedAt: at, archivedAt: null };
 const shop = { ...base, id: 'shop', title: 'Shop bauen' }, menu = { ...base, id: 'menu', title: 'Menü verbessern' };
-const agent = { id: 'worker', kind: 'custom' as const, name: 'Beispielagent', command: 'sample', args: [], model: null, enabled: true };
+const agent = { id: 'worker', kind: 'custom' as const, name: 'Beispielagent', command: 'sample', args: [], model: null, enabled: true }, helper = { ...agent, id: 'helper', name: 'Zweiter Agent' };
 const place = { id: 'q1', text: 'Wo soll der Shop aufgehen?', options: ['Auf der Startseite', 'Im Menü'] }, money = { id: 'q2', text: 'Womit bezahlt man?', options: ['Mit Karte', 'Auf Rechnung'] };
 
-let host: HTMLElement, root: Root, errors: string[], missing: MissingPredecessorCode[], manager: object | null, calls: CardQuestionCall[], state: Record<string, CardQuestions>, running: boolean, shared: boolean;
+let host: HTMLElement, root: Root, errors: string[], missing: MissingPredecessorCode[], manager: object | null, calls: CardQuestionCall[], state: Record<string, CardQuestions>, running: boolean, shared: boolean, suggests: boolean;
 /** What the manager finds out. The test lets it answer. */
 let looks: { done: (questions: CardQuestion[]) => Promise<void>; fail: () => Promise<void> }[];
 const startSession = vi.fn(async (_input: object) => ({ id: 's1' }));
@@ -43,8 +43,8 @@ const cardQuestions = async (call: CardQuestionCall) => {
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(600); });
 const render = (content: React.ReactNode, language: LanguagePreference = 'de') => act(async () => root.render(<UiLanguageContext.Provider value={language}>{content}</UiLanguageContext.Provider>));
 const show = async (card: typeof shop | null = shop, language: LanguagePreference = 'de') => {
-  const snapshot = { ...(shared && { team: { workspaceId: 'w', revisions: {} } }), project: { id: 'booking', name: 'Terminseite', path: '/synthetic', createdAt: at }, columns: [{ id: 'todo', projectId: 'booking', name: 'To Do', position: 0, autoStart: false, agentId: 'worker', model: null, effort: null }],
-    cards: [shop, menu], agents: [agent], sessions: running ? [{ id: 's1', cardId: 'shop', projectId: 'booking', agentId: 'worker', state: 'running', exitCode: null, output: '', startedAt: at, endedAt: null }] : [], workflows: [], attachments: [], notes: [], runs: [],
+  const snapshot = { ...(shared && { team: { workspaceId: 'w', revisions: {} } }), project: { id: 'booking', name: 'Terminseite', path: '/synthetic', createdAt: at }, columns: [{ id: 'todo', projectId: 'booking', name: 'To Do', position: 0, autoStart: false, agentId: suggests ? null : 'worker', model: null, effort: null }],
+    cards: [shop, menu], agents: suggests ? [agent, helper] : [agent], sessions: suggests ? [{ id: 's0', cardId: 'menu', projectId: 'booking', agentId: 'helper', state: 'exited', exitCode: 0, output: '', startedAt: at, endedAt: at }] : running ? [{ id: 's1', cardId: 'shop', projectId: 'booking', agentId: 'worker', state: 'running', exitCode: null, output: '', startedAt: at, endedAt: null }] : [], workflows: [], attachments: [], notes: [], runs: [],
     cardQuestions: Object.fromEntries(Object.values(state).flatMap(item => openQuestions(item.questions).length ? [[item.cardId, openQuestions(item.questions).length]] : [])),
     queue: { projectId: 'booking', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null } } as unknown as ProjectSnapshot;
   const mutate = async <T,>(action: () => Promise<T>) => { try { return await action(); } catch (reason) { errors.push(failureMessage(reason, language)); return null; } };
@@ -55,6 +55,8 @@ const start = () => host.querySelector<HTMLElement>('.card-start-content')!;
 const block = () => host.querySelector<HTMLElement>('.start-questions');
 const button = (name: string, within: HTMLElement = host) => [...within.querySelectorAll('button')].find(item => item.textContent!.trim() === name);
 const click = async (name: string, within?: HTMLElement) => { await act(async () => button(name, within)!.click()); await settle(); };
+const turnTo = async (tab: string) => { await act(async () => [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find(item => item.textContent!.startsWith(tab))!.click()); await settle(); };
+const notes = () => host.querySelector<HTMLElement>('.card-question-notes')!;
 const write = (field: HTMLInputElement | HTMLTextAreaElement, text: string) => act(async () => {
   Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, text); field.dispatchEvent(new Event('input', { bubbles: true })); });
 const asked = () => calls.filter(call => call.action === 'ask');
@@ -63,7 +65,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  errors = []; missing = []; calls = []; looks = []; running = false; shared = false;
+  errors = []; missing = []; calls = []; looks = []; running = false; shared = false; suggests = false;
   manager = { key: 'manager-1', name: 'Nora', kind: 'codex', model: null, effort: null };
   state = { shop: { cardId: 'shop', questions: [], unsure: true }, menu: { cardId: 'menu', questions: [], unsure: false } };
   startSession.mockClear();
@@ -72,7 +74,7 @@ beforeEach(() => {
   const known: Record<string, unknown> = { startSession, cardQuestions, cardConversation: async () => undefined, teamProjectLink: async () => null, workflowAgentSettings: async () => ({ agentId: 'worker', model: null, effort: null, recipient: manager }),
     cardStudio: async (target: { projectId: string; cardId: string }) => ({ ...target, uses: null }),
     previewCardStart: async () => ({ text: 'Work on this card.', characters: 18, surplus: 0, attachments: 0, left: [], parts: [{ id: 'title', characters: 18 }], missingCode: missing }),
-    locateAgents: async () => [{ profileId: 'worker', kind: agent.kind, command: agent.command, available: true, status: 'found', version: null }], cardWorkspace: async (cardId: string) => workspace(cardId),
+    locateAgents: async () => [agent, helper].map(({ id, kind, command }) => ({ profileId: id, kind, command, available: true, status: 'found', version: null })), cardWorkspace: async (cardId: string) => workspace(cardId),
     cardRunGate: async (cardId: string) => ({ cardId, projectId: 'booking', capacity: 2, runningCount: 0, running: [], dependency: null, dependencies: [], blockers: [], canStart: true, waitsForSlot: false }) };
   vi.stubGlobal('studio', new Proxy({}, { get: (_target, name) => known[String(name)] ?? (String(name).startsWith('on') ? () => () => undefined : () => new Promise(() => undefined)) }));
   host = document.body.appendChild(document.createElement('div'));
@@ -179,6 +181,38 @@ it('still starts the card the person left while the manager was reading', async 
   expect(startSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: 'shop' }));
 });
 
+// Only the start tab suggests the agent this project used last. The pressed start must not lose it.
+it.each([['Details', () => looks[0]!.done([])], ['Änderungen', () => show(null)]] as const)('still starts the suggested agent after a look at „%s“ while the manager was reading', async (tab, then) => {
+  suggests = true;
+  await show();
+  await turnTo('Agent');
+  await click('Agent starten');
+  await turnTo(tab);
+  expect(startSession).not.toHaveBeenCalled();
+  await then();
+  expect(startSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: 'shop', agentId: 'helper' }));
+});
+
+it('takes the last answer under Details like one beside the button', async () => {
+  state.shop = { cardId: 'shop', questions: [place], unsure: false };
+  await show();
+  expect(notes().textContent).not.toContain('startet der Agent');
+  await click('Im Menü', notes());
+  expect(startSession).not.toHaveBeenCalled();
+
+  await show(menu);
+  state.shop = { cardId: 'shop', questions: [], unsure: true };
+  await show(shop);
+  await click('Agent starten');
+  await turnTo('Details');
+  await looks[0]!.done([place, money]);
+  expect(notes().textContent).toContain('Nach deinen Antworten startet der Agent.');
+  await click('Im Menü', notes());
+  expect(startSession).not.toHaveBeenCalled();
+  await click('Mit Karte', notes());
+  expect(startSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: 'shop' }));
+});
+
 it('does not read a card for a start with its own task, without a manager or when it is switched off', async () => {
   await show();
   await write(host.querySelector<HTMLTextAreaElement>('.card-start-form textarea')!, 'Der Shop verkauft drei Dinge');
@@ -226,7 +260,6 @@ it('keeps an answer that cannot be sent in the field and says why', async () => 
 it('shows on the card what was answered, also while an agent runs', async () => {
   state.shop = { cardId: 'shop', questions: [{ ...place, answer: 'Auf der Startseite', answeredAt: at }, { ...money, passed: true }], unsure: false };
   await show();
-  const notes = () => host.querySelector<HTMLElement>('.card-question-notes')!;
   expect(block()).toBeNull();
   expect(notes().textContent).toContain('Vor dem Start geklärt');
   expect(notes().textContent).toContain('Ohne Antwort gestartet');
