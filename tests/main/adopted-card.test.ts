@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { boardReviewData } from '../../src/main/board-reviews';
+import { cardWaits, freeCards } from '../../src/main/card-waits';
 import { markCardReferences } from '../../src/main/card-reference';
 import type { SessionRunner } from '../../src/main/cli';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
@@ -173,6 +174,7 @@ describe('the route of an adopted card', () => {
 
   it('keeps an adopted result in the current step display without offering its card to the runner again', () => {
     const f = setup(), a = f.card('A'), b = f.card('B');
+    setCardRunDependencies(f.store, { cardId: b, prerequisiteCardIds: [a] });
     const flow = f.route([a, b], ['Executing', f.agent.id]);
     const sessionId = f.work(a);
     f.store.setWorkflowState(flow.id, 'paused');
@@ -182,8 +184,12 @@ describe('the route of an adopted card', () => {
     f.store.saveWorkflowStartError(flow.id, new Error('Karte „B“: Übernimm zuerst das Ergebnis.'));
     const shown = () => f.store.snapshot(f.projectId).workflows.find(item => item.id === flow.id)!;
     expect(shown().stepCards?.[0]?.adoptedAt).toBeUndefined();
+    expect(cardWaits(f.store, f.projectId)[b]).toMatchObject([{ cardId: a, state: 'done', reviewInWorkflow: true }]);
+    expect(freeCards(f.store).has(b)).toBe(false);
     f.adopt(a);
     f.restart();
+    expect(cardWaits(f.store, f.projectId)[b]![0]).not.toHaveProperty('reviewInWorkflow');
+    expect(freeCards(f.store).has(b)).toBe(true);
     expect(shown()).toMatchObject({ state: 'paused', cardIds: [b], stepCards: [
       { cardId: a, state: 'complete', sessionId, adoptedAt: expect.any(String) },
       { cardId: b, state: 'pending', sessionId: null },

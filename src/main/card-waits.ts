@@ -11,6 +11,28 @@ import { workflowPrerequisites } from './team-workflow-progress';
 
 const shared = (store: StudioStore, projectId: string) => !!store.db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(projectId);
 
+/** The runner checks actual Git history just before launch. The board and the
+ * free-card notice only need to know that an earlier task in this exact step
+ * finished in its own copy, and both cards are still on the route. An adoption
+ * removes the first card from that set even though its history is retained. */
+function worktreeInput(store: StudioStore) {
+  return store.db.prepare(`SELECT 1 FROM workflows w
+    JOIN workflow_progress child ON child.workflow_id=w.id AND child.step_index=w.current_step
+      AND child.card_id=@child AND child.state='pending'
+    JOIN workflow_progress parent ON parent.workflow_id=w.id AND parent.step_index=w.current_step
+      AND parent.card_id=@parent AND parent.state='complete'
+    JOIN sessions s ON s.id=parent.session_id AND s.project_id=w.project_id AND s.card_id=parent.card_id
+    WHERE w.project_id=@project AND w.state IN ('running','paused') AND s.worktree_path<>''
+      AND s.state='exited' AND s.exit_code=0
+      AND s.id=(SELECT id FROM sessions WHERE card_id=parent.card_id ORDER BY started_at DESC, rowid DESC LIMIT 1)
+      AND child.card_id IN (SELECT value FROM json_each(w.card_ids_json))
+      AND parent.card_id IN (SELECT value FROM json_each(w.card_ids_json))
+      AND NOT EXISTS (SELECT 1 FROM team_projects WHERE project_id=w.project_id)
+      AND NOT EXISTS (SELECT 1 FROM workflow_plan_members m WHERE m.workflow_id=w.id)
+      AND NOT EXISTS (SELECT 1 FROM queue_runs q WHERE q.workflow_id=w.id)
+    LIMIT 1`);
+}
+
 /** What every card of a project waits for. Cards without a prerequisite are left out. */
 export function cardWaits(store: StudioStore, projectId: string): Record<string, CardWait[]> {
   const ids = store.db.prepare('SELECT id FROM cards WHERE project_id=? AND id NOT IN (SELECT card_id FROM local_card_trash)')
@@ -26,6 +48,7 @@ export function cardWaits(store: StudioStore, projectId: string): Record<string,
   }
   // The same goes for the steps a team takes together. Its confirmation decides, not the finished card.
   const steps = new Map(workflowPrerequisites(store.db, ids).map(step => [step.child + '/' + step.parent, step]));
+  let worktree: ReturnType<typeof worktreeInput> | undefined;
   const links = new Map<string, RunDependencyRow[]>();
   for (const row of runDependencyRows(store, ids)) links.set(row.child_card_id, [...links.get(row.child_card_id) ?? [], row]);
   for (const [id, rows] of links) {
@@ -36,7 +59,10 @@ export function cardWaits(store: StudioStore, projectId: string): Record<string,
       const hand = step ? undefined : item.hand, released = hand?.releasedAt;
       const done = released || (step ? !!step.confirmation && (item.status === 'workflow' || item.status === 'approved' || !!step.manual && item.source === 'manual' && !reason)
         : item.status !== 'blocked');
+      const review = !step && item.status === 'workflow' && (worktree ??= worktreeInput(store))
+        .get({ project: projectId, child: id, parent: item.prerequisiteCardId });
       of(id).push({ cardId: item.prerequisiteCardId, title: item.prerequisiteTitle, source: step ? 'plan' : item.source,
+        ...(review ? { reviewInWorkflow: true as const } : {}),
         state: done ? 'done' : hand ? 'confirm' : 'open', revision: rows[index]!.content_revision,
         ...(released && item.status === 'released' && { releasedAt: released, ...(hand.by && { by: memberName.get(hand.by) as string }) }),
         ...(item.approvalNote && { approval: item.approvalNote }), ...(!done && hand?.again && { again: true }), ...(reason && { reason }) });
@@ -60,7 +86,7 @@ export function freeCards(store: StudioStore): Map<string, string> {
     const waits = cardWaits(store, project);
     for (const card of ahead.all(project) as { id: string; stage: string; changed: string }[]) {
       const own = waits[card.id];
-      if (!own || finishedColumnName(card.stage) || own.some(wait => wait.state !== 'done')) continue;
+      if (!own || finishedColumnName(card.stage) || own.some(wait => wait.state !== 'done' || wait.reviewInWorkflow)) continue;
       free.set(card.id, moment.get({ id: card.id, first: JSON.stringify(own.map(wait => wait.cardId)) }) as string | null ?? card.changed);
     }
   }
