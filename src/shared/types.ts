@@ -233,9 +233,9 @@ export interface StudioAPI {
     Promise<boolean>;
   teamAgentSetup(input: TeamAgentScope & { upload?: boolean }): Promise<TeamAgentSetup>;
   /** Gets the shared commit from the remote of the person's own folder. Changes no branch and no file there. */
-  fetchTeamProjectState(input: TeamAgentScope): Promise<TeamAgentSetup>;
+  fetchTeamProjectState(input: TeamAgentScope & { grantId?: string; packetTarget?: string }): Promise<TeamAgentSetup>;
   /** Whether this device gets a new shared state by itself, for the signed-in member and this project. */
-  setTeamStateFollow(input: TeamAgentScope & { on: boolean }): Promise<TeamAgentSetup>;
+  setTeamStateFollow(input: TeamAgentScope & { on: boolean; packets?: boolean; packetTarget?: string }): Promise<TeamAgentSetup>;
   chooseTeamAgentFolder(input: TeamAgentScope & { forPublication?: boolean }): Promise<TeamAgentSetup | null>;
   prepareTeamAgentCheckout(input: TeamAgentScope): Promise<TeamAgentSetup>;
   publishTeamAgentBase(input: PublishTeamAgentBase): Promise<TeamAgentSetup>;

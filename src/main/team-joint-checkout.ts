@@ -23,14 +23,15 @@ export type JointReceipt = { directory: string; fingerprint: string; commit: str
   paths?: string[][]; builtAt: string; contributions: Contribution[]; checkoutHash: string; outcome?: JointReport['outcome'] };
 
 /** No checkout hooks, user configuration, credentials or implicit network fetches. */
-async function gitBytes(root: string, args: string[], input: Buffer | string = '', fetchBase = false, commitDate?: string) {
+async function gitBytes(root: string, args: string[], input: Buffer | string = '', fetchBase = false,
+  commitDate?: string, maxBuffer = 8 * 1024 * 1024) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
     /^(?:PATH|PATHEXT|SystemRoot|WINDIR|TMP|TEMP|TMPDIR|LANG|LC_ALL|COMSPEC)$/i.test(name)));
   return new Promise<Buffer>((accept, reject) => {
     const child = execFile('git', ['-C', root, '-c', 'core.hooksPath=' + empty, '-c', 'core.fsmonitor=false',
       '-c', 'core.autocrlf=false', '-c', 'core.longpaths=true', '-c', 'commit.gpgSign=false',
       '-c', 'core.protectNTFS=true', '-c', 'core.protectHFS=true', ...args], {
-      windowsHide: true, timeout: 25_000, maxBuffer: 8 * 1024 * 1024, encoding: 'buffer',
+      windowsHide: true, timeout: 25_000, maxBuffer, encoding: 'buffer',
       env: { ...env, ...(commitDate ? { GIT_AUTHOR_DATE: commitDate, GIT_COMMITTER_DATE: commitDate } : {}),
         GIT_CONFIG_GLOBAL: empty, GIT_CONFIG_NOSYSTEM: '1', GIT_ATTR_NOSYSTEM: '1',
         GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0',
@@ -385,6 +386,44 @@ export type ReviewCheckout = { directory: string; commit: string; hash: string }
 export async function hasLocalReviewCommit(checkout: string, commit: string) {
   if (!COMMIT.test(commit)) return false;
   return await git(checkout, ['rev-parse', '--verify', commit + '^{commit}']).catch(() => '') === commit;
+}
+
+/** A packet preference belongs to this working directory and its actual
+ * shared object store, including when .git is a worktree pointer. */
+export async function correctionObjectTarget(checkout: string, expectedHead: string): Promise<string> {
+  if (!isAbsolute(checkout) || !COMMIT.test(expectedHead)) throw Error(MOVED);
+  const root = await realpath(checkout);
+  const [top, common, head, extra] = (await git(root, ['rev-parse', '--path-format=absolute', '--show-toplevel',
+    '--git-common-dir', '--verify', 'HEAD^{commit}'])).split(/\r?\n/);
+  if (!top || !common || !isAbsolute(top) || !isAbsolute(common) || relative(root, top) || head !== expectedHead ||
+    extra !== undefined || (await lstat(join(root, '.git'))).isSymbolicLink()) throw Error(MOVED);
+  const storage = await realpath(common);
+  const stamps = await Promise.all([root, storage, join(storage, 'objects')].map(async path => {
+    const stat = await lstat(path, { bigint: true });
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw Error(MOVED);
+    return [path, String(stat.dev), String(stat.ino), String(stat.birthtimeNs)];
+  }));
+  return createHash('sha256').update(JSON.stringify(stamps)).digest('hex');
+}
+
+/** Add only a verified delta to the local object database. A new task may use
+ * this commit, but no file, ref, index or FETCH_HEAD in the project is changed. */
+export async function receiveCorrectionObjects({ checkout, selectedHead, review, base, commit, revalidate, current, accepts }: {
+  checkout: string; selectedHead: string; review: string; base: string; commit: string;
+  revalidate: () => Promise<void>; current?: () => boolean; accepts?: (folder: string) => boolean;
+}): Promise<void> {
+  if (!COMMIT.test(base) || !COMMIT.test(commit) || base === commit || base.length !== commit.length ||
+      selectedHead.length !== commit.length) throw Error(MOVED);
+  const target = await correctionObjectTarget(checkout, selectedHead);
+  if (accepts && !accepts(target)) throw Error(MOVED);
+  if (!await hasLocalReviewCommit(checkout, base) || await readTeamCheckoutHead(review) !== commit) throw Error(MOVED);
+  await git(review, ['merge-base', '--is-ancestor', base, commit]);
+  const pack = await gitBytes(review, ['pack-objects', '--stdout', '--revs', '--no-reuse-delta', '--no-reuse-object'],
+    commit + '\n^' + base + '\n', false, undefined, 40 * 1024 * 1024);
+  await revalidate();
+  if (target !== await correctionObjectTarget(checkout, selectedHead) || current?.() === false) throw Error(MOVED);
+  await gitBytes(checkout, ['index-pack', '--stdin', '--strict'], pack);
+  if (!await hasLocalReviewCommit(checkout, commit)) throw Error(INVALID);
 }
 
 /** A previously staged checkout may have been edited. Verify even its Git metadata before trusting it.

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { TeamAgentSetupService } from '../../src/main/team-agent-setup-service';
+import { stageKey } from '../../src/main/team-review-base-local';
 import { holdMemberRun, holdReview } from '../../src/main/device-runs';
 import { reviewBaseMessages } from '../../src/shared/team-review-base';
 import { teamTerminalMessages } from '../../src/shared/team-terminal';
@@ -483,6 +484,52 @@ it('fetches a new shared state into the folder of a member with one step, and sa
     await expect(guest.setup.fetchShared(scope)).rejects.toThrow('mit keinem gemeinsamen Repository verbunden');
     await owner.remote.setTeamAgentStart({ ...grant, expectedCanStartAgent: true, grant: false });
     await expect(guest.setup.fetchShared(scope)).rejects.toThrow('Startberechtigung');
+  } finally { await t.dispose(); }
+}, 120_000);
+
+it('fetches a corrected commit from the chosen Git remote while protecting the stage, checkout and revoked access', async () => {
+  const t = await fixture();
+  const { root, owner, guest, scope, grant } = t, repo = join(root, 'upstream'), copy = join(root, 'local');
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
+    '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8', windowsHide: true }).trim();
+  const commit = (text: string) => {
+    writeFileSync(join(repo, 'app.txt'), text);
+    git(repo, 'add', 'app.txt'); git(repo, 'commit', '-qm', text);
+    return git(repo, 'rev-parse', 'HEAD');
+  };
+  try {
+    await owner.remote.setTeamAgentStart(grant);
+    const mine = { ...scope, expectedMemberId: grant.memberId };
+    git(root, 'init', '-q', '-b', 'main', repo);
+    const before = commit('one');
+    git(root, 'clone', '-q', repo, copy);
+    guest.device.setCheckout(scope.workspaceId, scope.projectId, grant.memberId, copy);
+    const setup = new TeamAgentSetupService(guest.remote, guest.device, guest.dir, guest.picker, guest.db.db, () => 'worker');
+    const base = { kind: 'commit' as const, canManage: false, commit: commit('two'), revision: 2, corrected: true as const };
+    const published = vi.spyOn(guest.remote, 'teamAgentBase').mockResolvedValue(base);
+    const session = await guest.remote.checkoutSession(scope.workspaceId);
+    const key = stageKey({ ...scope, memberId: grant.memberId }, guest.device.deviceId(), session.fingerprint, base.commit, base.revision);
+    // A prepared review on this device always takes priority over background retrieval.
+    guest.db.db.prepare('INSERT INTO local_review_base_stages (id, receipt) VALUES (?, ?)').run(key, '{}');
+    expect((await setup.read(mine)).canFetch).toBeUndefined();
+    await expect(setup.fetchShared(mine)).rejects.toThrow(reviewBaseMessages.changed);
+    expect(git(copy, 'rev-parse', 'origin/main')).toBe(before);
+    guest.db.db.prepare('DELETE FROM local_review_base_stages WHERE id = ?').run(key);
+    writeFileSync(join(copy, 'app.txt'), 'indexed'); git(copy, 'add', 'app.txt');
+    writeFileSync(join(copy, 'app.txt'), 'draft');
+    expect(await setup.read(mine)).toMatchObject({ canFetch: true, ready: false });
+    expect(await setup.fetchShared(mine)).toMatchObject({ ready: true, checkoutPath: copy, localCommit: before, commit: base.commit });
+    expect(git(copy, 'show', base.commit + ':app.txt')).toBe('two');
+    expect(git(copy, 'rev-parse', 'HEAD')).toBe(before);
+    expect(git(copy, 'show', ':app.txt')).toBe('indexed');
+    expect(readFileSync(join(copy, 'app.txt'), 'utf8')).toBe('draft');
+    const newer = { ...base, revision: 3, commit: commit('three') };
+    published.mockImplementationOnce(async () => {
+      await owner.remote.setTeamAgentStart({ ...grant, expectedCanStartAgent: true, grant: false });
+      return newer;
+    });
+    await expect(setup.fetchShared(mine)).rejects.toThrow('Startberechtigung');
+    expect(git(copy, 'rev-parse', 'origin/main')).toBe(base.commit);
   } finally { await t.dispose(); }
 }, 120_000);
 

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import type { TeamAgentScope, TeamAgentSetup, TeamStateFollow } from '../shared/team-agent-setup';
 import { reviewBaseMessages } from '../shared/team-review-base';
 import { heldMemberRuns, heldReviews, heldStarts } from './device-runs';
@@ -67,16 +68,43 @@ export function agentWorksIn(store: StudioStore, projectId: string, repositoryId
   });
 }
 
-// A correction belongs in a separate copy. Named repositories have their own selection and update path.
-const separate = (setup: TeamAgentSetup) => setup.corrected || setup.repositoryRequired || !!setup.repositoryName || !!setup.choiceId;
-const places = ({ revision, commit, checkoutPath, localCommit }: TeamAgentSetup) => JSON.stringify([revision, commit, checkoutPath, localCommit]);
-interface Saved { on: boolean; commit: string | null; problem: string | null; wait: number; nextAt: string | null }
-const idle: Omit<Saved, 'on'> = { commit: null, problem: null, wait: 0, nextAt: null };
+// Named repositories and unconfirmed folder choices have their own update path.
+// A correction can be fetched for future runs, but it never advances the current working tree.
+const separate = (setup: TeamAgentSetup) => setup.repositoryRequired || !!setup.repositoryName || !!setup.choiceId;
+const places = ({ revision, commit, checkoutPath, localCommit, corrected }: TeamAgentSetup) =>
+  JSON.stringify([revision, commit, checkoutPath, localCommit, !!corrected]);
+// A failed attempt or an in-flight reply belongs to exactly one version and grant.
+const requestId = (setup: TeamAgentSetup) => createHash('sha256').update(JSON.stringify([
+  places(setup), setup.kind, !!separate(setup), setup.ready, setup.canManage, !!setup.canFetch, !!setup.correctionReady,
+  setup.packetTarget, setup.incomingCorrection?.transferId, setup.incomingCorrection?.grantId,
+])).digest('hex');
+const validTarget = (value: unknown): value is string => typeof value === 'string' && value.length === 64 && /^[a-f0-9]+$/.test(value);
+function folder(setup: TeamAgentSetup) {
+  return !separate(setup) && setup.kind === 'commit' && setup.canManage === false && setup.checkoutPath &&
+    setup.localCommit && validTarget(setup.packetTarget) ? setup.packetTarget : undefined;
+}
+function offered(setup: TeamAgentSetup) {
+  const packetTarget = folder(setup), source = setup.incomingCorrection;
+  if (!packetTarget || setup.corrected !== true || setup.ready !== false || setup.correctionReady || setup.correctionSource ||
+      !source?.transferId || !source.runId || !source.cardId || !source.baseCommit ||
+      typeof source.grantId !== 'string' || !source.grantId.trim() ||
+      !setup.commit || setup.commit === setup.localCommit) return;
+  return { packetTarget, grantId: source.grantId };
+}
+// A manual pickup can carry a grant. Never pass it through to an automatic Git request.
+const identity = ({ workspaceId, projectId, expectedMemberId }: TeamAgentScope) => ({ workspaceId, projectId, expectedMemberId });
+interface Saved {
+  on: boolean; packetConsent?: string | null;
+  attempt: string | null; problem: string | null; wait: number; nextAt: string | null;
+}
+const idle = { attempt: null, problem: null, wait: 0, nextAt: null };
+interface Request { id: string; cancelled: boolean; receivedId?: string }
 type Service = Pick<TeamAgentSetupService, 'read' | 'fetchShared'> & Partial<Pick<TeamAgentSetupService, 'followGuard'>>;
 
 /** Gets a new shared state by itself for everybody who switched that on, on this device and in one project. It never changes anything that is not saved yet. */
 export class TeamStateFetch {
-  private readonly working = new Map<string, Promise<TeamAgentSetup>>();
+  private readonly working = new Map<string, { request: Request; work: Promise<TeamAgentSetup> }>();
+  private readonly changing = new Map<string, { target?: string; cancelled: boolean }>();
   /** Why a folder stayed where it is, and for which two commits. The next minute finds out again. */
   private readonly stays = new Map<string, { why: Stays; at: string }>();
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -88,54 +116,122 @@ export class TeamStateFetch {
   private key({ workspaceId, projectId, expectedMemberId }: TeamAgentScope): string | null {
     return expectedMemberId ? PREFIX + [workspaceId, projectId, expectedMemberId].join(':') : null;
   }
-  private read(key: string): Saved { return { on: false, ...idle, ...readSetting(this.store, key) as Partial<Saved> | null }; }
+  private read(key: string): Saved {
+    const saved = readSetting(this.store, key) as Partial<Saved> | null;
+    return { ...idle, ...saved, on: saved?.on === true,
+      packetConsent: validTarget(saved?.packetConsent) ? saved.packetConsent : null };
+  }
   private save(key: string, change: Partial<Saved>): void { if (this.store.db.open) writeSetting(this.store, key, { ...this.read(key), ...change }); }
 
   /** What the window learns about it, for a folder that has something to get. */
   private shown(key: string, setup: TeamAgentSetup): TeamAgentSetup {
     if (separate(setup) || setup.kind !== 'commit' || !this.store.db.open) return setup;
-    const { on, problem } = this.read(key), stays = this.stays.get(key);
-    return { ...setup, follow: { on, ...on && !setup.ready && problem && { problem }, ...on && setup.ready && stays?.at === places(setup) && { stays: stays.why } } };
+    const saved = this.read(key), { on, problem } = saved, stays = this.stays.get(key);
+    const packetTarget = folder(setup), packets = !!packetTarget && packetTarget === saved.packetConsent;
+    return { ...setup, follow: {
+      on, ...packetTarget && { packetTarget, packets },
+      ...(on || packets) && !setup.ready && problem && saved.attempt === requestId(setup) && { problem },
+      ...on && setup.ready && stays?.at === places(setup) && { stays: stays.why },
+    } };
   }
 
-  async set(scope: TeamAgentScope, on: boolean): Promise<TeamAgentSetup> {
-    const key = this.key(scope), setup = await this.service.read(scope);
-    if (!key) return setup;
-    this.save(key, { on, ...idle });
-    return this.after(scope, setup);
+  async set(input: TeamAgentScope, on: boolean, packets?: boolean, packetTarget?: string): Promise<TeamAgentSetup> {
+    const scope = identity(input), key = this.key(scope);
+    if (!key) {
+      if (packets !== undefined) throw Error(reviewBaseMessages.changed);
+      return this.service.read(scope);
+    }
+    const token = { target: packets ? packetTarget : undefined, cancelled: false }, active = this.working.get(key);
+    if (active) active.request.cancelled = true;
+    this.changing.set(key, token);
+    let setup: TeamAgentSetup;
+    try {
+      // Stopping a local download must survive an offline server or lost project access.
+      // The following read refreshes the UI only. It must not be a condition for revocation.
+      if (packets === false && packetTarget === undefined && typeof on === 'boolean' &&
+          !this.stopped && this.store.db.open && this.read(key).packetConsent)
+        this.save(key, { packetConsent: null, ...idle });
+      setup = await this.service.read(scope);
+      if (this.changing.get(key) !== token || token.cancelled || this.stopped || !this.store.db.open ||
+          typeof on !== 'boolean' || (packets !== undefined && typeof packets !== 'boolean') ||
+          (packets !== true && packetTarget !== undefined) ||
+          (packets === true && (!validTarget(packetTarget) || packetTarget !== offered(setup)?.packetTarget)))
+        throw Error(reviewBaseMessages.changed);
+      // A packet toggle never changes a Git setting from another window, or vice versa.
+      this.save(key, packets === undefined ? { on, ...idle } : { packetConsent: packets ? packetTarget : null, ...idle });
+    } finally {
+      if (this.changing.get(key) === token) this.changing.delete(key);
+    }
+    return (packets ?? on) ? this.after(scope, setup) : this.shown(key, setup);
   }
 
   /** Goes on from what was just read about the project. Without the switch it only says that there is one. */
-  async after(scope: TeamAgentScope, setup: TeamAgentSetup, now = new Date(), again = false): Promise<TeamAgentSetup> {
-    const key = this.key(scope), { commit, checkoutPath, localCommit } = setup;
-    if (!key || separate(setup) || setup.kind !== 'commit' || !commit || !checkoutPath || !localCommit) return setup;
-    const saved = this.read(key);
-    if (!saved.on || localCommit === commit || !setup.ready && !setup.canFetch) return this.shown(key, setup);
-    const active = this.working.get(key);
-    if (active) return active.then(next => this.shown(key, next));
+  async after(input: TeamAgentScope, setup: TeamAgentSetup, now = new Date(), again = false): Promise<TeamAgentSetup> {
+    const scope = identity(input), key = this.key(scope), { commit, checkoutPath, localCommit } = setup;
+    if (!key || this.stopped || !this.store.db.open) return setup;
+    const changing = this.changing.get(key);
+    if (changing?.target && changing.target !== offered(setup)?.packetTarget) changing.cancelled = true;
+    const active = this.working.get(key), id = requestId(setup);
+    // A concurrent read can see C in the object store before the final grant check returns.
+    // It may observe that exact local result, but never completes or reauthorizes the pickup.
+    if (active && active.request.id !== id &&
+        (active.request.receivedId !== id || setup.incomingCorrection || setup.correctionSource)) active.request.cancelled = true;
+    if (separate(setup) || setup.kind !== 'commit' || !commit || !checkoutPath || !localCommit) return setup;
+    if (changing) return this.shown(key, setup);
+    const saved = this.read(key), target = folder(setup);
+    if (saved.packetConsent && target && target !== saved.packetConsent) {
+      // A confirmed change of folder ends the former folder's permission.
+      this.save(key, { packetConsent: null, ...idle });
+    }
+    const packet = saved.packetConsent && saved.packetConsent === target ? offered(setup) : undefined;
+    const git = saved.on && !setup.correctionReady && (setup.ready ? !setup.corrected : !!setup.canFetch);
+    if (localCommit === commit || (!git && !packet) || active?.request.cancelled) return this.shown(key, setup);
+    if (active) return this.shown(key, await active.work);
     // A window asks every few seconds, and nothing is different by then.
-    if (setup.ready ? !again && this.stays.get(key)?.at === places(setup) : saved.commit === commit && saved.nextAt && Date.parse(saved.nextAt) > now.getTime()) return this.shown(key, setup);
-    const work = this.bring(key, scope, setup, now).finally(() => this.working.delete(key));
-    this.working.set(key, work);
+    if (setup.ready ? !again && this.stays.get(key)?.at === places(setup) : saved.attempt === id && saved.nextAt && Date.parse(saved.nextAt) > now.getTime()) return this.shown(key, setup);
+    const request: Request = { id, cancelled: false };
+    if (packet) request.receivedId = requestId({ ...setup, ready: true, canFetch: undefined, incomingCorrection: undefined });
+    const work = this.bring(key, scope, setup, now, request, git, packet).finally(() => {
+      request.cancelled = true;
+      this.working.delete(key);
+    });
+    this.working.set(key, { request, work });
     return this.shown(key, await work);
   }
 
-  private async bring(key: string, scope: TeamAgentScope, setup: TeamAgentSetup, now: Date): Promise<TeamAgentSetup> {
-    const { commit } = setup;
+  private async bring(key: string, scope: TeamAgentScope, setup: TeamAgentSetup, now: Date, request: Request,
+    git: boolean, packet: ReturnType<typeof offered>): Promise<TeamAgentSetup> {
     if (!scope.expectedMemberId || !setup.checkoutPath || this.stopped) return setup;
-    const current = this.service.followGuard?.(scope, setup.checkoutPath);
-    const matches = (value: TeamAgentSetup) => value.kind === 'commit' && !separate(value) && value.ready && places(value) === places(setup);
+    const live = () => !request.cancelled && !this.stopped && this.store.db.open;
+    const allowed = () => {
+      if (!live()) return false;
+      const saved = this.read(key);
+      return (!git || saved.on) && (!packet || saved.packetConsent === packet.packetTarget);
+    };
+    const current = !setup.corrected ? this.service.followGuard?.(scope, setup.checkoutPath) : undefined;
+    const matches = (value: TeamAgentSetup) => !setup.corrected && !value.corrected &&
+      value.kind === 'commit' && !separate(value) && value.ready && places(value) === places(setup);
     let next = setup;
     if (!next.ready) {
-      try { next = await this.service.fetchShared(scope, true); this.save(key, idle); }
-      catch (reason) {
-        const before = this.read(key), wait = Math.min(LONGEST_WAIT_MS, before.commit === commit && before.wait * 2 || LOOK_MS);
-        this.save(key, { commit, problem: reason instanceof Error ? reason.message : String(reason), wait, nextAt: new Date(now.getTime() + wait).toISOString() });
+      try {
+        next = packet ? await this.service.fetchShared(scope, true, { ...packet, git, current: allowed })
+          : await this.service.fetchShared(scope, true);
+      } catch (reason) {
+        if (!allowed()) throw Error(reviewBaseMessages.changed);
+        const before = this.read(key), wait = Math.min(LONGEST_WAIT_MS, before.attempt === request.id && before.wait * 2 || LOOK_MS);
+        const text = reason instanceof Error ? reason.message : String(reason);
+        const problem = packet && !Object.values(reviewBaseMessages).some(value => value === text)
+          ? reviewBaseMessages.unconfirmed : text;
+        this.save(key, { attempt: request.id, problem, wait, nextAt: new Date(now.getTime() + wait).toISOString() });
         return setup;
       }
+      if (!allowed() || packet && (!next.ready || folder(next) !== packet.packetTarget || places(next) !== places(setup) ||
+          next.incomingCorrection && (next.incomingCorrection.grantId !== packet.grantId ||
+            next.incomingCorrection.transferId !== setup.incomingCorrection?.transferId))) throw Error(reviewBaseMessages.changed);
+      this.save(key, idle);
     }
     const { checkoutPath: path, localCommit } = next;
-    const enabled = () => !this.stopped && this.store.db.open && this.read(key).on;
+    const enabled = () => live() && this.read(key).on;
     if (!matches(next) || !path || !next.commit || !localCommit || localCommit === next.commit || !enabled()) return next;
     const blocked = (): Stays | null => {
       if (!enabled()) return 'changes';
@@ -171,7 +267,9 @@ export class TeamStateFetch {
     if (this.stopped || !this.store.db.open) return;
     const keys = this.store.db.prepare(`SELECT key FROM settings WHERE key GLOB '${PREFIX}*' ORDER BY key`).pluck().all() as string[];
     for (const key of keys) {
-      if (this.stopped || !this.read(key).on) continue;
+      if (this.stopped) return;
+      const saved = this.read(key);
+      if (!saved.on && !saved.packetConsent) continue;
       const [workspaceId, projectId, expectedMemberId] = key.slice(PREFIX.length).split(':') as [string, string, string], scope = { workspaceId, projectId, expectedMemberId };
       // Signed out, offline or no longer a member: the next minute asks again.
       try { await this.after(scope, await this.service.read(scope), now, true); } catch { /* Nothing to say without a window. */ }

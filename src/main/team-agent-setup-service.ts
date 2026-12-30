@@ -14,6 +14,8 @@ import { heldMemberRuns, heldReviews } from './device-runs';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import { COMMIT, jointHash } from './team-joint-files';
 import { discardReviewCandidate, hasLocalReviewCommit, makeReviewCheckout, reviewCheckoutPath } from './team-joint-checkout';
+import { packetDirectory, receivePersonalCorrection, type AutomaticPacket } from './team-receive-correction';
+import type { TeamResults } from './team-results';
 import { installLocalReviewBase, savedStage, stageKey } from './team-review-base-local';
 import { correctionStage, installCorrectionStages } from './team-correction-local';
 import { localMemberWorktreePath, type TeamMemberDevice } from './team-member-device';
@@ -55,7 +57,8 @@ export class TeamAgentSetupService {
   constructor(private readonly remote: Remote, private readonly device: Device,
     private readonly userDataDirectory: string, private readonly pickFolder: () => Promise<string | null>,
     private readonly db?: Database.Database,
-    private readonly checkoutBusy?: (scope: TeamAgentScope & { memberId: string }) => boolean | 'worker') {
+    private readonly checkoutBusy?: (scope: TeamAgentScope & { memberId: string }) => boolean | 'worker',
+    private readonly importApproved?: TeamResults['importApproved']) {
     if (db) { installLocalReviewBase(db); installCorrectionStages(db); }
   }
 
@@ -162,12 +165,21 @@ export class TeamAgentSetupService {
       await this.remote.checkoutSession(scope.workspaceId, actor);
       if (checkoutPath !== this.device.checkout(scope.workspaceId, scope.projectId, actor.memberId)) throw Error(changed);
     }
-    const fetchable = !known && !base.corrected && !base.repositoryRequired && !!checkoutPath && !!localCommit && base.kind !== 'empty' &&
+    const prepared = candidate && matchesCorrectionSource(candidate, base.correctionSource) &&
+      candidate.original === jointHash([checkoutPath, localCommit]);
+    const fetchable = !known && !prepared && !base.repositoryRequired && !!checkoutPath && !!localCommit && base.kind !== 'empty' &&
       this.canFetch(scope, base, actor, checkoutPath, localCommit);
-    return { ...base, checkoutPath, localCommit, ready: known && !reprepare, ...fetchable && { canFetch: true as const },
-      ...incomingCorrection && { incomingCorrection },
-      ...candidate && matchesCorrectionSource(candidate, base.correctionSource) &&
-        candidate.original === jointHash([checkoutPath, localCommit]) && { correctionReady: true as const } };
+    const packetTarget = this.importApproved && base.corrected && !base.canManage && base.kind === 'commit' &&
+      !base.repositoryRequired && checkoutPath && localCommit
+      ? await packetDirectory(scope, actor.memberId, this.device.deviceId(), checkoutPath, localCommit).catch(() => undefined)
+      : undefined;
+    if (packetTarget) {
+      await this.remote.checkoutSession(scope.workspaceId, actor);
+      if (checkoutPath !== this.device.checkout(scope.workspaceId, scope.projectId, actor.memberId)) throw Error(changed);
+    }
+    return { ...base, checkoutPath, localCommit, ready: known && !reprepare, ...packetTarget && { packetTarget },
+      ...fetchable && { canFetch: true as const },
+      ...incomingCorrection && { incomingCorrection }, ...prepared && { correctionReady: true as const } };
   }
 
   private canFetch(scope: TeamAgentScope, base: TeamAgentBase, actor: Session, path: string, head: string): boolean {
@@ -178,17 +190,46 @@ export class TeamAgentSetupService {
   }
 
   /** Gets the shared commit from the remote of the person's own folder. The folder, its branch and its files stay as they are. */
-  async fetchShared(scope: TeamAgentScope, automatic = false): Promise<TeamAgentSetup> {
-    const actor = await this.access(scope), base = await this.remote.teamAgentBase(scope, actor.memberId);
+  async fetchShared(input: TeamAgentScope & { grantId?: string; packetTarget?: string }, automatic = false,
+    packet?: AutomaticPacket): Promise<TeamAgentSetup> {
+    const { workspaceId, projectId, expectedMemberId } = input;
+    const scope = { workspaceId, projectId, expectedMemberId };
+    const manual = input.grantId !== undefined || input.packetTarget !== undefined;
+    if ((manual && automatic) || (packet && !automatic)) throw Error(changed);
+    const actor = await this.access(scope), guard = this.guardSelection(scope, actor);
     const path = this.device.checkout(scope.workspaceId, scope.projectId, actor.memberId);
-    if (!path || !base.commit || base.corrected || base.repositoryRequired) throw new Error(changed);
+    const base = await this.remote.teamAgentBase(scope, actor.memberId);
+    if (!path || !base.commit || base.repositoryRequired || (base.corrected && base.kind !== 'commit')) throw new Error(changed);
+    guard(path);
+    if (manual || packet) {
+      if (!this.importApproved || !expectedMemberId || !this.remote.currentOwnerCopy) throw Error(changed);
+      return receivePersonalCorrection({
+        remote: this.remote, actor, scope: { workspaceId, projectId, expectedMemberId }, checkout: path, base,
+        guard: () => guard(path), deviceId: this.device.deviceId(), importApproved: this.importApproved,
+        grantId: packet?.grantId ?? input.grantId, target: packet?.packetTarget ?? input.packetTarget,
+        current: packet?.current, git: packet?.git,
+        status: fresh => this.status(scope, fresh, actor),
+      });
+    }
     if (!await hasLocalReviewCommit(path, base.commit)) {
+      if (base.corrected) {
+        // A prepared review copy has priority. Reading Git objects needs no idle checkout.
+        const check = await this.status(scope, base, actor);
+        await this.access(scope, false, actor);
+        guard(path);
+        if (!check.canFetch || check.checkoutPath !== path || !check.localCommit || !stillAtTeamCheckout(path, check.localCommit))
+          throw Error(changed);
+      }
       const problem = await fetchCheckout(path, automatic);
       if (problem) throw new Error(notFetched[problem]);
       if (!await hasLocalReviewCommit(path, base.commit)) throw new Error(notUploaded);
     }
-    // The project can have gone on in the meantime.
-    return this.status(scope, await this.remote.teamAgentBase(scope, actor.memberId), actor);
+    // A changed project, session or folder must never inherit the old ready state.
+    const current = await this.remote.teamAgentBase(scope, actor.memberId);
+    if (base.corrected || current.corrected) await this.access(scope, false, actor);
+    const fresh = await this.status(scope, current, actor);
+    guard(path);
+    return fresh;
   }
 
   /** `upload` also says whether the remote has the commit of the folder. That costs a few calls of Git, so nobody asks for it regularly. */

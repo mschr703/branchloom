@@ -1148,7 +1148,7 @@ function installIpc(): void {
   };
   const agentSetup = new TeamAgentSetupService(teamRemoteClient, teamMemberDevice, userDataDirectory, pickTeamFolder,
     db.db, (input): boolean | 'worker' => [...memberWorkerControllers.keys()].some(key => key.startsWith(`${input.workspaceId}:${input.projectId}:`))
-    ? 'worker' : teamTerminal.usesCheckout(input));
+    ? 'worker' : teamTerminal.usesCheckout(input), teamResults.importApproved);
   const correctionRecovery = new TeamCorrectionRecovery({
     remote: teamRemoteClient, device: teamMemberDevice, db: db.db, appData: userDataDirectory,
     pickFolder: pickTeamFolder, importApproved: teamResults.importApproved,
@@ -1243,7 +1243,7 @@ function installIpc(): void {
       commit:selected.checkout.commit, localCommit:selected.checkout.commit, checkoutPath:selected.checkout.path, ready:true };
   });
   bind('fetchTeamProjectState', async (input: Parameters<StudioAPI['fetchTeamProjectState']>[0]) => stateFetch.after(input, await agentSetup.fetchShared(input)));
-  bind('setTeamStateFollow', (input: Parameters<StudioAPI['setTeamStateFollow']>[0]) => stateFetch.set(input, input.on));
+  bind('setTeamStateFollow', (input: Parameters<StudioAPI['setTeamStateFollow']>[0]) => stateFetch.set(input, input.on, input.packets, input.packetTarget));
   bind('chooseTeamAgentFolder', async (input: Parameters<StudioAPI['chooseTeamAgentFolder']>[0]) => { const setup = await agentSetup.choose(input); return setup && stateFetch.after(input, setup); });
   bind('prepareTeamAgentCheckout', (input: Parameters<StudioAPI['prepareTeamAgentCheckout']>[0]) => agentSetup.prepare(input));
   bind('publishTeamAgentBase', (input: Parameters<StudioAPI['publishTeamAgentBase']>[0]) => agentSetup.publish(input));

@@ -25,7 +25,7 @@ import { RESULT_DENIED, RESULT_GONE, type MemberResult } from './team-member-res
 import { BEFORE_FOLDER_SAVE } from './run-saves';
 import { finishAdoptedCard, releaseBehind, reopenCard, type AdoptionScope } from './team-adopted-card';
 import type { TeamRemoteClient } from './team-remote-client';
-import { correctionReviewRoot, reviewCheckoutPath } from './team-joint-checkout';
+import { correctionReviewRoot, hasLocalReviewCommit, reviewCheckoutPath } from './team-joint-checkout';
 import { canContinueCorrection } from './team-correction-comparison';
 import { correctionStage, inspectCorrection, installCorrectionStages, prepareCorrectionStage, sameCorrection, sameInspection } from './team-correction-local';
 import { stillAtTeamCheckout } from './team-agent-checkout';
@@ -289,8 +289,9 @@ export class TeamResultAdoption {
   }
 
   /** Fetches the package once and checks it like every other result from the team, in a folder of its own. */
-  private async fetched(input: TeamResultTarget, receipt: MemberResult, root: string, isolated = false, switched = false, grantId?: string): Promise<Source> {
-    const { manifest } = receipt;
+  private async fetched(input: TeamResultTarget, receipt: MemberResult, root: string, isolated = false, switched = false,
+    pickup?: { grantId: string; confirm(): Promise<void> }): Promise<Source> {
+    const { manifest } = receipt, grantId = pickup?.grantId;
     const directory = isolated ? await correctionReviewRoot(this.given.appDataDirectory, root) : this.given.appDataDirectory;
     const path = isolated ? join(directory, manifest.transferId + '.bundle') : this.package(manifest.transferId);
     if (isolated && existsSync(path)) {
@@ -306,6 +307,9 @@ export class TeamResultAdoption {
         ? await remote.downloadOwnerCopy!({ ...input, expectedMemberId: input.expectedMemberId! }, receipt, grantId)
         : await remote.memberResultPackage(input, receipt);
       if (isolated && directory !== await correctionReviewRoot(this.given.appDataDirectory, root)) throw Error(RESULT_MOVED);
+      // Consent can be withdrawn while the response is in transit. Do not retain
+      // the new bytes or import them when the named grant has expired.
+      if (pickup) await pickup.confirm();
       mkdirSync(join(path, '..'), { recursive: true, mode: 0o700 });
       const incoming = path + '.' + randomUUID() + '.part';
       try {
@@ -319,10 +323,11 @@ export class TeamResultAdoption {
     return { path: reviewPath, objects: [...reviewPath.split(sep), '.git', 'objects'].join('/'), head: manifest.headCommit, base: manifest.baseCommit, foreign: true };
   }
 
-  /** Recovery reads the already-approved transfer for the current member. A folder
-   * supplied here is a source chosen in the desktop file picker, never an active binding. */
+  /** Rebuild a release in isolation. Recovery uses a picked base. A named recipient
+   * can also have the base as an object in a folder still open on an earlier commit. */
   async importApproved(input: TeamResultTarget, verified: import('./team-correction-local').InspectedCorrection,
-    source: string): Promise<string> {
+    source: string, selected?: { head: string; current(): boolean }): Promise<string> {
+    if (selected && !verified.grantId) throw Error(RESULT_DENIED);
     if (verified.grantId !== undefined) {
       const { remote } = this.given;
       const { workspaceId, projectId, expectedMemberId } = input;
@@ -331,14 +336,17 @@ export class TeamResultAdoption {
         input.cardId !== verified.receipt.manifest.cardId) throw Error(RESULT_DENIED);
       const session = await remote.checkoutSession(workspaceId);
       if (session.memberId !== expectedMemberId) throw Error(RESULT_DENIED);
+      if (selected && (!selected.current() || !await hasLocalReviewCommit(source, verified.correction.baseCommit)))
+        throw Error(RESULT_MOVED);
       const confirm = async () => {
         const current = await remote.currentOwnerCopy!({ workspaceId, projectId, expectedMemberId });
-        if (!current || !sameInspection(verified, current) || !stillAtTeamCheckout(source, current.correction.baseCommit))
+        if (!current || !sameInspection(verified, current) || !stillAtTeamCheckout(source, selected?.head ?? current.correction.baseCommit))
           throw Error(RESULT_MOVED);
         await remote.checkoutSession(workspaceId, session);
+        if (selected && !selected.current()) throw Error(RESULT_MOVED);
       };
       await confirm();
-      const { path } = await this.fetched(input, verified.receipt, source, true, false, verified.grantId);
+      const { path } = await this.fetched(input, verified.receipt, source, true, false, { grantId: verified.grantId, confirm });
       await confirm();
       return path;
     }

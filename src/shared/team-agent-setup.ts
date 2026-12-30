@@ -40,7 +40,7 @@ export type RecoverTeamCorrection = Required<TeamAgentScope> & {
 
 export type CorrectionRecovery =
   | { step: 'review'; choiceId: string; baseCommit: string; commit: string; revision: number;
-      files: string[]; fileCount: number; sourceName: string }
+      files: string[]; fileCount: number; sourceName: string; sourceHead?: string }
   | { step: 'active'; setup: TeamAgentSetup };
 
 export interface TeamAgentBase {
@@ -65,6 +65,8 @@ export interface TeamAgentSetup extends TeamAgentBase {
   /** A local receipt exists. Revalidate it with the owner and server before switching. */
   correctionReady?: true;
   incomingCorrection?: TeamCorrectionSource & { grantId: string };
+  /** Local identity of the selected Git folder. Never a path or a permission to download. */
+  packetTarget?: string;
   /** The folder lacks the shared commit, and there is a remote that may have it. */
   canFetch?: true;
   /** Whether the remote has the commit of the folder. Only on request, and missing without a remote. */
@@ -75,7 +77,11 @@ export interface TeamAgentSetup extends TeamAgentBase {
 
 /** The choice of one person for one project on this device. */
 export interface TeamStateFollow {
+  /** The existing Git remote only. */
   on: boolean;
+  /** A separate, personal opt-in for approved team packages in this folder. */
+  packets?: boolean;
+  packetTarget?: string;
   /** Why the last attempt did not bring the state. */
   problem?: string;
   /** Agents can start from the new state, but the folder itself stays where it is, so that nothing in it gets lost. `own`: commits of the person or no branch. */
