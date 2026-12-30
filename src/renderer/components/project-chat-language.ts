@@ -379,6 +379,10 @@ function localize(language: LanguagePreference): Labels {
   return Object.fromEntries(Object.entries(labels).map(([key, text]) => [key, text[language]])) as Labels;
 }
 
+/** What a cited source is called, in the chat and in the notes saved from it. */
+export const chatSourceKinds = (t: Labels) =>
+  ({ task: t.task, conversation: t.agentRun, commit: t.commit, code: t.code, idea: t.idea, decision: t.decision }) as const;
+
 export const projectChatText: Record<LanguagePreference, Labels> = {
   de: localize('de'), en: localize('en'), fr: localize('fr'), 'zh-CN': localize('zh-CN'), ru: localize('ru'),
 };

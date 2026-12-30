@@ -2,7 +2,10 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import { mentionsBoard } from '../../src/renderer/components/chat-board-context';
 import { ProjectChat } from '../../src/renderer/components/ProjectChat';
+import { projectChatText } from '../../src/renderer/components/project-chat-language';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { ProjectChatReply } from '../../src/shared/project-chat';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
@@ -84,6 +87,40 @@ it('keeps each answer linked to its own evidence and preserves an edited draft u
   }
 });
 
+it.each([
+  ['de', 'Zur Karte „Booking page“ (#143a6f): ', 'Schritte:'],
+  ['en', 'About the card “Booking page” (#143a6f): ', 'Steps:'],
+  ['fr', 'À propos de la carte «\u00a0Booking page\u00a0» (#143a6f)\u00a0: ', 'Étapes\u00a0:'],
+  ['zh-CN', '关于卡片“Booking page”（#143a6f）： ', '步骤：'],
+  ['ru', 'О карточке «Booking page» (#143a6f): ', 'Шаги:'],
+] as const)('writes the card reference, a new card and a note in the language of the app: %s', async (language, reference, steps) => {
+  const mount = document.body.appendChild(document.createElement('div')), root = createRoot(mount), words = projectChatText[language];
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const suggested = (kind: 'task' | 'canvas') => ({ ...answer('first-card', kind), suggestion: { ...answer('first-card', kind).suggestion!, steps: ['Pick a day'] } });
+  vi.stubGlobal('studio', { workflowAgentSettings, discussProject: vi.fn().mockResolvedValueOnce(suggested('task')).mockResolvedValueOnce(suggested('canvas')) });
+  const onSaveTask = vi.fn(async (..._saved: unknown[]) => undefined), onSaveCanvas = vi.fn(async (_title: string, _description: string) => undefined);
+  const card = { ...snapshot, cards: [{ id: '143a6f52-2062', title: 'Booking page', archivedAt: null }] } as ProjectSnapshot;
+  const field = () => mount.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
+  const click = (name: string) => act(async () => [...mount.querySelectorAll('button')].find(button => button.textContent === name)!.click());
+  const send = () => act(async () => { field().form!.requestSubmit(); });
+  try {
+    await act(async () => root.render(<UiLanguageContext.Provider value={language}><ProjectChat snapshot={card} focusCard={{ cardId: '143a6f52-2062', token: 1 }}
+      onSaveTask={onSaveTask} onSaveCanvas={onSaveCanvas} /></UiLanguageContext.Provider>));
+    await act(async () => mount.querySelector<HTMLButtonElement>('.project-chat-card-reference')!.click());
+    expect(field().value).toBe(reference);
+    expect(mentionsBoard(reference)).toBe(true);
+    await send();
+    await click(words.createCard);
+    expect(onSaveTask).toHaveBeenCalledExactlyOnceWith('Draft first-card', `Synthetic draft body.\n\n${steps}\n- Pick a day`, []);
+    await act(async () => { setValue(field(), 'A note as well'); });
+    await send();
+    await click(words.saveBoard);
+    expect(onSaveCanvas).toHaveBeenCalledOnce();
+    expect(onSaveCanvas.mock.calls[0]![1]).toContain(`Synthetic draft body.\n\n${steps}\n- Pick a day\n\n`);
+    expect(onSaveCanvas.mock.calls[0]![1]).toContain(`\n- ${words.task} · Source first-card (#first-ca)\n`);
+  } finally { await act(async () => root.unmount()); mount.remove(); vi.unstubAllGlobals(); }
+});
+
 it('asks about an unclear new card in its draft and saves the answer with the card', async () => {
   const mount = document.body.appendChild(document.createElement('div')), root = createRoot(mount), first = answer('first-card', 'task');
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -151,8 +188,8 @@ it('saves a retained canvas with the evidence from its original answer', async (
       .find((button) => button.textContent === 'Im Whiteboard speichern')!.click(); });
     expect(onSaveCanvas).toHaveBeenCalledOnce();
     expect(onSaveCanvas.mock.calls[0]![0]).toBe('Edited first canvas');
-    expect(onSaveCanvas.mock.calls[0]![1]).toContain('task:first-card');
-    expect(onSaveCanvas.mock.calls[0]![1]).not.toContain('task:second-card');
+    expect(onSaveCanvas.mock.calls[0]![1]).toContain('- Aufgabe · Source first-card (#first-ca)');
+    expect(onSaveCanvas.mock.calls[0]![1]).not.toContain('Source second-card');
   } finally {
     await act(async () => { root.unmount(); });
     if (previousApi) Object.defineProperty(window, 'studio', previousApi);

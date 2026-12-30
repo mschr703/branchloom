@@ -87,7 +87,7 @@ export async function runChatCanvasSmoke(window: BrowserWindow, store: StudioSto
     await wait(() => document.querySelector('.wb-view') && inspectorTitle() === 'Edited canvas outline', 'opened saved Whiteboard box');
     const board = await window.studio.whiteboard(projectId);
     if (board.nodes.length !== 1 || board.nodes[0].title !== 'Edited canvas outline'
-      || !board.nodes[0].description.includes('task:' + sourceId)
+      || !board.nodes[0].description.includes('Aufgabe · Canvas smoke source (#' + sourceId.slice(0, 8) + ')')
       || !board.nodes[0].description.includes('Im Gespräch angezeigte Belege')) {
       throw new Error('Saved Whiteboard node lost its edited title or cited source.');
     }
