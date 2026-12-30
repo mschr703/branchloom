@@ -64,7 +64,7 @@ The existing folders stay intact. If the comparison cannot safely combine the fi
 
 ### Recheck a prerequisite after a permission change
 
-A prior approval may no longer cover the current team version. Check **Prüfer → Funktion** on the prerequisite card for a fresh independent review. An authorized planner can open the dependent card, choose **Aktuellen Stand prüfen**, inspect the exact version and confirm it for that link. This leaves the original contributor's withdrawn permissions unchanged. If permissions or inputs change again, repeat the check. A human step may need a new confirmation too.
+A prior approval may no longer cover the current team version. Check **Prüfer → Funktion** on the prerequisite card for a fresh independent review. The team owner can open the dependent card, choose **Aktuellen Stand prüfen**, inspect the exact version and confirm it for that link. This leaves the original contributor's withdrawn permissions unchanged. If permissions or inputs change again, repeat the check. A human step may need a new confirmation too.
 
 ### Other results and changes to the same file
 

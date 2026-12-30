@@ -44,7 +44,7 @@ export function TeamReplayStart({ request, replay, asked, language, disabled, ag
     !preview.blocked && !preview.memberApartTask && !preview.missing.length && !preview.checking;
   const [confirmed, setConfirmed] = useState<string>();
   const started = useRef(false);
-  const allowed = ready && !disabled && asked?.active && !asked.locked;
+  const allowed = !!ready && !disabled && asked?.active === true && !asked.locked;
   useLayoutEffect(() => { started.current = false; setConfirmed(undefined); }, [allowed, stamp]);
   const blocked = !allowed || confirmed !== stamp;
   const press = () => {

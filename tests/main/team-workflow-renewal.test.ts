@@ -258,6 +258,33 @@ it.each([
   expect(gate().canStart).toBe(false);
 });
 
+it.each(['project', 'account', 'default'] as const)('does not restore the original human step when an admin regains %s access', async reason => {
+  const { f, read, step } = await applied(false, { secondStep: true, manualFirst: true, keepGrant: true });
+  if (reason === 'default') {
+    setTeamProjectAccess(f.store.db, f.owner.credential, f.projectId, f.developer.id, 'edit');
+    setTeamProjectAccess(f.store.db, f.owner.credential, f.projectId, f.admin.id, null);
+  }
+  const access = (enabled: boolean) => {
+    if (reason === 'default') {
+      f.store.db.prepare(`INSERT INTO team_project_defaults(project_id,access) VALUES (?,?)
+        ON CONFLICT(project_id) DO UPDATE SET access=excluded.access`).run(f.projectId, enabled ? 'edit' : 'read');
+      return;
+    }
+    if (reason === 'project') setTeamProjectAccess(f.store.db, f.owner.credential, f.projectId, f.admin.id, enabled ? 'edit' : 'read');
+    else expect(f.store.db.prepare('UPDATE hosted_accounts SET disabled_at=? WHERE id=(SELECT hosted_account_id FROM team_members WHERE id=?)')
+      .run(enabled ? null : new Date().toISOString(), f.admin.id).changes).toBe(1);
+  };
+  step(1, 'advance');
+  step(1, 'confirm', f.admin);
+  access(false);
+  access(true);
+  await f.restart('project');
+  expect(() => step(1, 'advance')).toThrow();
+  expect(read().cards[1]?.progress?.state).toBe('selected');
+  step(1, 'confirm');
+  expect(step(1, 'advance').cards[1]?.step).toBe(2);
+});
+
 it('does not advertise a start through an unrelated hand approval before step selection', async () => {
   const { f, review, inspect, approve, board, gate, child, step } = await applied(false);
   const other = f.create('Check the timetable');

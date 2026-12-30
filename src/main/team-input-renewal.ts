@@ -51,15 +51,16 @@ export function installInputReviewEvents(db: Database.Database): void {
   const retireHuman = (who: string) => `
     UPDATE team_workflow_progress SET state='selected',revision=revision+1,confirmation=NULL
       WHERE state='confirmed' AND (card_id,plan_id,confirmation) IN (
-        SELECT r.child,p.id,h.confirmation FROM team_input_human_steps h
-        JOIN team_input_renewals r ON r.id=h.receipt
-        JOIN team_workflow_bindings b ON b.card_id=r.child
-        JOIN team_workflow_plans p ON p.id=b.plan_id
-        JOIN team_workflow_step_events e ON e.plan_id=p.id AND e.card_id=r.child
-          AND e.action='confirm' AND e.mutation_id=h.confirmation
-        WHERE ${who}
+        SELECT s.card_id,p.id,s.confirmation FROM team_workflow_progress s
+        JOIN team_workflow_bindings b ON b.card_id=s.card_id AND b.plan_id=s.plan_id AND b.after_json<>'[]'
+        JOIN team_workflow_plans p ON p.id=s.plan_id
+        JOIN team_workflow_step_events e ON e.plan_id=p.id AND e.card_id=s.card_id
+          AND e.action='confirm' AND e.mutation_id=s.confirmation AND e.step_revision=s.revision
+        JOIN json_each(p.cards_json) item ON json_extract(item.value,'$.cardId')=s.card_id
+        WHERE s.state='confirmed' AND ${who}
+          AND json_type(p.plan_json,'$.tasks['||item.key||'].steps['||(s.step-1)||'].role')='null'
       ) AND NOT EXISTS (SELECT 1 FROM team_workflow_confirmations live WHERE live.card_id=team_workflow_progress.card_id);`;
-  db.exec(`CREATE TRIGGER IF NOT EXISTS input_human_account AFTER UPDATE OF disabled_at ON hosted_accounts
+  db.exec(`CREATE TRIGGER IF NOT EXISTS input_human_step_account AFTER UPDATE OF disabled_at ON hosted_accounts
       WHEN NEW.disabled_at IS NOT NULL BEGIN
       ${retireHuman('e.actor_id IN (SELECT id FROM team_members WHERE hosted_account_id=NEW.id)')}
     END;`);
@@ -176,7 +177,7 @@ export function installInputReviewEvents(db: Database.Database): void {
     END;`);
   for (const change of ['INSERT','UPDATE','DELETE']) {
     const row = change === 'DELETE' ? 'OLD' : 'NEW';
-    db.exec(`CREATE TRIGGER IF NOT EXISTS input_human_access_${change} AFTER ${change} ON team_project_permissions
+    db.exec(`CREATE TRIGGER IF NOT EXISTS input_human_step_access_${change} AFTER ${change} ON team_project_permissions
         ${change === 'UPDATE' ? 'WHEN NEW.access IS NOT OLD.access' : ''} BEGIN
         ${retireHuman(`p.project_id=${row}.project_id AND e.actor_id=${row}.member_id`)}
       END;
@@ -187,6 +188,10 @@ export function installInputReviewEvents(db: Database.Database): void {
       CREATE TRIGGER IF NOT EXISTS input_workflow_access_${change} AFTER ${change} ON team_project_permissions
         ${change === 'UPDATE' ? 'WHEN NEW.access IS NOT OLD.access' : ''} BEGIN
         ${expire(`project_id=${row}.project_id AND ${confirmedBy(row + '.member_id')}`)}
+      END;
+      CREATE TRIGGER IF NOT EXISTS input_human_step_defaults_${change} AFTER ${change} ON team_project_defaults
+        ${change === 'UPDATE' ? 'WHEN NEW.access IS NOT OLD.access' : ''} BEGIN
+        ${retireHuman(`p.project_id=${row}.project_id`)}
       END;
       CREATE TRIGGER IF NOT EXISTS input_review_defaults_${change} AFTER ${change} ON team_project_defaults
         ${change === 'UPDATE' ? 'WHEN NEW.access IS NOT OLD.access' : ''} BEGIN
