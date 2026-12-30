@@ -1,3 +1,4 @@
+import { approvedInput, needsInputSelection } from './team-input-renewal';
 import { conflictBlocks } from './team-conflict';
 import { localTeamDecisionState, teamDecisionStale } from './manager-run-decisions';
 import type Database from 'better-sqlite3';
@@ -104,7 +105,7 @@ function memberCoordination(store: StudioStore, cardId: string, run: MemberRecei
   return null;
 }
 
-type Evidence = Pick<TeamRunDependency, 'status' | 'detail' | 'runId' | 'overlap'>;
+type Evidence = Pick<TeamRunDependency, 'status' | 'detail' | 'runId' | 'overlap' | 'withdrawn'>;
 
 /** Null delegates to the existing host workflow and per-edge QA checks. */
 function producerEvidence(store: StudioStore, projectId: string, id: string,
@@ -135,9 +136,11 @@ function producerEvidence(store: StudioStore, projectId: string, id: string,
   if (run.stopped || run.state !== 'succeeded' || run.exit_code !== 0) return block('failed');
   if (needsSupplementReview(store.db, run.id) || teamDecisionStale(store.db, projectId, id, run.id, true)) return block('supplement');
   if (!run.attributed || !run.confirmed || (local?.id ?? null) !== run.latest_session_id) return block('unverified');
+  if (!run.path_count && adoptions.withdrawnBeforeReport(projectId, id))
+    return { ...block('supplement'), withdrawn: true };
   const match = adoptions.match(projectId, base(), run, id);
   if (match.reason === 'overlap') return { ...block('supplement'), overlap: true };
-  if (match.reason === 'supplement') return block('supplement');
+  if (match.reason === 'supplement') return match.withdrawn ? { ...block('supplement'), withdrawn: true } : block('supplement');
   if (match.reason === null && match.correction &&
     !teamMemberHasProjectCapability(store.db, run.actor_id, projectId, 'share_result')) return block('supplement');
   if (!run.current_role || !teamMemberHasProjectCapability(store.db, run.actor_id, projectId, 'start_agent')) return block('access');
@@ -249,6 +252,13 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
       }
       const dependency: TeamRunDependency = { prerequisiteCardId: id,
         source: protectedPairs.has(child + '/' + id) ? 'plan' : source, ...evidence };
+      const receipt = receipts.get(id);
+      if (hosted && !fixed && receipt && !stale.has(receipt.id) && dependency.withdrawn) {
+        gate.dependencies.push(approvedInput(store, projectId, child, dependency, receipt.id));
+        gate.canStart &&= gate.dependencies.at(-1)!.status !== 'blocked';
+        continue;
+      }
+      if (plan) delete dependency.withdrawn;
       const hand = handCanRelease(dependency) ? handFinish(store, edge) : undefined;
       const hold = !hand && handCanRelease(dependency) && finishedByHand(store.db, id) && agreementHold(store, id);
       if (hold) dependency.detail = TEAM_RUN_WAITING[hold];
@@ -259,7 +269,7 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
   })();
 }
 
-export function teamRunGate(store: StudioStore, projectId: string, cardId: string, hosted = false): TeamRunGate {
+export function teamRunGate(store: StudioStore, projectId: string, cardId: string, hosted = false, selectingStep = false): TeamRunGate {
   const gate = teamRunGates(store, projectId, [cardId], hosted).get(cardId);
   if (!gate) throw new Error(TEAM_RUN_BLOCKED);
   // A desktop host can also have a local plan. Recheck claims without exposing private Git paths.
@@ -268,7 +278,8 @@ export function teamRunGate(store: StudioStore, projectId: string, cardId: strin
     catch { throw new Error(TEAM_RUN_BLOCKED); }
   }
   // The shared board gate stays about prerequisites only. Every start path asks for a single card here.
-  return isCardReference(store.db, cardId) ? { ...gate, canStart: false } : gate;
+  return isCardReference(store.db, cardId) || (!selectingStep && needsInputSelection(gate))
+    ? { ...gate, canStart: false } : gate;
 }
 
 export function assertTeamRunReady(store: StudioStore, projectId: string, cardId: string, hosted = false): void {

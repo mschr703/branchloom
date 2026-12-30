@@ -1,0 +1,8 @@
+.team-release-renewal { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.team-release-renewal p { margin: 12px 0; color: var(--muted); }
+.team-release-renewal code { font-size: 12px; }
+.team-release-renewal ul { max-height: min(28dvh, 220px); margin: 12px 0; padding: 8px 0 8px 20px; overflow-y: auto; overscroll-behavior: contain; border-block: 1px solid var(--border); }
+.team-release-renewal label { display: flex; align-items: flex-start; gap: 8px; font-weight: 550; }
+.team-release-renewal input { flex: none; margin: 3px 0 0; }
+.team-release-renewal footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.team-release-renewal footer button { white-space: normal; height: auto; }

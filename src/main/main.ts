@@ -139,6 +139,7 @@ import { checkSupplementAction, supplementDenied } from '../shared/team-run-supp
 import { TeamJointService } from './team-joint-service';
 import { expandOwnResultDiff, previewOwnResultDiff } from './own-result-diff';
 import { TeamResults } from './team-results';
+import { readOwnReplay } from './team-replay-selection';
 import { previewConnectedTeamResult } from './team-member-result-preview';
 import { interruptedWork, runTeamMemberWorker, type MemberCorrection, type MemberFollow, type TeamMemberWorkerResult } from './team-member-worker';
 import { memberRunAgent } from './team-member-agent';
@@ -204,6 +205,7 @@ import { fetchRemote, GitFetchSchedule } from './git-fetch';
 import { GitUploads } from './git-upload';
 import type { GitUploadScope } from '../shared/git-upload';
 import { TeamStateFetch, withFollowMember } from './team-state-fetch';
+import { LocalTeamInputRenewals } from './team-input-renewal-local';
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, finishEarlierAdoptions, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, releaseIntegration, setIntegrationPolicy, withdrawIntegration } from './integration-queue';
 import { divergentIntegration, divergentIntegrationDiff, finishAttempts, joinDivergentIntegration, sweepAttempts } from './divergent-integration';
 import { leftIntegrationPath, leftIntegrations, removeLeftIntegration } from './left-integration';
@@ -1155,7 +1157,11 @@ function installIpc(): void {
     requireIdle: (scope, memberId) => agentSetup.requireIdle(scope, memberId),
   });
   const stateFetch = new TeamStateFetch(db, agentSetup);
-  teamMemberDevice.onCheckoutChange = scope => stateFetch.checkoutChanged(scope);
+  const inputRenewals = new LocalTeamInputRenewals(teamRemoteClient, teamMemberDevice, () => cloudAccounts.changingSession);
+  teamMemberDevice.onCheckoutChange = scope => {
+    inputRenewals.checkoutChanged(scope);
+    stateFetch.checkoutChanged(scope);
+  };
   stateFetch.start();
   app.once('before-quit', () => stateFetch.stop());
   const teamTerminal = new TeamTerminalService(agentSetup, teamRemoteClient, teamMemberDevice, event => {
@@ -1206,7 +1212,7 @@ function installIpc(): void {
   bind('setJointBranchConsent', (input: Parameters<StudioAPI['setJointBranchConsent']>[0]) => jointResults.branchConsent(input));
   bind('prepareJointBranch', (input: Parameters<StudioAPI['prepareJointBranch']>[0]) => jointResults.prepareBranch(input));
   bind('createJointBranch', (input: Parameters<StudioAPI['createJointBranch']>[0]) => jointResults.createBranch(input));
-  bind('releaseTeamCards', (input: Parameters<StudioAPI['releaseTeamCards']>[0]) => teamRemoteClient.releaseTeamCards(input));
+  bind('releaseTeamCards', (input: Parameters<StudioAPI['releaseTeamCards']>[0]) => inputRenewals.release(input));
   bind('changeTeamRunOrder', (input: Parameters<StudioAPI['changeTeamRunOrder']>[0]) => teamRemoteClient.changeTeamRunOrder(input));
   bind('teamFollowView', (input: Parameters<StudioAPI['teamFollowView']>[0]) => followPilot.read(input));
   bind('teamFollowActivity', (input: Parameters<StudioAPI['teamFollowActivity']>[0]) => followPilot.activity(input));
@@ -1320,6 +1326,8 @@ function installIpc(): void {
     if (!connection) return {};
     return memberActivity.forMember({ ...input, actorId: connection.memberId });
   });
+  const ownReplay = (input: Parameters<StudioAPI['previewTeamMemberStart']>[0]) =>
+    readOwnReplay(input, teamRemoteClient, db.worktreeBase, teamMemberDevice.deviceId(), target => memberResultSharing.pending(target));
   async function startMemberWorker(input: Parameters<StudioAPI['startTeamMemberAgent']>[0],
     correction?: MemberCorrection, controller = new AbortController(), follow?: MemberFollow, rework?: MemberRework) {
     const key = `${input.workspaceId}:${input.projectId}:${input.cardId}`;
@@ -1369,7 +1377,7 @@ function installIpc(): void {
       let report: ChatReport | null = null, agentStarted = false;
       const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, skills, pictures, creations: made, blocks, decisions, ...(chatTitle && { chat: true as const, onReport: said => { report = said; },
         watch: (runId, look) => teamChatAgent.watch({ workspaceId: input.workspaceId, projectId: input.projectId, memberId: actor.memberId, runId, cardId: input.cardId, title: chatTitle, agent: agent!.name }, look) }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut, expectedRules: input.expectedRules,
-        expectedMemberTask: input.expectedMemberTask,
+        expectedMemberTask: input.expectedMemberTask, replayOnly: input.replayOnly, readReplay: ownReplay(input),
         ...(input.expectedMemberTask && { currentProgram: () => ({ agent: memberRunAgent(db.agent(input.agentId), input).agent,
           commands: claudeCommands(db.db, input.projectId).allowed }) }),
         ...(!input.readOnly && { asked: words => teamCardQuestions.questions(questionOwner, input.cardId, words) }),
@@ -1418,7 +1426,7 @@ function installIpc(): void {
     async scope => await teamChatAgent.concerns({ ...scope, memberId: scope.expectedMemberId }, input.cardId) !== null,
     ({ workspaceId, projectId, expectedMemberId }, cardId, kind) => creations.forStart({ projectId, team: { workspaceId, expectedMemberId }, cardId }, kind, { look: true, asks: input.readOnly !== true }),
     ({ workspaceId, projectId, expectedMemberId }) => teamDecisionsFor(db.db, teamRemoteClient, { workspaceId, projectId, memberId: expectedMemberId }),
-    ({ workspaceId, projectId, expectedMemberId }, words) => teamCardQuestions.questions({ workspaceId, projectId, memberId: expectedMemberId }, input.cardId, words)));
+    ({ workspaceId, projectId, expectedMemberId }, words) => teamCardQuestions.questions({ workspaceId, projectId, memberId: expectedMemberId }, input.cardId, words), ownReplay(input)));
   bind('teamRunHandoff', async (input: Parameters<StudioAPI['teamRunHandoff']>[0]) => (await teamRemoteClient.cardBrief({ ...input, withTask: true }))?.task?.previous ?? null);
   bind('deleteTeamRunHandoff', (input: Parameters<StudioAPI['deleteTeamRunHandoff']>[0]) => teamRemoteClient.deleteMemberRunNotes(input));
   bind('startTeamMemberAgent', (input: Parameters<StudioAPI['startTeamMemberAgent']>[0]) => startMemberWorker(input));

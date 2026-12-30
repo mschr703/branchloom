@@ -1,4 +1,5 @@
 import { validManagerId } from './team-manager-check-validation';
+import { checkedFinishedPaths } from './team-finished-card';
 import { TEAM_RUN_READY, TEAM_RUN_WAITING, type TeamRunDependency, type TeamRunGate } from './team-run-gate';
 
 /** What the team knows about a card a person finished by hand, for one link. Without `releasedAt` the confirmation is missing. */
@@ -20,15 +21,25 @@ export interface TeamCardRelease {
   /** The cards that wait for it. All of them are released together or none. */
   cardIds: string[];
   released: boolean;
+  /** Inspect one waiting card before confirming exactly the inspected basis. */
+  renewal?: { action: 'inspect' } | { action: 'approve'; token: string };
 }
 /** `free` names the cards that wait for nothing any more. */
-export interface TeamCardReleaseResult { cardId: string; released: boolean; cardIds: string[]; free: string[] }
+export interface TeamCardReleaseResult {
+  cardId: string; released: boolean; cardIds: string[]; free: string[];
+  /** Only the inspection returns file names. It never frees a card. */
+  renewal?: { token: string; commit: string; revision: number; paths: string[] };
+}
 
 export const TEAM_RELEASE_LIMIT = 200;
 export const TEAM_RELEASE_BYTES = 20_480;
+// Inspection may return 100 paths of 300 UTF-16 units, each escaped as six JSON bytes.
+export const TEAM_RELEASE_INSPECTION_BYTES = 192 * 1024;
 export const TEAM_RELEASE_INVALID = 'Invalid team card release.';
 export const TEAM_RELEASE_DENIED = 'Team card release is not permitted.';
 export const TEAM_RELEASE_CHANGED = 'Team card release changed. Reload before retrying.';
+/** Local checkout check only. Never accept this as a reply from a team server. */
+export const TEAM_RENEWAL_CHECKOUT = 'TEAM_RENEWAL_CHECKOUT';
 export const TEAM_RELEASE_OPEN = 'This team card is not finished yet. It cannot release another card.';
 export const TEAM_RELEASE_BUSY = 'An agent is still working on one of these team cards. Wait for its run to end.';
 export const TEAM_RELEASE_AGREEMENT = 'The agreement of the finished team card needs attention before it can release another card.';
@@ -50,21 +61,46 @@ function exact(value: unknown, required: readonly string[], optional: readonly s
 const cardList = (value: unknown, limit: number): value is string[] => Array.isArray(value) && value.length <= limit &&
   value.every(validManagerId) && new Set(value.map(id => (id as string).toLowerCase())).size === value.length;
 
+const validToken = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
 export function checkedTeamCardRelease(value: unknown): TeamCardRelease {
-  const item = exact(value, ['workspaceId', 'projectId', 'expectedMemberId', 'cardId', 'expectedRevision', 'cardIds', 'released']) as unknown as TeamCardRelease | null;
+  const item = exact(value, ['workspaceId', 'projectId', 'expectedMemberId', 'cardId', 'expectedRevision', 'cardIds', 'released'], ['renewal']) as unknown as TeamCardRelease | null;
   if (!item || ![item.workspaceId, item.projectId, item.expectedMemberId, item.cardId].every(validManagerId) || !Number.isSafeInteger(item.expectedRevision) ||
     item.expectedRevision < 0 || typeof item.released !== 'boolean' || !cardList(item.cardIds, TEAM_RELEASE_LIMIT) || !item.cardIds.length ||
     item.cardIds.includes(item.cardId)) throw new Error(TEAM_RELEASE_INVALID);
   const { workspaceId, projectId, expectedMemberId, cardId, expectedRevision, cardIds, released } = item;
-  return { workspaceId, projectId, expectedMemberId, cardId, expectedRevision, cardIds: [...cardIds], released };
+  const change: TeamCardRelease = { workspaceId, projectId, expectedMemberId, cardId, expectedRevision, cardIds: [...cardIds], released };
+  if (Object.hasOwn(item, 'renewal')) {
+    if (!released || cardIds.length !== 1 || !cardIds[0] || cardIds[0].toLowerCase() === cardId.toLowerCase())
+      throw new Error(TEAM_RELEASE_INVALID);
+    if (exact(item.renewal, ['action'])?.action === 'inspect') change.renewal = { action: 'inspect' };
+    else {
+      const approval = exact(item.renewal, ['action', 'token']);
+      if (approval?.action !== 'approve' || !validToken(approval.token)) throw new Error(TEAM_RELEASE_INVALID);
+      change.renewal = { action: 'approve', token: approval.token };
+    }
+  }
+  return change;
 }
 
 export function checkedTeamCardReleaseResult(value: unknown, input: TeamCardRelease): TeamCardReleaseResult {
-  const item = exact(value, ['cardId', 'released', 'cardIds', 'free']) as unknown as TeamCardReleaseResult | null;
+  const inspect = input.renewal?.action === 'inspect';
+  const item = exact(value, ['cardId', 'released', 'cardIds', 'free', ...(inspect ? ['renewal'] : [])]) as unknown as TeamCardReleaseResult | null;
   if (!item || item.cardId !== input.cardId || item.released !== input.released || !cardList(item.cardIds, TEAM_RELEASE_LIMIT) ||
     item.cardIds.join() !== input.cardIds.join() || !cardList(item.free, TEAM_RELEASE_LIMIT) || item.free.some(id => !input.cardIds.includes(id)))
     throw new Error(TEAM_RELEASE_INVALID);
-  return { cardId: item.cardId, released: item.released, cardIds: [...item.cardIds], free: [...item.free] };
+  const answer: TeamCardReleaseResult = { cardId: item.cardId, released: item.released, cardIds: [...item.cardIds], free: [...item.free] };
+  if (inspect) {
+    const basis = exact(item.renewal, ['token', 'commit', 'revision', 'paths']);
+    if (item.free.length || !basis || !validToken(basis.token) || typeof basis.commit !== 'string' ||
+      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(basis.commit) || /^0+$/.test(basis.commit) ||
+      typeof basis.revision !== 'number' || !Number.isSafeInteger(basis.revision) || basis.revision < 2)
+      throw new Error(TEAM_RELEASE_INVALID);
+    try {
+      answer.renewal = { token: basis.token, commit: basis.commit, revision: basis.revision, paths: checkedFinishedPaths(basis.paths) };
+    } catch { throw new Error(TEAM_RELEASE_INVALID); }
+  }
+  return answer;
 }
 
 /** The form older apps accept. They would refuse the whole board over a word they do not know. */

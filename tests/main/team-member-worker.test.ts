@@ -712,6 +712,26 @@ it.each(['card', 'evidence', 'base'] as const)('rejects a changed predecessor %s
   expect(existsSync(join(root, 'received.txt'))).toBe(false);
 }, 30_000);
 
+it('refuses a changed review of the same predecessor files after the claim', async () => {
+  const { worker, brief, prior, root, calls, run, refresh } = await teamPreview('shared', true);
+  const reviewed = { id: randomUUID(), revision: 2, paths: ['src/source.txt'] };
+  const confirmed = { ...prior, done: 'confirmed' as const, git: null, code: { commit: run.baseCommit, reason: null }, reviewed };
+  brief.task.predecessors = [confirmed];
+  run.task = { ...run.task!, predecessors: [confirmed] };
+  const expectedMemberTask = (await refresh())!.memberTask;
+  const claim = worker.remote.claimMemberRun;
+  worker.remote.claimMemberRun = async target => {
+    const reply = await claim(target);
+    brief.task.predecessors = [{ ...confirmed, reviewed: { ...reviewed, id: randomUUID() } }];
+    return reply;
+  };
+  expect(await runTeamMemberWorker({ ...worker, expectedMemberTask })).toMatchObject({
+    state: 'failed', exitCode: null, changedPaths: [], startError: expect.stringContaining('Prüfe die Vorschau erneut')
+  });
+  expect(calls).toEqual(['reserve', 'claim', 'failed']);
+  expect(existsSync(join(root, 'received.txt'))).toBe(false);
+}, 30_000);
+
 it('rechecks the local Git finding against the actual claim even on starts without a preview', async () => {
   const { worker, prior, prompt, predecessor } = await teamPreview();
   const claim = worker.remote.claimMemberRun;

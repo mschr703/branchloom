@@ -1,0 +1,17 @@
+.team-replay-start { display: grid; min-width: 0; gap: 10px; padding-block: 12px; border-top: 1px solid var(--border); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.team-replay-start > header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+.team-replay-start > p { margin: 0; color: var(--muted); }
+.team-replay-start > p[role="alert"] { color: var(--danger); }
+.team-replay-start > ul { max-height: 150px; overflow: auto; margin: 0; padding-left: 18px; }
+.team-replay-start > div > label,
+.team-replay-start > label { display: flex; align-items: flex-start; gap: 8px; }
+.team-replay-start > div > label input,
+.team-replay-start > label input { margin-top: 3px; flex: none; }
+.team-replay-start > .text-button { justify-self: start; }
+.team-replay-start button { white-space: normal; height: auto; }
+.team-replay-file { min-width: 0; border-top: 1px solid var(--border); }
+.team-replay-file summary { cursor: pointer; padding: 6px 0; font-weight: 550; }
+.team-replay-file summary small { margin-left: 8px; color: var(--muted); font-weight: 400; }
+.team-replay-file > div { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); }
+.team-replay-file > div > div { min-width: 0; }
+.team-replay-file pre { margin: 4px 0 0; padding: 10px; max-height: 240px; overflow: auto; background: var(--surface-2); font-size: 12px; white-space: pre-wrap; user-select: text; }

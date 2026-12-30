@@ -10,6 +10,7 @@ import { cardQuestionText } from './card-questions-language';
 import { startPhrases, useStartPreviewText } from './card-start-language';
 import { teamRunText } from './team-run-phrases-language';
 import { useStartPreview } from './CardStartPreview';
+import { TeamReplayStart } from './TeamReplayStart';
 import { MissingCodeNote, type TeamCode } from './MissingPredecessorCode';
 import { CardQuestionNotes, useCardQuestions, useStartQuestions } from './StartQuestions';
 
@@ -22,7 +23,7 @@ export interface AskedStart {
   active: boolean;
   /** Something else still holds the start back. */
   locked: boolean;
-  start: (leaveOut?: StartPartChoice[], expectedRules?: string, expectedMemberTask?: string) => void;
+  start: (leaveOut?: StartPartChoice[], expectedRules?: string, expectedMemberTask?: string, replayRunId?: string, replayOnly?: true) => void;
   /** Somebody pressed start in the chat, and the question is here. */
   came?: () => void;
 }
@@ -34,14 +35,24 @@ export function SettledQuestions({ card, revision, language }: { card: AskedStar
   return <CardQuestionNotes view={useCardQuestions(card, revision)} locked note={staysHere(language)} />;
 }
 
-/** What the agent of this device gets with a team card, right before the button that starts it.
- * An older team server may give us the brief alone. */
-export function TeamCardStart({ request, revision, language, disabled, agreement, fallback, note = '', code, asked, children }: {
+export interface TeamCardStartProps {
   request: MemberStartRequest | null; revision: string; language: LanguagePreference; disabled: boolean;
   /** Belongs to a team agreement, which counts in the version of the start. */
   agreement: boolean; fallback: string; note?: string; code: TeamCode; asked?: AskedStart;
   children: (start: { blocked: boolean; decisionLabel?: string; press: () => void }) => ReactNode;
-}) {
+  replay?: { runId: string; cancel: () => void };
+}
+
+/** A comparison requires its own consent. A reply to an earlier question cannot start it. */
+export function TeamCardStart(props: TeamCardStartProps) {
+  if (props.replay || props.request?.replayRunId)
+    return <TeamReplayStart key={JSON.stringify([props.replay?.runId, props.request, props.revision])} {...props} />;
+  return <RegularStart {...props} />;
+}
+
+/** What the agent of this device gets with a team card, right before the button that starts it.
+ * An older team server may give us the brief alone. */
+function RegularStart({ request, revision, language, disabled, agreement, fallback, note = '', code, asked, children }: TeamCardStartProps) {
   const read = typeof window.studio.previewTeamMemberStart === 'function' ? (input: MemberStartRequest) => window.studio.previewTeamMemberStart(input) : undefined;
   const questions = useCardQuestions(asked?.card ?? null, revision);
   const t = useStartPreviewText();

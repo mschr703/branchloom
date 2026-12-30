@@ -34,6 +34,8 @@ import { expandWithout, lookWithout, moveWithout, picturesWithout, stepWith, TAK
 
 export const RESULT_NO_FOLDER = 'Choose the project folder on this device first.';
 export const RESULT_OTHER_REPOSITORY = 'The run belongs to another project folder.';
+const REVIEW_ON_TEAM_COPY = 'Choose a separate copy of the current team version.';
+const NEED_TEAM_COPY = 'The selected folder does not contain the required team version.';
 export const RESULT_UNFINISHED = 'The run is not finished yet.';
 export const RESULT_MOVED = 'The result or the project changed since it was shown.';
 export const RESULT_CONFLICTS = 'The result and the project changed the same places.';
@@ -378,7 +380,7 @@ export class TeamResultAdoption {
    */
   private async read<T>(input: TeamResultTarget, view: CardDiffView | null, work: (found: Found) => T, purpose: 'detail' | 'look' | 'test' | 'adopt'): Promise<T> {
     const place = await this.place(input), { root, at: { head: target, branch } } = place;
-    let source: Source, receipt: MemberResult | undefined, known = false;
+    let source: Source, receipt: MemberResult | undefined, known = false, previewOnly = false;
     // A client cannot downgrade a correction to a legacy in-place Git operation.
     if (purpose === 'adopt' && input.transferId &&
       place.session.corrections !== ('correction' in input && input.correction !== undefined)) throw Error(RESULT_MOVED);
@@ -390,7 +392,13 @@ export class TeamResultAdoption {
       const { baseCommit: base, headCommit: head } = receipt.manifest;
       if (correction) {
         const switched = receipt.decision === 'adopted' && target === head;
-        if (!switched && target !== base) throw Error(RESULT_OTHER_REPOSITORY);
+        if (!switched && target !== base) {
+          // A local commit is never a substitute for the agreed base. An exact
+          // local base object permits a comparison, never a test or a decision.
+          if (receipt.decision === 'adopted' || !await hasLocalReviewCommit(root, base)) throw Error(NEED_TEAM_COPY);
+          if (purpose !== 'look' && purpose !== 'detail') throw Error(REVIEW_ON_TEAM_COPY);
+          previewOnly = true;
+        }
         // Even a locally known commit is not proof that the owner's copy passed the package checks.
         source = await this.fetched(input, receipt, root, true, switched);
       } else {
@@ -401,18 +409,21 @@ export class TeamResultAdoption {
     // The own state may have been left behind while the package was on its way.
     await this.given.remote.checkoutSession(input.workspaceId, place.session);
 
-    const result = await withBoth(place, source, async (git, settings) => {
+    // Keep comparison, expanded lines and image reads entirely in the checked
+    // package repository. Keep binding the request to the actual folder below.
+    const comparison = previewOnly ? { ...place, root: source.path, at: standingOf(source.path) } : place;
+    const result = await withBoth(comparison, source, async (git, settings) => {
       const keep = purpose === 'test' || purpose === 'adopt';
       const { base, run } = source, left = run ? openFiles(source.path) : [], open = left.length ? openCommit(source, left, keep ? {} : settings) : undefined;
       const head = open?.head ?? source.head, ancestry = known ? 'inside' : correction ? 'ahead' : ancestryOf(git, target, head);
       // What another card brought stays out, also when it was in the project while this one was at work.
       const { books } = this.given, out = correction ? [] : (books ?? this.adoptions).out(input, git, target).filter(row => row.card_id === input.cardId && stillHas(git, head, row));
       const adopted = correction ? receipt?.decision === 'adopted' : !open?.blocker && head !== base && ancestry === 'inside' && !out.some(row => row.result_head === head);
-      const joined: Joined = adopted ? { tree: treeOf(git, target), joined: false, ancestry, conflicts: [], parents: [], back: [] } : joinStates(git, target, head, out, ancestry);
-      const range = adopted || joined.conflicts.length ? [base, head] : [target, joined.tree];
+      const joined: Joined = adopted ? { tree: treeOf(git, target), joined: false, ancestry, conflicts: [], parents: [], back: [] } : joinStates(git, previewOnly ? base : target, head, out, ancestry);
+      const range = adopted || previewOnly || joined.conflicts.length ? [base, head] : [target, joined.tree];
       const diff: DiffGit = (args, max) => git(args, { max }).output;
       // These objects are immutable. Test preparation verifies this exact tree again before checkout.
-      const scripts = adopted ? null : topFiles(git, [target, joined.tree], purpose === 'test' ? [PACKAGE, ...LOCKS] : [PACKAGE]);
+      const scripts = adopted || previewOnly ? null : topFiles(git, [target, joined.tree], purpose === 'test' ? [PACKAGE, ...LOCKS] : [PACKAGE]);
       const sameLocks = purpose === 'test' && !!scripts && LOCKS.every(name => scripts(target, name) === scripts(joined.tree, name));
 
       // Everything up to here only depends on commits, which nobody can change. What follows can be different every moment.
@@ -445,7 +456,7 @@ export class TeamResultAdoption {
       }
       // A running agent owns these unsaved files. Keep them out of the owner's view and refuse any write.
       const occupied = !adopted && this.given.occupied(root);
-      const kept = adopted || occupied ? [] : openFiles(root), stamp = projectStamp(root, kept);
+      const kept = adopted || occupied || previewOnly ? [] : openFiles(root), stamp = previewOnly ? REVIEW_ON_TEAM_COPY : projectStamp(root, kept);
       // Changing test scripts must invalidate the previous preview and any evidence collected for it.
       const canContinue = correction?.continuation && canContinueCorrection(diff, base, head, correction.continuation.paths);
       const token = sha(JSON.stringify([input.workspaceId, input.projectId, place.session.memberId, this.script(input),
@@ -456,14 +467,14 @@ export class TeamResultAdoption {
       const shown = view && compared(diff, range, head, view, token);
       const test = !scripts || joined.conflicts.length ? null : this.testOf(input, scripts(target, PACKAGE), scripts(joined.tree, PACKAGE), token);
       // First, because what an agent has open there would look like changes of the owner.
-      const reason = adopted ? null : occupied ? AGENT_THERE : reviewBlocker ?? (receipt && books?.blocker(input, receipt));
+      const reason = adopted ? null : previewOnly ? REVIEW_ON_TEAM_COPY : occupied ? AGENT_THERE : reviewBlocker ?? (receipt && books?.blocker(input, receipt));
       const blocker = adopted ? null : reason ? { reason, files: [] } : open?.blocker ?? blockerOf(place, kept, git, source, joined, !!correction);
       const state: State = { token, adopted, branch, ...correction && { correction }, ...(canContinue !== undefined && { canContinue }), joined: joined.joined, conflicts: joined.conflicts, blocker, test,
         ...(scripts && !test && otherScripts(scripts(joined.tree, PACKAGE)) && { others: true }), ...(kept.length > 0 && { openFiles: true }) };
       if (adopted && books && receipt && receipt.decision !== 'adopted')
         books.arrived(input, { receipt, head, root, branch: branch ?? '', repositoryKey: repositoryKey(place.at.commonDir), token, span: stepWith(git, head, base, target), back: [] });
       const testHash = purpose === 'test' && scripts && test ? scriptIn(scripts(joined.tree, PACKAGE), test.script)?.lifecycleHash : undefined;
-      return { adopted, out: out.some(row => row.result_head === head), answer: work({ stamp, sameLocks, testHash, state, shown, git: diff, range, place, source: { ...source, head }, receipt, joined, settings }) };
+      return { adopted, out: out.some(row => row.result_head === head), answer: work({ stamp, sameLocks, testHash, state, shown, git: diff, range, place: comparison, source: { ...source, head }, receipt, joined, settings }) };
     });
     // The server did not hear about it the last time.
     if (correction) return result.answer;

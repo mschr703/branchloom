@@ -58,9 +58,18 @@ export interface MissingPredecessorCode {
   accepted: boolean;
 }
 
+export const REPLAY_CHANGED = 'Der Vergleich ist nicht mehr aktuell. Prüfe deinen Beitrag und den Teamstand erneut.';
+export const REPLAY_FOLDER = 'Öffne unter „Team → Mitglieder“ den aktuellen Projektstand und vergleiche dann deinen Beitrag erneut.';
 export const MEMBER_CODE_REQUIRED = 'Start gesperrt. Prüft die Änderungen der Vorgänger und übernehmt sie in den Projektstand, von dem diese Karte startet.';
 
+/** Read only, on this device. The renderer never supplies files to the worker. */
+export type MemberReplayPreview =
+  | { status: 'ready'; files: { path: string; before: string | null; after: string; combined: boolean }[] }
+  | { status: 'conflict'; paths: string[] }
+  | { status: 'unchanged' };
+
 export interface StartPackagePreview extends StartPackageReceipt {
+  replay?: MemberReplayPreview;
   /** Local team start only. Binds the effective program, task, base and evidence shown on this device. */
   memberTask?: string;
   /** This local team start would miss a completed predecessor's changes. */
@@ -80,6 +89,10 @@ export interface StartPackagePreview extends StartPackageReceipt {
 
 /** A start on this device for a team card. The preview asks for the same. */
 export interface MemberStartRequest {
+  /** Re-evaluate the earlier contribution on the confirmed project base. */
+  replayRunId?: string;
+  /** Materialize the approved comparison without asking an AI or launching a CLI. */
+  replayOnly?: true;
   expectedStudioKey?: string | null;
   workspaceId: string;
   projectId: string;

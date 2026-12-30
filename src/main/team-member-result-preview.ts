@@ -42,7 +42,10 @@ export interface TeamMemberResultPreview {
 }
 
 /** A file-set confirmation travels alongside the exact HEAD/tree or the exact saved transfer ID. */
-export function memberFileReview(run: TeamMemberRunSummary, paths: string[]): TeamMemberResultPreview['fileReview'] {
+type LocalResult = Pick<TeamMemberRunSummary, 'id' | 'workspaceId' | 'projectId' | 'cardId' | 'deviceId' | 'actorId' |
+  'baseCommit' | 'changedPaths' | 'codeHidden' | 'state' | 'exitCode' | 'earlierCorrection' | 'ownerCorrection'>;
+
+export function memberFileReview(run: LocalResult, paths: string[]): TeamMemberResultPreview['fileReview'] {
   if (run.codeHidden || !Array.isArray(run.changedPaths)) return { state: 'hidden' };
   if (!run.changedPaths.length) return { state: 'none' };
   if (!paths.length) return { state: 'empty' };
@@ -113,7 +116,7 @@ function folderState(path: string, base: string | null): FolderState | string {
  * and does not send the result to the coordinator or certify its contents safe.
  */
 export function previewTeamMemberResult(input: {
-  run: TeamMemberRunSummary; worktreeBase: string;
+  run: LocalResult; worktreeBase: string;
 }): TeamMemberResultPreview {
   const { run } = input;
   if (!run || ![run.id, run.projectId, run.cardId].every((id) => typeof id === 'string' && UUID.test(id)) ||
@@ -221,7 +224,7 @@ export async function previewOwnTeamMemberResult(input: {
   workspaceId: string; projectId: string; cardId: string; runId: string;
   memberId: string; deviceId: string; worktreeBase: string;
   readRun: (target: { workspaceId: string; projectId: string; cardId: string }) =>
-    Promise<TeamMemberRunSummary | null>;
+    Promise<LocalResult | null>;
 }): Promise<TeamMemberResultPreview> {
   if (![input.workspaceId, input.projectId, input.cardId, input.runId,
     input.memberId, input.deviceId].every((id) => typeof id === 'string' && UUID.test(id))) {

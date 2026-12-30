@@ -89,6 +89,24 @@ it.each(scenes)('names "%s" with its reason and next step in every language', (t
   }
 });
 
+it('leads back to a completed prerequisite whose approval no longer applies', () => {
+  const done = card('a', members[0]!, { completedAt: stamp });
+  const data = board([done, card('b', members[1]!, { runGate: {
+    cardId: 'b', canStart: false, dependencies: [{ source: 'manual', prerequisiteCardId: 'a', status: 'blocked',
+      detail: TEAM_RUN_WAITING.supplement, runId: null, withdrawn: true }] } })]);
+  const cause = 'Die frühere Freigabe gilt nicht mehr.';
+  const next = 'Lass eine andere Person die QA „Funktion“ auf der Vorgängerkarte neu bestätigen. Danach wählt der Owner auf der Folgekarte „Aktuellen Stand prüfen“.';
+  for (const language of ['de', ...languages] as const) {
+    const [signal] = managerSignals(data, null, language);
+    expect(signal).toMatchObject({ kind: 'blocked', target: 'a', cause, reason: hintText.message(language, cause),
+      next: hintText.message(language, next) });
+    if (language !== 'de') {
+      expect(signal!.reason).not.toBe(cause);
+      expect(signal!.next).not.toBe(next);
+    }
+  }
+});
+
 it('points to the completed prerequisite only when the server flags an overlap', () => {
   const done = card('a', members[0]!, { completedAt: stamp });
   const data = (overlap: boolean) => board([done, card('b', members[1]!, { runGate: {

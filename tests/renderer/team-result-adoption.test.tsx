@@ -479,6 +479,35 @@ describe('choosing a reviewed correction', () => {
     expect(studio.adoptTeamResult).not.toHaveBeenCalled();
   });
 
+  it('shows only a preview on a different local HEAD with the route to a separate team copy', async () => {
+    const onOpenTeam = vi.fn();
+    studio.openTeamResult!.mockResolvedValue(look({ correction, test: null, blocker: {
+      reason: 'Choose a separate copy of the current team version.', files: [],
+    } }));
+    await show({ onOpenTeam });
+    expect(said()).toContain('Dein Ordner hat einen anderen Stand');
+    expect(said()).toContain('„Getrennte Kopie wählen …“, dann „Arbeitskopie verwenden“');
+    expect(host.textContent).toContain('Korrektur auf Teamstand 2');
+    expect(host.textContent).not.toContain('Das ändert sich in deinem Projekt');
+    expect(button('Korrektur prüfen')).toBeUndefined();
+    expect(button('Für das Team übernehmen')).toBeUndefined();
+    await press('Team öffnen');
+    expect(onOpenTeam).toHaveBeenCalledOnce();
+    expect(studio.useLocalReviewBase).not.toHaveBeenCalled();
+    expect(studio.testTeamResult).not.toHaveBeenCalled();
+    expect(studio.adoptTeamResult).not.toHaveBeenCalled();
+  });
+
+  it('explains how to choose the missing team version before retrying a correction', async () => {
+    const onOpenTeam = vi.fn();
+    studio.openTeamResult!.mockRejectedValue(failure('The selected folder does not contain the required team version.'));
+    await show({ onOpenTeam });
+    expect(said()).toContain('Ordner mit dem bestätigten Teamstand');
+    await press('Team öffnen');
+    expect(onOpenTeam).toHaveBeenCalledOnce();
+    expect(studio.useLocalReviewBase).not.toHaveBeenCalled();
+  });
+
   it('keeps publication, private project files and the choice of a new copy separate', async () => {
     await show();
     expect(said()).toContain('Deine offenen Änderungen bleiben');

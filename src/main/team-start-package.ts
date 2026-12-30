@@ -35,6 +35,7 @@ export interface MemberStart {
   planning?: string;
   repository?: Pick<ProjectRepository, 'fullName' | 'defaultBranch' | 'visibility' | 'rules' | 'privatePaths'>;
   roleContext?: string;
+  replay?: boolean;
   /** What the manager asked the person at this device about the card before a start. */
   asked?: readonly CardQuestion[];
   /** The skills of the project and those of the person at this device. */
@@ -114,7 +115,8 @@ export function memberStartParts(input: MemberStart): StartPart[] {
   const add = (id: StartPartId, text: string | undefined, check?: ModelContextField[], count?: number) => {
     if (text?.trim()) parts.push({ id, text: text.trim(), ...(check && { check }), ...(count !== undefined && { count }) });
   };
-  add('title', `Work on this shared project card in this isolated Git worktree.\n\nTask: ${title}`, [{ field: 'Team card title', text: title }]);
+  const replay = input.replay ? ' The reviewed contribution is already applied as open files on the latest team version. Keep both contributions. Verify the combined behavior and report any conflicts without discarding changes.' : '';
+  add('title', `Work on this shared project card in this isolated Git worktree.${replay}\n\nTask: ${title}`, [{ field: 'Team card title', text: title }]);
   if (compact(description) !== compact(title)) add('description', description, [{ field: 'Team card brief', text: description }]);
   if (task) {
     const area = areaPart(task.area, task.labels);

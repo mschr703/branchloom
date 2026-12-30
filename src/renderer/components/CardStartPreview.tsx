@@ -36,6 +36,10 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
   request: Request | null; blocked: boolean; /** This version of the card is still being read. A start pressed before it changed may go on, with what the person saw. */ reading?: true; memberCodeBlocked?: true; memberApartTask?: string; reset: () => void; view: ReactNode;
   /** Code of earlier cards this start would not find, as long as nobody decided about it. */
   missing: readonly MissingPredecessorCode[]; checking: boolean; refresh: () => void;
+  /** Only the comparison for this exact, freshly stamped start. */
+  replay?: StartPackagePreview['replay'];
+  /** The normal agent prompt must stay hidden on local comparisons. */
+  hasPackage?: true;
 } {
   const t = useStartPreviewText();
   const [choice, setChoice] = useState<{ cardId: string; leaveOut: OptionalStartPart[] } | null>(null);
@@ -112,7 +116,9 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
   const accepted = preview.missingCode.filter((item) => item.accepted).map(({ title }) => t('„{0}“', title));
   const toggle = (id: OptionalStartPart, take: boolean) =>
     setChoice({ cardId: cardId!, leaveOut: take ? leaveOut.filter((item) => item !== id) : [...leaveOut, id] });
-  return { ...shared, request: approved, memberApartTask: preview.memberApartTask, ...(preview.memberCodeBlocked && { memberCodeBlocked: true as const }),
+  return { ...shared, request: approved, hasPackage: true,
+    ...(known.asked === asked && !checking && preview.replay && { replay: preview.replay }),
+    memberApartTask: preview.memberApartTask, ...(preview.memberCodeBlocked && { memberCodeBlocked: true as const }),
     blocked: known.asked !== asked || (waiting && checking) || stops(preview), view: <div className="card-start-preview">
     <details onToggle={(event) => { if (event.currentTarget.open) readAgain(); }}>
       <summary><ChevronRight size={14} aria-hidden="true" /><span role="status">

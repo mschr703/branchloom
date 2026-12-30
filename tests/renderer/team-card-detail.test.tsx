@@ -439,6 +439,125 @@ it('asks before sending the owner’s changes and opens only the returned transf
   expect(testTeamResult).not.toHaveBeenCalled();
 });
 
+async function olderContribution(options: { deferred?: boolean; owner?: boolean; pending?: boolean; card?: object; run?: object } = {}) {
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  const baseCommit = 'a'.repeat(40), headCommit = 'b'.repeat(40), commit = 'c'.repeat(40);
+  const old = memberRun({ workspaceId, baseCommit, ...(options.owner ? { ownerCorrection: 'stale' } : { earlierCorrection: true }), ...options.run });
+  const latest = { ...handedOver, runId: run, memberId, decision: null, outdated: true };
+  const path = 'src/shop.ts';
+  const ask = vi.fn(async (_input: unknown) => ({ text: 'Shop', characters: 4, missingCode: [], left: [], surplus: 0, attachments: 0, parts: [{ id: 'title', characters: 4 }],
+    memberTask: 'checked-copy', replay: { status: 'ready', files: [{ path, before: 'team()', after: 'team(); mine()', combined: true }] } }));
+  const start = vi.fn(async (_input: unknown) => ({ runId: uuid(95), state: 'succeeded', reportConfirmed: true }));
+  const send = vi.fn(), adopt = vi.fn();
+  const role = options.owner ? 'owner' : 'developer';
+  const api = correctionStudio({ canShareResult: true }, role);
+  localStorage.setItem(memberAgentPreferenceKey(workspaceId, projectId, memberId), uuid(12));
+  const f = await open({ role, studio: { ...api,
+    teamProjectMembers: async () => [{ ...member(memberId, 'Sam', role), canStartAgent: true }, member(mia, 'Mia', options.owner ? 'developer' : 'owner')],
+    teamBoard: async () => ({ ...board, cards: [{ ...card(shop, 'Shop'), ...(options.deferred && { lastResult: latest }), ...options.card }, card(mail, 'Mail')] }),
+    teamCardReferences: async () => ({ projectId, items: [] }),
+    teamAgentSetup: async () => ({ kind: 'commit', revision: 3, canManage: !!options.owner, ready: true, checkoutPath: '/current', localCommit: commit, commit }),
+    teamMemberRunForCard: async () => old,
+    previewTeamMemberResult: async () => ({ runId: run, cardId: shop, baseCommit, headCommit, changedPaths: [path], eligibleForContentReview: true, blockers: [] }),
+    previewOwnResultDiff: async () => ({ runId: run, cardId: shop, baseCommit, headCommit, from: baseCommit, open: null, fingerprint: 'one',
+      scope: 'base', ignoreWhitespace: false, head: { commit: headCommit, subject: 'Shop', at: observedAt },
+      files: [{ path, lines: [], status: 'added', added: 1, removed: 0, binary: false, hidden: 0 }] }),
+    pendingTeamMemberResultShare: async () => options.pending ? { ...latest, workspaceId, projectId, cardId: shop, deviceId: uuid(41) } : null,
+    previewTeamMemberStart: ask, startTeamMemberAgent: start, sendTeamMemberResultShare: send, adoptTeamResult: adopt,
+  } });
+  await f.openCard(shop);
+  const tab = f.tabs().find(item => item.textContent === 'Änderungen');
+  if (tab) await f.click(tab);
+  return { ...f, ask, start, send, adopt, compare: () => f.find('Auf neuem Stand vergleichen', f.panel()) };
+}
+
+it.each([{ owner: true }, { deferred: true }])('compares an older contribution from the card and starts only the separately confirmed copy %o', async options => {
+  const f = await olderContribution(options);
+  expect(f.compare()).toBeDefined();
+  await f.click(f.compare());
+  await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+  expect(f.panel().textContent).toContain('Mit Teamänderungen zusammengeführt');
+  const request = { workspaceId, projectId, cardId: shop, expectedRevision: 2, expectedMemberId: memberId, agentId: uuid(12), replayRunId: run, replayOnly: true };
+  expect(f.ask).toHaveBeenLastCalledWith(expect.objectContaining(request));
+  expect(f.start).not.toHaveBeenCalled();
+  expect(f.find('Ohne Agent auf aktuellen Stand bringen', f.panel())!.disabled).toBe(true);
+  expect(f.panel().textContent).not.toContain('Der Agent bekommt');
+  await f.click(f.panel().querySelector('.team-replay-start > label input'));
+  await f.click(f.find('Ohne Agent auf aktuellen Stand bringen', f.panel()));
+  expect(f.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...request, expectedMemberTask: 'checked-copy' }));
+  expect(f.send).not.toHaveBeenCalled();
+  expect(f.adopt).not.toHaveBeenCalled();
+});
+
+it('requests a fresh comparison before separately launching an agent for an older contribution', async () => {
+  const f = await olderContribution({ deferred: true });
+  await f.click(f.compare());
+  await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+  await f.click(f.panel().querySelector('.team-replay-start > label input'));
+  await f.click(f.panel().querySelector('.team-replay-start > div > label input'));
+  await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+  expect(f.ask.mock.lastCall?.[0]).not.toHaveProperty('replayOnly');
+  expect(f.find('Agent in neuer Kopie starten', f.panel())!.disabled).toBe(true);
+  await f.click(f.panel().querySelector('.team-replay-start > label input'));
+  await f.click(f.find('Agent in neuer Kopie starten', f.panel()));
+  expect(f.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ replayRunId: run, expectedMemberTask: 'checked-copy' }));
+  expect(f.start.mock.lastCall?.[0]).not.toHaveProperty('replayOnly');
+  expect(f.send).not.toHaveBeenCalled();
+  expect(f.adopt).not.toHaveBeenCalled();
+});
+
+const priorRun = { runId: uuid(98), baseCommit: 'a'.repeat(40), changedPaths: ['src/shop.ts'], state: 'succeeded', exitCode: 0 };
+it.each(['failed', 'cancelled', 'expired'])('reopens the previous contribution for a fresh comparison after a %s attempt', async state => {
+  const f = await olderContribution({ owner: state === 'cancelled', run: { state, exitCode: null, changedPaths: [],
+    ownerCorrection: undefined, earlierCorrection: undefined, replaySource: priorRun } });
+  const retry = () => f.find('Vorherigen Beitrag erneut vergleichen', f.panel());
+  expect(retry()).toBeDefined();
+  await f.click(retry());
+  await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+  expect(f.ask).toHaveBeenLastCalledWith(expect.objectContaining({ replayRunId: priorRun.runId, replayOnly: true }));
+  await f.click(f.panel().querySelector('.team-replay-start > label input'));
+  await f.click(f.find('Vergleich abbrechen', f.panel()));
+  await f.click(retry());
+  await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+  expect(f.find('Ohne Agent auf aktuellen Stand bringen', f.panel())!.disabled).toBe(true);
+  expect(f.start).not.toHaveBeenCalled();
+  expect(f.send).not.toHaveBeenCalled();
+  expect(f.adopt).not.toHaveBeenCalled();
+});
+
+it.each([{ actorId: mia }, { readOnly: true }, { exitCode: 1 }, { replaySource: { ...priorRun, runId: run } }])(
+  'hides retry for an invalid previous contribution %o', async invalid => {
+    const f = await olderContribution({ run: { state: 'failed', exitCode: null, changedPaths: [], replaySource: priorRun, ...invalid } });
+    expect(f.find('Vorherigen Beitrag erneut vergleichen', f.panel())).toBeUndefined();
+    expect(f.start).not.toHaveBeenCalled();
+  });
+
+it('labels a local contribution without attributing it to a model', async () => {
+  const f = await olderContribution({ run: { replayOnly: true } });
+  const summary = f.sheet().querySelector('.team-member-run-summary');
+  expect(summary?.textContent).toContain('Ohne KI auf den Teamstand gebracht');
+  expect(summary?.textContent).not.toContain('Der Agent');
+});
+
+it('can leave an older contribution untouched and return to Changes', async () => {
+  const f = await olderContribution({});
+  await f.click(f.compare());
+  await f.click(f.find('Vergleich abbrechen', f.panel()));
+  expect(f.active()).toBe('Änderungen');
+  expect(f.start).not.toHaveBeenCalled();
+  expect(f.send).not.toHaveBeenCalled();
+  expect(f.adopt).not.toHaveBeenCalled();
+});
+
+it.each([{ pending: true }, { run: { readOnly: true } }, { card: { workflowBound: true } },
+  { run: { actorId: mia } }, { card: { base: { branch: 'other', commit: 'a'.repeat(40), by: memberId, at: observedAt } } }])(
+  'hides replay for a protected older contribution %o', async options => {
+    const f = await olderContribution(options);
+    expect(f.compare()).toBeUndefined();
+    expect(f.start).not.toHaveBeenCalled();
+  });
+
 it('preserves a stale owner run without taking it into the new folder', async () => {
   const studio = correctionStudio({ canShareResult: true }), onTeam = vi.fn(), openTeamMemberWorktree = vi.fn(async () => '/old');
   const prepare = vi.fn(), send = vi.fn();

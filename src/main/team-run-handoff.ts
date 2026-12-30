@@ -1,3 +1,4 @@
+import { installInputReviews, renewedInput } from './team-input-renewal';
 import type Database from 'better-sqlite3';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import type { TeamCoordinationGroup } from '../shared/team-coordination';
@@ -11,6 +12,7 @@ import { confirmedManualMoves } from './team-workflow-moves';
 import { TeamAdoptions } from './team-adoption-chain';
 
 export function installTeamRunHandoff(db: Database.Database) {
+  installInputReviews(db);
   db.exec(`CREATE TABLE IF NOT EXISTS team_member_prerequisites (
     run_id TEXT NOT NULL REFERENCES team_member_runs(id) ON DELETE CASCADE,
     card_id TEXT NOT NULL, predecessor_id TEXT, local_id TEXT, last_member_id TEXT, revision INTEGER NOT NULL,
@@ -46,7 +48,10 @@ export function captureRunHandoff(store: StudioStore, runId: string, gate: TeamR
   const localSources = new Map<string, string>();
   for (const dep of gate.dependencies) {
     const row = insert.get(runId, dep.runId, dep.status === 'released' ? dep.hand!.releasedAt : null, dep.prerequisiteCardId) as { local_id: string | null };
-    if (!dep.runId && row.local_id) localSources.set(dep.prerequisiteCardId, row.local_id);
+    const renewed = renewedInput(dep);
+    if (renewed) store.db.prepare('INSERT INTO team_renewed_inputs(run_id,card_id,receipt) VALUES (?,?,?)')
+      .run(runId, dep.prerequisiteCardId, renewed.id);
+    else if (!dep.runId && row.local_id) localSources.set(dep.prerequisiteCardId, row.local_id);
   }
   return deriveRunHandoff(store, gate, group, localSources);
 }
@@ -146,7 +151,10 @@ export function supersededInputs(db: Database.Database, roots: string[], liveRun
       OR link.group_id IS NOT g.id
       OR (step.run_id IS NOT NULL AND (progress.state IS NOT 'confirmed'
         OR progress.confirmation IS NOT step.confirmation OR progress.step IS NOT progress.total))
-      OR (p.predecessor_id IS NULL AND p.released_at IS NULL AND ((p.local_id IS NULL AND step.manual IS NOT 1)
+      OR (renewed.receipt IS NOT NULL AND (accepted.id IS NULL OR p.predecessor_id IS NOT NULL
+        OR p.released_at IS NOT NULL OR c.planned_due_date IS NOT p.planned_due_date
+        OR qa.commit_id IS NOT child.base_commit OR qa.revision IS NOT child.base_revision))
+      OR (renewed.receipt IS NULL AND p.predecessor_id IS NULL AND p.released_at IS NULL AND ((p.local_id IS NULL AND step.manual IS NOT 1)
         OR c.planned_due_date IS NOT p.planned_due_date OR local.group_id IS NOT g.id OR local.revision IS NOT g.revision))
       OR (p.released_at IS NOT NULL AND (c.planned_due_date IS NOT p.planned_due_date OR NOT EXISTS (
         SELECT 1 FROM card_dependency_releases answer WHERE answer.child_card_id = child.card_id
@@ -169,6 +177,9 @@ export function supersededInputs(db: Database.Database, roots: string[], liveRun
       )) AS stale
     FROM inputs i JOIN team_member_prerequisites p USING(run_id)
     JOIN team_member_runs child ON child.id = p.run_id
+    LEFT JOIN team_renewed_inputs renewed ON renewed.run_id=p.run_id AND renewed.card_id=p.card_id
+    LEFT JOIN team_input_renewals accepted ON accepted.id=renewed.receipt AND accepted.parent=p.card_id AND accepted.child=child.card_id
+    LEFT JOIN team_input_qa qa ON qa.review_id=accepted.review_id AND qa.project_id=child.project_id
     LEFT JOIN team_workflow_handoffs step ON step.run_id=p.run_id AND step.card_id=p.card_id
     LEFT JOIN team_workflow_confirmations progress ON progress.card_id=step.card_id AND progress.plan_id=step.plan_id
     LEFT JOIN cards c ON c.id = p.card_id AND c.project_id = child.project_id

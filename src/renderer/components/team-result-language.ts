@@ -8,6 +8,25 @@ export const missingTeamAccess = 'Dein Teamzugang fehlt oder hat sich geändert.
 
 /** The way of a result into the project folder of the owner. {0} is the name of the colleague unless it says otherwise. */
 export const teamResultText = phraseBook({
+  'Korrektur auf Teamstand {0}': ['Correction to team version {0}', 'Correction de la version d’équipe {0}', '团队版本 {0} 的修正', 'Исправление версии команды {0}'],
+  'Dein Ordner hat einen anderen Stand und bleibt unverändert.': [
+    'Your folder is on a different version and will stay unchanged.',
+    'Ton dossier contient une autre version et restera intact.',
+    '你的文件夹使用的是其他版本，内容将保持不变。',
+    'В вашей папке другая версия. Папка останется без изменений.',
+  ],
+  'Wähle unter „Team → Mitglieder“ erst „{0}“, dann „{1}“. Prüfe die Korrektur in der Kopie erneut.': [
+    'Under Team → Members, select “{0}”, then “{1}”. Review the correction again in that copy.',
+    'Dans Équipe → Membres, choisis « {0} », puis « {1} ». Vérifie à nouveau la correction dans cette copie.',
+    '在“团队 → 成员”中，先选择“{0}”，再选择“{1}”。请在该副本中重新检查修正。',
+    'В разделе «Команда → Участники» выберите «{0}», затем «{1}». Ещё раз проверьте исправление в этой копии.',
+  ],
+  'Wähle unter „Team → Mitglieder“ eine getrennte Kopie oder einen Ordner mit dem bestätigten Teamstand. Öffne die Korrektur danach erneut.': [
+    'Under Team → Members, choose a separate copy or a folder with the confirmed team version. Then reopen the correction.',
+    'Dans Équipe → Membres, choisis une copie distincte ou un dossier contenant la version d’équipe confirmée. Rouvre ensuite la correction.',
+    '在“团队 → 成员”中选择单独的副本或包含已确认团队版本的文件夹，然后重新打开修正。',
+    'В разделе «Команда → Участники» выберите отдельную копию или папку с подтверждённой версией команды. Затем снова откройте исправление.',
+  ],
   'Dieses Ergebnis ist nicht mehr verfügbar.': ['This result is no longer available.', 'Ce résultat n’est plus disponible.', '此结果已不可用。', 'Этот результат больше недоступен.'],
   'Aktuelle Karte anzeigen': ['Show current card', 'Afficher la carte actuelle', '查看当前卡片', 'Показать текущую карточку'],
   'Nach dem Agentenlauf geändert': ['Updated after the agent run', 'Modifié après le passage de l’agent', '代理运行后有更新', 'Изменено после работы агента'],
@@ -151,7 +170,11 @@ export const teamResultText = phraseBook({
 export const useTeamResultText = teamResultText.useText;
 
 /** Recognized refusals, shared by inspection and the later choice of a local copy. */
+export const reviewOnTeamCopy = 'Choose a separate copy of the current team version.';
+
 export function correctionObstacle(reason: string) {
+  if (reason === reviewOnTeamCopy || reason === 'The selected folder does not contain the required team version.')
+    return { team: true, text: 'Wähle unter „Team → Mitglieder“ eine getrennte Kopie oder einen Ordner mit dem bestätigten Teamstand. Öffne die Korrektur danach erneut.' } as const;
   if (reason === reviewBaseMessages.denied || reason === 'Only the owner of the project decides about results.' ||
       /^(Team action is not permitted|Team result sharing was revoked|Coordinator request failed \(HTTP 403\))/.test(reason))
     return { team: true, text: 'Dir fehlt die Freigabe für diese Korrektur. Prüfe deine Rechte unter „Team“.' } as const;
