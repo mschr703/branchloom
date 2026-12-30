@@ -24,7 +24,8 @@ import { disabledHooks, localGitEnvironment } from './worktree-inspection';
 import { agentProbeEnvironment } from './agent-run-environment';
 
 const MAX_OUTPUT = 8_000;
-const TEST_TIMEOUT_MS = 180_000;
+/** As long as on the card itself. Otherwise a test that passed there fails right before the adoption. */
+export const TEST_TIMEOUT_MS = 10 * 60_000;
 const SCRIPT_NAME = /^(?!-)[a-zA-Z0-9:_-]{1,64}$/;
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 const now = () => new Date().toISOString();
