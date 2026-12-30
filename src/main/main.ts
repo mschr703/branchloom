@@ -203,7 +203,7 @@ import { approveCardScript, cardScripts, endCardScript, endCardScripts, removeCa
 import { fetchRemote, GitFetchSchedule } from './git-fetch';
 import { GitUploads } from './git-upload';
 import type { GitUploadScope } from '../shared/git-upload';
-import { TeamStateFetch } from './team-state-fetch';
+import { TeamStateFetch, withFollowMember } from './team-state-fetch';
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, finishEarlierAdoptions, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, releaseIntegration, setIntegrationPolicy, withdrawIntegration } from './integration-queue';
 import { divergentIntegration, divergentIntegrationDiff, finishAttempts, joinDivergentIntegration, sweepAttempts } from './divergent-integration';
 import { leftIntegrationPath, leftIntegrations, removeLeftIntegration } from './left-integration';
@@ -1244,7 +1244,10 @@ function installIpc(): void {
       commit:selected.checkout.commit, localCommit:selected.checkout.commit, checkoutPath:selected.checkout.path, ready:true };
   });
   bind('fetchTeamProjectState', async (input: Parameters<StudioAPI['fetchTeamProjectState']>[0]) => stateFetch.after(input, await agentSetup.fetchShared(input)));
-  bind('setTeamStateFollow', (input: Parameters<StudioAPI['setTeamStateFollow']>[0]) => stateFetch.set(input, input.on, input.packets, input.packetTarget));
+  bind('stopTeamStateFollow', (input: Parameters<StudioAPI['stopTeamStateFollow']>[0]) =>
+    withFollowMember(teamRemoteClient, input, () => stateFetch.stopFor(input)));
+  bind('setTeamStateFollow', (input: Parameters<StudioAPI['setTeamStateFollow']>[0]) =>
+    withFollowMember(teamRemoteClient, input, () => stateFetch.set(input, input.on, input.packets, input.packetTarget)));
   bind('chooseTeamAgentFolder', async (input: Parameters<StudioAPI['chooseTeamAgentFolder']>[0]) => { const setup = await agentSetup.choose(input); return setup && stateFetch.after(input, setup); });
   bind('prepareTeamAgentCheckout', (input: Parameters<StudioAPI['prepareTeamAgentCheckout']>[0]) => agentSetup.prepare(input));
   bind('publishTeamAgentBase', (input: Parameters<StudioAPI['publishTeamAgentBase']>[0]) => agentSetup.publish(input));

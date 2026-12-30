@@ -6,7 +6,7 @@ import type { TeamProjectMember } from '../../src/main/team-remote-client';
 import { teamGitVersionMissing, type TeamAgentSetup } from '../../src/shared/team-agent-setup';
 import { reviewBaseMessages } from '../../src/shared/team-review-base';
 import { teamTerminalMessages } from '../../src/shared/team-terminal';
-import { TeamAgentSetupPanel } from '../../src/renderer/components/TeamAgentSetupPanel';
+import { StopTeamStateFollow, TeamAgentSetupPanel } from '../../src/renderer/components/TeamAgentSetupPanel';
 import { TeamWorkspaceView } from '../../src/renderer/components/TeamWorkspaceView';
 
 vi.mock('../../src/renderer/components/TeamProjectDiscussion', () => ({ TeamProjectDiscussion: () => null }));
@@ -545,6 +545,139 @@ const recipientCopy: TeamAgentSetup = { ...missingCopy, canManage: false, correc
   incomingCorrection: { ...correctionSource, grantId: 'grant' } };
 const copyRecipient = { name: 'Kim', memberId: 'member-00000001', token: 'private-token', grantId: null };
 
+const stopBoth = 'Automatischen Abruf für Git und Team-Pakete ausschalten';
+const stoppedHere = 'Der automatische Abruf für Git und Team-Pakete ist für dieses Projekt auf diesem Gerät ausgeschaltet.';
+
+it.each(['teamWorkspace', 'teamBoard', 'teamProjectMembers'] as const)(
+  'keeps one local stop in Members after the four-second %s refresh loses contact', async source => {
+    const member = { ...developer, workspaceId: scope.workspaceId, canStartAgent: true };
+    const { api, click, render, host } = setup(recipientCopy, member);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    cleanups.push(async () => { vi.useRealTimers(); });
+    const stop = vi.fn().mockResolvedValue(undefined);
+    Object.assign(api, { stopTeamStateFollow: stop });
+    api.recoverTeamCorrection.mockResolvedValue(inspected);
+    await render(<TeamWorkspaceView {...scope} expectedMemberId={member.id} />);
+    await click('Korrektur prüfen');
+    expect(host.textContent).toContain(inspected.files[0]);
+    api[source].mockRejectedValue(Error('Coordinator request failed (HTTP 503).'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+    expect(host.querySelector('.team-agent-setup')).toBeNull();
+    expect(host.textContent).not.toContain(inspected.files[0]);
+    expect([...host.querySelectorAll('button')].filter(item => item.textContent === stopBoth)).toHaveLength(1);
+    expect(stop).not.toHaveBeenCalled();
+    await click(stopBoth);
+    expect(stop).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: member.id });
+    expect(host.textContent).toContain(stoppedHere);
+    if (source === 'teamBoard') {
+      let fail!: (error: Error) => void;
+      api.teamBoard.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+      expect(host.querySelector('.team-work-area-switch')).toBeNull();
+      expect(host.textContent).toContain(stoppedHere);
+      await act(async () => { fail(Error('Coordinator request failed (HTTP 503).')); });
+      expect(host.textContent).toContain(stoppedHere);
+    }
+    expect(api.fetchTeamProjectState).not.toHaveBeenCalled();
+    expect(api.recoverTeamCorrection).toHaveBeenCalledTimes(1);
+  });
+
+it.each([401, 403])('honors a roster refusal (%s) even when the board is offline in Members', async code => {
+  const { api, render, host, button } = setup(recipientCopy, { ...developer, canStartAgent: true });
+  const stop = vi.fn();
+  Object.assign(api, { stopTeamStateFollow: stop });
+  await render();
+  expect(button('Korrektur prüfen')).toBeDefined();
+  api.teamBoard.mockRejectedValue(Error('Coordinator is unavailable.'));
+  api.teamProjectMembers.mockRejectedValue(Error('Coordinator request failed (HTTP ' + code + ').'));
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(button(stopBoth)).toBeUndefined();
+  expect(host.querySelector('.team-agent-setup, .team-members-list, .team-work-area-switch')).toBeNull();
+  expect(host.textContent).not.toContain(developer.displayName);
+  expect(stop).not.toHaveBeenCalled();
+});
+
+it('needs a pinned member for a local stop when Members opens without any server response', async () => {
+  const { api, render, button, click } = setup();
+  const stop = vi.fn().mockResolvedValue(undefined);
+  Object.assign(api, { stopTeamStateFollow: stop });
+  api.teamWorkspace.mockRejectedValue(Error('Hosted team: Coordinator is unavailable.'));
+  await render();
+  expect(button(stopBoth)).toBeUndefined();
+  await render(<TeamWorkspaceView {...scope} expectedMemberId={developer.id} />);
+  await click(stopBoth);
+  expect(stop).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: developer.id });
+  expect(api.teamAgentSetup).not.toHaveBeenCalled();
+});
+
+it('clears the file review on loss of contact and only stops both local downloads for the displayed member on request', async () => {
+  const { api, host, render, click, button } = setup(recipientCopy, { ...developer, canStartAgent: true });
+  const stop = vi.fn().mockResolvedValue(undefined);
+  Object.assign(api, { stopTeamStateFollow: stop });
+  api.recoverTeamCorrection.mockResolvedValue(inspected);
+  await render(<TeamAgentSetupPanel {...scope} memberId={developer.id} />);
+  await click('Korrektur prüfen');
+  expect(host.textContent).toContain(inspected.files[0]);
+  api.teamAgentSetup.mockRejectedValue(Error('Hosted team: Coordinator is unavailable.'));
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(host.textContent).toContain('Der Teamserver ist nicht erreichbar.');
+  expect(host.innerHTML).not.toContain(inspected.files[0]);
+  expect(host.innerHTML).not.toContain(recoveryCommit.slice(0, 12));
+  expect(host.innerHTML).not.toContain(checkoutPath);
+  expect(button('Arbeitskopie verwenden')).toBeUndefined();
+  expect(stop).not.toHaveBeenCalled();
+  const reads = api.teamAgentSetup.mock.calls.length;
+  await click(stopBoth);
+  expect(stop).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: developer.id });
+  expect(host.textContent).toContain(stoppedHere);
+  expect(button(stopBoth)).toBeUndefined();
+  expect(api.teamAgentSetup).toHaveBeenCalledTimes(reads);
+  expect(api.fetchTeamProjectState).not.toHaveBeenCalled();
+  expect(api.recoverTeamCorrection).toHaveBeenCalledTimes(1);
+});
+
+it('offers a local stop after an unsuccessful switch without replaying it or leaking a local error', async () => {
+  const follow = { on: true, packets: true, packetTarget: '8'.repeat(64) };
+  const { api, render, host, button, click } = setup({ ...recipientCopy, canFetch: true, follow }, { ...developer, canStartAgent: true });
+  const change = vi.fn().mockRejectedValue(Error('Coordinator request failed (HTTP 503).'));
+  const stop = vi.fn().mockRejectedValueOnce(Error(checkoutPath)).mockResolvedValue(undefined);
+  Object.assign(api, { setTeamStateFollow: change, stopTeamStateFollow: stop });
+  await render(<TeamAgentSetupPanel {...scope} compact memberId={developer.id} />);
+  await act(async () => host.querySelector<HTMLInputElement>('input[name=teamPacketFollow]')!.click());
+  expect(host.querySelector('input[name=teamStateFollow]')).toBeNull();
+  expect(button('Neuen Stand holen')).toBeUndefined();
+  expect(stop).not.toHaveBeenCalled();
+  await click(stopBoth);
+  expect(host.innerHTML).not.toContain(checkoutPath);
+  expect(host.textContent).toContain('Das Ausschalten konnte nicht bestätigt werden.');
+  await click(stopBoth);
+  expect(host.textContent).toContain(stoppedHere);
+  expect(change).toHaveBeenCalledTimes(1);
+  expect(stop).toHaveBeenCalledTimes(2);
+  expect(api.fetchTeamProjectState).not.toHaveBeenCalled();
+});
+
+it('drops a delayed local stop across accounts and never offers it without a member or on refusal', async () => {
+  const { api, host, render, button, click } = setup();
+  let resolve!: () => void;
+  const stop = vi.fn().mockReturnValue(new Promise<void>(done => { resolve = done; }));
+  Object.assign(api, { stopTeamStateFollow: stop });
+  api.teamAgentSetup.mockRejectedValue(Error('Coordinator is unavailable.'));
+  await render(<TeamAgentSetupPanel {...scope} />);
+  expect(button(stopBoth)).toBeUndefined();
+  await render(<StopTeamStateFollow {...scope} expectedMemberId="first" />);
+  await click(stopBoth);
+  expect(button(stopBoth)?.disabled).toBe(true);
+  await render(<StopTeamStateFollow {...scope} expectedMemberId="second" />);
+  await act(async () => { resolve(); });
+  expect(host.textContent).not.toContain(stoppedHere);
+  expect(button(stopBoth)?.disabled).toBe(false);
+  expect(stop).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: 'first' });
+  api.teamAgentSetup.mockRejectedValue(Error('Kein Zugriff.'));
+  await render(<TeamAgentSetupPanel {...scope} memberId="second" />);
+  expect(button(stopBoth)).toBeUndefined();
+});
+
 it('keeps Git following separate from personal pickup and pins an explicit download to the displayed grant and folder', async () => {
   const packetTarget = '7'.repeat(64), mine = { ...scope, expectedMemberId: developer.id };
   const follow = { on: false, packets: false, packetTarget };
@@ -646,14 +779,15 @@ it('can opt out of personal packets after the approved version is ready, even wi
   expect(api.useLocalReviewBase).not.toHaveBeenCalled();
 });
 
-it.each([reviewBaseMessages.denied, reviewBaseMessages.changed])(
+it.each([reviewBaseMessages.denied, reviewBaseMessages.changed, reviewBaseMessages.unconfirmed])(
   'hides a stale personal offer after automatic pickup fails and only opens a freshly checked grant (%s)', async problem => {
     const follow = { on: true, packets: true, packetTarget: '6'.repeat(64) };
     const previous = { ...recipientCopy, canFetch: true as const, follow: { ...follow, problem } };
     const { api, click, render, host, button } = setup(previous, { ...developer, canStartAgent: true });
     await render(<TeamAgentSetupPanel {...scope} memberId={developer.id} />);
     expect(host.textContent).toContain(problem === reviewBaseMessages.denied
-      ? 'Bitte den Owner, deine Rechte und die Freigabe dieser Fassung zu prüfen.' : reviewBaseMessages.changed);
+      ? 'Bitte den Owner, deine Rechte und die Freigabe dieser Fassung zu prüfen.'
+      : problem === reviewBaseMessages.unconfirmed ? 'Der Abruf ist noch nicht bestätigt. Dein Arbeitsordner bleibt unverändert. Prüfe den Teamstand erneut.' : reviewBaseMessages.changed);
     expect(host.textContent).not.toContain('Der Owner hat Teamstand');
     expect(button('Korrektur prüfen')).toBeUndefined();
     expect(button('Neuen Stand holen')).toBeUndefined();

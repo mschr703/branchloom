@@ -116,6 +116,46 @@ function checkoutStatus(setup: Checkout, manage: boolean, step: Step, compact: b
   return <>{setup.checkoutPath ? t.wrongFolder : t.chooseRoot}{version}</>;
 }
 
+/** Only a local stop is available without a fresh answer from the team. */
+export function StopTeamStateFollow({ workspaceId, projectId, expectedMemberId }: Required<TeamAgentScope>) {
+  if (!workspaceId || !projectId || !expectedMemberId || typeof window === 'undefined' || typeof window.studio?.stopTeamStateFollow !== 'function') return null;
+  return <LocalStop key={JSON.stringify([workspaceId, projectId, expectedMemberId])}
+    workspaceId={workspaceId} projectId={projectId} expectedMemberId={expectedMemberId} />;
+}
+
+function LocalStop(scope: Required<TeamAgentScope>) {
+  const copy = useTeamCopyText();
+  const [status, setStatus] = useState<'idle' | 'saving' | 'stopped' | 'failed'>('idle');
+  const sent = useRef(false);
+
+  async function stop() {
+    if (sent.current) return;
+    sent.current = true;
+    setStatus('saving');
+    try {
+      await window.studio.stopTeamStateFollow(scope);
+      setStatus('stopped');
+    } catch {
+      sent.current = false;
+      setStatus('failed');
+    }
+  }
+
+  return <div className="team-agent-summary">
+    {status === 'stopped' ? <p role="status">{copy('Der automatische Abruf für Git und Team-Pakete ist für dieses Projekt auf diesem Gerät ausgeschaltet.')}</p> : <>
+      <p>{copy('Nur für dieses Projekt auf diesem Gerät. Bereits geladene Dateien bleiben erhalten.')}</p>
+      <div className="team-agent-options">
+        <button type="button" className="secondary-button" disabled={status === 'saving'}
+          onKeyDown={event => { if (event.repeat && event.key === 'Enter') event.preventDefault(); }}
+          onClick={event => { if (event.detail <= 1) void stop(); }}>
+          {copy('Automatischen Abruf für Git und Team-Pakete ausschalten')}
+        </button>
+      </div>
+      {status === 'failed' && <p className="inline-error" role="alert">{copy('Das Ausschalten konnte nicht bestätigt werden. Versuche es noch einmal.')}</p>}
+    </>}
+  </div>;
+}
+
 export function TeamAgentSetupPanel(props: Props) {
   // A pending folder choice or confirmation belongs to exactly one project.
   return <ProjectSetup key={`${props.workspaceId}:${props.projectId}:${props.memberId ?? ''}`} {...props} />;
@@ -192,8 +232,10 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
     return () => onGrantsAvailable?.(false);
   }, [canGrant, onGrantsAvailable]);
 
-  function readFailed(reason: unknown) {
-    setSetup(null); setError(messageOf(reason, t)); setUnread(isUnanswered(failureText(reason)));
+  function readFailed(reason: unknown, retry = true) {
+    const offline = isUnanswered(failureText(reason));
+    setSetup(null); setStep('overview'); setMissingBase(undefined); setGitBehind(undefined);
+    setError(offline ? t.offline : messageOf(reason, t)); setUnread(retry && offline);
   }
   useEffect(() => {
     let active = true;
@@ -273,7 +315,7 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
         next.revision === setup.revision && next.localCommit && next.localCommit !== next.commit;
       setStep(confirm ? 'commit' : 'overview');
     } catch (reason) {
-      setError(messageOf(reason, t)); setSetup(null); setStep('overview');
+      readFailed(reason, false);
     } finally { setBusy(''); }
   }
 
@@ -303,7 +345,8 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
   // A failed automatic pickup can return the offer seen before the final access check.
   const packetProblem = follow?.packets && !owner && current?.incomingCorrection && !current.canManage
     ? follow.problem : undefined;
-  const stalePacket = packetProblem === reviewBaseMessages.denied || packetProblem === reviewBaseMessages.changed;
+  const stalePacket = packetProblem === reviewBaseMessages.denied || packetProblem === reviewBaseMessages.changed ||
+    packetProblem === reviewBaseMessages.unconfirmed;
   const recovery = !stalePacket && current && (manage || (!owner && current.canManage === false)) ? recoveryTarget(current) : undefined;
   const packetTarget = !owner && memberId && current && !current.canManage && current.checkoutPath && current.localCommit &&
     typeof follow?.packets === 'boolean' ? follow.packetTarget : undefined;
@@ -475,6 +518,7 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
             {copy('Unter „Team → Mitglieder“ kannst du mit „{0}“ den Ordner für Teamstand {1} auswählen.', t.choosePrevious, recovery.revision - 1)}
           </>
           : openIncoming ? copy('Prüfe die freigegebene Kopie unter „Team → Mitglieder“.')
+          : packetProblem === reviewBaseMessages.unconfirmed ? copy('Der Abruf ist noch nicht bestätigt. Dein Arbeitsordner bleibt unverändert. Prüfe den Teamstand erneut.')
           : packetProblem === reviewBaseMessages.changed ? setupMessages.message(language, packetProblem)
           : grantMissing || packetProblem === reviewBaseMessages.denied ? copy('Diese Kopie ist gerade nicht verfügbar. Bitte den Owner, deine Rechte und die Freigabe dieser Fassung zu prüfen. Bereits heruntergeladene Kopien bleiben erhalten.')
           : setup ? checkoutStatus(setup, manage, step, compact, t, alternate) : t.checkingBase)}</p>}
@@ -490,6 +534,8 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
     <div className="team-agent-options" onKeyDown={event => {
       if (event.repeat && event.key === 'Enter') event.preventDefault();
     }}>{actions()}</div>
+    {!setup && memberId && (unread || error === t.offline) &&
+      <StopTeamStateFollow {...scope} expectedMemberId={memberId} />}
     {ownerControls}
   </section>;
 

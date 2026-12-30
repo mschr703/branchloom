@@ -2,6 +2,8 @@ import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import type { TeamAgentScope, TeamAgentSetup, TeamStateFollow } from '../shared/team-agent-setup';
 import { reviewBaseMessages } from '../shared/team-review-base';
+import { validManagerId } from '../shared/team-manager-check-validation';
+import type { TeamRemoteClient } from './team-remote-client';
 import { heldMemberRuns, heldReviews, heldStarts } from './device-runs';
 import { checkedOutRef, commitOf, readSetting, repositoryOf, writeSetting } from './git-defaults';
 import { linkedFolders } from './linked-folders';
@@ -99,7 +101,20 @@ interface Saved {
 }
 const idle = { attempt: null, problem: null, wait: 0, nextAt: null };
 interface Request { id: string; cancelled: boolean; receivedId?: string }
-type Service = Pick<TeamAgentSetupService, 'read' | 'fetchShared'> & Partial<Pick<TeamAgentSetupService, 'followGuard'>>;
+type Service = Pick<TeamAgentSetupService, 'read' | 'fetchShared'> & Partial<Pick<TeamAgentSetupService, 'followGuard' | 'followSession'>>;
+
+/** Verify the current local connection before changing any preference. This makes no request to a server. */
+export async function withFollowMember<T>(remote: Pick<TeamRemoteClient, 'sessionGuard' | 'checkoutSession'>,
+  scope: TeamAgentScope, change: () => T | Promise<T>): Promise<T> {
+  if (!scope || ![scope.workspaceId, scope.projectId, scope.expectedMemberId].every(validManagerId))
+    throw Error(reviewBaseMessages.changed);
+  const same = remote.sessionGuard(scope.workspaceId);
+  const member = await remote.checkoutSession(scope.workspaceId);
+  if (member.memberId !== scope.expectedMemberId || same?.() === false) throw Error(reviewBaseMessages.changed);
+  const result = await change();
+  if (same?.() === false) throw Error(reviewBaseMessages.changed);
+  return result;
+}
 
 /** Gets a new shared state by itself for everybody who switched that on, on this device and in one project. It never changes anything that is not saved yet. */
 export class TeamStateFetch {
@@ -144,12 +159,25 @@ export class TeamStateFetch {
     } };
   }
 
+  /** Revoke both choices locally even when the last online team check failed. */
+  stopFor(scope: Required<TeamAgentScope>): void {
+    const key = this.key(scope);
+    if (!key || this.stopped || !this.store.db.open) throw Error(reviewBaseMessages.changed);
+    const active = this.working.get(key), pending = this.changing.get(key);
+    if (active) active.request.cancelled = true;
+    if (pending) pending.cancelled = true;
+    this.stays.delete(key);
+    const saved = this.read(key);
+    if (saved.on || saved.packetConsent) this.save(key, { on: false, packetConsent: null, ...idle });
+  }
+
   async set(input: TeamAgentScope, on: boolean, packets?: boolean, packetTarget?: string): Promise<TeamAgentSetup> {
     const scope = identity(input), key = this.key(scope);
     if (!key) {
       if (packets !== undefined) throw Error(reviewBaseMessages.changed);
       return this.service.read(scope);
     }
+    const same = this.service.followSession?.(scope.workspaceId);
     const token = { target: packets ? packetTarget : undefined, cancelled: false }, active = this.working.get(key);
     if (active) active.request.cancelled = true;
     this.changing.set(key, token);
@@ -161,8 +189,11 @@ export class TeamStateFetch {
       if (packets === false && packetTarget === undefined && typeof on === 'boolean' &&
           !this.stopped && this.store.db.open && this.read(key).packetConsent)
         this.save(key, { packetConsent: null, ...idle });
+      if (on === false && packets === undefined && packetTarget === undefined && !this.stopped && this.store.db.open &&
+          this.changing.get(key) === token && !token.cancelled && same?.() !== false && this.read(key).on)
+        this.save(key, { on: false, ...idle });
       setup = await this.service.read(scope);
-      if (this.changing.get(key) !== token || token.cancelled || this.stopped || !this.store.db.open ||
+      if (this.changing.get(key) !== token || token.cancelled || same?.() === false || this.stopped || !this.store.db.open ||
           typeof on !== 'boolean' || (packets !== undefined && typeof packets !== 'boolean') ||
           (packets !== true && packetTarget !== undefined) ||
           (packets === true && (selection !== this.read(key).packetSelection ||
@@ -213,7 +244,8 @@ export class TeamStateFetch {
   private async bring(key: string, scope: TeamAgentScope, setup: TeamAgentSetup, now: Date, request: Request,
     git: boolean, packet: ReturnType<typeof offered>): Promise<TeamAgentSetup> {
     if (!scope.expectedMemberId || !setup.checkoutPath || this.stopped) return setup;
-    const live = () => !request.cancelled && !this.stopped && this.store.db.open;
+    const same = this.service.followSession?.(scope.workspaceId);
+    const live = () => !request.cancelled && !this.stopped && this.store.db.open && same?.() !== false;
     const allowed = () => {
       if (!live()) return false;
       const saved = this.read(key);

@@ -1,6 +1,36 @@
 import { phraseBook } from '../phrase-book';
 
 const copy = phraseBook({
+  'Automatischen Abruf für Git und Team-Pakete ausschalten': [
+    'Turn off automatic Git fetches and team package downloads',
+    'Désactiver les téléchargements automatiques (Git et paquets d’équipe)',
+    '关闭 Git 和团队包的自动获取',
+    'Отключить автозагрузку из Git и автоматическое получение пакетов команды',
+  ],
+  'Nur für dieses Projekt auf diesem Gerät. Bereits geladene Dateien bleiben erhalten.': [
+    'Only for this project on this device. Files already downloaded stay in place.',
+    'Uniquement pour ce projet sur cet appareil. Les fichiers déjà téléchargés sont conservés.',
+    '仅适用于本设备上的此项目。已下载的文件会保留。',
+    'Только для этого проекта на этом устройстве. Уже загруженные файлы сохранятся.',
+  ],
+  'Der automatische Abruf für Git und Team-Pakete ist für dieses Projekt auf diesem Gerät ausgeschaltet.': [
+    'Automatic Git fetches and team package downloads are off for this project on this device.',
+    'Les téléchargements automatiques (Git et paquets d’équipe) sont désactivés pour ce projet sur cet appareil.',
+    '已关闭本设备上此项目的 Git 和团队包自动获取功能。',
+    'Автозагрузка из Git и автоматическое получение пакетов команды для этого проекта на этом устройстве отключены.',
+  ],
+  'Das Ausschalten konnte nicht bestätigt werden. Versuche es noch einmal.': [
+    'Could not confirm that automatic downloads are off. Try again.',
+    'Impossible de confirmer la désactivation. Réessayez.',
+    '无法确认自动获取是否已关闭。请重试。',
+    'Не удалось подтвердить отключение. Попробуйте ещё раз.',
+  ],
+  'Der Abruf ist noch nicht bestätigt. Dein Arbeitsordner bleibt unverändert. Prüfe den Teamstand erneut.': [
+    'The download is unconfirmed. Your working folder is unchanged. Check the team version again.',
+    'Le téléchargement reste à confirmer. Votre dossier de travail est intact. Vérifiez à nouveau la version de l’équipe.',
+    '下载尚未确认。你的工作文件夹未更改。请重新检查团队版本。',
+    'Загрузка пока не подтверждена. Ваша рабочая папка не изменилась. Снова проверьте версию команды.',
+  ],
   'Einmal über Git holen': ['Fetch once via Git', 'Récupérer une fois via Git', '通过 Git 获取一次', 'Получить через Git один раз'],
   '„{0}“ lädt dein freigegebenes Paket. Die Dateien in deinem Ordner bleiben unverändert.': [
     '“{0}” downloads the package shared with you. The files in your folder stay unchanged.',

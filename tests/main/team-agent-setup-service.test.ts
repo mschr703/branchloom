@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { TeamAgentSetupService } from '../../src/main/team-agent-setup-service';
+import * as teamCheckout from '../../src/main/team-agent-checkout';
+import * as teamPacket from '../../src/main/team-receive-correction';
 import { stageKey } from '../../src/main/team-review-base-local';
 import { holdMemberRun, holdReview } from '../../src/main/device-runs';
 import { reviewBaseMessages } from '../../src/shared/team-review-base';
@@ -486,6 +488,37 @@ it('fetches a new shared state into the folder of a member with one step, and sa
     await expect(guest.setup.fetchShared(scope)).rejects.toThrow('Startberechtigung');
   } finally { await t.dispose(); }
 }, 120_000);
+
+it('rechecks the folder and signed-in member when the packet directory check fails', async () => {
+  const t = await fixture(), { owner, scope, grant, guest } = t;
+  const mine = { ...scope, expectedMemberId: grant.memberId }, commit = 'a'.repeat(40);
+  const head = vi.spyOn(teamCheckout, 'readTeamCheckoutHead').mockResolvedValue(commit);
+  const packet = vi.spyOn(teamPacket, 'packetDirectory');
+  try {
+    await owner.remote.setTeamAgentStart(grant);
+    vi.spyOn(guest.remote, 'teamAgentBase').mockResolvedValue({ kind: 'commit', canManage: false, commit, revision: 3, corrected: true });
+    const setup = new TeamAgentSetupService(guest.remote, guest.device, guest.dir, guest.picker, undefined, undefined,
+      async () => { throw Error('A status check must not import files.'); });
+    const select = (path: string) => guest.device.setCheckout(scope.workspaceId, scope.projectId, grant.memberId, path);
+    select(guest.dir);
+    packet.mockRejectedValueOnce(Error('folder unavailable'));
+    const unchanged = await setup.read(mine);
+    expect(unchanged).toMatchObject({ ready: true, checkoutPath: guest.dir });
+    expect(unchanged.packetTarget).toBeUndefined();
+    packet.mockImplementationOnce(async () => {
+      select(join(guest.dir, 'other'));
+      throw Error('folder unavailable');
+    });
+    await expect(setup.read(mine)).rejects.toThrow(reviewBaseMessages.changed);
+    select(guest.dir);
+    packet.mockImplementationOnce(async () => {
+      await guest.connections.remove(scope.workspaceId);
+      throw Error('folder unavailable');
+    });
+    await expect(setup.read(mine)).rejects.toThrow('Team access was revoked');
+    expect(packet).toHaveBeenCalledTimes(3);
+  } finally { packet.mockRestore(); head.mockRestore(); await t.dispose(); }
+});
 
 it('fetches a corrected commit from the chosen Git remote while protecting the stage, checkout and revoked access', async () => {
   const t = await fixture();

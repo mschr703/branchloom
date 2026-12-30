@@ -9,7 +9,7 @@ import { commitOf, repositoryOf } from '../../src/main/git-defaults';
 import { fetchCheckout } from '../../src/main/git-fetch';
 import { StudioStore } from '../../src/main/store';
 import { TeamMemberDevice } from '../../src/main/team-member-device';
-import { agentWorksIn, goForward, TeamStateFetch } from '../../src/main/team-state-fetch';
+import { agentWorksIn, goForward, TeamStateFetch, withFollowMember } from '../../src/main/team-state-fetch';
 import type { TeamAgentSetupService } from '../../src/main/team-agent-setup-service';
 import type { TeamAgentSetup } from '../../src/shared/team-agent-setup';
 import { reviewBaseMessages } from '../../src/shared/team-review-base';
@@ -410,6 +410,68 @@ describe('personal correction downloads', () => {
     const restarted = open();
     await restarted.tick();
     expect(service.fetchShared).toHaveBeenCalledOnce();
+    restarted.stop();
+  });
+
+  it('turns off both automatic sources locally, including a pending choice and a restart', async () => {
+    const { fetches, scope, setup, packetTarget, service, open } = personal();
+    await fetches.set(scope, true);
+    await fetches.set(scope, true, true, packetTarget);
+    const other = { ...scope, projectId: randomUUID() };
+    await fetches.set(other, true);
+    let resolve!: (value: TeamAgentSetup) => void;
+    service.read.mockReturnValueOnce(new Promise<TeamAgentSetup>(finish => { resolve = finish; }));
+    const pending = fetches.set(scope, true, true, packetTarget);
+    const remote = { sessionGuard: () => () => true,
+      checkoutSession: vi.fn(async () => ({ memberId: scope.expectedMemberId, fingerprint: 'test' })) };
+    service.read.mockClear();
+    await withFollowMember(remote, scope, () => fetches.stopFor(scope));
+    expect(service.read).not.toHaveBeenCalled();
+    resolve(setup);
+    await expect(pending).rejects.toThrow(reviewBaseMessages.changed);
+    fetches.stop();
+    const restarted = open();
+    expect((await restarted.after(scope, setup)).follow).toMatchObject({ on: false, packets: false });
+    expect((await restarted.after(other, setup)).follow).toMatchObject({ on: true });
+    restarted.stop();
+  });
+
+  it('rejects a stale team account before changing the local preference', async () => {
+    const { fetches, scope, setup } = personal();
+    await fetches.set(scope, true);
+    const stop = vi.fn(() => fetches.stopFor(scope));
+    let live = true;
+    const remote = { sessionGuard: () => () => live,
+      checkoutSession: vi.fn(async () => ({ memberId: randomUUID() as string, fingerprint: 'test' })) };
+    await expect(withFollowMember(remote, scope, stop)).rejects.toThrow(reviewBaseMessages.changed);
+    remote.checkoutSession.mockImplementationOnce(async () => {
+      live = false;
+      return { memberId: scope.expectedMemberId, fingerprint: 'test' };
+    });
+    await expect(withFollowMember(remote, scope, stop)).rejects.toThrow(reviewBaseMessages.changed);
+    await expect(withFollowMember(remote, { ...scope, projectId: 'old:member' }, stop)).rejects.toThrow(reviewBaseMessages.changed);
+    expect(remote.checkoutSession).toHaveBeenCalledTimes(2);
+    expect(stop).not.toHaveBeenCalled();
+    expect((await fetches.after(scope, setup)).follow?.on).toBe(true);
+  });
+
+  it('never restores an old packet view if the connection changes on a failed transfer', async () => {
+    const { fetches, scope, packetTarget, service } = personal();
+    let live = true;
+    Object.assign(service, { followSession: () => () => live });
+    service.fetchShared.mockImplementationOnce(async () => { live = false; throw Error('offline'); });
+    await expect(fetches.set(scope, false, true, packetTarget)).rejects.toThrow(reviewBaseMessages.changed);
+  });
+
+  it('persists Git opt-out offline while keeping a separate packet choice', async () => {
+    const { fetches, scope, setup, packetTarget, service, open } = personal();
+    await fetches.set(scope, true);
+    await fetches.set(scope, true, true, packetTarget);
+    service.read.mockRejectedValueOnce(Error('offline'));
+    await expect(fetches.set(scope, false)).rejects.toThrow('offline');
+    fetches.stop();
+    const restarted = open();
+    expect((await restarted.after(scope, { ...setup, ready: true })).follow).toMatchObject({ on: false, packets: true });
     restarted.stop();
   });
 

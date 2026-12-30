@@ -33,7 +33,7 @@ import { ProjectRepositories } from './ProjectRepositories';
 import { TeamProjectProfile } from './TeamProjectProfile';
 import { memberMonogram, ProfileButton, TeamPortrait } from './TeamProfile';
 import { TeamMemberProviders } from './TeamMemberProviders';
-import { TeamAgentSetupPanel, TeamAgentStartControl } from './TeamAgentSetupPanel';
+import { StopTeamStateFollow, TeamAgentSetupPanel, TeamAgentStartControl } from './TeamAgentSetupPanel';
 import { AskForAgents, TeamAgentRequests } from './AgentRequest';
 import { TeamWaitingResults } from './TeamWaitingResults';
 import { RuleSuggestions } from './RuleSuggestions';
@@ -529,6 +529,9 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
   const [presenceState, setPresenceState] = useState<'loading' | 'live' | 'unavailable'>('loading');
   const [readStartedAt, setReadStartedAt] = useState<number>();
   const viewer = useRef<RemoteWorkspace['member'] | null>(null);
+  // Only an ID is needed when a temporary outage clears the page. The main process
+  // checks that this is still the signed-in member before stopping either download.
+  const [stopMemberId, setStopMemberId] = useState(expectedMemberId);
   const [error, setError] = useState('');
   const [rosterError, setRosterError] = useState('');
   const [refreshToken, setRefreshToken] = useState(0);
@@ -629,11 +632,12 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
         if (!active) return;
         requireProjectMember(next.member, workspaceId, expectedMemberId);
         if (viewer.current && (viewer.current.id !== next.member.id || viewer.current.role !== next.member.role)) {
-          setBoard(null); setMembers(null); setHosted(null); setAccess(null); setRosterError('');
+          setWorkspace(null); setBoard(null); setMembers(null); setHosted(null); setAccess(null); setRosterError('');
           setManagerRunFocus(null); setWorkArea('members');
           setPresence([]); setPresenceState('loading'); previousRoster = '';
         }
         viewer.current = next.member;
+        setStopMemberId(next.projects.some(item => item.id === projectId && !item.archived) ? next.member.id : undefined);
         if (next.projects.some(item => item.id === projectId && item.archived)) closeManagement();
         if (!next.projects.some((item) => item.id === projectId)) {
           setWorkspace(next); setBoard(null); setMembers(null); setPresence([]); setHosted(null); closeManagement();
@@ -642,7 +646,6 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
           if (projectId) refused.current?.();
           return;
         }
-        setWorkspace(next);
         const startedAt = Date.now();
         const includePresence = readPresence.current;
         const readScope = { workspaceId, projectId, expectedMemberId: next.member.id };
@@ -651,8 +654,11 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
           includePresence ? window.studio.teamProjectPresence(readScope) : Promise.resolve([]),
         ]);
         if (!active) return;
+        // A refused membership check wins even if the board lost its connection.
+        if (roster.status === 'rejected' && teamAccessDenied(roster.reason)) throw roster.reason;
         if (boardResult.status === 'rejected') throw boardResult.reason;
-        setBoard(boardResult.value); setError('');
+        // Keep the offline state until the board and membership checks have settled.
+        setWorkspace(next); setBoard(boardResult.value); setError('');
         setReadStartedAt(startedAt);
         if (includePresence && readPresence.current) {
           setPresence(locations.status === 'fulfilled' ? locations.value : []);
@@ -681,7 +687,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
         if (!isTransportOutage(message)) {
           setWorkspace(null); setBoard(null); setHosted(null); setMembers(null); closeManagement(); previousRoster = '';
         }
-        if (!isUnanswered(message)) refused.current?.();
+        if (!isUnanswered(message)) { setStopMemberId(undefined); refused.current?.(); }
       } finally { pending = false; }
     };
     void load();
@@ -778,7 +784,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
           </div>}
         </div>
         <div className="team-workspace-header-actions">
-          {cloud && !identity?.personal?.teams.some(team => team.workspaceId === workspaceId) && onSignedOut && (!memberId || memberId === cloud.memberId) && <TeamAccountButton workspaceId={workspaceId}
+          {cloud && !teamAccessDenied(error) && !identity?.personal?.teams.some(team => team.workspaceId === workspaceId) && onSignedOut && (!memberId || memberId === cloud.memberId) && <TeamAccountButton workspaceId={workspaceId}
             profileScope={selectedProject && !archived && memberId ? { workspaceId, projectId, memberId, expectedMemberId: memberId } : undefined}
             onProfileSaved={refreshMembers} displayName={cloud.displayName} onSignedOut={onSignedOut} onReconnected={onConnected} />}
           {owner && selectedProject && !archived ? <button type="button" className="primary-button" onClick={() => setAccess('invite')}><UserPlus size={16} />{t.invite}</button> : null}
@@ -794,6 +800,9 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
         </div>
       </header>
       {status}
+      {!localOwner && projectId && stopMemberId && isUnanswered(error || rosterError) &&
+        (!workspace || (selectedProject && workArea === 'members')) &&
+        <StopTeamStateFollow workspaceId={workspaceId} projectId={projectId} expectedMemberId={stopMemberId} />}
       {workspace && selectedProject && <>
         <nav className="team-work-area-switch" aria-label={t.team}>
           {teamAreas.map(([item, Icon]) => <button key={item} type="button" data-area={item}

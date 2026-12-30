@@ -71,6 +71,9 @@ export class TeamAgentSetupService {
       || heldReviews(this.db).some(run => run.projectId === projectId))) throw Error(reviewBaseMessages.active);
   }
 
+  /** Receiving objects does not require an idle working tree, but it does require the same login. */
+  followSession(workspaceId: string) { return this.remote.sessionGuard?.(workspaceId); }
+
   /** Capture the local binding before a fast-forward. Check directly before writing the working tree. */
   followGuard(scope: TeamAgentScope, path: string): () => boolean {
     const { workspaceId, projectId, expectedMemberId: memberId } = scope;
@@ -169,11 +172,12 @@ export class TeamAgentSetupService {
       candidate.original === jointHash([checkoutPath, localCommit]);
     const fetchable = !known && !prepared && !base.repositoryRequired && !!checkoutPath && !!localCommit && base.kind !== 'empty' &&
       this.canFetch(scope, base, actor, checkoutPath, localCommit);
-    const packetTarget = this.importApproved && base.corrected && !base.canManage && base.kind === 'commit' &&
-      !base.repositoryRequired && checkoutPath && localCommit
-      ? await packetDirectory(scope, actor.memberId, this.device.deviceId(), checkoutPath, localCommit).catch(() => undefined)
-      : undefined;
-    if (packetTarget) {
+    let packetTarget: string | undefined;
+    if (this.importApproved && base.corrected && !base.canManage && base.kind === 'commit' &&
+        !base.repositoryRequired && checkoutPath && localCommit) {
+      // A folder can vanish while reading its identity. Even an unsuccessful read
+      // must not return the former account's path or offer to a different selection.
+      packetTarget = await packetDirectory(scope, actor.memberId, this.device.deviceId(), checkoutPath, localCommit).catch(() => undefined);
       await this.remote.checkoutSession(scope.workspaceId, actor);
       if (checkoutPath !== this.device.checkout(scope.workspaceId, scope.projectId, actor.memberId)) throw Error(changed);
     }
