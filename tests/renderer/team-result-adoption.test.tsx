@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { TeamResultLook, TeamResultTest } from '../../src/shared/team-result-adoption';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { CORRECTION_UNKNOWN, type TeamResultLook, type TeamResultTest } from '../../src/shared/team-result-adoption';
+import { reviewBaseMessages } from '../../src/shared/team-review-base';
 import { TeamResultAdoption } from '../../src/renderer/components/TeamResultAdoption';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 
@@ -36,6 +37,333 @@ const button = (text: string) => [...host.querySelectorAll('button')].find(item 
 /** A question may only be answered once somebody could read it. */
 const press = async (text: string) => { await vi.waitFor(() => expect(button(text)?.disabled).toBe(false)); await act(async () => button(text)!.click()); };
 const said = () => host.querySelector('.adoption-bar > p')?.textContent;
+
+describe('choosing a reviewed correction', () => {
+  const correction = { baseCommit: commit('a'), headCommit: commit('b'), expectedRevision: 2 };
+  const shared = { kind: 'commit', canManage: true, commit: commit('b'), corrected: true, revision: 3,
+    checkoutPath: '/private/older', localCommit: commit('a'), ready: false, correctionReady: true };
+  const done = { commit: commit('b'), told: true, revision: 3, branch: '' };
+  const tick = (ms = 400) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    studio.openTeamResult = vi.fn(async () => look({ correction, branch: null, test: null, openFiles: true }));
+    studio.adoptTeamResult = vi.fn(async () => done);
+    studio.teamAgentSetup = vi.fn(async () => shared);
+    studio.gitUpload = vi.fn();
+    studio.useLocalReviewBase = vi.fn(async () => ({ ...shared, localCommit: commit('b'), checkoutPath: '/new', ready: true }));
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('keeps publication, private project files and the choice of a new copy separate', async () => {
+    await show();
+    expect(said()).toContain('Deine offenen Änderungen bleiben');
+    await press('Korrektur prüfen');
+    expect(said()).toContain('Korrektur als Teamstand 3 freigeben?');
+    expect(said()).toContain('keinen Test');
+    expect(studio.adoptTeamResult).not.toHaveBeenCalled();
+    await tick();
+    await press('Für das Team übernehmen');
+    expect(studio.adoptTeamResult).toHaveBeenCalledExactlyOnceWith({ ...target, correction, confirm: true, untested: true, token: 'one' });
+    expect(said()).toContain('Teamstand 3 ist freigegeben.');
+    expect(said()).toContain('„older“ bleibt');
+    expect(studio.teamAgentSetup).toHaveBeenCalledExactlyOnceWith(scope);
+    expect(studio.gitUpload).not.toHaveBeenCalled();
+    expect(studio.shareTeamProjectState).not.toHaveBeenCalled();
+    await press('In einer neuen Kopie weiterarbeiten');
+    expect(button('Kopie prüfen und wechseln')?.disabled).toBe(true);
+    await press('Abbrechen');
+    expect(studio.useLocalReviewBase).not.toHaveBeenCalled();
+    await press('In einer neuen Kopie weiterarbeiten');
+    await tick();
+    await press('Kopie prüfen und wechseln');
+    expect(studio.useLocalReviewBase).toHaveBeenCalledExactlyOnceWith({ workspaceId: id(1), projectId: id(2),
+      memberId: id(5), commit: commit('b'), expectedRevision: 3, confirmed: true,
+      expectedCheckout: { path: '/private/older', head: commit('a') } });
+    expect(said()).toContain('Diese Kopie ist auf deinem Gerät aktiv.');
+    expect(host.textContent).not.toMatch(/GitHub|Hochladen|Rückgängig|Zurücknehmen/);
+  });
+
+  it('checks the exact result again after a lost reply instead of submitting another decision', async () => {
+    studio.adoptTeamResult = vi.fn().mockRejectedValueOnce(failure(CORRECTION_UNKNOWN));
+    await show();
+    await press('Korrektur prüfen');
+    await tick();
+    await press('Für das Team übernehmen');
+    expect(said()).toContain('Lade den Teamstand neu');
+    expect(document.activeElement).toBe(button('Teamstand neu laden'));
+    expect(host.textContent).not.toContain(CORRECTION_UNKNOWN);
+    expect(button('Für das Team übernehmen')).toBeUndefined();
+    expect(studio.useLocalReviewBase).not.toHaveBeenCalled();
+    studio.openTeamResult!.mockRejectedValueOnce(failure('Disconnected /private/local'));
+    await press('Teamstand neu laden');
+    expect(said()).toContain('Die Freigabe ist noch nicht bestätigt.');
+    expect(host.textContent).not.toContain('/private/local');
+    expect(button('Korrektur prüfen')).toBeUndefined();
+    expect(studio.adoptTeamResult).toHaveBeenCalledOnce();
+    studio.openTeamResult = vi.fn(async () => look({ correction, adopted: true, token: 'two', test: null }));
+    await press('Teamstand neu laden');
+    expect(studio.openTeamResult).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(target));
+    expect(said()).toContain('Teamstand 3 ist freigegeben.');
+    expect(document.activeElement).toBe(button('In einer neuen Kopie weiterarbeiten'));
+    expect(studio.adoptTeamResult).toHaveBeenCalledTimes(1);
+    expect(studio.useLocalReviewBase).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['This team workspace is not saved on this device.', 'Dein Teamzugang', true],
+    ['Team action is not permitted for this project.', 'Dir fehlt die Freigabe', true],
+    [reviewBaseMessages.denied, 'Dir fehlt die Freigabe', true],
+    [reviewBaseMessages.changed, 'Der Teamstand hat sich geändert', false],
+    ['The result or the project changed since it was shown.', 'Der Teamstand hat sich geändert', false],
+    ['The team server no longer has this result.', 'Dieses Ergebnis liegt nicht mehr auf dem Teamserver', false],
+    ['Disconnected /private/local', 'Prüfe die Korrektur erneut', false],
+  ] as const)('does not present a refused correction as a pending delivery (%s)', async (reason, explanation, team) => {
+    const onOpenTeam = vi.fn();
+    studio.adoptTeamResult!.mockRejectedValueOnce(failure(reason));
+    await show({ onOpenTeam });
+    await press('Korrektur prüfen');
+    await tick();
+    await press('Für das Team übernehmen');
+    expect(said()).toContain(explanation);
+    expect(host.textContent).not.toMatch(/Teamstand neu laden|nicht bestätigt|\/private|src\/page.ts/);
+    expect(button('Für das Team übernehmen')).toBeUndefined();
+    expect(studio.openTeamResult).toHaveBeenCalledOnce();
+    expect(studio.adoptTeamResult).toHaveBeenCalledOnce();
+    expect(studio.teamAgentSetup).not.toHaveBeenCalled();
+    expect(onOpenTeam).not.toHaveBeenCalled();
+    if (team) {
+      expect(document.activeElement).toBe(button('Team öffnen'));
+      await press('Team öffnen');
+      expect(onOpenTeam).toHaveBeenCalledOnce();
+    } else expect(button('Team öffnen')).toBeUndefined();
+  });
+
+  it('only accepts a matching correction receipt and asks again after a fresh, undecided read', async () => {
+    const readConfirmation = async () => {
+      await press('Korrektur prüfen');
+      await tick(399);
+      expect(button('Für das Team übernehmen')?.disabled).toBe(true);
+      await tick(1);
+      expect(button('Für das Team übernehmen')?.disabled).toBe(false);
+    };
+    const onDecided = vi.fn();
+    studio.adoptTeamResult!.mockRejectedValueOnce(failure(CORRECTION_UNKNOWN));
+    await show({ onDecided });
+    await readConfirmation();
+    await press('Für das Team übernehmen');
+    for (const [field, change] of [
+      ['receipt head', { correction: { ...correction, headCommit: commit('c') } }],
+      ['receipt base', { correction: { ...correction, baseCommit: commit('f') } }],
+      ['receipt revision', { correction: { ...correction, expectedRevision: 3 } }],
+      ['displayed base', { correction, from: commit('f') }],
+      ['displayed head', { correction, head: { ...look().head, commit: commit('f') } }],
+      ['absent receipt', {}],
+    ] as const) {
+      studio.openTeamResult!.mockResolvedValueOnce(look({ ...change, adopted: true, test: null }));
+      await press(button('Teamstand neu laden') ? 'Teamstand neu laden' : 'Erneut prüfen');
+      expect(said(), field).toContain('Der Teamstand hat sich geändert.');
+      expect(button('Für das Team übernehmen')).toBeUndefined();
+      expect(studio.adoptTeamResult).toHaveBeenCalledOnce();
+      expect(studio.teamAgentSetup).not.toHaveBeenCalled();
+      expect(onDecided).not.toHaveBeenCalled();
+    }
+    studio.openTeamResult!.mockResolvedValueOnce(look({ correction, test: null, token: 'fresh' }));
+    await press('Erneut prüfen');
+    expect(button('Für das Team übernehmen')).toBeUndefined();
+    await readConfirmation();
+    const confirm = button('Für das Team übernehmen')!;
+    expect(document.activeElement).toBe(confirm);
+    const repeat = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter', repeat: true });
+    await act(async () => { confirm.dispatchEvent(repeat); });
+    expect(repeat.defaultPrevented).toBe(true);
+    await act(async () => { confirm.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })); });
+    expect(studio.adoptTeamResult).toHaveBeenCalledOnce();
+    await press('Für das Team übernehmen');
+    expect(studio.adoptTeamResult).toHaveBeenLastCalledWith({ ...target, correction, confirm: true, token: 'fresh', untested: true });
+    expect(onDecided).toHaveBeenCalledOnce();
+  });
+
+  it('offers the team for a missing session before inspection, in all five languages', async () => {
+    const onOpenTeam = vi.fn();
+    studio.openTeamResult!.mockRejectedValue(failure('This team workspace is not saved on this device.'));
+    for (const [language, detail, openTeam] of [['de', 'Dein Teamzugang', 'Team öffnen'], ['en', 'Your team connection', 'Open team'],
+      ['fr', 'Votre accès', 'Ouvrir l’équipe'], ['zh-CN', '团队访问凭据', '打开团队'], ['ru', 'Нет доступа', 'Открыть команду']] as const) {
+      await act(async () => root.render(<UiLanguageContext value={language}>
+        <TeamResultAdoption target={target} name="Nino" declined={false} active offline={false} onOpenTeam={onOpenTeam} />
+      </UiLanguageContext>));
+      expect(said()).toContain(detail);
+      expect(button(openTeam)).toBeDefined();
+    }
+    expect(onOpenTeam).not.toHaveBeenCalled();
+    expect(studio.adoptTeamResult).not.toHaveBeenCalled();
+  });
+
+  it('routes a missing session during the separate copy check back to the team without switching', async () => {
+    const onOpenTeam = vi.fn();
+    studio.openTeamResult!.mockResolvedValue(look({ correction, adopted: true, test: null }));
+    studio.teamAgentSetup!.mockRejectedValueOnce(failure('Team account changed before the request was sent.'));
+    await show({ onOpenTeam });
+    expect(said()).toContain('Dein Teamzugang');
+    expect(said()).not.toContain('Teamstand 3 ist freigegeben.');
+    await press('Team öffnen');
+    expect(onOpenTeam).toHaveBeenCalledOnce();
+    await press('Teamstand neu laden');
+    await press('In einer neuen Kopie weiterarbeiten');
+    await tick(399);
+    expect(button('Kopie prüfen und wechseln')?.disabled).toBe(true);
+    await tick(1);
+    expect(document.activeElement).toBe(button('Kopie prüfen und wechseln'));
+    studio.useLocalReviewBase!.mockRejectedValueOnce(failure(reviewBaseMessages.denied));
+    await press('Kopie prüfen und wechseln');
+    expect(said()).toContain('Dir fehlt die Freigabe');
+    expect(document.activeElement).toBe(button('Team öffnen'));
+    expect(button('Kopie prüfen und wechseln')).toBeUndefined();
+    expect(studio.useLocalReviewBase).toHaveBeenCalledOnce();
+    expect(studio.adoptTeamResult).not.toHaveBeenCalled();
+  });
+
+  it('leaves focus on Cancel during both confirmation delays', async () => {
+    await show();
+    await press('Korrektur prüfen');
+    const cancel = button('Abbrechen')!;
+    cancel.focus();
+    await tick();
+    expect(document.activeElement).toBe(cancel);
+    button('Für das Team übernehmen')!.focus();
+    await press('Für das Team übernehmen');
+    await press('In einer neuen Kopie weiterarbeiten');
+    const stay = button('Abbrechen')!;
+    stay.focus();
+    await tick();
+    expect(document.activeElement).toBe(stay);
+    expect(studio.useLocalReviewBase).not.toHaveBeenCalled();
+  });
+
+  it('does not pull focus out of another field when a pending copy check is refused', async () => {
+    studio.openTeamResult!.mockResolvedValue(look({ correction, adopted: true, test: null }));
+    let deny!: (error: Error) => void;
+    studio.useLocalReviewBase = vi.fn(() => new Promise((_, reject) => { deny = reject; }));
+    await show({ onOpenTeam: vi.fn() });
+    await press('In einer neuen Kopie weiterarbeiten');
+    await tick();
+    await press('Kopie prüfen und wechseln');
+    const editor = document.createElement('input');
+    document.body.append(editor);
+    onTestFinished(() => { editor.remove(); });
+    editor.focus();
+    await act(async () => { deny(failure(reviewBaseMessages.denied)); });
+    expect(button('Team öffnen')).toBeDefined();
+    expect(document.activeElement).toBe(editor);
+  });
+
+  it('tests the received version before publication and refuses to trust a mismatched reply', async () => {
+    studio.openTeamResult = vi.fn(async () => look({ correction, branch: null }));
+    studio.adoptTeamResult = vi.fn(async () => ({ ...done, revision: 4 }));
+    await show();
+    await press('Diese Korrektur testen');
+    expect(studio.testTeamResult).toHaveBeenCalledExactlyOnceWith({ ...target, token: 'one' });
+    await tick();
+    await press('Für das Team übernehmen');
+    expect(studio.adoptTeamResult).toHaveBeenCalledExactlyOnceWith({ ...target, correction, confirm: true, token: 'one' });
+    expect(button('Teamstand neu laden')).toBeDefined();
+    expect(studio.useLocalReviewBase).not.toHaveBeenCalled();
+    expect(studio.teamAgentSetup).not.toHaveBeenCalled();
+  });
+
+  it('can recreate the private copy after restart but does not publish or select it again', async () => {
+    studio.openTeamResult = vi.fn(async () => look({ correction, adopted: true, test: null, token: 'new' }));
+    studio.teamAgentSetup = vi.fn().mockResolvedValueOnce({ ...shared, correctionReady: undefined }).mockResolvedValue(shared);
+    await show();
+    await press('Kopie erneut vorbereiten');
+    expect(studio.adoptTeamResult).toHaveBeenCalledExactlyOnceWith({ ...target, token: 'new', correction, prepareOnly: true, confirm: true });
+    expect(button('In einer neuen Kopie weiterarbeiten')).toBeDefined();
+    expect(studio.useLocalReviewBase).not.toHaveBeenCalled();
+  });
+
+  it('does not choose a different revision after a restart', async () => {
+    studio.openTeamResult = vi.fn(async () => look({ correction, adopted: true, test: null }));
+    studio.teamAgentSetup = vi.fn(async () => ({ ...shared, revision: 4 }));
+    await show();
+    expect(said()).toContain('Der Teamstand hat sich geändert.');
+    expect(button('In einer neuen Kopie weiterarbeiten')).toBeUndefined();
+    expect(studio.useLocalReviewBase).not.toHaveBeenCalled();
+  });
+
+  it('discards the open switch confirmation when the team publishes another version', async () => {
+    studio.openTeamResult = vi.fn(async () => look({ correction, adopted: true, test: null }));
+    await show();
+    await press('In einer neuen Kopie weiterarbeiten');
+    studio.teamAgentSetup!.mockResolvedValue({ ...shared, revision: 4 });
+    await act(async () => { window.dispatchEvent(new Event('branchloom:team-base-changed')); });
+    expect(said()).toContain('Der Teamstand hat sich geändert.');
+    expect(button('Kopie prüfen und wechseln')).toBeUndefined();
+    expect(studio.useLocalReviewBase).not.toHaveBeenCalled();
+    expect(studio.adoptTeamResult).not.toHaveBeenCalled();
+  });
+
+  it('offers a fresh read without preparing or publishing after a connection problem', async () => {
+    studio.openTeamResult = vi.fn(async () => look({ correction, adopted: true, test: null }));
+    studio.teamAgentSetup!.mockRejectedValueOnce(failure('Disconnected'));
+    await show();
+    expect(button('Kopie erneut vorbereiten')).toBeUndefined();
+    await press('Teamstand neu laden');
+    expect(button('In einer neuen Kopie weiterarbeiten')).toBeDefined();
+    expect(studio.adoptTeamResult).not.toHaveBeenCalled();
+    expect(studio.useLocalReviewBase).not.toHaveBeenCalled();
+  });
+
+  it('requires an explicit test click after a different command was selected for a correction', async () => {
+    studio.openTeamResult = vi.fn(async () => look({ correction, branch: null }));
+    studio.testTeamResult!.mockResolvedValueOnce(tested('failed', 'test failed'));
+    await show(); await press('Diese Korrektur testen');
+    const input = host.querySelector<HTMLInputElement>('.adoption-script input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'check');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    studio.openTeamResult!.mockResolvedValue(look({ correction, branch: null, test: { ...tested('open'), script: 'check' } }));
+    await press('Test auswählen');
+    expect(studio.testTeamResult).toHaveBeenCalledTimes(1);
+    expect(studio.adoptTeamResult).not.toHaveBeenCalled();
+    await press('Diese Korrektur testen');
+    expect(studio.testTeamResult).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['missing', 'different'] as const)('distinguishes a %s local folder from a new team revision', async state => {
+    studio.openTeamResult = vi.fn(async () => look({ correction, adopted: true, test: null }));
+    studio.teamAgentSetup!.mockResolvedValueOnce({ ...shared, checkoutPath: state === 'missing' ? null : '/elsewhere',
+      localCommit: state === 'missing' ? null : commit('d'), correctionReady: undefined });
+    const onOpenTeam = vi.fn();
+    await show({ onOpenTeam });
+    expect(said()).toContain(state === 'missing' ? 'Hier fehlt der Projektordner.' : 'Dein Ordner hat einen anderen Stand.');
+    expect(said()).not.toContain('Teamstand hat sich geändert');
+    expect(button('Kopie erneut vorbereiten')).toBeUndefined();
+    await press('Team öffnen');
+    expect(onOpenTeam).toHaveBeenCalledOnce();
+    await press('Teamstand neu laden');
+    expect(button('In einer neuen Kopie weiterarbeiten')).toBeDefined();
+    expect(studio.useLocalReviewBase).not.toHaveBeenCalled();
+    expect(studio.adoptTeamResult).not.toHaveBeenCalled();
+  });
+
+  it('does not reoffer a declined correction while waiting for the server', async () => {
+    let finish!: (value: unknown) => void;
+    studio.teamResults = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+    await show({ declined: true });
+    expect(button('Doch übernehmen')).toBeUndefined();
+    await act(async () => { finish([{ manifest: { transferId: target.transferId }, decision: 'declined', correction: true }]); });
+    expect(button('Doch übernehmen')).toBeUndefined();
+    expect(studio.openTeamResult).not.toHaveBeenCalled();
+  });
+
+  it('requires a new submission for a declined correction', async () => {
+    handedOver({ correction: true });
+    await show({ declined: true });
+    expect(button('Doch übernehmen')).toBeUndefined();
+    expect(studio.adoptTeamResult).not.toHaveBeenCalled();
+  });
+});
 
 it('fetches nothing before somebody looks, then brings the result into the project with two clicks', async () => {
   await show({ active: false });
@@ -151,7 +479,10 @@ it('names no time while nobody knows one', async () => {
   expect(said()).toBe('Nicht übernommen. Nino sieht das an der Karte.'); expect(button('Doch übernehmen')).toBeDefined();
   await act(async () => root.unmount()); root = createRoot(host);
   studio.teamResults = vi.fn(async () => { throw failure('offline'); }); await show({ declined: true });
-  expect(said()).toBe('Nicht übernommen. Nino sieht das an der Karte.'); expect(button('Doch übernehmen')).toBeDefined();
+  expect(said()).toBe('Nicht übernommen. Nino sieht das an der Karte.'); expect(button('Doch übernehmen')).toBeUndefined();
+  handedOver({ daysLeft: 1 });
+  await press('Teamstand neu laden');
+  expect(button('Doch übernehmen')).toBeDefined();
 });
 
 it('asks before everybody starts from the new state, because a member without it could not start an agent any more', async () => {
@@ -248,6 +579,24 @@ it('takes the name of another script while the project seems to have no test', a
   expect(studio.setTeamResultTestScript).toHaveBeenCalledExactlyOnceWith({ target, script: 'check' }); expect(studio.adoptTeamResult).not.toHaveBeenCalled();
 });
 
+it.each(['fallback', 'edited', 'new commit'] as const)('never starts a different command after the test choice changes (%s)', async change => {
+  studio.testTeamResult!.mockResolvedValueOnce(tested('failed', 'test failed'));
+  await show(); await press('Übernehmen');
+  const input = host.querySelector<HTMLInputElement>('.adoption-script input')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'check');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const result = look({ test: { ...tested('open'), script: change === 'fallback' ? 'test' : 'check',
+    changed: change === 'edited' ? 'a different command' : null } });
+  if (change === 'new commit') result.head = { ...result.head, commit: commit('e') };
+  studio.openTeamResult!.mockResolvedValue(result);
+  await act(async () => host.querySelector<HTMLFormElement>('.adoption-script')!.requestSubmit());
+  expect(studio.setTeamResultTestScript).toHaveBeenCalledExactlyOnceWith({ target, script: 'check' });
+  expect(studio.testTeamResult).toHaveBeenCalledTimes(1);
+  expect(studio.adoptTeamResult).not.toHaveBeenCalled();
+});
+
 it('holds the result back while its test fails, and takes another script', async () => {
   studio.testTeamResult!.mockResolvedValueOnce(tested('failed', 'page is broken'));
   await show(); await press('Übernehmen');
@@ -328,6 +677,7 @@ it('looks again when something changed in between', async () => {
 });
 
 it('declines with one click and can still adopt later', async () => {
+  handedOver({});
   await show(); await press('Nicht übernehmen');
   expect(studio.declineTeamResult).toHaveBeenCalledExactlyOnceWith(target);
   expect(said()).toBe('Nicht übernommen. Nino sieht das an der Karte.');

@@ -1,8 +1,38 @@
+import { teamAccessDenied } from '../../shared/team-access';
+import { reviewBaseMessages } from '../../shared/team-review-base';
 import type { LanguagePreference } from '../language';
 import { phraseBook } from '../phrase-book';
 
 /** The way of a result into the project folder of the owner. {0} is the name of the colleague unless it says otherwise. */
 export const teamResultText = phraseBook({
+  'Team öffnen': ['Open team', 'Ouvrir l’équipe', '打开团队', 'Открыть команду'],
+  'Dein Teamzugang fehlt oder hat sich geändert. Prüfe dein Konto unter „Team“.': ['Your team connection is missing or has changed. Check your account under Team.', 'Votre accès à l’équipe manque ou a changé. Vérifiez votre compte dans Équipe.', '团队访问凭据缺失或已更改。请在“团队”中检查你的账号。', 'Нет доступа к команде или он изменился. Проверьте аккаунт в разделе «Команда».'],
+  'Dir fehlt die Freigabe für diese Korrektur. Prüfe deine Rechte unter „Team“.': ['You do not have permission for this correction. Check your access under Team.', 'Vous n’avez pas les droits nécessaires pour cette correction. Vérifiez vos accès dans Équipe.', '你没有操作此修正的权限。请在“团队”中检查访问权限。', 'У вас нет прав на это исправление. Проверьте права в разделе «Команда».'],
+  'Dieses Ergebnis liegt nicht mehr auf dem Teamserver. Öffne das aktuelle Ergebnis.': ['The team server no longer has this result. Open the latest result.', 'Ce résultat n’est plus disponible sur le serveur de l’équipe. Ouvrez le dernier résultat.', '团队服务器上已无此结果。请打开最新结果。', 'На сервере команды больше нет этого результата. Откройте свежий результат.'],
+  'Prüfe die Korrektur erneut, bevor du sie freigibst.': ['Review the correction again before publishing it.', 'Vérifiez à nouveau la correction avant de la publier.', '请重新检查修正后再发布。', 'Повторно проверьте исправление перед публикацией.'],
+  'Die Freigabe ist noch nicht bestätigt.': ['Publication has not been confirmed yet.', 'La publication n’est pas encore confirmée.', '发布尚未确认。', 'Публикация пока не подтверждена.'],
+  'Lade den Teamstand neu, um diese Kopie zu prüfen.': ['Reload the team version to check this copy.', 'Rechargez la version de l’équipe pour vérifier cette copie.', '请重新加载团队版本以检查此副本。', 'Обновите версию команды, чтобы проверить эту копию.'],
+  'Hier fehlt der Projektordner. Wähle unter „Team“ die Kopie mit der Korrektur.': ['The project folder is missing here. Choose the copy with the correction under Team.', 'Le dossier du projet est introuvable. Dans Équipe, choisissez la copie contenant la correction.', '此处缺少项目文件夹。请在“团队”中选择包含修正的副本。', 'Папка проекта не найдена. Выберите копию с исправлением в разделе «Команда».'],
+  'Dein Ordner hat einen anderen Stand. Wähle unter „Team“ die passende Kopie. Deine Dateien bleiben erhalten.': ['Your folder has a different version. Choose the matching copy under Team. Your files will stay intact.', 'Votre dossier contient une autre version. Choisissez la bonne copie dans Équipe. Vos fichiers seront préservés.', '你的文件夹中是其他版本。请在“团队”中选择相符的副本。你的文件将保留。', 'В вашей папке другая версия. Выберите нужную копию в разделе «Команда». Ваши файлы сохранятся.'],
+  'Korrektur für dein Team prüfen': ['Review the correction for your team', 'Vérifier la correction pour l’équipe', '为团队检查修正', 'Проверить исправление для команды'],
+  'Test auswählen': ['Choose test', 'Choisir ce test', '选择测试', 'Выбрать тест'],
+  'Korrektur prüfen': ['Review correction', 'Vérifier la correction', '检查修正', 'Проверить исправление'],
+  'Diese Korrektur testen': ['Test this correction', 'Tester cette correction', '测试此修正', 'Проверить исправление тестом'],
+  'Korrektur als Teamstand {0} freigeben?': ['Publish this correction as team version {0}?', 'Publier cette correction comme version {0} de l’équipe ?', '将此修正发布为团队版本 {0}？', 'Опубликовать исправление как версию команды {0}?'],
+  'Für das Team übernehmen': ['Adopt for the team', 'Intégrer pour l’équipe', '为团队采用', 'Принять для команды'],
+  'Der bisherige Ordner bleibt unverändert. Jeder wählt die neue Kopie auf dem eigenen Gerät.': ['The current folder stays as it is. Everyone chooses the new copy on their own device.', 'Le dossier actuel reste intact. Chacun choisit la nouvelle copie sur son appareil.', '当前文件夹保持不变。每位成员在自己的设备上选择新副本。', 'Текущая папка останется без изменений. Каждый выбирает новую копию на своём устройстве.'],
+  'Deine offenen Änderungen bleiben im bisherigen Ordner.': ['Your unsaved changes stay in the current folder.', 'Vos modifications restent dans le dossier actuel.', '你的本地更改会保留在原文件夹中。', 'Ваши изменения останутся в прежней папке.'],
+  'Teamstand {0} ist freigegeben.': ['Team version {0} is ready.', 'La version {0} est disponible pour l’équipe.', '团队版本 {0} 已发布。', 'Версия команды {0} готова.'],
+  'Diese Kopie ist auf deinem Gerät aktiv.': ['This copy is active on your device.', 'Cette copie est active sur votre appareil.', '此副本已在你的设备上启用。', 'Эта копия активна на вашем устройстве.'],
+  'In einer neuen Kopie weiterarbeiten': ['Continue in a new copy', 'Continuer dans une nouvelle copie', '在新副本中继续', 'Продолжить в новой копии'],
+  '„{0}“ bleibt mit allen eigenen Änderungen erhalten. Es startet kein Agent.': ['“{0}” keeps all your changes. No agent will start.', '« {0} » conserve toutes vos modifications. Aucun agent ne démarrera.', '“{0}”将保留你的所有更改。不会启动智能体。', 'Папка «{0}» сохранит все ваши изменения. Агент не запустится.'],
+  'Kopie erneut vorbereiten': ['Prepare a new copy', 'Préparer une autre copie', '重新准备副本', 'Подготовить копию заново'],
+  'Branchloom prüft die Kopie auf diesem Gerät …': ['Branchloom is checking the copy on this device…', 'Branchloom vérifie la copie sur cet appareil…', 'Branchloom 正在检查此设备上的副本…', 'Branchloom проверяет копию на этом устройстве…'],
+  'Der Teamstand hat sich geändert. Öffne das aktuelle Ergebnis.': ['The team version has changed. Open the latest result.', 'La version de l’équipe a changé. Ouvrez le dernier résultat.', '团队版本已更改。请打开最新结果。', 'Версия команды изменилась. Откройте свежий результат.'],
+  'Kopie prüfen und wechseln': ['Check and switch copies', 'Vérifier et changer de copie', '检查并切换副本', 'Проверить и сменить копию'],
+  'Es fehlt die Freigabe für diese Kopie. Lade den Teamstand neu.': ['This copy has no current approval. Reload the team version.', 'Cette copie ne dispose pas d’une autorisation valide. Rechargez la version de l’équipe.', '此副本没有有效授权。请重新加载团队版本。', 'У копии нет действующего разрешения. Обновите версию команды.'],
+  'Lade den Teamstand neu, um die Übernahme zu prüfen.': ['Reload the team version to check the adoption.', 'Rechargez la version de l’équipe pour vérifier l’intégration.', '重新加载团队版本以检查采用结果。', 'Обновите версию команды, чтобы проверить результат.'],
+  'Teamstand neu laden': ['Reload team version', 'Recharger la version de l’équipe', '重新加载团队版本', 'Обновить версию команды'],
   'Ansehen': ['View', 'Voir', '查看', 'Открыть'],
   'Ergebnis von {0}': ['Result from {0}', 'Résultat de {0}', '{0} 的结果', 'Результат: {0}'],
   '{0} ist fertig. Sieh dir das Ergebnis an und übernimm es.': ['{0} is done. Look at the result and adopt it.', '{0} a terminé. Regardez le résultat et intégrez-le.', '{0} 已完成。请查看结果并集成。', '{0}: работа готова. Посмотрите результат и перенесите его.'],
@@ -54,6 +84,20 @@ export const teamResultText = phraseBook({
   'Ein Mitglied': ['A member', 'Un membre', '一位成员', 'Участник'],
 });
 export const useTeamResultText = teamResultText.useText;
+
+/** Recognized refusals, shared by inspection and the later choice of a local copy. */
+export function correctionObstacle(reason: string) {
+  if (reason === reviewBaseMessages.denied || reason === 'Only the owner of the project decides about results.' ||
+      /^(Team action is not permitted|Team result sharing was revoked|Coordinator request failed \(HTTP 403\))/.test(reason))
+    return { team: true, text: 'Dir fehlt die Freigabe für diese Korrektur. Prüfe deine Rechte unter „Team“.' } as const;
+  if (teamAccessDenied(reason))
+    return { team: true, text: 'Dein Teamzugang fehlt oder hat sich geändert. Prüfe dein Konto unter „Team“.' } as const;
+  if ([reviewBaseMessages.changed, 'The result or the project changed since it was shown.',
+    'Team agent base changed. Reload before saving.', 'Team coordination changed. Reload before retrying.'].includes(reason))
+    return { team: false, text: 'Der Teamstand hat sich geändert. Öffne das aktuelle Ergebnis.' } as const;
+  if (reason === 'The team server no longer has this result.')
+    return { team: false, text: 'Dieses Ergebnis liegt nicht mehr auf dem Teamserver. Öffne das aktuelle Ergebnis.' } as const;
+}
 
 /** What the card says about the last result of a colleague, for whoever reads it. */
 export function resultReport(language: LanguagePreference, decision: string | null, name: string | undefined, owner: { mine: boolean; name?: string }): string {

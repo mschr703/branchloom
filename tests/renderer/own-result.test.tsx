@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { OwnResultNotice, TeamMemberResultPreview, type HandoverRights } from '../../src/renderer/components/TeamMemberResultPreview';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
+import { rememberSentResult, sentResult } from '../../src/renderer/sent-results';
 
 const id = (end: number) => `00000000-0000-4000-8000-${String(end).padStart(12, '0')}`;
 const target = { workspaceId: id(1), projectId: id(2), cardId: id(3), runId: id(4) }, base = 'a'.repeat(40), head = 'b'.repeat(40), seen = 'c'.repeat(40);
@@ -12,20 +13,28 @@ const diff = { scope: 'base', ignoreWhitespace: false, runId: target.runId, card
   files: [{ path: 'src/page.ts', lines: [{ kind: 'added', text: 'export const page = true;', oldLine: null, newLine: 1 }], status: 'added', added: 1, removed: 0, binary: false, hidden: 0 }] };
 const manifest = { protocolVersion: 1, transferId: id(9), ...target, memberId: id(5), deviceId: id(6), baseCommit: base, headCommit: head, bundleBytes: 10, bundleSha256: 'd'.repeat(64), changedPaths: ['src/page.ts'], createdAt: '2026-12-24T10:00:00Z' };
 const receipt = { manifest, state: 'quarantined', receivedAt: '2026-12-24T10:01:00Z' };
-const mine: HandoverRights = { owner: 'Mara', mayShare: true, noPickup: false, offline: false };
+const deliveredResult = { transferId: manifest.transferId, runId: manifest.runId, memberId: manifest.memberId, receivedAt: receipt.receivedAt };
+const mine: HandoverRights = { owner: 'Mara', mayShare: true, noPickup: false, offline: false, memberCorrections: true };
+const priorAt = '2026-12-24T10:00:30Z';
+const withdrawn = { ...mine, missingReceipt: priorAt };
+const verifyRenewal = vi.fn(async (_at: string) => true);
 
 let host: HTMLElement, root: Root, studio: Record<string, ReturnType<typeof vi.fn>>;
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear();
+  verifyRenewal.mockReset();
   studio = { previewTeamMemberResult: vi.fn(async () => preview), previewOwnResultDiff: vi.fn(async () => diff), expandOwnResultDiff: vi.fn(), pendingTeamMemberResultShare: vi.fn(async () => null),
-    prepareTeamMemberResultShare: vi.fn(async () => manifest), sendTeamMemberResultShare: vi.fn(async () => receipt), cancelTeamMemberResultShare: vi.fn(async () => undefined), openTeamMemberWorktree: vi.fn(async () => 'folder') };
+    prepareTeamMemberResultShare: vi.fn(async () => manifest), sendTeamMemberResultShare: vi.fn(async () => receipt),
+    checkTeamMemberResultShareReceipt: vi.fn(async () => receipt), cancelTeamMemberResultShare: vi.fn(async () => undefined), openTeamMemberWorktree: vi.fn(async () => 'folder') };
   Object.defineProperty(window, 'studio', { configurable: true, value: studio });
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
 
-const show = (rights = mine, active = true, key = 'one') => act(async () => root.render(<UiLanguageContext value="de"><TeamMemberResultPreview key={key} {...target} rights={rights} active={active} /></UiLanguageContext>));
+const show = (rights = mine, active = true, key = 'one', decision?: 'adopted' | 'declined' | null, onOpenMembers?: () => void) =>
+  act(async () => root.render(<UiLanguageContext value="de"><TeamMemberResultPreview key={key} {...target} rights={rights} active={active}
+    received={decision === undefined ? undefined : { ...deliveredResult, decision }} onOpenMembers={onOpenMembers} verifyRenewal={verifyRenewal} /></UiLanguageContext>));
 const button = (text: string) => [...host.querySelectorAll('button')].find(item => item.textContent === text);
 const press = (text: string) => act(async () => button(text)!.click());
 const said = () => host.querySelector('.adoption-bar [role="status"]')?.textContent;
@@ -35,25 +44,158 @@ it('reads nothing before somebody looks, then shows the changes and sends them w
   for (const call of Object.values(studio)) expect(call).not.toHaveBeenCalled();
   await show();
   expect(host.textContent).toContain('src/page.ts');
-  expect(said()).toBe('Passt alles? Dann geht das Ergebnis jetzt an Mara.');
+  expect(said()).toBe('Prüfe, welche Dateien du an Mara sendest.');
   expect(host.textContent).not.toMatch(/Worktree|Basis|Commit|Paket|Host/);
   await press('An Mara senden');
   expect(studio.prepareTeamMemberResultShare).toHaveBeenCalledExactlyOnceWith({ ...target, confirmedHeadCommit: head });
   expect(studio.sendTeamMemberResultShare).toHaveBeenCalledExactlyOnceWith({ ...target, transferId: manifest.transferId });
-  expect(said()).toBe('Ergebnis an Mara gesendetMara kann es jetzt ansehen und übernehmen.');
+  expect(said()).toContain('Ergebnis an Mara gesendet');
+  expect(said()).toContain('Mara prüft die Fassung.');
+  expect(said()).toContain('Freigaben');
+  expect(said()).toContain('Nach der Teamfreigabe');
+  expect(said()).not.toContain('hat dein Ergebnis übernommen');
   // Opened again it is still known, and there is no second package.
   await show(mine, true, 'again');
   expect(said()).toContain('Ergebnis an Mara gesendet');
   expect(button('An Mara senden')).toBeUndefined();
+  expect(studio.sendTeamMemberResultShare).toHaveBeenCalledTimes(1);
 });
 
-it('confirms exactly the unsaved work that was on screen', async () => {
+it.each([null, { ...receipt, manifest: undefined }, { ...receipt, state: 'unknown' }])(
+  'keeps the existing handover pending when a delivery reply is incomplete (%#)', async reply => {
+    studio.sendTeamMemberResultShare!.mockResolvedValueOnce(reply);
+    await show();
+    await press('An Mara senden');
+    expect(said()).toContain('Das Senden wurde unterbrochen.');
+    expect(host.textContent).toContain('Der Eingang ist noch nicht bestätigt.');
+    expect(button('An Mara senden')).toBeUndefined();
+    expect(button('Abbrechen')).toBeTruthy();
+    expect(sentResult(target.runId)).toBeUndefined();
+    await press('Nochmal versuchen');
+    expect(studio.prepareTeamMemberResultShare).toHaveBeenCalledOnce();
+    expect(studio.sendTeamMemberResultShare).toHaveBeenLastCalledWith({ ...target, transferId: manifest.transferId });
+    expect(sentResult(target.runId)).toBe(receipt.receivedAt);
+  });
+
+it('retains the old receipt through restart and prepares a fresh handover only after review and a second deliberate click', async () => {
+  rememberSentResult(target.runId, priorAt);
+  await show(withdrawn);
+  expect(said()).toContain('Die frühere Sendung ist nicht mehr verfügbar.');
+  expect(button('An Mara senden')).toBeUndefined();
+  await press('Erneut prüfen');
+  expect(studio.previewOwnResultDiff).toHaveBeenCalledTimes(2);
+  expect(button('Erneut an Mara senden')).toBeTruthy();
+  await show(withdrawn, true, 'restart');
+  expect(button('Erneut an Mara senden')).toBeUndefined();
+  expect(sentResult(target.runId)).toBe(priorAt);
+  expect(verifyRenewal).not.toHaveBeenCalled();
+  expect(studio.prepareTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+  await press('Erneut prüfen');
+  await press('Erneut an Mara senden');
+  expect(verifyRenewal).toHaveBeenCalledExactlyOnceWith(priorAt);
+  expect(studio.prepareTeamMemberResultShare).toHaveBeenCalledExactlyOnceWith({ ...target, confirmedHeadCommit: head });
+  expect(studio.sendTeamMemberResultShare).toHaveBeenCalledExactlyOnceWith({ ...target, transferId: manifest.transferId });
+  expect(sentResult(target.runId)).toBe(receipt.receivedAt);
+  expect(said()).toContain('Ergebnis an Mara gesendet');
+  await show(withdrawn, true, 'older-board');
+  expect(button('Erneut prüfen')).toBeUndefined();
+});
+
+it('checks for another delivery and any change to the sender’s rights before preparing a replacement', async () => {
+  rememberSentResult(target.runId, priorAt);
+  for (const [i, change] of [{ memberCorrections: false }, { mayShare: false }, { offline: true }, { canUseCopy: false },
+    { owner: null }, { noPickup: true }, { correctionBlocker: 'group' as const }].entries()) {
+    await show({ ...withdrawn, ...change }, true, String(i));
+    expect(button('Erneut prüfen')).toBeUndefined();
+  }
+  await show(withdrawn);
+  await press('Erneut prüfen');
+  verifyRenewal.mockResolvedValueOnce(false);
+  await press('Erneut an Mara senden');
+  expect(button('Erneut an Mara senden')).toBeUndefined();
+  await show(withdrawn, true, 'one', null);
+  expect(said()).toContain('Ergebnis an Mara gesendet');
+  expect(button('Erneut prüfen')).toBeUndefined();
+  expect(studio.prepareTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+});
+
+it('refuses to reuse a pending transfer found during a fresh handover', async () => {
+  rememberSentResult(target.runId, priorAt);
+  await show(withdrawn);
+  await press('Erneut prüfen');
+  const pending = { ...manifest, transferId: id(77) };
+  studio.pendingTeamMemberResultShare!.mockResolvedValueOnce(pending);
+  await press('Erneut an Mara senden');
+  expect(button('Nochmal versuchen')).toBeUndefined();
+  expect(studio.prepareTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(studio.cancelTeamMemberResultShare).not.toHaveBeenCalled();
+  await press('Verwerfen und neu prüfen');
+  expect(studio.cancelTeamMemberResultShare).toHaveBeenCalledExactlyOnceWith({ ...target, transferId: pending.transferId });
+  expect(button('Erneut an Mara senden')).toBeTruthy();
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+});
+
+it('distinguishes saving the inspected files from sending them and waits for the receipt', async () => {
+  let saved!: (value: typeof manifest) => void, delivered!: (value: typeof receipt) => void;
+  studio.prepareTeamMemberResultShare!.mockReturnValueOnce(new Promise(resolve => { saved = resolve; }));
+  studio.sendTeamMemberResultShare!.mockReturnValueOnce(new Promise(resolve => { delivered = resolve; }));
   studio.previewTeamMemberResult!.mockResolvedValue({ ...preview, headCommit: base, commitCount: 0, open: { paths: ['a.ts', 'b.ts'], more: false, seen } });
   studio.previewOwnResultDiff!.mockResolvedValue({ ...diff, headCommit: base, open: seen });
   await show();
   expect(said()).toContain('2 Dateien sind noch nicht in Git gesichert. Das macht Branchloom vor dem Senden.');
-  await press('An Mara senden');
+  const label = 'Sichern und an Mara senden';
+  await press(label);
   expect(studio.prepareTeamMemberResultShare).toHaveBeenCalledExactlyOnceWith({ ...target, confirmedHeadCommit: base, confirmedOpen: seen });
+  expect(said()).toBe('Dateien werden auf diesem Gerät gesichert …');
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(button(label)?.disabled).toBe(true);
+  await act(async () => saved(manifest));
+  expect(said()).toBe('Ergebnis wird gesendet …');
+  expect(studio.sendTeamMemberResultShare).toHaveBeenCalledExactlyOnceWith({ ...target, transferId: manifest.transferId });
+  expect(button(label)?.disabled).toBe(true);
+  await act(async () => delivered(receipt));
+  expect(said()).toContain('Ergebnis an Mara gesendet');
+});
+
+it('follows the owner’s decision without equating adoption with release or opening a new copy', async () => {
+  const members = vi.fn();
+  await show(mine, true, 'decision', null, members);
+  expect(said()).toContain('Mara prüft die Fassung.');
+  expect(button('Zu den Mitgliedern')).toBeUndefined();
+  await show(mine, true, 'decision', 'adopted', members);
+  expect(said()).toContain('Mara hat dein Ergebnis übernommen.');
+  expect(said()).toContain('Nach der Teamfreigabe');
+  expect(said()).toContain('Team → Mitglieder');
+  expect(said()).toContain('ob „Getrennte Kopie wählen …“ auf diesem Gerät verfügbar ist.');
+  expect(said()).not.toContain('Mara prüft');
+  expect(members).not.toHaveBeenCalled();
+  await press('Zu den Mitgliedern');
+  expect(members).toHaveBeenCalledOnce();
+  await show({ ...mine, canUseCopy: false }, true, 'decision', 'adopted', members);
+  expect(said()).toContain('Bitte Mara um die Startfreigabe');
+  expect(said()).not.toContain('Getrennte Kopie');
+  expect(button('Zu den Mitgliedern')).toBeUndefined();
+  await show(mine, true, 'decision', 'declined', members);
+  expect(button('Zu den Mitgliedern')).toBeUndefined();
+  expect(said()).toContain('Mara hat dein Ergebnis nicht übernommen.');
+  expect(said()).not.toMatch(/Teamfreigabe|Getrennte Kopie/);
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(studio.openTeamMemberWorktree).not.toHaveBeenCalled();
+});
+
+it('keeps the existing handover for owners and projects without individual corrections', async () => {
+  await show({ ...mine, memberCorrections: false });
+  expect(said()).toBe('Passt alles? Dann geht das Ergebnis jetzt an Mara.');
+  await show({ ...mine, memberCorrections: false }, true, 'regular', null);
+  expect(said()).toContain('Mara kann es jetzt ansehen und übernehmen.');
+  await show({ ...mine, owner: null }, true, 'own');
+  expect(button('Zum Übernehmen bereitlegen')).toBeTruthy();
+  await show({ ...mine, owner: null }, true, 'own', null);
+  expect(said()).toContain('Du findest es im Team unter „Entscheidungen“.');
+  expect(said()).not.toContain('Teamfreigabe');
 });
 
 it('asks for another look when the folder changed after it was read', async () => {
@@ -67,15 +209,35 @@ it('asks for another look when the folder changed after it was read', async () =
   expect(button('An Mara senden')).toBeTruthy();
 });
 
+it('holds a prepared version back if the member loses permission during saving', async () => {
+  let saved!: (value: typeof manifest) => void;
+  studio.prepareTeamMemberResultShare!.mockReturnValueOnce(new Promise(resolve => { saved = resolve; }));
+  await show();
+  await press('An Mara senden');
+  expect(said()).toBe('Dateien werden für den Versand vorbereitet …');
+  await show({ ...mine, mayShare: false });
+  await act(async () => saved(manifest));
+  expect(said()).toContain('Du darfst hier noch keine Ergebnisse senden.');
+  expect(button('Nochmal versuchen')).toBeUndefined();
+  await show();
+  expect(said()).toContain('Das Senden wurde unterbrochen.');
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+  await press('Nochmal versuchen');
+  expect(studio.prepareTeamMemberResultShare).toHaveBeenCalledTimes(1);
+  expect(studio.sendTeamMemberResultShare).toHaveBeenCalledExactlyOnceWith({ ...target, transferId: manifest.transferId });
+});
+
 it('sends the same package after an interruption, also after a restart, or gives it up', async () => {
   studio.sendTeamMemberResultShare!.mockRejectedValueOnce(new Error('Could not reach the coordinator.'));
   await show();
   await press('An Mara senden');
   expect(said()).toContain('Das Senden wurde unterbrochen.');
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  expect(host.textContent).not.toContain('Could not reach the coordinator');
   studio.pendingTeamMemberResultShare!.mockResolvedValue(manifest);
   await show(mine, true, 'restart');
   expect(said()).toContain('Das Senden wurde unterbrochen.');
+  expect(studio.sendTeamMemberResultShare).toHaveBeenCalledTimes(1);
   await press('Nochmal versuchen');
   expect(studio.prepareTeamMemberResultShare).toHaveBeenCalledTimes(1);
   expect(studio.sendTeamMemberResultShare).toHaveBeenLastCalledWith({ ...target, transferId: manifest.transferId });
@@ -89,9 +251,148 @@ it('sends the same package after an interruption, also after a restart, or gives
   expect(button('An Mara senden')).toBeTruthy();
 });
 
+it('reconciles a lost reply when the same delivery appears on the board, without uploading twice', async () => {
+  studio.sendTeamMemberResultShare!.mockRejectedValueOnce(Error('Connection was interrupted'));
+  await show();
+  await press('An Mara senden');
+  expect(studio.checkTeamMemberResultShareReceipt).not.toHaveBeenCalled();
+  await show(mine, true, 'one', null);
+  expect(studio.checkTeamMemberResultShareReceipt).toHaveBeenCalledExactlyOnceWith({ ...target, transferId: manifest.transferId });
+  expect(sentResult(target.runId)).toBe(receipt.receivedAt);
+  expect(said()).toContain('Ergebnis an Mara gesendet');
+  await show(mine, true, 'one', 'adopted');
+  expect(said()).toContain('Mara hat dein Ergebnis übernommen.');
+  expect(studio.checkTeamMemberResultShareReceipt).toHaveBeenCalledOnce();
+  expect(studio.sendTeamMemberResultShare).toHaveBeenCalledOnce();
+  expect(studio.prepareTeamMemberResultShare).toHaveBeenCalledOnce();
+  expect(studio.cancelTeamMemberResultShare).not.toHaveBeenCalled();
+});
+
+it('checks only the receipt on restart, even if the working folder is gone', async () => {
+  studio.pendingTeamMemberResultShare!.mockResolvedValue(manifest);
+  studio.previewTeamMemberResult!.mockRejectedValue(Error('This member result is unavailable on this device.'));
+  studio.checkTeamMemberResultShareReceipt!.mockResolvedValueOnce(null);
+  await show(mine, true, 'restart', null);
+  expect(said()).not.toContain('gesendet');
+  expect(host.textContent).toContain('Der Eingang ist noch nicht bestätigt.');
+  expect(button('Nochmal versuchen')).toBeUndefined();
+  expect(studio.previewOwnResultDiff).not.toHaveBeenCalled();
+  expect(sentResult(target.runId)).toBeUndefined();
+  await press('Erneut prüfen');
+  expect(studio.checkTeamMemberResultShareReceipt).toHaveBeenCalledTimes(2);
+  expect(sentResult(target.runId)).toBe(receipt.receivedAt);
+  expect(said()).toContain('Ergebnis an Mara gesendet');
+  expect(studio.cancelTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(studio.prepareTeamMemberResultShare).not.toHaveBeenCalled();
+});
+
+it.each([{ mayShare: false }, { canUseCopy: false }])('offers local cancellation after a lost grant, including without a preview %j', async change => {
+  studio.pendingTeamMemberResultShare!.mockResolvedValueOnce(manifest);
+  studio.previewTeamMemberResult!.mockRejectedValue(Error('Missing /private/folder'));
+  await show({ ...mine, ...change }, true, 'revoked', null);
+  expect(host.textContent).not.toContain('/private/folder');
+  expect(said()).toContain('Du darfst hier noch keine Ergebnisse senden.');
+  expect(studio.cancelTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(button('Nochmal versuchen')).toBeUndefined();
+  expect(button('Erneut prüfen')).toBeUndefined();
+  await press('Abbrechen');
+  expect(studio.cancelTeamMemberResultShare).toHaveBeenCalledExactlyOnceWith({ ...target, transferId: manifest.transferId });
+  expect(studio.checkTeamMemberResultShareReceipt).not.toHaveBeenCalled();
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(studio.prepareTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(sentResult(target.runId)).toBeUndefined();
+});
+
+it('neither confirms a different transfer nor resolves a reply that belongs to a different device', async () => {
+  for (const field of ['workspaceId', 'projectId', 'cardId', 'runId', 'transferId', 'memberId']) {
+    studio.pendingTeamMemberResultShare!.mockResolvedValueOnce({ ...manifest, [field]: id(70) });
+    await show(mine, true, field, null);
+    expect(studio.checkTeamMemberResultShareReceipt).not.toHaveBeenCalled();
+    expect(button('Nochmal versuchen')).toBeUndefined();
+    expect(sentResult(target.runId)).toBeUndefined();
+  }
+  studio.pendingTeamMemberResultShare!.mockResolvedValueOnce(manifest);
+  studio.checkTeamMemberResultShareReceipt!.mockResolvedValueOnce({ ...receipt, manifest: { ...manifest, deviceId: id(77) } });
+  await show(mine, true, 'different-device', null);
+  expect(studio.checkTeamMemberResultShareReceipt).toHaveBeenCalledOnce();
+  expect(said()).not.toContain('gesendet');
+  expect(sentResult(target.runId)).toBeUndefined();
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(studio.cancelTeamMemberResultShare).not.toHaveBeenCalled();
+});
+
+it('ignores a stale receipt if access changes while the lookup is in flight', async () => {
+  let resolve!: (value: typeof receipt) => void;
+  studio.pendingTeamMemberResultShare!.mockResolvedValueOnce(manifest);
+  studio.checkTeamMemberResultShareReceipt!.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  await show(mine, true, 'same', null);
+  expect(button('Nochmal versuchen')).toBeUndefined();
+  expect(button('Abbrechen')).toBeUndefined();
+  await show({ ...mine, mayShare: false }, true, 'same', null);
+  await act(async () => resolve(receipt));
+  expect(button('Abbrechen')).toBeTruthy();
+  expect(sentResult(target.runId)).toBeUndefined();
+  expect(studio.checkTeamMemberResultShareReceipt).toHaveBeenCalledOnce();
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(studio.cancelTeamMemberResultShare).not.toHaveBeenCalled();
+});
+
+it('drops an outstanding lookup and its preview when the project changes in place', async () => {
+  let resolve!: (value: typeof receipt) => void;
+  const onSent = vi.fn();
+  studio.pendingTeamMemberResultShare!.mockResolvedValueOnce(manifest);
+  studio.checkTeamMemberResultShareReceipt!.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  const view = (projectId: string) => act(async () => root.render(<UiLanguageContext value="de">
+    <TeamMemberResultPreview {...target} projectId={projectId} rights={mine} active onSent={onSent}
+      received={projectId === target.projectId ? { ...deliveredResult, decision: null } : undefined} />
+  </UiLanguageContext>));
+  await view(target.projectId);
+  expect(host.textContent).toContain('src/page.ts');
+  studio.previewTeamMemberResult!.mockRejectedValueOnce(Error('No file'));
+  await view(id(99));
+  await act(async () => resolve(receipt));
+  expect(host.textContent).not.toContain('src/page.ts');
+  expect(onSent).not.toHaveBeenCalled();
+  expect(sentResult(target.runId)).toBeUndefined();
+  expect(studio.checkTeamMemberResultShareReceipt).toHaveBeenCalledOnce();
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+});
+
+it('does not prepare a second transfer when only the preview is available', async () => {
+  studio.pendingTeamMemberResultShare!.mockRejectedValueOnce(Error('Outbox unavailable'));
+  await show();
+  expect(host.textContent).toContain('src/page.ts');
+  expect(button('An Mara senden')).toBeUndefined();
+  expect(studio.checkTeamMemberResultShareReceipt).not.toHaveBeenCalled();
+  expect(studio.prepareTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+});
+
+it('asks before discarding an outdated transfer and never sends the new files automatically', async () => {
+  studio.sendTeamMemberResultShare!.mockRejectedValueOnce(new Error('The local result changed after packaging. Cancel and inspect it again.'));
+  await show();
+  await press('An Mara senden');
+  expect(said()).toContain('Die Dateien haben sich seit dem Sichern geändert.');
+  expect(said()).toContain('Deine Dateien bleiben erhalten.');
+  expect(button('Nochmal versuchen')).toBeUndefined();
+  expect(studio.cancelTeamMemberResultShare).not.toHaveBeenCalled();
+  studio.cancelTeamMemberResultShare!.mockRejectedValueOnce(new Error('Cannot remove /synthetic/path/file.bundle'));
+  await press('Verwerfen und neu prüfen');
+  expect(host.textContent).not.toContain('/synthetic/path');
+  expect(host.textContent).toContain('Der Versand ließ sich nicht verwerfen.');
+  await press('Verwerfen und neu prüfen');
+  expect(studio.cancelTeamMemberResultShare).toHaveBeenLastCalledWith({ ...target, transferId: manifest.transferId });
+  expect(studio.previewOwnResultDiff).toHaveBeenCalledTimes(2);
+  expect(studio.prepareTeamMemberResultShare).toHaveBeenCalledTimes(1);
+  expect(studio.sendTeamMemberResultShare).toHaveBeenCalledTimes(1);
+  expect(button('An Mara senden')).toBeTruthy();
+});
+
 it('offers no way to send what nobody can pick up, what is not allowed or what is not ready', async () => {
   await show({ ...mine, noPickup: true });
   expect(said()).toContain('In diesem Cloud-Projekt kann noch niemand Ergebnisse abholen.');
+  expect(said()).not.toContain('nächsten Update');
   expect(host.textContent).toContain('src/page.ts');
   expect(host.querySelector('.primary-button')).toBeNull();
   await show({ ...mine, mayShare: false }, true, 'right');

@@ -6,6 +6,7 @@ import { TeamStartArea } from '../../src/renderer/components/TeamStartArea';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
 import { memberAgentPreferenceKey } from '../../src/renderer/member-agent-preference';
 import { pressStartElsewhere } from '../../src/renderer/start-asker';
+import { rememberSentResult } from '../../src/renderer/sent-results';
 import { TeamNewsContext } from '../../src/renderer/team-news';
 import type { SharedDraftState } from '../../src/renderer/components/TeamCardDraftEditor';
 import { filterChoice } from './filter-choice';
@@ -345,6 +346,159 @@ it('filters shared references by status and resets them with the other filters',
 
 const memberRun = (change: object = {}) => ({ id: run, projectId, cardId: shop, actorId: memberId, state: 'succeeded', exitCode: 0, changedPaths: ['src/shop.ts'],
   updatedAt: observedAt, expiresAt: observedAt, startedAt: observedAt, stopRequestedAt: null, ...change });
+
+const transferId = uuid(81);
+const handedOver = { transferId, runId: uuid(82), memberId: mia, receivedAt: '2026-12-22T09:00:00.000Z', decision: 'adopted' };
+const prior = { manifest: { transferId, runId: handedOver.runId, memberId: mia, cardId: shop, workspaceId, projectId },
+  decision: 'adopted', receivedAt: handedOver.receivedAt, state: 'quarantined', correction: true };
+const toResult = (requestId = transferId) => ({ teamReviewFocus: { cardId: shop, requestId, token: 1 } });
+function correctionStudio(project: object = {}, role = 'owner') {
+  return {
+    teamWorkspace: async () => ({ member: member(memberId, 'Sam', role), resultPickup: true, memberCorrections: true,
+      projects: [{ id: projectId, name: 'Shop', canReadCode: true, canStartAgent: true, ...project }] }),
+    teamMemberRunForCard: async () => memberRun(),
+    teamResults: vi.fn(async () => [prior]),
+    openTeamResult: vi.fn(async (_input: unknown) => { throw Error('The run belongs to another project folder.'); }),
+  };
+}
+
+it.each(['handover', 'own run'] as const)('opens exactly the linked %s even when the ordinary priority differs', async kind => {
+  const studio = correctionStudio(), onTeam = vi.fn();
+  const receipt = kind === 'handover' ? handedOver : { ...handedOver, decision: null };
+  const f = await open({ cards: [{ ...card(shop, 'Shop'), lastResult: receipt,
+    lastMemberRun: { runId: run, actorId: memberId, actorName: 'Sam', state: 'succeeded', exitCode: 0, updatedAt: observedAt } }],
+    studio, props: { ...toResult(kind === 'handover' ? transferId : run), onTeam } });
+  const target = kind === 'handover' ? { transferId } : { runId: run };
+  expect(studio.openTeamResult).toHaveBeenCalledWith(expect.objectContaining({ workspaceId, projectId, cardId: shop, expectedMemberId: memberId, ...target }));
+  for (const [input] of studio.openTeamResult.mock.calls) expect(input).toMatchObject(target);
+  expect(onTeam).not.toHaveBeenCalled();
+  await f.click(f.find('Team öffnen', f.panel()));
+  expect(onTeam).toHaveBeenCalledExactlyOnceWith();
+  expect(f.sheet()).toBeNull();
+});
+
+it.each(['archived', 'newer handover'] as const)('resolves an adopted correction by its exact decision when the card has a %s', async kind => {
+  const studio = correctionStudio();
+  const cards = kind === 'archived' ? [] : [{ ...card(shop, 'Shop'), lastResult: { ...handedOver, transferId: uuid(84), runId: uuid(85), decision: null } }];
+  const f = await open({ cards, props: toResult(), studio });
+  expect(studio.teamResults).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: memberId });
+  expect(studio.openTeamResult).toHaveBeenCalledWith(expect.objectContaining({ cardId: shop, expectedMemberId: memberId, transferId }));
+  for (const [input] of studio.openTeamResult.mock.calls) expect(input).toMatchObject({ transferId });
+  if (kind === 'archived') {
+    expect(f.sheet().querySelector('[role="tab"]')).toBeNull();
+    expect(f.sheet().querySelector('.remote-member-worker')).toBeNull();
+    expect(f.teamCardDescription).not.toHaveBeenCalled();
+    expect(f.moveTeamCard).not.toHaveBeenCalled();
+  }
+});
+
+it.each(['disabled project', 'code locked', 'different owner', 'other card', 'undecided', 'no longer available'] as const)(
+  'does not substitute any files for an unavailable result link (%s)', async kind => {
+    const studio = correctionStudio({ archived: kind === 'disabled project', canReadCode: kind !== 'code locked' },
+      kind === 'different owner' ? 'developer' : 'owner');
+    const teamResults = vi.fn(async () => [{ ...prior, decision: kind === 'undecided' ? null : 'adopted', missing: kind === 'no longer available',
+      manifest: { ...prior.manifest, cardId: kind === 'other card' ? price : shop } }]);
+    const exact = ['disabled project', 'code locked', 'different owner'].includes(kind);
+    const f = await open({ cards: [{ ...card(shop, 'Shop'), lastResult: exact ? handedOver : { ...handedOver, transferId: uuid(84) } }],
+      studio: { ...studio, teamResults }, props: toResult() });
+    expect(studio.openTeamResult).not.toHaveBeenCalled();
+    if (exact) expect(teamResults).not.toHaveBeenCalled();
+    expect(f.tabs().map(tab => tab.textContent)).not.toContain('Änderungen');
+  });
+
+it('offers the team from an unset project on a card without choosing a directory or starting anything', async () => {
+  const onTeam = vi.fn(), chooseTeamAgentFolder = vi.fn(), startTeamMemberAgent = vi.fn();
+  const f = await open({ props: { onTeam }, studio: { chooseTeamAgentFolder, startTeamMemberAgent,
+    teamAgentSetup: async () => ({ kind: 'unset', revision: 0, canManage: false, ready: false, checkoutPath: null }) } });
+  await f.openCard(shop);
+  expect(onTeam).not.toHaveBeenCalled();
+  await f.click(f.find('Team öffnen', f.panel()));
+  expect(onTeam).toHaveBeenCalledExactlyOnceWith();
+  expect(f.sheet()).toBeNull();
+  expect(chooseTeamAgentFolder).not.toHaveBeenCalled();
+  expect(startTeamMemberAgent).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['standalone', 'Prüfe, welche Dateien du an Mia sendest.'],
+  ['group', 'Prüft diese Änderung zusammen mit den anderen Karten der Gruppe.'],
+  ['repository', 'Stimmt diese Änderung im verknüpften Repository ab.'],
+  ['branch', 'Diese Karte hat einen eigenen Branch. Prüft die Änderungen dort.'],
+  ['read-only', 'Dieser Lauf durfte nur lesen. Teile seine Hinweise im Kartengespräch.'],
+  ['legacy', 'Passt alles? Dann geht das Ergebnis jetzt an Mia.'],
+] as const)('uses the right result handover for a %s card', async (kind, message) => {
+  const grouped = kind === 'group', connected = kind === 'repository';
+  const baseCommit = 'a'.repeat(40), headCommit = 'b'.repeat(40);
+  const prepare = vi.fn(), send = vi.fn();
+  const f = await open({ role: 'developer', studio: {
+    teamBoard: async () => ({ ...board, repositoryBases: connected, cards: [{ ...card(shop, 'Shop'),
+      workflowBound: true, ...(grouped && { coordination: { id: uuid(20), openQuestions: 0, stale: false } }) }] }),
+    teamWorkspace: async () => ({ member: member(memberId, 'Sam', 'developer'), resultPickup: true,
+      ...(kind !== 'legacy' && { memberCorrections: true }),
+      projects: [{ id: projectId, name: 'Shop', canEditDraft: true, canStartAgent: true, canShareResult: true }] }),
+    teamProjectMembers: async () => [member(memberId, 'Sam', 'developer'), member(mia, 'Mia', 'owner')],
+    teamMemberRunForCard: async () => memberRun({ baseCommit, ...(kind === 'branch' && { baseBranch: 'design' }),
+      ...(kind === 'read-only' && { readOnly: true }) }),
+    previewTeamMemberResult: async () => ({ runId: run, cardId: shop, baseCommit, headCommit, eligibleForContentReview: true, blockers: [] }),
+    previewOwnResultDiff: async () => ({ runId: run, cardId: shop, baseCommit, headCommit, from: baseCommit, fingerprint: 'one',
+      scope: 'base', ignoreWhitespace: false, head: { commit: headCommit, subject: 'Shop', at: observedAt },
+      files: [{ path: 'src/shop.ts', lines: [], status: 'added', added: 1, removed: 0, binary: false, hidden: 0 }] }),
+    prepareTeamMemberResultShare: prepare, sendTeamMemberResultShare: send,
+  } });
+  await f.openCard(shop);
+  await f.click(f.find('Ergebnis ansehen', f.sheet()));
+  expect(f.panel().textContent).toContain(message);
+  expect(Boolean(f.find('An Mia senden', f.panel()))).toBe(kind === 'standalone' || kind === 'legacy');
+  if (grouped) {
+    await f.click(f.find('Zur gemeinsamen Prüfung', f.panel()));
+    expect(f.panel().querySelector('.remote-card-evidence')).not.toBeNull();
+  }
+  expect(prepare).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each(['available', 'received', 'revoked'])('checks the focused board and permission again before replacing a withdrawn handover (%s)', async (state) => {
+  const priorAt = '2026-12-22T09:59:30.000Z', updatedAt = '2026-12-22T09:59:00.000Z';
+  const baseCommit = 'a'.repeat(40), headCommit = 'b'.repeat(40), transferId = uuid(52);
+  const manifest = { protocolVersion: 1, workspaceId, projectId, transferId, memberId, deviceId: uuid(41),
+    runId: run, cardId: shop, baseCommit, headCommit, bundleSha256: 'e'.repeat(64), changedPaths: ['src/shop.ts'],
+    bundleBytes: 1200, createdAt: '2026-12-22T10:00:30.000Z' };
+  const prepare = vi.fn(async () => manifest);
+  const send = vi.fn(async () => ({ manifest, state: 'quarantined', receivedAt: '2026-12-22T10:01:00.000Z' }));
+  const earlier = { transferId: uuid(30), runId: uuid(31), memberId, receivedAt: '2026-12-22T09:55:00.000Z', decision: 'declined' };
+  const replacement = { transferId: uuid(53), runId: run, memberId, receivedAt: '2026-12-22T09:59:45.000Z', decision: null };
+  let confirming = false;
+  const teamBoard = vi.fn(async () => ({ ...board, cards: [{ ...card(shop, 'Shop'),
+    lastMemberRun: { runId: run, cardId: shop, actorId: memberId, actorName: 'Sam', updatedAt, state: 'succeeded', exitCode: 0 },
+    lastResult: confirming && state === 'received' ? replacement : earlier }] }));
+  rememberSentResult(run, priorAt);
+  const f = await open({ role: 'developer', studio: {
+    teamBoard, teamWorkspace: async () => ({ member: member(memberId, 'Sam', 'developer'), resultPickup: true, memberCorrections: true,
+      projects: [{ id: projectId, name: 'Shop', canEditDraft: true, canStartAgent: true, canShareResult: !confirming || state !== 'revoked' }] }),
+    teamProjectMembers: async () => [member(memberId, 'Sam', 'developer'), member(mia, 'Mia', 'owner')],
+    teamMemberRunForCard: async () => memberRun({ baseCommit, updatedAt }),
+    previewTeamMemberResult: async () => ({ runId: run, cardId: shop, baseCommit, headCommit, eligibleForContentReview: true, blockers: [] }),
+    previewOwnResultDiff: async () => ({ runId: run, cardId: shop, baseCommit, headCommit, from: baseCommit, fingerprint: 'one',
+      scope: 'base', ignoreWhitespace: false, head: { commit: headCommit, subject: 'Shop', at: observedAt },
+      files: [{ path: 'src/shop.ts', lines: [], status: 'added', added: 1, removed: 0, binary: false, hidden: 0 }] }),
+    prepareTeamMemberResultShare: prepare, sendTeamMemberResultShare: send,
+  } });
+  await f.openCard(shop);
+  expect(f.sheet().textContent).toContain('Die frühere Sendung ist nicht mehr verfügbar.');
+  await f.click(f.find('Ergebnis ansehen', f.sheet()));
+  await f.click(f.find('Erneut prüfen', f.panel()));
+  expect(prepare).not.toHaveBeenCalled();
+  teamBoard.mockClear();
+  confirming = true;
+  await f.click(f.find('Erneut an Mia senden', f.panel()));
+  expect(teamBoard).toHaveBeenCalledWith({ workspaceId, projectId, focusCardId: shop, expectedMemberId: memberId });
+  expect(prepare).toHaveBeenCalledTimes(state === 'available' ? 1 : 0);
+  expect(send).toHaveBeenCalledTimes(state === 'available' ? 1 : 0);
+  if (state === 'available') expect(send).toHaveBeenCalledWith({ workspaceId, projectId, cardId: shop, runId: run, transferId });
+  if (state === 'revoked') expect(f.panel().textContent).toContain('Du darfst hier noch keine Ergebnisse senden.');
+  else expect(f.panel().textContent).toContain('Ergebnis an Mia gesendet');
+});
+
 const fold = (f: Awaited<ReturnType<typeof open>>) => f.panel().querySelector<HTMLDetailsElement>('.team-start')!;
 
 it('names the part for the first start only once', async () => {

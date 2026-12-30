@@ -15,15 +15,20 @@ import type { OpenChatCard } from './ChatCards';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 type Access = { workspaceId: string; projectId: string; memberId: string; deputyEligible: boolean; canPost: boolean; canPropose: boolean; canAskManager: boolean;
-  canUseDescriptions: boolean; resultWay: Pick<ResultWay, 'pickup' | 'maySend'>;
+  canUseDescriptions: boolean; resultWay: Omit<ResultWay, 'people'>;
   focusToken?: number; focusBoard?: CollaborativeTeamBoard;
   deviceEligible: boolean; canDecide: boolean; canAddCards: boolean; archived: boolean; topicCards: Array<{ id: string; title: string }> };
 function deviceEligible(project: { archived?: boolean; canAcceptPlan: boolean; canManageTask: boolean; canStartAgent: boolean }) {
   return !project.archived && project.canAcceptPlan && project.canManageTask && project.canStartAgent;
 }
 /** `here`: the team runs on this device, so its owner has every result right here. */
-const resultWayOf = (workspace: { resultPickup?: true; noResultPickup?: true; member: { role: string } }, project: { canShareResult: boolean }, here: boolean): Access['resultWay'] =>
-  ({ pickup: workspace.resultPickup || here && workspace.member.role === 'owner' ? 'open' : workspace.noResultPickup ? 'closed' : undefined, maySend: project.canShareResult });
+const resultWayOf = (workspace: { resultPickup?: true; noResultPickup?: true; memberCorrections?: true; member: { role: string } },
+  project: { canShareResult: boolean; canStartAgent: boolean; archived?: boolean }, here: boolean): Access['resultWay'] => {
+  const memberCorrections = workspace.resultPickup && workspace.memberCorrections && !workspace.noResultPickup && workspace.member.role !== 'owner';
+  const maySend = project.canShareResult && (!memberCorrections || (project.canStartAgent && !project.archived));
+  return { pickup: workspace.resultPickup || here && workspace.member.role === 'owner' ? 'open' : workspace.noResultPickup ? 'closed' : undefined,
+    maySend, ...(memberCorrections && maySend && { memberCorrections: true }) };
+};
 interface Props {
   projectId: string;
   remoteWorkspaceId?: string;
@@ -152,7 +157,8 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWork
         const canDecide = (owner || workspace.member.role === 'admin') && project.canAcceptPlan, canAddCards = (owner || workspace.member.role === 'admin') && project.canManageTask, resultWay = resultWayOf(workspace, project, !remoteWorkspaceId);
         setAccess(previous => previous?.workspaceId === workspaceId && previous.memberId === memberId &&
           (previous.canPost !== project.canEditDraft || previous.canPropose !== project.canProposePlan ||
-            previous.archived !== !!project.archived || previous.canDecide !== canDecide || previous.canAddCards !== canAddCards || previous.canUseDescriptions !== project.canStartAgent || previous.resultWay.pickup !== resultWay.pickup || previous.resultWay.maySend !== resultWay.maySend ||
+          previous.archived !== !!project.archived || previous.canDecide !== canDecide || previous.canAddCards !== canAddCards || previous.canUseDescriptions !== project.canStartAgent || previous.resultWay.pickup !== resultWay.pickup || previous.resultWay.maySend !== resultWay.maySend ||
+          previous.resultWay.memberCorrections !== resultWay.memberCorrections ||
             previous.canAskManager !== owner || previous.deputyEligible !== deputyEligible || previous.deviceEligible !== eligible)
           ? { ...previous, canPost: project.canEditDraft, canPropose: project.canProposePlan, canAskManager: owner,
             canUseDescriptions: project.canStartAgent, resultWay, deputyEligible, deviceEligible: eligible, canDecide, canAddCards, archived: !!project.archived } : previous);

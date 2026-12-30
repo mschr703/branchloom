@@ -66,6 +66,17 @@ function setup(initial = unset, me = owner) {
   return { api, host, render, click, button, toggle };
 }
 
+function copyConfirmation() {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const changed = vi.fn();
+  window.addEventListener('branchloom:team-base-changed', changed);
+  cleanups.push(async () => {
+    window.removeEventListener('branchloom:team-base-changed', changed);
+    vi.useRealTimers();
+  });
+  return { changed, tick: (ms = 400) => act(async () => { await vi.advanceTimersByTimeAsync(ms); }) };
+}
+
 it.each([true, false])('reflects the selected repository while keeping legacy folder controls unavailable (compact %s)', async compact => {
   const { host, api, render, button } = setup({ ...unset, repositoryRequired: true });
   await render(<TeamAgentSetupPanel {...scope} owner compact={compact} />);
@@ -103,7 +114,8 @@ it('requires confirmation for an empty project and keeps subsequent changes behi
 it('shares only the displayed commit ID after confirmation, never the chosen folder', async () => {
   const { api, host, render, click } = setup(ready);
   const next = 'b'.repeat(40);
-  api.chooseTeamAgentFolder.mockResolvedValue({ ...ready, localCommit: next, ready: false });
+  const choiceId = 'c897107e-9572-430a-b07a-732ede207004';
+  api.chooseTeamAgentFolder.mockResolvedValue({ ...ready, choiceId, localCommit: next, ready: false });
   api.publishTeamAgentBase.mockResolvedValue({ ...ready, kind: 'commit', revision: 2, commit: next, localCommit: next });
   await render();
   await click('Ändern');
@@ -114,7 +126,7 @@ it('shares only the displayed commit ID after confirmation, never the chosen fol
   expect(host.textContent).toContain('Dateien und Ordnerpfad bleiben auf diesem Gerät');
   expect(host.textContent).toContain('für das ganze Team');
   await click('Commit teilen');
-  expect(api.publishTeamAgentBase).toHaveBeenCalledExactlyOnceWith({ ...scope, kind: 'commit', commit: next, expectedRevision: 1 });
+  expect(api.publishTeamAgentBase).toHaveBeenCalledExactlyOnceWith({ ...scope, kind: 'commit', commit: next, expectedRevision: 1, choiceId });
   expect(host.textContent).toContain('Arbeitskopie bereit in project');
 });
 
@@ -366,6 +378,7 @@ it.each([false, true])('offers an optional private copy when Git already knows t
   const next = 'e'.repeat(40), copy = 'C:\\synthetic\\copy';
   const known: TeamAgentSetup = { ...ready, kind: 'commit', revision: 3, commit: next, canManage: false };
   const { api, click, render, button, host } = setup(known, { ...developer, canStartAgent: true });
+  const { tick } = copyConfirmation();
   const onCheckoutChange = vi.fn();
   const panel = (disabled = false) => render(<TeamAgentSetupPanel {...scope} memberId={developer.id} compact={compact}
     disabled={disabled} onCheckoutChange={onCheckoutChange} />);
@@ -384,6 +397,7 @@ it.each([false, true])('offers an optional private copy when Git already knows t
   await click('Arbeitskopie verwenden');
   expect(api.useLocalReviewBase).not.toHaveBeenCalled();
   await panel();
+  await tick();
   await click('Arbeitskopie verwenden');
   expect(api.useLocalReviewBase).toHaveBeenCalledExactlyOnceWith({ ...scope, memberId: developer.id, commit: next,
     expectedRevision: 3, confirmed: true, expectedCheckout: { path: checkoutPath, head: commit } });
@@ -394,9 +408,84 @@ it.each([false, true])('offers an optional private copy when Git already knows t
   expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
 });
 
+it.each(['owner', 'author'])('chooses a correction only in a separate copy after explicit confirmation (%s)', async role => {
+  const staged = role === 'owner', next = 'e'.repeat(40), copy = 'C:\\synthetic\\corrected';
+  const me = staged ? owner : { ...developer, canStartAgent: true };
+  const base: TeamAgentSetup = { ...ready, kind: 'commit', revision: 3, commit: next, corrected: true, canManage: staged,
+    ready: !staged, ...(staged && { correctionReady: true as const }) };
+  const { api, click, render, button, host } = setup(base, me);
+  const { tick, changed } = copyConfirmation();
+  const onCheckoutChange = vi.fn();
+  api.useLocalReviewBase.mockResolvedValue({ ...base, ready: true, localCommit: next, checkoutPath: copy });
+  await render(<TeamAgentSetupPanel {...scope} owner={staged} memberId={me.id} onCheckoutChange={onCheckoutChange} />);
+  expect(host.textContent).toContain('Die Korrektur ist für eine getrennte Kopie bereit.');
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(staged ? null : checkoutPath);
+  expect(button('Neuen Stand verwenden …')).toBeUndefined();
+  await click('Getrennte Kopie wählen …');
+  expect(host.textContent).toContain('Dein bisheriger Ordner und deine Änderungen bleiben erhalten.');
+  await tick();
+  await click('Zurück');
+  expect(api.useLocalReviewBase).not.toHaveBeenCalled();
+  button('Getrennte Kopie wählen …')!.focus();
+  await click('Getrennte Kopie wählen …');
+  const confirm = button('Arbeitskopie verwenden')!;
+  expect(confirm.disabled).toBe(true);
+  await click('Arbeitskopie verwenden');
+  await tick(399);
+  expect(confirm.disabled).toBe(true);
+  await tick(1);
+  expect(confirm.disabled).toBe(false);
+  expect(document.activeElement).toBe(confirm);
+  const heldEnter = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter', repeat: true });
+  await act(async () => {
+    if (confirm.dispatchEvent(heldEnter)) confirm.click();
+    confirm.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+  });
+  expect(heldEnter.defaultPrevented).toBe(true);
+  expect(api.useLocalReviewBase).not.toHaveBeenCalled();
+  expect(changed).not.toHaveBeenCalled();
+  await click('Arbeitskopie verwenden');
+  expect(changed).toHaveBeenCalledOnce();
+  expect(api.teamAgentSetup).toHaveBeenCalledOnce();
+  expect(api.useLocalReviewBase).toHaveBeenCalledExactlyOnceWith({ ...scope, memberId: me.id, commit: next,
+    expectedRevision: 3, confirmed: true, expectedCheckout: { path: checkoutPath, head: commit } });
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(copy);
+  expect(button('Getrennte Kopie wählen …')).toBeUndefined();
+  expect(api.fetchTeamProjectState).not.toHaveBeenCalled();
+  expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['owner', '„Ergebnisse“ die zugehörige Karte und wähle „Änderungen“ → „Kopie erneut vorbereiten“'],
+  ['owner without a folder', 'Wähle den Git-Ordner mit der Korrektur.'],
+  ['other member', 'Bitte den Owner um eine Git-Kopie des freigegebenen Stands'],
+] as const)('explains how to locate a missing correction without fetching or offering an unbound switch (%s)', async (role, hint) => {
+  const isOwner = role !== 'other member';
+  const base: TeamAgentSetup = { ...ready, kind: 'commit', revision: 3, commit: 'e'.repeat(40), corrected: true,
+    ready: false, canManage: isOwner, ...(role === 'owner without a folder' && { checkoutPath: null, localCommit: null }),
+    // Neither a stale fetch flag nor someone else's prepared copy can make this device ready.
+    canFetch: true, follow: { on: true }, ...(!isOwner && { correctionReady: true as const }) };
+  const me = isOwner ? owner : { ...developer, canStartAgent: true };
+  const { api, render, host, button } = setup(base, me);
+  const onCheckoutChange = vi.fn();
+  await render(<TeamAgentSetupPanel {...scope} owner={isOwner} memberId={me.id} onCheckoutChange={onCheckoutChange} />);
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(host.textContent).toContain(hint);
+  expect(host.textContent).not.toMatch(/Clone repository|Neuen Stand automatisch holen|Auf diesem Gerät steht die Umstellung noch aus/);
+  expect(button('Ordner wählen')).toBeDefined();
+  for (const label of ['Getrennte Kopie wählen …', 'Neuen Stand verwenden …', 'Neuen Stand holen', 'Arbeitskopie verwenden'])
+    expect(button(label)).toBeUndefined();
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(null);
+  expect(api.fetchTeamProjectState).not.toHaveBeenCalled();
+  expect(api.useLocalReviewBase).not.toHaveBeenCalled();
+  expect(api.chooseTeamAgentFolder).not.toHaveBeenCalled();
+  expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
+});
+
 it('drops a separate-copy confirmation on member change and keeps a blocked switch explicit', async () => {
   const known: TeamAgentSetup = { ...ready, kind: 'commit', commit: 'e'.repeat(40), canManage: false };
   const { api, click, render, button, host } = setup(known);
+  const { tick, changed } = copyConfirmation();
   const onCheckoutChange = vi.fn();
   const panel = (memberId: string) => render(<TeamAgentSetupPanel {...scope} memberId={memberId} compact
     onCheckoutChange={onCheckoutChange} />);
@@ -407,7 +496,11 @@ it('drops a separate-copy confirmation on member change and keeps a blocked swit
   expect(api.useLocalReviewBase).not.toHaveBeenCalled();
   api.useLocalReviewBase.mockRejectedValueOnce(Error(teamTerminalMessages.active));
   await click('Getrennte Kopie wählen …');
+  button('Zurück')!.focus();
+  await tick();
+  expect(document.activeElement).toBe(button('Zurück'));
   await click('Arbeitskopie verwenden');
+  expect(changed).not.toHaveBeenCalled();
   expect(host.querySelector('[role=alert]')?.textContent).toContain('Warte, bis das Teamterminal');
   expect(onCheckoutChange).toHaveBeenLastCalledWith(null);
   await click('Erneut prüfen');

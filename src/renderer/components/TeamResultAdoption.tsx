@@ -3,7 +3,8 @@ import { Check, GitMerge } from 'lucide-react';
 import type { CardResult, MemberResult } from '../../main/team-member-results';
 import type { CardDiffView, ExpandCardDiff } from '../../shared/diff-review';
 import type { TakenBack } from '../../shared/take-back';
-import type { TeamResultLook, TeamResultTarget, TeamResultTest } from '../../shared/team-result-adoption';
+import { CORRECTION_UNKNOWN, type TeamCorrection, type TeamResultLook, type TeamResultTarget, type TeamResultTest } from '../../shared/team-result-adoption';
+import { reviewBaseMessages } from '../../shared/team-review-base';
 import { failureText } from '../failure-text';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
@@ -16,12 +17,13 @@ import { DiffComparison } from './ReviewDiffPanel';
 import { TakeBack } from './TakeBack';
 import { TakeBackButton } from './TakeBackButton';
 import { useTakeBackText } from './take-back-language';
-import { useTeamResultText } from './team-result-language';
+import { showsCorrection, TeamCorrectionCheckout, useResultFocus } from './TeamCorrectionCheckout';
+import { correctionObstacle, useTeamResultText } from './team-result-language';
 import { useReviewWay } from './useReviewWay';
 import './adoption-bar.css';
 import './team-member-result-preview.css';
 
-type Step = 'loading' | 'open' | 'testing' | 'confirm' | 'adopting' | 'moved' | 'declining' | 'declined' | 'done' | 'taking' | 'out' | 'checking' | 'share' | 'sharing' | 'failed';
+type Step = 'loading' | 'open' | 'testing' | 'confirm' | 'adopting' | 'moved' | 'declining' | 'declined' | 'done' | 'taking' | 'out' | 'checking' | 'share' | 'sharing' | 'verify' | 'blocked' | 'failed';
 const busySteps: Step[] = ['loading', 'testing', 'adopting', 'declining', 'checking', 'sharing'];
 /** A click right after the one before must not answer a question nobody could read yet. */
 const READING_TIME = 400;
@@ -45,16 +47,23 @@ export function TeamResultNotice({ name, decision, open, onOpen }: {
   </div>;
 }
 
-/** A finished result on its way into the project folder of the owner: look, one click that tests it, one click that adopts it. */
-export function TeamResultAdoption({ target, name, declined, active, offline, onDecided, onTakenBack, onOpenCard }: {
+type Props = {
   target: TeamResultTarget;
   /** Who made it, or `null` for an own run. */
   name: string | null;
   declined: boolean;
   /** Nothing is fetched before somebody looks. */
   active: boolean; offline: boolean; onDecided?: () => void;
-  onTakenBack?: () => void; onOpenCard?: (cardId: string) => void;
-}) {
+  onTakenBack?: () => void; onOpenCard?: (cardId: string) => void; onOpenTeam?: () => void;
+};
+
+/** A pending confirmation can never follow another account or another delivery. */
+export function TeamResultAdoption(props: Props) {
+  const { workspaceId, projectId, cardId, expectedMemberId, transferId, runId } = props.target;
+  return <ResultReview key={JSON.stringify([workspaceId, projectId, cardId, expectedMemberId, transferId, runId])} {...props} />;
+}
+
+function ResultReview({ target, name, declined, active, offline, onDecided, onTakenBack, onOpenCard, onOpenTeam }: Props) {
   const t = useTeamResultText(), language = useUiLanguage(), a = adoptionText(language), checks = useCheckText(), b = useTakeBackText();
   const [seen, setSeen] = useState(active);
   const [round, setRound] = useState(0);
@@ -70,75 +79,99 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
   /** It is out of the project again, and this is where. */
   const [out, setOut] = useState<TakenBack>(), rest = out ? 'out' : 'done';
   const [answerable, setAnswerable] = useState(false);
-  const working = useRef(false), moved = useRef(false), testNext = useRef(false), bar = useRef<HTMLDivElement>(null), clicked = useRef(false);
-  useEffect(() => { if (active) setSeen(true); }, [active]);
+  const [focusCopy, setFocusCopy] = useState(false);
+  const awaiting = useRef<TeamCorrection | null>(null);
+  const working = useRef(false), moved = useRef(false), testNext = useRef<{ script: string; from: string | null; head: string } | null>(null);
+  const busy = busySteps.includes(step), asking = step === 'confirm' || step === 'share';
+  const { bar, requestFocus } = useResultFocus(active && !offline, busy || (asking && !answerable));
+  useEffect(() => {
+    if (active) setSeen(true);
+    if (!active || offline) testNext.current = null;
+  }, [active, offline]);
   const scope = { workspaceId: target.workspaceId, projectId: target.projectId, ...(target.expectedMemberId && { expectedMemberId: target.expectedMemberId }) };
 
   const source = useMemo(() => ({
     read: async (view: CardDiffView) => {
-      try { setError(''); return await window.studio.openTeamResult({ ...target, view }); }
-      catch (reason) { setError(failureText(reason)); throw reason; }
+      try {
+        setError('');
+        const result = await window.studio.openTeamResult({ ...target, view });
+        const expected = awaiting.current;
+        if (expected && (!showsCorrection(result, expected) || typeof result.adopted !== 'boolean'))
+          throw Error(reviewBaseMessages.changed);
+        return result;
+      } catch (reason) { setError(failureText(reason)); throw reason; }
     },
     expand: (input: Omit<ExpandCardDiff, 'cardId'>) => window.studio.expandTeamResult({ ...target, ...input }),
     pictures: (input: Omit<ExpandCardDiff, 'cardId'>) => window.studio.picturesOfTeamResult({ ...target, ...input }),
   // Another round is another source, so the comparison reads again as well.
   }), [target, round]);
-  const again = () => { setStep('loading'); setLook(null); setOut(undefined); setRound(value => value + 1); };
-  const reviews = useReviewWay(target.cardId, !!look?.blocker && obstacleOf(look.blocker.reason) === 'review', () => { clicked.current = true; again(); });
+  const again = () => { requestFocus(); setStep('loading'); setLook(null); setOut(undefined); setRound(value => value + 1); };
+  const reviews = useReviewWay(target.cardId, !!look?.blocker && obstacleOf(look.blocker.reason) === 'review', again);
 
   function shown(next: TeamResultLook | null) {
     // Another view of the same state does not take back an answer.
     if (next && look && next.token === look.token) return setLook(next);
     setLook(next); setTest(next?.test ?? null);
-    setStep(!next ? 'failed' : next.adopted ? 'done' : moved.current ? 'moved' : 'open');
+    const failed = awaiting.current ? 'verify' : 'failed';
+    setStep(!next ? failed : next.adopted ? 'done' : moved.current ? 'moved' : 'open');
+    if (next && awaiting.current) { setFocusCopy(next.adopted); awaiting.current = null; }
     moved.current = false;
     // It got there another way, for example by hand.
     if (next?.adopted) onDecided?.();
-    if (next?.test && !next.blocker && testNext.current) void runTest(next);
-    testNext.current = false;
+    // Saving a name cannot authorize npm's fallback, an unseen script, or a later revision.
+    const choice = testNext.current;
+    testNext.current = null;
+    if (choice && active && !offline && next?.test && !next.correction && !next.adopted && !next.blocker &&
+      next.test.changed === null && next.test.script === choice.script && choice.head === next.head.commit &&
+      choice.from === next.from && next.test.state === 'open') void runTest(next);
   }
+  const correction = look?.correction;
   const sharing = step === 'share' || step === 'sharing', adopted = step === 'done' || step === 'out' || step === 'checking' || sharing;
   useEffect(() => {
-    if (!adopted) return;
+    if (!adopted || correction) return;
     let current = true;
     void window.studio.teamAgentSetup(scope).then(setup => {
       if (current && setup.canManage && setup.localCommit) setShared({ done: setup.commit === setup.localCommit, commit: setup.localCommit });
     }).catch(() => { /* Without an answer nothing is offered. */ });
     return () => { current = false; };
-  }, [adopted, target]);
+  }, [adopted, target, correction]);
 
   /** Whether the server still has a declined result, and for how many days. */
-  const [kept, setKept] = useState<Pick<MemberResult, 'removed' | 'daysLeft'>>();
+  const [kept, setKept] = useState<Pick<MemberResult, 'removed' | 'missing' | 'daysLeft' | 'correction' | 'decision'> | null>();
+  const [refreshKept, setRefreshKept] = useState(0);
   useEffect(() => {
-    if (step !== 'declined' || !seen) return;
+    if (step !== 'declined' || !active) return;
+    if (offline) { setKept(null); return; }
+    setKept(undefined);
     let current = true;
-    void window.studio.teamResults(scope).then(results => { if (current) setKept(results.find(({ manifest }) => manifest.transferId === target.transferId)); })
-      .catch(() => { /* Nobody knows a time, so none is named. */ });
+    void window.studio.teamResults(scope).then(results => {
+      if (current) setKept(results.find(({ manifest }) => manifest.transferId === target.transferId) ?? null);
+    }).catch(() => { if (current) setKept(null); });
     return () => { current = false; };
-  }, [step, seen, target]);
+  }, [step, active, offline, target, refreshKept]);
 
-  const busy = busySteps.includes(step), asking = step === 'confirm' || step === 'share';
   useEffect(() => {
     setAnswerable(false);
     if (!asking) return;
     const timer = window.setTimeout(() => setAnswerable(true), READING_TIME);
     return () => window.clearTimeout(timer);
   }, [step]);
-  // The next answer is where the last one was, so the keyboard stays at it.
-  useEffect(() => {
-    if (busy || !clicked.current || (asking && !answerable)) return;
-    clicked.current = false;
-    const focused = document.activeElement;
-    if (focused && focused !== document.body && !bar.current?.contains(focused)) return;
-    (bar.current?.querySelector<HTMLElement>('button:not(:disabled)') ?? bar.current)?.focus({ preventScroll: true });
-  }, [step, busy, answerable]);
+
+  function verify(expected: TeamCorrection) {
+    awaiting.current = expected;
+    setStep('verify');
+  }
 
   async function run(next: Step, work: () => Promise<void>) {
     if (working.current) return;
     const before = step;
-    working.current = clicked.current = true; setError(''); setStep(next);
+    working.current = true; requestFocus(); setError(''); setStep(next);
     try { await work(); } catch (reason) {
       const text = failureText(reason);
+      if (correction && next === 'adopting' && text === CORRECTION_UNKNOWN) return verify(correction);
+      if (correction && (next === 'adopting' || correctionObstacle(text))) {
+        setError(text); setLook(null); setTest(null); setStep('blocked'); return;
+      }
       if (MOVED.test(text)) { moved.current = true; again(); } else { setStep(before); setError(text); }
     } finally { working.current = false; }
   }
@@ -147,9 +180,17 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
     setTest(result); setStep(result.state === 'passed' ? 'confirm' : 'open');
   });
   // Without a test, and with one that passed for exactly this state, only the question is left.
-  const begin = (shownLook: TeamResultLook) => { if (test && test.state !== 'passed') void runTest(shownLook); else { clicked.current = true; setStep('confirm'); } };
+  const begin = (shownLook: TeamResultLook) => { if (test && test.state !== 'passed') void runTest(shownLook); else { requestFocus(); setStep('confirm'); } };
   const adopt = (shownLook: TeamResultLook) => run('adopting', async () => {
-    const done = await window.studio.adoptTeamResult({ ...target, token: shownLook.token, confirm: true, ...(!test && { untested: true }) });
+    const expected = shownLook.correction;
+    const done = await window.studio.adoptTeamResult({ ...target, token: shownLook.token, confirm: true,
+      ...(expected && { correction: expected }), ...(!test && { untested: true }) });
+    if (expected) {
+      if (done?.told !== true || done.commit !== expected.headCommit || done.revision !== expected.expectedRevision + 1)
+        return verify(expected);
+      setFocusCopy(true);
+      window.dispatchEvent(new Event('branchloom:team-base-changed'));
+    }
     setTold(done.told); setColumn(done.column); setFresh(true); setStep('done'); onDecided?.();
   });
   const decline = (transferId: string) => run('declining', async () => {
@@ -170,21 +211,39 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
   const choose = () => run('failed', async () => { if (await window.studio.chooseTeamAgentFolder(scope)) again(); });
 
   if (!seen) return null;
-  const branch = look?.branch ?? a('openProject'), noFolder = step === 'failed' && NO_FOLDER.test(error);
-  const main = (label: string, onClick?: () => void, icon?: ReactNode) => <button type="button" className="primary-button" disabled={!onClick || busy || (asking && !answerable)} onClick={onClick}>{icon}{label}</button>;
+  const obstacle = correctionObstacle(error);
+  const failed = step === 'failed' || step === 'verify' || step === 'blocked';
+  const blocked = step === 'blocked' || (failed && !!obstacle);
+  const branch = look?.branch ?? a('openProject'), noFolder = failed && NO_FOLDER.test(error);
+  const otherFolder = error === 'The run belongs to another project folder.';
+  const unconfirmed = step === 'verify' && !blocked && !noFolder && !otherFolder;
+  const main = (label: string, onClick?: () => void, icon?: ReactNode) => <button type="button" className="primary-button"
+    disabled={!onClick || busy || (!!correction && offline) || (asking && !answerable)}
+    onClick={event => { if (event.detail <= 1) onClick?.(); }}>{icon}{label}</button>;
   const other = (label: string, onClick: () => void) => <button type="button" className="text-button" disabled={busy && step !== 'testing'} onClick={onClick}>{label}</button>;
   const merge = <GitMerge size={16} aria-hidden />;
   const files = (paths: string[]) => <div className="adoption-more"><ul>{paths.slice(0, 8).map(path => <li key={path}><code>{path}</code></li>)}{paths.length > 8 && <li>+{paths.length - 8}</li>}</ul></div>;
-  const otherTest = <OtherTest onSave={script => void run('loading', async () => { await window.studio.setTeamResultTestScript({ target, script }); testNext.current = true; again(); })} />;
+  const otherTest = <OtherTest reviewFirst={!!correction} onSave={script => void run('loading', async () => {
+    testNext.current = active && !offline && look && !correction ? { script, from: look.from, head: look.head.commit } : null;
+    try { await window.studio.setTeamResultTestScript({ target, script }); }
+    catch (error) { testNext.current = null; throw error; }
+    again();
+  })} />;
   let text: ReactNode, note: ReactNode, warning: ReactNode, buttons: ReactNode, more: ReactNode, alert = false, wrong = false, refusable = false;
 
   if (step === 'declined') {
     text = name === null ? a('openProject') : t('Nicht übernommen. {0} sieht das an der Karte.', name);
     if (kept?.removed) note = t.message('The team server no longer has this result.');
-    else {
-      if (kept?.daysLeft) note = t('Du kannst es noch {0} übernehmen, dann löscht der Teamserver es.', new Intl.NumberFormat(languageLocale(language), { style: 'unit', unit: 'day', unitDisplay: 'long' }).format(kept.daysLeft));
+    else if (kept === null && !offline) buttons = other(t('Teamstand neu laden'), () => setRefreshKept(value => value + 1));
+    else if (!offline && !correction && kept?.decision === 'declined' && !kept.missing && !kept.correction) {
+      if (kept.daysLeft) note = t('Du kannst es noch {0} übernehmen, dann löscht der Teamserver es.', new Intl.NumberFormat(languageLocale(language), { style: 'unit', unit: 'day', unitDisplay: 'long' }).format(kept.daysLeft));
       buttons = other(t('Doch übernehmen'), again);
     }
+  }
+  else if (unconfirmed) {
+    text = t('Die Freigabe ist noch nicht bestätigt.');
+    note = t('Lade den Teamstand neu, um die Übernahme zu prüfen.');
+    buttons = main(t('Teamstand neu laden'), offline ? undefined : again);
   }
   else if (step === 'done' || step === 'out' || step === 'checking') {
     text = out ? /^(?:main|master)$/.test(out.branch) ? b('Nicht mehr im Projekt') : b('Nicht mehr in {0}', out.branch)
@@ -197,7 +256,7 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
       const { commit } = shared;
       buttons = main(t('Für alle freigeben'), () => void share(commit));
     }
-    buttons = <>{buttons}{out ? other(b('Doch wieder übernehmen'), () => { clicked.current = true; again(); }) : !offline && step === 'done' && <TakeBackButton onClick={() => { setError(''); setStep('taking'); }} />}</>;
+    buttons = <>{buttons}{out ? other(b('Doch wieder übernehmen'), again) : !offline && step === 'done' && <TakeBackButton onClick={() => { setError(''); setStep('taking'); }} />}</>;
   }
   // A member who cannot find the shared state on the own device cannot start anything from it.
   else if (sharing && shared?.commit) {
@@ -216,6 +275,17 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
   else if (step === 'adopting') { text = a('adopting'); buttons = main(a('now'), undefined, merge); }
   else if (step === 'loading' || step === 'declining') text = step === 'loading' ? t('Das Ergebnis wird geholt und geprüft …') : null;
   else if (noFolder) { text = t('Wähle zuerst den Ordner, in dem dein Projekt liegt.'); buttons = main(t('Projektordner wählen'), () => void choose()); }
+  else if (!look && onOpenTeam && otherFolder) {
+    if (blocked) text = t.message(error);
+    buttons = <>{main(t('Team öffnen'), onOpenTeam)}{other(a('again'), again)}</>;
+  }
+  else if (blocked) {
+    alert = true;
+    text = obstacle ? t(obstacle.text) : t('Prüfe die Korrektur erneut, bevor du sie freigibst.');
+    buttons = obstacle?.team && onOpenTeam
+      ? <>{main(t('Team öffnen'), onOpenTeam)}{!offline && other(a('again'), again)}</>
+      : main(a('again'), offline ? undefined : again);
+  }
   else if (!look) buttons = main(a('again'), again);
   else if (look.conflicts.length) {
     text = /^(?:main|master)$/.test(branch) ? t('Dieses Ergebnis und dein Projekt ändern dieselben Stellen.') : t('Dieses Ergebnis und {0} ändern dieselben Stellen.', branch); alert = refusable = true;
@@ -228,50 +298,55 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
     alert = refusable = true; more = paths.length > 0 && files(paths); buttons = reviews ? main(reviews.label, reviews.open) : main(a('again'), again);
   } else if (step === 'moved') { text = a('moved'); alert = refusable = true; buttons = main(a('look'), () => begin(look)); }
   else if (step === 'confirm') {
-    text = <strong>{a('confirm', branch)}</strong>;
+    text = <strong>{correction ? t('Korrektur als Teamstand {0} freigeben?', String(correction.expectedRevision + 1)) : a('confirm', branch)}</strong>;
     warning = !test && t('Dieses Projekt hat keinen Test. Niemand hat geprüft, ob danach noch alles läuft.');
-    note = [look.joined && a('joined', branch), test && a('passed', test.script), look.openFiles && ownFiles(a, !!test)].filter(Boolean).join(' ');
-    buttons = <>{main(a('now'), () => void adopt(look), merge)}{other(a('cancel'), () => setStep('open'))}</>;
+    note = [look.joined && a('joined', branch), test && a('passed', test.script),
+      correction ? t('Der bisherige Ordner bleibt unverändert. Jeder wählt die neue Kopie auf dem eigenen Gerät.')
+        : look.openFiles && ownFiles(a, !!test)].filter(Boolean).join(' ');
+    buttons = <>{main(correction ? t('Für das Team übernehmen') : a('now'), () => void adopt(look), merge)}{other(a('cancel'), () => setStep('open'))}</>;
     more = look.others && otherTest;
   } else if (test?.state === 'failed') {
     text = a('testFailed'); alert = wrong = refusable = true; note = look.openFiles && a('withoutOwn');
     buttons = main(a('testAgain'), () => void runTest(look));
     more = <>{test.output && <details className="adoption-more" open><summary>{a('output')}</summary><pre>{test.output}</pre></details>}{otherTest}</>;
   } else {
-    text = look.branch ? a('open', look.branch) : a('openProject'); refusable = true;
+    text = correction ? t('Korrektur für dein Team prüfen') : look.branch ? a('open', look.branch) : a('openProject'); refusable = true;
+    if (correction && look.openFiles) note = t('Deine offenen Änderungen bleiben im bisherigen Ordner.');
     if (test) {
       note = name === null ? t('Vorher läuft der Test „npm run {0}“.', test.script) : t('Vorher läuft der Test „npm run {0}“. Er führt Code von {1} auf diesem Gerät aus.', test.script, name);
       if (test.changed !== null) more = <div className="adoption-more"><p>{t('Dieses Ergebnis ändert den Test selbst. Er startet dann:')}</p><pre>{test.changed}</pre></div>;
     }
-    buttons = main(a('adopt'), () => begin(look), merge);
+    const label = test && test.state !== 'passed' ? t('Diese Korrektur testen') : t('Korrektur prüfen');
+    buttons = main(correction ? label : a('adopt'), () => begin(look), merge);
   }
   const { transferId } = target;
   const refuse = refusable && transferId !== undefined && !offline && other(t('Nicht übernehmen'), () => void decline(transferId));
   const plain = !!look && (look.adopted || look.conflicts.length > 0);
   if (step === 'taking') return <section className="card-changes own-result" aria-label={t('Ergebnis von {0}', name ?? '')}>
-    <TakeBack target={target} onOpenCard={onOpenCard} onClose={() => { clicked.current = true; setStep('done'); }}
-      onDone={done => { clicked.current = true; setOut(done); setShared(undefined); setFresh(true); setStep('out'); onTakenBack?.(); }} />
+    <TakeBack target={target} onOpenCard={onOpenCard} onClose={() => { requestFocus(); setStep('done'); }}
+      onDone={done => { requestFocus(); setOut(done); setShared(undefined); setFresh(true); setStep('out'); onTakenBack?.(); }} />
   </section>;
   return <section className="card-changes own-result" aria-label={t('Ergebnis von {0}', name ?? '')}>
-    <div className="adoption-bar" ref={bar} role="group" aria-label={a('area')} tabIndex={-1} data-step={step}
+    {correction && step === 'done' ? <TeamCorrectionCheckout target={target} correction={correction} offline={offline} active={active} onOpenTeam={onOpenTeam} focusOnReady={focusCopy} />
+    : <div className="adoption-bar" ref={bar} role="group" aria-label={a('area')} tabIndex={-1} data-step={step}
       onKeyDown={event => { if (event.repeat && event.key === 'Enter') event.preventDefault(); }}>
       <p role={alert ? 'alert' : 'status'} data-wrong={wrong || undefined}>{text}{warning && <small data-warning>{warning}</small>}{note && <small>{note}</small>}</p>
       {(buttons || refuse) && <span className="adoption-buttons">{buttons}{refuse}</span>}
-    </div>
-    {error && !noFolder && <p className="inline-error" role="alert">{t.message(error)}</p>}
+    </div>}
+    {error && !noFolder && !blocked && !unconfirmed && <p className="inline-error" role="alert">{t.message(error)}</p>}
     {more}
-    {adopted && target.expectedMemberId && <GitUpload scope={{ workspaceId: target.workspaceId, projectId: target.projectId, memberId: target.expectedMemberId }} fresh={fresh}
+    {adopted && !correction && target.expectedMemberId && <GitUpload scope={{ workspaceId: target.workspaceId, projectId: target.projectId, memberId: target.expectedMemberId }} fresh={fresh}
       onUploaded={() => { if (step === 'share' && uploaded === false) { setError(''); setStep(rest); } }} />}
-    {step !== 'declined' && !out && !noFolder && <DiffComparison title={plain && name !== null ? t('Was {0} geändert hat', name) : t('Das ändert sich in deinem Projekt')} hint="" source={source} scopes={[]} onShown={shown}
+    {step !== 'declined' && step !== 'verify' && !blocked && !out && !noFolder && <DiffComparison title={plain && name !== null ? t('Was {0} geändert hat', name) : t('Das ändert sich in deinem Projekt')} hint="" source={source} scopes={[]} onShown={shown}
       describe={() => ({ summary: '', warning: null, empty: t('Das Ergebnis ändert nichts an deinem Projekt.') })} explain={() => ''} />}
   </section>;
 }
 
-function OtherTest({ onSave }: { onSave: (script: string) => void }) {
+function OtherTest({ onSave, reviewFirst }: { reviewFirst: boolean; onSave: (script: string) => void }) {
   const t = useTeamResultText(), a = adoptionText(useUiLanguage()), [name, setName] = useState('');
   return <details className="adoption-more"><summary>{t('Anderen Test nehmen')}</summary>
     <form className="adoption-script" onSubmit={event => { event.preventDefault(); if (name.trim()) onSave(name.trim()); }}>
       <label><code>npm run</code><input value={name} maxLength={64} placeholder="test" aria-label={t('Welches Skript aus der package.json soll laufen?')} onChange={event => setName(event.target.value)} /></label>
-      <button type="submit" className="primary-button" disabled={!name.trim()}>{a('saveAndTest')}</button>
+      <button type="submit" className="primary-button" disabled={!name.trim()}>{reviewFirst ? t('Test auswählen') : a('saveAndTest')}</button>
     </form></details>;
 }
