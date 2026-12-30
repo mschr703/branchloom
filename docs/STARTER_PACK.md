@@ -10,7 +10,7 @@ Im Ideenraum kannst du den Text noch ändern. Wähle **Profil auswählen** und p
 
 Für ein weiteres Projekt öffne die Projektauswahl und wähle **Neues Projekt planen**. Gib dein Ziel ein und wähle einen eigenen Ordner.
 
-Auf dem leeren Board öffnet **Mit dem Teammanager planen** den Entwurf wieder. Ungesendete Änderungen am ersten Satz bleiben in diesem Fenster erhalten. Mit **Etappe speichern** kannst du einen Aufgabenvorschlag nach einem Neustart weiterbearbeiten. **Im Chat besprechen** und **Im Team besprechen** öffnen ein eigenes Gespräch. Dein Entwurf wird dabei nicht mitgeschickt.
+Auf dem leeren Board öffnet **Mit dem Teammanager planen** den Entwurf wieder. Ungesendete Änderungen am ersten Satz bleiben in diesem Fenster erhalten. **Etappe speichern** sichert dein Ziel und die Aufgaben auf diesem Gerät. Die Bestätigung erscheint an derselben Stelle. Öffne nach einem Neustart beim Teammanager **Etappen auf diesem Gerät** und wähle den Entwurf aus. Nach Änderungen an den Aufgaben kannst du eine weitere Fassung speichern. **Im Chat besprechen** und **Im Team besprechen** öffnen ein eigenes Gespräch. Dein Entwurf wird dabei nicht mitgeschickt.
 
 Für eine neue lokale Notiz im **Ideenraum** gibt es **Notiz speichern und planen**. Das speichert die Notiz und öffnet ihren Text im Entwurf. Ein automatisch erzeugter Titel erscheint dort nur einmal. Vor dem Senden kannst du den Text und das Profil prüfen. Nach einem Neustart wählst du die gespeicherte Notiz aus und öffnest **Mit dem Teammanager planen**.
 

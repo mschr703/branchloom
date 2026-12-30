@@ -499,6 +499,52 @@ it.each([{ team: true, count: 31 }, { team: true, count: 30 }, { team: false, co
     expect(f.open).not.toHaveBeenCalled();
   });
 
+it.each(['local', 'team', 'cancel', 'missing', 'wrong'])('identifies only a confirmed saved stage and keeps the next action reachable (%s)', async mode => {
+  const f = await fixture(mode === 'team', true);
+  await click('Schließen');
+  const id = crypto.randomUUID();
+  const version = { ...f.inventory, taskSelection: 'key', taskSections: [] };
+  f.projectPlanning.mockImplementation(async (call: ProjectPlanningRequest) => {
+    if (call.action === 'prepareTasks') return { ...version };
+    if (call.action === 'draftTasks') return { ...version, status: 'ready', taskPlan: { concept: 'Im Zug', question: '', tasks: initial } };
+    if (call.action !== 'taskSection' || call.operation !== 'save') throw Error();
+    const row = { id, transferId: crypto.randomUUID(), label: 'Etappe 1', count: 4, bound: false };
+    return { ...version, taskSavedId: mode === 'wrong' ? crypto.randomUUID() : id, taskSections: mode === 'missing' ? [] : [row] };
+  });
+  await click('Mit dem Teammanager planen');
+  await click('Vorschlag anfordern');
+  const save = button('Etappe speichern');
+  const saved = () => document.querySelector<HTMLElement>('.itp-stage-saved[role="status"]');
+  expect(save.disabled).toBe(false);
+  expect(saved()).toBeNull();
+  save.focus();
+  if (mode === 'cancel') f.confirm.mockReturnValueOnce(false);
+  await click('Etappe speichern');
+  expect(f.starterCards).not.toHaveBeenCalled();
+  if (mode === 'cancel') {
+    expect(saved()).toBeNull();
+    expect(document.activeElement).toBe(save);
+    expect(f.projectPlanning.mock.calls.some(([request]) => request.action === 'taskSection')).toBe(false);
+    return;
+  }
+  if (mode === 'missing' || mode === 'wrong') {
+    expect(saved()).toBeNull();
+    expect(document.querySelector('.itp-message[role="alert"]')).toBe(document.activeElement);
+    expect(button('Etappe speichern').disabled).toBe(false);
+    return;
+  }
+  expect(saved()?.textContent).toContain('auf diesem Gerät gespeichert');
+  expect(document.activeElement).toBe(saved());
+  expect(button('Etappe speichern')).toBeUndefined();
+  expect(document.querySelector('.itp-dialog header')?.textContent).toContain('Noch keine Karten angelegt');
+  await click('2. Am Bahnhof halten');
+  expect(saved()).not.toBeNull();
+  await type('.itp-title', 'Zum Gleis gehen');
+  expect(saved()).toBeNull();
+  expect(button('Etappe speichern').disabled).toBe(false);
+  expect(f.starterCards).not.toHaveBeenCalled();
+});
+
 it.each(['remove', 'continue', 'edit', 'next', 'depth'])('keeps saved stage identity distinct from further work (%s)', async action => {
   const f = await fixture(false, true);
   await click('Schließen');
@@ -532,6 +578,8 @@ it.each(['remove', 'continue', 'edit', 'next', 'depth'])('keeps saved stage iden
     expect(document.querySelector<HTMLTextAreaElement>('.itp-talk textarea')!.value).toContain('Zum Fensterplatz gehen');
     expect(button('Ins Kanban übernehmen').disabled).toBe(true);
   } else if (action === 'depth') {
+    expect(document.activeElement).toBe(document.querySelector('.itp-node button[aria-pressed="true"]'));
+    expect(document.querySelector('.itp-stage-saved')).not.toBeNull();
     await type('.itp-talk select:has(option[value="full"])', 'quick');
     await click('Ins Kanban übernehmen');
     expect(f.starterCards.mock.calls[0]![0]).toMatchObject({ plan: { id } });

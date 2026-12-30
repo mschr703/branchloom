@@ -143,7 +143,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
   const language = useUiLanguage(), t = taskText(language), p = planningText(language, true), b = boardLabels(language), r = reviewCopy(language);
   const openWorkflow = useTaskWorkflow(scope);
   const dialog = useModalDialog(), request = useRef(''), locked = useRef(false);
-  const canceled = useRef(''), stopInFlight = useRef(''), focusAfter = useRef<boolean | HTMLButtonElement>(false);
+  const canceled = useRef(''), stopInFlight = useRef(''), focusAfter = useRef<boolean | 'saved' | HTMLButtonElement>(false);
   const [data, setData] = useState<ProjectPlanningState>();
   const [draft, setDraft] = useState<Draft>();
   const [transfer, setTransfer] = useState<TaskTransfer | { state: 'kept'; planId: string; appended?: never }>();
@@ -277,10 +277,11 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
       return;
     }
     const target = area.querySelector<HTMLElement>('.itp-message, .itp-created, .itp-receipt button') ??
+      (restore === 'saved' ? area.querySelector<HTMLElement>('.itp-stage-saved') : null) ??
       (region === 'list' ? area.querySelector<HTMLElement>('.itp-node button[aria-pressed=true]') : null) ??
       [...area.querySelectorAll<HTMLTextAreaElement>('.itp-talk textarea')].at(-1);
     target?.focus();
-  }, [pending, region, dialog, transfer, bound]);
+  }, [pending, region, dialog, transfer, bound, draft?.sectionId, error]);
   const changed = draft?.sources.filter(source => draft.changed?.includes(source.id)) ?? [];
   const taken = reserved ? nodes.filter(item => reserved.has(item.key)) : active;
   const depth = draft?.depth ?? 'full';
@@ -368,6 +369,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
           ...(draft.ancestors?.length && { ancestors: withoutCurrent(draft.ancestors) }) } }
       : operation === 'open' ? { ...base, operation } : { ...base, operation, confirmed: true };
     locked.current = true;
+    if (operation === 'save' || operation === 'open') focusAfter.current = true;
     setPending('read'); fail('');
     try {
       const current = await window.studio.projectPlanning({ ...scope, ...call });
@@ -383,9 +385,12 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
           sectionId: id, reserved: current.taskIdentity?.reserved, focus: saved.plan.tasks[0]!.key });
         show('list');
       } else if (operation === 'save') {
-        if (!current.taskSavedId) throw Error();
+        if (!current.taskSavedId || !current.taskSections.some(item => item.id === current.taskSavedId)) throw Error();
         if (next) startStage(next);
-        else update({ sectionId: current.taskSavedId });
+        else {
+          focusAfter.current = 'saved';
+          update({ sectionId: current.taskSavedId });
+        }
       } else {
         for (const [key, kept] of drafts) {
           if (!kept.sectionId || kept.approval || JSON.parse(key)[0] !== opening.context) continue;
@@ -814,9 +819,13 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
           </>}
           {plan && (['assumptions', 'gaps'] as const).map(field => plan[field]?.length ?
             <div key={field}><strong>{t(field)}</strong><ul>{plan[field].map(item => <li key={item}>{item}</li>)}</ul></div> : null)}
-          {!!nodes.length && data.taskSelection && !bound && <button type="button" className="secondary-button"
-            disabled={!!draft.sectionId || !!changed.length || !!draft.message.trim() || invalid || missing || long}
-            onClick={() => void section('save', crypto.randomUUID())}>{t('saveStage')}</button>}
+          {!!nodes.length && data.taskSelection && !bound && (draft.sectionId
+            ? !changed.length && <p className="itp-stage-saved" role="status" tabIndex={-1}>
+              <Check size={16} aria-hidden />{t('stageStored')}
+            </p>
+            : <button type="button" className="secondary-button"
+              disabled={!!changed.length || !!draft.message.trim() || invalid || missing || long}
+              onClick={() => void section('save', crypto.randomUUID())}>{t('saveStage')}</button>)}
           {!!nodes.length && !!plan?.next?.length && data.taskSelection && <div><strong>{t('stages')}</strong>
             {plan.next.map(label => <button key={label} type="button" className="text-button itp-stage"
               disabled={!!changed.length || !!draft.message.trim() || invalid || missing || long}

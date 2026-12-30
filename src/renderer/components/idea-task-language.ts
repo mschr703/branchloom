@@ -96,6 +96,8 @@ const labels = {
   stages: line('Weitere Etappen', 'Next stages', 'Étapes suivantes', '后续阶段', 'Следующие этапы'),
   continue: line('Diese Etappe planen', 'Plan this stage', 'Planifier cette étape', '规划本阶段', 'Запланировать этап'),
   previously: line('Schon geplant', 'Already planned', 'Déjà prévu', '已规划', 'Уже запланировано'),
+  stageStored: line('Ziel und Aufgaben auf diesem Gerät gespeichert.', 'Goal and tasks saved on this device.',
+    'Objectif et tâches enregistrés sur cet appareil.', '目标和任务已保存在此设备上。', 'Цель и задачи сохранены на этом устройстве.'),
   saveStage: line('Etappe speichern', 'Save stage', 'Enregistrer l’étape', '保存阶段', 'Сохранить этап'),
   keepLinks: line('Der neue Vorschlag würde Verknüpfungen zu bestehenden Karten verlieren. Dein Entwurf ist erhalten. Ändere die betroffenen Aufgaben einzeln oder bitte darum, ihre Titel zu behalten.',
     'The new suggestion would lose links to existing cards. Your draft is intact. Edit the affected tasks individually or ask to keep their titles.',
