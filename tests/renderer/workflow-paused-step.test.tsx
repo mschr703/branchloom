@@ -91,6 +91,27 @@ describe('paused multi-step workflow view', () => {
     expect(liveQueue.indexOf('id="workflow-workflow"')).toBeGreaterThan(liveQueue.indexOf('class="queue-summary"'));
   });
 
+  it('keeps the remaining tasks ahead of adopted cards when only five rows are shown', () => {
+    const cards = Array.from({ length: 8 }, (_, position) => ({ ...snapshot.cards[0]!, id: 'item-' + position,
+      title: 'Task ' + position, position }));
+    const current: Workflow = { ...workflow, cardIds: cards.slice(5).map(card => card.id),
+      stepCards: cards.map((card, index) => index < 5
+        ? { cardId: card.id, sessionId: 'original-' + index, state: 'complete',
+          ...(index === 0 ? { revisedCardAdoptedAt: at } : { adoptedAt: at }) }
+        : { cardId: card.id, sessionId: null, state: 'pending' }) };
+    const html = renderToStaticMarkup(createElement(WorkflowView, {
+      snapshot: { ...snapshot, cards, workflows: [current] }, mutate }));
+    const first = html.split('class="wf-step-cards"')[1]!.split('<details>')[0]!;
+    expect(first).toContain('5 von 8 Karten bearbeitet');
+    expect(first).toContain('Task 5');
+    expect(first).toContain('Task 6');
+    expect(first).toContain('Task 7');
+    expect(first.indexOf('Task 7')).toBeLessThan(first.indexOf('Task 0'));
+    expect(first).toContain('Überarbeitete Karte im Projekt');
+    expect(html).toContain('Weitere Karten (3)');
+    expect(current.cardIds).toEqual(['item-5', 'item-6', 'item-7']);
+  });
+
   it('distinguishes a stopped agent from a result actually adopted into this project', () => {
     const next = { ...snapshot.cards[0]!, id: 'later', title: 'Desserts' };
     const recent: Workflow = { ...workflow, state: 'done', currentStep: 2, pauseReason: undefined, cardIds: [next.id],

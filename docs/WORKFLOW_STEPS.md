@@ -32,6 +32,8 @@ Bei einem lokalen Codex-Lauf öffnet **Lauf ansehen** zuerst den **Überblick**,
 
 Arbeiten zwei Karten an derselben Datei, kann beim Übernehmen ein Konflikt entstehen. Starte die Korrektur bei Bedarf aus der betroffenen Karte. Kann Git dort den Stand einer früheren Karte nicht ermitteln, wähle **Erneut prüfen**. Deine Eingabe bleibt erhalten. Der Start bleibt eine eigene Entscheidung.
 
+Bei vielen Karten zeigt der Workflow zuerst die laufenden und noch zu bearbeitenden Karten. Unter **Weitere Karten** findest du die übrigen.
+
 Wenn du die Karte in derselben Arbeitskopie weiterbearbeiten lässt, zeigt der Workflow den weiteren Lauf an. Öffne anschließend **Aktuellen Stand ansehen**, um die Dateien zu prüfen. Nach der Übernahme zählt die überarbeitete Karte weiter zum Schritt, sofern die App sie sicher zuordnen kann. Im Verlauf bleibt der ursprüngliche Lauf erhalten.
 
 Bei ausgeschalteter Automatik steht ein aktueller lokaler Workflow mit mehreren Karten direkt unter der Überschrift. Ist die Automatik eingeschaltet oder pausiert, bleiben ihre Bedienelemente oben erreichbar. Öffne eine Karte über ihren Titel oder über **Änderungen prüfen**. **Zurück zum Workflow** bringt dich zum selben Ablauf. Das Schließen der Karte mit dem Kreuz führt wie bisher aufs Board. Die Rückkehr startet keinen Agenten.

@@ -61,7 +61,7 @@ export function workflowStepProgress(snapshot: ProjectSnapshot, workflow: Workfl
   const rank = ({ row, input, followUp }: typeof rows[number]) =>
     row.cardId === next ? -1 : row.state === 'needs_review' || row.state === 'manual_wait' ? 0 :
     row.state === 'running' || followUp?.state === 'running' ? 1 :
-      followUp || (input && state === 'paused') ? 2 : row.state === 'pending' ? 4 : 3;
+      followUp || (input && state === 'paused') ? 2 : stepCardAdoption(row) ? 5 : row.state === 'pending' ? 4 : 3;
   if (rows.length > 5) rows.sort((a, b) => rank(a) - rank(b));
   const inProject = state === 'done' && rows.every(item => stepCardAdoption(item.row) && item.row.state === 'complete');
   return { snapshot, workflow, cards, rows, complete, next, inProject, needsReview: state === 'done' && !!next };
