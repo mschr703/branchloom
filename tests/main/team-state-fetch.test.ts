@@ -512,6 +512,33 @@ describe('personal correction downloads', () => {
     return { ...fixture, request, first, finish, fail };
   }
 
+  it('discards an in-flight packet on a local stop and requires opt-in again after reconnecting', async () => {
+    const { fetches, scope, setup, ready, request, first, finish, packetTarget, source, service, open } = await pendingPacket(true);
+    const remote = { sessionGuard: () => () => true,
+      checkoutSession: vi.fn(async () => ({ memberId: scope.expectedMemberId, fingerprint: 'local' })) };
+    await withFollowMember(remote, scope, () => fetches.stopFor(scope));
+    expect(request.current()).toBe(false);
+    finish(ready);
+    await expect(first).rejects.toThrow(reviewBaseMessages.changed);
+    fetches.stop();
+
+    const next = open(), grantId = randomUUID();
+    const renewed: TeamAgentSetup = { ...setup, canFetch: true, incomingCorrection: { ...source, grantId } };
+    service.read.mockResolvedValue(renewed);
+    service.fetchShared.mockClear();
+    const enable = () => withFollowMember(remote, scope, () => next.set(scope, false, true, packetTarget));
+    remote.checkoutSession.mockRejectedValueOnce(Error('Signed out'));
+    await expect(enable()).rejects.toThrow('Signed out');
+    await next.tick();
+    expect((await next.after(scope, renewed)).follow).toMatchObject({ on: false, packets: false });
+    expect(service.fetchShared).not.toHaveBeenCalled();
+    const result = await enable();
+    expect(result.follow).toMatchObject({ on: false, packets: true });
+    expect(service.fetchShared).toHaveBeenCalledExactlyOnceWith(scope, true, expect.objectContaining({ grantId, packetTarget, git: false }));
+    expect(request.current()).toBe(false);
+    next.stop();
+  });
+
   it.each([false, true])('observes the exact received object without cancelling its final grant check (Git %s)', async withGit => {
     const { fetches, scope, ready, request, first, finish, service } = await pendingPacket(withGit);
     expect(request.current()).toBe(true);

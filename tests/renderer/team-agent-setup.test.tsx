@@ -610,6 +610,48 @@ it('needs a pinned member for a local stop when Members opens without any server
   expect(api.teamAgentSetup).not.toHaveBeenCalled();
 });
 
+it('requires a new review after cancelling, stopping offline and regaining start rights in Members', async () => {
+  const member = { ...developer, workspaceId: scope.workspaceId, canStartAgent: true };
+  const { api, click, render, button, host } = setup(recipientCopy, member);
+  const { tick, changed } = copyConfirmation();
+  const poll = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  const stop = vi.fn().mockResolvedValue(undefined), follow = vi.fn();
+  Object.assign(api, { stopTeamStateFollow: stop, setTeamStateFollow: follow });
+  const selected = { ...recipientCopy, incomingCorrection: undefined, ready: true, localCommit: recoveryCommit, checkoutPath: '/reviewed' };
+  api.recoverTeamCorrection.mockResolvedValueOnce(inspected)
+    .mockResolvedValueOnce({ ...inspected, choiceId: 'fresh-choice' })
+    .mockResolvedValueOnce({ step: 'active', setup: selected });
+  await render(<TeamWorkspaceView {...scope} expectedMemberId={member.id} />);
+  await click('Korrektur prüfen');
+  await click('Abbrechen');
+  api.teamWorkspace.mockRejectedValueOnce(Error('Coordinator request failed (HTTP 503).'));
+  await poll();
+  await click(stopBoth);
+
+  api.teamProjectMembers.mockResolvedValueOnce([owner, { ...member, canStartAgent: false }]);
+  await poll();
+  expect(host.querySelector('.team-agent-setup')).toBeNull();
+  expect(button(stopBoth)).toBeUndefined();
+  api.teamAgentSetup.mockResolvedValue({ ...recipientCopy, canFetch: true,
+    incomingCorrection: { ...correctionSource, grantId: 'fresh-grant' },
+    follow: { on: false, packets: false, packetTarget: '6'.repeat(64) } });
+  await poll();
+  expect(api.recoverTeamCorrection).toHaveBeenCalledOnce();
+  expect(button('Arbeitskopie verwenden')).toBeUndefined();
+  for (const name of ['teamStateFollow', 'teamPacketFollow'])
+    expect(host.querySelector<HTMLInputElement>('input[name=' + name + ']')?.checked).toBe(false);
+  await click('Korrektur prüfen');
+  expect(api.recoverTeamCorrection).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'prepare', grantId: 'fresh-grant' }));
+  await tick();
+  expect(changed).not.toHaveBeenCalled();
+  await click('Arbeitskopie verwenden');
+  expect(api.recoverTeamCorrection).toHaveBeenLastCalledWith({ ...recoveryScope, expectedMemberId: member.id,
+    action: 'use', grantId: 'fresh-grant', choiceId: 'fresh-choice', confirmed: true });
+  expect(changed).toHaveBeenCalledOnce();
+  expect(follow).not.toHaveBeenCalled();
+  expect(api.fetchTeamProjectState).not.toHaveBeenCalled();
+});
+
 it('clears the file review on loss of contact and only stops both local downloads for the displayed member on request', async () => {
   const { api, host, render, click, button } = setup(recipientCopy, { ...developer, canStartAgent: true });
   const stop = vi.fn().mockResolvedValue(undefined);
