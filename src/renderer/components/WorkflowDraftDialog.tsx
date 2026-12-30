@@ -83,8 +83,8 @@ export function WorkflowDraftDialog({ snapshot, language, editing, fromPlan, nam
   const [untouched, setUntouched] = useState(true);
   const focusAgent = useRef(false);
   const missing = cardIds.filter(id => !cardSet.has(id));
-  const earlier = useMemo(() => editing || missing.length ? [] : workflowPrerequisites(snapshot, cardIds),
-    [snapshot, cardIds, editing, missing.length]);
+  const earlier = useMemo(() => missing.length ? [] : workflowPrerequisites(snapshot, cardIds),
+    [snapshot, cardIds, missing.length]);
   const additional = earlier.filter(item => item.action === 'select');
   function select(ids: string[]) {
     setExpansion(undefined);

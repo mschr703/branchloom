@@ -472,6 +472,86 @@ it('explains an invalid review before saving and keeps any save error inside the
   expect(f.api.setWorkflowState).not.toHaveBeenCalled();
 });
 
+it('shows real cards and open prerequisites in a saved local draft without offering a run as complete', async () => {
+  const f = setup();
+  Object.assign(f.api, {
+    workflowAgentSettings: vi.fn().mockResolvedValue({ agentId: '', model: '', effort: '' }),
+    projectGitSetup: vi.fn(async () => ({ status: 'plain', path: 'example', root: null })),
+    reviewedPlans: vi.fn().mockResolvedValue([]), reviewRules: vi.fn().mockResolvedValue([]),
+    queueOutlook: vi.fn().mockResolvedValue(null), queueResults: vi.fn().mockResolvedValue(null),
+  });
+  const first = f.snapshot.cards[0]!;
+  const titles = ['Meals', 'Drinks', 'Total', 'Check the menu', 'Preview', 'Review', 'Publish'];
+  f.snapshot.cards = titles.map((title, i) => ({ ...first, title, id: 'm' + i }));
+  const ids = f.snapshot.cards.map(card => card.id);
+  f.snapshot.workflows = [{ id: 'draft', projectId, name: 'Cafe', cardIds: ids, state: 'draft',
+    currentStep: 0, createdAt: time, updatedAt: time, steps: [{ id: 'step', columnId: 'step1',
+      agentId: 'builder', requireApproval: false, useWorktree: true, parallel: true }] }];
+  f.snapshot.cardWaits = { m2: [
+    { cardId: 'm0', title: 'Former title', source: 'manual', state: 'open', revision: 1 },
+    { cardId: 'm1', title: 'Drinks', source: 'manual', state: 'open', revision: 1 },
+  ], m3: [{ cardId: 'm2', title: 'Total', source: 'manual', state: 'confirm', revision: 1 }] };
+  const open = vi.fn();
+  const render = (fromCardId?: string) => act(async () => f.root.render(<WorkflowView language="en" snapshot={{ ...f.snapshot }}
+    openWorkflow={fromCardId ? { id: 'draft', token: 1, fromCardId } : null}
+    mutate={fn => fn()} onOpenStepCard={open} />));
+  await render();
+  const overview = () => f.host.querySelector<HTMLElement>('#workflow-draft .wf-draft-cards')!;
+  expect(overview().querySelectorAll(':scope > ul > li')).toHaveLength(5);
+  expect(overview().querySelector('details summary')?.textContent).toContain('(2)');
+  expect(overview().textContent).toContain('Waiting for Meals · Drinks');
+  expect(overview().textContent).toContain('Awaiting approval for Total');
+  expect(overview().textContent).not.toContain('Former title');
+  expect(overview().textContent).not.toContain('processed');
+  expect(f.host.querySelector<HTMLButtonElement>('#workflow-draft .workflow-actions .primary-button')?.disabled).toBe(true);
+  await act(async () => overview().querySelector<HTMLButtonElement>('.wf-step-title')!.click());
+  expect(open).toHaveBeenCalledExactlyOnceWith('m0', 'draft');
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+  expect(overview().querySelector('details')?.open).toBe(false);
+  await render('m6');
+  expect(overview().querySelector('details')?.open).toBe(true);
+  expect(document.activeElement).toBe(overview().querySelector('[data-card-id="m6"]'));
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+  f.snapshot.cardWaits.m2![0]!.state = 'done';
+  await render();
+  expect(overview().textContent).not.toContain('Waiting for Meals');
+  expect(overview().textContent).toContain('Waiting for Drinks');
+  f.snapshot.cards = f.snapshot.cards.map(row => row.id === 'm1' ? { ...row, archivedAt: time } : row);
+  await render();
+  expect(overview()).toBeNull();
+  expect(f.host.querySelector('#workflow-draft .inline-note')?.textContent).toContain('card selection has changed');
+  expect(f.host.querySelector('#workflow-draft')?.textContent).not.toContain('Drinks');
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
+it('can include an earlier card in a reopened draft without creating another workflow', async () => {
+  const f = setup();
+  const update = vi.fn(async () => ({ id: 'rollout' }));
+  Object.assign(f.api, {
+    workflowAgentSettings: vi.fn().mockResolvedValue({ agentId: '', model: '', effort: '' }),
+    reviewedPlans: vi.fn().mockResolvedValue([]), reviewRules: vi.fn().mockResolvedValue([]),
+    queueOutlook: vi.fn().mockResolvedValue(null), queueResults: vi.fn().mockResolvedValue(null),
+    updateDraftWorkflow: update, createWorkflow: vi.fn(),
+  });
+  const first = f.snapshot.cards[0]!;
+  f.snapshot.cards.push({ ...first, id: 'earlier', title: 'Foundation' }, { ...first, id: 'later', title: 'Last step' });
+  f.snapshot.cardWaits = { existing: [{ cardId: 'earlier', title: 'Foundation', source: 'manual', state: 'open', revision: 1 }] };
+  f.snapshot.workflows = [{ id: 'rollout', projectId, name: 'Review', cardIds: ['existing', 'later'], state: 'draft',
+    currentStep: 0, createdAt: time, updatedAt: time, steps: [{ id: 'test', columnId: 'step1',
+      agentId: null, requireApproval: false }] }];
+  await act(async () => f.root.render(<WorkflowView language="en" snapshot={f.snapshot} mutate={fn => fn()} />));
+  expect(f.host.querySelector('.wf-draft-cards')?.textContent).toContain('Waiting for Foundation');
+  await f.click('Edit draft');
+  expect(f.host.querySelector('.wf-prerequisites')?.textContent).toContain('Foundation');
+  await f.click('Include pending cards (1)');
+  expect(f.host.querySelector('.wf-parallel-setup')).toBeNull();
+  expect(update).not.toHaveBeenCalled();
+  await act(async () => f.host.querySelector<HTMLButtonElement>('.workflow-draft-modal button[type=submit]')!.click());
+  expect(update).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'rollout', cardIds: ['earlier', 'existing', 'later'] }));
+  expect(window.studio.createWorkflow).not.toHaveBeenCalled();
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
 it.each(['running', 'paused', 'done', 'stale', 'archived', 'team', 'other-project'] as const)(
   'shows the real multi-card step and opens only a matching session or its review (%s)', async mode => {
     const f = setup();

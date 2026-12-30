@@ -2,7 +2,9 @@
 
 Wenn du den Plan des Teammanagers mit mehreren Karten ins lokale Board übernommen hast, wähle **Workflow planen**. Für ein neues Projekt wählst du bei **Agent für Executing** das Profil aus und klickst auf **Parallel vorbereiten**. Das setzt im Entwurf die Häkchen für **Executing**, **Eigene Arbeitskopie** und **Karten parallel**. Kontrolliere die Auswahl. **Workflow anlegen** speichert sie. Erst **Starten** beginnt die Arbeit. Karten mit offenen Voraussetzungen warten. Änderungen der ersten Karte kannst du über **Änderungen prüfen** ins Projekt übernehmen.
 
-Wartet eine ausgewählte Karte auf frühere Arbeit, zeigt der neue lokale Entwurf die fehlenden Karten mit Namen. Du kannst offene, noch unbearbeitete Karten gemeinsam auswählen. **Zusätzliche Auswahl aufheben** stellt die vorige Auswahl wieder her. Braucht eine Karte eine Freigabe oder war sie schon in Arbeit, prüfe sie auf dem Board. Der Entwurf erteilt keine Freigaben.
+In einem gespeicherten lokalen Entwurf mit mehreren Karten zeigt **Karten und Abhängigkeiten**, welche Aufgabe worauf wartet. Wähle einen Titel, um die Karte zu prüfen. **Zurück zum Workflow** bringt dich zur selben Zeile. **Kein Vorgänger offen** bezieht sich auf die Verbindungen zwischen den Karten. Prüfe vor dem Start auch das Profil und den Projektordner.
+
+Wartet eine ausgewählte Karte auf frühere Arbeit, zeigt die lokale Kartenauswahl die fehlenden Karten mit Namen. Du kannst offene, noch unbearbeitete Karten gemeinsam auswählen. **Zusätzliche Auswahl aufheben** stellt die vorige Auswahl wieder her. Braucht eine Karte eine Freigabe oder war sie schon in Arbeit, prüfe sie auf dem Board. Der Entwurf erteilt keine Freigaben.
 
 Die Abkürzung **Parallel vorbereiten** erscheint bei einer einzelnen, noch nicht eingerichteten Spalte **Executing**. Sie bleibt verfügbar, wenn du die vorgeschlagenen früheren Karten gemeinsam hinzunimmst. Bei einer anderen manuellen Auswahl entfällt die Abkürzung. Bei einer anderen Spaltenaufteilung kannst du die Schritte selbst auswählen.
 

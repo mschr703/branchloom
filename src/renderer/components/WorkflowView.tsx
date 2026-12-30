@@ -31,6 +31,7 @@ import { useWorkflowCards, type TaskCardSelection } from './ConversationPlan';
 import { WorkflowStepRows, stepColumn } from './WorkflowStepRows';
 import { WorkflowRunEvidencePanel } from './WorkflowRunEvidencePanel';
 import { WorkflowStepCards, workflowStepProgress, revealWorkflowStep } from './WorkflowStepCards';
+import { WorkflowDraftCards } from './WorkflowDraftCards';
 import { WorkflowStepHaltpointControl } from './WorkflowStepHaltpointControl';
 import { QueueResultsPanel } from './QueueResultsPanel';
 import { QueueNextCards, QueueTakenCards, QueueWidthField } from './QueueCards';
@@ -40,7 +41,7 @@ import { parseQueueDeadline, queueDurationHours } from '../../shared/queue-deadl
 import '../queue-preview.css';
 import './workflow-workbench.css';
 
-interface Props { registerLeaveGuard?: (guard: () => boolean) => () => void; snapshot: ProjectSnapshot; mutate: Mutate; openWorkflow?: { id: string; token: number } | null; openPlan?: { id: string; token: number } | null; queueCommand?: { text: string; token: number } | null; onQueueCommandHandled?: () => void; onOpenCard?: (cardId: string) => void; onQuestion?: (id: string) => void; onOpenSession?: (sessionId: string) => void; onOpenWorktree?: (cardId: string, target: 'basis' | 'integration') => void;
+interface Props { registerLeaveGuard?: (guard: () => boolean) => () => void; snapshot: ProjectSnapshot; mutate: Mutate; openWorkflow?: { id: string; token: number; fromCardId?: string } | null; openPlan?: { id: string; token: number } | null; queueCommand?: { text: string; token: number } | null; onQueueCommandHandled?: () => void; onOpenCard?: (cardId: string) => void; onQuestion?: (id: string) => void; onOpenSession?: (sessionId: string) => void; onOpenWorktree?: (cardId: string, target: 'basis' | 'integration') => void;
   onShowProject?: () => void;
   onOpenProfile?: (workflowId: string, agentId?: string) => void;
   onOpenStepSession?: (sessionId: string, workflowId: string) => void;
@@ -99,6 +100,9 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
   const currentLanguage = useUiLanguage();
   const language = preference ?? currentLanguage;
   const t = workflowLabels(language);
+  const draftNames = useMemo(() => new Map(snapshot.cards
+    .filter(card => !card.archivedAt && card.projectId === snapshot.project.id)
+    .map(card => [card.id, card.title])), [snapshot.cards, snapshot.project.id]);
   const columns = useMemo(() => [...snapshot.columns].sort((a, b) => a.position - b.position), [snapshot.columns]);
   const hasTodoColumn = columns.some((column) => column.name.trim().toLocaleLowerCase('de-DE') === 'to do');
   const [showForm, setShowForm] = useState(false);
@@ -188,9 +192,21 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
   useEffect(() => {
     if (!openWorkflow) return;
     const card = document.getElementById(`workflow-${openWorkflow.id}`);
-    card?.focus({ preventScroll: true });
-    if (card) revealWorkflowStep(card);
-  }, [openWorkflow?.id, openWorkflow?.token, snapshot.project.id]);
+    if (!card) return;
+    if (openWorkflow.fromCardId) {
+      const row = Array.from(card.querySelectorAll<HTMLButtonElement>('.wf-draft-cards button[data-card-id]'))
+        .find(button => button.dataset.cardId === openWorkflow.fromCardId);
+      if (row) {
+        const more = row.closest('details');
+        if (more) more.open = true;
+        row.focus({ preventScroll: true });
+        row.scrollIntoView?.({ block: 'center' });
+        return;
+      }
+    }
+    card.focus({ preventScroll: true });
+    revealWorkflowStep(card);
+  }, [openWorkflow?.id, openWorkflow?.token, openWorkflow?.fromCardId, snapshot.project.id]);
 
   function toggle(id: string, values: string[], update: (next: string[]) => void) {
     update(values.includes(id) ? values.filter((value) => value !== id) : [...values, id]);
@@ -339,6 +355,10 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     <FlowWorkspaces language={language} snapshot={snapshot} workflow={workflow} />
     {workflow.plan && (workflow.state === 'draft' || workflow.state === 'paused') &&
       <WorkflowManualReview snapshot={snapshot} flow={workflow} language={language} mutate={mutate} />}
+    {workflow.state === 'draft' && !workflow.plan && !workflow.queueSkip && !snapshot.team &&
+      workflow.projectId === snapshot.project.id && workflow.cardIds.length > 1 &&
+      <WorkflowDraftCards ids={workflow.cardIds} names={draftNames} waits={snapshot.cardWaits}
+        language={language} onOpenCard={stepCard} current={current?.id === workflow.id} />}
     {git.panel(workflow)}
     {progress && <WorkflowStepCards progress={progress} language={language} onOpenSession={stepSession}
       onOpenCard={stepCard}

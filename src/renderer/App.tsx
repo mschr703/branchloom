@@ -154,7 +154,7 @@ const CreationPage = lazy(() => import('./components/CreationPage').then(module 
 const SharedDesignView = lazy(() => import('./components/SharedDesignView').then(module => ({ default: module.SharedDesignView })));
 const DesignInspectionView = lazy(() => import('./components/DesignInspectionView').then((module) => ({ default: module.DesignInspectionView })));
 
-type NavigationTarget = { kind: SearchKind; id: string; token: number; reviewCommentId?: string; qaReportId?: string; designReviewId?: string; disclosureReviewId?: string; qaSetup?: boolean; worktree?: 'basis' | 'integration' | 'adopt'; draft?: string; fromWorkflowId?: string };
+type NavigationTarget = { kind: SearchKind; id: string; token: number; reviewCommentId?: string; qaReportId?: string; designReviewId?: string; disclosureReviewId?: string; qaSetup?: boolean; worktree?: 'basis' | 'integration' | 'adopt'; draft?: string; fromWorkflowId?: string; fromCardId?: string };
 
 export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -757,7 +757,8 @@ export function App() {
   function navigateToEntity(kind: SearchKind, id: string, fromWorkflowId?: string): boolean {
     if (!setView(viewForSearchKind(kind))) return false;
     setTeamReviewFocus(null);
-    setNavigationTarget((old) => ({ kind, id, token: (old?.token ?? 0) + 1, fromWorkflowId }));
+    setNavigationTarget((old) => ({ kind, id, token: (old?.token ?? 0) + 1, fromWorkflowId,
+      ...(kind === 'workflow' && old?.kind === 'card' && old.fromWorkflowId === id && { fromCardId: old.id }) }));
     return true;
   }
 

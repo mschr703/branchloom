@@ -965,6 +965,27 @@ const labels = {
   independent: { de: 'Unabhängiger Review', en: 'Independent review', fr: 'Revue indépendante', 'zh-CN': '独立审查', ru: 'Независимая проверка' },
   agentFor: { de: 'Agent für {0}', en: 'Agent for {0}', fr: 'Agent pour {0}', 'zh-CN': '“{0}”的智能体', ru: 'Агент для «{0}»' },
   manualMode: { de: 'Manuell', en: 'Manual', fr: 'Manuel', 'zh-CN': '手动', ru: 'Вручную' },
+  draftCards: {
+    de: 'Karten und Abhängigkeiten',
+    en: 'Cards and dependencies',
+    fr: 'Cartes et dépendances',
+    'zh-CN': '卡片与依赖关系',
+    ru: 'Карточки и зависимости',
+  },
+  draftNoWait: {
+    de: 'Kein Vorgänger offen',
+    en: 'No pending prerequisites',
+    fr: 'Aucun prérequis en attente',
+    'zh-CN': '没有待完成的前置卡片',
+    ru: 'Нет незавершённых зависимостей',
+  },
+  draftNeedsApproval: {
+    de: 'Freigabe für {0} fehlt',
+    en: 'Awaiting approval for {0}',
+    fr: 'Validation en attente pour {0}',
+    'zh-CN': '等待批准 {0}',
+    ru: 'Ожидается подтверждение для «{0}»',
+  },
   stepInProject: { de: 'Ins Projekt übernommen', en: 'In the project', fr: 'Intégrée au projet', 'zh-CN': '已合入项目', ru: 'Включена в проект' },
   stepReviewOpen: { de: 'Prüfung offen', en: 'Review pending', fr: 'Vérification en attente', 'zh-CN': '待检查', ru: 'Ожидает проверки' },
   stepReviewHint: {
