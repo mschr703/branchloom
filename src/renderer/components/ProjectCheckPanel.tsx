@@ -13,6 +13,8 @@ const phases = {
   untested: 'Nicht geprüft', stopped: 'Gestoppt', error: 'Prüfung unterbrochen',
 } as const satisfies Record<ProjectCheckPhase, string>;
 const outcomes = { pass: 'Bestanden', fail: 'Fehlgeschlagen', untested: 'Nicht geprüft' } as const;
+const studioRefresh = 'Übernahmen ändern die Testkopie nicht. Speichere den neuen Stand in Studio und bestätige ihn vor jeder Wiederholung.';
+const confirmCopy = 'Ist der aktuelle Stand in „{0}“ gespeichert? Dieselben Schritte jetzt erneut prüfen?';
 const teamNotice = 'Die Karte ist für das Team sichtbar. Sie enthält den Prüfbericht und die Schritte zum Nachstellen.';
 const targetKey = (target: Target) => JSON.stringify([target.kind, target.id, target.name]);
 const busy = (phase: ProjectCheckPhase) => phase === 'planning' || phase === 'checking';
@@ -45,9 +47,13 @@ function History({ reports, t, openCard, repair, disabled, team }: {
   return <section className="project-check-section">
     <h3>{t('Verlauf')}</h3>
     {reports.map((report, index) => <details className="project-check-report" key={report.at} open={!index}>
-      <summary>{t(phases[report.phase])} · <time>{t.date(report.at, { dateStyle: 'short', timeStyle: 'short' })}</time>
+      <summary>{report.superseded && <>{t('Früherer Projektstand')} · </>}{t(phases[report.phase])}
+        {report.analysisMissing && <> · {t('Bewertung durch das Prüfprofil fehlt')}</>}
+        {' · '}<time>{t.date(report.at, { dateStyle: 'short', timeStyle: 'short' })}</time>
         {report.target && <> · <bdi>{targetName(report.target, t)}</bdi></>}</summary>
-      <p>{report.phase === 'untested' && report.observations[0]?.detail === report.summary
+      {report.superseded && <p>{t('Prüfe den aktuellen Stand, bevor du Nacharbeit anlegst.')}</p>}
+      <p>{report.analysisMissing || report.superseded ? checkMessage(t, report.summary)
+        : report.phase === 'untested' && report.observations[0]?.detail === report.summary
         ? measuredDetail(t, report.summary) : report.summary}</p>
       <ol>
         {report.observations.map((observation, i) => {
@@ -69,7 +75,7 @@ function History({ reports, t, openCard, repair, disabled, team }: {
         ? <button type="button" className="text-button" onClick={() => openCard(report.repair!.id)}>
           {t('Nacharbeit')} · <bdi>{report.repair.title}</bdi>
         </button>
-        : !index && repair && report.phase === 'failed' && report.observations.some(o => o.status === 'fail') &&
+        : !index && !report.superseded && repair && report.phase === 'failed' && report.observations.some(o => o.status === 'fail') &&
           <div className="project-check-actions">
             <button type="button" className="secondary-button" disabled={disabled} onClick={repair}>{t('Nacharbeit als Karte anlegen')}</button>
             <p>{team && <>{t(teamNotice)} </>}{t('Die Karte startet keinen Agenten.')}</p>
@@ -99,10 +105,12 @@ function Setup({ t, config, view, change, disabled, search, searched, plan, canP
     const next = view.targets.find(x => targetKey(x) === key);
     if (!next || key === targetKey(config.target)) return;
     const sameRoute = site && next.kind === 'site';
+    const sameGame = config.target.kind === 'studio' && next.kind === 'studio';
     if (config.steps.length && !window.confirm(t(sameRoute
       ? 'Den bisherigen Seitenweg für die ausgewählte Fassung übernehmen?'
-      : 'Neues Testziel wählen und die bisherigen Schritte verwerfen?'))) return;
-    change({ target: next, steps: sameRoute ? config.steps : [], ...reset });
+      : sameGame ? 'Die bisherigen Schritte für „{0}“ übernehmen?'
+      : 'Neues Testziel wählen und die bisherigen Schritte verwerfen?', next.name))) return;
+    change({ target: next, steps: sameRoute || sameGame ? config.steps : [], ...reset });
   }
   return <>
     <section className="project-check-section">
@@ -140,7 +148,7 @@ function Setup({ t, config, view, change, disabled, search, searched, plan, canP
       {target && site && <p>{t('Nur statische Links, kein JavaScript oder Formular.')} {t('Die Prüfung gilt für diese Fassung. Wähle eine neue Fassung nach der Übernahme erneut aus.')}</p>}
       {target && !site && <p>{t(studio ? 'Die Schritte laufen nur in der gewählten Studio-Testkopie.' :
         'Das Profil bewertet die freigegebenen Belege. Es bedient die App oder das Spiel dabei nicht.')}
-        {studio && <> {t('Speichere Änderungen an der Testkopie vor dem Start in Studio.')}</>}</p>}
+        {studio && <> {t(studioRefresh)}</>}</p>}
       {target?.kind === 'project' && <p>{t(team ? 'Ergänze deine eigenen Beobachtungen zu den einzelnen Schritten.' : 'Als automatischer Beleg zählt nur ein exakt passender, bereits bestandener npm run-Befehl. Ergänze andere Ergebnisse selbst.')}</p>}
       <p>{t('Das Prüfprofil erhält Ziel, Kartentitel, freigegebene Ergebnisbelege, Schritte und Beobachtungen.')}</p>
     </section>
@@ -168,7 +176,7 @@ function Setup({ t, config, view, change, disabled, search, searched, plan, canP
       {(!config.steps.length || used > 0) && config.maxCalls < 2 && <p role="status">{t('Für einen Vorschlag und einen Test brauchst du mindestens zwei Modellaufrufe.')}</p>}
       {manual && <p role="status">{t('Deine Beobachtungen gehen beim Start an das gewählte Prüfprofil. Sie gelten für eine Prüfung.')}</p>}
       {config.steps.length > 0 && !manual && !(team && config.target.kind === 'project') && <>
-        {!site && <label>
+        {config.target.kind === 'project' && <label>
           <input type="checkbox" checked={config.automatic} disabled={disabled || config.maxRounds < 2 || config.maxCalls - used < 2}
             onChange={event => change({ automatic: event.currentTarget.checked })} />
           {t('Nach Übernahmen automatisch erneut prüfen, solange Branchloom geöffnet ist')}
@@ -283,6 +291,11 @@ export function ProjectCheckPanel({ projectId, remote, language, onOpenCard }: P
   const spent = !!config && (view.calls >= config.maxCalls || history.length >= config.maxRounds);
   const tested = !!history.length && !busy(phase);
   const retry = !!config && tested && match(config) && !spent && !needsEvidence && !config.steps.some(step => step.manual);
+  function repeat() {
+    if (!retry || !config || disabled) return;
+    if (config.target.kind === 'studio' && !window.confirm(t(confirmCopy, config.target.name))) return;
+    void request('retry');
+  }
   const canStop = running;
   function plan() {
     if (!draft || !canPlan || (tested ? !window.confirm(t('Damit beginnt ein neuer Prüfauftrag. Den bisherigen Verlauf ersetzen?'))
@@ -294,14 +307,16 @@ export function ProjectCheckPanel({ projectId, remote, language, onOpenCard }: P
     const manual = draft.steps.some(step => step.manual);
     const prompt = [
       tested && t('Damit beginnt ein neuer Prüfauftrag. Den bisherigen Verlauf ersetzen?'),
+      tested && draft.target.kind === 'studio' && t('Gespeicherten Stand in „{0}“ prüfen?', draft.target.name),
       manual && t('Eigene Beobachtungen an „{0}“ senden und die Prüfung starten?', view?.profiles.find(p => p.id === draft.agentId)?.name ?? ''),
     ].filter(Boolean).join('\n');
     if (prompt && !window.confirm(prompt)) return;
     void request('run', { ...draft, language, maxRounds: manual ? 1 : draft.maxRounds,
-      automatic: !manual && draft.target.kind !== 'site' && draft.automatic,
+      automatic: !manual && draft.target.kind === 'project' && draft.automatic,
       repair: !manual && draft.repair && !!view?.canRepair });
   }
   function repairCard() {
+    if (history[0]?.superseded) return;
     if (remote && !window.confirm(t('Prüfbericht und Schritte zum Nachstellen als Karte mit dem Team teilen?'))) return;
     void request('repair');
   }
@@ -320,13 +335,13 @@ export function ProjectCheckPanel({ projectId, remote, language, onOpenCard }: P
 
   return <>
     <div ref={scroll} className="project-check-body" data-feedback-discard={dirty ? t('Ungespeicherte Änderungen verwerfen?') : undefined}>
-      {view.message && phase !== 'waiting' && <p role={phase === 'error' || phase === 'stopped' && config?.target.kind === 'studio'
+      {view.message && view.message !== 'Wartet auf eine neue Übernahme ins Projekt.' && <p role={phase === 'error' || phase === 'stopped' && config?.target.kind === 'studio'
         ? 'alert' : 'status'}>{checkMessage(t, view.message)}</p>}
       {editing && <Setup team={!!remote} t={t} view={view} config={draft} change={change}
         plan={plan} canPlan={canPlan} used={used} disabled={disabled} searched={searched} search={() => void request('targets')} />}
       {!editing && config && <section className="project-check-section">
         <div className="project-check-row">
-          <h3>{t(phases[phase])}</h3>
+          <h3>{t(tested && phase !== 'waiting' && history[0]?.superseded ? 'Früherer Projektstand' : phases[phase])}</h3>
           {allowance(t, view)}
         </div>
         <p><bdi>{config.goal}</bdi></p>
@@ -336,7 +351,8 @@ export function ProjectCheckPanel({ projectId, remote, language, onOpenCard }: P
           <summary>{t('Prüfschritte')} ({config.steps.length})</summary>
           <ol>{config.steps.map((step, index) => <li key={index}>{index + 1}. <bdi>{stepName(step, config.target, t)}</bdi></li>)}</ol>
         </details>}
-        {running && config.automatic && <p>{t('Nach Übernahmen automatisch erneut prüfen, solange Branchloom geöffnet ist')}</p>}
+        {running && config.target.kind === 'project' && config.automatic && <p>{t('Nach Übernahmen automatisch erneut prüfen, solange Branchloom geöffnet ist')}</p>}
+        {tested && config.target.kind === 'studio' && <p>{t(studioRefresh)}</p>}
         {(running || retry) && config.repair && <p>{t('Bei einem bestätigten Fehler eine Karte zur Nacharbeit anlegen, ohne einen Agenten zu starten')}</p>}
         {team && config.repair && <p>{t(teamNotice)}</p>}
         {tested && !match(config) && <p role="status">{t('Ziel oder Profil nicht mehr verfügbar. Wähle eine neue Kombination.')}</p>}
@@ -366,7 +382,7 @@ export function ProjectCheckPanel({ projectId, remote, language, onOpenCard }: P
         {!running && <button className="secondary-button" type="button" disabled={disabled}
           onClick={() => configure(true)}>{t('Neue Prüfung einrichten')}</button>}
         {retry && <button className="primary-button" type="button" disabled={disabled}
-          onClick={() => void request('retry')}>{t('Ablauf erneut prüfen')}</button>}
+          onClick={repeat}>{t('Ablauf erneut prüfen')}</button>}
       </>}
     </footer>
   </>;

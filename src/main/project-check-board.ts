@@ -6,12 +6,14 @@ import { finishedColumnName } from '../shared/review-destination';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { QueueState } from '../shared/types';
 import { repositoryKey } from './git-worktree';
+import { cardFingerprint } from './integration-fingerprint';
+import { cardSessionOccupied } from './local-session-occupancy';
 import { requireManualColumn } from './manual-card-column';
 import { projectPauseRequested } from './project-pause';
 import { scanModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { withheldCardDescription } from './team-card-brief';
-import type { TeamRemoteClient } from './team-remote-client';
+import type { CollaborativeTeamBoard, TeamRemoteClient } from './team-remote-client';
 import { localProject } from './worktree-basis';
 import { git } from './worktree-inspection';
 
@@ -23,9 +25,12 @@ export interface ProjectCheckBoard {
   canRepair: boolean;
   cards: { id: string; title: string; evidence: string }[];
   paused: boolean;
+  /** Bound to the one repair checked with this snapshot. Other cards need their own read. */
+  repairPending?: (cardId: string) => boolean;
 }
 
-type Remote = Pick<TeamRemoteClient, 'workspace' | 'checkoutSession' | 'sessionGuard' | 'board' | 'teamAgentBase' | 'createCard'>;
+type Remote = Pick<TeamRemoteClient, 'workspace' | 'checkoutSession' | 'sessionGuard' | 'board' | 'teamAgentBase' | 'createCard'>
+  & Partial<Pick<TeamRemoteClient, 'memberRunForCard'>>;
 type Team = Required<ProjectCheckScope>;
 type BoundScope = ProjectCheckScope & { binding?: string };
 const denied = 'Project check access unavailable.';
@@ -81,9 +86,22 @@ function receipts(store: StudioStore, projectId: string) {
   FROM adopted ORDER BY card_id`).all(projectId) as { id: string; repository: string; source: string; head: string; script: string | null }[];
 }
 
+function repairState(repairId: string | undefined, pending: boolean) {
+  return repairId === undefined ? {} : { repairPending: (id: string) => id !== repairId || pending };
+}
+
+function currentLocalAdoption(store: StudioStore, projectId: string, cardId: string) {
+  const fingerprint = store.db.prepare(`SELECT i.card_fingerprint FROM integration_items i
+    JOIN card_adoptions a ON a.item_id=i.id AND a.card_id=i.card_id
+    WHERE i.project_id=? AND i.card_id=? AND i.state='integrated'
+      AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.card_id=i.card_id AND s.started_at>=a.finished_at)`)
+    .pluck().get(projectId, cardId);
+  return !!fingerprint && !cardSessionOccupied(store.db, cardId) && fingerprint === cardFingerprint(store, cardId);
+}
+
 // Read only accepted commits. No worktree contents, session reports or test logs enter the model.
 // One bounded history walk for the entire project, rather than one blocking Git call per card.
-async function localSnapshot(store: StudioStore, projectId: string) {
+async function localSnapshot(store: StudioStore, projectId: string, repairId?: string) {
   if (!localProject(store, projectId)) throw Error(denied);
   const { path } = store.project(projectId);
   const saved = receipts(store, projectId);
@@ -113,7 +131,10 @@ async function localSnapshot(store: StudioStore, projectId: string) {
       .all(projectId) as { id: string; name: string; startsAgent: number }[];
     const paused = projectPauseRequested(store, projectId);
     const columnId = manualColumn(columns, store.projectQueue(projectId).state);
+    const pending = !validManagerId(repairId) || (cards.some(c => c.id === repairId) &&
+      (!accepted.some(([id]) => id === repairId) || !currentLocalAdoption(store, projectId, repairId)));
     const board: ProjectCheckBoard = {
+      ...repairState(repairId, pending),
       key: digest('local', projectId, accepted), title: label(project.name), paused, canRepair: !!columnId && !paused,
       cards: cards.map(({ id, title }) => ({ id, title: label(title), evidence: proof.get(id) ?? '' })),
     };
@@ -121,7 +142,25 @@ async function localSnapshot(store: StudioStore, projectId: string) {
   };
 }
 
-async function teamSnapshot(remote: Remote, scope: Team, expectedBinding?: string) {
+async function teamRepairPending(remote: Remote, scope: Team, actor: Awaited<ReturnType<Remote['checkoutSession']>>,
+  data: CollaborativeTeamBoard, cardId: string) {
+  // Only a complete snapshot can distinguish a removed repair from a missing page.
+  if (data.totalCards !== data.cards.length || new Set(data.cards.map(c => c.id)).size !== data.cards.length) return true;
+  const card = data.cards.find(c => c.id === cardId);
+  if (!card) return false;
+  const result = card.lastResult, last = card.lastMemberRun;
+  if (!remote.memberRunForCard || card.runningSince || card.memberRun || !result || result.decision !== 'adopted' ||
+      result.outdated || !last || last.runId !== result.runId || last.actorId !== result.memberId ||
+      last.state !== 'succeeded' || last.exitCode !== 0 || last.stopRequestedAt) return true;
+  // The board's last *ended* run omits cancelled and expired attempts and lacks the card revision.
+  const { workspaceId, projectId } = scope;
+  const run = await remote.memberRunForCard({ workspaceId, projectId, cardId }, actor);
+  if (!run || run.id !== result.runId || run.actorId !== result.memberId || run.state !== 'succeeded' ||
+      run.exitCode !== 0 || run.stopRequestedAt || run.codeHidden || run.readOnly) return true;
+  return (run.reviewMove?.committedRevision ?? run.phaseMove?.committedRevision ?? run.cardRevision) !== card.revision;
+}
+
+async function teamSnapshot(remote: Remote, scope: Team, expectedBinding?: string, repairId?: string) {
   const { workspaceId, projectId, expectedMemberId } = scope;
   const guard = remote.sessionGuard(workspaceId);
   const actor = await remote.checkoutSession(workspaceId);
@@ -139,12 +178,14 @@ async function teamSnapshot(remote: Remote, scope: Team, expectedBinding?: strin
   const data = await remote.board({ ...scope, cards: 'all' });
   if (data.truncated) throw Error(moved);
   const base = await remote.teamAgentBase(scope, expectedMemberId);
+  const pending = !validManagerId(repairId) || await teamRepairPending(remote, scope, actor, data, repairId);
   const mayCreate = await access();
   const paused = data.projectPauseState !== 'active';
   const columnId = manualColumn(data.columns, data.queueState);
   const accepted = data.cards.flatMap(c => c.lastResult?.decision === 'adopted' ?
     [[c.id, c.lastResult.transferId, c.lastResult.runId]] : []).sort(([a], [b]) => a!.localeCompare(b!));
   const board: ProjectCheckBoard = {
+    ...repairState(repairId, pending),
     binding, key: digest('team', workspaceId, projectId, expectedMemberId, base.kind, base.commit, base.revision, accepted),
     title: label(data.projectName), paused,
     canRepair: mayCreate && data.supportsCardDetails === true && !!columnId && !paused,
@@ -156,10 +197,10 @@ async function teamSnapshot(remote: Remote, scope: Team, expectedBinding?: strin
 
 export function createProjectCheckBoard(store: StudioStore, remote: Remote, changed: (projectId: string, cardId: string) => void) {
   return {
-    async read(scope: BoundScope): Promise<ProjectCheckBoard> {
+    async read(scope: BoundScope, repairId?: string): Promise<ProjectCheckBoard> {
       const team = teamScope(scope);
-      if (team) return (await teamSnapshot(remote, team, scope.binding)).board;
-      const snapshot = await localSnapshot(store, scope.projectId);
+      if (team) return (await teamSnapshot(remote, team, scope.binding, repairId)).board;
+      const snapshot = await localSnapshot(store, scope.projectId, repairId);
       return store.db.transaction(snapshot)().board;
     },
     async repair(scope: BoundScope, expectedKey: string, title: string, description: string, idempotencyKey: string,

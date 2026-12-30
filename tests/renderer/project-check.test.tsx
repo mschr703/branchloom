@@ -143,6 +143,60 @@ it.each(['de', 'en', 'fr', 'zh-CN', 'ru'] as const)('explains exact Studio text 
   ]);
 });
 
+it('labels older measurements, blocks outdated repairs and confirms the saved Studio copy before retry', async () => {
+  const prior = failed();
+  const message = 'Neuer Projektstand. Die Messung gilt für den vorherigen Stand.';
+  const { projectCheck } = await mount({ ...prior, message, targets: [target, studio], config: { ...config, target: studio },
+    history: [{ ...prior.history[0]!, target: studio, superseded: true, summary: message }] });
+  expect(find('.project-check-body > [role=status]').textContent).toBe(message);
+  expect(find('.project-check-report summary').textContent).toContain('Früherer Projektstand');
+  expect(find('.project-check-report').textContent).toContain('Buchung fehlgeschlagen');
+  expect(button('Nacharbeit als Karte anlegen')).toBeUndefined();
+  const approval = confirm().mockReturnValueOnce(false);
+  await click('Ablauf erneut prüfen');
+  expect(approval).toHaveBeenCalledWith(expect.stringContaining(studio.name));
+  await advance(60_000);
+  expect(projectCheck).toHaveBeenCalledTimes(1);
+  await click('Ablauf erneut prüfen');
+  expect(approval).toHaveBeenCalledTimes(2);
+  expect(projectCheck).toHaveBeenLastCalledWith({ scope, action: 'retry', revision: 'r1' });
+});
+
+it('keeps the steps when changing Studio copies explicitly, without granting automatic checks or repair', async () => {
+  const newer = { ...studio, name: 'BranchloomQA-Neu.rbxlx', id: 'newer' };
+  const draft = view({ phase: 'ready', targets: [target, studio], config: { ...config, target: studio }, calls: 1 });
+  const { projectCheck } = await mount(draft);
+  expect(find('dialog').textContent).not.toContain('Nach Übernahmen automatisch');
+  expect(find('dialog').textContent).toContain('Übernahmen ändern die Testkopie nicht');
+  await act(async () => { find('input[type=checkbox]').click(); });
+  projectCheck.mockResolvedValueOnce({ ...draft, targets: [target, newer] });
+  await click('Website und Studio-Testkopien suchen');
+  const picker = find<HTMLSelectElement>('.project-check-field select');
+  const next = picker.options[picker.options.length - 1]!.value;
+  const approval = confirm().mockReturnValueOnce(false);
+  await set('.project-check-field select', next);
+  expect(button('Prüfung starten').disabled).toBe(true);
+  await set('.project-check-field select', next);
+  expect(approval).toHaveBeenLastCalledWith('Die bisherigen Schritte für „BranchloomQA-Neu.rbxlx“ übernehmen?');
+  expect(find<HTMLInputElement>('input[type=checkbox]').checked).toBe(false);
+  expect(projectCheck).toHaveBeenCalledTimes(2);
+  await click('Prüfung starten');
+  expect(projectCheck).toHaveBeenLastCalledWith({ scope, action: 'run', revision: 'r1', config: { ...config, target: newer } });
+});
+
+it('shows a measured failure separately from the missing assessment and its cause', async () => {
+  const prior = failed();
+  const message = 'Codex-Reserve unterschritten. Prüfe Einstellungen → Agentenläufe.';
+  const summary = 'Messung gespeichert. Auswertung noch offen.';
+  await mount({ ...prior, phase: 'error', message,
+    history: [{ ...prior.history[0]!, analysisMissing: true, summary }] });
+  expect(find('.project-check-body > [role=alert]').textContent).toBe(message);
+  expect(find('.project-check-report summary').textContent).toContain('Bewertung durch das Prüfprofil fehlt');
+  expect(find('.project-check-report').textContent).toContain(summary);
+  expect(find('.project-check-report').textContent).toContain('Buchung fehlgeschlagen');
+  expect(button('Nacharbeit als Karte anlegen').disabled).toBe(false);
+});
+
 it('keeps an unconfirmed Studio stop in view above the editable steps and never restarts it', async () => {
   const active = { ...config, target: studio, automatic: true };
   const { projectCheck } = await mount(view({ phase: 'checking', targets: [target, studio], config: active }));
@@ -391,5 +445,12 @@ it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('translates measured messages, inc
   expect(stop).toContain('20');
   expect(stop).toContain(t('Der Stopp ist unbestätigt. Prüfe die Testkopie in Studio.'));
   expect(stop).not.toContain('Erwartet');
+  const coins = measuredDetail(t, 'Erwartet waren 10 Coins Sichtbar waren 20 Coins');
+  expect(coins).toContain('10 Coins');
+  expect(coins).toContain('20 Coins');
+  expect(coins).not.toContain('Erwartet');
+  expect(measuredDetail(t, 'Der vollständige sichtbare Text stimmte am angegebenen Ziel exakt überein.')).not.toContain('überein');
+  expect(t('Früherer Projektstand')).not.toContain('Projektstand');
+  expect(t('Bewertung durch das Prüfprofil fehlt')).not.toContain('Prüfprofil');
   expect(measuredDetail(t, 'Vor Übernahme von 0123abcdef45 bestand npm run check (Exit 0).')).toContain('npm run check');
 });

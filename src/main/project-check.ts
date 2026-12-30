@@ -4,7 +4,9 @@ import { canAdvise } from './advice-call';
 import { askAgent } from './manager-call';
 import { withModelCalls } from './model-calls';
 import type { createProjectCheckBoard, ProjectCheckBoard } from './project-check-board';
-import { assessCheck, checkedConfig, checkedScope, CheckProblem, designCheck, fingerprint, profileKey, projectTarget, repairText } from './project-check-protocol';
+import { assessCheck, checkedConfig, checkedScope, CheckProblem, designCheck, fingerprint, profileKey, projectTarget } from './project-check-protocol';
+import { repairText } from './project-check-repair';
+import { ReserveError } from './usage-reserve';
 import { createSiteChecks } from './project-check-site';
 import { listProjectCheckStudios, runStudioProjectCheck } from './project-check-studio';
 import type { StudioStore } from './store';
@@ -17,7 +19,7 @@ type Ports = {
   play: typeof runStudioProjectCheck;
   execute: typeof executePlanner;
 };
-type Active = { scope: ProjectCheckScope; controller: AbortController; state: RecordState };
+type Active = { scope: ProjectCheckScope; controller: AbortController; state: RecordState; superseded?: boolean };
 const first = (key: string): RecordState => ({ phase: 'idle', calls: 0, message: '', history: [],
   revision: fingerprint(['empty', key]), batch: '' });
 const stale = () => new CheckProblem('Die Prüfung hat sich geändert. Bitte nochmals öffnen.');
@@ -25,6 +27,17 @@ const noBudget = () => new CheckProblem('Das Prüfbudget ist verbraucht. Für ei
 const notReady = () => new CheckProblem('Projekt oder Berechtigung geändert. Bitte den aktuellen Stand erneut prüfen.');
 const canRepeat = (state: RecordState, config: ProjectCheckConfig) =>
   state.history.length < config.maxRounds && state.calls < config.maxCalls;
+
+const changedVersion = 'Neuer Projektstand. Die Messung gilt für den vorherigen Stand.';
+function previousRepair(history: ProjectCheckReport[]) {
+  const failedStep = (r: ProjectCheckReport) => r.steps?.[r.observations.findIndex(o => o.status === 'fail')];
+  const failed = failedStep(history[0]!);
+  if (!failed) return;
+  return history.slice(1).find(r => {
+    const other = failedStep(r);
+    return r.repair && other?.action === failed.action && other.target === failed.target && other.expected === failed.expected;
+  })?.repair;
+}
 
 /** Device-local. Access to a team check, including its history, always requires the original confirmed membership. */
 export class ProjectChecks {
@@ -48,6 +61,7 @@ export class ProjectChecks {
   private read(key: string) {
     const row = this.store.db.prepare('SELECT record_json FROM project_acceptance WHERE owner_key=?').get(key) as { record_json: string } | undefined;
     const state: RecordState = row ? JSON.parse(row.record_json) : first(key);
+    if (state.config?.target.kind === 'studio') state.config.automatic = false;
     if (['checking', 'planning', 'waiting'].includes(state.phase) && !this.active.has(key) && !this.watching.has(key)) {
       state.phase = 'stopped';
       this.disarm(state);
@@ -79,10 +93,13 @@ export class ProjectChecks {
     return current.agent;
   }
 
-  private async current(scope: ProjectCheckScope, key: string, job: Active, basis: string) {
-    const board = await this.board.read(scope);
+  private async current(scope: ProjectCheckScope, key: string, job: Active, basis: string,
+    allowOldMeasurement = false, repairId?: string) {
+    const board = await this.board.read(scope, repairId);
     if (this.closed || this.active.get(key) !== job || job.controller.signal.aborted) throw stale();
-    if (board.paused || board.key !== basis) throw notReady();
+    if (board.paused) throw notReady();
+    if (board.key !== basis) job.superseded = true;
+    if (job.superseded && !allowOldMeasurement) throw notReady();
     return board;
   }
 
@@ -95,11 +112,16 @@ export class ProjectChecks {
 
   private async publish(scope: ProjectCheckScope, key: string, job: Active, basis: string) {
     const report = job.state.history[0];
-    if (!report || report.repair || job.state.basis !== basis) throw stale();
-    const text = repairText(report);
+    if (!report || report.superseded || report.repair || job.state.basis !== basis) throw stale();
+    const text = repairText(report, job.state.config?.language);
+    const previous = previousRepair(job.state.history);
     await this.confirmSite(scope, job);
-    const board = await this.current(scope, key, job, basis);
+    const board = await this.current(scope, key, job, basis, false, previous?.id);
     if (!board.canRepair) throw notReady();
+    if (previous && board.repairPending?.(previous.id) !== false) {
+      report.repair = previous;
+      return;
+    }
     const id = fingerprint([key, job.state.batch, report.at]);
     const created = await this.board.repair(scope, basis, text.title, text.description, id,
       () => !this.closed && !job.controller.signal.aborted && this.active.get(key) === job);
@@ -117,16 +139,25 @@ export class ProjectChecks {
       state.calls++;
       this.write(scope, state, true);
       // The usage ledger references local projects. A remote ID must never debit a same-named local entry.
-      return withModelCalls(this.store.db, 'projectCheck', scope.workspaceId ? undefined : scope, () =>
-        askAgent(agent, { model: agent.model, effort: null }, schema, prompt,
-          invocation => this.ports.execute({ ...invocation, signal })));
+      try {
+        return await withModelCalls(this.store.db, 'projectCheck', scope.workspaceId ? undefined : scope, () =>
+          askAgent(agent, { model: agent.model, effort: null }, schema, prompt,
+            invocation => this.ports.execute({ ...invocation, signal })));
+      } catch (error) {
+        // The reserve check refused the launch. No model was contacted.
+        if (error instanceof ReserveError && this.active.get(key) === job && !signal.aborted) {
+          state.calls--;
+          this.write(scope, state, true);
+        }
+        throw error;
+      }
     };
     // Do not continue a long external probe on a stale permission, paused board or switched account.
     let validating = false;
     const guard = setInterval(() => {
       if (validating || signal.aborted) return;
       validating = true;
-      void current().then(() => this.agent(config)).catch(() => controller.abort()).finally(() => { validating = false; });
+      void this.current(scope, key, job, basis, action === 'run').then(() => this.agent(config)).catch(() => controller.abort()).finally(() => { validating = false; });
     }, 12_000);
     guard.unref();
     try {
@@ -144,16 +175,41 @@ export class ProjectChecks {
           const observed = config.target.kind === 'studio'
             ? await this.ports.play(config.target, config.steps, signal, this.writerDirectory)
             : config.target.kind === 'site' ? await this.site.run(scope, config.target, config.steps, signal) : undefined;
-          await current();
-          const result = await assessCheck(config, board, observed, ask);
-          await this.confirmSite(scope, job);
-          await current();
+          // A different accepted card changes the version, not the viewer's rights.
+          // Keep the readings private and tied to the snapshot in which they were taken.
+          const checkAccess = () => this.current(scope, key, job, basis, true);
+          await checkAccess();
+          let readings: Awaited<ReturnType<typeof assessCheck>> | undefined;
+          let analysisMissing = false;
+          let analysisError: unknown;
+          let result: Awaited<ReturnType<typeof assessCheck>>;
+          try {
+            result = await assessCheck(config, board, observed, ask, data => { readings = data; });
+          } catch (error) {
+            if (!readings) throw error;
+            analysisMissing = true;
+            analysisError = error;
+            result = readings;
+          }
+          await checkAccess();
           this.agent(config);
-          const report: ProjectCheckReport = { ...result, steps: config.steps, target: config.target, at: Date.now() };
+          if (!job.superseded) await this.confirmSite(scope, job);
+          if (this.active.get(key) !== job || signal.aborted) throw stale();
+          const report: ProjectCheckReport = { ...result, steps: config.steps, target: config.target, at: Date.now(),
+            ...(analysisMissing && { analysisMissing: true }), ...(job.superseded && { superseded: true }) };
           state.history.unshift(report);
           state.basis = basis;
-          // Keep the measurements even if delivery to the board fails or the app is closed.
           this.write(scope, state, true);
+          if (job.superseded) {
+            state.message = changedVersion;
+            state.phase = 'untested';
+            if (config.automatic && canRepeat(state, config)) {
+              state.phase = 'waiting';
+              this.watch(key, scope);
+            } else this.disarm(state);
+            return;
+          }
+          if (analysisMissing) throw analysisError;
         }
         const report = state.history[0]!;
         if (action === 'repair' || (report.phase === 'failed' && config.repair))
@@ -170,7 +226,7 @@ export class ProjectChecks {
       if (this.active.get(key) !== job) return;
       this.disarm(state);
       state.phase = 'error';
-      state.message = error instanceof CheckProblem ? error.message :
+      state.message = error instanceof CheckProblem || error instanceof ReserveError ? error.message :
         action === 'repair' || (config.repair && state.history[0]?.phase === 'failed' && state.basis === basis)
           ? 'Nacharbeit nicht bestätigt. Bitte das Board vor einem erneuten Versuch prüfen.'
           : 'Prüfung unterbrochen. Bitte Profil, Berechtigung und Testziel prüfen.';
@@ -218,6 +274,7 @@ export class ProjectChecks {
     }
     const state = this.read(key);
     if (this.closed) throw stale();
+    if (state.history[0] && state.basis !== board.key) state.history[0].superseded = true;
     if (input.action !== 'view' && input.action !== 'targets') {
       if (input.revision !== state.revision) throw stale();
       if (input.action === 'stop') {
@@ -234,7 +291,7 @@ export class ProjectChecks {
         if (!state.config?.steps.length || !state.history.length) throw stale();
         if (input.action === 'retry' && state.config.steps.some(step => step.manual))
           throw new CheckProblem('Bitte die eigenen Beobachtungen erneut bestätigen.');
-        if (input.action === 'repair' && (state.basis !== board.key || state.history[0]?.phase !== 'failed' || state.history[0]?.repair)) throw notReady();
+        if (input.action === 'repair' && (state.basis !== board.key || state.history[0]?.superseded || state.history[0]?.phase !== 'failed' || state.history[0]?.repair)) throw notReady();
         this.begin(scope, key, state, board, state.config, input.action === 'repair' ? 'repair' : 'run');
       } else if (input.action === 'plan' || input.action === 'run') {
         const config = checkedConfig(input.config, input.action === 'plan');
@@ -263,10 +320,12 @@ export class ProjectChecks {
       for (const [key, scope] of [...this.watching]) {
         const state = this.read(key);
         try {
-          const board = await this.board.read(scope);
+          const repairId = state.history[0]?.repair?.id;
+          const board = await this.board.read(scope, repairId);
           if (this.closed || !this.watching.has(key) || this.read(key).revision !== state.revision) continue;
           if (!state.config?.automatic || board.paused) throw notReady();
           this.agent(state.config);
+          if (repairId && board.repairPending?.(repairId) !== false) continue;
           if (state.basis !== board.key) this.begin(scope, key, state, board, state.config, 'run');
         } catch {
           if (!this.closed && this.watching.has(key) && this.read(key).revision === state.revision) {

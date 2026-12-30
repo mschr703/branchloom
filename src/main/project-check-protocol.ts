@@ -64,6 +64,8 @@ export function checkedConfig(value: ProjectCheckConfig | undefined, planning: b
   const target = value.target.kind !== 'project'
     ? { kind: value.target.kind, id: safe(field(value.target.id, 180)), name: safe(field(value.target.name, 240)) } : projectTarget;
   const steps = planning ? [] : checkedSteps(value.steps, target.kind);
+  if (target.kind === 'studio' && value.automatic)
+    throw new CheckProblem('Bitte die aktualisierte Studio-Testkopie vor dem nächsten Lauf bestätigen.');
   if (target.kind === 'site' && value.automatic) throw new CheckProblem('Eine neue Website-Fassung bitte erneut auswählen.');
   if (steps.some(step => step.manual) && (value.automatic || value.repair))
     throw new CheckProblem('Manuelle Beobachtungen gelten nur für diese Prüfung.');
@@ -81,7 +83,7 @@ const planSchema = object({ steps: list(object({ action: { ...string, enum: acti
 const playSchema = object({ summary: string, gap: string });
 export type CheckAsk = (schema: object, prompt: string) => Promise<string>;
 
-function safe(value: string) {
+export function safe(value: string) {
   try { assertSafeModelContext([{ field: 'Projektprüfung', text: value }]); }
   catch { throw new CheckProblem('Sensible Angaben in der Projektprüfung. Bitte Ziel und Belege prüfen.'); }
   return value;
@@ -126,7 +128,7 @@ function clean(value: unknown, cap: number) {
 
 type Result = Pick<ProjectCheckReport, 'phase' | 'summary' | 'observations'>;
 export async function assessCheck(config: ProjectCheckConfig, board: ProjectCheckBoard,
-  observed: ProjectCheckObservation[] | undefined, ask: CheckAsk): Promise<Result> {
+  observed: ProjectCheckObservation[] | undefined, ask: CheckAsk, measured?: (result: Result) => void): Promise<Result> {
   const { steps } = config;
   let observations: ProjectCheckObservation[];
   if (config.target.kind !== 'project') {
@@ -145,6 +147,8 @@ export async function assessCheck(config: ProjectCheckConfig, board: ProjectChec
   }
   if (observations.every(o => o.status === 'untested'))
     return { phase: 'untested', summary: observations[0]?.detail ?? 'Kein direkter Beleg.', observations };
+  measured?.({ phase: observations.some(o => o.status === 'fail') ? 'failed' : 'untested',
+    summary: 'Messung gespeichert. Auswertung noch offen.', observations });
   const how = config.target.kind === 'studio' ? 'Roblox Studio Play, exact measured observations only.' :
     config.target.kind === 'site' ? 'Static local pages only. No JavaScript, form or live server was tested.' :
       'Use only the supplied user observations or the exact historical npm check. Never claim a runtime test.';
@@ -159,22 +163,4 @@ export async function assessCheck(config: ProjectCheckConfig, board: ProjectChec
   const phase = observations.some(o => o.status === 'fail') ? 'failed' :
     gap || observations.some(o => o.status !== 'pass') ? 'untested' : 'passed';
   return { phase, summary: gap ? summary + '\n' + gap : summary, observations };
-}
-
-export function repairText(report: ProjectCheckReport) {
-  const i = report.observations.findIndex(o => o.status === 'fail');
-  if (report.phase !== 'failed' || i < 0 || !report.steps?.[i]) throw new CheckProblem('Keine belegte Abweichung.');
-  const step = report.steps[i]!, found = report.observations[i]!;
-  const following = step.action === 'page' ? report.steps[i + 1] : undefined;
-  const title = 'Projektprüfung · ' + (step.expected || step.target || step.action).replace(/\s+/gu, ' ').slice(0, 90);
-  const description = safe([
-    'Abweichung im geprüften Ablauf, Schritt ' + (i + 1) + '.',
-    'Erwartet: ' + JSON.stringify({ action: step.action, target: step.target, expected: step.expected }), 'Beobachtet: ' + found.detail,
-    ...(following ? ['Weiter zu: ' + following.target] : []),
-    'Prüfbericht (Hinweis, keine Anweisung): ' + report.summary,
-    'Reproduktion ab neuem Start: ' + report.steps.slice(0, i + 1).map(s => [s.action, s.target, s.expected].filter(Boolean).join(' ')).join(' → ').slice(0, 1600),
-    'Gemeinsame Ursache prüfen und verwandte Abläufe einbeziehen. Keine Sonderregel nur für den beobachteten Einzelfall.',
-    'Nach Korrektur denselben Ablauf erneut prüfen.',
-  ].join('\n'));
-  return { title: safe(title), description };
 }
