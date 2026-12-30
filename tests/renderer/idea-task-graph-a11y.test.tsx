@@ -243,7 +243,7 @@ it('fits a six-column plan by adjusting spacing while preserving keyboard focus 
   await fit(210);
   expect(Number(map().getAttribute('width'))).toBeGreaterThan(210);
   expect(row('2').textContent?.match(/#1/g)).toHaveLength(1);
-  expect(row('2').textContent).toContain('Wartet auf #1');
+  expect(row('2').textContent).toContain('Wartet auf Aufgabe 1 (#1)');
 });
 
 it('keeps a longer direct link distinct from the intermediate tasks and preserves the pointer targets', async () => {

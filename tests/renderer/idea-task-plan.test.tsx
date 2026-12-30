@@ -881,6 +881,8 @@ it.each([false, true])('continues the exact receipt without selecting or duplica
   expect(f.taskTransfer).toHaveBeenLastCalledWith({ ...f.scope, action: 'acknowledge', planId: f.planId });
   expect(document.querySelectorAll('.itp-node')).toHaveLength(2);
   expect(document.querySelector('.itp-node input:checked, .itp-ancestors')).toBeNull();
+  expect([...document.querySelectorAll('.itp-node button > span')].map(el => el.textContent))
+    .toEqual(['Wartet auf Fensterplatz links', 'Wartet auf Am Bahnhof halten (#1), Fensterplatz links']);
   expect(button('Ins Kanban übernehmen (0)').disabled).toBe(true);
   await selectRest('coffee');
   expect(button('Ins Kanban übernehmen').disabled).toBe(true);
@@ -900,7 +902,9 @@ it.each([false, true])('continues the exact receipt without selecting or duplica
     expect.objectContaining({ key: 'ride', after: [], existing }),
     expect.objectContaining({ key: 'coffee', after: ['ride'], existing }),
   ] }));
-  expect(document.querySelector('.itp-created')?.textContent).toContain('Wartet auf #1, Fensterplatz links');
+  const wait = document.querySelector('.itp-created li:nth-child(2) small');
+  expect(wait?.textContent).toBe('Wartet auf Am Bahnhof halten (#1), Fensterplatz links');
+  expect([...wait!.querySelectorAll('bdi')].map(item => item.textContent)).toEqual(['Am Bahnhof halten (#1)', 'Fensterplatz links']);
 });
 
 it.each(['selection', 'ambiguous', 'other receipt', 'wrong key'])('does not acknowledge the wrong deferred plan (%s)', async reason => {
@@ -967,6 +971,8 @@ it.each(['same title', 'reactivated', 'reversed'])('protects prior links while a
     expect.objectContaining({ key: 'coffee', after: [], existing }),
     expect.objectContaining({ key: 'ride', after: ['coffee'], existing }),
   ] }));
+  expect(document.querySelector('.itp-created li:nth-child(2) small')?.textContent)
+    .toBe('Wartet auf Kaffee bestellen (#1), Fensterplatz links');
 });
 
 it.each([false, true])('previews an addition without disclosing the conversation or changing a card before confirmation (team %s)', async team => {

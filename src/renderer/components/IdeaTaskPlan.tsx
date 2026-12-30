@@ -21,7 +21,7 @@ import { ProgramStatus, useDevicePrograms } from './AgentAvailability';
 import { availabilityText } from './agent-availability-language';
 import { reviewCopy } from './board-review-language';
 import { ConversationPlanButton, useTaskWorkflow } from './ConversationPlan';
-import { IdeaTaskGraph, taskFieldIssue, type TaskFieldIssue } from './IdeaTaskGraph';
+import { IdeaTaskGraph, TaskWaitNames, taskFieldIssue, type TaskFieldIssue } from './IdeaTaskGraph';
 import { taskText } from './idea-task-language';
 import { ideasCopy } from './ideas-language';
 import { MemberAgentProfile } from './MemberAgentProfile';
@@ -233,6 +233,11 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
   const teamLimit = t('teamLimit').replace('{limit}', String(PLAN_LIMITS.tasks));
   const prior = taskAncestors(active, draft?.ancestors);
   const external = new Set(prior.rows.map(row => row.key));
+  // Show known links even before selection. Only the active review above can authorise a transfer.
+  const visible = draft?.ancestors?.length && nodes.length !== active.length
+    ? taskAncestors(nodes.map(node => ({ ...node, later: false })), draft.ancestors) : prior;
+  const earlierNames = new Map(visible.rows.filter(row => row.parents.every(parent => !parent.issue))
+    .map(row => [row.key, row.parents.map(parent => parent.name)]));
   const first = active.filter(task => !task.after.length && !external.has(task.key)).length, approval = draft?.approval;
   const missing = missingTasks(nodes).length > 0;
   let invalid = false;
@@ -728,11 +733,12 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     </> : <>
       {transfer.appended ? <p role="status">{t('unchanged')}</p> : approval ? <>
         <ol className="itp-created" aria-label={t('done')} tabIndex={-1}>{approval.cards.map(card => {
-          const parents = [...card.after.map(id => '#' + (approval.cards.findIndex(item => item.key === id) + 1)),
-            ...(card.existing ?? []).map(item => draft?.ancestors?.find(link => link.child === card.key &&
-              link.cardId === item.cardId)?.currentTitle ?? '#' + item.cardId.slice(0, 6))];
+          const existing = (card.existing ?? []).map(item => draft?.ancestors?.find(link => link.child === card.key &&
+            link.cardId === item.cardId)?.currentTitle ?? '#' + item.cardId.slice(0, 6));
           return <li key={card.key}><bdi>{card.title}</bdi>
-            <small>{parents.length ? t('waits') + ' ' + parents.join(', ') : t('first')}</small></li>;
+            <small>{card.after.length || existing.length
+              ? <>{t('waits')} <TaskWaitNames cards={approval.cards} after={card.after} existing={existing} /></>
+              : t('first')}</small></li>;
         })}</ol>
         {!offerWorkflow && <small>{p('safe')}</small>}
       </> : <p role="status">{t('done')} ({transfer.cardIds.length})</p>}
@@ -838,7 +844,8 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
           {!bound && !data.canPlan && <p>{p(!data.ideaColumns?.length ? 'noTarget' : 'unavailable')}</p>}
           {scope.team && <small>{t('team')}</small>}
         </section>
-        {plan && !bound && <IdeaTaskGraph nodes={nodes} external={external} focus={draft.focus} issue={issue} issueId={issueId}
+        {plan && !bound && <IdeaTaskGraph nodes={nodes} external={external} earlierNames={earlierNames}
+          focus={draft.focus} issue={issue} issueId={issueId}
           disabled={busy || !!approval} showList={() => show('list')} select={key => { update({ focus: key }); show('edit'); }}
           change={(tasks, edited) => { if (edited) setEditedTitle(edited); update({ plan: { ...plan, tasks },
             ancestors: draft.ancestors?.filter(item => tasks.some(task => task.key === item.child)) }); if (!tasks.length) show('list'); }} />}
