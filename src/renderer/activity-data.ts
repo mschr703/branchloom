@@ -1,4 +1,5 @@
 import { terminalSetup } from '../shared/claude-setup';
+import { changedSinceCardWait, workflowStepProgress } from './workflow-step-progress';
 import { isQueueRoute } from '../shared/queue-route';
 import { agentCaption, type AgentCaption } from './agent-caption';
 import type { AgentPreset, Card, ProjectSnapshot, Session, Workflow } from '../shared/types';
@@ -44,14 +45,20 @@ export function sessionStatus(session: Session, interrupted = false): { status: 
   return { status: 'finished', label: 'Beendet' };
 }
 
-function workflowStatus(workflow: Workflow): { status: ActivityStatus; label: string; detail: string } {
+function workflowStatus(snapshot: ProjectSnapshot, workflow: Workflow): { status: ActivityStatus; label: string; detail: string } {
   if (workflow.state === 'running' && workflow.slotWait) return { status: 'idle', label: workflow.slotWait === 'review' ? 'Wartet' : 'Wartet auf Platz',
     detail: { device: 'Wartet auf einen freien Platz auf diesem Gerät', project: 'Alle Plätze dieses Projekts sind belegt', review: 'Wartet auf die Prüfung der Vorgängerkarte',
       studio: 'Wartet auf Roblox Studio' }[workflow.slotWait] };
   if (workflow.state === 'running') return { status: 'running', label: 'Läuft', detail: `Schritt ${Math.min(workflow.currentStep + 1, workflow.steps.length)} von ${workflow.steps.length}` };
   if (workflow.adoptedAt) return { status: 'finished', label: 'Fertig', detail: 'Mit dem Übernehmen beendet' };
+  // Only inspect copies for steps with a decision. A later correction in
+  // the same copy can be pending even though the original run has ended.
+  if (workflow.state === 'done' && workflow.stepCards?.some(row => snapshot.finishedRuns?.[row.cardId]) &&
+      workflowStepProgress(snapshot, workflow, true)?.needsReview)
+    return { status: 'attention', label: 'Prüfung offen', detail: 'Änderungen prüfen' };
   if (workflow.state === 'done') return { status: 'finished', label: 'Fertig', detail: `${workflow.steps.length} ${workflow.steps.length === 1 ? 'Schritt' : 'Schritte'} abgeschlossen` };
   if (workflow.state === 'cancelled') return { status: 'stopped', label: 'Abgebrochen', detail: 'Offene Schritte wurden aus dem Ablauf gelöst' };
+  if (changedSinceCardWait(workflow)) return { status: 'paused', label: 'Pausiert', detail: 'Wartet auf Fortsetzung' };
   if (workflow.startError) return { status: 'attention', label: 'Start fehlgeschlagen', detail: 'Startbedingungen prüfen' };
   if (workflow.state === 'draft') return { status: 'idle', label: 'Entwurf', detail: 'Noch nicht gestartet' };
   if (workflow.limitWait) return { status: 'paused', label: 'Wartet', detail: 'Nutzungslimit erreicht' };
@@ -93,8 +100,8 @@ export function activityItems(snapshot: ProjectSnapshot, now: number, kind: Acti
   }
   const sessions = snapshot.sessions.map((session) => sessionItem(session, cardById, agentById, now, 'session', interrupted.has(session.id)));
   const workflows = snapshot.workflows.filter(workflow => !isQueueRoute(workflow)).map((workflow): ActivityItem => {
-    const state = workflowStatus(workflow);
-    const count = workflow.cardIds.length;
+    const state = workflowStatus(snapshot, workflow);
+    const count = workflow.stepCards?.length ?? workflow.cardIds.length;
     return { kind: 'workflow', id: workflow.id, targetId: workflow.id, title: workflow.name,
       subtitle: `Workflow · ${count} ${count === 1 ? 'Karte' : 'Karten'}`, status: state.status,
       statusLabel: state.label, timestamp: workflow.updatedAt, durationMs: null, exitCode: null, detail: state.detail };

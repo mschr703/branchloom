@@ -27,6 +27,46 @@ const snapshot: ProjectSnapshot = {
 };
 
 describe('activity data', () => {
+  it('uses the same final review as the workflow and clears it only for the matching decision', () => {
+    const current: ProjectSnapshot['workflows'][number] = {
+      ...snapshot.workflows[0]!, state: 'done', cardIds: ['c2'], currentStep: 1, pauseReason: undefined,
+      stepCards: [{ cardId: 'c1', sessionId: 'first', state: 'complete', adoptedAt: t0 },
+        { cardId: 'c2', sessionId: 'last', state: 'complete' }],
+    };
+    const source: ProjectSnapshot = { ...snapshot, workflows: [current],
+      sessions: [{ ...snapshot.sessions[0]!, id: 'last', cardId: 'c2', state: 'exited', exitCode: 0, worktreePath: '/test/second' }],
+      finishedRuns: { c2: { sessionId: 'last', at: t1 } } };
+    const row = (project: ProjectSnapshot) => activityItems(project, Date.parse(t1), 'workflow')[0]!;
+    expect(row(source)).toMatchObject({ status: 'attention', statusLabel: 'Prüfung offen', detail: 'Änderungen prüfen' });
+    expect(displayActivity(row(source), 'en')).toMatchObject({ statusLabel: 'Review pending', detail: 'Review changes' });
+    expect(row({ ...source, finishedRuns: { c2: { sessionId: 'another', at: t1 } } }).status).toBe('finished');
+    const repaired = { ...source.sessions[0]!, id: 'later', startedAt: t1, endedAt: '2026-01-01T10:06:00.000Z' };
+    const after = { ...source, sessions: [repaired, ...source.sessions],
+      finishedRuns: { c2: { sessionId: repaired.id, at: repaired.endedAt } } };
+    expect(row(after).statusLabel).toBe('Prüfung offen');
+    expect(row({ ...after, finishedRuns: source.finishedRuns }).status).toBe('finished');
+    expect(row({ ...after, sessions: [{ ...repaired, worktreePath: '/test/other' }, ...source.sessions] }).status).toBe('finished');
+    expect(row({ ...source, sessions: [{ ...source.sessions[0]!, worktreePath: undefined }] }).status).toBe('finished');
+    expect(row({ ...source, workflows: [{ ...current, stepCards: current.stepCards!.map(entry =>
+      entry.cardId === 'c2' ? { ...entry, adoptedAt: t1 } : entry) }] })).toMatchObject({
+        status: 'finished', statusLabel: 'Fertig', subtitle: 'Workflow · 2 Karten' });
+  });
+
+  it('counts the whole step after an adoption and distinguishes a past wait from a new failure', () => {
+    const route: ProjectSnapshot['workflows'][number] = {
+      ...snapshot.workflows[0]!, cardIds: ['c2'], pauseReason: 'user',
+      startError: { at: t0, message: 'Karte „Salat“: Übernimm zuerst das Ergebnis.' },
+      stepCards: [{ cardId: 'c1', sessionId: 'first', state: 'complete', revisedCardAdoptedAt: t1 },
+        { cardId: 'c2', sessionId: null, state: 'pending' }],
+    };
+    const row = (flow: typeof route) => activityItems({ ...snapshot, workflows: [flow] }, Date.parse(t1), 'workflow')[0]!;
+    expect(row(route)).toMatchObject({ subtitle: 'Workflow · 2 Karten', status: 'paused', statusLabel: 'Pausiert', detail: 'Wartet auf Fortsetzung' });
+    expect(displayActivity(row(route), 'en')).toMatchObject({ subtitle: 'Workflow · 2 cards', detail: 'Waiting to resume' });
+    expect(row({ ...route, state: 'done' })).toMatchObject({ status: 'finished', subtitle: 'Workflow · 2 Karten' });
+    expect(row({ ...route, startError: { ...route.startError!, at: t1 } }).status).toBe('attention');
+    expect(row({ ...route, startError: { at: t0, message: 'Kein Git-Repository gefunden.' } }).status).toBe('attention');
+  });
+
   it('aligns overlapping session intervals with their real timestamps and omits missing endpoints', () => {
     const start = '2026-01-01T10:01:00Z';
     const end = '2026-01-01T10:04:00Z';

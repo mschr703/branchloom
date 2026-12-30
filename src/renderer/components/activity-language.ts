@@ -1,9 +1,11 @@
 import { usageLimitCopy } from './usage-limit-language';
+import { workflowReviewLabels } from './workflow-language';
 import { languageLocale, russianCountForm, type LanguagePreference } from '../language';
 import type { ActivityItem } from '../activity-data';
 import { tokenDetails, type TokenTotals } from '../token-usage';
 
 const labels = {
+  ...workflowReviewLabels,
   notRecorded: { de: 'nicht erfasst', en: 'not recorded', fr: 'non enregistré', 'zh-CN': '未记录', ru: 'нет данных' },
   all: { de: 'Alle', en: 'All', fr: 'Tout', 'zh-CN': '全部', ru: 'Все' },
   running: { de: 'Läuft', en: 'Running', fr: 'En cours', 'zh-CN': '运行中', ru: 'В работе' },
@@ -373,7 +375,7 @@ const activityLabels = [
   'paused', 'review', 'confirm', 'approval', 'noneVisible', 'checkStart', 'notStarted', 'wireframe', 'waiting',
   'userPause', 'reviewRun', 'manual', 'nextStep', 'pauseReason', 'lastRun', 'agentRun', 'card', 'archived',
   'live', 'withoutRun', 'unknownTime', 'today', 'yesterday', 'slotWait', 'slotDevice', 'slotProject', 'slotReview', 'slotStudio',
-  'held', 'usageLimit', 'adoptedEnd',
+  'held', 'usageLimit', 'adoptedEnd', 'stepReviewFiles', 'stepReviewOpen',
 ] as const;
 const generatedLabels = new Map(activityLabels.map(key => [labels[key].de, key]));
 

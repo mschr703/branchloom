@@ -1,7 +1,13 @@
 import type { LanguagePreference } from '../language';
 
 // Only interface copy is translated. Routes, prompts and recorded messages are preserved.
+export const workflowReviewLabels = {
+  stepReviewOpen: { de: 'Prüfung offen', en: 'Review pending', fr: 'Vérification en attente', 'zh-CN': '待检查', ru: 'Ожидает проверки' },
+  stepReviewFiles: { de: 'Änderungen prüfen', en: 'Review changes', fr: 'Vérifier les modifications', 'zh-CN': '检查更改', ru: 'Проверить изменения' },
+};
+
 const labels = {
+  ...workflowReviewLabels,
   haltpoint: {
     de: 'Der gewählte Haltepunkt wurde nach dem abgeschlossenen Schritt erreicht. Der nächste Schritt wartet auf deine Fortsetzung.',
     en: 'The last step finished at your chosen breakpoint. Resume to continue.',
@@ -1022,7 +1028,6 @@ const labels = {
     ru: 'Ожидается подтверждение для «{0}»',
   },
   stepInProject: { de: 'Ins Projekt übernommen', en: 'In the project', fr: 'Intégrée au projet', 'zh-CN': '已合入项目', ru: 'Включена в проект' },
-  stepReviewOpen: { de: 'Prüfung offen', en: 'Review pending', fr: 'Vérification en attente', 'zh-CN': '待检查', ru: 'Ожидает проверки' },
   stepReviewHint: {
     de: 'Die Agenten sind fertig. Prüfe die Änderungen und entscheide, was ins Projekt kommt.',
     en: 'The agents have finished. Review the changes and decide what to bring into the project.',
@@ -1075,7 +1080,6 @@ const labels = {
   stepManual: { de: 'Bestätigung offen', en: 'Awaiting confirmation', fr: 'À confirmer', 'zh-CN': '等待确认', ru: 'Ожидает подтверждения' },
   stepWaitsFor: { de: 'Wartet auf {0}', en: 'Waiting for {0}', fr: 'En attente de {0}', 'zh-CN': '等待 {0}', ru: 'Ожидает «{0}»' },
   stepViewRun: { de: 'Lauf ansehen', en: 'View run', fr: 'Voir l’exécution', 'zh-CN': '查看运行', ru: 'Открыть запуск' },
-  stepReviewFiles: { de: 'Änderungen prüfen', en: 'Review changes', fr: 'Vérifier les modifications', 'zh-CN': '检查更改', ru: 'Проверить изменения' },
   stepMoreCards: { de: 'Weitere Karten ({0})', en: 'More cards ({0})', fr: 'Autres cartes ({0})', 'zh-CN': '更多卡片（{0}）', ru: 'Другие карточки ({0})' },
   stepLastAttempt: {
     de: 'Letzter Startversuch', en: 'Last start attempt', fr: 'Dernière tentative de démarrage',
