@@ -70,6 +70,29 @@ describe('paused multi-step workflow view', () => {
     expect(buttons).not.toContain('Beim Fortsetzen prüft Branchloom');
   });
 
+  it('recognises the last handoff in an eight-card step only for the matching prerequisite', () => {
+    const cards = Array.from({ length: 8 }, (_, i) => ({ ...snapshot.cards[0]!, id: 'step-' + i, title: 'Teil ' + i }));
+    const last = cards[7]!, seventh = cards[6]!;
+    const early = '2026-11-24T03:00:00.000Z', later = '2026-11-24T05:00:00.000Z';
+    const reason = 'Karte „Teil 7“: Sichere die offenen Änderungen von „Teil 6“ und übernimm sie ins Projekt.';
+    const view = (solePrerequisiteId?: string, extra = early, message = reason) => {
+      const current: Workflow = { ...workflow, cardIds: [last.id], pauseReason: 'user', startError: { message, at },
+        stepCards: [...cards.slice(0, 6).map((card, i) => ({ cardId: card.id, state: 'complete' as const,
+          sessionId: 'original-' + i, adoptedAt: i === 5 ? extra : early })),
+          { cardId: seventh.id, state: 'complete', sessionId: 'original-6', revisedCardAdoptedAt: later },
+          { cardId: last.id, state: 'pending', sessionId: null, solePrerequisiteId }] };
+      return renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, cards, workflows: [current] }, mutate }));
+    };
+    const accepted = view(seventh.id);
+    expect(accepted).toContain('7 von 8 Karten bearbeitet');
+    expect(accepted).toContain('7 ins Projekt übernommen');
+    expect(accepted).toContain('<summary>Letzter Startversuch</summary>');
+    expect(accepted).toContain(reason);
+    for (const other of [view(), view(cards[2]!.id), view(seventh.id, later),
+      view(seventh.id, early, 'Karte „Teil 7“ wartet auf die aktuelle Wireframe-Freigabe.')])
+      expect(other).not.toContain('<summary>Letzter Startversuch</summary>');
+  });
+
   it('keeps the right prerequisite visible after an unrelated card was taken into the project', () => {
     const link = { ...snapshot.cards[0]!, id: 'choices', title: 'Auswahl' };
     const next = { ...link, id: 'total', title: 'Summe' };

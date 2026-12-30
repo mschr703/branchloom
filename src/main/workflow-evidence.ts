@@ -7,6 +7,12 @@ const MAX_ROWS = 200;
 /** Reuse the same revision and receipt checks for the project and the cross-project inbox.
  * Scope the outer query by projectId or workflowId. Never add a row back to the runnable route. */
 export const workflowStepRows = `SELECT w.id AS workflowId, w.project_id AS projectId, p.rowid AS position, p.card_id AS cardId, p.session_id AS sessionId, p.state,
+      CASE WHEN p.state='pending' AND w.state='paused' THEN (
+        SELECT CASE WHEN count(*)=1 AND max(d.created_at)<=(
+          SELECT e.failed_at FROM workflow_start_errors e WHERE e.workflow_id=w.id
+        ) THEN min(d.prerequisite_card_id) END
+        FROM card_run_dependencies d WHERE d.child_card_id=p.card_id
+      ) END AS solePrerequisiteId,
       CASE WHEN a.item_id IS NOT NULL AND a.column_id=c.column_id
         AND c.completed_at IS a.completed_at AND c.updated_at<=a.finished_at
         AND s.state='exited' AND s.exit_code=0 AND s.ended_at<=a.finished_at
@@ -45,12 +51,12 @@ export function addStepCards(db: StudioStore['db'], projectId: string, workflows
   const rows = db.prepare(`SELECT * FROM (${workflowStepRows}) WHERE projectId=@projectId ORDER BY position`).all({ projectId }) as (WorkflowStepCard & { workflowId: string; finishedAt: string | null; revised: number | null })[];
 
   const steps = new Map<string, WorkflowStepCard[]>();
-  for (const { workflowId, cardId, sessionId, state, finishedAt, revised } of rows) {
+  for (const { workflowId, cardId, sessionId, state, finishedAt, revised, solePrerequisiteId } of rows) {
     const current = steps.get(workflowId) ?? [];
     // Never attribute another session's changes to the earlier step or put the
     // removed card back on the runnable route. Only the card itself was adopted.
     const receipt = finishedAt && (revised ? { revisedCardAdoptedAt: finishedAt } : { adoptedAt: finishedAt });
-    current.push({ cardId, state, sessionId, ...receipt });
+    current.push({ cardId, state, sessionId, ...receipt, ...(solePrerequisiteId ? { solePrerequisiteId } : {}) });
     steps.set(workflowId, current);
   }
   for (const flow of relevant) {

@@ -213,6 +213,40 @@ describe('the route of an adopted card', () => {
     expect(shown().stepCards).toBeUndefined();
   });
 
+  it('identifies the final handoff by its only earlier dependency in a longer paused step', () => {
+    const f = setup(), a = f.card('First'), b = f.card('Middle'), c = f.card('Last');
+    setCardRunDependencies(f.store, { cardId: c, prerequisiteCardIds: [b] });
+    const flow = f.route([a, b, c], ['Executing', f.agent.id]);
+    f.store.setWorkflowState(flow.id, 'paused');
+    f.store.ensureWorkflowProgress(flow.id, 0, [a, b, c]);
+    const mark = f.store.db.prepare("UPDATE workflow_progress SET state='complete', session_id=? WHERE workflow_id=? AND card_id=?");
+    mark.run(f.work(a), flow.id, a);
+    f.adopt(a);
+    mark.run(f.work(b), flow.id, b);
+    const reason = 'Karte „Last“: Sichere die offenen Änderungen von „Middle“ und übernimm sie ins Projekt.';
+    f.store.saveWorkflowStartError(flow.id, new Error(reason));
+    const detail = () => globalInboxItems(f.store).items.find(item => item.sourceId === flow.id)!.detail;
+    expect(detail()).toContain(reason);
+    f.adopt(b);
+    f.restart();
+    const shown = () => f.store.snapshot(f.projectId).workflows.find(item => item.id === flow.id)!;
+    expect(shown().stepCards).toHaveLength(3);
+    expect(shown().stepCards?.find(row => row.cardId === c)?.solePrerequisiteId).toBe(b);
+    expect(detail()).toContain('Seit dem letzten Startversuch wurde eine Karte übernommen.');
+    expect(shown().startError?.message).toBe(reason);
+    // A different dependency and a replacement link must not dismiss the old blocker.
+    const db = f.store.db;
+    db.exec('SAVEPOINT changed_link');
+    try {
+      expect(db.prepare('UPDATE card_run_dependencies SET prerequisite_card_id=? WHERE child_card_id=?').run(a, c).changes).toBe(1);
+      expect(detail()).toContain(reason);
+      db.prepare("UPDATE card_run_dependencies SET prerequisite_card_id=?, created_at='2999-01-01T00:00:00.000Z' WHERE child_card_id=?").run(b, c);
+      expect(detail()).toContain(reason);
+      expect(shown().stepCards?.find(row => row.cardId === c)?.solePrerequisiteId).toBeUndefined();
+    } finally { db.exec('ROLLBACK TO changed_link; RELEASE changed_link'); }
+    expect(f.store.workflow(flow.id).cardIds).toEqual([c]);
+  });
+
   it('keeps an adopted result in the current step display without offering its card to the runner again', () => {
     const f = setup(), a = f.card('A'), b = f.card('B');
     setCardRunDependencies(f.store, { cardId: b, prerequisiteCardIds: [a] });
