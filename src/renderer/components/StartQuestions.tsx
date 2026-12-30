@@ -129,7 +129,7 @@ export function useStartQuestions<Go>(card: Pick<Card, 'id' | 'projectId' | 'tit
     <div className="agent-actions"><button type="button" className="secondary-button" disabled={disabled || view.busy} onClick={() => go(step?.go)}><Play size={16} aria-hidden="true" /> {t('Trotzdem starten')}</button>
       {step && <button type="button" className="text-button" onClick={() => setStep(undefined)}>{t('Abbrechen')}</button>}{more}</div>
   </section>;
-  return { holds, block, waits: looking || asks, answer, follows,
+  return { holds, block, looking, waits: looking || asks, answer, follows,
     /** Said beside the button, so nobody wonders who reads the card. */
     hint: reads && manager ? t('Die Karte sagt noch wenig. {0} liest sie vor dem Start und fragt nach, wenn etwas Wichtiges fehlt.', manager.name) : '' };
 }

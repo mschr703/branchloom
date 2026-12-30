@@ -7,6 +7,7 @@ vi.mock('../../src/renderer/components/LazySessionTerminal', () => ({
 }));
 import { CardPanel } from '../../src/renderer/components/CardPanel';
 import type { AgentSession, Card, ProjectSnapshot } from '../../src/shared/types';
+import { installMicrophone, prepareTranscription, removeMicrophone, speechSetup } from './fake-microphone';
 
 const stamp = '2026-01-02T10:00:00Z';
 const card: Card = {
@@ -44,7 +45,7 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement('main'));
   root = createRoot(host);
 });
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); removeMicrophone(); });
 
 type Props = Parameters<typeof CardPanel>[0];
 const show = (props: Partial<Props> = {}) => act(async () => root.render(<CardPanel card={card} snapshot={snapshot}
@@ -199,6 +200,124 @@ it('opens title and description for editing, discards them on request and saves 
   expect(updateCard).toHaveBeenCalledExactlyOnceWith({ id: 'card', description: 'Aus Stein' });
   await show({ card: { ...card, description: 'Aus Stein' } });
   expect(editor.hidden).toBe(true);
+});
+
+const DISCARD = 'Ungespeicherte Änderungen an dieser Karte verwerfen?';
+/** The close button, Escape and a click beside the card. */
+const closing = [
+  () => host.querySelector<HTMLElement>('button[aria-label="Karte schließen"]')!.click(),
+  () => host.querySelector('.card-drawer')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+  () => host.querySelector('.drawer-backdrop')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })),
+];
+const close = (way: () => unknown) => act(async () => { way(); });
+
+it.each([
+  ['title', 'Bearbeiten', '.card-content-editor input'],
+  ['description', 'Bearbeiten', '.card-content-editor textarea'],
+  ['task for the agent', 'Agent', 'label.field-label > textarea'],
+])('asks before a typed %s is lost with the card', async (_name, opens, selector) => {
+  const onClose = vi.fn(), ask = vi.fn(() => false);
+  vi.stubGlobal('confirm', ask);
+  await show({ onClose });
+  await act(async () => button(opens).click());
+  const field = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+  await type(field, 'Mit Geländer');
+  for (const way of closing) await close(way);
+  expect(ask.mock.calls).toEqual(closing.map(() => [DISCARD]));
+  expect(onClose).not.toHaveBeenCalled();
+  expect([field.isConnected, field.value]).toEqual([true, 'Mit Geländer']);
+  ask.mockReturnValue(true);
+  await close(closing[0]!);
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it('closes without a question while nothing typed would be lost', async () => {
+  const onClose = vi.fn(), ask = vi.fn(() => false);
+  vi.stubGlobal('confirm', ask);
+  await show({ onClose });
+  await act(async () => button('Bearbeiten').click());
+  for (const text of ['Aus Stein', card.description]) await type(host.querySelector<HTMLTextAreaElement>('.card-content-editor textarea')!, text);
+  for (const way of closing) await close(way);
+  // A task that a button prepared is there again with the next click.
+  await show({ onClose, focusWorktree: { target: 'adopt', token: 1, draft: 'Repariere den Test' } });
+  expect(host.querySelector<HTMLTextAreaElement>('label.field-label > textarea')!.value).toBe('Repariere den Test');
+  await close(closing[0]!);
+  expect(onClose).toHaveBeenCalledTimes(closing.length + 1);
+  expect(ask).not.toHaveBeenCalled();
+});
+
+it('asks before a spoken task is lost with the card', async () => {
+  const onClose = vi.fn(), ask = vi.fn(() => false);
+  installMicrophone();
+  vi.stubGlobal('confirm', ask);
+  Object.assign(studio, { speechSetup, prepareTranscription, transcribe: async () => 'Mit Geländer' });
+  await show({ onClose });
+  await act(async () => button('Agent').click());
+  for (const state of ['recording', 'idle']) {
+    await act(async () => host.querySelector<HTMLElement>('.card-start-content .voice-button')!.click());
+    await vi.waitFor(async () => { await act(async () => { await Promise.resolve(); }); expect(host.querySelector('.card-start-content .voice-button.recording') ? 'recording' : 'idle').toBe(state); });
+  }
+  await vi.waitFor(() => expect(host.querySelector<HTMLTextAreaElement>('label.field-label > textarea')!.value).toBe('Mit Geländer'));
+  await close(closing[0]!);
+  expect(ask).toHaveBeenCalledExactlyOnceWith(DISCARD);
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it('guards typed text on the way to another card, another view and the archive, until it is saved', async () => {
+  const ask = vi.fn((_question: string) => false), setCardArchived = vi.fn();
+  let guard: ((nextCard?: string) => boolean) | undefined;
+  const registerRevisionGuard: Props['registerRevisionGuard'] = (given) => { guard = given; return () => { guard = undefined; }; };
+  vi.stubGlobal('confirm', ask);
+  studio.setCardArchived = setCardArchived;
+  await show({ registerRevisionGuard });
+  expect(guard).toBeUndefined();
+  await act(async () => button('Bearbeiten').click());
+  await type(host.querySelector<HTMLTextAreaElement>('.card-content-editor textarea')!, 'Aus Stein');
+  expect(guard!(card.id)).toBe(true);
+  expect(ask).not.toHaveBeenCalled();
+  expect([guard!('other'), guard!()]).toEqual([false, false]);
+  expect(ask.mock.calls).toEqual([[DISCARD], [DISCARD]]);
+  await act(async () => button('Karte archivieren').click());
+  expect(ask).toHaveBeenCalledTimes(3);
+  expect(ask.mock.lastCall![0]).toMatch(/^„Brücke bauen“ archivieren\?.*verwerfen\?$/su);
+  expect(setCardArchived).not.toHaveBeenCalled();
+  await show({ registerRevisionGuard, card: { ...card, description: 'Aus Stein' } });
+  expect(guard).toBeUndefined();
+});
+
+it('guards an open team agreement on the way to another card or view as well', async () => {
+  const onClose = vi.fn(), ask = vi.fn(() => false);
+  let guard: ((nextCard?: string) => boolean) | undefined;
+  vi.stubGlobal('confirm', ask);
+  Object.assign(studio, { teamProjectLink: async () => ({ workspaceId: 'team' }), hostedCardAssigneeOptions: async () => ({ revision: 4, assigneeMemberId: null, members: [] }),
+    teamCoordination: async (target: object) => ({ ...target, canManage: true, group: null }), saveTeamCoordination: vi.fn() });
+  await show({ onClose, registerRevisionGuard: (given) => { guard = given; return () => { guard = undefined; }; } });
+  await act(async () => host.querySelector<HTMLElement>('.team-coordination > summary')!.click());
+  expect(guard).toBeUndefined();
+  await act(async () => button('Karten verbinden').click());
+  expect([guard!(card.id), guard!('other'), guard!()]).toEqual([true, false, false]);
+  await close(closing[0]!);
+  expect(ask.mock.calls).toEqual(Array(3).fill(['Ungespeicherte Team-Absprache verwerfen?']));
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it('asks once before typed text is lost on the way to a linked card or to the history', async () => {
+  const ask = vi.fn(() => false), opened = vi.fn(), linked = snapshot.cards[1]!;
+  let guard: ((nextCard?: string) => boolean) | undefined;
+  const open = (target: string) => { if (guard?.(target) !== false) opened(target); };
+  vi.stubGlobal('confirm', ask);
+  await show({ snapshot: { ...snapshot, cardWaits: { [card.id]: [{ cardId: linked.id, title: linked.title, source: 'plan', state: 'done', revision: 1 }] } },
+    registerRevisionGuard: (given) => { guard = given; return () => { guard = undefined; }; }, onOpenCard: open, onOpenHistory: () => open('history') });
+  await act(async () => button('Bearbeiten').click());
+  await type(host.querySelector<HTMLInputElement>('.card-content-editor input')!, 'Holzbrücke bauen');
+  const links = [() => host.querySelector<HTMLElement>('.card-waits-list .text-button')!, () => button('Verlauf')];
+  for (const link of links) await act(async () => link().click());
+  expect(ask.mock.calls).toEqual([[DISCARD], [DISCARD]]);
+  expect(opened).not.toHaveBeenCalled();
+  ask.mockReturnValue(true);
+  for (const link of links) await act(async () => link().click());
+  expect(ask).toHaveBeenCalledTimes(4);
+  expect(opened.mock.calls).toEqual([[linked.id], ['history']]);
 });
 
 it('keeps the start options closed until a person can settle something there', async () => {

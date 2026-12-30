@@ -26,7 +26,7 @@ const place = { id: 'q1', text: 'Wo soll der Shop aufgehen?', options: ['Auf der
 let host: HTMLElement, root: Root, errors: string[], missing: MissingPredecessorCode[], manager: object | null, calls: CardQuestionCall[], state: Record<string, CardQuestions>, running: boolean, shared: boolean, suggests: boolean, packed: Promise<void> | undefined;
 /** What the manager finds out. The test lets it answer. */
 let looks: { done: (questions: CardQuestion[]) => Promise<void>; fail: () => Promise<void> }[];
-const startSession = vi.fn(async (_input: object) => ({ id: 's1' }));
+const startSession = vi.fn(async (_input: object) => ({ id: 's1' })), close = vi.fn();
 const copy = (cardId: string) => structuredClone(state[cardId]!);
 const cardQuestions = async (call: CardQuestionCall) => {
   calls.push(call);
@@ -48,7 +48,7 @@ const show = async (card: typeof shop | null = shop, language: LanguagePreferenc
     cardQuestions: Object.fromEntries(Object.values(state).flatMap(item => openQuestions(item.questions).length ? [[item.cardId, openQuestions(item.questions).length]] : [])),
     queue: { projectId: 'booking', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null } } as unknown as ProjectSnapshot;
   const mutate = async <T,>(action: () => Promise<T>) => { try { return await action(); } catch (reason) { errors.push(failureMessage(reason, language)); return null; } };
-  await render(card && <CardPanel card={card} snapshot={snapshot} mutate={mutate} onClose={() => undefined} onOpenCard={() => undefined} onOpenWorktree={() => undefined} />, language);
+  await render(card && <CardPanel card={card} snapshot={snapshot} mutate={mutate} onClose={close} onOpenCard={() => undefined} onOpenWorktree={() => undefined} />, language);
   await settle();
 };
 const start = () => host.querySelector<HTMLElement>('.card-start-content')!;
@@ -68,7 +68,7 @@ beforeEach(() => {
   errors = []; missing = []; calls = []; looks = []; running = false; shared = false; suggests = false; packed = undefined;
   manager = { key: 'manager-1', name: 'Nora', kind: 'codex', model: null, effort: null };
   state = { shop: { cardId: 'shop', questions: [], unsure: true }, menu: { cardId: 'menu', questions: [], unsure: false } };
-  startSession.mockClear();
+  startSession.mockClear(); close.mockClear();
   const workspace = (cardId: string) => ({ cardId, choice: { folder: 'own', baseRef: null }, standardOwn: true, ranBefore: false, standardBase: null, base: { name: 'main', commit: 'a'.repeat(40) }, baseMissing: null,
     checkedOut: null, branches: [], inTeam: false, repositoryBases: false, repository: true, own: true, existing: false });
   const known: Record<string, unknown> = { startSession, cardQuestions, cardConversation: async () => undefined, teamProjectLink: async () => null, workflowAgentSettings: async () => ({ agentId: 'worker', model: null, effort: null, recipient: manager }),
@@ -179,6 +179,19 @@ it('still starts the card the person left while the manager was reading', async 
   await click('Agent starten');
   await show(null);
   expect(startSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: 'shop' }));
+});
+
+it('takes along what the person adds while the manager reads, and does not ask whether to discard it', async () => {
+  const ask = vi.fn(() => false);
+  vi.stubGlobal('confirm', ask);
+  await show();
+  await click('Agent starten');
+  await write(start().querySelector<HTMLTextAreaElement>('label.field-label > textarea')!, 'Nur die Startseite');
+  await settle();
+  await act(async () => host.querySelector<HTMLElement>('button[aria-label="Karte schließen"]')!.click());
+  expect([ask.mock.calls.length, close.mock.calls.length]).toEqual([0, 1]);
+  await show(null);
+  expect(startSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: 'shop', prompt: 'Nur die Startseite' }));
 });
 
 // Only the start tab suggests the agent this project used last. The pressed start must not lose it.

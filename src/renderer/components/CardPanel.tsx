@@ -176,7 +176,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
     running: session?.state === 'running' && sessionInputMode === 'interactive' ? { name: sessionAgent?.name ?? t.unknownAgent,
       send: async (text) => await mutate(() => window.studio.sendSession({ sessionId: session.id, text })) !== null } : null,
     next: chosenAgent?.name ?? null,
-    draft: draftPrompt }) });
+    draft: (text) => { draftPrompt(text); setWritten(true); } }) });
   const besideChat = useChatBesideCard(true) || preview.open;
   const board = boardLabels(language);
   const locale = languageLocale(language);
@@ -222,30 +222,6 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   const pending = revisionDraft?.cardId === card.id ? revisionDraft : undefined;
   const following = useRef(false);
   const [unsentComment, setUnsentComment] = useState(false);
-  const note = [preview.unsent && pageMarkCopy(language)('leave'), unsentComment && d('discardComment')].filter(Boolean).join('\n\n');
-  const mayDiscard = useCallback((question = '') => {
-    const warning = [question, note].filter(Boolean).join('\n\n');
-    return pending ? pending.discard(warning) : !warning || window.confirm(warning);
-  }, [pending, note]);
-  useLayoutEffect(() => {
-    if (pending || note) return registerRevisionGuard?.(next => next === card.id || following.current || mayDiscard());
-  }, [pending, note, card.id, mayDiscard, registerRevisionGuard]);
-  // The target may check this same draft again during the synchronous navigation.
-  function followLink(open: () => void, question: string) {
-    if (!mayDiscard(question)) return;
-    following.current = true;
-    try { open(); } finally { following.current = false; }
-  }
-  function openRelated(id: string, open = onOpenCard) {
-    if (id === card.id) return open(id);
-    followLink(() => open(id), description === card.description ? '' : t.discardDescription);
-  }
-  function closePanel() {
-    if (!mayDiscard(teamEditing ? t.discardTeam : '')) return false;
-    onClose();
-    return true;
-  }
-  useEscapeWithoutFocus(closePanel);
   const [teamNotice, setTeamNotice] = useState<{ cardId: string; text: 'prioritySaved' | 'columnStarted' | 'columnFailed' | 'columnPending' | 'columnSaved' } | null>(null);
   const refreshTeamCard = async () => { await onTeamCardChanged?.(); };
   const [description, setDescription] = useState(card.description);
@@ -253,7 +229,9 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   const [labels, setLabels] = useState(card.labels);
   const [agentId, setAgentId] = useState('');
   const [prompt, setPrompt] = useState('');
-  const voice = useVoiceClip(text => setPrompt(old => [old.trim(), text].filter(Boolean).join(' ')), language);
+  /** The person's own words for the next run, and no agent has them yet. What a button put there can be put there again. */
+  const [written, setWritten] = useState(false);
+  const voice = useVoiceClip(text => { setPrompt(old => [old.trim(), text].filter(Boolean).join(' ')); setWritten(true); }, language);
   const [includeDescription, setIncludeDescription] = useState(true);
   const [contextRevision, contextChanged] = useReducer((count: number) => count + 1, 0);
   const promptField = useRef<HTMLTextAreaElement>(null), descriptionField = useRef<HTMLTextAreaElement>(null);
@@ -368,7 +346,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
       setLabels((value) => value.join('\n') === previous.labels.join('\n') ? card.labels : value);
   }, [card]);
   useEffect(() => { setEditing(false); setNextRun(undefined); setFolderRequest(undefined); setTalking(false); setOptionsChoice(null); }, [card.id]);
-  useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setAgentId(''); setPrompt(''); setIncludeDescription(true); setModeChoice(null); setMessage(''); setTrash(undefined); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
+  useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setAgentId(''); setPrompt(''); setWritten(false); setIncludeDescription(true); setModeChoice(null); setMessage(''); setTrash(undefined); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
   // Wait for the native dialog to unmount. An inert drawer cannot accept focus.
   useEffect(() => {
     if (!checkFocus) return;
@@ -482,7 +460,9 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
     setNextRunOpen(true);
     const { agentId: agent, prompt: text } = last.start;
     if (agent) setAgentId(agent);
-    if (text) setPrompt(old => old.includes(text) ? old : [text, old.trim()].filter(Boolean).join('\n\n'));
+    if (!text) return;
+    setPrompt(old => old.includes(text) ? old : [text, old.trim()].filter(Boolean).join('\n\n'));
+    setWritten(true);
   }, [card.id, waiting, hasRunningSession]);
   const previewChoice = usePreviewChoice(card.id, chosenAgentId, JSON.stringify([memoryKey, chosenAgent]),
     Boolean(memoryAvailable && useWorktree && workspaceId === null && !unsavedCard), language, asked);
@@ -514,6 +494,32 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   const beforeStart = useStartQuestions<string[]>(card, questionView, { active: !card.archivedAt && !hasRunningSession, said: Boolean(ownText), agent: chosenAgent,
     // The code of an earlier card is the next thing the person decides about.
     start: (withoutCode) => { if (withoutCode || !missingCode.length) void startAgent(withoutCode); } });
+  // The same for every way out of the card. A pressed start takes its task along, so that is not lost.
+  const unsaved = textChanged || (hasRunningSession && Boolean(message.trim())) || (written && Boolean(ownText) && !asked && !beforeStart.looking);
+  const note = [teamEditing && t.discardTeam, preview.unsent && pageMarkCopy(language)('leave'), unsentComment && d('discardComment'),
+    unsaved && board('discard')].filter(Boolean).join('\n\n');
+  const mayDiscard = useCallback((question = '') => {
+    const warning = [question, note].filter(Boolean).join('\n\n');
+    return pending ? pending.discard(warning) : !warning || window.confirm(warning);
+  }, [pending, note]);
+  useLayoutEffect(() => {
+    if (pending || note) return registerRevisionGuard?.(next => next === card.id || following.current || mayDiscard());
+  }, [pending, note, card.id, mayDiscard, registerRevisionGuard]);
+  // The target may check this same draft again during the synchronous navigation.
+  function followLink(open: () => void) {
+    if (!mayDiscard()) return;
+    following.current = true;
+    try { open(); } finally { following.current = false; }
+  }
+  function openRelated(id: string, open = onOpenCard) {
+    if (id === card.id) open(id); else followLink(() => open(id));
+  }
+  function closePanel() {
+    if (!mayDiscard()) return false;
+    onClose();
+    return true;
+  }
+  useEscapeWithoutFocus(closePanel);
   function pressStart(withoutCode?: string[]) {
     // The suggestion ends with its tab. Whoever pressed start has chosen this agent and may look elsewhere while the manager reads.
     if (beforeStart.holds(withoutCode)) setAgentId(chosenAgentId); else void startAgent(withoutCode);
@@ -534,6 +540,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
         throw waits ? new Error(`${card.title}: ${failureMessage(error, language)}`) : error;
       }));
       if (lastCard.current.id !== card.id) return;
+      if (session && session !== 'stale') setWritten(false);
       if (session === 'stale') {
         setMemoryNotice('memoryStale');
       } else if (session && previewChoice.approval) {
@@ -724,7 +731,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
           {targetText(enabledAgents.length ? 'Wähle einen Agenten für diese Aufgabe.' : 'Für diese Aufgabe fehlt noch ein Agent.')}
           {onOpenAgents && <button className="text-button" type="button" onClick={() => { if (closePanel()) onOpenAgents(); }}>{targetText('Agent einrichten')}</button>}
         </p>}
-        <label className="field-label">{t.prompt}<textarea ref={promptField} rows={4} value={prompt} disabled={asked || Boolean(card.archivedAt)} onChange={(event) => setPrompt(event.target.value)} placeholder={t.promptHint} /></label>
+        <label className="field-label">{t.prompt}<textarea ref={promptField} rows={4} value={prompt} disabled={asked || Boolean(card.archivedAt)} onChange={(event) => { setPrompt(event.target.value); setWritten(true); }} placeholder={t.promptHint} /></label>
         {ownText && !!card.description.trim() && <div className="card-prompt-context">
           <label><input type="checkbox" checked={includeDescription} disabled={asked || Boolean(card.archivedAt)}
             onChange={event => setIncludeDescription(event.currentTarget.checked)} />{t.includeDescription}</label>
@@ -928,11 +935,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
         <CardSplitPanel key={`split-${card.id}`} card={card} columns={snapshot.columns} queue={snapshot.queue} mutate={mutate} onOpenCard={onOpenCard} />
         </div></details>
         <div className="archive-controls">
-          {onOpenHistory && <button className="text-button" type="button" onClick={() => {
-            const dirty = teamEditing || description !== card.description || title !== card.title || priority !== card.priority ||
-              JSON.stringify(labels) !== JSON.stringify(card.labels) || prompt.trim();
-            followLink(() => onOpenHistory(card.id), dirty ? board('discard') : '');
-          }}>{viewName('changelog', language)}</button>}
+          {onOpenHistory && <button className="text-button" type="button" onClick={() => followLink(() => onOpenHistory(card.id))}>{viewName('changelog', language)}</button>}
           {card.archivedAt ? <><p>{t.archiveDate.replace('{date}', new Date(card.archivedAt).toLocaleString(locale))}</p><button className="secondary-button" type="button" disabled={archiveBusy} onClick={() => void changeArchive(false)}><RotateCcw size={15} /> {t.restore}</button></> : <button className="text-button archive-action" type="button" disabled={archiveBusy} onClick={() => void changeArchive(true)}><Archive size={15} /> {t.archive}</button>}
           {trashChange && <>
             <button className="text-button card-delete-action" type="button" aria-haspopup="dialog" disabled={unsavedTrash} onClick={() => setTrash(trashChange)}><Trash2 size={15} /> {t.deleteCard}</button>

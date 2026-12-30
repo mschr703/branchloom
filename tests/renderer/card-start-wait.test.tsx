@@ -23,6 +23,7 @@ let folder: { repository: boolean; own: boolean; existing: boolean };
 let free: { start: (value: unknown) => void; fail: (reason: Error) => void };
 const startSession = vi.fn(), endStartWait = vi.fn(), setCardWorkspace = vi.fn();
 const startWhenFree = vi.fn((_input: CardStartRequest) => new Promise((start, fail) => { free = { start, fail }; }));
+const close = vi.fn(), ask = vi.fn(() => false);
 
 const workspace = (cardId: string) => ({ cardId, choice: { folder: folder.own ? 'own' : 'project', baseRef: null }, standardOwn: true, ranBefore: false, standardBase: null, base: { name: 'main', commit: 'a'.repeat(40) }, baseMissing: null,
   checkedOut: null, branches: [], inTeam: false, repositoryBases: false, ...folder });
@@ -35,7 +36,7 @@ const show = async (card = harvest, language: LanguagePreference = 'de') => {
     queue: { projectId: 'garden', state, templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null } } as unknown as ProjectSnapshot;
   const mutate = async <T,>(action: () => Promise<T>) => { try { return await action(); } catch (reason) { errors.push(failureMessage(reason, language)); return null; } };
   await act(async () => root.render(<UiLanguageContext.Provider value={language}>
-    <CardPanel card={card} snapshot={snapshot} mutate={mutate} onClose={() => undefined} onOpenCard={() => undefined} onOpenWorktree={() => undefined} />
+    <CardPanel card={card} snapshot={snapshot} mutate={mutate} onClose={close} onOpenCard={() => undefined} onOpenWorktree={() => undefined} />
   </UiLanguageContext.Provider>));
   await settle();
 };
@@ -45,6 +46,7 @@ const form = () => host.querySelector<HTMLElement>('.card-start-form')!;
 const write = (text: string) => act(async () => { const field = form().querySelector('textarea')!;
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text); field.dispatchEvent(new Event('input', { bubbles: true })); });
 const click = async (name: string) => { await act(async () => button(name)!.click()); await settle(); };
+const leave = () => act(async () => { host.querySelector<HTMLElement>('button[aria-label="Karte schließen"]')!.click(); });
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -52,7 +54,8 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   gate = { canStart: false, waitsForSlot: true, blockers: [full] }; state = 'running'; missing = []; errors = []; made = undefined; talk = undefined;
   folder = { repository: true, own: true, existing: false };
-  for (const call of [startSession, startWhenFree, endStartWait, setCardWorkspace]) call.mockClear();
+  for (const call of [startSession, startWhenFree, endStartWait, setCardWorkspace, close, ask]) call.mockClear();
+  vi.stubGlobal('confirm', ask);
   setCardWorkspace.mockImplementation(async ({ cardId, choice }) => { folder = { ...folder, own: choice.folder === 'own' }; return workspace(cardId); });
   endStartWait.mockImplementation(async () => { gate = { ...gate, startWaits: undefined }; free?.start(null); });
   const known: Record<string, unknown> = { startSession, startWhenFree, endStartWait, setCardWorkspace, cardConversation: async () => talk, teamProjectLink: async () => null,
@@ -83,6 +86,41 @@ it('offers to start as soon as a place is free, and says who comes first', async
   expect(host.querySelector('.card-start-wait')!.textContent).toContain('Beispielagent');
   expect(host.querySelector('.card-start-wait section')!.textContent).toBe('Nur den Kalender');
   expect(form().hidden).toBe(true);
+});
+
+it('closes without a question while the typed task waits for its place, and asks once it is back', async () => {
+  await show();
+  await write('Nur den Kalender');
+  await settle();
+  await leave();
+  expect(ask).toHaveBeenCalledExactlyOnceWith('Ungespeicherte Änderungen an dieser Karte verwerfen?');
+  expect(close).not.toHaveBeenCalled();
+  await click('Starten, sobald ein Platz frei ist');
+  await leave();
+  expect(close).toHaveBeenCalledOnce();
+  await click('Nicht mehr warten');
+  expect(form().querySelector('textarea')!.value).toBe('Nur den Kalender');
+  await leave();
+  expect(ask).toHaveBeenCalledTimes(2);
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it('asks about a task only until an agent has it, and again when it is changed', async () => {
+  gate = { canStart: true };
+  await show();
+  await write('Nur den Kalender');
+  await settle();
+  startSession.mockRejectedValueOnce(new Error('Beispielagent is disabled'));
+  await click('Agent starten');
+  await leave();
+  expect([startSession.mock.calls.length, ask.mock.calls.length, close.mock.calls.length]).toEqual([1, 1, 0]);
+  startSession.mockResolvedValueOnce({ id: 'run' });
+  await click('Agent starten');
+  await leave();
+  expect([startSession.mock.calls.length, ask.mock.calls.length, close.mock.calls.length]).toEqual([2, 1, 1]);
+  await write('Nur den Kalender, bitte in Blau');
+  await leave();
+  expect([ask.mock.calls.length, close.mock.calls.length]).toEqual([2, 1]);
 });
 
 it('names Autopilot only while it runs', async () => {
@@ -116,6 +154,8 @@ it('still says what waits when the card is opened again, and gives the task back
   expect(host.querySelector('.card-start-wait')).toBeNull();
   expect(form().hidden).toBe(false);
   expect(form().querySelector('textarea')!.value).toBe('Nur den Kalender');
+  await leave();
+  expect([ask.mock.calls.length, close.mock.calls.length]).toEqual([1, 0]);
 });
 
 it('does not offer a second start on a card of the manager while the first one waits', async () => {
