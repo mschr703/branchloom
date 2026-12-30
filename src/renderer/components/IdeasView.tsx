@@ -465,6 +465,12 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
     try {
       const saved = await window.studio.saveIdea({ projectId, id: draft.id || undefined, title: draft.title.trim() || titleFromNote(draft.body), body: draft.body, category: draft.category, turns: draft.turns });
       if (savingNote.current !== token || saved.projectId !== projectId) return;
+      if (noteKey && saved.id === draft.id) {
+        const savedKey = roomFor(saved);
+        const suggestion = answers.get(noteKey)?.suggestion;
+        if (suggestion && savedKey !== noteKey) answers.change(savedKey, { suggestion });
+        noteQuestion.onNoteSaved(savedKey);
+      }
       const next: Draft = { id: saved.id, title: saved.title, body: saved.body, category: saved.category, turns: saved.turns, cardId: saved.cardId };
       if (draft.id) { setDraft(next); setBaseline(signature(next)); }
       else { const blank = emptyDraft(); setDraft(blank); setBaseline(signature(blank)); }

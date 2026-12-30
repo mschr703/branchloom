@@ -34,6 +34,15 @@ export function useIdeaQuestion(key: string) {
   }
   return {
     ...state, pending: asking(state), begin,
+    onNoteSaved(nextKey: string) {
+      // Only a completed local save of the same note may carry the recipient and a
+      // failed question to its new revision. Never copy a pending request.
+      if (!key || key === nextKey) return;
+      const saved = rooms.get(key);
+      if (!saved || asking(saved) || rooms.get(nextKey)?.outgoing) return;
+      rooms.change(nextKey, { historyProfile: saved.historyProfile,
+        ...(saved.outgoing?.error && { outgoing: saved.outgoing }) });
+    },
     reset: (keepHistory = false) => rooms.change(key, { outgoing: undefined, choosing: false,
       historyProfile: keepHistory ? state.historyProfile : undefined }),
     confirmRecipient(historyProfile: string) {

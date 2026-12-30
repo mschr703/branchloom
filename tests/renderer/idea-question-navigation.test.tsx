@@ -266,3 +266,90 @@ it('requires confirmation before sharing a background answer with a different re
   expect(at<HTMLButtonElement>('.ideas-ask button[type=submit]')?.disabled).toBe(false);
   expect(ask).toHaveBeenCalledOnce();
 });
+
+it('requires explicit consent when 24 note answers have displaced the recipient of a surviving chat', async () => {
+  const firstProfile = window.studio.conversationAgent;
+  await start('free'); await away();
+  await act(async () => pending.resolve({ reply, features: [] }));
+
+  // Note replies count towards the question history, but leave the free chat intact.
+  const discuss = vi.fn().mockResolvedValue({
+    reply: 'Note reply', suggestedTitle: '', suggestedBody: '', suggestedCategory: null,
+    turns: [{ role: 'user', text: 'Note only' }, { role: 'assistant', text: 'Note reply' }],
+  });
+  Object.assign(window.studio, { discussIdea: discuss });
+  for (let i = 0; i < 24; i++) {
+    note = { ...note, id: 'other-note-' + i };
+    await show('note', project, note.id); await type('Note only'); await send();
+    expect(discuss).toHaveBeenLastCalledWith(expect.objectContaining({ ideaId: note.id }));
+    expect(host.textContent).toContain('Note reply');
+    await away();
+  }
+  expect(discuss).toHaveBeenCalledTimes(24);
+
+  Object.assign(window.studio, {
+    conversationAgent: async () => ({ settings: { agentId: agent.id, model: 'alternative' }, overrideId: agent.id }),
+  });
+  const button = () => at<HTMLButtonElement>('.ideas-ask button[type=submit]')!;
+  await show('free');
+  expect(host.textContent).toContain(reply);
+  await type('Follow up');
+  expect(button().disabled).toBe(true);
+  // Keyboard submission must obey the same guard as the button.
+  await act(async () => at<HTMLFormElement>('form.ideas-ask')!.requestSubmit());
+  expect(ask).toHaveBeenCalledOnce();
+  await click('.brainstorm-compose > [role=alert] button');
+  expect(button().disabled).toBe(false);
+  expect(ask).toHaveBeenCalledOnce();
+  ask.mockResolvedValueOnce({ reply: 'Follow-up reply', features: [] });
+  await send();
+  expect(ask).toHaveBeenCalledTimes(2);
+  expect(ask.mock.calls[1]?.[0]).toStrictEqual({ projectId: project, includeProject: false, turns: [
+    { role: 'user', text: question }, { role: 'assistant', text: reply }, { role: 'user', text: 'Follow up' },
+  ] });
+
+  await away(); await show('free');
+  expect(host.textContent).toContain('Follow-up reply');
+  expect(at('.brainstorm-compose > [role=alert] button')).toBeNull();
+  await away(); Object.assign(window.studio, { conversationAgent: firstProfile });
+  await show('free'); await type('Back to the first profile');
+  expect(button().disabled).toBe(true);
+  expect(at('.brainstorm-compose > [role=alert] button')).not.toBeNull();
+  expect(ask).toHaveBeenCalledTimes(2);
+});
+
+it('keeps an untaken suggestion after the person saves a change of their own', async () => {
+  await start('note'); await answer('note');
+  expect(host.textContent).toContain(feature.title);
+  save.mockImplementationOnce(async (input: Partial<Idea>) => note = { ...note, ...input, updatedAt: '2026-01-02T00:00:00.000Z' });
+  await act(async () => {
+    const field = at<HTMLTextAreaElement>('.ideas-note-field textarea')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'A new garden with a pond');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('.ideas-editor-foot button[type=submit]');
+  expect(save).toHaveBeenCalledOnce();
+  expect(at<HTMLTextAreaElement>('.ideas-note-field textarea')!.value).toBe('A new garden with a pond');
+  expect(host.textContent).toContain(reply);
+  await type('One more thing');
+  expect(at<HTMLButtonElement>('.ideas-ask button[type=submit]')?.disabled).toBe(false);
+  expect(host.textContent).toContain(feature.title);
+});
+
+it('keeps a failed note question separate from the next text after a local save', async () => {
+  await start('note');
+  await type('A different question');
+  await act(async () => pending.reject(Error('offline')));
+  expect(at('.idea-outgoing [role=alert]')).not.toBeNull();
+  save.mockImplementationOnce(async (input: Partial<Idea>) => note = { ...note, ...input, updatedAt: '2026-01-03T00:00:00.000Z' });
+  await act(async () => {
+    const field = at<HTMLTextAreaElement>('.ideas-note-field textarea')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'My new text');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('.ideas-editor-foot button[type=submit]');
+  expect(save).toHaveBeenCalledOnce();
+  expect(at('.idea-outgoing [role=alert]')).not.toBeNull();
+  expect(at<HTMLTextAreaElement>('.ideas-ask textarea')!.value).toBe('A different question');
+  expect(ask).toHaveBeenCalledOnce();
+});

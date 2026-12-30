@@ -47,7 +47,9 @@ export function IdeaComposer({ agents, scope, value, limit, placeholder, label, 
   const [profile, setProfile] = useState('');
   const [bound, bindDraft] = useState('');
   const [localHistory, bindHistory] = useState('');
-  const historyProfile = question?.historyProfile || localHistory;
+  // A saved answer can outlive the in-memory recipient. Never infer that the
+  // current profile was the one that received a previous conversation.
+  const historyProfile = question ? question.historyProfile : localHistory;
   useLayoutEffect(() => {
     if (!continues) bindHistory('');
     else if (profile) bindHistory(previous => previous || profile);
@@ -57,7 +59,7 @@ export function IdeaComposer({ agents, scope, value, limit, placeholder, label, 
   const answering = !!outgoing && !outgoing.error;
   const changed = !!profile && ((!!value.trim() && !!bound && bound !== profile) ||
     (!!outgoing?.error && outgoing.profile !== profile) ||
-    (continues && !!historyProfile && historyProfile !== profile));
+    (continues && (!!question || !!historyProfile) && historyProfile !== profile));
   const chat = projectChatText[language];
   const live = useRef(true), inFlight = useRef(false), edited = useRef(false);
   useLayoutEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -69,7 +71,7 @@ export function IdeaComposer({ agents, scope, value, limit, placeholder, label, 
     // Nobody gets the focus back who went elsewhere.
     if (document.activeElement === document.body) input.current?.focus({ preventScroll: true });
   }, [waiting]);
-  const canSend = !waiting && !blocked && !changed && (ready || Boolean(offer));
+  const canSend = !waiting && !blocked && !changed && (!question || !continues || !!profile) && (ready || Boolean(offer));
   const open = canSend && Boolean(value.trim());
 
   async function ask(retry = false) {
