@@ -103,6 +103,8 @@ export const startPhrases = phraseBook({
   'Startest du trotzdem, erfährt der Agent, dass dieser Code fehlt.': ['If you start anyway, the agent is told that this code is missing.', 'Si vous lancez quand même, l’agent est informé que ce code manque.', '如果仍然启动，智能体会得知缺少这些代码。', 'Если всё равно запустить, агент узнает, что этого кода нет.'],
   'Startest du trotzdem, erfährt der Agent, dass dieser Code fehlen kann.': ['If you start anyway, the agent is told that this code may be missing.', 'Si vous lancez quand même, l’agent est informé que ce code manque peut-être.', '如果仍然启动，智能体会得知可能缺少这些代码。', 'Если всё равно запустить, агент узнает, что этого кода может не быть.'],
   'Öffne die Karte und klick auf „Für alle freigeben“.': ['Open the card and click “Share with everyone”.', 'Ouvrez la carte et cliquez sur « Partager avec tous ».', '打开卡片并点击“共享给所有人”。', 'Откройте карточку и нажмите «Открыть для всех».'],
+  'Erneut prüfen': ['Check again', 'Vérifier à nouveau', '重新检查', 'Проверить ещё раз'],
+  'Prüfung läuft …': ['Checking…', 'Vérification en cours…', '正在检查…', 'Проверяем…'],
   'Karte öffnen': ['Open card', 'Ouvrir la carte', '打开卡片', 'Открыть карточку'],
   'Erst übernehmen': ['Merge it first', 'L’intégrer d’abord', '先合并', 'Сначала перенести'],
   'Erst aktualisieren': ['Update the folder first', 'Mettre à jour d’abord', '先更新', 'Сначала обновить'],

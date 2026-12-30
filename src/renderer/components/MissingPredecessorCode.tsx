@@ -57,22 +57,29 @@ export function MissingCodeNote({ missing, team, blocked, children }: { missing:
 }
 
 /** Stands where the start button is while this start would not find the code of an earlier card. */
-export function MissingPredecessorCode({ missing, disabled, starting, startLabel, onOpen, onUpdate, onStart, children }: {
+export function MissingPredecessorCode({ missing, disabled, starting, startLabel, onOpen, onUpdate, onStart, checking, onCheck, children }: {
   missing: readonly Missing[]; disabled: boolean; starting: boolean; startLabel: string;
   /** Leads to the card whose code is not in the project yet. */
   onOpen: (cardId: string) => void;
   /** Leads to the update of this card's own folder. */
   onUpdate: () => void;
   onStart: () => void; children: ReactNode;
+  checking: boolean; onCheck: (button: HTMLButtonElement) => void;
 }) {
   const t = useStartPreviewText();
   // Loose changes in the project folder need a commit first, and only the person can make that one.
-  const open = missing.find(({ reason }) => reason === 'apart' || reason === 'uncommitted' || reason === 'unknown');
+  const open = missing.find(({ reason }) => reason === 'apart' || reason === 'uncommitted');
+  const uncertain = missing.find(({ reason }) => reason === 'unknown');
   const behind = !open && missing.some(({ reason }) => reason === 'behind');
   return <MissingCodeNote missing={missing}>
     <div className="agent-actions">
       {open && <button className="primary-button" type="button" disabled={starting} onClick={() => onOpen(open.cardId)}><GitMerge size={16} aria-hidden="true" /> {t('Erst übernehmen')}</button>}
       {behind && <button className="primary-button" type="button" disabled={starting} onClick={onUpdate}><RefreshCw size={16} aria-hidden="true" /> {t('Erst aktualisieren')}</button>}
+      {uncertain && <button type="button" className={open || behind ? 'secondary-button' : 'primary-button'} disabled={starting}
+        aria-disabled={checking} onClick={e => { if (!checking) onCheck(e.currentTarget); }}>
+        <RefreshCw size={16} aria-hidden /> {t(checking ? 'Prüfung läuft …' : 'Erneut prüfen')}</button>}
+      {uncertain && !open && !behind && <button className="secondary-button" type="button" disabled={starting}
+        onClick={() => onOpen(uncertain.cardId)}>{t('Karte öffnen')}</button>}
       <button className="secondary-button" type="button" disabled={disabled} onClick={onStart}><Play size={16} aria-hidden="true" /> {starting ? startLabel : t('Trotzdem starten')}</button>
       {children}
     </div>

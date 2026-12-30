@@ -541,6 +541,16 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   const resultFirst = !hasRunningSession && !waiting && sessions[0]?.state === 'exited';
   // Nobody has to decide about a start that has to wait for more than a place.
   const missingCode = place && (place.canStart || place.waitsForSlot) ? startPreview.missing : [];
+  const checkedFrom = useRef<{ id: string; button: HTMLButtonElement } | null>(null);
+  const startButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const from = checkedFrom.current;
+    if (!from || startPreview.checking) return;
+    checkedFrom.current = null;
+    if (from.id !== card.id || from.button.isConnected || document.activeElement !== document.body) return;
+    const target = drawerRef.current?.querySelector<HTMLButtonElement>('.missing-code .primary-button, .card-start-preview.inline-error button');
+    (target ?? startButton.current)?.focus();
+  }, [startPreview.checking, card.id]);
   const speakButtons = <><button type="button" className={voice.state === 'recording' ? 'voice-button recording' : 'voice-button'} disabled={Boolean(card.archivedAt) || voice.state === 'opening' || voice.state === 'working'} onClick={voice.toggle} title={voice.state === 'recording' ? t.stopRecording : t.voice}>{voice.state === 'recording' ? <MicOff size={17} /> : <Mic size={17} />}{voice.state === 'working' ? t.transcribing : voice.state === 'recording' ? t.stopRecording : t.speak}</button>
     {voice.state !== 'idle' && <button type="button" className="text-button" aria-label={voiceText(language).cancelRecording} onClick={voice.cancel}>{voiceText(language).cancel}</button>}</>;
 
@@ -710,10 +720,14 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
         {workspace.view && target.target(cardWorkspaceCopy(language)(useWorktree ? 'own' : 'project'))}
         {needsFolder && !optionsOpen && <button type="button" className="text-button" onClick={() => setOptionsChoice(true)}>{cardWorkspaceCopy(language)('title')}</button>}
         {beforeStart.block(cannotStart) ?? (missingCode.length > 0 ? <MissingPredecessorCode missing={missingCode} disabled={cannotStart} starting={starting} startLabel={t.starting}
+          checking={startPreview.checking} onCheck={button => {
+            checkedFrom.current = { id: card.id, button };
+            startPreview.refresh();
+          }}
           onOpen={(id) => openRelated(id, onOpenWorktree)}
           onUpdate={() => { flushSync(() => openPart('changes')); showGitArea(basisRef.current); }}
           onStart={() => pressStart(missingCode.map(({ cardId }) => cardId))}>{speakButtons}</MissingPredecessorCode>
-          : <div className="agent-actions"><button className="primary-button" type="button" disabled={cannotStart} onClick={() => pressStart()}><Play size={16} /> {starting ? t.starting : place?.waitsForSlot ? t.startWhenFree : target.start ?? t.start}</button>{speakButtons}</div>)}
+          : <div className="agent-actions"><button ref={startButton} className="primary-button" type="button" disabled={cannotStart} onClick={() => pressStart()}><Play size={16} /> {starting ? t.starting : place?.waitsForSlot ? t.startWhenFree : target.start ?? t.start}</button>{speakButtons}</div>)}
         {beforeStart.hint && !cannotStart && <p className="field-help">{beforeStart.hint}</p>}
         {!asked && !hasRunningSession && !card.archivedAt && <CardStartBlockers snapshot={snapshot} card={card} gate={place} onOpenCard={onOpenCard} />}
         {asked || !folderConflict || !workspace.view ? null : <StartFolderNote language={language} workspace={workspace} heldBy={folderConflict.heldBy} onOwnFolder={workInOwnFolder} />}
