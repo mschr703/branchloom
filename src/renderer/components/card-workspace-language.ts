@@ -20,6 +20,7 @@ const text = {
   noGitOwn: ['Für einen eigenen Ordner fehlt das Git-Repository. Wähle den Projektordner.', 'An own folder needs a Git repository. Choose the project folder.', 'Un dossier séparé nécessite un dépôt Git. Choisissez le dossier du projet.', '独立文件夹需要 Git 仓库。请选择项目文件夹。', 'Для отдельной папки нужен репозиторий Git. Выберите папку проекта.'],
   nextRun: ['Der laufende Agent bleibt, wo er ist. Die Wahl gilt ab dem nächsten Lauf.', 'The running agent stays where it is. The choice applies from the next run.', 'L’agent en cours reste où il est. Le choix vaut dès la prochaine exécution.', '正在运行的智能体位置不变，从下次运行起生效。', 'Работающий агент остаётся на месте. Выбор действует со следующего запуска.'],
   saving: ['Wird gespeichert…', 'Saving…', 'Enregistrement…', '正在保存…', 'Сохранение…'],
+  checkingFolder: ['Arbeitsordner wird geprüft …', 'Checking the work folder…', 'Vérification du dossier de travail…', '正在检查工作文件夹…', 'Проверяем рабочую папку…'],
   unread: ['Die Arbeitsumgebung ließ sich nicht lesen.', 'The work environment could not be read.', 'Impossible de lire l’environnement de travail.', '无法读取工作环境。', 'Не удалось прочитать рабочую среду.'],
   again: ['Erneut lesen', 'Read again', 'Relire', '重新读取', 'Прочитать снова'],
   moveOwn: ['Der Lauf arbeitet im eigenen Ordner dieser Karte.', 'The run works in this card’s own folder.', 'L’exécution travaille dans le dossier séparé de cette carte.', '本次运行在此卡片的独立文件夹中工作。', 'Запуск работает в отдельной папке этой карточки.'],

@@ -295,6 +295,14 @@ it('reads the next start only for an open follow-up and checks again after retur
       profileId: agent.id, kind: agent.kind, command: agent.command, available: true, status: 'found', version: null,
     }));
     studio.previewCardStart = preview;
+    const readFolder = window.studio.cardWorkspace;
+    let allow!: () => void;
+    const waiting = new Promise<void>(resolve => { allow = resolve; });
+    const folder = vi.fn(async (cardId: string) => {
+      await waiting;
+      return readFolder(cardId);
+    });
+    studio.cardWorkspace = folder;
     const result = { ...session('exited'), worktreePath: 'worktree', exitCode: 0 };
     const pass = () => act(async () => { await vi.advanceTimersByTimeAsync(1800); });
     await show({ snapshot: { ...snapshot, sessions: [result] }, onBackToWorkflow: vi.fn() });
@@ -302,12 +310,20 @@ it('reads the next start only for an open follow-up and checks again after retur
     await act(async () => tabs()[1]!.click());
     await pass();
     expect(preview).not.toHaveBeenCalled();
+    expect(folder).not.toHaveBeenCalled();
     const form = host.querySelector<HTMLDetailsElement>('.card-start')!;
     const toggle = form.querySelector('summary')!;
     await act(async () => toggle.click());
     const prompt = form.querySelector<HTMLTextAreaElement>('label.field-label > textarea')!;
     await type(prompt, 'Mit neuen Namen spielen');
     await pass();
+    expect(folder).toHaveBeenCalledExactlyOnceWith(card.id);
+    expect(preview).not.toHaveBeenCalled();
+    expect(form.querySelector<HTMLButtonElement>('.agent-actions .primary-button')!.disabled).toBe(true);
+    expect(form.textContent).toContain('Arbeitsordner wird geprüft');
+    await act(async () => { allow(); });
+    await pass();
+    expect(form.textContent).not.toContain('Arbeitsordner wird geprüft');
     expect(preview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: 'Mit neuen Namen spielen' }));
     await act(async () => tabs()[0]!.click());
     await pass();
@@ -321,6 +337,52 @@ it('reads the next start only for an open follow-up and checks again after retur
     await act(async () => toggle.click());
     await pass();
     expect(preview).toHaveBeenCalledTimes(2);
+    expect(folder).toHaveBeenCalledTimes(1);
+    const other = snapshot.cards[1]!;
+    await show({ card: other, snapshot: { ...snapshot, sessions: [{ ...result, cardId: other.id }] } });
+    await pass();
+    expect(folder).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
+});
+
+it('prepares a requested correction in the existing folder before asking for a start preview', async () => {
+  vi.useFakeTimers();
+  try {
+    const before = { ...await window.studio.cardWorkspace(card.id), repository: true, existing: true,
+      checkedOut: 'main', base: { name: 'main', commit: 'a'.repeat(40) } };
+    const read = vi.fn(async () => before);
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const save = vi.fn(async () => {
+      await pending;
+      return { ...before, own: true, choice: { ...before.choice, folder: 'own' } };
+    });
+    const preview = vi.fn(window.studio.previewCardStart);
+    const launch = vi.fn();
+    Object.assign(studio, {
+      cardWorkspace: read, setCardWorkspace: save, previewCardStart: preview, startSession: launch, startWhenFree: launch,
+      cardStudio: async (target: { projectId: string; cardId: string }) => ({ ...target, uses: null }),
+      locateAgents: async () => snapshot.agents.map(agent => ({
+        profileId: agent.id, kind: agent.kind, command: agent.command, status: 'found', available: true, version: null,
+      })),
+    });
+    const draft = 'Führe die Änderungen an der Rangliste zusammen.';
+    const result = { ...session('exited'), worktreePath: 'worktree', exitCode: 0 };
+    await show({ snapshot: { ...snapshot, sessions: [result] }, onBackToWorkflow: vi.fn(),
+      focusWorktree: { target: 'integration', token: 1, draft } });
+    const pass = () => act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    await pass();
+    expect(read).toHaveBeenCalledExactlyOnceWith(card.id);
+    expect(save).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', cardId: card.id, choice: { ...before.choice, folder: 'own' } });
+    const form = host.querySelector<HTMLDetailsElement>('.card-start')!;
+    expect(form.open).toBe(true);
+    expect(form.querySelector<HTMLTextAreaElement>('label.field-label > textarea')!.value).toBe(draft);
+    expect(form.querySelector<HTMLButtonElement>('.agent-actions .primary-button')!.disabled).toBe(true);
+    expect(preview).not.toHaveBeenCalled();
+    await act(async () => { finish(); });
+    await pass();
+    expect(preview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: card.id, prompt: draft, useWorktree: true }));
+    expect(launch).not.toHaveBeenCalled();
   } finally { vi.useRealTimers(); }
 });
 
