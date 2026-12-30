@@ -47,7 +47,7 @@ type MemberReceipt = {
   base_commit: string; base_revision: number; card_plan_context: string;
   attributed: number; current_role: number; current_revision: number; stopped: number; confirmed: number;
   latest_session_id: string | null; group_id: string | null; group_revision: number | null;
-  bound: number; proof_json: string | null; path_count: number;
+  bound: number; proof_json: string | null; path_count: number; correction_pending: number;
 };
 
 function latestMembers(store: StudioStore, projectId: string, cardIds: string[]) {
@@ -60,6 +60,8 @@ function latestMembers(store: StudioStore, projectId: string, cardIds: string[])
       r.stop_requested_at IS NOT NULL OR EXISTS (SELECT 1 FROM team_member_run_resolutions WHERE run_id = r.id) AS stopped,
       b.run_id IS NOT NULL AS bound, b.proof_json,
       json_array_length(r.changed_paths_json) AS path_count,
+      EXISTS (SELECT 1 FROM team_correction_offers offer WHERE offer.run_id=r.id
+        AND NOT EXISTS (SELECT 1 FROM team_member_corrections done WHERE done.run_id=offer.run_id)) AS correction_pending,
       EXISTS (SELECT 1 FROM team_member_run_events started JOIN team_member_run_events ended
           ON ended.run_id = started.run_id AND ended.sequence > started.sequence
         WHERE started.run_id = r.id AND started.kind = 'running' AND ended.kind = 'succeeded'
@@ -223,6 +225,10 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
       if (!producers.has(key)) producers.set(key, producerEvidence(store, projectId, id, fixed ? () => ({ commit: fixed.commit, revision: 0 }) : base,
         receipts.get(id), stale, undefined, plan));
       let evidence = producers.get(key);
+      // The file transfer is not part of this child's starting point yet. Keep the
+      // run itself verifiable so it can still pass review and become that input.
+      if (hosted && evidence?.status === 'member' && receipts.get(id)?.correction_pending)
+        evidence = { status: 'blocked', detail: TEAM_RUN_WAITING.base, runId: null };
       if (plan?.manual && source === 'manual' && evidence?.detail === TEAM_RUN_WAITING.missing)
         evidence = { status: 'workflow', detail: TEAM_RUN_READY.workflow, runId: null };
       if (!evidence) {

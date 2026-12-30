@@ -44,6 +44,8 @@ export function agentWorksIn(store: StudioStore, projectId: string, repositoryId
   });
 }
 
+// A correction belongs in a separate copy. Named repositories have their own selection and update path.
+const separate = (setup: TeamAgentSetup) => setup.corrected || setup.repositoryRequired || !!setup.repositoryName;
 const places = ({ commit, localCommit }: TeamAgentSetup) => `${commit}:${localCommit}`;
 interface Saved { on: boolean; commit: string | null; problem: string | null; wait: number; nextAt: string | null }
 const idle: Omit<Saved, 'on'> = { commit: null, problem: null, wait: 0, nextAt: null };
@@ -82,7 +84,7 @@ export class TeamStateFetch {
   /** Goes on from what was just read about the project. Without the switch it only says that there is one. */
   async after(scope: TeamAgentScope, setup: TeamAgentSetup, now = new Date(), again = false): Promise<TeamAgentSetup> {
     const key = this.key(scope), { commit, checkoutPath, localCommit } = setup;
-    if (!key || setup.kind !== 'commit' || !commit || !checkoutPath || !localCommit) return setup;
+    if (!key || separate(setup) || setup.kind !== 'commit' || !commit || !checkoutPath || !localCommit) return setup;
     const saved = this.read(key);
     if (!saved.on || localCommit === commit || !setup.ready && !setup.canFetch) return this.shown(key, setup);
     const active = this.working.get(key);
@@ -106,7 +108,7 @@ export class TeamStateFetch {
       }
     }
     const { checkoutPath: path, localCommit } = next;
-    if (!next.ready || !path || !next.commit || localCommit === next.commit || !this.read(key).on) return next;
+    if (separate(next) || !next.ready || !path || !next.commit || localCommit === next.commit || !this.read(key).on) return next;
     const why = this.busy(scope.projectId, path) ? 'agent' : await goForward(path, next.commit);
     if (why) { this.stays.set(key, { why, at: places(next) }); return next; }
     this.stays.delete(key);

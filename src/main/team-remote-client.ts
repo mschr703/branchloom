@@ -280,17 +280,19 @@ function validBaseId(value: unknown): value is string {
 
 function checkedAgentBase(projectId: string, value: unknown): TeamAgentBase {
   const item = record(value);
-  const kind = item?.kind;
+  const corrected = item?.kind === 'correction';
+  const kind = corrected ? 'commit' : item?.kind;
   if (!item || (kind !== 'unset' && kind !== 'empty' && kind !== 'commit' && kind !== 'host')
     || typeof item.canManage !== 'boolean' || !Number.isSafeInteger(item.revision) || Number(item.revision) < 0
     || (item.repositoryRequired !== undefined && typeof item.repositoryRequired !== 'boolean')
+    || item.corrected !== undefined || (corrected && Number(item.revision) < 2)
     || (kind === 'unset' ? item.commit !== null : !validBaseId(item.commit))
     || (kind === 'empty' && item.commit !== emptyTeamCommit(projectId))
     || (kind === 'host' && item.canManage)) {
     throw new Error('Der Teamserver hat einen ungültigen Projektstand gemeldet.');
   }
   return { kind, commit: item.commit as string | null, revision: Number(item.revision), canManage: item.canManage,
-    ...(item.repositoryRequired === true && { repositoryRequired: true }) };
+    ...(corrected && { corrected: true as const }), ...(item.repositoryRequired === true && { repositoryRequired: true }) };
 }
 
 /** An authenticated coordinator response, distinct from an unavailable transport. */
@@ -1541,7 +1543,8 @@ export class TeamRemoteClient {
       ...(offers?.githubInvites === 1 && { githubInvites: true as const }),
       ...(offers?.githubDeadlines === 1 && { githubDeadlines: true as const }),
       // A team on somebody's own device shows received results there. A cloud has to hand them over.
-      ...(connection.coordinatorUrl.endsWith('/cloud') && (offers?.memberResults === 1 ? { resultPickup: true as const } : { noResultPickup: true as const })), ...dueMark(value.member as Record<string, unknown>) };
+      ...(offers?.memberCorrections === 1 ? { resultPickup: true as const, memberCorrections: true as const }
+        : connection.coordinatorUrl.endsWith('/cloud') && (offers?.memberResults === 1 ? { resultPickup: true as const } : { noResultPickup: true as const })), ...dueMark(value.member as Record<string, unknown>) };
   }
 
   /** Owner only. The service names every member who may handle code, with or without a change. */
@@ -2583,10 +2586,10 @@ export class TeamRemoteClient {
     const value = record(await this.projectRead(scope, `/v1/projects/${scope.projectId}/member-results`, undefined, 15_000, MAX_RESULT_LIST));
     if (!Array.isArray(value?.results) || value.results.length > 50) throw new Error(INVALID_RESULTS);
     return value.results.map((item: unknown): MemberResult => {
-      const row = record(item), { decision, decidedAt, missing, removed, daysLeft, ...given } = row ?? {}, receipt = checkedMemberTransferReceipt(given);
+      const row = record(item), { decision, decidedAt, missing, removed, daysLeft, correction, ...given } = row ?? {}, receipt = checkedMemberTransferReceipt(given);
       if (receipt.manifest.workspaceId !== scope.workspaceId || receipt.manifest.projectId !== scope.projectId || !resultDecision(decision) ||
         (decision === null ? decidedAt !== null : typeof decidedAt !== 'string' || !Number.isFinite(Date.parse(decidedAt)))) throw new Error(INVALID_RESULTS);
-      return { ...receipt, decision, decidedAt: decidedAt as string | null, ...(missing === true && { missing }), ...(removed === true && { removed }),
+      return { ...receipt, decision, decidedAt: decidedAt as string | null, ...(correction === true && { correction }), ...(missing === true && { missing }), ...(removed === true && { removed }),
         ...(Number.isSafeInteger(daysLeft) && Number(daysLeft) > 0 && { daysLeft: Number(daysLeft) }) };
     });
   }
@@ -2613,14 +2616,61 @@ export class TeamRemoteClient {
   }
 
   /** Older servers cannot verify the exact source. A generic board response is never permission. */
-  async checkResultAdoption(scope: { workspaceId: string; projectId: string; expectedMemberId: string; cardId: string; runId: string; transferId: string | null }): Promise<void> {
+  async checkResultAdoption(scope: { workspaceId: string; projectId: string; expectedMemberId: string; cardId: string; runId: string; transferId: string | null }) {
     const { workspaceId, projectId, expectedMemberId, cardId, runId, transferId } = scope;
     if (![workspaceId, projectId, expectedMemberId, cardId, runId].every(coordinationId) ||
       (transferId !== null && !coordinationId(transferId))) throw Error(INVALID_RESULTS);
     const value = record(await this.projectRead(scope, `/v1/projects/${projectId}/board-reviews`,
       { action: 'check-adoption', cardId, runId, transferId }, 6_000, 2_048));
-    if (value?.checked !== true || value.projectId !== projectId || value.cardId !== cardId ||
+    const marker = value?.correction === undefined
+      ? value?.checked === true && value.correctionChecked === undefined
+      : value.correctionChecked === true && value.checked === undefined;
+    if (!value || !marker || value.projectId !== projectId || value.cardId !== cardId ||
       value.runId !== runId || value.transferId !== transferId) throw Error('Bitte den Teamserver aktualisieren.');
+    if (value.correction === undefined) return;
+    const proof = record(value.correction);
+    if (!transferId || !proof || typeof proof.accepted !== 'boolean' || !validBaseId(proof.baseCommit)
+      || !validBaseId(proof.headCommit) || proof.baseCommit === proof.headCommit || typeof proof.revision !== 'number'
+      || !Number.isSafeInteger(proof.revision) || proof.revision < 1 || proof.revision === Number.MAX_SAFE_INTEGER)
+      throw Error(INVALID_RESULTS);
+    return { accepted: proof.accepted, revision: proof.revision, baseCommit: proof.baseCommit, headCommit: proof.headCommit };
+  }
+
+  /** The owner can inspect this exact handover, even if it is outside the first page. */
+  async inspectMemberCorrection(scope: { workspaceId: string; projectId: string; expectedMemberId: string;
+    transferId: string; cardId: string }): Promise<{ receipt: MemberResult; revision: number }> {
+    const { workspaceId, projectId, expectedMemberId, transferId, cardId } = scope;
+    if (![workspaceId, projectId, expectedMemberId, transferId, cardId].every(coordinationId)) throw Error(INVALID_RESULTS);
+    const value = record(await this.projectRead(scope, `/v1/projects/${projectId}/member-results/${transferId}/inspection`,
+      undefined, 15_000, MAX_RESULT_LIST));
+    if (!value) throw Error(INVALID_RESULTS);
+    const { revision, decision, decidedAt } = value, receipt = checkedMemberTransferReceipt(value.receipt);
+    const manifest = receipt.manifest;
+    if (manifest.workspaceId !== workspaceId || manifest.projectId !== projectId || manifest.transferId !== transferId
+      || manifest.cardId !== cardId || !resultDecision(decision) || typeof revision !== 'number'
+      || !Number.isSafeInteger(revision) || revision < 1 || revision === Number.MAX_SAFE_INTEGER
+      || (decision === null ? decidedAt !== null : typeof decidedAt !== 'string' || !Number.isFinite(Date.parse(decidedAt))))
+      throw Error(INVALID_RESULTS);
+    return { receipt: { ...receipt, decision, decidedAt: decidedAt as string | null }, revision };
+  }
+
+  /** Confirm only the exact transfer and project revision verified in the comparison. */
+  async shareMemberCorrection(input: { workspaceId: string; projectId: string; expectedMemberId: string;
+    transferId: string; cardId: string; runId: string; baseCommit: string; headCommit: string;
+    expectedRevision: number; confirmed: true }) {
+    const { workspaceId, projectId, expectedMemberId, transferId, cardId, runId,
+      baseCommit, headCommit, expectedRevision, confirmed } = input;
+    if (![workspaceId, projectId, expectedMemberId, transferId, cardId, runId].every(coordinationId)
+      || !validBaseId(baseCommit) || !validBaseId(headCommit) || headCommit === baseCommit || confirmed !== true
+      || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1 || expectedRevision === Number.MAX_SAFE_INTEGER)
+      throw Error(INVALID_RESULTS);
+    const value = record(await this.projectRead({ workspaceId, expectedMemberId },
+      `/v1/projects/${projectId}/member-results/${transferId}/correction`,
+      { cardId, runId, baseCommit, headCommit, expectedRevision, confirmed }, 15_000, 2_048));
+    if (value?.transferId !== transferId || value.projectId !== projectId || value.runId !== runId ||
+      value.cardId !== cardId || value.commit !== headCommit || value.revision !== expectedRevision + 1)
+      throw Error(INVALID_RESULTS);
+    return { projectId, transferId, runId, cardId, commit: headCommit, revision: expectedRevision + 1 };
   }
 
   /** Tells the team what became of a result. The owner's device has done it by then. */

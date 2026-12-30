@@ -1,0 +1,191 @@
+import type Database from 'better-sqlite3';
+import type { StudioStore } from './store';
+import { requireMemberResultReviews } from './board-reviews';
+import { assertProjectCanStart } from './project-pause';
+import { validTeamAgentBase } from './team-agent-base';
+import { decideMemberResult, memberResultPackage, RESULT_DENIED, RESULT_GONE } from './team-member-results';
+import { newestHandovers, type MemberTransferManifest, type TeamMemberTransferStore } from './team-member-transfer-store';
+import { currentMemberEvidence } from './team-run-gate';
+import { changeTeamAgentBase, readTeamAgentBase, requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
+import { validManagerId } from '../shared/team-manager-check-validation';
+
+const changed = 'Team coordination changed. Reload before retrying.';
+const moved = 'Team agent base changed. Reload before saving.';
+
+// Only an outstanding signature is invalidated. Historical decisions remain part of the project record.
+function withdraw(where: (actor: string) => string) {
+  return `UPDATE board_reviews SET content_token=hex(randomblob(16))
+    WHERE approved IS NOT NULL AND signed_by IS NOT NULL AND ${where('signed_by')}
+      AND EXISTS (SELECT 1 FROM team_correction_grants g
+        JOIN team_member_result_transfers t ON t.transfer_id=g.transfer_id
+        WHERE g.project_id=board_reviews.project_id AND json_extract(t.manifest_json,'$.cardId')=board_reviews.card_id
+          AND NOT EXISTS (SELECT 1 FROM team_member_result_decisions d WHERE d.transfer_id=g.transfer_id));
+    DELETE FROM team_correction_grants WHERE ${where('member_id')};`;
+}
+
+/** Grant a specific new handover, never a package received before this protocol existed.
+ * Removing and restoring permissions requires a fresh, deliberate handover. */
+export function installCorrectionGrants(db: Database.Database): void {
+  // A dependent task must not start on the old commit in the gap between a successful run
+  // and a deliberate upload. The trigger belongs to this hosted connection, not to an exported DB.
+  db.exec(`CREATE TEMP TRIGGER IF NOT EXISTS await_member_result AFTER UPDATE OF state ON main.team_member_runs
+    WHEN NEW.state='succeeded' AND NEW.exit_code=0 AND NEW.read_only=0 AND NEW.base_branch IS NULL
+      AND NEW.base_revision>0 AND json_array_length(NEW.changed_paths_json)>0
+      AND EXISTS (SELECT 1 FROM team_members m WHERE m.id=NEW.actor_id AND m.role<>'owner')
+      AND EXISTS (SELECT 1 FROM team_member_start_scopes s WHERE s.run_id=NEW.id
+        AND s.group_id IS NULL AND s.group_revision IS NULL)
+    BEGIN INSERT OR IGNORE INTO team_correction_offers(run_id) VALUES (NEW.id); END;`);
+  db.exec(`CREATE TABLE IF NOT EXISTS team_correction_grants (
+      transfer_id TEXT PRIMARY KEY REFERENCES team_member_result_transfers(transfer_id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL REFERENCES team_projects(project_id) ON DELETE CASCADE,
+      member_id TEXT NOT NULL REFERENCES team_members(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_correction_grant ON team_correction_grants(project_id, member_id);
+    CREATE TRIGGER IF NOT EXISTS withdraw_correction_grant AFTER DELETE ON team_project_capability_grants
+      WHEN OLD.capability IN ('start_agent', 'share_result') BEGIN
+      DELETE FROM team_correction_grants WHERE project_id=OLD.project_id AND member_id=OLD.member_id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS withdraw_member_corrections AFTER UPDATE OF role,role_revision,revoked_at,hosted_account_id ON team_members
+      WHEN NEW.role IS NOT OLD.role OR NEW.role_revision IS NOT OLD.role_revision OR
+        NEW.revoked_at IS NOT OLD.revoked_at OR NEW.hosted_account_id IS NOT OLD.hosted_account_id
+      BEGIN ${withdraw(id => id + '=OLD.id')} END;
+    CREATE TRIGGER IF NOT EXISTS withdraw_account_corrections AFTER UPDATE OF disabled_at ON hosted_accounts
+      WHEN NEW.disabled_at IS NOT NULL
+      BEGIN ${withdraw(id => id + ' IN (SELECT id FROM team_members WHERE hosted_account_id=OLD.id)')} END;
+    CREATE TRIGGER IF NOT EXISTS withdraw_code_corrections AFTER INSERT ON team_member_code_access
+      BEGIN ${withdraw(id => id + '=NEW.member_id')} END;`);
+  for (const change of ['INSERT', 'UPDATE', 'DELETE']) {
+    const row = change === 'DELETE' ? 'OLD' : 'NEW';
+    for (const table of ['team_project_permissions', 'team_project_defaults']) db.exec(`
+      CREATE TRIGGER IF NOT EXISTS withdraw_corrections_${table}_${change} AFTER ${change} ON ${table} BEGIN
+        ${withdraw(id => `project_id=${row}.project_id AND ${id} IN (
+          SELECT m.id FROM team_members m
+          LEFT JOIN team_project_permissions p ON p.member_id=m.id AND p.project_id=${row}.project_id
+          LEFT JOIN team_project_defaults d ON d.project_id=${row}.project_id
+          WHERE m.role<>'owner' AND coalesce(p.access,d.access,'edit')<>'edit')`)}
+      END;`);
+  }
+}
+
+export function receiveCorrection(store: StudioStore, transfers: TeamMemberTransferStore,
+  credential: string, manifest: MemberTransferManifest, bytes: Buffer) {
+  return store.db.transaction(() => {
+    requireCorrectionRun(store, credential, manifest, 'send');
+    const { transferId, projectId, memberId } = manifest;
+    const known = store.db.prepare('SELECT 1 FROM team_member_result_transfers WHERE transfer_id=?').get(transferId);
+    const receipt = transfers.receive(manifest, bytes);
+    store.db.prepare('INSERT OR IGNORE INTO team_correction_offers(run_id) VALUES (?)').run(manifest.runId);
+    if (!known) {
+      // Only one version per run may be pending. Use the same order as the review signature.
+      const current = newestHandovers(store.db, projectId, manifest.cardId).get(manifest.runId);
+      if (current?.transferId !== transferId) throw Error(changed);
+      store.db.prepare(`DELETE FROM team_correction_grants WHERE project_id=? AND member_id=? AND transfer_id IN
+        (SELECT transfer_id FROM team_member_result_transfers WHERE json_extract(manifest_json,'$.runId')=?)`)
+        .run(projectId, memberId, manifest.runId);
+      store.db.prepare('INSERT INTO team_correction_grants(transfer_id,project_id,member_id) VALUES (?,?,?)')
+        .run(transferId, projectId, memberId);
+    }
+    return receipt;
+  }).immediate();
+}
+
+/** A single correction has to start on the published team commit. A group, a named repository
+ * or a read-only reviewer cannot replace the project with just its part of the work. */
+export function requireCorrectionRun(store: StudioStore, credential: string, manifest: MemberTransferManifest,
+  purpose: 'send' | 'read' | 'approve') {
+  const { db } = store;
+  const { projectId, workspaceId, memberId, deviceId, cardId, runId, transferId, baseCommit, headCommit, changedPaths } = manifest;
+  const actor = requireTeamProjectCapability(db, credential, projectId, purpose === 'send' ? 'share_result' : 'read_code');
+  if (actor.workspaceId !== workspaceId || (purpose === 'send'
+    ? actor.id !== memberId || actor.role === 'owner'
+    : actor.role !== 'owner' || memberId === actor.id)
+    || !teamMemberHasProjectCapability(db, memberId, projectId, 'share_result')
+    || !teamMemberHasProjectCapability(db, memberId, projectId, 'start_agent')) throw Error(RESULT_DENIED);
+  if ((purpose !== 'send' || db.prepare('SELECT 1 FROM team_member_result_transfers WHERE transfer_id=?').get(transferId))
+    && !db.prepare('SELECT 1 FROM team_correction_grants WHERE transfer_id=? AND project_id=? AND member_id=?')
+      .get(transferId, projectId, memberId)) throw Error(RESULT_DENIED);
+  const base = readTeamAgentBase(store, credential, projectId, true);
+  if (!base.commit || base.repositoryRequired || !['empty', 'commit'].includes(base.kind) ||
+    !validTeamAgentBase(projectId, 'commit', headCommit)) throw Error(moved);
+  const run = db.prepare(`SELECT r.base_revision AS revision, r.changed_paths_json AS paths
+    FROM team_member_runs r JOIN team_member_start_scopes s ON s.run_id=r.id
+    WHERE r.id=? AND r.workspace_id=? AND r.project_id=? AND r.card_id=? AND r.actor_id=? AND r.device_id=?
+      AND r.base_commit=? AND r.base_revision>0 AND r.read_only=0 AND r.base_branch IS NULL
+      AND s.group_id IS NULL AND s.group_revision IS NULL`)
+    .get(runId, workspaceId, projectId, cardId, memberId, deviceId, baseCommit) as { revision: number; paths: string } | undefined;
+  if (!run || JSON.stringify((JSON.parse(run.paths) as string[]).sort()) !== JSON.stringify([...changedPaths].sort())) throw Error(changed);
+  if (purpose !== 'send' && newestHandovers(db, projectId, cardId).get(runId)?.transferId !== transferId) throw Error(changed);
+  const accepted = base.commit === headCommit && base.revision === run.revision + 1 &&
+    !!db.prepare(`SELECT 1 FROM team_member_corrections c WHERE project_id=? AND run_id=? AND transfer_id=?
+        AND EXISTS (SELECT 1 FROM team_member_result_decisions d WHERE d.transfer_id=c.transfer_id AND d.decision='adopted')
+        AND previous_commit=? AND previous_revision=? AND base_commit=? AND base_revision=?`)
+      .get(projectId, runId, transferId, baseCommit, run.revision, headCommit, base.revision);
+  // This is recovery of the current immutable publication, not a second decision on an old task.
+  // Keep the access, grant and transfer checks above even after the task has been archived or reopened.
+  if (accepted) return { accepted, revision: run.revision };
+  if (base.commit !== baseCommit || base.revision !== run.revision) throw Error(moved);
+  if (!currentMemberEvidence(store, projectId, [{ id: runId, cardId }], true)) throw Error(changed);
+  // A package must remain inspectable before the owner can sign the review and confirm the last step.
+  if (purpose === 'approve') {
+    requireMemberResultReviews(db, projectId, cardId, runId, transferId);
+    if (db.prepare('SELECT 1 FROM team_member_result_decisions WHERE transfer_id=?').get(transferId)) throw Error(changed);
+    const step = db.prepare('SELECT plan_id, step, step_revision FROM team_workflow_worker_steps WHERE run_id=?')
+      .get(runId) as { plan_id: string; step: number; step_revision: number } | undefined;
+    if (step) {
+      // The saved assignment survives archiving. A fresh manual plan cannot sign an earlier step.
+      if (!db.prepare(`SELECT 1 FROM team_workflow_confirmations
+        WHERE card_id=? AND plan_id=? AND step=? AND step=total AND revision=? AND member_id=?`)
+        .get(cardId, step.plan_id, step.step, step.step_revision + 1, runId)) throw Error(changed);
+    } else if (db.prepare('SELECT 1 FROM team_workflow_bindings WHERE card_id=?').get(cardId)) throw Error(changed);
+  }
+  return { accepted, revision: run.revision };
+}
+
+/** Inspect one current package by id. Do not rely on the order or the size of the inbox. */
+export function inspectMemberCorrection(store: StudioStore, transfers: TeamMemberTransferStore,
+  credential: string, projectId: string, transferId: string) {
+  const { db } = store;
+  const actor = requireTeamProjectCapability(db, credential, projectId, 'read_code');
+  if (actor.role !== 'owner' || !db.prepare(
+    'SELECT 1 FROM team_correction_grants WHERE project_id=? AND transfer_id=?').get(projectId, transferId))
+    throw Error(RESULT_DENIED);
+  const receipt = transfers.listed(transferId);
+  if (receipt.missing || receipt.manifest.transferId !== transferId || receipt.manifest.projectId !== projectId)
+    throw Error(RESULT_GONE);
+  const proof = requireCorrectionRun(store, credential, receipt.manifest, 'read');
+  const decision = db.prepare('SELECT decision,decided_at AS decidedAt FROM team_member_result_decisions WHERE transfer_id=?')
+    .get(transferId) as { decision: string; decidedAt: string } | undefined;
+  if (proof.accepted !== (decision?.decision === 'adopted')) throw Error(changed);
+  return { receipt, decision: decision?.decision ?? null, decidedAt: decision?.decidedAt ?? null, revision: proof.revision };
+}
+
+/** Keep publication, the owner's decision and the one-step dependency receipt in one transaction.
+ * The server has no checkout and never runs the submitted package. */
+export function shareMemberCorrection(store: StudioStore, transfers: TeamMemberTransferStore,
+  credential: string, projectId: string, transferId: string, input: Record<string, unknown>, at: string) {
+  const { runId, cardId, expectedRevision, baseCommit, headCommit, confirmed } = input;
+  if (Object.keys(input).length !== 6 || confirmed !== true || !validManagerId(runId) || !validManagerId(cardId)
+    || typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1
+    || !validTeamAgentBase(projectId, 'commit', baseCommit) || !validTeamAgentBase(projectId, 'commit', headCommit)) {
+    throw Error('Invalid request body');
+  }
+  return store.db.transaction(() => {
+    const owner = requireTeamProjectCapability(store.db, credential, projectId, 'manage_members');
+    if (owner.role !== 'owner') throw Error(RESULT_DENIED);
+    const { receipt: { manifest } } = memberResultPackage(store.db, transfers, credential, projectId, transferId);
+    if (manifest.cardId !== cardId || manifest.runId !== runId || manifest.baseCommit !== baseCommit
+      || manifest.headCommit !== headCommit || manifest.transferId !== transferId || manifest.projectId !== projectId) throw Error(changed);
+    const proof = requireCorrectionRun(store, credential, manifest, 'approve');
+    if (proof.revision !== expectedRevision) throw Error(moved);
+    const revision = expectedRevision + 1;
+    if (!proof.accepted) {
+      assertProjectCanStart(store, projectId);
+      decideMemberResult(store.db, credential, projectId, transferId, 'adopted', at);
+      changeTeamAgentBase(store, credential, projectId, true, { kind: 'commit', commit: headCommit, expectedRevision });
+      store.db.prepare(`INSERT INTO team_member_corrections
+        (project_id, base_revision, base_commit, previous_revision, previous_commit, run_id, transfer_id, adopted_at)
+        VALUES (?,?,?,?,?,?,?,?)`).run(projectId, revision, headCommit, expectedRevision, baseCommit, runId, transferId, at);
+    }
+    return { projectId, transferId, runId, cardId, commit: headCommit, revision };
+  }).immediate();
+}

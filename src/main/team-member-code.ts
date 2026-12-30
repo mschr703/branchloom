@@ -1,4 +1,5 @@
 import { includes, pastRuns } from './run-handoff';
+import { currentMemberEvidence } from './team-run-gate';
 import type { Place, PredecessorCode } from './predecessor-code';
 import type { StudioStore } from './store';
 
@@ -24,7 +25,16 @@ export function memberCode(store: StudioStore, cardId: string, place: Pick<Place
   const there = (commit: string) => includes(place.project, commit, place.commit) === true;
   const taken = takenOver(store, cardId, run.id);
   if (taken && there(taken)) return { commit: taken, reason: null };
-  if (store.db.prepare('SELECT 1 FROM team_review_base_sources WHERE run_id = ? AND base_commit = ?').get(run.id, place.commit)) return { commit: place.commit, reason: null };
+  const adoption = store.db.prepare(`SELECT project_id AS projectId, base_commit AS head, group_id AS groupId
+    FROM team_run_adoptions WHERE run_id = ? AND (base_commit = ? OR group_id IS NULL)`)
+    .get(run.id, place.commit) as { projectId: string; head: string; groupId: string | null } | undefined;
+  if (adoption) {
+    // A hosted correction may have no Git report at all. Only its exact, still valid publication
+    // lets the worker check the approved folder selection against the producer's changed paths.
+    if (adoption.groupId === null && (adoption.head !== place.commit || store.project(adoption.projectId).path !== place.project ||
+      !currentMemberEvidence(store, adoption.projectId, [{ id: run.id, cardId }], true))) return { commit: null, reason: 'apart' };
+    return { commit: place.commit, reason: null };
+  }
   if (run.head && !run.dirty && there(run.head)) return { commit: run.head, reason: null };
   // From the same commit on, nothing can have come in. After that somebody may have brought it in another way.
   return { commit: run.head, reason: run.base === place.commit ? 'apart' : 'unknown' };

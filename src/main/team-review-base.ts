@@ -29,6 +29,27 @@ export function installTeamReviewBase(db: Database.Database): void {
     CHECK (base_revision = previous_revision + 1 AND previous_revision > 0 AND base_commit <> previous_commit)
   );
   CREATE INDEX IF NOT EXISTS idx_review_base_source_run ON team_review_base_sources(run_id);
+  -- A correction becomes an input only after its adoption, even if delivery is later withdrawn.
+  CREATE TABLE IF NOT EXISTS team_correction_offers (
+    run_id TEXT PRIMARY KEY REFERENCES team_member_runs(id) ON DELETE CASCADE
+  );
+  CREATE TABLE IF NOT EXISTS team_member_corrections (
+    project_id TEXT NOT NULL REFERENCES team_projects(project_id) ON DELETE CASCADE,
+    base_revision INTEGER NOT NULL, base_commit TEXT NOT NULL,
+    previous_revision INTEGER NOT NULL, previous_commit TEXT NOT NULL,
+    run_id TEXT NOT NULL UNIQUE REFERENCES team_member_runs(id) ON DELETE CASCADE,
+    transfer_id TEXT NOT NULL UNIQUE, adopted_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, base_revision),
+    CHECK (base_revision = previous_revision + 1 AND previous_revision > 0 AND base_commit <> previous_commit)
+  );
+  -- Both the start gate and later checks on the frozen inputs need exactly the same one-step proof.
+  -- A single run has no group and never counts as a joint approval.
+  CREATE VIEW IF NOT EXISTS team_run_adoptions AS
+    SELECT project_id, base_revision, base_commit, previous_revision, previous_commit, run_id, group_id, group_revision
+      FROM team_review_base_sources
+    UNION ALL
+    SELECT project_id, base_revision, base_commit, previous_revision, previous_commit, run_id, NULL, NULL
+      FROM team_member_corrections;
   CREATE TABLE IF NOT EXISTS team_review_base_history (
     project_id TEXT NOT NULL REFERENCES team_projects(project_id) ON DELETE CASCADE,
     base_revision INTEGER NOT NULL CHECK(base_revision > 1), base_commit TEXT NOT NULL,
@@ -77,11 +98,10 @@ export function currentRunBase(db: Database.Database, projectId: string,
   source: { id: string; base_commit: string; base_revision: number; group_id: string | null; group_revision: number | null }
 ): boolean {
   if (current.commit && current.commit === source.base_commit && current.revision === source.base_revision) return true;
-  if (!current.commit || !source.group_id || !source.group_revision ||
-    current.revision !== source.base_revision + 1 || current.commit === source.base_commit) return false;
-  return !!db.prepare(`SELECT 1 FROM team_review_base_sources
+  if (!current.commit || current.revision !== source.base_revision + 1 || current.commit === source.base_commit) return false;
+  return !!db.prepare(`SELECT 1 FROM team_run_adoptions
     WHERE project_id = ? AND base_revision = ? AND run_id = ? AND base_commit = ?
-      AND previous_revision = ? AND previous_commit = ? AND group_id = ? AND group_revision = ?`)
+      AND previous_revision = ? AND previous_commit = ? AND group_id IS ? AND group_revision IS ?`)
     .get(projectId, current.revision, source.id, current.commit, source.base_revision, source.base_commit,
       source.group_id, source.group_revision);
 }

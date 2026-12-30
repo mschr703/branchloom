@@ -155,11 +155,11 @@ export function supersededInputs(db: Database.Database, roots: string[], liveRun
         OR source.stop_requested_at IS NOT NULL OR source.card_title <> c.title OR source.card_brief <> c.description
         OR ((source.base_commit <> child.base_commit OR source.base_revision <> child.base_revision)
           AND NOT EXISTS (
-            SELECT 1 FROM team_review_base_sources adopted
+            SELECT 1 FROM team_run_adoptions adopted
             WHERE adopted.project_id = child.project_id AND adopted.base_revision = child.base_revision
               AND adopted.base_commit = child.base_commit AND adopted.run_id = source.id
               AND adopted.previous_revision = source.base_revision AND adopted.previous_commit = source.base_commit
-              AND adopted.group_id = scope.group_id AND adopted.group_revision = scope.group_revision
+              AND adopted.group_id IS scope.group_id AND adopted.group_revision IS scope.group_revision
           ))
         OR scope.run_id IS NULL OR scope.group_id IS NOT g.id OR scope.group_revision IS NOT g.revision
         OR (g.id IS NOT NULL AND binding.run_id IS NULL)

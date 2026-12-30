@@ -154,6 +154,7 @@ import type { TeamPlanBundleInput, TeamWhiteboardMove, TeamWhiteboardMutationRes
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
 import { RESULTS_FULL, RESULTS_OF_RUN_FULL, TeamMemberTransferStore, type MemberTransferManifest, type MemberTransferReceipt } from './team-member-transfer-store';
 import { checkedRetention, cleanMemberResults, RESULT_CLEANING_PAUSE, type ResultRetention } from './team-member-result-cleaning';
+import { inspectMemberCorrection, installCorrectionGrants, receiveCorrection, requireCorrectionRun, shareMemberCorrection } from './team-member-correction';
 import { checkResultAdoption, decideMemberResult, installMemberResults, lastCardResults, listMemberResults, memberResultPackage, RESULT_ADOPTED, RESULT_DENIED, RESULT_GONE } from './team-member-results';
 import { assertProjectCanStart, PROJECT_PAUSE_MESSAGE } from './project-pause';
 import { claimHostedTeamInvite, requireHostedAccount } from './team-hosted-accounts';
@@ -304,6 +305,7 @@ function sentGate(gate: TeamRunGate | undefined, workflowGates: boolean) {
 /** One authenticated coordinator listener, bound to an explicitly selected interface. */
 export class TeamCoordinatorHttp {
   static readonly supportsProjectWriteGuard = true;
+  static readonly supportsMemberCorrections = true;
   private server: Server | null = null;
   private dataState = '';
   private readonly subscribers = new Set<DraftSubscriber>();
@@ -330,10 +332,16 @@ export class TeamCoordinatorHttp {
     private readonly boardMaintenance?: TeamBoardMaintenance,
     // The service in front has to pass the results of members on. Until it says so, nobody is offered to send one.
     // It may also say how long a package stays after the decision. Otherwise every package stays.
-    private readonly resultPickup: boolean | ResultRetention = false) {
+    private readonly resultPickup: boolean | ResultRetention | 'corrections' = false) {
+    if (resultPickup === 'corrections' && !hostedAccountsRequired) throw Error('A hosted account is required for corrections.');
+    // A restart must not reopen an existing correction through the less restrictive pickup protocol.
+    if (resultPickup !== 'corrections' && store.db.prepare(`SELECT 1 WHERE
+      EXISTS (SELECT 1 FROM team_correction_offers) OR EXISTS (SELECT 1 FROM team_member_corrections)`).get())
+      throw Error('This team store requires correction support.');
     this.keptResults = typeof resultPickup === 'object' ? checkedRetention(resultPickup) : null;
     this.memberTransfers = new TeamMemberTransferStore(store.db, dirname(store.worktreeBase));
     installMemberResults(store.db);
+    if (resultPickup === 'corrections') installCorrectionGrants(store.db);
     installTeamStudio(store.db);
   }
 
@@ -719,9 +727,14 @@ export class TeamCoordinatorHttp {
       if (agentBase && (request.method === 'GET' || request.method === 'POST')) {
         const projectId = agentBase[1]!;
         if (!UUID.test(projectId) || requestUrl.search) throw new Error('Invalid request body');
-        return reply(response, 200, request.method === 'GET'
+        const base = request.method === 'GET'
           ? readTeamAgentBase(this.store, actorCredential, projectId, this.hostedAccountsRequired)
-          : changeTeamAgentBase(this.store, actorCredential, projectId, this.hostedAccountsRequired, await body(request)));
+          : changeTeamAgentBase(this.store, actorCredential, projectId, this.hostedAccountsRequired, await body(request));
+        const corrected = base.kind === 'commit' &&
+          this.store.db.prepare('SELECT 1 FROM team_member_corrections WHERE project_id=? AND base_revision=? AND base_commit=?')
+            .get(projectId, base.revision, base.commit);
+        // Older desktop clients can automatically fast-forward a normal commit.
+        return reply(response, 200, corrected ? { ...base, kind: 'correction' } : base);
       }
       const agentStart = /^\/v1\/projects\/([0-9a-f-]{36})\/members\/([0-9a-f-]{36})\/agent-start$/.exec(path);
       if (agentStart && request.method === 'POST') {
@@ -786,29 +799,55 @@ export class TeamCoordinatorHttp {
           const receipt = this.memberTransfers.receipt(transferId);
           if (!receipt) return reply(response, 404, { error: 'Member result transfer not found' });
           this.assertMemberTransfer(actorCredential, projectId, transferId, receipt.manifest);
+          if (this.resultPickup === 'corrections') {
+            requireHostedAccount(this.store.db, actorCredential);
+            requireCorrectionRun(this.store, actorCredential, receipt.manifest, 'send');
+          }
           return reply(response, 200, receipt);
         }
         const manifest = memberManifestHeader(request);
         this.assertMemberTransfer(actorCredential, projectId, transferId, manifest);
+        if (this.resultPickup === 'corrections') requireCorrectionRun(this.store, actorCredential, manifest, 'send');
         const bytes = await memberBundleBody(request, manifest.bundleBytes);
         assertWritable();
         this.assertMemberTransfer(actorCredential, projectId, transferId, manifest);
-        const receipt = this.memberTransfers.receive(manifest, bytes);
+        if (this.resultPickup === 'corrections') requireHostedAccount(this.store.db, actorCredential);
+        const receipt = this.resultPickup === 'corrections'
+          ? receiveCorrection(this.store, this.memberTransfers, actorCredential, manifest, bytes)
+          : this.memberTransfers.receive(manifest, bytes);
         reply(response, 201, receipt);
         this.liveState.boardChanged?.(projectId);
         return;
       }
       // On the device of the owner the packages lie next to the project, so only a hosted team server hands them over.
-      const results = this.resultPickup && /^\/v1\/projects\/([0-9a-f-]{36})\/member-results(?:\/([0-9a-f-]{36})\/(package|decision))?$/.exec(path);
-      if (results && [results[1]!, results[2] ?? results[1]!].every(id => UUID.test(id)) && request.method === (results[3] === 'decision' ? 'POST' : 'GET')) {
+      const results = this.resultPickup && /^\/v1\/projects\/([0-9a-f-]{36})\/member-results(?:\/([0-9a-f-]{36})\/(package|inspection|decision|correction))?$/.exec(path);
+      if (results && [results[1]!, results[2] ?? results[1]!].every(id => UUID.test(id)) &&
+        (!['correction', 'inspection'].includes(results[3] ?? '') || this.resultPickup === 'corrections') &&
+        request.method === (results[3] === 'decision' || results[3] === 'correction' ? 'POST' : 'GET')) {
         const [, projectId, transferId, part] = results as unknown as [string, string, string, string?];
         if (request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
-        if (!part) return reply(response, 200, { results: listMemberResults(this.store.db, this.memberTransfers, actorCredential, projectId, this.keptResults) });
-        if (part === 'package') return void sendPackage(response, memberResultPackage(this.store.db, this.memberTransfers, actorCredential, projectId, transferId));
+        if (!part) return reply(response, 200, { results: listMemberResults(this.store.db, this.memberTransfers, actorCredential, projectId, this.keptResults, this.resultPickup === 'corrections') });
+        if (part === 'inspection') {
+          requireHostedAccount(this.store.db, actorCredential);
+          return reply(response, 200, inspectMemberCorrection(this.store, this.memberTransfers, actorCredential, projectId, transferId));
+        }
+        if (part === 'package') {
+          const packet = memberResultPackage(this.store.db, this.memberTransfers, actorCredential, projectId, transferId);
+          if (this.resultPickup === 'corrections') requireCorrectionRun(this.store, actorCredential, packet.receipt.manifest, 'read');
+          return void sendPackage(response, packet);
+        }
         requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read_code');
-        const { decision } = await body(request, 256);
+        const command = await body(request, part === 'correction' ? 1536 : 256);
         requireHostedAccount(this.store.db, actorCredential);
-        const decided = decideMemberResult(this.store.db, actorCredential, projectId, transferId, decision, new Date(this.now()).toISOString());
+        if (part === 'decision' && this.resultPickup === 'corrections') {
+          if (command.decision !== 'declined') throw Error('Invalid request body');
+          const { receipt } = memberResultPackage(this.store.db, this.memberTransfers, actorCredential, projectId, transferId);
+          requireCorrectionRun(this.store, actorCredential, receipt.manifest, 'read');
+        }
+        const at = new Date(this.now()).toISOString();
+        const decided = part === 'correction'
+          ? shareMemberCorrection(this.store, this.memberTransfers, actorCredential, projectId, transferId, command, at)
+          : decideMemberResult(this.store.db, actorCredential, projectId, transferId, command.decision, at);
         reply(response, 200, decided);
         this.liveState.boardChanged?.(projectId);
         return;
@@ -878,7 +917,8 @@ export class TeamCoordinatorHttp {
           ...(hostedAccount ? { accountId: hostedAccount.accountId } : {}),
           protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1, cardReferences: 1, boardReferences: 1, ideaList: 1, ideaTransfer: 1, boardSorting: 1, cardKnowledge: 1, runKnowledge: 1, ideaSorting: 1, planningTexts: 1,
             taskDraft: 1, taskAppend: 1, taskAppendStop: 1, manualCardCreation: 1, chatCardCreation: 1,
-            ...(this.hostedAccountsRequired && { agentContext: 1 }), ...(this.resultPickup && { memberResults: 1 }) },
+            ...(this.hostedAccountsRequired && { agentContext: 1 }), ...(this.resultPickup === 'corrections'
+              ? { memberCorrections: 1 } : this.resultPickup && { memberResults: 1 }) },
           projects: projects.map((project) => {
           let canEditDraft = true;
           let canManageTask = true;
@@ -1391,7 +1431,7 @@ export class TeamCoordinatorHttp {
               updatedAt: string; exitCode: number | null; stopRequestedAt: string | null }> : [];
           const lastMemberRuns = lastEndedRuns(this.store.db, board[1]!, visibleCardIds);
           // Without a service in front the project lies on this device, together with everything handed over.
-          const cardResults = this.resultPickup || !this.hostedAccountsRequired ? lastCardResults(this.store.db, board[1]!, new Set(visibleCardIds), !this.resultPickup) : null;
+          const cardResults = this.resultPickup || !this.hostedAccountsRequired ? lastCardResults(this.store.db, board[1]!, new Set(visibleCardIds), !this.resultPickup, this.resultPickup === 'corrections') : null;
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
           return { ...snapshot, totalCards, dataState: this.dataState, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
             supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, supportsCardAgents: true, supportsCardBases: true, supportsPhaseRules: true, supportsCardReleases: true,
@@ -1509,7 +1549,15 @@ export class TeamCoordinatorHttp {
             (transferId !== null && (typeof transferId !== 'string' || !UUID.test(transferId)))) throw Error('Invalid request body');
           if (transferId !== null && !this.resultPickup) throw Error(RESULT_GONE);
           if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
-          checkResultAdoption(this.store.db, actorCredential, id, cardId, runId, transferId);
+          if (transferId !== null && this.resultPickup === 'corrections') {
+            const { receipt } = memberResultPackage(this.store.db, this.memberTransfers, actorCredential, id, transferId);
+            if (receipt.manifest.cardId !== cardId || receipt.manifest.runId !== runId) throw Error(RESULT_GONE);
+            const proof = requireCorrectionRun(this.store, actorCredential, receipt.manifest, 'approve');
+            // A correction never authorizes the legacy in-place adoption.
+            return reply(response, 200, { correctionChecked: true, projectId: id, cardId, runId, transferId,
+              correction: { revision: proof.revision, baseCommit: receipt.manifest.baseCommit,
+                headCommit: receipt.manifest.headCommit, accepted: proof.accepted } });
+          } else checkResultAdoption(this.store.db, actorCredential, id, cardId, runId, transferId);
           return reply(response, 200, { checked: true, projectId: id, cardId, runId, transferId });
         }
         if (input.action === 'consult-context') {

@@ -62,6 +62,27 @@ function fixture() {
 }
 
 describe('getting the shared state by itself', () => {
+  it('keeps a clean branch in place for an individual correction, even with following turned on', async () => {
+    const { fetches, scope, read, next, service, head, path } = fixture(), before = head();
+    await fetches.set(scope, true);
+    next();
+    const waiting = { ...await read(), corrected: true as const };
+    await fetches.after(scope, waiting);
+    expect(service.fetchShared).not.toHaveBeenCalled();
+    // A different version can become current while an ordinary fetch is in progress.
+    service.fetchShared.mockImplementationOnce(async () => {
+      await fetchCheckout(path, true);
+      return { ...await read(), corrected: true as const };
+    });
+    const updated = await fetches.after(scope, await read());
+    expect(updated).toMatchObject({ corrected: true, ready: true, localCommit: before });
+    expect(head()).toBe(before);
+    await fetches.after(scope, updated);
+    await fetches.after(scope, { ...await read(), repositoryRequired: true });
+    await fetches.after(scope, { ...await read(), repositoryName: 'Linked' });
+    expect(head()).toBe(before);
+  });
+
   it('does nothing before somebody switches it on', async () => {
     const { fetches, scope, read, next, service, head } = fixture(), before = head();
     next();

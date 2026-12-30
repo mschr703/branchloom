@@ -16,7 +16,7 @@ import type { AgentContextRun } from '../../src/shared/team-agent-context';
 export const notes = { new: 'Die Route zeigt Haltestellen.', use: 'stops.ts, höchstens 40 Einträge.', checked: 'npm test, grün.', open: 'Umlaute in Namen.' };
 
 /** A project on a hosted team server, without any Git repository there. The people and their apps are invented. */
-export async function hostedProject(commit = 'a'.repeat(40), guard?: (projectId: string, revision?: string) => boolean, pickup: boolean | ResultRetention = true) {
+export async function hostedProject(commit = 'a'.repeat(40), guard?: (projectId: string, revision?: string) => boolean, pickup: boolean | ResultRetention | 'corrections' = true) {
   const dataDirectory = mkdtempSync(join(tmpdir(), 'branchloom-agent-context-'));
   const file = join(dataDirectory, 'team.sqlite');
   let store = new StudioStore(file), server = new TeamCoordinatorHttp(store, undefined, Date.now, undefined, null, true, guard, undefined, undefined, pickup);

@@ -6,6 +6,8 @@ export interface TeamAgentScope {
 
 export interface TeamAgentBase {
   repositoryRequired?: boolean;
+  /** A reviewed correction is selected as a separate copy. Never fast-forward an existing folder. */
+  corrected?: true;
   kind: 'unset' | 'empty' | 'commit' | 'host';
   commit: string | null;
   revision: number;
@@ -18,6 +20,8 @@ export interface TeamAgentSetup extends TeamAgentBase {
   checkoutPath: string | null;
   localCommit: string | null;
   ready: boolean;
+  /** A local receipt exists. Revalidate it with the owner and server before switching. */
+  correctionReady?: true;
   /** The folder lacks the shared commit, and there is a remote that may have it. */
   canFetch?: true;
   /** Whether the remote has the commit of the folder. Only on request, and missing without a remote. */
