@@ -6,6 +6,8 @@ import type { GlobalInboxItem, GlobalInboxPage } from '../../src/shared/global-i
 import type { ReleaseUpdateState } from '../../src/shared/release-update';
 import { NotificationCenter, hasActionableUpdate, loadTeamDiscussionNotices, notificationFingerprint, readSeenNotifications, readSeenTeamMessages, readTeamBaselines, recordSeenNotifications, teamNoticeFingerprint, unreadRecentCount } from '../../src/renderer/components/NotificationCenter';
 import { NotificationSettingsPlace } from '../../src/renderer/components/NotificationSettings';
+import { ReleaseUpdateNotice } from '../../src/renderer/components/ReleaseUpdateNotice';
+import { releaseCopy } from '../../src/renderer/components/release-language';
 import { DEFAULT_NOTIFICATION_PREFERENCES, readNotificationPreferences, saveNotificationPreferences, setAgentMuted, showInboxNotification } from '../../src/renderer/notification-preferences';
 
 const item: GlobalInboxItem = {
@@ -197,6 +199,28 @@ describe('notification center', () => {
       if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
       if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
       host.remove();
+    }
+  });
+
+  it('does not take the second click of a double click as the answer to a hint that the first one brought up', async () => {
+    const blocked = (message: string): ReleaseUpdateState => ({ ...current, phase: 'blocked', availableVersion: '0.1.16', message });
+    const installReleaseUpdate = vi.fn(async () => blocked(releaseCopy.de.unsaved));
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('studio', { installReleaseUpdate });
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const show = (state: ReleaseUpdateState) => root.render(<ReleaseUpdateNotice state={state} onState={show} />);
+    const click = (detail: number) => act(async () => { host.querySelector('.release-update-now')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail })); });
+    try {
+      await act(async () => show(blocked(releaseCopy.de.closeWork)));
+      await click(1); await click(2);
+      expect(host.textContent).toContain(releaseCopy.de.unsaved);
+      expect(installReleaseUpdate).toHaveBeenCalledOnce();
+      await click(1);
+      expect(installReleaseUpdate).toHaveBeenCalledTimes(2);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove(); vi.unstubAllGlobals();
     }
   });
 

@@ -6,7 +6,7 @@ import { releaseCopy } from './release-language';
 import './release-update.css';
 
 // The updater sends fixed German messages over IPC. Preserve unknown diagnostics verbatim.
-const updateMessages = ['rateLimit', 'offline', 'invalid', 'checkFailed', 'installFailed', 'downloadFailed', 'closeWork'] as const;
+const updateMessages = ['rateLimit', 'offline', 'invalid', 'checkFailed', 'installFailed', 'downloadFailed', 'closeWork', 'unsaved'] as const;
 
 export function ReleaseUpdateNotice({ state, onState, language = 'de', floating = false }: { state: ReleaseUpdateState;
   onState: (state: ReleaseUpdateState) => void; floating?: boolean; language?: LanguagePreference }) {
@@ -63,7 +63,8 @@ export function ReleaseUpdateNotice({ state, onState, language = 'de', floating 
     </div> : null}
     {!working ? <div className="release-update-actions">
       <button type="button" className="release-update-later" disabled={busy} onClick={() => void later()}>{t.later}</button>
-      <button type="button" className="release-update-now" disabled={busy} onClick={() => void update()}>{state.phase === 'blocked' ? t.install : state.phase === 'error' ? state.availableVersion ? t.retry : t.checkAgain : t.update}</button>
+      {/* A double click must not also confirm the hint that its first click brings up. */}
+      <button type="button" className="release-update-now" disabled={busy} onClick={event => { if (event.detail < 2) void update(); }}>{state.phase === 'blocked' ? t.install : state.phase === 'error' ? state.availableVersion ? t.retry : t.checkAgain : t.update}</button>
     </div> : null}
   </aside>;
 }

@@ -89,6 +89,29 @@ it('holds the window for hidden inputs, pending work and leave guards without co
   expect(canReload()).toBe(true);
 });
 
+it('tells an update what is not saved right now, but not what was only searched for', async () => {
+  let unsaved!: () => boolean;
+  const stop = vi.fn();
+  vi.stubGlobal('studio', { onUnsavedAsked: (callback: () => boolean) => { unsaved = callback; return stop; } });
+  function Screen({ free }: { free: boolean }) {
+    const reload = useWindowReload(() => free);
+    return <div onInputCapture={reload.onInputCapture}><input type="search" /><input /></div>;
+  }
+  await show(<Screen free />);
+  const [search, title] = host.querySelectorAll('input');
+  const write = (field: HTMLInputElement, text: string) => { field.value = text; field.dispatchEvent(new Event('input', { bubbles: true })); };
+  write(search!, 'Boot');
+  expect(unsaved()).toBe(false);
+  write(title!, 'New title');
+  expect(unsaved()).toBe(true);
+  write(title!, '');
+  expect(unsaved()).toBe(false);
+  await show(<Screen free={false} />);
+  expect(unsaved()).toBe(true);
+  await show(null);
+  expect(stop).toHaveBeenCalledOnce();
+});
+
 it('starts fresh for another view, but not when the same one is drawn again', async () => {
   const view = (about: string, text: string) => <ViewBoundary place={{ view: about }} about={about}><Part text={text} /></ViewBoundary>;
   await show(view('Kalender', 'Dezember'));

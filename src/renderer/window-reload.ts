@@ -1,4 +1,4 @@
-import { createContext, useRef, type FormEvent } from 'react';
+import { createContext, useEffect, useLayoutEffect, useRef, type FormEvent } from 'react';
 
 export const CanReload = createContext<() => boolean>(() => true);
 
@@ -17,7 +17,7 @@ export function useWindowReload(canLeave: () => boolean) {
   const edited = useRef(new WeakMap<Element, boolean>());
   function onInputCapture({ target }: FormEvent) {
     if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) {
-      if (target instanceof HTMLInputElement && /^(?:button|radio|checkbox|range|color|submit|hidden)$/.test(target.type)) return;
+      if (target instanceof HTMLInputElement && /^(?:button|radio|checkbox|range|color|submit|hidden|search)$/.test(target.type)) return;
       if (!edited.current.has(target)) edited.current.set(target, !!target.defaultValue);
     } else if (target instanceof HTMLElement && target.isContentEditable) {
       edited.current.set(target, true);
@@ -31,5 +31,8 @@ export function useWindowReload(canLeave: () => boolean) {
     }
     return withoutDiscarding(canLeave);
   }
+  const now = useRef(canReload);
+  useLayoutEffect(() => { now.current = canReload; });
+  useEffect(() => window.studio?.onUnsavedAsked?.(() => !now.current()), []);
   return { canReload, onInputCapture };
 }

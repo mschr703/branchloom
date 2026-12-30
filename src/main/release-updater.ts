@@ -43,6 +43,9 @@ function checkFailureMessage(error: unknown): string {
   return 'Die Updateprüfung ist fehlgeschlagen. Später erneut prüfen.';
 }
 
+const closeWork = 'Es laufen noch Agenten, Terminals oder Workflows. Sobald sie fertig oder beendet sind, kannst du das Update installieren.';
+const unsavedWork = 'Im Fenster ist vielleicht noch etwas nicht gespeichert. Sichere es, bevor du das Update installierst.';
+
 export interface ReleaseUpdateBackend {
   check(): Promise<void>;
   download(): Promise<void>;
@@ -64,6 +67,8 @@ export class ReleaseUpdateController {
     currentVersion: string,
     private readonly emit: (state: ReleaseUpdateState) => void,
     private readonly canInstall: () => boolean,
+    /** The person may have gone on typing during the download. */
+    private readonly unsaved: () => Promise<boolean> = async () => false,
   ) {
     this.state = { phase: backend ? 'current' : 'unsupported', currentVersion, availableVersion: null, percent: null, message: null };
     backend?.onAvailable((version) => {
@@ -116,6 +121,8 @@ export class ReleaseUpdateController {
       return this.snapshot();
     }
     if (!['available', 'blocked', 'error'].includes(this.state.phase)) return this.snapshot();
+    // Whoever clicks again after this hint has decided.
+    const pointedOut = this.state.message === unsavedWork;
     if (!this.downloadReady) {
       this.set({ phase: 'downloading', percent: 0, message: null });
       try {
@@ -128,8 +135,11 @@ export class ReleaseUpdateController {
         return this.snapshot();
       }
     }
-    if (!this.canInstall()) {
-      this.set({ phase: 'blocked', percent: null, message: 'Schließe laufende Agenten, Terminals und Workflows. Danach kannst du das Update installieren.' });
+    const { phase } = this.state, unsaved = !pointedOut && await this.unsaved();
+    if (this.state.phase !== phase) return this.snapshot();
+    const message = !this.canInstall() ? closeWork : unsaved ? unsavedWork : null;
+    if (message) {
+      this.set({ phase: 'blocked', percent: null, message });
       return this.snapshot();
     }
     this.set({ phase: 'installing', percent: 100, message: null });

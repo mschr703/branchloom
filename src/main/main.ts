@@ -173,7 +173,7 @@ import { joinCardPages, TeamCardPages } from './team-card-page';
 import { TeamCardQuestions } from './team-card-questions';
 import { teamCardOf } from '../shared/browser-space';
 import { PageWindows } from './page-window';
-import { AppClosing, askToClose } from './app-closing';
+import { AppClosing, askToClose, hasUnsaved } from './app-closing';
 import { addZoomKeys } from './zoom-keys';
 import { answerQuestions } from './question-window';
 import { qaGitPoint } from './qa-git-evidence';
@@ -7904,7 +7904,7 @@ function configureReleaseUpdater(deviceIdle: () => boolean): void {
       UNION ALL SELECT 1 FROM dev_environment_runs WHERE state IN ('starting','ready')
       UNION ALL SELECT 1 FROM workflows WHERE state = 'running'
       UNION ALL SELECT 1 FROM project_queues WHERE state = 'running' LIMIT 1`).get();
-  });
+  }, async () => !!window && !window.isDestroyed() && hasUnsaved(window, questionOpen));
   if (supported) {
     releaseStartTimer = setTimeout(() => { void releaseUpdater.check(); }, 8_000);
     releaseStartTimer.unref();

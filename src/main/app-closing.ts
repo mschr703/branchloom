@@ -42,6 +42,23 @@ export class AppClosing {
 }
 
 /**
+ * Before an update closes the window: may something in it be lost? A page that hangs must not keep the update away.
+ * One that waits for the answer to a question cannot say it either, and there the person is in the middle of something.
+ */
+export function hasUnsaved(window: BrowserWindow, questionOpen: () => boolean): Promise<boolean> {
+  return new Promise(resolve => {
+    const settle = (unsaved: boolean) => { clearTimeout(late); ipcMain.off('studio:unsaved-answer', answered); resolve(unsaved); };
+    const answered = (event: Electron.IpcMainEvent, answer: unknown) => { if (fromPage(window, event)) settle(answer === true); };
+    const late = setTimeout(() => settle(questionOpen()), PAGE_MS);
+    ipcMain.on('studio:unsaved-answer', answered);
+    window.webContents.send('studio:unsaved-asked');
+  });
+}
+
+const fromPage = (window: BrowserWindow, { sender, senderFrame }: Electron.IpcMainEvent) =>
+  !window.isDestroyed() && sender === window.webContents && senderFrame === window.webContents.mainFrame;
+
+/**
  * The page asks in its own style and language. If it does not even begin, for example because it hangs, the system asks.
  * Otherwise a broken page could never be closed.
  */
@@ -56,7 +73,7 @@ export function askToClose(window: BrowserWindow, agents: number, questionOpen: 
         .then(({ response }) => settle(response === 0), () => settle(false));
     };
     const answered = (event: Electron.IpcMainEvent, answer: unknown) => {
-      if (window.isDestroyed() || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return;
+      if (!fromPage(window, event)) return;
       if (typeof answer === 'boolean') settle(answer); else { clearTimeout(late); system(); }
     };
     const late = setTimeout(() => { if (!questionOpen()) system(); }, PAGE_MS);

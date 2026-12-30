@@ -4,9 +4,10 @@ import { beginModelCall } from '../../src/main/model-calls';
 import { executePictures } from '../../src/main/picture-proposal';
 import { executePlanner } from '../../src/main/workflow-planner';
 import { ReleaseUpdateActivity, ReleaseUpdateController, type ReleaseUpdateBackend } from '../../src/main/release-updater';
+import { releaseCopy } from '../../src/renderer/components/release-language';
 import type { ReleaseUpdateState } from '../../src/shared/release-update';
 
-function fixture(canInstall = () => true) {
+function fixture(canInstall = () => true, unsaved?: () => Promise<boolean>) {
   const listeners: Record<string, ((value?: unknown) => void) | undefined> = {};
   const backend: ReleaseUpdateBackend = {
     check: vi.fn(async () => undefined),
@@ -18,7 +19,7 @@ function fixture(canInstall = () => true) {
     onError: (callback) => { listeners.error = (value) => callback(value as Error); },
   };
   const states: ReleaseUpdateState[] = [];
-  const controller = new ReleaseUpdateController(backend, '0.1.0', (state) => states.push(state), canInstall);
+  const controller = new ReleaseUpdateController(backend, '0.1.0', (state) => states.push(state), canInstall, unsaved);
   return { backend, controller, states, emit: (event: string, value?: unknown) => listeners[event]?.(value) };
 }
 
@@ -103,6 +104,39 @@ describe('release updates', () => {
     await expect(executePlanner({ ...call, outputPath: '' })).rejects.toThrow('null bytes');
     await expect(executePictures({ ...call, env: {}, stdin: '', signal: new AbortController().signal })).rejects.toThrow('null bytes');
     expect(activity.idle(new Map())).toBe(true);
+  });
+
+  it('names running work first, then points once to what is not saved in the window', async () => {
+    let running = true;
+    const unsaved = vi.fn(async () => true);
+    const item = fixture(() => !running, unsaved);
+    item.emit('available', '0.2.0');
+    expect(await item.controller.update()).toMatchObject({ phase: 'blocked', message: releaseCopy.de.closeWork });
+    running = false;
+    expect(await item.controller.update()).toMatchObject({ phase: 'blocked', message: releaseCopy.de.unsaved });
+    expect(item.backend.install).not.toHaveBeenCalled();
+    // The person has read it and clicks again.
+    unsaved.mockClear();
+    await item.controller.update();
+    expect(unsaved).not.toHaveBeenCalled();
+    expect(item.backend.install).toHaveBeenCalledOnce();
+  });
+
+  it('does not restart when work begins or the person chooses Later while the window is asked', async () => {
+    let running = false, answer!: (unsaved: boolean) => void;
+    const item = fixture(() => !running, () => new Promise(resolve => { answer = resolve; }));
+    item.emit('available', '0.2.0');
+    const first = item.controller.update();
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    running = true;
+    answer(false);
+    expect(await first).toMatchObject({ phase: 'blocked', message: releaseCopy.de.closeWork });
+    running = false;
+    const second = item.controller.update();
+    item.controller.later();
+    answer(false);
+    expect((await second).phase).toBe('current');
+    expect(item.backend.install).not.toHaveBeenCalled();
   });
 
   it('does not download or install when an update is merely found', async () => {

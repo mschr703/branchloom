@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { NotificationCenter } from '../../src/renderer/components/NotificationCenter';
 import { NotificationSettingsPlace } from '../../src/renderer/components/NotificationSettings';
 import { ReleaseUpdateNotice } from '../../src/renderer/components/ReleaseUpdateNotice';
+import { releaseCopy } from '../../src/renderer/components/release-language';
 import { App } from '../../src/renderer/App';
 import { ProjectSettingsView } from '../../src/renderer/components/ProjectSettingsView';
 import { ProjectSwitcher } from '../../src/renderer/components/ProjectSwitcher';
@@ -118,12 +119,10 @@ describe('application language', () => {
       expect(settings).toContain(link);
       expect(settings).toContain('Board $&amp;');
       expect(settings).not.toMatch(/Voller CLI-Zugriff|Browser-Automation für Agenten|Review-Ziel speichern/);
-      const notice = renderToStaticMarkup(<ReleaseUpdateNotice language={language} onState={() => undefined} state={{
-        phase: 'blocked', currentVersion: '1.0.0', availableVersion: '1.1.0', percent: null,
-        message: 'Schließe laufende Agenten, Terminals und Workflows. Danach kannst du das Update installieren.',
-      }} />);
-      expect(notice).toContain(update);
-      expect(notice).not.toContain('Schließe laufende Agenten');
+      const notice = (message: string) => renderToStaticMarkup(<ReleaseUpdateNotice language={language} onState={() => undefined}
+        state={{ phase: 'blocked', currentVersion: '1.0.0', availableVersion: '1.1.0', percent: null, message }} />);
+      expect(notice(releaseCopy.de.closeWork)).toContain(update);
+      for (const german of [releaseCopy.de.closeWork, releaseCopy.de.unsaved]) expect(notice(german)).not.toContain(german);
     } finally {
       await act(async () => root.unmount());
       host.remove();
