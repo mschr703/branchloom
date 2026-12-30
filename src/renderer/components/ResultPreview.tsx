@@ -12,11 +12,12 @@ import { resultPreviewCopy } from './result-preview-copy';
 import { ResultActivity } from './ResultActivity';
 import './result-preview.css';
 import { ResultSite } from './ResultSite';
+import { HostedProjectCheck, ProjectCheckButton } from './ProjectCheck';
 
 const Viewer = lazy(() => import('./ResultModelViewer').then(m => ({ default: m.ResultModelViewer })));
 
 type Props = React.ComponentProps<typeof ResultActivity> & ResultReviewProps & {
-  version: number; website: ReactNode; children: ReactNode; webHead?: string; teamHistory?: TeamHistory;
+  version: number; website: ReactNode; children: ReactNode; webHead?: string; teamHistory?: TeamHistory; canCheckTeam?: boolean;
 };
 
 // Keep card worktree choices separate from both the project checkout and the attached Studio window.
@@ -266,6 +267,11 @@ export function ResultPreview(input: Props) {
   const names: Record<Tab, string> = { cards: t('cards'), project: t('project'), models: t('models'), agents: t('agents'), checks: t('checks') };
   const offered = tabs.filter(name => name !== 'models' || models3d);
   const tab = offered.includes(picked) ? picked : 'cards';
+  // Local and remote projects can have the same ID. Only a confirmed team read supplies the member.
+  const checkScope = teamHistory?.scope;
+  const canCheck = remote ? !!input.canCheckTeam && !!checkScope && !teamHistory?.codeLimit && checkScope.workspaceId === remote.workspaceId &&
+    checkScope.projectId === projectId && checkScope.expectedMemberId === remote.expectedMemberId
+    : snapshot?.project.id === projectId && !snapshot.team;
 
   function show(next: Tab) {
     setPicked(next);
@@ -293,6 +299,11 @@ export function ResultPreview(input: Props) {
           aria-selected={tab === name} tabIndex={tab === name ? 0 : -1} onClick={() => show(name)}>{names[name]}
           {name === 'agents' && running > 0 && <span>{t('running').replace('{0}', String(running))}</span>}</button>)}
       </div>
+      {canCheck && typeof window.studio.projectCheck === 'function' && <ProjectCheckButton key={JSON.stringify([projectId, remote?.workspaceId, remote?.expectedMemberId])}
+        projectId={projectId} remote={remote ? checkScope : undefined} language={language} onOpenCard={props.onOpenCard} />}
+      {!remote && snapshot?.project.id === projectId && snapshot.team && typeof window.studio.projectCheck === 'function' &&
+        <HostedProjectCheck key={snapshot.team.workspaceId} projectId={projectId} workspaceId={snapshot.team.workspaceId}
+          language={language} onOpenCard={props.onOpenCard} />}
     </div>
     <div className="project-result-content" ref={content}>
       <div {...panel('cards')} data-panes><ResultOverview key={JSON.stringify([projectId, remote?.workspaceId])} {...props} onBatch={openBatch} /></div>

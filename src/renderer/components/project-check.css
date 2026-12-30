@@ -1,0 +1,71 @@
+.project-result-view .project-check-open {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 34px;
+  margin-bottom: 4px; padding: 4px 12px; font-size: 14px;
+}
+dialog.project-check {
+  --check-gap: 24px;
+  width: min(760px, calc(100vw - 32px)); max-width: none; max-height: min(880px, calc(100dvh - 40px));
+  padding: 0; overflow: hidden; overscroll-behavior: contain;
+  border: 1px solid var(--border); border-radius: 12px;
+  color: var(--text); background: var(--surface);
+  text-align: left; font-size: 14px; line-height: 1.48; overflow-wrap: anywhere;
+}
+.project-check[open] { display: flex; flex-direction: column; }
+.project-check::backdrop { background: rgb(21 20 18 / 39%); }
+.project-check :is(h2,h3,p,ol,ul,dl,dd) { margin: 0; }
+.project-check > header, .project-check > footer, .project-check-actions {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+}
+.project-check > header, .project-check > footer {
+  flex: none; padding: 12px var(--check-gap);
+}
+.project-check > header { border-bottom: 1px solid var(--border); }
+.project-check > header > div { flex: 1; min-width: 0; }
+.project-check > header h2 { font-size: 19px; font-weight: 580; letter-spacing: -.01em; }
+.project-check > header :focus { outline-offset: 4px; }
+.project-check > footer { border-top: 1px solid var(--border); justify-content: flex-end; }
+.project-check > footer p { margin-right: auto; flex: 1 1 200px; }
+.project-check-body { overflow: auto; overscroll-behavior: contain; min-height: 0; padding: 20px var(--check-gap); }
+.project-check-body, .project-check-section { display: flex; flex-direction: column; gap: 16px; }
+.project-check-body > * { flex: none; }
+.project-check-section + .project-check-section { border-top: 1px solid var(--border); padding-top: 16px; }
+.project-check h3 { font-weight: 580; font-size: 16px; }
+.project-check p, .project-check-meta, .project-check dt { color: var(--muted); font-size: 13px; max-width: 68ch; }
+.project-check .project-check-meta { font-variant-numeric: tabular-nums; }
+.project-check p[role="alert"], .project-check [data-tone="error"] { color: var(--danger); }
+.project-check [data-tone="good"] { color: var(--positive); }
+.project-check-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px 16px; }
+.project-check label, .project-check-field { display: grid; min-width: 0; gap: 4px; font-weight: 520; }
+.project-check label:has(input[type="checkbox"]) { display: flex; align-items: flex-start; gap: 8px; }
+.project-check input[type="checkbox"] { flex: none; margin: 3px 0 0; width: 16px; height: 16px; }
+.project-check :is(textarea, select, input:not([type="checkbox"])) {
+  min-width: 0; max-width: 100%; width: 100%; min-height: 36px;
+  padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px;
+  color: var(--text); background: var(--surface); font: inherit; font-weight: 400;
+}
+.project-check :is(textarea, select, input):enabled:hover { border-color: var(--muted); }
+.project-check :is(textarea, select, input, button, summary):focus-visible {
+  outline: 2px solid var(--focus); outline-offset: 2px;
+}
+.project-check :is(textarea, select, input):disabled { color: var(--muted); background: var(--surface-2); }
+.project-check textarea { resize: vertical; line-height: 1.45; }
+.project-check summary { cursor: pointer; min-height: 32px; padding-block: 4px; font-weight: 530; }
+.project-check summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+.project-check ol, .project-check ul { padding: 0; list-style: none; }
+.project-check li + li { margin-top: 16px; }
+.project-check-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.project-check-row > :first-child { flex: 1; min-width: 0; }
+.project-check-steps:empty, .project-check > footer p:empty { display: none; }
+.project-check-add, .project-check-field > button { justify-self: start; align-self: flex-start; }
+.project-check-tools { display: flex; flex-wrap: wrap; gap: 4px; }
+.project-check-report > p, .project-check-report ol { margin-block: 8px; }
+.project-check-report p { white-space: pre-line; }
+.project-check .project-check-report + .project-check-report { border-top: 1px solid var(--border); padding-top: 8px; }
+.project-check :is(button, summary) { max-width: 100%; overflow-wrap: anywhere; }
+.project-check [aria-invalid=true] { border-color: var(--danger); }
+@media (max-width: 560px), (pointer: coarse) {
+  dialog.project-check { --check-gap: 16px; width: min(760px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); }
+  .project-check :is(summary, button, select, input:not([type="checkbox"])), .project-check label:has(input[type="checkbox"]) { min-height: 44px; }
+  .project-check > footer { padding-block: 8px; }
+  .project-check > footer p { flex-basis: 100%; }
+}

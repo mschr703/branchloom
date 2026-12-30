@@ -225,7 +225,7 @@ export function deleteRunHandoff(store: StudioStore, input: { projectId: string;
 
 /** Null when Git cannot tell. */
 export function includes(folder: string, commit: string, target = 'HEAD'): boolean | null {
-  const { status } = spawnSync('git', ['merge-base', '--is-ancestor', commit, target], { cwd: folder, timeout: 10_000, windowsHide: true, stdio: 'ignore',
+  const { status } = spawnSync('git', ['merge-base', '--is-ancestor', commit, target], { cwd: folder, timeout: 1200, windowsHide: true, stdio: 'ignore',
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' } });
   return status === 0 ? true : status === 1 ? false : null;
 }

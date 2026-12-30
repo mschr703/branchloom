@@ -127,6 +127,7 @@ function TeamResults(props: ViewProps & { remote: TeamAgentScope }) {
   const { t, language, remote: { workspaceId, projectId, expectedMemberId }, onOpenCard } = props;
   const account = useRef(expectedMemberId);
   const [history, setHistory] = useState<(TeamHistory & {
+    canCheck: boolean;
     people?: Awaited<ReturnType<typeof window.studio.teamProjectMembers>>;
   }) | null>();
   const [version, setVersion] = useState(0);
@@ -157,9 +158,10 @@ function TeamResults(props: ViewProps & { remote: TeamAgentScope }) {
             // Even members with start rights need only shared records here. Setup would inspect a local checkout.
             const log = await readTeamHistory({ scope, decidesResults: member.role === 'owner', canStartAgent: false, codeLimit: codeLimitFor(member, project) },
               'changelog', projectActivityText[language]);
-            if (!log.jointBoard || !window.studio.teamProjectMembers) return log;
+            const canCheck = project.canStartAgent === true && project.canReadCode === true && !member.planningOnly;
+            if (!log.jointBoard || !window.studio.teamProjectMembers) return { ...log, canCheck };
             const people = await window.studio.teamProjectMembers(scope);
-            return { ...log, people };
+            return { ...log, canCheck, people };
           });
         if (request !== generation) return;
         const age = Date.now() - start;
@@ -196,7 +198,7 @@ function TeamResults(props: ViewProps & { remote: TeamAgentScope }) {
   return <Dialog props={props} refresh={reload} showLinks={!!history}>
     {!history ? <div className="project-result-content">
       {history === null ? <p role="alert">{t.denied}</p> : <p role="status">{t.loading}</p>}
-    </div> : <ResultPreview {...props} remote={history.scope} teamHistory={history}
+    </div> : <ResultPreview {...props} remote={history.scope} teamHistory={history} canCheckTeam={history.canCheck}
       version={version} website={!history.codeLimit && <LiveProject projectId={projectId} language={language} remote={history.scope} />}>
       <section>
         <h3>{t.sharedProofs}</h3>
