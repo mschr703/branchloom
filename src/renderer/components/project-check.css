@@ -34,7 +34,7 @@ dialog.project-check {
 .project-check .project-check-meta { font-variant-numeric: tabular-nums; }
 .project-check p[role="alert"], .project-check [data-tone="error"] { color: var(--danger); }
 .project-check [data-tone="good"] { color: var(--positive); }
-.project-check-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px 16px; }
+.project-check-grid { display: grid; align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px 16px; }
 .project-check label, .project-check-field { display: grid; min-width: 0; gap: 4px; font-weight: 520; }
 .project-check label:has(input[type="checkbox"]) { display: flex; align-items: flex-start; gap: 8px; }
 .project-check input[type="checkbox"] { flex: none; margin: 3px 0 0; width: 16px; height: 16px; }

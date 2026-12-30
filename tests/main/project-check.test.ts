@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { win32 } from 'node:path';
 import { onTestFinished, describe, expect, it, vi } from 'vitest';
 import type { ProjectCheckConfig, ProjectCheckRequest, ProjectCheckScope, ProjectCheckStep } from '../../src/shared/project-check';
+import { ReserveError } from '../../src/main/usage-reserve';
 import { StudioStore } from '../../src/main/store';
 import { ProjectChecks } from '../../src/main/project-check';
 import type { ProjectCheckBoard } from '../../src/main/project-check-board';
@@ -30,19 +31,21 @@ async function fixture() {
   const view = (which = scope) => service.request({ scope: which, action: 'view' });
   const initial = await view();
   const config: ProjectCheckConfig = { agentId: initial.profiles.find(p => p.name === profile.name)!.id, target, goal: 'Win ten points',
-    steps, maxRounds: 2, maxCalls: 3, automatic: true, repair: true };
+    steps, maxRounds: 2, maxCalls: 3, automatic: false, repair: true };
   const request = async (action: ProjectCheckRequest['action'], change: Partial<ProjectCheckConfig> = {}) =>
     service.request({ scope, action, revision: (await view()).revision, config: { ...config, ...change } });
   const finished = async () => {
     await vi.waitFor(async () => expect(['checking', 'planning']).not.toContain((await view()).phase));
     return view();
   };
-  return { instance, service, config, view, request, finished, repair, read, play, answer,
+  return { store, instance, service, config, view, request, finished, repair, read, play, answer,
     change: (data: Partial<ProjectCheckBoard>) => { current = { ...current, ...data }; } };
 }
 
 describe('project-level acceptance', () => {
-  it('keeps the approved route, actual failure and budget across one automatic correction', async () => {
+  const receipt = { target: projectTarget, steps: [{ ...steps[0]!, expected: 'npm run lint' }], automatic: true };
+
+  it('requires an explicit Studio retry after a contribution, preserving the approved route and budget', async () => {
     const f = await fixture();
     f.answer.mockResolvedValueOnce(JSON.stringify({ steps }));
     await f.request('plan');
@@ -50,7 +53,7 @@ describe('project-level acceptance', () => {
     expect(f.play).not.toHaveBeenCalled();
     await f.request('run');
     const before = await f.finished();
-    expect(before).toMatchObject({ calls: 2, phase: 'waiting', history: [{ phase: 'failed', repair: { id: 'fix' } }] });
+    expect(before).toMatchObject({ calls: 2, phase: 'failed', history: [{ phase: 'failed', repair: { id: 'fix' } }] });
     expect(f.repair).toHaveBeenCalledTimes(1);
     expect(f.repair).toHaveBeenCalledWith(scope, 'first', expect.any(String), expect.stringContaining('20 Pkt.'), expect.any(String), expect.any(Function));
     await f.service.refresh();
@@ -58,11 +61,87 @@ describe('project-level acceptance', () => {
     f.play.mockResolvedValue([{ status: 'pass', detail: '10 Pkt.' }]);
     f.change({ key: 'verified-v2' });
     await Promise.all([f.service.refresh(), f.service.refresh()]);
+    expect(f.play).toHaveBeenCalledOnce();
+    await expect(f.request('run', { automatic: true })).rejects.toThrow(/Studio/);
+    await f.request('retry');
     const after = await f.finished();
     expect(after).toMatchObject({ phase: 'passed', calls: 3, history: [{ phase: 'passed' }, { phase: 'failed' }] });
     expect(f.play).toHaveBeenNthCalledWith(2, target, steps, expect.any(AbortSignal), 'test');
     await expect(f.request('retry')).rejects.toThrow(/budget/);
     expect(f.repair).toHaveBeenCalledTimes(1);
+  });
+
+  it('reuses an open repair on an explicit second failure after an unrelated acceptance', async () => {
+    const f = await fixture();
+    await f.request('run');
+    expect((await f.finished()).history[0]?.repair?.id).toBe('fix');
+    const repairPending = vi.fn(() => true);
+    f.change({ key: 'another-card', repairPending });
+    await f.request('retry');
+    await f.finished();
+    await f.request('repair');
+    expect((await f.finished()).history[0]?.repair?.id).toBe('fix');
+    expect(repairPending).toHaveBeenCalledWith('fix');
+    expect(f.repair).toHaveBeenCalledOnce();
+    expect(f.play).toHaveBeenCalledTimes(2);
+  });
+
+  it('rechecks project evidence once after a newer accepted version, even if it arrived during review', async () => {
+    const f = await fixture();
+    f.answer.mockImplementationOnce(async () => {
+      f.change({ key: 'another-card' });
+      return JSON.stringify({ summary: 'Lint ran', gap: '' });
+    });
+    await f.request('run', receipt);
+    expect(await f.finished()).toMatchObject({ phase: 'waiting', calls: 1,
+      history: [{ phase: 'passed', superseded: true }] });
+    await Promise.all([f.service.refresh(), f.service.refresh()]);
+    expect(await f.finished()).toMatchObject({ phase: 'passed', calls: 2,
+      history: [{ phase: 'passed' }, { superseded: true }] });
+    expect(f.answer).toHaveBeenCalledTimes(2);
+    expect(f.play).not.toHaveBeenCalled();
+  });
+
+  it('does not let an unrelated adoption consume the retry of an existing pending repair', async () => {
+    const f = await fixture();
+    await f.request('run', receipt);
+    await f.finished();
+    // Existing device records can already have an open repair from an earlier version.
+    const db = f.store.db;
+    db.prepare(`UPDATE project_acceptance SET record_json=json_set(record_json,
+      '$.history[0].repair',json('{"id":"fix","title":"Points"}'))`).run();
+    const repairPending = vi.fn(() => true);
+    f.change({ key: 'another-card', repairPending });
+    await f.service.refresh();
+    expect((await f.view()).calls).toBe(1);
+    expect(repairPending).toHaveBeenCalledWith('fix');
+    repairPending.mockReturnValue(false);
+    f.change({ key: 'accepted-fix' });
+    await f.service.refresh();
+    expect(await f.finished()).toMatchObject({ calls: 2, phase: 'passed' });
+  });
+
+  it('retains a completed measurement when the Codex reserve blocks the review without charging a call', async () => {
+    const f = await fixture();
+    f.answer.mockRejectedValueOnce(new ReserveError('Codex-Reserve unterschritten. Prüfe Einstellungen → Agentenläufe.'));
+    await f.request('run');
+    expect(await f.finished()).toMatchObject({ phase: 'error', message: expect.stringContaining('Codex-Reserve'),
+      calls: 0, history: [{ analysisMissing: true, phase: 'failed', observations: [{ detail: '20 Pkt.' }] }] });
+    expect(f.repair).not.toHaveBeenCalled();
+  });
+
+  it('retains a completed measurement if the project advances during the answer and never publishes it', async () => {
+    const f = await fixture();
+    f.answer.mockImplementationOnce(async () => {
+      f.change({ key: 'second' });
+      return JSON.stringify({ summary: '20 Pkt.', gap: '' });
+    });
+    await f.request('run');
+    expect(await f.finished()).toMatchObject({ phase: 'untested', calls: 1,
+      history: [{ phase: 'failed', superseded: true, summary: '20 Pkt.' }] });
+    f.change({ key: 'first' });
+    await expect(f.request('repair')).rejects.toThrow();
+    expect(f.repair).not.toHaveBeenCalled();
   });
 
   it('does not publish unrequested repairs or let an old failure touch a newer version', async () => {
@@ -108,30 +187,41 @@ describe('project-level acceptance', () => {
     const f = await fixture();
     f.play.mockImplementationOnce(async () => { f.change({ key: 'other' }); return [{ status: 'fail', detail: 'Old' }]; });
     await f.request('run');
-    expect((await f.finished()).phase).toBe('error');
+    expect(await f.finished()).toMatchObject({ phase: 'untested', calls: 0,
+      history: [{ superseded: true, analysisMissing: true, observations: [{ detail: 'Old' }] }] });
+    expect(f.answer).not.toHaveBeenCalled();
+    expect(f.repair).not.toHaveBeenCalled();
+  });
+
+  it('still discards measurements on an actual pause before disclosure', async () => {
+    const f = await fixture();
+    f.play.mockImplementationOnce(async () => { f.change({ paused: true }); return [{ status: 'fail', detail: 'Old' }]; });
+    await f.request('run');
+    expect(await f.finished()).toMatchObject({ phase: 'error', history: [] });
     expect(f.answer).not.toHaveBeenCalled();
     expect(f.repair).not.toHaveBeenCalled();
   });
 
   it('stops on revoked rights and never reuses a saved confirmation after restart', async () => {
     const f = await fixture();
-    await f.request('run');
+    await f.request('run', receipt);
     await f.finished();
     expect((await f.view({ ...scope, expectedMemberId: 'other' })).history).toHaveLength(0);
     f.read.mockRejectedValueOnce(new Error('revoked'));
     await f.service.refresh();
     expect((await f.view()).phase).toBe('stopped');
-    await f.request('run');
+    await f.request('run', receipt);
     await f.finished();
     f.service.dispose();
     const restarted = f.instance();
     try {
       const after = await restarted.request({ action: 'view', scope });
       expect(after).toMatchObject({ phase: 'stopped', calls: 1, config: { automatic: false, repair: false } });
-      expect(after.history[0]?.phase).toBe('failed');
+      expect(after.history[0]?.phase).toBe('passed');
       f.change({ key: 'third' });
       await restarted.refresh();
-      expect(f.play).toHaveBeenCalledTimes(2);
+      expect(f.play).not.toHaveBeenCalled();
+      expect(f.answer).toHaveBeenCalledTimes(2);
     } finally { restarted.dispose(); }
   });
 

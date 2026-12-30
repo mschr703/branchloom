@@ -265,9 +265,49 @@ export const projectCheckText = phraseBook({
     '已请求停止。请确认 Studio 中的测试副本已返回编辑模式。', 'Остановка запрошена. Убедитесь, что тестовая копия в Studio вернулась в режим редактирования.',
   ],
   'Ergänze die markierten Schritte.': ['Complete the highlighted steps.', 'Complétez les étapes signalées.', '请补全标记的步骤。', 'Заполните отмеченные шаги.'],
-  'Speichere Änderungen an der Testkopie vor dem Start in Studio.': [
-    'Save changes to the test copy in Studio before starting.', 'Enregistrez les changements apportés à la copie de test dans Studio avant de commencer.',
-    '请在开始前于 Studio 中保存测试副本的更改。', 'Перед началом сохраните изменения тестовой копии в Studio.',
+  'Übernahmen ändern die Testkopie nicht. Speichere den neuen Stand in Studio und bestätige ihn vor jeder Wiederholung.': [
+    'Applying changes does not update the test copy. Save the new version in Studio and confirm it before each repeat.',
+    'La copie de test ne se met pas à jour à chaque intégration. Enregistrez la nouvelle version dans Studio et confirmez-la avant chaque nouvel essai.',
+    '合并更改不会更新测试副本。请在 Studio 中保存新版本，并在每次复测前确认。', 'После принятия изменений тестовая копия остаётся прежней. Сохраните новую версию в Studio и подтвердите её перед каждой повторной проверкой.',
+  ],
+  'Ist der aktuelle Stand in „{0}“ gespeichert? Dieselben Schritte jetzt erneut prüfen?': [
+    'Is the current version saved in “{0}”? Run the same steps again now?',
+    'La version actuelle est-elle enregistrée dans « {0} » ? Vérifier à nouveau les mêmes étapes ?',
+    '已将最新版本保存到“{0}”吗？现在用相同步骤复测吗？', 'Актуальная версия сохранена в «{0}»? Повторить те же шаги сейчас?',
+  ],
+  'Gespeicherten Stand in „{0}“ prüfen?': ['Check the version saved in “{0}”?', 'Vérifier la version enregistrée dans « {0} » ?', '检查“{0}”中保存的版本吗？', 'Проверить версию, сохранённую в «{0}»?'],
+  'Die bisherigen Schritte für „{0}“ übernehmen?': ['Keep the previous steps for “{0}”?', 'Conserver les étapes précédentes pour « {0} » ?', '对“{0}”沿用之前的步骤吗？', 'Использовать прежние шаги для «{0}»?'],
+  'Früherer Projektstand': ['Earlier project version', 'Version antérieure du projet', '以前的项目版本', 'Предыдущая версия проекта'],
+  'Bewertung durch das Prüfprofil fehlt': ['No assessment from the reviewer', 'Évaluation du profil de vérification manquante', '尚无检查配置的评估结果', 'Нет оценки от проверяющего'],
+  'Prüfe den aktuellen Stand, bevor du Nacharbeit anlegst.': [
+    'Check the current version before creating a follow-up card.', 'Vérifiez la version actuelle avant de créer une carte de suivi.',
+    '请先检查当前版本，再创建返工卡片。', 'Проверьте текущую версию перед созданием карточки на доработку.',
+  ],
+  'Neuer Projektstand. Die Messung gilt für den vorherigen Stand.': [
+    'The project has changed. This measurement is for the previous version.', 'Le projet a changé. Cette mesure concerne la version précédente.',
+    '项目已更新。此测量结果对应上一个版本。', 'Проект изменился. Замер относится к предыдущей версии.',
+  ],
+  'Messung gespeichert. Auswertung noch offen.': ['Measurement saved. Assessment pending.', 'Mesure enregistrée. Évaluation en attente.', '已保存测量结果，尚未评估。', 'Замер сохранён. Оценка ещё не готова.'],
+  'Bitte die aktualisierte Studio-Testkopie vor dem nächsten Lauf bestätigen.': [
+    'Confirm the updated Studio test copy before the next run.', 'Confirmez la copie de test mise à jour dans Studio avant le prochain essai.',
+    '请在下次运行前确认更新后的 Studio 测试副本。', 'Подтвердите обновлённую тестовую копию Studio перед следующим запуском.',
+  ],
+  'Codex-Reserve unterschritten. Prüfe Einstellungen → Agentenläufe.': [
+    'Codex usage has reached the reserve. Check Settings → Agent runs.', 'La réserve Codex est entamée. Consultez Réglages → Exécutions des agents.',
+    'Codex 剩余额度已低于预留值。请查看设置 → 智能体运行。', 'Остаток квоты Codex ниже резерва. Проверьте Настройки → Запуски агентов.',
+  ],
+  'Codex-Reserve wird aktualisiert. Gleich erneut versuchen.': [
+    'Updating the Codex reserve. Try again shortly.', 'Mise à jour de la réserve Codex. Réessayez dans un instant.',
+    '正在更新 Codex 预留额度，请稍后重试。', 'Резерв Codex обновляется. Повторите попытку чуть позже.',
+  ],
+  'Codex-Reserve ohne aktuellen Messwert. Prüfe Einstellungen → Agentenläufe.': [
+    'No current reading for the Codex reserve. Check Settings → Agent runs.', 'Aucune mesure récente de la réserve Codex. Consultez Réglages → Exécutions des agents.',
+    '暂无 Codex 预留额度的最新数据。请查看设置 → 智能体运行。', 'Нет свежих данных о резерве Codex. Проверьте Настройки → Запуски агентов.',
+  ],
+  'Erwartet {0} · sichtbar {1}': ['Expected {0} · visible {1}', 'Attendu {0} · affiché {1}', '预期 {0} · 显示 {1}', 'Ожидалось {0} · видно {1}'],
+  'Der vollständige sichtbare Text stimmte am angegebenen Ziel exakt überein.': [
+    'The entire visible text at the selected target matched exactly.', 'Le texte visible à l’emplacement indiqué correspondait exactement au texte attendu.',
+    '指定目标的全部可见文字完全匹配。', 'Весь видимый текст указанного элемента совпал в точности.',
   ],
   'Bitte warten …': ['Please wait…', 'Veuillez patienter…', '请稍候…', 'Подождите…'],
   'Schließen beendet die Prüfung nicht.': ['Closing this window will not stop the check.', 'Fermer cette fenêtre n’arrête pas la vérification.', '关闭窗口不会停止检查。', 'Закрытие окна не остановит проверку.'],
@@ -416,8 +456,10 @@ export function measuredDetail(t: CheckText, text: string): string {
   const measured = suffix ? text.slice(0, -suffix.length - 1) : text;
   const distance = /^Bewegung um (\d+\.\d) Studs gemessen\.$/.exec(measured);
   const score = /^Erwartet waren (\d+) Pkt\. Sichtbar waren (\d+) Pkt\.$/.exec(measured);
+  const count = /^Erwartet waren (\d{1,6}) ([A-Za-z.]{1,16}) Sichtbar waren (\d{1,6}) \2$/.exec(measured);
   const value = distance ? t('Bewegung um {0} Studs gemessen.', Number(distance[1]).toLocaleString(t.language, { minimumFractionDigits: 1 })) :
     score ? t('Erwartet waren {0} Pkt. Sichtbar waren {1} Pkt.', score[1]!, score[2]!) :
+    count ? t('Erwartet {0} · sichtbar {1}', count[1] + ' ' + count[2], count[3] + ' ' + count[2]) :
     Object.hasOwn(projectCheckText.book, measured) ? t(measured as keyof typeof projectCheckText.book) : measured;
   return suffix ? value + ' ' + t(suffix) : value;
 }

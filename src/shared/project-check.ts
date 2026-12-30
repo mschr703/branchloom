@@ -27,6 +27,10 @@ export interface ProjectCheckReport {
   phase: 'passed' | 'failed' | 'untested';
   summary: string;
   observations: ProjectCheckObservation[];
+  /** A newer project snapshot exists. Never use this observation to create work for it. */
+  superseded?: boolean;
+  /** Measurements are available but the reviewer could not complete its assessment. */
+  analysisMissing?: boolean;
   repair?: { id: string; title: string };
 }
 export interface ProjectCheckView {

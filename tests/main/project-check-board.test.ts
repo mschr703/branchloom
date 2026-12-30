@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import { localCardTrash } from '../../src/main/card-trash';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { attestIntegrationReview, runIntegrationTest, setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { approveIntegration, enqueueIntegration, prepareIntegration } from '../../src/main/integration-queue';
@@ -17,7 +19,7 @@ import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
-import { revokeTeamMember } from '../../src/main/team-workspace';
+import { cancelTeamMemberRun, reserveTeamMemberRun, revokeTeamMember } from '../../src/main/team-workspace';
 import { hostedProject } from './agent-context-fixture';
 import { handOver, of } from './member-result-fixture';
 import { teamCardFixture } from './team-card-fixture';
@@ -69,6 +71,28 @@ it('keeps one manual local repair after restart and never publishes a private de
   await expect(adapter().repair(scope, board.key, task[0], task[1], 'second')).rejects.toThrow();
 });
 
+it('waits for the exact local repair through edits and restart, releasing an archived or discarded card', async () => {
+  const f = profile(), team = await teamCardFixture();
+  const adapter = () => createProjectCheckBoard(f.store, team.client(), vi.fn());
+  const scope = { projectId: f.store.createProject({ name: 'Train', path: f.root }).id };
+  const board = await adapter().read(scope);
+  expect(board.repairPending).toBeUndefined();
+  const { id } = await adapter().repair(scope, board.key, ...task);
+  f.store.updateCard({ id, title: 'Revised timetable' });
+  f.restart();
+  const open = await adapter().read(scope, id);
+  expect(open.repairPending?.(id)).toBe(true);
+  f.store.setCardArchived({ id, archived: true });
+  const archived = await adapter().read(scope, id);
+  expect(archived.repairPending?.(id)).toBe(false);
+  expect(archived.repairPending?.(randomUUID())).toBe(true);
+  expect(open.repairPending?.(id)).toBe(true);
+  const card = f.store.setCardArchived({ id, archived: false });
+  expect((await adapter().read(scope, id)).repairPending?.(id)).toBe(true);
+  localCardTrash(f.store, { ...scope, cardId: id, action: 'move', confirmed: true, expected: card });
+  expect((await adapter().read(scope, id)).repairPending?.(id)).toBe(false);
+});
+
 it('binds only the actual passed check to the accepted Git result, leaving reports, paths and script output private', async () => {
   const f = profile(), team = await teamCardFixture(), repo = join(f.root, 'repo');
   const board = createProjectCheckBoard(f.store, team.client(), vi.fn());
@@ -90,8 +114,12 @@ it('binds only the actual passed check to the accepted Git result, leaving repor
   setIntegrationTestScript(f.store, { projectId, scriptName: 'test:route' });
   expect(await runIntegrationTest(f.store, card.id)).toMatchObject({ exitCode: 0 });
   expect(await board.read(scope)).toEqual(initial);
+  const tested = await board.read(scope, card.id);
+  expect(tested.repairPending?.(card.id)).toBe(true);
   expect(approveIntegration(f.store, { cardId: card.id, confirm: true }).state).toBe('integrated');
-  const adopted = await board.read(scope);
+  const adopted = await board.read(scope, card.id);
+  expect(adopted.repairPending?.(card.id)).toBe(false);
+  expect(tested.repairPending?.(card.id)).toBe(true);
   expect(adopted.key).not.toBe(initial.key);
   expect(adopted.cards[0]!.evidence).toContain(head.slice(0, 12));
   expect(adopted.cards[0]!.evidence).toContain('npm run test:route');
@@ -100,7 +128,14 @@ it('binds only the actual passed check to the accepted Git result, leaving repor
   f.store.db.prepare("UPDATE integration_test_runs SET preview_token='different' WHERE card_id=?").run(card.id);
   expect((await board.read(scope)).cards[0]!.evidence).toBe('');
   git(repo, 'switch', '-qc', 'earlier', base);
-  expect((await board.read(scope)).key).toBe(initial.key);
+  const earlier = await board.read(scope, card.id);
+  expect(earlier.key).toBe(initial.key);
+  expect(earlier.repairPending?.(card.id)).toBe(true);
+  git(repo, 'switch', '-q', 'main');
+  f.store.updateCard({ id: card.id, title: 'Different route' });
+  const revised = await board.read(scope, card.id);
+  expect(revised.key).toBe(adopted.key);
+  expect(revised.repairPending?.(card.id)).toBe(true);
 });
 
 it('keeps the common npm receipt only while every participant still matches the approved result', async () => {
@@ -159,7 +194,13 @@ it('reads two confirmed profiles over HTTP and rejects missing, stale and revoke
   b.restart();
   expect(await admin().repair(second, before.key, ...task)).toEqual(made);
   expect(team.store.snapshot(team.projectId).cards).toHaveLength(2);
+  expect((await admin().read(second, made.id)).repairPending?.(made.id)).toBe(true);
+  team.store.setCardArchived({ id: made.id, archived: true });
+  expect((await owner.read(team.scope, made.id)).repairPending?.(made.id)).toBe(false);
+  team.store.setCardArchived({ id: made.id, archived: false });
+  expect((await owner.read(team.scope, made.id)).repairPending?.(made.id)).toBe(true);
   setTeamMemberCodeAccess(team.store.db, second.expectedMemberId, false);
+  await expect(admin().read(second, made.id)).rejects.toThrow();
   await expect(admin().read(second)).rejects.toThrow();
   await expect(admin().repair(second, before.key, ...task)).rejects.toThrow();
   revokeTeamMember(team.store.db, team.owner.credential, second.expectedMemberId);
@@ -303,12 +344,40 @@ it('distinguishes a reported team run, an adopted package and a real test, with 
   await expect(colleague.repair(theirScope, view.key, ...task)).rejects.toThrow();
   const { manifest } = await handOver(hosted, hosted.developer, hosted.card, 'private package');
   expect((await adapter.read(ownScope)).key).toBe(before.key);
+  expect((await adapter.read(ownScope, hosted.card)).repairPending?.(hosted.card)).toBe(true);
   await hosted.client().decideMemberResult(of(hosted, manifest), 'adopted');
   const current = await adapter.read(ownScope);
+  expect(current.repairPending).toBeUndefined();
+  expect((await adapter.read(ownScope, hosted.card)).repairPending?.(hosted.card)).toBe(false);
   expect(current.key).not.toBe(before.key);
   expect(current.cards[0]!.evidence).toBe('');
   expect(JSON.stringify(current)).not.toContain('private package');
   await expect(adapter.repair(ownScope, before.key, ...task)).rejects.toThrow();
   await hosted.restart();
   expect(await adapter.read(ownScope)).toEqual({ ...current, binding: expect.any(String) });
+  expect((await adapter.read(ownScope, hosted.card)).repairPending?.(hosted.card)).toBe(false);
+  hosted.store.updateCard({ id: hosted.card, title: 'Revised route' });
+  expect((await adapter.read(ownScope, hosted.card)).repairPending?.(hosted.card)).toBe(true);
+});
+
+it('waits again after a newer cancelled team run even when the last successful adoption is still visible', async () => {
+  const hosted = await hostedProject(), owner = profile();
+  const remote = hosted.client(), scope = hosted.scope(), cardId = hosted.card;
+  const latest = vi.spyOn(remote, 'memberRunForCard');
+  const board = createProjectCheckBoard(owner.store, remote, vi.fn());
+  const { manifest } = await handOver(hosted, hosted.developer);
+  await remote.decideMemberResult(of(hosted, manifest), 'adopted');
+  const ordinary = await board.read(scope);
+  expect(latest).not.toHaveBeenCalled();
+  const accepted = await board.read(scope, cardId);
+  expect(accepted.repairPending?.(cardId)).toBe(false);
+  const actor = { credential: hosted.developer.credential, projectId: hosted.projectId, deviceId: randomUUID() };
+  const { run } = reserveTeamMemberRun(hosted.store, { ...actor, cardId,
+    expectedRevision: hosted.revision(cardId), mutationId: randomUUID() }, new Date(), true);
+  cancelTeamMemberRun(hosted.store, { ...actor, runId: run.id });
+  const cancelled = await board.read(scope, cardId);
+  expect(cancelled.key).toBe(ordinary.key);
+  expect(cancelled.repairPending?.(cardId)).toBe(true);
+  expect(accepted.repairPending?.(cardId)).toBe(false);
+  expect(latest).toHaveBeenCalledTimes(2);
 });
