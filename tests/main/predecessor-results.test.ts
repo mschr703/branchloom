@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as handoff from '../../src/main/run-handoff';
 import { changeCardWait, releaseCardWaits } from '../../src/main/card-waits';
 import { ensureCardWorktree, mergeCardWorktree, reviewCardWorktree } from '../../src/main/git-worktree';
 import { reserveCardSession } from '../../src/main/parallel-runs';
@@ -273,6 +274,52 @@ describe('the code of the card before', () => {
       expect(f.missing(own)).toEqual([]);
       expect(f.start(own).text).toContain(`commit ${commit}, included in this folder.`);
     }
+  });
+
+  it('can confirm the only previous branch without another short probe and still checks its worktree', () => {
+    const f = fixture();
+    const folder = join(f.root, 'prior');
+    git(f.repo, 'worktree', 'add', '-q', '-b', 'garden/prior', folder, 'HEAD');
+    f.store.saveCardWorktree({ cardId: f.first.id, projectId: f.project.id, sourceRoot: f.repo, path: folder, branch: 'garden/prior' });
+    f.finish(f.first.id, f.next.id);
+    const shortProbe = vi.spyOn(handoff, 'includes').mockReturnValue(null);
+    try {
+      expect(f.missing(true)).toEqual([]);
+      rmSync(join(folder, '.git'));
+      writeFileSync(join(folder, '.git'), 'gitdir: broken\n');
+      expect(f.missing(true)).toEqual([['Plan the beds', 'unknown']]);
+      expect(shortProbe).not.toHaveBeenCalled();
+    } finally { shortProbe.mockRestore(); }
+  });
+
+  it('checks merged prerequisite branches together and still sees a changed folder and a later commit', () => {
+    const f = fixture();
+    const other = f.card('Print labels');
+    f.waits(f.next.id, other.id);
+    for (const [card, branch] of [[f.first, 'garden-1'], [other, 'garden-10']] as const) {
+      const path = join(f.root, branch);
+      git(f.repo, 'worktree', 'add', '-q', '-b', branch, path, 'HEAD');
+      f.store.saveCardWorktree({ cardId: card.id, projectId: f.project.id, sourceRoot: f.repo, path, branch });
+      f.finish(card.id, f.next.id);
+    }
+    const first = f.store.cardWorktree(f.first.id)!.path;
+    const second = f.store.cardWorktree(other.id)!.path;
+    // On a busy machine the separate short merge-base probes can time out.
+    const shortProbe = vi.spyOn(handoff, 'includes').mockReturnValue(null);
+    try {
+      expect(f.missing(true)).toEqual([]);
+      expect(shortProbe).not.toHaveBeenCalled();
+      writeFileSync(join(second, 'labels.ts'), 'Work in progress\n');
+      expect(f.missing(true)).toEqual([['Print labels', 'uncommitted']]);
+      git(first, 'commit', '--allow-empty', '-qm', 'More beds');
+      const missing = f.missing(true);
+      expect(missing).toHaveLength(2);
+      expect(missing).toContainEqual(['Print labels', 'uncommitted']);
+      expect(missing).toContainEqual(['Plan the beds', 'unknown']);
+      expect(shortProbe).toHaveBeenCalledOnce();
+      git(f.repo, 'merge', '--ff-only', 'garden-1');
+      expect(f.missing(true)).toEqual([['Print labels', 'uncommitted']]);
+    } finally { shortProbe.mockRestore(); }
   });
 
   it('is missing while the own folder of the card before holds changes without a commit', async () => {

@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import { existsSync } from 'node:fs';
 import type { RunDependency } from '../shared/parallel-runs';
 import type { MissingPredecessorCode } from '../shared/start-package';
-import { cardBase, commitOf, git } from './git-defaults';
+import { cardBase, commitOf, git, isBranch } from './git-defaults';
 import { cardRunGate } from './parallel-runs';
 import { includes, pastRuns } from './run-handoff';
 import { RUN_SAVE } from './run-saves';
@@ -97,13 +97,43 @@ function recordedCode(store: StudioStore, tree: CardWorktree, place: Place): Pre
   } catch { return { commit, reason: 'unknown' }; }
 }
 
+/** Collect only positive ancestry proofs for this one preview or start. An absent
+ * ref may be unmerged, gone or unreadable and still needs the individual checks. */
+function mergedTips(store: StudioStore, cards: Predecessor[], place: Place) {
+  const tips = new Map<string, string>();
+  const refs = new Set<string>();
+  for (const card of cards) {
+    const tree = store.cardWorktree(card.cardId);
+    const ref = tree && 'refs/heads/' + tree.branch;
+    if (ref && isBranch(ref)) refs.add(ref);
+  }
+  if (!refs.size || [...refs].join(' ').length > 16_000) return tips;
+  try {
+    const lines = git(place.project, 'for-each-ref', '--merged=' + place.commit,
+      '--format=%(objectname) %(objecttype) %(refname)', '--', ...refs);
+    for (const line of lines.split('\n')) {
+      const [commit, type, ref, extra] = line.split(' ');
+      if (commit && oid.test(commit) && type === 'commit' && ref && refs.has(ref) && extra === undefined) {
+        tips.set(ref, commit);
+      }
+    }
+  } catch { /* Older Git and unreadable refs fall back to individual checks. */ }
+  return tips;
+}
+
 export function codeOf(store: StudioStore, cardId: string, place: Place): PredecessorCode {
+  return inspectCode(store, cardId, place);
+}
+
+function inspectCode(store: StudioStore, cardId: string, place: Place, merged?: ReadonlyMap<string, string>): PredecessorCode {
   const elsewhere = memberCode(store, cardId, place);
   if (elsewhere) return elsewhere;
   const runs = pastRuns(store, cardId, 5), last = runs.find((run) => run.git)?.git ?? null, tree = store.cardWorktree(cardId);
-  const head = tree ? commitOf(place.project, `refs/heads/${tree.branch}`) : last?.head ?? null;
+  const ref = tree && 'refs/heads/' + tree.branch;
+  const included = ref ? merged?.get(ref) : undefined;
+  const head = ref ? included ?? commitOf(place.project, ref) : last?.head ?? null;
   const commit = head && (head !== last?.head || runs.some((run) => run.git?.committed)) ? head : null;
-  const there = commit === null || includes(place.project, commit, place.commit);
+  const there = commit === null || commit === included || includes(place.project, commit, place.commit);
   if (there === null) return { commit, reason: 'unknown' };
   if (!there) return { commit, reason: place.commit !== place.base && includes(place.project, commit!, place.base) ? 'behind' : 'apart' };
   if (tree) {
@@ -124,7 +154,9 @@ export function codeOf(store: StudioStore, cardId: string, place: Place): Predec
 /** Compares with the folder this start works in, also when that folder does not exist yet. Reads only. */
 export function predecessorCode(store: StudioStore, cardId: string, ownFolder: boolean, cards = predecessors(store, cardId)): Map<string, PredecessorCode> {
   const place = cards.length ? startPlace(store, cardId, ownFolder) : null;
-  return new Map(place ? cards.map((card) => [card.cardId, codeOf(store, card.cardId, place)]) : []);
+  if (!place) return new Map();
+  const merged = mergedTips(store, cards, place);
+  return new Map(cards.map((card) => [card.cardId, inspectCode(store, card.cardId, place, merged)]));
 }
 
 const stateOf = ({ reason, commit }: PredecessorCode) => `${reason}:${commit ?? ''}`;
