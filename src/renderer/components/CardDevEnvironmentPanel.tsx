@@ -21,6 +21,7 @@ export function CardDevEnvironmentPanel({ cardId, projectId, archived, startedRu
   const [manual, setManual] = useState(false);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [opening, setOpening] = useState(false);
   const [error, setError] = useState('');
   const [inspection, setInspection] = useState<DevEnvironmentInspection | null>(null);
   const [advice, setAdvice] = useState<GuidedDevEnvironmentAdvice | null>(null);
@@ -137,7 +138,7 @@ export function CardDevEnvironmentPanel({ cardId, projectId, archived, startedRu
 
   async function openPreview() {
     if (!run || run.state !== 'ready' || !run.managed || busy) return;
-    setBusy(true); setError('');
+    setBusy(true); setOpening(true); setError('');
     try {
       setRun(await openCurrentCardPreview(window.studio, cardId, run));
       onOpenBrowser?.();
@@ -145,7 +146,7 @@ export function CardDevEnvironmentPanel({ cardId, projectId, archived, startedRu
       setError(t.message(reason));
       setRun(await window.studio.cardDevEnvironment(cardId).catch(() => null));
     }
-    finally { setBusy(false); }
+    finally { setBusy(false); setOpening(false); }
   }
 
   const managed = run?.managed && (run.state === 'starting' || run.state === 'ready');
@@ -168,7 +169,7 @@ export function CardDevEnvironmentPanel({ cardId, projectId, archived, startedRu
     <div className="card-dev-env-heading"><h3>{t('Vorschau')}</h3>
       <p>{profile ? t('Startet den Stand dieser Karte auf deinem Rechner.') : t('Zeigt den Stand dieser Karte als laufende Seite. Dafür braucht Branchloom einmal den Startbefehl deines Projekts.')}</p></div>
     {profile ? <div className="card-dev-env-actions">
-      {managed && run.state === 'ready' ? <button className="secondary-button" type="button" disabled={busy} onClick={() => void openPreview()}>{t('Vorschau öffnen')} <ArrowUpRight size={14} aria-hidden="true" /></button> : null}
+      {managed && run.state === 'ready' ? <button className="secondary-button" type="button" disabled={busy} onClick={() => void openPreview()}>{opening ? t('Wird geöffnet…') : t('Vorschau öffnen')} <ArrowUpRight size={14} aria-hidden="true" /></button> : null}
       {managed ? <button className="text-button" type="button" disabled={busy} onClick={() => void stop()}><Square size={13} aria-hidden="true" /> {t('Stoppen')}</button>
         : <button className="secondary-button" type="button" disabled={archived || busy || run?.state === 'starting' || run?.state === 'ready'} onClick={() => void start()}><Play size={14} aria-hidden="true" /> {t('Vorschau starten')}</button>}
       {run?.state === 'failed' ? ask : null}</div>

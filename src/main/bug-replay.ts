@@ -85,10 +85,10 @@ export function bugScenarioRuns(store: StudioStore, scenarioId: string): BugRepl
 }
 
 /** A user may remove accidental steps, but cannot add actions that the capture did not observe. */
-export function saveBugScenario(store: StudioStore, runner: DevEnvironmentRunner, capture: BugCaptureDraft, input: {
+export async function saveBugScenario(store: StudioStore, runner: DevEnvironmentRunner, capture: BugCaptureDraft, input: {
   cardId: string; actions: BugReplayAction[];
   expectation: { target: BugReplayTarget; state: 'visible' | 'hidden' };
-}): BugScenario {
+}): Promise<BugScenario> {
   const card = store.card(input.cardId);
   if (card.archivedAt || card.projectId !== capture.projectId) throw new Error('Die gewählte Karte gehört nicht zum Aufnahmeprojekt oder ist archiviert.');
   const revision = (store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(card.id) as { content_revision: number }).content_revision;
@@ -108,7 +108,7 @@ export function saveBugScenario(store: StudioStore, runner: DevEnvironmentRunner
     || !Number.isSafeInteger(capture.height) || capture.height < 240 || capture.height > 1200) throw new Error('Die Aufnahmegröße ist ungültig.');
   const current = runner.card(card.id);
   if (!current || current.state !== 'ready' || new URL(current.url).origin !== new URL(url).origin) throw new Error('Starte zuerst die zugehörige Karten-Vorschau auf derselben Origin.');
-  runner.verifyCurrentPreview(card.id, current.id);
+  await runner.verifyCurrentPreviewAsync(card.id, current.id);
   const profile = devEnvironmentProfile(store, card.projectId);
   if (!profile) throw new Error('Das gespeicherte Entwicklungsprofil fehlt.');
   return store.db.transaction(() => {

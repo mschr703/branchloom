@@ -80,6 +80,20 @@ it('puts the address of the running preview into the page check and leaves a typ
   expect(field().value).toBe('http://127.0.0.1:9000/');
 });
 
+it('says that the page is being opened until the computer has named the owner of the port', async () => {
+  let open = (_run: CardDevEnvironment) => {};
+  const openCardPreview = vi.fn(() => new Promise<CardDevEnvironment>(resolve => { open = resolve; }));
+  Object.assign(window.studio, { verifyCardDevEnvironment: async () => run, openCardPreview });
+  await press('Startbefehl suchen'); await press('Übernehmen'); await press('Vorschau starten');
+  await press('Vorschau öffnen');
+  expect(openCardPreview).toHaveBeenCalledExactlyOnceWith({ cardId: 'card', expectedRunId: 'run-4100' });
+  expect(button('Wird geöffnet…')!.disabled).toBe(true);
+  expect(button('Vorschau öffnen')).toBeUndefined();
+  await act(async () => open(run!));
+  expect(button('Vorschau öffnen')!.disabled).toBe(false);
+});
+
+
 describe('in a project for Roblox', () => {
   const part = () => host.querySelector<HTMLDetailsElement>('.card-page-tests')!;
   const summary = () => part().querySelector<HTMLElement>(':scope > summary')!;

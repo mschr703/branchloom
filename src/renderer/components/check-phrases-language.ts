@@ -140,6 +140,7 @@ export const checkText = phraseBook({
   'eine Zeile je Argument': ['one line per argument', 'une ligne par argument', '每行一个参数', 'по одному аргументу в строке'],
   'Name deiner App': ['Name of your app', 'Nom de votre application', '你的应用名称', 'Название вашего приложения'],
   'Vorschau öffnen': ['Open preview', 'Ouvrir l’aperçu', '打开预览', 'Открыть предпросмотр'],
+  'Wird geöffnet…': ['Opening…', 'Ouverture…', '正在打开…', 'Открывается…'],
   'Frühere Sitzung möglicherweise aktiv': ['Earlier session may still be active', 'Session précédente peut-être encore active', '较早的会话可能仍在运行', 'Прежняя сессия, возможно, ещё активна'],
   'Startet und prüft…': ['Starting and checking…', 'Démarrage et vérification…', '正在启动并检查…', 'Запуск и проверка…'],
   Bereit: ['Ready', 'Prêt', '就绪', 'Готово'],
