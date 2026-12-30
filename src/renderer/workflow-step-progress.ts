@@ -18,15 +18,12 @@ export function changedSinceCardWait(workflow: Workflow) {
     lastHandoff(workflow.stepCards, wait.at);
 }
 
-// Earlier receipts are kept in a step even when just the last card remains.
-// Only a unique, pre-existing dependency can explain the change, even in a two-card step.
+// Every waiting card must have complete evidence. A newly adopted parallel
+// card by itself tells us nothing about the inputs that caused the pause.
 function lastHandoff(rows: Workflow['stepCards'], at: string) {
   if (!rows || rows.length < 2 || new Set(rows.map(row => row.cardId)).size !== rows.length) return false;
-  const pending = rows.filter(row => row.state === 'pending');
-  if (pending.length !== 1 || rows.some(row => row.state !== 'pending' &&
-      (row.state !== 'complete' || !stepCardAdoption(row)))) return false;
-  const later = rows.filter(row => (stepCardAdoption(row) ?? '') > at);
-  return later.length === 1 && pending[0]!.solePrerequisiteId === later[0]!.cardId;
+  return rows.every(row => row.state === 'pending' ? !!row.inputs : row.state === 'complete') &&
+    rows.some(row => row.state === 'pending' && (row.inputs?.adoptedAt ?? '') > at);
 }
 
 /** Use the same persisted step and current session for the badge, instructions

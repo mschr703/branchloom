@@ -27,11 +27,12 @@ describe('decision inbox', () => {
     const startError = { at: date, message: 'Karte „Salat“: Übernimm zuerst die Einkaufsliste.' };
     const flow: Workflow = { ...approval, pauseReason: 'user', startError, stepCards: [
       { cardId: 'list', sessionId: 'first', state: 'complete', adoptedAt },
-      { cardId: 'card', sessionId: null, state: 'pending', solePrerequisiteId: 'list' },
+      { cardId: 'card', sessionId: null, state: 'pending', inputs: { adoptedAt } },
     ] };
     const project = (workflow: Workflow) => ({ ...snapshot, workflows: [workflow],
       queue: { ...snapshot.queue, state: 'off' as const, templateWorkflowId: null, activeWorkflowId: null, pauseReason: null } });
     const row = (workflow: Workflow) => decisionItems(project(workflow)).find(item => item.kind === 'workflow')!;
+    expect(row({ ...flow, stepCards: [flow.stepCards![0]!, { ...flow.stepCards![1]!, inputs: undefined }] }).reason).toContain('Einkaufsliste');
     expect(row(flow)).toMatchObject({ reason: '', nextAction: expect.stringContaining('Beim Fortsetzen prüft Branchloom') });
     const html = renderToStaticMarkup(createElement(DecisionInbox, {
       snapshot: project(flow), onOpenWorkflow: () => undefined, onOpenQueue: () => undefined, mutate: vi.fn(),
@@ -39,8 +40,6 @@ describe('decision inbox', () => {
     expect(html.match(/Beim Fortsetzen prüft Branchloom/g)).toHaveLength(1);
     expect(html).not.toContain('Einkaufsliste');
     expect(decisionItems(project(flow), 'en')[0]!.nextAction).toContain('Resuming rechecks');
-    expect(row({ ...flow, stepCards: [flow.stepCards![0]!,
-      { cardId: 'card', sessionId: null, state: 'pending' }] }).reason).toContain('Einkaufsliste');
     expect(row({ ...flow, startError: { ...startError, at: adoptedAt } }).reason).toContain('Einkaufsliste');
     expect(row({ ...flow, startError: { at: date, message: 'Kein Git-Repository gefunden.' } }).reason).toContain('Git');
     expect(row({ ...flow, pauseReason: 'review' }).reason).toContain('Einkaufsliste');

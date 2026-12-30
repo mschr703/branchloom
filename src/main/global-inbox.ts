@@ -60,7 +60,13 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
         start_error.message GLOB 'Karte „?*“: Sichere die offenen Änderungen von „?*“ und übernimm sie ins Projekt.')
         AND start_error.message NOT GLOB '*“: Übernimm zuerst *“*'
         AND instr(start_error.message, ' Karte „') = 0 AND NOT EXISTS
-        (SELECT 1 FROM workflow_plan_members m WHERE m.workflow_id = w.id) THEN start_error.failed_at END AS card_wait_at,
+        (SELECT 1 FROM workflow_plan_members m WHERE m.workflow_id = w.id)
+        AND NOT EXISTS (
+          SELECT 1 FROM json_each(w.card_ids_json) active
+          LEFT JOIN cards c ON c.id=active.value AND c.project_id=w.project_id AND c.archived_at IS NULL
+          LEFT JOIN workflow_progress progress ON progress.workflow_id=w.id AND progress.step_index=w.current_step AND progress.card_id=c.id
+          WHERE progress.card_id IS NULL
+        ) THEN start_error.failed_at END AS card_wait_at,
       CASE WHEN w.current_step > 0 AND w.current_step = json_array_length(w.steps_json) - 1 AND json_array_length(w.card_ids_json) = 1
         AND json_extract(w.steps_json, '$[' || w.current_step || '].agentId') IS NULL AND start_error.message IS NULL
         AND NOT EXISTS (SELECT 1 FROM workflow_plan_members m WHERE m.workflow_id = w.id)
@@ -75,9 +81,10 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
         SELECT 1 FROM (${workflowStepRows}) step
         WHERE step.workflowId = flows.source_id
         GROUP BY step.workflowId
-        HAVING sum(step.state = 'pending') = 1 AND count(step.finishedAt) = count(*) - 1
-          AND count(DISTINCT step.cardId) = count(*) AND sum(step.finishedAt > flows.card_wait_at) = 1
-          AND max(step.solePrerequisiteId) = max(CASE WHEN step.finishedAt > flows.card_wait_at THEN step.cardId END)
+        HAVING count(DISTINCT step.cardId) = count(*)
+          AND sum(step.state IN ('complete', 'pending')) = count(*)
+          AND count(step.latestInputAt) = sum(step.state = 'pending')
+          AND max(step.latestInputAt) > flows.card_wait_at
       ) THEN 'Seit dem letzten Startversuch wurde eine Karte übernommen. Prüfe den nächsten Schritt im Workflow.'
       ELSE detail END AS detail, recorded_at, agent_id FROM flows
     WHERE finished_card IS NULL OR category <> 'manual'

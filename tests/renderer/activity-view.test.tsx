@@ -57,14 +57,13 @@ describe('activity data', () => {
       ...snapshot.workflows[0]!, cardIds: ['c2'], pauseReason: 'user',
       startError: { at: t0, message: 'Karte „Salat“: Übernimm zuerst das Ergebnis.' },
       stepCards: [{ cardId: 'c1', sessionId: 'first', state: 'complete', revisedCardAdoptedAt: t1 },
-        { cardId: 'c2', sessionId: null, state: 'pending', solePrerequisiteId: 'c1' }],
+        { cardId: 'c2', sessionId: null, state: 'pending', inputs: { adoptedAt: t1 } }],
     };
     const row = (flow: typeof route) => activityItems({ ...snapshot, workflows: [flow] }, Date.parse(t1), 'workflow')[0]!;
+    expect(row({ ...route, stepCards: [route.stepCards![0]!, { ...route.stepCards![1]!, inputs: undefined }] }).status).toBe('attention');
     expect(row(route)).toMatchObject({ subtitle: 'Workflow · 2 Karten', status: 'paused', statusLabel: 'Pausiert', detail: 'Wartet auf Fortsetzung' });
     expect(displayActivity(row(route), 'en')).toMatchObject({ subtitle: 'Workflow · 2 cards', detail: 'Waiting to resume' });
     expect(row({ ...route, state: 'done' })).toMatchObject({ status: 'finished', subtitle: 'Workflow · 2 Karten' });
-    expect(row({ ...route, stepCards: [route.stepCards![0]!,
-      { cardId: 'c2', sessionId: null, state: 'pending', solePrerequisiteId: 'other' }] }).status).toBe('attention');
     expect(row({ ...route, startError: { ...route.startError!, at: t1 } }).status).toBe('attention');
     expect(row({ ...route, startError: { at: t0, message: 'Kein Git-Repository gefunden.' } }).status).toBe('attention');
   });
