@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { readRojoSelection } from '../../src/main/rojo-preview';
-import { confirmedJointFolder, prepareJointCheckout } from '../../src/main/team-joint-checkout';
+import { confirmedJointFolder, hasLocalReviewCommit, makeReviewCheckout, prepareJointCheckout,
+  receiveCorrectionObjects, reviewCheckoutPath } from '../../src/main/team-joint-checkout';
 import { jointDigest, jointFiles, jointHash, type JointContribution } from '../../src/main/team-joint-files';
 import type { JointOverview } from '../../src/shared/team-joint-result';
 
@@ -82,6 +83,53 @@ function fixture(input: string | [ReturnType<typeof file>, ReturnType<typeof fil
       mappingCardId: parts[0]!.cardId, recordsCardId: parts[1]!.cardId } }) };
   return { checkout, appData, data, overview, revalidate: vi.fn(async () => {}) };
 }
+
+it('retains a branchless correction through normal Git cleanup so the next delta can use it', async () => {
+  const { checkout, appData, overview, revalidate } = fixture();
+  const a = overview.baseCommit;
+  const review = await reviewCheckoutPath(appData, await makeReviewCheckout(appData, checkout, a));
+  const prepare = (value: string) => {
+    writeFileSync(join(review, value === 'B' ? mapping : retired), JSON.stringify({ count: value }));
+    git(review, 'commit', '--no-gpg-sign', '-qam', 'Correction ' + value);
+    return git(review, 'rev-parse', 'HEAD').trim();
+  };
+  const receive = (base: string, commit: string) => receiveCorrectionObjects({
+    checkout, selectedHead: a, review, base, commit, revalidate,
+  });
+
+  // Keep the receiver's branch, private refs, FETCH_HEAD and unfinished edits at A.
+  git(checkout, 'update-ref', 'refs/branchloom/test-bookmark', a);
+  const fetchHead = join(checkout, '.git', 'FETCH_HEAD');
+  writeFileSync(fetchHead, a + '\t\tlocal fixture\n');
+  const state = () => ({ ...sourceState(checkout), fetch: readFileSync(fetchHead),
+    refs: git(checkout, 'for-each-ref', '--format=%(refname) %(objectname) %(symref)') });
+  const before = state();
+  const b = prepare('B');
+  expect(await hasLocalReviewCommit(checkout, b)).toBe(false);
+  await receive(a, b);
+  expect(state()).toEqual(before);
+
+  const packs = join(checkout, '.git', 'objects', 'pack');
+  const files = readdirSync(packs);
+  expect(files.some(name => name.endsWith('.pack'))).toBe(true);
+  const old = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+  for (const name of files) utimesSync(join(packs, name), old, old);
+  git(checkout, 'gc');
+  expect(await hasLocalReviewCommit(checkout, b)).toBe(true);
+  expect(git(checkout, 'show', b + ':' + mapping)).toBe('{"count":"B"}');
+  expect(state()).toEqual(before);
+
+  const c = prepare('C');
+  expect(await hasLocalReviewCommit(checkout, c)).toBe(false);
+  await receive(b, c);
+  expect(git(checkout, 'rev-parse', c + '^').trim()).toBe(b);
+  for (const name of readdirSync(packs)) utimesSync(join(packs, name), old, old);
+  git(checkout, 'gc');
+  expect(git(checkout, 'show', c + ':' + mapping)).toBe('{"count":"B"}');
+  expect(git(checkout, 'show', c + ':' + retired)).toBe('{"count":"C"}');
+  expect(revalidate).toHaveBeenCalledTimes(2);
+  expect(state()).toEqual(before);
+}, 60_000);
 
 it('builds two independent parent commits on a nonempty base, excluding the dirty owner tree and index', async () => {
   const f = fixture();

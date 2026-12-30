@@ -422,7 +422,9 @@ export async function receiveCorrectionObjects({ checkout, selectedHead, review,
     commit + '\n^' + base + '\n', false, undefined, 40 * 1024 * 1024);
   await revalidate();
   if (target !== await correctionObjectTarget(checkout, selectedHead) || current?.() === false) throw Error(MOVED);
-  await gitBytes(checkout, ['index-pack', '--stdin', '--strict'], pack);
+  // No ref points to this packet. Keep each delta through Git maintenance:
+  // a later packet may still need unchanged objects from any earlier one.
+  await gitBytes(checkout, ['index-pack', '--stdin', '--strict', '--keep=branchloom-correction'], pack);
   if (!await hasLocalReviewCommit(checkout, commit)) throw Error(INVALID);
 }
 
