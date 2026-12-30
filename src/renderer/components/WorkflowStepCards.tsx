@@ -54,10 +54,16 @@ export function workflowStepProgress(snapshot: ProjectSnapshot, workflow: Workfl
   });
   // A parallel branch can be ready on its own while another branch is
   // waiting on several inputs. Lead with the review that can unblock work.
-  const next = rows.find(({ row, review }) => review && (
-    state === 'done' ? snapshot.finishedRuns?.[row.cardId]?.sessionId === row.sessionId :
-      state === 'paused' && workflow.startError?.message.startsWith('Karte „') && readyInputs.has(row.cardId)
-  ))?.row.cardId;
+  const next = rows.find(({ row, review, followUp }) => {
+    if (state !== 'done') return review && state === 'paused' && workflow.startError?.message.startsWith('Karte „') && readyInputs.has(row.cardId);
+    const waiting = snapshot.finishedRuns?.[row.cardId];
+    if (!waiting) return false;
+    if (review) return waiting.sessionId === row.sessionId;
+    // A later review belongs to the current copy, never to the original step run.
+    return canReview && followUp?.state === 'exited' && followUp.exitCode === 0 &&
+      waiting.sessionId === followUp.id && waiting.at === followUp.endedAt &&
+      Date.parse(waiting.at) >= Date.parse(followUp.startedAt);
+  })?.row.cardId;
   const rank = ({ row, input, followUp }: typeof rows[number]) =>
     row.cardId === next ? -1 : row.state === 'needs_review' || row.state === 'manual_wait' ? 0 :
     row.state === 'running' || followUp?.state === 'running' ? 1 :
@@ -71,7 +77,7 @@ export function workflowStepProgress(snapshot: ProjectSnapshot, workflow: Workfl
 /** Keep the same target after the asynchronous folder check. The article
  * retains focus so pressing Enter cannot start the next step. */
 export function revealWorkflowStep(article: Element) {
-  const review = article.querySelector('.wf-step-review.primary-button')?.closest('li');
+  const review = article.querySelector('.wf-step-review.primary-button, .wf-step-current.primary-button')?.closest('li');
   if (review) {
     review.scrollIntoView?.({ block: 'center' });
     return;
@@ -121,7 +127,8 @@ export function WorkflowStepCards({ progress, language, onOpenCard, onOpenSessio
         {review ? <button className={row.cardId === next ? 'primary-button small wf-step-review' : 'secondary-button small wf-step-review'} type="button"
           aria-label={t('stepReviewFiles') + ' · ' + title}
           onClick={() => onOpenWorktree?.(row.cardId, 'integration')}>{t('stepReviewFiles')}</button> :
-          followUp && followUp.state !== 'running' && onOpenWorktree ? <button className="secondary-button small wf-step-current" type="button"
+          followUp && followUp.state !== 'running' && onOpenWorktree ? <button type="button"
+            className={row.cardId === next ? 'primary-button small wf-step-current' : 'secondary-button small wf-step-current'}
             aria-label={t('stepViewCurrent') + ' · ' + title}
             onClick={() => onOpenWorktree(row.cardId, 'integration')}>{t('stepViewCurrent')}</button> :
           run && onOpenSession ? <button className="secondary-button small wf-step-run" type="button"

@@ -143,6 +143,39 @@ describe('paused multi-step workflow view', () => {
     expect(included.indexOf('id="workflow-workflow"')).toBeLessThan(included.indexOf('class="queue-summary"'));
   });
 
+  it('keeps the final review open for the exact pending follow-up in the same working copy', () => {
+    const final = { ...snapshot.cards[0]!, id: 'later', title: 'Desserts' };
+    const done: Workflow = { ...workflow, state: 'done', currentStep: 2, pauseReason: undefined, cardIds: [final.id],
+      stepCards: [{ cardId: 'card', sessionId: 'first', state: 'complete', adoptedAt: at },
+        { cardId: final.id, sessionId: 'original', state: 'complete' }] };
+    const original = { id: 'original', cardId: final.id, projectId: final.projectId, agentId: 'agent', state: 'exited' as const,
+      exitCode: 0, worktreePath: '/synthetic/desserts', startedAt: at, endedAt: at, output: '' };
+    const later = { ...original, id: 'repair', startedAt: '2026-11-24T04:02:00.000Z', endedAt: '2026-11-24T04:03:00.000Z' };
+    const page = (latest = later, sessionId = later.id, endedAt = later.endedAt, flow = done) =>
+      renderToStaticMarkup(createElement(WorkflowView, {
+        snapshot: { ...snapshot, cards: [...snapshot.cards, final], workflows: [flow], sessions: [latest, original],
+          finishedRuns: { later: { sessionId, at: endedAt } } },
+        mutate, onOpenWorktree: () => undefined, onShowProject: () => undefined }));
+    const waiting = page();
+    expect(waiting).toContain('Prüfung offen');
+    expect(waiting).toContain('1 ins Projekt übernommen');
+    expect(waiting).toContain('Aktuellen Stand ansehen · Desserts');
+    expect(waiting).toContain('class="primary-button small wf-step-current"');
+    expect(waiting).not.toContain('wf-step-review');
+    expect(waiting).not.toContain('Alle Schritte abgeschlossen.');
+    expect(waiting.indexOf('id="workflow-workflow"')).toBeLessThan(waiting.indexOf('class="queue-summary"'));
+    expect(page(later, original.id)).not.toContain('Prüfung offen');
+    expect(page(later, later.id, at)).not.toContain('Prüfung offen');
+    expect(page({ ...later, worktreePath: '/synthetic/other' })).not.toContain('Prüfung offen');
+    expect(page({ ...later, exitCode: 1 })).not.toContain('Prüfung offen');
+    const included = page(later, later.id, later.endedAt, { ...done, stepCards: [done.stepCards![0]!,
+      { ...done.stepCards![1]!, revisedCardAdoptedAt: later.endedAt }] });
+    expect(included).toContain('2 ins Projekt übernommen');
+    expect(included).not.toContain('Prüfung offen');
+    expect(included).not.toContain('wf-step-current');
+    expect(done.stepCards![1]!.sessionId).toBe('original');
+  });
+
   it('names the later work on the same card without offering it as the original review', () => {
     const step: Workflow = { ...workflow, cardIds: ['card', 'later'], pauseReason: 'user',
       stepCards: [{ cardId: 'card', sessionId: 'original', state: 'complete' }, { cardId: 'later', sessionId: null, state: 'pending' }] };

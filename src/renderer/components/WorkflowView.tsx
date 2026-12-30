@@ -335,10 +335,11 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
   const localSteps = snapshot.team || snapshot.queue.state !== 'off' ? [] : sorted.filter(flow =>
     flow.projectId === snapshot.project.id && !flow.plan && !flow.adoptedAt && !flow.queueHold && !flow.queueSkip && !flow.queueReturned &&
     (flow.stepCards?.length ?? flow.cardIds.length) > 1);
+  const canReviewStep = !!(onOpenStepCard || onOpenWorktree);
   const current = localSteps.find(flow => flow.id === openWorkflow?.id)
     ?? localSteps.find(flow => flow.state === 'paused' || flow.state === 'running')
-    ?? localSteps.find(flow => flow.state === 'done' && flow.stepCards?.some(row => !stepCardAdoption(row) &&
-      row.state === 'complete' && row.sessionId && snapshot.finishedRuns?.[row.cardId]?.sessionId === row.sessionId))
+    ?? localSteps.find(flow => flow.state === 'done' && flow.stepCards?.some(row => snapshot.finishedRuns?.[row.cardId]) &&
+      workflowStepProgress(snapshot, flow, canReviewStep)?.needsReview)
     ?? localSteps.find(flow => flow.state === 'draft')
     ?? localSteps.find(flow => flow.state === 'done' && flow.stepCards?.every(stepCardAdoption));
   const remaining = current ? sorted.filter(flow => flow.id !== current.id) : sorted;
@@ -349,7 +350,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       if (snapshot.cards.some(card => card.id === id && !card.archivedAt)) onOpenStepCard(id, workflow.id);
       else onOpenCard?.(id);
     } : onOpenCard;
-    const progress = workflowStepProgress(snapshot, workflow, !!(onOpenStepCard || onOpenWorktree));
+    const progress = workflowStepProgress(snapshot, workflow, canReviewStep);
     const help = !git.blocked(workflow) && !progress?.next && !hasManualIssue(snapshot, workflow)
       && !waitingForTasks(workflow, snapshot.workflows).length ? advice(workflow) : undefined;
     const showProfile = help?.check && onOpenProfile;
