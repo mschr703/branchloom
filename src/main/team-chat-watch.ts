@@ -22,6 +22,8 @@ const HOUR = 3_600_000;
 const PATIENCE = HOUR;
 /** The server was away or the project rested. */
 const AGAIN = 5 * 60_000;
+/** So long after this computer slept its own runs may not have reported again yet. */
+const WAKING = 2 * 60_000;
 
 /** Which cards need somebody, one reason each. Everything here is on the shared board or in the chat already, and nothing names a person. */
 export function teamFindings(board: CollaborativeTeamBoard, messages: readonly TeamProjectMessage[]): Found[] {
@@ -74,7 +76,7 @@ export interface TeamLook { text: string; cards: { id: string; title: string }[]
 
 /** Looks at the shared board every few hours and says in the chat what is new. It asks no model, starts nothing and changes nothing. */
 export class TeamChatWatch {
-  constructor(private readonly store: StudioStore, private readonly remote: Remote, private readonly now: () => number) {
+  constructor(private readonly store: StudioStore, private readonly remote: Remote, private readonly now: () => number, private readonly awake: () => number) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS team_chat_watch (
       scope TEXT PRIMARY KEY, every_hours INTEGER, next_at INTEGER NOT NULL DEFAULT 0, last_at INTEGER, told TEXT NOT NULL DEFAULT '[]', order_id TEXT, unseen_at TEXT
     )`);
@@ -111,6 +113,9 @@ export class TeamChatWatch {
       const [plain, { messages }] = await Promise.all([this.remote.board({ ...target, cards: 'all' }), this.remote.discussionPage({ ...target, topicCardId: null }, true)]);
       if (plain.projectPauseState !== 'active') { keep(this.now() + AGAIN, before.told, before.last_at); return; }
       const found = teamFindings(await withOlderRuns(plain, () => this.remote.memberRunEvents(target)), messages);
+      const own = (cardId: string) => plain.cards.find(card => card.id === cardId)?.memberRun?.actorId === target.expectedMemberId;
+      // A little later it shows which of them are really silent, and then everything is said together.
+      if (this.now() - this.awake() < WAKING && found.some(item => item.kind === 'silent' && own(item.cardId))) { keep(this.now() + WAKING, before.told, before.last_at); return; }
       const told = new Set(JSON.parse(before.told) as string[]), said = heard(messages);
       const news = found.filter(item => !told.has(item.key) && !((said.get(item.cardId.slice(0, 8)) ?? -Infinity) >= item.at)).sort((a, b) => TEAM_FINDINGS.indexOf(a.kind) - TEAM_FINDINGS.indexOf(b.kind));
       const now = this.now();

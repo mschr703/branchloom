@@ -154,6 +154,20 @@ it('names runs without a sign of life, open questions and approvals, but not wha
   expect(f.posts()).toEqual([{ text: 'Ich habe nachgeschaut: 1 meldet sich nicht mehr, 2 warten auf euch.', cards: ['Hängt', 'Freigabe', 'Absprache'] }]);
 });
 
+it('lets its own agents report first after this computer slept, and then names those that stay silent', async () => {
+  const f = fixture(), run = (actorId: string) => ({ runId: randomUUID(), actorId, actorName: 'Mara', state: 'running', updatedAt: f.iso(), stopRequestedAt: null });
+  await f.on(); await f.every(1); await f.look();
+  const goesOn = f.card('Läuft weiter', { memberRun: run(f.scope.memberId) });
+  f.card('Hängt hier', { memberRun: run(f.scope.memberId) });
+  f.card('Hängt beim Kollegen', { memberRun: run(f.colleague) });
+  f.wait(2 * HOUR); await f.look();
+  // While it slept, nothing from here could report.
+  expect(f.posts()).toEqual([]);
+  f.wait(2 * 60_000); goesOn.memberRun = { ...goesOn.memberRun, updatedAt: f.iso() };
+  await f.look();
+  expect(f.posts()).toEqual([{ text: 'Ich habe nachgeschaut: 2 melden sich nicht mehr.', cards: ['Hängt hier', 'Hängt beim Kollegen'] }]);
+});
+
 it('names cards whose prerequisites are finished, unless something starts them anyway', async () => {
   const f = fixture(), gate = (canStart: boolean) => ({ cardId: 'x', canStart, dependencies: [{ prerequisiteCardId: randomUUID(), source: 'plan', status: canStart ? 'member' : 'blocked', detail: '', runId: null }] });
   await f.on();

@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { eventNoticeText } from '../shared/event-notice-text';
-import { EVENT_KINDS, NOTICE_SOUNDS, type EventChoice, type EventKind, type EventNoticeChange, type EventNoticePreferences,
+import { EVENT_KINDS, NOTICE_SOUNDS, SILENT_MINUTES, type EventChoice, type EventKind, type EventNoticeChange, type EventNoticePreferences,
   type EventNoticeSignal, type EventNoticeStatus, type EventNoticeTarget } from '../shared/event-notices';
 import { inTeamReminderQuietHours } from '../shared/team-reminder-rules';
+import { awakeTime } from './awake-time';
 import { noticeSources, type NoticeSource } from './event-notice-source';
 import type { FinishedProposal } from './project-planning-service';
 import type { StudioStore } from './store';
@@ -47,6 +48,7 @@ export class EventNotices {
   private announced: Array<{ kind: EventKind; key: string }> = [];
   private readonly causes = new Map<string, { rank: number; at: number }>();
   private failed = false;
+  private awake = () => -Infinity;
   private timer: NodeJS.Timeout | null = null;
   private soon: NodeJS.Timeout | null = null;
 
@@ -109,6 +111,7 @@ export class EventNotices {
 
   private schedule(): void {
     if (!this.kinds().length) return this.dispose();
+    if (!this.timer) this.awake = awakeTime(() => this.now().getTime());
     this.timer ??= setInterval(() => this.look(), LOOK_MS);
     this.timer.unref();
   }
@@ -136,11 +139,13 @@ export class EventNotices {
   }
 
   private announce(): void {
-    const time = this.now().getTime();
+    const time = this.now().getTime(), slept = time - this.awake() < SILENT_MINUTES * 60_000;
     for (const [card, cause] of this.causes) if (time - cause.at > SAME_CAUSE_MS) this.causes.delete(card);
     const fresh = new Map<EventKind, NoticeSource[]>();
     for (const kind of this.kinds()) {
-      const rank = EVENT_KINDS.indexOf(kind), known = this.seen.get(kind)!, items = this.read(kind);
+      const rank = EVENT_KINDS.indexOf(kind), known = this.seen.get(kind)!;
+      // While the computer slept no agent could print anything. What was known before stays known.
+      const items = this.read(kind).filter((item) => !slept || !item.key.startsWith('silent:') || known.has(item.key));
       this.seen.set(kind, new Set(items.map((item) => item.key)));
       const found = items.filter((item) => !known.has(item.key) && !(item.same && this.seen.get(item.same.kind)?.has(item.same.key)) && !(item.agentId && this.preferences.mutedAgentIds.includes(item.agentId)) &&
         !item.cards.some((card) => (this.causes.get(card)?.rank ?? rank) < rank));

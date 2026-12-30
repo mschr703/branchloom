@@ -785,11 +785,13 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
             accessStop.abort();
           }
         }, (error: unknown) => {
-          if (automatic || repository) {
+          // An outage says nothing about the access to a repository. The next report asks for it again.
+          const offline = error instanceof Error && error.message.includes('Coordinator is unavailable');
+          if (automatic || repository && !offline) {
             reportRejected = true;
             accessStop.abort();
             emit('state', 'Stopp angefordert. Die Freigabe wurde nicht mehr bestätigt.');
-          } else if (error instanceof Error && error.message.includes('Coordinator is unavailable')) {
+          } else if (offline) {
             if (!coordinatorOffline) emit('state', 'Coordinator is unavailable; the local process continues.');
             coordinatorOffline = true;
           } else if (error instanceof TeamRemoteAccessDeniedError) {

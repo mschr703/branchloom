@@ -1090,7 +1090,10 @@ it('runs a local CLI in its own verified worktree and sends only bounded relativ
   expect(output.join('')).toContain('local only');
 });
 
-it('retries a running heartbeat during a long local CLI after connection recovery without starting twice', async () => {
+const sourceRepository = (commit: string) => ({ id: '47', revision: 3, fullName: 'example/source', commit,
+  visibility: 'private' as const, rules: '', privatePaths: [], defaultBranch: 'main', ownerType: 'User' as const });
+
+it.each(['project folder', 'project repository'])('retries a running heartbeat during a long local CLI after connection recovery without starting twice, in a %s', async place => {
   const f = fixture();
   const releaseFile = join(f.root, 'release-agent');
   writeFileSync(join(f.root, 'synthetic-agent.cjs'), `const fs = require('node:fs');
@@ -1112,6 +1115,7 @@ it('retries a running heartbeat during a long local CLI after connection recover
   } };
   const events: string[] = [];
   const pending = runTeamMemberWorker({ ...f.input, remote,
+    ...(place === 'project repository' && { repository: sourceRepository(f.run.baseCommit) }),
     onEvent: (event) => { if (event.type === 'state') events.push(event.data); } });
   try {
     const deadline = Date.now() + 22_000;
@@ -1131,6 +1135,25 @@ it('retries a running heartbeat during a long local CLI after connection recover
     await pending.catch(() => undefined);
   }
 }, 30_000);
+
+it('stops a run in a project repository as soon as the team refuses its report, also right after an outage', async () => {
+  const f = fixture();
+  writeFileSync(join(f.root, 'synthetic-agent.cjs'),
+    `setTimeout(() => require('node:fs').writeFileSync('finished.txt', 'should not finish'), 25_000);`);
+  const answers = ['Coordinator is unavailable.', 'Coordinator request failed (HTTP 409).'];
+  const remote = { ...f.remote, async reportMemberRun(input: Parameters<TeamMemberRunRemote['reportMemberRun']>[0]) {
+    if (input.state !== 'running') return f.remote.reportMemberRun(input);
+    f.calls.push('running');
+    throw new Error(answers.shift());
+  } };
+  const events: string[] = [];
+  const result = await runTeamMemberWorker({ ...f.input, remote, repository: sourceRepository(f.run.baseCommit),
+    onEvent: (event) => { if (event.type === 'state') events.push(event.data); } });
+  expect(result).toMatchObject({ state: 'failed', reportConfirmed: true });
+  expect(f.calls).toEqual(['reserve', 'claim', 'running', 'running', 'failed']);
+  expect(events).toContain('Stopp angefordert. Die Freigabe wurde nicht mehr bestätigt.');
+  expect(existsSync(join(result.worktreePath, 'finished.txt'))).toBe(false);
+}, 45_000);
 
 // A failed assertion must not run a second taskkill on a PID the OS may already have reused.
 function syntheticTree(root: string, childPidFile: string) {
