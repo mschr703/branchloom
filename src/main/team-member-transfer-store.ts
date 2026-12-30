@@ -63,7 +63,8 @@ function validPath(path: unknown): path is string {
   return typeof path === 'string' && path.length > 0 && path.length <= MAX_PATH_LENGTH &&
     !path.startsWith('/') && !path.startsWith('\\') && !/^[a-z]:/i.test(path) &&
     !/[\\\x00-\x1f\x7f\ufffd]/.test(path) &&
-    !/(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})/.test(path) &&
+    // Only where a word begins, as in the scan before sending.
+    !/(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})/.test(path) &&
     path.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..') &&
     !path.split('/').some((part) => /^(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.git-credentials|id_(?:rsa|ed25519|ecdsa)(?:\.pub)?|.*\.(?:pem|key|p12|pfx|jks|keystore)|credentials(?:\..*)?|secrets?(?:\..*)?)$/i.test(part));
 }

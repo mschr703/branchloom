@@ -112,6 +112,13 @@ it('fails closed for invalid identifiers, unsafe metadata, oversized data and mi
   expect(existsSync(join(f.quarantineRoot, 'member-result-transfers', `${f.manifest.transferId}.bundle`))).toBe(false);
 });
 
+it('receives file names with ordinary words that only resemble the start of a key', () => {
+  const f = fixture(), changedPaths = ['src/task-dependency-graph-view.tsx', 'docs/risk-assessment-for-2027-draft.md'];
+  expect(f.store.receive({ ...f.manifest, changedPaths }, f.bundle).manifest.changedPaths).toEqual(changedPaths);
+  for (const key of [`sk-${'X'.repeat(25)}`, `old_ghp_${'X'.repeat(25)}`])
+    expect(() => f.store.receive({ ...f.manifest, transferId: randomUUID(), changedPaths: [`src/${key}.txt`] }, f.bundle)).toThrow('Invalid');
+});
+
 it('bounds aggregate quarantine bytes without rejecting an exact replay', () => {
   const size = Buffer.byteLength('Synthetic Git bundle fixture.\n');
   const f = fixture({ maxStoredBytes: size * 2 });

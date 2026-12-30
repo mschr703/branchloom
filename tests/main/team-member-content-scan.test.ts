@@ -95,6 +95,17 @@ it('blocks sensitive paths, LFS pointers, binary and oversized blobs by exact pa
   expect(blockers).toContainEqual({ path: 'asset.txt', category: 'lfs-pointer' });
 });
 
+it('reads ordinary words in a file name as words and still stops at a key', () => {
+  const f = fixture();
+  for (const name of ['task-dependency-graph-view.tsx', 'risk-assessment-for-2027-draft.md', 'laughs_FromTheSecondRowOfSeats.txt'])
+    writeFileSync(join(f.root, name), 'Synthetic.\n');
+  f.commit('ordinary names');
+  expect(f.scan()).toMatchObject({ allowed: true, blockers: [] });
+  writeFileSync(join(f.root, `sk-${'X'.repeat(25)}.txt`), 'Synthetic.\n');
+  f.commit('key in a name');
+  expect(f.scan().blockers).toEqual([{ path: '[unsafe path]', category: 'unsafe-path' }]);
+});
+
 it('blocks committed symlinks and gitlinks even if a later commit removes them', () => {
   const f = fixture();
   // Use the index directly so the fixture works on Windows without symlink privileges.
