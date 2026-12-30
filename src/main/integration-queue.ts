@@ -1,8 +1,7 @@
 import { finishAdoptedCard, mayNotMove } from './adopted-card';
 import { pendingReview } from './pending-reviews';
-import { basisFingerprint } from './worktree-basis-receipts';
+import { cardFingerprint, fingerprint } from './integration-fingerprint';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import type { LastRunDoubt } from '../shared/integration-evidence';
 import type { ExpectedMemberIntegration, IntegrationItem, IntegrationPolicy, IntegrationState } from '../shared/integration-queue';
 import { queueWorkflowIds } from '../shared/queue-cards';
@@ -17,12 +16,14 @@ import type { StudioStore } from './store';
 import { rejoinCard } from './taken-back';
 import { requireRoleChecks } from './custom-roles';
 import { requireCurrentContext } from './project-reading-list';
-import { managerDecisionBasis, managerRevisionBlocker, requireCurrentManagerRevision, requireMemberDecisions } from './manager-run-decisions';
+import { managerRevisionBlocker, requireCurrentManagerRevision, requireMemberDecisions } from './manager-run-decisions';
 import { queueAutoQaReceiptMatches } from './queue-auto-qa-proof';
 import { queueDeadlineMatchesActiveStart } from './queue-activations';
 import { queueAgentReviewMatches } from './queue-agent-review';
-import { coordinationForCard, teamCoordinationBlocker } from './team-coordination';
+import { teamCoordinationBlocker } from './team-coordination';
 import { untestedResult } from './untested-result';
+
+export { cardFingerprint };
 
 export interface Row {
   id: number; project_id: string; card_id: string; repository_key: string; target_branch: string;
@@ -41,14 +42,6 @@ const item = (row: Row): IntegrationItem => ({ id: row.id, projectId: row.projec
   updatedAt: row.updated_at, integratedHead: row.integrated_head, approvalMode: row.approval_mode,
   reviewMode: row.review_mode });
 const stamp = () => new Date().toISOString();
-const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-export function cardFingerprint(store: StudioStore, cardId: string): string {
-  const revision = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(cardId) as { content_revision: number };
-  // A later run must not revive review and test evidence from an older agreement.
-  const group = coordinationForCard(store, cardId);
-  return fingerprint([revision.content_revision, store.card(cardId), ...(group ? [group.id, group.revision] : []),
-    ...basisFingerprint(store, cardId), ...managerDecisionBasis(store, cardId)]);
-}
 
 function latestIntegrationRun(store: StudioStore, cardId: string) {
   return store.db.prepare('SELECT id FROM sessions WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1')

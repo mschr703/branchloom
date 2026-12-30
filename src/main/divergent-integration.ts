@@ -1,8 +1,7 @@
 import { gitPathOptions } from './git-long-paths';
 import { latestRunEnd } from './latest-run';
-import { basisFingerprint } from './worktree-basis-receipts';
+import { cardFingerprint, fingerprint } from './integration-fingerprint';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, statSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -26,7 +25,6 @@ interface AttemptRow {
   target_head: string; target_branch: string; repository_key: string; card_fingerprint: string;
 }
 
-const sha = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const commitHash = /^[a-f0-9]{40,64}$/u;
 
 function git(cwd: string, args: string[], acceptConflict = false, raw = false, env: NodeJS.ProcessEnv = {}): { output: string; status: number } {
@@ -163,8 +161,7 @@ const queuedCard = (store: StudioStore, cardId: string) =>
 function divergedCard(store: StudioStore, queued: QueuedCard, cardId: string): CardLook {
   const card = store.card(cardId);
   assertProjectCanStart(store, card.projectId);
-  const revision = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(cardId) as { content_revision: number };
-  if (sha([revision.content_revision, card, ...basisFingerprint(store, card.id)]) !== queued.card_fingerprint)
+  if (cardFingerprint(store, cardId) !== queued.card_fingerprint)
     throw new Error('Card changed since preparation. Prepare again.');
   assertTargetFree(store, queued);
   const look = lookAtCard(store, cardId), review = look?.review;
@@ -431,7 +428,7 @@ export async function sweepAttempts(store: StudioStore): Promise<void> {
 }
 
 export function divergentPreviewToken(cardId: string, sourceHead: string, targetBranch: string, targetHead: string, stamp: string): string {
-  return sha([cardId, 'divergent-result', sourceHead, targetBranch, targetHead, stamp]);
+  return fingerprint([cardId, 'divergent-result', sourceHead, targetBranch, targetHead, stamp]);
 }
 
 /** Last write remains ff-only, with Git's own target-head guard and no forced update. */
