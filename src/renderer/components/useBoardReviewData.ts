@@ -4,7 +4,7 @@ import type { RoleScope } from '../../shared/custom-roles';
 import type { DesignReviewMark, ReviewKind } from '../../shared/design-review';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { LanguagePreference } from '../language';
-import { reviewCopy } from './board-review-language';
+import { noOpinion, reviewCopy } from './board-review-language';
 import { agentKindName } from './AgentIdentity';
 
 export type ReviewCard = {
@@ -50,7 +50,7 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
   /** The same as `lastResult` for the cards of this device. */
   results?: ProjectSnapshot['teamResults']) {
   const [snapshot, setSnapshot] = useState<{ scope: RoleScope; state: BoardReviewState }>();
-  const [error, setError] = useState(false);
+  const [failed, setFailed] = useState<{ action: Action['action']; reason: unknown }>();
   const [pending, setPending] = useState<Action>();
   const [filter, setFilter] = useState<BoardReview['status'] | 'blank' | ''>('');
   const generation = useRef(0);
@@ -70,12 +70,12 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
     try {
       const result = await window.studio.boardReviews({ ...identity, ...action });
       if (token !== generation.current) return;
-      setError(false);
+      setFailed(undefined);
       setSnapshot({ scope: identity, state: result });
       return result;
-    } catch {
+    } catch (reason) {
       if (token === generation.current) {
-        setError(true);
+        setFailed({ action: action.action, reason });
         if (action.action === 'list') setSnapshot(undefined);
       }
     } finally {
@@ -87,7 +87,7 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
   }, [identity]);
 
   useEffect(() => {
-    setSnapshot(undefined); setError(false); setFilter(''); setPending(undefined);
+    setSnapshot(undefined); setFailed(undefined); setFilter(''); setPending(undefined);
     return () => {
       generation.current++;
       if (identity && lock.current?.action === 'consult') {
@@ -111,11 +111,11 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
     if (!document.hidden && !document.querySelector('.review-record[data-dirty], .review-send')) void request({ action: 'list' });
   }, [request]);
   useEffect(() => {
-    if (!identity || error) return;
+    if (!identity || failed) return;
     const timer = setInterval(refresh, 12_000);
     document.addEventListener('visibilitychange', refresh);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [identity, error, refresh]);
+  }, [identity, failed, refresh]);
 
   const localProjectId = identity && !team ? identity.projectId : null;
   const { marks, reloadMarks } = useDesignMarks(localProjectId, marker + (data?.revision ?? ''));
@@ -146,6 +146,7 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
     return [names.get(check.role), agent && reviewProfile(agent, language)].filter(Boolean).join(' ')
       .toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   });
+  const error = failed && (failed.action === 'consult' ? noOpinion(language, failed.reason) : t('error'));
   return { data, paused, error, localProjectId, teamScope, ownWork, chooses, markOf, reloadMarks, pending, request, refresh, ready: Boolean(identity), language, t, byCard, roles, agents, names,
     filter: data ? filter : '' as const, setFilter,
     active: { field: t('checks'), name: data && filter ? t(filter) : '', clear: () => setFilter('') }, matches, matchesQuery };

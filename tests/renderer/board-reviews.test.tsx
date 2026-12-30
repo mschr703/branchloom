@@ -342,6 +342,27 @@ it('keeps markers visible to team viewers but disables edits even if a previous 
   expect(api).toHaveBeenCalledTimes(1);
 });
 
+// Loading the board again helps only when the board has changed. A reviewer who gave no answer has reasons of its own.
+it.each([
+  ['DEVICE_MANAGER_TIMEOUT', 'Der Prüfer hat zu lange gebraucht. Frag noch einmal oder wähle eine niedrigere Denkstufe.'],
+  ['DEVICE_MANAGER_FAILED', 'Keine brauchbare Antwort vom Prüfer. Frag noch einmal oder prüfe die Anmeldung und das Modell seines Profils.'],
+  ['Codex-Reserve unterschritten. Prüfe Einstellungen → Agentenläufe.', 'Codex-Reserve unterschritten. Prüfe Einstellungen → Agentenläufe.'],
+  ['Coordinator is unavailable.', 'Der Teamserver ist gerade nicht erreichbar.'],
+  ['DEVICE_MANAGER_CANCELLED', 'Prüfungen konnten nicht aktualisiert werden. Lade den Stand neu.'],
+  ['Review context changed. Reload the card.', 'Prüfungen konnten nicht aktualisiert werden. Lade den Stand neu.'],
+])('says why a reviewer gave no opinion (%s)', async (reason, shown) => {
+  await mount();
+  await click('.review-mark');
+  await click('.review-record .secondary-button');
+  api.mockRejectedValueOnce(new Error(`Error invoking remote method 'board-reviews': Error: ${reason}`));
+  await click('.review-send .primary-button');
+  expect(element('.review-error').textContent).toContain(shown);
+  // The question is still there, so asking again takes one click.
+  await click('.review-send .primary-button');
+  expect(api).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'consult', id: 'card-2-qa' }));
+  expect(document.querySelector('.review-error')).toBeNull();
+});
+
 it('keeps a failed assignment out of the board and allows explicit reload', async () => {
   await mount();
   api.mockRejectedValueOnce(new Error('stale'));
