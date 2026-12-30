@@ -10,10 +10,12 @@ import { teamTerminalMessages } from '../../src/shared/team-terminal';
 import { TeamMemberDevice, memberWorktreeDestination } from '../../src/main/team-member-device';
 import { TeamMemberBundleOutboxStore } from '../../src/main/team-member-bundle-outbox';
 import { TeamMemberResultSharing } from '../../src/main/team-member-result-sharing';
+import { previewConnectedTeamResult } from '../../src/main/team-member-result-preview';
+import { RESULT_CHANGED } from '../../src/main/team-member-result-saving';
 import { jointMessage } from '../../src/shared/team-joint-messages';
 import { CORRECTION_UNKNOWN } from '../../src/shared/team-result-adoption';
 import { reviewBaseMessages } from '../../src/shared/team-review-base';
-import { TeamResultAdoption, RESULT_MOVED, RESULT_NO_TEST } from '../../src/main/team-result-adoption';
+import { TeamResultAdoption, RESULT_MOVED, RESULT_NO_TEST, RESULT_UNTESTED } from '../../src/main/team-result-adoption';
 import { TeamAgentSetupService } from '../../src/main/team-agent-setup-service';
 import { makeReviewCheckout, reviewCheckoutPath } from '../../src/main/team-joint-checkout';
 import { claimTeamMemberRun, reportTeamMemberRun, reserveTeamMemberRun,
@@ -31,7 +33,7 @@ const syntheticStorage = {
 
 /** Two independent Git object stores, a real HTTP coordinator and persistent device selections.
  * Only the worker and the operating system's key store are simulated. */
-async function sendFromMember() {
+async function sendFromMember(amended = false) {
   const root = mkdtempSync(join(tmpdir(), 'bl-fix-')), dbs: Database.Database[] = [];
   onTestFinished(() => {
     for (const db of dbs) if (db.open) db.close();
@@ -42,6 +44,19 @@ async function sendFromMember() {
   git(seed, 'init', '-q', '--initial-branch=main', '--template=');
   writeFileSync(join(seed, 'map.txt'), 'seven');
   git(seed, 'add', '--', 'map.txt');
+  if (amended) {
+    // No dependencies or lockfile. Only the original check in the base may run.
+    writeFileSync(join(seed, 'draft.txt'), 'original');
+    writeFileSync(join(seed, 'package.json'), JSON.stringify({ private: true, scripts: { test: 'node check.cjs' } }));
+    writeFileSync(join(seed, 'check.cjs'), [
+      "const assert = require('node:assert/strict');",
+      "const read = path => require('node:fs').readFileSync(path, 'utf8');",
+      "assert.equal(read('map.txt'), 'nine');",
+      "assert.equal(read('draft.txt'), 'original');",
+      "console.log('Verified stop nine and unchanged draft');",
+    ].join('\n'));
+    git(seed, 'add', '--', 'draft.txt', 'package.json', 'check.cjs');
+  }
   git(seed, 'commit', '-qm', 'Shared route');
   const baseCommit = git(seed, 'rev-parse', 'HEAD');
   const f = await hostedProject(baseCommit, undefined, 'corrections');
@@ -93,16 +108,55 @@ async function sendFromMember() {
   mkdirSync(join(work, '..'), { recursive: true });
   git(author.checkout(), 'worktree', 'add', '-q', '-b', 'branchloom/member-' + runId, work, baseCommit);
   writeFileSync(join(work, 'map.txt'), 'nine');
+  if (amended) writeFileSync(join(work, 'draft.txt'), 'temporary');
   git(work, 'commit', '-qam', 'Correct stop number');
-  const headCommit = git(work, 'rev-parse', 'HEAD');
-  reportTeamMemberRun(f.store, { ...scope, runId, state: 'succeeded', exitCode: 0, changedPaths: ['map.txt'] });
+  const reported = amended ? ['draft.txt', 'map.txt'] : ['map.txt'];
+  if (amended) expect(git(work, 'diff', '--name-only', baseCommit, 'HEAD').split(/\r?\n/)).toEqual(reported);
+  reportTeamMemberRun(f.store, { ...scope, runId, state: 'succeeded', exitCode: 0, changedPaths: reported });
 
   const share = new TeamMemberResultSharing({ device: author.device, worktreeBase: author.worktreeBase, appDataDirectory: authorHome,
     remote: author.remote, connections: { get: async () => ({ workspaceId, memberId: f.developer.id }) } as never,
     outbox: new TeamMemberBundleOutboxStore(authorHome, syntheticStorage) });
   const task = { workspaceId, projectId, cardId, runId };
-  const { transferId } = await share.prepare({ ...task, confirmedHeadCommit: headCommit });
-  await share.send({ ...task, transferId });
+  let confirmedFileSet: string | undefined, reviewedHead: string | undefined;
+  if (amended) {
+    // Both choices remove one file. Approval of the other choice must not cover this one.
+    const preview = () => previewConnectedTeamResult(author.remote, scope.deviceId, author.worktreeBase,
+      { ...task, expectedMemberId: f.developer.id });
+    writeFileSync(join(work, 'map.txt'), 'seven');
+    git(work, 'commit', '-qa', '--amend', '--no-edit');
+    const prior = (await preview()).fileReview;
+    if (prior?.state !== 'changed') throw Error('Missing first file review');
+    expect(prior.removed).toEqual(['map.txt']);
+
+    writeFileSync(join(work, 'map.txt'), 'nine');
+    writeFileSync(join(work, 'draft.txt'), 'original');
+    git(work, 'commit', '-qa', '--amend', '--no-edit');
+    const latest = await preview();
+    expect(latest).toMatchObject({ eligibleForContentReview: true, changedPaths: ['map.txt'],
+      fileReview: { state: 'changed', before: 2, added: [], removed: ['draft.txt'] } });
+    if (latest.fileReview?.state !== 'changed') throw Error('Missing updated file review');
+    confirmedFileSet = latest.fileReview.token;
+    reviewedHead = latest.headCommit;
+    expect(confirmedFileSet).not.toBe(prior.token);
+    const prepare = { ...task, confirmedHeadCommit: latest.headCommit };
+    await expect(share.prepare(prepare)).rejects.toThrow(RESULT_CHANGED);
+    await expect(share.prepare({ ...prepare, confirmedFileSet: prior.token })).rejects.toThrow(RESULT_CHANGED);
+    expect(await share.pending(task)).toBeNull();
+  }
+  const headCommit = reviewedHead ?? git(work, 'rev-parse', 'HEAD');
+  const reviewed = confirmedFileSet ? { ...task, confirmedFileSet } : task;
+  const { transferId } = await share.prepare({ ...reviewed, confirmedHeadCommit: headCommit });
+  if (amended) {
+    await expect(share.send({ ...task, transferId })).rejects.toThrow(RESULT_CHANGED);
+    expect(await share.pending(task)).toMatchObject({ transferId, changedPaths: ['map.txt'] });
+    expect(f.store.db.prepare('SELECT count(*) FROM team_member_result_transfers').pluck().get()).toBe(0);
+  }
+  const receipt = await share.send({ ...reviewed, transferId });
+  if (amended) {
+    expect(receipt.manifest).toMatchObject({ transferId, headCommit, changedPaths: ['map.txt'] });
+    expect((await author.remote.memberRunForCard(task))?.changedPaths).toEqual(reported);
+  }
   owner.db.close(); author.db.close();
   await f.restart();
   owner = profile(ownerHome, f.owner);
@@ -115,13 +169,14 @@ async function sendFromMember() {
   expect(look).toMatchObject({ correction, branch: null, adopted: false, blocker: null, openFiles: true });
   expect(look.files.map(file => file.path)).toEqual(['map.txt']);
   const apply = { ...input, token: look.token, correction, confirm: true as const, untested: true };
-  return { owner, author, ownerHome, f, input, cardId, projectId, workspaceId, profile, baseCommit, headCommit, old, state, unchanged, apply };
+  return { owner, author, ownerHome, f, input, cardId, projectId, workspaceId, profile, baseCommit, headCommit, old, state, unchanged, apply, look };
 }
 
 // Each case gets fresh independent repositories and a fresh coordinator. Setting up
 // the two real worktrees on Windows can take longer than the actual transfer.
 let current: Awaited<ReturnType<typeof sendFromMember>>;
-beforeEach(async () => { current = await sendFromMember(); }, 300_000);
+const amendedReport = it.extend<{ amended: boolean }>({ amended: true });
+beforeEach<{ amended?: boolean }>(async ({ amended }) => { current = await sendFromMember(amended); }, 300_000);
 
 it('refuses a downgrade, an unconfirmed review, or a staged edit during the final request before publishing', async () => {
   const { owner, ownerHome, f, apply, old } = current;
@@ -290,4 +345,26 @@ it('recovers the approved correction from a chosen previous copy without binding
   expect(owner.checkout()).not.toBe(picked);
   expect(old.map(state)).toEqual(unchanged);
   expect(f.store.db.prepare('SELECT count(*) FROM team_member_corrections').pluck().get()).toBe(1);
+}, 300_000);
+
+amendedReport('requires the exact revised file list on both sides and tests the approved content in a separate copy', async () => {
+  const { owner, author, f, input, apply, look, baseCommit, headCommit, old, state, unchanged } = current;
+  const { correction, token } = look;
+  expect(correction?.amendment).toEqual({ added: 0, removed: 1, token: expect.stringMatching(/^[a-f0-9]{64}$/) });
+  expect(look.test).toMatchObject({ script: 'test', changed: null, state: 'open' });
+  const approve = { ...input, token, correction, confirm: true as const };
+  await expect(owner.adoption.adopt({ ...approve, untested: true })).rejects.toThrow(RESULT_UNTESTED);
+  const tested = await owner.adoption.test({ ...input, token });
+  expect(tested).toMatchObject({ state: 'passed', output: expect.stringContaining('Verified stop nine and unchanged draft') });
+
+  // Even the exact tested commit and revision cannot replace confirmation of the amendment.
+  await expect(owner.adoption.adopt({ ...approve, correction: apply.correction })).rejects.toThrow(RESULT_MOVED);
+  expect(await owner.remote.teamAgentBase(f.scope())).toMatchObject({ revision: 1, commit: baseCommit });
+  expect(f.store.db.prepare('SELECT count(*) FROM team_member_corrections').pluck().get()).toBe(0);
+  await expect(owner.adoption.adopt(approve)).resolves.toMatchObject({ commit: headCommit, revision: 2, told: true });
+  expect((await owner.adoption.look(input)).adopted).toBe(true);
+  expect(await author.remote.teamAgentBase(f.scope(f.developer))).toMatchObject({ revision: 2, commit: headCommit, corrected: true });
+  expect(f.store.db.prepare('SELECT count(*) FROM team_member_corrections').pluck().get()).toBe(1);
+  expect([owner.checkout(), author.checkout()]).toEqual(old);
+  expect(old.map(state)).toEqual(unchanged);
 }, 300_000);
