@@ -2,7 +2,7 @@ import { queueWorkflowIds } from '../shared/queue-cards';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { cardQaFree, runCardQa } from './card-qa';
-import { devEnvironmentProfile, type DevEnvironmentRunner } from './dev-environment';
+import { devEnvironmentProfile, PREVIEW_START_MS, type DevEnvironmentRunner } from './dev-environment';
 import { integrationEvidence } from './integration-evidence';
 import { queueAutoQaReceiptMatches } from './queue-auto-qa-proof';
 import type { StudioStore } from './store';
@@ -89,7 +89,7 @@ export async function runAutomaticQueueQa(store: StudioStore, runner: DevEnviron
   const run = await runner.start(cardId, stillAuthorized);
   let reportId: string | null = null;
   try {
-    const deadline = Date.now() + 25_000;
+    const deadline = Date.now() + PREVIEW_START_MS + 5_000;
     let ready = runner.card(cardId);
     while (ready?.id === run.id && ready.state === 'starting' && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 250));

@@ -34,7 +34,7 @@ const take = (found: FinishedWork, approved: string | null, signal = new AbortCo
 const sizes = () => capture.mock.calls.map(([input]) => input.viewport);
 
 beforeEach(() => { card = finishedCard(); run = null; events = []; becomes = 'ready'; busy = 0; meanwhile = null; capture = vi.fn(async () => { events.push('page'); return { screenshotAvailable: true }; }); });
-afterEach(() => card.remove());
+afterEach(() => { vi.restoreAllMocks(); card.remove(); });
 
 describe('the page of a finished card', () => {
   it('is called in three window sizes with a preview that only runs for this', async () => {
@@ -87,6 +87,17 @@ describe('the page of a finished card', () => {
     expect(await take(found, approved)).toBe('preview');
     expect(events).toEqual(['start', 'stop run-1']);
     expect(capture).not.toHaveBeenCalled();
+  });
+
+  it('waits as long as the preview itself may take to start', async () => {
+    const approved = save(), found = await work(), now = Date.now;
+    let ahead = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => now() + ahead);
+    becomes = 'starting';
+    meanwhile = () => { setTimeout(() => { ahead = 50_000; }, 30); setTimeout(() => { run = preview('ready'); }, 200); };
+    const patient = new PagePictures(card.store, runner, { capture: (_store, input) => capture(input), every: 5 });
+    expect(await patient.take(found, approved, new AbortController().signal)).toBeNull();
+    expect(sizes()).toHaveLength(3);
   });
 
   it('keeps the pictures it got when one size fails', async () => {

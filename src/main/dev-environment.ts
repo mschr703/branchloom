@@ -11,7 +11,10 @@ interface RunRow { id: string; project_id: string; card_id: string; worktree_pat
 const stamp = (): string => new Date().toISOString();
 const active = (state: DevEnvironmentState): boolean => state === 'starting' || state === 'ready';
 const MAX_LOG = 32_000;
-const START_TIMEOUT_MS = 20_000;
+/** A card has a fresh folder without any cache of earlier builds. The first page of a larger project can take most of a minute there. */
+export const PREVIEW_START_MS = 60_000;
+/** As long as the same page may take when its picture is taken. */
+const PAGE_ANSWER_MS = 15_000;
 
 export function installDevEnvironments(store: StudioStore): void {
   store.db.exec(`CREATE TABLE IF NOT EXISTS dev_environment_profiles (
@@ -165,9 +168,9 @@ function rowToRun(row: RunRow, managed: boolean): CardDevEnvironment {
     output: row.output, managed };
 }
 
-async function pageHasMarker(port: number, path: string, marker: string): Promise<boolean> {
+async function pageHasMarker(port: number, path: string, marker: string, within: number): Promise<boolean> {
   try {
-    const response = await fetch(`http://127.0.0.1:${port}${path}`, { redirect: 'manual', signal: AbortSignal.timeout(1200) });
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { redirect: 'manual', signal: AbortSignal.timeout(within) });
     if (!response.ok || response.headers.get('content-length') && Number(response.headers.get('content-length')) > 65_536) { await response.body?.cancel(); return false; }
     const reader = response.body?.getReader();
     if (!reader) return false;
@@ -248,10 +251,10 @@ export class DevEnvironmentRunner {
   }
 
   private async waitReady(id: string, child: ChildProcessWithoutNullStreams, profile: DevEnvironmentProfile, port: number): Promise<void> {
-    const deadline = Date.now() + START_TIMEOUT_MS;
+    const deadline = Date.now() + PREVIEW_START_MS;
     let listenerUnverified = false;
     while (!this.disposed && this.children.get(id) === child && Date.now() < deadline) {
-      if (await pageHasMarker(port, profile.healthPath, profile.healthMarker)) {
+      if (await pageHasMarker(port, profile.healthPath, profile.healthMarker, Math.min(PAGE_ANSWER_MS, deadline - Date.now()))) {
         if (this.children.get(id) !== child || this.row(id).state !== 'starting') return;
         const ownership = await previewListenerOwnershipAsync(port, child.pid!);
         if (ownership === 'unverified') { listenerUnverified = true; await new Promise((resolve) => setTimeout(resolve, 300)); continue; }
@@ -295,8 +298,8 @@ export class DevEnvironmentRunner {
     }
     if (this.children.get(id) === child && this.row(id).state === 'starting') {
       this.append(id, listenerUnverified
-        ? '\n[The HTTP marker was found, but the preview listener owner could not be verified within 20 seconds.]\n'
-        : '\n[Readiness marker was not found within 20 seconds.]\n');
+        ? '\n[The HTTP marker was found, but the preview listener owner could not be verified within 60 seconds.]\n'
+        : '\n[Readiness marker was not found within 60 seconds.]\n');
       try {
         terminateOwnedTree(child);
         this.update(id, 'failed');
