@@ -91,7 +91,11 @@ it('rejects approval of a prior version after a new run, prevents deleting a bou
   await expect(service.handle(sign)).rejects.toThrow();
   store.finishSession(session.id,'exited',0);
   await expect(service.handle(sign)).rejects.toThrow();
-  await expect(library.handle({projectId,revision:1,action:'remove',id:role.id})).rejects.toThrow('assignments');
+  const remove=()=>library.handle({projectId,revision:1,action:'remove',id:role.id});
+  await expect(remove()).rejects.toThrow('The card “Nur die Farbe im Login-Design ändern” still has this role as a reviewer. Remove it there first.');
+  store.setCardArchived({id:a,archived:true});
+  await expect(remove()).rejects.toThrow('The card “Nur die Farbe im Login-Design ändern” is in the archive or trash and still has this role as a reviewer.');
+  store.setCardArchived({id:a,archived:false});
   await service.handle({projectId,action:'remove',ids:[row.id],revision:1});
   await library.handle({projectId,revision:1,action:'remove',id:role.id});
   expect((await service.handle({projectId,action:'list'})).reviews).toEqual([]);
