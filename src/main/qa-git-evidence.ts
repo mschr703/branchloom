@@ -10,10 +10,13 @@ import type { StudioStore } from './store';
 type Point = { scope: QaGitEvidence['scope']; head: string | null; dirty: boolean | null };
 const execFileAsync = promisify(execFile);
 
+/** The page is checked right after its server has built, with other agents still at work. Git runs beside the window here. */
+const GIT_TIMEOUT_MS = 10_000;
+
 async function git(cwd: string, args: string[]): Promise<string | null> {
   try {
     const { stdout } = await execFileAsync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=true', ...args], {
-      cwd, encoding: 'utf8', timeout: 3_000, maxBuffer: 64 * 1024, windowsHide: true, shell: false,
+      cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024, windowsHide: true, shell: false,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
     });
     return stdout.trim();
