@@ -1022,6 +1022,10 @@ export class SessionRunner {
           // A stopped process has no second state transition. Wake the view
           // when its checkout is released, even when there was no Git result.
           if (current.state === 'stopped') this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Stopped process exited' });
+          // The overview can already be showing the agent's reply. A failed
+          // file comparison only becomes final after checkout capture settles.
+          if (!captured && finished?.state === 'exited' && row.worktreePath)
+            this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'File comparison unavailable' });
           const moved = settleDirectAutoReview(this.store, row.id);
           if (moved) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Card moved to configured Review column' });
         }

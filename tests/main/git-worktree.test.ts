@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { SessionRunner } from '../../src/main/cli';
+import { sessionFinalization } from '../../src/main/session-finalization';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { StudioStore } from '../../src/main/store';
 import { cardRunGate, setProjectRunCapacity } from '../../src/main/parallel-runs';
@@ -90,6 +91,30 @@ describe('per-card Git worktrees', () => {
       expect(() => setProjectRunCapacity(store, { projectId: project.id, capacity: 0 })).toThrow('zwischen 1 und 5');
       expect(setProjectRunCapacity(store, { projectId: project.id, capacity: 1 })).toBe(1);
     } finally { runner.dispose(); store.close(); }
+  }, 60_000);
+
+  it('refreshes an open report after a successful process exits without a file comparison', async () => {
+    const { store, card } = fixture();
+    const agent = store.saveAgent({ name: 'Short task', kind: 'custom', command: process.execPath,
+      args: ['-e', 'process.exitCode = 0'], model: null, enabled: true });
+    const updates: string[] = [];
+    let complete!: (ok: boolean) => void;
+    const comparison = new Promise<boolean>(resolve => { complete = resolve; });
+    const runner = new SessionRunner(store, event => {
+      if (event.type === 'evidence' && sessionFinalization(store, event.sessionId)?.gitCapture === 'failed') {
+        updates.push(event.sessionId);
+      }
+    }, () => undefined, null, null, async () => comparison);
+    try {
+      const session = runner.start({ cardId: card.id, agentId: agent.id, prompt: '', useWorktree: true });
+      await vi.waitFor(() => expect(store.session(session.id).state).toBe('exited'), { timeout: 10_000 });
+      expect(sessionFinalization(store, session.id)?.gitCapture).toBe('pending');
+      expect(updates).toEqual([]);
+      complete(false);
+      await vi.waitFor(() => expect(sessionFinalization(store, session.id)?.gitCapture).toBe('failed'));
+      expect(updates).toEqual([session.id]);
+      expect(store.session(session.id).state).toBe('exited');
+    } finally { complete(false); runner.dispose(); store.close(); }
   }, 60_000);
 
   it('creates a branch outside the repo and reuses uncommitted changes after app restart', () => {

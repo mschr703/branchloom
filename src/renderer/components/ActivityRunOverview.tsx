@@ -9,7 +9,7 @@ import { activityFormats, activityText } from './activity-language';
 import { feedCopy } from './agent-feed-copy';
 import { ModelAnswerText } from './ModelAnswerText';
 
-type Report = Pick<SessionRunEvidence, 'finalMessage' | 'progressMessage' | 'handoffOpen' | 'recentEvents'>;
+type Report = Pick<SessionRunEvidence, 'finalMessage' | 'progressMessage' | 'handoffOpen' | 'fileCheckIssue' | 'recentEvents'>;
 
 /** Read the selected local run only. Never infer a reply from terminal or log text. */
 function useLocalReport({ projectId, cardId, id, state, exitCode, startedAt, endedAt }: Session) {
@@ -34,6 +34,7 @@ function useLocalReport({ projectId, cardId, id, state, exitCode, startedAt, end
           finalMessage: structured && closed ? row.finalMessage : undefined,
           progressMessage: structured && state === 'running' ? row.progressMessage : undefined,
           handoffOpen: structured && closed ? row.handoffOpen : undefined,
+          fileCheckIssue: structured && closed ? row.fileCheckIssue : undefined,
           recentEvents: row.recentEvents,
         });
       } catch {
@@ -71,6 +72,10 @@ export function ActivityRunOverview({ session, task }: { session: Session; task?
   const open = !running && (report?.handoffOpen || notes?.open);
   const body = task?.trim();
   return <section className="activity-run-overview" aria-label={t.overview} tabIndex={0}>
+    {!running && report?.fileCheckIssue && <div>
+      <h3>{t.fileCheck}</h3>
+      <p role="status">{report.fileCheckIssue === 'start' ? t.unclearStart : t.missingComparison} {t.checkWholeCard}</p>
+    </div>}
     {open && !message?.includes(open) && <div>
       <h3>{t.handoffOpen}</h3>
       <p aria-live="polite"><ModelAnswerText text={open} /></p>

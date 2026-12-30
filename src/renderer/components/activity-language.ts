@@ -96,6 +96,28 @@ const labels = {
   overview: { de: 'Überblick', en: 'Overview', fr: 'Aperçu', 'zh-CN': '概览', ru: 'Обзор' },
   currentTask: { de: 'Aufgabe auf der Karte', en: 'Task on the card', fr: 'Tâche sur la carte', 'zh-CN': '卡片上的任务', ru: 'Задача на карточке' },
   handoffOpen: { de: 'Offen laut Übergabe', en: 'Still open in the handoff', fr: 'À vérifier selon la transmission', 'zh-CN': '交接中尚未解决的问题', ru: 'Осталось по отчёту о передаче' },
+  fileCheck: { de: 'Dateivergleich', en: 'File comparison', fr: 'Comparaison des fichiers', 'zh-CN': '文件比较', ru: 'Сравнение файлов' },
+  unclearStart: {
+    de: 'Der Ausgangsstand der Arbeitskopie ist unklar.',
+    en: 'The initial state of the working copy is unclear.',
+    fr: 'L’état initial de la copie de travail est incertain.',
+    'zh-CN': '无法确认工作副本的初始状态。',
+    ru: 'Исходное состояние рабочей копии неизвестно.',
+  },
+  missingComparison: {
+    de: 'Für diesen Lauf fehlt der abschließende Dateivergleich.',
+    en: 'The final file comparison is missing for this run.',
+    fr: 'La comparaison finale des fichiers manque pour cette exécution.',
+    'zh-CN': '本次运行缺少最终的文件比较结果。',
+    ru: 'У этого запуска нет итогового сравнения файлов.',
+  },
+  checkWholeCard: {
+    de: 'Prüfe unter „Änderungen“ die gesamte Karte.',
+    en: 'Review the whole card under “Changes”.',
+    fr: 'Vérifiez toute la carte dans « Modifications ».',
+    'zh-CN': '请在“更改”中检查整张卡片。',
+    ru: 'Проверьте всю карточку в разделе «Изменения».',
+  },
   recentSteps: { de: 'Letzte Schritte', en: 'Recent steps', fr: 'Dernières étapes', 'zh-CN': '最近的步骤', ru: 'Последние шаги' },
   commandFailed: { de: 'Befehl fehlgeschlagen', en: 'Command failed', fr: 'Échec de la commande', 'zh-CN': '命令失败', ru: 'Ошибка команды' },
   noSteps: {

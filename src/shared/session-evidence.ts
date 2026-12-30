@@ -80,6 +80,8 @@ export interface SessionRunEvidence {
   progressMessage?: string;
   /** Remaining work in this completed run's local handoff. Only for the open overview. */
   handoffOpen?: string;
+  /** Missing file evidence for a successful local run in its own working copy. */
+  fileCheckIssue?: 'start' | 'result';
   recentEvents?: { at: string; kind: 'turn-started' | 'turn-completed' | 'command-started' | 'command-finished' | 'file-change' | 'error';
     result: 'completed' | 'failed' | 'unknown' | null; fileCount: number | null }[];
   sessionId: string;

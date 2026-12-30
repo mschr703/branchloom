@@ -419,6 +419,24 @@ describe('activity data', () => {
       });
     });
 
+    it.each([
+      ['start', 'Der Ausgangsstand der Arbeitskopie ist unklar.'],
+      ['result', 'Für diesen Lauf fehlt der abschließende Dateivergleich.'],
+    ])('points to the whole card when a file check is missing (%s)', async (fileCheckIssue, message) => {
+      const row = { ...evidence, finalMessage: 'Die Änderungen sind fertig.', fileCheckIssue };
+      await checkOverview(async input => ({ ...row, sessionId: input.sessionId }), async ({ open, dialog }) => {
+        await open('running', { ...snapshot, sessions: [final] });
+        const text = dialog().querySelector('.activity-run-overview')!.textContent!;
+        expect(text).toContain(message);
+        expect(text).toContain('Prüfe unter „Änderungen“ die gesamte Karte.');
+        expect(text.indexOf(message)).toBeLessThan(text.indexOf(row.finalMessage));
+        await open('failed');
+        expect(dialog().textContent).not.toContain(message);
+        await open('running');
+        expect(dialog().textContent).not.toContain(message);
+      });
+    });
+
     it('retains the ordinary transcript for activity and shared work, without loading overview data', async () => {
       await checkOverview(async () => evidence, async ({ open, dialog, calls }) => {
         await open('running', snapshot, false);

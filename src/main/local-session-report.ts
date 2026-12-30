@@ -81,15 +81,27 @@ export function localRunEvidence(store: StudioStore, input: { projectId: string;
   // Opt in for one local card only. Do not retain the progress message as a
   // report, or add it to the ordinary evidence used in reviews and exports.
   let progressMessage: string | undefined, handoffOpen: string | undefined;
+  let fileCheckIssue: SessionRunEvidence['fileCheckIssue'];
   if (input.overviewCardId === evidence.cardId && evidence.launch?.mode === 'one-shot' && evidence.launch.agentKind === 'codex') {
     // Look up this exact session, even if a more recent run of the same card exists.
     const local = store.db.prepare(`SELECT s.state,
+        s.state='exited' AND s.exit_code=0 AND s.ended_at IS NOT NULL AND s.worktree_path IS NOT NULL AS completed_copy,
+        f.git_capture_state AS capture,
         CASE WHEN s.state='exited' AND s.exit_code=0 AND s.ended_at IS NOT NULL AND json_valid(h.notes_json)
           THEN json_extract(h.notes_json, '$.open') END AS open
       FROM sessions s LEFT JOIN run_handoffs h ON h.session_id=s.id
+      LEFT JOIN session_finalizations f ON f.session_id=s.id
       WHERE s.id=? AND s.project_id=? AND s.card_id=? AND s.codex_ephemeral=1
         AND NOT EXISTS (SELECT 1 FROM team_projects t WHERE t.project_id=s.project_id)`)
-      .get(evidence.sessionId, evidence.projectId, evidence.cardId) as { state: string; open: unknown } | undefined;
+      .get(evidence.sessionId, evidence.projectId, evidence.cardId) as {
+        state: string; open: unknown; completed_copy: number; capture: string | null;
+      } | undefined;
+    if (local?.completed_copy && evidence.launch.git.scope === 'card-worktree') {
+      const { head, dirty } = evidence.launch.git;
+      if (!head || dirty === null) fileCheckIssue = 'start';
+      // A missing result alone can mean that the asynchronous comparison is still running.
+      else if (local.capture === 'failed' && !evidence.gitResult) fileCheckIssue = 'result';
+    }
     if (local?.state === 'running' && currentMessage) {
       const message = currentMessage(evidence.sessionId);
       if (message && message.length <= limit) progressMessage = safeReportText(message);
@@ -97,5 +109,6 @@ export function localRunEvidence(store: StudioStore, input: { projectId: string;
     if (typeof local?.open === 'string' && local.open.length <= HANDOFF_LIMIT) handoffOpen = safeReportText(local.open);
   }
   return { ...evidence, ...(finalMessage ? { finalMessage } : {}), ...(activity.length ? { recentEvents: activity } : {}),
-    ...(progressMessage ? { progressMessage } : {}), ...(handoffOpen ? { handoffOpen } : {}) };
+    ...(progressMessage ? { progressMessage } : {}), ...(handoffOpen ? { handoffOpen } : {}),
+    ...(fileCheckIssue ? { fileCheckIssue } : {}) };
 }
