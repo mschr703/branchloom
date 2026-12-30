@@ -138,6 +138,28 @@ describe('preview of a card start', () => {
     expect(host.querySelector('summary')?.textContent).toContain('2.345 Zeichen');
   });
 
+  it.each<[string, Partial<StartPackagePreview> | Error, boolean]>([
+    ['goes on with the rules the person saw', {}, true],
+    ['stops where a rule had no room', { left: [{ id: 'rules', reason: 'size' }] }, false],
+    ['stops where the text was too long', { surplus: 12 }, false],
+    ['stops where nobody could read the card', new Error('Kein Zugriff'), false],
+  ])('locks a revised card until it is read, and a start pressed before %s', async (_name, seen, goesOn) => {
+    answer = seen instanceof Error ? seen : { ...full, parts: [{ id: 'rules', characters: 500, version: 'seen' }], ...seen };
+    await show(request);
+    read.mockImplementationOnce(() => new Promise(() => undefined));
+    await show(request, '2');
+    expect(current.blocked).toBe(true);
+    expect(current.reading === true).toBe(goesOn);
+    if (goesOn) expect(current.request).toEqual({ ...request, expectedRules: JSON.stringify([['rules', 'seen']]) });
+  });
+
+  it('holds back an earlier start once the person has changed what starts', async () => {
+    await show(request);
+    read.mockImplementationOnce(() => new Promise(() => undefined));
+    await show({ ...request, prompt: 'Zuerst die Tests' }, '2');
+    expect([current.blocked, current.reading === true]).toEqual([true, false]);
+  });
+
   it('reads again after a change on the card, once typing pauses, and never shows an answer that is out of date', async () => {
     await show(request);
     await act(async () => root.render(<Harness input={{ ...request, prompt: 'B' }} />));

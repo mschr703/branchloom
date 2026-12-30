@@ -557,7 +557,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   const folderConflict = card.archivedAt || hasRunningSession ? null : startFolderConflict(place, useWorktree);
   const startBlocked = tooLong || (startPreview.blocked && !startPreview.reading) || !place || !(place.canStart || place.waitsForSlot) || Boolean(folderConflict) || lookup.blocked(chosenAgent);
   const heldBack = asked || Boolean(card.archivedAt) || !chosenAgent || !folderKnown || !workspace.ready || hasRunningSession || startBlocked || previewChoice.blocked || run.blocked || target.blocked;
-  // Nobody starts a version of the card that is still being read. A start pressed before the card changed goes on, with the card as it is then.
+  // Nobody starts a version of the card that is still being read. A start pressed before the card changed goes on, unless the rules have changed as well.
   const cannotStart = heldBack || Boolean(startPreview.reading);
   // What a person can settle to let the agent start has to be visible. The reasons themselves stand beside the button.
   const needsFolder = workspace.failed || Boolean(workspace.view && !workspace.ready && !workspace.saving);

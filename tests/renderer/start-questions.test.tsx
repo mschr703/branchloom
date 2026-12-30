@@ -73,7 +73,7 @@ beforeEach(() => {
     checkedOut: null, branches: [], inTeam: false, repositoryBases: false, repository: true, own: true, existing: false });
   const known: Record<string, unknown> = { startSession, cardQuestions, cardConversation: async () => undefined, teamProjectLink: async () => null, workflowAgentSettings: async () => ({ agentId: 'worker', model: null, effort: null, recipient: manager }),
     cardStudio: async (target: { projectId: string; cardId: string }) => ({ ...target, uses: null }),
-    previewCardStart: async () => { await packed; return { text: 'Work on this card.', characters: 18, surplus: 0, attachments: 0, left: [], parts: [{ id: 'title', characters: 18 }], missingCode: missing }; },
+    previewCardStart: async () => { await packed; return { text: 'Work on this card.', characters: 18, surplus: 0, attachments: 0, left: [], parts: [{ id: 'title', characters: 18 }, { id: 'rules', characters: 40, version: 'seen' }], missingCode: missing }; },
     locateAgents: async () => [agent, helper].map(({ id, kind, command }) => ({ profileId: id, kind, command, available: true, status: 'found', version: null })), cardWorkspace: async (cardId: string) => workspace(cardId),
     cardRunGate: async (cardId: string) => ({ cardId, projectId: 'booking', capacity: 2, runningCount: 0, running: [], dependency: null, dependencies: [], blockers: [], canStart: true, waitsForSlot: false }) };
   vi.stubGlobal('studio', new Proxy({}, { get: (_target, name) => known[String(name)] ?? (String(name).startsWith('on') ? () => () => undefined : () => new Promise(() => undefined)) }));
@@ -205,7 +205,8 @@ it.each<[string, () => Promise<unknown>]>([
   await changed(shop);
   expect(startSession).not.toHaveBeenCalled();
   await then();
-  expect(startSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: 'shop' }));
+  // The main process compares the rules once more with what the person saw.
+  expect(startSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: 'shop', expectedRules: JSON.stringify([['rules', 'seen']]) }));
 });
 
 it('offers no new start as long as the changed card is being read', async () => {
