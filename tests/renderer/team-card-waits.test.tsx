@@ -177,6 +177,26 @@ it('says what else is missing and where a run stands behind a card', async () =>
   expect(rows()).toEqual(['SpeisekarteErledigt, seit der Freigabe geändert' + TEAM_RUN_WAITING.failed]);
 });
 
+it('opens a withdrawn prerequisite without offering a manual release', async () => {
+  const edge = link('menu', { detail: TEAM_RUN_WAITING.supplement, withdrawn: true });
+  const cards = [card('order', 'Bestellung', [edge]), menu];
+  const reason = 'Die frühere Freigabe gilt nicht mehr. Lass eine andere Person die QA „Funktion“ auf der Vorgängerkarte neu bestätigen. Danach wählt der Owner auf der Folgekarte „Aktuellen Stand prüfen“.';
+  for (const language of ['en', 'fr', 'zh-CN', 'ru', 'de'] as const) {
+    await show(cards, { language });
+    const text = jointText.message(language, reason);
+    if (language !== 'de') expect(text).not.toBe(reason);
+    expect(rows()[0]).toContain(text);
+    expect(text).not.toMatch(/Starte die Vorgängerkarte|Run the prerequisite card again|Relancez la carte/i);
+    if (language === 'fr') expect(text).toContain('Demandez à une autre personne');
+    expect(field().querySelector('[data-state=confirm]')).toBeNull();
+    expect(strip()).toBe('');
+  }
+  expect(button('Freigeben')).toBeUndefined();
+  await click(button('Speisekarte'));
+  expect(onOpenCard).toHaveBeenCalledExactlyOnceWith('menu');
+  expect(releaseTeamCards).not.toHaveBeenCalled();
+});
+
 it('points to an overlapping prerequisite without offering a manual release', async () => {
   const overlap = link('menu', { detail: TEAM_RUN_WAITING.supplement, overlap: true });
   const cards = [card('order', 'Bestellung', [overlap]), menu];

@@ -157,9 +157,10 @@ function inspectCode(store: StudioStore, cardId: string, place: Place, merged?: 
 
 /** Compares with the folder this start works in, also when that folder does not exist yet. Reads only. */
 export function predecessorCode(store: StudioStore, cardId: string, ownFolder: boolean, cards = predecessors(store, cardId),
-  purpose: 'preview' | 'start' = 'preview'): Map<string, PredecessorCode> {
+  purpose: 'preview' | 'start' = 'preview', onProjectHead?: (path: string, commit: string) => void): Map<string, PredecessorCode> {
   const place = cards.length ? startPlace(store, cardId, ownFolder) : null;
   if (!place) return new Map();
+  if (purpose === 'preview' && !place.own) onProjectHead?.(place.project, place.commit);
   const merged = mergedTips(store, cards, place);
   const code = new Map(cards.map(card => [card.cardId, inspectCode(store, card.cardId, place, merged)] as const));
   if (purpose === 'start' && merged.size) {

@@ -413,6 +413,42 @@ describe('personal correction downloads', () => {
     restarted.stop();
   });
 
+  it('reports either saved choice for the local member without refreshing the team or fetching', async () => {
+    const { fetches, scope, packetTarget, service } = personal();
+    const remote = { sessionGuard: () => () => true,
+      checkoutSession: vi.fn(async () => ({ memberId: scope.expectedMemberId, fingerprint: 'local' })) };
+    const follows = () => withFollowMember(remote, scope, () => fetches.canStopFollowing(scope));
+    expect(await follows()).toBe(false);
+    await fetches.set(scope, true);
+    expect(await follows()).toBe(true);
+    await fetches.set(scope, false);
+    await fetches.set(scope, false, true, packetTarget);
+    service.read.mockClear();
+    service.fetchShared.mockClear();
+    expect(await follows()).toBe(true);
+    expect(fetches.canStopFollowing({ ...scope, projectId: randomUUID() })).toBe(false);
+    expect(fetches.canStopFollowing({ ...scope, expectedMemberId: randomUUID() })).toBe(false);
+    fetches.stopFor(scope);
+    expect(await follows()).toBe(false);
+    expect(service.read).not.toHaveBeenCalled();
+    expect(service.fetchShared).not.toHaveBeenCalled();
+  });
+
+  it.each(['git', 'packet'])('offers a local stop during the first pending %s opt-in', async source => {
+    const { fetches, scope, setup, packetTarget, service } = personal();
+    let finish!: (value: TeamAgentSetup) => void;
+    service.read.mockReturnValueOnce(new Promise<TeamAgentSetup>(resolve => { finish = resolve; }));
+    const first = source === 'packet' ? fetches.set(scope, false, true, packetTarget) : fetches.set(scope, true);
+    expect(fetches.canStopFollowing(scope)).toBe(true);
+    fetches.stopFor(scope);
+    expect(fetches.canStopFollowing(scope)).toBe(false);
+    finish(setup);
+    await expect(first).rejects.toThrow(reviewBaseMessages.changed);
+    expect(fetches.canStopFollowing(scope)).toBe(false);
+    expect(service.read).toHaveBeenCalledTimes(1);
+    expect(service.fetchShared).not.toHaveBeenCalled();
+  });
+
   it('turns off both automatic sources locally, including a pending choice and a restart', async () => {
     const { fetches, scope, setup, packetTarget, service, open } = personal();
     await fetches.set(scope, true);

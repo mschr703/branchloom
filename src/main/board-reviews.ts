@@ -99,6 +99,14 @@ function summarize(row: Entry, card: CardFact): BoardReview {
     ...(status === 'approved' && row.signed_at ? { approvedAt:row.signed_at } : {}) };
 }
 
+/** Even an optional review has to cover this exact version when used as proof. */
+export function signedCurrentQA(db: Database.Database, projectId: string, cardId: string, reviewId: string): boolean {
+  const row = db.prepare("SELECT * FROM board_reviews WHERE project_id=? AND card_id=? AND id=? AND role='qa'")
+    .get(projectId, cardId, reviewId) as Entry | undefined;
+  const card = row && cardFact(db, projectId, cardId);
+  return !!row && !!card && row.approved === summarize(row, card).version;
+}
+
 /** Validate a single, current assignment without returning unrelated cards or private roles. */
 export function reviewContext(db: Database.Database, projectId: string, input: unknown) {
   const x = input as {id: string; version:string; revision:number};

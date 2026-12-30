@@ -1,4 +1,4 @@
-import { checkedFinishedCorrection, type TeamFinishedCard } from '../shared/team-finished-card';
+import { checkedFinishedCorrection, checkedFinishedPaths, type TeamFinishedCard } from '../shared/team-finished-card';
 import { pathsInCommit } from './git-paths';
 import { shareableTeamMemberPath } from './team-member-changes';
 import type { TeamMemberWorkerInput } from './team-member-worker';
@@ -15,14 +15,17 @@ export async function requireSelectedResults(input: Pick<TeamMemberWorkerInput, 
   selected: readonly string[], session?: { memberId: string; fingerprint: string }) {
   const { workspaceId, projectId } = input;
   const paths = new Set<string>();
-  await Promise.all(cards.map(async ({ cardId, at: ended, code, git, correction }) => {
+  await Promise.all(cards.map(async ({ cardId, at: ended, code, git, correction, reviewed }) => {
     const included = seen.get(cardId) ?? code;
-    if (correction !== undefined && (!code || code.reason !== null || !at || at !== code.commit ||
+    if ((correction !== undefined || reviewed !== undefined) && (!code || code.reason !== null || !at || at !== code.commit ||
       included?.reason !== null || included.commit !== code.commit)) throw unavailable();
     if (!included?.commit || included.reason !== null) return;
     let files = git?.files;
     // Keep checking visibility and the live run even with a complete Git summary.
-    if (correction !== undefined || !git || !git.committed || git.dirty || git.head !== included.commit ||
+    if (reviewed) {
+      if (correction !== undefined || git || !reviewed.id || !Number.isSafeInteger(reviewed.revision) || reviewed.revision < 2) throw unavailable();
+      files = checkedFinishedPaths(reviewed.paths);
+    } else if (correction !== undefined || !git || !git.committed || git.dirty || git.head !== included.commit ||
       !git.fileCount || git.files.length !== git.fileCount) {
       const current = await input.remote.memberRunForCard?.({ workspaceId, projectId, cardId }, session).catch(error => {
         if (error instanceof TeamRemoteAccessDeniedError) throw error;

@@ -353,6 +353,7 @@ export class SessionRunner {
     return value;
   }
   private readonly recentReads = {
+    preview: true,
     findings: ((store, request) => this.lately('findings', [request.cardId, request.checkout,
       store.db.prepare(`SELECT (SELECT count(*) || max(created_at) FROM review_comments WHERE card_id = @id)
         || '/' || (SELECT max(rowid) FROM card_qa_reports WHERE card_id = @id) || '/' || (SELECT max(started_at) FROM sessions WHERE card_id = @id)`).pluck().get({ id: request.cardId })],

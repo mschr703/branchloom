@@ -52,6 +52,20 @@ Check the proposed version and any affected cards, then choose **Für das Team �
 
 Publishing a version and completing a card are separate actions. To change a published result, review a follow-up correction on the current version. Returning to an old local folder does not revert the team's decision.
 
+### Compare an earlier contribution with a corrected version
+
+Suppose two people changed different parts of the same file and the owner accepted one result first. The second contributor can open their original card on the same device and choose **Auf neuem Stand vergleichen**. Branchloom compares the original base, the saved contribution and the current approved version. You need a complete local copy, current project access and permission to run and share results.
+
+1. Review the proposed changes. If the current version already includes your work, you can stop here.
+2. Keep **Ohne Agent auf aktuellen Stand bringen** to prepare a separate working copy without calling a model. Choose the agent option only if you want further work in that copy. Changing modes requires a fresh comparison.
+3. Confirm the exact comparison. Review and test the resulting files before sending them. The owner still approves the result separately.
+
+The existing folders stay intact. If the comparison cannot safely combine the files, agree with the owner in the card conversation on which edits to keep. After cancelling a reservation before work begins, reopen the card and compare again. A previous confirmation cannot authorize a different version.
+
+### Recheck a prerequisite after a permission change
+
+A prior approval may no longer cover the current team version. Check **Prüfer → Funktion** on the prerequisite card for a fresh independent review. The team owner can open the dependent card, choose **Aktuellen Stand prüfen**, inspect the exact version and confirm it for that link. This leaves the original contributor's withdrawn permissions unchanged. If permissions or inputs change again, repeat the check. A human step may need a new confirmation too.
+
 ### Other results and changes to the same file
 
 Before you approve a correction, check which other cards it affects.

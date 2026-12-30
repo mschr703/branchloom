@@ -43,7 +43,7 @@ import { memberPoints } from './ready-points';
 import { lookUpPoints, safeClaims } from './run-proof';
 import { CommandEvidence, type RunSign } from './open-commands';
 import type { RunLook } from './team-chat-agent';
-import { captureRunGit } from './session-evidence';
+import { checkTeamLaunchGit } from './session-evidence';
 import { memberMaterialVersions, memberTaskStamp, missingTeamResult, PredecessorReportError, requirePredecessorReports, seenPredecessorCode } from './team-predecessor-code';
 import { memberCardText, memberStartParts, showsPoints, type MemberStart } from './team-start-package';
 import type { FoundNeed } from '../shared/creations';
@@ -51,6 +51,8 @@ import { readNeeds } from './need-report';
 import { FINAL_ANSWER, handoffQuestion, requestedHandoff } from './run-handoff';
 import { QUESTION_LENGTH, RESULT_LENGTH } from '../shared/agent-post';
 import { clip } from './memory-passage';
+import { applyCorrectionReplay } from './team-replay-work';
+import { REPLAY_CHANGED, type CheckedReplay, type ReadReplay } from './team-replay-selection';
 import { MissingLfsObject, matchesEarlierWork, materializedWork, packEarlierWork, prepareEarlierWork, REWORK_BASE_MOVED, unpackEarlierWork, type MemberRework } from './team-rework';
 import { handoffFields } from '../shared/run-handoff';
 import type { TeamRunNotes } from '../shared/team-earlier-run';
@@ -76,6 +78,18 @@ const AGREEMENT_TOO_LONG = 'Agent nicht gestartet. Auftrag und Team-Absprache si
 const MEMBER_TASK_CHANGED = 'Agent nicht gestartet. Prüfe die Vorschau erneut. Auftrag, Vorgänger, Projektstand oder Programm ließen sich nicht bestätigen.';
 const RUN_UNCONFIRMED = 'Agent nicht gestartet. Prüfe den aktuellen Lauf auf der Karte und deinen Teamzugriff.';
 
+/** A late read-only reply must never release a stopped launch. */
+async function whileStarting<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  let stop: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    stop = () => reject(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+  });
+  try { return await Promise.race([read(), cancelled]); }
+  finally { signal.removeEventListener('abort', stop!); }
+}
+
 type WorkerTarget = { workspaceId: string; projectId: string; runId: string; deviceId: string };
 
 /** The coordinator transport is injectable so the worker cannot access stored team credentials. */
@@ -86,7 +100,8 @@ export interface TeamMemberRunRemote {
   checkoutSession?: import('./team-remote-client').TeamRemoteClient['checkoutSession'];
   memberRunForCard?: import('./team-remote-client').TeamRemoteClient['memberRunForCard'];
   reserveMemberRun(input: Omit<WorkerTarget, 'runId'> & { cardId: string; expectedRevision: number; expectedMemberId?: string;
-    mutationId: string; coordinationVersion?: number; stepDigest?: string; repository?: RunRepository; agent?: TeamAgentSetting; access?: 'read-only' }): Promise<{ run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef; stepDigest?: string }>;
+    mutationId: string; coordinationVersion?: number; stepDigest?: string; repository?: RunRepository;
+    replayOnly?: { runId: string; revision: number }; agent?: TeamAgentSetting; access?: 'read-only' }): Promise<{ run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef; stepDigest?: string }>;
   claimMemberRun(input: WorkerTarget & { coordination?: TeamCoordinationRef; supplementDigest?: string; repository?: RunRepository;
     knowledge?: ReferenceChoice[] }): Promise<{ run: TeamMemberRun; claimed: boolean; stepDigest?: string;
     handoff?: import('../shared/team-run-handoff').TeamRunHandoff }>;
@@ -163,6 +178,8 @@ export interface TeamMemberWorkerInput {
   leaveOut?: StartPartChoice[];
   expectedRules?: string;
   expectedMemberTask?: string;
+  readReplay?: ReadReplay;
+  replayOnly?: true;
   /** Resolve the device profile once more after a potentially slow claim. */
   currentProgram?: () => { agent: AgentPreset | null; commands: boolean };
   /** What went along, by name and size and only on this device. */
@@ -496,7 +513,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   if (receive && (input.correction || input.follow || !input.checkoutSession || !input.supplements ||
     !input.remote.teamRunSupplementWorker || !agent || !isVisualReviewer(agent)))
     throw Error('Nachträge benötigen ein bestätigtes Codex-Standardprofil und einen manuellen Start.');
-  if (!input.correction) checkCodexReserve(agent?.kind);
+  if (input.replayOnly && !input.readReplay) throw Error(REPLAY_CHANGED);
+  if (!input.correction && !input.replayOnly) checkCodexReserve(agent?.kind);
   const launcher = agent && !input.correction ? resolveAgentLauncher(agent.command) : null;
   if (!input.correction && !launcher) throw new Error('The selected local agent CLI is unavailable.');
   if (agent?.kind === 'custom' && !agent.args.some((arg) => arg.includes('{prompt}'))) {
@@ -510,8 +528,11 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   const root = checkoutRoot(input.checkoutPath);
   if (rework && (repository?.commit ?? rework.now ?? rework.from.base) !== rework.from.base) throw new Error(REWORK_BASE_MOVED);
   const fullCopy = 'Die Nacharbeit braucht die vollständige Arbeitskopie. Prüfe zuerst deine Git-Auswahl.';
-  if (rework && input.checkoutChoice?.(root).selected.length) throw Error(fullCopy);
-  const earlier = rework && await packEarlierWork(root, rework.from);
+  if (input.readReplay && (automatic || rework || input.workflowStep || input.readOnly || receive || repo || input.studio ||
+      !input.expectedMemberTask)) throw Error(REPLAY_CHANGED);
+  if ((rework || input.readReplay) && input.checkoutChoice?.(root).selected.length) throw Error(fullCopy);
+  let replay: CheckedReplay | undefined;
+  let earlier = rework && await packEarlierWork(root, rework.from);
   const canCoordinate = input.remote.teamCoordination && input.remote.readTeamRunCoordination && input.remote.postTeamCoordination;
   const session = input.checkoutSession?.fingerprint
     ? { memberId: input.checkoutSession.memberId, fingerprint: input.checkoutSession.fingerprint }
@@ -525,7 +546,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   const files = { skills: input.skills?.part, pictures: input.pictures?.part, creations: input.creations?.part, blocks: input.blocks?.part };
   const makeParts = (title: string, card: Pick<MemberStart, 'description' | 'task'>, folder: MemberStart['folder'],
     seen: MemberStart['seen'], chat: boolean, planning?: string) => memberStartParts({
-    cardId: input.cardId, title, ...card, decisions: input.decisions,
+    cardId: input.cardId, title, ...card, replay: !!replay, decisions: input.decisions,
     ...(input.asked && { asked: input.asked({ title, description: card.description }) }), planning,
     ...(repo && { repository: repo }), roleContext: input.roleContext, ...files,
     ...(input.knowledge && { knowledge: { text: input.knowledge, count: input.knowledgeSources?.length ?? 0 } }),
@@ -548,7 +569,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     if (!repo && !rework && !input.correction) {
       requirePredecessorReports(seen);
       // Only a deliberate, preview-bound single start can omit the files. Never omit the warning too.
-      const directChoice = task?.canStartApart && !step && !automatic && typeof expected === 'string' &&
+      const directChoice = !input.readReplay && task?.canStartApart && !step && !automatic && typeof expected === 'string' &&
         /^[a-f0-9]{64}$/.test(expected) && !input.leaveOut?.includes('predecessors');
       if (!directChoice && missingTeamResult(task?.predecessors, seen)) throw Error(MEMBER_CODE_REQUIRED);
     }
@@ -560,7 +581,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     const profile = current ? current.agent : input.agent;
     const allowed = current ? current.commands && !input.readOnly && !!profile && runRights(profile, true).type === 'commands' : commands;
     if (typeof expected !== 'string' || !profile || !card.task || memberTaskStamp({ ...input, agent: profile,
-      launcher, commands: allowed, memberId, title, ...card, repository: repo, base, seen, materials }) !== expected) throw Error(MEMBER_TASK_CHANGED);
+      launcher, commands: allowed, memberId, title, ...card, repository: repo, base, seen, replayToken: replay?.token, materials }) !== expected) throw Error(MEMBER_TASK_CHANGED);
   };
   const readBrief = async (expectedMemberId: string) => {
     const { workspaceId, projectId, cardId, expectedRevision } = input;
@@ -578,6 +599,12 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     await localSession();
     const card = { task, description: brief.description };
     requireResult(task, seen);
+    if (input.readReplay) {
+      if (!brief.base) throw Error(REPLAY_CHANGED);
+      const compared = await input.readReplay(root, brief.base);
+      if (compared.status !== 'ready' || !!compared.local !== !!input.replayOnly) throw Error(REPLAY_CHANGED);
+      replay = compared;
+    }
     // A changed file grant must not replace the last successful run with a cancelled reservation.
     if (Object.values(files).some(part => part?.text && !input.leaveOut?.some(id => id === part.id))) {
       const drafts = makeParts(title, card, repo ? undefined : { path: root, at: brief.base }, seen, input.chat === true);
@@ -589,7 +616,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   }
   const reserve = automatic ? await automatic.reserve(input.mutationId) :
     await input.remote.reserveMemberRun({ workspaceId: input.workspaceId, projectId: input.projectId,
-    ...(repository && { repository }), ...(agent && { agent: reportedRunAgent(agent, input.effort ?? null) }), ...(input.readOnly && { access: 'read-only' as const }),
+    ...(repository && { repository }), ...(replay?.local ? { replayOnly: replay.local } :
+      agent && { agent: reportedRunAgent(agent, input.effort ?? null) }), ...(input.readOnly && { access: 'read-only' as const }),
     cardId: input.cardId, deviceId: input.deviceId, expectedRevision: input.expectedRevision,
     mutationId: input.mutationId, ...(input.checkoutSession ? { expectedMemberId: input.checkoutSession.memberId } : {}),
     ...(stepDigest && { stepDigest }), ...(canCoordinate ? { coordinationVersion: 1 } : {}) });
@@ -631,6 +659,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     if (rework && run.baseCommit !== rework.from.base) throw new Error(REWORK_BASE_MOVED);
     const planningContext = run.cardPlanningContext ?? '';
     const binding = reserve.coordination;
+    if (!!run.replayOnly !== !!replay?.local || (replay && (binding || run.baseBranch || run.readOnly))) throw Error(REPLAY_CHANGED);
     if (repository && (binding || run.baseCommit !== repository.commit)) throw Error('The confirmed repository base changed.');
     const verify = (snapshot: TeamCoordinationSnapshot) => {
       if (!binding || snapshot.workspaceId !== run.workspaceId || snapshot.projectId !== run.projectId ||
@@ -671,15 +700,14 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     if (existsSync(path)) throw new Error('A local worktree already exists for this run. Review it before any new start.');
     const branch = `branchloom/member-${run.id}`;
     const choice = input.checkoutChoice?.(root);
-    if (earlier && choice?.selected.length) throw Error(fullCopy);
+    if ((replay || earlier) && choice?.selected.length) throw Error(fullCopy);
     if (selected && JSON.stringify(selected) !== JSON.stringify(choice?.selected)) throw Error(MEMBER_TASK_CHANGED);
     selected = [...(choice?.selected ?? [])];
     createCheckout({ root, path, branch, commit: run.baseCommit, running: choice?.running ?? 0, selected });
     if (git(path, ['rev-parse', '--verify', 'HEAD']) !== run.baseCommit) throw new Error('Member worktree was created at an unexpected Git base.');
-    if (earlier) {
-      await unpackEarlierWork(path, earlier);
-      prepared = await prepareEarlierWork(path, earlier, input.signal);
-    }
+    if (replay) earlier = await applyCorrectionReplay(path, run.baseCommit, replay, input.signal);
+    else if (earlier) await unpackEarlierWork(path, earlier);
+    if (earlier) prepared = await prepareEarlierWork(path, earlier, input.signal);
     const expanded = earlier || expected !== undefined
       ? await materializedWork(path, earlier?.head ?? run.baseCommit, input.signal).catch((error: unknown) => {
         if (input.signal?.aborted) throw new Error('Member run was stopped before claim.');
@@ -694,12 +722,13 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         ...includedFileArgs(start.parts, input.skills, input.pictures, input.creations, input.blocks),
         ...(studio && agent.kind === 'codex' ? studioCodexArgs(studio.environment) : [])]);
     };
-    const unlinkedArgs = binding ? null : launchArgs(start.text);
+    const unlinkedArgs = binding || replay?.local ? null : launchArgs(start.text);
     if (unlinkedArgs && commandLineSurplus(launcher!.executable, unlinkedArgs)) throw new Error('Member task prompt is too long.');
     const asksHandoff = run.task?.previous !== undefined && !repo;
     input.trace?.claiming(run, { sharePaths: repo?.visibility !== 'public', handoff: asksHandoff });
     // A failed or lost claim response is uncertain. No automatic retry or process start follows it.
     const channel = receive ? newSupplementProof() : undefined;
+    if (replay) await replay.check();
     const response = await input.remote.claimMemberRun({ ...target, ...(binding && { coordination: binding }),
       ...(repository && { repository }),
       ...(channel && { supplementDigest: channel.digest }),
@@ -851,7 +880,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       // stopping this consumer's dispatch, even if it sent no handoff text.
       const inputs = !repo ? response.run.task?.predecessors : undefined;
       const parents = expected !== undefined || inputs?.some(card => card.correction) ? inputs : undefined;
-      if (args && !startError && (previous?.notes || reports.length || parents?.length)) {
+      if ((args || replay?.local) && !startError && (previous?.notes || reports.length || parents?.length)) {
         startError = MEMBER_TASK_CHANGED;
         await localSession();
         const { task, base } = await readBrief(run.actorId);
@@ -861,8 +890,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
           // A fresh brief drops blocked results. Compare the selected basis and
           // evidence only. Omitted private reports never enter this comparison.
           const evidence = (cards: NonNullable<typeof parents>) => JSON.stringify(cards.map(
-            ({ cardId, title, done, at, changed, git, code, correction }) =>
-              [cardId, title, done, at, changed, git, code, ...(correction ? [correction] : [])]));
+            ({ cardId, title, done, at, changed, git, code, correction, reviewed }) =>
+              [cardId, title, done, at, changed, git, code, ...(correction ? [correction] : []), ...(reviewed ? [reviewed] : [])]));
           if (base !== (expected?.startsWith('legacy:') ? undefined : run.baseCommit) ||
             task.canStartApart !== response.run.task?.canStartApart ||
             task.completionVersion !== response.run.task?.completionVersion ||
@@ -882,18 +911,38 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       }
       // Reading a predecessor can still succeed after this worker lost the right to start.
       // Real clients have this endpoint. Only an unbound local adapter may have no status reader.
-      if (!startError && (input.remote.memberRunForCard || session || expected !== undefined)) {
+      const confirmDispatch = async (signal = localSignal) => {
+        if (!input.remote.memberRunForCard && !session && expected === undefined) return;
         startError = RUN_UNCONFIRMED;
-        const current = await input.remote.memberRunForCard?.({ workspaceId: run.workspaceId, projectId: run.projectId, cardId: run.cardId }, session);
-        await localSession();
-        localSignal.throwIfAborted();
+        if (replay) await whileStarting(signal, replay.check);
+        const current = input.remote.memberRunForCard && await whileStarting(signal, () =>
+          input.remote.memberRunForCard!({ workspaceId: run.workspaceId, projectId: run.projectId, cardId: run.cardId }, session));
+        await whileStarting(signal, localSession);
+        signal.throwIfAborted();
         if (!current || current.id !== run.id || current.actorId !== run.actorId || current.deviceId !== run.deviceId ||
           (session && current.actorId !== session.memberId) || current.workspaceId !== run.workspaceId || current.projectId !== run.projectId || current.cardId !== run.cardId ||
           current.cardRevision !== run.cardRevision || current.baseCommit !== run.baseCommit || current.state !== 'dispatching' ||
-          current.codeHidden || current.stopRequestedAt !== null) throw Error(startError);
+          current.codeHidden || !!current.replayOnly !== !!replay?.local || current.stopRequestedAt !== null) throw Error(startError);
         startError = undefined;
-      }
-      if (input.correction && !startError) {
+      };
+      if (!startError) await confirmDispatch();
+      if (replay?.local && !startError) {
+        // This is a local Git operation. It gets its own run and review, never a model,
+        // a CLI invocation, an agent receipt or a fabricated test result.
+        startError = REPLAY_CHANGED;
+        if (!response.run.replayOnly || !earlier || !prepared || !run.replayOnly) throw Error(startError);
+        const running = await input.remote.reportMemberRun({ ...reportTarget, state: 'running' });
+        if (running.id !== run.id || running.state !== 'running' || running.stopRequestedAt != null ||
+            running.actorId !== run.actorId || running.deviceId !== run.deviceId) throw Error(startError);
+        await replay.check();
+        await localSession();
+        localSignal.throwIfAborted();
+        if (!await matchesEarlierWork(path, earlier, expanded, prepared, localSignal)) throw Error(startError);
+        localSignal.throwIfAborted();
+        started = true;
+        processResult = 0;
+        startError = undefined;
+      } else if (input.correction && !startError) {
         startError = 'Keine Korrektur übernommen. Prüfe die Freigabe, die Dateien und den Modellbefund.';
         childAlive = true;
         sendRunningReport();
@@ -911,9 +960,41 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         processResult = 0;
         startError = undefined;
       } else {
-        // From here to spawn, all checks are local and synchronous.
         // The bridge to the team adds to the line, so the whole of it is only known here.
         if (args && launcher && !startError && commandLineSurplus(launcher.executable, args)) startError = AGREEMENT_TOO_LONG;
+        if (args && launcher && !startError && (expected !== undefined || earlier)) {
+          // A slow checkout must leave the main process free to accept Stop. Both comparisons
+          // share one deadline. No claim or launch is repeated.
+          const deadline = AbortSignal.timeout(30_000);
+          const signal = AbortSignal.any([localSignal, deadline]);
+          const checkFolder = async () => {
+            startError = MEMBER_TASK_CHANGED;
+            const point = await checkTeamLaunchGit(path, earlier?.head ?? run.baseCommit, signal);
+            const matches = earlier || expanded?.size
+              ? await matchesEarlierWork(path, earlier ?? { head: run.baseCommit }, expanded, prepared, signal)
+              : !point.dirty;
+            if (!matches) throw Error(MEMBER_TASK_CHANGED);
+            signal.throwIfAborted();
+          };
+          try {
+            const began = performance.now();
+            await checkFolder();
+            // The dispatch may have been withdrawn during a long scan. Read it again once,
+            // then cover changes made in the folder during that server round trip as well.
+            if (performance.now() - began > 3600 && input.remote.memberRunForCard) {
+              await confirmDispatch(signal);
+              await checkFolder();
+            }
+            await whileStarting(signal, localSession);
+            signal.throwIfAborted();
+            startError = undefined;
+          } catch (error) {
+            if (deadline.aborted) startError = 'Agent nicht gestartet. Die Prüfung des Arbeitsordners und der Freigabe hat länger als 30 Sekunden gedauert. Öffne die Karte erneut und versuche es noch einmal.';
+            throw error;
+          } finally { prepared?.close(); }
+        }
+        // Check the remaining local choices after the last await, immediately before spawn.
+        localSignal.throwIfAborted();
         if (args && launcher && !startError) {
           try { assertSkillAccess(start.parts, input.skills); }
           catch { startError = 'Die Skills für diesen Auftrag haben sich geändert oder sind nicht mehr lesbar. Prüfe den Auftrag erneut.'; }
@@ -929,15 +1010,10 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         }
         if (args && launcher && !startError && (expected !== undefined || earlier)) {
           try {
-            const point = captureRunGit(path, 'card-worktree');
-            if (point.head !== (earlier?.head ?? run.baseCommit) || point.dirty === null ||
-              (earlier || expanded?.size ? !matchesEarlierWork(path, earlier ?? { head: run.baseCommit }, expanded, prepared) : point.dirty))
-              throw Error(MEMBER_TASK_CHANGED);
             // The final agreement and any shortening determine the actual CLI folders.
             if (expected !== undefined) materials = memberMaterialVersions(start.parts, parts);
             verifyTask(response.run, true);
           } catch { startError = MEMBER_TASK_CHANGED; }
-          finally { prepared?.close(); }
         }
         if (args && launcher && !startError) checkCodexReserve(agent?.kind);
         if (args && !startError) emit('state', 'Local agent starting in an isolated worktree.');
@@ -1014,6 +1090,11 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       if (error instanceof Error && error.message === 'Protected repository changes require review.') {
         startError = 'A protected path was changed in a public repository. Review the local result before continuing.';
       }
+    }
+    if (replay?.local && processResult === 0 &&
+        JSON.stringify([...paths].sort()) !== JSON.stringify(replay.files.map(file => file.path).sort())) {
+      processResult = null;
+      startError = REPLAY_CHANGED;
     }
     if (patchIncomplete && !localSignal.aborted) startError = CODEX_PATCH_INCOMPLETE;
     const wrote = input.readOnly === true && paths.length > 0;
@@ -1098,7 +1179,11 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       catch { emit('state', 'Coordinator confirmed the result, but the local retry record remains pending.'); }
     }
     if (!reportConfirmed) emit('state', 'Final result is local; coordinator confirmation is unavailable.');
-    if (!startError) emit('state', state === 'succeeded' ? 'Local agent finished.' : 'Local agent failed or was stopped.');
+    if (!startError && replay?.local) {
+      emit('state', state === 'succeeded'
+        ? 'Ohne Agent auf den Teamstand gebracht. Prüfung und Übernahme stehen noch aus.'
+        : 'Lokaler Vergleich abgebrochen. Prüfe deinen bisherigen Beitrag erneut.');
+    } else if (!startError) emit('state', state === 'succeeded' ? 'Local agent finished.' : 'Local agent failed or was stopped.');
     return result(reportConfirmed);
   } catch (error) {
     if (!claimed && run.state === 'reserved') {

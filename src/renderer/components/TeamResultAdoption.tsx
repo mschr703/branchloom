@@ -18,7 +18,8 @@ import { TakeBack } from './TakeBack';
 import { TakeBackButton } from './TakeBackButton';
 import { useTakeBackText } from './take-back-language';
 import { showsCorrection, TeamCorrectionCheckout, useResultFocus } from './TeamCorrectionCheckout';
-import { correctionObstacle, useTeamResultText } from './team-result-language';
+import { correctionObstacle, reviewOnTeamCopy, useTeamResultText } from './team-result-language';
+import { teamPeopleText } from './team-people-language';
 import { useReviewWay } from './useReviewWay';
 import './adoption-bar.css';
 import './team-member-result-preview.css';
@@ -388,6 +389,7 @@ function ResultReview({ target, name, declined, active, offline, onDecided, onTa
   const blocked = step === 'blocked' || (failed && !!obstacle);
   const branch = look?.branch ?? a('openProject'), noFolder = failed && NO_FOLDER.test(error);
   const otherFolder = error === 'The run belongs to another project folder.';
+  const previewOnly = correction && look?.blocker?.reason === reviewOnTeamCopy;
   const unconfirmed = step === 'verify' && !blocked && !noFolder && !otherFolder;
   const main = (label: string, onClick?: () => void, icon?: ReactNode) => <button type="button" className="primary-button"
     disabled={!onClick || busy || (!!correction && (!active || offline)) || (asking && !answerable)}
@@ -463,6 +465,11 @@ function ResultReview({ target, name, declined, active, offline, onDecided, onTa
     text = /^(?:main|master)$/.test(branch) ? t('Dieses Ergebnis und dein Projekt ändern dieselben Stellen.') : t('Dieses Ergebnis und {0} ändern dieselben Stellen.', branch); alert = refusable = true;
     note = t('Am einfachsten: nicht übernehmen und die Karte vom neuen Stand aus noch einmal laufen lassen.');
     more = files(look.conflicts); buttons = other(a('again'), again);
+  } else if (previewOnly) {
+    const people = teamPeopleText[language];
+    text = t('Dein Ordner hat einen anderen Stand und bleibt unverändert.');
+    note = t('Wähle unter „Team → Mitglieder“ erst „{0}“, dann „{1}“. Prüfe die Korrektur in der Kopie erneut.', people.separateCopy, people.useCopy);
+    buttons = onOpenTeam ? <>{main(t('Team öffnen'), onOpenTeam)}{other(a('again'), again)}</> : main(a('again'), again);
   } else if (look.blocker) {
     const { reason, files: paths } = look.blocker;
     const own = obstacleOf(reason) === 'target';
@@ -522,7 +529,9 @@ function ResultReview({ target, name, declined, active, offline, onDecided, onTa
     {more}
     {adopted && !correction && target.expectedMemberId && <GitUpload scope={{ workspaceId: target.workspaceId, projectId: target.projectId, memberId: target.expectedMemberId }} fresh={fresh}
       onUploaded={() => { if (step === 'share' && uploaded === false) { setError(''); setStep(rest); } }} />}
-    {step !== 'declined' && step !== 'verify' && !blocked && !out && !noFolder && <DiffComparison title={plain && name !== null ? t('Was {0} geändert hat', name) : t('Das ändert sich in deinem Projekt')} hint="" source={source} scopes={[]} onShown={shown}
+    {step !== 'declined' && step !== 'verify' && !blocked && !out && !noFolder && <DiffComparison
+      title={previewOnly ? t('Korrektur auf Teamstand {0}', String(correction.expectedRevision))
+        : plain && name !== null ? t('Was {0} geändert hat', name) : t('Das ändert sich in deinem Projekt')} hint="" source={source} scopes={[]} onShown={shown}
       describe={() => ({ summary: '', warning: null, empty: t('Das Ergebnis ändert nichts an deinem Projekt.') })} explain={() => ''} />}
   </section>;
 }

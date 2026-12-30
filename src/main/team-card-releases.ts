@@ -1,3 +1,4 @@
+import { inspectOrApprove, needsInputSelection, renewedInput } from './team-input-renewal';
 import { checkedTeamCardRelease, TEAM_RELEASE_AGREEMENT, TEAM_RELEASE_BUSY, TEAM_RELEASE_CHANGED, TEAM_RELEASE_DENIED, TEAM_RELEASE_OPEN,
   type TeamCardRelease, type TeamCardReleaseResult } from '../shared/team-card-releases';
 import { TEAM_RUN_WAITING } from '../shared/team-run-gate';
@@ -34,6 +35,21 @@ export function releaseTeamCards(store: StudioStore, credential: string, value: 
     const links = new Map(runDependencyRows(store, cardIds).filter(row => row.prerequisite_id === cardId && row.project_id === projectId).map(row => [row.child_card_id, row]));
     if (!current || links.size !== cardIds.length || isCardReference(db, cardId)) throw new Error(TEAM_RELEASE_CHANGED);
     if (busyCards(db, new Set(released ? [cardId] : cardIds))) throw new Error(TEAM_RELEASE_BUSY);
+    if (input.renewal) {
+      const child = cardIds[0]!;
+      if (!hosted || isCardReference(db, child) ||
+          busyCards(db, new Set([child])) || agreementHold(store, cardId)) throw Error(TEAM_RELEASE_CHANGED);
+      const gate = () => teamRunGates(store, projectId, [child], true).get(child)!;
+      const link = gate().dependencies.find(edge => edge.prerequisiteCardId === cardId);
+      if (!link || (link.source !== links.get(child)?.source && link.source !== 'plan') ||
+          (!link.withdrawn && !(input.renewal.action === 'approve' && renewedInput(link)))) throw Error(TEAM_RELEASE_CHANGED);
+      const answer = inspectOrApprove(store, input, by);
+      if (input.renewal.action === 'inspect') return answer;
+      const next = gate();
+      if (!next.dependencies.some(edge => edge.prerequisiteCardId === cardId && edge.status === 'approved'))
+        throw Error(TEAM_RELEASE_CHANGED);
+      return { ...answer, free: next.canStart && !needsInputSelection(next) ? [child] : [] };
+    }
     if (released) {
       if (!finishedByHand(db, cardId)) throw new Error(TEAM_RELEASE_OPEN);
       if (agreementHold(store, cardId)) throw new Error(TEAM_RELEASE_AGREEMENT);
@@ -49,13 +65,22 @@ export function releaseTeamCards(store: StudioStore, credential: string, value: 
           AND content_revision=? AND session_id IS NOT NULL AND member_run_id IS NULL`).get(child, cardId, input.expectedRevision);
     })) return { cardId, released, cardIds, free: [] };
     for (const [child, link] of links) {
-      if (!released) { dropRelease(db, child, cardId); continue; }
+      if (!released) {
+        db.prepare(`UPDATE team_input_renewals SET token='',id=hex(randomblob(16)),generation=hex(randomblob(16))
+          WHERE child=? AND parent=? AND token<>''`).run(child,cardId);
+        dropRelease(db, child, cardId);
+        continue;
+      }
       const known = before!.get(child)?.dependencies.find(item => item.prerequisiteCardId === cardId);
       // An outside link keeps its original source while waiting for the producer's workflow.
       if (!known || known.source === 'plan' || known.detail === TEAM_RUN_WAITING.plan || known.detail === TEAM_RUN_WAITING.supplement) throw new Error(TEAM_RELEASE_CHANGED);
       if (known.status !== 'released') saveRelease(db, link, by);
     }
     const gates = teamRunGates(store, projectId, cardIds, hosted);
-    return { cardId, released, cardIds, free: released ? cardIds.filter(id => gates.get(id)!.canStart) : [] };
+    const free = released ? cardIds.filter(id => {
+      const gate = gates.get(id)!;
+      return gate.canStart && !needsInputSelection(gate);
+    }) : [];
+    return { cardId, released, cardIds, free };
   }).immediate();
 }

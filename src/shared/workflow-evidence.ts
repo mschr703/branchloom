@@ -6,8 +6,8 @@ export type WorkflowProgressState = 'pending' | 'running' | 'complete' | 'needs_
 export interface WorkflowStepCard {
   cardId: string;
   sessionId: string | null;
-  /** Only a single direct dependency present at the recorded pause can identify the last handoff. */
-  solePrerequisiteId?: string;
+  /** Present when all direct inputs were checked. Null means the card has no inputs. */
+  inputs?: { adoptedAt: string | null };
   /** Verified adoption of this run, even after it left the runnable route. */
   adoptedAt?: string;
   /** A later run in this card's copy preceded the adoption. The original run stays in the step history. */

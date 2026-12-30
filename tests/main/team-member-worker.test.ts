@@ -427,7 +427,9 @@ it.each(['shared', 'repository', 'legacy'] as const)('starts the previewed task 
   expect(result.state).toBe('succeeded');
   expect(calls.filter(action => action === 'claim')).toHaveLength(1);
   expect(prompt()).toBe(preview.text);
-  expect(own).toHaveBeenCalledExactlyOnceWith({ workspaceId: worker.workspaceId, projectId: worker.projectId, cardId: worker.cardId }, actor);
+  expect([1, 2]).toContain(own.mock.calls.length);
+  for (const call of own.mock.calls)
+    expect(call).toEqual([{ workspaceId: worker.workspaceId, projectId: worker.projectId, cardId: worker.cardId }, actor]);
   if (kind === 'repository') expect(predecessor).not.toHaveBeenCalled();
   else expect(prompt()).toContain('included in this folder');
   for (const spy of sent) expect(JSON.stringify(spy.mock.calls)).not.toContain(preview.memberTask!);
@@ -710,6 +712,26 @@ it.each(['card', 'evidence', 'base'] as const)('rejects a changed predecessor %s
   expect(existsSync(join(root, 'received.txt'))).toBe(false);
 }, 30_000);
 
+it('refuses a changed review of the same predecessor files after the claim', async () => {
+  const { worker, brief, prior, root, calls, run, refresh } = await teamPreview('shared', true);
+  const reviewed = { id: randomUUID(), revision: 2, paths: ['src/source.txt'] };
+  const confirmed = { ...prior, done: 'confirmed' as const, git: null, code: { commit: run.baseCommit, reason: null }, reviewed };
+  brief.task.predecessors = [confirmed];
+  run.task = { ...run.task!, predecessors: [confirmed] };
+  const expectedMemberTask = (await refresh())!.memberTask;
+  const claim = worker.remote.claimMemberRun;
+  worker.remote.claimMemberRun = async target => {
+    const reply = await claim(target);
+    brief.task.predecessors = [{ ...confirmed, reviewed: { ...reviewed, id: randomUUID() } }];
+    return reply;
+  };
+  expect(await runTeamMemberWorker({ ...worker, expectedMemberTask })).toMatchObject({
+    state: 'failed', exitCode: null, changedPaths: [], startError: expect.stringContaining('Prüfe die Vorschau erneut')
+  });
+  expect(calls).toEqual(['reserve', 'claim', 'failed']);
+  expect(existsSync(join(root, 'received.txt'))).toBe(false);
+}, 30_000);
+
 it('rechecks the local Git finding against the actual claim even on starts without a preview', async () => {
   const { worker, prior, prompt, predecessor } = await teamPreview();
   const claim = worker.remote.claimMemberRun;
@@ -747,6 +769,84 @@ it.each(['missing', 'offline', 'wrong run', 'other device', 'other member', 'alr
     expect(calls).toEqual(['reserve', 'claim', 'failed']);
     expect(existsSync(join(root, 'received.txt'))).toBe(false);
   }, 30_000);
+
+it('handles a queued Stop before spawning the agent during the final Git check', async () => {
+  const { worker, own, run, calls, root } = await teamPreview();
+  const controller = new AbortController();
+  own.mockImplementationOnce(async () => {
+    // A user action reaches the main process on the next event-loop turn, not in this promise.
+    setImmediate(() => controller.abort());
+    return { ...run, state: 'dispatching' as const };
+  });
+  const launching = vi.fn(() => { throw Error('A stopped job must not reach spawn'); });
+  const trace = { claiming: vi.fn(), launching, launched: vi.fn(), ended: vi.fn(), settled: vi.fn(), close: vi.fn() };
+  const result = await runTeamMemberWorker({ ...worker, signal: controller.signal, trace });
+  expect(launching).not.toHaveBeenCalled();
+  expect(result).toMatchObject({ state: 'failed', stopped: true, exitCode: null, reportConfirmed: true, changedPaths: [] });
+  expect(calls).toEqual(['reserve', 'claim', 'failed']);
+  expect(existsSync(join(root, 'received.txt'))).toBe(false);
+}, 60_000);
+
+it('checks for hidden edits made while the server confirmed dispatch', async () => {
+  const { worker, own, run, calls, root } = await teamPreview('shared', true);
+  own.mockImplementationOnce(async () => {
+    const path = localMemberWorktreePath(worker.worktreeBase, worker.projectId, run.id)!;
+    repoGit(path, 'update-index', '--assume-unchanged', '--', 'src/source.txt');
+    writeFileSync(join(path, 'src/source.txt'), 'unapproved');
+    return { ...run, state: 'dispatching' as const };
+  });
+  const result = await runTeamMemberWorker(worker);
+  expect(result).toMatchObject({ state: 'failed', exitCode: null, reportConfirmed: true, changedPaths: [],
+    startError: expect.stringContaining('Prüfe die Vorschau erneut') });
+  expect(calls).toEqual(['reserve', 'claim', 'failed']);
+  expect(existsSync(join(root, 'received.txt'))).toBe(false);
+}, 60_000);
+
+it.each(['approved', 'stopped', 'edited'] as const)('checks a slow checkout again without claiming twice when %s', async decision => {
+  const { worker, own, run, calls, root, prompt, preview } = await teamPreview('shared', true);
+  const now = performance.now.bind(performance);
+  let delay = 0;
+  // Advance the clock only after the first status reply and while Git runs.
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + delay);
+  own.mockImplementationOnce(async () => {
+    setImmediate(() => { delay = 4_000; });
+    return { ...run, state: 'dispatching' as const };
+  }).mockImplementationOnce(async () => {
+    const path = localMemberWorktreePath(worker.worktreeBase, worker.projectId, run.id)!;
+    if (decision === 'edited') writeFileSync(join(path, 'src/source.txt'), 'new change');
+    return { ...run, state: 'dispatching' as const, ...(decision === 'stopped' && { stopRequestedAt: run.updatedAt }) };
+  });
+  try {
+    const result = await runTeamMemberWorker(worker);
+    expect(own).toHaveBeenCalledTimes(2);
+    expect(calls.filter(action => action === 'claim')).toHaveLength(1);
+    if (decision === 'approved') {
+      expect(result.state).toBe('succeeded');
+      expect(prompt()).toBe(preview.text);
+    } else {
+      expect(result).toMatchObject({ state: 'failed', exitCode: null, reportConfirmed: true, changedPaths: [] });
+      expect(calls).toEqual(['reserve', 'claim', 'failed']);
+      expect(existsSync(join(root, 'received.txt'))).toBe(false);
+    }
+  } finally { clock.mockRestore(); }
+}, 60_000);
+
+it('stops during a pending dispatch check and ignores its late positive reply', async () => {
+  const { worker, own, run, calls, root } = await teamPreview();
+  const controller = new AbortController();
+  const pending = Promise.withResolvers<typeof run>();
+  own.mockImplementationOnce(async () => {
+    setImmediate(() => controller.abort());
+    return pending.promise;
+  });
+  try {
+    const result = await runTeamMemberWorker({ ...worker, signal: controller.signal });
+    expect(result).toMatchObject({ state: 'failed', stopped: true, exitCode: null, reportConfirmed: true });
+  } finally { pending.resolve({ ...run, state: 'dispatching' }); }
+  await new Promise(resolve => setImmediate(resolve));
+  expect(calls).toEqual(['reserve', 'claim', 'failed']);
+  expect(existsSync(join(root, 'received.txt'))).toBe(false);
+}, 60_000);
 
 it('checks the program again if the profile changed during the last dispatch read', async () => {
   const { worker, own, run, calls, root } = await teamPreview();

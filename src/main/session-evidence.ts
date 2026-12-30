@@ -88,6 +88,40 @@ function indexState(output: string, unmerged: boolean): 'regular' | 'sparse' | '
   return sparse ? 'sparse' : 'regular';
 }
 
+const launchStatus = ['status', '--porcelain=v2', '--branch', '--no-ahead-behind', '--no-renames',
+  '--untracked-files=normal', '--ignore-submodules=none', '-z'];
+const launchHead = ['rev-parse', '--verify', 'HEAD'];
+
+function launchState(output: string) {
+  const rows = names(output);
+  const revisions = rows.filter(line => line.startsWith('# branch.oid '));
+  const head = revisions[0]?.slice('# branch.oid '.length);
+  if (revisions.length !== 1 || !head || !oid.test(head)) throw Error('Git evidence unavailable');
+  return { head, dirty: rows.some(line => !line.startsWith('# ')), unmerged: rows.some(line => line.startsWith('u ')) };
+}
+
+/** A team launch must be stoppable while Git reads the checkout. Its caller owns the deadline,
+ * including the comparison against the work this run is continuing. */
+export async function checkTeamLaunchGit(cwd: string, expected: string, signal: AbortSignal): Promise<{ dirty: boolean }> {
+  const env = localGitEnvironment();
+  async function read(args: string[], maxBuffer = 512 * 1024) {
+    signal.throwIfAborted();
+    const { stdout, stderr } = await execFileAsync('git', [...gitOptions, ...args], {
+      cwd, env, signal, encoding: 'utf8', windowsHide: true, maxBuffer,
+    });
+    if (stderr.trim()) throw Error('Git evidence unavailable');
+    return stdout;
+  }
+  const { head, dirty, unmerged } = launchState(await read(launchStatus));
+  if (head !== expected) throw Error('Git checkout changed');
+  const index = indexState(await read(indexArgs, INDEX_BYTES), unmerged);
+  if (index === 'unknown' || (index === 'sparse' && (await read(sparseConfig)).trim() !== 'true'))
+    throw Error('Git evidence unavailable');
+  if ((await read(launchHead)).trim() !== head) throw Error('Git checkout changed');
+  signal.throwIfAborted();
+  return { dirty };
+}
+
 /** Bound the complete launch check, including the second HEAD read, to one deadline. */
 export function captureRunGit(cwd: string, scope: RunGitPoint['scope']): RunGitPoint {
   const checkedAt = new Date().toISOString();
@@ -105,19 +139,15 @@ export function captureRunGit(cwd: string, scope: RunGitPoint['scope']): RunGitP
     return git.stdout;
   }
   try {
-    const rows = names(read(['status', '--porcelain=v2', '--branch', '--no-ahead-behind', '--no-renames',
-      '--untracked-files=normal', '--ignore-submodules=none', '-z']));
-    const revisions = rows.filter(line => line.startsWith('# branch.oid '));
-    const head = revisions[0]?.slice('# branch.oid '.length);
-    if (revisions.length !== 1 || !head || !oid.test(head)) return unknown;
+    const { head, dirty: changes, unmerged } = launchState(read(launchStatus));
     // The branch line is still an observed baseline if a slow or incomplete
     // index check cannot establish a clean launch. It must not authorize adoption.
     try {
-      let dirty: boolean | null = rows.some(line => !line.startsWith('# '));
+      let dirty: boolean | null = changes;
       // A visible change does not rule out additional hidden edits.
-      const index = indexState(read(indexArgs, INDEX_BYTES), rows.some(line => line.startsWith('u ')));
+      const index = indexState(read(indexArgs, INDEX_BYTES), unmerged);
       if (index === 'unknown' || (index === 'sparse' && read(sparseConfig).trim() !== 'true')) dirty = null;
-      if (read(['rev-parse', '--verify', 'HEAD']).trim() !== head) return unknown;
+      if (read(launchHead).trim() !== head) return unknown;
       return { scope, head, dirty, checkedAt };
     } catch { return { ...unknown, head }; }
   } catch { return unknown; }

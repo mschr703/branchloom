@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { previewAgentHandoff, startAgentHandoff } from '../../src/main/agent-handoff';
 import * as launchers from '../../src/main/agent-launcher';
+import * as defaults from '../../src/main/git-defaults';
 import { createCardCriterion } from '../../src/main/card-acceptance';
 import { addCardContextReference } from '../../src/main/card-context';
 import { cardConversation, sendCardMessage } from '../../src/main/card-conversation';
@@ -175,17 +176,24 @@ describe('one text for every way to start a card', () => {
     const { before, commit, merge } = await finishedBefore(f);
     const preview = (prompt: string) => f.runner.previewStart({ cardId: f.card.id, agentId: f.codex.id,
       mode: 'one-shot', directCardStart: true, useWorktree: false, prompt });
+    const initial = git(f.repo, 'rev-parse', 'HEAD');
+    const commits = vi.spyOn(defaults, 'commitOf'), queries = vi.spyOn(defaults, 'git');
     // Keep every preview inside the old cache window, even on a slow Git installation.
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
     try {
-      expect(preview('Beet').missingCode).toEqual([expect.objectContaining({ cardId: before.id, reason: 'apart' })]);
+      const first = preview('Beet');
+      expect(first.missingCode).toEqual([expect.objectContaining({ cardId: before.id, reason: 'apart' })]);
+      expect(first.text).toContain(`Possible sources at Git ${initial.slice(0, 12)}`);
       merge();
       const merged = preview('Beet 1');
       expect(merged.missingCode).toEqual([]);
+      expect(merged.text).toContain(`Possible sources at Git ${commit.slice(0, 12)}`);
       expect(merged.text).toContain(`commit ${commit.slice(0, 10)}, included in this folder.`);
       // Neither HEAD moves here, but the predecessor has more work outside the project.
       writeFileSync(join(f.store.cardWorktree(before.id)!.path, 'beds.md'), 'Beet 1 und 2\n');
       expect(preview('Beet 1 und 2').missingCode).toEqual([expect.objectContaining({ cardId: before.id, reason: 'uncommitted' })]);
+      expect(commits.mock.calls.filter(([, ref]) => ref === 'HEAD')).toHaveLength(3);
+      expect(queries.mock.calls.filter(([, op, ...args]) => op === 'rev-parse' && args.includes('HEAD'))).toHaveLength(0);
     } finally { clock.mockRestore(); }
   }, 60_000);
 

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,6 +19,8 @@ import type { SessionRunner } from '../../src/main/cli';
 import type { CardWorkspaceChoice } from '../../src/shared/card-workspace';
 import type { GitDefaults } from '../../src/shared/git-defaults';
 import type { WorkflowStep } from '../../src/shared/types';
+
+vi.mock('node:child_process', { spy: true });
 
 const roots: string[] = [], stores: StudioStore[] = [];
 afterEach(() => {
@@ -66,6 +68,35 @@ function fixture() {
 }
 
 describe('folder of a card', () => {
+  it('reads the repository and current branch once per view, including after a checkout', () => {
+    const { store, path, card, commit } = fixture();
+    const { id } = card();
+    for (const name of ['main', 'develop']) {
+      git(path, 'checkout', '-q', name);
+      const head = commit('HEAD');
+      vi.mocked(spawnSync).mockClear();
+      expect(cardWorkspaceView(store, id)).toMatchObject({ checkedOut: name, base: { name, commit: head } });
+      const calls = vi.mocked(spawnSync).mock.calls.filter(([cmd]) => cmd === 'git');
+      expect(calls).toHaveLength(2);
+      expect(calls[0]?.[1]).toContain('--git-common-dir');
+      expect(calls[1]?.[1]).toContain('for-each-ref');
+    }
+    git(path, 'checkout', '-q', '--detach', 'release');
+    expect(cardWorkspaceView(store, id)).toMatchObject({ checkedOut: null, base: { name: 'HEAD', commit: commit('release') } });
+    git(path, 'checkout', '-qb', 'jarvis/card-hidden');
+    expect(cardWorkspaceView(store, id)).toMatchObject({ checkedOut: 'jarvis/card-hidden', base: { name: 'jarvis/card-hidden', commit: commit('HEAD') } });
+  });
+
+  it('keeps the branch name before the first commit and refreshes the base afterwards', () => {
+    const { store, plain, card, root } = fixture();
+    const path = join(root, 'plain'), { id } = card(plain().id);
+    expect(cardWorkspaceView(store, id)).toMatchObject({ repository: false, own: false, base: null });
+    git(path, 'init', '-q', '-b', 'main');
+    expect(cardWorkspaceView(store, id)).toMatchObject({ repository: true, checkedOut: 'main', base: null, baseMissing: 'main' });
+    git(path, 'commit', '--allow-empty', '-qm', 'Initial');
+    expect(cardWorkspaceView(store, id)).toMatchObject({ base: { name: 'main', commit: git(path, 'rev-parse', 'HEAD') }, baseMissing: null });
+  });
+
   it('follows the repository until the card decides, and again after taking it back', () => {
     const { store, card, defaults, choose } = fixture();
     const { id } = card();

@@ -1,6 +1,6 @@
 # Arbeitsumgebung je Karte
 
-Unter **Agent** in der Karte steht, wo der nächste Lauf arbeitet und was das bedeutet, bevor etwas startet.
+Unter **Agent** in der Karte steht, wo der nächste Lauf arbeitet und was das bedeutet, bevor etwas startet. Branchloom liest den aktuellen Branch und den Stand beim Öffnen neu. Bei einem neuen Repository ohne ersten Commit kann Branchloom schon den Branchnamen anzeigen. Der Startpunkt für einen eigenen Ordner fehlt dann noch.
 
 | Arbeitsordner | Was passiert |
 | --- | --- |

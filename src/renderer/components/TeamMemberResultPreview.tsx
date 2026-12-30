@@ -12,6 +12,7 @@ import { rememberSentResult, sentResult } from '../sent-results';
 import { useOwnResultText } from './own-result-language';
 import { correctionObstacle, missingTeamAccess, useTeamResultText } from './team-result-language';
 import { DiffComparison } from './ReviewDiffPanel';
+import { replayText } from './team-replay-language';
 import './adoption-bar.css';
 import './team-member-result-preview.css';
 
@@ -140,6 +141,7 @@ interface Props extends Target {
   /** Nothing is read before somebody looks. */
   active: boolean; onSent?: () => void; onOpenGroup?: () => void; onOpenMembers?: () => void;
   verifyRenewal?: (missingAt: string) => Promise<boolean>;
+  replay?: { memberId: string; compare: () => void };
 }
 
 /** No saved transfer or comparison can follow the viewer into another project or card. */
@@ -147,7 +149,8 @@ export function TeamMemberResultPreview(props: Props) {
   return <OwnRun key={`${props.workspaceId}:${props.projectId}:${props.cardId}:${props.runId}`} {...props} />;
 }
 
-function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, ownerReview, active, onSent, onOpenGroup, onOpenMembers, verifyRenewal }: Props) {
+function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, ownerReview, active, onSent, onOpenGroup, onOpenMembers, verifyRenewal, replay }: Props) {
+  const compareText = replayText.useText();
   const t = useOwnResultText(), r = useTeamResultText(), { owner } = rights;
   const target = useMemo(() => ({ workspaceId, projectId, cardId, runId }), [workspaceId, projectId, cardId, runId]);
   const [seen, setSeen] = useState(active);
@@ -169,6 +172,8 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, owner
   const ownCorrection = owner === null && rights.memberCorrections && !rights.noPickup ? rights.ownerCorrection : undefined;
   const correction = (owner !== null || !!ownCorrection) && rights.memberCorrections && !rights.noPickup;
   const reviewing = !!ownerReview && !!received;
+  // A receipt alone identifies a submitted packet, never a working copy on this computer.
+  const reader = !reviewing || deferred(received) ? replay?.memberId : undefined;
   const earlier = earlierMemberRun(rights, preview);
   const stale = earlier || (!!ownCorrection && (ownCorrection === 'stale' || preview?.ownerCorrection === 'stale'));
   const ownerReady = ownCorrection === 'ready' && preview?.ownerCorrection === 'ready';
@@ -218,13 +223,13 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, owner
       setStep(saved ? 'interrupted' : sentResult(runId) && !reviewAgain ? 'sent' : 'ready');
     }).catch((reason: unknown) => { if (current) setError(problem(reason, 'read')); });
     // A server receipt is sufficient to open the review. An old local folder must not pre-empt it.
-    if (!reviewing) void window.studio.previewTeamMemberResult(target).then(read => {
+    if (!reviewing || reader) void window.studio.previewTeamMemberResult(reader ? { ...target, expectedMemberId: reader } : target).then(read => {
       if (!current) return;
       if (read.runId !== runId || read.cardId !== cardId) throw new Error('This member result is unavailable on this device.');
       setPreview(read);
     }).catch((reason: unknown) => { if (current) setPreviewError(problem(reason, 'read')); });
     return () => { current = false; };
-  }, [seen, target, runId, cardId, round, reviewAgain, reviewing]);
+  }, [seen, target, runId, cardId, round, reviewAgain, reviewing, reader]);
 
   // A board update can arrive even if the upload response was lost. Only reconcile
   // that exact transfer. Neither the saved package nor a new one is sent here.
@@ -323,7 +328,14 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, owner
   }, step);
 
   if (!seen) return null;
-  if (reviewing && (step !== 'loading' || error) && !checkAt) return ownerReview;
+  const outdatedReceipt = deferred(received) && received?.runId === runId && received?.memberId === reader;
+  const compare = replay && reader && active && permitted && correction && rights.canUseCopy && !error && !previewError && !checking && !pending &&
+    (step === 'ready' || step === 'sent') && (outdatedReceipt || (stale && !received && !sentAt)) && preview?.eligibleForContentReview &&
+    !preview.fileReview && !preview.pathsTruncated && !!preview.changedPaths?.length &&
+    <button type="button" className="secondary-button" onClick={replay.compare}>{compareText('Auf neuem Stand vergleichen')}</button>;
+  const comparisonNote = compare && compareText('Vergleiche deinen Beitrag mit dem aktuellen Teamstand. Deine bisherige Kopie bleibt unverändert.');
+  if (reviewing && (step !== 'loading' || error) && !checkAt) return <>{ownerReview}
+    {compare && <div className="adoption-bar"><p>{comparisonNote}</p><span className="adoption-buttons">{compare}</span></div>}</>;
   const message = error ?? previewError;
   const explain = (reason: unknown) => {
     const detail = failureText(reason);
@@ -368,9 +380,9 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, owner
       onClick={() => discard(pending)}>{t('Versand lokal verwerfen')}</button>;
   } else if (deferred(received)) {
     text = r('Dein Ergebnis basiert auf einem älteren Teamstand.');
-    note = r('Du kannst dieses Paket nicht erneut senden. Klärt im Kartengespräch, ob ein neuer Lauf nötig ist. Mit Startfreigabe siehst du den aktuellen Stand unter „Team → Mitglieder“.');
+    note = comparisonNote || r('Du kannst dieses Paket nicht erneut senden. Klärt im Kartengespräch, ob ein neuer Lauf nötig ist. Mit Startfreigabe siehst du den aktuellen Stand unter „Team → Mitglieder“.');
     // A matching receipt may still need local reconciliation. It is never a reason to resend the old work.
-    buttons = <>{!checking && checkAt && <button type="button" className="text-button"
+    buttons = <>{compare}{!checking && checkAt && <button type="button" className="text-button"
       onClick={() => setReceiptRound(value => value + 1)}>{t('Erneut prüfen')}</button>}{permitted && cancel}</>;
   } else if (pending && interrupted && sent && permitted) {
     text = checking ? t('Das Ergebnis wird gelesen …') : t('Das Senden wurde unterbrochen.');
@@ -404,9 +416,10 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, owner
     if (owner !== null) note = t('{0} kann es dir unter „Team → Mitglieder“ erlauben.', owner);
   } else if (stale) {
     text = r('Dein Ergebnis basiert auf einem älteren Teamstand.');
-    note = earlier ? t('Sichere deine Änderungen aus dem Ordner dieses Laufs. Branchloom überträgt sie nicht automatisch. Mit Startfreigabe findest du den aktuellen Stand zum Abgleichen unter „Team → Mitglieder“.')
-      : t('Öffne unter „Team → Mitglieder“ den aktuellen Projektstand. Starte die Karte dann erneut. Die bisherigen Dateien bleiben im Ordner dieses Laufs.');
+    note = comparisonNote || (earlier ? t('Sichere deine Änderungen aus dem Ordner dieses Laufs. Branchloom überträgt sie nicht automatisch. Mit Startfreigabe findest du den aktuellen Stand zum Abgleichen unter „Team → Mitglieder“.')
+      : t('Öffne unter „Team → Mitglieder“ den aktuellen Projektstand. Starte die Karte dann erneut. Die bisherigen Dateien bleiben im Ordner dieses Laufs.'));
     buttons = <>
+      {compare}
       {onOpenMembers && (!earlier || (!rights.offline && rights.canUseCopy !== false)) && <button type="button" className="secondary-button" onClick={onOpenMembers}>{r('Team öffnen')}</button>}
       {canCheckOnly && !checking && <button type="button" className="text-button" onClick={() => requestReceipt(pending)}>{t('Eingang prüfen')}</button>}
       {permitted && cancel}

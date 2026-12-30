@@ -538,7 +538,7 @@ describe('optional card worktree in workflow steps', () => {
       expect(store.card(dependent.id).columnId).toBe(card.columnId);
       expect(stepCards()).toEqual([
         { cardId: card.id, state: 'complete', sessionId: session.id },
-        { cardId: dependent.id, state: 'pending', sessionId: null, solePrerequisiteId: card.id },
+        { cardId: dependent.id, state: 'pending', sessionId: null },
       ]);
       expect(store.latestSession(dependent.id)).toBeNull();
       expect(store.cardWorktree(dependent.id)).toBeFalsy();

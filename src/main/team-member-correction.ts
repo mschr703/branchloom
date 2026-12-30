@@ -1,3 +1,4 @@
+import { installInputReviewEvents } from './team-input-renewal';
 import type Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import type { StudioStore } from './store';
@@ -49,6 +50,7 @@ export function correctionProject(db: Database.Database, projectId: string): boo
 export function installCorrectionGrants(db: Database.Database, mode: 'project' | 'corrections' = 'corrections'): void {
   db.transaction(() => {
     installGrantTriggers(db, mode === 'project');
+    installInputReviewEvents(db);
     installOwnerCopies(db);
     // A previous release could record a successful member run, with or without a package,
     // before this connection installed its trigger. Carry over the wait, never the consent.

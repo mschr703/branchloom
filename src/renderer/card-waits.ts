@@ -1,12 +1,15 @@
 import type { CardWait } from '../shared/card-waits';
 import { finishedColumnName } from '../shared/review-destination';
+import type { TeamAgentScope } from '../shared/team-agent-setup';
 
 export const WAIT_LIMIT = 8;
 
-export interface WaitCard { id: string; title: string; columnId: string; position: number; archivedAt?: string | null; completedAt?: string | null }
+export interface WaitCard { id: string; title: string; columnId: string; position: number; revision?: number; archivedAt?: string | null; completedAt?: string | null }
 export interface ShownWait extends CardWait {
   /** The run of a member behind the result. */
   runId?: string;
+  /** A withdrawn team result needs its own review, never a hand release. */
+  withdrawn?: 'manual' | 'plan' | 'workflow' | 'split' | 'whiteboard' | 'branch' | 'coordination';
   /** Not on the loaded team board. Without its content nobody can answer for it here. */
   away?: 'archive' | 'trash' | 'partial';
 }
@@ -26,6 +29,8 @@ export interface WaitActions {
   link: (cardId: string, prerequisiteCardId: string, waits: boolean) => Promise<unknown>;
   /** Missing where nobody can answer for a finished card right now. */
   release?: (wait: Pick<CardWait, 'cardId' | 'revision'>, cardIds: string[], released: boolean) => Promise<unknown>;
+  /** Only the owner may ask about one withdrawn prerequisite on this project. */
+  renewal?: Required<TeamAgentScope>;
   /** Why the links of a card stay as they are for now. */
   held?: (card: WaitCard) => 'rights' | 'busy' | 'offline' | undefined;
 }

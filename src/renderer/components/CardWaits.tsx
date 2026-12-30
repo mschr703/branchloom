@@ -1,12 +1,13 @@
 import { Check, Clock3, Hourglass, X } from 'lucide-react';
 import { Fragment, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { boardMemory, noticeFreeCards, ownWaitActions, pendingReleases, shownWaitStage, waitCandidates, waitingFor, waitsOf, waitStage, WAIT_LIMIT,
+import { awaitsWork, boardMemory, noticeFreeCards, ownWaitActions, pendingReleases, shownWaitStage, waitCandidates, waitingFor, waitsOf, waitStage, WAIT_LIMIT,
   type ShownWait, type WaitActions, type WaitBoard, type WaitCandidate, type WaitCard } from '../card-waits';
 import { languageLocale, type LanguagePreference } from '../language';
 import { useHeldPress } from '../use-held-press';
 import { useModalDialog } from '../use-modal-dialog';
 import { cardWaitsText } from './card-waits-language';
+import { TeamReleaseRenewal } from './TeamReleaseRenewal';
 import type { Mutate } from './shared';
 import './card-waits.css';
 
@@ -74,6 +75,14 @@ export function CardWaitsField({ language, snapshot, card, mutate, actions = own
   const title = (cardId: string, text: string) => onOpenCard && snapshot.cards.some(item => item.id === cardId)
     ? <button className="text-button" type="button" onClick={() => onOpenCard(cardId)}><bdi>{text}</bdi></button> : <strong><bdi>{text}</bdi></strong>;
 
+  const reason = (wait: ShownWait) => {
+    const source = wait.withdrawn && snapshot.cards.find(item => item.id === wait.cardId);
+    if (source && actions.renewal && !locked && !busy && !actions.held?.(source) && !snapshot.references?.includes(source.id) && awaitsWork(snapshot, card))
+      return <TeamReleaseRenewal key={JSON.stringify([snapshot.project.id, card.id, card.revision, wait.cardId, wait.revision])}
+        language={language} scope={actions.renewal} wait={wait} child={card} mutate={mutate} />;
+    return wait.reason && <small>{t.message(wait.reason)}</small>;
+  };
+
   // Nothing to read and nothing to change, so there is nothing to show.
   if (locked && !waits.length && !next.length && !error) return null;
   return <section className="card-waits" aria-labelledby={id + 'title'}>
@@ -81,7 +90,7 @@ export function CardWaitsField({ language, snapshot, card, mutate, actions = own
     {waits.length ? <ul className="card-waits-list">{waits.map(wait => <li key={wait.cardId} data-state={wait.reviewInWorkflow ? 'open' : wait.state}>
       {wait.state === 'done' && !wait.reviewInWorkflow ? <Check size={15} aria-hidden /> :
         wait.state === 'confirm' ? <Hourglass size={15} aria-hidden /> : <Clock3 size={15} aria-hidden />}
-      <div>{title(wait.cardId, wait.title)}<small>{waitState(t, snapshot, wait)}</small>{wait.reason && <small>{t.message(wait.reason)}</small>}</div>
+      <div>{title(wait.cardId, wait.title)}<small>{waitState(t, snapshot, wait)}</small>{reason(wait)}</div>
       {answer && !wait.away && wait.state === 'confirm' && <button className="secondary-button small" type="button" disabled={busy} onClick={() => release(wait, true)}>{t('Freigeben')}</button>}
       {answer && !wait.away && wait.releasedAt && <button className="text-button" type="button" disabled={busy} onClick={() => release(wait, false)}>{t('Zurücknehmen')}</button>}
       {!locked && wait.source === 'manual' && <button className="icon-button" type="button" disabled={busy} aria-label={t('Nicht mehr auf „{0}“ warten', wait.title)}

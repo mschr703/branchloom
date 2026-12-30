@@ -25,7 +25,7 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite, 
   teamMemberHasProjectCapability, onTeamProjectAccessChange,
   createTeamCard, setTeamCardPlanning, setTeamCardPriority, setTeamCardTitle, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
   changeTeamMemberColor, type TeamMemberColor, readTeamAgentBase, changeTeamAgentBase, changeTeamAgentStart,
-  lastEndedRuns, reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard,
+  lastEndedRuns, reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard, priorReplaySource,
   listTeamMemberRunEvents, listTeamCardRunEvents, listTeamActiveMemberRunReports,
   type AssignableTeamRole, runAgent, type TeamAgentLaunch } from './team-workspace';
 import { codeAccess } from './team-code-access';
@@ -301,7 +301,9 @@ function sentGate(gate: TeamRunGate | undefined, workflowGates: boolean) {
     if (edge.detail === TEAM_RUN_WAITING.plan) edge.source = 'plan';
   }
   const overlappingInputs = gate.dependencies.filter(edge => edge.overlap).map(edge => edge.prerequisiteCardId);
-  return { runGate, ...(handFinished.length && { handFinished }), ...(overlappingInputs.length && { overlappingInputs }) };
+  const withdrawnInputs = gate.dependencies.filter(edge => edge.withdrawn).map(edge => edge.prerequisiteCardId);
+  return { runGate, ...(handFinished.length && { handFinished }), ...(overlappingInputs.length && { overlappingInputs }),
+    ...(withdrawnInputs.length && { withdrawnInputs }) };
 }
 
 /** One authenticated coordinator listener, bound to an explicitly selected interface. */
@@ -1569,7 +1571,10 @@ export class TeamCoordinatorHttp {
       const memberRuns = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/member-runs$/.exec(path);
       if (memberRuns && request.method === 'GET') {
         const run = teamMemberRunForCard(this.store.db, actorCredential, memberRuns[1]!, memberRuns[2]!);
-        const ownerCorrection = run && this.corrections(memberRuns[1]!) && ownerCorrectionState(this.store, actorCredential, run);
+        const corrections = run && this.corrections(memberRuns[1]!);
+        const replaySource = corrections && priorReplaySource(this.store, actorCredential, run);
+        if (replaySource) return reply(response, 200, { run: { ...run, replaySource } });
+        const ownerCorrection = corrections && ownerCorrectionState(this.store, actorCredential, run);
         if (ownerCorrection === 'earlier') return reply(response, 200, { run: { ...run, earlierCorrection: true } });
         return reply(response, 200, { run: ownerCorrection ? { ...run, ownerCorrection } : run });
       }
@@ -1580,9 +1585,11 @@ export class TeamCoordinatorHttp {
           projectId: memberRuns[1]!, cardId: memberRuns[2]!, deviceId: value.deviceId as string,
           repository: value.repository as RunRepository | undefined, agent: value.agent, access: value.access,
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string,
+          replayOnly: value.replayOnly as { runId: string; revision: number } | undefined,
           stepDigest: value.stepDigest as string | undefined,
           coordinationVersion: value.coordinationVersion as number | undefined,
-          joinPoint: request.headers['x-branchloom-join-point'] === '1' }, new Date(), this.hostedAccountsRequired);
+          joinPoint: request.headers['x-branchloom-join-point'] === '1' }, new Date(), this.hostedAccountsRequired,
+          value.replayOnly !== undefined && this.corrections(memberRuns[1]!));
         return reply(response, result.repeated ? 200 : 201, result);
       }
       const handoffPreview = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/handoff-preview$/.exec(path);
@@ -1766,7 +1773,7 @@ export class TeamCoordinatorHttp {
             ...input, coordination: value.coordination as import('../shared/team-coordination').TeamCoordinationRef | undefined,
             repository: value.repository as RunRepository | undefined,
             supplementDigest: value.supplementDigest as string | undefined, knowledge: value.knowledge },
-            this.hostedAccountsRequired));
+            this.hostedAccountsRequired, this.corrections(memberRunAction[1]!)));
         }
         if (memberRunAction[3] === 'cancel') return reply(response, 200, { run: cancelTeamMemberRun(this.store, input) });
         return reply(response, 200, { run: reportTeamMemberRun(this.store, { ...input,

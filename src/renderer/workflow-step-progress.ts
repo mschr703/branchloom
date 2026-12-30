@@ -15,18 +15,16 @@ export function changedSinceCardWait(workflow: Workflow) {
   return workflow.state === 'paused' && !workflow.waitingForExit && !workflow.limitWait &&
     !workflow.queueHold && !workflow.queueReturned && !workflow.queueSkip &&
     (workflow.pauseReason ?? 'user') === 'user' && !!wait && adoptionRequest(wait.message) &&
-    lastHandoff(workflow.stepCards, wait.at);
+    lastHandoff(workflow, wait.at);
 }
 
-// Earlier receipts are kept in a step even when just the last card remains.
-// Only a unique, pre-existing dependency can explain the change, even in a two-card step.
-function lastHandoff(rows: Workflow['stepCards'], at: string) {
-  if (!rows || rows.length < 2 || new Set(rows.map(row => row.cardId)).size !== rows.length) return false;
-  const pending = rows.filter(row => row.state === 'pending');
-  if (pending.length !== 1 || rows.some(row => row.state !== 'pending' &&
-      (row.state !== 'complete' || !stepCardAdoption(row)))) return false;
-  const later = rows.filter(row => (stepCardAdoption(row) ?? '') > at);
-  return later.length === 1 && pending[0]!.solePrerequisiteId === later[0]!.cardId;
+// Every waiting card must have complete evidence. A newly adopted parallel
+// card by itself tells us nothing about the inputs that caused the pause.
+function lastHandoff({ stepCards: rows, cardIds }: Workflow, at: string) {
+  if (!rows?.length || new Set(rows.map(row => row.cardId)).size !== rows.length) return false;
+  if (rows.length === 1 && (cardIds.length !== 1 || cardIds[0] !== rows[0]!.cardId)) return false;
+  return rows.every(row => row.state === 'pending' ? !!row.inputs : row.state === 'complete') &&
+    rows.some(row => row.state === 'pending' && (row.inputs?.adoptedAt ?? '') > at);
 }
 
 /** Use the same persisted step and current session for the badge, instructions

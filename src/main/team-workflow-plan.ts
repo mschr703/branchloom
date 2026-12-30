@@ -14,6 +14,7 @@ import { applyTeamBoardChange } from './team-board-change';
 import { busyCards, teamCoordinationBlocker } from './team-coordination';
 import { basisSessionBlocker } from './worktree-basis-receipts';
 import { currentMemberEvidence, teamRunGate } from './team-run-gate';
+import { bindInputSelection, recordHumanInputs } from './team-input-renewal';
 import { initializeProgress, installTeamWorkflowProgress, latestStepRuns, provedHostStep, recordStep } from './team-workflow-progress';
 import { READ_DESCRIPTION } from './team-card-brief';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
@@ -147,6 +148,7 @@ function changeStep(store: StudioStore, credential: string, scope: PlanScope, pl
   const position = plan.cards[index];
   const task = plan.plan.tasks[index];
   const progress = position?.progress;
+  let firstSelection: (() => void) | undefined;
   if (!position || !task || !progress || position.step !== command.step || progress.cardRevision !== command.card.revision
     || (command.stepRevision !== undefined && command.stepRevision !== progress.revision)) return changed();
   const safeColumn = store.db.prepare('SELECT 1 FROM columns WHERE project_id=? AND id=? AND auto_start=0');
@@ -157,7 +159,9 @@ function changeStep(store: StudioStore, credential: string, scope: PlanScope, pl
     position.step = 0;
   } else {
     if (progress.state === 'stale' || (position.step > 0 && task.steps[position.step - 1]?.columnId !== from)) return changed();
-    const gate = teamRunGate(store, projectId, position.cardId, hosted);
+    // A human-only receipt is valid for this workflow action, never for a launch.
+    const manual = task.steps[position.step - 1]?.role === null;
+    const gate = teamRunGate(store, projectId, position.cardId, hosted, manual || (command.action === 'advance' && position.step === 0));
     if (!gate.canStart) return locked();
     for (const parent of task.after) {
       const id = plan.cards[plan.plan.tasks.findIndex(item => item.id === parent)]!.cardId;
@@ -167,11 +171,13 @@ function changeStep(store: StudioStore, credential: string, scope: PlanScope, pl
       if (progress.state !== 'selected' || !safeColumn.get(projectId, from)) return changed();
       if (progress.needsRun || progress.unchanged !== command.acceptedUnchanged) return locked();
       const step = task.steps[position.step - 1];
+      if (manual) recordHumanInputs(store.db, gate, command.mutationId);
       if (step?.role && !stepRunProved(store, projectId, position.cardId, hosted, step, command.acceptedUnchanged)) return locked();
     } else {
       const step = task.steps[position.step];
       if (!step || (position.step === 0 ? progress.state !== 'waiting' : progress.state !== 'confirmed')
         || !safeColumn.get(projectId, step.columnId)) return changed();
+      if (position.step === 0) firstSelection = () => bindInputSelection(store, projectId, gate, command.mutationId, from !== step.columnId);
       if (from !== step.columnId) {
         applyTeamBoardChange(store, credential, { workspaceId: scope.workspaceId, projectId,
           expectedMemberId: scope.expectedMemberId, action: 'move', mutationId: command.mutationId,
@@ -184,6 +190,7 @@ function changeStep(store: StudioStore, credential: string, scope: PlanScope, pl
   const bindings = plan.cards.map(({ cardId, step }) => ({ cardId, step }));
   store.db.prepare('UPDATE team_workflow_plans SET cards_json=?, revision=revision+1 WHERE id=?')
     .run(JSON.stringify(bindings), plan.id);
+  firstSelection?.();
   return plan.id;
 }
 

@@ -6,7 +6,7 @@ import { validatedTransferReceipt } from './team-member-transfer-store';
 
 export type AdoptionSource = { id: string; base_commit: string; base_revision: number; group_id: string | null; group_revision: number | null };
 type Basis = { commit: string | null; revision: number };
-type Match = { reason: 'base' | 'supplement' | 'overlap' } | { reason: null; correction?: TeamFinishedCorrection };
+type Match = { reason: 'base' | 'overlap' } | { reason: 'supplement'; withdrawn?: true } | { reason: null; correction?: TeamFinishedCorrection };
 type Step = { cardId: string; parent: string; correction: TeamFinishedCorrection; permitted: boolean };
 /** The owner can only continue one particular input across one particular change. */
 export function continuationProof(project: string, source: AdoptionSource, original: string, paths: readonly string[],
@@ -47,6 +47,7 @@ function touches(paths: readonly string[]) {
 export class TeamAdoptions {
   private readonly steps = new Map<string, Step | undefined>();
   private receipt?: Database.Statement;
+  private lastAdopted?: Database.Statement;
   private source?: Database.Statement;
   constructor(private readonly db: Database.Database) {}
 
@@ -54,6 +55,19 @@ export class TeamAdoptions {
     const key = projectId + '/' + revision;
     if (!this.steps.has(key)) this.steps.set(key, this.readStep(projectId, revision));
     return this.steps.get(key);
+  }
+
+  /** A later report without file changes cannot replace a withdrawn contribution.
+   * Check only the most recent adoption for this card. A new approved contribution
+   * supersedes the earlier one without reviving its receipt. */
+  withdrawnBeforeReport(projectId: string, cardId: string): boolean {
+    const revision = (this.lastAdopted ??= this.db.prepare(`SELECT a.base_revision
+      FROM team_member_runs r JOIN team_run_adoptions a ON a.run_id=r.id AND a.project_id=r.project_id
+      WHERE r.project_id=? AND r.card_id=? ORDER BY a.base_revision DESC LIMIT 1`).pluck())
+      .get(projectId, cardId) as number | undefined;
+    if (revision === undefined) return false;
+    const source = this.step(projectId, revision);
+    return source?.cardId === cardId && !source.permitted;
   }
 
   private readStep(projectId: string, revision: number): Step | undefined {
@@ -127,6 +141,16 @@ export class TeamAdoptions {
   }
 
   match(projectId: string, current: Basis, source: AdoptionSource, cardId?: string): Match {
+    return this.trace(projectId, current, source, cardId, false);
+  }
+
+  /** For the owner's independent review only. Never return the old transfer, grant or report. */
+  reviewPaths(projectId: string, current: Basis, source: Pick<AdoptionSource, 'id' | 'base_commit' | 'base_revision'>, cardId: string) {
+    const checked = this.trace(projectId, current, { ...source, group_id: null, group_revision: null }, cardId, true);
+    return checked.reason === null ? checked.correction?.paths : undefined;
+  }
+
+  private trace(projectId: string, current: Basis, source: AdoptionSource, cardId: string | undefined, review: boolean): Match {
     if (current.commit && current.commit === source.base_commit && current.revision === source.base_revision) return { reason: null };
     if (!current.commit || !Number.isSafeInteger(current.revision) || current.revision <= source.base_revision ||
       !Number.isSafeInteger(source.base_revision) || source.base_revision < 1 || current.commit === source.base_commit) return { reason: 'base' };
@@ -140,8 +164,10 @@ export class TeamAdoptions {
     let correction: TeamFinishedCorrection | undefined;
     if (source.group_id === null) {
       const original = this.step(projectId, first);
-      if (!original?.permitted || original.correction.runId !== source.id || original.correction.commit !== commit ||
+      if (!original || original.correction.runId !== source.id || original.correction.commit !== commit ||
         (cardId !== undefined && original.cardId !== cardId)) return { reason: 'supplement' };
+      if (!original.permitted && !review) return { reason: 'supplement', withdrawn: true };
+      if (original.permitted && review) return { reason: 'supplement' };
       correction = original.correction;
     }
     // The source is required even if a child captured the exact first adoption

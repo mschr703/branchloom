@@ -54,7 +54,7 @@ it('groups long plans by map column without changing row numbers, selection or f
   expect(levels().map(group => group.querySelectorAll('.itp-node').length)).toEqual([1, ...Array(12).fill(2), 1]);
   expect(levels()[1]!.textContent).toContain('2. Strecke 1');
   expect(levels()[1]!.textContent).toContain('3. Fenster 1');
-  expect(row(last.title).textContent).toContain('Wartet auf #24, #25');
+  expect(row(last.title).textContent).toContain('Wartet auf Strecke 12 (#24), Fenster 12 (#25)');
   const target = row('Fenster 1').querySelector('button')!;
   target.focus();
   await act(async () => target.click());

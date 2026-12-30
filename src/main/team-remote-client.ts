@@ -28,7 +28,7 @@ import { assertShareableExtension, readableTeamExtensions } from './team-extensi
 import { assertShareablePrompt } from './team-prompts-safety';
 import type { ManageOwnerCopy, TeamCopyRecipient, TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult, TeamAgentRequest, TeamAgentRequestChange } from '../shared/team-agent-setup';
 import { checkedPlanRequest, checkedPlanLibrary, type TeamPlanLibrary, type TeamWorkflowPlanRequest } from '../shared/team-workflow-plan';
-import { checkedTeamCardRelease, checkedTeamCardReleaseResult, gateWithHands, TEAM_RELEASE_ANSWERS, TEAM_RELEASE_BYTES, TEAM_RELEASE_UNSUPPORTED,
+import { checkedTeamCardRelease, checkedTeamCardReleaseResult, gateWithHands, TEAM_RELEASE_ANSWERS, TEAM_RELEASE_BYTES, TEAM_RELEASE_INSPECTION_BYTES, TEAM_RELEASE_UNSUPPORTED,
   type TeamCardRelease, type TeamCardReleaseResult } from '../shared/team-card-releases';
 import { checkedAgreementOrder, checkedTeamRunOrderChange, checkedTeamRunOrderResult, type TeamRunOrderChange, type TeamRunOrderResult,
   TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED, TEAM_ORDER_CHANGED, TEAM_ORDER_INVALID } from '../shared/team-run-order';
@@ -96,6 +96,8 @@ import { TEAM_AGREEMENT_LIMIT, TEAM_CARD_LIMIT, TEAM_HISTORY_LIMIT, TEAM_MESSAGE
   type TeamCoordinationLink, type TeamCoordinationRef, type TeamCoordinationMessage, type TeamRunCoordinationTarget,
   type TeamCoordinationTarget, type TeamCoordinationSave, type TeamCoordinationPost, type TeamCoordinationSnapshot } from '../shared/team-coordination';
 import type { TeamAgentLaunch, TeamMemberRun, TeamMemberRunSummary } from './team-workspace';
+import { checkedFinishedPaths } from '../shared/team-finished-card';
+import { shareableTeamMemberPath } from './team-member-changes';
 import type { TeamMemberCollisionAssessment } from './team-member-collisions';
 import { validReviewColumns, type SaveTeamMemberReviewRoute, type TeamMemberReviewRoute,
   type TeamMemberReviewScope } from '../shared/team-member-review-route';
@@ -956,8 +958,8 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
       ...(typeof card.workflowBound === 'boolean' ? { workflowBound: card.workflowBound } : {}),
       ...(card.workflowStep !== undefined ? { workflowStep: checkedStepRef(card.workflowStep) } : {}),
       ...(card.runGate !== undefined ? { runGate: releases && card.handFinished !== undefined
-        ? gateWithHands(checkedTeamRunGate(card.runGate, card.id, item.supportsExternalWorkflowGates === true, card.overlappingInputs), card.handFinished)
-        : checkedTeamRunGate(card.runGate, card.id, item.supportsExternalWorkflowGates === true, card.overlappingInputs) } : {}),
+        ? gateWithHands(checkedTeamRunGate(card.runGate, card.id, item.supportsExternalWorkflowGates === true, card.overlappingInputs, card.withdrawnInputs), card.handFinished)
+        : checkedTeamRunGate(card.runGate, card.id, item.supportsExternalWorkflowGates === true, card.overlappingInputs, card.withdrawnInputs) } : {}),
       ...(card.supplement !== undefined ? { supplement: checkedSupplementLink(card.supplement) } : {}),
       ...(item.supportsReviewTasks === true && card.reviewSource !== undefined ? { reviewSource: checkedReviewSource(card.reviewSource) } : {}),
       ...(link ? { coordination: { id: String(link.id), openQuestions: Number(link.openQuestions),
@@ -1221,6 +1223,20 @@ function checkedPresence(value: unknown): TeamPresenceMember[] {
   });
 }
 
+function checkedReplaySource(value: unknown, run: TeamMemberRunSummary): NonNullable<TeamMemberRunSummary['replaySource']> {
+  const source = record(value);
+  if (!source || Object.keys(source).length !== 5 || source.state !== 'succeeded' || source.exitCode !== 0 ||
+      typeof source.runId !== 'string' || !UUID.test(source.runId) || source.runId.toLowerCase() === run.id.toLowerCase() ||
+      typeof source.baseCommit !== 'string' || !COMMIT.test(source.baseCommit) || /^0+$/.test(source.baseCommit) ||
+      source.baseCommit.toLowerCase() === run.baseCommit.toLowerCase() || source.baseCommit.length !== run.baseCommit.length ||
+      !['cancelled', 'expired', 'failed'].includes(run.state) || run.exitCode !== null || run.changedPaths.length ||
+      run.codeHidden || run.stopRequestedAt || run.readOnly || run.baseBranch || !COMMIT.test(run.baseCommit) || /^0+$/.test(run.baseCommit))
+    throw Error('Coordinator returned an invalid earlier contribution.');
+  const changedPaths = checkedFinishedPaths(source.changedPaths);
+  if (changedPaths.some(name => shareableTeamMemberPath(name) !== name)) throw Error('Invalid earlier contribution paths.');
+  return { runId: source.runId, baseCommit: source.baseCommit, changedPaths, state: 'succeeded', exitCode: 0 };
+}
+
 function checkedMemberRun(value: unknown, projectId: string, includeBrief: true): TeamMemberRun;
 function checkedMemberRun(value: unknown, projectId: string, includeBrief: false): TeamMemberRunSummary;
 function checkedMemberRun(value: unknown, projectId: string, includeBrief: boolean): TeamMemberRun | TeamMemberRunSummary {
@@ -1229,6 +1245,7 @@ function checkedMemberRun(value: unknown, projectId: string, includeBrief: boole
     !['id', 'workspaceId', 'cardId', 'actorId', 'deviceId', 'mutationId'].every((key) =>
       typeof item[key] === 'string' && UUID.test(item[key] as string)) ||
     !Number.isSafeInteger(item.cardRevision) || Number(item.cardRevision) < 0 ||
+    (item.replayOnly !== undefined && (item.replayOnly !== true || item.agent !== undefined || item.readOnly !== undefined || item.baseBranch !== undefined)) ||
     !validReviewMove(item.reviewMove, item.state, item.updatedAt, Number(item.cardRevision)) ||
     !validPhaseMove(item.phaseMove, item.state, item.updatedAt, Number(item.cardRevision)) ||
     (item.reviewMove !== undefined && (includeBrief || item.exitCode !== 0 || item.stopRequestedAt != null)) ||
@@ -1247,6 +1264,8 @@ function checkedMemberRun(value: unknown, projectId: string, includeBrief: boole
     item.changedPaths.some((path: unknown) => typeof path !== 'string' || path.length > 300)) {
     throw new Error('Coordinator returned an invalid team member run.');
   }
+  // Only a single-card GET may attach the optional historical source after validating its reader.
+  delete item.replaySource;
   if (item.agent !== undefined) item.agent = checkedTeamAgent(item.agent);
   if (item.baseBranch !== undefined && !validTeamBranch(item.baseBranch) || item.readOnly !== undefined && item.readOnly !== true) throw new Error('Coordinator returned an invalid team member run.');
   item.stopRequestedAt ??= null;
@@ -2483,17 +2502,24 @@ export class TeamRemoteClient {
   }
 
   async reserveMemberRun(input: { workspaceId: string; projectId: string; cardId: string; deviceId: string; expectedMemberId?: string;
+    replayOnly?: { runId: string; revision: number };
     expectedRevision: number; mutationId: string; coordinationVersion?: number; stepDigest?: string; repository?: RunRepository; agent?: TeamAgentSetting; access?: 'read-only' }):
     Promise<{ run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef; stepDigest?: string; repository?: RunRepository }> {
     if (![input.projectId, input.cardId, input.deviceId, input.mutationId].every((value) => UUID.test(value)) ||
       !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) throw new Error('Invalid member run request.');
+    const replay = input.replayOnly;
+    if (replay !== undefined && (!replay || typeof replay.runId !== 'string' || !UUID.test(replay.runId) ||
+        !Number.isSafeInteger(replay.revision) || replay.revision < 2 || input.access !== undefined ||
+        input.agent !== undefined || input.repository !== undefined || input.stepDigest !== undefined))
+      throw Error('Invalid member run request.');
     const repository = checkedRunRepository(input.repository);
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/member-runs`,
       { deviceId: input.deviceId, expectedRevision: input.expectedRevision, mutationId: input.mutationId, repository,
+        ...(replay && { replayOnly: { runId: replay.runId, revision: replay.revision } }),
         ...(input.agent && { agent: checkedTeamAgent(input.agent) }), ...(input.access && { access: 'read-only' }),
         coordinationVersion: input.coordinationVersion, stepDigest: input.stepDigest }, MAX_RESPONSE, input.expectedMemberId));
-    if (!value || typeof value.repeated !== 'boolean' || (repository && (value.coordination !== undefined || value.stepDigest !== undefined)))
+    if (!value || typeof value.repeated !== 'boolean' || ((repository || replay) && (value.coordination !== undefined || value.stepDigest !== undefined)))
       throw new Error('Coordinator returned an invalid member run reservation.');
     const binding = record(value.coordination);
     if (value.coordination !== undefined && (!binding || typeof binding.id !== 'string' || !UUID.test(binding.id)
@@ -2514,9 +2540,15 @@ export class TeamRemoteClient {
       expected?.memberId, 15_000, expected));
     if (!value || !Object.hasOwn(value, 'run')) throw new Error('Coordinator returned an invalid member run status.');
     if (value.run === null) return null;
+    const source = record(value.run)?.replaySource;
     const run = checkedMemberRun(value.run, input.projectId, false);
     if (run.workspaceId !== input.workspaceId || run.cardId !== input.cardId)
       throw new Error('Coordinator returned an unrelated member run status.');
+    if (source !== undefined) {
+      if ((await this.checkoutSession(input.workspaceId, expected)).memberId !== run.actorId)
+        throw new TeamRemoteAccessDeniedError(403);
+      run.replaySource = checkedReplaySource(source, run);
+    }
     return run;
   }
 
@@ -3950,10 +3982,21 @@ export class TeamRemoteClient {
   }
 
   /** Releases cards that wait for a card finished by hand, or takes that back. It starts nothing. */
-  async releaseTeamCards(input: TeamCardRelease): Promise<TeamCardReleaseResult> {
+  async releaseTeamCards(input: TeamCardRelease, expected?: { memberId: string; fingerprint: string },
+    current?: () => boolean): Promise<TeamCardReleaseResult> {
     const change = checkedTeamCardRelease(input);
-    return checkedTeamCardReleaseResult(await this.projectRead(change, `/v1/projects/${change.projectId}/cards/${change.cardId}/release`,
-      { ...change }, 15_000, TEAM_RELEASE_BYTES), change);
+    const path = `/v1/projects/${change.projectId}/cards/${change.cardId}/release`;
+    const limit = change.renewal?.action === 'inspect' ? TEAM_RELEASE_INSPECTION_BYTES : TEAM_RELEASE_BYTES;
+    if (!expected && !current)
+      return checkedTeamCardReleaseResult(await this.projectRead(change, path, { ...change }, 15_000, limit), change);
+    const session = await this.checkoutSession(change.workspaceId, expected);
+    if (session.memberId !== change.expectedMemberId) throw new TeamRemoteAccessDeniedError(403);
+    try {
+      return checkedTeamCardReleaseResult(await this.authenticated(change.workspaceId, path, { ...change },
+        limit, change.expectedMemberId, 15_000, session, false, current), change);
+    } finally {
+      await this.checkoutSession(change.workspaceId, session);
+    }
   }
 
   async cardArchive(input: ArchiveQuery): Promise<TeamArchivePage> {

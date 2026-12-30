@@ -5,44 +5,65 @@ import { runDependencyQuery } from './run-dependency-query';
 
 const MAX_ROWS = 200;
 
+// Both a step and an input linked from outside it need a current receipt.
+// A later run in a different folder must never count for the recorded step.
+const currentReceipt = `a.item_id IS NOT NULL AND a.column_id=c.column_id
+  AND c.completed_at IS a.completed_at AND c.updated_at<=a.finished_at`;
+const matchesRun = `s.state='exited' AND s.exit_code=0 AND s.ended_at<=a.finished_at
+  AND (latest.id=s.id OR (
+    i.source_kind='local-run' AND latest.state='exited' AND latest.exit_code=0
+    AND s.worktree_path<>'' AND latest.worktree_path=s.worktree_path
+    AND latest.started_at>=s.ended_at AND latest.ended_at BETWEEN latest.started_at AND a.finished_at
+    AND NOT EXISTS (SELECT 1 FROM workflow_progress other WHERE other.session_id=latest.id)
+    AND EXISTS (SELECT 1 FROM session_card_revisions r WHERE r.session_id=s.id
+      AND r.card_id=c.id AND r.content_revision=c.content_revision)
+    AND EXISTS (SELECT 1 FROM session_card_revisions r WHERE r.session_id=latest.id
+      AND r.card_id=c.id AND r.content_revision=c.content_revision)
+  ))`;
+const receiptJoins = `LEFT JOIN integration_items i ON i.card_id=c.id AND i.project_id=w.project_id AND i.state='integrated'
+  LEFT JOIN card_adoptions a ON a.item_id=i.id AND a.card_id=c.id
+  LEFT JOIN sessions latest ON a.item_id IS NOT NULL AND latest.project_id=w.project_id AND latest.card_id=c.id
+    AND latest.id=(SELECT id FROM sessions WHERE card_id=c.id ORDER BY started_at DESC, rowid DESC LIMIT 1)`;
+
+// Only inspect the direct inputs of pending cards after a failed start. A left
+// join keeps missing receipts in the count, including external whiteboard links.
+// NULL is unresolved. The empty string is the neutral value for a card without inputs.
+const latestInput = `SELECT CASE
+    WHEN count(*)=0 THEN ''
+    WHEN count(*)=count(accepted) AND max(created_at)<=failure.failed_at THEN max(accepted) END
+  FROM (
+    SELECT d.created_at, CASE WHEN ${currentReceipt} AND (
+      (prior.state='complete' AND ${matchesRun}) OR
+      (prior.card_id IS NULL AND latest.state='exited' AND latest.exit_code=0
+        AND latest.ended_at BETWEEN latest.started_at AND a.finished_at)
+    ) THEN a.finished_at END AS accepted
+    FROM (WITH targets AS (SELECT p.card_id) ${runDependencyQuery()}) d
+    LEFT JOIN cards c ON c.id=d.prerequisite_id AND c.project_id=w.project_id AND c.archived_at IS NULL
+    LEFT JOIN workflow_progress prior ON prior.workflow_id=w.id AND prior.step_index=p.step_index AND prior.card_id=c.id
+    ${receiptJoins}
+    LEFT JOIN sessions s ON s.id=prior.session_id AND s.project_id=w.project_id AND s.card_id=c.id
+  )`;
+
 /** Reuse the same revision and receipt checks for the project and the cross-project inbox.
  * Scope the outer query by projectId or workflowId. Never add a row back to the runnable route. */
 export const workflowStepRows = `SELECT w.id AS workflowId, w.project_id AS projectId, p.rowid AS position, p.card_id AS cardId, p.session_id AS sessionId, p.state,
-      CASE WHEN p.state='pending' AND w.state='paused'
-        AND EXISTS (SELECT 1 FROM workflow_start_errors e WHERE e.workflow_id=w.id) THEN (
-        SELECT CASE WHEN count(*)=1 AND max(d.created_at)<=(
-          SELECT e.failed_at FROM workflow_start_errors e WHERE e.workflow_id=w.id
-        ) THEN min(d.prerequisite_id) END
-        FROM (WITH targets AS (SELECT p.card_id) ${runDependencyQuery()}) d
-      ) END AS solePrerequisiteId,
-      CASE WHEN a.item_id IS NOT NULL AND a.column_id=c.column_id
-        AND c.completed_at IS a.completed_at AND c.updated_at<=a.finished_at
-        AND s.state='exited' AND s.exit_code=0 AND s.ended_at<=a.finished_at
-        AND (latest.id=s.id OR (
-          i.source_kind='local-run' AND latest.state='exited' AND latest.exit_code=0
-          AND s.worktree_path<>'' AND latest.worktree_path=s.worktree_path
-          AND latest.started_at>=s.ended_at AND latest.ended_at BETWEEN latest.started_at AND a.finished_at
-          AND NOT EXISTS (SELECT 1 FROM workflow_progress other WHERE other.session_id=latest.id)
-          AND EXISTS (SELECT 1 FROM session_card_revisions r WHERE r.session_id=s.id
-            AND r.card_id=c.id AND r.content_revision=c.content_revision)
-          AND EXISTS (SELECT 1 FROM session_card_revisions r WHERE r.session_id=latest.id
-            AND r.card_id=c.id AND r.content_revision=c.content_revision)
-        ))
+      CASE WHEN p.state='pending' AND w.state='paused' AND failure.failed_at IS NOT NULL
+        THEN (${latestInput}) END AS latestInputAt,
+      CASE WHEN p.state='complete' AND ${currentReceipt} AND ${matchesRun}
       THEN a.finished_at END AS finishedAt, latest.id<>s.id AS revised
     FROM workflows w JOIN workflow_progress p ON p.workflow_id=w.id AND
       p.step_index=CASE WHEN w.state='done' THEN json_array_length(w.steps_json)-1 ELSE w.current_step END
     JOIN cards c ON c.id=p.card_id AND c.project_id=w.project_id AND c.archived_at IS NULL
-    LEFT JOIN integration_items i ON i.card_id=p.card_id AND i.project_id=w.project_id
-      AND i.state='integrated' AND p.state='complete'
-    LEFT JOIN card_adoptions a ON a.item_id=i.id AND a.card_id=p.card_id
+    LEFT JOIN workflow_start_errors failure ON failure.workflow_id=w.id
+    ${receiptJoins} AND p.state='complete'
     LEFT JOIN sessions s ON a.item_id IS NOT NULL AND s.id=p.session_id AND s.project_id=w.project_id AND s.card_id=p.card_id
-    LEFT JOIN sessions latest ON s.id IS NOT NULL AND latest.project_id=w.project_id AND latest.card_id=p.card_id
-      AND latest.id=(SELECT id FROM sessions WHERE card_id=p.card_id ORDER BY started_at DESC, rowid DESC LIMIT 1)
     WHERE w.state IN ('running','paused','done')
-      AND EXISTS (SELECT 1 FROM workflow_progress sibling WHERE sibling.workflow_id=w.id
-        AND sibling.step_index=p.step_index AND sibling.card_id<>p.card_id)`;
+      AND (EXISTS (SELECT 1 FROM workflow_progress sibling WHERE sibling.workflow_id=w.id
+        AND sibling.step_index=p.step_index AND sibling.card_id<>p.card_id)
+        OR (w.state='paused' AND p.state='pending' AND failure.failed_at IS NOT NULL
+          AND json_array_length(w.card_ids_json)=1 AND json_extract(w.card_ids_json,'$[0]')=p.card_id))`;
 
-/** Attach only the current multi-card step to a local snapshot. The workflow
+/** Attach the current multi-card step or a single card's verified external inputs. The workflow
  * engine deliberately removes a card from the route after adoption. Reunite
  * its recorded result here, without putting its ID back into the runnable set.
  * A project-wide read avoids one extra history query per saved workflow. */
@@ -50,21 +71,22 @@ export function addStepCards(db: StudioStore['db'], projectId: string, workflows
   const relevant = workflows.filter(flow => !flow.plan && !flow.adoptedAt &&
     (flow.state === 'paused' || flow.state === 'running' || flow.state === 'done'));
   if (!relevant.length) return;
-  const rows = db.prepare(`SELECT * FROM (${workflowStepRows}) WHERE projectId=@projectId ORDER BY position`).all({ projectId }) as (WorkflowStepCard & { workflowId: string; finishedAt: string | null; revised: number | null })[];
+  const rows = db.prepare(`SELECT * FROM (${workflowStepRows}) WHERE projectId=@projectId ORDER BY position`).all({ projectId }) as (WorkflowStepCard & { workflowId: string; finishedAt: string | null; revised: number | null; latestInputAt: string | null })[];
 
   const steps = new Map<string, WorkflowStepCard[]>();
-  for (const { workflowId, cardId, sessionId, state, finishedAt, revised, solePrerequisiteId } of rows) {
+  for (const { workflowId, cardId, sessionId, state, finishedAt, revised, latestInputAt } of rows) {
     const current = steps.get(workflowId) ?? [];
     // Never attribute another session's changes to the earlier step or put the
     // removed card back on the runnable route. Only the card itself was adopted.
     const receipt = finishedAt && (revised ? { revisedCardAdoptedAt: finishedAt } : { adoptedAt: finishedAt });
-    current.push({ cardId, state, sessionId, ...receipt, ...(solePrerequisiteId ? { solePrerequisiteId } : {}) });
+    current.push({ cardId, state, sessionId, ...receipt, ...(latestInputAt !== null ? { inputs: { adoptedAt: latestInputAt || null } } : {}) });
     steps.set(workflowId, current);
   }
   for (const flow of relevant) {
     const ids = new Set(flow.cardIds);
     const cards = steps.get(flow.id)?.filter(item => stepCardAdoption(item) || ids.has(item.cardId));
-    if (!cards || cards.length < 2 || new Set(cards.map(row => row.cardId)).size !== cards.length) continue;
+    if (!cards?.length || new Set(cards.map(row => row.cardId)).size !== cards.length) continue;
+    if (cards.length === 1 && (!cards[0]!.inputs?.adoptedAt || flow.cardIds.length !== 1)) continue;
     if (cards.filter(item => ids.has(item.cardId)).length === ids.size) flow.stepCards = cards;
   }
 }

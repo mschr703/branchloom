@@ -178,6 +178,41 @@ let current: Awaited<ReturnType<typeof sendFromMember>>;
 const amendedReport = it.extend<{ amended: boolean }>({ amended: true });
 beforeEach<{ amended?: boolean }>(async ({ amended }) => { current = await sendFromMember(amended); }, 300_000);
 
+it('shows only the correction on a different local HEAD and requires a fresh review in a separate team copy', async () => {
+  const { f, owner, input, baseCommit, headCommit, apply, state } = current;
+  const original = owner.checkout();
+  // Commit an unrelated local file and part of the very file changed by the
+  // sender. Keep a staged change, an edit and the private untracked note.
+  git(original, 'add', '--', 'map.txt');
+  git(original, 'commit', '-qm', 'Private route');
+  const head = git(original, 'rev-parse', 'HEAD');
+  writeFileSync(join(original, 'next.txt'), 'staged on owner device');
+  git(original, 'add', '--', 'next.txt');
+  writeFileSync(join(original, 'map.txt'), 'unfinished');
+  const saved = state(original);
+  const comparison = await owner.adoption.look(input);
+  expect(comparison).toMatchObject({ from: baseCommit, head: { commit: headCommit }, joined: false, conflicts: [],
+    adopted: false, test: null, blocker: { reason: 'Choose a separate copy of the current team version.', files: [] } });
+  expect(comparison.files.map(file => file.path)).toEqual(['map.txt']);
+  expect(JSON.stringify(comparison)).not.toContain('unfinished');
+  await expect(owner.adoption.adopt({ ...apply, token: comparison.token })).rejects.toThrow('separate copy');
+  await expect(owner.adoption.test({ ...input, token: comparison.token })).rejects.toThrow('separate copy');
+  expect(owner.checkout()).toBe(original);
+  expect(state(original)).toEqual(saved);
+  expect(await owner.setup.read(f.scope())).toMatchObject({ ready: true, localCommit: head, commit: baseCommit });
+  const choice = { workspaceId: f.workspaceId, projectId: f.projectId, memberId: f.owner.id,
+    commit: baseCommit, expectedRevision: 1, expectedCheckout: { path: original, head }, confirmed: true as const };
+  await owner.setup.useLocalReviewBase(choice);
+  expect(owner.checkout()).not.toBe(original);
+  expect(git(owner.checkout(), 'rev-parse', 'HEAD')).toBe(baseCommit);
+  await expect(owner.adoption.adopt({ ...apply, token: comparison.token })).rejects.toThrow(RESULT_MOVED);
+  const currentLook = await owner.adoption.look(input);
+  expect(currentLook.blocker).toBeNull();
+  await expect(owner.adoption.adopt({ ...apply, token: currentLook.token })).resolves.toMatchObject({ commit: headCommit, revision: 2 });
+  expect(git(owner.checkout(), 'rev-parse', 'HEAD')).toBe(baseCommit);
+  expect(state(original)).toEqual(saved);
+}, 300_000);
+
 it('refuses a downgrade, an unconfirmed review, or a staged edit during the final request before publishing', async () => {
   const { owner, ownerHome, f, apply, old } = current;
   await expect(owner.adoption.adopt({ ...apply, correction: undefined })).rejects.toThrow(RESULT_MOVED);

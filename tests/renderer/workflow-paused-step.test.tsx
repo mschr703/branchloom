@@ -33,7 +33,7 @@ describe('paused multi-step workflow view', () => {
     const recent: Workflow = { ...workflow, cardIds: [remaining.id], pauseReason: 'user',
       startError: { message: 'Karte „Desserts“: Übernimm zuerst das Ergebnis.', at },
       stepCards: [{ cardId: 'card', sessionId: 'first', state: 'complete', adoptedAt: '2026-11-24T05:00:00.000Z' },
-        { cardId: remaining.id, state: 'pending', sessionId: null, solePrerequisiteId: 'card' }] };
+        { cardId: remaining.id, state: 'pending', sessionId: null, inputs: { adoptedAt: '2026-11-24T05:00:00.000Z' } }] };
     const html = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot,
       cards: [...snapshot.cards, remaining], workflows: [recent] }, mutate, onOpenWorktree: () => undefined }));
     expect(html).toContain('1 von 2 Karten bearbeitet');
@@ -45,7 +45,7 @@ describe('paused multi-step workflow view', () => {
     const buttons = article.slice(article.indexOf('class="workflow-actions"'));
     expect(buttons).toContain('Beim Fortsetzen prüft Branchloom');
     expect(buttons).not.toContain('Übernimm zuerst das Ergebnis.');
-    const uncertain = { ...recent, stepCards: [recent.stepCards![0]!, { ...recent.stepCards![1]!, solePrerequisiteId: undefined }] };
+    const uncertain = { ...recent, stepCards: [recent.stepCards![0]!, { ...recent.stepCards![1]!, inputs: undefined }] };
     const pending = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot,
       cards: [...snapshot.cards, remaining], workflows: [uncertain] }, mutate, onOpenWorktree: () => undefined }));
     expect(pending).not.toContain('<summary>Letzter Startversuch</summary>');
@@ -80,21 +80,22 @@ describe('paused multi-step workflow view', () => {
     const last = cards[7]!, seventh = cards[6]!;
     const early = '2026-11-24T03:00:00.000Z', later = '2026-11-24T05:00:00.000Z';
     const reason = 'Karte „Teil 7“: Sichere die offenen Änderungen von „Teil 6“ und übernimm sie ins Projekt.';
-    const view = (solePrerequisiteId?: string, extra = early, message = reason) => {
+    const view = (received?: string | null, extra = early, message = reason) => {
       const current: Workflow = { ...workflow, cardIds: [last.id], pauseReason: 'user', startError: { message, at },
         stepCards: [...cards.slice(0, 6).map((card, i) => ({ cardId: card.id, state: 'complete' as const,
           sessionId: 'original-' + i, adoptedAt: i === 5 ? extra : early })),
           { cardId: seventh.id, state: 'complete', sessionId: 'original-6', revisedCardAdoptedAt: later },
-          { cardId: last.id, state: 'pending', sessionId: null, solePrerequisiteId }] };
+          { cardId: last.id, state: 'pending', sessionId: null, inputs: received === undefined ? undefined : { adoptedAt: received } }] };
       return renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, cards, workflows: [current] }, mutate }));
     };
-    const accepted = view(seventh.id);
+    const accepted = view(later);
     expect(accepted).toContain('7 von 8 Karten bearbeitet');
     expect(accepted).toContain('7 ins Projekt übernommen');
     expect(accepted).toContain('<summary>Letzter Startversuch</summary>');
     expect(accepted).toContain(reason);
-    for (const other of [view(), view(cards[2]!.id), view(seventh.id, later),
-      view(seventh.id, early, 'Karte „Teil 7“ wartet auf die aktuelle Wireframe-Freigabe.')])
+    expect(view(later, later)).toContain('<summary>Letzter Startversuch</summary>');
+    for (const other of [view(), view(early), view(null, later),
+      view(later, early, 'Karte „Teil 7“ wartet auf die aktuelle Wireframe-Freigabe.')])
       expect(other).not.toContain('<summary>Letzter Startversuch</summary>');
   });
 

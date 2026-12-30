@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpRight, List, Plus, Trash2, Undo2 } from 'lucide-react';
 import { CARD_PRIORITIES } from '../../shared/card-metadata';
 import { deferTasks, missingTasks, taskLayers, taskTitleKey, taskRoles, TASK_BATCH_LIMIT, TASK_RESULT_LIMIT, TASK_TEST_LIMIT, type TaskNode } from '../../shared/idea-task-plan';
@@ -35,6 +35,7 @@ const fieldText = (value: string) => value.replace(/ *[\t\r\n]+[ \t\r\n]*/g, ' '
 type Props = {
   nodes: TaskNode[];
   external?: ReadonlySet<string>;
+  earlierNames?: ReadonlyMap<string, string[]>;
   issue?: TaskFieldIssue;
   issueId?: string;
   focus: string;
@@ -44,7 +45,20 @@ type Props = {
   change: (nodes: TaskNode[], editedTitle?: string) => void;
 };
 
-export function IdeaTaskGraph({ nodes, external, focus, select, change, issue, issueId, showList, disabled = false }: Props) {
+/** Use the numbers visible in this list, even after reordering or splitting the plan. */
+export function TaskWaitNames({ cards, after, existing = [] }: {
+  cards: readonly Pick<TaskNode, 'key' | 'title'>[]; after: readonly string[]; existing?: readonly string[];
+}) {
+  const names = after.map(key => {
+    const index = cards.findIndex(item => item.key === key);
+    const card = cards[index];
+    if (!card) return '#' + key.slice(0, 6);
+    return card.title.trim() ? `${card.title} (#${index + 1})` : '#' + (index + 1);
+  });
+  return [...names, ...existing].map((name, i) => <Fragment key={i}>{i > 0 && ', '}<bdi>{name}</bdi></Fragment>);
+}
+
+export function IdeaTaskGraph({ nodes, external, earlierNames, focus, select, change, issue, issueId, showList, disabled = false }: Props) {
   const language = useUiLanguage(), t = taskText(language), p = planningText(language, true), b = boardLabels(language);
   const layers = taskLayers(nodes), tasks = layers.flat(), selected = tasks.find(task => task.key === focus) ?? tasks[0];
   const index = (key: string) => tasks.findIndex(task => task.key === key);
@@ -177,7 +191,8 @@ export function IdeaTaskGraph({ nodes, external, focus, select, change, issue, i
         <button ref={node === selected ? row : undefined} type="button" aria-pressed={node === selected} onClick={() => open(node.key)}>
           <strong>{label(node.key)}</strong>
           {related(node) === 'before' && <small>{copy('before')} · #{number}</small>}
-          {node.after.length > 0 && <span>{t('waits')} {node.after.map(key => '#' + (index(key) + 1)).join(', ')}</span>}
+          {(node.after.length > 0 || earlierNames?.has(node.key)) && <span>{t('waits')}{' '}
+            <TaskWaitNames cards={tasks} after={node.after} existing={earlierNames?.get(node.key)} /></span>}
           <small>{b(node.priority)} · {node.role === 'manual' ? t('myself') : p(node.role)}</small>
         </button>
       </div>)}

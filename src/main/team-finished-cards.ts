@@ -1,3 +1,4 @@
+import { renewedInput } from './team-input-renewal';
 import type { TeamFinishedCard, TeamFinishedCorrection } from '../shared/team-finished-card';
 import { codeOf, type Predecessor, type PredecessorCode } from './predecessor-code';
 import { cardFacts, newestFirst } from './predecessor-results';
@@ -21,8 +22,16 @@ export function finishedTeamCards(store: StudioStore, cardId: string, hosted: bo
   const done = teamRunGates(store, projectId, [cardId], hosted, corrections).get(cardId)!.dependencies
     .filter(({ status, prerequisiteCardId }) => status !== 'blocked' && !peers.has(prerequisiteCardId));
   const base = done.length ? resolveCardRunBase(store, projectId, cardId, hosted).commit : null;
-  return newestFirst(done.map(({ prerequisiteCardId, status, runId }): TeamFinishedCard => {
+  return newestFirst(done.map((dependency): TeamFinishedCard => {
+    const { prerequisiteCardId, status, runId } = dependency;
     const { title } = store.card(prerequisiteCardId);
+    const approval = renewedInput(dependency);
+    if (approval) {
+      if (approval.commit !== base) throw Error(TEAM_RUN_BLOCKED);
+      return { cardId: prerequisiteCardId, title: sharedTeamTitle(title), done: 'confirmed', at: approval.at,
+        changed: false, corrected: false, notes: null, git: null, code: { commit: approval.commit, reason: null },
+        reviewed: { id: approval.id, revision: approval.revision, paths: approval.paths } };
+    }
     const card: Predecessor = { cardId: prerequisiteCardId, title, by: status === 'released' || status === 'approved' ? status : 'workflow',
       revision: store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(prerequisiteCardId) as number };
     const code = base ? codeOf(store, card.cardId, { project: store.project(projectId).path, commit: base, base, own: true }) : null;

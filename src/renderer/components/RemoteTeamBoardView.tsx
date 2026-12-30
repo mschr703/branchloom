@@ -34,7 +34,8 @@ import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { LocalTeamUsage } from './LocalTeamUsage';
 import { SettledQuestions, TeamCardStart } from './TeamCardStart';
-import type { StartPartChoice } from '../../shared/start-package';
+import { REPLAY_CHANGED, REPLAY_FOLDER, type StartPartChoice } from '../../shared/start-package';
+import { replayProblem, replayText } from './team-replay-language';
 import { ClaudeCommandChoice } from './ClaudeCommands';
 import { useCardStartTarget } from './CardStartTarget';
 import { startTargetText } from './start-target-language';
@@ -261,6 +262,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
   const [runProfile, setRunProfile] = useState<{ card: string; id: string } | null>(null);
   /** The one start the person opted in for. Any other card, agent or model asks again. */
   const [supplementFor, setSupplementFor] = useState('');
+  const [replayChoice, setReplayChoice] = useState<string>();
   const [knowledgeChoice, setKnowledgeChoice] = useState<ReferenceChoice[]>([]);
   const [agentList, setAgentList] = useState<AgentPreset[] | 'error' | null>(null);
   const [preferredAgentId, setPreferredAgentId] = useState<string | null>(null);
@@ -331,7 +333,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
     onSourceCard?.(id);
     setWorkflowCard(undefined);
     focusedCard.current = id ?? undefined;
-    setSelectedId(id); setProposalFocusCardId(null); setReviewFocus(null); setChosenPart(undefined);
+    setSelectedId(id); setReplayChoice(undefined); setProposalFocusCardId(null); setReviewFocus(null); setChosenPart(undefined);
     setUnlisted(undefined); setPreviousResult(undefined);
     setFocusNotice(''); setNotice('');
   }, [onSourceCard]);
@@ -931,11 +933,32 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
     board?.projectPauseState !== 'active', canApplyPlanning && !!rights?.canManageTask, !!rights?.canStartAgent);
   const references = useTeamCardReferences({ workspaceId, projectId, memberId: ownMemberId, language, queueRunning: board?.queueState === 'running',
     canDecide: editable && !offline && canApplyPlanning && !!rights?.canManageTask && rights.canAcceptPlan, onSaved: setFocusNotice });
+  // A later failed attempt may point back to the successful contribution. It does
+  // not become a result itself. The worker rechecks that original run and its outbox.
+  const retry = visibleMemberRun && ['failed', 'cancelled', 'expired'].includes(visibleMemberRun.state) &&
+    visibleMemberRun.exitCode === null && !visibleMemberRun.stopRequestedAt && !visibleMemberRun.changedPaths.length
+    ? visibleMemberRun.replaySource : undefined;
+  const sourceRun = retry?.state === 'succeeded' && retry.exitCode === 0 && retry.changedPaths.length && retry.runId !== visibleMemberRun?.id
+    ? retry.runId : ownResult && senderRun === ownResult.id && !ownResult.stopRequestedAt && ownResult.changedPaths?.length && memberCorrections
+      ? ownResult.id : undefined;
+  const replayKey = selected && ownMemberId && sourceRun && visibleMemberRun?.workspaceId === workspaceId &&
+    visibleMemberRun.actorId === ownMemberId && !visibleMemberRun.codeHidden && !visibleMemberRun.readOnly && !visibleMemberRun.baseBranch &&
+    resultsAllowed && rights?.memberCorrections && !rights.noResultPickup && rights.canShareResult && rights.canStartAgent && !handover.correctionBlocker &&
+    !board?.repositoryBases && board?.projectPauseState === 'active' && !error && !reads && !pendingReport && !selected.completedAt &&
+    !selected.memberRun && !selected.runningSince && !selected.workflowStep && !selected.workflowBound && !selected.coordination && !selected.base &&
+    !references.ids.has(selected.id) && !target.request.expectedStudioKey && !ownRunError &&
+    (!selected.assigneeMemberId || selected.assigneeMemberId === ownMemberId) &&
+    JSON.stringify([workspaceId, projectId, ownMemberId, selected.id, selected.revision, visibleMemberRun.id, sourceRun, delivered?.transferId, delivered?.decision, delivered?.outdated]);
+  const replayRunId = replayKey && replayKey === replayChoice && part === 'details' ? sourceRun : undefined;
+  useLayoutEffect(() => { if (!replayRunId) setReplayChoice(undefined); }, [replayRunId]);
+  const compareContribution = replayKey && !workerBusy ? () => {
+    setSupplementFor(''); setReplayChoice(replayKey); showStart();
+  } : undefined;
   const decidesOrder = canApplyPlanning && !!rights?.canAcceptPlan && !rights.archived;
   /** The one that the manager may ask about before the agent of this member begins. */
   const askedCard = selected && ownMemberId && !references.ids.has(selected.id) ? { id: selected.id, projectId, title: selected.title, team: { workspaceId, expectedMemberId: ownMemberId, expectedRevision: selected.revision } } : undefined;
   const waits = useTeamCardWaits({ workspaceId, projectId, memberId: ownMemberId, board, references: references.ids, names: memberNames,
-    offline: !!error, canDecide: decidesOrder, reload });
+    offline: !!error, canDecide: decidesOrder, canRenew: ownerTransfers && !!rights?.canStartAgent && !rights.codeLimit, reload });
   const waitCard = (cardId: string | null) => waits?.snapshot.cards.find(item => item.id === cardId);
   const [waitsFor, setWaitsFor] = useState<string | null>(null);
   const waitsTarget = decidesOrder ? waitCard(waitsFor) : undefined;
@@ -1415,6 +1438,8 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
               {visibleMemberRun && !startsAfresh && <div className="remote-member-worker-heading"><strong>{t('runHere')}</strong></div>}
               <TeamAgentSetupPanel key={`${workspaceId}:${projectId}:${ownMemberId}`} workspaceId={workspaceId} memberId={ownMemberId ?? undefined}
                 projectId={projectId} compact disabled={offline || workerBusy} onCheckoutChange={setCheckoutPath} onOpenTeam={onOpenTeam} />
+              {retry && compareContribution && !replayRunId && <button type="button" className="secondary-button" onClick={compareContribution}>
+                {replayText.text(language, 'Vorherigen Beitrag erneut vergleichen')}</button>}
               {agentList === null ? <p className="inline-note" role="status">{t('checkingAgents')}</p>
                 : agentList === 'error' ? <p className="inline-error" role="alert">{t('agentsError')}{' '}
                   <button type="button" className="text-button" onClick={() => setReloadToken((current) => current + 1)}>{t('recheck')}</button></p>
@@ -1443,7 +1468,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
                 onEffort={effort => setRunSetup(current => ({ ...current, effort }))} />}
               {profile?.kind === 'claude' && !reads && runRights({ kind: 'claude', args: profile.args ?? [] }, true).type === 'commands' &&
                 <ClaudeCommandChoice projectId={projectId} language={language} disabled={workerBusy} onChange={setClaudeRuns} />}
-              {ownMemberId && profile?.kind === 'codex' && profile.enabled && board.supportsRunSupplements && !offline &&
+              {!replayRunId && ownMemberId && profile?.kind === 'codex' && profile.enabled && board.supportsRunSupplements && !offline &&
                 !workerBusy && !selected.memberRun && !selected.runningSince && !selected.completedAt &&
                 (!selected.assigneeMemberId || selected.assigneeMemberId === ownMemberId) &&
                 profile.args?.every(arg => arg === '--ignore-user-config' || arg === '--skip-git-repo-check') &&
@@ -1463,11 +1488,12 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
               {workflowStep => {
               const locked = references.ids.has(selected.id) || workflowStep === null || offline || selected.runGate?.canStart === false || board.projectPauseState !== 'active' || !ownMemberId || !checkoutPath || !selectedAgentId || programBlocked || workerBusy || isActive(visibleMemberRun) || rights.archived || target.blocked;
               const choice = { ...(profile && profile.kind !== 'custom' && runModel.trim() ? { model: runModel.trim() } : {}), ...(runEffort && { effort: runEffort }) };
-              const launch = async (leaveOut?: StartPartChoice[], expectedRules?: string, expectedMemberTask?: string) => {
-                if (!ownMemberId || locked || launching.current.has(selected.id)) return;
+              const launch = async (leaveOut?: StartPartChoice[], expectedRules?: string, expectedMemberTask?: string, comparedRunId?: string, replayOnly?: true) => {
+                if (!ownMemberId || locked || launching.current.has(selected.id) || comparedRunId !== replayRunId || (replayOnly && !replayRunId) ||
+                  (replayRunId && (!expectedMemberTask || workflowStep || reads || target.request.expectedStudioKey))) return;
                 launching.current.add(selected.id);
                 const actorIdAtStart = ownMemberId;
-                const allowSupplements = supplementFor === supplementKey;
+                const allowSupplements = !replayRunId && supplementFor === supplementKey;
                 setSupplementFor('');
                 setBusyWorkerCards((current) => [...new Set([...current, selected.id])]);
                 setWorkerErrors((current) => ({ ...current, [selected.id]: '' }));
@@ -1477,9 +1503,10 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
                     ...(workflowStep && { workflowStep }),
                     ...(allowSupplements && { allowSupplements: true as const }),
                     ...(reads && { readOnly: true as const }),
-                    ...(knowledgeChoice.length > 0 && { knowledge: knowledgeChoice }),
+                    ...(!replayOnly && knowledgeChoice.length > 0 && { knowledge: knowledgeChoice }),
                     ...(leaveOut?.length && { leaveOut }), ...(expectedRules && { expectedRules }),
-                    ...(expectedMemberTask && { expectedMemberTask }), ...choice });
+                    ...(expectedMemberTask && { expectedMemberTask }), ...(replayRunId && { replayRunId }), ...(replayOnly && { replayOnly }), ...choice });
+                  if (replayRunId) setReplayChoice(current => current === replayKey ? undefined : current);
                   setWorkerActivity((current) => {
                     const previous = current[selected.id];
                     const base = previous?.actorId === actorIdAtStart && previous.runId === result.runId
@@ -1494,16 +1521,21 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
                   setPendingReports((current) => ({ ...current, [selected.id]: null }));
                   const pending = await window.studio.pendingTeamMemberReportForCard({ workspaceId, projectId, cardId: selected.id });
                   setPendingReports((current) => ({ ...current, [selected.id]: pending }));
-                } catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: memberRunReport(language, failureText(reason)) })); }
+                } catch (reason) {
+                  const message = failureText(reason);
+                  setWorkerErrors(current => ({ ...current, [selected.id]: replayRunId && (message === REPLAY_CHANGED || message === REPLAY_FOLDER)
+                    ? replayProblem(language, message) : memberRunReport(language, message) }));
+                }
                 finally { launching.current.delete(selected.id); setBusyWorkerCards((current) => current.filter((id) => id !== selected.id)); }
               };
               return <TeamCardStart language={language} disabled={workerBusy} revision={JSON.stringify([visibleMemberRun?.id, claudeRuns, studioChoices, checkoutPath, selected.runGate?.dependencies.map(({ prerequisiteCardId, status }) => [prerequisiteCardId, status])])} agreement={Boolean(selected.coordination)}
+                replay={replayRunId ? { runId: replayRunId, cancel: () => { setReplayChoice(undefined); if (!retry) choosePart('changes'); } } : undefined}
                 fallback={detailText('receives')} note={draftPending ? detailText('notDraft') : ''}
                 code={{ owner: handover.owner, fixed: !!selected.base, here: !!checkoutPath, onOpen: openResult }}
                 asked={askedCard ? { card: askedCard, locked, agent: profile, start: (...args) => void launch(...args), came: () => setCameToStart({ card: selected.id }), active: !offline && !reads && !workerBusy && !selected.completedAt && !isActive(visibleMemberRun) } : undefined}
                 request={workflowStep === null || offline || !ownMemberId || !profile || programBlocked || target.blocked || references.ids.has(selected.id) || workerBusy || isActive(visibleMemberRun) ? null
                   : { workspaceId, projectId, cardId: selected.id, expectedRevision: selected.revision, expectedMemberId: ownMemberId, agentId: profile.id, ...target.request, ...choice,
-                    ...(workflowStep && { workflowStep }), ...(supplementFor === supplementKey && { allowSupplements: true as const }),
+                    ...(workflowStep && { workflowStep }), ...(replayRunId ? { replayRunId } : supplementFor === supplementKey && { allowSupplements: true as const }),
                     ...(reads && { readOnly: true as const }), ...(knowledgeChoice.length > 0 && { knowledge: knowledgeChoice }) }}>
               {start => <>
                 {!offline && !checkoutPath && <p className="field-help">{targetText('Für den Start fehlt der lokale Projektordner. Richte ihn oben ein.')}</p>}
@@ -1546,6 +1578,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
         ...ownResult || received ? [{ id: 'changes' as const, label: cardSectionCopy(language)('changes'), icon: GitBranch,
           content: senderRun ? <TeamMemberResultPreview key={senderRun} workspaceId={workspaceId} projectId={projectId}
             cardId={selected.id} runId={senderRun}
+            replay={!retry && ownMemberId && compareContribution ? { memberId: ownMemberId, compare: compareContribution } : undefined}
             onOpenGroup={selected.coordination && !rights.archived && !rights.codeLimit ? () => choosePart('review') : undefined}
             onOpenMembers={onOpenTeam} ownerReview={review}
             rights={handover} received={ownTransfer ?? delivered} active={part === 'changes'} verifyRenewal={verifyRenewal}

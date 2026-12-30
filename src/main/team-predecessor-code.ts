@@ -63,6 +63,7 @@ type ConfirmedTask = Pick<MemberStartRequest, 'workspaceId' | 'projectId' | 'car
   memberId: string; title: string; description: string; task?: TeamCardTask;
   base?: string; repository?: ProjectRepository; seen?: ReadonlyMap<string, SeenCode>;
   materials: ReturnType<typeof memberMaterialVersions>;
+  replayToken?: string;
   agent: AgentPreset; launcher: AgentLauncher | null; effort?: MemberStartRequest['effort'] | null; commands: boolean;
 };
 
@@ -72,14 +73,15 @@ export function memberTaskStamp(input: ConfirmedTask): string {
   const { agent, launcher, repository, task } = input;
   const base = repository ? [repository.id, repository.revision, repository.commit, repository.fullName, repository.defaultBranch,
     repository.visibility, repository.rules, repository.privatePaths] : input.base;
-  const earlier = task?.predecessors?.map(({ cardId, title, done, at, changed, corrected, notes, git, code, correction }) =>
+  const earlier = task?.predecessors?.map(({ cardId, title, done, at, changed, corrected, notes, git, code, correction, reviewed }) =>
     [cardId, title, done, at, changed, corrected, notes, git && [git.head, git.committed, git.dirty, git.files, git.fileCount],
       !repository && code && [code.commit, code.reason], input.seen?.get(cardId),
-      ...(!repository && correction ? [correction] : [])]);
+      ...(!repository && correction ? [correction] : []), ...(!repository && reviewed ? [reviewed] : [])]);
   const hash = createHash('sha256').update(JSON.stringify([
     input.workspaceId, input.projectId, input.cardId, input.expectedRevision, input.memberId,
     input.title, input.description, task && fixedTask(task),
     input.workflowStep && workflowStepDigest(input.workflowStep), base, earlier, input.materials,
+    ...(input.replayToken ? [input.replayToken] : []),
     agent.id, agent.name, agent.kind, agent.command, agent.args, agent.model, agent.role, agent.enabled, input.effort,
     Boolean(input.readOnly), Boolean(!repository && input.allowSupplements), input.commands,
     launcher && [launcher.executable, launcher.prefixArgs, [launcher.executable, ...launcher.prefixArgs].map(programFile)]

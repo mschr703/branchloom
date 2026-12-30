@@ -1,4 +1,5 @@
 import { teamAgentName } from '../team-card-agent-view';
+import { replayText } from './team-replay-language';
 import type { TeamMemberRunSummary as VisibleRun } from '../../main/team-workspace';
 import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
 import { codeLimitText } from '../team-code-limit';
@@ -33,6 +34,7 @@ export function TeamMemberRunSummary({ run, actorName, collisionAssessment, card
 }) {
   const language = useUiLanguage();
   const t = useTeamRunText();
+  const local = run.replayOnly === true ? replayText.speak(language) : null;
   const active = run.state === 'reserved' || run.state === 'dispatching' || run.state === 'running';
   const ended = run.state === 'succeeded' || run.state === 'failed';
   const stopPending = (run.state === 'dispatching' || run.state === 'running') && Boolean(run.stopRequestedAt);
@@ -40,10 +42,11 @@ export function TeamMemberRunSummary({ run, actorName, collisionAssessment, card
   const stopped = run.state === 'failed' && Boolean(run.stopRequestedAt);
   const explanation = stopped ? 'Der Agent wurde auf Wunsch angehalten.' : stopPending ? 'Bis der Agent wirklich anhält, bleibt die Karte belegt.' : explained[run.state];
   const moved = (label: string, at: string) => <p>{label} · <time dateTime={at}>{t.date(at)}</time></p>;
-  return <section className="team-member-run-summary" aria-label={t('Lauf des Agenten')}>
+  return <section className="team-member-run-summary" aria-label={local ? local('Lokaler Vergleich') : t('Lauf des Agenten')}>
     <div className="team-member-run-summary-line"><span className={`team-member-run-signal${active ? ' is-active' : ''}`} aria-hidden="true" />
-      <strong>{stopped ? t('Gestoppt') : stopPending ? t('Stopp angefragt') : t(teamMemberRunStateLabel(run.state))}</strong><span>{actorName || t('Teammitglied')}{run.agent && ' · ' + teamAgentName(language, run.agent)}{run.baseBranch && ' · ' + t('Start von {0}', run.baseBranch)}</span></div>
-    {explanation && <p>{t(explanation)}{run.exitCode && !stopped ? ' ' + t('Fehlercode {0}', run.exitCode) + '.' : ''}</p>}
+      <strong>{stopped ? t('Gestoppt') : stopPending ? t('Stopp angefragt') : t(teamMemberRunStateLabel(run.state))}</strong><span>{actorName || t('Teammitglied')}{!local && run.agent && ' · ' + teamAgentName(language, run.agent)}{run.baseBranch && ' · ' + t('Start von {0}', run.baseBranch)}</span></div>
+    {local ? <p>{run.state === 'succeeded' ? local('Ohne KI auf den Teamstand gebracht') : local('Lokaler Vergleich')}</p>
+      : explanation && <p>{t(explanation)}{run.exitCode && !stopped ? ' ' + t('Fehlercode {0}', run.exitCode) + '.' : ''}</p>}
     {run.state === 'succeeded' && run.reviewMove && moved(run.reviewMove.afterGroupCheck ? t('Nach der gemeinsamen Prüfung automatisch nach „{0}“ verschoben', 'Review')
       : t('Nach dem Lauf automatisch nach „{0}“ verschoben', 'Review'), run.reviewMove.movedAt)}
     {run.knowledge && <p>{t.rich('Mitgegebenes Projektwissen: {0}', run.knowledge.map(({ id, title, releasedAt }, index) =>

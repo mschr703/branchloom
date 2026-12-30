@@ -43,6 +43,7 @@ import { captureRunHandoff } from './team-run-handoff';
 import { keptRunNotes } from './team-run-notes';
 import { runEvidence, saveRunEvidence } from './team-run-evidence';
 import { teamRunGate, TEAM_RUN_BLOCKED } from './team-run-gate';
+import { replayCandidate, type ReplayTarget } from './team-replay-source';
 import { isCardReference, REFERENCE_LOCKED } from './card-reference-lock';
 import { teamRepositories } from './project-repository-store';
 import type { EndedMemberRun } from './team-remote-client';
@@ -128,6 +129,8 @@ export interface TeamMemberRun {
   designProofRevision?: number;
   /** What the device said it starts. Older apps do not say it. */
   agent?: TeamAgentSetting;
+  /** A local comparison in a new copy. No model or CLI was selected. */
+  replayOnly?: true;
   state: 'reserved' | 'dispatching' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'expired';
   createdAt: string; expiresAt: string; updatedAt: string; exitCode: number | null;
   stopRequestedAt: string | null;
@@ -140,6 +143,8 @@ export type TeamMemberRunSummary = Omit<TeamMemberRun, 'cardBrief' | 'cardPlanni
   ownerCorrection?: 'ready' | 'stale' | 'group' | 'unavailable';
   /** Only the member who ran this unsent job sees its outdated starting point. */
   earlierCorrection?: true;
+  /** Private input for another local comparison, never a successful status for the current attempt. */
+  replaySource?: { runId: string; baseCommit: string; changedPaths: string[]; state: 'succeeded'; exitCode: 0 };
   reviewMove?: TeamMemberReviewMove;
   /** The rule of a column took the card on to another phase than the review. */
   phaseMove?: { column: string; movedAt: string; committedRevision: number };
@@ -350,6 +355,10 @@ export function installTeamWorkspaces(db: Database.Database): void {
     WHERE state IN ('reserved','dispatching','running');
   CREATE INDEX IF NOT EXISTS idx_team_member_runs_active_project ON team_member_runs(project_id, updated_at DESC)
     WHERE state IN ('reserved','dispatching','running');
+  CREATE TABLE IF NOT EXISTS team_replay_runs (
+    run_id TEXT PRIMARY KEY REFERENCES team_member_runs(id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL REFERENCES team_member_runs(id)
+  );
   CREATE TABLE IF NOT EXISTS team_member_run_resolutions (
     run_id TEXT PRIMARY KEY REFERENCES team_member_runs(id) ON DELETE CASCADE,
     actor_id TEXT NOT NULL REFERENCES team_members(id), reason TEXT NOT NULL,
@@ -531,7 +540,9 @@ export function installTeamWorkspaces(db: Database.Database): void {
   }
 }
 
-type TeamMemberRunRow = { id: string; workspace_id: string; project_id: string; card_id: string;
+const runWithMode = `SELECT r.*, (SELECT source_id FROM team_replay_runs WHERE run_id=r.id) replay_source
+  FROM team_member_runs r`;
+type TeamMemberRunRow = { id: string; workspace_id: string; project_id: string; card_id: string; replay_source?: string | null;
   actor_id: string; device_id: string; mutation_id: string; card_revision: number; base_commit: string; base_revision: number;
   card_title: string; card_brief: string; card_plan_context: string; state: TeamMemberRun['state']; created_at: string;
   expires_at: string; updated_at: string; exit_code: number | null; changed_paths_json: string;
@@ -548,7 +559,8 @@ function memberRun(row: TeamMemberRunRow): TeamMemberRun {
     createdAt: row.created_at, expiresAt: row.expires_at,
     updatedAt: row.updated_at, exitCode: row.exit_code,
     stopRequestedAt: row.stop_requested_at, changedPaths: JSON.parse(row.changed_paths_json) as string[], ...runAgent(row.agent_json),
-    ...(row.base_branch && { baseBranch: row.base_branch }), ...(row.read_only && { readOnly: true as const }) };
+    ...(row.base_branch && { baseBranch: row.base_branch }), ...(row.read_only && { readOnly: true as const }),
+    ...(row.replay_source && { replayOnly: true as const }) };
 }
 
 /** Preserve specific design and task errors before checking other changes.
@@ -772,17 +784,49 @@ function requireHostedResults(db: Database.Database, gate: ReturnType<typeof tea
     LIMIT 1`).get(JSON.stringify(sources), base.commit, base.revision, Number(bound), gate.cardId)) throw Error(TEAM_RUN_BLOCKED);
 }
 
+type ReplayRequest = { runId: string; revision: number };
+
+function replaySource(store: StudioStore, credential: string, target: ReplayTarget,
+  options: { latest?: string; reservation?: string; revision?: number }) {
+  const { db } = store, { projectId } = target;
+  const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
+  if (actor.id !== target.actorId || actor.workspaceId !== target.workspaceId ||
+      !(['read_code', 'start_agent', 'share_result'] as const).every(right => permits(db, actor, projectId, right))) return;
+  const base = readTeamAgentBase(store, credential, projectId, true);
+  if (options.revision !== undefined && options.revision !== base.revision) return;
+  return replayCandidate(store, target, base, options);
+}
+
+/** Project only onto the author's single-card status, never onto a delivery or a dependency. */
+export function priorReplaySource(store: StudioStore, credential: string, run: TeamMemberRunSummary) {
+  if (!['cancelled', 'expired', 'failed'].includes(run.state) || run.readOnly || run.codeHidden || run.baseBranch ||
+      run.changedPaths.length || run.exitCode !== null || run.stopRequestedAt !== null) return;
+  return replaySource(store, credential, run, { latest: run.id });
+}
+
+function checkReplayReservation(store: StudioStore, credential: string, row: TeamMemberRunRow, enabled: boolean) {
+  if (!row.replay_source) return;
+  if (!enabled || row.agent_json || row.read_only || row.base_branch ||
+      replaySource(store, credential, memberRun(row), { reservation: row.id, revision: row.base_revision })?.runId !== row.replay_source)
+    throw Error(TEAM_RUN_BLOCKED);
+}
+
 /** A reservation is durable, scoped to one member/device and never starts an agent by itself. */
 export function reserveTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
   cardId: string; deviceId: string; expectedRevision: number; mutationId: string; coordinationVersion?: number; joinPoint?: boolean;
-  stepDigest?: string; repository?: RunRepository; agent?: unknown; access?: unknown },
-  now = new Date(), hosted = false):
+  stepDigest?: string; repository?: RunRepository; agent?: unknown; access?: unknown; replayOnly?: ReplayRequest },
+  now = new Date(), hosted = false, corrections = false):
   { run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef; stepDigest?: string; repository?: RunRepository } {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   if (!input || ![input.projectId, input.cardId, input.deviceId, input.mutationId].every((value) => typeof value === 'string' && uuid.test(value)) ||
     !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 ||
     (input.access !== undefined && input.access !== 'read-only')) throw new Error('Invalid team member run request.');
   const readOnly = input.access === 'read-only';
+  const replay = input.replayOnly;
+  if (replay !== undefined && (!hosted || !corrections || !replay || typeof replay !== 'object' ||
+      Object.keys(replay).length !== 2 || typeof replay.runId !== 'string' || !uuid.test(replay.runId) ||
+      !Number.isSafeInteger(replay.revision) || replay.revision < 2 || readOnly || input.agent !== undefined ||
+      input.repository !== undefined || input.stepDigest !== undefined)) throw Error('Invalid team member run request.');
   const agent = input.agent === undefined ? null : reportedAgent(input.agent);
   return store.db.transaction(() => {
     const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'start_agent');
@@ -798,11 +842,12 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       if (input.coordinationVersion !== 1 || group.stale || (group.check?.kind === 'join-point' && input.joinPoint !== true)) throw new Error('Team coordination needs review.');
       return { coordination: { id: group.id, revision: group.revision } };
     };
-    const previous = store.db.prepare('SELECT * FROM team_member_runs WHERE workspace_id = ? AND mutation_id = ?')
+    const previous = store.db.prepare(runWithMode + ' WHERE workspace_id = ? AND mutation_id = ?')
       .get(actor.workspaceId, input.mutationId) as TeamMemberRunRow | undefined;
     if (previous) {
       if (previous.actor_id !== actor.id || previous.project_id !== input.projectId || previous.card_id !== input.cardId ||
-        previous.device_id !== input.deviceId || previous.card_revision !== input.expectedRevision)
+        previous.device_id !== input.deviceId || previous.card_revision !== input.expectedRevision ||
+        (previous.replay_source ?? undefined) !== replay?.runId || (replay && replay.revision !== previous.base_revision))
         throw new Error('Mutation ID was already used for another action.');
       if (store.db.prepare('SELECT 1 FROM team_manager_repairs WHERE run_id = ?').get(previous.id)
         || store.db.prepare('SELECT 1 FROM team_follow_starts WHERE run_id = ?').get(previous.id))
@@ -811,8 +856,10 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       requireRunRepository(repository, readRunRepository(store.db, previous, read), previous.base_commit);
       const context = previous.state === 'reserved'
         ? { ...binding(), ...checkWorkerStep(store.db, previous, 'repeat', input.stepDigest) } : {};
-      if (previous.state === 'reserved')
+      if (previous.state === 'reserved') {
         checkRunSource(store.db, input.projectId, repository, !!(context.coordination || context.stepDigest));
+        checkReplayReservation(store, input.credential, previous, hosted && corrections);
+      }
       return { run: previous.state === 'reserved' ? reservedTask(store, previous, hosted) : memberRun(previous),
         repeated: true, ...context, ...(repository && { repository }) };
     }
@@ -844,6 +891,10 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
     const base = repository ? { commit: repository.commit, revision: -repository.revision, branch: null } : cardBase;
     if (!base.commit) throw new Error(hosted ? 'Team agent base is unavailable.' : 'Host project has no readable Git HEAD.');
     if (hosted && !repository) requireHostedResults(store.db, gate, { commit: base.commit, revision: base.revision });
+    if (replay && (base.revision !== replay.revision || base.branch || confirmedBinding.coordination ||
+        replaySource(store, input.credential, { actorId: actor.id, workspaceId: actor.workspaceId, deviceId: input.deviceId,
+          projectId: input.projectId, cardId: input.cardId }, { revision: replay.revision })?.runId !== replay.runId))
+      throw Error(TEAM_RUN_BLOCKED);
     const id = randomUUID();
     const expiresAt = new Date(now.getTime() + 10 * 60_000).toISOString();
     const commitStep = prepareWorkerStep(store.db, { id, workspace_id: actor.workspaceId, project_id: input.projectId,
@@ -854,10 +905,11 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?, ?, ?, ?)`).run(id, actor.workspaceId,
       input.projectId, card.id, actor.id, input.deviceId, input.mutationId, revision.revision,
       base.commit, base.revision, card.title, card.description, planningContext, timestamp, expiresAt, timestamp, agent && JSON.stringify(agent), base.branch, Number(readOnly), taskDigest);
+    if (replay) store.db.prepare('INSERT INTO team_replay_runs(run_id,source_id) VALUES (?,?)').run(id, replay.runId);
     rememberMemberDecisions(store.db, input.projectId, card.id, id, hosted);
     recordMemberRunEvent(store.db, { id, project_id: input.projectId, card_id: card.id, actor_id: actor.id },
       'reserved', timestamp);
-    const row = store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(id) as TeamMemberRunRow;
+    const row = store.db.prepare(runWithMode + ' WHERE id = ?').get(id) as TeamMemberRunRow;
     const run = memberRun(row);
     const step = commitStep();
     if (repository) saveRunRepository(store.db, id, repository, read());
@@ -877,7 +929,7 @@ export function assertNoTeamMemberRun(db: Database.Database, cardId: string): vo
 export function ownedMemberRun(db: Database.Database, input: { credential: string; projectId: string; runId: string; deviceId: string },
   finishing = true): TeamMemberRunRow {
   const actor = requireTeamProjectCapability(db, input.credential, input.projectId, 'start_agent', finishing);
-  const row = db.prepare('SELECT * FROM team_member_runs WHERE id = ? AND project_id = ?')
+  const row = db.prepare(runWithMode + ' WHERE id = ? AND project_id = ?')
     .get(input.runId, input.projectId) as TeamMemberRunRow | undefined;
   if (!row || row.actor_id !== actor.id || row.workspace_id !== actor.workspaceId || row.device_id !== input.deviceId)
     throw new Error('Team member run is unavailable.');
@@ -887,7 +939,7 @@ export function ownedMemberRun(db: Database.Database, input: { credential: strin
 /** Claim before local process launch. A lost claim response is uncertain and is never replayed as a new launch. */
 export function claimTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
   runId: string; deviceId: string; coordination?: TeamCoordinationRef; supplementDigest?: string; repository?: RunRepository; knowledge?: unknown },
-  hosted = false): { run: TeamMemberRun; claimed: boolean; stepDigest?: string; repository?: RunRepository;
+  hosted = false, corrections = false): { run: TeamMemberRun; claimed: boolean; stepDigest?: string; repository?: RunRepository;
     handoff?: import('../shared/team-run-handoff').TeamRunHandoff } {
   return store.db.transaction(() => {
     expireMemberReservations(store.db, new Date().toISOString());
@@ -899,6 +951,8 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     if (row.state === 'cancelled' && store.db.prepare('SELECT 1 FROM withdrawn_member_access WHERE run_id=?').get(row.id))
       checkTeamFollowStart(store, row.id, new Date());
     if (row.state !== 'reserved') return { run: memberRun(row), claimed: false, ...(repository && { repository }) };
+    if (row.replay_source && (input.coordination !== undefined || input.supplementDigest !== undefined)) throw Error(TEAM_RUN_BLOCKED);
+    checkReplayReservation(store, input.credential, row, hosted && corrections);
     const step = checkWorkerStep(store.db, row, 'claim');
     checkTeamRepair(store, row.id, new Date());
     checkTeamFollowStart(store, row.id, new Date());
@@ -941,7 +995,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     if (input.knowledge !== undefined) saveRunEvidence(store, row.project_id, row.id, input.knowledge);
     if (group) bindManagerRun(store.db, group, 'member', row.id, row.card_id);
     const sources: string[] = [];
-    const run = reservedTask(store, store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow, hosted, sources);
+    const run = reservedTask(store, store.db.prepare(runWithMode + ' WHERE id = ?').get(row.id) as TeamMemberRunRow, hosted, sources);
     inheritReportSources(store.db, row.id, true, sources);
     return { run, claimed: true, ...step, ...(repository ? { repository } : captureRunHandoff(store, row.id, gate, group)) };
   }).immediate();
@@ -1107,7 +1161,7 @@ export function teamMemberRunForCard(db: Database.Database, credential: string, 
   cardId: string, mode?: 'observe'): TeamMemberRunSummary | null {
   const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
   if (mode !== 'observe') expireMemberReservations(db, new Date().toISOString());
-  const row = db.prepare('SELECT * FROM team_member_runs WHERE project_id = ? AND card_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
+  const row = db.prepare(runWithMode + ' WHERE project_id = ? AND card_id = ? ORDER BY created_at DESC, r.rowid DESC LIMIT 1')
     .get(projectId, cardId) as TeamMemberRunRow | undefined;
   if (!row) return null;
   const { cardBrief: _privateBrief, cardPlanningContext: _privatePlan, ...run } = memberRun(row);

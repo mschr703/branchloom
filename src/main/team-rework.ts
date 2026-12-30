@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, lstatSync, realpathSync, rmSync } from 'node:fs';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
@@ -190,31 +190,29 @@ export async function prepareEarlierWork(cwd: string, { head, tree, clean }: Pac
 
 /** Compare the folder again immediately before launch. A clean handover uses
  * HEAD directly, so any staged change is unexpected. */
-export function matchesEarlierWork(cwd: string, work: { head: string; tree?: string; clean?: boolean },
-  files: Materialized = new Map(), prepared?: EarlierIndex): boolean {
+export async function matchesEarlierWork(cwd: string, work: { head: string; tree?: string; clean?: boolean },
+  files: Materialized = new Map(), prepared?: EarlierIndex, signal = AbortSignal.timeout(30_000)): Promise<boolean> {
   const { head } = work, tree = work.clean ? undefined : work.tree;
-  const end = performance.now() + 3600;
   try {
     const index = tree ? prepared?.current(cwd, head, tree) : undefined;
     if ((tree && !index) || (!tree && (prepared || work.clean === false))) return false;
     const env = localGitEnvironment();
-    const read = (args: string[], staged = false) => {
-      const timeout = Math.floor(end - performance.now());
-      if (timeout <= 0) throw Error(REWORK_BASE_MOVED);
-      const result = spawnSync('git', [...comparisonOptions, ...args], {
-        cwd, encoding: 'utf8', timeout, maxBuffer: 512 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    const read = async (args: string[], staged = false) => {
+      signal.throwIfAborted();
+      const { stdout, stderr } = await execFileAsync('git', [...comparisonOptions, ...args], {
+        cwd, encoding: 'utf8', signal, maxBuffer: 512 * 1024, windowsHide: true,
         env: staged ? { ...env, GIT_INDEX_FILE: index } : env,
       });
-      if (result.error || result.status !== 0 || result.stderr.trim()) throw Error(REWORK_BASE_MOVED);
-      return result.stdout;
+      if (stderr.trim()) throw Error(REWORK_BASE_MOVED);
+      return stdout;
     };
     // unpackEarlierWork resets the real index to HEAD. No new staging is authorized.
-    if (tree) read(['diff', '--cached', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', head, '--']);
+    if (tree) await read(['diff', '--cached', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', head, '--']);
     if (files.size) {
       // A filter can even leave an incorrect expansion with a clean stat cache.
       // Resolve the intended blobs in the comparison index, including reworked files.
       const objects = new Map<string, string>();
-      for (const row of names(read(['ls-files', '--stage', '-z', '--', lfsPath], !!tree))) {
+      for (const row of names(await read(['ls-files', '--stage', '-z', '--', lfsPath], !!tree))) {
         const match = /^100(?:644|755) ([a-f0-9]+) 0\t(.+)$/s.exec(row);
         if (!match) return false;
         objects.set(match[2]!, match[1]!);
@@ -222,8 +220,9 @@ export function matchesEarlierWork(cwd: string, work: { head: string; tree?: str
       for (const [name, file] of files)
         if (objects.get(name) !== file.blob && objects.get(name) !== file.original) return false;
     }
-    const rows = names(read(['status', '--porcelain=v2', '--branch', '--no-ahead-behind', '--no-renames',
+    const rows = names(await read(['status', '--porcelain=v2', '--branch', '--no-ahead-behind', '--no-renames',
       '--ignore-submodules=none', '--untracked-files=all', '--ignored', '-z'], !!tree));
+    signal.throwIfAborted();
     // Only staged differences between HEAD and the packed tree may appear. No changed,
     // missing, untracked or ignored file may differ from the packed tree on disk.
     return rows.includes('# branch.oid ' + head) && rows.every(line =>
