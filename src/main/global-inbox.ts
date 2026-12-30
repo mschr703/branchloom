@@ -6,6 +6,7 @@ import { waitingCards, workflowLeaves } from './phase-rules';
 import { openQueueHolds, returnedQueueRuns } from './queue-holds';
 import { limitedQueues, limitedWorkflows } from './usage-limit-route';
 import { finishedRuns } from './finished-runs';
+import { workflowStepRows } from './workflow-evidence';
 import { waitingAgentRequests } from './team-agent-requests';
 import { waitingResults } from './team-member-results';
 import { undecidedLimits } from './usage-limit-wait';
@@ -55,6 +56,8 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
       CASE WHEN start_error.message IS NOT NULL THEN 'Workflow-Start fehlgeschlagen: ' || substr(start_error.message, 1, 300)
         ELSE 'Workflow ist pausiert; Verlauf vor Fortsetzung prüfen.' END AS detail, w.updated_at AS recorded_at,
       NULL AS agent_id,
+      CASE WHEN substr(start_error.message, 1, 7) = 'Karte „' AND NOT EXISTS
+        (SELECT 1 FROM workflow_plan_members m WHERE m.workflow_id = w.id) THEN start_error.failed_at END AS card_wait_at,
       CASE WHEN w.current_step > 0 AND w.current_step = json_array_length(w.steps_json) - 1 AND json_array_length(w.card_ids_json) = 1
         AND json_extract(w.steps_json, '$[' || w.current_step || '].agentId') IS NULL AND start_error.message IS NULL
         AND NOT EXISTS (SELECT 1 FROM workflow_plan_members m WHERE m.workflow_id = w.id)
@@ -64,7 +67,12 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
     LEFT JOIN workflow_start_errors start_error ON start_error.workflow_id = w.id
     WHERE w.state = 'paused' AND skipped.workflow_id IS NULL AND w.id NOT IN (${limitedWorkflows}) AND w.id NOT IN (${returnedQueueRuns})
   ), all_items AS (
-    SELECT id, kind, category, project_id, project_name, source_id, title, detail, recorded_at, agent_id FROM flows
+    SELECT id, kind, category, project_id, project_name, source_id, title,
+      CASE WHEN category = 'paused' AND card_wait_at IS NOT NULL AND EXISTS (
+        SELECT 1 FROM (${workflowStepRows}) step
+        WHERE step.workflowId = flows.source_id AND step.finishedAt > flows.card_wait_at
+      ) THEN 'Seit dem letzten Startversuch wurde eine Karte übernommen. Prüfe den nächsten Schritt im Workflow.'
+      ELSE detail END AS detail, recorded_at, agent_id FROM flows
     WHERE finished_card IS NULL OR category <> 'manual'
     UNION ALL
     SELECT 'look:' || f.source_id, 'look', 'review', f.project_id, f.project_name, c.id, substr(c.title, 1, 160),

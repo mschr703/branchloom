@@ -16,6 +16,7 @@ import { phaseRules, setPhaseRules } from '../../src/main/phase-rules';
 import { StudioStore } from '../../src/main/store';
 import { createTeamWorkspace } from '../../src/main/team-workspace';
 import { workflowRunEvidence } from '../../src/main/workflow-evidence';
+import { globalInboxItems } from '../../src/main/global-inbox';
 import { workflowManualIssues } from '../../src/main/workflow-manual-review';
 import { applyWorkflowPlan, saveWorkflowPlan } from '../../src/main/workflow-plan';
 import { checkPlanInputs } from '../../src/main/workflow-plan-inputs';
@@ -222,6 +223,8 @@ describe('the route of an adopted card', () => {
     f.store.db.prepare("UPDATE workflow_progress SET state='complete', session_id=? WHERE workflow_id=? AND card_id=?")
       .run(sessionId, flow.id, a);
     f.store.saveWorkflowStartError(flow.id, new Error('Karte „B“: Übernimm zuerst das Ergebnis.'));
+    const crossProject = () => globalInboxItems(f.store).items.find(item => item.sourceId === flow.id)!.detail;
+    expect(crossProject()).toContain('Übernimm zuerst');
     const shown = () => f.store.snapshot(f.projectId).workflows.find(item => item.id === flow.id)!;
     expect(shown().stepCards?.[0]?.adoptedAt).toBeUndefined();
     expect(cardWaits(f.store, f.projectId)[b]).toMatchObject([{ cardId: a, state: 'done', reviewInWorkflow: true }]);
@@ -229,6 +232,9 @@ describe('the route of an adopted card', () => {
     f.adopt(a);
     f.restart();
     expect(cardWaits(f.store, f.projectId)[b]![0]).not.toHaveProperty('reviewInWorkflow');
+    expect(crossProject()).toBe('Seit dem letzten Startversuch wurde eine Karte übernommen. Prüfe den nächsten Schritt im Workflow.');
+    expect(globalInboxItems(f.store, { query: 'Übernimm zuerst' }).items).toHaveLength(0);
+    expect(shown().startError?.message).toContain('Übernimm zuerst');
     expect(freeCards(f.store).has(b)).toBe(true);
     expect(shown()).toMatchObject({ state: 'paused', cardIds: [b], stepCards: [
       { cardId: a, state: 'complete', sessionId, adoptedAt: expect.any(String) },
@@ -240,6 +246,7 @@ describe('the route of an adopted card', () => {
 
     // A card reopened by its owner no longer has the same accepted state.
     f.store.moveCard({ id: a, columnId: f.column('To Do') });
+    expect(crossProject()).toContain('Übernimm zuerst');
     expect(shown().stepCards).toBeUndefined();
     expect(f.store.workflowProgress(flow.id, 0).map(row => row.cardId)).toEqual([b]);
   });

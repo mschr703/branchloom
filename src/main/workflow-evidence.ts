@@ -4,15 +4,9 @@ import type { StudioStore } from './store';
 
 const MAX_ROWS = 200;
 
-/** Attach only the current multi-card step to a local snapshot. The workflow
- * engine deliberately removes a card from the route after adoption. Reunite
- * its recorded result here, without putting its ID back into the runnable set.
- * A project-wide read avoids one extra history query per saved workflow. */
-export function addStepCards(db: StudioStore['db'], projectId: string, workflows: Workflow[]) {
-  const relevant = workflows.filter(flow => !flow.plan && !flow.adoptedAt &&
-    (flow.state === 'paused' || flow.state === 'running' || flow.state === 'done'));
-  if (!relevant.length) return;
-  const rows = db.prepare(`SELECT w.id AS workflowId, p.card_id AS cardId, p.session_id AS sessionId, p.state,
+/** Reuse the same revision and receipt checks for the project and the cross-project inbox.
+ * Scope the outer query by projectId or workflowId. Never add a row back to the runnable route. */
+export const workflowStepRows = `SELECT w.id AS workflowId, w.project_id AS projectId, p.rowid AS position, p.card_id AS cardId, p.session_id AS sessionId, p.state,
       CASE WHEN a.item_id IS NOT NULL AND a.column_id=c.column_id
         AND c.completed_at IS a.completed_at AND c.updated_at<=a.finished_at
         AND s.state='exited' AND s.exit_code=0 AND s.ended_at<=a.finished_at
@@ -36,10 +30,19 @@ export function addStepCards(db: StudioStore['db'], projectId: string, workflows
     LEFT JOIN sessions s ON a.item_id IS NOT NULL AND s.id=p.session_id AND s.project_id=w.project_id AND s.card_id=p.card_id
     LEFT JOIN sessions latest ON s.id IS NOT NULL AND latest.project_id=w.project_id AND latest.card_id=p.card_id
       AND latest.id=(SELECT id FROM sessions WHERE card_id=p.card_id ORDER BY started_at DESC, rowid DESC LIMIT 1)
-    WHERE w.project_id=@projectId AND w.state IN ('running','paused','done')
+    WHERE w.state IN ('running','paused','done')
       AND EXISTS (SELECT 1 FROM workflow_progress sibling WHERE sibling.workflow_id=w.id
-        AND sibling.step_index=p.step_index AND sibling.card_id<>p.card_id)
-    ORDER BY p.rowid`).all({ projectId }) as (WorkflowStepCard & { workflowId: string; finishedAt: string | null; revised: number | null })[];
+        AND sibling.step_index=p.step_index AND sibling.card_id<>p.card_id)`;
+
+/** Attach only the current multi-card step to a local snapshot. The workflow
+ * engine deliberately removes a card from the route after adoption. Reunite
+ * its recorded result here, without putting its ID back into the runnable set.
+ * A project-wide read avoids one extra history query per saved workflow. */
+export function addStepCards(db: StudioStore['db'], projectId: string, workflows: Workflow[]) {
+  const relevant = workflows.filter(flow => !flow.plan && !flow.adoptedAt &&
+    (flow.state === 'paused' || flow.state === 'running' || flow.state === 'done'));
+  if (!relevant.length) return;
+  const rows = db.prepare(`SELECT * FROM (${workflowStepRows}) WHERE projectId=@projectId ORDER BY position`).all({ projectId }) as (WorkflowStepCard & { workflowId: string; finishedAt: string | null; revised: number | null })[];
 
   const steps = new Map<string, WorkflowStepCard[]>();
   for (const { workflowId, cardId, sessionId, state, finishedAt, revised } of rows) {

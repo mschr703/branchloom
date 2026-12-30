@@ -16,6 +16,11 @@ const german = /\b(?:der|die|das|und|nicht|prüfen|ist|auf|von|deine|kein|keine|
 const plain = phraseBook({});
 
 describe('entries of the inbox', () => {
+  it('localises a changed workflow without translating the project title', () => {
+    const changed = entry('workflow', 'Morgen', 'Seit dem letzten Startversuch wurde eine Karte übernommen. Prüfe den nächsten Schritt im Workflow.');
+    expect(inboxEntry('en', changed)).toEqual({ title: 'Morgen', detail: 'A card was adopted since the last start attempt. Check the next step in the workflow.' });
+  });
+
   it('says what branchloom wrote and leaves what people wrote', () => {
     expect(inboxEntry('en', entry('session', 'Unterbrochener Agentenlauf: Die Tomaten', 'Gespeicherten Verlauf und Projektdateien prüfen; kein automatischer Neustart.')))
       .toEqual({ title: 'Interrupted agent run: Die Tomaten', detail: 'Check the saved history and the project files. Nothing restarts by itself.' });
