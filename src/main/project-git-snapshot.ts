@@ -191,7 +191,7 @@ export async function saveEmptyProject(root: string, branch: string, check: () =
   if ((await run(root, [...here, 'rev-parse', '--verify', 'HEAD^{commit}'])).trim() !== commit) throw new SetupError('changed');
 }
 
-function directoryIdentity(path: string): string | null {
+export function directoryIdentity(path: string): string | null {
   try {
     const stat = lstatSync(path, { bigint: true });
     if (!stat.isDirectory() || relative(path, realpathSync.native(path))) return null;

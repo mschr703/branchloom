@@ -4,8 +4,9 @@ import type Database from 'better-sqlite3';
 import { isCardReference } from './card-reference-lock';
 import { agreementHold, finishedByHand, handFinish } from './card-releases';
 import { supersededInputs } from './team-run-handoff';
+import type { TeamFinishedCorrection } from '../shared/team-finished-card';
 import { needsSupplementReview } from './team-run-supplement-store';
-import { currentRunBase } from './team-review-base';
+import { TeamAdoptions } from './team-adoption-chain';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import { matchesJoin } from './team-manager-check';
 import { validManagerProof } from '../shared/team-manager-check-validation';
@@ -47,7 +48,7 @@ type MemberReceipt = {
   base_commit: string; base_revision: number; card_plan_context: string;
   attributed: number; current_role: number; current_revision: number; stopped: number; confirmed: number;
   latest_session_id: string | null; group_id: string | null; group_revision: number | null;
-  bound: number; proof_json: string | null; path_count: number;
+  bound: number; proof_json: string | null; path_count: number; correction_pending: number;
 };
 
 function latestMembers(store: StudioStore, projectId: string, cardIds: string[]) {
@@ -60,6 +61,8 @@ function latestMembers(store: StudioStore, projectId: string, cardIds: string[])
       r.stop_requested_at IS NOT NULL OR EXISTS (SELECT 1 FROM team_member_run_resolutions WHERE run_id = r.id) AS stopped,
       b.run_id IS NOT NULL AS bound, b.proof_json,
       json_array_length(r.changed_paths_json) AS path_count,
+      EXISTS (SELECT 1 FROM team_correction_offers offer WHERE offer.run_id=r.id
+        AND NOT EXISTS (SELECT 1 FROM team_member_corrections done WHERE done.run_id=offer.run_id)) AS correction_pending,
       EXISTS (SELECT 1 FROM team_member_run_events started JOIN team_member_run_events ended
           ON ended.run_id = started.run_id AND ended.sequence > started.sequence
         WHERE started.run_id = r.id AND started.kind = 'running' AND ended.kind = 'succeeded'
@@ -101,12 +104,13 @@ function memberCoordination(store: StudioStore, cardId: string, run: MemberRecei
   return null;
 }
 
-type Evidence = Pick<TeamRunDependency, 'status' | 'detail' | 'runId'>;
+type Evidence = Pick<TeamRunDependency, 'status' | 'detail' | 'runId' | 'overlap'>;
 
 /** Null delegates to the existing host workflow and per-edge QA checks. */
 function producerEvidence(store: StudioStore, projectId: string, id: string,
   base: () => Pick<RunBase, 'commit' | 'revision'>, run: MemberReceipt | undefined, stale: Set<string>, liveGroup?: string,
-  plan?: { child: string; planId: string; confirmation: string | null }, confirmingUnchanged?: string): Evidence | null {
+  plan?: { child: string; planId: string; confirmation: string | null }, confirmingUnchanged?: string,
+  corrections?: Map<string, TeamFinishedCorrection>, adoptions = new TeamAdoptions(store.db)): Evidence | null {
   const block = (reason: keyof typeof TEAM_RUN_WAITING): Evidence =>
     ({ status: 'blocked', detail: TEAM_RUN_WAITING[reason], runId: null });
   const card = store.card(id);
@@ -131,16 +135,22 @@ function producerEvidence(store: StudioStore, projectId: string, id: string,
   if (run.stopped || run.state !== 'succeeded' || run.exit_code !== 0) return block('failed');
   if (needsSupplementReview(store.db, run.id) || teamDecisionStale(store.db, projectId, id, run.id, true)) return block('supplement');
   if (!run.attributed || !run.confirmed || (local?.id ?? null) !== run.latest_session_id) return block('unverified');
+  const match = adoptions.match(projectId, base(), run, id);
+  if (match.reason === 'overlap') return { ...block('supplement'), overlap: true };
+  if (match.reason === 'supplement') return block('supplement');
+  if (match.reason === null && match.correction &&
+    !teamMemberHasProjectCapability(store.db, run.actor_id, projectId, 'share_result')) return block('supplement');
   if (!run.current_role || !teamMemberHasProjectCapability(store.db, run.actor_id, projectId, 'start_agent')) return block('access');
   if (run.card_plan_context !== savedCardPlanningContext(card)) return block('changed');
   if (!run.current_revision && !(plan?.confirmation && confirmedManualMoves(store.db, plan.planId, id, plan.confirmation, run.id)))
     return block('changed');
-  if (!currentRunBase(store.db, projectId, base(), run)) return block('base');
+  if (match.reason !== null) return block(match.reason);
   const reason = memberCoordination(store, id, run, liveGroup);
   if (reason) return block(reason);
   if (stale.has(run.id)) return block('changed');
   if (!run.path_count && confirmingUnchanged !== run.id && !unchangedStepAllowed(store.db, id, run.id, plan))
     return block('unverified');
+  if (match.correction) corrections?.set(run.id, match.correction);
   return { status: 'member', detail: TEAM_RUN_READY.member, runId: run.id };
 }
 
@@ -150,10 +160,10 @@ export function currentMemberEvidence(store: StudioStore, projectId: string,
   if (!runs.length || new Set(runs.map(r => r.cardId)).size !== runs.length) return false;
   const latest = latestMembers(store, projectId, runs.map(r => r.cardId));
   const stale = supersededInputs(store.db, runs.map(r => r.id));
-  const base = resolveTeamAgentBase(store, projectId, hosted);
+  const base = resolveTeamAgentBase(store, projectId, hosted), adoptions = new TeamAdoptions(store.db);
   return runs.every(r => {
     const proof = producerEvidence(store, projectId, r.cardId, () => base, latest.get(r.cardId), stale,
-      undefined, undefined, confirmingUnchanged);
+      undefined, undefined, confirmingUnchanged, undefined, adoptions);
     return proof?.runId === r.id && proof.status === 'member';
   });
 }
@@ -172,7 +182,8 @@ export function canDiscussHandoff(store: StudioStore, projectId: string, cardId:
 
 /** Call only after project authorization. Reuse the local graph and its QA/workflow checks.
  * The board needs at most one base lookup, and no Git or history reads for unrelated cards. */
-export function teamRunGates(store: StudioStore, projectId: string, cardIds: readonly string[], hosted = false): Map<string, TeamRunGate> {
+export function teamRunGates(store: StudioStore, projectId: string, cardIds: readonly string[], hosted = false,
+  corrections?: Map<string, TeamFinishedCorrection>): Map<string, TeamRunGate> {
   return store.db.transaction(() => {
     const gates = new Map<string, TeamRunGate>();
     let current: ReturnType<typeof resolveTeamAgentBase> | undefined;
@@ -206,7 +217,7 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
     const receipts = latestMembers(store, projectId, parents);
     const stale = supersededInputs(store.db, [...receipts.values()].flatMap(r => r?.state === 'succeeded' ? [r.id] : []));
     // The result has to fit the card that would start. A card with an own base cannot build on files from another commit.
-    const own = sharedCardBases(store.db, projectId);
+    const own = sharedCardBases(store.db, projectId), adoptions = new TeamAdoptions(store.db);
     for (const edge of edges) {
       const { child_card_id: child, prerequisite_id: id, source } = edge;
       const gate = gates.get(child)!;
@@ -221,8 +232,12 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
       const fixed = own.get(child);
       const key = (fixed ? fixed.commit + '/' : '') + (plan?.confirmation ? id + '/' + plan.confirmation + (receipts.get(id)?.path_count ? '' : '/' + child) : id);
       if (!producers.has(key)) producers.set(key, producerEvidence(store, projectId, id, fixed ? () => ({ commit: fixed.commit, revision: 0 }) : base,
-        receipts.get(id), stale, undefined, plan));
+        receipts.get(id), stale, undefined, plan, undefined, corrections, adoptions));
       let evidence = producers.get(key);
+      // The file transfer is not part of this child's starting point yet. Keep the
+      // run itself verifiable so it can still pass review and become that input.
+      if (hosted && evidence?.status === 'member' && receipts.get(id)?.correction_pending)
+        evidence = { status: 'blocked', detail: TEAM_RUN_WAITING.base, runId: null };
       if (plan?.manual && source === 'manual' && evidence?.detail === TEAM_RUN_WAITING.missing)
         evidence = { status: 'workflow', detail: TEAM_RUN_READY.workflow, runId: null };
       if (!evidence) {

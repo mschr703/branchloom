@@ -256,6 +256,168 @@ it('begins the testing part with the test of the project and leaves Git alone un
   expect(host.querySelector('.card-project-test')!.textContent).toContain('sobald ein Agent an dieser Karte gearbeitet hat');
 });
 
+it('brings the next prompt before the output for a local workflow correction, without changing folders or starting', async () => {
+  const request = vi.fn();
+  const setCardWorkspace = vi.fn();
+  Object.assign(studio, { startSession: request, startWhenFree: request, setCardWorkspace });
+  const result = { ...session('exited'), worktreePath: 'worktree', exitCode: 0 };
+  const draft = { ...snapshot, sessions: [result] };
+  await show({ snapshot: draft, onBackToWorkflow: vi.fn() });
+  await act(async () => tabs()[1]!.click());
+  const form = host.querySelector<HTMLDetailsElement>('.card-start')!;
+  const toggle = form.querySelector('summary')!;
+  const output = host.querySelector('.card-run')!;
+  expect(toggle.textContent).toBe('Nacharbeit vorbereiten');
+  expect(form.compareDocumentPosition(output) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(form.open).toBe(false);
+  await act(async () => toggle.click());
+  const prompt = form.querySelector<HTMLTextAreaElement>('label.field-label > textarea')!;
+  expect(document.activeElement).toBe(prompt);
+  await type(prompt, 'Bitte das erste falsche Feld markieren.');
+  await act(async () => toggle.click());
+  expect(form.open).toBe(false);
+  await act(async () => toggle.click());
+  expect([document.activeElement === prompt, prompt.value, prompt.selectionStart]).toEqual(
+    [true, 'Bitte das erste falsche Feld markieren.', prompt.value.length]);
+  expect(request).not.toHaveBeenCalled();
+  expect(setCardWorkspace).not.toHaveBeenCalled();
+  expect(updateCard).not.toHaveBeenCalled();
+});
+
+it('reads the next start only for an open follow-up and checks again after returning to it', async () => {
+  vi.useFakeTimers();
+  try {
+    const preview = vi.fn(async () => ({
+      text: 'Start here', characters: 10, surplus: 0, attachments: 0, missingCode: [], left: [], parts: [],
+    }));
+    studio.cardStudio = async (target: { projectId: string; cardId: string }) => ({ ...target, uses: null });
+    studio.locateAgents = async () => snapshot.agents.map(agent => ({
+      profileId: agent.id, kind: agent.kind, command: agent.command, available: true, status: 'found', version: null,
+    }));
+    studio.previewCardStart = preview;
+    const readFolder = window.studio.cardWorkspace;
+    let allow!: () => void;
+    const waiting = new Promise<void>(resolve => { allow = resolve; });
+    const folder = vi.fn(async (cardId: string) => {
+      await waiting;
+      return readFolder(cardId);
+    });
+    studio.cardWorkspace = folder;
+    const result = { ...session('exited'), worktreePath: 'worktree', exitCode: 0 };
+    const pass = () => act(async () => { await vi.advanceTimersByTimeAsync(1800); });
+    await show({ snapshot: { ...snapshot, sessions: [result] }, onBackToWorkflow: vi.fn() });
+    await pass();
+    await act(async () => tabs()[1]!.click());
+    await pass();
+    expect(preview).not.toHaveBeenCalled();
+    expect(folder).not.toHaveBeenCalled();
+    const form = host.querySelector<HTMLDetailsElement>('.card-start')!;
+    const toggle = form.querySelector('summary')!;
+    await act(async () => toggle.click());
+    const prompt = form.querySelector<HTMLTextAreaElement>('label.field-label > textarea')!;
+    await type(prompt, 'Mit neuen Namen spielen');
+    await pass();
+    expect(folder).toHaveBeenCalledExactlyOnceWith(card.id);
+    expect(preview).not.toHaveBeenCalled();
+    expect(form.querySelector<HTMLButtonElement>('.agent-actions .primary-button')!.disabled).toBe(true);
+    expect(form.textContent).toContain('Arbeitsordner wird geprüft');
+    await act(async () => { allow(); });
+    await pass();
+    expect(form.textContent).not.toContain('Arbeitsordner wird geprüft');
+    expect(preview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: 'Mit neuen Namen spielen' }));
+    await act(async () => tabs()[0]!.click());
+    await pass();
+    expect(preview).toHaveBeenCalledTimes(1);
+    await act(async () => tabs()[1]!.click());
+    expect(prompt.value).toBe('Mit neuen Namen spielen');
+    expect(form.querySelector<HTMLButtonElement>('.agent-actions .primary-button')!.disabled).toBe(true);
+    expect(form.textContent).toContain('Vorschau wird gelesen');
+    await pass();
+    expect(preview).toHaveBeenCalledTimes(2);
+    await act(async () => toggle.click());
+    await pass();
+    expect(preview).toHaveBeenCalledTimes(2);
+    expect(folder).toHaveBeenCalledTimes(1);
+    const other = snapshot.cards[1]!;
+    await show({ card: other, snapshot: { ...snapshot, sessions: [{ ...result, cardId: other.id }] } });
+    await pass();
+    expect(folder).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
+});
+
+it.each([false, true])('prepares a requested correction in its own folder before a preview (retry %s)', async retry => {
+  vi.useFakeTimers();
+  try {
+    const before = { ...await window.studio.cardWorkspace(card.id), repository: true, existing: true,
+      checkedOut: 'main', base: { name: 'main', commit: 'a'.repeat(40) } };
+    const read = vi.fn(async () => before);
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    let failed = false;
+    const save = vi.fn(async () => {
+      await pending;
+      if (retry && !failed) { failed = true; throw Error('Could not save this folder'); }
+      return { ...before, own: true, choice: { ...before.choice, folder: 'own' } };
+    });
+    const preview = vi.fn(window.studio.previewCardStart);
+    const launch = vi.fn();
+    Object.assign(studio, {
+      cardWorkspace: read, setCardWorkspace: save, previewCardStart: preview, startSession: launch, startWhenFree: launch,
+      cardStudio: async (target: { projectId: string; cardId: string }) => ({ ...target, uses: null }),
+      locateAgents: async () => snapshot.agents.map(agent => ({
+        profileId: agent.id, kind: agent.kind, command: agent.command, status: 'found', available: true, version: null,
+      })),
+    });
+    const draft = 'Führe die Änderungen an der Rangliste zusammen.';
+    const result = { ...session('exited'), worktreePath: 'worktree', exitCode: 0 };
+    await show({ snapshot: { ...snapshot, sessions: [result] }, onBackToWorkflow: vi.fn(),
+      focusWorktree: { target: 'integration', token: 1, draft } });
+    const pass = () => act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    await pass();
+    expect(read).toHaveBeenCalledExactlyOnceWith(card.id);
+    expect(save).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', cardId: card.id, choice: { ...before.choice, folder: 'own' } });
+    const form = host.querySelector<HTMLDetailsElement>('.card-start')!;
+    expect(form.open).toBe(true);
+    expect(form.querySelector<HTMLTextAreaElement>('label.field-label > textarea')!.value).toBe(draft);
+    expect(form.querySelector<HTMLButtonElement>('.agent-actions .primary-button')!.disabled).toBe(true);
+    expect(preview).not.toHaveBeenCalled();
+    await act(async () => { finish(); });
+    await pass();
+    if (retry) {
+      expect(preview).not.toHaveBeenCalled();
+      expect(form.querySelector<HTMLButtonElement>('.agent-actions .primary-button')!.disabled).toBe(true);
+      expect(form.querySelector<HTMLTextAreaElement>('label.field-label > textarea')!.value).toBe(draft);
+      expect(save).toHaveBeenCalledTimes(1);
+      const again = button('Arbeitskopie erneut wählen');
+      again.focus();
+      expect(document.activeElement).toBe(again);
+      await act(async () => again.click());
+      await pass();
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(document.activeElement).toBe(form.querySelector('label.field-label > textarea'));
+      expect(form.querySelector<HTMLTextAreaElement>('label.field-label > textarea')!.value).toBe(draft);
+      expect(form.textContent).not.toContain('Arbeitskopie erneut wählen');
+    }
+    expect(preview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: card.id, prompt: draft, useWorktree: true }));
+    expect(launch).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
+it('keeps the usual order outside a local workflow correction', async () => {
+  const result = { ...session('exited'), worktreePath: 'worktree', exitCode: 0 };
+  const workflow = { onBackToWorkflow: vi.fn() };
+  const summary = () => host.querySelector('details.card-start > summary')?.textContent;
+  await show({ snapshot: { ...snapshot, sessions: [result] } });
+  await act(async () => tabs()[1]!.click());
+  expect(summary()).toBe('Neu anfangen');
+  await show({ ...workflow, snapshot: { ...snapshot, sessions: [session('exited')] } });
+  expect(summary()).toBe('Neu anfangen');
+  await show({ ...workflow, snapshot: { ...snapshot, sessions: [{ ...result, ...session('running') }] } });
+  expect(summary()).toBe('Nächsten Lauf vorbereiten');
+  expect(host.querySelector('.card-run')!.compareDocumentPosition(host.querySelector('.card-start')!)
+    & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 it('puts the conversation with Claude Code before the form for a new start', async () => {
   const talk = { projectId: 'p', cardId: 'card', agentId: 'second', token: 'one', sessionId: 'run-card', checkout: 'worktree', access: 'workspace', route: 'continue', blockedCode: null,
     blockedReason: null, pendingRevisionId: null, remembers: true, interrupted: false, waiting: null, opening: null, turns: [], latestReply: 'Die Brücke steht.', truncated: false };

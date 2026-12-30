@@ -189,6 +189,36 @@ it('shows on the card front what is missing, first the open cards and then the r
   expect(host.textContent).toBe('Frei, Vorgänger erledigt');
 });
 
+it('holds the free notice until a pending workflow input is checked, without asking for a manual release', async () => {
+  const pending = board({ order: [wait('menu', 'done', { reviewInWorkflow: true })] });
+  await strip(board({ order: [wait('menu', 'open')] }));
+  await strip(pending);
+  expect(host.querySelector('[role=status]')!.textContent).toBe('');
+  await line(pending);
+  expect(host.textContent).toBe('Änderungen von „Speisekarte“ prüfen');
+  expect(host.querySelector('.card-waits-line')?.getAttribute('data-stage')).toBe('waiting');
+  await field(pending);
+  expect(rows()[0]).toContain('Änderungen im Workflow prüfen');
+  expect(button('Freigeben')).toBeUndefined();
+  expect(releaseCardWaits).not.toHaveBeenCalled();
+  await strip(board({ order: [wait('menu', 'done')] }));
+  expect(host.querySelector('[role=status]')!.textContent).toBe('„Bestellung“ ist jetzt frei.');
+  await line(board({ order: [wait('menu', 'done')] }));
+  expect(host.textContent).toBe('Frei, Vorgänger erledigt');
+});
+
+it('counts workflow reviews next to open cards and still lists personal confirmations', async () => {
+  const pending = board({ order: [wait('menu', 'done', { reviewInWorkflow: true }), wait('sign', 'confirm'), wait('login', 'open')] });
+  await line(pending);
+  expect(host.textContent).toBe('Wartet auf „Anmeldung“ +2');
+  await field(pending);
+  expect(rows()[0]).toContain('Änderungen im Workflow prüfen');
+  expect(button('Freigeben')).toBeDefined();
+  await strip(pending);
+  expect(host.textContent).toContain('Türschild');
+  expect(host.textContent).not.toContain('Speisekarte');
+});
+
 it('stays silent on the front once the card itself was started, finished or archived', async () => {
   const free = { order: [wait('menu', 'done')] }, open = { order: [wait('menu', 'open')] };
   await line(board(free, { sessions: [{ cardId: 'order' }] as never }));
@@ -292,6 +322,17 @@ it('does not call a card free that was unlinked, finished or blocked again', asy
   expect(host.textContent).toContain('„Bestellung“ ist jetzt frei.');
   await strip(board({ order: [wait('menu', 'open')] }));
   expect(host.textContent).toBe('');
+});
+
+it('does not announce an already completed run as newly available on return to the board', async () => {
+  await strip(board({ order: [wait('menu', 'open')], pay: [wait('order', 'open')] }));
+  await act(async () => root.render(null));
+  await strip(board({ order: [wait('menu', 'done')], pay: [wait('order', 'done', { reviewInWorkflow: true })] },
+    { sessions: [{ cardId: 'order', state: 'exited' }] as never }));
+  expect(host.querySelector('[role=status]')!.textContent).toBe('');
+  await strip(board({ order: [wait('menu', 'done')], pay: [wait('order', 'done')] },
+    { sessions: [{ cardId: 'order', state: 'exited' }] as never }));
+  expect(host.querySelector('[role=status]')!.textContent).toBe('„Bezahlung“ ist jetzt frei.');
 });
 
 it('does not report a card that an agent already works on', async () => {

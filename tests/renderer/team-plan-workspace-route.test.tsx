@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
+import { linkedTeamReview } from '../../src/renderer/team-card-focus';
 import { TeamWorkspaceView } from '../../src/renderer/components/TeamWorkspaceView';
 import { AccountActions } from '../../src/renderer/components/AccountEntry';
 
@@ -61,6 +62,8 @@ const teammate = { id: 'guest', displayName: 'Noa', role: 'editor', roleRevision
   lastCardChangeAt: board.observedAt, lastCardChangeCard: { id: farCard.id, title: farCard.title } };
 
 function setup(role: 'viewer' | 'owner' | 'admin' = 'viewer') {
+  // Drive background reads explicitly, even when a render takes longer than one polling interval.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   const admin = role === 'owner' || role === 'admin';
   const project = { id: scope.projectId, name: 'Target', canEditDraft: admin, canManageTask: admin,
     canProposePlan: admin, canAcceptPlan: admin, canStartAgent: false, canShareResult: false };
@@ -96,6 +99,7 @@ function setup(role: 'viewer' | 'owner' | 'admin' = 'viewer') {
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -260,10 +264,10 @@ it('routes an admin decision to the exact board proposal, including repeat visit
     await v.render(<TeamWorkspaceView {...scope} area="reviews" onOpenCard={open} />);
     await v.click('[data-testid="open-card-request"]');
     expect(open).toHaveBeenCalledTimes(token);
-    expect(open).toHaveBeenLastCalledWith(card.id, 'proposal');
-    const [cardId, requestId] = open.mock.calls.at(-1)!;
+    expect(open).toHaveBeenLastCalledWith(card.id, { proposalId: 'proposal' });
+    const [cardId, request] = open.mock.calls.at(-1)!;
     await v.render(<RemoteTeamBoardView {...scope} projectName={board.projectName} onTeam={() => undefined}
-      teamReviewFocus={{ cardId, requestId, token }} />);
+      teamReviewFocus={linkedTeamReview(cardId, request, token)} />);
     expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: card.id });
     expect(v.host.querySelector<HTMLElement>('[data-testid="focused-card-request"]')?.dataset)
       .toMatchObject({ request: 'proposal', token: String(token) });
@@ -462,6 +466,20 @@ it('recovers under the verified new identity when the pinned board rejects befor
   await refresh();
   expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: undefined, expectedMemberId: 'next-member' });
   expect(v.teamProjectMembers).toHaveBeenLastCalledWith({ ...scope, expectedMemberId: 'next-member' });
+});
+
+it('rechecks the selected card on each background tick without losing it on a temporary outage', async () => {
+  const v = setup();
+  await v.remote(card.id);
+  v.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'))
+    .mockRejectedValueOnce(new Error('No longer authorized for this project.'));
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+  expect(v.teamBoard).toHaveBeenCalledTimes(2);
+  expect(v.teamBoard).toHaveBeenLastCalledWith({ ...scope, focusCardId: card.id, expectedMemberId: 'member' });
+  expect(v.host.querySelector('[role="dialog"]')?.textContent).toContain(card.title);
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+  expect(v.teamBoard).toHaveBeenCalledTimes(3);
+  expect(v.host.querySelector('[role="dialog"], .task-card')).toBeNull();
 });
 
 it('keeps the card during a transport outage and clears it after an authorization failure', async () => {

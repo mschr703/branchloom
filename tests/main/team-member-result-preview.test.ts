@@ -5,18 +5,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
+import { MAX_NEW_FILES } from '../../src/main/diff-review';
 import { previewConnectedTeamResult, previewOwnTeamMemberResult, previewTeamMemberResult } from '../../src/main/team-member-result-preview';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
-function fixture() {
+function fixture(checkoutName = 'checkout') {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-member-result-preview-'));
   roots.push(root);
-  const checkout = join(root, 'checkout');
+  const checkout = join(root, checkoutName);
   mkdirSync(checkout);
-  const git = (cwd: string, args: string[]): string => {
-    const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+  const git = (cwd: string, args: string[], input?: string): string => {
+    const result = spawnSync('git', args, { cwd, input, encoding: 'utf8', windowsHide: true });
     if (result.status !== 0) throw new Error(String(result.stderr));
     return result.stdout.trim();
   };
@@ -59,6 +60,28 @@ it('previews a clean committed member result at its reserved base without changi
   expect(JSON.stringify(preview)).not.toContain(f.root);
 });
 
+it('keeps an empty subject at the 20-commit boundary and counts the full longer history', () => {
+  const f = fixture();
+  // One import instead of starting 22 separate Git processes on Windows.
+  const history = Array.from({ length: 22 }, (_, i) => {
+    const subject = i === 2 ? '' : `Change ${i + 1}`;
+    return ['commit refs/heads/history', `mark :${i + 1}`,
+      `committer Synthetic <synthetic@example.invalid> ${2_000_000_000 + i} +0000`,
+      `data ${subject.length}`, subject, `from ${i ? ':' + i : f.run.baseCommit}`,
+      ...(i === 21 ? ['M 100644 inline base.txt', 'data 5', 'final'] : []), ''].join('\n');
+  }).join('\n');
+  f.git(f.path, ['fast-import', '--quiet'], history);
+  f.git(f.path, ['merge', '--ff-only', 'history']);
+  const shortBase = f.git(f.path, ['rev-parse', 'HEAD~20']);
+  const short = previewTeamMemberResult({ run: { ...f.run, baseCommit: shortBase }, worktreeBase: f.worktreeBase });
+  expect(short).toMatchObject({ commitCount: 20, commitsTruncated: false, eligibleForContentReview: true });
+  expect(short.commits).toHaveLength(20);
+  expect(short.commits[0]?.subject).toBe('Change 22');
+  expect(short.commits[19]?.subject).toBe('');
+  const full = previewTeamMemberResult(f);
+  expect(full).toMatchObject({ commitCount: 22, commitsTruncated: true, commits: short.commits });
+});
+
 it('blocks sensitive, wrong-branch and unconfirmed results without editing the worktree', () => {
   const f = fixture();
   writeFileSync(join(f.path, '.env.local'), 'SYNTHETIC=1');
@@ -93,6 +116,29 @@ it('offers a result without any commit and writes nothing into the repository fo
   expect(again()).toBe(preview.open!.seen);
   writeFileSync(join(f.path, 'base.txt'), 'changed again');
   expect(again()).not.toBe(preview.open!.seen);
+});
+
+it('previews just the open edit using the selected worktree, global line endings and ignores', () => {
+  const f = fixture();
+  writeFileSync(join(f.root, '.gitconfig'), '[core]\n\tautocrlf = true\n\texcludesFile = ~/member.ignore\n');
+  writeFileSync(join(f.root, 'member.ignore'), 'generated.txt\n');
+  vi.stubEnv('HOME', f.root);
+  vi.stubEnv('XDG_CONFIG_HOME', f.root);
+  vi.stubEnv('GIT_CONFIG_GLOBAL', undefined);
+  try {
+    writeFileSync(join(f.path, 'base.txt'), 'first\nsecond\n');
+    f.commit('Seed LF');
+    const run = { ...f.run, baseCommit: f.git(f.path, ['rev-parse', 'HEAD']) };
+    writeFileSync(join(f.path, 'base.txt'), 'first\r\nsecond\r\n');
+    writeFileSync(join(f.path, 'generated.txt'), 'ignored');
+    writeFileSync(join(f.path, 'edit.txt'), 'intentional');
+    vi.stubEnv('GIT_DIR', join(f.checkout, '.git'));
+    vi.stubEnv('GIT_WORK_TREE', f.checkout);
+    vi.stubEnv('GIT_INDEX_FILE', join(f.checkout, '.git', 'index'));
+    expect(previewTeamMemberResult({ run, worktreeBase: f.worktreeBase })).toMatchObject({
+      changedPaths: ['edit.txt'], open: { paths: ['edit.txt'] }, eligibleForContentReview: true, blockers: [],
+    });
+  } finally { vi.unstubAllEnvs(); }
 });
 
 it('names what is open next to the commits, and nothing once the last commit holds it', () => {
@@ -132,6 +178,43 @@ it('holds open files to the same rules as committed ones', () => {
   expect(many.blockers).toEqual([expect.stringContaining('too many files')]);
   expect(many.open).toMatchObject({ more: true });
   expect(many.open!.paths).toHaveLength(100);
+});
+
+it('accepts exactly the untracked file limit and blocks one more before building the open tree', () => {
+  const f = fixture();
+  // Restore files removed from the index. Only base.txt differs from the reserved
+  // commit, so the separate limit on paths actually changed does not hide this boundary.
+  const restored = join(f.path, 'restored');
+  mkdirSync(restored);
+  for (let i = 0; i < MAX_NEW_FILES; i++) writeFileSync(join(restored, `${i}.txt`), 'same');
+  f.git(f.path, ['add', 'restored']);
+  f.commit('Seed the reserved base');
+  const run = { ...f.run, baseCommit: f.git(f.path, ['rev-parse', 'HEAD']) };
+  f.git(f.path, ['rm', '-qr', '--cached', '--', 'restored']);
+  f.git(f.path, ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', 'commit', '-qm', 'Untrack files']);
+  writeFileSync(join(f.path, 'base.txt'), 'changed');
+  const look = () => previewTeamMemberResult({ run, worktreeBase: f.worktreeBase });
+  expect(look()).toMatchObject({ changedPaths: ['base.txt'], eligibleForContentReview: true, open: { more: true } });
+  writeFileSync(join(restored, 'extra.txt'), 'same');
+  const tooMany = look();
+  expect(tooMany.blockers).toContainEqual(expect.stringContaining('too many files'));
+  expect(tooMany.open).toBeUndefined();
+});
+
+it('ignores a branch-like rename source and checks the linked worktree index lock under a spaced path', () => {
+  const f = fixture('checkout with spaces');
+  const source = '# branch.head not-the-branch';
+  writeFileSync(join(f.path, source), 'original');
+  f.git(f.path, ['add', '--', source]);
+  f.commit();
+  f.git(f.path, ['mv', '--', source, 'renamed.txt']);
+  expect(previewTeamMemberResult(f)).toMatchObject({ branch: `branchloom/member-${f.run.id}`,
+    changedPaths: ['renamed.txt'], open: { paths: [source, 'renamed.txt'] }, eligibleForContentReview: true });
+  const lock = f.git(f.path, ['rev-parse', '--path-format=absolute', '--git-path', 'index.lock']);
+  writeFileSync(lock, '');
+  const blocked = previewTeamMemberResult(f);
+  expect(blocked.blockers).toContainEqual(expect.stringContaining('still open in this folder'));
+  expect(blocked.open).toBeUndefined();
 });
 
 it('leaves an open merge to a person', () => {

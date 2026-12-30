@@ -1,5 +1,6 @@
 import { legacyProgramFailure } from '../../shared/agent-program-message';
 import type { Workflow } from '../../shared/types';
+import { changedSinceCardWait } from '../workflow-step-progress';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { limitDescription } from './UsageLimit';
@@ -28,14 +29,6 @@ export function firstCardWait(message: string): string {
   if (!message.startsWith('Karte „')) return message;
   const next = message.search(/[.!?] Karte „/);
   return next < 0 ? message : message.slice(0, next + 1);
-}
-
-/** An earlier wait still belongs in the history. Resuming remains an explicit
- * action and will check the actual project and all its prerequisites again. */
-export function changedSinceCardWait(workflow: Workflow) {
-  const wait = workflow.startError;
-  return !!wait && wait.message.startsWith('Karte „') &&
-    !!workflow.stepCards?.some(row => row.adoptedAt && row.adoptedAt > wait.at);
 }
 
 export function onlyWaitingForSlot(flow: Workflow) {

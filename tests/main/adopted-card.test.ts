@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { boardReviewData } from '../../src/main/board-reviews';
+import { cardWaits, freeCards } from '../../src/main/card-waits';
 import { markCardReferences } from '../../src/main/card-reference';
 import type { SessionRunner } from '../../src/main/cli';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
@@ -15,6 +16,7 @@ import { phaseRules, setPhaseRules } from '../../src/main/phase-rules';
 import { StudioStore } from '../../src/main/store';
 import { createTeamWorkspace } from '../../src/main/team-workspace';
 import { workflowRunEvidence } from '../../src/main/workflow-evidence';
+import { globalInboxItems } from '../../src/main/global-inbox';
 import { workflowManualIssues } from '../../src/main/workflow-manual-review';
 import { applyWorkflowPlan, saveWorkflowPlan } from '../../src/main/workflow-plan';
 import { checkPlanInputs } from '../../src/main/workflow-plan-inputs';
@@ -171,8 +173,116 @@ describe('the route of an adopted card', () => {
     expect(f.store.db.prepare("SELECT count(*) FROM workflow_progress WHERE workflow_id = ? AND state = 'complete'").pluck().get(flow.id)).toBe(0);
   });
 
+  it('keeps a revised card in the count after a later run in its own folder, without relabelling the step run', () => {
+    const f = setup(), a = f.card('Names'), b = f.card('Ranking');
+    const flow = f.route([a, b], ['Executing', f.agent.id]);
+    const original = f.work(a);
+    f.store.setWorkflowState(flow.id, 'paused');
+    f.store.ensureWorkflowProgress(flow.id, 0, [a, b]);
+    f.store.db.prepare("UPDATE workflow_progress SET state='complete', session_id=? WHERE workflow_id=? AND card_id=?")
+      .run(original, flow.id, a);
+    const shown = () => f.store.snapshot(f.projectId).workflows.find(item => item.id === flow.id)!;
+    const later = f.work(a);
+    expect(shown().stepCards?.[0]).toEqual({ cardId: a, state: 'complete', sessionId: original });
+    f.adopt(a);
+    f.restart();
+    expect(shown()).toMatchObject({ state: 'paused', cardIds: [b], stepCards: [
+      { cardId: a, state: 'complete', sessionId: original, revisedCardAdoptedAt: expect.any(String) },
+      { cardId: b, state: 'pending', sessionId: null },
+    ] });
+    expect(shown().stepCards?.[0]).not.toHaveProperty('adoptedAt');
+    expect(f.store.workflowProgress(flow.id, 0).map(row => row.cardId)).toEqual([b]);
+    expect(f.store.workflow(flow.id).cardIds).toEqual([b]);
+    expect(f.store.latestSession(a)?.id).toBe(later);
+    // Each single mismatch must be enough to withhold the additional card.
+    const db = f.store.db;
+    for (const sql of [
+      "UPDATE sessions SET worktree_path='other' WHERE id=?",
+      "UPDATE sessions SET state='failed', exit_code=1 WHERE id=?",
+      "UPDATE sessions SET ended_at='2999-01-01T00:00:00.000Z' WHERE id=?",
+      "UPDATE session_card_revisions SET content_revision=content_revision+1 WHERE session_id=?",
+    ]) {
+      db.exec('SAVEPOINT changed');
+      try {
+        expect(db.prepare(sql).run(later).changes).toBe(1);
+        expect(shown().stepCards).toBeUndefined();
+      } finally { db.exec('ROLLBACK TO changed; RELEASE changed'); }
+    }
+    expect(shown().stepCards).toHaveLength(2);
+    f.store.moveCard({ id: a, columnId: f.column('To Do') });
+    expect(shown().stepCards).toBeUndefined();
+  });
+
+  it('identifies the final handoff by its only earlier dependency in a longer paused step', () => {
+    const f = setup(), a = f.card('First'), b = f.card('Middle'), c = f.card('Last');
+    setCardRunDependencies(f.store, { cardId: c, prerequisiteCardIds: [b] });
+    const flow = f.route([a, b, c], ['Executing', f.agent.id]);
+    f.store.setWorkflowState(flow.id, 'paused');
+    f.store.ensureWorkflowProgress(flow.id, 0, [a, b, c]);
+    const mark = f.store.db.prepare("UPDATE workflow_progress SET state='complete', session_id=? WHERE workflow_id=? AND card_id=?");
+    mark.run(f.work(a), flow.id, a);
+    f.adopt(a);
+    mark.run(f.work(b), flow.id, b);
+    const reason = 'Karte „Last“: Sichere die offenen Änderungen von „Middle“ und übernimm sie ins Projekt.';
+    f.store.saveWorkflowStartError(flow.id, new Error(reason));
+    const detail = () => globalInboxItems(f.store).items.find(item => item.sourceId === flow.id)!.detail;
+    expect(detail()).toContain(reason);
+    f.adopt(b);
+    f.restart();
+    const shown = () => f.store.snapshot(f.projectId).workflows.find(item => item.id === flow.id)!;
+    expect(shown().stepCards).toHaveLength(3);
+    expect(shown().stepCards?.find(row => row.cardId === c)?.solePrerequisiteId).toBe(b);
+    expect(detail()).toContain('Seit dem letzten Startversuch wurde eine Karte übernommen.');
+    expect(shown().startError?.message).toBe(reason);
+    // A different dependency and a replacement link must not dismiss the old blocker.
+    const db = f.store.db;
+    // The runner also sees links from split cards and the whiteboard. Neither
+    // should be mistaken for a single manual handoff after adopting Middle.
+    const extraParent = (insert: (createdAt: string) => void) => {
+      db.exec('SAVEPOINT extra_parent');
+      try {
+        const createdAt = db.prepare('SELECT created_at FROM card_run_dependencies WHERE child_card_id=?').pluck().get(c) as string;
+        insert(createdAt);
+        expect(cardRunGate(f.store, c).dependencies.map(edge => edge.prerequisiteCardId).sort()).toEqual([a, b].sort());
+        expect(shown().stepCards?.find(row => row.cardId === c)?.solePrerequisiteId).toBeUndefined();
+        expect(detail()).toContain(reason);
+        // Only the split or whiteboard link remains. The later adoption of B
+        // does not satisfy A, whatever the two card titles happen to be.
+        expect(db.prepare('DELETE FROM card_run_dependencies WHERE child_card_id=?').run(c).changes).toBe(1);
+        expect(shown().stepCards?.find(row => row.cardId === c)?.solePrerequisiteId).toBe(a);
+        expect(detail()).toContain(reason);
+      } finally { db.exec('ROLLBACK TO extra_parent; RELEASE extra_parent'); }
+      expect(shown().stepCards?.find(row => row.cardId === c)?.solePrerequisiteId).toBe(b);
+    };
+    extraParent(at => {
+      const parent = f.card('Original');
+      db.prepare(`INSERT INTO card_splits (id, parent_card_id, child_card_id, depends_on_card_id, position, created_at)
+        VALUES ('part-1', ?, ?, NULL, 0, ?), ('part-2', ?, ?, ?, 1, ?)`).run(parent, a, at, parent, c, a, at);
+    });
+    extraParent(at => {
+      const node = db.prepare(`INSERT INTO whiteboard_nodes (id, project_id, title, description, x, y, reference_kind, card_id, created_at, updated_at)
+        VALUES (?, ?, ?, '', ?, 0, 'card', ?, ?, ?)`);
+      node.run('from', f.projectId, 'First', 0, a, at, at);
+      node.run('to', f.projectId, 'Last', 350, c, at, at);
+      db.prepare(`INSERT INTO whiteboard_edges (id, project_id, source_id, target_id, label, end_marker, created_at, updated_at)
+        VALUES ('edge', ?, 'from', 'to', '', 'arrow', ?, ?)`).run(f.projectId, at, at);
+      db.prepare(`INSERT INTO whiteboard_edge_dependencies (edge_id, child_card_id, prerequisite_card_id, created_at)
+        VALUES ('edge', ?, ?, ?)`).run(c, a, at);
+    });
+    db.exec('SAVEPOINT changed_link');
+    try {
+      expect(db.prepare('UPDATE card_run_dependencies SET prerequisite_card_id=? WHERE child_card_id=?').run(a, c).changes).toBe(1);
+      expect(detail()).toContain(reason);
+      db.prepare("UPDATE card_run_dependencies SET prerequisite_card_id=?, created_at='2999-01-01T00:00:00.000Z' WHERE child_card_id=?").run(b, c);
+      expect(detail()).toContain(reason);
+      expect(shown().stepCards?.find(row => row.cardId === c)?.solePrerequisiteId).toBeUndefined();
+    } finally { db.exec('ROLLBACK TO changed_link; RELEASE changed_link'); }
+    expect(f.store.workflow(flow.id).cardIds).toEqual([c]);
+  });
+
   it('keeps an adopted result in the current step display without offering its card to the runner again', () => {
     const f = setup(), a = f.card('A'), b = f.card('B');
+    setCardRunDependencies(f.store, { cardId: b, prerequisiteCardIds: [a] });
     const flow = f.route([a, b], ['Executing', f.agent.id]);
     const sessionId = f.work(a);
     f.store.setWorkflowState(flow.id, 'paused');
@@ -180,10 +290,27 @@ describe('the route of an adopted card', () => {
     f.store.db.prepare("UPDATE workflow_progress SET state='complete', session_id=? WHERE workflow_id=? AND card_id=?")
       .run(sessionId, flow.id, a);
     f.store.saveWorkflowStartError(flow.id, new Error('Karte „B“: Übernimm zuerst das Ergebnis.'));
+    const crossProject = () => globalInboxItems(f.store).items.find(item => item.sourceId === flow.id)!.detail;
+    expect(crossProject()).toContain('Übernimm zuerst');
     const shown = () => f.store.snapshot(f.projectId).workflows.find(item => item.id === flow.id)!;
     expect(shown().stepCards?.[0]?.adoptedAt).toBeUndefined();
+    expect(cardWaits(f.store, f.projectId)[b]).toMatchObject([{ cardId: a, state: 'done', reviewInWorkflow: true }]);
+    expect(freeCards(f.store).has(b)).toBe(false);
     f.adopt(a);
     f.restart();
+    expect(cardWaits(f.store, f.projectId)[b]![0]).not.toHaveProperty('reviewInWorkflow');
+    expect(crossProject()).toBe('Seit dem letzten Startversuch wurde eine Karte übernommen. Prüfe den nächsten Schritt im Workflow.');
+    expect(globalInboxItems(f.store, { query: 'Übernimm zuerst' }).items).toHaveLength(0);
+    expect(shown().startError?.message).toContain('Übernimm zuerst');
+    // Keep the original timestamp and the exact same adoption receipt.
+    f.store.db.exec('SAVEPOINT wireframe');
+    try {
+      const reason = 'Karte „B“ wartet auf die aktuelle Wireframe-Freigabe.';
+      expect(f.store.db.prepare('UPDATE workflow_start_errors SET message=? WHERE workflow_id=?').run(reason, flow.id).changes).toBe(1);
+      expect(crossProject()).toContain(reason);
+      expect(globalInboxItems(f.store, { query: 'Wireframe' }).items.some(item => item.sourceId === flow.id)).toBe(true);
+    } finally { f.store.db.exec('ROLLBACK TO wireframe; RELEASE wireframe'); }
+    expect(freeCards(f.store).has(b)).toBe(true);
     expect(shown()).toMatchObject({ state: 'paused', cardIds: [b], stepCards: [
       { cardId: a, state: 'complete', sessionId, adoptedAt: expect.any(String) },
       { cardId: b, state: 'pending', sessionId: null },
@@ -194,6 +321,7 @@ describe('the route of an adopted card', () => {
 
     // A card reopened by its owner no longer has the same accepted state.
     f.store.moveCard({ id: a, columnId: f.column('To Do') });
+    expect(crossProject()).toContain('Übernimm zuerst');
     expect(shown().stepCards).toBeUndefined();
     expect(f.store.workflowProgress(flow.id, 0).map(row => row.cardId)).toEqual([b]);
   });

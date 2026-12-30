@@ -264,6 +264,30 @@
   .activity-tools .activity-query { flex-basis: 170px; }
   :root[data-theme] .activity-page .activity-tools select { flex: 1 1 130px; }
 }
+.activity-run-overview {
+  min-height: 120px;
+  max-height: 55vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 20px;
+  padding: 4px 8px 8px 2px;
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.55;
+}
+.activity-run-overview :is(h3, summary) { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+.activity-run-overview summary { cursor: pointer; }
+.activity-run-overview p { margin: 0; white-space: pre-wrap; }
+.activity-run-overview ol { padding: 0; margin: 0; list-style: none; }
+.activity-run-overview li { display: flex; align-items: baseline; gap: 16px; padding-block: 3px; }
+.activity-run-overview time { flex: none; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; }
+.activity-run-overview :is(summary, a):focus-visible, .activity-run-overview:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 700px), (pointer: coarse) {
+  .activity-run-overview summary { min-height: 44px; padding-block: 10px; }
+}
 .dialog.wide.activity-transcript-dialog {
   width: min(840px, 100%);
   max-height: min(900px, calc(100vh - 32px));

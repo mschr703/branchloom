@@ -1,7 +1,13 @@
 import type { LanguagePreference } from '../language';
 
 // Only interface copy is translated. Routes, prompts and recorded messages are preserved.
+export const workflowReviewLabels = {
+  stepReviewOpen: { de: 'Prüfung offen', en: 'Review pending', fr: 'Vérification en attente', 'zh-CN': '待检查', ru: 'Ожидает проверки' },
+  stepReviewFiles: { de: 'Änderungen prüfen', en: 'Review changes', fr: 'Vérifier les modifications', 'zh-CN': '检查更改', ru: 'Проверить изменения' },
+};
+
 const labels = {
+  ...workflowReviewLabels,
   haltpoint: {
     de: 'Der gewählte Haltepunkt wurde nach dem abgeschlossenen Schritt erreicht. Der nächste Schritt wartet auf deine Fortsetzung.',
     en: 'The last step finished at your chosen breakpoint. Resume to continue.',
@@ -498,6 +504,83 @@ const labels = {
     'zh-CN': '已选中计划中的卡片。它们的依赖关系将保留。',
     ru: 'Карточки из плана выбраны. Связи между ними сохранятся.',
   },
+  ownTask: {
+    de: 'Eigene Aufgabe',
+    en: 'For me',
+    fr: 'Pour moi',
+    'zh-CN': '由我完成',
+    ru: 'Для меня',
+  },
+  ownTasksSelected: {
+    de: 'Ein Agentenschritt gilt für alle ausgewählten Karten. Wähle Aufgaben ab, die du selbst erledigst. Sie bleiben auf dem Board.',
+    en: 'An agent step applies to every selected card. Uncheck tasks you want to do yourself. They stay on the board.',
+    fr: 'Une étape confiée à un agent concerne toutes les cartes sélectionnées. Décochez les tâches que vous voulez faire vous-même. Elles restent sur le tableau.',
+    'zh-CN': '智能体步骤适用于所有选中的卡片。请取消勾选想自己完成的任务。这些卡片会保留在看板上。',
+    ru: 'Шаг агента применяется ко всем выбранным карточкам. Снимите отметки с задач, которые хотите выполнить сами. Они останутся на доске.',
+  },
+  ownTasksExclude: {
+    de: 'Eigene Aufgaben abwählen ({0})',
+    en: 'Uncheck my tasks ({0})',
+    fr: 'Décocher mes tâches ({0})',
+    'zh-CN': '取消选择我的任务（{0}）',
+    ru: 'Снять отметки с моих задач ({0})',
+  },
+  ownTasksKept: {
+    de: 'Deine Aufgaben bleiben auf dem Board. Abhängigkeiten gelten weiter.',
+    en: 'Your tasks stay on the board. Their dependencies are preserved.',
+    fr: 'Vos tâches restent sur le tableau. Les dépendances sont conservées.',
+    'zh-CN': '你的任务仍会保留在看板上，依赖关系不会改变。',
+    ru: 'Ваши задачи остаются на доске. Зависимости сохраняются.',
+  },
+  ownTasksUndo: {
+    de: 'Eigene Aufgaben wieder auswählen',
+    en: 'Reselect my tasks',
+    fr: 'Resélectionner mes tâches',
+    'zh-CN': '重新选择我的任务',
+    ru: 'Снова выбрать мои задачи',
+  },
+  needsEarlier: {
+    de: 'Ausgewählte Aufgaben warten auf diese Karten.',
+    en: 'Some selected cards are waiting for other cards.',
+    fr: 'Certaines cartes sélectionnées attendent d’autres cartes.',
+    'zh-CN': '部分所选卡片仍在等待其他卡片。',
+    ru: 'Некоторые выбранные карточки ждут завершения других карточек.',
+  },
+  earlierCheck: {
+    de: 'Auf dem Board prüfen',
+    en: 'Check on the board',
+    fr: 'À vérifier sur le tableau',
+    'zh-CN': '请在看板上检查',
+    ru: 'Проверьте на доске',
+  },
+  earlierConfirm: {
+    de: 'Freigabe auf der Karte prüfen',
+    en: 'Check approval on the card',
+    fr: 'Vérifiez la validation sur la carte',
+    'zh-CN': '请检查卡片上的批准状态',
+    ru: 'Проверьте подтверждение в карточке',
+  },
+  selectEarlier: {
+    de: 'Offene Karten mit auswählen ({0})',
+    en: 'Include pending cards ({0})',
+    fr: 'Sélectionner aussi les cartes en attente ({0})',
+    'zh-CN': '一并选择待处理的卡片 ({0})',
+    ru: 'Добавить ожидающие карточки ({0})',
+  },
+  includedEarlier: {
+    de: 'Zusätzlich ausgewählt ({0})',
+    en: 'Also selected ({0})',
+    fr: 'Cartes ajoutées à la sélection ({0})',
+    'zh-CN': '已额外选择 ({0})',
+    ru: 'Дополнительно выбрано ({0})',
+  },
+  undoEarlier: {
+    de: 'Zusätzliche Auswahl aufheben',
+    en: 'Undo added selection',
+    fr: 'Annuler l’ajout',
+    'zh-CN': '撤销额外选择',
+    ru: 'Отменить добавление',
+  },
   checkCards: {
     de: 'Die Kartenauswahl hat sich geändert. Prüfe sie, bevor du fortfährst.',
     en: 'The card selection has changed. Check it before continuing.',
@@ -923,8 +1006,28 @@ const labels = {
   independent: { de: 'Unabhängiger Review', en: 'Independent review', fr: 'Revue indépendante', 'zh-CN': '独立审查', ru: 'Независимая проверка' },
   agentFor: { de: 'Agent für {0}', en: 'Agent for {0}', fr: 'Agent pour {0}', 'zh-CN': '“{0}”的智能体', ru: 'Агент для «{0}»' },
   manualMode: { de: 'Manuell', en: 'Manual', fr: 'Manuel', 'zh-CN': '手动', ru: 'Вручную' },
+  draftCards: {
+    de: 'Karten und Abhängigkeiten',
+    en: 'Cards and dependencies',
+    fr: 'Cartes et dépendances',
+    'zh-CN': '卡片与依赖关系',
+    ru: 'Карточки и зависимости',
+  },
+  draftNoWait: {
+    de: 'Kein Vorgänger offen',
+    en: 'No pending prerequisites',
+    fr: 'Aucun prérequis en attente',
+    'zh-CN': '没有待完成的前置卡片',
+    ru: 'Нет незавершённых зависимостей',
+  },
+  draftNeedsApproval: {
+    de: 'Freigabe für {0} fehlt',
+    en: 'Awaiting approval for {0}',
+    fr: 'Validation en attente pour {0}',
+    'zh-CN': '等待批准 {0}',
+    ru: 'Ожидается подтверждение для «{0}»',
+  },
   stepInProject: { de: 'Ins Projekt übernommen', en: 'In the project', fr: 'Intégrée au projet', 'zh-CN': '已合入项目', ru: 'Включена в проект' },
-  stepReviewOpen: { de: 'Prüfung offen', en: 'Review pending', fr: 'Vérification en attente', 'zh-CN': '待检查', ru: 'Ожидает проверки' },
   stepReviewHint: {
     de: 'Die Agenten sind fertig. Prüfe die Änderungen und entscheide, was ins Projekt kommt.',
     en: 'The agents have finished. Review the changes and decide what to bring into the project.',
@@ -957,17 +1060,26 @@ const labels = {
     'zh-CN': '继续时，Branchloom 会重新检查前置条件，并启动接下来可执行的卡片。',
     ru: 'При продолжении Branchloom проверит зависимости и запустит следующие доступные карточки.',
   },
+  stepCardsAdopted: {
+    de: '{0} ins Projekt übernommen', en: '{0} added to the project', fr: '{0} intégrées au projet',
+    'zh-CN': '已合入项目 {0} 张', ru: 'Включено в проект {0}',
+  },
   stepCardsProcessed: {
     de: '{0} von {1} Karten bearbeitet', en: '{0} of {1} cards processed', fr: '{0} cartes traitées sur {1}',
     'zh-CN': '已处理 {0} 张卡片，共 {1} 张', ru: 'Обработано карточек {0} из {1}',
   },
+  stepFollowUp: { de: 'Weiterer Lauf beendet', en: 'Later run ended', fr: 'Exécution suivante terminée', 'zh-CN': '后续运行已结束', ru: 'Повторный запуск завершён' },
+  stepFollowUpActive: { de: 'Weiterer Lauf aktiv', en: 'Later run active', fr: 'Nouvelle exécution en cours', 'zh-CN': '后续运行进行中', ru: 'Повторный запуск идёт' },
+  stepFollowUpStopped: { de: 'Weiterer Lauf gestoppt', en: 'Later run stopped', fr: 'Exécution suivante arrêtée', 'zh-CN': '后续运行已停止', ru: 'Повторный запуск остановлен' },
+  stepFollowUpFailed: { de: 'Weiterer Lauf fehlgeschlagen', en: 'Later run failed', fr: 'Échec de la nouvelle exécution', 'zh-CN': '后续运行失败', ru: 'Ошибка повторного запуска' },
+  stepViewCurrent: { de: 'Aktuellen Stand ansehen', en: 'View current work', fr: 'Voir la version actuelle', 'zh-CN': '查看当前版本', ru: 'Посмотреть текущую версию' },
+  stepRevisionInProject: { de: 'Überarbeitete Karte im Projekt', en: 'Revised card in project', fr: 'Carte révisée intégrée au projet', 'zh-CN': '已将修订的卡片合入项目', ru: 'Обновлённая карточка в проекте' },
   stepProcessed: { de: 'Bearbeitet', en: 'Processed', fr: 'Traitée', 'zh-CN': '已处理', ru: 'Обработана' },
   stepPending: { de: 'Noch offen', en: 'Pending', fr: 'À faire', 'zh-CN': '待处理', ru: 'В ожидании' },
   stepNeedsReview: { de: 'Prüfung nötig', en: 'Needs review', fr: 'À vérifier', 'zh-CN': '需要检查', ru: 'Нужна проверка' },
   stepManual: { de: 'Bestätigung offen', en: 'Awaiting confirmation', fr: 'À confirmer', 'zh-CN': '等待确认', ru: 'Ожидает подтверждения' },
   stepWaitsFor: { de: 'Wartet auf {0}', en: 'Waiting for {0}', fr: 'En attente de {0}', 'zh-CN': '等待 {0}', ru: 'Ожидает «{0}»' },
   stepViewRun: { de: 'Lauf ansehen', en: 'View run', fr: 'Voir l’exécution', 'zh-CN': '查看运行', ru: 'Открыть запуск' },
-  stepReviewFiles: { de: 'Änderungen prüfen', en: 'Review changes', fr: 'Vérifier les modifications', 'zh-CN': '检查更改', ru: 'Проверить изменения' },
   stepMoreCards: { de: 'Weitere Karten ({0})', en: 'More cards ({0})', fr: 'Autres cartes ({0})', 'zh-CN': '更多卡片（{0}）', ru: 'Другие карточки ({0})' },
   stepLastAttempt: {
     de: 'Letzter Startversuch', en: 'Last start attempt', fr: 'Dernière tentative de démarrage',

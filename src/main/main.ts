@@ -68,6 +68,7 @@ import { ProjectRepositories } from './project-repositories';
 import { githubFromDevice } from './project-github-device';
 import type { RepoScope } from '../shared/project-repositories';
 import { TeamAgentSetupService } from './team-agent-setup-service';
+import { TeamCorrectionRecovery } from './team-correction-recovery';
 import { TeamJoinAttemptStore } from './team-join-attempt';
 import { TeamDraftOutboxStore } from './team-draft-outbox';
 import { TeamWhiteboardOutboxStore } from './team-whiteboard-outbox';
@@ -202,7 +203,7 @@ import { approveCardScript, cardScripts, endCardScript, endCardScripts, removeCa
 import { fetchRemote, GitFetchSchedule } from './git-fetch';
 import { GitUploads } from './git-upload';
 import type { GitUploadScope } from '../shared/git-upload';
-import { TeamStateFetch } from './team-state-fetch';
+import { TeamStateFetch, withFollowMember } from './team-state-fetch';
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, finishEarlierAdoptions, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, releaseIntegration, setIntegrationPolicy, withdrawIntegration } from './integration-queue';
 import { divergentIntegration, divergentIntegrationDiff, finishAttempts, joinDivergentIntegration, sweepAttempts } from './divergent-integration';
 import { leftIntegrationPath, leftIntegrations, removeLeftIntegration } from './left-integration';
@@ -1140,12 +1141,21 @@ function installIpc(): void {
   }
   bind('projectRepositories', async (input: Parameters<StudioAPI['projectRepositories']>[0]) =>
     (await repositories(input)).execute(input));
-  const agentSetup = new TeamAgentSetupService(teamRemoteClient, teamMemberDevice, userDataDirectory, async () => {
+  const pickTeamFolder = async () => {
     if (!window || window.isDestroyed()) throw new Error('Das Fenster ist nicht mehr verfügbar.');
     const choice = await dialog.showOpenDialog(window, { title: 'Projektordner mit Git auswählen', properties: ['openDirectory'] });
     return choice.canceled ? null : choice.filePaths[0] ?? null;
-  }, db.db);
+  };
+  const agentSetup = new TeamAgentSetupService(teamRemoteClient, teamMemberDevice, userDataDirectory, pickTeamFolder,
+    db.db, (input): boolean | 'worker' => [...memberWorkerControllers.keys()].some(key => key.startsWith(`${input.workspaceId}:${input.projectId}:`))
+    ? 'worker' : teamTerminal.usesCheckout(input), teamResults.importApproved);
+  const correctionRecovery = new TeamCorrectionRecovery({
+    remote: teamRemoteClient, device: teamMemberDevice, db: db.db, appData: userDataDirectory,
+    pickFolder: pickTeamFolder, importApproved: teamResults.importApproved,
+    requireIdle: (scope, memberId) => agentSetup.requireIdle(scope, memberId),
+  });
   const stateFetch = new TeamStateFetch(db, agentSetup);
+  teamMemberDevice.onCheckoutChange = scope => stateFetch.checkoutChanged(scope);
   stateFetch.start();
   app.once('before-quit', () => stateFetch.stop());
   const teamTerminal = new TeamTerminalService(agentSetup, teamRemoteClient, teamMemberDevice, event => {
@@ -1205,9 +1215,11 @@ function installIpc(): void {
   bind('prepareReviewBase', (input: Parameters<StudioAPI['prepareReviewBase']>[0]) => jointResults.prepareReviewBase(input));
   bind('promoteReviewBase', (input: Parameters<StudioAPI['promoteReviewBase']>[0]) => jointResults.promoteReviewBase(input));
   bind('useLocalReviewBase', (input: Parameters<StudioAPI['useLocalReviewBase']>[0]) =>
-    agentSetup.useLocalReviewBase(input, () =>
-      [...memberWorkerControllers.keys()].some(key => key.startsWith(`${input.workspaceId}:${input.projectId}:`))
-        ? 'worker' : teamTerminal.usesCheckout(input)));
+    agentSetup.useLocalReviewBase(input));
+  bind('manageOwnerCopy', (input: Parameters<StudioAPI['manageOwnerCopy']>[0]) =>
+    agentSetup.manageOwnerCopy(input));
+  bind('recoverTeamCorrection', (input: Parameters<StudioAPI['recoverTeamCorrection']>[0]) =>
+    correctionRecovery.handle(input));
   bind('teamHandoffPreview', (input: Parameters<StudioAPI['teamHandoffPreview']>[0]) => teamRemoteClient.teamHandoffPreview(input));
   bind('reviewBaseHistory', (input: Parameters<StudioAPI['reviewBaseHistory']>[0]) => teamRemoteClient.reviewBaseHistory(input));
   bind('reviewBaseSharing', (input: Parameters<StudioAPI['reviewBaseSharing']>[0]) => jointResults.reviewBaseSharing(input));
@@ -1232,7 +1244,10 @@ function installIpc(): void {
       commit:selected.checkout.commit, localCommit:selected.checkout.commit, checkoutPath:selected.checkout.path, ready:true };
   });
   bind('fetchTeamProjectState', async (input: Parameters<StudioAPI['fetchTeamProjectState']>[0]) => stateFetch.after(input, await agentSetup.fetchShared(input)));
-  bind('setTeamStateFollow', (input: Parameters<StudioAPI['setTeamStateFollow']>[0]) => stateFetch.set(input, input.on));
+  bind('stopTeamStateFollow', (input: Parameters<StudioAPI['stopTeamStateFollow']>[0]) =>
+    withFollowMember(teamRemoteClient, input, () => stateFetch.stopFor(input)));
+  bind('setTeamStateFollow', (input: Parameters<StudioAPI['setTeamStateFollow']>[0]) =>
+    withFollowMember(teamRemoteClient, input, () => stateFetch.set(input, input.on, input.packets, input.packetTarget)));
   bind('chooseTeamAgentFolder', async (input: Parameters<StudioAPI['chooseTeamAgentFolder']>[0]) => { const setup = await agentSetup.choose(input); return setup && stateFetch.after(input, setup); });
   bind('prepareTeamAgentCheckout', (input: Parameters<StudioAPI['prepareTeamAgentCheckout']>[0]) => agentSetup.prepare(input));
   bind('publishTeamAgentBase', (input: Parameters<StudioAPI['publishTeamAgentBase']>[0]) => agentSetup.publish(input));
@@ -2283,7 +2298,8 @@ function installIpc(): void {
   bind('runHandoffs', (input: Parameters<StudioAPI['runHandoffs']>[0]) => runHandoffs(db, input));
   bind('editRunHandoff', (input: Parameters<StudioAPI['editRunHandoff']>[0]) => editRunHandoff(db, input));
   bind('deleteRunHandoff', (input: Parameters<StudioAPI['deleteRunHandoff']>[0]) => deleteRunHandoff(db, input));
-  bind('sessionRunEvidence', (input: Parameters<StudioAPI['sessionRunEvidence']>[0]) => localRunEvidence(db, input));
+  bind('sessionRunEvidence', (input: Parameters<StudioAPI['sessionRunEvidence']>[0]) =>
+    localRunEvidence(db, input, id => runner?.currentCodexMessage(id) ?? null));
   bind('linkSessionQa', (input: Parameters<StudioAPI['linkSessionQa']>[0]) => linkSessionQa(db, input));
   bind('unlinkSessionQa', (input: Parameters<StudioAPI['unlinkSessionQa']>[0]) => unlinkSessionQa(db, input));
   bind('previewAgentHandoff', (input: Parameters<StudioAPI['previewAgentHandoff']>[0]) => previewAgentHandoff(db, input));
@@ -5376,13 +5392,33 @@ function createWindow(): void {
               const workflowNav = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.textContent?.includes('Workflows'));
               if (!workflowNav) throw new Error('Workflow-Navigation fehlt.');
               workflowNav.click();
-              let previewVisible = false;
-              for (let attempt = 0; attempt < 300; attempt++) {
-                previewVisible = Boolean(document.querySelector('.queue-preview ol')?.textContent?.includes('Smoke-Karte'));
-                if (previewVisible) break;
-                await new Promise((resolve) => setTimeout(resolve, 50));
-              }
-              if (!previewVisible) throw new Error('Nächste freie To-Do-Karte wurde im Workflow nicht angezeigt.');
+              // A stopped queue reads candidates only after the user expands its rules.
+              // Use the disclosure on each visit. Never enable the queue to inspect it.
+              const hasFreeSmokeCard = () => [...document.querySelectorAll('details#workflow-queue[open] .queue-preview[data-queue="next"] ol > li')]
+                .some((row) => row.getClientRects().length > 0 && row.textContent?.trim() === 'Smoke-Karte');
+              const inspectStoppedQueue = async () => {
+                const before = (await window.studio.snapshot(boardProject.id)).sessions.map(item => item.id).sort();
+                let opened;
+                for (let attempt = 0; attempt < 300; attempt++) {
+                  const panel = document.querySelector('details#workflow-queue');
+                  const toggle = panel?.querySelector(':scope > summary');
+                  if (panel && toggle?.getClientRects().length && !panel.open && panel !== opened) {
+                    opened = panel;
+                    toggle.click();
+                  }
+                  if (hasFreeSmokeCard()) {
+                    const after = await window.studio.snapshot(boardProject.id);
+                    if (after.queue.state !== 'off' || JSON.stringify(after.sessions.map(item => item.id).sort()) !== JSON.stringify(before))
+                      throw new Error('Das Prüfen der nächsten Karte hat die Automatik oder einen Lauf gestartet.');
+                    return;
+                  }
+                  await new Promise((resolve) => setTimeout(resolve, 50));
+                }
+                throw new Error(document.querySelector('details#workflow-queue[open]')
+                  ? 'Nächste freie To-Do-Karte wurde im Workflow nicht angezeigt.'
+                  : 'Regeln der ausgeschalteten Automatik ließen sich nicht öffnen.');
+              };
+              await inspectStoppedQueue();
               const evidenceFlowId = ${JSON.stringify(evidenceFlow.id)};
               const evidenceCardId = ${JSON.stringify(evidenceCard.id)};
               const evidenceFromIpc = await window.studio.workflowRunEvidence({ projectId: boardProject.id, workflowId: evidenceFlowId });
@@ -5414,7 +5450,7 @@ function createWindow(): void {
               if (!document.querySelector('.activity-transcript-dialog')?.textContent?.includes('BRANCHLOOM_WORKFLOW_EVIDENCE_CARD')) throw new Error('Workflow-Verlauf öffnete den gespeicherten Agentenlauf nicht.');
               document.querySelector('.activity-transcript-dialog button[aria-label="Verlauf schließen"]')?.click();
               workflowNav.click();
-              for (let attempt = 0; attempt < 100 && !document.querySelector('.queue-preview ol'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              await inspectStoppedQueue();
               const workflowProject = (await window.studio.projects())[0];
               const workflowSnapshot = await window.studio.snapshot(workflowProject.id);
               const workflowCard = workflowSnapshot.cards.find((item) => item.title === 'Smoke-Karte');
@@ -5453,10 +5489,10 @@ function createWindow(): void {
               let draftDeleted = false;
               for (let attempt = 0; attempt < 300; attempt++) {
                 draftDeleted = !(await window.studio.snapshot(workflowProject.id)).workflows.some((item) => item.id === deleteDraft.id);
-                if (draftDeleted && document.querySelector('.queue-preview ol')?.textContent?.includes('Smoke-Karte')) break;
+                if (draftDeleted && hasFreeSmokeCard()) break;
                 await new Promise((resolve) => setTimeout(resolve, 50));
               }
-              if (!draftDeleted || !document.querySelector('.queue-preview ol')?.textContent?.includes('Smoke-Karte')) throw new Error('Workflow-Entwurf wurde nicht sichtbar gelöscht und Karte nicht freigegeben.');
+              if (!draftDeleted || !hasFreeSmokeCard()) throw new Error('Workflow-Entwurf wurde nicht sichtbar gelöscht und Karte nicht freigegeben.');
               if (${process.platform === 'win32'}) {
                 document.querySelector('.side-nav .nav-item[aria-label="Verlauf"]')?.click();
                 for (let attempt = 0; attempt < 100 && !document.querySelector('[data-history-view="activity"]'); attempt++) await new Promise(resolve => setTimeout(resolve, 50));

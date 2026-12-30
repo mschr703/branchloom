@@ -8,6 +8,7 @@ import type { StudioStore } from './store';
 import { planHash } from './team-coordination';
 import { producerWorkflows, unchangedStepAllowed, workflowPrerequisites } from './team-workflow-progress';
 import { confirmedManualMoves } from './team-workflow-moves';
+import { TeamAdoptions } from './team-adoption-chain';
 
 export function installTeamRunHandoff(db: Database.Database) {
   db.exec(`CREATE TABLE IF NOT EXISTS team_member_prerequisites (
@@ -85,6 +86,8 @@ type InputRow = {
   runId: string; predecessorId: string | null; groupId: string | null; stale: number;
   cardId: string; manualPlan: string | null; confirmation: string | null;
   child: string; planId: string | null; pathCount: number | null;
+  projectId: string; adoptedCommit: string | null; adoptedRevision: number;
+  sourceCommit: string; sourceRevision: number; groupRevision: number | null;
   plan: string | null; planningArea: string | null; nextStep: string | null; plannedDueDate: string | null;
 };
 type Peer = {
@@ -127,6 +130,10 @@ export function supersededInputs(db: Database.Database, roots: string[], liveRun
         WHERE predecessor_id IS NOT NULL LIMIT @limit
     )
     SELECT p.run_id AS runId, p.predecessor_id AS predecessorId, g.id AS groupId,
+      child.project_id AS projectId, child.base_revision AS adoptedRevision, scope.group_revision AS groupRevision,
+      source.base_commit AS sourceCommit, source.base_revision AS sourceRevision,
+      CASE WHEN source.base_commit <> child.base_commit OR source.base_revision <> child.base_revision
+        THEN child.base_commit END AS adoptedCommit,
       p.card_id AS cardId,child.card_id AS child,step.confirmation,step.plan_id AS planId,json_array_length(source.changed_paths_json) AS pathCount,
       CASE WHEN moved.run_id IS NULL AND p.revision<>source.card_revision THEN step.plan_id END AS manualPlan,
       source.card_plan_context AS plan, c.planning_area AS planningArea, c.next_step AS nextStep,
@@ -153,14 +160,6 @@ export function supersededInputs(db: Database.Database, roots: string[], liveRun
           WHERE started.run_id = source.id AND started.kind = 'running'
             AND started.sequence < ended.sequence AND ended.sequence < claimed.sequence)
         OR source.stop_requested_at IS NOT NULL OR source.card_title <> c.title OR source.card_brief <> c.description
-        OR ((source.base_commit <> child.base_commit OR source.base_revision <> child.base_revision)
-          AND NOT EXISTS (
-            SELECT 1 FROM team_review_base_sources adopted
-            WHERE adopted.project_id = child.project_id AND adopted.base_revision = child.base_revision
-              AND adopted.base_commit = child.base_commit AND adopted.run_id = source.id
-              AND adopted.previous_revision = source.base_revision AND adopted.previous_commit = source.base_commit
-              AND adopted.group_id = scope.group_id AND adopted.group_revision = scope.group_revision
-          ))
         OR scope.run_id IS NULL OR scope.group_id IS NOT g.id OR scope.group_revision IS NOT g.revision
         OR (g.id IS NOT NULL AND binding.run_id IS NULL)
         OR m.id IS NULL OR m.revoked_at IS NOT NULL OR m.role_revision <> scope.role_revision
@@ -195,10 +194,22 @@ export function supersededInputs(db: Database.Database, roots: string[], liveRun
   const groups = staleGroups(db, new Set(rows.flatMap(row => row.groupId ? [row.groupId] : [])), liveRun);
   const consumers = new Map<string, string[]>();
   const verifiedMoves = new Map<string, boolean>();
+  const adoptions = new TeamAdoptions(db), verifiedBases = new Map<string, boolean>();
   for (const row of rows) {
     if (row.stale || (row.groupId && groups.has(row.groupId))
       || (row.predecessorId && row.plan !== savedCardPlanningContext(row))) stale.add(row.runId);
     if (!row.predecessorId) continue;
+    if (row.adoptedCommit && !row.stale) {
+      // Check the basis this child actually used, even after the project has moved on.
+      const key = JSON.stringify([row.projectId, row.cardId, row.predecessorId, row.adoptedCommit, row.adoptedRevision]);
+      if (!verifiedBases.has(key)) {
+        const match = adoptions.match(row.projectId, { commit: row.adoptedCommit, revision: row.adoptedRevision },
+          { id: row.predecessorId, base_commit: row.sourceCommit, base_revision: row.sourceRevision,
+            group_id: row.groupId, group_revision: row.groupRevision }, row.cardId);
+        verifiedBases.set(key, match.reason === null);
+      }
+      if (!verifiedBases.get(key)) stale.add(row.runId);
+    }
     if (!row.pathCount && !unchangedStepAllowed(db, row.cardId, row.predecessorId,
       row.planId ? { child: row.child, planId: row.planId, confirmation: row.confirmation } : undefined)) stale.add(row.runId);
     if (row.manualPlan) {

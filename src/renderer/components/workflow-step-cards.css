@@ -1,3 +1,9 @@
+/* The workbench has no horizontal padding inside a workflow. Keep its focus
+   ring outside the first letter and the last action on return from a card. */
+.workflow-workbench .workflow-card[tabindex="-1"]:focus {
+  outline: 2px solid var(--focus, var(--accent));
+  outline-offset: 3px;
+}
 .workflow-card.search-target > .workflow-actions { scroll-margin-block: 14px; }
 .wf-step-cards {
   min-width: 0;
@@ -17,6 +23,13 @@
   padding-block: 4px;
   min-height: 40px;
 }
+.wf-draft-cards li { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
+.wf-draft-cards button.wf-step-title {
+  display: inline-flex; gap: 5px; align-items: center; max-width: 100%; padding-inline: 3px;
+}
+.wf-draft-cards button.wf-step-title svg { flex: none; color: var(--muted); }
+.wf-draft-cards :is(button, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.wf-draft-cards + .project-git-setup { margin-top: 12px; }
 .wf-step-cards .wf-step-title {
   color: var(--text);
   min-width: 0;

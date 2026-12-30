@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DecisionInbox, ReviewInboxList } from '../../src/renderer/components/DecisionInbox';
 import { decisionItems, filterDecisionItems } from '../../src/renderer/decision-inbox';
 import { decisionNavigationStatus } from '../../src/renderer/decision-navigation';
@@ -22,6 +22,29 @@ const snapshot: ProjectSnapshot = {
 };
 
 describe('decision inbox', () => {
+  it('shows the next check in place of a superseded adoption request without hiding current failures', () => {
+    const adoptedAt = '2026-01-01T10:01:00.000Z';
+    const startError = { at: date, message: 'Karte „Salat“: Übernimm zuerst die Einkaufsliste.' };
+    const flow: Workflow = { ...approval, pauseReason: 'user', startError, stepCards: [
+      { cardId: 'list', sessionId: 'first', state: 'complete', adoptedAt },
+      { cardId: 'card', sessionId: null, state: 'pending' },
+    ] };
+    const project = (workflow: Workflow) => ({ ...snapshot, workflows: [workflow],
+      queue: { ...snapshot.queue, state: 'off' as const, templateWorkflowId: null, activeWorkflowId: null, pauseReason: null } });
+    const row = (workflow: Workflow) => decisionItems(project(workflow)).find(item => item.kind === 'workflow')!;
+    expect(row(flow)).toMatchObject({ reason: '', nextAction: expect.stringContaining('Beim Fortsetzen prüft Branchloom') });
+    const html = renderToStaticMarkup(createElement(DecisionInbox, {
+      snapshot: project(flow), onOpenWorkflow: () => undefined, onOpenQueue: () => undefined, mutate: vi.fn(),
+    }));
+    expect(html.match(/Beim Fortsetzen prüft Branchloom/g)).toHaveLength(1);
+    expect(html).not.toContain('Einkaufsliste');
+    expect(decisionItems(project(flow), 'en')[0]!.nextAction).toContain('Resuming rechecks');
+    expect(row({ ...flow, startError: { ...startError, at: adoptedAt } }).reason).toContain('Einkaufsliste');
+    expect(row({ ...flow, startError: { at: date, message: 'Kein Git-Repository gefunden.' } }).reason).toContain('Git');
+    expect(row({ ...flow, pauseReason: 'review' }).reason).toContain('Einkaufsliste');
+    expect(row({ ...flow, waitingForExit: true }).nextAction).not.toContain('Beim Fortsetzen');
+  });
+
   it('offers a voluntary all-project scope while keeping the current project selected by default', () => {
     const html = renderToStaticMarkup(createElement(DecisionInbox, {
       snapshot, onOpenWorkflow: () => undefined, onOpenQueue: () => undefined,

@@ -25,6 +25,10 @@ const labels = {
     'Confirmez d’abord les associations dans le flux. Dans Idées, reprenez la même sélection et ouvrez « Étapes sur cet appareil » pour modifier les tâches reportées.',
     '请先在工作流中确认关联，再用相同的选择返回创意区，打开“此设备上的阶段”以编辑推迟的任务。',
     'Сначала подтвердите привязку в процессе. Затем вернитесь к тем же идеям и откройте «Этапы на устройстве», чтобы изменить отложенные задачи.'),
+  chooseStage: line('Wähle die Aufgaben für die nächste Etappe.', 'Choose the tasks for the next stage.',
+    'Choisissez les tâches de la prochaine étape.', '选择下一阶段的任务。', 'Выберите задачи для следующего этапа.'),
+  stageSelection: line('Nächste Etappe · {n} von {total} ausgewählt', 'Next stage · {n} of {total} selected',
+    'Prochaine étape · {n} sur {total} sélectionnées', '下一阶段 · 已选 {n} 项，共 {total} 项', 'Следующий этап · выбрано {n} из {total}'),
   nextTeamStage: line('Nächste Etappe auswählen', 'Select next stage', 'Sélectionner l’étape suivante', '选择下一阶段', 'Выбрать следующий этап'),
   undoNextTeamStage: line('Auswahl aufheben', 'Clear selection', 'Effacer la sélection', '取消选择', 'Снять выделение'),
   nextTeamHint: line('Prüfe die Auswahl und die Verbindungen zu früheren Karten vor der Übernahme.',
@@ -92,6 +96,8 @@ const labels = {
   stages: line('Weitere Etappen', 'Next stages', 'Étapes suivantes', '后续阶段', 'Следующие этапы'),
   continue: line('Diese Etappe planen', 'Plan this stage', 'Planifier cette étape', '规划本阶段', 'Запланировать этап'),
   previously: line('Schon geplant', 'Already planned', 'Déjà prévu', '已规划', 'Уже запланировано'),
+  stageStored: line('Ziel und Aufgaben auf diesem Gerät gespeichert.', 'Goal and tasks saved on this device.',
+    'Objectif et tâches enregistrés sur cet appareil.', '目标和任务已保存在此设备上。', 'Цель и задачи сохранены на этом устройстве.'),
   saveStage: line('Etappe speichern', 'Save stage', 'Enregistrer l’étape', '保存阶段', 'Сохранить этап'),
   keepLinks: line('Der neue Vorschlag würde Verknüpfungen zu bestehenden Karten verlieren. Dein Entwurf ist erhalten. Ändere die betroffenen Aufgaben einzeln oder bitte darum, ihre Titel zu behalten.',
     'The new suggestion would lose links to existing cards. Your draft is intact. Edit the affected tasks individually or ask to keep their titles.',
@@ -122,6 +128,8 @@ const labels = {
     'Abandonner ce brouillon et recommencer avec les sources à jour ?',
     '放弃此草稿并使用最新资料重新开始？', 'Удалить черновик и начать заново с актуальными источниками?'),
   send: line('Vorschlag anfordern', 'Request proposal', 'Demander une proposition', '请求建议', 'Запросить план'),
+  noProgram: line('Du kannst auch ohne Agenten selbst planen.', 'You can plan manually without an agent.',
+    'Vous pouvez planifier vous-même sans agent.', '无需智能体，你也可以自行规划。', 'Можно составить план вручную без агента.'),
   firstScope: line('Ein Modellaufruf mit deinem Text.', 'One model call with your text.', 'Un appel au modèle avec votre texte.',
     '使用您的文本调用一次模型。', 'Один вызов модели с вашим текстом.'),
   scope: line('Ein Modellaufruf mit dem angezeigten Text. Bei Änderungen gehen auch der Entwurf und deine Nachricht mit.',
@@ -256,4 +264,12 @@ const labels = {
   stop: line('Anfrage stoppen', 'Stop request', 'Arrêter la demande', '停止请求', 'Остановить запрос'),
   asking: line('Teammanager plant …', 'Team manager is planning…', 'Le responsable prépare un plan…', '团队经理正在规划…', 'Менеджер готовит план…'),
 };
+// A hint about the final paragraph the plan editor puts on the card. The card
+// may have been written in another UI language. This never assigns a task.
+const personalNotes = new Set<string>(Object.values(labels.myself));
+export function hasPersonalNote(description: string) {
+  const paragraphs = description?.trimEnd().split(/\r?\n\r?\n/);
+  return !!paragraphs && paragraphs.length > 1 && personalNotes.has(paragraphs.at(-1)!);
+}
+
 export const taskText = (language: LanguagePreference) => (key: keyof typeof labels) => labels[key][language];

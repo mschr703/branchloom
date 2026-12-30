@@ -114,7 +114,7 @@ it('discusses features without a saved idea, keeps unsaved writing private and o
   const snapshot = { project: { id: 'private' }, columns: [], cards: [], agents: [{ id: 'codex', name: 'Codex', enabled: true, kind: 'codex' }],
     queue: { state: 'off' } } as unknown as ProjectSnapshot;
   const brainstormIdeas = vi.fn(async () => ({ reply: 'Welche passt?', features: [
-    { title: 'Suchen', body: 'Schneller finden.' }, { title: 'Filtern', body: 'Listen eingrenzen.' }] }));
+    { title: '1. Suchen', body: 'Schneller finden.' }, { title: 'Filtern', body: 'Listen eingrenzen.' }] }));
   const saveIdea = vi.fn(async input => ({ ...input, id: 'saved', updatedAt: '2026-03-01T10:00:00Z' }));
   const convertIdeaToCard = vi.fn();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -135,9 +135,11 @@ it('discusses features without a saved idea, keeps unsaved writing private and o
     await act(async () => { send.click(); });
     expect(brainstormIdeas).toHaveBeenCalledWith({ projectId: 'private', includeProject: false,
       turns: [{ role: 'user', text: 'Welche Funktionen?' }] });
+    expect(Array.from(host.querySelectorAll('.brainstorm-feature h4'), h => h.textContent)).toEqual(['1. Suchen', '2. Filtern']);
     await type('.ideas-ask textarea', 'Und die zweite?');
     await act(async () => { send.click(); });
     expect(JSON.stringify(brainstormIdeas.mock.calls[1])).toContain('2. Filtern');
+    expect(JSON.stringify(brainstormIdeas.mock.calls[1])).not.toContain('1. 1. Suchen');
     expect(saveIdea).not.toHaveBeenCalled();
     await act(async () => { host.querySelectorAll<HTMLButtonElement>('.brainstorm-feature button')[1]!.click(); });
     expect(saveIdea).not.toHaveBeenCalled();

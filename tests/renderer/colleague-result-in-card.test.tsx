@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../../src/renderer/components/LazySessionTerminal', () => ({ SessionTerminal: () => <div /> }));
 import { CardPanel } from '../../src/renderer/components/CardPanel';
+import { linkedTeamReview } from '../../src/renderer/team-card-focus';
 import type { AgentSession, Card, ProjectSnapshot } from '../../src/shared/types';
 
 const at = '2026-01-02T10:00:00.000Z', later = '2026-01-02T12:00:00.000Z';
@@ -41,6 +42,21 @@ it('says at the card that a colleague has finished, and one click shows what cha
   await act(async () => notice()!.querySelector('button')!.click());
   expect(tab()).toBe('Änderungen');
   expect(openTeamResult).toHaveBeenCalledWith(expect.objectContaining(target));
+});
+
+it('opens the proposal on the host even when its ID matches the waiting delivery', async () => {
+  await show({ teamReviewFocus: linkedTeamReview(card.id, { proposalId: result.transferId }, 1) });
+  expect(tab()).toBe('Details');
+  expect(openTeamResult).not.toHaveBeenCalled();
+  await show({ teamReviewFocus: linkedTeamReview(card.id, result.transferId, 2) });
+  expect(tab()).toBe('Änderungen');
+  expect(openTeamResult).toHaveBeenCalledWith(expect.objectContaining(target));
+});
+
+it('never opens the latest delivery in place of a link to a different result', async () => {
+  await show({ teamReviewFocus: linkedTeamReview(card.id, 'missing-delivery', 1) });
+  expect(tab()).not.toBe('Änderungen');
+  expect(openTeamResult).not.toHaveBeenCalled();
 });
 
 it('opens at once at the result that a list or a message names, and nowhere else', async () => {

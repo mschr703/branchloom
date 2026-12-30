@@ -38,6 +38,12 @@ const entryText = phraseBook({
   'Sieh dir das Ergebnis an und schieb die Karte weiter.': ['Look at the result and move the card on.', 'Regardez le résultat et avancez la carte.', '查看结果并移动卡片。', 'Посмотрите результат и передвиньте карточку.'],
   'Automatik pausiert': ['Autopilot paused', 'Automatique en pause', '自动处理已暂停', 'Автоматика на паузе'],
   'Schalte sie am Board wieder ein, wenn es weitergehen soll.': ['Switch it back on at the board when work should go on.', 'Réactivez-la sur le tableau quand le travail doit continuer.', '需要继续时，请在看板上重新开启。', 'Включите её снова на доске, когда работу нужно продолжить.'],
+  'Seit dem letzten Startversuch wurde eine Karte übernommen. Prüfe den nächsten Schritt im Workflow.': [
+    'A card was adopted since the last start attempt. Check the next step in the workflow.',
+    'Une carte a été intégrée depuis la dernière tentative de démarrage. Vérifiez la prochaine étape du workflow.',
+    '自上次尝试启动以来，已有一张卡片被采纳。请在工作流中查看下一步。',
+    'После последней попытки запуска принята карточка. Проверьте следующий шаг в процессе.',
+  ],
   'Workflow ist pausiert; Verlauf vor Fortsetzung prüfen.': ['The workflow is paused. Check the history before you continue.', 'Le workflow est en pause. Vérifiez l’historique avant de reprendre.', '工作流已暂停。继续之前请检查历史记录。', 'Процесс приостановлен. Перед продолжением проверьте историю.'],
   'Gespeicherten Verlauf und Projektdateien prüfen; kein automatischer Neustart.': ['Check the saved history and the project files. Nothing restarts by itself.', 'Vérifiez l’historique enregistré et les fichiers du projet. Rien ne redémarre automatiquement.', '请检查已保存的历史记录和项目文件。不会自动重新启动。', 'Проверьте сохранённую историю и файлы проекта. Автоматического перезапуска нет.'],
   'Neue Aufnahme · {0} · Designprüfung optional': ['New capture · {0} · Design check optional', 'Nouvelle capture · {0} · Vérification du design facultative', '新截图 · {0} · 设计检查可选', 'Новый снимок · {0} · Проверка дизайна по желанию'],

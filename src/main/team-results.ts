@@ -45,6 +45,7 @@ export class TeamResults {
     this.cloud = new TeamResultAdoption({ ...given, remote, device });
     this.own = new TeamResultAdoption({ ...given, books: this.books(), remote: {
       checkoutSession: (...input) => remote.checkoutSession(...input),
+      sessionGuard: workspaceId => remote.sessionGuard?.(workspaceId),
       workspace: async workspaceId => {
         const projects = db.prepare('SELECT project_id AS id FROM team_projects WHERE workspace_id = ?').all(workspaceId) as { id: string }[];
         if (!projects[0] || (await this.owner(projects[0].id)).workspaceId !== workspaceId) throw new Error(RESULT_DENIED);
@@ -91,6 +92,9 @@ export class TeamResults {
   adopt = (input: Seen<AdoptTeamResult>): Promise<AdoptedTeamResult> => this.at(input).adopt(input);
   shared = (scope: { workspaceId: string; projectId: string }): Promise<void> => this.at(scope).shared(scope);
   decline = (input: Seen<{ transferId: string }>): Promise<void> => this.at(input).decline(input);
+  importApproved = (input: TeamResultTarget, verified: import('./team-correction-local').InspectedCorrection, source: string,
+    selected?: { head: string; current(): boolean }) =>
+    this.at(input).importApproved(input, verified, source, selected);
   recoverTakeBacks(): void { this.cloud.recoverTakeBacks(); }
 
   /** Cards of this device leave the project on one way, whoever worked on them. Only the newest result of the card can, so this has to be it. */

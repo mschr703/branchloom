@@ -1,5 +1,15 @@
 import { spawnSync } from 'node:child_process';
 
+/** The source worker runs without application imports. No inherited checkout, index, config,
+ * provider credentials or lazy downloads may influence the content scan or package. */
+export function memberGitEnvironment(localTransfer = false) {
+  const local = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+    /^(?:PATH|PATHEXT|SystemRoot|WINDIR|TMP|TEMP|TMPDIR|LANG|LC_ALL|COMSPEC)$/i.test(name)));
+  return { ...local, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1',
+    GIT_NO_REPLACE_OBJECTS: '1', GIT_CONFIG_NOSYSTEM: '1', GIT_ATTR_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null', GIT_ALLOW_PROTOCOL: localTransfer ? 'file' : '' };
+}
+
 // Kept with the dependency-free scanner so its source worker can run directly in Node.
 const prefixedCode = /BL[CS]1\.[a-zA-Z0-9_-]{12,}|BL1\.[a-zA-Z0-9_-]{1,400}\.[a-zA-Z0-9_-]{12,}/;
 // Token boundaries exclude UUID fragments. An ungrouped value can also be a short Git hash,
@@ -110,7 +120,7 @@ export function scanTeamMemberCommittedContent(input: {
     const result = spawnSync('git', ['-c', 'core.fsmonitor=false', ...args], {
       cwd: input.worktreePath, encoding: 'buffer', timeout: Math.max(1, remaining),
       maxBuffer, windowsHide: true, input: stdin === undefined ? undefined : Buffer.from(stdin),
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1' },
+      env: memberGitEnvironment(),
     });
     if (result.error || result.status !== 0 || !Buffer.isBuffer(result.stdout)) {
       throw new Error('inspection-limit');
@@ -154,16 +164,18 @@ export function scanTeamMemberCommittedContent(input: {
   };
 
   try {
-    // Resolve both objects before using them; a hash-shaped string alone is not proof.
-    git(['cat-file', '-e', `${input.baseCommit}^{commit}`]);
-    git(['cat-file', '-e', `${input.headCommit}^{commit}`]);
+    // Check both immutable IDs together. Batch mode reports missing objects even on a successful exit.
+    const expected = [input.baseCommit, input.headCommit].map(id => id.toLowerCase());
+    const objects = git(['cat-file', '--batch-check=%(objectname) %(objecttype)'], MAX_GIT_OUTPUT,
+      expected.map(id => `${id}^{commit}\n`).join(''));
+    if (objects.toString('latin1') !== expected.map(id => `${id} commit\n`).join('')) throw new Error('inspection-limit');
     const currentHead = git(['rev-parse', '--verify', 'HEAD^{commit}']).toString('ascii').trim();
     if (!input.notYetHead && currentHead.toLowerCase() !== input.headCommit.toLowerCase()) {
       add('[history]', 'invalid-history'); return finish();
     }
     const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', input.baseCommit, input.headCommit], {
       cwd: input.worktreePath, timeout: 5_000, windowsHide: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1' },
+      env: memberGitEnvironment(),
     });
     if (ancestor.status !== 0) { add('[history]', 'invalid-history'); return finish(); }
 

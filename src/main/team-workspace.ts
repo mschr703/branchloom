@@ -136,6 +136,10 @@ export interface TeamMemberRun {
 
 /** Generic status and review view. The reserved CLI prompt is only for its owning worker. */
 export type TeamMemberRunSummary = Omit<TeamMemberRun, 'cardBrief' | 'cardPlanningContext' | 'task'> & {
+  /** Only on the owner's own single-card request to a server supporting reviewed copies. */
+  ownerCorrection?: 'ready' | 'stale' | 'group' | 'unavailable';
+  /** Only the member who ran this unsent job sees its outdated starting point. */
+  earlierCorrection?: true;
   reviewMove?: TeamMemberReviewMove;
   /** The rule of a column took the card on to another phase than the review. */
   phaseMove?: { column: string; movedAt: string; committedRevision: number };
@@ -710,7 +714,7 @@ export function readTeamAgentBase(store: StudioStore, credential: string, projec
 
 /** Serialize base changes against both member reservation and claim. No project files are written. */
 export function changeTeamAgentBase(store: StudioStore, credential: string, projectId: string,
-  hosted: boolean, value: Record<string, unknown>): TeamAgentBase {
+  hosted: boolean, value: Record<string, unknown>, confirmedRunningCopies: readonly string[] = []): TeamAgentBase {
   const { kind, commit, expectedRevision } = value;
   if (Object.keys(value).some((key) => !['kind', 'commit', 'expectedRevision'].includes(key)) ||
     (kind !== 'empty' && kind !== 'commit') || typeof commit !== 'string' || !validTeamAgentBase(projectId, kind, commit) ||
@@ -723,12 +727,15 @@ export function changeTeamAgentBase(store: StudioStore, credential: string, proj
     if (!current.canManage) throw new Error('Team agent base change is not permitted.');
     if (expectedRevision !== current.revision) throw new Error('Team agent base changed. Reload before saving.');
     expireMemberReservations(store.db, new Date().toISOString());
+    // The correction path supplies these IDs from its live comparison in the
+    // same transaction. No wire field can opt out of this check.
     if (store.db.prepare(`SELECT 1 FROM team_member_runs WHERE project_id = @projectId AND state IN ('reserved','dispatching','running')
+        AND (state <> 'running' OR id NOT IN (SELECT value FROM json_each(@copies)))
       UNION ALL SELECT 1 FROM team_agent_launches WHERE project_id = @projectId AND state IN ('pending','dispatching')
       UNION ALL SELECT 1 FROM ${occupiedSessions} WHERE project_id = @projectId
       UNION ALL SELECT 1 FROM workflows WHERE project_id = @projectId AND state IN ('running','paused')
       UNION ALL SELECT 1 FROM project_queues WHERE project_id = @projectId AND state = 'running' LIMIT 1`)
-      .get({ projectId, ...pendingExits(store.db) }))
+      .get({ projectId, copies: JSON.stringify(confirmedRunningCopies), ...pendingExits(store.db) }))
       throw new Error('Team agent base is locked while a run is active.');
     const revision = current.revision + 1;
     store.db.prepare(`INSERT INTO team_project_agent_bases (project_id, kind, base_commit, revision) VALUES (?, ?, ?, ?)

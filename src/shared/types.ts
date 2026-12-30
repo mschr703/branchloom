@@ -222,6 +222,8 @@ export interface StudioAPI {
   prepareReviewBase(input: import('./team-joint-result').JointOpen): Promise<import('./team-review-base').ReviewBasePreview>;
   promoteReviewBase(input: import('./team-review-base').ReviewBasePromote): Promise<import('./team-agent-setup').TeamAgentSetup>;
   useLocalReviewBase(input: import('./team-review-base').ReviewBaseLocal): Promise<import('./team-agent-setup').TeamAgentSetup>;
+  manageOwnerCopy(input: import('./team-agent-setup').ManageOwnerCopy): Promise<{ members: import('./team-agent-setup').TeamCopyRecipient[] }>;
+  recoverTeamCorrection(input: import('./team-agent-setup').RecoverTeamCorrection): Promise<import('./team-agent-setup').CorrectionRecovery | null>;
   teamHandoffPreview(input: import('./team-coordination').TeamCoordinationTarget & { expectedMemberId: string }): Promise<import('./team-handoff-preview').TeamHandoffPreview>;
   reviewBaseHistory(input: { workspaceId: string; projectId: string; expectedMemberId: string }): Promise<import('./team-review-base').ReviewBaseHistory>;
   reviewBaseSharing(input: import('./team-joint-result').JointOpen): Promise<import('./team-review-base').ReviewBaseSharing | null>;
@@ -231,9 +233,10 @@ export interface StudioAPI {
     Promise<boolean>;
   teamAgentSetup(input: TeamAgentScope & { upload?: boolean }): Promise<TeamAgentSetup>;
   /** Gets the shared commit from the remote of the person's own folder. Changes no branch and no file there. */
-  fetchTeamProjectState(input: TeamAgentScope): Promise<TeamAgentSetup>;
+  fetchTeamProjectState(input: TeamAgentScope & { grantId?: string; packetTarget?: string }): Promise<TeamAgentSetup>;
   /** Whether this device gets a new shared state by itself, for the signed-in member and this project. */
-  setTeamStateFollow(input: TeamAgentScope & { on: boolean }): Promise<TeamAgentSetup>;
+  stopTeamStateFollow(input: Required<TeamAgentScope>): Promise<void>;
+  setTeamStateFollow(input: TeamAgentScope & { on: boolean; packets?: boolean; packetTarget?: string }): Promise<TeamAgentSetup>;
   chooseTeamAgentFolder(input: TeamAgentScope & { forPublication?: boolean }): Promise<TeamAgentSetup | null>;
   prepareTeamAgentCheckout(input: TeamAgentScope): Promise<TeamAgentSetup>;
   publishTeamAgentBase(input: PublishTeamAgentBase): Promise<TeamAgentSetup>;
@@ -328,7 +331,7 @@ export interface StudioAPI {
   resumeTeamJoin(): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   cancelTeamJoin(): Promise<void>;
   /** Only a cloud says one of these: `resultPickup`, its owner fetches what a member sends. `noResultPickup`, nobody could. */
-  teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; workspaceName?: string; resultPickup?: true; noResultPickup?: true; planningRole?: true; githubInvites?: true; githubDeadlines?: true; githubDue?: string; projects: Array<{ id: string; name: string; archived?: boolean; canReadCode: boolean; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
+  teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; workspaceName?: string; resultPickup?: true; memberCorrections?: true; ownerCorrectionPickup?: true; noResultPickup?: true; planningRole?: true; githubInvites?: true; githubDeadlines?: true; githubDue?: string; projects: Array<{ id: string; name: string; archived?: boolean; memberCorrections?: true; canReadCode: boolean; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
   teamProjectProfile(input: import('./team-project-profile').ProjectProfileInput): Promise<import('./team-project-profile').ProjectProfile>;
   /** Only for projects without a team. Shared ones use teamProjectProfile. */
   localProjectProfile(input: import('./local-project-profile').LocalProjectProfileInput): Promise<import('./team-project-profile').ProjectProfile>;
@@ -410,8 +413,8 @@ export interface StudioAPI {
     question: string; mutationId: string; expectedManagerRevision?: number; expectedManagerId?: string;
     includeDescriptions?: boolean; language?: import('./answer-language').AnswerLanguage }):
     Promise<import('../main/team-manager-replies').TeamManagerReplyResult>;
-  teamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
-  chooseTeamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
+  teamMemberCheckout(input: import('./team-agent-setup').TeamAgentScope): Promise<string | null>;
+  chooseTeamMemberCheckout(input: import('./team-agent-setup').TeamAgentScope): Promise<string | null>;
   teamMemberRunForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<import('../main/team-workspace').TeamMemberRunSummary | null>;
   requestTeamMemberRunStop(input: { workspaceId: string; projectId: string; runId: string; mutationId: string }): Promise<{ run: import('../main/team-workspace').TeamMemberRunSummary; repeated: boolean }>;
   previewTeamMemberResult(input: { workspaceId: string; projectId: string; cardId: string; runId: string; expectedMemberId?: string }): Promise<import('../main/team-member-result-preview').TeamMemberResultPreview>;
@@ -439,9 +442,9 @@ export interface StudioAPI {
   takeBack(input: import('./take-back').TakeBackTarget & import('./take-back').TakeBackConsent): Promise<import('./take-back').TakenBack>;
   /** New runs of everybody start from the commit that the owner's project folder has now. */
   shareTeamProjectState(input: TeamAgentScope & { commit: string }): Promise<TeamAgentSetup>;
-  prepareTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; confirmedHeadCommit: string; confirmedOpen?: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest>;
+  prepareTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; confirmedHeadCommit: string; confirmedOpen?: string; confirmedFileSet?: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest>;
   pendingTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest | null>;
-  sendTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt>;
+  sendTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string; confirmedFileSet?: string; allowOwnerShare?: true }): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt>;
   checkTeamMemberResultShareReceipt(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt | null>;
   cancelTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string }): Promise<void>;
   pendingTeamMemberReportForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<PendingMemberReport | null>;
@@ -947,7 +950,7 @@ export interface StudioAPI {
   runHandoffs(input: { projectId: string; cardId: string }): Promise<RunHandoff[]>;
   editRunHandoff(input: EditRunHandoff): Promise<RunHandoff[]>;
   deleteRunHandoff(input: { projectId: string; sessionId: string }): Promise<RunHandoff[]>;
-  sessionRunEvidence(input: { projectId: string; sessionId: string }): Promise<SessionRunEvidence>;
+  sessionRunEvidence(input: { projectId: string; sessionId: string; overviewCardId?: string }): Promise<SessionRunEvidence>;
   linkSessionQa(input: { projectId: string; sessionId: string; reportId: string }): Promise<SessionRunEvidence>;
   unlinkSessionQa(input: { projectId: string; sessionId: string; reportId: string }): Promise<SessionRunEvidence>;
   previewAgentHandoff(input: { projectId: string; cardId: string; sourceSessionId: string; targetAgentId: string; useWorktree: boolean }): Promise<AgentHandoffPreview>;

@@ -43,7 +43,7 @@ function TeamIdeas({ starterPlan, workspaceId, projectId, onOpenAgents, onOpenWh
   const key = JSON.stringify([workspaceId, projectId, access.memberId]);
   const [message, setMessage] = useState(questions.get(key) ?? '');
   const [agents, setAgents] = useState<AgentPreset[] | null>();
-  const [busy, setBusy] = useState(false);
+  const [saving, setBusy] = useState(false);
   const [writing, setWriting] = useState(false);
   const [shared, setShared] = useState<{ id: string; title: string }>();
   const [published, setPublished] = useState('');
@@ -66,15 +66,16 @@ function TeamIdeas({ starterPlan, workspaceId, projectId, onOpenAgents, onOpenWh
   useLayoutEffect(() => {
     if (!access.writable) { setWriting(false); setShared(undefined); }
   }, [access.writable]);
-  useLayoutEffect(() => registerLeaveGuard?.(() => !busy && !writing && !proposal && (!message.trim() ||
-    window.confirm(t.leave))),
-  [registerLeaveGuard, busy, writing, proposal, message, t]);
   const team = { workspaceId, expectedMemberId: access.memberId };
   const chat = useBrainstorm({ projectId, team }, setBusy, async feature => {
     const id = await window.studio.shareBrainstormFeature({ ...team, projectId, title: feature.title.trim(), body: feature.body.trim(), mutationId: feature.id });
     setPublished(id);
     return id;
   });
+  const busy = saving || chat.question.pending;
+  useLayoutEffect(() => registerLeaveGuard?.(() => !saving && !chat.question.choosing && !writing && !proposal && (!message.trim() ||
+    window.confirm(t.leave))),
+  [registerLeaveGuard, saving, chat.question.choosing, writing, proposal, message, t]);
   function remember(text: string) {
     setMessage(text);
     questions.delete(key);
@@ -151,7 +152,7 @@ function TeamIdeas({ starterPlan, workspaceId, projectId, onOpenAgents, onOpenWh
     <BrainstormConversation chat={chat} busy={busy} hasQuestion={!!message.trim()} chosen={chosen} planBlocked={planBlocked} onOpen={onOpenWhiteboard} canSave={access.writable}
       canPlan={access.plan && !access.archived && !access.limitation} onOpenCard={onOpenCard} onPlanApplied={() => setPublished(crypto.randomUUID())} onPropose={access.propose ? item => void propose(item) : undefined}>
       {agents ? <IdeaComposer key={chat.conversation} agents={agents} scope={{ role: 'ideas', projectId, team }} value={message} limit={BRAINSTORM_QUESTION} label={t.message}
-        placeholder={t.brainstorm} send={t.askPrivate} busy={busy} onChange={remember} onSend={chat.ask} continues={!!chat.rounds.length} onOpenAgents={onOpenAgents} />
+        placeholder={t.brainstorm} send={t.askPrivate} busy={busy} onChange={remember} question={chat.question} onSend={chat.ask} continues={!!chat.rounds.length} onOpenAgents={onOpenAgents} />
         : <p role="status">{agents === null ? t.agentError : t.loadingAgents}</p>}
     </BrainstormConversation>
     {problem && <p role="alert">{t.missing}</p>}

@@ -10,15 +10,18 @@ import { ideasCopy } from '../../src/renderer/components/ideas-language';
 import type { Idea } from '../../src/shared/ideas';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
-const projectId = 'garden', t = ideasCopy.de;
+const t = ideasCopy.de;
+let projectId: string, idea: Idea;
 const agent = (id: string, name: string, more: object = {}) => ({ id, name, kind: 'codex', command: 'codex-' + id, args: [], model: null, enabled: true, ...more });
 const one = agent('one', 'Codex'), two = agent('two', 'Claude Code', { kind: 'claude', role: 'planning' });
-const idea = { id: 'a', projectId, title: 'Water', body: 'Daily', category: 'idea', turns: [], cardId: null, acceptedPlanNodeId: null, mergedIntoIdeaId: null,
-  createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' } satisfies Idea;
 const nobody = { settings: { agentId: null }, workflowId: null, overrideId: null };
 let host: HTMLElement, root: Root, order: string[];
 
 beforeEach(() => {
+  // Conversations survive an unmount in this window. Each scenario needs its own project.
+  projectId = crypto.randomUUID();
+  idea = { id: 'a', projectId, title: 'Water', body: 'Daily', category: 'idea', turns: [], cardId: null, acceptedPlanNodeId: null,
+    mergedIntoIdeaId: null, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   host = document.body.appendChild(document.createElement('main'));
   root = createRoot(host); order = [];
@@ -218,13 +221,17 @@ it.each(['stays', 'goes elsewhere'])('returns to the field after the answer only
 });
 
 it('closes the small window of the agent as soon as the question is on its way', async () => {
-  api({ brainstormIdeas: () => new Promise(() => undefined) });
+  const pending = Promise.withResolvers<object>();
+  api({ brainstormIdeas: () => pending.promise });
   await local([two]);
   await type('What next?');
   await click('.ideas-ask .project-agent-trigger');
   expect(at('.project-agent-picker')).not.toBeNull();
   await enter();
   expect(at('.project-agent-picker')).toBeNull();
+  expect(at('.idea-outgoing')).not.toBeNull();
+  await act(async () => pending.resolve({ reply: 'All set.', features: [] }));
+  expect(at('.idea-outgoing')).toBeNull();
 });
 
 it.each(['brainstorm', 'note', 'team'])('keeps new typing while a %s message fails and is retried in place', async mode => {

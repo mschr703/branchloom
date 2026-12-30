@@ -4,6 +4,8 @@ import { groupIdeas, ideaGroupings, readIdeaSorting, saveIdeaSorting, type IdeaG
 import { useUiLanguage } from '../ui-language';
 import { ActiveFilters, FilterChoice } from './FilterMenu';
 import { hasSelectionTalk } from '../idea-selection-talks';
+import { awaitingIdeaAnswer, useIdeaQuestion } from '../idea-questions';
+import { talkStore } from '../talk-store';
 import { ideaFilters } from './IdeaFilters';
 import { ideasCopy } from './ideas-language';
 import { ideaPlacement, ideaRoomPhrases } from './idea-room-phrases-language';
@@ -45,8 +47,16 @@ const lowerHalf = ({ currentTarget, clientY }: React.DragEvent): boolean => {
   const { top, height } = currentTarget.getBoundingClientRect();
   return clientY >= top + height / 2;
 };
-/** Proposals nobody has taken yet, by note. They stay drafts of this window: closing the note keeps them and saves nothing. */
-const proposals = new Map<string, IdeaReply>();
+/** Unaccepted suggestions stay private to this window and to one revision of a note. */
+const answers = talkStore<{
+  suggestion?: Pick<IdeaReply, 'suggestedTitle' | 'suggestedBody' | 'suggestedCategory'>;
+  delivery?: { before: DraftTurn[]; turns: DraftTurn[]; stored: boolean };
+}>({});
+const waitingNotes = new Map<string, string>();
+const roomFor = (item: Idea) => 'note:' + JSON.stringify([item.projectId, item.id, item.updatedAt]);
+function draftOf({ id, title, body, category, turns, cardId }: Idea): Draft {
+  return { id, title, body, category, turns, cardId };
+}
 type IdeaStage = 'open' | 'processed' | 'merged' | 'all';
 /** The notes that were checked last, by project. */
 const lastChecked = new Map<string, string[]>();
@@ -56,7 +66,6 @@ function notesInTalk(projectId: string, ideas: Idea[]): string[] {
   const notes = ids.flatMap((id) => ideas.filter((item) => item.id === id && stageOf(item) === 'open'));
   return notes.length === ids.length && (notes.length === 1 ? hasNoteTalk(projectId, notes[0]!) : hasSelectionTalk(projectId, ids)) ? ids : [];
 }
-const proposalFor = (item?: Idea): IdeaReply | null => item && stageOf(item) === 'open' ? proposals.get(item.id) ?? null : null;
 const stageOf = (item: Idea): Exclude<IdeaStage, 'all'> => item.cardId ? 'processed' : item.mergedIntoIdeaId ? 'merged' : item.acceptedPlanNodeId ? 'processed' : 'open';
 
 function synthesisSourceOutcome(source: NonNullable<IdeaCardConversionPreview['synthesisSources']>[number], t: typeof ideasCopy.de): string {
@@ -121,13 +130,12 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
   // Only an unsent question can be lost when navigating away. Both states block planning.
   const selectionMessagePending = selectionQuestion === 'editing';
   const [reviewedDiscussion, setReviewedDiscussion] = useState<ReviewedDiscussion>();
-  const [suggestion, setSuggestion] = useState<IdeaReply | null>(null);
   const [columnId, setColumnId] = useState(snapshot.columns.find((item) => !item.autoStart && item.name.toLocaleLowerCase('de-DE') === 'to do')?.id
     ?? snapshot.columns.find((item) => !item.autoStart)?.id ?? '');
   const [placement, setPlacement] = useState('end');
   const [loading, setLoading] = useState(true);
   const [ideasLoadFailed, setIdeasLoadFailed] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [saving, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [taskError, setTaskError] = useState('');
   const [notice, setNotice] = useState('');
@@ -146,7 +154,6 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
   const noteField = useRef<HTMLTextAreaElement>(null);
   const conversionPreviewField = useRef<HTMLElement>(null);
   const activeProject = useRef(true);
-  const noteRequest = useRef(0);
   const handledOpenId = useRef<string | null>(null);
   const dirty = signature(draft) !== baseline;
   const contextNote = selectedIdeaIds.length === 1 ? ideas.find(item => item.id === selectedIdeaIds[0]) : undefined;
@@ -159,9 +166,18 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
       setStage('open'); setFilter('all'); setSource('all'); setKnown('all'); setQuery(''); setPage(1);
       return saved.id;
     });
-  useLayoutEffect(() => registerLeaveGuard?.(() => !busy && (!(dirty || message.trim() || selectionMessagePending)
+  const selectedIdea = ideas.find((item) => item.projectId === projectId && item.id === draft.id);
+  const selectedLocked = Boolean(selectedIdea && stageOf(selectedIdea) !== 'open');
+  /** The open note has its own conversation, unless somebody has selected notes for a joint one. */
+  const noteKey = selectedIdea && !selectedLocked && !selectedIdeaIds.length ? roomFor(selectedIdea) : '';
+  const noteChat = !!noteKey;
+  const noteQuestion = useIdeaQuestion(noteKey);
+  const { suggestion, delivery } = answers.use(noteKey);
+  const currentQuestion = noteChat ? noteQuestion : brainstorm.question;
+  const busy = saving || currentQuestion.pending;
+  useLayoutEffect(() => registerLeaveGuard?.(() => !saving && !currentQuestion.choosing && (!(dirty || message.trim() || selectionMessagePending)
     || window.confirm(t.discard))),
-  [registerLeaveGuard, busy, dirty, message, selectionMessagePending, t]);
+  [registerLeaveGuard, saving, currentQuestion.choosing, dirty, message, selectionMessagePending, t]);
   useLayoutEffect(() => {
     if (!conversionPreview) return;
     conversionPreviewField.current?.focus({ preventScroll: true });
@@ -174,10 +190,6 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
     && columnCards.some((card) => card.id === placement.slice(6)) ? placement : 'end';
   const afterCardId = selectedPlacement === 'start' ? null : selectedPlacement === 'end' ? undefined : selectedPlacement.slice(6);
   const placementInput = afterCardId === undefined ? {} : { afterCardId };
-  const selectedIdea = ideas.find((item) => item.id === draft.id);
-  const selectedLocked = Boolean(selectedIdea && stageOf(selectedIdea) !== 'open');
-  /** The open note has its own conversation, unless somebody has selected notes for a joint one. */
-  const noteChat = Boolean(selectedIdea && !selectedLocked && !selectedIdeaIds.length);
   const review = reviewedDiscussion?.projectId === projectId && reviewedDiscussion.selected === selectedIdeaIds ? reviewedDiscussion : undefined;
   const planIds = noteChat ? [draft.id] : review?.reviewed ?? selectedIdeaIds;
   const noteDiscussion = draft.turns.map(turn => turn.text).join('\n\n');
@@ -196,10 +208,22 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
   const afterPlanning = selectedIdeaIds.length >= 2 ? refreshTransfer : onPlanApplied;
   const notesPlan = !snapshot.team && <IdeaTaskPlan scope={{ projectId }} inRoom chosen={planIds} handoff={handoff}
     disabled={planBlocked} onApplied={afterPlanning} onOpenCard={onOpenCard} />;
+  useLayoutEffect(() => () => {
+    if (noteKey && awaitingIdeaAnswer(noteKey)) waitingNotes.set(projectId, noteKey);
+  }, [projectId, noteKey]);
   useLayoutEffect(() => {
-    noteRequest.current++;
-    return () => { noteRequest.current++; };
-  }, [projectId, noteChat, draft.id]);
+    if (!delivery) return;
+    answers.change(noteKey, { delivery: undefined });
+    // The note may already have loaded the stored answer, or a more recent conversation.
+    if (JSON.stringify(delivery.before) !== JSON.stringify(draft.turns)) return;
+    const { turns, stored } = delivery;
+    setDraft(old => ({ ...old, turns }));
+    if (stored) {
+      // Keep other edits dirty. The conversation itself is already saved.
+      setBaseline(saved => signature({ ...JSON.parse(saved) as Draft, turns }));
+      setIdeas(items => items.map(item => roomFor(item) === noteKey ? { ...item, turns } : item));
+    }
+  }, [noteKey, delivery, draft.turns]);
   const savedPlacementDraft = selectedIdea?.placementDraft ?? null;
   const savedPlacementColumn = savedPlacementDraft && snapshot.columns.find((item) => item.id === savedPlacementDraft.columnId && !item.autoStart);
   const savedPlacementAnchor = savedPlacementDraft && snapshot.cards.find((item) => item.id === savedPlacementDraft.afterCardId
@@ -257,9 +281,20 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
     let active = true;
     activeProject.current = true; setBusy(false);
     const blank = emptyDraft();
-    setDraft(blank); setBaseline(signature(blank)); setSelectedIdeaIds([]); setMessage(''); setSuggestion(null); setLoading(true); setIdeasLoadFailed(false); setConversionPreview(null); setPlacement('end');
+    setDraft(blank); setBaseline(signature(blank)); setSelectedIdeaIds([]); setMessage(''); setLoading(true); setIdeasLoadFailed(false); setConversionPreview(null); setPlacement('end');
     setStage('open'); setFilter('all'); setSource('all'); setKnown('all'); setSort(readIdeaSorting(projectId)); setPlaced(''); setQuery(''); setPage(1); setWriting(false);
-    window.studio.ideas(projectId).then((items) => { if (active) { setIdeas(items); if (!openIdeaId) setSelectedIdeaIds(notesInTalk(projectId, items)); } })
+    window.studio.ideas(projectId).then(items => {
+      if (!active) return;
+      setIdeas(items);
+      const waiting = waitingNotes.get(projectId);
+      waitingNotes.delete(projectId);
+      if (openIdeaId || starterPlan) return;
+      const note = waiting && items.find(item => stageOf(item) === 'open' && roomFor(item) === waiting);
+      if (note) {
+        const next = draftOf(note);
+        setDraft(next); setBaseline(signature(next));
+      } else setSelectedIdeaIds(notesInTalk(projectId, items));
+    })
       .catch((reason: unknown) => { if (active) { setIdeasLoadFailed(true); setError(failureText(reason)); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; activeProject.current = false; };
@@ -293,8 +328,8 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
       onIdeaOpened?.();
       return;
     }
-    const next = { id: item.id, title: item.title, body: item.body, category: item.category, turns: item.turns, cardId: item.cardId };
-    setDraft(next); setBaseline(signature(next)); setSuggestion(proposalFor(item)); setMessage(''); setConversionPreview(null);
+    const next = draftOf(item);
+    setDraft(next); setBaseline(signature(next)); setMessage(''); setConversionPreview(null);
     const suggestedColumn = openPlacement && snapshot.columns.find((column) => column.id === openPlacement.columnId && !column.autoStart);
     const suggestedCard = openPlacement && snapshot.cards.find((card) => card.id === openPlacement.afterCardId
       && card.columnId === openPlacement.columnId && !card.archivedAt);
@@ -342,10 +377,9 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
     if (busy) return false;
     if ((dirty || message.trim() || selectionMessagePending)
       && !window.confirm(t.discard)) return false;
-    const next = item ? { id: item.id, title: item.title, body: item.body, category: item.category, turns: item.turns, cardId: item.cardId } : emptyDraft();
+    const next = item ? draftOf(item) : emptyDraft();
     setDraft(next);
     setBaseline(signature(next));
-    setSuggestion(proposalFor(item));
     setMessage('');
     clearReports();
     setConversionPreview(null);
@@ -399,7 +433,7 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
     if (busy || stageOf(item) !== 'open') return;
     if ((message.trim() || selectionMessagePending) && !window.confirm(t.discardMessage)) return;
     setSelectedIdeaIds((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id]);
-    setMessage(''); setSuggestion(null);
+    setMessage('');
   }
 
   function clearIdeaSelection() {
@@ -431,6 +465,12 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
     try {
       const saved = await window.studio.saveIdea({ projectId, id: draft.id || undefined, title: draft.title.trim() || titleFromNote(draft.body), body: draft.body, category: draft.category, turns: draft.turns });
       if (savingNote.current !== token || saved.projectId !== projectId) return;
+      if (noteKey && saved.id === draft.id) {
+        const savedKey = roomFor(saved);
+        const suggestion = answers.get(noteKey)?.suggestion;
+        if (suggestion && savedKey !== noteKey) answers.change(savedKey, { suggestion });
+        noteQuestion.onNoteSaved(savedKey);
+      }
       const next: Draft = { id: saved.id, title: saved.title, body: saved.body, category: saved.category, turns: saved.turns, cardId: saved.cardId };
       if (draft.id) { setDraft(next); setBaseline(signature(next)); }
       else { const blank = emptyDraft(); setDraft(blank); setBaseline(signature(blank)); }
@@ -453,27 +493,21 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
     }
   }
 
-  async function askNote(text: string) {
+  async function askNote(text: string, isCurrent: () => boolean) {
     if (busy || !noteChat || !text) return;
-    const request = ++noteRequest.current;
     const question: DraftTurn = { role: 'user', text, sentAt: new Date().toISOString() };
     const next = [...draft.turns.slice(-10), question];
     while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.shift();
-    setBusy(true); clearReports();
+    clearReports();
     try {
       const answer = await window.studio.discussIdea({ projectId, ideaId: draft.id, turns: next.map(({ role, text }) => ({ role, text })),
         title: draft.title, body: draft.body, category: draft.category });
-      if (request !== noteRequest.current) return;
+      if (!isCurrent()) return;
       const kept = answer.turns, turns = kept ?? [...draft.turns, question, { role: 'assistant' as const, text: answer.reply, sentAt: new Date().toISOString() }];
-      setDraft((old) => ({ ...old, turns }));
-      // The talk is stored with the note already. Only text that was changed beside it is still unsaved.
-      if (kept) {
-        setBaseline((saved) => signature({ ...JSON.parse(saved) as Draft, turns: kept }));
-        setIdeas((items) => items.map((item) => item.id === draft.id ? { ...item, turns: kept } : item));
-      }
-      proposals.set(draft.id, answer); setSuggestion(answer);
-    } catch (reason) { if (request === noteRequest.current) return told(failureText(reason)); }
-    finally { if (request === noteRequest.current) setBusy(false); }
+      const { suggestedTitle, suggestedBody, suggestedCategory } = answer;
+      answers.change(noteKey, { suggestion: { suggestedTitle, suggestedBody, suggestedCategory },
+        delivery: { before: draft.turns, turns, stored: !!kept } });
+    } catch (reason) { return told(failureText(reason)); }
   }
 
   async function reviewConversion() {
@@ -497,7 +531,7 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
       setIdeas(refreshed);
       const selected = refreshed.find((item) => item.id === draft.id);
       if (selected) {
-        const next = { id: selected.id, title: selected.title, body: selected.body, category: selected.category, turns: selected.turns, cardId: selected.cardId };
+        const next = draftOf(selected);
         setDraft(next); setBaseline(signature(next));
       }
       setNotice(conversionPreview.mode === 'link' ? t.linkedCard.replace('{id}', () => card.id)
@@ -550,7 +584,7 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
     setIdeas(refreshed);
     const selected = refreshed.find((item) => item.id === draft.id);
     if (selected && !dirty) {
-      const next: Draft = { id: selected.id, title: selected.title, body: selected.body, category: selected.category, turns: selected.turns, cardId: selected.cardId };
+      const next: Draft = draftOf(selected);
       setDraft(next); setBaseline(signature(next));
     }
   }
@@ -604,14 +638,14 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
       <div className="ideas-editor-foot">{origin && selectedIdea ? <span className="ideas-open-origin">{['Trello', selectedIdea.trelloList, selectedIdea.labels].filter(Boolean).join(' · ')}</span> : null}
         <span className={dirty && !selectedLocked ? 'sr-only' : 'ideas-dirty'} role="status">{selectedLocked ? t.locked : dirty ? t.unsaved : savedNotice ? t.saved : ''}</span>
         {dirty && !selectedLocked ? <button className="primary-button" type="submit" disabled={busy || !draft.title.trim() && !draft.body.trim()}>{t.save}</button> : null}</div>
-      {suggestion && (suggestion.suggestedTitle || suggestion.suggestedBody) ? <div className="ideas-suggestion"><strong>{t.suggestion}</strong>{suggestion.suggestedTitle ? <p>{suggestion.suggestedTitle}</p> : null}{suggestion.suggestedBody ? <small>{suggestion.suggestedBody}</small> : null}<button className="secondary-button" type="button" disabled={busy} onClick={() => { setDraft((old) => ({ ...old, title: suggestion.suggestedTitle || old.title, body: suggestion.suggestedBody || old.body, category: suggestion.suggestedCategory ?? old.category })); proposals.delete(draft.id); setSuggestion(null); }}>{t.apply}</button></div> : null}
+      {suggestion && (suggestion.suggestedTitle || suggestion.suggestedBody) ? <div className="ideas-suggestion"><strong>{t.suggestion}</strong>{suggestion.suggestedTitle ? <p>{suggestion.suggestedTitle}</p> : null}{suggestion.suggestedBody ? <small>{suggestion.suggestedBody}</small> : null}<button className="secondary-button" type="button" disabled={busy} onClick={() => { setDraft((old) => ({ ...old, title: suggestion.suggestedTitle || old.title, body: suggestion.suggestedBody || old.body, category: suggestion.suggestedCategory ?? old.category })); answers.change(noteKey, { suggestion: undefined }); }}>{t.apply}</button></div> : null}
     </form>
     {error ? <p ref={report} role="alert" className="ideas-feedback error">{told(error)}</p> : null}
     {noteChat ? <section className="ideas-conversation" aria-label={t.discussion}>
       {notesPlan}
       <h3>{taskText(language)('notesTalk')}</h3>
       {draft.turns.length ? <IdeaTurns turns={draft.turns} label={t.discussion} /> : null}
-      <IdeaComposer key={JSON.stringify([projectId, draft.id])} {...composer} onSend={askNote} continues={!!draft.turns.length} limit={4_000} placeholder={t.ask} />
+      <IdeaComposer key={JSON.stringify([projectId, draft.id])} {...composer} question={noteQuestion} onSend={askNote} continues={!!draft.turns.length} limit={4_000} placeholder={t.ask} />
       <div className="brainstorm-foot">{draft.turns.length && !snapshot.team ? <ConversationPlanButton scope={{ projectId }} disabled={busy || dirty}
         goal={[draft.title, draft.body, noteDiscussion].join('\n\n')} templateLabel={taskText(language)('workflow')} /> : null}
         <details className="ideas-disclosure"><summary>{t.disclosure}</summary><p>{t.disclosureInfo}</p></details></div>
@@ -692,7 +726,7 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
             planBlocked={planBlocked && !canSaveAndPlan} saveForPlan={canSaveAndPlan ? () => save(true) : undefined} onPlanApplied={onPlanApplied} onOpenCard={onOpenCard} canPlan={!snapshot.team} noteTitle={contextNote?.title} busy={busy} onForgetNote={clearIdeaSelection}
             onOpen={id => { const item = ideas.find(entry => entry.id === id); if (item) switchTo(item); }}>
             {contextDirty && <p className="ideas-muted">{t.saveFirst}</p>}
-            <IdeaComposer key={brainstorm.conversation} {...composer} scope={freeTalk} onSend={brainstorm.ask} continues={!!brainstorm.rounds.length} limit={BRAINSTORM_QUESTION} placeholder={t.brainstorm}
+            <IdeaComposer key={brainstorm.conversation} {...composer} scope={freeTalk} question={brainstorm.question} onSend={brainstorm.ask} continues={!!brainstorm.rounds.length} limit={BRAINSTORM_QUESTION} placeholder={t.brainstorm}
               blocked={contextDirty || selectedIdeaIds.length === 1 && !contextNote} />
           </BrainstormConversation></> : null}
       </section>}

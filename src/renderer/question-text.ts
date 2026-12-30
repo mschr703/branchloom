@@ -5,15 +5,15 @@ type Words = { yes: string; go: string; no: string; asks?: RegExp; verbs: string
 /** The verbs our questions end or begin with. Anything else gets the neutral answer. */
 const words: Record<LanguagePreference, Words> = {
   de: { yes: 'Ja', go: 'Fortfahren', no: 'Abbrechen', asks: /^(?:hast|ist|sind|soll|sollen|willst|möchtest)\s/i,
-    verbs: 'übernehmen starten ausführen bereitstellen archivieren zusammenführen wechseln schließen anlegen integrieren beenden stoppen trennen anhalten',
+    verbs: 'übernehmen starten ausführen bereitstellen archivieren zusammenführen wechseln schließen anlegen anhängen integrieren beenden stoppen trennen anhalten',
     dangers: 'löschen verwerfen entfernen ersetzen verlassen leeren zurücksetzen' },
   en: { yes: 'Yes', go: 'Continue', no: 'Cancel', asks: /^(?:have|has|is|are|did|do|does|should)\s/i,
-    verbs: 'apply start run provide archive merge switch close create integrate end stop disconnect', dangers: 'delete discard remove replace leave clear reset' },
+    verbs: 'apply start run provide archive merge switch close create append integrate end stop disconnect', dangers: 'delete discard remove replace leave clear reset' },
   fr: { yes: 'Oui', go: 'Continuer', no: 'Annuler', asks: /^(?:avez|est|sont|voulez)[\s-]/i,
-    verbs: 'appliquer démarrer exécuter archiver fusionner changer fermer créer intégrer terminer arrêter déconnecter', dangers: 'supprimer abandonner retirer remplacer quitter effacer réinitialiser' },
-  'zh-CN': { yes: '是', go: '继续', no: '取消', verbs: '应用 启动 运行 归档 合并 切换 关闭 创建 集成 停止 断开', dangers: '删除 放弃 移除 替换 离开 清空 重置' },
+    verbs: 'appliquer démarrer exécuter archiver fusionner changer fermer créer ajouter intégrer terminer arrêter déconnecter', dangers: 'supprimer abandonner retirer remplacer quitter effacer réinitialiser' },
+  'zh-CN': { yes: '是', go: '继续', no: '取消', verbs: '应用 启动 运行 归档 合并 切换 关闭 创建 添加 集成 停止 断开', dangers: '删除 放弃 移除 替换 离开 清空 重置' },
   ru: { yes: 'Да', go: 'Продолжить', no: 'Отмена', asks: /^вы\s/i,
-    verbs: 'применить запустить выполнить архивировать объединить переключить закрыть создать остановить отключить', dangers: 'удалить отменить убрать заменить покинуть выйти очистить сбросить' },
+    verbs: 'применить запустить выполнить архивировать объединить переключить закрыть создать добавить остановить отключить', dangers: 'удалить отменить убрать заменить покинуть выйти очистить сбросить' },
 };
 const PAIRS: Record<string, string> = { '„': '“”', '“': '”', '«': '»', '"': '"', '「': '」' };
 
@@ -30,7 +30,8 @@ function sentences(text: string): string[] {
     parts.push(text.slice(from, at + 1)); from = at + 1;
   }
   parts.push(text.slice(from));
-  return parts.filter(part => part.trim());
+  // A line break after punctuation is a separate part. Keep it between paragraphs and list items.
+  return parts;
 }
 
 /** Splits a question into its heading, the rest and an answer that says what happens. Every word of the text stays. */

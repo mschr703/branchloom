@@ -1,3 +1,4 @@
+import { runDependencyQuery } from './run-dependency-query';
 import { basisReviewCutoff, basisSessionBlocker } from './worktree-basis-receipts';
 import { cardSessionOccupied, occupiedSessions, pendingExits } from './local-session-occupancy';
 import type Database from 'better-sqlite3';
@@ -139,29 +140,8 @@ export interface RunDependencyRow {
 /** One canonical direction and precedence for the local runner and a full page of team cards. */
 export function runDependencyRows(store: StudioStore, cardIds: readonly string[], includePlanLinks = false): RunDependencyRow[] {
   return store.db.prepare(`WITH targets AS (SELECT value FROM json_each(?))
-    SELECT split.child_card_id, split.depends_on_card_id AS prerequisite_id, prerequisite.title,
-      prerequisite.content_revision, prerequisite.project_id, 'split' AS source, split.created_at
-    FROM card_splits split JOIN cards prerequisite ON prerequisite.id = split.depends_on_card_id
-    WHERE split.child_card_id IN targets AND split.depends_on_card_id IS NOT NULL
-    UNION ALL
-    SELECT relation.child_card_id, relation.prerequisite_card_id AS prerequisite_id, prerequisite.title,
-      prerequisite.content_revision, prerequisite.project_id, 'manual' AS source, relation.created_at
-    FROM card_run_dependencies relation JOIN cards prerequisite ON prerequisite.id = relation.prerequisite_card_id
-    WHERE relation.child_card_id IN targets AND (? OR NOT EXISTS (
-      SELECT 1 FROM workflow_active_links active WHERE active.child=relation.child_card_id AND active.parent=relation.prerequisite_card_id))
-    AND NOT EXISTS (
-      SELECT 1 FROM card_splits split WHERE split.child_card_id = relation.child_card_id
-        AND split.depends_on_card_id = relation.prerequisite_card_id)
-    UNION ALL
-    SELECT relation.child_card_id, relation.prerequisite_card_id AS prerequisite_id, prerequisite.title,
-      prerequisite.content_revision, prerequisite.project_id, 'whiteboard' AS source, relation.created_at
-    FROM whiteboard_edge_dependencies relation JOIN cards prerequisite ON prerequisite.id = relation.prerequisite_card_id
-    WHERE relation.child_card_id IN targets AND NOT EXISTS (
-      SELECT 1 FROM card_splits split WHERE split.child_card_id = relation.child_card_id
-        AND split.depends_on_card_id = relation.prerequisite_card_id)
-      AND NOT EXISTS (SELECT 1 FROM card_run_dependencies manual WHERE manual.child_card_id = relation.child_card_id
-        AND manual.prerequisite_card_id = relation.prerequisite_card_id)
-    ORDER BY source DESC, title, prerequisite_id`).all(JSON.stringify(cardIds), Number(includePlanLinks)) as RunDependencyRow[];
+    ${runDependencyQuery(includePlanLinks)}
+    ORDER BY source DESC, title, prerequisite_id`).all(JSON.stringify(cardIds)) as RunDependencyRow[];
 }
 
 export function cardRunDependencies(store: StudioStore, cardId: string, rows = runDependencyRows(store, [cardId])) {

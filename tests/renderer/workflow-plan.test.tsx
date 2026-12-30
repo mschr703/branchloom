@@ -126,19 +126,36 @@ function goalSuggestion() {
   ] } };
 }
 
-it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', 'parallel', 'manual', 'ambiguous', 'disabled', 'configured'] as const)(
+it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', 'parallel', 'earlier', 'mine', 'allMine', 'manual', 'ambiguous', 'disabled', 'configured'] as const)(
   'hands only confirmed local cards to the existing workflow form (%s)', async mode => {
     const f = setup();
     const card = f.snapshot.cards[0]!;
-    if (['parallel', 'manual', 'ambiguous', 'disabled', 'configured', 'missing'].includes(mode)) {
+    if (['parallel', 'earlier', 'mine', 'allMine', 'manual', 'ambiguous', 'disabled', 'configured', 'missing'].includes(mode)) {
       f.snapshot.columns = columns.map((col, index) => index === 1 || (mode === 'ambiguous' && index === 2)
         ? { ...col, name: 'Executing', agentId: mode === 'configured' ? 'builder' : null } : col);
       f.snapshot.agents = [{ ...agents[0]!, enabled: mode !== 'disabled' }, { ...agents[0]!, id: 'hidden', enabled: false }];
     }
     if (mode !== 'missing') f.snapshot.cards.push({ ...card, id: 'later', title: 'Preview' });
     f.snapshot.cards.push({ ...card, id: 'else', title: 'Other work' });
+    const personal = mode === 'mine' || mode === 'allMine';
+    if (personal) {
+      // The English UI can reopen cards originally created in German.
+      const phrase = 'Ich erledige und bestätige den Schritt selbst';
+      const marked = 'Check the menu\r\n\r\n' + phrase;
+      card.description = mode === 'mine' ? marked + '\n\nReassigned' : marked;
+      f.snapshot.cards[1]!.description = mode === 'mine' ? 'Suggest a test using ' + phrase : marked;
+      f.snapshot.cards.push({ ...card, id: 'phone', title: 'Phone check', description: marked });
+    }
+    if (mode === 'earlier') {
+      f.snapshot.cards.push({ ...card, id: 'menu', title: 'Menu' }, { ...card, id: 'prices', title: 'Prices' });
+      f.snapshot.cardWaits = {
+        existing: [{ cardId: 'prices', title: 'Prices', source: 'manual', state: 'open', revision: 1 }],
+        later: [{ cardId: 'existing', title: 'Board card', source: 'manual', state: 'open', revision: 1 }],
+        prices: [{ cardId: 'menu', title: 'Menu', source: 'manual', state: 'open', revision: 1 }],
+      };
+    }
     const team = mode === 'team' ? { workspaceId: 'w', expectedMemberId: 'm' } : undefined;
-    const receipt = { state: 'complete', planId: 'receipt', cardIds: ['existing', 'later'], appended: mode === 'append' };
+    const receipt = { state: 'complete', planId: 'receipt', cardIds: ['existing', 'later', ...(personal ? ['phone'] : [])], appended: mode === 'append' };
     const transfer = vi.fn().mockResolvedValueOnce(receipt);
     if (mode === 'denied') transfer.mockRejectedValueOnce(Error('Changed scope'));
     else transfer.mockResolvedValueOnce(mode === 'replaced' ? { ...receipt, cardIds: ['existing', 'else'] } : receipt);
@@ -191,6 +208,81 @@ it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', '
     expect(form.querySelectorAll('.step-main :checked')).toHaveLength(0);
     const quick = () => form.querySelector<HTMLSelectElement>('.wf-parallel-setup select');
     const prepare = () => form.querySelector<HTMLButtonElement>('.wf-parallel-setup button');
+    if (personal) {
+      const row = (name: string) => Array.from(form.querySelectorAll<HTMLInputElement>('.option-grid input'))
+        .find(el => el.parentElement!.textContent?.startsWith(name))!;
+      const skip = () => form.querySelector<HTMLButtonElement>('.wf-own-cards button');
+      expect(form.querySelectorAll('.wf-own-task')).toHaveLength(mode === 'mine' ? 1 : 3);
+      expect(row('Phone check').checked).toBe(true);
+      expect(form.querySelector('.wf-own-cards')?.textContent).toContain('every selected card');
+      expect(quick()?.value).toBe('');
+      if (mode === 'allMine') {
+        expect(skip()).toBeNull();
+        expect(create).not.toHaveBeenCalled();
+        return;
+      }
+      skip()!.focus();
+      await act(async () => skip()!.click());
+      expect(document.activeElement).toBe(skip());
+      expect(row('Phone check').checked).toBe(false);
+      expect(row('Other work').checked).toBe(false);
+      expect(form.querySelector('.wf-own-cards')?.textContent).toContain('stay on the board');
+      expect(quick()?.value).toBe('');
+      await act(async () => skip()!.click());
+      expect(row('Phone check').checked).toBe(true);
+      expect(document.activeElement).toBe(skip());
+      await act(async () => row('Phone check').click());
+      expect(quick()?.value).toBe('');
+      await act(async () => row('Other work').click());
+      expect(quick()).toBeNull();
+      await act(async () => row('Other work').click());
+      await act(async () => row('Preview').click());
+      expect(quick()).toBeNull();
+      await act(async () => row('Preview').click());
+      expect(quick()?.value).toBe('');
+      await f.change('.wf-parallel-setup select', 'builder');
+      await act(async () => prepare()!.click());
+      expect(create).not.toHaveBeenCalled();
+      await act(async () => submit.click());
+      expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        cardIds: ['existing', 'later'], taskPlanId: receipt.planId,
+        steps: [expect.objectContaining({ agentId: 'builder', parallel: true, useWorktree: true })],
+      }));
+      expect(starterCards).not.toHaveBeenCalled();
+      expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+      return;
+    }
+    if (mode === 'earlier') {
+      const earlier = () => form.querySelector<HTMLButtonElement>('.wf-prerequisites button')!;
+      const chosen = () => Array.from(form.querySelectorAll('.option-grid input:checked'), el => el.parentElement!.textContent);
+      expect(chosen()).toEqual(['Board card', 'Preview']);
+      expect(earlier().textContent).toContain('(2)');
+      expect(form.querySelector('.wf-prerequisites')?.textContent).toContain('Menu');
+      expect(form.querySelector('.wf-prerequisites')?.textContent).toContain('Prices');
+      earlier().focus();
+      await act(async () => earlier().click());
+      expect(document.activeElement).toBe(earlier());
+      expect(chosen()).toEqual(['Board card', 'Preview', 'Menu', 'Prices']);
+      expect(earlier().textContent).toContain('Undo');
+      await act(async () => earlier().click());
+      expect(chosen()).toEqual(['Board card', 'Preview']);
+      expect(document.activeElement).toBe(earlier());
+      expect(create).not.toHaveBeenCalled();
+      expect(git).not.toHaveBeenCalled();
+      await act(async () => earlier().click());
+      expect(quick()?.value).toBe('');
+      await f.change('.wf-parallel-setup select', 'builder');
+      await act(async () => prepare()!.click());
+      expect(create).not.toHaveBeenCalled();
+      await act(async () => submit.click());
+      expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        cardIds: ['menu', 'prices', 'existing', 'later'], taskPlanId: receipt.planId,
+        steps: [expect.objectContaining({ agentId: 'builder', parallel: true, useWorktree: true })],
+      }));
+      expect(starterCards).not.toHaveBeenCalled();
+      expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+      return;
+    }
     if (mode === 'parallel' || mode === 'manual') {
       expect(quick()?.value).toBe('');
       expect(prepare()?.disabled).toBe(true);
@@ -430,6 +522,86 @@ it('explains an invalid review before saving and keeps any save error inside the
   await click('button[type=submit]');
   expect(create).toHaveBeenCalledTimes(2);
   expect(f.host.querySelector('.workflow-draft-modal')).toBeNull();
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
+it('shows real cards and open prerequisites in a saved local draft without offering a run as complete', async () => {
+  const f = setup();
+  Object.assign(f.api, {
+    workflowAgentSettings: vi.fn().mockResolvedValue({ agentId: '', model: '', effort: '' }),
+    projectGitSetup: vi.fn(async () => ({ status: 'plain', path: 'example', root: null })),
+    reviewedPlans: vi.fn().mockResolvedValue([]), reviewRules: vi.fn().mockResolvedValue([]),
+    queueOutlook: vi.fn().mockResolvedValue(null), queueResults: vi.fn().mockResolvedValue(null),
+  });
+  const first = f.snapshot.cards[0]!;
+  const titles = ['Meals', 'Drinks', 'Total', 'Check the menu', 'Preview', 'Review', 'Publish'];
+  f.snapshot.cards = titles.map((title, i) => ({ ...first, title, id: 'm' + i }));
+  const ids = f.snapshot.cards.map(card => card.id);
+  f.snapshot.workflows = [{ id: 'draft', projectId, name: 'Cafe', cardIds: ids, state: 'draft',
+    currentStep: 0, createdAt: time, updatedAt: time, steps: [{ id: 'step', columnId: 'step1',
+      agentId: 'builder', requireApproval: false, useWorktree: true, parallel: true }] }];
+  f.snapshot.cardWaits = { m2: [
+    { cardId: 'm0', title: 'Former title', source: 'manual', state: 'open', revision: 1 },
+    { cardId: 'm1', title: 'Drinks', source: 'manual', state: 'open', revision: 1 },
+  ], m3: [{ cardId: 'm2', title: 'Total', source: 'manual', state: 'confirm', revision: 1 }] };
+  const open = vi.fn();
+  const render = (fromCardId?: string) => act(async () => f.root.render(<WorkflowView language="en" snapshot={{ ...f.snapshot }}
+    openWorkflow={fromCardId ? { id: 'draft', token: 1, fromCardId } : null}
+    mutate={fn => fn()} onOpenStepCard={open} />));
+  await render();
+  const overview = () => f.host.querySelector<HTMLElement>('#workflow-draft .wf-draft-cards')!;
+  expect(overview().querySelectorAll(':scope > ul > li')).toHaveLength(5);
+  expect(overview().querySelector('details summary')?.textContent).toContain('(2)');
+  expect(overview().textContent).toContain('Waiting for Meals · Drinks');
+  expect(overview().textContent).toContain('Awaiting approval for Total');
+  expect(overview().textContent).not.toContain('Former title');
+  expect(overview().textContent).not.toContain('processed');
+  expect(f.host.querySelector<HTMLButtonElement>('#workflow-draft .workflow-actions .primary-button')?.disabled).toBe(true);
+  await act(async () => overview().querySelector<HTMLButtonElement>('.wf-step-title')!.click());
+  expect(open).toHaveBeenCalledExactlyOnceWith('m0', 'draft');
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+  expect(overview().querySelector('details')?.open).toBe(false);
+  await render('m6');
+  expect(overview().querySelector('details')?.open).toBe(true);
+  expect(document.activeElement).toBe(overview().querySelector('[data-card-id="m6"]'));
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+  f.snapshot.cardWaits.m2![0]!.state = 'done';
+  await render();
+  expect(overview().textContent).not.toContain('Waiting for Meals');
+  expect(overview().textContent).toContain('Waiting for Drinks');
+  f.snapshot.cards = f.snapshot.cards.map(row => row.id === 'm1' ? { ...row, archivedAt: time } : row);
+  await render();
+  expect(overview()).toBeNull();
+  expect(f.host.querySelector('#workflow-draft .inline-note')?.textContent).toContain('card selection has changed');
+  expect(f.host.querySelector('#workflow-draft')?.textContent).not.toContain('Drinks');
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
+it('can include an earlier card in a reopened draft without creating another workflow', async () => {
+  const f = setup();
+  const update = vi.fn(async () => ({ id: 'rollout' }));
+  Object.assign(f.api, {
+    workflowAgentSettings: vi.fn().mockResolvedValue({ agentId: '', model: '', effort: '' }),
+    reviewedPlans: vi.fn().mockResolvedValue([]), reviewRules: vi.fn().mockResolvedValue([]),
+    queueOutlook: vi.fn().mockResolvedValue(null), queueResults: vi.fn().mockResolvedValue(null),
+    updateDraftWorkflow: update, createWorkflow: vi.fn(),
+  });
+  const first = f.snapshot.cards[0]!;
+  f.snapshot.cards.push({ ...first, id: 'earlier', title: 'Foundation' }, { ...first, id: 'later', title: 'Last step' });
+  f.snapshot.cardWaits = { existing: [{ cardId: 'earlier', title: 'Foundation', source: 'manual', state: 'open', revision: 1 }] };
+  f.snapshot.workflows = [{ id: 'rollout', projectId, name: 'Review', cardIds: ['existing', 'later'], state: 'draft',
+    currentStep: 0, createdAt: time, updatedAt: time, steps: [{ id: 'test', columnId: 'step1',
+      agentId: null, requireApproval: false }] }];
+  await act(async () => f.root.render(<WorkflowView language="en" snapshot={f.snapshot} mutate={fn => fn()} />));
+  expect(f.host.querySelector('.wf-draft-cards')?.textContent).toContain('Waiting for Foundation');
+  await f.click('Edit draft');
+  expect(f.host.querySelector('.wf-prerequisites')?.textContent).toContain('Foundation');
+  await f.click('Include pending cards (1)');
+  expect(f.host.querySelector('.wf-parallel-setup')).toBeNull();
+  expect(update).not.toHaveBeenCalled();
+  await act(async () => f.host.querySelector<HTMLButtonElement>('.workflow-draft-modal button[type=submit]')!.click());
+  expect(update).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'rollout', cardIds: ['earlier', 'existing', 'later'] }));
+  expect(window.studio.createWorkflow).not.toHaveBeenCalled();
   expect(f.api.setWorkflowState).not.toHaveBeenCalled();
 });
 
@@ -1130,6 +1302,30 @@ it('carries the exact two cards through a graph edit and creates only explicitly
     { taskId: plan.tasks[0].id, card: { id: 'existing', updatedAt: time } },
     { taskId: plan.tasks[1].id, card: { id: 'later', updatedAt: time } },
   ] }));
+});
+
+it('counts distinct linked cards and their connections separately when expanding the order', async () => {
+  const f = setup();
+  const ids = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'unrelated'];
+  f.snapshot.cards = ids.map(id => ({ ...f.snapshot.cards[0]!, id, title: id }));
+  const prerequisites = [[], [1], [2], [2], [2], [3], [3, 4, 5, 6], [7]];
+  f.snapshot.directLinks = prerequisites.flatMap((parents, i) => parents.map(first => ({
+    firstId: ids[first - 1]!, nextId: ids[i]!, revision: 1,
+  })));
+  await f.render();
+  const group = f.host.querySelector('.wf-order')!;
+  expect(group.querySelector('h3')?.textContent).toContain('Cards 8 · Links 10');
+  expect(group.querySelectorAll('li')).toHaveLength(5);
+  const toggle = group.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(toggle.getAttribute('aria-controls')).toBe(group.querySelector('ul')!.id);
+  await f.click('Show all 10 links');
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(group.querySelectorAll('li')).toHaveLength(10);
+  expect(group.textContent).not.toContain('unrelated');
+  await act(async () => toggle.click());
+  expect(group.querySelectorAll('li')).toHaveLength(5);
+  expect(group.querySelector('h3')?.textContent).toContain('Cards 8 · Links 10');
 });
 
 it('shows the roots of a branched plan before the joined result, even with newest links first', async () => {

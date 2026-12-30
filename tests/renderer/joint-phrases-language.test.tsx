@@ -136,6 +136,11 @@ it.each(languages)('shows the run order and the start after a prerequisite in %s
   const linked = await walk(language, {}, <TeamRunDependencies language={language} card={card} cards={[source, card]} />);
   expect(linked.textContent).toContain(jointText.message(language, TEAM_RUN_WAITING.active));
   await clearShown();
+  const changed = { ...card, runGate: { ...gate, dependencies: [{ ...gate.dependencies[0]!,
+    detail: TEAM_RUN_WAITING.supplement, overlap: true as const }] } };
+  const waiting = await walk(language, {}, <TeamRunDependencies language={language} card={changed} cards={[source, changed]} />);
+  expect(waiting.textContent).toContain(jointText.message(language, 'Prüfe die Vorgängerkarte erneut, weil eine spätere Übernahme dieselben Dateien betrifft.'));
+  await clearShown();
   const status: FollowStatus = { ...project, memberId: owner, cardId: id(7), sourceId: 'source-run', sourceRevision: 1, sourceCardId: id(6), cardRevision: 1, baseCommit, baseRevision: 2, seal: 'seal', phase: 'available',
     groupId: group.groupId, revision: 1, mine: true, canStop: false, permitId: null, runId: null, expiresAt: null, serverTime: stamp };
   for (const change of [{}, { phase: 'waiting' as const, permitId: 'permit', canStop: true, expiresAt: '2026-03-10T09:04:30Z' }]) {

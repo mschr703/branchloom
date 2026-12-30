@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import Database from 'better-sqlite3';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
 import { prepareTeamMemberBundle } from '../../src/main/team-member-bundle';
 import { TeamMemberTransferStore, type MemberTransferManifest } from '../../src/main/team-member-transfer-store';
@@ -15,7 +15,7 @@ afterEach(() => { for (const item of fixtures.splice(0)) {
   item.db.close(); rmSync(item.root, { recursive: true, force: true });
 } });
 
-function fixture() {
+function fixture(withParent = false) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-review-import-'));
   const host = join(root, 'host');
   const hostData = join(root, 'host-app-data');
@@ -32,6 +32,8 @@ function fixture() {
   writeFileSync(join(host, 'base.txt'), 'base\n');
   git(host, 'add', 'base.txt');
   git(host, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', 'commit', '-qm', 'base');
+  if (withParent) git(host, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
+    'commit', '--allow-empty', '-qm', 'Shared planning result');
   const baseCommit = git(host, 'rev-parse', 'HEAD');
   const member = join(root, 'member');
   git(root, 'clone', '-q', host, member);
@@ -52,8 +54,7 @@ function fixture() {
     return git(cwd, 'rev-parse', 'HEAD');
   };
   const transferStore = new TeamMemberTransferStore(db, hostData);
-  const prepare = async () => {
-    const head = git(worktree, 'rev-parse', 'HEAD');
+  const prepare = async (head = git(worktree, 'rev-parse', 'HEAD')) => {
     const prepared = await prepareTeamMemberBundle({ run, worktreeBase,
       appDataDirectory: memberData, confirmedHeadCommit: head });
     const receipt = transferStore.receive(prepared.manifest, readFileSync(prepared.bundlePath));
@@ -84,6 +85,33 @@ it('imports a verified member bundle into a separate review checkout and repeats
   expect(f.git(f.host, 'rev-parse', 'HEAD')).toBe(hostHead);
   expect(existsSync(join(f.host, 'src', 'page.ts'))).toBe(false);
   expect(f.importResult(receipt.manifest.transferId)).toEqual(result);
+});
+
+it('imports a correction on a shallow team base without changing the owner checkout or its history boundary', async () => {
+  const f = fixture(true);
+  const base = f.run.baseCommit;
+  const chosen = join(f.root, 'shallow');
+  f.git(f.root, 'clone', '--quiet', '--no-local', '--depth=1', f.host, chosen);
+  f.git(chosen, 'checkout', '--quiet', '--detach', base);
+  writeFileSync(join(f.worktree, 'base.txt'), 'Accepted correction\n');
+  const head = f.commit(f.worktree, 'Correct the result');
+  writeFileSync(join(chosen, 'base.txt'), 'Owner draft\n');
+  const boundary = readFileSync(join(chosen, '.git', 'shallow'));
+  const unrelatedIndex = join(f.root, 'outside-index');
+  vi.stubEnv('GIT_DIR', join(f.root, 'not-a-repository'));
+  vi.stubEnv('GIT_INDEX_FILE', unrelatedIndex);
+  const result = await (async () => {
+    try {
+      const { receipt } = await f.prepare(head);
+      return await importTeamMemberResultInTurns({ transferStore: f.transferStore, transferId: receipt.manifest.transferId,
+        hostCheckoutPath: chosen, appDataDirectory: f.hostData });
+    } finally { vi.unstubAllEnvs(); }
+  })();
+  expect(existsSync(unrelatedIndex)).toBe(false);
+  expect(f.git(result.reviewPath, 'rev-parse', 'HEAD', 'HEAD^').split(/\r?\n/)).toEqual([head, base]);
+  expect(f.git(chosen, 'rev-parse', 'HEAD')).toBe(base);
+  expect(readFileSync(join(chosen, '.git', 'shallow'))).toEqual(boundary);
+  expect(readFileSync(join(chosen, 'base.txt'), 'utf8')).toBe('Owner draft\n');
 });
 
 it('keeps a host advance separate from the member review result', async () => {

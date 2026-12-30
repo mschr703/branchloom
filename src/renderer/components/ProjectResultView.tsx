@@ -396,7 +396,7 @@ function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
       onAdopted={() => setVersion(v => v + 1)} webHead={available && head ? head : undefined} website={<>
     <section>
       {preview === undefined ? <p role="status">{t.loading}</p> : <>
-        <h3>{commit ? <bdi>{commit.subject}</bdi> : head ? t.local : t.noHead}</h3>
+        <h3>{commit ? <><span className="project-result-last-change">{t.lastChange} </span><bdi>{commit.subject}</bdi></> : head ? t.local : t.noHead}</h3>
         {head && <div className="project-result-source">
           <GitCommitHorizontal size={17} aria-hidden="true" />Git HEAD <Revision hash={head} />
           {commit && <time dateTime={commit.committedAt}>{t.longDate.format(Date.parse(commit.committedAt))}</time>}
@@ -404,6 +404,12 @@ function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
         <ResultFiles files={commit?.files?.map(file => file.path)} label={resultPreviewCopy(props.language)('commitFiles')} />
         {stale ? <p role="alert">{t.stale}</p> : preview ? available && <p>{t.staticHint}</p>
           : <p role="alert">{t.previewError}</p>}
+        {available && !snapshot.team && typeof window.studio.openResultDirectory === 'function' &&
+          <details className="project-result-how" key={head}>
+            <summary>{t.trySite}</summary>
+            <p>{t.tryLocalFile}</p>
+            {onBrowser && <p>{t.checkRunning}</p>}
+          </details>}
         {(available || live || typeof window.studio.openResultDirectory === 'function') && <div className="project-result-actions">
           {available && <button className="primary-button project-result-static" type="button" disabled={!!action}
             onClick={() => void openStatic()}><PanelsTopLeft size={16} aria-hidden="true" />{t.staticOpen}</button>}

@@ -197,6 +197,55 @@ it('opens the compact editor with Space, follows a checked prerequisite and retu
   expect(document.activeElement).toBe(heading());
 });
 
+it('fits a six-column plan by adjusting spacing while preserving keyboard focus and every pointer target', async () => {
+  let resize = () => {};
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: () => void) {}
+    observe(element: Element) { if (element.matches('.itp-map-area')) resize = this.callback; }
+    disconnect() {}
+  });
+  const links = [[], [1], [2], [2], [2], [3], [3, 4, 5, 6], [7]];
+  const nodes = links.map((parents, i) => ({
+    ...tasks(30)[0]!, key: String(i + 1), title: 'Aufgabe ' + (i + 1), after: parents.map(String),
+  }));
+  await act(async () => root.render(<UiLanguageContext.Provider value="de">
+    <IdeaTaskGraph nodes={nodes} focus="1" select={() => {}} change={() => {}} showList={() => {}} />
+  </UiLanguageContext.Provider>));
+  const port = map().parentElement!;
+  const fit = async (width: number) => {
+    Object.defineProperty(port, 'clientWidth', { configurable: true, value: width });
+    await act(async () => resize());
+  };
+  await focus(point(1));
+  await press('ArrowRight');
+  for (const width of [438, 356, 286, 0, 438]) {
+    await fit(width);
+    const size = Number(map().getAttribute('width'));
+    if (width) expect(size).toBeLessThanOrEqual(width);
+    const centers = Array.from(map().querySelectorAll('g'), group => {
+      const match = /translate\(([\d.]+) ([\d.]+)\)/.exec(group.getAttribute('transform')!)!;
+      expect(Number(group.querySelector('rect')!.getAttribute('width'))).toBeGreaterThanOrEqual(44);
+      return [Number(match[1]), Number(match[2])] as const;
+    });
+    expect(centers).toHaveLength(8);
+    centers.forEach(([x, y], i) => {
+      expect(x).toBeGreaterThanOrEqual(23);
+      expect(x).toBeLessThanOrEqual(size - 23);
+      for (const [otherX, otherY] of centers.slice(i + 1)) {
+        expect(Math.max(Math.abs(x - otherX), Math.abs(y - otherY))).toBeGreaterThanOrEqual(44);
+      }
+    });
+    expect(map().querySelectorAll('path')).toHaveLength(10);
+    expect(map().querySelectorAll('[data-bypass]')).toHaveLength(3);
+    expect(document.activeElement).toBe(point(2));
+    expect(point(1).getAttribute('aria-pressed')).toBe('true');
+  }
+  await fit(210);
+  expect(Number(map().getAttribute('width'))).toBeGreaterThan(210);
+  expect(row('2').textContent?.match(/#1/g)).toHaveLength(1);
+  expect(row('2').textContent).toContain('Wartet auf #1');
+});
+
 it('keeps a longer direct link distinct from the intermediate tasks and preserves the pointer targets', async () => {
   await show(30);
   expect(map().querySelector('[data-bypass]')).toBeNull();

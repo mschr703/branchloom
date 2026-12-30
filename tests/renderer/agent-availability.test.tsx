@@ -81,6 +81,35 @@ it.each([
   expect(f.agentProgramAction).not.toHaveBeenCalled();
 });
 
+it('keeps focus on a single path retry and leaves it alone when someone moves on', async () => {
+  const f = setup();
+  await f.render(<Example language="de" scope="local" />);
+  const retry = f.host.querySelector<HTMLButtonElement>('.agent-availability button:last-of-type')!;
+  const lookup = Promise.withResolvers<AgentDetection[]>();
+  f.locateAgents.mockReturnValueOnce(lookup.promise);
+  retry.focus();
+  await act(async () => retry.click());
+  expect(document.activeElement).toBe(retry);
+  expect(retry.getAttribute('aria-disabled')).toBe('true');
+  expect(f.start().disabled).toBe(true);
+  await act(async () => retry.click());
+  expect(f.locateAgents).toHaveBeenCalledTimes(2);
+  await act(async () => lookup.resolve([check]));
+  expect(document.activeElement).toBe(retry);
+  expect(retry.hasAttribute('aria-disabled')).toBe(false);
+  expect(f.start().disabled).toBe(false);
+
+  const again = Promise.withResolvers<AgentDetection[]>();
+  f.locateAgents.mockReturnValueOnce(again.promise);
+  await act(async () => retry.click());
+  const field = f.host.querySelector('select')!;
+  field.focus();
+  await act(async () => again.resolve([missing]));
+  expect(document.activeElement).toBe(field);
+  expect(f.start().disabled).toBe(true);
+  expect(f.agentProgramAction).not.toHaveBeenCalled();
+});
+
 it('ignores a late result after changing members and rejects a different profile path or broken custom one-shot', async () => {
   const f = setup();
   let resolve!: (value: AgentDetection[]) => void;

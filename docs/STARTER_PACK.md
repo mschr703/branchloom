@@ -10,13 +10,15 @@ Im Ideenraum kannst du den Text noch ändern. Wähle **Profil auswählen** und p
 
 Für ein weiteres Projekt öffne die Projektauswahl und wähle **Neues Projekt planen**. Gib dein Ziel ein und wähle einen eigenen Ordner.
 
-Auf dem leeren Board öffnet **Mit dem Teammanager planen** den Entwurf wieder. Ungesendete Änderungen am ersten Satz bleiben in diesem Fenster erhalten. Mit **Etappe speichern** kannst du einen Aufgabenvorschlag nach einem Neustart weiterbearbeiten. **Im Chat besprechen** und **Im Team besprechen** öffnen ein eigenes Gespräch. Dein Entwurf wird dabei nicht mitgeschickt.
+Auf dem leeren Board öffnet **Mit dem Teammanager planen** den Entwurf wieder. Ungesendete Änderungen am ersten Satz bleiben in diesem Fenster erhalten. **Etappe speichern** sichert dein Ziel und die Aufgaben auf diesem Gerät. Die Bestätigung erscheint an derselben Stelle. Öffne nach einem Neustart beim Teammanager **Etappen auf diesem Gerät** und wähle den Entwurf aus. Nach Änderungen an den Aufgaben kannst du eine weitere Fassung speichern. **Im Chat besprechen** und **Im Team besprechen** öffnen ein eigenes Gespräch. Dein Entwurf wird dabei nicht mitgeschickt.
 
 Für eine neue lokale Notiz im **Ideenraum** gibt es **Notiz speichern und planen**. Das speichert die Notiz und öffnet ihren Text im Entwurf. Ein automatisch erzeugter Titel erscheint dort nur einmal. Vor dem Senden kannst du den Text und das Profil prüfen. Nach einem Neustart wählst du die gespeicherte Notiz aus und öffnest **Mit dem Teammanager planen**.
 
 Wenn du eine Anfrage stoppst, wartet Branchloom auf die Rückmeldung. Deine bisherigen Änderungen und deine Nachricht bleiben erhalten. **Nachricht senden oder leeren** führt zur offenen Nachricht. Sende den Änderungswunsch mit **Entwurf ändern**, oder lösche den Text, um den vorhandenen Vorschlag zu übernehmen.
 
 Eine Etappe fasst bis zu 64 Aufgaben. Schlägt der Teammanager mehr vor, stehen die übrigen unter **Weitere Etappen**. Kommt kein Vorschlag zustande, nennt die Meldung den Grund, zum Beispiel eine abgelaufene Zeit, eine unbrauchbare Antwort oder deine Codex-Reserve. Dein Text bleibt stehen und du kannst ihn noch einmal senden.
+
+Wenn du nur einen Teil übernimmst, kannst du nach dem Anlegen der Karten oder nach einem Neustart **Zurückgestellte Aufgaben bearbeiten** wählen. Mit **Nächste Etappe auswählen** markierst du zusammengehörige Aufgaben. **Auswahl aufheben** macht das rückgängig. Prüfe, welche früheren Karten zuerst fertig sein müssen. Erst die bestätigte Übernahme legt neue Karten an.
 
 Bei der Übernahme ins Kanban wird der **Kurze Test** auf jeder neuen lokalen Karte als Abnahmekriterium gespeichert. Auf Teamkarten und beim Ergänzen einer bestehenden Karte steht der Test in der Beschreibung.
 

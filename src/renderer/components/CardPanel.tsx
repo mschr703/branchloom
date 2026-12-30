@@ -182,10 +182,14 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   const locale = languageLocale(language);
   const diagnostic = (message: string) => cardDiagnostic(language, message);
   const [title, setTitle] = useState(card.title);
-  const colleague = colleagueResult(snapshot, card.id), reviewsText = teamReviewFocus?.cardId === card.id && teamReviewFocus.requestId !== colleague?.transferId;
+  const colleague = colleagueResult(snapshot, card.id);
+  const missingDelivery = teamReviewFocus?.cardId === card.id && teamReviewFocus.proposal === false &&
+    teamReviewFocus.requestId !== colleague?.transferId;
+  const reviewsText = !missingDelivery && teamReviewFocus?.cardId === card.id &&
+    (teamReviewFocus.proposal || teamReviewFocus.requestId !== colleague?.transferId);
   // A linked place opens the part it is in. Without one a card shows its running agent, otherwise its details.
   const linkedPart: CardPart | null = focusWorktree?.draft ? 'agent' : focusWorktree || focusReviewComment ? 'changes' : focusQaSetup !== undefined || focusQaReport ? 'test'
-    : focusSession ? 'agent' : focusDesignReview || focusDisclosureReview || reviewsText ? 'details' : teamReviewFocus?.cardId === card.id ? 'changes' : null;
+    : focusSession ? 'agent' : focusDesignReview || focusDisclosureReview || reviewsText || missingDelivery ? 'details' : teamReviewFocus?.cardId === card.id ? 'changes' : null;
   const link = JSON.stringify([card.id, linkedPart, focusSession, focusSessionId, focusQaSetup, focusWorktree?.token, focusReviewComment?.token,
     focusQaReport?.token, focusDesignReview?.token, focusDisclosureReview?.token, teamReviewFocus?.token]);
   const [part, setPart] = useState<{ cardId: string; link: string; id: CardPart; chosen?: boolean }>();
@@ -264,7 +268,9 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
     jumpTo('prompt');
   }
   const [editing, setEditing] = useState(false);
-  const [nextRunOpen, setNextRunOpen] = useState(false);
+  const [nextRun, setNextRun] = useState<{ cardId: string; open: boolean }>();
+  const nextRunOpen = nextRun?.cardId === card.id && nextRun.open;
+  const setNextRunOpen = (open: boolean) => setNextRun({ cardId: card.id, open });
   const [talking, setTalking] = useState(false);
   const [optionsChoice, setOptionsChoice] = useState<boolean | null>(null);
   const [memoryChoice, setMemoryChoice] = useState<{ key: string; selection: CardMemorySelection } | null>(null);
@@ -275,7 +281,18 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   const [askedToWait, setAskedToWait] = useState<{ cardId: string } & WaitingStart>();
   const [modeChoice, setModeChoice] = useState<{ agentId: string; mode: 'one-shot' | 'interactive' } | null>(null);
   const [studioChoices, countStudioChoice] = useReducer((count: number) => count + 1, 0);
-  const workspace = useCardWorkspace(card, JSON.stringify([snapshot.cardWorkspaces?.[card.id], ...snapshot.sessions.flatMap(item => item.cardId === card.id ? [item.id] : [])]));
+  const [runGate, setRunGate] = useState<CardRunGate | null>(null);
+  const sessions = useMemo(() => snapshot.sessions.filter((item) => item.cardId === card.id).sort((a, b) => b.startedAt.localeCompare(a.startedAt)), [snapshot.sessions, card.id]);
+  const hasRunningSession = sessions.some((item) => item.state === 'running');
+  const place = runGate?.cardId === card.id ? runGate : null;
+  // A start that waits for its place keeps what it was asked for, also after the card was closed.
+  const waiting = hasRunningSession ? undefined : askedToWait?.cardId === card.id ? askedToWait : place?.startWaits;
+  // After a run its result comes first, and the next start waits folded below it.
+  const resultFirst = !hasRunningSession && !waiting && sessions[0]?.state === 'exited';
+  // Looking up the next folder reads Git. Wait for the first expansion, then
+  // keep the choice while the person checks details or folds their draft.
+  const workspace = useCardWorkspace(card, JSON.stringify([snapshot.cardWorkspaces?.[card.id], ...sessions.map(item => item.id)]),
+    !resultFirst || nextRun?.cardId === card.id);
   const useWorktree = workspace.own;
   function workInOwnFolder() {
     if (!workspace.view) return;
@@ -283,17 +300,23 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
     void workspace.save(choice, () => mutate(() => window.studio.setCardWorkspace({ projectId: card.projectId, cardId: card.id, choice })));
   }
   /** Work that is not in the project yet lies in the folder of the card. A run that has to change it must not start anywhere else. */
-  const [staysInFolder, setStaysInFolder] = useState<string | null>(null);
-  const stayInFolder = () => setStaysInFolder(card.id);
+  const [folderRequest, setFolderRequest] = useState<{ cardId: string; attempted: boolean }>();
+  const stayInFolder = () => setFolderRequest({ cardId: card.id, attempted: false });
+  const requiredFolder = folderRequest?.cardId === card.id ? folderRequest : undefined;
+  const retryFolder = requiredFolder?.attempted && workspace.view?.existing && !workspace.own && !workspace.saving;
   /** Somebody began to adopt the result elsewhere, so the card says at once what is still in the way. */
   const adoption = focusWorktree?.target === 'adopt' && !focusWorktree.draft
     ? JSON.stringify([card.projectId, card.id, focusWorktree.token]) : undefined;
   useEffect(() => {
-    if (staysInFolder !== card.id || !workspace.view || workspace.saving) return;
-    setStaysInFolder(null);
-    if (workspace.view.existing && !workspace.own) workInOwnFolder();
-  }, [staysInFolder, card.id, workspace.view, workspace.saving]);
-  const [runGate, setRunGate] = useState<CardRunGate | null>(null);
+    if (!requiredFolder || !workspace.view || workspace.saving) return;
+    if (!workspace.view.existing || workspace.own) {
+      setFolderRequest(undefined);
+    } else if (!requiredFolder.attempted) {
+      // A refused save leaves the old folder selected. Wait for a deliberate retry.
+      setFolderRequest({ ...requiredFolder, attempted: true });
+      workInOwnFolder();
+    }
+  }, [requiredFolder, workspace.view, workspace.saving]);
   const [message, setMessage] = useState('');
   const [sessionChoice, setSessionChoice] = useState<string | null>(focusSessionId ?? null);
   const [clockNow, setClockNow] = useState(() => Date.now());
@@ -344,7 +367,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
     if (previous.labels.join('\n') !== card.labels.join('\n'))
       setLabels((value) => value.join('\n') === previous.labels.join('\n') ? card.labels : value);
   }, [card]);
-  useEffect(() => { setEditing(false); setNextRunOpen(false); setTalking(false); setOptionsChoice(null); }, [card.id]);
+  useEffect(() => { setEditing(false); setNextRun(undefined); setFolderRequest(undefined); setTalking(false); setOptionsChoice(null); }, [card.id]);
   useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setAgentId(''); setPrompt(''); setIncludeDescription(true); setModeChoice(null); setMessage(''); setTrash(undefined); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
   // Wait for the native dialog to unmount. An inert drawer cannot accept focus.
   useEffect(() => {
@@ -375,10 +398,8 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   useEffect(() => { setCriterionQaFocus(null); }, [focusQaReport?.token]);
   useEffect(() => () => { conflictRequest.current += 1; conflictInFlight.current = false; }, []);
 
-  const sessions = useMemo(() => snapshot.sessions.filter((item) => item.cardId === card.id).sort((a, b) => b.startedAt.localeCompare(a.startedAt)), [snapshot.sessions, card.id]);
   const session = sessions.find((item) => item.id === sessionChoice) ?? sessions.find((item) => item.state === 'running') ?? sessions[0] ?? null;
   const basisRestriction = session && snapshot.basisRestrictions?.[session.id];
-  const hasRunningSession = sessions.some((item) => item.state === 'running');
   // Bind the incoming click before the comparison arrives. A hidden tab still reloads after a run.
   const newest = sessions[0];
   const adoptionSource = adoption && shownPart === 'changes' && !hasRunningSession && !colleague && !card.archivedAt
@@ -430,7 +451,8 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   // The saved card always goes along. Only what the person adds for this run travels from here.
   const ownText = prompt.trim() || undefined;
   const tooLong = (ownText?.length ?? 0) > START_TEXT_LIMIT;
-  const memoryAvailable = !tooLong && chosenAgent && chosenAgent.kind !== 'custom' && !card.archivedAt && !hasRunningSession;
+  const folderKnown = !requiredFolder && (!resultFirst || Boolean(workspace.view && !workspace.saving));
+  const memoryAvailable = folderKnown && !tooLong && chosenAgent && chosenAgent.kind !== 'custom' && !card.archivedAt && !hasRunningSession;
   const alone = chosenAgent ? worksAlone(chosenAgent) : false, choosesMode = chosenAgent?.kind === 'codex' || chosenAgent?.kind === 'claude';
   const startMode = modeChoice && modeChoice.agentId === chosenAgentId ? modeChoice.mode : chosenAgent?.kind === 'claude' && !alone ? 'interactive' : 'one-shot';
   const request = useMemo(() => ({
@@ -439,12 +461,9 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   // Never reuse an earlier choice after a recipient, task, or launch setting changes.
   const memoryKey = JSON.stringify([request, card.updatedAt, unsavedCard, chosenAgent?.kind, chosenAgent?.model,
     startMode, useWorktree, hasRunningSession, memoryRevision]);
-  const place = runGate?.cardId === card.id ? runGate : null;
   // A stopped run keeps its place until its agent has really ended.
   const runLabel = (run: Session) => heldRunLabel(language, run) ?? (run.state === 'running' ? t.running : run.state === 'failed' ? t.failed : run.state === 'exited' ? t.ended
     : place?.running.some(({ sessionId }) => sessionId === run.id) ? t.requested : t.stopped);
-  // A start that waits for its place keeps what it was asked for, also after the card was closed.
-  const waiting = hasRunningSession ? undefined : askedToWait?.cardId === card.id ? askedToWait : place?.startWaits;
   const asked = starting || Boolean(waiting);
   const changeAgent = () => {
     flushSync(() => run.setOpen(true));
@@ -469,7 +488,9 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
     Boolean(memoryAvailable && useWorktree && workspaceId === null && !unsavedCard), language, asked);
   const memory = memoryAvailable && !unsavedCard && memoryChoice?.key === memoryKey ? memoryChoice.selection : undefined;
   const questionView = useCardQuestions(card, JSON.stringify([card.updatedAt, session?.id, session?.state, snapshot.cardQuestions?.[card.id]]));
-  const startPreview = useStartPreview(!chosenAgent || card.archivedAt || hasRunningSession || target.blocked ? null : {
+  // Reading another start can involve Git in every preceding checkout.
+  const hiddenFollowUp = !folderKnown || (resultFirst && (shownPart !== 'agent' || !nextRunOpen));
+  const startPreview = useStartPreview(!chosenAgent || card.archivedAt || hasRunningSession || target.blocked || hiddenFollowUp ? null : {
     cardId: card.id, agentId: chosenAgentId, prompt: ownText, useWorktree, ...target.request,
     ...(previewChoice.approval ? { previewApproval: previewChoice.approval } : {}),
     ...(choosesMode ? { mode: startMode } : {}),
@@ -529,14 +550,24 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   const acceptRunGate = useCallback((next: CardRunGate | null) => setRunGate(next), []);
   const folderConflict = card.archivedAt || hasRunningSession ? null : startFolderConflict(place, useWorktree);
   const startBlocked = tooLong || startPreview.blocked || !place || !(place.canStart || place.waitsForSlot) || Boolean(folderConflict) || lookup.blocked(chosenAgent);
-  const cannotStart = asked || Boolean(card.archivedAt) || !chosenAgent || !workspace.ready || hasRunningSession || startBlocked || previewChoice.blocked || run.blocked || target.blocked;
+  const cannotStart = asked || Boolean(card.archivedAt) || !chosenAgent || !folderKnown || !workspace.ready || hasRunningSession || startBlocked || previewChoice.blocked || run.blocked || target.blocked;
   // What a person can settle to let the agent start has to be visible. The reasons themselves stand beside the button.
   const needsFolder = workspace.failed || Boolean(workspace.view && !workspace.ready && !workspace.saving);
   const optionsOpen = optionsChoice ?? (!card.archivedAt && !hasRunningSession && (needsFolder || letsGoInOptions(place)));
-  // After a run its result comes first, and the next start waits folded below it.
-  const resultFirst = !hasRunningSession && !waiting && sessions[0]?.state === 'exited';
+  const workflowFollowUp = resultFirst && onBackToWorkflow && workspaceId === null && !snapshot.team && !talking
+    && !card.archivedAt && !card.completedAt && !!sessions[0]?.worktreePath;
   // Nobody has to decide about a start that has to wait for more than a place.
   const missingCode = place && (place.canStart || place.waitsForSlot) ? startPreview.missing : [];
+  const checkedFrom = useRef<{ id: string; button: HTMLButtonElement } | null>(null);
+  const startButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const from = checkedFrom.current;
+    if (!from || startPreview.checking) return;
+    checkedFrom.current = null;
+    if (from.id !== card.id || from.button.isConnected || document.activeElement !== document.body) return;
+    const target = drawerRef.current?.querySelector<HTMLButtonElement>('.missing-code .primary-button, .card-start-preview.inline-error button');
+    (target ?? startButton.current)?.focus();
+  }, [startPreview.checking, card.id]);
   const speakButtons = <><button type="button" className={voice.state === 'recording' ? 'voice-button recording' : 'voice-button'} disabled={Boolean(card.archivedAt) || voice.state === 'opening' || voice.state === 'working'} onClick={voice.toggle} title={voice.state === 'recording' ? t.stopRecording : t.voice}>{voice.state === 'recording' ? <MicOff size={17} /> : <Mic size={17} />}{voice.state === 'working' ? t.transcribing : voice.state === 'recording' ? t.stopRecording : t.speak}</button>
     {voice.state !== 'idle' && <button type="button" className="text-button" aria-label={voiceText(language).cancelRecording} onClick={voice.cancel}>{voiceText(language).cancel}</button>}</>;
 
@@ -666,7 +697,11 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
         </fieldset></form>
   </div>;
   const startArea = <details key="start" className="card-start" open={!hasRunningSession && (!(talking || resultFirst) || Boolean(waiting)) || nextRunOpen}>
-        <summary hidden={!hasRunningSession && !talking && !resultFirst} onClick={(event) => { event.preventDefault(); setNextRunOpen(!nextRunOpen); }}>{s(hasRunningSession ? 'nextRun' : 'freshRun')}</summary>
+        <summary hidden={!hasRunningSession && !talking && !resultFirst} onClick={(event) => {
+          event.preventDefault();
+          if (workflowFollowUp && !nextRunOpen) jumpTo('prompt');
+          else setNextRunOpen(!nextRunOpen);
+        }}>{s(hasRunningSession ? 'nextRun' : workflowFollowUp ? 'followUp' : 'freshRun')}</summary>
         <div className="card-start-content">
         {waiting && <CardStartWait start={waiting} agent={snapshot.agents.find(({ id }) => id === waiting.agentId)} base={cardAgent} text={t} onEnd={() => void endWait()} />}
         <div className="card-start-form" hidden={Boolean(waiting)}>
@@ -702,14 +737,23 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
           ? <p className="field-help">{t.saveForMemory}</p>
           : <CardMemoryPicker key={memoryKey} request={request} onChange={chooseMemory} />)}
         {memoryNotice && !hasRunningSession && <p className="inline-note" role="status">{t[memoryNotice]}</p>}
+        {resultFirst && nextRunOpen && !workspace.view && !workspace.failed &&
+          <p className="field-help" role="status">{cardWorkspaceCopy(language)('checkingFolder')}</p>}
+        {retryFolder && <p className="inline-error" role="alert">{cardWorkspaceCopy(language)('ownRequired')}{' '}
+          <button type="button" className="text-button" onClick={() => { stayInFolder(); jumpTo('prompt'); }}>{cardWorkspaceCopy(language)('retryOwn')}</button>
+        </p>}
         {startPreview.view}
-        {workspace.view && target.target(cardWorkspaceCopy(language)(useWorktree ? 'own' : 'project'))}
+        {folderKnown && workspace.view && target.target(cardWorkspaceCopy(language)(useWorktree ? 'own' : 'project'))}
         {needsFolder && !optionsOpen && <button type="button" className="text-button" onClick={() => setOptionsChoice(true)}>{cardWorkspaceCopy(language)('title')}</button>}
         {beforeStart.block(cannotStart) ?? (missingCode.length > 0 ? <MissingPredecessorCode missing={missingCode} disabled={cannotStart} starting={starting} startLabel={t.starting}
+          checking={startPreview.checking} onCheck={button => {
+            checkedFrom.current = { id: card.id, button };
+            startPreview.refresh();
+          }}
           onOpen={(id) => openRelated(id, onOpenWorktree)}
           onUpdate={() => { flushSync(() => openPart('changes')); showGitArea(basisRef.current); }}
           onStart={() => pressStart(missingCode.map(({ cardId }) => cardId))}>{speakButtons}</MissingPredecessorCode>
-          : <div className="agent-actions"><button className="primary-button" type="button" disabled={cannotStart} onClick={() => pressStart()}><Play size={16} /> {starting ? t.starting : place?.waitsForSlot ? t.startWhenFree : target.start ?? t.start}</button>{speakButtons}</div>)}
+          : <div className="agent-actions"><button ref={startButton} className="primary-button" type="button" disabled={cannotStart} onClick={() => pressStart()}><Play size={16} /> {starting ? t.starting : place?.waitsForSlot ? t.startWhenFree : target.start ?? t.start}</button>{speakButtons}</div>)}
         {beforeStart.hint && !cannotStart && <p className="field-help">{beforeStart.hint}</p>}
         {!asked && !hasRunningSession && !card.archivedAt && <CardStartBlockers snapshot={snapshot} card={card} gate={place} onOpenCard={onOpenCard} />}
         {asked || !folderConflict || !workspace.view ? null : <StartFolderNote language={language} workspace={workspace} heldBy={folderConflict.heldBy} onOwnFolder={workInOwnFolder} />}
@@ -892,8 +936,8 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
           { id: 'agent', label: board('agent'), icon: Bot, live: hasRunningSession ? heldRunLabel(language, overviewSession!) ?? board('agentRunning') : undefined, content: <div className="card-part">
             {talkArea}
             {!card.archivedAt && <RuleSuggestions key={`rules-${card.id}`} projectId={card.projectId} cardId={card.id} stamp={sessions[0] && `${sessions[0].id} ${sessions[0].state}`} />}
-            {/* A run in progress and a result come first. Without them the start does. */}
-            {hasRunningSession || resultFirst ? [runArea, startArea] : [startArea, runArea]}
+            {/* Keep the collapsed follow-up above the transcript when checking a workflow result. */}
+            {hasRunningSession || (resultFirst && !workflowFollowUp) ? [runArea, startArea] : [startArea, runArea]}
           </div> },
           { id: 'test', label: s('test'), icon: FlaskConical, content: <div className="card-part">
         {shownPart === 'test' && typeof window.studio?.designCheck === 'function' && <CardProjectTest key={`test-${card.id}`} projectId={card.projectId} cardId={card.id}

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, Clock3, Unlink2 } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import { boardLabels } from '../board-language';
@@ -28,6 +28,7 @@ export function WorkflowOrder<T extends CardRef>({ language, rows, locked, onOpe
   const t = linkLabels(language), w = workflowLabels(language), b = boardLabels(language);
   const [picked, setPicked] = useState<{ row: OrderRow<T>; request: string }>();
   const [error, setError] = useState('');
+  const listId = useId();
   const [more, expand] = useState(false);
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
@@ -62,9 +63,10 @@ export function WorkflowOrder<T extends CardRef>({ language, rows, locked, onOpe
   }
   if (!rows.length && !picked) return null;
   const visible = picked ? [picked.row] : rows.slice(0, more ? undefined : 5);
+  const linkedCards = new Set(rows.flatMap(row => [row.first.id, row.next.id])).size;
   return <section className="wf-order" aria-label={b('order')}>
-    <h3>{b('order')} <span>{rows.length}</span></h3>
-    <ul>{visible.map(row => <li key={pair(row)}>
+    <h3>{b('order')} {!picked && <span>{w('cards')} {linkedCards} · {t('links')} {rows.length}</span>}</h3>
+    <ul id={listId}>{visible.map(row => <li key={pair(row)}>
       <div className="wf-order-line">{card(row.first)}
         <ArrowRight size={16} aria-label={t('next')} />{card(row.next)}
         {!picked && onRemove && row.removable && <button className="icon-button" type="button"
@@ -76,7 +78,8 @@ export function WorkflowOrder<T extends CardRef>({ language, rows, locked, onOpe
         {row.status.source} · {row.status.detail}</p>}
     </li>)}</ul>
     {!picked && rows.length > 5 && <button className="text-button" type="button"
-      onClick={() => expand(!more)}>{more ? b('less') : b('showAll', rows.length)}</button>}
+      aria-controls={listId} aria-expanded={more}
+      onClick={() => expand(!more)}>{more ? b('less') : t('showLinks').replace('{n}', String(rows.length))}</button>}
     {picked && <div className="wf-plan-tools">
       {stale || error || locked ? <p role="alert">{stale ? t('stale') : locked ? t('busy') : error}</p>
         : <p>{t('unlinkHint')}</p>}

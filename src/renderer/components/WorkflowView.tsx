@@ -6,6 +6,7 @@ import { onlyWaitingForSlot, workflowPauseAction, workflowPauseDescription } fro
 import { QueueSwitchDialog, runningQueueCards } from './QueueSwitch';
 import { queueSwitchText } from './queue-switch-language';
 import { isQueueRoute } from '../../shared/queue-route';
+import { stepCardAdoption } from '../../shared/workflow-evidence';
 import { queueWorkflowIds, waitsForALook, type QueueOutlook } from '../../shared/queue-cards';
 import { queueStoppedAtLimit } from '../../shared/usage-limit';
 import { FixedCardAgents } from './CardAgentChoice';
@@ -30,7 +31,9 @@ import { useWorkflowProfiles } from './use-workflow-profiles';
 import { useWorkflowCards, type TaskCardSelection } from './ConversationPlan';
 import { WorkflowStepRows, stepColumn } from './WorkflowStepRows';
 import { WorkflowRunEvidencePanel } from './WorkflowRunEvidencePanel';
-import { WorkflowStepCards, workflowStepProgress, revealWorkflowStep } from './WorkflowStepCards';
+import { WorkflowStepCards, revealWorkflowStep } from './WorkflowStepCards';
+import { workflowStepProgress } from '../workflow-step-progress';
+import { WorkflowDraftCards } from './WorkflowDraftCards';
 import { WorkflowStepHaltpointControl } from './WorkflowStepHaltpointControl';
 import { QueueResultsPanel } from './QueueResultsPanel';
 import { QueueNextCards, QueueTakenCards, QueueWidthField } from './QueueCards';
@@ -40,7 +43,7 @@ import { parseQueueDeadline, queueDurationHours } from '../../shared/queue-deadl
 import '../queue-preview.css';
 import './workflow-workbench.css';
 
-interface Props { registerLeaveGuard?: (guard: () => boolean) => () => void; snapshot: ProjectSnapshot; mutate: Mutate; openWorkflow?: { id: string; token: number } | null; openPlan?: { id: string; token: number } | null; queueCommand?: { text: string; token: number } | null; onQueueCommandHandled?: () => void; onOpenCard?: (cardId: string) => void; onQuestion?: (id: string) => void; onOpenSession?: (sessionId: string) => void; onOpenWorktree?: (cardId: string, target: 'basis' | 'integration') => void;
+interface Props { registerLeaveGuard?: (guard: () => boolean) => () => void; snapshot: ProjectSnapshot; mutate: Mutate; openWorkflow?: { id: string; token: number; fromCardId?: string } | null; openPlan?: { id: string; token: number } | null; queueCommand?: { text: string; token: number } | null; onQueueCommandHandled?: () => void; onOpenCard?: (cardId: string) => void; onQuestion?: (id: string) => void; onOpenSession?: (sessionId: string) => void; onOpenWorktree?: (cardId: string, target: 'basis' | 'integration') => void;
   onShowProject?: () => void;
   onOpenProfile?: (workflowId: string, agentId?: string) => void;
   onOpenStepSession?: (sessionId: string, workflowId: string) => void;
@@ -90,8 +93,13 @@ function QueueRule({ short, children, all }: { short: string; children: string; 
 export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflow, openPlan, queueCommand, onQueueCommandHandled, onOpenCard, onQuestion, onOpenSession, onOpenWorktree, onOpenStepCard, onOpenStepSession, onShowProject, onOpenProfile, language: preference }: Props) {
   const plannerSection = useRef<HTMLDetailsElement>(null);
   const queueSection = useRef<HTMLDetailsElement>(null);
+  const [rulesProject, setRulesProject] = useState<string>();
+  // The disabled queue has no live summary. Its hidden preview can otherwise
+  // block unrelated work on synchronous Git checks on every board update.
+  const readQueue = snapshot.queue.state !== 'off' || rulesProject === snapshot.project.id;
   useLayoutEffect(() => {
     if (queueSection.current && (snapshot.queue.state !== 'off' || queueCommand)) queueSection.current.open = true;
+    setRulesProject(queueSection.current?.open ? snapshot.project.id : undefined);
   }, [snapshot.project.id, snapshot.queue.state, queueCommand?.token]);
   useLayoutEffect(() => {
     if (openPlan && plannerSection.current) plannerSection.current.open = true;
@@ -99,6 +107,9 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
   const currentLanguage = useUiLanguage();
   const language = preference ?? currentLanguage;
   const t = workflowLabels(language);
+  const draftNames = useMemo(() => new Map(snapshot.cards
+    .filter(card => !card.archivedAt && card.projectId === snapshot.project.id)
+    .map(card => [card.id, card.title])), [snapshot.cards, snapshot.project.id]);
   const columns = useMemo(() => [...snapshot.columns].sort((a, b) => a.position - b.position), [snapshot.columns]);
   const hasTodoColumn = columns.some((column) => column.name.trim().toLocaleLowerCase('de-DE') === 'to do');
   const [showForm, setShowForm] = useState(false);
@@ -167,6 +178,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     } catch (reason) { setQueueUntilError(deadlineError(reason, language)); }
   }
   useEffect(() => {
+    if (!readQueue) { setOutlookAnswer(null); return; }
     let active = true;
     const projectId = snapshot.project.id;
     void window.studio.queueOutlook(projectId).then(
@@ -174,8 +186,9 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       (error: unknown) => { if (active) setOutlookAnswer({ projectId, outlook: null, error: error instanceof Error ? error.message : t('previewMissing') }); },
     );
     return () => { active = false; };
-  }, [snapshot]);
+  }, [snapshot, readQueue]);
   useEffect(() => {
+    if (!readQueue) { setQueueReport(null); return; }
     let active = true;
     const projectId = snapshot.project.id;
     void window.studio.queueResults(projectId).then(
@@ -183,14 +196,26 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       (error: unknown) => { if (active) setQueueReport({ projectId, results: null, error: error instanceof Error ? error.message : t('resultsMissing') }); },
     );
     return () => { active = false; };
-  }, [snapshot, queueReportRetry]);
+  }, [snapshot, queueReportRetry, readQueue]);
 
   useEffect(() => {
     if (!openWorkflow) return;
     const card = document.getElementById(`workflow-${openWorkflow.id}`);
-    card?.focus({ preventScroll: true });
-    if (card) revealWorkflowStep(card);
-  }, [openWorkflow?.id, openWorkflow?.token, snapshot.project.id]);
+    if (!card) return;
+    if (openWorkflow.fromCardId) {
+      const row = Array.from(card.querySelectorAll<HTMLButtonElement>('.wf-draft-cards button[data-card-id]'))
+        .find(button => button.dataset.cardId === openWorkflow.fromCardId);
+      if (row) {
+        const more = row.closest('details');
+        if (more) more.open = true;
+        row.focus({ preventScroll: true });
+        row.scrollIntoView?.({ block: 'center' });
+        return;
+      }
+    }
+    card.focus({ preventScroll: true });
+    revealWorkflowStep(card);
+  }, [openWorkflow?.id, openWorkflow?.token, openWorkflow?.fromCardId, snapshot.project.id]);
 
   function toggle(id: string, values: string[], update: (next: string[]) => void) {
     update(values.includes(id) ? values.filter((value) => value !== id) : [...values, id]);
@@ -311,12 +336,13 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
   const localSteps = snapshot.team || snapshot.queue.state !== 'off' ? [] : sorted.filter(flow =>
     flow.projectId === snapshot.project.id && !flow.plan && !flow.adoptedAt && !flow.queueHold && !flow.queueSkip && !flow.queueReturned &&
     (flow.stepCards?.length ?? flow.cardIds.length) > 1);
+  const canReviewStep = !!(onOpenStepCard || onOpenWorktree);
   const current = localSteps.find(flow => flow.id === openWorkflow?.id)
     ?? localSteps.find(flow => flow.state === 'paused' || flow.state === 'running')
-    ?? localSteps.find(flow => flow.state === 'done' && flow.stepCards?.some(row => !row.adoptedAt &&
-      row.state === 'complete' && row.sessionId && snapshot.finishedRuns?.[row.cardId]?.sessionId === row.sessionId))
+    ?? localSteps.find(flow => flow.state === 'done' && flow.stepCards?.some(row => snapshot.finishedRuns?.[row.cardId]) &&
+      workflowStepProgress(snapshot, flow, canReviewStep)?.needsReview)
     ?? localSteps.find(flow => flow.state === 'draft')
-    ?? localSteps.find(flow => flow.state === 'done' && flow.stepCards?.every(row => row.adoptedAt));
+    ?? localSteps.find(flow => flow.state === 'done' && flow.stepCards?.every(stepCardAdoption));
   const remaining = current ? sorted.filter(flow => flow.id !== current.id) : sorted;
 
   function renderWorkflow(workflow: Workflow) {
@@ -325,7 +351,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       if (snapshot.cards.some(card => card.id === id && !card.archivedAt)) onOpenStepCard(id, workflow.id);
       else onOpenCard?.(id);
     } : onOpenCard;
-    const progress = workflowStepProgress(snapshot, workflow, !!(onOpenStepCard || onOpenWorktree));
+    const progress = workflowStepProgress(snapshot, workflow, canReviewStep);
     const help = !git.blocked(workflow) && !progress?.next && !hasManualIssue(snapshot, workflow)
       && !waitingForTasks(workflow, snapshot.workflows).length ? advice(workflow) : undefined;
     const showProfile = help?.check && onOpenProfile;
@@ -339,6 +365,10 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     <FlowWorkspaces language={language} snapshot={snapshot} workflow={workflow} />
     {workflow.plan && (workflow.state === 'draft' || workflow.state === 'paused') &&
       <WorkflowManualReview snapshot={snapshot} flow={workflow} language={language} mutate={mutate} />}
+    {workflow.state === 'draft' && !workflow.plan && !workflow.queueSkip && !snapshot.team &&
+      workflow.projectId === snapshot.project.id && workflow.cardIds.length > 1 &&
+      <WorkflowDraftCards ids={workflow.cardIds} names={draftNames} waits={snapshot.cardWaits}
+        language={language} onOpenCard={stepCard} current={current?.id === workflow.id} />}
     {git.panel(workflow)}
     {progress && <WorkflowStepCards progress={progress} language={language} onOpenSession={stepSession}
       onOpenCard={stepCard}
@@ -376,7 +406,8 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     {queueStartRequest?.projectId === snapshot.project.id ? <QueueStartPreview {...queueStartRequest} language={language} mutate={mutate} onClose={closeQueueStart} /> : null}
     {deleteWorkflow ? <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDeleteWorkflowId(null); }}><div className="dialog" role="dialog" aria-modal="true" aria-label={t('deleteTitle')}><div className="dialog-heading"><h2>{t('deleteQuestion')}</h2><button className="icon-button" type="button" onClick={() => setDeleteWorkflowId(null)} aria-label={t('close')}><X size={18} aria-hidden /></button></div><p><strong>{deleteWorkflow.name}</strong></p><p>{t('deleteHint')}</p><div className="dialog-actions"><button className="secondary-button" type="button" onClick={() => setDeleteWorkflowId(null)}>{t('cancel')}</button><button className="danger-button" type="button" onClick={() => void deleteDraftWorkflow()}>{t('deleteForever')}</button></div></div></div> : null}
 
-    <details ref={queueSection} id="workflow-queue" key={'queue-' + snapshot.project.id} className="wf-queue-disclosure" aria-label={t('queue')}>
+    <details ref={queueSection} id="workflow-queue" key={'queue-' + snapshot.project.id} className="wf-queue-disclosure" aria-label={t('queue')}
+      onToggle={event => setRulesProject(event.currentTarget.open ? snapshot.project.id : undefined)}>
       <summary>{q('Tests und weitere Regeln')}</summary>
       <section className="workflow-card">
         <p>{t('queueHint')}</p>
@@ -416,7 +447,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
 
     {showForm && <WorkflowDraftDialog key={'draft-' + snapshot.project.id} snapshot={snapshot} editing={!!editingWorkflowId}
       language={language} name={name} onName={setName} cardIds={cardIds} onCards={setCardIds}
-      fromPlan={!!fromPlan && fromPlan.cardIds.length === cardIds.length && fromPlan.cardIds.every(id => cardIds.includes(id))}
+      planCardIds={fromPlan?.cardIds}
       steps={stepIds.length} needsProof={unprovenStep} reviewProblem={reviewProblem} programs={programs} unavailable={unavailable?.name}
       onPrepareParallel={(id, agentId) => {
         setStepIds([id]);

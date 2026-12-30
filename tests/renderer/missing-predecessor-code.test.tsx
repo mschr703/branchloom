@@ -66,6 +66,73 @@ describe('code of an earlier card that this start would not find', () => {
     expect(startSession).not.toHaveBeenCalled();
   });
 
+  it('rechecks an uncertain result in place, keeping the task and waiting for an explicit start', async () => {
+    found = [missing({ reason: 'unknown' })];
+    await show();
+    expect(button('Erst übernehmen')).toBeUndefined();
+    expect(button('Karte öffnen')).toBeDefined();
+    const previous = preview.mock.calls.at(-1)![0], calls = preview.mock.calls.length;
+    const retry = button('Erneut prüfen')!;
+    retry.focus();
+    await act(async () => retry.click());
+    expect(button('Prüfung läuft …')?.getAttribute('aria-disabled')).toBe('true');
+    expect(button('Trotzdem starten')?.disabled).toBe(true);
+    await act(async () => { button('Prüfung läuft …')!.click(); button('Trotzdem starten')!.click(); });
+    found = [];
+    await settle();
+    expect(preview).toHaveBeenCalledTimes(calls + 1);
+    expect(preview.mock.calls.at(-1)![0]).toEqual(previous);
+    expect(question()).toBeNull();
+    expect(document.activeElement).toBe(button('Agent starten'));
+    expect(openWorktree).not.toHaveBeenCalled();
+    expect(startSession).not.toHaveBeenCalled();
+    await click('Agent starten');
+    expect(startSession).toHaveBeenCalledTimes(1);
+    expect(startSession.mock.calls[0]?.[0].withoutCode).toBeUndefined();
+  });
+
+  it('keeps an unknown result visible and allows another check, never taking a new decision on behalf of the user', async () => {
+    found = [missing({ reason: 'unknown' })];
+    await show();
+    await click('Erneut prüfen');
+    expect(question()?.textContent).toContain('Vielleicht fehlt Code');
+    expect(button('Erneut prüfen')).toBeDefined();
+    await click('Karte öffnen');
+    expect(openWorktree).toHaveBeenCalledExactlyOnceWith('beds');
+    expect(startSession).not.toHaveBeenCalled();
+  });
+
+  it('keeps a known missing change ahead of an unchecked one, and does not steal focus while reading', async () => {
+    found = [missing({ reason: 'unknown' }), missing({ cardId: 'other', title: 'Bewässerung' })];
+    await show();
+    await click('Erst übernehmen');
+    expect(openWorktree).toHaveBeenCalledExactlyOnceWith('other');
+    const retry = button('Erneut prüfen')!;
+    retry.focus();
+    await act(async () => retry.click());
+    const elsewhere = host.appendChild(document.createElement('button'));
+    elsewhere.focus();
+    found = [];
+    await settle();
+    expect(document.activeElement).toBe(elsewhere);
+    expect(startSession).not.toHaveBeenCalled();
+  });
+
+  it('offers another read after the check itself fails without enabling a blind start', async () => {
+    found = [missing({ reason: 'unknown' })];
+    await show();
+    expect(button('Erneut prüfen')).toBeDefined();
+    preview.mockRejectedValueOnce(new Error('Verbindung unterbrochen'));
+    await click('Erneut prüfen');
+    expect(host.querySelector('.card-start-preview[role=alert]')).toBeTruthy();
+    expect(button('Agent starten')?.disabled).toBe(true);
+    expect(button('Trotzdem starten')).toBeUndefined();
+    found = [];
+    await click('Erneut prüfen');
+    expect(button('Agent starten')?.disabled).toBe(false);
+    expect(startSession).not.toHaveBeenCalled();
+  });
+
   it('starts without it only on that click, and says for which cards', async () => {
     found = [missing(), missing({ cardId: 'water', title: 'Bewässerung', reason: 'uncommitted' })];
     await show();

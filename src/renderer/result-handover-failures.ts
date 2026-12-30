@@ -2,6 +2,12 @@ import type { Failures } from './core-failures';
 
 /** What handing a member's result to the owner reports in English only: German, French, Chinese, Russian. */
 export const resultHandover = {
+  'Wait for the current member package preparation to finish.': ['Die Dateien werden noch für den Versand vorbereitet. Warte, bis die Vorbereitung abgeschlossen ist.',
+    'Les fichiers sont en cours de préparation. Attendez la fin de cette étape.', '正在准备要发送的文件，请等待准备完成。', 'Файлы ещё готовятся к отправке. Дождитесь окончания подготовки.'],
+  'Wait for the current member result upload to finish.': ['Das Ergebnis wird noch gesendet. Warte, bis der Versand abgeschlossen ist.',
+    'L’envoi du résultat est en cours. Attendez la fin de l’envoi.', '正在发送结果，请等待发送完成。', 'Результат ещё отправляется. Дождитесь окончания отправки.'],
+  'Wait for the current receipt check or cancellation to finish.': ['Branchloom prüft noch den Eingang oder bricht den Versand ab. Warte, bis der Vorgang abgeschlossen ist.',
+    'Branchloom vérifie la réception ou annule l’envoi. Attendez la fin de cette opération.', 'Branchloom 正在核对收件确认或取消发送，请等待操作完成。', 'Branchloom проверяет получение или отменяет отправку. Дождитесь завершения операции.'],
   'Nobody can pick up results in this cloud project yet. Your result stays on this device.': ['In diesem Cloud-Projekt kann noch niemand Ergebnisse abholen. Dein Ergebnis bleibt auf diesem Gerät.',
     'Dans ce projet cloud, personne ne peut encore récupérer de résultats. Votre résultat reste sur cet appareil.', '此云项目中目前还没有人能领取结果。你的结果会保留在此设备上。',
     'В этом облачном проекте пока никто не может забрать результаты. Ваш результат остаётся на этом устройстве.'],

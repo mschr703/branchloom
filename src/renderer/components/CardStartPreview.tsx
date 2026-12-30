@@ -22,12 +22,12 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
   /** Exactly what the preview was asked for, to start with. */
   request: Request | null; blocked: boolean; memberCodeBlocked?: true; memberApartTask?: string; reset: () => void; view: ReactNode;
   /** Code of earlier cards this start would not find, as long as nobody decided about it. */
-  missing: readonly MissingPredecessorCode[]; refresh: () => void;
+  missing: readonly MissingPredecessorCode[]; checking: boolean; refresh: () => void;
 } {
   const t = useStartPreviewText();
   const [choice, setChoice] = useState<{ cardId: string; leaveOut: OptionalStartPart[] } | null>(null);
   const [again, readAgain] = useReducer((count: number) => count + 1, 0);
-  const [answer, setAnswer] = useState<{ asked: string; preview: StartPackagePreview | null } | { asked: string; error: unknown } | null>(null);
+  const [answer, setAnswer] = useState<{ asked: string; again: number } & ({ preview: StartPackagePreview | null } | { error: unknown }) | null>(null);
   const leaveOut = choice && choice.cardId === request?.cardId ? choice.leaveOut : nothing;
   const all = [...(request?.leaveOut ?? []), ...leaveOut];
   const start = request && all.length ? { ...request, leaveOut: all } : request;
@@ -37,7 +37,8 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
   const written = (request as Partial<CardStartRequest> | null)?.prompt, last = useRef({ written, took: 0 });
 
   useEffect(() => {
-    if (!asked || !read) return;
+    // A folded form can be reopened after changes in other checkouts.
+    if (!asked || !read) { setAnswer(null); return; }
     const writing = written !== last.current.written, soonest = performance.now() + PAUSE;
     last.current.written = written;
     let active = true;
@@ -45,7 +46,7 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
       stop();
       const began = performance.now();
       read(JSON.parse(asked) as Request)
-        .then((preview) => { if (active) setAnswer({ asked, preview }); }, (error: unknown) => { if (active) setAnswer({ asked, error }); })
+        .then((preview) => { if (active) setAnswer({ asked, again, preview }); }, (error: unknown) => { if (active) setAnswer({ asked, again, error }); })
         .finally(() => { last.current.took = performance.now() - began; });
     };
     // Reading the code of earlier cards holds up the whole app. The longer it takes, the longer it waits for the end of a sentence.
@@ -68,10 +69,16 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
     window.addEventListener('focus', readAgain);
     return () => window.removeEventListener('focus', readAgain);
   }, [waiting]);
-  const shared = { request: start, blocked: false, reset: () => setChoice(null), missing, refresh: readAgain };
+  const checking = !!known && known.again !== again;
+  const shared = { request: start, blocked: false, reset: () => setChoice(null), missing, checking, refresh: readAgain };
   if (!asked) return { ...shared, view: null };
   if (!known) return { ...shared, blocked: true, view: <p className="card-start-preview field-help" role="status">{t('Vorschau wird gelesen…')}</p> };
-  if ('error' in known) return { ...shared, blocked: true, view: <p className="card-start-preview inline-error" role="alert">{source ? source.message(known.error) : t.message(known.error)}</p> };
+  if ('error' in known) return { ...shared, blocked: true, view: <div className="card-start-preview inline-error" role="alert">
+    {source ? source.message(known.error) : t.message(known.error)}
+    {!source && <button className="secondary-button" type="button" disabled={disabled}
+      aria-disabled={checking} onClick={() => { if (!checking) readAgain(); }}>
+      {t(checking ? 'Prüfung läuft …' : 'Erneut prüfen')}</button>}
+  </div> };
   if (!known.preview) return { ...shared, blocked: known.asked !== asked, view: null };
 
   const { preview } = known;
@@ -90,7 +97,7 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
   const toggle = (id: OptionalStartPart, take: boolean) =>
     setChoice({ cardId: cardId!, leaveOut: take ? leaveOut.filter((item) => item !== id) : [...leaveOut, id] });
   return { ...shared, request: approved, memberApartTask: preview.memberApartTask, ...(preview.memberCodeBlocked && { memberCodeBlocked: true as const }),
-    blocked: known.asked !== asked || incomplete || preview.surplus > 0 || !!preview.memberCodeBlocked, view: <div className="card-start-preview">
+    blocked: known.asked !== asked || (waiting && checking) || incomplete || preview.surplus > 0 || !!preview.memberCodeBlocked, view: <div className="card-start-preview">
     <details onToggle={(event) => { if (event.currentTarget.open) readAgain(); }}>
       <summary><ChevronRight size={14} aria-hidden="true" /><span role="status">
         {t('Der Agent bekommt: {0} · {1} Zeichen', startPreviewText.short(t.language, preview.parts), amount(preview.characters))}</span></summary>

@@ -24,6 +24,5 @@ const labels = {
   deferred: line('Zurückgestellt', 'Deferred', 'Tâches reportées', '已推迟', 'Отложено'),
   undo: line('Rückgängig', 'Undo', 'Annuler', '撤销', 'Отменить'),
   before: line('Voraussetzung', 'Prerequisite', 'Prérequis', '前置任务', 'Предшествующая задача'),
-  after: line('Abhängig', 'Dependent task', 'Tâche dépendante', '后续任务', 'Зависимая задача'),
 };
 export const taskGraphText = (language: LanguagePreference) => (key: keyof typeof labels) => labels[key][language];

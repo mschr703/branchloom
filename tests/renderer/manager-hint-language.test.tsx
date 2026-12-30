@@ -89,6 +89,21 @@ it.each(scenes)('names "%s" with its reason and next step in every language', (t
   }
 });
 
+it('points to the completed prerequisite only when the server flags an overlap', () => {
+  const done = card('a', members[0]!, { completedAt: stamp });
+  const data = (overlap: boolean) => board([done, card('b', members[1]!, { runGate: {
+    cardId: 'b', canStart: false, dependencies: [{ source: 'manual', prerequisiteCardId: 'a', status: 'blocked',
+      detail: TEAM_RUN_WAITING.supplement, runId: null, ...(overlap && { overlap: true as const }) }] } })]);
+  expect(managerSignals(data(false), null)).toEqual([]);
+  const cause = 'Eine spätere Übernahme betrifft dieselben Dateien.';
+  for (const language of ['de', ...languages] as const) {
+    const [signal] = managerSignals(data(true), null, language);
+    expect(signal).toMatchObject({ kind: 'blocked', target: 'a', cause, reason: hintText.message(language, cause),
+      next: hintText.speak(language)('Prüfe zuerst die Vorgängerkarte.') });
+    if (language !== 'de') expect(signal!.reason).not.toBe(cause);
+  }
+});
+
 it('knows every reason and every draft the host gives for related cards, in the words of the agreement editor', () => {
   const given = ['team-manager-relations.ts', 'team-manager-proposal.ts'].flatMap(file => {
     const source = readFileSync('src/main/' + file, 'utf8').replaceAll('\r\n', '\n');

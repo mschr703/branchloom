@@ -75,7 +75,7 @@ function Ideas() {
   const chat = useBrainstorm({ projectId: 'project' }, setBusy, async () => '');
   return <BrainstormConversation chat={chat} busy={busy}>
     <IdeaComposer agents={[{ id: 'planner', kind: 'codex', name: 'Nora', command: 'codex', args: [], model: null, enabled: true }]}
-      value={message} onChange={setMessage} limit={500} placeholder="" label="Ideas" send="Send" busy={busy} onSend={chat.ask} />
+      value={message} onChange={setMessage} limit={500} placeholder="" label="Ideas" send="Send" busy={busy} question={chat.question} onSend={chat.ask} />
   </BrainstormConversation>;
 }
 const browser = { tabs: [], activeTabId: null, url: '', title: '', loading: false, canGoBack: false, canGoForward: false, error: null, diagnostics: [], space: { key: '', showsEarlier: false, earlier: null } };

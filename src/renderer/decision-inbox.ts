@@ -1,5 +1,6 @@
 import { agentCaption, type AgentCaption } from './agent-caption';
 import { decisionCopy } from './components/decision-language';
+import { changedSinceCardWait } from './workflow-step-progress';
 import { managerWatchText } from './components/manager-watch-language';
 import { limitReason } from './components/UsageLimit';
 import { phaseRulesCopy } from './components/phase-rules-language';
@@ -91,6 +92,7 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
       const withoutAgent = step ? step.agentId ? t.agentMissing : w('noAgent') : null;
       const pause = refused(workflow) ? { title: t.reviewStep, next: queueCardsText.text(language, 'Erledigt, sobald du die Karte verschiebst, archivierst oder ihr Ergebnis übernimmst.') }
         : pauseLabels[workflow.pauseReason ?? 'user'];
+      const checkAgain = changedSinceCardWait(workflow);
       const card = cards.get(workflow.cardIds[0]!);
       // The queue has one card for each route, so its title says more than the name of the route.
       if (card && triesAgain(workflow) && (workflow.queueHold || queueWorkflowIds(snapshot.queue).includes(workflow.id))) return {
@@ -102,10 +104,12 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
       return {
         id: `workflow:${workflow.id}`, kind: 'workflow', category: refused(workflow) ? 'review' : workflow.pauseReason === 'approval' || workflow.pauseReason === 'manual' || workflow.pauseReason === 'review' ? workflow.pauseReason : 'paused',
         title: `${pause.title}: ${workflow.name}`, label: pause.title, subject: workflow.name,
-        reason: refused(workflow) ? shownFailure(language, workflow.queueHold!.reason) : [workflow.startError && shownFailure(language, workflow.startError.message), workflow.pauseReason === 'review' ? t.restartWarning : null].filter(Boolean).join(' '),
+        reason: refused(workflow) ? shownFailure(language, workflow.queueHold!.reason) : checkAgain ? '' :
+          [workflow.startError && shownFailure(language, workflow.startError.message),
+            workflow.pauseReason === 'review' ? t.restartWarning : null].filter(Boolean).join(' '),
         agentCaption: caption,
         context: caption?.text ?? ([stepLabel, withoutAgent, cardsLabel].filter(Boolean).join(' · ') || null),
-        nextAction: pause.next, updatedAt: workflow.updatedAt,
+        nextAction: checkAgain ? w('stepCheckAgain') : pause.next, updatedAt: workflow.updatedAt,
         workflowId: workflow.id,
         sessionId: null, cardId: null,
       };

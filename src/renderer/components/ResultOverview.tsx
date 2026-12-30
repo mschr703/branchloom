@@ -29,7 +29,9 @@ export interface ResultReviewProps extends Pick<ResultCardSource, 'version' | 'q
   start?: ResultStart;
 }
 /** Where the page opens when the report about a pause leads here. */
-export interface ResultStart { since: number; cardId?: string }
+/** An adopted workflow opens its project. A notification opens the recorded day or card. */
+export type ResultStart = { since: number; cardId?: string; tab?: never }
+  | { tab: 'project'; since?: never; cardId?: never };
 type Props = React.ComponentProps<typeof ResultActivity> & ResultReviewProps & Pick<ResultCardSource, 'teamHistory'> & {
   onBatch?: () => void;
 };

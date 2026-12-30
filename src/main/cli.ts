@@ -1022,6 +1022,10 @@ export class SessionRunner {
           // A stopped process has no second state transition. Wake the view
           // when its checkout is released, even when there was no Git result.
           if (current.state === 'stopped') this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Stopped process exited' });
+          // The overview can already be showing the agent's reply. A failed
+          // file comparison only becomes final after checkout capture settles.
+          if (!captured && finished?.state === 'exited' && row.worktreePath)
+            this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'File comparison unavailable' });
           const moved = settleDirectAutoReview(this.store, row.id);
           if (moved) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Card moved to configured Review column' });
         }
@@ -1099,6 +1103,16 @@ export class SessionRunner {
   lastSign(sessionId: string): RunSign | null {
     const stream = this.streams.get(sessionId);
     return stream ? { at: stream.at, command: stream.decoder.openCommand() } : null;
+  }
+
+  /** Only a completed agent message in this live stream. Never read a terminal buffer for the overview. */
+  currentCodexMessage(sessionId: string): string | null {
+    if (this.disposed || !this.processes.has(sessionId) || this.stopAwaitingExit.has(sessionId)) return null;
+    const decoder = this.streams.get(sessionId)?.decoder;
+    if (!(decoder instanceof CodexJsonlOutput) || runSourceLost(this.store.db, sessionId, false)) return null;
+    // The last update may already contain the proof table and handoff, before
+    // process exit has replaced it with the saved, human-readable report.
+    return readHandoff(decoder.finalMessage())?.rest || null;
   }
 
   /** Text that a person typed into the terminal and has not sent yet. */

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TeamMemberRunSummary } from '../../src/main/team-workspace';
 import { folderWork } from '../../src/main/finished-work';
-import { previewTeamMemberResult } from '../../src/main/team-member-result-preview';
+import { previewOwnTeamMemberResult, previewTeamMemberResult } from '../../src/main/team-member-result-preview';
 import { saveOpenMemberResult } from '../../src/main/team-member-result-saving';
 import { TeamMemberResultSharing, type TeamMemberResultSharingDependencies } from '../../src/main/team-member-result-sharing';
 import type { PendingTeamMemberBundle } from '../../src/main/team-member-bundle-outbox';
@@ -16,7 +16,7 @@ const roots: string[] = [];
 afterEach(() => { vi.unstubAllEnvs(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 /** A member run whose agent wrote files and made no commit, as Claude Code does when nobody can answer it. */
-function fixture({ cardTitle = 'Show the opening hours', named = true } = {}) {
+function fixture({ cardTitle = 'Show the opening hours', named = true, correction = false } = {}) {
   const appDataDirectory = mkdtempSync(join(tmpdir(), 'branchloom-member-save-test-'));
   roots.push(appDataDirectory);
   const checkout = join(appDataDirectory, 'checkout');
@@ -38,7 +38,7 @@ function fixture({ cardTitle = 'Show the opening hours', named = true } = {}) {
   git(checkout, 'worktree', 'add', '-q', '-b', branch, path, baseCommit);
   const at = new Date().toISOString();
   const run: TeamMemberRunSummary = { id: runId, workspaceId: randomUUID(), projectId, cardId: randomUUID(), actorId: randomUUID(), deviceId: randomUUID(), mutationId: randomUUID(),
-    cardRevision: 0, baseCommit, cardTitle, state: 'succeeded', createdAt: at, updatedAt: at, expiresAt: at, exitCode: 0, changedPaths: [] };
+    cardRevision: 0, baseCommit, cardTitle, state: 'succeeded', createdAt: at, updatedAt: at, expiresAt: at, exitCode: 0, changedPaths: correction ? ['hours.txt', 'new.txt'] : [] };
   writeFileSync(join(path, 'hours.txt'), 'open\n');
   writeFileSync(join(path, 'new.txt'), 'new\n');
   const look = () => previewTeamMemberResult({ run, worktreeBase });
@@ -49,17 +49,23 @@ function fixture({ cardTitle = 'Show the opening hours', named = true } = {}) {
   const sharing = new TeamMemberResultSharing({
     connections: { get: async () => ({ workspaceId: run.workspaceId, memberId: run.actorId }) }, device: { deviceId: () => run.deviceId },
     outbox: { list: async () => saved ? [saved] : [], get: async () => saved, enqueue: async (item: PendingTeamMemberBundle) => { saved = item; }, acknowledge: async () => { saved = null; } },
-    remote: { workspace: async () => ({ member: { id: run.actorId, workspaceId: run.workspaceId, displayName: 'Synthetic member', role: 'developer', revokedAt: null },
+    remote: { workspace: async () => ({ ...(correction && { memberCorrections: true, resultPickup: true }), member: { id: run.actorId, workspaceId: run.workspaceId, displayName: 'Synthetic member', role: 'developer', revokedAt: null },
       projects: [{ id: projectId, name: 'Synthetic project', canEditDraft: true, canManageTask: false, canStartAgent: true, canShareResult: true }] }), memberRunForCard: async () => run },
     worktreeBase, appDataDirectory,
   } as unknown as TeamMemberResultSharingDependencies);
   const prepare = (preview = look()) => sharing.prepare({ ...target, confirmedHeadCommit: preview.headCommit, confirmedOpen: preview.open?.seen });
-  return { checkout, path, branch, run, look, save, sharing, target, prepare, pending: () => saved, git: (...args: string[]) => git(path, ...args) };
+  return { checkout, path, branch, run, worktreeBase, look, save, sharing, target, prepare, pending: () => saved, git: (...args: string[]) => git(path, ...args) };
 }
 
 it('packs a result that has no commit at all, exactly as the member saw it', async () => {
   const f = fixture(), seen = f.look();
+  const strayIndex = join(f.checkout, '..', 'stray-index');
+  vi.stubEnv('GIT_INDEX_FILE', strayIndex);
+  vi.stubEnv('GIT_DIR', join(f.checkout, '.git'));
+  vi.stubEnv('GIT_WORK_TREE', f.checkout);
   const manifest = await f.prepare(seen);
+  vi.unstubAllEnvs();
+  expect(existsSync(strayIndex)).toBe(false);
   expect(manifest).toMatchObject({ baseCommit: f.run.baseCommit, headCommit: f.git('rev-parse', 'HEAD'), changedPaths: ['hours.txt', 'new.txt'] });
   expect(f.git('rev-parse', 'HEAD^{tree}')).toBe(seen.open!.seen);
   expect(f.git('log', '--format=%s|%an|%ae|%cn', `${f.run.baseCommit}..HEAD`)).toBe('Show the opening hours|Synthetic Member|member@example.invalid|Synthetic Member');
@@ -130,6 +136,32 @@ it('finds credentials before there is a commit, so the result can still be share
   expect(titled.git('rev-parse', 'HEAD')).toBe(titled.run.baseCommit);
 });
 
+it.each([false, true])('rescans a revised correction after removing a blocked file (already committed=%s)', async committed => {
+  const f = fixture({ correction: true });
+  const blocked = join(f.path, 'new.txt');
+  writeFileSync(blocked, 'token = ghp_' + 'a1'.repeat(15));
+  if (committed) {
+    f.git('add', 'new.txt');
+    f.git('commit', '-qm', 'Intermediate');
+  } else {
+    await expect(f.prepare()).rejects.toThrow('credentials');
+    expect(f.git('rev-parse', 'HEAD')).toBe(f.run.baseCommit);
+  }
+  rmSync(blocked);
+  writeFileSync(join(f.path, 'route.ts'), 'export const route = true;');
+  const preview = await previewOwnTeamMemberResult({ ...f.target, worktreeBase: f.worktreeBase,
+    memberId: f.run.actorId, deviceId: f.run.deviceId, readRun: async () => f.run });
+  expect(preview.fileReview).toMatchObject({ state: 'changed', added: ['route.ts'], removed: ['new.txt'] });
+  if (preview.fileReview?.state !== 'changed') throw Error('Expected revised files.');
+  const attempt = f.sharing.prepare({ ...f.target, confirmedHeadCommit: preview.headCommit,
+    confirmedOpen: preview.open?.seen, confirmedFileSet: preview.fileReview.token });
+  if (committed) {
+    await expect(attempt).rejects.toThrow('credentials');
+    expect(f.pending()).toBeNull();
+    expect(f.git('rev-parse', 'HEAD')).toBe(preview.headCommit);
+  } else await expect(attempt).resolves.toMatchObject({ changedPaths: ['hours.txt', 'route.ts'] });
+});
+
 it('goes on after a crash between the commit and the notes of Git', async () => {
   const f = fixture(), index = readFileSync(f.git('rev-parse', '--path-format=absolute', '--git-path', 'index'));
   const head = f.save();
@@ -156,6 +188,9 @@ it('leaves a package alone that already waits, until the member gives it up', as
 it('runs no hook and needs no name in Git', async () => {
   vi.stubEnv('GIT_CONFIG_GLOBAL', join(tmpdir(), 'branchloom-no-such-config')); vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1'); vi.stubEnv('EMAIL', '');
   const f = fixture({ named: false, cardTitle: ' \n ' }), hooks = join(f.checkout, '.git', 'hooks'), ran = join(f.checkout, 'hook-ran');
+  // The saving process ignores GIT_CONFIG_* inherited from another session.
+  vi.stubEnv('HOME', f.checkout);
+  vi.stubEnv('XDG_CONFIG_HOME', f.checkout);
   f.git('config', 'user.useConfigOnly', 'true');
   const { headCommit, open } = f.look();
   mkdirSync(hooks, { recursive: true });

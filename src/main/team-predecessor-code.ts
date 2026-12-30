@@ -72,9 +72,10 @@ export function memberTaskStamp(input: ConfirmedTask): string {
   const { agent, launcher, repository, task } = input;
   const base = repository ? [repository.id, repository.revision, repository.commit, repository.fullName, repository.defaultBranch,
     repository.visibility, repository.rules, repository.privatePaths] : input.base;
-  const earlier = task?.predecessors?.map(({ cardId, title, done, at, changed, corrected, notes, git, code }) =>
+  const earlier = task?.predecessors?.map(({ cardId, title, done, at, changed, corrected, notes, git, code, correction }) =>
     [cardId, title, done, at, changed, corrected, notes, git && [git.head, git.committed, git.dirty, git.files, git.fileCount],
-      !repository && code && [code.commit, code.reason], input.seen?.get(cardId)]);
+      !repository && code && [code.commit, code.reason], input.seen?.get(cardId),
+      ...(!repository && correction ? [correction] : [])]);
   const hash = createHash('sha256').update(JSON.stringify([
     input.workspaceId, input.projectId, input.cardId, input.expectedRevision, input.memberId,
     input.title, input.description, task && fixedTask(task),

@@ -39,6 +39,8 @@ export const cardWaitsText = phraseBook({
   'Auf diese Karte {0|wartet|warten}:': ['{0|Card|Cards} waiting for this one:', '{0|Carte|Cartes} en attente de celle-ci :', '等待此卡片的卡片（{0} 张）：', '{0|Эту карточку ждёт|Эту карточку ждут|Эту карточку ждут}:'],
   'Wartet auf „{0}“': ['Waits for “{0}”', 'Attend « {0} »', '等待“{0}”', 'Ждёт «{0}»'],
   'Freigabe offen: „{0}“ ist erledigt': ['Release pending: “{0}” is finished', 'À valider : « {0} » est terminée', '等待放行：“{0}”已完成', 'Нужно разрешение: «{0}» готова'],
+  'Änderungen von „{0}“ prüfen': ['Review changes from “{0}”', 'Vérifier les modifications de « {0} »', '检查“{0}”的更改', 'Проверить изменения из «{0}»'],
+  'Änderungen im Workflow prüfen': ['Review changes in the workflow', 'Vérifier les modifications dans le flux', '在工作流中检查更改', 'Проверить изменения в рабочем процессе'],
   'Frei, Vorgänger erledigt': ['Free, everything before it is finished', 'Libre, tout ce qui précède est terminé', '可以开始，前置卡片已完成', 'Свободна, всё нужное готово'],
   '„{0}“': ['“{0}”', '« {0} »', '“{0}”', '«{0}»'],
   '{0} ist erledigt. Darauf {1|wartet|warten} {2}.': ['{0} is finished. {2} {1|is|are} waiting for it.', '{0} est terminée. {2} {1|attend|attendent} cette carte.', '{0}已完成。{2}正在等待它（共 {1} 张）。', 'Карточка {0} готова. Её {1|ждёт|ждут|ждут}: {2}.'],

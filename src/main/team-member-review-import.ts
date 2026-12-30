@@ -5,7 +5,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { removeFolder } from './remove-folder';
 import type { TeamMemberTransferStore, MemberTransferManifest } from './team-member-transfer-store';
-import { containsKnownCredential, scanTeamMemberCommittedContent } from './team-member-content-scan';
+import { containsKnownCredential, memberGitEnvironment, scanTeamMemberCommittedContent } from './team-member-content-scan';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HASH = /^[0-9a-f]{40,64}$/i;
@@ -36,16 +36,12 @@ interface SavedImport {
 
 const hash = (value: Buffer | string): string => createHash('sha256').update(value).digest('hex');
 const canon = (path: string): string => process.platform === 'win32' ? path.toLowerCase() : path;
-const gitEnvironment = () => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0',
-  GIT_NO_REPLACE_OBJECTS: '1', GIT_CONFIG_NOSYSTEM: '1',
-  GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' });
-
 function git(cwd: string, args: string[], hooksPath: string,
   allowNonzero = false): { status: number; output: string } {
   const result = spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.autocrlf=false', '-c', 'core.longpaths=true',
     '-c', `core.hooksPath=${hooksPath}`, ...args], {
     cwd, encoding: 'utf8', timeout: 60_000, maxBuffer: MAX_OUTPUT, windowsHide: true,
-    env: gitEnvironment(),
+    env: memberGitEnvironment(args[0] === 'fetch' || args[0] === 'clone'),
   });
   if (result.error || result.status === null || !Number.isInteger(result.status) ||
     (!allowNonzero && result.status !== 0)) throw new Error('Could not verify the member result Git bundle.');
@@ -153,8 +149,12 @@ function* inspectReceivedBundle(verificationRepo: string, bundlePath: string,
   manifest: MemberTransferManifest, hostRoot: string, hooksPath: string): Generator<void, void> {
   const format = manifest.baseCommit.length === 64 ? 'sha256' : 'sha1';
   git(dirname(verificationRepo), ['init', '--bare', `--object-format=${format}`, '-q', verificationRepo], hooksPath);
-  git(verificationRepo, ['fetch', '--no-tags', '--no-write-fetch-head', hostRoot,
-    `${manifest.baseCommit}:refs/heads/host-base`], hooksPath);
+  // The trusted local base can itself be a shallow working copy. Git may return success
+  // while refusing its ref. Only this empty verifier may adopt the local history boundary.
+  git(verificationRepo, ['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules',
+    '--update-shallow', '--', hostRoot, `${manifest.baseCommit}:refs/heads/host-base`], hooksPath);
+  if (git(verificationRepo, ['rev-parse', '--verify', 'refs/heads/host-base^{commit}'], hooksPath).output.trim() !== manifest.baseCommit)
+    throw Error('The reserved base is unavailable in the host project.');
   yield;
   git(verificationRepo, ['bundle', 'verify', bundlePath], hooksPath);
   const expectedRef = `refs/heads/branchloom/member-${manifest.runId}`;
@@ -196,6 +196,8 @@ interface ReviewImportInput {
   transferId: string;
   hostCheckoutPath: string;
   appDataDirectory: string;
+  /** A verified switch may have left only the new commit in a shallow project copy. */
+  viewingAdopted?: true;
 }
 /**
  * Explicit host-only import. Authorization and owner intent are checked by the
@@ -239,9 +241,15 @@ function* importSteps(input: ReviewImportInput): Generator<void, TeamMemberRevie
   const hostRoot = realpathSync.native(input.hostCheckoutPath);
   const reviewsRoot = safeReviewRoot(input.appDataDirectory, hostRoot);
   const hooksPath = safeHooksRoot(reviewsRoot);
-  const hostHeadBefore = hostHead(hostRoot, manifest.baseCommit, hooksPath);
   const finalDirectory = join(reviewsRoot, manifest.transferId);
-  if (existsSync(finalDirectory)) return existingImport(finalDirectory, manifest, hostHeadBefore, hooksPath);
+  if (existsSync(finalDirectory)) {
+    // Reopen only a verified import. A first import still requires the original base.
+    const expected = input.viewingAdopted ? manifest.headCommit : manifest.baseCommit;
+    const now = hostHead(hostRoot, expected, hooksPath);
+    if (input.viewingAdopted && now !== manifest.headCommit) throw Error('The adopted checkout changed.');
+    return existingImport(finalDirectory, manifest, now, hooksPath);
+  }
+  const hostHeadBefore = hostHead(hostRoot, manifest.baseCommit, hooksPath);
 
   const temporary = mkdtempSync(join(reviewsRoot, `.${manifest.transferId}.`));
   const verificationRepo = join(temporary, 'verification.git');

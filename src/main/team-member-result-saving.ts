@@ -5,6 +5,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { withoutHooks } from './divergent-integration';
+import { localGitEnvironment } from './worktree-inspection';
 import { copyGitIndex } from './git-index-copy';
 import { removeFolder } from './remove-folder';
 import { BEFORE_FOLDER_SAVE } from './run-saves';
@@ -17,7 +18,7 @@ export const RESULT_CHANGED = 'The local result changed after inspection. Inspec
 
 function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): string | null {
   const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', timeout: 60_000, maxBuffer: 1024 * 1024,
-    windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1', ...env } });
+    windowsHide: true, env: { ...localGitEnvironment(), ...env } });
   requireCompleteGitPaths(args, result.stderr);
   if (result.error || result.status !== 0) return null;
   return args.includes('-z') ? result.stdout : result.stdout.trim();

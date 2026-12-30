@@ -10,6 +10,8 @@ export interface CardWait {
   /** Only `manual` can be changed on the card. The others belong to a split card, a whiteboard line or a workflow plan. */
   source: RunDependency['source'] | 'plan';
   state: CardWaitState;
+  /** The run is proven. Its separate working copy is still on the current local workflow step. */
+  reviewInWorkflow?: true;
   /** The content the person sees and confirms. */
   revision: number;
   releasedAt?: string;

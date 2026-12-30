@@ -9,7 +9,7 @@ import { collectManagerProof, compareManagerProofs, validManagerCheck, validMana
 import { hasSupersededInput } from './team-run-handoff';
 import { combinedManagerTest } from './team-manager-combined';
 import { teamDecisionStale } from './manager-run-decisions';
-import { currentRunBase } from './team-review-base';
+import { TeamAdoptions } from './team-adoption-chain';
 
 export function bindManagerRun(db: Database.Database, group: TeamCoordinationGroup, origin: 'local' | 'member',
   runId: string, cardId: string): void {
@@ -101,6 +101,7 @@ export function managerGroupResult(db: Database.Database, group: TeamCoordinatio
   const receipts = new Map<string, TeamManagerProof>();
   const bases = new Set<string | null>(), files = new Set<string>();
   let overlap = false, missingChanges = false, limited = false, changed = false, baseChanged = false;
+  const adoptions = new TeamAdoptions(db);
   let memberResults = 0;
   const runs = group.cards.map(({ id: cardId, revision }): TeamManagerRunStatus => {
     const row = lookup.get(group.id, group.revision, cardId) as Row | undefined;
@@ -109,8 +110,8 @@ export function managerGroupResult(db: Database.Database, group: TeamCoordinatio
     // A replacement reservation can exist before a new manager binding is made at claim time.
     const memberResult = row.member && row.state === 'succeeded';
     const outdatedBase = memberResult && currentBase && (!row.base ||
-      !currentRunBase(db, row.projectId, currentBase(), { id: row.runId, base_commit: row.base,
-        base_revision: row.baseRevision, group_id: group.id, group_revision: group.revision }));
+      adoptions.match(row.projectId, currentBase(), { id: row.runId, base_commit: row.base,
+        base_revision: row.baseRevision, group_id: group.id, group_revision: group.revision }).reason !== null);
     if (outdatedBase) baseChanged = true;
     if (outdatedBase || (row.revision !== null && revision !== undefined && row.revision !== revision)
       || (['succeeded', 'exited'].includes(row.state) && teamDecisionStale(db, row.projectId, cardId, row.runId, !!row.member))

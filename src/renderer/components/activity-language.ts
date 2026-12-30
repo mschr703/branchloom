@@ -1,9 +1,11 @@
 import { usageLimitCopy } from './usage-limit-language';
+import { workflowReviewLabels } from './workflow-language';
 import { languageLocale, russianCountForm, type LanguagePreference } from '../language';
 import type { ActivityItem } from '../activity-data';
 import { tokenDetails, type TokenTotals } from '../token-usage';
 
 const labels = {
+  ...workflowReviewLabels,
   notRecorded: { de: 'nicht erfasst', en: 'not recorded', fr: 'non enregistré', 'zh-CN': '未记录', ru: 'нет данных' },
   all: { de: 'Alle', en: 'All', fr: 'Tout', 'zh-CN': '全部', ru: 'Все' },
   running: { de: 'Läuft', en: 'Running', fr: 'En cours', 'zh-CN': '运行中', ru: 'В работе' },
@@ -91,6 +93,49 @@ const labels = {
   status: { de: 'Status:', en: 'Status:', fr: 'État :', 'zh-CN': '状态：', ru: 'Статус:' },
   exitCode: { de: 'Exit-Code:', en: 'Exit code:', fr: 'Code de sortie :', 'zh-CN': '退出码：', ru: 'Код выхода:' },
   outputView: { de: 'Ausgabeansicht', en: 'Output view', fr: 'Affichage de la sortie', 'zh-CN': '输出视图', ru: 'Режим вывода' },
+  agentUpdate: { de: 'Letzte Agentenmeldung', en: 'Latest agent update', fr: 'Dernier message de l’agent', 'zh-CN': '最新智能体消息', ru: 'Последнее сообщение агента' },
+  changeFailed: { de: 'Dateiänderung fehlgeschlagen', en: 'File change failed', fr: 'Échec de la modification du fichier', 'zh-CN': '文件修改失败', ru: 'Не удалось изменить файл' },
+  overview: { de: 'Überblick', en: 'Overview', fr: 'Aperçu', 'zh-CN': '概览', ru: 'Обзор' },
+  currentTask: { de: 'Aufgabe auf der Karte', en: 'Task on the card', fr: 'Tâche sur la carte', 'zh-CN': '卡片上的任务', ru: 'Задача на карточке' },
+  handoffOpen: { de: 'Offen laut Übergabe', en: 'Still open in the handoff', fr: 'À vérifier selon la transmission', 'zh-CN': '交接中尚未解决的问题', ru: 'Осталось по отчёту о передаче' },
+  fileCheck: { de: 'Dateivergleich', en: 'File comparison', fr: 'Comparaison des fichiers', 'zh-CN': '文件比较', ru: 'Сравнение файлов' },
+  unclearStart: {
+    de: 'Der Ausgangsstand der Arbeitskopie ist unklar.',
+    en: 'The initial state of the working copy is unclear.',
+    fr: 'L’état initial de la copie de travail est incertain.',
+    'zh-CN': '无法确认工作副本的初始状态。',
+    ru: 'Исходное состояние рабочей копии неизвестно.',
+  },
+  missingComparison: {
+    de: 'Für diesen Lauf fehlt der abschließende Dateivergleich.',
+    en: 'The final file comparison is missing for this run.',
+    fr: 'La comparaison finale des fichiers manque pour cette exécution.',
+    'zh-CN': '本次运行缺少最终的文件比较结果。',
+    ru: 'У этого запуска нет итогового сравнения файлов.',
+  },
+  checkWholeCard: {
+    de: 'Prüfe unter „Änderungen“ die gesamte Karte.',
+    en: 'Review the whole card under “Changes”.',
+    fr: 'Vérifiez toute la carte dans « Modifications ».',
+    'zh-CN': '请在“更改”中检查整张卡片。',
+    ru: 'Проверьте всю карточку в разделе «Изменения».',
+  },
+  recentSteps: { de: 'Letzte Schritte', en: 'Recent steps', fr: 'Dernières étapes', 'zh-CN': '最近的步骤', ru: 'Последние шаги' },
+  commandFailed: { de: 'Befehl fehlgeschlagen', en: 'Command failed', fr: 'Échec de la commande', 'zh-CN': '命令失败', ru: 'Ошибка команды' },
+  noSteps: {
+    de: 'Noch keine Schritte gemeldet. Die Ansicht aktualisiert sich automatisch.',
+    en: 'No steps reported yet. This view updates automatically.',
+    fr: 'Aucune étape signalée pour le moment. Cette vue se met à jour automatiquement.',
+    'zh-CN': '尚未收到步骤信息。此视图会自动更新。',
+    ru: 'Сведений о шагах пока нет. Данные обновляются автоматически.',
+  },
+  noReport: {
+    de: 'Kein Bericht für diesen Lauf gespeichert. Unter „Lesbare Ausgabe“ findest du das Protokoll.',
+    en: 'No report was saved for this run. See Readable output for the log.',
+    fr: 'Aucun rapport enregistré pour cette exécution. Le journal est disponible sous « Sortie lisible ».',
+    'zh-CN': '此次运行没有保存报告。可在“可读输出”中查看日志。',
+    ru: 'Для этого запуска нет сохранённого отчёта. Журнал доступен в разделе «Читаемый вывод».',
+  },
   readable: { de: 'Lesbare Ausgabe', en: 'Readable output', fr: 'Sortie lisible', 'zh-CN': '可读输出', ru: 'Читаемый вывод' },
   raw: { de: 'Codex-Rohereignisse', en: 'Raw Codex events', fr: 'Événements Codex bruts', 'zh-CN': 'Codex 原始事件', ru: 'Исходные события Codex' },
   rawHint: {
@@ -314,6 +359,7 @@ function formatters(language: LanguagePreference) {
   return {
     fullTime: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }),
     shortTime: new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }),
+    eventTime: new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
     shortDay: new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit' }),
     day: new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
     numbers: new Intl.NumberFormat(locale),
@@ -329,7 +375,7 @@ const activityLabels = [
   'paused', 'review', 'confirm', 'approval', 'noneVisible', 'checkStart', 'notStarted', 'wireframe', 'waiting',
   'userPause', 'reviewRun', 'manual', 'nextStep', 'pauseReason', 'lastRun', 'agentRun', 'card', 'archived',
   'live', 'withoutRun', 'unknownTime', 'today', 'yesterday', 'slotWait', 'slotDevice', 'slotProject', 'slotReview', 'slotStudio',
-  'held', 'usageLimit', 'adoptedEnd',
+  'held', 'usageLimit', 'adoptedEnd', 'stepReviewFiles', 'stepReviewOpen',
 ] as const;
 const generatedLabels = new Map(activityLabels.map(key => [labels[key].de, key]));
 

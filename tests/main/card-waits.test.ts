@@ -6,12 +6,13 @@ import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
 import { ProjectPlanningService } from '../../src/main/project-planning-service';
 import { cardRunGate, reserveCardSession, setCardRunDependencies } from '../../src/main/parallel-runs';
-import { cardWaits, changeCardWait, releaseCardWaits } from '../../src/main/card-waits';
+import { cardWaits, changeCardWait, freeCards, releaseCardWaits } from '../../src/main/card-waits';
 import { teamRunGate } from '../../src/main/team-run-gate';
 import { createTeamWorkspace } from '../../src/main/team-workspace';
 import { releaseTeamCards } from '../../src/main/team-card-releases';
 import { addStarterRules } from '../../src/main/review-rules';
 import { TEAM_RUN_WAITING } from '../../src/shared/team-run-gate';
+import { TEAM_RELEASE_CHANGED } from '../../src/shared/team-card-releases';
 
 const roots: string[] = [];
 const stores: StudioStore[] = [];
@@ -225,6 +226,39 @@ describe('a card finished by hand', () => {
     expect(cardWaits(store, store.card(next.id).projectId)[next.id]![0]).not.toHaveProperty('again');
   });
 
+  it.each(['running', 'paused', 'done', 'cancelled', 'same-folder', 'elsewhere', 'team'] as const)(
+    'separates a finished run from its pending worktree handoff (%s)', mode => {
+      const { store, root, project, card, column, agent, first, next } = pair();
+      const last = card('Zähler');
+      changeCardWait(store, { cardId: last.id, prerequisiteCardId: first.id, waits: true });
+      const ids = [first.id, mode === 'elsewhere' ? last.id : next.id];
+      const flow = store.createWorkflow({ projectId: project.id, name: 'Einwurf', cardIds: ids,
+        steps: [{ id: randomUUID(), columnId: column('Executing'), agentId: agent.id, requireApproval: false }] });
+      store.setWorkflowState(flow.id, 'running');
+      store.ensureWorkflowProgress(flow.id, 0, ids);
+      const worktreePath = mode === 'same-folder' ? undefined : store.saveCardWorktree({
+        projectId: project.id, cardId: first.id, sourceRoot: root, path: join(root, 'copy'), branch: 'test/first',
+      }).path;
+      const run = reserveCardSession(store, { cardId: first.id, agentId: agent.id, worktreePath });
+      store.beginWorkflowCard(flow.id, 0, first.id, run.id);
+      store.finishSession(run.id, 'exited', 0);
+      store.finishWorkflowCard(run.id, true);
+      if (mode === 'paused' || mode === 'done') store.setWorkflowState(flow.id, mode);
+      // A returned queue run can leave this historical state. It is not a switch in the editor.
+      if (mode === 'cancelled') store.db.prepare("UPDATE workflows SET state = 'cancelled' WHERE id = ?").run(flow.id);
+      if (mode === 'team') share(store, project.id);
+      const waits = cardWaits(store, project.id);
+      const needsReview = mode === 'running' || mode === 'paused';
+      const free = freeCards(store);
+      expect(waits[next.id]![0]!.state).toBe('done');
+      expect(!!waits[next.id]![0]!.reviewInWorkflow).toBe(needsReview);
+      expect(!!waits[last.id]![0]!.reviewInWorkflow).toBe(mode === 'elsewhere');
+      expect(free.has(next.id)).toBe(!needsReview);
+      expect(free.has(last.id)).toBe(mode !== 'elsewhere');
+      // Display information cannot change the run permission or release any link.
+      expect(cardRunGate(store, next.id).dependencies[0]!.status).toBe('workflow');
+    });
+
   it('needs no confirmation where a check already released the card', () => {
     const { store, project, column, agent, first, next, finish, state, release } = pair();
     const flow = store.createWorkflow({ projectId: project.id, name: 'Einwurf', cardIds: [first.id],
@@ -273,8 +307,8 @@ describe('a card finished by hand', () => {
     const team = createTeamWorkspace(store.db, { workspaceName: 'Arcade', projectId, ownerName: 'Owner' });
     const gate = () => teamRunGate(store, projectId, next.id);
     expect(gate()).toMatchObject({ canStart: false, dependencies: [{ hand: { releasedAt: null } }] });
-    const approve = () => releaseTeamCards(store, team.credential, { workspaceId: team.workspaceId, projectId,
-      expectedMemberId: team.owner.id, cardId: first.id, expectedRevision: revision(first.id), cardIds: [next.id], released: true }, false);
+    const approve = (hosted = false) => releaseTeamCards(store, team.credential, { workspaceId: team.workspaceId, projectId,
+      expectedMemberId: team.owner.id, cardId: first.id, expectedRevision: revision(first.id), cardIds: [next.id], released: true }, hosted);
     expect(approve().free).toEqual([next.id]);
     expect(gate()).toMatchObject({ canStart: true, dependencies: [{ status: 'released', hand: { by: team.owner.id } }] });
     if (change === 'a new team rule') addStarterRules(store, { projectId, rules: ['Check the display before starting.'] });
@@ -282,7 +316,16 @@ describe('a card finished by hand', () => {
       .run(store.latestSession(first.id)!.id, randomUUID());
     expect(gate()).toMatchObject({ canStart: false, dependencies: [{ detail: TEAM_RUN_WAITING.supplement }] });
     expect(gate().dependencies[0]).not.toHaveProperty('hand');
+    const receipt = () => store.db.prepare('SELECT rowid, * FROM card_dependency_releases WHERE child_card_id=?').get(next.id);
+    const previous = receipt();
+    expect(previous).toMatchObject({ released_by: team.owner.id });
     expect(approve().free).toEqual([]);
+    expect(receipt()).toEqual(previous);
+    expect(gate().canStart).toBe(false);
+    expect(() => approve(true)).toThrow(TEAM_RELEASE_CHANGED);
+    store.db.prepare('DELETE FROM card_dependency_releases WHERE child_card_id=?').run(next.id);
+    expect(() => approve()).toThrow(TEAM_RELEASE_CHANGED);
+    expect(receipt()).toBeUndefined();
   });
 
   it('goes with the card when it is deleted for good', () => {

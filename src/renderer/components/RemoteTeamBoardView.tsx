@@ -123,7 +123,7 @@ import { TeamMemberStopControl } from './TeamMemberStopControl';
 import { OwnResultNotice, TeamMemberResultPreview, type HandoverRights } from './TeamMemberResultPreview';
 import { TeamResultAdoption, TeamResultNotice } from './TeamResultAdoption';
 import { useTeamResultText } from './team-result-language';
-import { adoptedRun, forgetAdoptedRun, rememberAdoptedRun } from '../sent-results';
+import { adoptedRun, forgetAdoptedRun, missingCorrectionReceipt, rememberAdoptedRun } from '../sent-results';
 import { useOwnResultText } from './own-result-language';
 import { TeamStartArea } from './TeamStartArea';
 import { TeamStepStart } from './TeamStepStart';
@@ -150,6 +150,7 @@ import type { ReferenceChoice } from '../../shared/card-reference';
 import { TeamJointResults } from './TeamJointResults';
 import { TeamMemberActivityDock } from './TeamMemberActivityDock';
 import { TeamPlannerTableView } from './TeamPlannerTableView';
+import type { LinkedTeamReview, TeamReviewFocus } from '../team-card-focus';
 import './team-workspace-view.css';
 import { BoardDependencyTrace } from './BoardDependencyTrace';
 import './remote-team-board.css';
@@ -189,7 +190,7 @@ interface RemoteTeamBoardProps {
   onOpenDesignProofs?: (cardId: string, memberId: string) => void;
   onTeam: (nodeId?: string) => void; onOpenWhiteboard?: () => void;
   focusCardId?: string; focusToken?: number; /** Leads to the start of an agent on that card. */ focusStart?: boolean;
-  teamReviewFocus?: { cardId: string; requestId: string; token: number } | null;
+  teamReviewFocus?: LinkedTeamReview | null;
   /** The prompt list belongs to the app, its button to the board's own actions. */
   prompts?: ReactNode;
   onStarterPack?: () => void;
@@ -248,7 +249,9 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
   const [managedColumn, setManagedColumn] = useState<string | null>();
   const [areaRefresh, setAreaRefresh] = useState(0);
   const [rights, setRights] = useState<{ archived?: boolean; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean;
-    canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean; canCreateCard: boolean; codeLimit?: CodeLimit; noResultPickup?: true; /** Owner of a cloud project: finished work goes into the folder on this device. */ adoptsHere?: boolean } | null>(null);
+    canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean; canCreateCard: boolean; codeLimit?: CodeLimit;
+    noResultPickup?: true; memberCorrections?: boolean; ownerCorrectionPickup?: boolean;
+    /** Owner reviews submitted results and the team's shared version. */ adoptsHere?: boolean } | null>(null);
   const [canRequestStop, setCanRequestStop] = useState(false);
   const [canApplyPlanning, setCanApplyPlanning] = useState(false);
   const [checkoutPath, setCheckoutPath] = useState<string | null>(null);
@@ -295,7 +298,10 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
   const hasDraft = teamEditing || titleEditing || planningEditing || supplementEditing;
   const [selectedId, setSelectedId] = useState<string | null>(initialCardId ?? null);
   const [proposalFocusCardId, setProposalFocusCardId] = useState<string | null>(null);
-  const [reviewFocus, setReviewFocus] = useState<{ cardId: string; requestId: string; token?: number } | null>(null);
+  const [reviewFocus, setReviewFocus] = useState<TeamReviewFocus | null>(null);
+  const [unlisted, setUnlisted] = useState<'gone' | 'notOnBoard'>();
+  const [previousResult, setPreviousResult] = useState<{ link: typeof reviewFocus; reader: string;
+    result: NonNullable<CollaborativeTeamBoard['cards'][number]['lastResult']> | null }>();
   const [pendingPlanning, setPendingPlanning] = useState<TeamCardPlanningDecision[]>([]);
   const [pendingPlanningCoverage, setPendingPlanningCoverage] = useState<'loading' | 'complete' | 'truncated' | 'error'>('loading');
   const [query, setQuery] = useState('');
@@ -326,6 +332,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
     setWorkflowCard(undefined);
     focusedCard.current = id ?? undefined;
     setSelectedId(id); setProposalFocusCardId(null); setReviewFocus(null); setChosenPart(undefined);
+    setUnlisted(undefined); setPreviousResult(undefined);
     setFocusNotice(''); setNotice('');
   }, [onSourceCard]);
 
@@ -336,7 +343,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
     if (focusCardId && !teamReviewFocus && onReturnToWorkflow) setWorkflowCard(focusCardId);
     if (teamReviewFocus) setReviewFocus(teamReviewFocus);
     else setRunJump(focusStart ? { card: target, start: true } : null);
-  }, [focusToken, focusCardId, teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.token, selectCard]);
+  }, [focusToken, focusCardId, teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.proposal, teamReviewFocus?.token, selectCard]);
 
   const news = useTeamNews();
   /** Answers with `false` when the person stays for other changes on the card. */
@@ -356,11 +363,12 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
     if (target && !board?.cards.some((card) => card.id === target)) setReloadToken((value) => value + 1);
   }, [hasDraft, selectedId, selectCard, board, language, onSourceCard]);
   const closeDetails = useCallback(() => { switchDetail(null); }, [switchDetail]);
+  const onOpenTeam = () => { if (switchDetail(null) !== false) onTeam(); };
   /** Opens the changes of a card where they can be taken over or released, and its details where there are none. */
   const openResult = (cardId: string) => {
     if (switchDetail(cardId) === false) return;
     const requestId = board?.cards.find(card => card.id === cardId)?.lastResult?.transferId ?? lastRuns.get(cardId)?.runId;
-    if (requestId) setReviewFocus({ cardId, requestId });
+    if (requestId) setReviewFocus({ cardId, requestId, proposal: false });
   };
 
   useEffect(() => { setPreferredAgentId(null); }, [workspaceId, projectId, ownMemberId]);
@@ -515,9 +523,46 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
   }, [workspaceId, projectId, ownMemberId]);
 
   const selected = board?.cards.find((card) => card.id === selectedId);
+  const visibleMemberRun = memberRun?.projectId === projectId && memberRun.cardId === selected?.id ? memberRun : null;
+  const requested = reviewFocus?.cardId === selectedId && !reviewFocus.proposal ? reviewFocus.requestId : undefined;
+  const resultsAllowed = !!rights && !rights.archived && !rights.codeLimit;
+  const exact = !!requested && !!selected && [selected.lastResult?.transferId, selected.lastResult?.runId,
+    lastRuns.get(selected.id)?.runId, visibleMemberRun?.id].includes(requested);
+  // An older decision can still describe the current team version. Never replace
+  // that link with the latest run, or reconstruct a card which left the board.
+  const lookBack = !!requested && reviewFocus?.token !== undefined && !exact && !!(selected || unlisted) && resultsAllowed && rights?.adoptsHere &&
+    rights.memberCorrections && !rights.noResultPickup && !error && !!ownMemberId && typeof window.studio.teamResults === 'function';
+  const listedForReview = !!selected;
+  const linkedDelivery = lookBack && previousResult && previousResult.link === reviewFocus && previousResult.reader === ownMemberId
+    ? previousResult : undefined;
+  const previous = linkedDelivery?.result && (!linkedDelivery.result.outdated || listedForReview) ? linkedDelivery.result : undefined;
+  const resultLink = !!requested && reviewFocus?.proposal === false;
+  const unavailableLink = resultLink && !exact && (!lookBack || linkedDelivery?.result === null);
+  useEffect(() => {
+    let active = true;
+    function unavailable() {
+      if (!active) return;
+      setPreviousResult(lookBack && reviewFocus && ownMemberId && !unlisted
+        ? { link: reviewFocus, reader: ownMemberId, result: null } : undefined);
+      if (unlisted) { selectCard(null); setFocusNotice(t(unlisted)); }
+    }
+    if (!lookBack || !reviewFocus || !ownMemberId) { unavailable(); return; }
+    void window.studio.teamResults({ workspaceId, projectId, expectedMemberId: ownMemberId }).then(results => {
+      if (!active) return;
+      const found = results.find(({ manifest }) => manifest?.transferId === reviewFocus.requestId &&
+        manifest.cardId === reviewFocus.cardId && manifest.projectId === projectId && manifest.workspaceId === workspaceId);
+      const deferred = listedForReview && found?.outdated === true && found.decision === null;
+      if (!found?.correction || found.state !== 'quarantined' || (!deferred && found.decision !== 'adopted') || found.missing || found.removed ||
+          !found.manifest.memberId || !found.manifest.runId) return unavailable();
+      const { memberId, runId, transferId } = found.manifest;
+      setPreviousResult({ link: reviewFocus, reader: ownMemberId,
+        result: { transferId, runId, memberId, receivedAt: found.receivedAt, decision: found.decision, ...(deferred && { outdated: true as const }) } });
+    }).catch(unavailable);
+    return () => { active = false; };
+  }, [lookBack, listedForReview, reviewFocus, unlisted, ownMemberId, workspaceId, projectId, selectCard, language]);
   const detail = useRef<HTMLDialogElement>(null);
   const detailTitle = useRef<HTMLHeadingElement>(null);
-  const detailOpen = Boolean(selected && rights && board);
+  const detailOpen = Boolean((selected || previous) && rights && board);
   const besideChat = useChatBesideCard(detailOpen);
   // A modal stays above the global search and makes background controls inert.
   // Refreshes must not reopen the sheet, scroll it or steal the editing focus.
@@ -541,9 +586,9 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
   }, [selected?.id]);
   // A linked request opens the review part. Any other card, and the same card later on, starts with its details.
   const asked = !!selectedId && (reviewFocus?.cardId === selectedId || proposalFocusCardId === selectedId);
-  const partKey = JSON.stringify([selectedId, asked && (reviewFocus?.requestId ?? 'proposal'), asked && reviewFocus?.token]);
-  const comesForResult = asked && !!reviewFocus && !!selected && [selected.lastResult?.transferId, lastRuns.get(selected.id)?.runId].includes(reviewFocus.requestId);
-  const wantedPart = chosenPart?.card === partKey ? chosenPart.part : comesForResult ? 'changes' : asked ? 'review' : 'details';
+  const partKey = JSON.stringify([selectedId, asked && (reviewFocus?.requestId ?? 'proposal'), asked && reviewFocus?.token, asked && reviewFocus?.proposal]);
+  const comesForResult = exact || !!previous;
+  const wantedPart = chosenPart?.card === partKey ? chosenPart.part : comesForResult ? 'changes' : asked && !resultLink ? 'review' : 'details';
   const choosePart = (next: CardPart) => { setNotice(''); setChosenPart({ card: partKey, part: next }); };
   const executionTitle = useRef<HTMLHeadingElement>(null);
   const showExecution = () => { choosePart('details'); setRunJump(selectedId ? { card: selectedId } : null); };
@@ -683,6 +728,8 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
               canCreateCard: current.canCreateCard && canCreateCard,
               codeLimit: codeLimitFor(workspace.member, project) ?? current.codeLimit,
               noResultPickup: current.noResultPickup ?? workspace.noResultPickup, adoptsHere: current.adoptsHere && adoptsHere,
+              memberCorrections: current.memberCorrections && !!workspace.resultPickup && !!(workspace.memberCorrections || project.memberCorrections),
+              ownerCorrectionPickup: current.ownerCorrectionPickup && workspace.ownerCorrectionPickup === true,
             });
             if (!canManageAsAdmin) { setCanRequestStop(false); setCanApplyPlanning(false); }
           }
@@ -696,14 +743,17 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
       sessionMember.current = workspace.member.id;
       const wasThere = cardsRead.current.some((card) => card.id === target);
       cardsRead.current = next.cards;
-      setBoard(next); setRights({ ...project, canCreateCard, codeLimit: codeLimitFor(workspace.member, project), noResultPickup: workspace.noResultPickup, adoptsHere });
+      setBoard(next); setRights({ ...project, canCreateCard, codeLimit: codeLimitFor(workspace.member, project),
+        noResultPickup: workspace.noResultPickup, memberCorrections: !!workspace.resultPickup && !!(workspace.memberCorrections || project.memberCorrections),
+        ownerCorrectionPickup: workspace.ownerCorrectionPickup === true, adoptsHere });
       setCanRequestStop(canManageAsAdmin);
       setCanApplyPlanning(canManageAsAdmin);
       setOwnMemberId(workspace.member.id); setError('');
-      if (target && focusedCard.current === target && !next.cards.some((card) => card.id === target)) {
-        selectCard(null); setFocusNotice(t(wasThere ? 'gone' : 'notOnBoard'));
-      }
-      return { board: next, memberId: workspace.member.id };
+      if (target && focusedCard.current === target)
+        setUnlisted(next.cards.some(card => card.id === target) ? undefined : wasThere ? 'gone' : 'notOnBoard');
+      return { board: next, memberId: workspace.member.id,
+        mayRenew: workspace.resultPickup && (workspace.memberCorrections || project.memberCorrections) && !workspace.noResultPickup &&
+          project.canStartAgent && project.canShareResult && !project.archived };
     } catch (reason) {
       if (generation !== boardRead.current) return null;
       const message = errorText(reason);
@@ -726,7 +776,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
     load();
     const timer = setInterval(() => { if (!document.hidden && !boardPending.current && readDue()) load(); }, 3_000);
     return () => { boardRead.current++; clearInterval(timer); };
-  }, [readBoard, readDue, reloadToken, focusToken, focusCardId, teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.token]);
+  }, [readBoard, readDue, reloadToken, focusToken, focusCardId, teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.proposal, teamReviewFocus?.token]);
 
   useEffect(() => {
     if (!ownMemberId) return;
@@ -768,8 +818,11 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
     (!selected.memberRun || (selected.memberRun.actorId === ownMemberId &&
       workerActivity[selected.id]?.runId === selected.memberRun.runId))
     ? workerActivity[selected.id] : null;
-  const visibleMemberRun = memberRun?.projectId === projectId && memberRun.cardId === selected?.id ? memberRun : null;
-  const ownResult = visibleMemberRun?.state === 'succeeded' && visibleMemberRun.exitCode === 0 && visibleMemberRun.actorId === ownMemberId ? visibleMemberRun : null;
+  const handedOver = previous ?? selected?.lastResult;
+  const ownResult = resultsAllowed && visibleMemberRun?.state === 'succeeded' && visibleMemberRun.exitCode === 0 &&
+    visibleMemberRun.actorId === ownMemberId && (!requested || requested === visibleMemberRun.id ||
+      requested === handedOver?.transferId && handedOver.memberId === ownMemberId && handedOver.runId === visibleMemberRun.id)
+    ? visibleMemberRun : null;
   const opensOwnRun = visibleMemberRun?.actorId === ownMemberId && (visibleMemberRun?.state === 'succeeded' || visibleMemberRun?.state === 'failed');
   const cutOff = pendingReport && pendingReport.runId === visibleMemberRun?.id ? pendingReport.interrupted : undefined;
   // The sentence about the closed app says more than the line about the ended run, so only one of them shows.
@@ -778,21 +831,66 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
     members?.map((member) => member.id) ?? null);
   const offline = Boolean(error && isTransportOutage(error));
   const owner = members?.find(member => member.role === 'owner');
-  const handover: HandoverRights = { owner: owner?.id === ownMemberId ? null : owner?.displayName ?? ownText('Owner'), mayShare: !!rights?.canShareResult, noPickup: !!rights?.noResultPickup, offline };
-  const handedOver = selected?.lastResult, colleague = rights?.adoptsHere && handedOver?.memberId !== ownMemberId ? handedOver : undefined;
-  // What waits for a decision comes first, otherwise the latest.
-  const received = colleague && (colleague.decision === null || !ownResult || Date.parse(colleague.receivedAt) > Date.parse(ownResult.updatedAt)) ? colleague : undefined;
-  const adoptable = received?.transferId ?? (rights?.adoptsHere ? ownResult?.id : undefined);
+  // A workflow can depend on a group without the card itself being a joint contribution.
+  // Only a supported server and an eligible own run can replace the owner's local review.
+  const ownerTransfers = !!rights?.adoptsHere && !!rights.memberCorrections && !rights.noResultPickup && !board?.repositoryBases;
+  const ownerCorrection = ownerTransfers ? ownResult?.ownerCorrection : undefined;
+  const memberCorrections = !!rights?.memberCorrections && (!rights.adoptsHere || !!ownerCorrection);
+  const correctionBlocker = (): HandoverRights['correctionBlocker'] => {
+    if (!memberCorrections) return;
+    if (ownerCorrection === 'group' || selected?.coordination) return 'group';
+    if (board?.repositoryBases) return 'repository';
+    if (ownResult?.readOnly) return 'readOnly';
+    if (ownResult?.baseBranch || selected?.base) return 'branch';
+  };
+  const handover: HandoverRights = { ownerCorrection, owner: rights?.adoptsHere || owner?.id === ownMemberId ? null : owner?.displayName ?? ownText('Owner'),
+    mayShare: !!rights?.canShareResult, noPickup: !!rights?.noResultPickup, offline, memberCorrections,
+    ownerId: owner?.id, ownerCorrectionPickup: rights?.ownerCorrectionPickup && !rights.adoptsHere,
+    earlierCorrection: memberCorrections && !rights?.adoptsHere && ownResult?.earlierCorrection,
+    missingReceipt: memberCorrections && board && selected && ownResult && ownMemberId
+      ? missingCorrectionReceipt(board, selected, ownMemberId, ownResult.id) : undefined,
+    canUseCopy: !!rights?.canStartAgent && !rights.archived, correctionBlocker: correctionBlocker() };
+  // An old board or a temporary loss of visibility is not consent to replace a result.
+  const verifyRenewal = async (at: string) => {
+    if (!selected || !ownResult || !ownMemberId) return false;
+    const fresh = await readBoard(selected.id);
+    if (!fresh?.mayRenew || fresh.memberId !== ownMemberId || focusedCard.current !== selected.id) return false;
+    const card = fresh.board.cards.find(item => item.id === selected.id);
+    return !!card && missingCorrectionReceipt(fresh.board, card, ownMemberId, ownResult.id) === at;
+  };
+  const ownDelivery = ownerTransfers && handedOver?.memberId === ownMemberId;
+  const delivery = resultsAllowed && rights?.adoptsHere && !rights.noResultPickup &&
+    (handedOver?.memberId !== ownMemberId || ownDelivery) ? handedOver : undefined;
+  // Even when a newer base makes the local run stale, an existing receipt identifies its exact review.
+  const received = delivery && (requested ? requested === delivery.transferId || requested === delivery.runId
+    : delivery.decision === null || !ownResult || (ownDelivery && delivery.runId === ownResult.id) ||
+      Date.parse(delivery.receivedAt) > Date.parse(ownResult.updatedAt)) ? delivery : undefined;
+  const adoptable = received?.transferId ?? (rights?.adoptsHere && !ownerCorrection ? ownResult?.id : undefined);
   const adoptTarget = useMemo(() => adoptable && selectedId && ownMemberId ? { workspaceId, projectId, cardId: selectedId, expectedMemberId: ownMemberId,
     ...(received ? { transferId: adoptable } : { runId: adoptable }) } : null, [workspaceId, projectId, selectedId, ownMemberId, adoptable, !received]);
   const maker = received ? memberNames[received.memberId] ?? resultText('Ein Mitglied') : null;
+  const ownReview = !!received && ownDelivery;
+  const ownTransfer = ownReview && !previous ? received : undefined;
+  const senderRun = ownTransfer?.runId ?? (!adoptTarget ? ownResult?.id : undefined);
   const adopted = received ? received.decision : ownResult && adoptedRun(ownResult.id) ? 'adopted' : null;
   // The next phase and the next step of a workflow follow the run at once, and a result that was turned down needs another one.
   const startsAfresh = visibleMemberRun?.state === 'succeeded' && !visibleMemberRun.phaseMove && !selected?.workflowStep && adopted !== 'declined';
   /** The team server knows better than this device what became of an own result. */
-  const delivered = ownResult && handedOver?.runId === ownResult.id ? handedOver : undefined;
+  const delivered = ownResult && handedOver?.memberId === ownMemberId && handedOver?.runId === ownResult.id ? handedOver : undefined;
   // The changes go away together with the result, for example when another run begins.
   const part = wantedPart === 'changes' && !ownResult && !received ? 'details' : wantedPart;
+  // Reconcile an interrupted upload against its receipt before leaving the sender's view.
+  const review = adoptTarget && <TeamResultAdoption key={rights?.memberCorrections && received
+    ? received.transferId + ':' + (received.decision ?? 'pending') : adoptable} target={adoptTarget} name={ownReview && !received?.outdated ? null : maker}
+    declined={adopted === 'declined'} outdated={received?.outdated} active={part === 'changes'}
+    offline={offline || Boolean(received?.outdated && (!rights?.memberCorrections || error))}
+    onDecided={() => {
+      if (!received) rememberAdoptedRun(ownResult!.id, new Date().toISOString());
+      if (previous?.outdated) setPreviousResult(current => current && current.result === previous
+        ? { ...current, result: { ...previous, decision: 'declined', outdated: undefined } } : current);
+      setSentRuns(value => value + 1); void reload().catch(() => undefined);
+    }}
+    onTakenBack={() => { if (!received) forgetAdoptedRun(ownResult!.id); setSentRuns(value => value + 1); void reload().catch(() => undefined); }} onOpenCard={switchDetail} onOpenTeam={onOpenTeam} />;
   // Without a board there is nothing to search, filter or switch. Only a new attempt remains.
   const refused = Boolean(error && !offline && !board);
   const explained = teamFailure(error, language);
@@ -1064,7 +1162,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
     <ReviewRail />
     {selection.toolbar}
     {waits && <CardReleaseStrip key={'waits:' + ownMemberId} language={language} {...waits} onOpenCard={switchDetail} />}
-    {board && !error && selectedId && !selected && <p className="inline-note" role="status">{t('loadingCard')}</p>}
+    {board && !error && selectedId && !selected && !previous && <p className="inline-note" role="status">{t('loadingCard')}</p>}
     {!board && !error ? <p className="content-message" role="status">{t('loadingBoard')}</p> : null}
     {board ? <>{boardLayout === 'table' ? <TeamPlannerTableView checkbox={selection.checkbox} board={{ ...board, cards: matching }} allCards={board.cards} waits={waits?.snapshot} members={members} presence={presence} groupBy={groupBy} sortBy={tableSort} language={language}
       key={ownMemberId} registerLeaveGuard={guardTable}
@@ -1080,7 +1178,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
       pendingRequests={rights?.canAcceptPlan && canApplyPlanning && !offline ? pendingPlanning : []}
       reviewCoverage={pendingPlanningCoverage}
       onOpenProposal={(cardId) => { selectCard(cardId); setProposalFocusCardId(cardId); }}
-      onReviewRequest={(cardId, requestId) => { selectCard(cardId); setReviewFocus({ cardId, requestId }); }}
+      onReviewRequest={(cardId, requestId) => { selectCard(cardId); setReviewFocus({ cardId, requestId, proposal: true }); }}
       onOpenCard={selectCard} /> : <ColumnOrder columns={board.columns} language={language} revision={board.columnOrderRevision}
         scope={JSON.stringify([workspaceId, projectId, ownMemberId])}
         enabled={canManage && !queueRuns && canApplyPlanning && !!ownMemberId && !offline && !moving && !selection.selecting &&
@@ -1209,8 +1307,11 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
           move={movable(selected) ? () => openMove(selected) : undefined} {...cardChanges(selected)} />}
         <button className="icon-button" type="button" onClick={closeDetails} aria-label={t('closeCard')}><X size={18} aria-hidden /></button></span></header>
       <TeamReferenceNotice cardId={selected.id} revision={selected.revision} />
-      {(ownResult || received) && !selected.memberRun && !selected.runningSince && (!selected.completedAt || received?.decision === null)
-        ? adoptTarget ? <TeamResultNotice key={adoptable} name={maker} decision={adopted} open={part === 'changes'} onOpen={() => choosePart('changes')} />
+      {unavailableLink && <p className="inline-note" role="status">{resultText('Dieses Ergebnis ist nicht mehr verfügbar.')}
+        {resultsAllowed && <button type="button" className="text-button" onClick={() => setReviewFocus(null)}>
+          {resultText('Aktuelle Karte anzeigen')}</button>}</p>}
+      {(ownResult || received) && !selected.memberRun && !selected.runningSince && (!selected.completedAt || received?.decision === null || delivered?.outdated)
+        ? adoptTarget ? <TeamResultNotice key={adoptable} name={maker} ownCorrection={ownReview} decision={adopted} outdated={received?.outdated} open={part === 'changes'} onOpen={() => choosePart('changes')} />
           : <OwnResultNotice key={ownResult!.id} runId={ownResult!.id} rights={handover} received={delivered} open={part === 'changes'} onOpen={() => choosePart('changes')} />
         : !offline && !cutFreed && <OpenCardActivity language={language} key={`activity:${selected.id}`} card={selected} ended={lastRuns.get(selected.id)} observedAt={board.observedAt}
           members={members} memberId={ownMemberId} onOpenRun={showExecution} />}
@@ -1313,7 +1414,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
               {visibleAreas && <AreaStartNotice data={visibleAreas} board={board} card={selected} language={language} />}
               {visibleMemberRun && !startsAfresh && <div className="remote-member-worker-heading"><strong>{t('runHere')}</strong></div>}
               <TeamAgentSetupPanel key={`${workspaceId}:${projectId}:${ownMemberId}`} workspaceId={workspaceId} memberId={ownMemberId ?? undefined}
-                projectId={projectId} compact disabled={offline || workerBusy} onCheckoutChange={setCheckoutPath} />
+                projectId={projectId} compact disabled={offline || workerBusy} onCheckoutChange={setCheckoutPath} onOpenTeam={onOpenTeam} />
               {agentList === null ? <p className="inline-note" role="status">{t('checkingAgents')}</p>
                 : agentList === 'error' ? <p className="inline-error" role="alert">{t('agentsError')}{' '}
                   <button type="button" className="text-button" onClick={() => setReloadToken((current) => current + 1)}>{t('recheck')}</button></p>
@@ -1442,12 +1543,16 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
               }} />}
           </details>
         </> },
-        ...ownResult || received ? [{ id: 'changes' as const, label: cardSectionCopy(language)('changes'), icon: GitBranch, content: adoptTarget
-          ? <TeamResultAdoption key={adoptable} target={adoptTarget} name={maker} declined={adopted === 'declined'} active={part === 'changes'} offline={offline}
-            onDecided={() => { if (!received) rememberAdoptedRun(ownResult!.id, new Date().toISOString()); setSentRuns(value => value + 1); void reload().catch(() => undefined); }}
-            onTakenBack={() => { if (!received) forgetAdoptedRun(ownResult!.id); setSentRuns(value => value + 1); void reload().catch(() => undefined); }} onOpenCard={switchDetail} />
-          : <TeamMemberResultPreview key={ownResult!.id} workspaceId={workspaceId} projectId={projectId} cardId={selected.id} runId={ownResult!.id}
-            rights={handover} received={delivered} active={part === 'changes'} onSent={() => setSentRuns(value => value + 1)} /> }] : [],
+        ...ownResult || received ? [{ id: 'changes' as const, label: cardSectionCopy(language)('changes'), icon: GitBranch,
+          content: senderRun ? <TeamMemberResultPreview key={senderRun} workspaceId={workspaceId} projectId={projectId}
+            cardId={selected.id} runId={senderRun}
+            onOpenGroup={selected.coordination && !rights.archived && !rights.codeLimit ? () => choosePart('review') : undefined}
+            onOpenMembers={onOpenTeam} ownerReview={review}
+            rights={handover} received={ownTransfer ?? delivered} active={part === 'changes'} verifyRenewal={verifyRenewal}
+            onSent={() => {
+              setSentRuns(value => value + 1);
+              if ((ownerCorrection || ownTransfer) && focusedCard.current === selected.id) void reload().catch(() => undefined);
+            }} /> : review }] : [],
         { id: 'talk', label: detailText('talk'), icon: MessageCircle, count: selected.coordination?.openQuestions, news: news[selected.id], newsLabel: projectChatText[language].newTeamMessages + ' · ' + news[selected.id],
           countLabel: detailText('open', selected.coordination?.openQuestions), empty: detailText('talkEmpty'), content: <>
           {talk ? talk(selected.id, part === 'talk', openChat) : openChat && !rights.archived && <button className="secondary-button remote-card-part-action" type="button" disabled={offline}
@@ -1461,7 +1566,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
           <TeamCardPlanningRequests key={`planning-requests:${selected.id}`} workspaceId={workspaceId}
             projectId={projectId} card={selected} canPropose={rights.canProposePlan} canDecide={rights.canAcceptPlan && canApplyPlanning}
             offline={offline} onReload={reload} focusProposal={proposalFocusCardId === selected.id}
-            focusRequestId={reviewFocus?.cardId === selected.id && !comesForResult ? reviewFocus.requestId : null}
+            focusRequestId={reviewFocus?.cardId === selected.id && !comesForResult && !resultLink ? reviewFocus.requestId : null}
             focusToken={reviewFocus?.cardId === selected.id ? reviewFocus.token : undefined} />
           <div className="remote-card-evidence">
             <ReviewCardLink id={selected.id} worked={Boolean(visibleMemberRun)} />
@@ -1484,7 +1589,15 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
       {(offline || notice || moveFeedback) && <div className="remote-card-notice">{moveFeedback}
         {offline && <p className="inline-note" role="status">{t('draftsOffline')}</p>}
         {notice && !offline && <p className="inline-note" role="status">{notice}</p>}</div>}
-    </aside><CardWidthHandle language={language} /></dialog> : null}
+    </aside><CardWidthHandle language={language} /></dialog> : previous && adoptTarget && maker !== null ?
+      <dialog ref={detail} className="remote-team-card-backdrop" aria-modal={besideChat ? undefined : true}
+        aria-label={resultText('Ergebnis von {0}', maker)} onCancel={event => { event.preventDefault(); closeDetails(); }}>
+        <aside className="remote-team-card-detail">
+          <header><h3>{resultText('Ergebnis von {0}', maker)}</h3>
+            <button type="button" className="icon-button" aria-label={t('closeCard')} onClick={closeDetails}><X size={18} aria-hidden /></button></header>
+          <TeamResultAdoption key={previous.transferId} target={adoptTarget} name={ownReview ? null : maker} declined={false} active offline={offline} onOpenTeam={onOpenTeam} />
+        </aside><CardWidthHandle language={language} />
+      </dialog> : null}
     <BoardMessages>
       {!selected && moveFeedback}
       {positions.feedback}

@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { collectTeamMemberChangedPaths, shareableTeamMemberPath } from '../../src/main/team-member-changes';
 
 const roots: string[] = [];
@@ -33,6 +33,24 @@ it('reports committed renames, staged and unstaged edits, and untracked paths re
   writeFileSync(join(f.root, 'src', 'new.ts'), 'new');
   expect(collectTeamMemberChangedPaths(f.root, f.base).sort())
     .toEqual(['old.txt', 'renamed.txt', 'src/new.ts', 'src/staged.ts']);
+});
+
+it('reports and checks paths only in the selected worktree despite inherited Git paths', () => {
+  const f = fixture(), other = mkdtempSync(join(tmpdir(), 'branchloom-other-worktree-'));
+  roots.push(other);
+  f.git(['worktree', 'add', '-q', '--detach', other, f.base]);
+  const gitDir = f.git(['-C', other, 'rev-parse', '--absolute-git-dir']);
+  f.git(['-C', other, 'rm', '-q', 'old.txt']);
+  writeFileSync(join(other, 'other-only.txt'), 'other');
+  writeFileSync(join(f.root, 'selected.txt'), 'selected');
+  const inspect = vi.fn((_paths: string[]) => true);
+  vi.stubEnv('GIT_DIR', gitDir);
+  vi.stubEnv('GIT_WORK_TREE', other);
+  vi.stubEnv('GIT_INDEX_FILE', join(gitDir, 'index'));
+  try {
+    expect(collectTeamMemberChangedPaths(f.root, f.base, inspect)).toEqual(['selected.txt']);
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(['selected.txt']);
+  } finally { vi.unstubAllEnvs(); }
 });
 
 it('excludes sensitive path names and rejects an unavailable base', () => {

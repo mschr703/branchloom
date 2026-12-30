@@ -1,4 +1,15 @@
+import { TEAM_RUN_WAITING, type TeamRunDependency } from '../../shared/team-run-gate';
 import type { Phrases } from '../phrase-book';
+
+export const needsOverlapReview = ({ status, detail, overlap }: TeamRunDependency) =>
+  status === 'blocked' && detail === TEAM_RUN_WAITING.supplement && overlap === true;
+
+/** The manager shows the next step separately. Keep the original gate reason for permission checks. */
+export function teamWaitDetail(dependency: TeamRunDependency, view: 'card' | 'manager' = 'card'): string {
+  if (!needsOverlapReview(dependency)) return dependency.detail;
+  return view === 'manager' ? 'Eine spätere Übernahme betrifft dieselben Dateien.'
+    : 'Prüfe die Vorgängerkarte erneut, weil eine spätere Übernahme dieselben Dateien betrifft.';
+}
 
 /** What joint results and run order report in German. Keep the wording in step with src/shared/team-joint-messages.ts, team-review-base.ts, team-run-gate.ts and the details from src/main/team-manager-*.ts. */
 export const jointMessages = {
@@ -78,6 +89,8 @@ export const jointMessages = {
   'Die aktuelle QA des Vorgängers wurde ausdrücklich freigegeben.': ['The current QA of the prerequisite was explicitly approved.', 'La QA actuelle du prérequis a été expressément approuvée.', '前置任务的当前 QA 已明确批准。', 'Текущая проверка QA предшественника явно одобрена.'],
   'Der Vorgänger ist von Hand erledigt und freigegeben. Dahinter steht kein Agentenlauf.': ['The prerequisite was finished by hand and approved. No agent run stands behind it.', 'Le prérequis a été terminé à la main et validé. Aucune exécution d’agent ne l’atteste.', '前置卡片由人工完成并已放行，背后没有智能体运行。', 'Предшественник выполнен вручную и одобрен. Запуска агента за ним нет.'],
   'Das Gerät meldet den erfolgreichen Vorgängerlauf. Dateien werden nicht automatisch übernommen.': ['The device reports that the prerequisite run succeeded. Files are not adopted automatically.', 'L’appareil signale la réussite de l’exécution préalable. Les fichiers ne sont pas repris automatiquement.', '设备报告前置运行已成功。文件不会自动采用。', 'Устройство сообщает об успешном предшествующем запуске. Файлы не переносятся автоматически.'],
+  'Prüfe die Vorgängerkarte erneut, weil eine spätere Übernahme dieselben Dateien betrifft.': ['Review the prerequisite card again because a later update affects the same files.', 'Vérifiez à nouveau la carte préalable, car une modification intégrée depuis touche les mêmes fichiers.', '后续合入的改动涉及相同的文件，请重新检查前置卡片。', 'Проверьте предшествующую карточку ещё раз, поскольку позже были приняты изменения в тех же файлах.'],
+  'Eine spätere Übernahme betrifft dieselben Dateien.': ['A later update affects the same files.', 'Une modification intégrée depuis touche les mêmes fichiers.', '后续合入的改动涉及相同的文件。', 'Позже были приняты изменения в тех же файлах.'],
   'Der Nachtrag zum Vorgänger braucht noch eine bestätigte Prüfung.': ['The follow-up to the prerequisite still needs a confirmed check.', 'Le complément au prérequis demande encore une vérification confirmée.', '前置任务的补充仍需确认检查。', 'Дополнение к предшественнику ещё требует подтверждённой проверки.'],
   'Der vorherige Ablauf ist noch nicht vollständig abgeschlossen.': ['The previous plan is not fully completed yet.', 'Le déroulement précédent n’est pas encore entièrement terminé.', '之前的流程尚未全部完成。', 'Предыдущий план ещё не завершён полностью.'],
   'Für den Vorgänger fehlt ein aktueller Laufbeleg.': ['The prerequisite has no current run record.', 'Il manque un relevé d’exécution à jour pour le prérequis.', '前置任务缺少最新的运行记录。', 'У предшественника нет актуальной записи о запуске.'],

@@ -49,7 +49,8 @@ function waitState(t: Text, snapshot: WaitBoard, wait: ShownWait): string {
   const place = !card ? t(away[wait.away ?? 'trash']) : card.archivedAt ? t('Im Archiv') : snapshot.columns.find(column => column.id === card.columnId)?.name ?? '';
   const origin = { manual: '', split: t('als Teilkarte festgelegt'), whiteboard: t('im Whiteboard festgelegt'), plan: t('im Workflow-Plan festgelegt') }[wait.source];
   const released = wait.releasedAt && t.date(wait.releasedAt, { dateStyle: 'medium', timeStyle: 'short' });
-  const state = wait.state === 'confirm' ? [t(wait.again ? 'Erledigt, seit der Freigabe geändert' : 'Erledigt, Freigabe fehlt noch')]
+  const state = wait.reviewInWorkflow ? [t('Änderungen im Workflow prüfen')]
+    : wait.state === 'confirm' ? [t(wait.again ? 'Erledigt, seit der Freigabe geändert' : 'Erledigt, Freigabe fehlt noch')]
     : wait.state === 'done' ? [released ? wait.by ? t('Freigegeben am {0} von {1}', released, wait.by) : t('Freigegeben am {0}', released)
       : wait.approval ? t('QA-Freigabe: {0}', wait.approval) : t('Ergebnis belegt'), wait.runId ? t('Lauf #{0}', wait.runId.slice(0, 8)) : '']
     : snapshot.references?.includes(wait.cardId) ? [t('Referenz, wird nicht erledigt')] : [t('Noch offen'), place];
@@ -77,8 +78,9 @@ export function CardWaitsField({ language, snapshot, card, mutate, actions = own
   if (locked && !waits.length && !next.length && !error) return null;
   return <section className="card-waits" aria-labelledby={id + 'title'}>
     <h3 id={id + 'title'}>{t('Wartet auf')}</h3>
-    {waits.length ? <ul className="card-waits-list">{waits.map(wait => <li key={wait.cardId} data-state={wait.state}>
-      {wait.state === 'done' ? <Check size={15} aria-hidden /> : wait.state === 'confirm' ? <Hourglass size={15} aria-hidden /> : <Clock3 size={15} aria-hidden />}
+    {waits.length ? <ul className="card-waits-list">{waits.map(wait => <li key={wait.cardId} data-state={wait.reviewInWorkflow ? 'open' : wait.state}>
+      {wait.state === 'done' && !wait.reviewInWorkflow ? <Check size={15} aria-hidden /> :
+        wait.state === 'confirm' ? <Hourglass size={15} aria-hidden /> : <Clock3 size={15} aria-hidden />}
       <div>{title(wait.cardId, wait.title)}<small>{waitState(t, snapshot, wait)}</small>{wait.reason && <small>{t.message(wait.reason)}</small>}</div>
       {answer && !wait.away && wait.state === 'confirm' && <button className="secondary-button small" type="button" disabled={busy} onClick={() => release(wait, true)}>{t('Freigeben')}</button>}
       {answer && !wait.away && wait.releasedAt && <button className="text-button" type="button" disabled={busy} onClick={() => release(wait, false)}>{t('Zurücknehmen')}</button>}
@@ -154,7 +156,9 @@ function waitsSummary(language: LanguagePreference, snapshot: WaitBoard, card: W
   if (!stage) return null;
   const t = cardWaitsText.speak(language);
   if (stage === 'free') return { stage, label: t('Frei, Vorgänger erledigt'), more: 0 };
-  const missing = waitsOf(snapshot, card.id).filter(wait => wait.state !== 'done'), open = missing.find(wait => wait.state === 'open');
+  const missing = waitsOf(snapshot, card.id).filter(wait => wait.state !== 'done' || wait.reviewInWorkflow);
+  const open = missing.find(wait => wait.state === 'open'), review = missing.find(wait => wait.reviewInWorkflow);
+  if (!open && review) return { stage, label: t('Änderungen von „{0}“ prüfen', review.title), more: missing.length - 1 };
   return { stage: open ? 'waiting' : 'confirm', label: open ? t('Wartet auf „{0}“', open.title) : t('Freigabe offen: „{0}“ ist erledigt', missing[0]!.title), more: missing.length - 1 };
 }
 

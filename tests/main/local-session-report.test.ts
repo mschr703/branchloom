@@ -5,6 +5,8 @@ import { afterEach, expect, it } from 'vitest';
 import { recordCodexObservedEvents } from '../../src/main/codex-observed-events';
 import { localRunEvidence, recordFinalReport } from '../../src/main/local-session-report';
 import { recordSessionLaunch, sessionRunEvidence } from '../../src/main/session-evidence';
+import { recordGitCaptureSettled, recordProcessExited } from '../../src/main/session-finalization';
+import type { RunGitPoint } from '../../src/shared/session-evidence';
 import { StudioStore } from '../../src/main/store';
 
 const stores: StudioStore[] = [];
@@ -26,11 +28,13 @@ function fixture() {
   const projectId = store.createProject({ name: 'Synthetic', path: root }).id;
   const card = store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title: 'Search' });
   const agent = store.saveAgent({ name: 'Synthetic Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true });
-  function start(mode: 'interactive' | 'one-shot' = 'one-shot') {
-    const session = store.createSession({ cardId: card.id, agentId: agent.id, codexEphemeral: mode === 'one-shot' });
+  function start(mode: 'interactive' | 'one-shot' = 'one-shot', copy?: Pick<RunGitPoint, 'head' | 'dirty'>) {
+    const session = store.createSession({ cardId: card.id, agentId: agent.id, codexEphemeral: mode === 'one-shot',
+      worktreePath: copy ? join(root, 'copy') : null });
     recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind, mode,
       configuredModel: null, configuredEffort: null, profileArgumentCount: 0, promptDelivery: 'argv', sources: ['card-text'],
-      git: { scope: 'project', head: null, dirty: null, checkedAt: session.startedAt } });
+      git: copy ? { ...copy, scope: 'card-worktree', checkedAt: session.startedAt }
+        : { scope: 'project', head: null, dirty: null, checkedAt: session.startedAt } });
     return session;
   }
   const input = (sessionId: string) => ({ projectId, sessionId });
@@ -113,6 +117,123 @@ it('bounds long text without breaking Unicode or persisting an incomplete JSON d
   const prefix = 'x'.repeat(7_998);
   recordFinalReport(store, finished, JSON.stringify({ summary: prefix + '🪵 tail', tests: 'More' }));
   expect(localRunEvidence(store, input(finished.id)).finalMessage).toBe(prefix + '…');
+});
+
+it('shows only a requested live update for the matching local card without saving it as an answer', () => {
+  const { store, input, start, projectId } = fixture();
+  const run = start();
+  const scope = { ...input(run.id), overviewCardId: run.cardId };
+  const draft = 'Checking the smaller layout.';
+  const send = (id: string) => { expect(id).toBe(run.id); return draft; };
+  const once = localRunEvidence(store, scope, send);
+  expect(once.progressMessage).toBe(draft);
+  expect(once).not.toHaveProperty('finalMessage');
+  expect(localRunEvidence(store, scope)).not.toHaveProperty('progressMessage');
+  expect(sessionRunEvidence(store, scope)).not.toHaveProperty('progressMessage');
+  const deny = () => { throw new Error('must not inspect this stream'); };
+  expect(localRunEvidence(store, input(run.id), deny)).not.toHaveProperty('progressMessage');
+  expect(localRunEvidence(store, { ...scope, overviewCardId: 'other' }, deny)).not.toHaveProperty('progressMessage');
+  expect(() => localRunEvidence(store, { ...scope, projectId: projectId + 'x' }, send)).toThrow();
+  for (const hidden of ['{"type":"item.completed","text":"hidden"}', '<analysis>hidden</analysis>', 'x'.repeat(8001)]) {
+    expect(localRunEvidence(store, scope, () => hidden)).not.toHaveProperty('progressMessage');
+  }
+  store.finishSession(run.id, 'exited', 0);
+  expect(localRunEvidence(store, scope, deny)).not.toHaveProperty('progressMessage');
+  expect(localRunEvidence(store, scope, deny)).not.toHaveProperty('finalMessage');
+  const interactive = start('interactive');
+  expect(localRunEvidence(store, { ...input(interactive.id), overviewCardId: interactive.cardId }, deny))
+    .not.toHaveProperty('progressMessage');
+});
+
+it('keeps an open handoff item with the matching successful local overview only', () => {
+  const { store, input, start, projectId } = fixture();
+  const first = start();
+  const scope = { ...input(first.id), overviewCardId: first.cardId };
+  const at = first.startedAt;
+  const put = store.db.prepare('INSERT OR REPLACE INTO run_handoffs(session_id, notes_json, received_at) VALUES (?, ?, ?)');
+  const pending = 'The browser could not start.';
+  const notes = JSON.stringify({ new: 'Unrelated note', checked: 'Other claim', open: pending });
+  put.run(first.id, notes, at);
+  expect(localRunEvidence(store, scope)).not.toHaveProperty('handoffOpen');
+  recordFinalReport(store, store.finishSession(first.id, 'exited', 0), 'Changes ready.');
+  expect(localRunEvidence(store, scope)).toMatchObject({ finalMessage: 'Changes ready.', handoffOpen: pending });
+  expect(JSON.stringify(localRunEvidence(store, scope))).not.toMatch(/Unrelated note|Other claim/);
+  expect(localRunEvidence(store, input(first.id))).not.toHaveProperty('handoffOpen');
+  expect(localRunEvidence(store, { ...scope, overviewCardId: 'other' })).not.toHaveProperty('handoffOpen');
+  expect(sessionRunEvidence(store, scope)).not.toHaveProperty('handoffOpen');
+  const second = start();
+  store.finishSession(second.id, 'exited', 0);
+  expect(localRunEvidence(store, { ...scope, sessionId: second.id })).not.toHaveProperty('handoffOpen');
+  expect(localRunEvidence(store, scope).handoffOpen).toBe(pending);
+  const failed = start();
+  put.run(failed.id, notes, at);
+  store.finishSession(failed.id, 'failed', 1);
+  expect(localRunEvidence(store, { ...scope, sessionId: failed.id })).not.toHaveProperty('handoffOpen');
+  for (const raw of ['{', JSON.stringify({ open: '   ' }), JSON.stringify({ open: '{"type":"item.completed"}' })]) {
+    put.run(first.id, raw, at);
+    expect(localRunEvidence(store, scope)).not.toHaveProperty('handoffOpen');
+  }
+  put.run(first.id, notes, at);
+  store.db.prepare("INSERT INTO team_workspaces (id, name, created_at) VALUES ('w', 'Team', ?)").run(at);
+  store.db.prepare("INSERT INTO team_projects (project_id, workspace_id, added_at) VALUES (?, 'w', ?)").run(projectId, at);
+  expect(localRunEvidence(store, scope)).not.toHaveProperty('handoffOpen');
+});
+
+it('distinguishes a missing file comparison from one that is still in progress', () => {
+  const { store, start, input, open, projectId } = fixture();
+  const copy = { head: 'a'.repeat(40), dirty: true };
+  const first = start('one-shot', copy);
+  const scope = { ...input(first.id), overviewCardId: first.cardId };
+  recordProcessExited(store, first.id, 0);
+  const finished = store.finishSession(first.id, 'exited', 0);
+  recordFinalReport(store, finished, 'Ready for review.');
+  expect(localRunEvidence(store, scope)).not.toHaveProperty('fileCheckIssue');
+  recordGitCaptureSettled(store, first.id, false);
+  expect(localRunEvidence(store, scope)).toMatchObject({ finalMessage: 'Ready for review.', fileCheckIssue: 'result' });
+  expect(localRunEvidence(store, input(first.id))).not.toHaveProperty('fileCheckIssue');
+  expect(localRunEvidence(store, { ...scope, overviewCardId: 'other' })).not.toHaveProperty('fileCheckIssue');
+  expect(sessionRunEvidence(store, scope)).not.toHaveProperty('fileCheckIssue');
+  const next = start('one-shot', copy);
+  recordProcessExited(store, next.id, 0);
+  store.finishSession(next.id, 'exited', 0);
+  recordGitCaptureSettled(store, next.id, true);
+  store.close();
+  const reopened = open();
+  expect(localRunEvidence(reopened, { ...scope, sessionId: next.id })).not.toHaveProperty('fileCheckIssue');
+  expect(localRunEvidence(reopened, scope).fileCheckIssue).toBe('result');
+  const at = new Date().toISOString();
+  reopened.db.prepare("INSERT INTO team_workspaces (id, name, created_at) VALUES ('w', 'Team', ?)").run(at);
+  reopened.db.prepare("INSERT INTO team_projects (project_id, workspace_id, added_at) VALUES (?, 'w', ?)").run(projectId, at);
+  expect(localRunEvidence(reopened, scope)).not.toHaveProperty('fileCheckIssue');
+});
+
+it('flags an uncertain start only on a successful run in a separate working copy', () => {
+  const { store, start, input } = fixture();
+  for (const head of [null, 'b'.repeat(40)]) {
+    const run = start('one-shot', { head, dirty: null });
+    const scope = { ...input(run.id), overviewCardId: run.cardId };
+    expect(localRunEvidence(store, scope)).not.toHaveProperty('fileCheckIssue');
+    recordProcessExited(store, run.id, 0);
+    store.finishSession(run.id, 'exited', 0);
+    recordGitCaptureSettled(store, run.id, !!head);
+    expect(localRunEvidence(store, scope).fileCheckIssue).toBe('start');
+  }
+  const ordinary = store.finishSession(start().id, 'exited', 0);
+  const failed = store.finishSession(start('one-shot', { head: null, dirty: null }).id, 'failed', 1);
+  for (const run of [ordinary, failed]) {
+    expect(localRunEvidence(store, { ...input(run.id), overviewCardId: run.cardId })).not.toHaveProperty('fileCheckIssue');
+  }
+});
+
+it('does not request a private progress message for a project shared with a team', () => {
+  const { store, input, start, projectId } = fixture();
+  const run = start();
+  const at = new Date().toISOString();
+  store.db.prepare("INSERT INTO team_workspaces (id, name, created_at) VALUES ('w', 'Team', ?)").run(at);
+  store.db.prepare("INSERT INTO team_projects (project_id, workspace_id, added_at) VALUES (?, 'w', ?)").run(projectId, at);
+  expect(localRunEvidence(store, { ...input(run.id), overviewCardId: run.cardId }, () => {
+    throw new Error('shared project');
+  })).not.toHaveProperty('progressMessage');
 });
 
 it('exposes only the four latest observed event metadata rows for the selected session', () => {

@@ -122,7 +122,7 @@ type DiscussionProps = {
   /** The team manager of this device was chosen here. */ onManagerChosen?: () => void;
   onOpenCard?: OpenChatCard;
   /** How results reach the owner of this project. */
-  resultWay?: Pick<ResultWay, 'pickup' | 'maySend'>;
+  resultWay?: Omit<ResultWay, 'people'>;
   /** Who has this project in front of them. Undefined while nobody knows. */
   viewers?: readonly TeamPresenceMember[];
   canPlanProject?: boolean;

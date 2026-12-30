@@ -49,9 +49,15 @@ export function waitStage(waits: CardWait[]): 'waiting' | 'free' | null {
   return waits.every(wait => wait.state === 'done') ? 'free' : 'waiting';
 }
 
+// An independently finished run and an available input for the next workflow
+// card are separate facts. This changes neither permissions nor the run gate.
+function boardWaitStage(waits: CardWait[]) {
+  return waits.some(wait => wait.reviewInWorkflow) ? 'waiting' : waitStage(waits);
+}
+
 /** What the front of a card says. Once work began or ended, it says that instead. */
 export function shownWaitStage(snapshot: WaitBoard, card: WaitCard): ReturnType<typeof waitStage> {
-  const stage = awaitsWork(snapshot, card) ? waitStage(waitsOf(snapshot, card.id)) : null;
+  const stage = awaitsWork(snapshot, card) ? boardWaitStage(waitsOf(snapshot, card.id)) : null;
   return stage === 'free' && snapshot.sessions.some(session => session.cardId === card.id) ? null : stage;
 }
 
@@ -92,12 +98,12 @@ export function boardMemory(projectId: string): BoardMemory {
 /** Notes which cards stopped waiting since the last look. */
 export function noticeFreeCards(snapshot: WaitBoard): void {
   const memory = boardMemory(snapshot.project.id);
-  const running = new Set(snapshot.sessions.filter(session => session.state === 'running').map(session => session.cardId));
+  const started = new Set(snapshot.sessions.map(session => session.cardId));
   const waiting = new Set<string>(), free = new Set<string>();
   for (const card of snapshot.cards) if (awaitsWork(snapshot, card)) {
-    const stage = waitStage(waitsOf(snapshot, card.id));
+    const stage = boardWaitStage(waitsOf(snapshot, card.id));
     if (stage === 'waiting') waiting.add(card.id);
-    if (stage === 'free' && !running.has(card.id) && (memory.waiting.has(card.id) || memory.free.has(card.id))) free.add(card.id);
+    if (stage === 'free' && !started.has(card.id) && (memory.waiting.has(card.id) || memory.free.has(card.id))) free.add(card.id);
   }
   memory.waiting = waiting;
   memory.free = free;

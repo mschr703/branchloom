@@ -4,6 +4,7 @@ import { TEAM_CARD_LIMIT } from '../shared/team-coordination';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { StudioStore } from './store';
 import { requireTeamProjectCapability } from './team-workspace';
+import { TeamAdoptions } from './team-adoption-chain';
 import { COMMIT, JOINT_INVALID } from './team-joint-files';
 
 /** No file data or paths. Withdrawing any contribution deletes its grant. Changing a branch
@@ -29,6 +30,43 @@ export function installTeamReviewBase(db: Database.Database): void {
     CHECK (base_revision = previous_revision + 1 AND previous_revision > 0 AND base_commit <> previous_commit)
   );
   CREATE INDEX IF NOT EXISTS idx_review_base_source_run ON team_review_base_sources(run_id);
+  -- A correction becomes an input only after its adoption, even if delivery is later withdrawn.
+  CREATE TABLE IF NOT EXISTS team_correction_offers (
+    run_id TEXT PRIMARY KEY REFERENCES team_member_runs(id) ON DELETE CASCADE
+  );
+  CREATE TABLE IF NOT EXISTS team_member_corrections (
+    project_id TEXT NOT NULL REFERENCES team_projects(project_id) ON DELETE CASCADE,
+    base_revision INTEGER NOT NULL, base_commit TEXT NOT NULL,
+    previous_revision INTEGER NOT NULL, previous_commit TEXT NOT NULL,
+    run_id TEXT NOT NULL UNIQUE REFERENCES team_member_runs(id) ON DELETE CASCADE,
+    transfer_id TEXT NOT NULL UNIQUE, adopted_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, base_revision),
+    CHECK (base_revision = previous_revision + 1 AND previous_revision > 0 AND base_commit <> previous_commit)
+  );
+  -- An owner may confirm that an exact edit of the same regular file continues
+  -- an earlier result. Never infer this from two matching filenames alone.
+  CREATE TABLE IF NOT EXISTS team_correction_continuations (
+    transfer_id TEXT NOT NULL REFERENCES team_member_corrections(transfer_id) ON DELETE CASCADE,
+    source_run_id TEXT NOT NULL REFERENCES team_member_runs(id) ON DELETE CASCADE,
+    source_proof TEXT NOT NULL, decision_token TEXT NOT NULL, continued INTEGER NOT NULL CHECK(continued IN (0,1)),
+    PRIMARY KEY (transfer_id, source_run_id)
+  );
+  -- Every adoption chain starts with one exact source receipt.
+  -- A single run has no group and never counts as a joint approval.
+  CREATE VIEW IF NOT EXISTS team_run_adoptions AS
+    SELECT project_id, base_revision, base_commit, previous_revision, previous_commit, run_id, group_id, group_revision
+      FROM team_review_base_sources
+    UNION ALL
+    SELECT project_id, base_revision, base_commit, previous_revision, previous_commit, run_id, NULL, NULL
+      FROM team_member_corrections;
+  -- Protect the starting revision even if the worker finished after a
+  -- deliberate switch back to an ordinary Git base. The old run must never
+  -- be collected as a normal result just because its grant expired.
+  CREATE VIEW IF NOT EXISTS team_protected_result_runs AS
+    SELECT run_id FROM team_correction_offers
+    UNION ALL SELECT r.id AS run_id FROM team_member_runs r WHERE r.base_revision>0 AND EXISTS (
+      SELECT 1 FROM team_run_adoptions a WHERE a.project_id=r.project_id
+        AND a.base_revision=r.base_revision AND a.base_commit=r.base_commit);
   CREATE TABLE IF NOT EXISTS team_review_base_history (
     project_id TEXT NOT NULL REFERENCES team_projects(project_id) ON DELETE CASCADE,
     base_revision INTEGER NOT NULL CHECK(base_revision > 1), base_commit TEXT NOT NULL,
@@ -76,14 +114,7 @@ export function currentRunBase(db: Database.Database, projectId: string,
   current: { commit: string | null; revision: number },
   source: { id: string; base_commit: string; base_revision: number; group_id: string | null; group_revision: number | null }
 ): boolean {
-  if (current.commit && current.commit === source.base_commit && current.revision === source.base_revision) return true;
-  if (!current.commit || !source.group_id || !source.group_revision ||
-    current.revision !== source.base_revision + 1 || current.commit === source.base_commit) return false;
-  return !!db.prepare(`SELECT 1 FROM team_review_base_sources
-    WHERE project_id = ? AND base_revision = ? AND run_id = ? AND base_commit = ?
-      AND previous_revision = ? AND previous_commit = ? AND group_id = ? AND group_revision = ?`)
-    .get(projectId, current.revision, source.id, current.commit, source.base_revision, source.base_commit,
-      source.group_id, source.group_revision);
+  return new TeamAdoptions(db).match(projectId, current, source).reason === null;
 }
 
 /** Retain only the fact of an adoption. Historic timestamps are never inferred from uploads or

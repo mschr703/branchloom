@@ -7,7 +7,7 @@ import { finishedColumnName } from '../shared/review-destination';
 import { ownResultText } from './components/own-result-language';
 import type { chatManagerText } from './components/team-chat-manager-language';
 import { teamResultText } from './components/team-result-language';
-import { adoptedRun, sentResult } from './sent-results';
+import { adoptedRun, missingCorrectionReceipt, sentResult } from './sent-results';
 import { shownResult } from './team-ended-runs';
 
 type Card = CollaborativeTeamBoard['cards'][number];
@@ -31,6 +31,8 @@ export interface ResultWay {
   pickup?: 'open' | 'closed';
   /** This person may send results. */
   maySend?: boolean;
+  /** The service and this member's permissions allow a fresh individual handover. */
+  memberCorrections?: boolean;
 }
 /** What was said about a card in the chat, and what this device knows of it. */
 export interface CardTalk { voice?: CardVoice; trouble?: TroubleVoice; own?: OwnChatRun; way?: ResultWay }
@@ -87,12 +89,15 @@ export function chatCardState(board: CollaborativeTeamBoard, card: Card | undefi
     if (mine && own?.waits) return { kind: 'needs', label: answer.byId === me ? t('Deine Antwort ist da') : t('{0} hat geantwortet', answer.by), open: false, act: 'continue' };
     return { kind: 'waits', label: mine ? t('Die Antwort ist da') : t('Die Antwort ist da. Weiter geht es bei {0}', post.by), open: false };
   }
+  if (way.memberCorrections && way.pickup === 'open' && way.maySend && ended && missingCorrectionReceipt(board, card, me, ended.runId))
+    return { kind: 'ended', label: ownResultText.speak(t.language)('Die frühere Sendung ist nicht mehr verfügbar.'), open: false, act: 'send', result: ended.runId };
   if (result) return handedOver(result, me, t, way);
   const again = free(board, card, me) && { act: 'again' as const };
+  const availableWay = way.memberCorrections && (card.coordination || board.repositoryBases || card.base) ? { ...way, maySend: false } : way;
   if (ended?.stopped) return { kind: 'stopped', label: ended.actorId === me ? t('Dein Lauf wurde gestoppt') : t('Lauf von {0} wurde gestoppt', ended.actorName), open: false, ...again };
   const over = ended ? { failed: ended.state === 'failed', by: ended.actorName, mine: ended.actorId === me } : said && { failed: said.post.kind === 'failed', by: said.post.by, mine: said.post.byId === me };
   if (over) return over.failed ? { kind: 'failed', label: over.mine ? t('Dein Lauf ist fehlgeschlagen') : t('Lauf von {0} ist fehlgeschlagen', over.by), open: false, ...again }
-    : { kind: 'ended', label: over.mine ? t('Dein Agent ist fertig') : t('Agent von {0} ist fertig', over.by), open: false, ...(ended && nextStep({ runId: ended.runId, byId: ended.actorId, by: ended.actorName, mine: over.mine }, me, t, way)) };
+    : { kind: 'ended', label: over.mine ? t('Dein Agent ist fertig') : t('Agent von {0} ist fertig', over.by), open: false, ...(ended && nextStep({ runId: ended.runId, byId: ended.actorId, by: ended.actorName, mine: over.mine }, me, t, availableWay)) };
   if (card.phase?.wait) return { kind: 'needs', label: t('Wartet auf eine Freigabe'), open: false };
   if (card.runGate?.canStart === false) {
     const first = card.runGate.dependencies.find(item => item.status === 'blocked');

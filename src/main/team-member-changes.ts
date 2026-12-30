@@ -1,11 +1,13 @@
 import { gitPathOptions, requireCompleteGitPaths } from './git-long-paths';
+import { memberGitEnvironment } from './team-member-content-scan';
+import { disabledHooks, localGitEnvironment } from './worktree-inspection';
 import { spawnSync } from 'node:child_process';
 
 const HASH = /^[0-9a-f]{40,64}$/i;
 
 function git(cwd: string, args: string[]): string {
-  const result = spawnSync('git', [...gitPathOptions, ...args], { cwd, encoding: 'utf8', timeout: 30_000,
-    maxBuffer: 256 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', disabledHooks, ...args], { cwd, encoding: 'utf8', timeout: 30_000,
+    maxBuffer: 256 * 1024, windowsHide: true, env: args[0] === 'rev-parse' ? memberGitEnvironment() : localGitEnvironment() });
   requireCompleteGitPaths(args, result.stderr);
   if (result.error || result.status !== 0) throw new Error('Could not inspect local member changes.');
   return result.stdout;
@@ -32,10 +34,12 @@ export function collectTeamMemberChangedPaths(worktreePath: string, baseCommit: 
   try { initial = git(worktreePath, ['rev-parse', '--verify', `${baseCommit}^{commit}`]).trim(); }
   catch { throw new Error('Member run Git base is unavailable locally.'); }
   if (initial !== baseCommit) throw new Error('Member run Git base is unavailable locally.');
+  // Match createCheckout's line endings and ignore rules, even when Git
+  // has to read every file because its modification time is recent.
   // --no-renames reports both sides of a rename, which matters for overlap warnings.
-  const tracked = git(worktreePath, ['-c', 'core.fsmonitor=false', 'diff', '--no-ext-diff', '--no-textconv',
+  const tracked = git(worktreePath, ['diff', '--no-ext-diff', '--no-textconv',
     '--no-renames', '--name-only', '-z', baseCommit, '--']);
-  const untracked = git(worktreePath, ['-c', 'core.fsmonitor=false', 'ls-files', '--others', '--exclude-standard', '-z']);
+  const untracked = git(worktreePath, ['ls-files', '--others', '--exclude-standard', '-z']);
   const paths = new Set<string>();
   const changed = [...tracked.split('\0'), ...untracked.split('\0')].filter(Boolean);
   if (beforeSharing && !beforeSharing(changed)) throw Error('Protected repository changes require review.');
