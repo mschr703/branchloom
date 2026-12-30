@@ -10,7 +10,7 @@ const reply = (status: number, body: unknown) => new Response(JSON.stringify(bod
 describe('development account identity probe', () => {
   it('checks exact subject and role using the isolated session request', async () => {
     const request = vi.fn(async () => reply(200, { subject: 'admin-fixture', role: 'admin' }));
-    const result = await probeDevIdentity({ account, cardId: 'card', origin, request, stillAllowed: () => true });
+    const result = await probeDevIdentity({ account, cardId: 'card', origin, request, stillAllowed: async () => true });
     expect(result.state).toBe('verified');
     expect(request).toHaveBeenCalledWith(`${origin}/api/me`, expect.objectContaining({ method: 'GET', credentials: 'include', redirect: 'manual' }));
     expect(JSON.stringify(result)).not.toContain('cookie');
@@ -23,17 +23,16 @@ describe('development account identity probe', () => {
       [new Response('{bad', { status: 200 }), 'unavailable'],
       [new Response('x', { status: 200, headers: { 'content-length': '5000' } }), 'unavailable'],
     ] as const) {
-      const result = await probeDevIdentity({ account, cardId: 'card', origin, request: async () => response, stillAllowed: () => true });
+      const result = await probeDevIdentity({ account, cardId: 'card', origin, request: async () => response, stillAllowed: async () => true });
       expect(result.state).toBe(expected);
     }
   });
 
-  it('rejects a changed card grant before and after the network request', async () => {
+  it.each([[1, 'before the request'], [2, 'before the reply'], [3, 'while the reply was read']] as const)('rejects a grant that is gone at check %i, %s', async (gone) => {
     const request = vi.fn(async () => reply(200, { subject: 'admin-fixture', role: 'admin' }));
-    expect((await probeDevIdentity({ account, cardId: 'card', origin, request, stillAllowed: () => false })).state).toBe('access-denied');
-    expect(request).not.toHaveBeenCalled();
     let checks = 0;
-    const changed = await probeDevIdentity({ account, cardId: 'card', origin, request, stillAllowed: () => ++checks === 1 });
+    const changed = await probeDevIdentity({ account, cardId: 'card', origin, request, stillAllowed: async () => ++checks !== gone });
     expect(changed.state).toBe('access-denied');
+    expect(request).toHaveBeenCalledTimes(gone === 1 ? 0 : 1);
   });
 });

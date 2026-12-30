@@ -117,8 +117,8 @@ export async function runF01VisibleSmoke(window: BrowserWindow, store: StudioSto
       const secondRun = await launch(${JSON.stringify(second.id)}, 'B');
       return { firstRun, secondRun };
     })()`);
-    const firstRun = runner.verifyCurrentPreview(first.id, runs.firstRun.id);
-    const secondRun = runner.verifyCurrentPreview(second.id, runs.secondRun.id);
+    const firstRun = await runner.verifyCurrentPreviewAsync(first.id, runs.firstRun.id);
+    const secondRun = await runner.verifyCurrentPreviewAsync(second.id, runs.secondRun.id);
     if (firstRun.port === secondRun.port || firstRun.url === secondRun.url || firstRun.branch === secondRun.branch
       || (await (await fetch(firstRun.url)).text()).trim() !== 'READY:A'
       || (await (await fetch(secondRun.url)).text()).trim() !== 'READY:B')

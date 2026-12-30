@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 export type PreviewListenerOwnership = 'owned' | 'foreign' | 'unverified' | 'unsupported';
@@ -40,24 +40,7 @@ export function windowsProcessDescendsFrom(output: string, listenerPid: number, 
   return false;
 }
 
-/** Fail closed on Windows when the socket owner or ancestry cannot be determined. */
-export function previewListenerOwnership(port: number, rootPid: number): PreviewListenerOwnership {
-  if (process.platform !== 'win32') return 'unsupported';
-  try {
-    const sockets = execFileSync('netstat.exe', ['-ano', '-p', 'tcp'], {
-      encoding: 'utf8', timeout: 2500, windowsHide: true, maxBuffer: 2_000_000,
-    });
-    const listenerPid = windowsLoopbackListenerPid(sockets, port);
-    if (!listenerPid) return 'unverified';
-    if (listenerPid === rootPid) return 'owned';
-    const processes = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PROCESS_TABLE], {
-      encoding: 'utf8', timeout: 6000, windowsHide: true, maxBuffer: 2_000_000,
-    });
-    return windowsProcessDescendsFrom(processes, listenerPid, rootPid) ? 'owned' : 'foreign';
-  } catch { return 'unverified'; }
-}
-
-/** Asynchronous form for Electron's network interception; never blocks the main event loop on CIM. */
+/** Fail closed on Windows when the socket owner or ancestry cannot be determined. Windows can take seconds, so this never blocks the main event loop. */
 export async function previewListenerOwnershipAsync(port: number, rootPid: number): Promise<PreviewListenerOwnership> {
   if (process.platform !== 'win32') return 'unsupported';
   try {

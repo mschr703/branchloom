@@ -31,18 +31,18 @@ async function boundedJson(response: Response): Promise<Record<string, unknown>>
 export async function readSeedAccount(input: {
   origin: string; path: string; target: DevAccount;
   request: (url: string, init: RequestInit) => Promise<Response>;
-  stillAllowed: () => boolean;
+  stillAllowed: () => Promise<boolean>;
 }): Promise<'exists' | 'missing'> {
-  if (!input.stillAllowed()) throw new Error('Card grant or preview changed.');
+  if (!await input.stillAllowed()) throw new Error('Card grant or preview changed.');
   const url = new URL(input.path, `${input.origin}/`);
   url.searchParams.set('subject', input.target.subject);
   url.searchParams.set('role', input.target.role);
   if (url.origin !== input.origin) throw new Error('Seed endpoint left the preview.');
   const response = await input.request(url.href, { method: 'GET', credentials: 'include', redirect: 'manual', signal: AbortSignal.timeout(10_000) });
-  if (!input.stillAllowed()) throw new Error('Card grant or preview changed.');
+  if (!await input.stillAllowed()) throw new Error('Card grant or preview changed.');
   if (response.status !== 200 || response.redirected) throw new SeedEndpointError(response.status);
   const body = await boundedJson(response);
-  if (!input.stillAllowed()) throw new Error('Card grant or preview changed.');
+  if (!await input.stillAllowed()) throw new Error('Card grant or preview changed.');
   if (body.subject !== input.target.subject || body.role !== input.target.role || typeof body.exists !== 'boolean') {
     throw new Error('Seed lookup did not match the target subject and role.');
   }
@@ -52,9 +52,9 @@ export async function readSeedAccount(input: {
 export async function createSeedAccount(input: {
   origin: string; path: string; target: DevAccount; requestId: string;
   request: (url: string, init: RequestInit) => Promise<Response>;
-  stillAllowed: () => boolean;
+  stillAllowed: () => Promise<boolean>;
 }): Promise<void> {
-  if (!input.stillAllowed()) throw new Error('Card grant or preview changed.');
+  if (!await input.stillAllowed()) throw new Error('Card grant or preview changed.');
   const url = new URL(input.path, `${input.origin}/`);
   if (url.origin !== input.origin) throw new Error('Seed endpoint left the preview.');
   const response = await input.request(url.href, {
@@ -62,10 +62,10 @@ export async function createSeedAccount(input: {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ subject: input.target.subject, role: input.target.role, requestId: input.requestId }),
   });
-  if (!input.stillAllowed()) throw new Error('Card grant or preview changed.');
+  if (!await input.stillAllowed()) throw new Error('Card grant or preview changed.');
   if (![200, 201].includes(response.status) || response.redirected) throw new SeedEndpointError(response.status);
   const body = await boundedJson(response);
-  if (!input.stillAllowed()) throw new Error('Card grant or preview changed.');
+  if (!await input.stillAllowed()) throw new Error('Card grant or preview changed.');
   if (body.subject !== input.target.subject || body.role !== input.target.role || body.exists !== true || body.requestId !== input.requestId || typeof body.created !== 'boolean') {
     throw new Error('Seed creation receipt does not match the requested target.');
   }
