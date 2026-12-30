@@ -284,6 +284,46 @@ it('brings the next prompt before the output for a local workflow correction, wi
   expect(updateCard).not.toHaveBeenCalled();
 });
 
+it('reads the next start only for an open follow-up and checks again after returning to it', async () => {
+  vi.useFakeTimers();
+  try {
+    const preview = vi.fn(async () => ({
+      text: 'Start here', characters: 10, surplus: 0, attachments: 0, missingCode: [], left: [], parts: [],
+    }));
+    studio.cardStudio = async (target: { projectId: string; cardId: string }) => ({ ...target, uses: null });
+    studio.locateAgents = async () => snapshot.agents.map(agent => ({
+      profileId: agent.id, kind: agent.kind, command: agent.command, available: true, status: 'found', version: null,
+    }));
+    studio.previewCardStart = preview;
+    const result = { ...session('exited'), worktreePath: 'worktree', exitCode: 0 };
+    const pass = () => act(async () => { await vi.advanceTimersByTimeAsync(1800); });
+    await show({ snapshot: { ...snapshot, sessions: [result] }, onBackToWorkflow: vi.fn() });
+    await pass();
+    await act(async () => tabs()[1]!.click());
+    await pass();
+    expect(preview).not.toHaveBeenCalled();
+    const form = host.querySelector<HTMLDetailsElement>('.card-start')!;
+    const toggle = form.querySelector('summary')!;
+    await act(async () => toggle.click());
+    const prompt = form.querySelector<HTMLTextAreaElement>('label.field-label > textarea')!;
+    await type(prompt, 'Mit neuen Namen spielen');
+    await pass();
+    expect(preview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: 'Mit neuen Namen spielen' }));
+    await act(async () => tabs()[0]!.click());
+    await pass();
+    expect(preview).toHaveBeenCalledTimes(1);
+    await act(async () => tabs()[1]!.click());
+    expect(prompt.value).toBe('Mit neuen Namen spielen');
+    expect(form.querySelector<HTMLButtonElement>('.agent-actions .primary-button')!.disabled).toBe(true);
+    expect(form.textContent).toContain('Vorschau wird gelesen');
+    await pass();
+    expect(preview).toHaveBeenCalledTimes(2);
+    await act(async () => toggle.click());
+    await pass();
+    expect(preview).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});
+
 it('keeps the usual order outside a local workflow correction', async () => {
   const result = { ...session('exited'), worktreePath: 'worktree', exitCode: 0 };
   const workflow = { onBackToWorkflow: vi.fn() };

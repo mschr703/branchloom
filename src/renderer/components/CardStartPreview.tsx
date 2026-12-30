@@ -37,7 +37,8 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
   const written = (request as Partial<CardStartRequest> | null)?.prompt, last = useRef({ written, took: 0 });
 
   useEffect(() => {
-    if (!asked || !read) return;
+    // A folded form can be reopened after changes in other checkouts.
+    if (!asked || !read) { setAnswer(null); return; }
     const writing = written !== last.current.written, soonest = performance.now() + PAUSE;
     last.current.written = written;
     let active = true;

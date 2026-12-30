@@ -473,7 +473,11 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
     Boolean(memoryAvailable && useWorktree && workspaceId === null && !unsavedCard), language, asked);
   const memory = memoryAvailable && !unsavedCard && memoryChoice?.key === memoryKey ? memoryChoice.selection : undefined;
   const questionView = useCardQuestions(card, JSON.stringify([card.updatedAt, session?.id, session?.state, snapshot.cardQuestions?.[card.id]]));
-  const startPreview = useStartPreview(!chosenAgent || card.archivedAt || hasRunningSession || target.blocked ? null : {
+  // After a run its result comes first, and the next start waits folded below it.
+  const resultFirst = !hasRunningSession && !waiting && sessions[0]?.state === 'exited';
+  // Reading another start can involve Git in every preceding checkout.
+  const hiddenFollowUp = resultFirst && (shownPart !== 'agent' || !nextRunOpen);
+  const startPreview = useStartPreview(!chosenAgent || card.archivedAt || hasRunningSession || target.blocked || hiddenFollowUp ? null : {
     cardId: card.id, agentId: chosenAgentId, prompt: ownText, useWorktree, ...target.request,
     ...(previewChoice.approval ? { previewApproval: previewChoice.approval } : {}),
     ...(choosesMode ? { mode: startMode } : {}),
@@ -537,8 +541,6 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   // What a person can settle to let the agent start has to be visible. The reasons themselves stand beside the button.
   const needsFolder = workspace.failed || Boolean(workspace.view && !workspace.ready && !workspace.saving);
   const optionsOpen = optionsChoice ?? (!card.archivedAt && !hasRunningSession && (needsFolder || letsGoInOptions(place)));
-  // After a run its result comes first, and the next start waits folded below it.
-  const resultFirst = !hasRunningSession && !waiting && sessions[0]?.state === 'exited';
   const workflowFollowUp = resultFirst && onBackToWorkflow && workspaceId === null && !snapshot.team && !talking
     && !card.archivedAt && !card.completedAt && !!sessions[0]?.worktreePath;
   // Nobody has to decide about a start that has to wait for more than a place.
