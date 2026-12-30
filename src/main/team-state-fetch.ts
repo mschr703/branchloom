@@ -119,7 +119,7 @@ export async function withFollowMember<T>(remote: Pick<TeamRemoteClient, 'sessio
 /** Gets a new shared state by itself for everybody who switched that on, on this device and in one project. It never changes anything that is not saved yet. */
 export class TeamStateFetch {
   private readonly working = new Map<string, { request: Request; work: Promise<TeamAgentSetup> }>();
-  private readonly changing = new Map<string, { target?: string; cancelled: boolean }>();
+  private readonly changing = new Map<string, { target?: string; enabling: boolean; cancelled: boolean }>();
   /** Why a folder stayed where it is, and for which two commits. The next minute finds out again. */
   private readonly stays = new Map<string, { why: Stays; at: string }>();
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -159,6 +159,15 @@ export class TeamStateFetch {
     } };
   }
 
+  /** An explicit opt-in can still be waiting for its last check when the team view goes offline. */
+  canStopFollowing(scope: Required<TeamAgentScope>): boolean {
+    const key = this.key(scope);
+    if (!key || this.stopped || !this.store.db.open) return false;
+    const saved = this.read(key);
+    const pending = this.changing.get(key);
+    return saved.on || !!saved.packetConsent || (!!pending?.enabling && !pending.cancelled);
+  }
+
   /** Revoke both choices locally even when the last online team check failed. */
   stopFor(scope: Required<TeamAgentScope>): void {
     const key = this.key(scope);
@@ -178,7 +187,7 @@ export class TeamStateFetch {
       return this.service.read(scope);
     }
     const same = this.service.followSession?.(scope.workspaceId);
-    const token = { target: packets ? packetTarget : undefined, cancelled: false }, active = this.working.get(key);
+    const token = { target: packets ? packetTarget : undefined, enabling: (packets ?? on) === true, cancelled: false }, active = this.working.get(key);
     if (active) active.request.cancelled = true;
     this.changing.set(key, token);
     let setup: TeamAgentSetup;

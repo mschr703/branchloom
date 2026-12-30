@@ -1244,6 +1244,8 @@ function installIpc(): void {
       commit:selected.checkout.commit, localCommit:selected.checkout.commit, checkoutPath:selected.checkout.path, ready:true };
   });
   bind('fetchTeamProjectState', async (input: Parameters<StudioAPI['fetchTeamProjectState']>[0]) => stateFetch.after(input, await agentSetup.fetchShared(input)));
+  bind('canStopTeamStateFollow', (input: Parameters<StudioAPI['canStopTeamStateFollow']>[0]) =>
+    withFollowMember(teamRemoteClient, input, () => stateFetch.canStopFollowing(input)));
   bind('stopTeamStateFollow', (input: Parameters<StudioAPI['stopTeamStateFollow']>[0]) =>
     withFollowMember(teamRemoteClient, input, () => stateFetch.stopFor(input)));
   bind('setTeamStateFollow', (input: Parameters<StudioAPI['setTeamStateFollow']>[0]) =>

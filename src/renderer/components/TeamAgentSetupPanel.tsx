@@ -118,15 +118,27 @@ function checkoutStatus(setup: Checkout, manage: boolean, step: Step, compact: b
 
 /** Only a local stop is available without a fresh answer from the team. */
 export function StopTeamStateFollow({ workspaceId, projectId, expectedMemberId }: Required<TeamAgentScope>) {
-  if (!workspaceId || !projectId || !expectedMemberId || typeof window === 'undefined' || typeof window.studio?.stopTeamStateFollow !== 'function') return null;
+  if (!workspaceId || !projectId || !expectedMemberId || typeof window === 'undefined' ||
+      typeof window.studio?.canStopTeamStateFollow !== 'function' || typeof window.studio.stopTeamStateFollow !== 'function') return null;
   return <LocalStop key={JSON.stringify([workspaceId, projectId, expectedMemberId])}
     workspaceId={workspaceId} projectId={projectId} expectedMemberId={expectedMemberId} />;
 }
 
 function LocalStop(scope: Required<TeamAgentScope>) {
   const copy = useTeamCopyText();
-  const [status, setStatus] = useState<'idle' | 'saving' | 'stopped' | 'failed'>('idle');
+  const [status, setStatus] = useState<'hidden' | 'idle' | 'saving' | 'stopped' | 'failed'>('hidden');
   const sent = useRef(false);
+  const { workspaceId, projectId, expectedMemberId } = scope;
+
+  useEffect(() => {
+    let current = true;
+    void window.studio.canStopTeamStateFollow({ workspaceId, projectId, expectedMemberId }).then(enabled => {
+      if (current && enabled === true) setStatus('idle');
+    }, () => { /* Without a confirmed local choice there is nothing to offer. */ });
+    return () => { current = false; };
+  }, [workspaceId, projectId, expectedMemberId]);
+
+  if (status === 'hidden') return null;
 
   async function stop() {
     if (sent.current) return;
