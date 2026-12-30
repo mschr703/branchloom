@@ -1215,6 +1215,8 @@ function installIpc(): void {
   bind('promoteReviewBase', (input: Parameters<StudioAPI['promoteReviewBase']>[0]) => jointResults.promoteReviewBase(input));
   bind('useLocalReviewBase', (input: Parameters<StudioAPI['useLocalReviewBase']>[0]) =>
     agentSetup.useLocalReviewBase(input));
+  bind('manageOwnerCopy', (input: Parameters<StudioAPI['manageOwnerCopy']>[0]) =>
+    agentSetup.manageOwnerCopy(input));
   bind('recoverTeamCorrection', (input: Parameters<StudioAPI['recoverTeamCorrection']>[0]) =>
     correctionRecovery.handle(input));
   bind('teamHandoffPreview', (input: Parameters<StudioAPI['teamHandoffPreview']>[0]) => teamRemoteClient.teamHandoffPreview(input));

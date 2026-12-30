@@ -222,6 +222,7 @@ export interface StudioAPI {
   prepareReviewBase(input: import('./team-joint-result').JointOpen): Promise<import('./team-review-base').ReviewBasePreview>;
   promoteReviewBase(input: import('./team-review-base').ReviewBasePromote): Promise<import('./team-agent-setup').TeamAgentSetup>;
   useLocalReviewBase(input: import('./team-review-base').ReviewBaseLocal): Promise<import('./team-agent-setup').TeamAgentSetup>;
+  manageOwnerCopy(input: import('./team-agent-setup').ManageOwnerCopy): Promise<{ members: import('./team-agent-setup').TeamCopyRecipient[] }>;
   recoverTeamCorrection(input: import('./team-agent-setup').RecoverTeamCorrection): Promise<import('./team-agent-setup').CorrectionRecovery | null>;
   teamHandoffPreview(input: import('./team-coordination').TeamCoordinationTarget & { expectedMemberId: string }): Promise<import('./team-handoff-preview').TeamHandoffPreview>;
   reviewBaseHistory(input: { workspaceId: string; projectId: string; expectedMemberId: string }): Promise<import('./team-review-base').ReviewBaseHistory>;
@@ -329,7 +330,7 @@ export interface StudioAPI {
   resumeTeamJoin(): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   cancelTeamJoin(): Promise<void>;
   /** Only a cloud says one of these: `resultPickup`, its owner fetches what a member sends. `noResultPickup`, nobody could. */
-  teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; workspaceName?: string; resultPickup?: true; memberCorrections?: true; noResultPickup?: true; planningRole?: true; githubInvites?: true; githubDeadlines?: true; githubDue?: string; projects: Array<{ id: string; name: string; archived?: boolean; canReadCode: boolean; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
+  teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; workspaceName?: string; resultPickup?: true; memberCorrections?: true; ownerCorrectionPickup?: true; noResultPickup?: true; planningRole?: true; githubInvites?: true; githubDeadlines?: true; githubDue?: string; projects: Array<{ id: string; name: string; archived?: boolean; canReadCode: boolean; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
   teamProjectProfile(input: import('./team-project-profile').ProjectProfileInput): Promise<import('./team-project-profile').ProjectProfile>;
   /** Only for projects without a team. Shared ones use teamProjectProfile. */
   localProjectProfile(input: import('./local-project-profile').LocalProjectProfileInput): Promise<import('./team-project-profile').ProjectProfile>;
@@ -442,7 +443,7 @@ export interface StudioAPI {
   shareTeamProjectState(input: TeamAgentScope & { commit: string }): Promise<TeamAgentSetup>;
   prepareTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; confirmedHeadCommit: string; confirmedOpen?: string; confirmedFileSet?: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest>;
   pendingTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest | null>;
-  sendTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string; confirmedFileSet?: string }): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt>;
+  sendTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string; confirmedFileSet?: string; allowOwnerShare?: true }): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt>;
   checkTeamMemberResultShareReceipt(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt | null>;
   cancelTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string }): Promise<void>;
   pendingTeamMemberReportForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<PendingMemberReport | null>;

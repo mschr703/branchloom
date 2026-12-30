@@ -20,8 +20,16 @@ export async function hostedProject(commit = 'a'.repeat(40), guard?: (projectId:
   const dataDirectory = mkdtempSync(join(tmpdir(), 'branchloom-agent-context-'));
   const file = join(dataDirectory, 'team.sqlite');
   let store = new StudioStore(file), server = new TeamCoordinatorHttp(store, undefined, Date.now, undefined, null, true, guard, undefined, undefined, pickup);
+  // A package can finish in the client before the streaming response has
+  // become an idle socket on Windows. Do not retain it across test restarts.
+  const closeFixture = async () => {
+    const http = server['server'];
+    const closing = server.close();
+    http?.closeAllConnections();
+    await closing;
+  };
   onTestFinished(async () => {
-    await server.close();
+    await closeFixture();
     store.close();
     rmSync(dataDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
@@ -50,7 +58,7 @@ export async function hostedProject(commit = 'a'.repeat(40), guard?: (projectId:
   return { get store() { return store; }, workspaceId, projectId, owner, admin, developer, viewer, card, create, client, scope, target, raw, revision,
     task: async (member = developer, cardId = card) => (await client(member).cardBrief({ ...target(member, cardId), withTask: true }))!.task!,
     async restart(nextPickup = pickup) {
-      await server.close(); store.close();
+      await closeFixture(); store.close();
       pickup = nextPickup;
       store = new StudioStore(file); server = new TeamCoordinatorHttp(store, undefined, Date.now, undefined, null, true, guard, undefined, undefined, pickup);
       coordinatorUrl = await start();

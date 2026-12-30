@@ -20,6 +20,7 @@ type Remote = Pick<TeamRemoteClient, 'checkResultAdoption'> & Partial<Pick<TeamR
 export interface InspectedCorrection {
   receipt: MemberResult;
   correction: TeamCorrection;
+  grantId?: string;
 }
 
 /** Never infer publication from a local commit. The team must confirm the same transfer AND revision. */
@@ -28,7 +29,7 @@ export async function inspectCorrection(remote: Remote, input: TeamResultTarget,
   if (!transferId || !remote.inspectMemberCorrection || !remote.teamAgentBase || !remote.shareMemberCorrection)
     throw Error(reviewBaseMessages.legacy);
   const scope = { workspaceId, projectId, expectedMemberId: memberId };
-  const { receipt, revision, impact, amendment } = await remote.inspectMemberCorrection({ ...scope, transferId, cardId });
+  const { receipt, revision, impact, amendment, continuation } = await remote.inspectMemberCorrection({ ...scope, transferId, cardId });
   if (receipt.outdated) throw Error(changed);
   const { manifest: { baseCommit, headCommit } } = receipt;
   const base = await remote.teamAgentBase(scope, memberId);
@@ -36,7 +37,8 @@ export async function inspectCorrection(remote: Remote, input: TeamResultTarget,
   if (!base.canManage || base.repositoryRequired || (base.kind !== 'empty' && base.kind !== 'commit')
     || base.revision !== revision + Number(accepted) || base.commit !== (accepted ? headCommit : baseCommit)
     || (accepted && !base.corrected)) throw Error(changed);
-  return { receipt, correction: { baseCommit, headCommit, expectedRevision: revision, ...(impact && { impact }), ...(amendment && { amendment }) } };
+  return { receipt, correction: { baseCommit, headCommit, expectedRevision: revision, ...(impact && { impact }), ...(amendment && { amendment }),
+    ...(continuation && { continuation }) } };
 }
 
 export function sameCorrection(expected: TeamCorrection, actual: TeamCorrection | undefined) {
@@ -44,11 +46,18 @@ export function sameCorrection(expected: TeamCorrection, actual: TeamCorrection 
     && expected.expectedRevision === actual.expectedRevision && expected.impact?.token === actual.impact?.token
     && expected.amendment?.token === actual.amendment?.token && expected.amendment?.added === actual.amendment?.added
     && expected.amendment?.removed === actual.amendment?.removed && expected.impact?.count === actual.impact?.count
-    && JSON.stringify(expected.impact?.titles) === JSON.stringify(actual.impact?.titles);
+    && expected.impact?.running === actual.impact?.running
+    && JSON.stringify(expected.impact?.titles) === JSON.stringify(actual.impact?.titles)
+    && expected.continuation?.token === actual.continuation?.token && expected.continuation?.count === actual.continuation?.count
+    && JSON.stringify(expected.continuation?.titles) === JSON.stringify(actual.continuation?.titles)
+    && JSON.stringify(expected.continuation?.paths) === JSON.stringify(actual.continuation?.paths);
 }
 
 export function sameInspection(before: InspectedCorrection, now: InspectedCorrection) {
-  return sameCorrection(before.correction, now.correction) && before.receipt.decision === now.receipt.decision
+  return before.grantId === now.grantId && sameCorrection(before.correction, now.correction)
+    && before.receipt.decision === now.receipt.decision && before.receipt.decidedAt === now.receipt.decidedAt
+    && before.receipt.manifest.transferId === now.receipt.manifest.transferId
+    && before.receipt.manifest.cardId === now.receipt.manifest.cardId
     && before.receipt.manifest.runId === now.receipt.manifest.runId
     && before.receipt.manifest.bundleSha256 === now.receipt.manifest.bundleSha256;
 }

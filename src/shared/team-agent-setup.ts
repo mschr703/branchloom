@@ -10,10 +10,28 @@ export interface TeamCorrectionSource {
   cardId: string;
   runId: string;
   baseCommit: string;
+  /** Only the owner sees which adopted packets they may share by name. */
+  canOffer?: true;
 }
+
+export interface TeamCopyRecipient {
+  memberId: string;
+  name: string;
+  token: string;
+  grantId: string | null;
+}
+
+export type ManageOwnerCopy = Required<TeamAgentScope> & {
+  transferId: string; expectedRevision: number; commit: string;
+} & (
+  | { action: 'list' }
+  | { action: 'allow' | 'revoke'; memberId: string; token: string; confirmed: true }
+);
 
 /** No filesystem path crosses from the renderer. The desktop chooses any missing source folder. */
 export type RecoverTeamCorrection = Required<TeamAgentScope> & {
+  /** A named recipient must present the very same grant for preview and use. */
+  grantId?: string;
   transferId: string; expectedRevision: number; commit: string;
 } & (
   | { action: 'prepare'; pickPrevious: boolean }
@@ -46,6 +64,7 @@ export interface TeamAgentSetup extends TeamAgentBase {
   ready: boolean;
   /** A local receipt exists. Revalidate it with the owner and server before switching. */
   correctionReady?: true;
+  incomingCorrection?: TeamCorrectionSource & { grantId: string };
   /** The folder lacks the shared commit, and there is a remote that may have it. */
   canFetch?: true;
   /** Whether the remote has the commit of the folder. Only on request, and missing without a remote. */

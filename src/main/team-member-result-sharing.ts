@@ -35,6 +35,7 @@ export interface PrepareMemberResult extends MemberResultTarget {
 export interface MemberResultTransferTarget extends MemberResultTarget {
   transferId: string;
   confirmedFileSet?: string;
+  allowOwnerShare?: true;
 }
 
 function fileSetKey(token?: string): string {
@@ -44,7 +45,7 @@ function fileSetKey(token?: string): string {
 
 function requireReviewedFiles(correction: boolean, run: TeamMemberRunSummary, paths: string[],
   confirmed?: string, packaged?: string[]): void {
-  // The old pickup protocol and an owner's own local result don't use a correction report.
+  // Only projects using the reviewed-correction protocol expect an updated file report.
   const review = correction ? memberFileReview(run, paths) : undefined;
   if (review ? review.state !== 'changed' || review.token !== confirmed : confirmed !== undefined) throw new Error(RESULT_CHANGED);
   if (correction && packaged && JSON.stringify(paths) !== JSON.stringify(packaged)) throw new Error(RESULT_CHANGED);
@@ -138,19 +139,21 @@ export class TeamMemberResultSharing {
     return value;
   }
 
-  private async currentGrant(input: MemberResultTarget, expected?: MemberBundleIdentity): Promise<{ memberId: string; deviceId: string; noPickup: boolean; correction: boolean }> {
+  private async currentGrant(input: MemberResultTarget & { allowOwnerShare?: true }, expected?: MemberBundleIdentity): Promise<{ memberId: string; deviceId: string; noPickup: boolean; correction: boolean; owner: boolean }> {
     const local = await this.localIdentity(input);
     if (expected && (local.memberId !== expected.memberId || local.deviceId !== expected.deviceId)) {
       throw new Error('This result is unavailable for the saved member and device.');
     }
     const workspace = await this.deps.remote.workspace(input.workspaceId);
     const project = workspace.projects.find((item) => item.id === input.projectId);
-    const correction = workspace.resultPickup === true && workspace.memberCorrections === true && workspace.member.role !== 'owner';
+    const correction = workspace.resultPickup === true && workspace.memberCorrections === true;
     if (workspace.member.id !== local.memberId || workspace.member.workspaceId !== input.workspaceId ||
+      (input.allowOwnerShare !== undefined && (input.allowOwnerShare !== true || !correction ||
+        workspace.ownerCorrectionPickup !== true || workspace.member.role === 'owner')) ||
       workspace.member.revokedAt || !project?.canShareResult || (correction && (!project.canStartAgent || project.archived))) {
       throw new Error('Sharing this member result is not permitted for this project.');
     }
-    return { ...local, noPickup: workspace.noResultPickup === true, correction };
+    return { ...local, noPickup: workspace.noResultPickup === true, correction, owner: workspace.member.role === 'owner' };
   }
 
   private async currentRun(input: MemberResultTarget): Promise<{ run: TeamMemberRunSummary; correction: boolean }> {
@@ -165,6 +168,7 @@ export class TeamMemberResultSharing {
       typeof run.baseCommit !== 'string' || !HASH.test(run.baseCommit)) {
       throw new Error('This member result is not the current confirmed run on this device.');
     }
+    if (local.correction && (run.earlierCorrection || (local.owner && run.ownerCorrection !== 'ready'))) throw new Error(RESULT_CHANGED);
     return { run, correction: local.correction };
   }
 
@@ -328,7 +332,7 @@ export class TeamMemberResultSharing {
   /** The second deliberate click sends only the exact saved package and transfer ID. */
   async send(input: MemberResultTransferTarget): Promise<MemberTransferReceipt> {
     checkedTarget(input, input.transferId);
-    const key = this.runKey(input), transfer = `${input.transferId}:${fileSetKey(input.confirmedFileSet)}`;
+    const key = this.runKey(input), transfer = `${input.transferId}:${fileSetKey(input.confirmedFileSet)}:${input.allowOwnerShare === true}`;
     const active = this.active.get(key);
     if (active?.kind === 'sending' && active.transfer === transfer) return active.promise;
     this.requireIdle(key);
@@ -366,7 +370,7 @@ export class TeamMemberResultSharing {
     // The client rehashes bytes, while the coordinator rechecks the live grant and run.
     check();
     const receipt = await this.deps.remote.uploadMemberResult({ workspaceId: input.workspaceId,
-      manifest: item.manifest, bundle: bytes }, check);
+      manifest: item.manifest, bundle: bytes, ...input.allowOwnerShare && { allowOwnerShare: true as const } }, check);
     if (!sameManifest(receipt.manifest, item.manifest)) {
       throw new Error('The coordinator receipt does not match this saved package.');
     }

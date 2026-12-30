@@ -26,7 +26,7 @@ import { checkedPluginConsentRequest, checkedPluginConsents, checkedTeamExtensio
   type PluginConsentList, type PluginConsentRequest, type TeamExtensionRequest } from '../shared/team-extensions';
 import { assertShareableExtension, readableTeamExtensions } from './team-extensions';
 import { assertShareablePrompt } from './team-prompts-safety';
-import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult, TeamAgentRequest, TeamAgentRequestChange } from '../shared/team-agent-setup';
+import type { ManageOwnerCopy, TeamCopyRecipient, TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult, TeamAgentRequest, TeamAgentRequestChange } from '../shared/team-agent-setup';
 import { checkedPlanRequest, checkedPlanLibrary, type TeamPlanLibrary, type TeamWorkflowPlanRequest } from '../shared/team-workflow-plan';
 import { checkedTeamCardRelease, checkedTeamCardReleaseResult, gateWithHands, TEAM_RELEASE_ANSWERS, TEAM_RELEASE_BYTES, TEAM_RELEASE_UNSUPPORTED,
   type TeamCardRelease, type TeamCardReleaseResult } from '../shared/team-card-releases';
@@ -56,7 +56,7 @@ import type { TeamStyleChange } from '../shared/project-style';
 import { checkedCreations, creationAnswers, type SharedCreations, type TeamCreationsRequest } from '../shared/creations';
 import type { TeamStudioRequest, TeamStudioResult, TeamStudioScope } from '../shared/team-studio-placement';
 import { studioAnswer, studioCommand } from './team-studio-wire';
-import { CORRECTION_UNKNOWN, validCorrectionAmendment, type CorrectionAmendment, type CorrectionImpact } from '../shared/team-result-adoption';
+import { CORRECTION_UNKNOWN, validCorrectionAmendment, type CorrectionAmendment, type CorrectionContinuation, type CorrectionImpact } from '../shared/team-result-adoption';
 import { reviewBaseAction, reviewBaseMessages, type ReviewBaseHistory } from '../shared/team-review-base';
 import type { JointScope, JointShareGrant } from '../shared/team-joint-result';
 import { jointScope, JOINT_MAX_BODY } from './team-joint-files';
@@ -297,8 +297,10 @@ function checkedAgentBase(projectId: string, value: unknown): TeamAgentBase {
     const source = record(item.correctionSource);
     if (!source || !corrected || !item.canManage || item.repositoryRequired === true ||
       !coordinationId(source.transferId) || !coordinationId(source.cardId) || !coordinationId(source.runId) ||
-      !validBaseId(source.baseCommit) || source.baseCommit === item.commit) throw Error(INVALID_RESULTS);
-    correctionSource = { transferId: source.transferId, runId: source.runId, cardId: source.cardId, baseCommit: source.baseCommit };
+      !validBaseId(source.baseCommit) || source.baseCommit === item.commit ||
+      (source.canOffer !== undefined && source.canOffer !== true)) throw Error(INVALID_RESULTS);
+    correctionSource = { transferId: source.transferId, runId: source.runId, cardId: source.cardId, baseCommit: source.baseCommit,
+      ...source.canOffer === true && { canOffer: true as const } };
   }
   return { kind, commit: item.commit as string | null, revision: Number(item.revision), canManage: item.canManage,
     ...correctionSource && { correctionSource },
@@ -1254,6 +1256,12 @@ function checkedMemberRun(value: unknown, projectId: string, includeBrief: boole
     if (item.task !== undefined) item.task = checkedCardTask(item.task);
     return item as unknown as TeamMemberRun;
   }
+  if (item.earlierCorrection !== undefined && (item.earlierCorrection !== true || item.ownerCorrection !== undefined ||
+    item.state !== 'succeeded' || item.codeHidden || item.readOnly || item.exitCode !== 0 || !item.changedPaths.length))
+    throw Error('Coordinator returned an invalid member result status.');
+  if (item.ownerCorrection !== undefined && (item.state !== 'succeeded' || item.codeHidden ||
+    !['ready', 'stale', 'group', 'unavailable'].some(value => value === item.ownerCorrection)))
+    throw Error('Coordinator returned an invalid member result status.');
   const { cardBrief: _ignored, cardPlanningContext: _privatePlan, task: _privateTask, ...visible } = item;
   return visible as unknown as TeamMemberRunSummary;
 }
@@ -1556,7 +1564,8 @@ export class TeamRemoteClient {
       ...(offers?.githubInvites === 1 && { githubInvites: true as const }),
       ...(offers?.githubDeadlines === 1 && { githubDeadlines: true as const }),
       // A team on somebody's own device shows received results there. A cloud has to hand them over.
-      ...(offers?.memberCorrections === 1 ? { resultPickup: true as const, memberCorrections: true as const }
+      ...(offers?.memberCorrections === 1 ? { resultPickup: true as const, memberCorrections: true as const,
+        ...offers.ownerCorrectionPickup === 1 && { ownerCorrectionPickup: true as const } }
         : connection.coordinatorUrl.endsWith('/cloud') && (offers?.memberResults === 1 ? { resultPickup: true as const } : { noResultPickup: true as const })), ...dueMark(value.member as Record<string, unknown>) };
   }
 
@@ -2527,7 +2536,7 @@ export class TeamRemoteClient {
 
   /** Upload bytes only after the caller deliberately prepared and approved this exact package. */
   async uploadMemberResult(input: { workspaceId: string; manifest: MemberTransferManifest;
-    bundle: Buffer }, checkSession?: () => void): Promise<MemberTransferReceipt> {
+    bundle: Buffer; allowOwnerShare?: true }, checkSession?: () => void): Promise<MemberTransferReceipt> {
     const manifest = checkedMemberTransferManifest(input.manifest);
     if (manifest.workspaceId !== input.workspaceId || !Buffer.isBuffer(input.bundle) ||
       input.bundle.length !== manifest.bundleBytes ||
@@ -2546,7 +2555,8 @@ export class TeamRemoteClient {
     try {
       response = await this.guardedRequest(target, {
         method: 'PUT', headers: { Authorization: `Bearer ${connection.credential}`,
-          'Content-Type': 'application/octet-stream', 'X-Branchloom-Manifest': encoded },
+          'Content-Type': 'application/octet-stream', 'X-Branchloom-Manifest': encoded,
+          ...input.allowOwnerShare === true && { 'X-Branchloom-Owner-Share': '1' } },
         body: new Uint8Array(input.bundle), signal: AbortSignal.timeout(PACKAGE_TIME),
       }, undefined, checkSession);
     } catch {
@@ -2610,16 +2620,82 @@ export class TeamRemoteClient {
   }
 
   /** The bytes of one listed result. Nothing is kept unless they are exactly what the receipt names. */
-  async memberResultPackage(scope: { workspaceId: string; projectId: string; expectedMemberId?: string }, receipt: MemberTransferReceipt): Promise<Buffer> {
+  async manageOwnerCopy(input: ManageOwnerCopy, previous?: { memberId: string; fingerprint: string },
+    current?: () => boolean): Promise<{ members: TeamCopyRecipient[] }> {
+    const { workspaceId, projectId, expectedMemberId, transferId, expectedRevision, commit, action } = input;
+    if (![workspaceId, projectId, expectedMemberId, transferId].every(coordinationId) || !validBaseId(commit) ||
+      !Number.isSafeInteger(expectedRevision) || expectedRevision < 2 || (action !== 'list' &&
+        ((action !== 'allow' && action !== 'revoke') || !coordinationId(input.memberId) || input.confirmed !== true ||
+          typeof input.token !== 'string' || !/^[0-9a-f]{64}$/.test(input.token)))) throw Error(INVALID_RESULTS);
+    const session = await this.checkoutSession(workspaceId, previous);
+    if (session.memberId !== expectedMemberId) throw new TeamRemoteAccessDeniedError(403);
+    const value = record(await this.authenticated(workspaceId,
+      `/v1/projects/${projectId}/member-results/${transferId}/release`, {
+        action, expectedRevision, commit,
+        ...action !== 'list' && { memberId: input.memberId, token: input.token, confirmed: true },
+      }, MAX_RESPONSE, expectedMemberId, 15_000, session, false, current));
+    await this.checkoutSession(workspaceId, session);
+    if (!Array.isArray(value?.members)) throw Error(INVALID_RESULTS);
+    const seen = new Set<string>();
+    const members = value.members.map((raw): TeamCopyRecipient => {
+      const row = record(raw);
+      if (!row || !coordinationId(row.memberId) || seen.has(row.memberId) || row.memberId === expectedMemberId ||
+        typeof row.name !== 'string' || !validProfileName(row.name) ||
+        typeof row.token !== 'string' || !/^[0-9a-f]{64}$/.test(row.token) ||
+        (row.grantId !== null && !coordinationId(row.grantId))) throw Error(INVALID_RESULTS);
+      seen.add(row.memberId);
+      return { memberId: row.memberId, name: row.name, token: row.token, grantId: row.grantId };
+    });
+    if (action !== 'list' && !members.some(row => row.memberId === input.memberId && (row.grantId === null) === (action === 'revoke')))
+      throw Error(INVALID_RESULTS);
+    return { members };
+  }
+
+  /** No inbox, history, pending package or grant for another member is exposed by this read. */
+  async currentOwnerCopy(scope: Required<TeamAgentScope>) {
+    const { workspaceId, projectId, expectedMemberId } = scope;
+    if (![workspaceId, projectId, expectedMemberId].every(coordinationId)) throw Error(INVALID_RESULTS);
+    const value = record(await this.projectRead({ workspaceId, expectedMemberId },
+      `/v1/projects/${projectId}/member-results/current-release`, undefined, 15_000, MAX_RESULT_LIST));
+    if (value?.release === null) return null;
+    const release = record(value?.release);
+    if (!release || !coordinationId(release.grantId)) throw Error(INVALID_RESULTS);
+    const { grantId, revision, decidedAt } = release;
+    const receipt = checkedMemberTransferReceipt(release.receipt);
+    const { manifest: { baseCommit, headCommit, ...other } } = receipt;
+    if (other.workspaceId !== workspaceId || other.projectId !== projectId || other.memberId === expectedMemberId ||
+      baseCommit === headCommit || !other.changedPaths.length || typeof revision !== 'number' ||
+      !Number.isSafeInteger(revision) || revision < 2 || typeof decidedAt !== 'string' || !Number.isFinite(Date.parse(decidedAt)))
+      throw Error(INVALID_RESULTS);
+    return { grantId, receipt: { ...receipt, decision: 'adopted' as const, decidedAt },
+      correction: { baseCommit, headCommit, expectedRevision: revision - 1 } };
+  }
+
+  async downloadOwnerCopy(scope: Required<TeamAgentScope>, receipt: MemberTransferReceipt, grantId: string): Promise<Buffer> {
+    if (!coordinationId(scope.expectedMemberId) || !coordinationId(grantId)) throw Error(INVALID_RESULTS);
+    return this.readPackage(scope, receipt, grantId);
+  }
+
+  async memberResultPackage(scope: TeamAgentScope, receipt: MemberTransferReceipt): Promise<Buffer> {
+    return this.readPackage(scope, receipt);
+  }
+
+  private async readPackage(scope: TeamAgentScope, receipt: MemberTransferReceipt, grantId?: string): Promise<Buffer> {
     const { manifest } = checkedMemberTransferReceipt(receipt);
     if (manifest.workspaceId !== scope.workspaceId || manifest.projectId !== scope.projectId) throw new Error('Invalid member result receipt target.');
     const session = await this.checkoutSession(scope.workspaceId), connection = await this.connections.get(scope.workspaceId);
-    if (!connection || (scope.expectedMemberId !== undefined && session.memberId !== scope.expectedMemberId)) throw new TeamRemoteAccessDeniedError(403);
+    if (!connection || connection.memberId !== session.memberId || sessionFingerprint(connection) !== session.fingerprint ||
+      (scope.expectedMemberId !== undefined && session.memberId !== scope.expectedMemberId)) throw new TeamRemoteAccessDeniedError(403);
     let response: Response;
     try {
-      response = await this.guardedRequest(`${connection.coordinatorUrl}/v1/projects/${scope.projectId}/member-results/${manifest.transferId}/package`,
-        { method: 'GET', headers: { Authorization: `Bearer ${connection.credential}` }, signal: AbortSignal.timeout(PACKAGE_TIME) });
-    } catch { throw new Error(teamOutage(connection.coordinatorUrl)); }
+      response = await this.guardedRequest(`${connection.coordinatorUrl}/v1/projects/${scope.projectId}/member-results/${manifest.transferId}/${grantId ? 'checkout' : 'package'}`,
+        { method: 'GET', headers: { Authorization: `Bearer ${connection.credential}`,
+          ...grantId && { 'X-Branchloom-Grant': grantId } }, signal: AbortSignal.timeout(PACKAGE_TIME) },
+        async () => { await this.checkoutSession(scope.workspaceId, session); });
+    } catch (error) {
+      if (error instanceof TeamRemoteAccessDeniedError) throw error;
+      throw new Error(teamOutage(connection.coordinatorUrl));
+    }
     if (response.status === 401 || response.status === 403) throw new TeamRemoteAccessDeniedError(response.status);
     if (response.status === 404) throw new Error(RESULT_GONE);
     if (response.status === 429) throw new Error(RESULTS_BUSY);
@@ -2654,7 +2730,7 @@ export class TeamRemoteClient {
   /** The owner can inspect this exact handover, even if it is outside the first page. */
   async inspectMemberCorrection(scope: { workspaceId: string; projectId: string; expectedMemberId: string;
     transferId: string; cardId: string }): Promise<{ receipt: MemberResult; revision: number;
-    impact?: CorrectionImpact; amendment?: CorrectionAmendment }> {
+    impact?: CorrectionImpact; amendment?: CorrectionAmendment; continuation?: CorrectionContinuation }> {
     const { workspaceId, projectId, expectedMemberId, transferId, cardId } = scope;
     if (![workspaceId, projectId, expectedMemberId, transferId, cardId].every(coordinationId)) throw Error(INVALID_RESULTS);
     const value = record(await this.projectRead(scope, `/v1/projects/${projectId}/member-results/${transferId}/inspection`,
@@ -2667,30 +2743,50 @@ export class TeamRemoteClient {
       || !Number.isSafeInteger(revision) || revision < 1 || revision === Number.MAX_SAFE_INTEGER
       || (decision === null ? decidedAt !== null : typeof decidedAt !== 'string' || !Number.isFinite(Date.parse(decidedAt))))
       throw Error(INVALID_RESULTS);
-    const impact = value.impact === undefined ? undefined : record(value.impact);
+    const notice = (raw: unknown): CorrectionImpact | undefined => {
+      if (raw === undefined) return;
+      const fields = record(raw);
+      if (!fields || value.outdated || decision !== null || typeof fields.token !== 'string' || !/^[0-9a-f]{64}$/.test(fields.token)
+        || typeof fields.count !== 'number' || !Number.isSafeInteger(fields.count) || fields.count < 1
+        || !Array.isArray(fields.titles) || fields.titles.length !== Math.min(fields.count, 5)
+        || fields.titles.some(title => typeof title !== 'string' || title.length > 120 || /[\u0000-\u001f\u007f]/.test(title)))
+        throw Error(INVALID_RESULTS);
+      if (fields.running !== undefined && (raw !== value.impact || typeof fields.running !== 'number' ||
+        !Number.isSafeInteger(fields.running) || fields.running < 1 || fields.running > fields.count))
+        throw Error(INVALID_RESULTS);
+      return { token: fields.token, count: fields.count, titles: fields.titles,
+        ...(fields.running !== undefined && { running: fields.running }) };
+    };
+    const impact = notice(value.impact), earlier = notice(value.continuation);
+    let continuation: CorrectionContinuation | undefined;
+    if (earlier) {
+      const paths = record(value.continuation)?.paths;
+      if (earlier.count > 100_000 || !Array.isArray(paths) || !paths.length || paths.length > 100 ||
+        paths.length !== new Set(paths).size || paths.some(p => typeof p !== 'string' || !manifest.changedPaths.includes(p)))
+        throw Error(INVALID_RESULTS);
+      continuation = { ...earlier, paths };
+    }
     const amendment = value.amendment;
     if (amendment !== undefined && (value.outdated || decision !== null || !validCorrectionAmendment(amendment) ||
       amendment.added > manifest.changedPaths.length || manifest.changedPaths.length - amendment.added + amendment.removed < 1))
       throw Error(INVALID_RESULTS);
-    if ((value.outdated !== undefined && (value.outdated !== true || decision !== null)) ||
-      (value.impact !== undefined && (!impact || value.outdated || decision !== null ||
-        typeof impact.token !== 'string' || !/^[0-9a-f]{64}$/.test(impact.token) ||
-        typeof impact.count !== 'number' || !Number.isSafeInteger(impact.count) || impact.count <= 0 ||
-        !Array.isArray(impact.titles) || impact.titles.length !== Math.min(impact.count, 5) ||
-        impact.titles.some(title => typeof title !== 'string' || title.length > 120 || /[\u0000-\u001f\u007f]/.test(title))))) throw Error(INVALID_RESULTS);
+    if (value.outdated !== undefined && (value.outdated !== true || decision !== null)) throw Error(INVALID_RESULTS);
     return { receipt: { ...receipt, decision, decidedAt: decidedAt as string | null, ...(value.outdated === true && { outdated: true as const }) },
-      revision, ...(amendment && { amendment }), ...(impact && { impact: { token: impact.token as string, count: impact.count as number, titles: impact.titles as string[] } }) };
+      revision, ...(amendment && { amendment }), ...(impact && { impact }), ...(continuation && { continuation }) };
   }
 
   /** Confirm only the exact transfer and project revision verified in the comparison. */
   async shareMemberCorrection(input: { workspaceId: string; projectId: string; expectedMemberId: string;
     transferId: string; cardId: string; runId: string; baseCommit: string; headCommit: string;
-    expectedRevision: number; confirmed: true; expectedImpact?: string; expectedAmendment?: string }, expectedSession?: { memberId: string; fingerprint: string },
+    expectedRevision: number; confirmed: true; expectedRunning?: number; expectedImpact?: string; expectedAmendment?: string;
+    expectedContinuation?: string; expectedReplacement?: string }, expectedSession?: { memberId: string; fingerprint: string },
     current?: () => boolean) {
     const { workspaceId, projectId, expectedMemberId, transferId, cardId, runId,
-      baseCommit, headCommit, expectedRevision, confirmed, expectedImpact, expectedAmendment } = input;
+      baseCommit, headCommit, expectedRevision, confirmed, expectedImpact, expectedAmendment, expectedContinuation, expectedReplacement, expectedRunning } = input;
     if (![workspaceId, projectId, expectedMemberId, transferId, cardId, runId].every(coordinationId)
-      || [expectedImpact, expectedAmendment].some(token => token !== undefined &&
+      || (expectedRunning !== undefined && (!expectedImpact || !Number.isSafeInteger(expectedRunning) || expectedRunning < 1))
+      || (expectedContinuation !== undefined && expectedReplacement !== undefined)
+      || [expectedImpact, expectedAmendment, expectedContinuation, expectedReplacement].some(token => token !== undefined &&
         (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)))
       || !validBaseId(baseCommit) || !validBaseId(headCommit) || headCommit === baseCommit || confirmed !== true
       || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1 || expectedRevision === Number.MAX_SAFE_INTEGER)
@@ -2700,8 +2796,9 @@ export class TeamRemoteClient {
     try {
       value = record(await this.authenticated(workspaceId,
         `/v1/projects/${projectId}/member-results/${transferId}/correction`,
-        { cardId, runId, baseCommit, headCommit, expectedRevision, confirmed, ...(expectedImpact && { expectedImpact }),
-          ...(expectedAmendment && { expectedAmendment }) }, 2_048, expectedMemberId, 15_000, session, false, current));
+        { cardId, runId, baseCommit, headCommit, expectedRevision, confirmed, ...(expectedImpact && { expectedImpact }), ...(expectedRunning && { expectedRunning }),
+          ...(expectedAmendment && { expectedAmendment }), ...(expectedContinuation && { expectedContinuation }),
+          ...(expectedReplacement && { expectedReplacement }) }, 2_048, expectedMemberId, 15_000, session, false, current));
     } finally {
       await this.checkoutSession(workspaceId, session);
     }
@@ -4242,11 +4339,12 @@ export class TeamRemoteClient {
             ? { 'X-Branchloom-Invite': 'compact-v1' } : {}),
           ...(body ? { 'Content-Type': 'application/json' } : {}) },
         body: body ? this.namedState(workspaceId, body) : undefined, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
-      }, expectedSession && (correction || path.endsWith('/agent-base') || path.endsWith('/prompt-templates') || path === `/v1/workspace/members/${expectedMemberId}/revoke`
+      }, expectedSession && (correction || path.includes('/member-results/') || path.endsWith('/agent-base') || path.endsWith('/prompt-templates') || path === `/v1/workspace/members/${expectedMemberId}/revoke`
         || path.endsWith('/assignee') || path.endsWith('/column')
         || (path.endsWith('/joint-results') && body?.action === 'card-note')) ? async () => {
         await this.checkoutSession(workspaceId, expectedSession);
-        if (current && !current()) throw new TeamRemoteAccessDeniedError(403);
+      } : undefined, current ? () => {
+        if (!current()) throw new TeamRemoteAccessDeniedError(403);
       } : undefined);
     } catch (error) {
       if (error instanceof TeamRemoteAccessDeniedError) throw error;

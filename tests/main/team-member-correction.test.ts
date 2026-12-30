@@ -481,6 +481,64 @@ it('respects mandatory approval and rolls back both records while another run ow
   expect((await item.approve()).status).toBe(200);
 });
 
+it('keeps new starts paused and preflight checks intact while approving an independent pinned copy', async () => {
+  const { projectRunPause, setProjectRunPause } = await import('../../src/main/project-pause');
+  const f = await project(), item = await send(f), { projectId } = f;
+  const peer = f.create('Independent platform');
+  const ticket = { credential: f.developer.credential, projectId, deviceId: randomUUID() };
+  const { run } = reserveTeamMemberRun(f.store, { ...ticket, cardId: peer,
+    expectedRevision: f.revision(peer), mutationId: randomUUID() }, new Date(), true);
+  expect((await item.approve()).status).toBe(423);
+  const target = { ...ticket, runId: run.id };
+  claimTeamMemberRun(f.store, target, true);
+  expect((await item.approve()).status).toBe(423);
+  reportTeamMemberRun(f.store, { ...target, state: 'running' });
+  const approval = { ...f.scope(), ...item.confirmation, confirmed: true as const, transferId: item.manifest.transferId };
+  const impact = (await f.client().inspectMemberCorrection(approval)).impact!;
+  expect(impact).toMatchObject({ running: 1, count: 1, titles: ['Independent platform'] });
+  await expect(f.client().shareMemberCorrection({ ...approval, expectedImpact: impact.token })).rejects.toThrow();
+  expect(() => changeTeamAgentBase(f.store, f.owner.credential, projectId, true,
+    { kind: 'commit', expectedRevision: 1, commit: after })).toThrow(/active/);
+  const publish = { ...approval, expectedImpact: impact.token, expectedRunning: 1 };
+  f.store.db.prepare('UPDATE team_member_runs SET updated_at=? WHERE id=?')
+    .run(new Date(Date.now() - 46_000).toISOString(), run.id);
+  await expect(f.client().shareMemberCorrection(publish)).rejects.toThrow();
+  expect((await f.client().inspectMemberCorrection(approval)).impact).toBeUndefined();
+  reportTeamMemberRun(f.store, { ...target, state: 'running' });
+  // A heartbeat from the exact same copy keeps the approved choice current.
+  expect((await f.client().inspectMemberCorrection(approval)).impact?.token).toBe(impact.token);
+  await f.client().shareMemberCorrection(publish);
+  expect(f.store.db.prepare('SELECT state,base_revision,base_commit FROM team_member_runs WHERE id=?').get(run.id))
+    .toMatchObject({ state: 'running', base_revision: 1, base_commit: before });
+  reportTeamMemberRun(f.store, { ...target, state: 'succeeded', exitCode: 0, changedPaths: ['other.ts'] });
+  expect(await f.client().teamAgentBase(f.scope())).toMatchObject({ revision: 2, commit: after });
+  const older = { ...f.scope(f.developer), cardId: peer };
+  expect(await f.client(f.developer).memberRunForCard(older)).toMatchObject({ earlierCorrection: true });
+  expect(await f.client().memberRunForCard({ ...f.scope(), cardId: peer })).not.toHaveProperty('earlierCorrection');
+  const quiet = await project(), change = await send(quiet);
+  setProjectRunPause(quiet.store, { projectId: quiet.projectId, paused: true });
+  expect((await change.approve()).status).toBe(200);
+  expect(projectRunPause(quiet.store, quiet.projectId).state).toBe('paused');
+  expect(() => start(quiet, quiet.create('Still paused'))).toThrow();
+});
+
+it('blocks an active peer even after a newly added dependency is removed again', async () => {
+  const f = await project(), item = await send(f), peer = f.create('Independent platform');
+  const current = start(f, peer);
+  const target = { ...f.scope(), ...item.confirmation, confirmed: true as const, transferId: item.manifest.transferId };
+  const { impact } = await f.client().inspectMemberCorrection(target);
+  expect(impact?.running).toBe(1);
+  const publish = { ...target, expectedImpact: impact!.token, expectedRunning: 1 };
+  setCardRunDependencies(f.store, { cardId: peer, prerequisiteCardIds: [f.card] });
+  await expect(f.client().shareMemberCorrection(publish)).rejects.toThrow();
+  // Removing the link again doesn't restore the revision the agent started with.
+  setCardRunDependencies(f.store, { cardId: peer, prerequisiteCardIds: [] });
+  await expect(f.client().shareMemberCorrection(publish)).rejects.toThrow();
+  await unchanged(f);
+  reportTeamMemberRun(f.store, { ...current, state: 'failed', exitCode: 1 });
+  expect((await item.approve()).status).toBe(200);
+});
+
 it('cannot convert a run from a removed workflow to a standalone correction', async () => {
   const f = await project(), item = await send(f);
   // A step reservation is a historical record. Archiving the plan drops the current binding.
@@ -595,6 +653,15 @@ it('checks the corrected files against the next agent’s selected folders even 
   };
   const direct = startOwner(child);
   reportTeamMemberRun(f.store, { ...direct, state: 'succeeded', exitCode: 0, changedPaths: ['src/child.ts'] });
+  expect(teamRunGate(f.store, f.projectId, grandchild, true).canStart).toBe(false);
+  const bundle = Buffer.from('second package'), nextTransfer = randomUUID(), headCommit = 'c'.repeat(40);
+  const next = { ...item.manifest, transferId: nextTransfer, runId: direct.runId, deviceId: direct.deviceId,
+    memberId: f.owner.id, cardId: child, baseCommit: after, headCommit, changedPaths: ['src/child.ts'],
+    createdAt: new Date().toISOString(), bundleBytes: bundle.length, bundleSha256: createHash('sha256').update(bundle).digest('hex') };
+  await f.client().uploadMemberResult({ workspaceId: f.workspaceId, manifest: next, bundle });
+  await f.client().shareMemberCorrection({ ...f.scope(), cardId: child, runId: direct.runId, transferId: nextTransfer,
+    baseCommit: after, headCommit, expectedRevision: 2, confirmed: true });
+  expect(teamRunGate(f.store, f.projectId, grandchild, true).canStart).toBe(true);
   const indirect = startOwner(grandchild);
   const stale = () => [direct, indirect].map(run => hasSupersededInput(db, run.runId));
   expect(stale()).toEqual([false, false]);
@@ -609,7 +676,7 @@ it('checks the corrected files against the next agent’s selected folders even 
   expect(finishedTeamCards(f.store, child, true)).toEqual([]);
   expect(stale()).toEqual([true, true]);
   expect(db.prepare('SELECT state FROM team_member_runs WHERE id=?').pluck().get(direct.runId)).toBe('succeeded');
-  expect(await f.client().teamAgentBase(f.scope())).toMatchObject({ commit: after, revision: 2 });
+  expect(await f.client().teamAgentBase(f.scope())).toMatchObject({ commit: headCommit, revision: 3 });
 });
 
 it('does not present an older correction as current after publishing the same commit again', async () => {
@@ -657,9 +724,10 @@ it('keeps a card-specific branch separate from the corrected project revision, e
 // Append to tests/main/team-member-correction.test.ts. No new top-level imports.
 // Synthetic package bytes and reports, real hosted coordinator and SQLite.
 // Git itself must separately prove rename/deletion coverage.
-async function stationAfterRoute(f: Project, changedPath: string, expectedRevision = 2,
-  baseCommit = after, headCommit = 'c'.repeat(40)) {
+async function offerStationAfterRoute(f: Project, changedPath: string, expectedRevision = 2,
+  baseCommit = after, headCommit = 'c'.repeat(40), dependencies: string[] = []) {
   const { projectId, workspaceId, admin } = f, cardId = f.create('Station'), deviceId = randomUUID();
+  if (dependencies.length) setCardRunDependencies(f.store, { cardId, prerequisiteCardIds: dependencies });
   setTeamCapabilityGrant(f.store.db, f.owner.credential, projectId, admin.id, 'share_result', true);
   const scope = { projectId, credential: admin.credential, deviceId };
   const { run } = reserveTeamMemberRun(f.store, { ...scope, cardId, expectedRevision: f.revision(cardId),
@@ -675,9 +743,23 @@ async function stationAfterRoute(f: Project, changedPath: string, expectedRevisi
     memberId: admin.id, baseCommit, headCommit, changedPaths, createdAt: new Date().toISOString(),
     bundleBytes: bundle.length, bundleSha256: createHash('sha256').update(bundle).digest('hex') };
   await f.client(admin).uploadMemberResult({ workspaceId, manifest, bundle });
-  const approved = await f.raw('/member-results/' + transferId + '/correction', {
-    runId, cardId, baseCommit, headCommit, expectedRevision, confirmed: true });
-  expect(approved.status).toBe(200);
+  const request = { ...f.scope(), transferId, runId, cardId, baseCommit, headCommit, expectedRevision, confirmed: true as const };
+  const submit = (answer: Record<string, string>, actor = f.owner) => f.raw('/member-results/' + transferId + '/correction', {
+    runId, cardId, baseCommit, headCommit, expectedRevision, confirmed: true, ...answer }, actor);
+  return { manifest, request, submit };
+}
+
+async function stationAfterRoute(f: Project, changedPath: string, expectedRevision = 2,
+  baseCommit = after, headCommit = 'c'.repeat(40), replace = false) {
+  const { manifest, request, submit } = await offerStationAfterRoute(f, changedPath, expectedRevision, baseCommit, headCommit);
+  if (replace) {
+    const { continuation } = await f.client().inspectMemberCorrection(request);
+    expect(continuation?.paths).toEqual([changedPath]);
+    await expect(f.client().shareMemberCorrection({ ...request, expectedReplacement: continuation!.token }))
+      .resolves.toMatchObject({ commit: headCommit, revision: expectedRevision + 1 });
+  } else {
+    expect((await submit({})).status).toBe(200);
+  }
   return manifest;
 }
 
@@ -760,7 +842,7 @@ it('carries an untouched file through two updates to another path and rejects a 
   setCardRunDependencies(f.store, { cardId: child, prerequisiteCardIds: [f.card] });
   const gate = () => teamRunGate(f.store, f.projectId, child, true);
   const b = await stationAfterRoute(f, 'src/station.ts');
-  const c = await stationAfterRoute(f, 'src/station.ts', 3, b.headCommit, 'd'.repeat(40));
+  const c = await stationAfterRoute(f, 'src/station.ts', 3, b.headCommit, 'd'.repeat(40), true);
   expect(gate().canStart).toBe(true);
   // No real Git ancestry can contain such a cycle. The server sees only receipts.
   await stationAfterRoute(f, 'assets/gate.ts', 4, c.headCommit, b.headCommit);
@@ -774,7 +856,7 @@ it.each(['src/route.ts', 'SRC/ROUTE.ts', 'src/route.ts/child', 'src'])(
     const child = f.create('Needs the original route');
     setCardRunDependencies(f.store, { cardId: child, prerequisiteCardIds: [f.card] });
     expect(teamRunGate(f.store, f.projectId, child, true).canStart).toBe(true);
-    await stationAfterRoute(f, path);
+    await stationAfterRoute(f, path, 2, after, 'c'.repeat(40), path === 'src/route.ts');
     const gate = teamRunGate(f.store, f.projectId, child, true);
     expect(gate.canStart).toBe(false);
     expect(gate.dependencies[0]).toMatchObject({ status: 'blocked', overlap: true });
@@ -790,3 +872,128 @@ it.each(['src/route.ts', 'SRC/ROUTE.ts', 'src/route.ts/child', 'src'])(
     expect(manual.canStart).toBe(false);
     expect(manual.dependencies[0]).not.toHaveProperty('overlap');
   });
+
+// The coordinator can authenticate an exact owner decision. The actual tree and
+// regular file checks belong to the desktop import, not these synthetic bundles.
+async function linkedStation() {
+  const f = await project(), a = await send(f);
+  expect((await a.approve()).status).toBe(200);
+  const b = await offerStationAfterRoute(f, 'src/route.ts', 2, after, 'c'.repeat(40), [f.card]);
+  const { cardId, runId } = b.manifest;
+  expect(f.store.db.prepare('SELECT predecessor_id FROM team_member_prerequisites WHERE run_id=? AND card_id=?')
+    .pluck().get(runId, f.card)).toBe(a.manifest.runId);
+  const both = f.create('Use route and station'), justA = f.create('Use the route');
+  setCardRunDependencies(f.store, { cardId: both, prerequisiteCardIds: [f.card, cardId] });
+  setCardRunDependencies(f.store, { cardId: justA, prerequisiteCardIds: [f.card] });
+  const gate = (id: string) => teamRunGate(f.store, f.projectId, id, true);
+  const inspection = await f.client().inspectMemberCorrection(b.request);
+  expect(inspection).toMatchObject({ revision: 2, receipt: { decision: null },
+    continuation: { count: 1, titles: ['Route'], paths: ['src/route.ts'], token: expect.stringMatching(/^[a-f0-9]{64}$/) } });
+  return { f, a, b, both, justA, gate, token: inspection.continuation!.token };
+}
+
+it('requires exactly one matching owner decision to continue or replace a shared file', async () => {
+  const { f, b, gate, both, justA, token } = await linkedStation();
+  const wrong = (token[0] === '0' ? '1' : '0') + token.slice(1);
+  const stillPending = async () => {
+    expect(await f.client().teamAgentBase(f.scope())).toMatchObject({ revision: 2, commit: after });
+    expect(await f.client().inspectMemberCorrection(b.request)).toMatchObject({
+      receipt: { decision: null }, continuation: { token },
+    });
+    expect(f.store.db.prepare('SELECT count(*) FROM team_member_corrections WHERE project_id=?').pluck().get(f.projectId)).toBe(1);
+    expect(gate(justA).canStart).toBe(true);
+    expect(gate(both).canStart).toBe(false);
+  };
+  await stillPending();
+  const invalid: Record<string, string>[] = [{}, { expectedContinuation: wrong }, { expectedReplacement: wrong },
+    { expectedContinuation: token, expectedReplacement: token }];
+  for (const answer of invalid) {
+    expect([400, 409]).toContain((await b.submit(answer)).status);
+    await stillPending();
+  }
+  expect((await b.submit({ expectedContinuation: token }, f.admin)).status).toBe(403);
+  await stillPending();
+  // Choosing replacement deliberately does not preserve the old input.
+  await expect(f.client().shareMemberCorrection({ ...b.request, expectedReplacement: token }))
+    .resolves.toMatchObject({ revision: 3, commit: b.manifest.headCommit });
+  await f.restart();
+  expect(gate(both).canStart).toBe(false);
+  expect(gate(justA)).toMatchObject({ canStart: false, dependencies: [{ status: 'blocked', overlap: true }] });
+  // A later continuation of B must not quietly restore the predecessor B replaced.
+  const next = await offerStationAfterRoute(f, 'src/route.ts', 3, b.manifest.headCommit, 'd'.repeat(40), [b.manifest.cardId]);
+  const { continuation } = await f.client().inspectMemberCorrection(next.request);
+  expect(continuation?.paths).toEqual(['src/route.ts']);
+  await f.client().shareMemberCorrection({ ...next.request, expectedContinuation: continuation!.token });
+  expect(gate(justA).canStart).toBe(false);
+  expect(gate(both).canStart).toBe(false);
+});
+
+it('carries both real predecessor receipts through a confirmed edit and honours a later withdrawal', async () => {
+  const { f, a, b, gate, both, justA, token } = await linkedStation();
+  await expect(f.client().shareMemberCorrection({ ...b.request, expectedContinuation: token }))
+    .resolves.toMatchObject({ revision: 3, commit: b.manifest.headCommit });
+  await f.restart();
+  expect(gate(justA)).toMatchObject({ canStart: true, dependencies: [{ status: 'member', runId: a.manifest.runId }] });
+  expect(gate(both).canStart).toBe(true);
+  const live = (await f.client().board(f.scope())).cards.find(card => card.id === both);
+  expect(live?.runGate).toEqual(gate(both));
+  const owner = { projectId: f.projectId, credential: f.owner.credential, deviceId: randomUUID() };
+  const { run } = await f.client().reserveMemberRun({ workspaceId: f.workspaceId, projectId: f.projectId,
+    cardId: both, deviceId: owner.deviceId, expectedRevision: f.revision(both), mutationId: randomUUID() });
+  const child = { ...owner, runId: run.id };
+  const claimed = claimTeamMemberRun(f.store, child, true);
+  expect(claimed.claimed).toBe(true);
+  for (const task of [run.task, claimed.run.task]) {
+    expect(task?.predecessors).toHaveLength(2);
+    for (const m of [a.manifest, b.manifest]) {
+      const card = task?.predecessors?.find(item => item.cardId === m.cardId);
+      expect(card).toMatchObject({ code: { reason: null, commit: b.manifest.headCommit },
+        correction: { paths: ['src/route.ts'], runId: m.runId, transferId: m.transferId, commit: m.headCommit } });
+      if (m === a.manifest) expect(card?.correction?.carriedTo).toEqual({ revision: 3, commit: b.manifest.headCommit });
+      else expect(card?.correction).not.toHaveProperty('carriedTo');
+    }
+  }
+  reportTeamMemberRun(f.store, { ...child, state: 'running' });
+  reportTeamMemberRun(f.store, { ...child, state: 'succeeded', exitCode: 0, changedPaths: ['built.ts'] });
+  expect(hasSupersededInput(f.store.db, run.id)).toBe(false);
+  permissions(f, 'share_result', false);
+  expect(hasSupersededInput(f.store.db, run.id)).toBe(true);
+  permissions(f, 'share_result', true);
+  expect(hasSupersededInput(f.store.db, run.id)).toBe(true);
+  expect(gate(justA).canStart).toBe(false);
+  expect(gate(both).canStart).toBe(false);
+  expect(await f.client().teamAgentBase(f.scope())).toMatchObject({ revision: 3, commit: b.manifest.headCommit });
+});
+
+it('asks again on a further edit of the same file and never carries the decision across a manual reset', async () => {
+  const { f, b, gate, both, justA, token } = await linkedStation();
+  await f.client().shareMemberCorrection({ ...b.request, expectedContinuation: token });
+  const next = await offerStationAfterRoute(f, 'src/route.ts', 3, b.manifest.headCommit, 'd'.repeat(40), [b.manifest.cardId]);
+  const { continuation } = await f.client().inspectMemberCorrection(next.request);
+  expect(continuation?.paths).toEqual(['src/route.ts']);
+  expect(continuation!.token).not.toBe(token);
+  expect((await next.submit({ expectedContinuation: token })).status).toBe(409);
+  expect(await f.client().teamAgentBase(f.scope())).toMatchObject({ revision: 3, commit: b.manifest.headCommit });
+  expect((await f.client().inspectMemberCorrection(next.request)).receipt.decision).toBeNull();
+  await expect(f.client().shareMemberCorrection({ ...next.request, expectedContinuation: continuation!.token }))
+    .resolves.toMatchObject({ revision: 4, commit: next.manifest.headCommit });
+  expect(gate(justA).canStart).toBe(true);
+  expect(gate(both).canStart).toBe(true);
+  changeTeamAgentBase(f.store, f.owner.credential, f.projectId, true,
+    { kind: 'commit', commit: next.manifest.headCommit, expectedRevision: 4 });
+  expect(gate(justA).canStart).toBe(false);
+  expect(gate(both).canStart).toBe(false);
+});
+
+it('refuses the previewed continuation if the original grant is withdrawn before approval', async () => {
+  const { f, b, gate, both, justA, token } = await linkedStation();
+  permissions(f, 'share_result', false);
+  permissions(f, 'share_result', true);
+  expect(hasSupersededInput(f.store.db, b.manifest.runId)).toBe(true);
+  expect((await b.submit({ expectedContinuation: token })).ok).toBe(false);
+  expect(await f.client().teamAgentBase(f.scope())).toMatchObject({ revision: 2, commit: after });
+  expect(f.store.db.prepare('SELECT decision FROM team_member_result_decisions WHERE transfer_id=?')
+    .get(b.manifest.transferId)).toBeUndefined();
+  expect(gate(justA).canStart).toBe(false);
+  expect(gate(both).canStart).toBe(false);
+});

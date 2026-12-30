@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentSetup, TeamCorrectionSource } from '../shared/team-agent-setup';
+import type { ManageOwnerCopy, TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentSetup, TeamCorrectionSource } from '../shared/team-agent-setup';
 import type Database from 'better-sqlite3';
 import { validBaseCommit, type TeamBaseBranches, type TeamBaseSetting } from '../shared/team-card-base';
 import { branches, commitOf, movedBranch, repositoryOf } from './git-defaults';
@@ -22,7 +22,7 @@ import { emptyTeamCommit } from './team-agent-seed';
 import { needsShortCheckout, prepareEmptyTeamCheckout, readTeamCheckoutHead, stillAtTeamCheckout } from './team-agent-checkout';
 
 type Remote = Pick<TeamRemoteClient, 'workspace' | 'teamAgentBase' | 'saveTeamAgentBase' | 'checkoutSession' | 'memberRunForCard' | 'jointResult'>
-  & Partial<Pick<TeamRemoteClient, 'checkResultAdoption' | 'sessionGuard'>>;
+  & Partial<Pick<TeamRemoteClient, 'checkResultAdoption' | 'currentOwnerCopy' | 'manageOwnerCopy' | 'sessionGuard'>>;
 type Device = Pick<TeamMemberDevice, 'checkout' | 'setCheckout' | 'deviceId'>;
 type Session = Awaited<ReturnType<Remote['checkoutSession']>>;
 
@@ -106,6 +106,31 @@ export class TeamAgentSetupService {
     return this.remote.checkoutSession(workspaceId, actor);
   }
 
+  /** Revocation must remain available when a folder was moved or deleted. New
+   * access, however, requires the owner to have selected exactly this revision. */
+  async manageOwnerCopy(input: ManageOwnerCopy) {
+    const { remote, device } = this;
+    if (!input || !remote.manageOwnerCopy || !validManagerId(input.expectedMemberId)) throw Error(changed);
+    if (input.action !== 'allow') return remote.manageOwnerCopy(input);
+    const { workspaceId, projectId, expectedMemberId, transferId, expectedRevision, commit } = input;
+    const scope = { workspaceId, projectId, expectedMemberId };
+    // Even switching away and back to the same login ends this choice.
+    const active = remote.sessionGuard?.(workspaceId);
+    const selected = () => device.checkout(workspaceId, projectId, expectedMemberId);
+    const directory = selected(), deviceId = device.deviceId();
+    const actor = await this.access(scope, true);
+    if (!directory || await readTeamCheckoutHead(directory) !== commit) throw Error(changed);
+    const base = await remote.teamAgentBase(scope, actor.memberId);
+    if (!base.canManage || base.kind !== 'commit' || !base.corrected || !base.correctionSource?.canOffer ||
+      base.correctionSource.transferId !== transferId || base.repositoryRequired ||
+      base.commit !== commit || base.revision !== expectedRevision) throw Error(changed);
+    const current = () => active?.() !== false && device.deviceId() === deviceId && selected() === directory &&
+      stillAtTeamCheckout(directory, commit);
+    await remote.checkoutSession(workspaceId, actor);
+    if (!current()) throw Error(changed);
+    return remote.manageOwnerCopy(input, actor, current);
+  }
+
   private async status(scope: TeamAgentScope, base: TeamAgentBase, actor: Session): Promise<TeamAgentSetup> {
     await this.remote.checkoutSession(scope.workspaceId, actor);
     const checkoutPath = this.device.checkout(scope.workspaceId, scope.projectId, actor.memberId);
@@ -117,12 +142,30 @@ export class TeamAgentSetupService {
     // The folder may have gone on, for example with an adopted result. A run only needs the shared commit in it.
     const known = !!base.commit && !!localCommit && (localCommit === base.commit || await hasLocalReviewCommit(checkoutPath!, base.commit));
     await this.remote.checkoutSession(scope.workspaceId, actor);
-    const candidate = !known && base.corrected && base.commit && base.commit !== localCommit && this.db && checkoutPath && localCommit
+    const candidate = !known && base.canManage && base.corrected && base.commit && base.commit !== localCommit && this.db && checkoutPath && localCommit
       ? correctionStage(this.db, stageKey({ ...scope, memberId: actor.memberId }, this.device.deviceId(), actor.fingerprint,
         base.commit, base.revision), base.commit) : null;
+    let incomingCorrection: TeamAgentSetup['incomingCorrection'];
+    if (!known && base.corrected && !base.canManage && !base.repositoryRequired && this.remote.currentOwnerCopy) {
+      const workspace = await this.remote.workspace(scope.workspaceId, actor);
+      const project = workspace.projects.find(item => item.id === scope.projectId);
+      if (workspace.memberCorrections && workspace.ownerCorrectionPickup && workspace.member.id === actor.memberId &&
+        !workspace.member.revokedAt && workspace.member.role !== 'owner' && !project?.archived &&
+        project?.canStartAgent && project.canReadCode) {
+        const incoming = await this.remote.currentOwnerCopy({ ...scope, expectedMemberId: actor.memberId });
+        if (incoming && incoming.correction.headCommit === base.commit &&
+          incoming.correction.expectedRevision + 1 === base.revision) {
+          const { transferId, runId, cardId, baseCommit } = incoming.receipt.manifest;
+          incomingCorrection = { transferId, runId, cardId, baseCommit, grantId: incoming.grantId };
+        }
+      }
+      await this.remote.checkoutSession(scope.workspaceId, actor);
+      if (checkoutPath !== this.device.checkout(scope.workspaceId, scope.projectId, actor.memberId)) throw Error(changed);
+    }
     const fetchable = !known && !base.corrected && !base.repositoryRequired && !!checkoutPath && !!localCommit && base.kind !== 'empty' &&
       this.canFetch(scope, base, actor, checkoutPath, localCommit);
     return { ...base, checkoutPath, localCommit, ready: known && !reprepare, ...fetchable && { canFetch: true as const },
+      ...incomingCorrection && { incomingCorrection },
       ...candidate && matchesCorrectionSource(candidate, base.correctionSource) &&
         candidate.original === jointHash([checkoutPath, localCommit]) && { correctionReady: true as const } };
   }

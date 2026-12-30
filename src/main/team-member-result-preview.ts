@@ -18,6 +18,8 @@ const MAX_PATHS = 100;
 const MAX_COMMITS = 20;
 
 export interface TeamMemberResultPreview {
+  ownerCorrection?: TeamMemberRunSummary['ownerCorrection'];
+  earlierCorrection?: true;
   runId: string;
   cardId: string;
   baseCommit: string;
@@ -237,5 +239,6 @@ export async function previewOwnTeamMemberResult(input: {
   }
   const preview = previewTeamMemberResult({ run, worktreeBase: input.worktreeBase });
   const review = memberFileReview(run, preview.changedPaths);
-  return review ? { ...preview, fileReview: review } : preview;
+  return { ...preview, ...(review && { fileReview: review }), ...(run.ownerCorrection && { ownerCorrection: run.ownerCorrection }),
+    ...(run.earlierCorrection && { earlierCorrection: true as const }) };
 }

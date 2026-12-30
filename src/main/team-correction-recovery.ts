@@ -17,7 +17,7 @@ import { stageKey } from './team-review-base-local';
 
 interface Local {
   remote: Pick<TeamRemoteClient, 'workspace' | 'checkoutSession' | 'teamAgentBase' | 'checkResultAdoption'>
-    & Partial<Pick<TeamRemoteClient, 'inspectMemberCorrection' | 'shareMemberCorrection' | 'sessionGuard'>>;
+    & Partial<Pick<TeamRemoteClient, 'inspectMemberCorrection' | 'shareMemberCorrection' | 'currentOwnerCopy' | 'sessionGuard'>>;
   device: Pick<TeamMemberDevice, 'checkout' | 'setCheckout' | 'deviceId'>;
   db: Database.Database;
   appData: string;
@@ -47,7 +47,7 @@ function identity(path: string | null) {
   } catch { return 'absent'; }
 }
 
-/** Rebuild the current owner's already approved correction, even if the card is archived
+/** Rebuild an approved correction for its owner or an explicitly named recipient, even if the card is archived
  * or its previous checkout was moved. Neither the picker nor a server response may set a folder.
  * Only one explicit confirmation for the reviewed private copy may change the device binding. */
 export class TeamCorrectionRecovery {
@@ -61,7 +61,7 @@ export class TeamCorrectionRecovery {
     for (const [slot, choice] of this.choices) if (choice.expires < Date.now()) this.choices.delete(slot);
     const { workspaceId, projectId, expectedMemberId, transferId, commit, expectedRevision } = input;
     if (![workspaceId, projectId, expectedMemberId, transferId].every(uuid) || typeof commit !== 'string' ||
-      !COMMIT.test(commit) || !Number.isSafeInteger(expectedRevision) || expectedRevision < 2 ||
+      !COMMIT.test(commit) || (input.grantId !== undefined && !uuid(input.grantId)) || !Number.isSafeInteger(expectedRevision) || expectedRevision < 2 ||
       (input.action === 'prepare' ? typeof input.pickPrevious !== 'boolean'
         : input.action !== 'use' || !uuid(input.choiceId) || input.confirmed !== true)) throw Error(changed);
     const slot = jointHash([workspaceId, projectId, expectedMemberId]);
@@ -79,6 +79,8 @@ export class TeamCorrectionRecovery {
     const previous = this.choices.get(slot);
     if (input.action === 'prepare') this.choices.delete(slot);
     else if (!previous || previous.id !== input.choiceId || !previous.current()) throw Error(changed);
+    const { grantId } = input;
+    if (previous && input.action === 'use' && previous.verified.grantId !== grantId) throw Error(changed);
     const session = await remote.checkoutSession(workspaceId);
     if (session.memberId !== memberId) throw Error(denied);
     const deviceId = device.deviceId(), selected = device.checkout(workspaceId, projectId, memberId);
@@ -90,22 +92,32 @@ export class TeamCorrectionRecovery {
     const authorize = async (): Promise<TeamAgentBase> => {
       const workspace = await remote.workspace(workspaceId, session);
       const project = workspace.projects.find(item => item.id === projectId);
-      if (workspace.member.id !== memberId || workspace.member.role !== 'owner' || workspace.member.revokedAt ||
+      if (workspace.member.id !== memberId || workspace.member.revokedAt ||
+        (grantId ? !workspace.ownerCorrectionPickup || workspace.member.role === 'owner' : workspace.member.role !== 'owner') ||
         !workspace.memberCorrections || !project?.canReadCode || !project.canStartAgent || project.archived) throw Error(denied);
       const base = await remote.teamAgentBase(scope, memberId);
-      if (base.kind !== 'commit' || !base.corrected || !base.canManage || base.repositoryRequired ||
-        base.commit !== commit || base.revision !== expectedRevision || base.correctionSource?.transferId !== transferId) throw Error(changed);
+      if (base.kind !== 'commit' || !base.corrected || base.repositoryRequired ||
+        base.commit !== commit || base.revision !== expectedRevision ||
+        (grantId ? base.canManage || base.correctionSource : !base.canManage || base.correctionSource?.transferId !== transferId))
+        throw Error(changed);
       await remote.checkoutSession(workspaceId, session);
       if (!current()) throw Error(changed);
       return base;
     };
     const base = await authorize();
-    const { cardId, runId, baseCommit } = base.correctionSource!;
+    const released = async (): Promise<InspectedCorrection> => {
+      if (!grantId || !remote.currentOwnerCopy) throw Error(denied);
+      const result = await remote.currentOwnerCopy(scope);
+      if (!result || result.grantId !== grantId || result.receipt.manifest.transferId !== transferId ||
+        result.correction.expectedRevision + 1 !== expectedRevision || result.correction.headCommit !== commit) throw Error(denied);
+      return result;
+    };
+    const { cardId, runId, baseCommit } = grantId ? (await released()).receipt.manifest : base.correctionSource!;
     const target = { ...scope, transferId, cardId };
     const inspect = async () => {
-      const result = await inspectCorrection(remote, target, memberId);
+      const result = grantId ? await released() : await inspectCorrection(remote, target, memberId);
       const { manifest, decision } = result.receipt;
-      if (decision !== 'adopted' || manifest.runId !== runId || manifest.headCommit !== commit ||
+      if (decision !== 'adopted' || manifest.cardId !== cardId || manifest.runId !== runId || manifest.headCommit !== commit ||
         manifest.baseCommit !== baseCommit || result.correction.expectedRevision + 1 !== expectedRevision ||
         !manifest.changedPaths.length || !current()) throw Error(changed);
       return result;
@@ -164,13 +176,21 @@ export class TeamCorrectionRecovery {
     saved();
     const directory = await reviewCheckoutPath(appData, choice.stage.checkout);
     const latest = await authorize();
-    const proof = await remote.checkResultAdoption({ ...target, runId });
-    if (!proof?.accepted || proof.baseCommit !== baseCommit || proof.headCommit !== commit ||
-      proof.revision + 1 !== expectedRevision) throw Error(changed);
+    if (!grantId) {
+      const proof = await remote.checkResultAdoption({ ...target, runId });
+      if (!proof?.accepted || proof.baseCommit !== baseCommit || proof.headCommit !== commit ||
+        proof.revision + 1 !== expectedRevision) throw Error(changed);
+    }
     await remote.checkoutSession(workspaceId, session);
     // A previously unreadable folder can be replaced, but a newly readable
     // HEAD needs another preview. A missing folder reappearing also fails current().
     if (!selectedHead && selected !== choice.source && await readSelection()) throw Error(changed);
+    // Even a fully prepared copy is not authority to switch after a revocation.
+    if (grantId) {
+      if (!sameInspection(choice.verified, await inspect())) throw Error(denied);
+      await remote.checkoutSession(workspaceId, session);
+    }
+    // The final authorization request may have outlived a local edit, even with HEAD unchanged.
     if (await reviewCheckoutPath(appData, choice.stage.checkout) !== directory) throw Error(changed);
     assertSource(choice.source);
     if (!stillAtTeamCheckout(directory, commit)) throw Error(changed);

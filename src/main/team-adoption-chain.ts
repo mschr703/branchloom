@@ -1,13 +1,20 @@
 import type Database from 'better-sqlite3';
 import { checkedFinishedCorrection, type TeamFinishedCorrection } from '../shared/team-finished-card';
 import { runSourceLost } from './run-source-access';
-import { COMMIT, disjointPaths, jointPath, pathKey } from './team-joint-files';
+import { COMMIT, disjointPaths, jointHash, jointPath, pathKey } from './team-joint-files';
 import { validatedTransferReceipt } from './team-member-transfer-store';
 
-type Source = { id: string; base_commit: string; base_revision: number; group_id: string | null; group_revision: number | null };
+export type AdoptionSource = { id: string; base_commit: string; base_revision: number; group_id: string | null; group_revision: number | null };
 type Basis = { commit: string | null; revision: number };
 type Match = { reason: 'base' | 'supplement' | 'overlap' } | { reason: null; correction?: TeamFinishedCorrection };
 type Step = { cardId: string; parent: string; correction: TeamFinishedCorrection; permitted: boolean };
+/** The owner can only continue one particular input across one particular change. */
+export function continuationProof(project: string, source: AdoptionSource, original: string, paths: readonly string[],
+  transfer: string | undefined, previous: string, next: TeamFinishedCorrection) {
+  return jointHash([project, source.id, source.base_commit, source.base_revision, source.group_id, source.group_revision,
+    original, transfer ?? null, paths, previous, next.revision, next.commit, next.runId, next.transferId, next.paths]);
+}
+
 type Receipt = Parameters<typeof validatedTransferReceipt>[0] & {
   transfer_id: string; workspace_id: string; actor_id: string; device_id: string; base_commit: string;
   previous_commit: string; previous_revision: number; card_id: string; run_id: string; permitted: number;
@@ -54,7 +61,7 @@ export class TeamAdoptions {
       const row = (this.receipt ??= this.db.prepare(`SELECT t.manifest_json,t.manifest_hash,t.received_at,t.transfer_id,
           r.workspace_id,r.actor_id,r.device_id,r.card_id,c.run_id,c.previous_commit,c.previous_revision,c.base_commit,
           (g.transfer_id IS NOT NULL AND m.role_revision=s.role_revision AND m.revoked_at IS NULL
-            AND (m.role='admin' OR (m.role IN ('editor','developer') AND EXISTS (
+            AND (m.role IN ('owner','admin') OR (m.role IN ('editor','developer') AND EXISTS (
               SELECT 1 FROM team_project_capability_grants cap WHERE cap.project_id=c.project_id
                 AND cap.member_id=r.actor_id AND cap.capability='share_result')))) AS permitted
         FROM team_member_corrections c
@@ -77,7 +84,8 @@ export class TeamAdoptions {
         manifest.baseCommit !== row.previous_commit || manifest.headCommit !== row.base_commit) return;
       const correction = checkedFinishedCorrection({ runId: row.run_id, transferId: row.transfer_id, revision,
         commit: row.base_commit, paths: manifest.changedPaths }, row.base_commit);
-      return { correction, parent: row.previous_commit, cardId: row.card_id, permitted: !!row.permitted };
+      return { correction, parent: row.previous_commit, cardId: row.card_id,
+        permitted: !!row.permitted && !runSourceLost(this.db, row.run_id, true) };
     } catch {
       // Never replace a missing or damaged receipt with the CLI's earlier file list.
       return;
@@ -86,7 +94,7 @@ export class TeamAdoptions {
 
   /** The joint approval verified the exact listed files before disposing of the
    * submitted contents. Require its complete source roster to carry it forward. */
-  private jointPaths(projectId: string, source: Source, commit: string): string[] | undefined {
+  jointPaths(projectId: string, source: AdoptionSource, commit: string): string[] | undefined {
     const rows = this.db.prepare(`SELECT h.source_count, r.id, r.card_id, r.changed_paths_json
       FROM team_review_base_history h JOIN team_review_base_sources s
         ON s.project_id=h.project_id AND s.base_revision=h.base_revision AND s.base_commit=h.base_commit
@@ -108,7 +116,17 @@ export class TeamAdoptions {
     return;
   }
 
-  match(projectId: string, current: Basis, source: Source, cardId?: string): Match {
+  private choice?: Database.Statement;
+  private continued(projectId: string, source: AdoptionSource, original: string, paths: readonly string[],
+    transfer: string | undefined, next: Step) {
+    if (!next.permitted) return false;
+    const proof = continuationProof(projectId, source, original, paths, transfer, next.parent, next.correction);
+    return !!(this.choice ??= this.db.prepare(`SELECT 1 FROM team_correction_continuations
+      WHERE transfer_id=? AND source_run_id=? AND source_proof=? AND continued=1`))
+      .get(next.correction.transferId, source.id, proof);
+  }
+
+  match(projectId: string, current: Basis, source: AdoptionSource, cardId?: string): Match {
     if (current.commit && current.commit === source.base_commit && current.revision === source.base_revision) return { reason: null };
     if (!current.commit || !Number.isSafeInteger(current.revision) || current.revision <= source.base_revision ||
       !Number.isSafeInteger(source.base_revision) || source.base_revision < 1 || current.commit === source.base_commit) return { reason: 'base' };
@@ -123,7 +141,7 @@ export class TeamAdoptions {
     if (source.group_id === null) {
       const original = this.step(projectId, first);
       if (!original?.permitted || original.correction.runId !== source.id || original.correction.commit !== commit ||
-        (cardId !== undefined && original.cardId !== cardId) || runSourceLost(this.db, source.id, true)) return { reason: 'supplement' };
+        (cardId !== undefined && original.cardId !== cardId)) return { reason: 'supplement' };
       correction = original.correction;
     }
     // The source is required even if a child captured the exact first adoption
@@ -144,7 +162,12 @@ export class TeamAdoptions {
       if (next.parent !== cursor || next.correction.commit.length !== cursor.length || seen.has(next.correction.commit))
         return { reason: 'supplement' };
       seen.add(next.correction.commit);
-      overlap ||= next.correction.paths.some(conflicts);
+      if (!overlap && next.correction.paths.some(conflicts)) {
+        // Directory swaps and case-only aliases are never confirmed as continued edits.
+        const exact = new Set(paths);
+        overlap = next.correction.paths.some(path => conflicts(path) && !exact.has(path)) ||
+          !this.continued(projectId, source, commit, paths, correction?.transferId, next);
+      }
       cursor = next.correction.commit;
     }
     if (cursor !== current.commit) return { reason: 'base' };

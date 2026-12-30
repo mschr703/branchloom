@@ -26,6 +26,7 @@ import { BEFORE_FOLDER_SAVE } from './run-saves';
 import { finishAdoptedCard, releaseBehind, reopenCard, type AdoptionScope } from './team-adopted-card';
 import type { TeamRemoteClient } from './team-remote-client';
 import { correctionReviewRoot, reviewCheckoutPath } from './team-joint-checkout';
+import { canContinueCorrection } from './team-correction-comparison';
 import { correctionStage, inspectCorrection, installCorrectionStages, prepareCorrectionStage, sameCorrection, sameInspection } from './team-correction-local';
 import { stillAtTeamCheckout } from './team-agent-checkout';
 import type { TeamMemberRunSummary } from './team-workspace';
@@ -221,7 +222,7 @@ export interface ResultBooks {
 }
 interface Dependencies {
   remote: Pick<TeamRemoteClient, 'checkoutSession' | 'workspace' | 'memberResults' | 'memberResultPackage' | 'checkResultAdoption' | 'decideMemberResult' | 'memberRunForCard' | 'board' | 'moveCard' | 'releaseTeamCards'>
-    & Partial<Pick<TeamRemoteClient, 'teamAgentBase' | 'shareMemberCorrection' | 'inspectMemberCorrection' | 'sessionGuard'>>;
+    & Partial<Pick<TeamRemoteClient, 'teamAgentBase' | 'shareMemberCorrection' | 'inspectMemberCorrection' | 'currentOwnerCopy' | 'downloadOwnerCopy' | 'sessionGuard'>>;
   device: Pick<TeamMemberDevice, 'deviceId' | 'checkout'>;
   appDataDirectory: string;
   worktreeBase: string;
@@ -287,7 +288,7 @@ export class TeamResultAdoption {
   }
 
   /** Fetches the package once and checks it like every other result from the team, in a folder of its own. */
-  private async fetched(input: TeamResultTarget, receipt: MemberResult, root: string, isolated = false, switched = false): Promise<Source> {
+  private async fetched(input: TeamResultTarget, receipt: MemberResult, root: string, isolated = false, switched = false, grantId?: string): Promise<Source> {
     const { manifest } = receipt;
     const directory = isolated ? await correctionReviewRoot(this.given.appDataDirectory, root) : this.given.appDataDirectory;
     const path = isolated ? join(directory, manifest.transferId + '.bundle') : this.package(manifest.transferId);
@@ -298,7 +299,11 @@ export class TeamResultAdoption {
     }
     if (!existsSync(path) || sha(readFileSync(path)) !== manifest.bundleSha256) {
       if ((isolated && existsSync(path)) || receipt.missing) throw new Error(RESULT_GONE);
-      const bytes = await this.given.remote.memberResultPackage(input, receipt);
+      const { remote } = this.given;
+      if (grantId && (!isolated || !remote.downloadOwnerCopy || !input.expectedMemberId)) throw Error(RESULT_DENIED);
+      const bytes = grantId
+        ? await remote.downloadOwnerCopy!({ ...input, expectedMemberId: input.expectedMemberId! }, receipt, grantId)
+        : await remote.memberResultPackage(input, receipt);
       if (isolated && directory !== await correctionReviewRoot(this.given.appDataDirectory, root)) throw Error(RESULT_MOVED);
       mkdirSync(join(path, '..'), { recursive: true, mode: 0o700 });
       const incoming = path + '.' + randomUUID() + '.part';
@@ -317,6 +322,25 @@ export class TeamResultAdoption {
    * supplied here is a source chosen in the desktop file picker, never an active binding. */
   async importApproved(input: TeamResultTarget, verified: import('./team-correction-local').InspectedCorrection,
     source: string): Promise<string> {
+    if (verified.grantId !== undefined) {
+      const { remote } = this.given;
+      const { workspaceId, projectId, expectedMemberId } = input;
+      if (this.given.books || !expectedMemberId || !verified.grantId || !remote.currentOwnerCopy ||
+        !remote.downloadOwnerCopy || input.transferId !== verified.receipt.manifest.transferId ||
+        input.cardId !== verified.receipt.manifest.cardId) throw Error(RESULT_DENIED);
+      const session = await remote.checkoutSession(workspaceId);
+      if (session.memberId !== expectedMemberId) throw Error(RESULT_DENIED);
+      const confirm = async () => {
+        const current = await remote.currentOwnerCopy!({ workspaceId, projectId, expectedMemberId });
+        if (!current || !sameInspection(verified, current) || !stillAtTeamCheckout(source, current.correction.baseCommit))
+          throw Error(RESULT_MOVED);
+        await remote.checkoutSession(workspaceId, session);
+      };
+      await confirm();
+      const { path } = await this.fetched(input, verified.receipt, source, true, false, verified.grantId);
+      await confirm();
+      return path;
+    }
     const session = await this.access(input);
     if (!session.corrections || !input.expectedMemberId || verified.receipt.decision !== 'adopted')
       throw Error(RESULT_DENIED);
@@ -331,6 +355,7 @@ export class TeamResultAdoption {
     const { remote, device, worktreeBase } = this.given, run = await remote.memberRunForCard(input);
     if (!run || run.id !== input.runId || run.actorId !== session.memberId || run.deviceId !== device.deviceId()) throw new Error(RESULT_GONE);
     if (run.state !== 'succeeded' && run.state !== 'failed') throw new Error(RESULT_UNFINISHED);
+    if (session.corrections && run.ownerCorrection && run.ownerCorrection !== 'group') throw Error(RESULT_MOVED);
     const path = localMemberWorktreePath(worktreeBase, input.projectId, run.id);
     if (!path) throw new Error(RESULT_GONE);
     const at = standingOf(path);
@@ -413,16 +438,18 @@ export class TeamResultAdoption {
       const occupied = !adopted && this.given.occupied(root);
       const kept = adopted || occupied ? [] : openFiles(root), stamp = projectStamp(root, kept);
       // Changing test scripts must invalidate the previous preview and any evidence collected for it.
+      const canContinue = correction?.continuation && canContinueCorrection(diff, base, head, correction.continuation.paths);
       const token = sha(JSON.stringify([input.workspaceId, input.projectId, place.session.memberId, this.script(input),
         input.cardId, input.transferId ?? input.runId, root, branch, target, head, stamp, joined.conflicts.length ? joined.conflicts : joined.tree,
-        ...(correction ? [correction.expectedRevision, correction.impact?.token, correction.amendment?.token, base, place.deviceId, place.session.fingerprint, place.selected, adopted] : []),
+        ...(correction ? [correction.expectedRevision, correction.impact?.token, correction.amendment?.token,
+          correction.continuation?.token, canContinue, base, place.deviceId, place.session.fingerprint, place.selected, adopted] : []),
         ...(books ? [books.stamp(input)] : [])]));
       const shown = view && compared(diff, range, head, view, token);
       const test = !scripts || joined.conflicts.length ? null : this.testOf(input, scripts(target, PACKAGE), scripts(joined.tree, PACKAGE), token);
       // First, because what an agent has open there would look like changes of the owner.
       const reason = adopted ? null : occupied ? AGENT_THERE : reviewBlocker ?? (receipt && books?.blocker(input, receipt));
       const blocker = adopted ? null : reason ? { reason, files: [] } : open?.blocker ?? blockerOf(place, kept, git, source, joined, !!correction);
-      const state: State = { token, adopted, branch, ...correction && { correction }, joined: joined.joined, conflicts: joined.conflicts, blocker, test,
+      const state: State = { token, adopted, branch, ...correction && { correction }, ...(canContinue !== undefined && { canContinue }), joined: joined.joined, conflicts: joined.conflicts, blocker, test,
         ...(scripts && !test && otherScripts(scripts(joined.tree, PACKAGE)) && { others: true }), ...(kept.length > 0 && { openFiles: true }) };
       if (adopted && books && receipt && receipt.decision !== 'adopted')
         books.arrived(input, { receipt, head, root, branch: branch ?? '', repositoryKey: repositoryKey(place.at.commonDir), token, span: stepWith(git, head, base, target), back: [] });
@@ -531,6 +558,10 @@ export class TeamResultAdoption {
     const checked = await this.read(input, null, ({ stamp, place, source, state, receipt }) => {
       if (!receipt || !place.session.corrections || !sameCorrection(correction, state.correction)
         || (input.prepareOnly !== undefined && (input.prepareOnly !== true || !state.adopted))
+        || (correction.continuation
+          ? typeof state.canContinue !== 'boolean' || !(input.continuationDecision === 'replace' ||
+            (input.continuationDecision === 'continue' && state.canContinue))
+          : input.continuationDecision !== undefined)
         || state.token !== input.token || state.conflicts.length) throw Error(RESULT_MOVED);
       if (state.blocker) throw Error(state.blocker.reason);
       if (!state.adopted && (state.test ? state.test.state !== 'passed' : input.untested !== true))
@@ -568,7 +599,10 @@ export class TeamResultAdoption {
       const result = await remote.shareMemberCorrection({ workspaceId, projectId, expectedMemberId: memberId,
         cardId, transferId, runId, baseCommit, headCommit, expectedRevision, confirmed: true,
         ...(correction.impact && { expectedImpact: correction.impact.token }),
-        ...(correction.amendment && { expectedAmendment: correction.amendment.token }) }, session, sameSession);
+        ...(correction.impact?.running && { expectedRunning: correction.impact.running }),
+        ...(correction.amendment && { expectedAmendment: correction.amendment.token }),
+        ...(correction.continuation && (input.continuationDecision === 'continue'
+          ? { expectedContinuation: correction.continuation.token } : { expectedReplacement: correction.continuation.token })) }, session, sameSession);
       if (result.commit !== headCommit || result.revision !== done.revision || result.cardId !== cardId ||
         result.transferId !== transferId || result.runId !== runId || result.projectId !== projectId) throw Error(RESULT_MOVED);
     }
@@ -579,7 +613,8 @@ export class TeamResultAdoption {
   /** The one place that moves the branch of the project, and only forwards. Everything is looked at again right before. */
   async adopt(input: TeamResultTarget & AdoptTeamResult): Promise<AdoptedTeamResult> {
     if (input?.confirm !== true) throw new Error(RESULT_MOVED);
-    if (input.correction !== undefined || input.prepareOnly !== undefined) return this.adoptCorrection(input);
+    if (input.correction !== undefined || input.prepareOnly !== undefined || input.continuationDecision !== undefined)
+      return this.adoptCorrection(input);
     const { books } = this.given;
     let memberId = '', head = '', column: string | null = null;
     const done = await this.read(input, null, ({ stamp, state, place, source, receipt, joined }) => {

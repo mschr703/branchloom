@@ -43,6 +43,14 @@ export function installTeamReviewBase(db: Database.Database): void {
     PRIMARY KEY (project_id, base_revision),
     CHECK (base_revision = previous_revision + 1 AND previous_revision > 0 AND base_commit <> previous_commit)
   );
+  -- An owner may confirm that an exact edit of the same regular file continues
+  -- an earlier result. Never infer this from two matching filenames alone.
+  CREATE TABLE IF NOT EXISTS team_correction_continuations (
+    transfer_id TEXT NOT NULL REFERENCES team_member_corrections(transfer_id) ON DELETE CASCADE,
+    source_run_id TEXT NOT NULL REFERENCES team_member_runs(id) ON DELETE CASCADE,
+    source_proof TEXT NOT NULL, decision_token TEXT NOT NULL, continued INTEGER NOT NULL CHECK(continued IN (0,1)),
+    PRIMARY KEY (transfer_id, source_run_id)
+  );
   -- Every adoption chain starts with one exact source receipt.
   -- A single run has no group and never counts as a joint approval.
   CREATE VIEW IF NOT EXISTS team_run_adoptions AS

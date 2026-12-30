@@ -19,11 +19,14 @@ export interface TeamResultTest {
  * The way of a result into the folder of the owner. The comparison shows what changes in the project: its present state on the
  * left and the state after the adoption on the right. With conflicts, or once it is adopted, it shows the result alone.
  */
-export interface CorrectionImpact { token: string; count: number; titles: string[] }
+export interface CorrectionImpact { token: string; count: number; titles: string[]; running?: number }
 export interface CorrectionAmendment { token: string; added: number; removed: number }
+/** Only previously approved contributions touching a file in this exact package. */
+export interface CorrectionContinuation extends CorrectionImpact { paths: string[] }
+
 export interface TeamCorrection {
   baseCommit: string; headCommit: string; expectedRevision: number;
-  impact?: CorrectionImpact; amendment?: CorrectionAmendment;
+  impact?: CorrectionImpact; amendment?: CorrectionAmendment; continuation?: CorrectionContinuation;
 }
 
 export function validCorrectionAmendment(value: unknown): value is CorrectionAmendment {
@@ -38,6 +41,8 @@ export function validCorrectionAmendment(value: unknown): value is CorrectionAme
 export interface TeamResultLook extends DiffPreview {
   /** A shared correction leaves the current checkout intact. Publishing and switching are separate decisions. */
   correction?: TeamCorrection;
+  /** Derived locally from both Git trees. Names from the transfer alone do not prove an edit. */
+  canContinue?: boolean;
   /** Names exactly this result on exactly this state of the project. Only that is tested and adopted. */
   token: string;
   adopted: boolean;
@@ -56,7 +61,15 @@ export interface TeamResultLook extends DiffPreview {
   openFiles?: true;
 }
 
-export interface AdoptTeamResult { correction?: TeamCorrection; prepareOnly?: true; token: string; confirm: true; /** Somebody read that no test looked at it. */ untested?: boolean }
+export interface AdoptTeamResult {
+  correction?: TeamCorrection;
+  continuationDecision?: 'continue' | 'replace';
+  prepareOnly?: true;
+  token: string;
+  confirm: true;
+  /** Somebody read that no test looked at it. */
+  untested?: boolean;
+}
 export interface AdoptedTeamResult { revision?: number; branch: string; commit: string; /** Whether the colleague hears about it already. The next look says it again. */ told: boolean;
   /** Where the card stands now. Absent when it stayed where it was and is not finished there. */
   column?: string }
