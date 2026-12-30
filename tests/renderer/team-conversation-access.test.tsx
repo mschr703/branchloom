@@ -56,7 +56,8 @@ it('never restores consent, a deleted history or a cleared question from another
     await act(async () => send().click());
     await f.type(field, 'Pending');
     await act(async () => send().click());
-    expect(f.canLeave()).toBe(false);
+    expect(f.canLeave()).toBe(true);
+    expect(send().disabled).toBe(true);
     await act(async () => f.root.render(null));
     await act(async () => f.root.render(view('first')));
     await act(async () => f.host.querySelector<HTMLButtonElement>('[aria-label="Gespräch löschen"]')!.click());

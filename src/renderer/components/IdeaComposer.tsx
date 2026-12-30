@@ -1,4 +1,5 @@
 import { ChatStamp } from './ChatStamp';
+import type { IdeaQuestion } from '../idea-questions';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { ArrowUp } from 'lucide-react';
 import type { ConversationScope } from '../../shared/conversation-agent';
@@ -25,17 +26,17 @@ interface Props {
   blocked?: boolean;
   field?: RefObject<HTMLTextAreaElement | null>;
   onChange(value: string): void;
-  /** Reviewed selections retain their own question while the view is closed. */
-  onAsk?(): unknown;
-  /** Simple conversations keep the submitted text separate from the next draft. */
-  onSend?(text: string): Promise<string | void>;
   /** Previous exchanges are included with the next question. */
   continues?: boolean;
   onOpenAgents?: () => void;
 }
 
+/** Selection discussions already track the question with the reviewed selection. */
+type Delivery = { onAsk(): unknown; onSend?: never; question?: never }
+  | { onAsk?: never; onSend(text: string, current: () => boolean): Promise<string | void>; question: IdeaQuestion };
+
 /** One field, the agent that answers, and the button to send. The first question also stores an agent that was only offered. */
-export function IdeaComposer({ agents, scope, value, limit, placeholder, label, send, busy, blocked, field, onChange, onAsk, onSend, continues, onOpenAgents }: Props) {
+export function IdeaComposer({ agents, scope, value, limit, placeholder, label, send, busy, blocked, field, onChange, onAsk, onSend, question, continues, onOpenAgents }: Props & Delivery) {
   const language = useUiLanguage();
   const t = ideasCopy[language];
   const own = useRef<HTMLTextAreaElement>(null), input = field ?? own;
@@ -45,15 +46,17 @@ export function IdeaComposer({ agents, scope, value, limit, placeholder, label, 
   const [failed, setFailed] = useState(false);
   const [profile, setProfile] = useState('');
   const [bound, bindDraft] = useState('');
-  const [historyProfile, bindHistory] = useState('');
+  const [localHistory, bindHistory] = useState('');
+  const historyProfile = question?.historyProfile || localHistory;
   useLayoutEffect(() => {
     if (!continues) bindHistory('');
     else if (profile) bindHistory(previous => previous || profile);
     if (profile && value.trim()) bindDraft(previous => previous || profile);
   }, [continues, profile, !!value.trim()]);
-  const [outgoing, setOutgoing] = useState<{ text: string; profile: string; error?: string }>();
+  const outgoing = question?.outgoing;
   const answering = !!outgoing && !outgoing.error;
   const changed = !!profile && ((!!value.trim() && !!bound && bound !== profile) ||
+    (!!outgoing?.error && outgoing.profile !== profile) ||
     (continues && !!historyProfile && historyProfile !== profile));
   const chat = projectChatText[language];
   const live = useRef(true), inFlight = useRef(false), edited = useRef(false);
@@ -71,19 +74,21 @@ export function IdeaComposer({ agents, scope, value, limit, placeholder, label, 
 
   async function ask(retry = false) {
     const text = retry ? outgoing?.text ?? '' : value.trim();
-    if (!text || !canSend || inFlight.current || (retry && outgoing?.profile !== profile)) return;
+    if (!text || !canSend || (!onSend && inFlight.current) || (retry && outgoing?.profile !== profile)) return;
+    const request = question?.begin(text, profile, !ready);
+    if (question && !request) return;
     inFlight.current = true;
     asked.current = true; setFailed(false);
     if (onSend) {
-      setOutgoing({ text, profile });
       edited.current = retry && (edited.current || value.trim() !== text);
       if (!edited.current) { onChange(''); bindDraft(''); }
       input.current?.focus({ preventScroll: true });
     }
     function fail(error: string) {
+      if (request && !request.current()) return;
+      request?.finish(error);
       if (!live.current) return;
       if (!onSend) { setFailed(true); return; }
-      setOutgoing({ text, profile, error });
       if (!edited.current) { onChange(text); bindDraft(profile); }
     }
     try {
@@ -93,11 +98,13 @@ export function IdeaComposer({ agents, scope, value, limit, placeholder, label, 
         catch { fail(agentLabels(language)('choiceFailed')); return; }
         finally { setChoosing(false); }
       }
-      if (!live.current) return;
-      if (!onSend) { await onAsk?.(); return; }
-      const error = await onSend(text);
+      if (!live.current) { fail(agentLabels(language)('choiceFailed')); return; }
+      if (!onSend) { await onAsk(); return; }
+      if (!request?.current()) return;
+      request.ready();
+      const error = await onSend(text, request.current);
       if (error) fail(error);
-      else if (live.current) setOutgoing(undefined);
+      else request.finish();
     } catch (reason) { fail(shownFailure(language, reason)); }
     finally { inFlight.current = false; }
   }
@@ -108,7 +115,7 @@ export function IdeaComposer({ agents, scope, value, limit, placeholder, label, 
       <QuestionStatus error={outgoing.error} disabled={!canSend || outgoing.profile !== profile} onRetry={() => void ask(true)} />
     </div>}
     {changed && <div role="alert">{chat.checkRecipient}{' '}
-      <button type="button" className="text-button" disabled={waiting} onClick={() => { bindDraft(profile); bindHistory(profile); input.current?.focus(); }}>{chat.confirmRecipient}</button>
+      <button type="button" className="text-button" disabled={waiting} onClick={() => { bindDraft(profile); bindHistory(profile); question?.confirmRecipient(profile); input.current?.focus(); }}>{chat.confirmRecipient}</button>
     </div>}
     <form className="ideas-ask" onSubmit={event => { event.preventDefault(); void ask(); }}>
     <textarea ref={input} rows={1} aria-label={label} maxLength={limit} value={value} disabled={waiting && !answering} placeholder={placeholder}

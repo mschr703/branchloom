@@ -72,6 +72,14 @@
 .brainstorm .brainstorm-context input { width: 15px; min-height: 0; height: 15px; margin: 0; accent-color: var(--accent); }
 .brainstorm-log { max-height: min(460px, 50vh); }
 .brainstorm-log article { display: grid; gap: 10px; }
+.brainstorm-log .brainstorm-jump {
+  display: inline-flex; gap: 4px; align-items: center; margin-inline-start: auto; min-height: 28px;
+  padding-inline: 3px; white-space: normal; font-size: 13px;
+}
+.brainstorm-log .brainstorm-jump svg { flex: none; }
+.brainstorm-log .brainstorm-feature { padding: 12px 6px 6px; }
+.brainstorm .brainstorm-log .brainstorm-feature:focus-visible { outline-offset: -2px; border-radius: 6px; }
+@media (pointer: coarse) { .brainstorm-log .brainstorm-jump { min-height: 44px; } }
 .brainstorm .brainstorm-note { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; justify-self: start; align-self: start; padding: 2px 4px 2px 10px; border-radius: 8px; background: var(--surface-2); color: var(--soft); font-size: 13px; white-space: normal; }
 .brainstorm-note span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :root[data-theme] .brainstorm-note .icon-button { flex: none; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; border: 0; background: transparent; color: var(--soft); }
