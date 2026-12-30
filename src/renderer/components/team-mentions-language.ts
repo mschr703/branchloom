@@ -42,6 +42,7 @@ export const teamMentionText = phraseBook({
   'Der Manager wird geholt …': ['Getting the manager…', 'Appel du gestionnaire…', '正在联系管理器…', 'Связываемся с менеджером…'],
   'Abbrechen': ['Cancel', 'Annuler', '取消', 'Отмена'],
   'An das Team senden': ['Send to the team', 'Envoyer à l’équipe', '发送给团队', 'Отправить команде'],
+  'Du beantwortest gerade noch eine andere Frage. Danach kannst du diese Antwort senden.': ['You are still answering another question. You can send this answer afterwards.', 'Vous répondez encore à une autre question. Vous pourrez envoyer cette réponse ensuite.', '你还在回复另一个问题。完成后即可发送此回答。', 'Вы ещё отвечаете на другой вопрос. Затем вы сможете отправить этот ответ.'],
   'Wird gesendet …': ['Sending…', 'Envoi en cours…', '发送中…', 'Отправляем…'],
   'Bearbeiten': ['Edit', 'Modifier', '编辑', 'Изменить'],
   'Verwerfen': ['Discard', 'Abandonner', '放弃', 'Отклонить'],
