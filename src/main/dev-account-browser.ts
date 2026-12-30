@@ -1,7 +1,7 @@
 import { BrowserWindow, safeStorage, session, type Session } from 'electron';
 import { randomUUID } from 'node:crypto';
 import type { CardDevEnvironment } from '../shared/dev-environment';
-import type { DevAccountProbe, DevAccountSeedCheck, DevAccountSeedAttempt, DevAccountSavedLoginStatus } from '../shared/dev-account';
+import type { DevAccount, DevAccountProbe, DevAccountSeedCheck, DevAccountSeedAttempt, DevAccountSavedLoginStatus } from '../shared/dev-account';
 import type { StudioStore } from './store';
 import type { DevEnvironmentRunner } from './dev-environment';
 import { cardDevAccountGrant, devAccountForProject, finishSeedAttempt, forgetDevLogin, lastSeedAttempt, recordSeedAttempt, savedDevLogin, saveDevLogin, saveSeedConfig, seedConfig } from './dev-account';
@@ -17,6 +17,7 @@ interface SeedTicket { cardId: string; targetId: string; accountId: string; runI
 /** Login remains in a separate, memory-only Chromium partition for each account. */
 export class DevAccountBrowser {
   private readonly windows = new Map<string, AccountWindow>();
+  private readonly opening = new Map<string, Promise<string>>();
   private readonly sessions = new Map<string, Session>();
   private readonly probes = new Map<string, Set<AccountTarget>>();
   private readonly seedTickets = new Map<string, SeedTicket>();
@@ -28,22 +29,23 @@ export class DevAccountBrowser {
   constructor(private readonly store: StudioStore, private readonly environments: DevEnvironmentRunner,
     private readonly parentWindow: () => BrowserWindow | null) {}
 
-  private ready(cardId: string): CardDevEnvironment {
-    const run = this.environments.card(cardId);
-    if (!run || run.state !== 'ready' || !run.managed || !isLocalDevUrl(run.url)) {
+  private async ready(cardId: string): Promise<{ account: DevAccount; run: CardDevEnvironment; origin: string }> {
+    const account = cardDevAccountGrant(this.store, cardId);
+    const shown = this.environments.card(cardId);
+    if (!shown || shown.state !== 'ready' || !shown.managed || !isLocalDevUrl(shown.url)) {
       throw new Error('Start a ready, app-managed card preview before using a development account.');
     }
     // Account cookies must never be restored or sent to an unrelated listener
     // that took over a previously ready card port.
-    return this.environments.verifyCurrentPreview(cardId, run.id);
+    const run = await this.environments.verifyCurrentPreviewAsync(cardId, shown.id);
+    // The app went on while Windows named the owner of the port.
+    if (cardDevAccountGrant(this.store, cardId).id !== account.id) throw new Error('Card grant or preview changed.');
+    return { account, run, origin: new URL(run.url).origin };
   }
 
-  private stillAllowed(cardId: string, accountId: string, runId: string, origin: string): boolean {
-    try {
-      if (!this.stillAssigned(cardId, accountId, runId, origin)) return false;
-      const current = this.ready(cardId);
-      return current.id === runId && new URL(current.url).origin === origin;
-    } catch { return false; }
+  /** Takes a moment on Windows. Whatever may change meanwhile has to be read after it. */
+  private stillAllowed(cardId: string, accountId: string, runId: string, origin: string): Promise<boolean> {
+    return this.requestOwned({ cardId, origin, runId }, accountId);
   }
 
   private stillAssigned(cardId: string, accountId: string, runId: string, origin: string): boolean {
@@ -123,10 +125,10 @@ export class DevAccountBrowser {
           if ((this.loginGenerations.get(accountId) ?? 0) !== generation || !this.stillAssigned(cardId, accountId, runId, origin)) return;
           await ses.cookies.set(cookie);
         }
-        if ((this.loginGenerations.get(accountId) ?? 0) !== generation || !this.stillAllowed(cardId, accountId, runId, origin)) return;
+        if (!await this.stillAllowed(cardId, accountId, runId, origin) || (this.loginGenerations.get(accountId) ?? 0) !== generation) return;
         if (shouldReEncrypt) {
           const renewed = await safeStorage.encryptStringAsync(result);
-          if ((this.loginGenerations.get(accountId) ?? 0) !== generation || !this.stillAllowed(cardId, accountId, runId, origin)) return;
+          if (!await this.stillAllowed(cardId, accountId, runId, origin) || (this.loginGenerations.get(accountId) ?? 0) !== generation) return;
           saveDevLogin(this.store, accountId, renewed);
         }
         this.restoredLogins.set(accountId, 'restored');
@@ -140,16 +142,14 @@ export class DevAccountBrowser {
   }
 
   async saveLogin(cardId: string): Promise<DevAccountSavedLoginStatus> {
-    const account = cardDevAccountGrant(this.store, cardId);
-    const run = this.ready(cardId);
-    const origin = new URL(run.url).origin;
+    const { account, run, origin } = await this.ready(cardId);
     if (!await this.encryptionAvailable()) throw new Error('Protected login storage is unavailable on this system.');
     if ((await this.probe(cardId)).state !== 'verified') throw new Error('Verify the assigned account before saving its login.');
     const generation = this.loginGenerations.get(account.id) ?? 0;
     const cookies = await this.browserSession(account.id).cookies.get({});
     const packed = packAccountCookies(account.id, origin, cookies);
     const sealed = await safeStorage.encryptStringAsync(packed);
-    if ((this.loginGenerations.get(account.id) ?? 0) !== generation || !this.stillAllowed(cardId, account.id, run.id, origin)) {
+    if (!await this.stillAllowed(cardId, account.id, run.id, origin) || (this.loginGenerations.get(account.id) ?? 0) !== generation) {
       throw new Error('Card grant or preview changed while saving the login.');
     }
     saveDevLogin(this.store, account.id, sealed);
@@ -157,10 +157,15 @@ export class DevAccountBrowser {
     return this.savedLoginStatus(cardId);
   }
 
-  async open(cardId: string): Promise<string> {
-    const account = cardDevAccountGrant(this.store, cardId);
-    const run = this.ready(cardId);
-    const origin = new URL(run.url).origin;
+  /** A second click while the window is on its way waits for the same one. */
+  open(cardId: string): Promise<string> {
+    const pending = this.opening.get(cardId) ?? this.openWindow(cardId).finally(() => this.opening.delete(cardId));
+    this.opening.set(cardId, pending);
+    return pending;
+  }
+
+  private async openWindow(cardId: string): Promise<string> {
+    const { account, run, origin } = await this.ready(cardId);
     const existing = this.windows.get(cardId);
     if (existing && existing.accountId === account.id && existing.origin === origin && existing.runId === run.id && !existing.window.isDestroyed()) {
       existing.window.show(); existing.window.focus();
@@ -187,7 +192,7 @@ export class DevAccountBrowser {
     });
     try {
       await browser.loadURL(run.url);
-      if (!this.stillAllowed(cardId, account.id, run.id, origin)) throw new Error('Card grant or development preview changed while opening the account.');
+      if (!await this.stillAllowed(cardId, account.id, run.id, origin)) throw new Error('Card grant or development preview changed while opening the account.');
       browser.show();
       return run.url;
     } catch {
@@ -197,9 +202,7 @@ export class DevAccountBrowser {
   }
 
   async probe(cardId: string): Promise<DevAccountProbe> {
-    const account = cardDevAccountGrant(this.store, cardId);
-    const run = this.ready(cardId);
-    const origin = new URL(run.url).origin;
+    const { account, run, origin } = await this.ready(cardId);
     const opened = this.windows.get(cardId);
     if (opened && (opened.accountId !== account.id || opened.origin !== origin || opened.runId !== run.id)) this.closeCard(cardId);
     const ses = this.browserSession(account.id);
@@ -233,21 +236,19 @@ export class DevAccountBrowser {
     return lastSeedAttempt(this.store, account.projectId, target.id);
   }
 
-  private seedContext(cardId: string, targetId: string) {
-    const account = cardDevAccountGrant(this.store, cardId);
+  private async seedContext(cardId: string, targetId: string) {
+    const { account, run, origin } = await this.ready(cardId);
     const target = devAccountForProject(this.store, account.projectId, targetId);
     if (account.id === target.id || account.service !== target.service || account.environment !== target.environment) {
       throw new Error('Choose another account in the same service and environment.');
     }
     const config = seedConfig(this.store, account.projectId, account.service, account.environment);
     if (!config) throw new Error('Set the local seed endpoint first.');
-    const run = this.ready(cardId);
-    const origin = new URL(run.url).origin;
     return { account, target, config, run, origin };
   }
 
   private async withSeedSession<T>(cardId: string, accountId: string, runId: string, origin: string,
-    work: (request: (url: string, init: RequestInit) => Promise<Response>, stillAllowed: () => boolean) => Promise<T>): Promise<T> {
+    work: (request: (url: string, init: RequestInit) => Promise<Response>, stillAllowed: () => Promise<boolean>) => Promise<T>): Promise<T> {
     const ses = this.browserSession(accountId);
     const target: AccountTarget = { cardId, origin, runId };
     let active = this.probes.get(accountId);
@@ -258,7 +259,7 @@ export class DevAccountBrowser {
   }
 
   async checkSeed(cardId: string, targetId: string): Promise<DevAccountSeedCheck> {
-    const { account, target, config, run, origin } = this.seedContext(cardId, targetId);
+    const { account, target, config, run, origin } = await this.seedContext(cardId, targetId);
     const checkedAt = new Date().toISOString();
     const result = (state: DevAccountSeedCheck['state'], id: string | null = null): DevAccountSeedCheck => ({ id, targetId, state, checkedAt });
     const identity = await this.probe(cardId);
@@ -281,7 +282,7 @@ export class DevAccountBrowser {
     const ticket = this.seedTickets.get(checkId);
     this.seedTickets.delete(checkId);
     if (!ticket || ticket.cardId !== cardId || ticket.targetId !== targetId || ticket.expires < Date.now()) throw new Error('Seed check expired. Check the target again.');
-    const { account, target, config, run, origin } = this.seedContext(cardId, targetId);
+    const { account, target, config, run, origin } = await this.seedContext(cardId, targetId);
     if (account.id !== ticket.accountId || run.id !== ticket.runId || origin !== ticket.origin || config.revision !== ticket.revision) {
       throw new Error('Card grant, preview or seed config changed. Check the target again.');
     }

@@ -104,15 +104,15 @@ describe('manual card development environments', () => {
     const [a, b] = await Promise.all([ready(runner, first.id), ready(runner, second.id)]);
     expect(a?.state).toBe('ready'); expect(b?.state).toBe('ready');
     expect(runner.card(first.id)?.output).toContain('synthetic server listening');
-    expect(runner.verifyCurrentPreview(first.id, a!.id)).toMatchObject({ id: a!.id, state: 'ready' });
-    expect(() => runner.verifyCurrentPreview(first.id, b!.id)).toThrow('no longer managed');
+    expect(await runner.verifyCurrentPreviewAsync(first.id, a!.id)).toMatchObject({ id: a!.id, state: 'ready' });
+    await expect(runner.verifyCurrentPreviewAsync(first.id, b!.id)).rejects.toThrow('no longer managed');
     expect(runner.readyPreview(first.id, a!.id)).toMatchObject({ id: a!.id, state: 'ready' });
     expect(() => runner.readyPreview(first.id, b!.id)).toThrow('no longer managed');
     expect(await (await fetch(a!.url)).text()).toBe('READY:A');
     expect(await (await fetch(b!.url)).text()).toBe('READY:B');
     await expect(runner.start(first.id)).rejects.toThrow('already has');
     expect(runner.stop(a!.id).state).toBe('stopped');
-    expect(() => runner.verifyCurrentPreview(first.id, a!.id)).toThrow('no longer managed');
+    await expect(runner.verifyCurrentPreviewAsync(first.id, a!.id)).rejects.toThrow('no longer managed');
     expect(() => runner.readyPreview(first.id, a!.id)).toThrow('no longer managed');
     expect(await (await fetch(b!.url)).text()).toBe('READY:B');
     expect(runner.stop(b!.id).state).toBe('stopped');
@@ -124,7 +124,7 @@ describe('manual card development environments', () => {
     const runner = new DevEnvironmentRunner(store); runners.push(runner);
     const started = await runner.start(first.id);
     expect((await ready(runner, first.id))?.state).toBe('ready');
-    expect(runner.verifyCurrentPreview(first.id, started.id).state).toBe('ready');
+    expect((await runner.verifyCurrentPreviewAsync(first.id, started.id)).state).toBe('ready');
     expect(await (await fetch(started.url)).text()).toBe('READY:grandchild');
     expect(runner.stop(started.id).state).toBe('stopped');
     let portReleased = false;
@@ -150,7 +150,7 @@ describe('manual card development environments', () => {
     const settled = await ready(runner, first.id);
     expect(settled?.state).toBe('failed');
     expect(settled?.output).toContain('Readiness marker was not found within 60 seconds.');
-    expect(() => runner.verifyCurrentPreview(first.id, started.id)).toThrow('no longer managed');
+    await expect(runner.verifyCurrentPreviewAsync(first.id, started.id)).rejects.toThrow('no longer managed');
   });
 
   it('rejects occupied ports and archived cards without claiming a ready preview', async () => {
@@ -234,8 +234,8 @@ describe('manual card development environments', () => {
       // Windows can report the recently rebound socket one netstat snapshot
       // after listen() resolves. Once the OS exposes it, the preview must fail
       // closed whether it sees one foreign listener or two competing owners.
-      await vi.waitFor(() => expect(() => runner.verifyCurrentPreview(first.id, launched.id))
-        .toThrow(/Another process owns|port owner could not be verified/),
+      await vi.waitFor(() => expect(runner.verifyCurrentPreviewAsync(first.id, launched.id))
+        .rejects.toThrow(/Another process owns|port owner could not be verified/),
       { timeout: 12_000, interval: 150 });
       expect(await (await fetch(launched.url)).text()).toBe('READY:foreign');
       runner.stop(launched.id);

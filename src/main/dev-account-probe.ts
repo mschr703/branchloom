@@ -26,27 +26,27 @@ async function identityBody(response: Response): Promise<unknown> {
 export async function probeDevIdentity(input: {
   account: DevAccount; cardId: string; origin: string;
   request: (url: string, init: RequestInit) => Promise<Response>;
-  stillAllowed: () => boolean;
+  stillAllowed: () => Promise<boolean>;
 }): Promise<DevAccountProbe> {
   const { account, cardId, origin } = input;
   const checkedAt = new Date().toISOString();
   const result = (state: DevAccountProbeState, detail: string): DevAccountProbe => ({
     accountId: account.id, cardId, origin, state, detail, checkedAt,
   });
-  if (!input.stillAllowed()) return result('access-denied', 'Card assignment or development preview changed.');
+  if (!await input.stillAllowed()) return result('access-denied', 'Card assignment or development preview changed.');
   const url = new URL(account.probePath, `${origin}/`);
   if (url.origin !== origin) return result('access-denied', 'Identity endpoint left the development preview.');
   let response: Response;
   try {
     response = await input.request(url.href, { method: 'GET', credentials: 'include', redirect: 'manual', signal: AbortSignal.timeout(10_000) });
   } catch { return result('unavailable', 'Identity endpoint could not be reached.'); }
-  if (!input.stillAllowed()) return result('access-denied', 'Card assignment or development preview changed.');
+  if (!await input.stillAllowed()) return result('access-denied', 'Card assignment or development preview changed.');
   if (response.status === 401 || response.status === 302 || response.status === 303) return result('login-required', 'The development app requires a new login.');
   if (response.status === 403) return result('access-denied', 'The development app denied this account.');
   if (response.status !== 200) return result('unavailable', `Identity endpoint returned HTTP ${response.status}.`);
   try {
     const body = await identityBody(response);
-    if (!input.stillAllowed()) return result('access-denied', 'Card assignment or development preview changed.');
+    if (!await input.stillAllowed()) return result('access-denied', 'Card assignment or development preview changed.');
     if (!body || typeof body !== 'object' || Array.isArray(body)) return result('wrong-account', 'Identity endpoint did not return an account.');
     const identity = body as Record<string, unknown>;
     if (identity.subject !== account.subject || identity.role !== account.role) return result('wrong-account', 'Logged-in subject or role differs from the assigned account.');

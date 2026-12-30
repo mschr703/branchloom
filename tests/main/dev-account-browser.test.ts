@@ -9,7 +9,7 @@ import { StudioStore } from '../../src/main/store';
 import { assignDevAccount, createDevAccount, devAccountOverview } from '../../src/main/dev-account';
 
 const mocked = vi.hoisted(() => ({
-  encryptionAvailable: true,
+  encryptionAvailable: true, renewLogin: false, meanwhile: null as ((step: 'load' | 'encrypt' | 'decrypt') => void) | null,
   sessions: new Map<string, { identity: { subject: string; role: string } | null; requestHandler: ((details: { url: string }, callback: (result: { cancel: boolean }) => void) => void) | null; fetches: string[]; seedRows: Map<string, string>; seedPosts: number; cookieJar: Array<{ name: string; value: string; domain: string; hostOnly: boolean; path: string }>; cookies: { get(): Promise<Array<{ name: string; value: string; domain: string; hostOnly: boolean; path: string }>>; set(cookie: { url: string; name: string; value: string; path?: string }): Promise<void> }; cleared: boolean }>(),
   windows: [] as Array<{ options: { webPreferences: { session: unknown } }; url: string; destroyed: boolean }>,
 }));
@@ -20,7 +20,7 @@ vi.mock('electron', async () => {
     url = ''; destroyed = false;
     webContents = { setWindowOpenHandler: () => undefined, on: () => undefined };
     constructor(public options: { webPreferences: { session: unknown } }) { super(); mocked.windows.push(this); }
-    async loadURL(url: string) { this.url = url; }
+    async loadURL(url: string) { this.url = url; mocked.meanwhile?.('load'); }
     isDestroyed() { return this.destroyed; }
     show() {}
     focus() {}
@@ -30,8 +30,8 @@ vi.mock('electron', async () => {
     BrowserWindow: FakeWindow,
     safeStorage: {
       isAsyncEncryptionAvailable: async () => mocked.encryptionAvailable,
-      encryptStringAsync: async (value: string) => Buffer.from(`sealed:${Buffer.from(value).toString('base64')}`),
-      decryptStringAsync: async (value: Buffer) => ({ result: Buffer.from(value.toString().slice(7), 'base64').toString(), shouldReEncrypt: false }),
+      encryptStringAsync: async (value: string) => { mocked.meanwhile?.('encrypt'); return Buffer.from(`sealed:${Buffer.from(value).toString('base64')}`); },
+      decryptStringAsync: async (value: Buffer) => { mocked.meanwhile?.('decrypt'); return { result: Buffer.from(value.toString().slice(7), 'base64').toString(), shouldReEncrypt: mocked.renewLogin }; },
     },
     session: { fromPartition: (name: string) => {
       const existing = mocked.sessions.get(name);
@@ -85,7 +85,7 @@ afterEach(() => {
   for (const store of stores.splice(0)) store.close();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   mocked.sessions.clear(); mocked.windows.length = 0;
-  mocked.encryptionAvailable = true;
+  mocked.encryptionAvailable = true; mocked.renewLogin = false; mocked.meanwhile = null;
 });
 
 function fixture() {
@@ -106,11 +106,6 @@ function fixture() {
     url: `http://127.0.0.1:${port}/`, port, state: 'ready', managed: true } as CardDevEnvironment);
   const environment = {
     card: (id: string) => runs.get(id) ?? null,
-    verifyCurrentPreview: (cardId: string, expectedRunId: string) => {
-      const run = runs.get(cardId);
-      if (!run || run.id !== expectedRunId || foreign.has(cardId)) throw new Error('Another process owns this preview port.');
-      return run;
-    },
     verifyCurrentPreviewAsync: async (cardId: string, expectedRunId: string) => {
       const run = runs.get(cardId);
       if (!run || run.id !== expectedRunId || foreign.has(cardId)) throw new Error('Another process owns this preview port.');
@@ -126,7 +121,80 @@ function requestCancelled(session: { requestHandler: ((details: { url: string },
   return new Promise((resolve) => session.requestHandler!({ url }, (result) => resolve(result.cancel)));
 }
 
+/** Windows takes a moment to name the owner of a port. The app goes on meanwhile, until answer() is called. */
+function slowQuestion(f: ReturnType<typeof fixture>) {
+  const ask = f.environment.verifyCurrentPreviewAsync, waiting: Array<() => void> = [];
+  f.environment.verifyCurrentPreviewAsync = (...input) => new Promise<void>((resolve) => { waiting.push(resolve); }).then(() => ask(...input));
+  return { waiting, answer: () => { f.environment.verifyCurrentPreviewAsync = ask; for (const go of waiting.splice(0)) go(); } };
+}
+
+/** The person signed in to the account of the first card. */
+async function signIn(f: ReturnType<typeof fixture>) {
+  await f.browser.probe(f.first.id);
+  const ses = mocked.sessions.get(`branchloom-dev-account-${f.admin.id}`)!;
+  ses.identity = { subject: f.admin.subject, role: f.admin.role };
+  await ses.cookies.set({ url: f.runs.get(f.first.id)!.url, name: 'f08', value: 'admin' });
+}
+
 describe('isolated development account windows', () => {
+  it('opens one window for two clicks, once the owner of the port is known', async () => {
+    const f = fixture(), question = slowQuestion(f), clicks = [f.browser.open(f.first.id), f.browser.open(f.first.id)];
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mocked.windows).toHaveLength(0);
+    question.answer();
+    expect(await Promise.all(clicks)).toEqual(['http://127.0.0.1:55101/', 'http://127.0.0.1:55101/']);
+    expect(mocked.windows).toHaveLength(1);
+    f.browser.dispose();
+  });
+
+  it.each(['taken away', 'changed'] as const)('opens nothing when the account of the card was %s while Windows named the owner of the port', async (how) => {
+    const f = fixture(), question = slowQuestion(f), opening = f.browser.open(f.first.id);
+    assignDevAccount(f.store, { projectId: f.project.id, cardId: f.first.id, accountId: how === 'changed' ? f.user.id : null,
+      expectedCardRevision: devAccountOverview(f.store, { projectId: f.project.id, cardId: f.first.id }).cardRevision });
+    question.answer();
+    await expect(opening).rejects.toThrow(how === 'changed' ? 'Card grant or preview changed.' : 'No development account');
+    expect(mocked.windows).toHaveLength(0);
+    expect(mocked.sessions.size).toBe(0);
+  });
+
+  it.each(['saved', 'renewed'] as const)('keeps a login forgotten that was just being %s', async (how) => {
+    const f = fixture();
+    let browser = f.browser, question: ReturnType<typeof slowQuestion> | undefined;
+    await signIn(f);
+    if (how === 'renewed') {
+      await browser.saveLogin(f.first.id); browser.dispose();
+      mocked.renewLogin = true; browser = new DevAccountBrowser(f.store, f.environment, () => f.parent);
+    }
+    mocked.meanwhile = (step) => { if (step === 'encrypt') question = slowQuestion(f); };
+    const work = Promise.allSettled([how === 'saved' ? browser.saveLogin(f.first.id) : browser.probe(f.first.id)]);
+    await vi.waitFor(() => expect(question?.waiting).toHaveLength(1));
+    const forgotten = browser.forget(f.admin.id);
+    question!.answer();
+    await Promise.all([work, forgotten]);
+    expect(browser.savedLoginStatus(f.first.id).state).toBe('none');
+    browser.dispose();
+  });
+
+  it('notices another program that takes the port while a page loads or a login is saved or restored', async () => {
+    const f = fixture(), card = f.first.id;
+    const takenDuring = (taken: string | null) => { f.foreign.clear(); mocked.meanwhile = (step) => { if (step === taken) f.foreign.add(card); }; };
+    takenDuring('load');
+    await expect(f.browser.open(card)).rejects.toThrow('could not open the current card preview');
+    expect(mocked.windows.map((item) => item.destroyed)).toEqual([true]);
+    takenDuring(null); await signIn(f);
+    takenDuring('encrypt');
+    await expect(f.browser.saveLogin(card)).rejects.toThrow('changed while saving the login');
+    expect(f.browser.savedLoginStatus(card).state).toBe('none');
+    takenDuring(null); await f.browser.saveLogin(card); f.browser.dispose();
+    for (const step of ['decrypt', 'encrypt']) {
+      const restarted = new DevAccountBrowser(f.store, f.environment, () => f.parent);
+      takenDuring(step); mocked.renewLogin = step === 'encrypt';
+      expect((await restarted.probe(card)).state).toBe('access-denied');
+      expect(restarted.savedLoginStatus(card).state).toBe('saved');
+      restarted.dispose();
+    }
+  });
+
   it('blocks saved-cookie restoration, account requests and seed writes after a foreign listener takes a ready port', async () => {
     const f = fixture();
     f.browser.saveSeedConfig({ cardId: f.first.id, path: '/__branchloom/accounts' });
