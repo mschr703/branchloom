@@ -106,11 +106,14 @@ describe('manual card development environments', () => {
     expect(runner.card(first.id)?.output).toContain('synthetic server listening');
     expect(runner.verifyCurrentPreview(first.id, a!.id)).toMatchObject({ id: a!.id, state: 'ready' });
     expect(() => runner.verifyCurrentPreview(first.id, b!.id)).toThrow('no longer managed');
+    expect(runner.readyPreview(first.id, a!.id)).toMatchObject({ id: a!.id, state: 'ready' });
+    expect(() => runner.readyPreview(first.id, b!.id)).toThrow('no longer managed');
     expect(await (await fetch(a!.url)).text()).toBe('READY:A');
     expect(await (await fetch(b!.url)).text()).toBe('READY:B');
     await expect(runner.start(first.id)).rejects.toThrow('already has');
     expect(runner.stop(a!.id).state).toBe('stopped');
     expect(() => runner.verifyCurrentPreview(first.id, a!.id)).toThrow('no longer managed');
+    expect(() => runner.readyPreview(first.id, a!.id)).toThrow('no longer managed');
     expect(await (await fetch(b!.url)).text()).toBe('READY:B');
     expect(runner.stop(b!.id).state).toBe('stopped');
   });

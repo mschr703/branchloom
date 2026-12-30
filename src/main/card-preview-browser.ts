@@ -18,10 +18,10 @@ export function cardPreviewPorts(store: StudioStore, runner: Pick<DevEnvironment
 }
 
 /** The view names a card and the run it showed. Address, project and title come from here. */
-export async function openCardPreview(store: StudioStore, runner: Pick<DevEnvironmentRunner, 'verifyCurrentPreview'>, browser: Pick<StudioBrowser, 'openCard'> | null,
+export async function openCardPreview(store: StudioStore, runner: Pick<DevEnvironmentRunner, 'verifyCurrentPreviewAsync'>, browser: Pick<StudioBrowser, 'openCard'> | null,
   input: { cardId: string; expectedRunId: string }): Promise<CardDevEnvironment> {
   if (!browser) throw new Error('Die Webvorschau ist nicht verfügbar.');
-  const run = runner.verifyCurrentPreview(input.cardId, input.expectedRunId);
+  const run = await runner.verifyCurrentPreviewAsync(input.cardId, input.expectedRunId);
   await browser.openCard({ kind: 'project', projectId: run.projectId }, { cardId: run.cardId, runId: run.id, title: store.card(run.cardId).title, url: run.url });
   return run;
 }

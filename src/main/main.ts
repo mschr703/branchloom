@@ -1989,7 +1989,7 @@ function installIpc(): void {
   bind('applyGuidedDevEnvironment', (input: Parameters<StudioAPI['applyGuidedDevEnvironment']>[0]) => devGuide.apply(input));
   bind('cardDevEnvironment', (cardId: string) => devEnvironmentRunner?.card(cardId) ?? null);
   bind('verifyCardDevEnvironment', (input: Parameters<StudioAPI['verifyCardDevEnvironment']>[0]) =>
-    devRunner.verifyCurrentPreview(input.cardId, input.expectedRunId));
+    devRunner.readyPreview(input.cardId, input.expectedRunId));
   bind('cardPage', (cardId: string) => pages.state(cardId));
   bind('openCardPage', (input: Parameters<StudioAPI['openCardPage']>[0]) => pages.open(input));
   bind('markCardPage', (input: Parameters<StudioAPI['markCardPage']>[0]) => {
@@ -2981,10 +2981,10 @@ function installIpc(): void {
   bind('markBugResize', () => { if (!browser) throw new Error('Browser nicht verfügbar.'); return browser.markBugResize(); });
   bind('stopBugCapture', () => { if (!browser) throw new Error('Browser nicht verfügbar.'); return browser.stopBugCapture(); });
   bind('discardBugCapture', () => { if (!browser) throw new Error('Browser nicht verfügbar.'); return browser.discardBugCapture(); });
-  bind('saveBugScenario', (input: Parameters<StudioAPI['saveBugScenario']>[0]) => {
+  bind('saveBugScenario', async (input: Parameters<StudioAPI['saveBugScenario']>[0]) => {
     if (!browser) throw new Error('Browser nicht verfügbar.');
-    const scenario = saveBugScenario(db, devRunner, browser.bugCaptureForToken(input.token), input);
-    browser.clearBugCapture(input.token);
+    const scenario = await saveBugScenario(db, devRunner, browser.bugCaptureForToken(input.token), input);
+    browser?.clearBugCapture(input.token);
     return scenario;
   });
   bind('bugScenarios', (cardId: string) => bugScenarios(db, cardId));

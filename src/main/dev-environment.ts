@@ -214,6 +214,14 @@ export class DevEnvironmentRunner {
     return row ? rowToRun(this.reconcile(row), this.children.has(row.id)) : null;
   }
 
+  /** The run a view still shows. Who owns its port is asked once, right before its page opens. */
+  readyPreview(cardId: string, expectedRunId: string): CardDevEnvironment {
+    const run = this.card(cardId);
+    if (!run || run.id !== expectedRunId || run.state !== 'ready' || !run.managed || !this.children.get(run.id)?.pid)
+      throw new Error('The card preview is no longer managed and ready. Refresh its status.');
+    return run;
+  }
+
   /** The browser may open only the same live run and, on Windows, its own listener. */
   verifyCurrentPreview(cardId: string, expectedRunId: string): CardDevEnvironment {
     const run = this.card(cardId);
@@ -228,11 +236,8 @@ export class DevEnvironmentRunner {
 
   /** Network interception waits for OS ownership without blocking Electron's main event loop. */
   async verifyCurrentPreviewAsync(cardId: string, expectedRunId: string): Promise<CardDevEnvironment> {
-    const run = this.card(cardId);
-    const child = run && this.children.get(run.id);
-    if (!run || run.id !== expectedRunId || run.state !== 'ready' || !run.managed || !child?.pid)
-      throw new Error('The card preview is no longer managed and ready. Refresh its status.');
-    const ownership = await previewListenerOwnershipAsync(run.port, child.pid);
+    const run = this.readyPreview(cardId, expectedRunId), child = this.children.get(run.id)!;
+    const ownership = await previewListenerOwnershipAsync(run.port, child.pid!);
     const current = this.card(cardId);
     if (this.children.get(run.id) !== child || current?.id !== run.id || current.state !== 'ready' || !current.managed)
       throw new Error('The card preview changed during listener verification.');

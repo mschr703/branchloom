@@ -29,7 +29,7 @@ function fixture() {
   const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Filter is lost' });
   saveDevEnvironmentProfile(store, { projectId: project.id, executable: 'node', args: ['server.js', '--host', '127.0.0.1', '--port', '{port}'], healthPath: '/', healthMarker: 'ready' });
   const environment = { id: 'run-1', cardId: card.id, projectId: project.id, url: 'http://127.0.0.1:5173/', state: 'ready', managed: true } as CardDevEnvironment;
-  const runner = { card: () => environment, verifyCurrentPreview: () => environment, verifyCurrentPreviewAsync: async () => environment } as unknown as DevEnvironmentRunner;
+  const runner = { card: () => environment, verifyCurrentPreviewAsync: async () => environment } as unknown as DevEnvironmentRunner;
   const actions: BugReplayAction[] = [{ kind: 'click', target: { kind: 'id', value: 'menu' } }, { kind: 'resize', width: 390, height: 844 }];
   const capture: BugCaptureDraft = { token: 'synthetic-token', projectId: project.id, url: 'http://127.0.0.1:5173/settings', width: 1280, height: 800,
     actions, diagnostics: [{ kind: 'console', category: 'TypeError', line: 42, capturedAt: '2026-11-25T08:00:01.000Z' }],
@@ -38,27 +38,28 @@ function fixture() {
 }
 
 describe('recorded local bug scenarios', () => {
-  it('keeps every current scenario accessible and caps only historical revisions and profiles', () => {
+  it('keeps every current scenario accessible and caps only historical revisions and profiles', async () => {
     const f = fixture();
     try {
-      const save = () => saveBugScenario(f.store, f.runner, f.capture, { cardId: f.card.id, actions: f.actions,
-        expectation: { target: { kind: 'id', value: 'filter' }, state: 'visible' } }).id;
-      const old = Array.from({ length: 22 }, save);
+      const save = async () => (await saveBugScenario(f.store, f.runner, f.capture, { cardId: f.card.id, actions: f.actions,
+        expectation: { target: { kind: 'id', value: 'filter' }, state: 'visible' } })).id;
+      const several = async (count: number) => { const saved: string[] = []; while (saved.length < count) saved.push(await save()); return saved; };
+      const old = await several(22);
       f.store.updateCard({ id: f.card.id, title: 'Updated assignment' });
-      const current = Array.from({ length: 23 }, save);
+      const current = await several(23);
       const ids = () => bugScenarios(f.store, f.card.id).map(scenario => scenario.id);
       expect(ids()).toEqual([...current.slice().reverse(), ...old.slice(-20).reverse()]);
       saveDevEnvironmentProfile(f.store, { projectId: f.project.id, executable: 'node',
         args: ['new.js', '--host', '127.0.0.1', '--port', '{port}'], healthPath: '/', healthMarker: 'ready' });
       expect(ids()).toEqual(current.slice(-20).reverse());
-      const first = save();
+      const first = await save();
       expect(ids()).toEqual([first, ...current.slice(-20).reverse()]);
     } finally { f.store.close(); }
   });
 
   it('persists a captured sequence and reports a prepared failure then a clean fixed expectation at the same card revision', async () => {
     const f = fixture();
-    const scenario = saveBugScenario(f.store, f.runner, f.capture, { cardId: f.card.id, actions: f.actions,
+    const scenario = await saveBugScenario(f.store, f.runner, f.capture, { cardId: f.card.id, actions: f.actions,
       expectation: { target: { kind: 'id', value: 'filter' }, state: 'visible' } });
     expect(bugScenarios(f.store, f.card.id)).toMatchObject([{ id: scenario.id, actions: f.actions,
       diagnostics: [{ category: 'TypeError', line: 42 }] }]);
@@ -88,21 +89,21 @@ describe('recorded local bug scenarios', () => {
   it('rejects invented actions, another project, changed card revisions and dirty Git without a false pass', async () => {
     const f = fixture();
     try {
-      expect(() => saveBugScenario(f.store, f.runner, f.capture, { cardId: f.card.id,
+      await expect(saveBugScenario(f.store, f.runner, f.capture, { cardId: f.card.id,
         actions: [{ kind: 'click', target: { kind: 'id', value: 'pay-now' } }],
-        expectation: { target: { kind: 'id', value: 'filter' }, state: 'visible' } })).toThrow('nicht aufgenommen');
+        expectation: { target: { kind: 'id', value: 'filter' }, state: 'visible' } })).rejects.toThrow('nicht aufgenommen');
       const otherPath = join(f.root, 'other'); mkdirSync(otherPath);
       const other = f.store.createProject({ name: 'Other', path: otherPath });
       const otherCard = f.store.createCard({ projectId: other.id, columnId: f.store.snapshot(other.id).columns[0]!.id, title: 'Other' });
-      expect(() => saveBugScenario(f.store, f.runner, f.capture, { cardId: otherCard.id, actions: f.actions,
-        expectation: { target: { kind: 'id', value: 'filter' }, state: 'visible' } })).toThrow('Aufnahmeprojekt');
+      await expect(saveBugScenario(f.store, f.runner, f.capture, { cardId: otherCard.id, actions: f.actions,
+        expectation: { target: { kind: 'id', value: 'filter' }, state: 'visible' } })).rejects.toThrow('Aufnahmeprojekt');
       const withPrivateDiagnostic = { ...f.capture, diagnostics: [{ ...f.capture.diagnostics[0]!, message: 'token=private' }] } as BugCaptureDraft;
-      const scenario = saveBugScenario(f.store, f.runner, withPrivateDiagnostic, { cardId: f.card.id, actions: [f.actions[0]!],
+      const scenario = await saveBugScenario(f.store, f.runner, withPrivateDiagnostic, { cardId: f.card.id, actions: [f.actions[0]!],
         expectation: { target: { kind: 'id', value: 'filter' }, state: 'visible' } });
       expect(scenario.diagnostics).toEqual(f.capture.diagnostics);
       expect(JSON.stringify(scenario)).not.toContain('token=private');
-      expect(() => saveBugScenario(f.store, f.runner, { ...f.capture, diagnostics: [{ kind: 'console', category: 'Private email: user@example.invalid', line: 1, capturedAt: '2026-11-25T08:00:01.000Z' }] } as unknown as BugCaptureDraft,
-        { cardId: f.card.id, actions: [f.actions[0]!], expectation: { target: { kind: 'id', value: 'filter' }, state: 'visible' } })).toThrow('Fehlerhinweis');
+      await expect(saveBugScenario(f.store, f.runner, { ...f.capture, diagnostics: [{ kind: 'console', category: 'Private email: user@example.invalid', line: 1, capturedAt: '2026-11-25T08:00:01.000Z' }] } as unknown as BugCaptureDraft,
+        { cardId: f.card.id, actions: [f.actions[0]!], expectation: { target: { kind: 'id', value: 'filter' }, state: 'visible' } })).rejects.toThrow('Fehlerhinweis');
       writeFileSync(join(f.repo, 'index.html'), 'dirty');
       const dirty = await runBugScenario(f.store, f.runner, scenario.id, async () => ({ status: 'passed', observed: 'Element ist sichtbar.', width: 1280, height: 800 }));
       expect(dirty).toMatchObject({ status: 'error', gitEvidence: { state: 'dirty' } });
@@ -111,10 +112,30 @@ describe('recorded local bug scenarios', () => {
     } finally { f.store.close(); }
   });
 
+  it('saves only for the card as it still is once the owner of the preview is known', async () => {
+    const f = fixture();
+    try {
+      let known!: (environment: CardDevEnvironment) => void;
+      const save = () => { const pending = new Promise<CardDevEnvironment>(done => { known = done; });
+        return saveBugScenario(f.store, { ...f.runner, verifyCurrentPreviewAsync: () => pending } as DevEnvironmentRunner, f.capture, { cardId: f.card.id, actions: [f.actions[0]!],
+          expectation: { target: { kind: 'id', value: 'filter' }, state: 'visible' } }); };
+      const saving = save();
+      expect(bugScenarios(f.store, f.card.id)).toEqual([]);
+      known(f.environment);
+      const saved = await saving;
+      expect(bugScenarios(f.store, f.card.id)).toEqual([saved]);
+      const late = save();
+      f.store.updateCard({ id: f.card.id, title: 'Another task' });
+      known(f.environment);
+      await expect(late).rejects.toThrow('geändert');
+      expect(bugScenarios(f.store, f.card.id)).toHaveLength(1);
+    } finally { f.store.close(); }
+  });
+
   it('reserves the card before the asynchronous preview check and releases it after a failed precheck', async () => {
     const f = fixture();
     try {
-      const scenario = saveBugScenario(f.store, f.runner, f.capture, { cardId: f.card.id, actions: [f.actions[0]!],
+      const scenario = await saveBugScenario(f.store, f.runner, f.capture, { cardId: f.card.id, actions: [f.actions[0]!],
         expectation: { target: { kind: 'id', value: 'filter' }, state: 'visible' } });
       let release!: (environment: CardDevEnvironment) => void;
       const pending = new Promise<CardDevEnvironment>((resolve) => { release = resolve; });
