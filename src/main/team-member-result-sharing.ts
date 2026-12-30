@@ -36,7 +36,7 @@ export interface MemberResultTransferTarget extends MemberResultTarget {
 }
 
 export interface TeamMemberResultSharingDependencies {
-  connections: Pick<TeamConnectionStore, 'get'>;
+  connections: Pick<TeamConnectionStore, 'get'> & Partial<Pick<TeamConnectionStore, 'sessionGuard'>>;
   device: Pick<TeamMemberDevice, 'deviceId'>;
   outbox: Pick<TeamMemberBundleOutboxStore, 'list' | 'get' | 'enqueue' | 'acknowledge'>;
   remote: Pick<TeamRemoteClient, 'workspace' | 'memberRunForCard' | 'memberResultReceipt' | 'uploadMemberResult'>;
@@ -98,6 +98,27 @@ export class TeamMemberResultSharing {
     return { memberId: connection.memberId, deviceId };
   }
 
+  /** Outbox writes can finish after a sign-out. Check the shared promise before any window
+   * sees the reply, outside the write's cleanup path so a saved package remains intact. */
+  private async localReply<T extends MemberTransferManifest | MemberTransferReceipt | null>(
+    input: MemberResultTarget, work: () => Promise<T>,
+  ): Promise<T> {
+    const current = this.deps.connections.sessionGuard?.(input.workspaceId);
+    const device = this.deps.device.deviceId();
+    const unavailable = () => new Error('This result is unavailable for the saved member and device.');
+    const check = () => {
+      if (current?.() === false || this.deps.device.deviceId() !== device) throw unavailable();
+    };
+    const value = await work().catch((error: unknown) => { check(); throw error; });
+    if (value) {
+      const manifest = 'manifest' in value ? value.manifest : value;
+      const local = await this.localIdentity(input);
+      if (local.memberId !== manifest.memberId || local.deviceId !== manifest.deviceId) throw unavailable();
+    }
+    check();
+    return value;
+  }
+
   private async currentGrant(input: MemberResultTarget, expected?: MemberBundleIdentity): Promise<{ memberId: string; deviceId: string; noPickup: boolean; correction: boolean }> {
     const local = await this.localIdentity(input);
     if (expected && (local.memberId !== expected.memberId || local.deviceId !== expected.deviceId)) {
@@ -144,7 +165,7 @@ export class TeamMemberResultSharing {
   /** Read only local protected metadata. A corrupt/missing bundle remains visible for cancellation. */
   async pending(input: MemberResultTarget): Promise<MemberTransferManifest | null> {
     checkedTarget(input);
-    return (await this.saved(input))?.manifest ?? null;
+    return this.localReply(input, async () => (await this.saved(input))?.manifest ?? null);
   }
 
   /** The first deliberate click packages exactly what was inspected and saves it before any upload. Open files become a commit first. */
@@ -158,7 +179,7 @@ export class TeamMemberResultSharing {
     const active = this.active.get(key);
     if (active?.kind === 'preparing' && active.head === head) return active.promise;
     this.requireIdle(key);
-    const task = this.prepareOnce(input).finally(() => { this.active.delete(key); });
+    const task = this.localReply(input, () => this.prepareOnce(input)).finally(() => { this.active.delete(key); });
     this.active.set(key, { kind: 'preparing', head, promise: task });
     return task;
   }
@@ -267,13 +288,15 @@ export class TeamMemberResultSharing {
     this.requireIdle(key);
     this.active.set(key, { kind: 'settling' });
     try {
-      const { item, identity } = await this.checkedPending(input, true);
-      await this.currentGrant(input, identity);
-      const receipt = await this.confirmedReceipt(input, item);
-      if (!receipt) return null;
-      await this.currentGrant(input, identity);
-      await this.finalize(item, identity);
-      return receipt;
+      return await this.localReply(input, async () => {
+        const { item, identity } = await this.checkedPending(input, true);
+        await this.currentGrant(input, identity);
+        const receipt = await this.confirmedReceipt(input, item);
+        if (!receipt) return null;
+        await this.currentGrant(input, identity);
+        await this.finalize(item, identity);
+        return receipt;
+      });
     } finally { this.active.delete(key); }
   }
 
@@ -284,7 +307,7 @@ export class TeamMemberResultSharing {
     const active = this.active.get(key);
     if (active?.kind === 'sending' && active.transfer === input.transferId) return active.promise;
     this.requireIdle(key);
-    const task = this.sendOnce(input).finally(() => { this.active.delete(key); });
+    const task = this.localReply(input, () => this.sendOnce(input)).finally(() => { this.active.delete(key); });
     this.active.set(key, { kind: 'sending', transfer: input.transferId, promise: task });
     return task;
   }

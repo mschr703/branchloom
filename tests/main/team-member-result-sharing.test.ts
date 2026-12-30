@@ -47,6 +47,7 @@ function fixture(offers: { memberCorrections?: true; resultPickup?: true } = {})
   let savedMemberId = memberId;
   let activeMemberId = memberId;
   let localDevice = deviceId;
+  let generation = 0;
   let currentRun = run;
   let remoteReceipt: MemberTransferReceipt | null = null;
   let corrupt = false;
@@ -75,7 +76,10 @@ function fixture(offers: { memberCorrections?: true; resultPickup?: true } = {})
     acknowledge: vi.fn(async () => { saved = null; }),
   };
   const dependencies = {
-    connections: { get: async () => ({ workspaceId, memberId: savedMemberId }) },
+    connections: {
+      get: async () => ({ workspaceId, memberId: savedMemberId }),
+      sessionGuard: () => { const atStart = generation; return () => atStart === generation; },
+    },
     device: { deviceId: () => localDevice },
     outbox,
     remote: {
@@ -102,6 +106,7 @@ function fixture(offers: { memberCorrections?: true; resultPickup?: true } = {})
     setStartRight: (value: boolean) => { canStartAgent = value; },
     setNoPickup: (value: boolean) => { noResultPickup = value; },
     changeAccount: (id: string) => { savedMemberId = activeMemberId = id; },
+    renewSession: () => { generation++; },
     changeDevice: (id: string) => { localDevice = id; },
     setSavedMember: (value: string) => { savedMemberId = value; },
     setRun: (value: typeof run) => { currentRun = value; },
@@ -372,6 +377,52 @@ it('does not cancel or reconcile a package while its exact upload is in progress
   await expect(sending).resolves.toEqual(f.receipt);
   await expect(same).resolves.toEqual(f.receipt);
   expect(f.uploadMemberResult).toHaveBeenCalledOnce();
+});
+
+it.each(['account', 'session', 'device'] as const)('keeps the saved bundle private across a late %s change during enqueue', async change => {
+  const f = fixture({ resultPickup: true, memberCorrections: true });
+  const input = { ...f.target, confirmedHeadCommit: f.manifest.headCommit };
+  const save = f.outbox.enqueue.getMockImplementation()!;
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  f.outbox.enqueue.mockImplementationOnce(async item => { await save(item); await wait; });
+  const first = f.sharing.prepare(input);
+  await vi.waitFor(() => expect(f.pending()?.manifest).toEqual(f.manifest));
+  if (change === 'account') f.changeAccount(randomUUID());
+  else if (change === 'device') f.changeDevice(randomUUID());
+  else f.renewSession();
+  const second = f.sharing.prepare(input);
+  release();
+  await Promise.all([first, second].map(reply => expect(reply).rejects.toThrow('member and device')));
+  expect(f.outbox.enqueue).toHaveBeenCalledOnce();
+  expect(f.discardBundle).not.toHaveBeenCalled();
+  expect(f.outbox.acknowledge).not.toHaveBeenCalled();
+  expect(f.uploadMemberResult).not.toHaveBeenCalled();
+  f.changeAccount(f.manifest.memberId);
+  f.changeDevice(f.manifest.deviceId);
+  expect(await f.sharing.pending(f.target)).toEqual(f.manifest);
+});
+
+it.each(['send', 'check'] as const)('does not expose a receipt or repeat work after a late account change in %s', async action => {
+  const f = fixture({ resultPickup: true, memberCorrections: true });
+  const transfer = { ...f.target, transferId: f.manifest.transferId };
+  await f.sharing.prepare({ ...f.target, confirmedHeadCommit: f.manifest.headCommit });
+  if (action === 'check') f.setReceipt(f.receipt);
+  const acknowledge = f.outbox.acknowledge.getMockImplementation()!;
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  f.outbox.acknowledge.mockImplementationOnce(async () => { await acknowledge(); await wait; });
+  const first = action === 'send' ? f.sharing.send(transfer) : f.sharing.checkReceipt(transfer);
+  await vi.waitFor(() => expect(f.outbox.acknowledge).toHaveBeenCalledOnce());
+  f.changeAccount(randomUUID());
+  const second = action === 'send' ? f.sharing.send(transfer) : null;
+  release();
+  await Promise.all([expect(first).rejects.toThrow('member and device'),
+    ...(second ? [expect(second).rejects.toThrow('member and device')] : [])]);
+  expect(f.outbox.acknowledge).toHaveBeenCalledOnce();
+  expect(f.buildBundle).toHaveBeenCalledOnce();
+  expect(f.uploadMemberResult).toHaveBeenCalledTimes(action === 'send' ? 1 : 0);
+  expect(f.pending()).toBeNull();
 });
 
 it('coalesces simultaneous preparation for one inspected HEAD without creating a second package', async () => {

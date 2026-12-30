@@ -1,9 +1,10 @@
 import type Database from 'better-sqlite3';
+import { createHash } from 'node:crypto';
 import type { StudioStore } from './store';
 import { requireMemberResultReviews } from './board-reviews';
 import { assertProjectCanStart } from './project-pause';
 import { validTeamAgentBase } from './team-agent-base';
-import { decideMemberResult, memberResultPackage, RESULT_DENIED, RESULT_GONE } from './team-member-results';
+import { decideMemberResult, memberResultPackage, otherCorrectionWork, outstandingCorrection, RESULT_DENIED, RESULT_GONE } from './team-member-results';
 import { newestHandovers, type MemberTransferManifest, type TeamMemberTransferStore } from './team-member-transfer-store';
 import { currentMemberEvidence } from './team-run-gate';
 import { changeTeamAgentBase, readTeamAgentBase, requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
@@ -92,11 +93,12 @@ export function receiveCorrection(store: StudioStore, transfers: TeamMemberTrans
 /** A single correction has to start on the published team commit. A group, a named repository
  * or a read-only reviewer cannot replace the project with just its part of the work. */
 export function requireCorrectionRun(store: StudioStore, credential: string, manifest: MemberTransferManifest,
-  purpose: 'send' | 'read' | 'approve') {
+  purpose: 'send' | 'read' | 'approve' | 'receipt' | 'inspect' | 'decline') {
   const { db } = store;
   const { projectId, workspaceId, memberId, deviceId, cardId, runId, transferId, baseCommit, headCommit, changedPaths } = manifest;
-  const actor = requireTeamProjectCapability(db, credential, projectId, purpose === 'send' ? 'share_result' : 'read_code');
-  if (actor.workspaceId !== workspaceId || (purpose === 'send'
+  const fromMember = purpose === 'send' || purpose === 'receipt';
+  const actor = requireTeamProjectCapability(db, credential, projectId, fromMember ? 'share_result' : 'read_code');
+  if (actor.workspaceId !== workspaceId || (fromMember
     ? actor.id !== memberId || actor.role === 'owner'
     : actor.role !== 'owner' || memberId === actor.id)
     || !teamMemberHasProjectCapability(db, memberId, projectId, 'share_result')
@@ -123,6 +125,9 @@ export function requireCorrectionRun(store: StudioStore, credential: string, man
   // This is recovery of the current immutable publication, not a second decision on an old task.
   // Keep the access, grant and transfer checks above even after the task has been archived or reopened.
   if (accepted) return { accepted, revision: run.revision };
+  // Older work stays visible as a delivery. It is not proof that this commit can be applied.
+  if ((purpose === 'receipt' || purpose === 'inspect' || purpose === 'decline') && base.revision > run.revision &&
+    outstandingCorrection(db, projectId, transferId)) return { accepted: false, outdated: true, revision: run.revision };
   if (base.commit !== baseCommit || base.revision !== run.revision) throw Error(moved);
   if (!currentMemberEvidence(store, projectId, [{ id: runId, cardId }], true)) throw Error(changed);
   // A package must remain inspectable before the owner can sign the review and confirm the last step.
@@ -141,6 +146,20 @@ export function requireCorrectionRun(store: StudioStore, credential: string, man
   return { accepted, revision: run.revision };
 }
 
+/** Bind the owner's choice to all the other handovers on this exact revision,
+ * including arrivals between preview and publication. Only the owner sees the titles. */
+function correctionImpact(db: Database.Database, manifest: MemberTransferManifest, revision: number) {
+  const others = otherCorrectionWork(db, manifest, revision);
+  if (!others.length) return undefined;
+  const token = createHash('sha256').update(JSON.stringify([manifest.projectId, manifest.transferId,
+    manifest.headCommit, revision, others])).digest('hex');
+  const titles = others.slice(0, 5).map(({ title }) => {
+    const clean = title.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+    return clean.length <= 120 ? clean : clean.slice(0, 119).replace(/[\uD800-\uDBFF]$/, '') + '…';
+  });
+  return { token, count: others.length, titles };
+}
+
 /** Inspect one current package by id. Do not rely on the order or the size of the inbox. */
 export function inspectMemberCorrection(store: StudioStore, transfers: TeamMemberTransferStore,
   credential: string, projectId: string, transferId: string) {
@@ -150,21 +169,25 @@ export function inspectMemberCorrection(store: StudioStore, transfers: TeamMembe
     'SELECT 1 FROM team_correction_grants WHERE project_id=? AND transfer_id=?').get(projectId, transferId))
     throw Error(RESULT_DENIED);
   const receipt = transfers.listed(transferId);
-  if (receipt.missing || receipt.manifest.transferId !== transferId || receipt.manifest.projectId !== projectId)
+  if (receipt.manifest.transferId !== transferId || receipt.manifest.projectId !== projectId)
     throw Error(RESULT_GONE);
-  const proof = requireCorrectionRun(store, credential, receipt.manifest, 'read');
+  const proof = requireCorrectionRun(store, credential, receipt.manifest, 'inspect');
+  if (receipt.missing && !proof.outdated) throw Error(RESULT_GONE);
   const decision = db.prepare('SELECT decision,decided_at AS decidedAt FROM team_member_result_decisions WHERE transfer_id=?')
     .get(transferId) as { decision: string; decidedAt: string } | undefined;
   if (proof.accepted !== (decision?.decision === 'adopted')) throw Error(changed);
-  return { receipt, decision: decision?.decision ?? null, decidedAt: decision?.decidedAt ?? null, revision: proof.revision };
+  const impact = !proof.outdated && !decision && correctionImpact(db, receipt.manifest, proof.revision);
+  return { receipt, decision: decision?.decision ?? null, decidedAt: decision?.decidedAt ?? null, revision: proof.revision,
+    ...(proof.outdated && { outdated: true }), ...(impact && { impact }) };
 }
 
 /** Keep publication, the owner's decision and the one-step dependency receipt in one transaction.
  * The server has no checkout and never runs the submitted package. */
 export function shareMemberCorrection(store: StudioStore, transfers: TeamMemberTransferStore,
   credential: string, projectId: string, transferId: string, input: Record<string, unknown>, at: string) {
-  const { runId, cardId, expectedRevision, baseCommit, headCommit, confirmed } = input;
-  if (Object.keys(input).length !== 6 || confirmed !== true || !validManagerId(runId) || !validManagerId(cardId)
+  const { runId, cardId, expectedRevision, baseCommit, headCommit, confirmed, expectedImpact } = input;
+  if (Object.keys(input).length !== (expectedImpact === undefined ? 6 : 7) ||
+    (expectedImpact !== undefined && (typeof expectedImpact !== 'string' || expectedImpact.length > 128)) || confirmed !== true || !validManagerId(runId) || !validManagerId(cardId)
     || typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1
     || !validTeamAgentBase(projectId, 'commit', baseCommit) || !validTeamAgentBase(projectId, 'commit', headCommit)) {
     throw Error('Invalid request body');
@@ -180,6 +203,7 @@ export function shareMemberCorrection(store: StudioStore, transfers: TeamMemberT
     const revision = expectedRevision + 1;
     if (!proof.accepted) {
       assertProjectCanStart(store, projectId);
+      if (correctionImpact(store.db, manifest, expectedRevision)?.token !== expectedImpact) throw Error(changed);
       decideMemberResult(store.db, credential, projectId, transferId, 'adopted', at);
       changeTeamAgentBase(store, credential, projectId, true, { kind: 'commit', commit: headCommit, expectedRevision });
       store.db.prepare(`INSERT INTO team_member_corrections

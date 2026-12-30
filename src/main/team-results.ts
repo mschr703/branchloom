@@ -45,6 +45,7 @@ export class TeamResults {
     this.cloud = new TeamResultAdoption({ ...given, remote, device });
     this.own = new TeamResultAdoption({ ...given, books: this.books(), remote: {
       checkoutSession: (...input) => remote.checkoutSession(...input),
+      sessionGuard: workspaceId => remote.sessionGuard?.(workspaceId),
       workspace: async workspaceId => {
         const projects = db.prepare('SELECT project_id AS id FROM team_projects WHERE workspace_id = ?').all(workspaceId) as { id: string }[];
         if (!projects[0] || (await this.owner(projects[0].id)).workspaceId !== workspaceId) throw new Error(RESULT_DENIED);

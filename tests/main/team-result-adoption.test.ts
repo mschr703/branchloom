@@ -11,6 +11,7 @@ import { prepareTeamMemberBundle } from '../../src/main/team-member-bundle';
 import { TeamMemberDevice } from '../../src/main/team-member-device';
 import { OPEN_OVERLAP } from '../../src/main/open-project-files';
 import { RESULT_MOVED, TeamResultAdoption } from '../../src/main/team-result-adoption';
+import * as integrationEvidence from '../../src/main/integration-evidence';
 import { seenPredecessorCode } from '../../src/main/team-predecessor-code';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
 import type { TeamFinishedCard } from '../../src/shared/team-finished-card';
@@ -356,6 +357,25 @@ it('tests a project with very long paths', async () => {
 it('says when the result changes the test itself', async () => {
   const f = await team({ 'package.json': script('node check.cjs') }), { target } = await f.handOver({ 'package.json': script('exit 0') });
   expect((await f.adoption.look(target)).test).toMatchObject({ script: 'test', changed: 'exit 0', state: 'open' });
+});
+
+it('discards npm output and evidence when the owner session changes during the test', async () => {
+  const f = await team({ 'package.json': script('node -v') });
+  const { target } = f.ownRun({ 'new.txt': 'new\n' });
+  const { token } = await f.adoption.look(target);
+  let generation = 0;
+  Object.assign(f.remote, { sessionGuard: () => { const atStart = generation; return () => atStart === generation; } });
+  const run = vi.spyOn(integrationEvidence, 'runNpm').mockImplementationOnce(async () => {
+    generation++;
+    return { exitCode: 0, output: 'private output', timedOut: false };
+  });
+  try {
+    await expect(f.adoption.test({ ...target, token })).rejects.toThrow('Only the owner');
+    expect(run).toHaveBeenCalledOnce();
+    expect((await f.adoption.look(target)).test).toMatchObject({ state: 'open', output: '' });
+    expect(f.remote.decideMemberResult).not.toHaveBeenCalled();
+    expect(f.head()).toBe(f.base);
+  } finally { run.mockRestore(); }
 });
 
 it('stops a test that takes too long for somebody', async () => {

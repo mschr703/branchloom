@@ -401,7 +401,7 @@ export class TeamResultAdoption {
       // Changing test scripts must invalidate the previous preview and any evidence collected for it.
       const token = sha(JSON.stringify([input.workspaceId, input.projectId, place.session.memberId, this.script(input),
         input.cardId, input.transferId ?? input.runId, root, branch, target, head, stamp, joined.conflicts.length ? joined.conflicts : joined.tree,
-        ...(correction ? [correction.expectedRevision, base, place.deviceId, place.session.fingerprint, place.selected, adopted] : []),
+        ...(correction ? [correction.expectedRevision, correction.impact?.token, base, place.deviceId, place.session.fingerprint, place.selected, adopted] : []),
         ...(books ? [books.stamp(input)] : [])]));
       const shown = view && compared(diff, range, head, view, token);
       const test = !scripts || joined.conflicts.length ? null : this.testOf(input, scripts(target, PACKAGE), scripts(joined.tree, PACKAGE), token);
@@ -463,22 +463,29 @@ export class TeamResultAdoption {
   /** Runs the test in a copy that is thrown away. It executes the code of the result on this device, so a person starts it. */
   async test(input: TeamResultTarget & { token: string }): Promise<TeamResultTest> {
     const stopper = new AbortController(), startedAt = new Date().toISOString();
-    const { test, folder, checkout, packages, locked, session, selection, approved, inspected } = await this.read(input, null, ({ state, place, source, joined, sameLocks, testHash, receipt }) => {
+    const { test, folder, checkout, packages, locked, session, deviceId, selection, approved, inspected } = await this.read(input, null, ({ state, place, source, joined, sameLocks, testHash, receipt }) => {
       if (state.token !== input.token) throw new Error(RESULT_MOVED);
       if (!state.test || state.blocker || !testHash) throw new Error(state.blocker?.reason ?? RESULT_NO_TEST);
       if (state.test.state === 'running') throw new Error('This test is already running.');
       const copy = makeCopy(place, source, joined, sameLocks);
       this.evidence.set(state.token, { state: 'running', output: '', startedAt, stopper });
       const inspected = state.correction && receipt ? { receipt, correction: state.correction } : null;
-      return { test: state.test, session: place.session, inspected, selection: this.script(input), approved: testHash, ...copy };
+      return { test: state.test, session: place.session, deviceId: place.deviceId, inspected, selection: this.script(input), approved: testHash, ...copy };
     }, 'test');
     const { token } = input;
     try {
+      const sameSession = this.given.remote.sessionGuard?.(input.workspaceId);
+      const localSession = async () => {
+        await this.given.remote.checkoutSession(input.workspaceId, session);
+        if (sameSession?.() === false || this.given.device.deviceId() !== deviceId) throw Error(RESULT_DENIED);
+      };
       const check = async () => {
         stopper.signal.throwIfAborted();
         const current = await this.access(input, session);
         if (inspected && (!current.corrections ||
           !sameInspection(inspected, await inspectCorrection(this.given.remote, input, session.memberId)))) throw Error(RESULT_MOVED);
+        await localSession();
+        stopper.signal.throwIfAborted();
         if (current.memberId !== session.memberId || selection !== this.script(input) ||
             npmScriptApprovalHash(checkout, test.script) !== approved) throw new Error(RESULT_MOVED);
       };
@@ -487,6 +494,8 @@ export class TeamResultAdoption {
       const done = !copied && locked && await runNpm(checkout, ['ci'], TEST_TIMEOUT_MS, stopper.signal);
       if (done && !done.timedOut && done.exitCode === 0) await check();
       const result = done && (done.timedOut || done.exitCode !== 0) ? done : await runNpm(checkout, ['run', test.script], TEST_TIMEOUT_MS, stopper.signal);
+      // Test output belongs to the original session. Finishing npm needs no further network request.
+      await localSession();
       if (stopper.signal.aborted) this.evidence.delete(token);
       else this.evidence.set(token, { state: result.exitCode === 0 && !result.timedOut ? 'passed' : 'failed', output: result.output, startedAt, endedAt: new Date().toISOString() });
     } catch (error) {
@@ -541,7 +550,8 @@ export class TeamResultAdoption {
       || (!checked.adopted && checked.stamp !== projectStamp(root, openFiles(root)))) throw Error(RESULT_MOVED);
     if (!checked.adopted) {
       const result = await remote.shareMemberCorrection({ workspaceId, projectId, expectedMemberId: memberId,
-        cardId, transferId, runId, baseCommit, headCommit, expectedRevision, confirmed: true }, session, sameSession);
+        cardId, transferId, runId, baseCommit, headCommit, expectedRevision, confirmed: true,
+        ...(correction.impact && { expectedImpact: correction.impact.token }) }, session, sameSession);
       if (result.commit !== headCommit || result.revision !== done.revision || result.cardId !== cardId ||
         result.transferId !== transferId || result.runId !== runId || result.projectId !== projectId) throw Error(RESULT_MOVED);
     }
@@ -667,8 +677,15 @@ export class TeamResultAdoption {
   /** The colleague reads that it did not go into the project. It can still be adopted later. */
   async decline(input: TeamResultTarget & { transferId: string }): Promise<void> {
     const session = await this.access(input);
-    if (session.corrections) await inspectCorrection(this.given.remote, input, session.memberId);
-    else await this.receipt(input);
+    if (session.corrections) {
+      // The owner can decline the named delivery even when a later approval has moved the base.
+      const { remote } = this.given;
+      if (!remote.inspectMemberCorrection) throw Error(reviewBaseMessages.legacy);
+      const { receipt } = await remote.inspectMemberCorrection({ ...input, expectedMemberId: session.memberId });
+      if (receipt.decision === 'adopted' || receipt.manifest.transferId !== input.transferId ||
+        receipt.manifest.cardId !== input.cardId) throw Error(RESULT_MOVED);
+      await remote.checkoutSession(input.workspaceId, session);
+    } else await this.receipt(input);
     await this.given.remote.decideMemberResult({ ...input, expectedMemberId: session.memberId }, 'declined');
     if (session.corrections) return;
     this.discard(input.transferId);

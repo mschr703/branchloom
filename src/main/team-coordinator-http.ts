@@ -801,7 +801,7 @@ export class TeamCoordinatorHttp {
           this.assertMemberTransfer(actorCredential, projectId, transferId, receipt.manifest);
           if (this.resultPickup === 'corrections') {
             requireHostedAccount(this.store.db, actorCredential);
-            requireCorrectionRun(this.store, actorCredential, receipt.manifest, 'send');
+            requireCorrectionRun(this.store, actorCredential, receipt.manifest, 'receipt');
           }
           return reply(response, 200, receipt);
         }
@@ -841,8 +841,10 @@ export class TeamCoordinatorHttp {
         requireHostedAccount(this.store.db, actorCredential);
         if (part === 'decision' && this.resultPickup === 'corrections') {
           if (command.decision !== 'declined') throw Error('Invalid request body');
-          const { receipt } = memberResultPackage(this.store.db, this.memberTransfers, actorCredential, projectId, transferId);
-          requireCorrectionRun(this.store, actorCredential, receipt.manifest, 'read');
+          // Rejecting a delivery needs its authorized identity, not a successful Git import.
+          const receipt = this.memberTransfers.listed(transferId);
+          if (receipt.manifest.projectId !== projectId) throw Error(RESULT_GONE);
+          requireCorrectionRun(this.store, actorCredential, receipt.manifest, 'decline');
         }
         const at = new Date(this.now()).toISOString();
         const decided = part === 'correction'

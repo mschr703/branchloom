@@ -28,19 +28,22 @@ export async function inspectCorrection(remote: Remote, input: TeamResultTarget,
   if (!transferId || !remote.inspectMemberCorrection || !remote.teamAgentBase || !remote.shareMemberCorrection)
     throw Error(reviewBaseMessages.legacy);
   const scope = { workspaceId, projectId, expectedMemberId: memberId };
-  const { receipt, revision } = await remote.inspectMemberCorrection({ ...scope, transferId, cardId });
+  const { receipt, revision, impact } = await remote.inspectMemberCorrection({ ...scope, transferId, cardId });
+  if (receipt.outdated) throw Error(changed);
   const { manifest: { baseCommit, headCommit } } = receipt;
   const base = await remote.teamAgentBase(scope, memberId);
   const accepted = receipt.decision === 'adopted';
   if (!base.canManage || base.repositoryRequired || (base.kind !== 'empty' && base.kind !== 'commit')
     || base.revision !== revision + Number(accepted) || base.commit !== (accepted ? headCommit : baseCommit)
     || (accepted && !base.corrected)) throw Error(changed);
-  return { receipt, correction: { baseCommit, headCommit, expectedRevision: revision } };
+  return { receipt, correction: { baseCommit, headCommit, expectedRevision: revision, ...(impact && { impact }) } };
 }
 
 export function sameCorrection(expected: TeamCorrection, actual: TeamCorrection | undefined) {
   return actual && expected.baseCommit === actual.baseCommit && expected.headCommit === actual.headCommit
-    && expected.expectedRevision === actual.expectedRevision;
+    && expected.expectedRevision === actual.expectedRevision && expected.impact?.token === actual.impact?.token
+    && expected.impact?.count === actual.impact?.count
+    && JSON.stringify(expected.impact?.titles) === JSON.stringify(actual.impact?.titles);
 }
 
 export function sameInspection(before: InspectedCorrection, now: InspectedCorrection) {

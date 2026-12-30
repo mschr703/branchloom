@@ -855,7 +855,8 @@ const resultDecision = (value: unknown): value is CardResult['decision'] => valu
 function checkedCardResult(result: Record<string, unknown> | null): CardResult {
   if (!result || ![result.transferId, result.runId, result.memberId].every(id => typeof id === 'string' && UUID.test(id)) ||
     typeof result.receivedAt !== 'string' || !Number.isFinite(Date.parse(result.receivedAt)) || !resultDecision(result.decision)) throw new Error('Coordinator returned an invalid team board.');
-  return { transferId: result.transferId as string, runId: result.runId as string, memberId: result.memberId as string, receivedAt: result.receivedAt, decision: result.decision };
+  return { transferId: result.transferId as string, runId: result.runId as string, memberId: result.memberId as string, receivedAt: result.receivedAt, decision: result.decision,
+    ...(result.outdated === true && !result.decision && { outdated: true as const }) };
 }
 
 export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): CollaborativeTeamBoard {
@@ -2587,10 +2588,10 @@ export class TeamRemoteClient {
     const value = record(await this.projectRead(scope, `/v1/projects/${scope.projectId}/member-results`, undefined, 15_000, MAX_RESULT_LIST));
     if (!Array.isArray(value?.results) || value.results.length > 50) throw new Error(INVALID_RESULTS);
     return value.results.map((item: unknown): MemberResult => {
-      const row = record(item), { decision, decidedAt, missing, removed, daysLeft, correction, ...given } = row ?? {}, receipt = checkedMemberTransferReceipt(given);
+      const row = record(item), { decision, decidedAt, missing, removed, daysLeft, correction, outdated, ...given } = row ?? {}, receipt = checkedMemberTransferReceipt(given);
       if (receipt.manifest.workspaceId !== scope.workspaceId || receipt.manifest.projectId !== scope.projectId || !resultDecision(decision) ||
         (decision === null ? decidedAt !== null : typeof decidedAt !== 'string' || !Number.isFinite(Date.parse(decidedAt)))) throw new Error(INVALID_RESULTS);
-      return { ...receipt, decision, decidedAt: decidedAt as string | null, ...(correction === true && { correction }), ...(missing === true && { missing }), ...(removed === true && { removed }),
+      return { ...receipt, decision, decidedAt: decidedAt as string | null, ...(correction === true && { correction }), ...(correction === true && outdated === true && !decision && { outdated: true as const }), ...(missing === true && { missing }), ...(removed === true && { removed }),
         ...(Number.isSafeInteger(daysLeft) && Number(daysLeft) > 0 && { daysLeft: Number(daysLeft) }) };
     });
   }
@@ -2639,7 +2640,8 @@ export class TeamRemoteClient {
 
   /** The owner can inspect this exact handover, even if it is outside the first page. */
   async inspectMemberCorrection(scope: { workspaceId: string; projectId: string; expectedMemberId: string;
-    transferId: string; cardId: string }): Promise<{ receipt: MemberResult; revision: number }> {
+    transferId: string; cardId: string }): Promise<{ receipt: MemberResult; revision: number;
+    impact?: import('../shared/team-result-adoption').CorrectionImpact }> {
     const { workspaceId, projectId, expectedMemberId, transferId, cardId } = scope;
     if (![workspaceId, projectId, expectedMemberId, transferId, cardId].every(coordinationId)) throw Error(INVALID_RESULTS);
     const value = record(await this.projectRead(scope, `/v1/projects/${projectId}/member-results/${transferId}/inspection`,
@@ -2652,17 +2654,26 @@ export class TeamRemoteClient {
       || !Number.isSafeInteger(revision) || revision < 1 || revision === Number.MAX_SAFE_INTEGER
       || (decision === null ? decidedAt !== null : typeof decidedAt !== 'string' || !Number.isFinite(Date.parse(decidedAt))))
       throw Error(INVALID_RESULTS);
-    return { receipt: { ...receipt, decision, decidedAt: decidedAt as string | null }, revision };
+    const impact = value.impact === undefined ? undefined : record(value.impact);
+    if ((value.outdated !== undefined && (value.outdated !== true || decision !== null)) ||
+      (value.impact !== undefined && (!impact || value.outdated || decision !== null ||
+        typeof impact.token !== 'string' || !/^[0-9a-f]{64}$/.test(impact.token) ||
+        typeof impact.count !== 'number' || !Number.isSafeInteger(impact.count) || impact.count <= 0 ||
+        !Array.isArray(impact.titles) || impact.titles.length !== Math.min(impact.count, 5) ||
+        impact.titles.some(title => typeof title !== 'string' || title.length > 120 || /[\u0000-\u001f\u007f]/.test(title))))) throw Error(INVALID_RESULTS);
+    return { receipt: { ...receipt, decision, decidedAt: decidedAt as string | null, ...(value.outdated === true && { outdated: true as const }) },
+      revision, ...(impact && { impact: { token: impact.token as string, count: impact.count as number, titles: impact.titles as string[] } }) };
   }
 
   /** Confirm only the exact transfer and project revision verified in the comparison. */
   async shareMemberCorrection(input: { workspaceId: string; projectId: string; expectedMemberId: string;
     transferId: string; cardId: string; runId: string; baseCommit: string; headCommit: string;
-    expectedRevision: number; confirmed: true }, expectedSession?: { memberId: string; fingerprint: string },
+    expectedRevision: number; confirmed: true; expectedImpact?: string }, expectedSession?: { memberId: string; fingerprint: string },
     current?: () => boolean) {
     const { workspaceId, projectId, expectedMemberId, transferId, cardId, runId,
-      baseCommit, headCommit, expectedRevision, confirmed } = input;
+      baseCommit, headCommit, expectedRevision, confirmed, expectedImpact } = input;
     if (![workspaceId, projectId, expectedMemberId, transferId, cardId, runId].every(coordinationId)
+      || (expectedImpact !== undefined && (typeof expectedImpact !== 'string' || !/^[0-9a-f]{64}$/.test(expectedImpact)))
       || !validBaseId(baseCommit) || !validBaseId(headCommit) || headCommit === baseCommit || confirmed !== true
       || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1 || expectedRevision === Number.MAX_SAFE_INTEGER)
       throw Error(INVALID_RESULTS);
@@ -2671,7 +2682,7 @@ export class TeamRemoteClient {
     try {
       value = record(await this.authenticated(workspaceId,
         `/v1/projects/${projectId}/member-results/${transferId}/correction`,
-        { cardId, runId, baseCommit, headCommit, expectedRevision, confirmed }, 2_048, expectedMemberId, 15_000, session, false, current));
+        { cardId, runId, baseCommit, headCommit, expectedRevision, confirmed, ...(expectedImpact && { expectedImpact }) }, 2_048, expectedMemberId, 15_000, session, false, current));
     } finally {
       await this.checkoutSession(workspaceId, session);
     }
@@ -4224,6 +4235,7 @@ export class TeamRemoteClient {
       if (response.status === 401 || response.status === 403) throw new TeamRemoteAccessDeniedError(response.status);
       if (response.status === 404) throw Error(RESULT_GONE);
       if (response.status === 409 || response.status === 400) throw Error(reviewBaseMessages.changed);
+      if (response.status === 423) throw Error(reviewBaseMessages.active);
       if (!response.ok) throw Error(CORRECTION_UNKNOWN);
       return limitedJson(response, maxResponse).catch(() => { throw Error(CORRECTION_UNKNOWN); });
     }

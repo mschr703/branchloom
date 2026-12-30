@@ -19,10 +19,12 @@ export interface MemberResult extends MemberTransferReceipt {
   daysLeft?: number;
   /** A declined correction requires a fresh handover. */
   correction?: true;
+  /** A decision is pending for a different revision. Never treat this as an adoption. */
+  outdated?: true;
 }
 /** What everyone in the project sees at the card. Only the owner and the sender see more. */
 export interface MemberResultDecisionReceipt { transferId: string; decision: MemberResultDecision; decidedAt: string }
-export interface CardResult { transferId: string; runId: string; memberId: string; receivedAt: string; decision: MemberResultDecision | null }
+export interface CardResult { outdated?: true; transferId: string; runId: string; memberId: string; receivedAt: string; decision: MemberResultDecision | null }
 
 export const RESULT_GONE = 'The team server no longer has this result.';
 export const RESULT_ADOPTED = 'This result is already in the project.';
@@ -45,35 +47,67 @@ function requireOwner(db: Database.Database, credential: string, projectId: stri
 
 const decided = (row: { decision: MemberResultDecision | null; decidedAt: string | null }) => ({ decision: row.decision ?? null, decidedAt: row.decidedAt ?? null });
 
-// Keep decisions for the history, but do not fill the pending inbox with superseded work.
-// Filter before applying the page limit. Authorization is checked independently on every download.
-const visibleCorrection = `AND (decision.decision IS NOT NULL OR EXISTS (
-  SELECT 1 FROM team_correction_grants g
-    JOIN team_member_runs r ON r.id=json_extract(transfer.manifest_json,'$.runId') AND r.project_id=g.project_id
-    JOIN cards c ON c.id=r.card_id AND c.project_id=g.project_id AND c.archived_at IS NULL
-    JOIN team_project_agent_bases b ON b.project_id=g.project_id AND b.base_commit=r.base_commit AND b.revision=r.base_revision
-    WHERE g.transfer_id=transfer.transfer_id AND r.actor_id=g.member_id AND c.title=r.card_title AND c.description=r.card_brief
+// An outstanding delivery still belongs to the same card after an unrelated task
+// advances the project. Changing the card itself, its worker or its grant invalidates it.
+const latestCardRun = `c.archived_at IS NULL
+    AND c.title=r.card_title AND c.description=r.card_brief
       AND (c.content_revision=r.card_revision OR EXISTS (
         SELECT 1 FROM team_member_review_candidates moved WHERE moved.run_id=r.id AND moved.moved_at IS NOT NULL
           AND moved.committed_revision=r.card_revision+1 AND moved.committed_revision=c.content_revision
           AND moved.target_column_id=c.column_id))
-      AND r.id=(SELECT id FROM team_member_runs WHERE project_id=g.project_id AND card_id=r.card_id
-        ORDER BY created_at DESC, rowid DESC LIMIT 1)))`;
+      AND r.id=(SELECT id FROM team_member_runs WHERE project_id=r.project_id AND card_id=r.card_id
+        ORDER BY created_at DESC, rowid DESC LIMIT 1)`;
+
+const visibleCorrection = `AND (decision.decision IS NOT NULL OR EXISTS (
+  SELECT 1 FROM team_correction_grants g
+    JOIN team_member_runs r ON r.id=json_extract(transfer.manifest_json,'$.runId') AND r.project_id=g.project_id
+    JOIN cards c ON c.id=r.card_id AND c.project_id=g.project_id
+    WHERE g.transfer_id=transfer.transfer_id AND r.actor_id=g.member_id AND ${latestCardRun}))`;
+
+// These SQL fragments only apply on a server that has enabled corrections.
+const earlierSubmission = `CASE WHEN decision.decision IS NULL AND EXISTS (
+  SELECT 1 FROM team_member_runs r JOIN team_project_agent_bases b ON b.project_id=r.project_id
+    WHERE r.id=json_extract(transfer.manifest_json,'$.runId') AND b.revision>r.base_revision)
+  THEN 1 ELSE 0 END`;
+
+export function outstandingCorrection(db: Database.Database, projectId: string, transferId: string): boolean {
+  return !!db.prepare(`SELECT 1 FROM team_member_result_transfers transfer
+    LEFT JOIN team_member_result_decisions decision ON decision.transfer_id=transfer.transfer_id
+    WHERE transfer.transfer_id=? AND json_extract(transfer.manifest_json,'$.projectId')=? AND decision.decision IS NULL
+    ${visibleCorrection}`).get(transferId, projectId);
+}
+
+/** Read the whole set, independently of the inbox's page size. Include successful
+ * runs that have not sent a package, without inspecting files on the member's device. */
+export function otherCorrectionWork(db: Database.Database, manifest: MemberTransferReceipt['manifest'], revision: number) {
+  return db.prepare(`SELECT r.id AS runId, c.title, g.transfer_id AS transferId
+    FROM team_member_runs r JOIN team_correction_offers o ON o.run_id=r.id
+    JOIN cards c ON c.id=r.card_id AND c.project_id=r.project_id
+    JOIN team_members m ON m.id=r.actor_id AND m.revoked_at IS NULL
+    LEFT JOIN team_member_result_transfers t ON json_extract(t.manifest_json,'$.runId')=r.id
+    LEFT JOIN team_correction_grants g ON g.transfer_id=t.transfer_id AND g.project_id=r.project_id AND g.member_id=r.actor_id
+    LEFT JOIN team_member_result_decisions d ON d.transfer_id=g.transfer_id
+    WHERE r.project_id=? AND r.base_commit=? AND r.base_revision=? AND r.id<>? AND d.decision IS NULL
+      AND (t.transfer_id IS NULL OR g.transfer_id IS NOT NULL) AND ${latestCardRun}
+    ORDER BY r.id, g.transfer_id`).all(manifest.projectId, manifest.baseCommit, revision, manifest.runId) as
+      { runId: string; transferId: string | null; title: string }[];
+}
 
 /** The owner sees every result of the project, anybody else who may send only the own ones. Undecided ones come first. */
 export function listMemberResults(db: Database.Database, transfers: TeamMemberTransferStore, credential: string, projectId: string, keep: ResultRetention | null = null, corrections = false): MemberResult[] {
   const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
   if (actor.role === 'owner') requireOwner(db, credential, projectId);
   else requireTeamProjectCapability(db, credential, projectId, 'share_result');
-  const rows = db.prepare(`SELECT transfer.transfer_id AS id, decision.decision, decision.decided_at AS decidedAt FROM team_member_result_transfers transfer
+  const rows = db.prepare(`SELECT transfer.transfer_id AS id, decision.decision, decision.decided_at AS decidedAt,
+      ${corrections ? earlierSubmission : '0'} AS outdated FROM team_member_result_transfers transfer
     LEFT JOIN team_member_result_decisions decision ON decision.transfer_id = transfer.transfer_id
     WHERE json_extract(manifest_json, '$.projectId') = ? AND json_extract(manifest_json, '$.workspaceId') = ? AND (? OR json_extract(manifest_json, '$.memberId') = ?)
     ${corrections ? visibleCorrection : ''}
-    ORDER BY decision.decision IS NOT NULL, received_at DESC, transfer.transfer_id DESC LIMIT ?`)
-    .all(projectId, actor.workspaceId, actor.role === 'owner' ? 1 : 0, actor.id, MAX_LISTED) as { id: string; decision: MemberResultDecision | null; decidedAt: string | null }[];
+    ORDER BY decision.decision IS NOT NULL, outdated, received_at DESC, transfer.transfer_id DESC LIMIT ?`)
+    .all(projectId, actor.workspaceId, actor.role === 'owner' ? 1 : 0, actor.id, MAX_LISTED) as { id: string; outdated: number; decision: MemberResultDecision | null; decidedAt: string | null }[];
   return rows.map(row => {
     const left = keep && row.decision === 'declined' ? daysLeft(db, keep, row.id) : null;
-    return { ...transfers.listed(row.id), ...decided(row), ...(corrections && { correction: true as const }), ...(left !== null && { daysLeft: left }) };
+    return { ...transfers.listed(row.id), ...decided(row), ...(row.outdated && { outdated: true as const }), ...(corrections && { correction: true as const }), ...(left !== null && { daysLeft: left }) };
   });
 }
 
@@ -157,11 +191,13 @@ export function noteOwnDecision(db: Database.Database, { transferId, cardId }: {
 /** The newest result of every card. `own`: the project lies on this device. */
 export function lastCardResults(db: Database.Database, projectId: string, cardIds: ReadonlySet<string>, own = false, corrections = false): Map<string, CardResult> {
   const rows = db.prepare(`SELECT transfer.transfer_id AS transferId, json_extract(manifest_json, '$.cardId') AS cardId, json_extract(manifest_json, '$.runId') AS runId,
-      json_extract(manifest_json, '$.memberId') AS memberId, received_at AS receivedAt, decision.decision
+      json_extract(manifest_json, '$.memberId') AS memberId, received_at AS receivedAt, decision.decision,
+      ${corrections ? earlierSubmission : '0'} AS outdated
     FROM team_member_result_transfers transfer LEFT JOIN team_member_result_decisions decision ON decision.transfer_id = transfer.transfer_id
     WHERE json_extract(manifest_json, '$.projectId') = ? ${corrections ? visibleCorrection : ''}
-    ORDER BY received_at, transfer.transfer_id`).all(projectId) as (CardResult & { cardId: string })[];
-  const last = new Map(rows.filter(row => cardIds.has(row.cardId)).map(({ cardId, ...result }) => [cardId, result]));
+    ORDER BY received_at, transfer.transfer_id`).all(projectId) as (Omit<CardResult, 'outdated'> & { cardId: string; outdated: number })[];
+  const last = new Map(rows.filter(row => cardIds.has(row.cardId)).map(({ cardId, outdated, ...result }) =>
+    [cardId, { ...result, ...(outdated && { outdated: true as const }) }] as const));
   return own ? new Map([...last].map(([cardId, result]) => [cardId, { ...result, decision: ownDecision(db, result.transferId, cardId).decision }])) : last;
 }
 

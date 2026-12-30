@@ -268,7 +268,13 @@ it('does not treat a manually published commit as a correction receipt', async (
   changeTeamAgentBase(f.store, f.owner.credential, f.projectId, true, { kind: 'commit', commit: after, expectedRevision: 1 });
   expect((await item.approve()).status).toBe(409);
   expect(teamRunGate(f.store, f.projectId, child, true).canStart).toBe(false);
-  expect(await f.client().memberResults(f.scope())).toHaveLength(0);
+  // Even an identical manually announced SHA is not the confirmed handover.
+  const { cardId, runId, transferId } = item.manifest;
+  expect(await f.client().memberResults(f.scope())).toMatchObject([
+    { manifest: item.manifest, decision: null, outdated: true },
+  ]);
+  expect((await f.raw(item.path + '/package')).ok).toBe(false);
+  expect((await f.raw('/board-reviews', { action: 'check-adoption', cardId, runId, transferId })).ok).toBe(false);
   expect(f.store.db.prepare('SELECT count(*) FROM team_member_result_decisions').pluck().get()).toBe(0);
 });
 

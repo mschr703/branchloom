@@ -19,7 +19,8 @@ export interface TeamResultTest {
  * The way of a result into the folder of the owner. The comparison shows what changes in the project: its present state on the
  * left and the state after the adoption on the right. With conflicts, or once it is adopted, it shows the result alone.
  */
-export interface TeamCorrection { baseCommit: string; headCommit: string; expectedRevision: number }
+export interface CorrectionImpact { token: string; count: number; titles: string[] }
+export interface TeamCorrection { baseCommit: string; headCommit: string; expectedRevision: number; impact?: CorrectionImpact }
 
 export interface TeamResultLook extends DiffPreview {
   /** A shared correction leaves the current checkout intact. Publishing and switching are separate decisions. */
