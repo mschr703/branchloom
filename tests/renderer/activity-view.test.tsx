@@ -378,6 +378,27 @@ describe('activity data', () => {
       });
     });
 
+    it('puts a remaining check before a positive summary, without duplicating an existing blocker', async () => {
+      const handoffOpen = 'Der Browser ist nicht gestartet.';
+      const answer = { handoffOpen, finalMessage: 'Der Umbau ist fertig.' };
+      await checkOverview(async input => ({ ...evidence, sessionId: input.sessionId, ...answer }), async ({ open, dialog }) => {
+        await open('running', { ...snapshot, sessions: [final] });
+        const text = dialog().textContent!;
+        expect(text).toContain('Offen laut Übergabe');
+        expect(text).toContain(handoffOpen);
+        expect(text.indexOf(handoffOpen)).toBeLessThan(text.indexOf('Der Umbau ist fertig.'));
+        await open('failed');
+        expect(dialog().textContent).not.toContain(handoffOpen);
+        await open('running');
+        expect(dialog().textContent).not.toContain(handoffOpen);
+      });
+      answer.finalMessage = JSON.stringify({ summary: 'Stand gespeichert.', blockers: [handoffOpen] });
+      await checkOverview(async input => ({ ...evidence, sessionId: input.sessionId, ...answer }), async ({ open, dialog }) => {
+        await open('running', { ...snapshot, sessions: [final] });
+        expect(dialog().textContent!.split(handoffOpen)).toHaveLength(2);
+      });
+    });
+
     it('retains the ordinary transcript for activity and shared work, without loading overview data', async () => {
       await checkOverview(async () => evidence, async ({ open, dialog, calls }) => {
         await open('running', snapshot, false);

@@ -61,6 +61,12 @@ describe('the four notes in a final message', () => {
       notes: { new: 'Beds show their day.\nEmpty beds stay blank.', use: 'harvestDay(bed)', checked: '12 tests passed', open: '' } });
   });
 
+  it('leaves a readable update when the last stream message already holds proof and a handoff', () => {
+    const message = 'Focus corrected.\n\nProof  \n1 | shown | command node | Ranking changes\n\nHandoff  \nNew: First error focused\nOpen: Browser check';
+    expect(readHandoff(message)).toEqual({ rest: 'Focus corrected.',
+      notes: { new: 'First error focused', use: '', checked: '', open: 'Browser check' } });
+  });
+
   it('takes a message without the heading as what is new, and the known fields of a structured one', () => {
     expect(readHandoff('Beds show their day.\n[JARVIS_STEP_DONE]')).toEqual({ rest: 'Beds show their day.', notes: { new: 'Beds show their day.', use: '', checked: '', open: '' } });
     expect(readHandoff(JSON.stringify({ summary: 'Days shown.', changes: ['Label', 'Style'], use: 'harvestDay(bed)', tests: ['12 passed'], blockers: 'None known' }))?.notes)

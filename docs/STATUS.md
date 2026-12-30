@@ -10,7 +10,7 @@ The local [workflow editor](WORKFLOW_STEPS.md) can prepare parallel work on appr
 
 In an active local workflow with several cards, the board distinguishes a successful run from a separate working copy that still needs review. The board and its notifications use the recorded workflow step. Resuming the workflow checks the actual project files again. If Git cannot confirm an earlier card's changes in a local start preview, you can retry the check without starting an agent. When a later, separate run repairs the same working copy, the workflow keeps the original run in its history. A matching adoption counts the revised card once.
 
-Opening a local Codex run from a workflow shows recent activity and an available agent message first. Progress messages are temporary. Only a successful supported run with a usable final reply has a saved report. The overview does not verify the agent’s claims.
+Opening a local Codex run from a workflow shows recent activity and an available agent message first. Progress messages are temporary. Only a successful supported run with a usable final reply has a saved report. An outstanding item in the saved handoff appears with the report for that same run. The overview does not verify the agent’s claims.
 
 A paused workflow keeps its previous run linked until the attached process exits. Restarting a step is a separate action. A stop request saved before an app interruption can lack a confirmed exit. Check the [step history](WORKFLOW_STEPS.md) and the affected files before repeating work.
 

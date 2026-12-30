@@ -78,6 +78,8 @@ export interface SessionRunEvidence {
   finalMessage?: string;
   /** Transient text from the active local agent, only for the open run overview. */
   progressMessage?: string;
+  /** Remaining work in this completed run's local handoff. Only for the open overview. */
+  handoffOpen?: string;
   recentEvents?: { at: string; kind: 'turn-started' | 'turn-completed' | 'command-started' | 'command-finished' | 'file-change' | 'error';
     result: 'completed' | 'failed' | 'unknown' | null; fileCount: number | null }[];
   sessionId: string;

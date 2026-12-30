@@ -95,6 +95,7 @@ const labels = {
   changeFailed: { de: 'Dateiänderung fehlgeschlagen', en: 'File change failed', fr: 'Échec de la modification du fichier', 'zh-CN': '文件修改失败', ru: 'Не удалось изменить файл' },
   overview: { de: 'Überblick', en: 'Overview', fr: 'Aperçu', 'zh-CN': '概览', ru: 'Обзор' },
   currentTask: { de: 'Aufgabe auf der Karte', en: 'Task on the card', fr: 'Tâche sur la carte', 'zh-CN': '卡片上的任务', ru: 'Задача на карточке' },
+  handoffOpen: { de: 'Offen laut Übergabe', en: 'Still open in the handoff', fr: 'À vérifier selon la transmission', 'zh-CN': '交接中尚未解决的问题', ru: 'Осталось по отчёту о передаче' },
   recentSteps: { de: 'Letzte Schritte', en: 'Recent steps', fr: 'Dernières étapes', 'zh-CN': '最近的步骤', ru: 'Последние шаги' },
   commandFailed: { de: 'Befehl fehlgeschlagen', en: 'Command failed', fr: 'Échec de la commande', 'zh-CN': '命令失败', ru: 'Ошибка команды' },
   noSteps: {

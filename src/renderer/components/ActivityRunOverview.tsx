@@ -7,7 +7,7 @@ import { activityFormats, activityText } from './activity-language';
 import { feedCopy } from './agent-feed-copy';
 import { ModelAnswerText } from './ModelAnswerText';
 
-type Report = Pick<SessionRunEvidence, 'finalMessage' | 'progressMessage' | 'recentEvents'>;
+type Report = Pick<SessionRunEvidence, 'finalMessage' | 'progressMessage' | 'handoffOpen' | 'recentEvents'>;
 
 /** Read the selected local run only. Never infer a reply from terminal or log text. */
 function useLocalReport({ projectId, cardId, id, state, exitCode, startedAt, endedAt }: Session) {
@@ -31,6 +31,7 @@ function useLocalReport({ projectId, cardId, id, state, exitCode, startedAt, end
         setReport({
           finalMessage: structured && closed ? row.finalMessage : undefined,
           progressMessage: structured && state === 'running' ? row.progressMessage : undefined,
+          handoffOpen: structured && closed ? row.handoffOpen : undefined,
           recentEvents: row.recentEvents,
         });
       } catch {
@@ -60,13 +61,18 @@ export function ActivityRunOverview({ session, task }: { session: Session; task?
   const reply = running ? report?.progressMessage : report?.finalMessage;
   const message = readableCardReply(reply ?? null, language);
   const events = report?.recentEvents?.filter(item => Date.parse(item.at) >= Date.parse(session.startedAt)).slice(0, 4);
+  const open = !running && report?.handoffOpen;
   const body = task?.trim();
   return <section className="activity-run-overview" aria-label={t.overview} tabIndex={0}>
+    {open && !message?.includes(open) && <div>
+      <h3>{t.handoffOpen}</h3>
+      <p aria-live="polite"><ModelAnswerText text={open} /></p>
+    </div>}
     {message && <div>
       <h3>{running ? t.agentUpdate : event('report')}</h3>
       <p aria-live="polite"><ModelAnswerText text={message} /></p>
     </div>}
-    {!message && (!running || !events?.length) && <p role="status">{!report ? t.historyLoading : running ? t.noSteps : t.noReport}</p>}
+    {!message && !open && (!running || !events?.length) && <p role="status">{!report ? t.historyLoading : running ? t.noSteps : t.noReport}</p>}
     {!!events?.length && <div>
       <h3>{t.recentSteps}</h3>
       <ol>

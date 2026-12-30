@@ -141,6 +141,40 @@ it('shows only a requested live update for the matching local card without savin
     .not.toHaveProperty('progressMessage');
 });
 
+it('keeps an open handoff item with the matching successful local overview only', () => {
+  const { store, input, start, projectId } = fixture();
+  const first = start();
+  const scope = { ...input(first.id), overviewCardId: first.cardId };
+  const at = first.startedAt;
+  const put = store.db.prepare('INSERT OR REPLACE INTO run_handoffs(session_id, notes_json, received_at) VALUES (?, ?, ?)');
+  const pending = 'The browser could not start.';
+  const notes = JSON.stringify({ new: 'Unrelated note', checked: 'Other claim', open: pending });
+  put.run(first.id, notes, at);
+  expect(localRunEvidence(store, scope)).not.toHaveProperty('handoffOpen');
+  recordFinalReport(store, store.finishSession(first.id, 'exited', 0), 'Changes ready.');
+  expect(localRunEvidence(store, scope)).toMatchObject({ finalMessage: 'Changes ready.', handoffOpen: pending });
+  expect(JSON.stringify(localRunEvidence(store, scope))).not.toMatch(/Unrelated note|Other claim/);
+  expect(localRunEvidence(store, input(first.id))).not.toHaveProperty('handoffOpen');
+  expect(localRunEvidence(store, { ...scope, overviewCardId: 'other' })).not.toHaveProperty('handoffOpen');
+  expect(sessionRunEvidence(store, scope)).not.toHaveProperty('handoffOpen');
+  const second = start();
+  store.finishSession(second.id, 'exited', 0);
+  expect(localRunEvidence(store, { ...scope, sessionId: second.id })).not.toHaveProperty('handoffOpen');
+  expect(localRunEvidence(store, scope).handoffOpen).toBe(pending);
+  const failed = start();
+  put.run(failed.id, notes, at);
+  store.finishSession(failed.id, 'failed', 1);
+  expect(localRunEvidence(store, { ...scope, sessionId: failed.id })).not.toHaveProperty('handoffOpen');
+  for (const raw of ['{', JSON.stringify({ open: '   ' }), JSON.stringify({ open: '{"type":"item.completed"}' })]) {
+    put.run(first.id, raw, at);
+    expect(localRunEvidence(store, scope)).not.toHaveProperty('handoffOpen');
+  }
+  put.run(first.id, notes, at);
+  store.db.prepare("INSERT INTO team_workspaces (id, name, created_at) VALUES ('w', 'Team', ?)").run(at);
+  store.db.prepare("INSERT INTO team_projects (project_id, workspace_id, added_at) VALUES (?, 'w', ?)").run(projectId, at);
+  expect(localRunEvidence(store, scope)).not.toHaveProperty('handoffOpen');
+});
+
 it('does not request a private progress message for a project shared with a team', () => {
   const { store, input, start, projectId } = fixture();
   const run = start();

@@ -1106,7 +1106,9 @@ export class SessionRunner {
     if (this.disposed || !this.processes.has(sessionId) || this.stopAwaitingExit.has(sessionId)) return null;
     const decoder = this.streams.get(sessionId)?.decoder;
     if (!(decoder instanceof CodexJsonlOutput) || runSourceLost(this.store.db, sessionId, false)) return null;
-    return decoder.finalMessage();
+    // The last update may already contain the proof table and handoff, before
+    // process exit has replaced it with the saved, human-readable report.
+    return readHandoff(decoder.finalMessage())?.rest || null;
   }
 
   /** Text that a person typed into the terminal and has not sent yet. */
