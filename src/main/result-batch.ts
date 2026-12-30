@@ -15,7 +15,7 @@ import { localProject } from './worktree-basis';
 import { saveCardWork } from './card-work-commit';
 import { previewCardDiff } from './diff-review';
 import { reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
-import { integrationScriptDefinition, npmScriptApprovalHash, runNpm } from './integration-evidence';
+import { integrationScriptDefinition, npmScriptApprovalHash, runNpm, TEST_TIMEOUT_MS } from './integration-evidence';
 import { cardFingerprint, insertLocalIntegration, reconcileIntegration, recoveryGitEnvironment, settleBatchReservation } from './integration-queue';
 import { terminalOccupied } from './local-launch-observations';
 import { CHANGES, moveForward, OPEN_OVERLAP, openFiles, overlap, overlapReason, projectStamp, readChanges } from './open-project-files';
@@ -517,7 +517,7 @@ export async function testResultBatch(store: StudioStore, input: ResultTrialAppr
       validate();
       checkTestedCopy(temp.path, plan);
     }
-    const result = await runNpm(temp.path, scope.name, 180_000);
+    const result = await runNpm(temp.path, scope.name, TEST_TIMEOUT_MS);
     if (result.timedOut || result.exitCode !== 0) throw Error('Der gemeinsame Test ist fehlgeschlagen. Keine Änderungen übernommen.');
     checkTestedCopy(temp.path, plan);
     // Reconstruct from the original branches, never from the test script's writable checkout.
@@ -549,7 +549,7 @@ export async function integrateResultBatch(store: StudioStore, input: ResultBatc
     let output = '';
     let exitCode: number | null = null;
     try {
-      const result = await runNpm(temp.path, scope.name, 180_000);
+      const result = await runNpm(temp.path, scope.name, TEST_TIMEOUT_MS);
       exitCode = result.exitCode;
       // Do not record a pass or retain test output when a source was withdrawn during npm.
       checkContributors(plan);
