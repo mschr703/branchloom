@@ -32,6 +32,7 @@ dialog.project-result-view {
 .project-result-content h3 { font-size: 16px; font-weight: 580; letter-spacing: -.01em; line-height: 1.36; }
 .project-result-content h3 span { font-size: 13px; font-weight: 450; color: var(--muted); margin-left: 12px; }
 .project-result-content .result-website section:first-child h3 { font-size: 18px; }
+.project-result-content h3 .project-result-last-change { display: block; margin: 0 0 2px; }
 .project-result-content p { max-width: 72ch; color: var(--muted); }
 .project-result-content :is(.result-checks,.result-website) :is(h3,div) + p { margin-top: 8px; }
 .project-result-content p[role="alert"] { color: var(--danger); }

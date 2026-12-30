@@ -708,10 +708,27 @@ it.each([false, true])('shows one part at a time, keeps the others mounted and s
   expect((document.activeElement as HTMLElement).dataset.tab).toBe('cards');
 });
 
+it('does not silently substitute an old card folder for the finished project', async () => {
+  const api = Object.assign(studio(), { resultModels: vi.fn().mockResolvedValue({ models: [], rejected: 0 }) });
+  await mount(api, { start: { tab: 'project' },
+    snapshot: { ...snapshot, sessions: [{ id: 'run', cardId, projectId, worktreePath: 'worktree' }] } as ProjectSnapshot,
+    items: [{ id: 'event', projectId, cardId, sessionId: 'run', source: 'local', state: 'finished',
+      cardTitle: 'Harbor', agentName: 'Agent', label: 'Done', at }] });
+  await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+  expect(node('[data-tab=project]')?.getAttribute('aria-selected')).toBe('true');
+  expect(api.resultModels).toHaveBeenCalledWith(expect.objectContaining({ projectId }));
+  expect(api.resultModels.mock.calls.some(([request]) => request.draft)).toBe(false);
+  expect(api.startProjectStaticPreview).not.toHaveBeenCalled();
+});
+
 it('lands on the finished project and explains how to try a website without opening a file or starting a preview', async () => {
   const api = Object.assign(studio(), { openResultDirectory: vi.fn().mockResolvedValue(undefined) });
   const { onBrowser } = await mount(api, { start: { tab: 'project' } });
   expect(node('[data-tab=project]')?.getAttribute('aria-selected')).toBe('true');
+  const source = node('.result-website h3')!;
+  expect(source.textContent).toContain('Letzte Änderung');
+  expect(source.querySelector('bdi')?.textContent).toBe('Handle empty rows');
+  expect(source.parentElement?.textContent).toContain('Schaltflächen');
   const help = node('details.project-result-how') as HTMLDetailsElement;
   expect(help.open).toBe(false);
   await act(async () => help.querySelector('summary')!.click());

@@ -245,7 +245,9 @@ export function ResultPreview(input: Props) {
   const history = resultActivity(props).history;
   const sources = drafts(history, remote);
   const selected = card ? sources.get(card)?.draft : undefined;
-  const recent = !remote && card === undefined ? props.items.find(item => item.source === 'local' &&
+  // A finished workflow links to the project as adopted. A later card draft
+  // is still available explicitly, but it does not stand in for that project.
+  const recent = !remote && input.start?.tab !== 'project' && card === undefined ? props.items.find(item => item.source === 'local' &&
     item.projectId === projectId && !item.superseded && item.state === 'finished' && sources.has(item.cardId)) : undefined;
   const { scope, results, busy, failed, read, suggested, connect } = useModels(props, selected, recent?.cardId);
   const memory = useStudioPath(scope, enabled && (!!remote || !snapshot?.team));

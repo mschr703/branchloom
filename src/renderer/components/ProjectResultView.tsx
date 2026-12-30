@@ -396,7 +396,7 @@ function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
       onAdopted={() => setVersion(v => v + 1)} webHead={available && head ? head : undefined} website={<>
     <section>
       {preview === undefined ? <p role="status">{t.loading}</p> : <>
-        <h3>{commit ? <bdi>{commit.subject}</bdi> : head ? t.local : t.noHead}</h3>
+        <h3>{commit ? <><span className="project-result-last-change">{t.lastChange} </span><bdi>{commit.subject}</bdi></> : head ? t.local : t.noHead}</h3>
         {head && <div className="project-result-source">
           <GitCommitHorizontal size={17} aria-hidden="true" />Git HEAD <Revision hash={head} />
           {commit && <time dateTime={commit.committedAt}>{t.longDate.format(Date.parse(commit.committedAt))}</time>}
