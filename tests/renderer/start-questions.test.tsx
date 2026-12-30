@@ -23,7 +23,7 @@ const shop = { ...base, id: 'shop', title: 'Shop bauen' }, menu = { ...base, id:
 const agent = { id: 'worker', kind: 'custom' as const, name: 'Beispielagent', command: 'sample', args: [], model: null, enabled: true }, helper = { ...agent, id: 'helper', name: 'Zweiter Agent' };
 const place = { id: 'q1', text: 'Wo soll der Shop aufgehen?', options: ['Auf der Startseite', 'Im Menü'] }, money = { id: 'q2', text: 'Womit bezahlt man?', options: ['Mit Karte', 'Auf Rechnung'] };
 
-let host: HTMLElement, root: Root, errors: string[], missing: MissingPredecessorCode[], manager: object | null, calls: CardQuestionCall[], state: Record<string, CardQuestions>, running: boolean, shared: boolean, suggests: boolean;
+let host: HTMLElement, root: Root, errors: string[], missing: MissingPredecessorCode[], manager: object | null, calls: CardQuestionCall[], state: Record<string, CardQuestions>, running: boolean, shared: boolean, suggests: boolean, packed: Promise<void> | undefined;
 /** What the manager finds out. The test lets it answer. */
 let looks: { done: (questions: CardQuestion[]) => Promise<void>; fail: () => Promise<void> }[];
 const startSession = vi.fn(async (_input: object) => ({ id: 's1' }));
@@ -65,7 +65,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  errors = []; missing = []; calls = []; looks = []; running = false; shared = false; suggests = false;
+  errors = []; missing = []; calls = []; looks = []; running = false; shared = false; suggests = false; packed = undefined;
   manager = { key: 'manager-1', name: 'Nora', kind: 'codex', model: null, effort: null };
   state = { shop: { cardId: 'shop', questions: [], unsure: true }, menu: { cardId: 'menu', questions: [], unsure: false } };
   startSession.mockClear();
@@ -73,7 +73,7 @@ beforeEach(() => {
     checkedOut: null, branches: [], inTeam: false, repositoryBases: false, repository: true, own: true, existing: false });
   const known: Record<string, unknown> = { startSession, cardQuestions, cardConversation: async () => undefined, teamProjectLink: async () => null, workflowAgentSettings: async () => ({ agentId: 'worker', model: null, effort: null, recipient: manager }),
     cardStudio: async (target: { projectId: string; cardId: string }) => ({ ...target, uses: null }),
-    previewCardStart: async () => ({ text: 'Work on this card.', characters: 18, surplus: 0, attachments: 0, left: [], parts: [{ id: 'title', characters: 18 }], missingCode: missing }),
+    previewCardStart: async () => { await packed; return { text: 'Work on this card.', characters: 18, surplus: 0, attachments: 0, left: [], parts: [{ id: 'title', characters: 18 }], missingCode: missing }; },
     locateAgents: async () => [agent, helper].map(({ id, kind, command }) => ({ profileId: id, kind, command, available: true, status: 'found', version: null })), cardWorkspace: async (cardId: string) => workspace(cardId),
     cardRunGate: async (cardId: string) => ({ cardId, projectId: 'booking', capacity: 2, runningCount: 0, running: [], dependency: null, dependencies: [], blockers: [], canStart: true, waitsForSlot: false }) };
   vi.stubGlobal('studio', new Proxy({}, { get: (_target, name) => known[String(name)] ?? (String(name).startsWith('on') ? () => () => undefined : () => new Promise(() => undefined)) }));
@@ -191,6 +191,28 @@ it.each([['Details', () => looks[0]!.done([])], ['Änderungen', () => show(null)
   expect(startSession).not.toHaveBeenCalled();
   await then();
   expect(startSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: 'shop', agentId: 'helper' }));
+});
+
+// A new priority or label changes what the agent gets, and reading that takes a moment. Only a new click waits for it.
+const changed = (card: typeof shop) => { packed = new Promise(() => undefined); return show({ ...card, updatedAt: '2026-01-01T00:05:00.000Z' }); };
+it.each<[string, () => Promise<unknown>]>([
+  ['the manager has nothing to ask', () => looks[0]!.done([])],
+  ['the last answer is given', async () => { await looks[0]!.done([place]); await click('Im Menü', block()!); }],
+  ['the card is closed', () => show(null)],
+])('still starts a card that changed while the manager was reading, once %s', async (_name, then) => {
+  await show();
+  await click('Agent starten');
+  await changed(shop);
+  expect(startSession).not.toHaveBeenCalled();
+  await then();
+  expect(startSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: 'shop' }));
+});
+
+it('offers no new start as long as the changed card is being read', async () => {
+  await show(menu);
+  expect(button('Agent starten')!.disabled).toBe(false);
+  await changed(menu);
+  expect(button('Agent starten')!.disabled).toBe(true);
 });
 
 it('takes the last answer under Details like one beside the button', async () => {

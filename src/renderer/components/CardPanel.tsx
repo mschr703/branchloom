@@ -520,7 +520,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   }
   async function startAgent(withoutCode?: string[]) {
     const { request: start } = startPreview;
-    if (!start || cannotStart || launching.current) return;
+    if (!start || heldBack || launching.current) return;
     launching.current = true;
     const waits = place?.waitsForSlot === true;
     if (waits) setAskedToWait({ ...start, ...run.request }); else setStarting(true);
@@ -555,8 +555,10 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   const availability = !card.archivedAt && !hasRunningSession && <AgentAvailability key={chosenAgent?.id} agent={chosenAgent} lookup={lookup} disabled={asked} />;
   const acceptRunGate = useCallback((next: CardRunGate | null) => setRunGate(next), []);
   const folderConflict = card.archivedAt || hasRunningSession ? null : startFolderConflict(place, useWorktree);
-  const startBlocked = tooLong || startPreview.blocked || !place || !(place.canStart || place.waitsForSlot) || Boolean(folderConflict) || lookup.blocked(chosenAgent);
-  const cannotStart = asked || Boolean(card.archivedAt) || !chosenAgent || !folderKnown || !workspace.ready || hasRunningSession || startBlocked || previewChoice.blocked || run.blocked || target.blocked;
+  const startBlocked = tooLong || (startPreview.blocked && !startPreview.reading) || !place || !(place.canStart || place.waitsForSlot) || Boolean(folderConflict) || lookup.blocked(chosenAgent);
+  const heldBack = asked || Boolean(card.archivedAt) || !chosenAgent || !folderKnown || !workspace.ready || hasRunningSession || startBlocked || previewChoice.blocked || run.blocked || target.blocked;
+  // Nobody starts a version of the card that is still being read. A start pressed before the card changed goes on, with the card as it is then.
+  const cannotStart = heldBack || Boolean(startPreview.reading);
   // What a person can settle to let the agent start has to be visible. The reasons themselves stand beside the button.
   const needsFolder = workspace.failed || Boolean(workspace.view && !workspace.ready && !workspace.saving);
   const optionsOpen = optionsChoice ?? (!card.archivedAt && !hasRunningSession && (needsFolder || letsGoInOptions(place)));

@@ -27,7 +27,7 @@ interface PreviewContext {
 export function useStartPreview<Request extends { cardId: string; leaveOut?: StartPartChoice[] } = CardStartRequest>(request: Request | null, { revision, questions }: PreviewContext, disabled: boolean,
   source?: PreviewSource<Request>): {
   /** Exactly what the preview was asked for, to start with. */
-  request: Request | null; blocked: boolean; memberCodeBlocked?: true; memberApartTask?: string; reset: () => void; view: ReactNode;
+  request: Request | null; blocked: boolean; /** Nothing else holds the start back yet. This version of the card is still being read. */ reading?: true; memberCodeBlocked?: true; memberApartTask?: string; reset: () => void; view: ReactNode;
   /** Code of earlier cards this start would not find, as long as nobody decided about it. */
   missing: readonly MissingPredecessorCode[]; checking: boolean; refresh: () => void;
 } {
@@ -81,7 +81,7 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
   const checking = !!known && known.again !== again;
   const shared = { request: start, blocked: false, reset: () => setChoice(null), missing, checking, refresh: readAgain };
   if (!asked) return { ...shared, view: null };
-  if (!known) return { ...shared, blocked: true, view: <p className="card-start-preview field-help" role="status">{t('Vorschau wird gelesen…')}</p> };
+  if (!known) return { ...shared, blocked: true, reading: true, view: <p className="card-start-preview field-help" role="status">{t('Vorschau wird gelesen…')}</p> };
   if ('error' in known) return { ...shared, blocked: true, view: <div className="card-start-preview inline-error" role="alert">
     {source ? source.message(known.error) : t.message(known.error)}
     {!source && <button className="secondary-button" type="button" disabled={disabled}
