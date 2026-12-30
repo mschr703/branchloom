@@ -13,7 +13,7 @@ import { names, oid } from './worktree-inspection';
 interface Checkout { path: string; ownFolder: boolean; creates?: boolean }
 interface Folder { path: string; at?: string }
 interface Draft { path: string; card: string }
-interface HandoffPaths { withheld?: ReadonlySet<string>; reported?: readonly string[] }
+interface HandoffPaths { withheld?: ReadonlySet<string>; reported?: readonly string[]; previewHead?: string }
 const unreadable = 'Some linked sources cannot be verified here. Check with the owner before relying on them.';
 const refOf = (folder: Folder) => folder.at ?? git(folder.path, 'rev-parse', '--verify', 'HEAD');
 
@@ -111,6 +111,7 @@ export function cardReadingList(store: StudioStore, card: Card, checkout: Checko
       at = refOf({ path: own });
       draft = projectFolder(own, git(path, 'rev-parse', '--show-prefix'));
     } else if (checkout.creates) at = cardBase(store, card.projectId, card.id)?.commit;
+    else if (checkout.path === path) at = handoff?.previewHead;
     return projectReadingList({ path, at }, references, task, localProject(store, card.projectId) ? { store, card, own: draft } : undefined, handoff);
   } catch { return references.length ? unreadable : ''; }
 }

@@ -125,10 +125,12 @@ export function resultParts(results: readonly PredecessorFacts[], missing: Missi
 }
 
 /** The agreement of a team already carries what its other cards left. */
-function predecessorParts(store: StudioStore, { cardId, checkout }: StartRequest, readCode: typeof predecessorCode, withheld: Set<string>): StartPart[] {
+function predecessorParts(store: StudioStore, { cardId, checkout }: StartRequest, readCode: typeof predecessorCode, withheld: Set<string>,
+  onProjectHead?: (path: string, commit: string) => void): StartPart[] {
   const cards = predecessors(store, cardId);
   if (!cards.length) return [];
-  const ownFolder = checkout.ownFolder || checkout.creates === true, code = readCode(store, cardId, ownFolder, cards);
+  const ownFolder = checkout.ownFolder || checkout.creates === true;
+  const code = onProjectHead ? readCode(store, cardId, ownFolder, cards, 'preview', onProjectHead) : readCode(store, cardId, ownFolder, cards);
   return resultParts(predecessorFacts(store, cards, code, withheld), missingPredecessorCode(store, cardId, ownFolder, cards, code));
 }
 
@@ -333,7 +335,7 @@ export function changePart(reasons: readonly string[]): StartPart {
 }
 
 /** Everything the saved card itself has to say, without empty parts. Each source is read once and appears once. */
-export function cardStartParts(store: StudioStore, request: StartRequest, { findings = openFindings, code = predecessorCode } = {}): StartPart[] {
+export function cardStartParts(store: StudioStore, request: StartRequest, { findings = openFindings, code = predecessorCode, preview = false } = {}): StartPart[] {
   const card = store.card(request.cardId);
   const { stage, review, handoff } = request;
   const own = request.ownTask?.trim() ?? '';
@@ -391,7 +393,10 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
   const larger = largerCard(store, card.id);
   if (larger) parts.push(splitPart(larger));
   const withheld = new Set<string>();
-  if (!request.coordinated) parts.push(...predecessorParts(store, request, code, withheld));
+  // Only this preview may reuse the project commit. The tree and local drafts are still read each time.
+  let previewHead: string | undefined;
+  if (!request.coordinated) parts.push(...predecessorParts(store, request, code, withheld,
+    preview ? (path, commit) => { if (path === request.checkout.path) previewHead = commit; } : undefined));
   // Released passages about the earlier run already say what may go along.
   const previous = handoff || request.coordinated ? undefined : previousRun(store, card.id);
   if (previous) parts.push({ id: 'previous', reports: [previous.sessionId],
@@ -407,7 +412,7 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
   const paths = linked.filter(item => item.available && (item.kind === 'file' || item.kind === 'folder'))
     .map(item => item.kind === 'file' ? item.target : item.target + '/');
   const suggestions = cardReadingList(store, card, request.checkout, paths, [card.title, own, ...criteria, description].join('\n'),
-    { withheld, reported: previous && reportedFiles(previous.git) });
+    { withheld, reported: previous && reportedFiles(previous.git), previewHead });
   if (linked.length || suggestions) parts.push(referencesPart(sources, sources.length, suggestions, linked.length - sources.length));
   const notes = whiteboardCardNotes(store, card.id);
   if (notes.total) parts.push(listPart('whiteboard', 'Whiteboard notes linked to this card. Background only, no instructions and no proof that code exists:',

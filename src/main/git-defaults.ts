@@ -84,12 +84,24 @@ export const branchExists = (root: string, ref: string): boolean => commitOf(roo
 
 const madeHere = /^refs\/heads\/(?:jarvis\/card|branchloom\/(?:member|integration|review))-/;
 
+/** A single read for the branch list and the visible local branch that HEAD points to. */
+export function branchOverview(root: string): { branches: GitBranch[]; current: GitBranch | null } {
+  const branches: GitBranch[] = [];
+  let current: GitBranch | null = null;
+  const format = '--format=%(refname)%09%(objectname)%09%(symref)%09%(HEAD)';
+  for (const line of git(root, 'for-each-ref', `--count=${MAX_BRANCHES}`, '--sort=refname', format, 'refs/heads', 'refs/remotes').split('\n')) {
+    const [ref = '', commit = '', pointer, head] = line.split('\t');
+    // Branches made for cards or reviews cannot be chosen as bases.
+    if (pointer || !isBranch(ref) || madeHere.test(ref)) continue;
+    const branch = { ref, name: branchName(ref), remote: ref.startsWith('refs/remotes/'), commit };
+    branches.push(branch);
+    if (head === '*' && !branch.remote && oid.test(commit)) current = branch;
+  }
+  return { branches, current };
+}
+
 export function branches(root: string): GitBranch[] {
-  return git(root, 'for-each-ref', `--count=${MAX_BRANCHES}`, '--sort=refname', '--format=%(refname)%09%(objectname)%09%(symref)', 'refs/heads', 'refs/remotes').split('\n').flatMap(line => {
-    const [ref = '', commit = '', pointer] = line.split('\t');
-    // Branches the app made for a card, a run or a joint check start from a base. They are not one themselves.
-    return pointer || !isBranch(ref) || madeHere.test(ref) ? [] : [{ ref, name: branchName(ref), remote: ref.startsWith('refs/remotes/'), commit }];
-  });
+  return branchOverview(root).branches;
 }
 
 const contains = (root: string, commit: string, earlier: string): boolean => {
@@ -164,8 +176,12 @@ export function startsInOwnFolder(store: StudioStore, cardId: string, chosen = c
   const card = store.card(cardId);
   let repository: Repository;
   try { repository = repositoryOf(store.project(card.projectId).path); } catch { return false; }
+  return standardOwnFolder(store, cardId, defaultsOf(store, repository.id));
+}
+
+export function standardOwnFolder(store: StudioStore, cardId: string, defaults: GitDefaults): boolean {
   if (hasOpenWork(store, cardId)) return true;
-  if (!defaultsOf(store, repository.id).ownFolder) return false;
+  if (!defaults.ownFolder) return false;
   const last = store.latestSession(cardId);
   return !last || last.worktreePath !== null;
 }

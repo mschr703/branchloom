@@ -1,7 +1,8 @@
 import type { CardWorkspaceChoice, CardWorkspaceView } from '../shared/card-workspace';
 import { TEAM_BASE_OWN_FOLDER } from '../shared/team-card-base';
 import { cardWorkspace, saveCardWorkspace, savedCardWorkspace } from './card-workspace';
-import { branchExists, branchName, cardBase, git, gitDefaults, isBranch, movedBranch, startsInOwnFolder } from './git-defaults';
+import { branchExists, branchName, branchOverview, cardBase, checkedOutRef, defaultsOf, git, gitDefaults, isBranch, movedBranch,
+  repositoryOf, standardOwnFolder, type Repository } from './git-defaults';
 import { repositoryRequired } from './project-repository-run';
 import type { StudioStore } from './store';
 
@@ -11,18 +12,28 @@ const inTeam = (store: StudioStore, projectId: string) => Boolean(store.db.prepa
 /** What the next run of this card would do. It reads Git and creates neither a folder nor a branch. */
 export function cardWorkspaceView(store: StudioStore, cardId: string): CardWorkspaceView {
   const card = store.card(cardId), choice = cardWorkspace(store.db, cardId) ?? nothing;
-  const last = store.latestSession(cardId), standardOwn = startsInOwnFolder(store, cardId, null);
-  const view: CardWorkspaceView = { cardId, repository: false, choice, own: startsInOwnFolder(store, cardId), standardOwn,
+  let repository: Repository | null;
+  try { repository = repositoryOf(store.project(card.projectId).path); } catch { repository = null; }
+  const defaults = repository && defaultsOf(store, repository.id);
+  const last = store.latestSession(cardId), standardOwn = defaults ? standardOwnFolder(store, cardId, defaults) : false;
+  const own = choice.folder ? choice.folder === 'own' : standardOwn;
+  const view: CardWorkspaceView = { cardId, repository: false, choice, own, standardOwn,
     ranBefore: last !== null && standardOwn === (last.worktreePath !== null), standardBase: null, base: null, baseMissing: null, checkedOut: null, existing: store.cardWorktree(cardId) !== null, branches: [],
     inTeam: inTeam(store, card.projectId), repositoryBases: repositoryRequired(store.db, card.projectId), earlierBase: null, moved: null };
-  let repository: ReturnType<typeof gitDefaults>;
-  try { repository = gitDefaults(store, card.projectId); } catch { return view; }
-  const { defaults, checkedOut, branches, repositoryPath } = repository;
+  if (!repository || !defaults) return view;
+  const repositoryPath = repository.root;
+  let overview: ReturnType<typeof branchOverview>;
+  try { overview = branchOverview(repositoryPath); } catch { return view; }
+  const { branches, current } = overview;
+  // Detached, unborn, hidden or beyond the branch list limit. Ask Git directly in these cases.
+  const ref = current?.ref ?? checkedOutRef(repositoryPath);
+  const checkedOut = ref && branchName(ref);
   const wanted = choice.baseRef ?? defaults.baseRef;
   const earlier = view.inTeam && !choice.team && !choice.baseRef ? savedCardWorkspace(store.db, cardId)?.baseRef ?? null : null;
   Object.assign(view, { repository: true, checkedOut, branches, earlierBase: earlier, moved: choice.team ? movedBranch(repositoryPath, choice.team, branches) : null, standardBase: defaults.baseRef ? branchName(defaults.baseRef) : checkedOut });
   try {
-    view.base = cardBase(store, card.projectId, cardId) ?? { name: checkedOut ?? 'HEAD', commit: git(repositoryPath, 'rev-parse', '--verify', 'HEAD') };
+    const selected = choice.team || (wanted && wanted !== ref) ? cardBase(store, card.projectId, cardId) : null;
+    view.base = selected ?? { name: checkedOut ?? 'HEAD', commit: current?.commit ?? git(repositoryPath, 'rev-parse', '--verify', 'HEAD') };
   } catch { view.baseMissing = choice.team ? choice.team.branch : wanted ? branchName(wanted) : checkedOut ?? 'HEAD'; }
   return view;
 }
