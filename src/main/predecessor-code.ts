@@ -100,16 +100,20 @@ function recordedCode(store: StudioStore, tree: CardWorktree, place: Place): Pre
 /** Collect only positive ancestry proofs for this one preview or start. An absent
  * ref may be unmerged, gone or unreadable and still needs the individual checks. */
 function mergedTips(store: StudioStore, cards: Predecessor[], place: Place) {
-  const tips = new Map<string, string>();
   const refs = new Set<string>();
   for (const card of cards) {
     const tree = store.cardWorktree(card.cardId);
     const ref = tree && 'refs/heads/' + tree.branch;
     if (ref && isBranch(ref)) refs.add(ref);
   }
+  return branchTips(place.project, refs, place.commit);
+}
+
+function branchTips(project: string, refs: Set<string>, mergedInto?: string) {
+  const tips = new Map<string, string>();
   if (!refs.size || [...refs].join(' ').length > 16_000) return tips;
   try {
-    const lines = git(place.project, 'for-each-ref', '--merged=' + place.commit,
+    const lines = git(project, 'for-each-ref', ...(mergedInto ? ['--merged=' + mergedInto] : []),
       '--format=%(objectname) %(objecttype) %(refname)', '--', ...refs);
     for (const line of lines.split('\n')) {
       const [commit, type, ref, extra] = line.split(' ');
@@ -117,7 +121,7 @@ function mergedTips(store: StudioStore, cards: Predecessor[], place: Place) {
         tips.set(ref, commit);
       }
     }
-  } catch { /* Older Git and unreadable refs fall back to individual checks. */ }
+  } catch { /* Missing proofs need individual checks. A failed final read cannot confirm a tip. */ }
   return tips;
 }
 
@@ -152,11 +156,20 @@ function inspectCode(store: StudioStore, cardId: string, place: Place, merged?: 
 }
 
 /** Compares with the folder this start works in, also when that folder does not exist yet. Reads only. */
-export function predecessorCode(store: StudioStore, cardId: string, ownFolder: boolean, cards = predecessors(store, cardId)): Map<string, PredecessorCode> {
+export function predecessorCode(store: StudioStore, cardId: string, ownFolder: boolean, cards = predecessors(store, cardId),
+  purpose: 'preview' | 'start' = 'preview'): Map<string, PredecessorCode> {
   const place = cards.length ? startPlace(store, cardId, ownFolder) : null;
   if (!place) return new Map();
   const merged = mergedTips(store, cards, place);
-  return new Map(cards.map((card) => [card.cardId, inspectCode(store, card.cardId, place, merged)]));
+  const code = new Map(cards.map(card => [card.cardId, inspectCode(store, card.cardId, place, merged)] as const));
+  if (purpose === 'start' && merged.size) {
+    // A clean checkout can have advanced while another folder was being read.
+    // Recheck the tips in one pass, without walking their ancestry again.
+    const current = branchTips(place.project, new Set(merged.keys()));
+    for (const [ref, commit] of merged) if (current.get(ref) !== commit)
+      throw new Error('Git base or source changed since preparation. Prepare and verify again.');
+  }
+  return code;
 }
 
 const stateOf = ({ reason, commit }: PredecessorCode) => `${reason}:${commit ?? ''}`;
@@ -180,7 +193,7 @@ export function assertPredecessorCode(store: StudioStore, cardId: string, ownFol
 export function reviewPredecessorCode(store: StudioStore, cardId: string, ownFolder: boolean, withoutCode: readonly string[] = []) {
   // A team agreement decides about the order of its cards itself.
   if (coordinationForCard(store, cardId)) return;
-  const cards = predecessors(store, cardId), code = predecessorCode(store, cardId, ownFolder, cards);
+  const cards = predecessors(store, cardId), code = predecessorCode(store, cardId, ownFolder, cards, 'start');
   const open = missingPredecessorCode(store, cardId, ownFolder, cards, code).filter((item) => !item.accepted);
   const refused = open.find((item) => !withoutCode.includes(item.cardId));
   if (refused) throw new Error(`Der Code der Vorgängerkarte „${refused.title}“ fehlt im Arbeitsordner. Übernimm ihn zuerst oder starte diese Karte in ihrem Kartenfenster ohne ihn.`);

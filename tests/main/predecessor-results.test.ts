@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as handoff from '../../src/main/run-handoff';
+import * as defaults from '../../src/main/git-defaults';
 import { changeCardWait, releaseCardWaits } from '../../src/main/card-waits';
 import { ensureCardWorktree, mergeCardWorktree, reviewCardWorktree } from '../../src/main/git-worktree';
 import { reserveCardSession } from '../../src/main/parallel-runs';
@@ -375,6 +376,33 @@ describe('the code of the card before', () => {
 });
 
 describe('the question before a single start', () => {
+  it('refuses a manual start if a previously merged branch advances during the folder checks', () => {
+    const f = fixture(), folder = join(f.root, 'previous'), branch = 'garden/previous';
+    git(f.repo, 'worktree', 'add', '-q', '-b', branch, folder, 'HEAD');
+    f.store.saveCardWorktree({ cardId: f.first.id, projectId: f.project.id, sourceRoot: f.repo, path: folder, branch });
+    f.finish(f.first.id, f.next.id);
+    // Let Git answer the ancestry question, then make the folder clean at a new, unmerged commit.
+    const read = defaults.git;
+    let advanced = false;
+    const probe = vi.spyOn(defaults, 'git').mockImplementation((cwd, ...args) => {
+      const result = read(cwd, ...args);
+      if (!advanced && args[0] === 'for-each-ref' && args.includes('refs/heads/' + branch)) {
+        advanced = true;
+        writeFileSync(join(folder, 'labels.ts'), 'export const labels = 3;\n');
+        git(folder, 'add', 'labels.ts');
+        git(folder, 'commit', '-qm', 'More labels');
+      }
+      return result;
+    });
+    try {
+      expect(() => assertPredecessorCode(f.store, f.next.id, false)).toThrow('Git base or source changed');
+      expect(advanced).toBe(true);
+    } finally { probe.mockRestore(); }
+    expect(f.missing(false)).toEqual([['Plan the beds', 'apart']]);
+    git(f.repo, 'merge', '--ff-only', branch);
+    expect(() => assertPredecessorCode(f.store, f.next.id, false)).not.toThrow();
+  });
+
   it('refuses until the person decided, and remembers the decision for exactly this state', async () => {
     const f = fixture();
     await f.run(f.first.id, { own: true, commit: 'harvest.ts' });
