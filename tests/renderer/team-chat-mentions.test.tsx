@@ -269,6 +269,35 @@ it('lets the manager answer an own question and shows the team nothing before it
   expect([...view.host.querySelectorAll('.manager-question-link')].map(item => item.textContent)).toContain('Zur Antwort');
 });
 
+it('keeps a prepared answer while the question of a colleague is open and sends it afterwards', async () => {
+  const view = await show([message('jonas', '@Manager Wer baut den Hafen?', { managerAnswerId: null })]);
+  await view.type('@Manager Was ist als Nächstes dran?');
+  await view.key('Enter');
+  await view.press('Öffentlich antworten', '.team-message-answer');
+  // Once it vanished here without being sent, and nobody was told.
+  await view.press('An das Team senden', '.team-manager-answer');
+  expect(view.service.postTeamProjectMessage).toHaveBeenCalledTimes(1);
+  expect(view.answer()?.textContent).toContain('Als Nächstes ist der Hafen dran.');
+  expect(view.answer()!.textContent).toContain('Du beantwortest gerade noch eine andere Frage. Danach kannst du diese Antwort senden.');
+  expect(view.answer()!.querySelector<HTMLButtonElement>('.is-main')!.disabled).toBe(true);
+  await view.press('Zurück zum Gespräch', '.manager-question-answer');
+  expect(view.answer()!.textContent).not.toContain('Du beantwortest gerade noch eine andere Frage.');
+  await view.press('An das Team senden', '.team-manager-answer');
+  expect(view.service.postTeamProjectMessage).toHaveBeenCalledTimes(2);
+  expect(view.service.postTeamProjectMessage).toHaveBeenLastCalledWith(expect.objectContaining({ body: 'Manager (Nova · gpt-5):\nAls Nächstes ist der Hafen dran.' }));
+  expect(view.answer()).toBeNull();
+});
+
+it('still sends the answer for one colleague while the question of another is open', async () => {
+  const [first, second] = [message('jonas', '@Manager Wer baut den Hafen?', { managerAnswerId: null }), message('aylin', '@Manager Wann kommt der Turm?', { managerAnswerId: null })];
+  const view = await show([first, second]);
+  await view.press('Manager antworten lassen', '#team-message-' + first.id);
+  await view.press('Öffentlich antworten', '#team-message-' + second.id);
+  await view.press('An das Team senden', '.team-manager-answer');
+  expect(view.service.answerTeamManagerQuestion).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sourceMessageId: first.id }));
+  expect(view.answer()).toBeNull();
+});
+
 it('answers the question of a colleague only after a click and links the answer to it', async () => {
   const question = message('jonas', '@Manager Wer baut den Hafen?', { managerAnswerId: null });
   const view = await show([question]);

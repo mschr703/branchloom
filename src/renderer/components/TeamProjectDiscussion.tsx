@@ -966,7 +966,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       .map(message => ({ author: message.authorName, text: message.body }))}
     questions={source.authorId !== memberId && supportsQuestions ? { workspaceId, projectId, expectedMemberId: memberId,
       ...(deviceDeputy ? { assignmentId: deviceDeputy.id, assignmentRevision: deviceDeputyRevision } : {}) } : undefined}
-    ready={answersHere && !readError && !loading && !busy && !pending} turn={!answerWorking || answerWorking === source.id}
+    ready={answersHere && !readError && !loading && !busy && !pending} waits={answering && source.authorId === memberId} turn={!answerWorking || answerWorking === source.id}
     onWorking={working => setAnswerWorking(current => working ? source.id : current === source.id ? undefined : current)}
     onPost={text => { endAnswer(source.id); void post(text, false, false); }} onAnswered={() => { endAnswer(source.id); setNotice(t.sent); void load(); }}
     onError={reason => { if (accountDenied(reason)) hideConversation(errorText(reason)); }} onClose={() => endAnswer(source.id)} onOpenCard={onOpenCard}
