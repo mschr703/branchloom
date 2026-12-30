@@ -79,6 +79,25 @@ describe('local project Git setup', () => {
     expect(await apply(plan)).toEqual({ problem: 'changed' });
   });
 
+  it('discards a passive Git inspection when the project changes folders in the meantime', async () => {
+    const other = join(home, 'another folder');
+    mkdirSync(other);
+    const checking = setup({ projectId, action: 'inspect' });
+    store.db.prepare('UPDATE projects SET path=? WHERE id=?').run(other, projectId);
+    expect(await checking).toEqual({ problem: 'changed' });
+    expect(await setup({ projectId, action: 'inspect' })).toEqual({ path: other, root: null, status: 'plain' });
+  });
+
+  it('keeps existing work in a nested project and a broken checkout out of blank-folder setup', async () => {
+    git(home, 'init', '-q', '--template=', '-b', 'trunk');
+    const inspect = () => setup({ projectId, action: 'inspect' });
+    expect(await inspect()).toEqual({ path, root: home, status: 'connected', missingCommit: true });
+    git(home, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Start', '--allow-empty');
+    expect(await inspect()).toEqual({ path, root: home, status: 'connected' });
+    writeFileSync(join(path, '.git'), 'gitdir: broken\n');
+    expect(await inspect()).toEqual({ path, root: null, status: 'unavailable' });
+  });
+
   it('checking workflow readiness neither starts Git nor invalidates an explicit preview', async () => {
     const inspect = () => setup({ projectId, action: 'inspect' });
     const plan = await preview();

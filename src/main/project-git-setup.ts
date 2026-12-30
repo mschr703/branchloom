@@ -1,36 +1,66 @@
 import { randomUUID } from 'node:crypto';
-import { gitIn } from './project-git';
+import { execFile } from 'node:child_process';
+import { gitOptions, localGitEnvironment, oid } from './worktree-inspection';
 import { terminalOccupied } from './local-launch-observations';
 import { occupiedSessions, pendingExits } from './local-session-occupancy';
 import { openWorkflowRound } from './workflow-round-ledger';
-import { lstatSync, realpathSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import type { ProjectGitLocation, ProjectGitSetupCall, ProjectGitSetupResult } from '../shared/project-git-setup';
 import { readSetting, repositoryOf, writeSetting } from './git-defaults';
 import { projectCodexWorkflowAccess } from './project-agent-rights';
-import { emptyProjectBranch, gitProgram, localSnapshot, saveEmptyProject, SetupError } from './project-git-snapshot';
+import { directoryIdentity, emptyProjectBranch, gitProgram, localSnapshot, saveEmptyProject, SetupError } from './project-git-snapshot';
 import type { StudioStore } from './store';
 
 type Folder = ProjectGitLocation & { identity: string };
 type Pending = { token: string; from: Folder } & ({ digest: string } | { to: Folder } | { emptyBranch: string });
 
+function hasRepositoryMarker(path: string) {
+  // A broken checkout, inaccessible parent or bare repository isn't a blank folder.
+  for (let at = path; ; at = dirname(at)) {
+    const exists = (name: string) => !!lstatSync(join(at, name), { throwIfNoEntry: false });
+    if (exists('.git') || (exists('HEAD') && exists('objects'))) return true;
+    if (dirname(at) === at) return false;
+  }
+}
+
+/** A passive readiness check must not block navigation. One Git process reads
+ * both the working tree and HEAD. It cannot grant a setup preview or apply it. */
+async function inspectFolder(path: string): Promise<ProjectGitLocation> {
+  const unknown = { path, root: null, status: 'unavailable' } as const;
+  const git = gitProgram();
+  if (!git) return { ...unknown, status: 'noGit' };
+  const args = ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', '--verify', '--quiet', 'HEAD^{commit}'];
+  const { status, stdout } = await new Promise<{ status: number | null; stdout: string }>(resolve => {
+    execFile(git, [...gitOptions, ...args], { cwd: path, env: localGitEnvironment(), windowsHide: true,
+      encoding: 'utf8', timeout: 10_000, maxBuffer: 2 * 1024 * 1024 }, (error, stdout) => {
+      resolve({ status: !error ? 0 : !error.killed && typeof error.code === 'number' ? error.code : null, stdout });
+    });
+  });
+  if (status === 128 && !stdout && !hasRepositoryMarker(path)) return { ...unknown, status: 'plain' };
+  if ((status !== 0 && status !== 1) || stdout.includes('\uFFFD')) return unknown;
+  const fields = stdout.replace(/\r?\n$/, '').split(/\r?\n/);
+  const [top, common, head] = fields;
+  if (!top || !common || !isAbsolute(top) || !isAbsolute(common) ||
+    (status === 1 ? fields.length !== 2 : fields.length !== 3 || !head || !oid.test(head))) return unknown;
+  const root = realpathSync.native(top);
+  if (!statSync(realpathSync.native(common)).isDirectory()) return unknown;
+  if (status === 0) return { path, root, status: 'connected' };
+  const emptyBranch = !relative(root, path) ? await emptyProjectBranch(path) : undefined;
+  return { path, root, status: 'connected', missingCommit: true, ...(emptyBranch && { emptyBranch }) };
+}
+
 function folder(path: string): Folder {
   const unknown = { path, root: null, identity: '', status: 'unavailable' } as const;
   try {
-    const stat = lstatSync(path, { bigint: true });
-    if (!stat.isDirectory() || relative(realpathSync.native(path), path)) return unknown;
-    const identity = [stat.dev, stat.ino, stat.birthtimeNs].join('.');
+    const identity = directoryIdentity(path);
+    if (!identity) return unknown;
     if (!gitProgram()) return { ...unknown, identity, status: 'noGit' };
     try {
       const repository = repositoryOf(path);
       return { path, root: repository.root, identity: identity + ':' + repository.id, status: 'connected' };
     } catch {
-      // A broken checkout, inaccessible parent or bare repository isn't a blank folder.
-      for (let at = path; ; at = dirname(at)) {
-        const exists = (name: string) => !!lstatSync(join(at, name), { throwIfNoEntry: false });
-        if (exists('.git') || (exists('HEAD') && exists('objects'))) return unknown;
-        if (dirname(at) === at) break;
-      }
+      if (hasRepositoryMarker(path)) return unknown;
       return { path, root: null, identity, status: 'plain' };
     }
   } catch { return unknown; }
@@ -95,16 +125,19 @@ export function projectGitSetup(store: StudioStore, choose: () => Promise<string
     };
     try {
       if (team(store, id)) return { path: '', root: null, status: 'team' };
+      if (input.action === 'inspect') {
+        const { path } = store.project(id);
+        const identity = directoryIdentity(path);
+        if (!identity) return { path, root: null, status: 'unavailable' };
+        const status = await inspectFolder(path);
+        if (applying.has(id)) return { problem: 'busy' };
+        if (team(store, id)) return { path: '', root: null, status: 'team' };
+        if (store.project(id).path !== path || directoryIdentity(path) !== identity) return { problem: 'changed' };
+        return status;
+      }
       const from = current();
       const emptyBranchForProject = () => from.status === 'connected' && from.root && !relative(from.root, from.path)
         ? emptyProjectBranch(from.path) : undefined;
-      if (input.action === 'inspect') {
-        const { path, root, status } = from;
-        const missingCommit = status === 'connected' &&
-          gitIn(path)(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { answers: [0, 1] }).status === 1;
-        const emptyBranch = missingCommit ? await emptyBranchForProject() : undefined;
-        return { path, root, status, ...(missingCommit && { missingCommit: true as const }), ...(emptyBranch && { emptyBranch }) };
-      }
       if (input.action === 'read') return view(from);
       checkIdle(store, id);
       const token = randomUUID();
