@@ -50,6 +50,8 @@ If the project has a test, **Diese Korrektur testen** runs project code on the o
 
 Check the proposed version and any affected cards, then choose **Für das Team übernehmen**. This publishes that exact correction. If the reply is lost, check the decision on the same transfer. A changed result or team version requires another review.
 
+Update Branchloom on every device in the team before you publish the first individual correction for a shared version. From then on, an older app reports an invalid version for that project and can no longer set up its folder for agents there. Its board, chat and whiteboard keep working.
+
 Publishing a version and completing a card are separate actions. To change a published result, review a follow-up correction on the current version. Returning to an old local folder does not revert the team's decision.
 
 ### Compare an earlier contribution with a corrected version
