@@ -61,6 +61,101 @@ it('reads nothing before somebody looks, then shows the changes and sends them w
   expect(studio.sendTeamMemberResultShare).toHaveBeenCalledTimes(1);
 });
 
+const ownerRun = { ...mine, owner: null, ownerCorrection: 'ready' as const, ownerCorrectionPickup: true };
+const sharing = { ...mine, ownerCorrectionPickup: true, ownerId: id(10) };
+const allowSharing = () => host.querySelector<HTMLInputElement>('.adoption-more label input[type="checkbox"]');
+
+it('prepares the owner’s own correction only on request, and keeps transfer separate from approval', async () => {
+  studio.previewTeamMemberResult!.mockResolvedValue({ ...preview, ownerCorrection: 'ready', open: { seen, paths: ['src/page.ts'], more: false } });
+  studio.previewOwnResultDiff!.mockResolvedValue({ ...diff, open: seen });
+  await show(ownerRun);
+  expect(allowSharing()).toBeNull();
+  expect(said()).toContain('separat frei');
+  expect(studio.prepareTeamMemberResultShare).not.toHaveBeenCalled();
+  await press('Sichern und zur Prüfung übertragen');
+  expect(studio.prepareTeamMemberResultShare).toHaveBeenCalledExactlyOnceWith({ ...target, confirmedHeadCommit: head, confirmedOpen: seen });
+  expect(studio.sendTeamMemberResultShare).toHaveBeenCalledExactlyOnceWith({ ...target, transferId: manifest.transferId });
+  expect(said()).toContain('Entscheidungen');
+  expect(button('Für das Team übernehmen')).toBeUndefined();
+});
+
+it.each(['stale', 'unavailable', 'missing', 'group'] as const)('does not prepare an owner correction with %s eligibility', async state => {
+  const onTeam = vi.fn();
+  studio.previewTeamMemberResult!.mockResolvedValue({ ...preview, ownerCorrection: state === 'missing' ? undefined : state });
+  await show(state === 'group' ? { ...ownerRun, ownerCorrection: 'group', correctionBlocker: 'group' } : ownerRun, true, 'own', undefined, onTeam);
+  expect(button('Zur Prüfung übertragen')).toBeUndefined();
+  expect(button('Zum Übernehmen bereitlegen')).toBeUndefined();
+  expect(allowSharing()).toBeNull();
+  if (state === 'group') expect(said()).toContain('Karten der Gruppe');
+  else {
+    if (state === 'stale') {
+      expect(said()).toContain('Starte die Karte dann erneut');
+      await press('Ordner dieses Laufs öffnen');
+      expect(studio.openTeamMemberWorktree).toHaveBeenCalledExactlyOnceWith(target);
+    }
+    await press('Team öffnen');
+    expect(onTeam).toHaveBeenCalledTimes(1);
+  }
+  expect(studio.prepareTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+});
+
+it('matches a lost owner receipt to its transfer without reading the outdated checkout or uploading again', async () => {
+  studio.pendingTeamMemberResultShare!.mockResolvedValue(manifest);
+  await act(async () => root.render(<UiLanguageContext value="de">
+    <TeamMemberResultPreview {...target} rights={{ ...ownerRun, ownerCorrection: 'stale' }} active
+      received={{ ...deliveredResult, decision: null }} ownerReview={<span>Review this transfer</span>} />
+  </UiLanguageContext>));
+  expect(studio.checkTeamMemberResultShareReceipt).toHaveBeenCalledExactlyOnceWith({ ...target, transferId: manifest.transferId });
+  expect(host.textContent).toBe('Review this transfer');
+  expect(studio.previewTeamMemberResult).not.toHaveBeenCalled();
+  expect(studio.prepareTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('shares a member package with the owner’s chosen recipients only with fresh permission (%s)', async consent => {
+  await show();
+  expect(allowSharing()).toBeNull();
+  await show({ ...sharing, memberCorrections: false });
+  expect(allowSharing()).toBeNull();
+  await show(sharing);
+  expect(allowSharing()?.checked).toBe(false);
+  expect(host.textContent).toContain('Commit-Daten');
+  if (consent) await act(async () => allowSharing()!.click());
+  expect(studio.prepareTeamMemberResultShare).not.toHaveBeenCalled();
+  await press('An Mara senden');
+  expect(studio.prepareTeamMemberResultShare).toHaveBeenCalledExactlyOnceWith({ ...target, confirmedHeadCommit: head });
+  expect(studio.sendTeamMemberResultShare).toHaveBeenCalledExactlyOnceWith({ ...target, transferId: manifest.transferId,
+    ...(consent && { allowOwnerShare: true }) });
+  expect(allowSharing()).toBeNull();
+});
+
+it('drops sharing consent after a change of recipient, tab, restart and retry of a saved package', async () => {
+  const consent = async () => {
+    expect(allowSharing()?.checked).toBe(false);
+    await act(async () => allowSharing()!.click());
+    expect(allowSharing()?.checked).toBe(true);
+  };
+  await show(sharing);
+  await consent();
+  const another = { ...sharing, ownerId: id(11) };
+  await show(another);
+  await consent();
+  await show(another, false);
+  await show(another);
+  await consent();
+  await show(another, true, 'new');
+  await consent();
+  studio.sendTeamMemberResultShare!.mockRejectedValueOnce(Error('Timeout'));
+  await press('An Mara senden');
+  expect(allowSharing()).toBeNull();
+  expect(studio.sendTeamMemberResultShare).toHaveBeenNthCalledWith(1, { ...target, transferId: manifest.transferId, allowOwnerShare: true });
+  expect(said()).toContain('prüft den Eingang und sendet bei Bedarf ohne Erlaubnis zur Weitergabe');
+  expect(said()).toContain('wenn das Paket sicher nicht angekommen ist');
+  await press('Nochmal versuchen');
+  expect(studio.sendTeamMemberResultShare).toHaveBeenNthCalledWith(2, { ...target, transferId: manifest.transferId });
+});
+
 const fileReview = { state: 'changed', before: 2, token: 'e'.repeat(64),
   added: ['src/page.ts'], removed: ['src/old.ts', 'C:\\Users\\Private\\key'] };
 const checkedFiles = () => host.querySelector<HTMLInputElement>('.own-result > .adoption-more input[type="checkbox"]');
@@ -334,6 +429,44 @@ it('follows the owner’s decision without equating adoption with release or ope
   expect(studio.openTeamMemberWorktree).not.toHaveBeenCalled();
 });
 
+it.each([true, false])('keeps unsent work on the earlier team version and opens only the original run folder (mayShare %s)', async mayShare => {
+  const rights = { ...sharing, mayShare, canUseCopy: true, earlierCorrection: true }, members = vi.fn();
+  await act(async () => root.render(<UiLanguageContext value="de">
+    <OwnResultNotice runId={target.runId} rights={rights} open={false} onOpen={vi.fn()} />
+    <TeamMemberResultPreview {...target} rights={rights} active onOpenMembers={members} />
+  </UiLanguageContext>));
+  expect(host.querySelector('.own-result-notice')?.textContent).toContain('älteren Teamstand');
+  expect(said()).toContain('Sichere deine Änderungen aus dem Ordner dieses Laufs.');
+  expect(said()).not.toContain('Du darfst hier noch keine Ergebnisse senden.');
+  expect(said()).toContain('Branchloom überträgt sie nicht automatisch.');
+  expect(button('An Mara senden')).toBeUndefined();
+  expect(allowSharing()).toBeNull();
+  expect(studio.openTeamMemberWorktree).not.toHaveBeenCalled();
+  await press('Ordner dieses Laufs öffnen');
+  expect(studio.openTeamMemberWorktree).toHaveBeenCalledExactlyOnceWith(target);
+  await press('Team öffnen');
+  expect(members).toHaveBeenCalledOnce();
+  await show(rights, true, 'adopted', 'adopted');
+  expect(said()).toContain('Mara hat dein Ergebnis übernommen.');
+  expect(studio.prepareTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+});
+
+it('can check a pending receipt when the preview alone reports an earlier version, without resending', async () => {
+  studio.previewTeamMemberResult!.mockResolvedValue({ ...preview, earlierCorrection: true });
+  studio.pendingTeamMemberResultShare!.mockResolvedValue(manifest);
+  await show(sharing);
+  expect(said()).toContain('älteren Teamstand');
+  expect(button('Ordner dieses Laufs öffnen')).toBeDefined();
+  expect(button('Nochmal versuchen')).toBeUndefined();
+  expect(studio.checkTeamMemberResultShareReceipt).not.toHaveBeenCalled();
+  await press('Eingang prüfen');
+  expect(studio.checkTeamMemberResultShareReceipt).toHaveBeenCalledExactlyOnceWith({ ...target, transferId: manifest.transferId });
+  expect(said()).toContain('Ergebnis an Mara gesendet');
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(studio.cancelTeamMemberResultShare).not.toHaveBeenCalled();
+});
+
 it('shows the older team version to the author and reconciles only the receipt, never another send', async () => {
   const members = vi.fn(), received = { ...deliveredResult, decision: null, outdated: true as const };
   studio.pendingTeamMemberResultShare!.mockResolvedValue(manifest);
@@ -344,7 +477,9 @@ it('shows the older team version to the author and reconciles only the receipt, 
   rememberSentResult(target.runId, priorAt);
   await review();
   expect(host.querySelector('.own-result-notice')?.textContent).toContain('älteren Teamstand');
-  expect(said()).toContain('Vor der Übernahme ist ein Abgleich');
+  expect(said()).toContain('Du kannst dieses Paket nicht erneut senden.');
+  expect(said()).toContain('Mit Startfreigabe');
+  expect(said()).toContain('Team → Mitglieder');
   expect(said()).not.toMatch(/Mara prüft|frühere Sendung|nicht mehr verfügbar|übernommen/);
   expect(button('Erneut an Mara senden')).toBeUndefined();
   expect(button('Nochmal versuchen')).toBeUndefined();
@@ -456,6 +591,22 @@ it.each(['recipient', 'offline', 'another delivery'])(
     expect(studio.cancelTeamMemberResultShare).not.toHaveBeenCalled();
     expect(sentResult(target.runId)).toBeUndefined();
   });
+
+it('does not upload a delayed package with consent after the server lost the sharing capability', async () => {
+  let finish!: (value: typeof manifest) => void;
+  studio.prepareTeamMemberResultShare!.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await show(sharing);
+  await act(async () => allowSharing()!.click());
+  await press('An Mara senden');
+  await show({ ...sharing, ownerCorrectionPickup: false });
+  await act(async () => finish(manifest));
+  expect(studio.sendTeamMemberResultShare).not.toHaveBeenCalled();
+  expect(studio.cancelTeamMemberResultShare).not.toHaveBeenCalled();
+  await show(sharing);
+  expect(allowSharing()).toBeNull();
+  await press('Nochmal versuchen');
+  expect(studio.sendTeamMemberResultShare).toHaveBeenCalledExactlyOnceWith({ ...target, transferId: manifest.transferId });
+});
 
 it('holds a prepared version back if the member loses permission during saving', async () => {
   let saved!: (value: typeof manifest) => void;

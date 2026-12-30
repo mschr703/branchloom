@@ -407,6 +407,72 @@ it.each(['handover', 'own run'] as const)('opens exactly the linked %s even when
   expect(f.sheet()).toBeNull();
 });
 
+it('asks before sending the owner’s changes and opens only the returned transfer for a separate approval', async () => {
+  const studio = correctionStudio({ canShareResult: true });
+  const baseCommit = 'a'.repeat(40), headCommit = 'b'.repeat(40);
+  const manifest = { protocolVersion: 1, workspaceId, projectId, transferId, memberId, deviceId: uuid(41),
+    runId: run, cardId: shop, baseCommit, headCommit, bundleSha256: 'e'.repeat(64), changedPaths: ['src/shop.ts'],
+    bundleBytes: 1200, createdAt: observedAt };
+  const prepare = vi.fn(async () => manifest), adoptTeamResult = vi.fn(), testTeamResult = vi.fn();
+  const send = vi.fn(async () => ({ manifest, state: 'quarantined', receivedAt: observedAt }));
+  const f = await open({ studio: { ...studio,
+    teamBoard: async () => ({ ...board, cards: [{ ...card(shop, 'Shop'),
+      ...(send.mock.calls.length && { lastResult: { ...handedOver, runId: run, memberId, decision: null, receivedAt: observedAt } }) }] }),
+    teamMemberRunForCard: async () => memberRun({ baseCommit, ownerCorrection: 'ready' }),
+    previewTeamMemberResult: async () => ({ runId: run, cardId: shop, ownerCorrection: 'ready', baseCommit, headCommit,
+      eligibleForContentReview: true, blockers: [] }),
+    previewOwnResultDiff: async () => ({ runId: run, cardId: shop, baseCommit, headCommit, from: baseCommit, open: null, fingerprint: 'one',
+      scope: 'base', ignoreWhitespace: false, head: { commit: headCommit, subject: 'Shop', at: observedAt },
+      files: [{ path: 'src/shop.ts', lines: [], status: 'added', added: 1, removed: 0, binary: false, hidden: 0 }] }),
+    prepareTeamMemberResultShare: prepare, sendTeamMemberResultShare: send, adoptTeamResult, testTeamResult,
+  } });
+  await f.openCard(shop);
+  await f.click(f.find('Eigene Änderungen für das Team prüfen', f.sheet()));
+  expect(studio.openTeamResult).not.toHaveBeenCalled();
+  expect(prepare).not.toHaveBeenCalled();
+  await f.click(f.find('Zur Prüfung übertragen', f.panel()));
+  expect(prepare).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, cardId: shop, runId: run, confirmedHeadCommit: headCommit });
+  expect(send).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, cardId: shop, runId: run, transferId });
+  expect(studio.openTeamResult).toHaveBeenCalledWith(expect.objectContaining({ expectedMemberId: memberId, transferId }));
+  for (const [input] of studio.openTeamResult.mock.calls) expect(input).not.toHaveProperty('runId');
+  expect(adoptTeamResult).not.toHaveBeenCalled();
+  expect(testTeamResult).not.toHaveBeenCalled();
+});
+
+it('preserves a stale owner run without taking it into the new folder', async () => {
+  const studio = correctionStudio({ canShareResult: true }), onTeam = vi.fn(), openTeamMemberWorktree = vi.fn(async () => '/old');
+  const prepare = vi.fn(), send = vi.fn();
+  const f = await open({ props: { ...toResult(run), onTeam }, studio: { ...studio,
+    teamMemberRunForCard: async () => memberRun({ ownerCorrection: 'stale' }),
+    previewTeamMemberResult: async () => { throw Error('The run belongs to another project folder.'); },
+    prepareTeamMemberResultShare: prepare, sendTeamMemberResultShare: send, openTeamMemberWorktree,
+  } });
+  expect(f.panel().textContent).toContain('Starte die Karte dann erneut');
+  await f.click(f.find('Ordner dieses Laufs öffnen', f.panel()));
+  expect(openTeamMemberWorktree).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, cardId: shop, runId: run });
+  await f.click(f.find('Team öffnen', f.panel()));
+  expect(onTeam).toHaveBeenCalledTimes(1);
+  expect(studio.openTeamResult).not.toHaveBeenCalled();
+  expect(prepare).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each(['stale', 'newer transfer', 'archived'] as const)('opens the exact own receipt from decisions after a restart (%s)', async kind => {
+  const studio = correctionStudio({ canShareResult: true });
+  const receipt = { ...handedOver, memberId, runId: run, decision: null };
+  const cards = kind === 'archived' ? [] : [{ ...card(shop, 'Shop'), lastResult: kind === 'stale' ? receipt : { ...handedOver, transferId: uuid(84) } }];
+  const teamResults = vi.fn(async () => [{ ...prior, manifest: { ...prior.manifest, memberId, runId: run } }]);
+  const previewTeamMemberResult = vi.fn(), sendTeamMemberResultShare = vi.fn();
+  await open({ cards, props: toResult(), studio: { ...studio, teamResults,
+    teamMemberRunForCard: async () => memberRun({ ownerCorrection: 'stale' }),
+    previewTeamMemberResult, sendTeamMemberResultShare,
+  } });
+  expect(studio.openTeamResult).toHaveBeenCalledWith(expect.objectContaining({ cardId: shop, expectedMemberId: memberId, transferId }));
+  for (const [input] of studio.openTeamResult.mock.calls) expect(input).not.toHaveProperty('runId');
+  expect(previewTeamMemberResult).not.toHaveBeenCalled();
+  expect(sendTeamMemberResultShare).not.toHaveBeenCalled();
+});
+
 it('shows the received older version on its author’s card without offering another send', async () => {
   const prepareTeamMemberResultShare = vi.fn(), sendTeamMemberResultShare = vi.fn();
   const lastResult = { ...handedOver, runId: run, memberId, decision: null, outdated: true };
@@ -419,7 +485,7 @@ it('shows the received older version on its author’s card without offering ano
   await f.openCard(shop);
   expect(f.sheet().querySelector('.own-result-notice')?.textContent).toContain('älteren Teamstand');
   await f.click(f.find('Ergebnis ansehen', f.sheet()));
-  expect(f.panel().textContent).toContain('Abgleich mit dem aktuellen Teamstand');
+  expect(f.panel().textContent).toContain('Team → Mitglieder');
   expect(f.find('An Mia senden', f.panel())).toBeUndefined();
   expect(f.find('Nicht übernehmen', f.panel())).toBeUndefined();
   expect(prepareTeamMemberResultShare).not.toHaveBeenCalled();
@@ -435,7 +501,7 @@ it.each(['current', 'behind a newer result'] as const)('shows a deferred transfe
   const declineTeamResult = vi.fn(), adoptTeamResult = vi.fn();
   const f = await open({ cards: [{ ...card(shop, 'Shop'), lastResult }], props: toResult(),
     studio: { ...studio, teamResults, declineTeamResult, adoptTeamResult } });
-  expect(f.panel().textContent).toContain('Abgleich mit dem aktuellen Teamstand');
+  expect(f.panel().textContent).toContain('Klärt im Kartengespräch');
   expect(f.sheet().querySelector('.own-result-notice')?.textContent).toContain('Abgleich nötig');
   if (kind === 'current') {
     const tile = f.host.querySelector('[data-card-id="' + shop + '"] .task-card');

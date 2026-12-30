@@ -43,6 +43,7 @@ function setup(initial = unset, me = owner) {
     teamAgentSetup: vi.fn().mockResolvedValue(initial),
     useLocalReviewBase: vi.fn(),
     recoverTeamCorrection: vi.fn(),
+    manageOwnerCopy: vi.fn(),
     fetchTeamProjectState: vi.fn(),
     chooseTeamAgentFolder: vi.fn().mockResolvedValue(null),
     publishTeamAgentBase: vi.fn().mockResolvedValue(ready),
@@ -526,6 +527,132 @@ const inspected = { step: 'review', baseCommit: commit, commit: recoveryCommit, 
   choiceId: 'local-choice', files: ['src/file.ts', 'index.html'], fileCount: 2 };
 const recoveryScope = { ...scope, expectedMemberId: owner.id, transferId: 'sent', expectedRevision: 3, commit: recoveryCommit };
 
+const offeredCopy: TeamAgentSetup = { ...missingCopy, ready: true, localCommit: recoveryCommit,
+  correctionSource: { ...correctionSource, canOffer: true } };
+const recipientCopy: TeamAgentSetup = { ...missingCopy, canManage: false, correctionSource: undefined,
+  incomingCorrection: { ...correctionSource, grantId: 'grant' } };
+const copyRecipient = { name: 'Kim', memberId: 'member-00000001', token: 'private-token', grantId: null };
+
+it('only shares the approved copy with a named recipient and requires separate confirmation to revoke', async () => {
+  const { api, click, render, button, host } = setup(offeredCopy);
+  const { changed, tick } = copyConfirmation();
+  const other = { ...copyRecipient, memberId: 'member-00000002', token: 'other-token' };
+  const shared = { ...other, grantId: 'private-grant', token: 'new-token' };
+  api.manageOwnerCopy.mockResolvedValueOnce({ members: [copyRecipient, other] })
+    .mockResolvedValueOnce({ members: [copyRecipient, shared] })
+    .mockResolvedValueOnce({ members: [copyRecipient, other] });
+  await render(<TeamAgentSetupPanel {...scope} owner memberId={owner.id} />);
+  expect(api.manageOwnerCopy).not.toHaveBeenCalled();
+  await click('Kopie teilen …');
+  expect(api.manageOwnerCopy).toHaveBeenCalledExactlyOnceWith({ ...recoveryScope, action: 'list' });
+  const second = () => host.querySelectorAll<HTMLButtonElement>('.team-copy-recipients li button')[1]!;
+  expect(host.textContent).toContain('Kim · 00000001');
+  expect(host.textContent).toContain('Kim · 00000002');
+  await act(async () => second().click());
+  expect(host.textContent).toContain('Diese Fassung für Kim · 00000002 freigeben?');
+  expect(host.textContent).toContain('Verliert das Mitglied sein Startrecht');
+  expect(host.textContent).toContain('Name, E-Mail und Nachricht');
+  expect(button('Diese Fassung freigeben')?.disabled).toBe(true);
+  await click('Abbrechen');
+  expect(document.activeElement).toBe(second());
+  expect(api.manageOwnerCopy).toHaveBeenCalledOnce();
+  await act(async () => second().click());
+  await tick();
+  const confirm = button('Diese Fassung freigeben')!;
+  expect(document.activeElement).toBe(confirm);
+  await act(async () => { confirm.click(); confirm.click(); });
+  expect(api.manageOwnerCopy).toHaveBeenCalledTimes(2);
+  expect(api.manageOwnerCopy).toHaveBeenLastCalledWith({ ...recoveryScope, action: 'allow',
+    memberId: other.memberId, token: other.token, confirmed: true });
+  expect(host.textContent).not.toMatch(/private-grant|private-token|other-token|new-token/);
+  await click('Widerrufen …');
+  expect(host.textContent).toContain('Zugriff für Kim · 00000002 widerrufen?');
+  expect(host.textContent).toContain('Bereits heruntergeladene Kopien bleiben erhalten.');
+  expect(button('Zugriff widerrufen')?.disabled).toBe(true);
+  await tick();
+  await click('Zugriff widerrufen');
+  expect(api.manageOwnerCopy).toHaveBeenCalledTimes(3);
+  expect(api.manageOwnerCopy).toHaveBeenLastCalledWith({ ...recoveryScope, action: 'revoke',
+    memberId: other.memberId, token: shared.token, confirmed: true });
+  expect(button('Widerrufen …')).toBeUndefined();
+  expect(api.recoverTeamCorrection).not.toHaveBeenCalled();
+  expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
+  expect(changed).not.toHaveBeenCalled();
+});
+
+it('rereads the named grant list after a lost write response without repeating the write or disclosing the error', async () => {
+  const { api, click, render, button, host } = setup(offeredCopy);
+  const { tick } = copyConfirmation();
+  api.manageOwnerCopy.mockResolvedValueOnce({ members: [copyRecipient] })
+    .mockRejectedValueOnce(Error('/private/member.dat'))
+    .mockResolvedValueOnce({ members: [{ ...copyRecipient, grantId: 'ack' }] });
+  await render(<TeamAgentSetupPanel {...scope} owner memberId={owner.id} />);
+  await click('Kopie teilen …');
+  await click('Freigeben …');
+  await tick();
+  await click('Diese Fassung freigeben');
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('Die Änderung ist nicht bestätigt.');
+  expect(host.textContent).not.toContain('member.dat');
+  expect(button('Diese Fassung freigeben')).toBeUndefined();
+  await click('Erneut prüfen');
+  expect(api.manageOwnerCopy.mock.calls.map(([input]) => input.action)).toEqual(['list', 'allow', 'list']);
+  expect(button('Widerrufen …')).toBeDefined();
+});
+
+it.each([
+  { checkoutPath: null, localCommit: null, ready: false },
+  { checkoutPath: '/local/other', localCommit: commit, ready: true },
+])('allows only revocation after leaving the approved checkout ($checkoutPath)', async folder => {
+  const { api, click, render, button, host } = setup(offeredCopy);
+  const { tick } = copyConfirmation();
+  const existing = { ...copyRecipient, grantId: 'live', token: 'current' };
+  const unapproved = { name: 'Lou', memberId: 'new', token: 'other', grantId: null };
+  api.manageOwnerCopy.mockResolvedValue({ members: [existing, unapproved] });
+  await render(<TeamAgentSetupPanel {...scope} owner memberId={owner.id} />);
+  await click('Kopie teilen …');
+  await click('Freigeben …');
+  await tick();
+  expect(button('Diese Fassung freigeben')?.disabled).toBe(false);
+  api.teamAgentSetup.mockResolvedValue({ ...offeredCopy, ...folder });
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(button('Diese Fassung freigeben')).toBeUndefined();
+  expect(button('Kopie teilen …')).toBeUndefined();
+  await click('Freigaben prüfen …');
+  expect(host.textContent).toContain('Du kannst Freigaben widerrufen.');
+  expect(host.textContent).not.toContain('Lou');
+  expect(button('Freigeben …')).toBeUndefined();
+  await click('Widerrufen …');
+  expect(button('Zugriff widerrufen')?.disabled).toBe(true);
+  await tick();
+  api.manageOwnerCopy.mockResolvedValueOnce({ members: [copyRecipient, unapproved] });
+  await click('Zugriff widerrufen');
+  expect(api.manageOwnerCopy.mock.calls).toEqual([
+    [{ ...recoveryScope, action: 'list' }], [{ ...recoveryScope, action: 'list' }],
+    [{ ...recoveryScope, action: 'revoke', memberId: existing.memberId, token: existing.token, confirmed: true }],
+  ]);
+  expect(host.textContent).toContain('Für diese Fassung gibt es keine aktiven Freigaben.');
+  expect(button('Freigeben …')).toBeUndefined();
+  expect(api.recoverTeamCorrection).not.toHaveBeenCalled();
+  expect(api.chooseTeamAgentFolder).not.toHaveBeenCalled();
+  expect(api.useLocalReviewBase).not.toHaveBeenCalled();
+});
+
+it('drops an open offer when its approval or matching local copy is missing', async () => {
+  const { api, click, render, button } = setup(offeredCopy);
+  api.manageOwnerCopy.mockResolvedValue({ members: [copyRecipient] });
+  await render(<TeamAgentSetupPanel {...scope} owner memberId={owner.id} />);
+  await click('Kopie teilen …');
+  await click('Freigeben …');
+  for (const setup of [{ ...offeredCopy, correctionSource }, { ...offeredCopy, localCommit: commit },
+    { ...offeredCopy, repositoryName: 'game' }, { ...offeredCopy, canManage: false }]) {
+    api.teamAgentSetup.mockResolvedValue(setup);
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(button('Diese Fassung freigeben')).toBeUndefined();
+    expect(button('Kopie teilen …')).toBeUndefined();
+  }
+  expect(api.manageOwnerCopy).toHaveBeenCalledOnce();
+});
+
 it('refreshes an open copy choice without changing folders or silently substituting a later revision', async () => {
   const staged = { ...missingCopy, correctionReady: true as const };
   const { api, click, render, button, host } = setup(staged);
@@ -585,6 +712,93 @@ it.each([
   expect(api.useLocalReviewBase).toHaveBeenCalledOnce();
   expect(api.fetchTeamProjectState).not.toHaveBeenCalled();
   expect(api.teamAgentSetup).toHaveBeenLastCalledWith({ ...scope, expectedMemberId: developer.id });
+});
+
+it('requires a separate review and explicit choice under the same named grant before switching folders', async () => {
+  const { api, click, render, button, host } = setup(recipientCopy, { ...developer, canStartAgent: true });
+  const { tick, changed } = copyConfirmation();
+  const onCheckoutChange = vi.fn(), copy = 'C:\\synthetic\\reviewed';
+  const target = { ...recoveryScope, expectedMemberId: developer.id, grantId: 'grant' };
+  const selected: TeamAgentSetup = { ...recipientCopy, incomingCorrection: undefined,
+    ready: true, checkoutPath: copy, localCommit: recoveryCommit };
+  api.recoverTeamCorrection.mockResolvedValueOnce(inspected).mockResolvedValueOnce({ step: 'active', setup: selected });
+  await render(<TeamAgentSetupPanel {...scope} memberId={developer.id} onCheckoutChange={onCheckoutChange} />);
+  expect(host.textContent).toContain('Der Owner hat Teamstand 3 für dich freigegeben.');
+  expect(button('Kopie teilen …')).toBeUndefined();
+  expect(api.recoverTeamCorrection).not.toHaveBeenCalled();
+  await click('Korrektur prüfen');
+  expect(api.recoverTeamCorrection).toHaveBeenCalledExactlyOnceWith({ ...target, action: 'prepare', pickPrevious: false });
+  expect(host.textContent).toContain('src/file.ts');
+  expect(host.textContent).not.toContain(checkoutPath);
+  expect(button('Arbeitskopie verwenden')?.disabled).toBe(true);
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(null);
+  await tick();
+  await click('Arbeitskopie verwenden');
+  expect(api.recoverTeamCorrection).toHaveBeenLastCalledWith({ ...target, action: 'use', choiceId: inspected.choiceId, confirmed: true });
+  expect(changed).toHaveBeenCalledOnce();
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(copy);
+  expect(button('Korrektur prüfen')).toBeUndefined();
+  expect(api.fetchTeamProjectState).not.toHaveBeenCalled();
+  expect(api.useLocalReviewBase).not.toHaveBeenCalled();
+  expect(api.manageOwnerCopy).not.toHaveBeenCalled();
+});
+
+it('drops the file choice after a grant changes and refuses a revoked confirmation on the new grant', async () => {
+  const { api, render, click, button, host } = setup(recipientCopy, { ...developer, canStartAgent: true });
+  const { tick, changed } = copyConfirmation();
+  const onCheckoutChange = vi.fn();
+  api.recoverTeamCorrection.mockResolvedValueOnce(inspected)
+    .mockResolvedValueOnce({ ...inspected, choiceId: 'rechecked' }).mockRejectedValueOnce(Error(reviewBaseMessages.denied));
+  await render(<TeamAgentSetupPanel {...scope} memberId={developer.id} onCheckoutChange={onCheckoutChange} />);
+  await click('Korrektur prüfen');
+  await tick();
+  expect(button('Arbeitskopie verwenden')?.disabled).toBe(false);
+  api.teamAgentSetup.mockResolvedValue({ ...recipientCopy, incomingCorrection: { ...correctionSource, grantId: 'new-grant' } });
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(button('Arbeitskopie verwenden')).toBeUndefined();
+  expect(host.textContent).not.toContain('src/file.ts');
+  expect(api.recoverTeamCorrection).toHaveBeenCalledOnce();
+  await click('Korrektur prüfen');
+  expect(api.recoverTeamCorrection).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'prepare', grantId: 'new-grant' }));
+  await tick();
+  await click('Arbeitskopie verwenden');
+  expect(api.recoverTeamCorrection).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'use', grantId: 'new-grant', choiceId: 'rechecked' }));
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('Dir fehlt die Freigabe für diese Korrektur.');
+  expect(host.textContent).toContain('Bitte den Owner, die Freigabe zu prüfen.');
+  expect(button('Arbeitskopie verwenden')).toBeUndefined();
+  expect(changed).not.toHaveBeenCalled();
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(null);
+  api.teamAgentSetup.mockResolvedValue({ ...recipientCopy, incomingCorrection: undefined, canFetch: true });
+  await click('Erneut prüfen');
+  expect(button('Korrektur prüfen')).toBeUndefined();
+  expect(host.textContent).toContain('Bitte den Owner, deine Rechte und die Freigabe dieser Fassung zu prüfen.');
+  expect(host.textContent).not.toContain('Bitte den Owner um eine Git-Kopie');
+  expect(button('Neuen Stand holen')).toBeUndefined();
+  expect(api.recoverTeamCorrection).toHaveBeenCalledTimes(3);
+  expect(api.fetchTeamProjectState).not.toHaveBeenCalled();
+});
+
+it('guides a named recipient from the card to the prior source and allows cancelling without binding a folder', async () => {
+  const { api, render, click, button, host } = setup({ ...recipientCopy, checkoutPath: null, localCommit: null }, { ...developer, canStartAgent: true });
+  const onOpenTeam = vi.fn();
+  api.recoverTeamCorrection.mockResolvedValueOnce(inspected);
+  await render(<TeamAgentSetupPanel {...scope} compact memberId={developer.id} onOpenTeam={onOpenTeam} />);
+  expect(host.textContent).toContain('Team → Mitglieder');
+  expect(button('Bisherige Kopie wählen')).toBeUndefined();
+  await click('Team öffnen');
+  expect(onOpenTeam).toHaveBeenCalledOnce();
+  await render(<TeamAgentSetupPanel {...scope} memberId={developer.id} />);
+  expect(api.recoverTeamCorrection).not.toHaveBeenCalled();
+  expect(host.textContent).toContain('Teamstand 2');
+  await click('Bisherige Kopie wählen');
+  expect(api.recoverTeamCorrection).toHaveBeenCalledExactlyOnceWith({ ...recoveryScope, expectedMemberId: developer.id,
+    grantId: 'grant', action: 'prepare', pickPrevious: true });
+  await click('Abbrechen');
+  expect(host.textContent).not.toContain('src/file.ts');
+  expect(button('Bisherige Kopie wählen')).toBeDefined();
+  expect(api.recoverTeamCorrection).toHaveBeenCalledOnce();
+  expect(api.chooseTeamAgentFolder).not.toHaveBeenCalled();
+  expect(api.useLocalReviewBase).not.toHaveBeenCalled();
 });
 
 it('reviews only the owner’s local correction, then selects the reviewed copy once on explicit confirmation', async () => {

@@ -71,6 +71,36 @@ describe('choosing a reviewed correction', () => {
     expect(studio.adoptTeamResult).not.toHaveBeenCalled();
   });
 
+  it('lets the owner reopen an own correction by receipt only on a supporting project', async () => {
+    const onOpen = vi.fn();
+    const card = { id: target.cardId, title: 'Platform', columnId: id(2), priority: 'none' as const, revision: 1,
+      memberRun: null, plannedDueDate: null, completedAt: null, runningSince: null, assigneeMemberId: null,
+      lastResult: { transferId: target.transferId, runId: id(4), memberId: target.expectedMemberId, decision: null, receivedAt: '2026-12-24T10:00:00Z' } };
+    const list = (includeOwn?: boolean) => act(async () => root.render(<UiLanguageContext value="de">
+      <TeamWaitingResults board={{ cards: [card] }} members={null} memberId={target.expectedMemberId} includeOwn={includeOwn} onOpen={onOpen} />
+    </UiLanguageContext>));
+    await list();
+    expect(host.querySelector('.team-waiting-results')).toBeNull();
+    await list(true);
+    expect(host.textContent).toContain('Eigene Änderungen');
+    await press('Änderungen prüfen und freigeben');
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(target.cardId, target.transferId);
+    expect(studio.openTeamResult).not.toHaveBeenCalled();
+    await show({ name: null });
+    await press('Änderungen prüfen und freigeben');
+    expect(button('Für das Team übernehmen')?.disabled).toBe(true);
+    expect(studio.adoptTeamResult).not.toHaveBeenCalled();
+  });
+
+  it('never falls back to local adoption when an owner receipt lacks a correction', async () => {
+    studio.openTeamResult!.mockResolvedValue(look({ test: null }));
+    await show({ name: null });
+    expect(said()).toContain('Der Teamstand hat sich geändert.');
+    expect(button('Änderungen prüfen und freigeben')).toBeUndefined();
+    expect(studio.adoptTeamResult).not.toHaveBeenCalled();
+    expect(studio.shareTeamProjectState).not.toHaveBeenCalled();
+  });
+
   it('explains parallel work and the later comparison in all five languages', async () => {
     studio.openTeamResult!.mockResolvedValue(look({ correction: { ...correction, impact }, test: null }));
     for (const [language, heading, old] of [['de', 'Weitere Ergebnisse', 'älterem Stand'], ['en', 'Other results', 'earlier version'],
@@ -80,6 +110,7 @@ describe('choosing a reviewed correction', () => {
       </UiLanguageContext>));
       await render(false);
       expect(said()).toContain(heading);
+      expect(said()).toContain('Branchloom');
       expect(said()).toContain('Station');
       await render(true);
       expect(said()).toContain(old);
@@ -91,6 +122,139 @@ describe('choosing a reviewed correction', () => {
   });
 
   const impact = { token: 'c'.repeat(64), count: 7, titles: ['Station', 'Tunnel', 'Tracks', 'Train', 'Signs'] };
+
+  const continuation = { token: 'e'.repeat(64), count: 1, titles: ['Station'], paths: ['src/page.ts'] };
+  const confirmation = () => host.querySelector<HTMLInputElement>('.team-result-continuation input[type="radio"]');
+
+  it.each([true, false])('requires a separate decision for an earlier contribution (continues %s)', async canContinue => {
+    const expected = { ...correction, continuation };
+    studio.openTeamResult!.mockResolvedValue(look({ correction: expected, canContinue, test: null }));
+    await show();
+    const notice = () => host.querySelector('.team-result-continuation');
+    expect(notice()?.textContent).toContain('Station');
+    expect(notice()?.querySelector('code')?.textContent).toBe('src/page.ts');
+    expect(confirmation()).toBeNull();
+    await press('Korrektur prüfen');
+    const accept = button('Für das Team übernehmen')!, confirm = confirmation()!;
+    expect(confirm.closest('label')?.textContent).toContain(canContinue ? 'Folgekarten von „Station“' : 'unter „Wartet auf“');
+    expect(confirm.checked).toBe(false);
+    expect(notice()?.querySelectorAll('input[type="radio"]')).toHaveLength(canContinue ? 2 : 1);
+    expect(notice()?.querySelector('input:checked')).toBeNull();
+    expect(confirm.disabled).toBe(true);
+    await tick();
+    expect(document.activeElement).toBe(confirm);
+    expect(accept.disabled).toBe(true);
+    const repeat = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter', repeat: true });
+    await act(async () => {
+      if (confirm.dispatchEvent(repeat)) confirm.click();
+      confirm.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 2 }));
+    });
+    expect(repeat.defaultPrevented).toBe(true);
+    expect(accept.disabled).toBe(true);
+    await act(async () => confirm.click());
+    expect(confirm.checked).toBe(true);
+    expect(studio.adoptTeamResult).not.toHaveBeenCalled();
+    await press('Für das Team übernehmen');
+    expect(studio.adoptTeamResult).toHaveBeenCalledExactlyOnceWith({ ...target, token: 'one', correction: expected,
+      continuationDecision: canContinue ? 'continue' : 'replace', confirm: true, untested: true });
+    expect(studio.useLocalReviewBase).not.toHaveBeenCalled();
+    expect(notice()).toBeNull();
+  });
+
+  it('can also replace the whole earlier contribution without changing the file path', async () => {
+    const expected = { ...correction, continuation };
+    studio.openTeamResult!.mockResolvedValue(look({ correction: expected, canContinue: true, test: null }));
+    await show();
+    await press('Korrektur prüfen');
+    await tick();
+    const keep = confirmation()!, replace = host.querySelector<HTMLInputElement>('.team-result-continuation input[value="replace"]')!;
+    expect(replace.closest('label')?.textContent).toContain('Frühere Fassung ersetzen');
+    await act(async () => keep.click());
+    await act(async () => replace.click());
+    expect(keep.checked).toBe(false);
+    expect(replace.checked).toBe(true);
+    expect(studio.adoptTeamResult).not.toHaveBeenCalled();
+    await press('Für das Team übernehmen');
+    expect(studio.adoptTeamResult).toHaveBeenCalledExactlyOnceWith({ ...target, token: 'one', correction: expected,
+      continuationDecision: 'replace', confirm: true, untested: true });
+  });
+
+  it('resets the earlier contribution decision after cancelling, going offline or reading a different review', async () => {
+    let details = look({ correction: { ...correction, continuation }, canContinue: true, test: null });
+    studio.openTeamResult!.mockImplementation(async () => details);
+    const select = async () => {
+      await press('Korrektur prüfen');
+      await tick();
+      expect(confirmation()?.checked).toBe(false);
+      await act(async () => confirmation()!.click());
+      expect(button('Für das Team übernehmen')?.disabled).toBe(false);
+    };
+    await show();
+    await select();
+    await press('Abbrechen');
+    await select();
+    await show({ offline: true });
+    await show();
+    for (const change of [{ token: 'two' }, { canContinue: false },
+      { correction: { ...correction, continuation: { ...continuation, token: 'f'.repeat(64) } } }]) {
+      await select();
+      details = { ...details, ...change };
+      await show({ target: { ...target } });
+      expect(confirmation()).toBeNull();
+      expect(button('Für das Team übernehmen')).toBeUndefined();
+    }
+    await select();
+    await show({ target: { ...target, transferId: id(50) } });
+    expect(confirmation()).toBeNull();
+    expect(studio.adoptTeamResult).not.toHaveBeenCalled();
+    expect(studio.declineTeamResult).not.toHaveBeenCalled();
+  });
+
+  it('shows all affected paths even if the diff is shorter, and names the wait field in all five languages', async () => {
+    const paths = ['src/page.ts', 'docs/page.md', 'src/view.ts', 'src/summary.ts'];
+    const previous = { ...impact, paths };
+    studio.openTeamResult!.mockResolvedValue(look({ correction: { ...correction, continuation: previous }, canContinue: false, test: null }));
+    for (const [language, review, waits] of [['de', 'Korrektur prüfen', 'Wartet auf'], ['en', 'Review correction', 'Waits for'],
+      ['fr', 'Vérifier la correction', 'Attend'], ['zh-CN', '检查修正', '等待'], ['ru', 'Проверить исправление', 'Ждёт']] as const) {
+      await act(async () => root.render(<UiLanguageContext value={language}>
+        <TeamResultAdoption key={language} target={target} name="Nino" declined={false} active offline={false} />
+      </UiLanguageContext>));
+      await press(review);
+      const note = host.querySelector('.team-result-continuation')!;
+      expect(note.textContent).toContain('+2');
+      expect(note.textContent).not.toContain(previous.token);
+      expect(note.textContent).not.toMatch(/\{\d\}/);
+      expect([...note.querySelectorAll('code')].map(entry => entry.textContent)).toEqual(paths);
+      expect(note.querySelector('details code')?.textContent).toBe(paths[3]);
+      expect(confirmation()?.closest('label')?.textContent).toContain(waits);
+    }
+    expect(studio.adoptTeamResult).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { canContinue: undefined, data: continuation },
+    { canContinue: true, data: { ...continuation, paths: [] } },
+    { canContinue: true, data: { ...continuation, paths: ['src/a', 'src/a'] } },
+    { canContinue: false, data: { ...continuation, token: 'unexpected' } },
+  ])('does not publish an incomplete decision about previous contributions (%#)', async ({ canContinue, data }) => {
+    studio.openTeamResult!.mockResolvedValue(look({ correction: { ...correction, continuation: data }, canContinue, test: null }));
+    await show();
+    expect(said()).toContain('Der Teamstand hat sich geändert.');
+    expect(button('Korrektur prüfen')).toBeUndefined();
+    expect(confirmation()).toBeNull();
+    expect(studio.adoptTeamResult).not.toHaveBeenCalled();
+  });
+
+  it('prepares an already approved correction without a new continuation decision', async () => {
+    studio.openTeamResult!.mockResolvedValue(look({ correction, adopted: true, test: null, token: 'new' }));
+    studio.teamAgentSetup!.mockResolvedValueOnce({ ...shared, correctionReady: undefined }).mockResolvedValue(shared);
+    await show();
+    expect(confirmation()).toBeNull();
+    await press('Kopie erneut vorbereiten');
+    expect(studio.adoptTeamResult).toHaveBeenCalledExactlyOnceWith({ ...target, token: 'new',
+      correction, prepareOnly: true, confirm: true });
+    expect(studio.useLocalReviewBase).not.toHaveBeenCalled();
+  });
 
   it('shows the changed file set before approval and binds the review to exactly that delivery', async () => {
     const amended = { ...correction, amendment: { added: 1, removed: 2, token: 'd'.repeat(64) } };
@@ -113,7 +277,8 @@ describe('choosing a reviewed correction', () => {
     await show();
     const warning = () => {
       expect(said()).toContain('Weitere Ergebnisse auf diesem Stand (7)');
-      expect(said()).toContain('Diese Ergebnisse bleiben erhalten');
+      expect(said()).toContain('nicht automatisch zusammen');
+      expect(said()).toContain('Ein neuer Agentenlauf kann nötig sein.');
       expect([...host.querySelectorAll('.adoption-bar bdi')].map(element => element.textContent)).toEqual(impact.titles);
       expect(said()).toContain('+2');
       expect(host.textContent).not.toContain(impact.token);
@@ -132,6 +297,7 @@ describe('choosing a reviewed correction', () => {
 
   it.each([
     { ...impact, token: 'not-a-token' }, { ...impact, titles: ['One'] }, { ...impact, count: 0 },
+    { ...impact, running: 0 }, { ...impact, running: 1.5 }, { ...impact, running: impact.count + 1 },
     { ...impact, count: 1, titles: ['a'.repeat(121)] }, { ...impact, titles: [...impact.titles, 'Extra'] },
   ])('refuses to approve a correction with incomplete impact data (%#)', async broken => {
     studio.openTeamResult!.mockResolvedValue(look({ correction: { ...correction, impact: broken }, test: null }));
@@ -142,6 +308,60 @@ describe('choosing a reviewed correction', () => {
     expect(button('Nicht übernehmen')).toBeUndefined();
     expect(studio.adoptTeamResult).not.toHaveBeenCalled();
     expect(studio.declineTeamResult).not.toHaveBeenCalled();
+  });
+
+  it('keeps the comparison, passed test and choice through a temporary start, then checks the exact correction on a new click', async () => {
+    const expected = { ...correction, continuation, impact: { ...impact, running: 2 } };
+    const onDecided = vi.fn();
+    studio.openTeamResult!.mockResolvedValue(look({ correction: expected, canContinue: true }));
+    studio.adoptTeamResult!.mockRejectedValueOnce(failure(reviewBaseMessages.active));
+    await show({ onDecided });
+    expect(said()).toContain('Weitere Arbeiten auf diesem Stand (7) · davon noch aktiv (2)');
+    expect(said()).toContain('Frühere Pakete werden nicht automatisch übernommen.');
+    await press('Diese Korrektur testen');
+    await tick();
+    const replace = () => host.querySelector<HTMLInputElement>('.team-result-continuation input[value="replace"]')!;
+    await act(async () => replace().click());
+    await press('Für das Team übernehmen');
+    expect(said()).toContain('Ein Agent startet oder der Projektstand wechselt gerade.');
+    expect(said()).toContain('„npm run test“ ist bestanden.');
+    expect(said()).toContain('davon noch aktiv (2)');
+    expect(host.textContent).toContain('src/page.ts');
+    expect(replace().checked).toBe(true);
+    expect(button('Teamstand neu laden')).toBeUndefined();
+    await tick(399);
+    expect(button('Für das Team übernehmen')?.disabled).toBe(true);
+    await tick(1);
+    expect(studio.adoptTeamResult).toHaveBeenCalledOnce();
+    expect(onDecided).not.toHaveBeenCalled();
+    await press('Für das Team übernehmen');
+    const input = { ...target, correction: expected, token: 'one', confirm: true, continuationDecision: 'replace' };
+    expect(studio.adoptTeamResult!.mock.calls).toEqual([[input], [input]]);
+    expect(studio.openTeamResult).toHaveBeenCalledOnce();
+    expect(studio.testTeamResult).toHaveBeenCalledOnce();
+    expect(onDecided).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [reviewBaseMessages.changed, 'Der Teamstand hat sich geändert.'],
+    [reviewBaseMessages.denied, 'Dir fehlt die Freigabe'],
+    [CORRECTION_UNKNOWN, 'Die Freigabe ist noch nicht bestätigt.'],
+  ])('stops offering a held correction when validation returns %s', async (reason, message) => {
+    const onDecided = vi.fn();
+    studio.adoptTeamResult!.mockRejectedValueOnce(failure(reviewBaseMessages.active)).mockRejectedValueOnce(failure(reason));
+    await show({ onDecided });
+    await press('Korrektur prüfen');
+    await tick();
+    await press('Für das Team übernehmen');
+    expect(said()).toContain('Warte kurz');
+    expect(host.textContent).toContain('src/page.ts');
+    await tick();
+    await press('Für das Team übernehmen');
+    expect(said()).toContain(message);
+    expect(host.textContent).not.toMatch(/Warte kurz|src\/page.ts/);
+    expect(button('Für das Team übernehmen')).toBeUndefined();
+    expect(studio.adoptTeamResult).toHaveBeenCalledTimes(2);
+    expect(onDecided).not.toHaveBeenCalled();
   });
 
   it('discards the first confirmation if the parallel work changes while the result is open', async () => {
@@ -186,7 +406,8 @@ describe('choosing a reviewed correction', () => {
     const onDecided = vi.fn();
     await show({ outdated: true, onDecided });
     expect(said()).toContain('Ergebnis von Nino auf älterem Stand');
-    expect(said()).toContain('Abgleich mit dem aktuellen Teamstand');
+    expect(said()).toContain('Diese Fassung lässt sich hier nicht übernehmen.');
+    expect(said()).toContain('Klärt im Kartengespräch');
     expect(button('Korrektur prüfen')).toBeUndefined();
     await press('Nicht übernehmen');
     expect(said()).toContain('Älteres Ergebnis von Nino ablehnen?');

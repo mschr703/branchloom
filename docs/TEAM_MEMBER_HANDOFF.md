@@ -1,6 +1,8 @@
 # Member result handoff
 
-This is the implemented source path, not an installer-release or two-physical-device acceptance claim. An executing team member runs a personal CLI in a local Git worktree and reports bounded state, exit code and relative changed paths. CLI credentials, raw output and absolute member paths do not go to the coordinator. Only the short [handoff note](RUN_HANDOFF.md) that the agent writes for the next run of the card is taken from its last message and sent with the report. A terminal report may be retried after a lost response without restarting the CLI. Source code crosses the boundary only through the separate, deliberate handoff below.
+This guide describes the handoff in the source tree. The steps below use German button labels. Availability depends on your app and team service.
+
+A team member runs a personal CLI in a local Git worktree. The app reports the run state, exit code and relative paths of changed files. The coordinator does not receive CLI credentials, raw output or absolute member paths. Branchloom sends only the short [handoff note](RUN_HANDOFF.md) from the agent's final message with that report. If a reply is lost, the app can retry the report without restarting the CLI. Sharing the files is a separate decision.
 
 ## Member path
 
@@ -8,8 +10,10 @@ Open **Prüfung → Prüfer** on the shared card. Where offered, **Nachbessern l
 
 1. After the coordinator confirms a successful exit with code zero, the same member on the same device opens **Ergebnis ansehen** on the shared card. The read-only preview shows the reserved base, current HEAD, branch, at most 20 commits and 100 paths, and Git structure blockers. Many agents may not commit, so files without a commit count too and are part of the paths. Looking writes nothing into the repository.
 2. The project owner grants `share_result` separately from `start_agent`. Individual corrections require both. Former team members cannot use the card to access or send files. The main process rechecks the member, device, project, card, run, grant and Git state. If files have no commit yet, Branchloom makes one on the run branch. It holds exactly what the member looked at, carries the card title and the Git name of the member, and runs no project hooks. Anything changed since then has to be inspected again. An open merge or rebase is left to the member. The screen described next runs before the branch moves, so a blocked file can still be fixed. It scans all new committed blobs since the base, including intermediate commits no longer present at HEAD. Known secret patterns, sensitive paths, programs, unknown binary files, Git LFS pointers, symlinks, submodules and exceeded limits block preparation. This screen cannot prove that all secrets are absent. The card names the files that hold a result back and the reason.
-3. Check **Änderungen**. **Ordner dieses Laufs öffnen** opens the local files. If **Dateiliste seit Laufende geändert** appears, compare the added and removed paths and confirm **Ich habe die neue Dateiliste geprüft**. Check the recipient, then choose **Sichern und an … senden** for an individual correction with uncommitted changes or **An … senden** otherwise. If the folder has changed since, nothing is sent and the card asks to look again. A single-ref Git bundle and manifest are saved outside the checkout in the member app profile. The encrypted local outbox keeps the manifest and package path for one pending package per run; the bundle bytes themselves are local files, not encrypted by this outbox. Sending rechecks the current grant, successful run and unchanged clean HEAD, then uploads only the saved package and ID.
-4. After an uncertain upload response the card says that sending was interrupted. **Nochmal versuchen** first asks for the receipt of the same transfer ID and uploads the saved package only if the host has none, so a result arrives once. Branchloom does not silently repackage or retry the code upload. **Abbrechen** removes only the local pending package; it cannot retract a transfer already accepted by the host.
+3. Check **Änderungen**. **Ordner dieses Laufs öffnen** opens the local files. If **Dateiliste seit Laufende geändert** appears, compare the added and removed paths and confirm **Ich habe die neue Dateiliste geprüft**. If the run reported no paths or no changes remain, start a new run for further work. Removing an uncommitted file can clear a warning. Deleting it cannot remove it from an earlier commit. If the check blocks a committed version, start a fresh run from the approved team version.
+4. Check the recipient. On services that support sharing by name, a separate checkbox asks whether the owner may share this package with individual teammates after approval. It starts unchecked. The package includes changes since the previous team version and commit details such as name, email and message. Tick it only if you agree. Consent applies to this submission alone. Retrying a saved package cannot add consent.
+5. Choose **Sichern und an … senden** for an individual correction with uncommitted changes or **An … senden** otherwise. If the files have changed since inspection, the card asks you to check them again. Branchloom saves a single-ref Git bundle and manifest outside the checkout in the member's app profile. The encrypted local outbox keeps the manifest and package path for one pending package per run. It does not encrypt the bundle bytes. Sending checks the current permissions, successful run and unchanged clean HEAD again, then uploads only the saved package and ID.
+6. If the reply is lost, use **Eingang prüfen** where offered. It checks the receipt without uploading. **Nochmal versuchen** first asks for the same transfer ID and uploads the saved package only if the host has none. Branchloom does not silently repackage or retry the upload. **Abbrechen** removes only the local pending package. It cannot retract a transfer the host already accepted. If you intended to allow sharing and the first upload never reached the service, confirm that no receipt exists before discarding the local package. Review a new submission and select the sharing option again.
 
 ### What a result can contain
 
@@ -23,7 +27,7 @@ The comparison names the size of every file without lines, before and after. The
 
 Both sides need a version of the app that knows this. An older app of the owner refuses to open a result with such files, and the result stays on the server until the app is updated.
 
-The team service advertises the supported handoff before the app enables sending. A hosted service using `memberCorrections` accepts individual corrections on the agreed version. The older `memberResults` capability enables ordinary pickup only. When neither capability is available on a cloud server, the member can still review local files. Sending stays disabled. A receipt for an earlier submission stays on the server.
+The team service advertises its capabilities before the app enables sending. `memberCorrections` supports individual corrections on the agreed version. Sharing by name also requires `ownerCorrectionPickup` and compatible apps. An older service may offer only the original `memberResults` flow, or local review with sending disabled. A receipt for an earlier submission stays on the server.
 
 For a hosted coordinator, pass `'corrections'` as the result pickup option of `TeamCoordinatorHttp` and forward the matching authenticated endpoints. The default keeps pickup off. Once the service stores protected correction records, it refuses to open the same database in the older pickup mode.
 
@@ -35,18 +39,58 @@ The coordinator checks live `share_result` permission, member/run ownership, pro
 
 ### Review a single correction for a shared version
 
-When the team service offers individual corrections, the device that made the change and the owner can work from one agreed project version without exchanging Git commands. The member chooses **Ergebnis ansehen**, checks the files and sends that specific result. After delivery, the owner opens the result under **Entscheidungen**, compares the files under **Änderungen** and can run the project test where available. Running a test executes project code on the owner's device.
+On a service that supports individual corrections, each package comes from one successful run on the agreed team version. A read-only review has no files to submit. If a card has its own branch or a linked repository, review the changes on that branch or in that repository. For work under a joint agreement, choose **Zur gemeinsamen Prüfung** where offered.
 
-- **Für das Team übernehmen** publishes the reviewed version. Approval applies to the exact card, run, transfer, parent version and resulting commit. Required reviews and workflow confirmations still apply. If the reply is lost, check the decision on that same result before trying again.
-- If other work would be left on the old version, read the affected card names before approving. A new delivery changes the confirmation. A submitted result from an earlier version stays with its card for review. It cannot release a dependent task. Declining a delivery leaves the sender's working files alone.
-- A later correction can leave a completed task available to dependent cards. Branchloom checks each version back to the original approval. If another change touched the same files, review the affected prerequisite before continuing. Selecting a project version manually interrupts this chain, even if the commit matches.
-- Each device chooses its own separate copy. Open **Team** to check the selected version. Wait for active runs and terminals to finish before changing the folder. The previous folder keeps its staged, unstaged and untracked files. A normal background fetch never switches to a correction.
-- On the owner's device, open **Team → Mitglieder → Gemeinsamer Projektstand** to restore a missing copy. If your folder is already on the previous version, choose **Korrektur prüfen**. Otherwise **Bisherige Kopie wählen** asks for the exact version shown under **Quelle**. Match the version number and the first 12 characters of the commit. For example, restoring version 4 requires a folder on version 3. Versions 1 and 2 cannot supply the missing steps.
-- Check the source, target and file names in the preview. Press **Esc** to cancel, or use **Arbeitskopie verwenden** to switch this device to a separate copy. The source folder stays unchanged.
-- Missing the previous version? Ask a teammate with access for a Git copy containing the approved version (4 in this example). **Ordner wählen** selects that folder directly on this device after verification. This also works for a member on a new device. It does not publish a team version or download earlier corrections.
-- Publishing the version and completing the card are separate actions. To change a published result, review a follow-up correction on the current version. Returning to an old local folder does not revert the team's decision.
+Start with the result you want to review.
 
-A correction carries the changes for a single ordinary member run. A custom base branch, a repository-specific task or work done under a joint agreement still follows its own review path. The sender and owner must retain the required team permissions. The transfer does not grant other members access to the package.
+- For a member's submission, open **Entscheidungen** and select that result. On the card, open **Änderungen**. Check the author, files and comparison. **Nach dem Agentenlauf geändert** means the submitted file list differs from the original run report.
+- For your own submission as owner, choose **Eigene Änderungen für das Team prüfen** on the card. Check the files. Choose **Sichern und zur Prüfung übertragen** if you have uncommitted changes, or **Zur Prüfung übertragen** otherwise. After the transfer, open that result under **Entscheidungen** or return to **Änderungen** on the card. Approval is a separate step.
+
+If the project has a test, **Diese Korrektur testen** runs project code on the owner's device. A failed test blocks approval. Without a test, choose **Korrektur prüfen** or, for your own result, **Änderungen prüfen und freigeben**. Read the warning before confirming. Required reviews and workflow confirmations still apply.
+
+Check the proposed version and any affected cards, then choose **Für das Team übernehmen**. This publishes that exact correction. If the reply is lost, check the decision on the same transfer. A changed result or team version requires another review.
+
+Publishing a version and completing a card are separate actions. To change a published result, review a follow-up correction on the current version. Returning to an old local folder does not revert the team's decision.
+
+### Other results and changes to the same file
+
+Before you approve a correction, check which other cards it affects.
+
+- **Weitere Ergebnisse auf diesem Stand** counts other work based on the same starting version and names up to five cards. Work already in progress stays on that original version when you approve a correction. Branchloom keeps their files separate. Agree in the card chat who will bring an older result up to date. If needed, open the new team version under **Team → Mitglieder** and start a fresh run. The old run's folder stays intact.
+- **Frühere Beiträge in denselben Dateien** shows the affected earlier approvals and the shared file paths. Expand **Weitere Dateien** if necessary. A file can keep its name and still lose behavior that another card needs.
+
+For an overlap, choose one of the following before approval. One choice covers all affected contributions, even when only the first five titles are shown. Neither option is selected in advance.
+
+- Choose **Diese Fassung gilt auch für Folgekarten …** only if the new version preserves the earlier work. For example, changing a button's color can preserve the action that a later card depends on. Branchloom can then count that earlier contribution towards the prerequisite.
+- Choose **Frühere Fassung ersetzen** if the new version replaces the earlier work, even if the file name is unchanged. This is the only choice if a required file was removed, renamed or could not be verified at its old path. Branchloom leaves existing links in place.
+
+If you are unsure, cancel the confirmation and inspect the files again.
+
+To update a prerequisite, someone with planning approval rights opens **… → Wartet auf …** on the dependent card. If the replacement now supplies what the card needs, use **Karte hinzufügen** to add it first where possible. Check the new link, then use **Nicht mehr auf „…“ warten** on the old manual link. Each change saves immediately. The picker allows up to eight prerequisites. A link without the remove button cannot be changed here.
+
+Branchloom follows the approvals back to the original contribution. Manually setting a new project version breaks that connection, even if the commit matches.
+
+### Share an approved copy with a teammate
+
+Where the service supports sharing by name, the owner can offer their own approved package or one the sender explicitly allowed them to share. Approving the correction alone does not give anyone else a copy.
+
+1. Open **Team → Mitglieder → Gemeinsamer Projektstand** on the approved version. Choose **Kopie teilen …**. Only eligible teammates who can read code and start agents are listed. The list excludes you and the original sender.
+2. Choose **Freigeben …** next to one name. If two people have the same name, check the identifier beside it. Check the version and recipient again, then choose **Diese Fassung freigeben**. The recipient can now review this one package. Later versions need a new grant.
+3. To stop further pickup, choose **Widerrufen …** beside the name, then **Zugriff widerrufen**. If you opened a different folder or the approved copy is missing, **Freigaben prüfen …** still allows revocation. Open the approved copy before granting new access. If the reply is lost, **Erneut prüfen** reloads the list without repeating the change.
+
+Losing permission to start agents or read code ends the grant. Copies already downloaded remain on the device. If a grant is withdrawn and later renewed, review the files again before switching.
+
+### Use the approved version on this device
+
+Open **Team → Mitglieder → Gemeinsamer Projektstand**. A named recipient can also follow **Team öffnen** from the card. Wait for active runs and terminals to finish before changing folders.
+
+- If this device already has the approved commit or a prepared copy, choose **Getrennte Kopie wählen …** where offered. Check the version and confirm with **Arbeitskopie verwenden**.
+- To restore your copy as owner or review a package shared with you by name, choose **Korrektur prüfen** when the current folder is on the exact previous version. Otherwise choose **Bisherige Kopie wählen** and match **Quelle** against the version number and the first 12 characters of the commit. Restoring version 4 requires a folder on version 3. Versions 1 and 2 cannot supply the missing steps.
+- Check the source, target and file names in the preview. Press **Esc** to cancel, or choose **Arbeitskopie verwenden** to switch this device to a separate copy. The previous folder keeps its staged, unstaged and untracked files. This starts no agent.
+- If the grant disappears, ask the owner to check your access to this version.
+- If you have access but lack the previous version, ask an authorized teammate for a Git copy of the approved version itself. Use **Ordner wählen** to select that folder after verification. This also works on a new device. It does not publish a version or download earlier corrections.
+
+A normal background fetch never switches to a correction. For a run tied to an earlier folder, use **Ordner dieses Laufs öffnen** to inspect its files. Start any follow-up from the current team version.
 
 ### Adopt into the owner's Git folder
 
@@ -62,7 +106,7 @@ The steps below apply to the original result pickup flow. A hosted coordinator t
 6. **Nicht übernehmen** only records the decision. The result stays available and can still be adopted later.
 7. **Zurücknehmen** next to an adopted result shows what would go away and takes it out of the project folder with a new commit. History is never rewritten, so this also works after the state was uploaded or shared. The member then reads at the card that it was not adopted, the card goes back to where it came from, and **Für alle freigeben** gives the new state to everybody. Until then new runs still start from the state with the result, and joining them does not bring it back. The same result can be adopted again later. The rules are those of [an own card](INTEGRATION_QUEUE.md#zurücknehmen).
 
-The owner's own runs take the same way without a package, also when the agent left files without a commit. Branchloom then writes the commit on the run branch at the adoption, with the title of the card. More than 500 new files, another repository inside the folder and an unfinished Git operation stop that with a reason.
+In this original flow the owner adopts their own work locally, without a package. If files still need a commit, Branchloom creates it on the run branch at adoption with the title of the card. More than 500 new files, another repository inside the folder and an unfinished Git operation stop that with a reason.
 
 If the server does not hear about a decision, the app reports it the next time the result is opened. Packages count towards the limit of the server of 256 MiB. Every cloud team has its own limit, shared by all its projects. Once it is reached, the member reads that there is no room left, and the result stays on their device.
 
@@ -114,6 +158,6 @@ Each package is limited to 32 MiB. Quarantine has a 256 MiB aggregate limit, inc
 
 ## Verified and still open
 
-Automated tests cover two independent Git checkouts, an actual HTTP coordinator and client, a real committed Git bundle, exact receipt replay, a denied viewer fetch, host receipt discovery and an unchanged host project until the adoption. Separate tests cover revoked sharing during upload, altered identities, dirty worktrees, known sensitive content, invalid refs and bundles, quota enforcement and host divergence. These are synthetic local tests, not a signed-in CLI test across two physical devices. The current full suite and Windows CI still need to verify the integrated source change.
+Automated tests cover two independent Git checkouts, an actual HTTP coordinator and client, a real committed Git bundle, exact receipt replay, a denied viewer fetch, host receipt discovery and an unchanged host project until the adoption. Separate tests cover revoked sharing during upload, altered identities, dirty worktrees, known sensitive content, invalid refs and bundles, quota enforcement and host divergence. These checks use synthetic local projects.
 
-The integration queue now distinguishes host-local sessions from imported member transfers. The path for members is manual and bound to the exact receipt. The comparison is not a substitute for the owner's judgment. Physical two-device and disconnect tests and a packaged release remain open. [Team synchronization](TEAM_SYNC.md) describes the broader team plan.
+The integration queue distinguishes host-local sessions from imported member transfers. A member submission requires manual review of the exact receipt. The owner checks whether the work still makes sense for the project. Local checks alone do not establish behavior on two physical devices, after a network interruption or in a packaged release. See [Team synchronization](TEAM_SYNC.md) for the broader plan.

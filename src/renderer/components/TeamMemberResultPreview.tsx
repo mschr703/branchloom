@@ -66,6 +66,11 @@ export interface HandoverRights {
   noPickup: boolean;
   /** A supported cloud project can receive a separate correction from a team member. */
   memberCorrections?: boolean;
+  /** A server-supported owner correction uses the same package and receipt as a member transfer. */
+  ownerCorrection?: Preview['ownerCorrection'];
+  earlierCorrection?: boolean;
+  ownerCorrectionPickup?: boolean;
+  ownerId?: string;
   /** The timestamp of an earlier receipt absent from a newer, authorized board. */
   missingReceipt?: string;
   /** The shared working copy is available under Members only with local start access. */
@@ -92,9 +97,15 @@ function confirms(receipt: MemberTransferReceipt, saved: MemberTransferManifest)
 }
 
 function missingReceipt(rights: HandoverRights, sentAt?: string) {
-  return rights.owner !== null && rights.memberCorrections && !rights.noPickup && !rights.correctionBlocker &&
+  return (rights.owner !== null || rights.ownerCorrection === 'ready') && rights.memberCorrections && !rights.noPickup && !rights.correctionBlocker &&
     rights.missingReceipt === sentAt ? sentAt : undefined;
 }
+
+function earlierMemberRun(rights: HandoverRights, preview?: Read | null) {
+  return rights.owner !== null && rights.memberCorrections && !rights.noPickup && !rights.correctionBlocker &&
+    (rights.earlierCorrection === true || preview?.earlierCorrection === true);
+}
+
 /** Where a sent result is now. */
 function SentLine({ owner, received }: { owner: string | null; received?: Received }) {
   const t = useOwnResultText(), r = useTeamResultText(), decision = received?.decision;
@@ -107,19 +118,24 @@ function SentLine({ owner, received }: { owner: string | null; received?: Receiv
 export function OwnResultNotice({ runId, rights, received, open, onOpen }: { runId: string; rights: HandoverRights; received?: Received; open: boolean; onOpen: () => void }) {
   const t = useOwnResultText(), label = useTeamResultText(), { owner } = rights;
   const at = sentResult(runId), missing = !received && missingReceipt(rights, at);
-  const sent = received || (!missing && at), sendable = owner !== null && rights.mayShare && !rights.noPickup && !rights.correctionBlocker && !rights.offline &&
+  const ownCorrection = owner === null && rights.memberCorrections && rights.ownerCorrection;
+  const sent = received || (!missing && at), sendable = (owner !== null || ownCorrection === 'ready') && rights.mayShare && !rights.noPickup && !rights.correctionBlocker && !rights.offline &&
     (!rights.memberCorrections || rights.canUseCopy !== false);
   // The bar of the open result says the rest.
   if (open) return <div className="own-result-notice" role="status"><p>{deferred(received) ? label('Abgleich nötig') : t('Dein Agent ist fertig.')}</p></div>;
   return <div className="own-result-notice" role="status">
-    <p>{sent ? <SentLine owner={owner} received={received} /> : missing ? t('Die frühere Sendung ist nicht mehr verfügbar.')
-      : sendable ? t('Dein Agent ist fertig. Sieh dir das Ergebnis an und schick es an {0}.', owner) : t('Dein Agent ist fertig. Sieh dir an, was er geändert hat.')}</p>
-    <button type="button" className={sent ? 'text-button' : 'primary-button'} onClick={onOpen}>{t('Ergebnis ansehen')}</button>
+    <p>{ownCorrection === 'stale' || (!sent && earlierMemberRun(rights)) ? label('Dein Ergebnis basiert auf einem älteren Teamstand.')
+      : sent ? <SentLine owner={owner} received={received} /> : missing ? t('Die frühere Sendung ist nicht mehr verfügbar.')
+      : sendable && owner !== null ? t('Dein Agent ist fertig. Sieh dir das Ergebnis an und schick es an {0}.', owner) : t('Dein Agent ist fertig. Sieh dir an, was er geändert hat.')}</p>
+    <button type="button" className={sent ? 'text-button' : 'primary-button'} onClick={onOpen}>
+      {ownCorrection && sendable && !sent && !missing ? t('Eigene Änderungen für das Team prüfen') : t('Ergebnis ansehen')}</button>
   </div>;
 }
 
 interface Props extends Target {
   rights: HandoverRights; received?: CardResult;
+  /** The owner's separate approval can use the exact receipt even after the working copy changed. */
+  ownerReview?: ReactNode;
   /** Nothing is read before somebody looks. */
   active: boolean; onSent?: () => void; onOpenGroup?: () => void; onOpenMembers?: () => void;
   verifyRenewal?: (missingAt: string) => Promise<boolean>;
@@ -130,7 +146,7 @@ export function TeamMemberResultPreview(props: Props) {
   return <OwnRun key={`${props.workspaceId}:${props.projectId}:${props.cardId}:${props.runId}`} {...props} />;
 }
 
-function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, active, onSent, onOpenGroup, onOpenMembers, verifyRenewal }: Props) {
+function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, ownerReview, active, onSent, onOpenGroup, onOpenMembers, verifyRenewal }: Props) {
   const t = useOwnResultText(), r = useTeamResultText(), { owner } = rights;
   const target = useMemo(() => ({ workspaceId, projectId, cardId, runId }), [workspaceId, projectId, cardId, runId]);
   const [seen, setSeen] = useState(active);
@@ -149,11 +165,16 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, activ
   const [receiptRound, setReceiptRound] = useState(0);
   const [receiptRequest, requestReceipt] = useState<MemberTransferManifest>();
   const working = useRef(false);
-  const correction = owner !== null && rights.memberCorrections && !rights.noPickup;
+  const ownCorrection = owner === null && rights.memberCorrections && !rights.noPickup ? rights.ownerCorrection : undefined;
+  const correction = (owner !== null || !!ownCorrection) && rights.memberCorrections && !rights.noPickup;
+  const reviewing = !!ownerReview && !!received;
+  const earlier = earlierMemberRun(rights, preview);
+  const stale = earlier || (!!ownCorrection && (ownCorrection === 'stale' || preview?.ownerCorrection === 'stale'));
+  const ownerReady = ownCorrection === 'ready' && preview?.ownerCorrection === 'ready';
   const permitted = !rights.offline && !rights.noPickup && rights.mayShare && !rights.correctionBlocker &&
     (!correction || rights.canUseCopy !== false);
   const blocked = [error, previewError].find(issue => issue === 'session' || issue === 'permission');
-  const canSend = step !== 'capacity' && !blocked && !received && permitted && (!sentAt || !!renewing);
+  const canSend = step !== 'capacity' && !earlier && !blocked && !received && (!ownCorrection || ownerReady) && permitted && (!sentAt || !!renewing);
   const review = correction ? preview?.fileReview : undefined;
   const changed = review?.state === 'changed' ? review : undefined;
   const [approved, setApproved] = useState<string>();
@@ -165,7 +186,16 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, activ
     ? JSON.stringify([owner, changed.token, diff.fingerprint, pending?.transferId]) : undefined;
   const accepted = !!reviewKey && approved === reviewKey;
   const confirmation = accepted && changed ? { confirmedFileSet: changed.token } : {};
-  const destination = useMemo(() => ({ owner, correction, canSend, active }), [owner, correction, canSend, active]);
+  // This consent belongs only to a new transfer of the files shown here. A saved package cannot acquire it.
+  const offerSharing = owner !== null && correction && !rights.ownerCorrection && rights.ownerCorrectionPickup === true;
+  const [shareConsent, setShareConsent] = useState<string>();
+  const shareKey = offerSharing && active && canSend && !pending && step === 'ready' && matches && diff &&
+    diff.files.length > 0 && preview?.eligibleForContentReview && (!review || changed)
+    ? JSON.stringify([rights.ownerId, owner, preview.baseCommit, preview.headCommit, diff.fingerprint, diff.open, changed?.token]) : undefined;
+  const allowOwnerShare = !!shareKey && shareConsent === shareKey;
+  useLayoutEffect(() => { setShareConsent(undefined); }, [shareKey]);
+  const destination = useMemo(() => ({ owner, ownerId: rights.ownerId, correction, offerSharing, canSend, active }),
+    [owner, rights.ownerId, correction, offerSharing, canSend, active]);
   const mayDeliver = useRef<typeof destination | null>(null);
   const notifySent = useRef(onSent);
   useLayoutEffect(() => { notifySent.current = onSent; }, [onSent]);
@@ -186,13 +216,14 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, activ
       setPending(saved);
       setStep(saved ? 'interrupted' : sentResult(runId) && !reviewAgain ? 'sent' : 'ready');
     }).catch((reason: unknown) => { if (current) setError(problem(reason, 'read')); });
-    void window.studio.previewTeamMemberResult(target).then(read => {
+    // A server receipt is sufficient to open the review. An old local folder must not pre-empt it.
+    if (!reviewing) void window.studio.previewTeamMemberResult(target).then(read => {
       if (!current) return;
       if (read.runId !== runId || read.cardId !== cardId) throw new Error('This member result is unavailable on this device.');
       setPreview(read);
     }).catch((reason: unknown) => { if (current) setPreviewError(problem(reason, 'read')); });
     return () => { current = false; };
-  }, [seen, target, runId, cardId, round, reviewAgain]);
+  }, [seen, target, runId, cardId, round, reviewAgain, reviewing]);
 
   // A board update can arrive even if the upload response was lost. Only reconcile
   // that exact transfer. Neither the saved package nor a new one is sent here.
@@ -201,7 +232,7 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, activ
     pending.transferId === received.transferId && pending.runId === received.runId && pending.memberId === received.memberId
     ? received.receivedAt : undefined;
   // A missing working copy still permits a deliberate receipt lookup for this exact outbox entry.
-  const canCheckOnly = !!pending && active && permitted && !blocked && correction && !preview && !!previewError &&
+  const canCheckOnly = !!pending && active && permitted && !blocked && correction && (stale || (!preview && !!previewError)) &&
     !received && !sentAt && step === 'interrupted';
   const checkOnly = canCheckOnly && pending === receiptRequest;
   useEffect(() => {
@@ -235,14 +266,15 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, activ
       else { setStep(otherwise); setError(problem(reason, otherwise === 'ready' ? 'save' : 'cancel')); }
     } finally { working.current = false; }
   }
-  async function deliver(manifest: MemberTransferManifest) {
+  async function deliver(manifest: MemberTransferManifest, allowSharing = false) {
     // Saving takes time. A change to the card or its permissions can arrive in between.
     if (mayDeliver.current !== destination || !forRun(manifest, target)) { setStep('interrupted'); return; }
     setStep('sending');
     // Asks for a receipt first, so a package that already arrived is not sent again.
     let receipt: MemberTransferReceipt;
     try {
-      receipt = await window.studio.sendTeamMemberResultShare({ ...target, transferId: manifest.transferId, ...confirmation });
+      receipt = await window.studio.sendTeamMemberResultShare({ ...target, transferId: manifest.transferId, ...confirmation,
+        ...(allowSharing && { allowOwnerShare: true as const }) });
     } catch (reason) {
       const reasonText = failureText(reason);
       if (reasonText === runCapacity) setStep('capacity');
@@ -258,6 +290,7 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, activ
   const send = (shown: OwnResultDiff) => void act(async () => {
     if (mayDeliver.current !== destination || (review && !accepted)) return;
     setApproved(undefined);
+    setShareConsent(undefined);
     setStep('saving');
     if (renewing) {
       // Never reuse a pending package for a new handover. The owner may also have
@@ -274,7 +307,7 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, activ
     if (!forRun(manifest, target)) throw Error();
     setPending(manifest);
     // From here on there is a package, so another try has to send this one.
-    await deliver(manifest);
+    await deliver(manifest, allowOwnerShare);
   }, 'ready');
   const retry = (manifest: MemberTransferManifest) => void act(() => {
     setApproved(undefined);
@@ -289,6 +322,7 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, activ
   }, step);
 
   if (!seen) return null;
+  if (reviewing && (step !== 'loading' || error) && !checkAt) return ownerReview;
   const message = error ?? previewError;
   const explain = (reason: unknown) => {
     const detail = failureText(reason);
@@ -309,7 +343,8 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, activ
     showReview = true;
     return primary(label, accepted ? press : undefined);
   };
-  const sendLabel = owner === null ? t('Zum Übernehmen bereitlegen')
+  const sendLabel = ownCorrection ? diff?.open ? t('Sichern und zur Prüfung übertragen') : t('Zur Prüfung übertragen')
+    : owner === null ? t('Zum Übernehmen bereitlegen')
     : renewing ? diff?.open ? t('Sichern und erneut an {0} senden', owner) : t('Erneut an {0} senden', owner)
     : correction && diff?.open ? t('Sichern und an {0} senden', owner) : t('An {0} senden', owner);
   if (blocked) {
@@ -332,7 +367,7 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, activ
       onClick={() => discard(pending)}>{t('Versand lokal verwerfen')}</button>;
   } else if (deferred(received)) {
     text = r('Dein Ergebnis basiert auf einem älteren Teamstand.');
-    note = r('Das Ergebnis bleibt erhalten. Vor der Übernahme ist ein Abgleich mit dem aktuellen Teamstand nötig.');
+    note = r('Du kannst dieses Paket nicht erneut senden. Klärt im Kartengespräch, ob ein neuer Lauf nötig ist. Mit Startfreigabe siehst du den aktuellen Stand unter „Team → Mitglieder“.');
     // A matching receipt may still need local reconciliation. It is never a reason to resend the old work.
     buttons = <>{!checking && checkAt && <button type="button" className="text-button"
       onClick={() => setReceiptRound(value => value + 1)}>{t('Erneut prüfen')}</button>}{permitted && cancel}</>;
@@ -361,11 +396,20 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, activ
     buttons = primary(sendLabel);
   } else if (step === 'sending') {
     text = t('Ergebnis wird gesendet …'); buttons = primary(sendLabel);
-  } else if (rights.offline) {
+  } else if (rights.offline && !earlier) {
     text = t('Senden geht wieder, sobald der Teamserver erreichbar ist.');
-  } else if (!rights.mayShare) {
+  } else if (!rights.mayShare && !earlier) {
     text = t('Du darfst hier noch keine Ergebnisse senden.');
     if (owner !== null) note = t('{0} kann es dir unter „Team → Mitglieder“ erlauben.', owner);
+  } else if (stale) {
+    text = r('Dein Ergebnis basiert auf einem älteren Teamstand.');
+    note = earlier ? t('Sichere deine Änderungen aus dem Ordner dieses Laufs. Branchloom überträgt sie nicht automatisch. Mit Startfreigabe findest du den aktuellen Stand zum Abgleichen unter „Team → Mitglieder“.')
+      : t('Öffne unter „Team → Mitglieder“ den aktuellen Projektstand. Starte die Karte dann erneut. Die bisherigen Dateien bleiben im Ordner dieses Laufs.');
+    buttons = <>
+      {onOpenMembers && (!earlier || (!rights.offline && rights.canUseCopy !== false)) && <button type="button" className="secondary-button" onClick={onOpenMembers}>{r('Team öffnen')}</button>}
+      {canCheckOnly && !checking && <button type="button" className="text-button" onClick={() => requestReceipt(pending)}>{t('Eingang prüfen')}</button>}
+      {permitted && cancel}
+    </>;
   } else if (rights.correctionBlocker === 'group') {
     text = t('Prüft diese Änderung zusammen mit den anderen Karten der Gruppe.');
     if (onOpenGroup) buttons = <button type="button" className="secondary-button" onClick={onOpenGroup}>{t('Zur gemeinsamen Prüfung')}</button>;
@@ -377,9 +421,15 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, activ
     text = t('Dieser Lauf durfte nur lesen. Teile seine Hinweise im Kartengespräch.');
   } else if (correction && rights.canUseCopy === false) {
     text = t('Du darfst hier noch keine Ergebnisse senden.');
-    note = t('Bitte {0} um die Startfreigabe für eine eigene Arbeitskopie.', owner);
+    note = owner === null ? t(problems.permission) : t('Bitte {0} um die Startfreigabe für eine eigene Arbeitskopie.', owner);
   } else if (step === 'loading') {
     text = message ? null : t('Das Ergebnis wird gelesen …');
+  } else if (ownCorrection && (ownCorrection !== 'ready' || (preview && !ownerReady))) {
+    text = t('Prüfe unter „Team → Mitglieder“, ob der aktuelle Projektstand auf diesem Gerät bereit ist.');
+    buttons = <>
+      {onOpenMembers && <button type="button" className="secondary-button" onClick={onOpenMembers}>{r('Team öffnen')}</button>}
+      <button type="button" className="text-button" onClick={again}>{t('Neu laden')}</button>{cancel}
+    </>;
   } else if (missing && (!renewing || (step === 'interrupted' && pending))) {
     text = t('Die frühere Sendung ist nicht mehr verfügbar.');
     if (pending) {
@@ -410,25 +460,32 @@ function OwnRun({ workspaceId, projectId, cardId, runId, rights, received, activ
   } else if (step === 'interrupted' && pending) {
     text = t('Das Senden wurde unterbrochen.');
     note = changed && !reviewKey ? t('Lade den Stand neu und prüfe die Dateiliste vor dem Senden.')
+      : offerSharing ? t('Ein neuer Versuch prüft den Eingang und sendet bei Bedarf ohne Erlaubnis zur Weitergabe. Willst du sie erteilen? Brich nur ab und sende neu, wenn das Paket sicher nicht angekommen ist.')
       : t('Ein neuer Versuch sendet genau dieses Ergebnis, auch wenn es schon angekommen ist, nur einmal.');
     buttons = <>{review && review.state !== 'changed'
       ? <button type="button" className="secondary-button" onClick={again}>{t('Neu laden')}</button>
       : reviewedButton(t('Nochmal versuchen'), () => retry(pending))}{cancel}</>;
-  } else if (step === 'moved' || (changed && preview && diff && !matches)) {
+  } else if (step === 'moved' || ((changed || ownCorrection) && preview && diff && !matches)) {
     text = t('Seit du das Ergebnis geöffnet hast, hat sich etwas geändert. Sieh es dir noch einmal an.');
     buttons = <button type="button" className="primary-button" onClick={again}>{t('Neu laden')}</button>;
   } else if (nothing) text = t('Dein Agent hat nichts geändert.');
   else if (preview && !preview.eligibleForContentReview) text = t('So lässt sich das Ergebnis noch nicht senden.');
   else if (step === 'ready' && preview && diff) {
-    text = owner === null ? t('Passt alles? Dann leg es zum Übernehmen bereit.')
+    text = ownCorrection ? t('Prüfe die Dateien für dein Team. Nach der Übertragung gibst du die Fassung separat frei.')
+      : owner === null ? t('Passt alles? Dann leg es zum Übernehmen bereit.')
       : correction ? t('Prüfe, welche Dateien du an {0} sendest.', owner) : t('Passt alles? Dann geht das Ergebnis jetzt an {0}.', owner);
     if (preview.open) note = preview.open.more ? t('Mehr als {0} Dateien sind noch nicht in Git gesichert. Das macht Branchloom vor dem Senden.', preview.open.paths.length) : t('{0} {0|Datei ist|Dateien sind} noch nicht in Git gesichert. Das macht Branchloom vor dem Senden.', preview.open.paths.length);
     buttons = reviewedButton(sendLabel, () => send(diff));
   } else text = message || diff === null ? null : t('Das Ergebnis wird gelesen …');
 
-  const folder = !blocked && (step === 'capacity' || (step !== 'interrupted' && preview)) && <button type="button" className="text-button" onClick={() => void window.studio.openTeamMemberWorktree(target)
+  const folder = !blocked && (step === 'capacity' || stale || (step !== 'interrupted' && preview)) && <button type="button" className="text-button" onClick={() => void window.studio.openTeamMemberWorktree(target)
     .then(path => { if (!path) setError('folder'); }).catch((reason: unknown) => setError(problem(reason, 'folder')))}>{t('Ordner dieses Laufs öffnen')}</button>;
   return <section className="card-changes own-result" aria-label={t('Dein Ergebnis')}>
+    {shareKey && owner !== null && <div className="adoption-more">
+      <label><input type="checkbox" checked={allowOwnerShare} onChange={event => setShareConsent(event.currentTarget.checked ? shareKey : undefined)} />{' '}
+        {t('Nach der Freigabe darf {0} dieses Paket einzeln mit Teammitgliedern mit Startrecht teilen.', owner)}</label>
+      <p>{t('Enthalten sind die Änderungen seit dem letzten Teamstand und die Commit-Daten, etwa Name, E-Mail und Nachricht.')}</p>
+    </div>}
     <div className="adoption-bar" data-step={deferred(received) ? 'deferred' : !blocked && received && !pending && step !== 'loading' ? 'sent' : step}>
       <p role={blocked || (step === 'capacity' && pending && !message) ? 'alert' : 'status'}>{text}{note && <small>{note}</small>}</p>
       <span className="adoption-buttons"

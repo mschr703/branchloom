@@ -742,7 +742,10 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
       {inside ? !spokenFor && <h2>{t.approvals}</h2> : <div className="view-header"><h2>{decisionCopy[language].decisions}</h2></div>}
       {(error || workspace) && status}
     </>}>{selectedProject && <>
-      {owner && <TeamWaitingResults board={board} members={members} memberId={memberId} onOpen={(cardId, transferId) => onOpenCard?.(cardId, transferId)} />}
+      {owner && <TeamWaitingResults board={board} members={members} memberId={memberId}
+        includeOwn={!!workspace?.memberCorrections && !!workspace.resultPickup && !workspace.noResultPickup && !localOwner &&
+          !board?.repositoryBases && !archived && !codeLimit && !error}
+        onOpen={(cardId, transferId) => onOpenCard?.(cardId, transferId)} />}
       {owner && <TeamAgentRequests {...scoped} members={members} onChanged={refreshMembers} />}
       {admin && selectedProject.canAcceptPlan && <TeamManagerDecisionOverview {...scoped} memberId={memberId} onOpenNode={openNode}
         onOpenCard={(id, request) => {

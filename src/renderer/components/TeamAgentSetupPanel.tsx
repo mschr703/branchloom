@@ -14,7 +14,9 @@ import type { ReviewBaseLocal } from '../../shared/team-review-base';
 import { phraseBook, shownFailure } from '../phrase-book';
 import { jointMessages } from './joint-message-language';
 import { ChangelogRevision } from './ChangelogInspector';
-import { recoveryTarget, TeamCorrectionRecovery } from './TeamCorrectionRecovery';
+import { copyOffer, recoveryTarget, TeamCorrectionRecovery } from './TeamCorrectionRecovery';
+import { TeamCopyRecipients } from './TeamCopyRecipients';
+import { useTeamCopyText } from './team-copy-language';
 import { GitUploadSwitch, TeamStateSwitch } from './GitUpload';
 import './team-agent-setup.css';
 
@@ -31,13 +33,15 @@ type Checkout = TeamAgentSetup | { kind: 'legacy'; checkoutPath: string | null }
 type Step = 'overview' | 'change' | 'empty' | 'commit' | 'local';
 
 function sameCorrectionChoice(before: TeamAgentSetup, after: Checkout) {
-  const source = before.correctionSource;
-  return after.kind === 'commit' && after.corrected && !after.repositoryName && !after.repositoryRequired &&
-    after.commit === before.commit && after.revision === before.revision && after.canManage === before.canManage &&
+  if (after.kind !== 'commit' || !after.corrected || after.repositoryName || after.repositoryRequired) return false;
+  const source = before.incomingCorrection ?? before.correctionSource;
+  const next = after.incomingCorrection ?? after.correctionSource;
+  return after.commit === before.commit && after.revision === before.revision && after.canManage === before.canManage &&
     after.checkoutPath === before.checkoutPath && after.localCommit === before.localCommit &&
     after.ready === before.ready && after.correctionReady === before.correctionReady &&
-    source?.transferId === after.correctionSource?.transferId && source?.baseCommit === after.correctionSource?.baseCommit &&
-    source?.cardId === after.correctionSource?.cardId && source?.runId === after.correctionSource?.runId;
+    before.incomingCorrection?.grantId === after.incomingCorrection?.grantId &&
+    source?.transferId === next?.transferId && source?.baseCommit === next?.baseCommit &&
+    source?.cardId === next?.cardId && source?.runId === next?.runId;
 }
 interface Props extends TeamAgentScope {
   memberId?: string;
@@ -114,6 +118,7 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
   const language = useUiLanguage();
   const t = teamPeopleText[language];
   const repository = repositoryText(language);
+  const copy = useTeamCopyText();
   const [setup, setSetup] = useState<Checkout | null>(null);
   const [step, setStep] = useState<Step>('overview');
   const [canSwitch, setCanSwitch] = useState(false);
@@ -279,7 +284,22 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
   // Whoever sets the version has nothing to get, except on a second device. On a card it only matters while the version is missing.
   const follow = step === 'overview' && !error && setup && setup.kind !== 'legacy' && !setup.corrected && setup.follow && (setup.canFetch || !compact && (setup.follow.on || !setup.canManage)) && setup.follow;
   const confirming = manage && (step === 'empty' || step === 'commit');
+  const current = step === 'overview' && !locked && !error && setup?.kind === 'commit' ? setup : null;
+  const recovery = current && (manage || (!owner && current.canManage === false)) ? recoveryTarget(current) : undefined;
+  const openIncoming = compact && memberId && recovery?.grantId && onOpenTeam;
+  const offer = manage && current ? copyOffer(current) : undefined;
+  const canShare = !!(current?.ready && current.checkoutPath && current.localCommit === current.commit);
+  const [namedRevision, rememberNamedRevision] = useState<number>();
+  useEffect(() => {
+    if (recovery?.grantId) rememberNamedRevision(recovery.revision);
+    else if (current?.ready) rememberNamedRevision(undefined);
+  }, [recovery?.grantId, recovery?.revision, current?.ready]);
+  // Losing an open grant should not leave instructions to obtain the files elsewhere.
+  const grantMissing = !owner && current?.corrected && !current.ready && !current.incomingCorrection &&
+    !current.canManage && !required && !connected && namedRevision === current.revision;
+
   function actions() {
+    if (openIncoming) return <button type="button" className="secondary-button" onClick={openIncoming}>{t.openTeam}</button>;
     if (connected) return onOpenTeam
       ? <button type="button" className="text-button" disabled={locked} onClick={onOpenTeam}>{t.openTeam}</button> : null;
     if (setup?.kind === 'unset' && !manage && onOpenTeam)
@@ -356,8 +376,12 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
     </>;
   }
 
-  const upload = manage && step === 'overview' && memberId && setup?.kind === 'commit' && setup.checkoutPath &&
-    <GitUploadSwitch scope={{ ...scope, memberId }} />;
+  const ownerControls = <>
+    {offer && memberId && <TeamCopyRecipients key={JSON.stringify([offer, current?.checkoutPath, canShare])}
+      canShare={canShare} scope={{ ...scope, expectedMemberId: memberId, ...offer }} />}
+    {manage && step === 'overview' && memberId && setup?.kind === 'commit' && setup.checkoutPath &&
+      <GitUploadSwitch scope={{ ...scope, memberId }} />}
+  </>;
   const panel = <section className="team-agent-setup" data-compact={compact}
     aria-label={compact ? t.localCopy : t.sharedVersion}>
     <div className="team-agent-summary">
@@ -365,6 +389,8 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
       {staleChoice && !error && step === 'overview' && <p role="status">{resultText('Deine Auswahl gilt nicht mehr. Prüfe den aktuellen Stand vor dem Wechsel.')}</p>}
       {error ? <p className="inline-error" role="alert">{issue?.team ? resultText(issue.text) : setupMessages.message(language, error)}</p> :
         <p role="status">{busy || (required ? repository('chooseSource')
+          : openIncoming ? copy('Prüfe die freigegebene Kopie unter „Team → Mitglieder“.')
+          : grantMissing ? copy('Diese Kopie ist gerade nicht verfügbar. Bitte den Owner, deine Rechte und die Freigabe dieser Fassung zu prüfen. Bereits heruntergeladene Kopien bleiben erhalten.')
           : setup ? checkoutStatus(setup, manage, step, compact, t, alternate) : t.checkingBase)}</p>}
       {!compact && !busy && step === 'overview' && (setup?.kind === 'commit' || setup?.kind === 'host') && setup.commit && <>
         <div className="team-agent-commit">
@@ -379,15 +405,14 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
       if (event.repeat && event.key === 'Enter') event.preventDefault();
     }}>{actions()}</div>
     {follow && <TeamStateSwitch follow={follow} disabled={locked} onChange={on => void run(on ? t.fetchingState : t.checkingFolder, () => window.studio.setTeamStateFollow({ ...localScope, on }))} />}
-    {upload}
+    {ownerControls}
   </section>;
 
-  const recovery = !locked && manage && step === 'overview' && setup?.kind === 'commit' && recoveryTarget(setup);
-  // A different member, project, source or shared version discards both the dialog and its local choice.
-  if (!memberId || !recovery) return panel;
+  // A different member, project, source, grant or shared version discards both the dialog and its local choice.
+  if (!memberId || compact || !recovery) return panel;
   return <TeamCorrectionRecovery key={JSON.stringify([refresh, recovery])}
-    preparedPanel={setup?.kind === 'commit' && setup.correctionReady && panel}
-    target={recovery} scope={{ ...scope, expectedMemberId: memberId }} upload={upload} onReload={() => setRefresh(value => value + 1)}
+    preparedPanel={!recovery.grantId && current?.correctionReady && panel}
+    target={recovery} scope={{ ...scope, expectedMemberId: memberId }} ownerControls={ownerControls} onReload={() => setRefresh(value => value + 1)}
     onChooseFolder={chooseLocal}
     onSelected={next => {
       // A read of the previous folder may settle before the old effect cleans up.

@@ -10,21 +10,38 @@ import { useUiLanguage } from '../ui-language';
 import { ChangelogRevision } from './ChangelogInspector';
 import { jointMessages } from './joint-message-language';
 import { teamPeopleText } from './team-people-language';
+import { useTeamCopyText } from './team-copy-language';
 import { correctionObstacle, useTeamResultText } from './team-result-language';
 import { useResultFocus } from './TeamCorrectionCheckout';
 
 const messages = phraseBook({}, jointMessages);
 type Preview = Extract<CorrectionRecovery, { step: 'review' }>;
 
-export function recoveryTarget(setup: TeamAgentSetup) {
-  const { correctionSource: source, commit, revision } = setup;
-  if (typeof window.studio.recoverTeamCorrection !== 'function' || setup.kind !== 'commit' || !setup.corrected ||
-      !setup.canManage || setup.repositoryRequired || setup.repositoryName || setup.ready !== false ||
+function correctedVersion(setup: TeamAgentSetup) {
+  const { commit, revision, incomingCorrection: incoming } = setup;
+  // A grant belongs to a named member. Never substitute an owner receipt for a missing grant.
+  if (setup.canManage && incoming) return;
+  if (!setup.canManage && (setup.correctionSource ||
+      typeof incoming?.grantId !== 'string' || !incoming.grantId.trim())) return;
+  const source = setup.canManage ? setup.correctionSource : incoming;
+  if (setup.kind !== 'commit' || !setup.corrected || setup.repositoryRequired || setup.repositoryName ||
       !source?.cardId || !source.runId || !source.transferId || !Number.isSafeInteger(revision) || revision < 1 ||
       !validBaseCommit(commit) || !validBaseCommit(source.baseCommit) || commit === source.baseCommit) return;
   const { cardId, runId, transferId, baseCommit } = source;
-  return { cardId, runId, transferId, baseCommit, commit, revision, previousPath: setup.checkoutPath,
-    previousCommit: setup.localCommit, pickPrevious: !setup.checkoutPath || setup.localCommit !== baseCommit };
+  return { cardId, runId, transferId, baseCommit, commit, revision, grantId: incoming?.grantId };
+}
+
+export function copyOffer(setup: TeamAgentSetup) {
+  if (typeof window.studio.manageOwnerCopy !== 'function' || !setup.canManage || setup.correctionSource?.canOffer !== true) return;
+  const source = correctedVersion(setup);
+  if (source) return { transferId: source.transferId, commit: source.commit, expectedRevision: source.revision };
+}
+
+export function recoveryTarget(setup: TeamAgentSetup) {
+  if (typeof window.studio.recoverTeamCorrection !== 'function' || setup.ready !== false) return;
+  const source = correctedVersion(setup);
+  if (source) return { ...source, previousPath: setup.checkoutPath, previousCommit: setup.localCommit,
+    pickPrevious: !setup.checkoutPath || setup.localCommit !== source.baseCommit };
 }
 
 type Props = {
@@ -34,7 +51,7 @@ type Props = {
   onReload: () => void;
   onChooseFolder: () => void;
   children: ReactNode;
-  upload: ReactNode;
+  ownerControls: ReactNode;
   preparedPanel: ReactNode;
 };
 
@@ -50,10 +67,11 @@ function validPreview(view: Preview, target: Props['target']) {
     && view.files.every(file => typeof file === 'string' && file.split(/[\\/]/u).every(nameOnly));
 }
 
-/** The owner can rebuild a separate local copy from an earlier version. Only a
+/** The owner or a named recipient can rebuild a separate local copy from an earlier version. Only a
  * second click can select it. No path or local choice is sent to the team. */
-export function TeamCorrectionRecovery({ scope, target, onSelected, onReload, onChooseFolder, children, upload, preparedPanel }: Props) {
+export function TeamCorrectionRecovery({ scope, target, onSelected, onReload, onChooseFolder, children, ownerControls, preparedPanel }: Props) {
   const language = useUiLanguage(), t = teamPeopleText[language], resultText = useTeamResultText();
+  const copy = useTeamCopyText();
   const [preview, show] = useState<Preview>();
   const [error, fail] = useState<{ text: string; missingSource: boolean }>();
   const [busy, setBusy] = useState(false);
@@ -79,8 +97,8 @@ export function TeamCorrectionRecovery({ scope, target, onSelected, onReload, on
     if (!mounted.current || pending.current || (preview && !canUse)) return;
     pending.current = true;
     requestFocus(); setBusy(true); setCanUse(false); show(undefined);
-    const { transferId, commit, revision, pickPrevious } = target;
-    const base = { ...scope, transferId, commit, expectedRevision: revision };
+    const { transferId, grantId, commit, revision, pickPrevious } = target;
+    const base = { ...scope, transferId, commit, expectedRevision: revision, ...(grantId && { grantId }) };
     try {
       const result = await window.studio.recoverTeamCorrection(preview
         ? { ...base, action: 'use', choiceId: preview.choiceId, confirmed: true }
@@ -89,12 +107,16 @@ export function TeamCorrectionRecovery({ scope, target, onSelected, onReload, on
       if (preview && result === null) throw Error(reviewBaseMessages.unconfirmed);
       if (!preview && result?.step === 'review' && validPreview(result, target)) return show(result);
       const next = preview && result?.step === 'active' ? result.setup : null;
-      if (next && !next.canManage) throw Error(reviewBaseMessages.denied);
+      if (next && (grantId ? next.canManage !== false || next.correctionSource ||
+          (next.incomingCorrection && next.incomingCorrection.grantId !== grantId)
+        : !next.canManage || next.incomingCorrection)) throw Error(reviewBaseMessages.denied);
+      // A member who has switched may no longer need a download grant in the fresh setup.
+      const source = next?.incomingCorrection ?? next?.correctionSource;
       if (!next || next.kind !== 'commit' || !next.ready || !next.corrected || next.checkoutPath === target.previousPath ||
           next.repositoryRequired || next.repositoryName || !next.checkoutPath || next.revision !== revision ||
-          next.commit !== commit || next.localCommit !== commit || (next.correctionSource && (
-            next.correctionSource.transferId !== transferId || next.correctionSource.baseCommit !== target.baseCommit ||
-            next.correctionSource.runId !== target.runId || next.correctionSource.cardId !== target.cardId)))
+          next.commit !== commit || next.localCommit !== commit || (source && (
+            source.transferId !== transferId || source.baseCommit !== target.baseCommit ||
+            source.runId !== target.runId || source.cardId !== target.cardId)))
         throw Error(reviewBaseMessages.changed);
       onSelected(next);
     } catch (reason) {
@@ -104,7 +126,8 @@ export function TeamCorrectionRecovery({ scope, target, onSelected, onReload, on
       const missingSource = !preview && pickPrevious && !blocked && safe === reviewBaseMessages.missing;
       const message = blocked ? resultText(blocked.text) : text === teamTerminalMessages.active ? t.waitTerminal
         : missingSource ? t.previousUnavailable : safe ? messages.message(language, safe) : t.recoveryFailed;
-      fail({ text: message, missingSource });
+      const denied = grantId && text === reviewBaseMessages.denied;
+      fail({ text: denied ? message + ' ' + copy('Bitte den Owner, die Freigabe zu prüfen. Bereits heruntergeladene Kopien bleiben erhalten.') : message, missingSource });
     } finally {
       pending.current = false;
       if (mounted.current) setBusy(false);
@@ -122,6 +145,7 @@ export function TeamCorrectionRecovery({ scope, target, onSelected, onReload, on
     }}>
     <div className="team-agent-summary">
       <h3>{t.sharedVersion}</h3>
+      {start && target.grantId && <p>{copy('Der Owner hat Teamstand {0} für dich freigegeben. Zur Prüfung lädt Branchloom die Änderungen in eine getrennte Kopie.', target.revision)}</p>}
       {busy ? <p role="status">{t.checkingVersion}</p> : error ? <p className="inline-error" role="alert">{error.text}</p>
         : preview ? <>
           <p role="status"><strong>{t.recoveryVersion} {preview.revision}</strong> · {t.recoverySource} <bdi>{preview.sourceName}</bdi></p>
@@ -132,7 +156,7 @@ export function TeamCorrectionRecovery({ scope, target, onSelected, onReload, on
           </details>
           <p>{t.recoveryHint}</p>
         </> : target.pickPrevious ? <p>{t.previousHint}</p> : <>
-          <p>{t.inspectHint}</p>
+          {!target.grantId && <p>{t.inspectHint}</p>}
           <div className="team-agent-commit">{t.teamCommit}<ChangelogRevision hash={target.commit} /></div>
         </>}
       {target.pickPrevious && (start || error?.missingSource) && <>
@@ -156,6 +180,6 @@ export function TeamCorrectionRecovery({ scope, target, onSelected, onReload, on
           {preview ? <button type="button" className="text-button" onClick={cancel}>{t.cancel}</button> : children}
         </>}
     </div>
-    {start && upload}
+    {start && ownerControls}
   </section>;
 }

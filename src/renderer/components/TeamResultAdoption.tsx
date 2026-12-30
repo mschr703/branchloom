@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, GitMerge } from 'lucide-react';
 import type { CardResult, MemberResult } from '../../main/team-member-results';
 import type { CardDiffView, ExpandCardDiff } from '../../shared/diff-review';
@@ -31,20 +31,24 @@ const NO_FOLDER = /Choose the project folder on this device first/;
 const MOVED = /changed since it was shown/;
 
 /** The strip on top of the card for the person who decides. */
-export function TeamResultNotice({ name, decision, outdated, open, onOpen }: {
+export function TeamResultNotice({ name, decision, ownCorrection, outdated, open, onOpen }: {
   /** Who made it, or `null` for an own run. */
-  name: string | null; decision: CardResult['decision']; outdated?: boolean; open: boolean; onOpen: () => void;
+  name: string | null; decision: CardResult['decision']; ownCorrection?: boolean; outdated?: boolean; open: boolean; onOpen: () => void;
 }) {
   const t = useTeamResultText(), own = useOwnResultText();
   let text: ReactNode;
-  if (decision === 'adopted') text = <span className="adoption-done"><Check size={16} aria-hidden />{name === null ? t('Übernommen') : t('Ergebnis von {0} übernommen', name)}</span>;
+  if (decision === 'adopted') text = <span className="adoption-done"><Check size={16} aria-hidden />{ownCorrection || name === null ? t('Übernommen') : t('Ergebnis von {0} übernommen', name)}</span>;
+  else if (ownCorrection && decision === 'declined') text = t('Änderungen nicht übernommen.');
+  else if (ownCorrection) text = outdated ? t('Dein Ergebnis basiert auf einem älteren Teamstand.') : t('Noch nicht freigegeben.');
   else if (decision === 'declined' && name !== null) text = t('Ergebnis von {0} nicht übernommen', name);
   else if (outdated && decision === null) text = open ? t('Abgleich nötig') : t('Ergebnis von {0} auf älterem Stand', name ?? t('Ein Mitglied'));
   // The bar of the open result says the rest.
   else if (open) text = name === null ? own('Dein Agent ist fertig.') : t('{0} ist fertig.', name);
   else text = name === null ? t('Dein Agent ist fertig. Sieh dir das Ergebnis an und übernimm es.') : t('{0} ist fertig. Sieh dir das Ergebnis an und übernimm es.', name);
   return <div className="own-result-notice" role="status"><p>{text}</p>
-    {!open && <button type="button" className={decision ? 'text-button' : 'primary-button'} onClick={onOpen}>{decision || name === null ? own('Ergebnis ansehen') : t('Ergebnis von {0}', name)}</button>}
+    {!open && <button type="button" className={decision ? 'text-button' : 'primary-button'} onClick={onOpen}>
+      {ownCorrection && !decision && !outdated ? t('Änderungen prüfen und freigeben') :
+        decision || name === null || ownCorrection ? own('Ergebnis ansehen') : t('Ergebnis von {0}', name)}</button>}
   </div>;
 }
 
@@ -111,7 +115,7 @@ function OlderResult({ target, name, active, offline, onDecided, onOpenTeam }: P
     : !valid ? t('Der Teamstand hat sich geändert. Öffne das aktuelle Ergebnis.')
     : failed ? obstacle ? t(obstacle.text) : t('Die Ablehnung ist nicht bestätigt. Öffne das Ergebnis erneut, um die Entscheidung zu prüfen.')
     : asking ? t('Der Teamstand und deine lokalen Dateien bleiben unverändert.')
-    : t('Das Ergebnis bleibt erhalten. Vor der Übernahme ist ein Abgleich mit dem aktuellen Teamstand nötig.');
+    : t('Diese Fassung lässt sich hier nicht übernehmen. Klärt im Kartengespräch, wer die Änderungen auf dem aktuellen Teamstand neu einreicht.');
   return <section className="card-changes own-result" aria-label={t('Ergebnis von {0}', author)}>
     <div className="adoption-bar" data-step={step} ref={bar} tabIndex={-1} aria-busy={busy}
       onKeyDown={event => { if (event.repeat && event.key === 'Enter') event.preventDefault(); }}>
@@ -138,15 +142,62 @@ function OlderResult({ target, name, active, offline, onDecided, onOpenTeam }: P
 function validImpact(impact: TeamCorrection['impact']) {
   return impact === undefined || (!!impact && typeof impact.token === 'string' && /^[a-f0-9]{64}$/.test(impact.token) &&
     Number.isSafeInteger(impact.count) && impact.count > 0 && Array.isArray(impact.titles) &&
+    (impact.running === undefined || Number.isSafeInteger(impact.running) && impact.running > 0 && impact.running <= impact.count) &&
     impact.titles.length === Math.min(impact.count, 5) &&
     impact.titles.every(title => typeof title === 'string' && title.trim().length > 0 && title.length <= 120 && !/[\u0000-\u001f\u007f]/.test(title)));
+}
+
+type Continuation = NonNullable<TeamCorrection['continuation']>;
+type ContinuationChoice = 'continue' | 'replace';
+
+function validContinuation(look: TeamResultLook) {
+  const change = look.correction?.continuation;
+  // The comparison may display only part of the files checked by the main process.
+  return change === undefined || (!!change && validImpact(change) && change.count <= 100_000 &&
+    (look.adopted || typeof look.canContinue === 'boolean') && Array.isArray(change.paths) &&
+    change.paths.length > 0 && change.paths.length <= 100 && new Set(change.paths).size === change.paths.length &&
+    change.paths.every(path => typeof path === 'string' && path.trim().length > 0 && path.length <= 300 &&
+      !/[\\:\u0000-\u001f\u007f\ufffd]/.test(path) && !path.split('/').some(part => !part || part === '.' || part === '..' || /^\.git$/i.test(part))));
+}
+
+function ContinuationNotice({ change, canContinue, choice, choose, disabled }: {
+  change: Continuation; canContinue: boolean; choice?: ContinuationChoice; choose?: (value: ContinuationChoice) => void; disabled: boolean;
+}) {
+  const t = useTeamResultText(), id = useId();
+  const { titles, count, paths } = change;
+  const file = (path: string) => <code key={path} dir="ltr">{path}</code>;
+  return <div className="team-result-continuation">
+    <strong>{t('Frühere Beiträge in denselben Dateien ({0})', count)}</strong>{' '}
+    {titles.map((title, index) => <span key={index}>{index !== 0 && ' · '}<bdi>{title}</bdi></span>)}
+    {count > titles.length && ' +' + (count - titles.length)}
+    {paths.slice(0, 3).map(file)}
+    {paths.length > 3 && <details><summary>{t('Weitere Dateien ({0})', paths.length - 3)}</summary>{paths.slice(3).map(file)}</details>}
+    <p id={id}>{canContinue ? t('Prüfe, ob die neue Fassung die bisherige Arbeit erhält.')
+      : t('Mindestens eine Datei fehlt am bisherigen Ort oder lässt sich nicht prüfen. Diese Fassung zählt für Folgekarten nicht als Nachweis der früheren Beiträge.')}</p>
+    {choose && <div role="radiogroup" aria-labelledby={id}
+      onClickCapture={event => { if (event.detail > 1) { event.preventDefault(); event.stopPropagation(); } }}>
+      {canContinue && <label>
+        <input type="radio" name={id} value="continue" checked={choice === 'continue'} disabled={disabled} onChange={() => choose('continue')} />
+        <span>{count === 1 ? t.rich('Diese Fassung gilt auch für Folgekarten von „{0}“.', <bdi>{titles[0]}</bdi>)
+          : t('Diese Fassung gilt auch für die Folgekarten aller betroffenen Beiträge.')}</span>
+      </label>}
+      <label>
+        <input type="radio" name={id} value="replace" checked={choice === 'replace'} disabled={disabled} onChange={() => choose('replace')} />
+        <span><strong>{t('Frühere Fassung ersetzen')}</strong>{' '}{t('Ich plane die Voraussetzungen der Folgekarten unter „Wartet auf“ neu.')}</span>
+      </label>
+    </div>}
+  </div>;
 }
 
 function ImpactNotice({ impact }: { impact: NonNullable<TeamCorrection['impact']> }) {
   const t = useTeamResultText();
   return <small data-warning>
-    <strong>{t('Weitere Ergebnisse auf diesem Stand ({0})', String(impact.count))}</strong>{' '}
-    {t('Die Freigabe ändert den Teamstand. Diese Ergebnisse bleiben erhalten und müssen vor der Übernahme mit dem neuen Stand abgeglichen werden.')}
+    <strong>{impact.running
+      ? t('Weitere Arbeiten auf diesem Stand ({0}) · davon noch aktiv ({1})', impact.count, impact.running)
+      : t('Weitere Ergebnisse auf diesem Stand ({0})', impact.count)}</strong>{' '}
+    {impact.running
+      ? t('Laufende Arbeiten und ihre Dateien bleiben auf dem bisherigen Stand. Das Team muss die Änderungen auf den neuen Stand übertragen. Frühere Pakete werden nicht automatisch übernommen.')
+      : t('Nach der Freigabe bleiben diese Ergebnisse auf dem bisherigen Stand. Branchloom führt sie nicht automatisch zusammen. Ein neuer Agentenlauf kann nötig sein.')}
     <br />{impact.titles.map((title, index) => {
       const letters = Array.from(title);
       return <span key={index}>{index !== 0 && ' · '}<bdi title={title}>{letters.length > 32 ? letters.slice(0, 31).join('') + '…' : title}</bdi></span>;
@@ -170,6 +221,9 @@ function ResultReview({ target, name, declined, active, offline, onDecided, onTa
   /** It is out of the project again, and this is where. */
   const [out, setOut] = useState<TakenBack>(), rest = out ? 'out' : 'done';
   const [answerable, setAnswerable] = useState(false);
+  const [selection, setSelection] = useState<ContinuationChoice>();
+  const [held, setHeld] = useState<{ decision: ContinuationChoice | undefined }>();
+  const inspection = useRef(0);
   const [focusCopy, setFocusCopy] = useState(false);
   const awaiting = useRef<TeamCorrection | null>(null);
   const working = useRef(false), moved = useRef(false), testNext = useRef<{ script: string; from: string | null; head: string } | null>(null);
@@ -177,18 +231,20 @@ function ResultReview({ target, name, declined, active, offline, onDecided, onTa
   const { bar, requestFocus } = useResultFocus(active && !offline, busy || (asking && !answerable));
   useEffect(() => {
     if (active) setSeen(true);
-    if (!active || offline) testNext.current = null;
+    if (!active || offline) { testNext.current = null; inspection.current++; }
   }, [active, offline]);
   const scope = { workspaceId: target.workspaceId, projectId: target.projectId, ...(target.expectedMemberId && { expectedMemberId: target.expectedMemberId }) };
 
+  const ownTransfer = name === null && !!target.transferId;
   const source = useMemo(() => ({
     read: async (view: CardDiffView) => {
       try {
         setError('');
         const result = await window.studio.openTeamResult({ ...target, view });
+        if (ownTransfer && !result.correction) throw Error(reviewBaseMessages.changed);
         const expected = awaiting.current;
         // A partial warning cannot serve as consent for other people's affected work.
-        if (result.correction !== undefined && (!result.correction || !result.token || !validImpact(result.correction.impact) ||
+        if (result.correction !== undefined && (!result.correction || !result.token || !validContinuation(result) || !validImpact(result.correction.impact) ||
           (result.correction.amendment !== undefined && !validCorrectionAmendment(result.correction.amendment)) ||
           !showsCorrection(result, result.correction) || typeof result.adopted !== 'boolean')) throw Error(reviewBaseMessages.changed);
         if (expected && (!showsCorrection(result, expected) || typeof result.adopted !== 'boolean'))
@@ -199,14 +255,21 @@ function ResultReview({ target, name, declined, active, offline, onDecided, onTa
     expand: (input: Omit<ExpandCardDiff, 'cardId'>) => window.studio.expandTeamResult({ ...target, ...input }),
     pictures: (input: Omit<ExpandCardDiff, 'cardId'>) => window.studio.picturesOfTeamResult({ ...target, ...input }),
   // Another round is another source, so the comparison reads again as well.
-  }), [target, round]);
+  }), [target, round, ownTransfer]);
   const again = () => { requestFocus(); setStep('loading'); setLook(null); setOut(undefined); setRound(value => value + 1); };
   const reviews = useReviewWay(target.cardId, !!look?.blocker && obstacleOf(look.blocker.reason) === 'review', again);
 
   function shown(next: TeamResultLook | null) {
     // Another view of the same state does not take back an answer.
-    if (next && look && next.token === look.token && next.correction?.impact?.token === look.correction?.impact?.token &&
+    if (next && look && next.adopted === look.adopted && next.token === look.token && next.correction?.impact?.token === look.correction?.impact?.token &&
+      (!look.correction || showsCorrection(next, look.correction)) &&
+      next.correction?.impact?.running === look.correction?.impact?.running &&
+      next.correction?.impact?.count === look.correction?.impact?.count &&
+      next.correction?.continuation?.token === look.correction?.continuation?.token && next.canContinue === look.canContinue &&
       next.correction?.amendment?.token === look.correction?.amendment?.token) return setLook(next);
+    inspection.current++;
+    setHeld(undefined);
+    setSelection(undefined);
     setLook(next); setTest(next?.test ?? null);
     const failed = awaiting.current ? 'verify' : 'failed';
     setStep(!next ? failed : next.adopted ? 'done' : moved.current ? 'moved' : 'open');
@@ -222,6 +285,9 @@ function ResultReview({ target, name, declined, active, offline, onDecided, onTa
       choice.from === next.from && next.test.state === 'open') void runTest(next);
   }
   const correction = look?.correction;
+  const continuation = correction?.continuation;
+  const continuationDecision = continuation && typeof look?.canContinue === 'boolean' &&
+    (look.canContinue || selection === 'replace') ? selection : undefined;
   useEffect(() => {
     if (correction && step === 'confirm' && (!active || offline)) setStep('open');
   }, [correction, step, active, offline]);
@@ -251,10 +317,12 @@ function ResultReview({ target, name, declined, active, offline, onDecided, onTa
 
   useEffect(() => {
     setAnswerable(false);
+    setSelection(step === 'confirm' ? held?.decision : undefined);
+    if (step !== 'confirm' && held) setHeld(undefined);
     if (!asking) return;
     const timer = window.setTimeout(() => setAnswerable(true), READING_TIME);
     return () => window.clearTimeout(timer);
-  }, [step]);
+  }, [step, held]);
 
   function verify(expected: TeamCorrection) {
     awaiting.current = expected;
@@ -263,11 +331,16 @@ function ResultReview({ target, name, declined, active, offline, onDecided, onTa
 
   async function run(next: Step, work: () => Promise<void>) {
     if (working.current || (correction && (!active || offline))) return;
-    const before = step;
+    const before = step, reviewed = inspection.current;
     working.current = true; requestFocus(); setError(''); setStep(next);
     try { await work(); } catch (reason) {
       const text = failureText(reason);
       if (correction && next === 'adopting' && text === CORRECTION_UNKNOWN) return verify(correction);
+      // Only a definite refusal before publication preserves this comparison. Each
+      // deliberate retry still validates the same token, affected work and rights.
+      if (correction && next === 'adopting' && text === reviewBaseMessages.active && reviewed === inspection.current) {
+        setAnswerable(false); setHeld({ decision: continuationDecision }); setStep('confirm'); return;
+      }
       if (correction && (next === 'adopting' || correctionObstacle(text))) {
         setError(text); setLook(null); setTest(null); setStep('blocked'); return;
       }
@@ -283,7 +356,7 @@ function ResultReview({ target, name, declined, active, offline, onDecided, onTa
   const adopt = (shownLook: TeamResultLook) => run('adopting', async () => {
     const expected = shownLook.correction;
     const done = await window.studio.adoptTeamResult({ ...target, token: shownLook.token, confirm: true,
-      ...(expected && { correction: expected }), ...(!test && { untested: true }) });
+      ...(expected && { correction: expected }), ...(continuationDecision && { continuationDecision }), ...(!test && { untested: true }) });
     if (expected) {
       if (done?.told !== true || done.commit !== expected.headCommit || done.revision !== expected.expectedRevision + 1)
         return verify(expected);
@@ -331,10 +404,10 @@ function ResultReview({ target, name, declined, active, offline, onDecided, onTa
   let text: ReactNode, note: ReactNode, warning: ReactNode, buttons: ReactNode, more: ReactNode, alert = false, wrong = false, refusable = false;
 
   if (step === 'declined') {
-    text = name === null ? a('openProject') : t('Nicht übernommen. {0} sieht das an der Karte.', name);
+    text = name === null ? target.transferId ? t('Änderungen nicht übernommen.') : a('openProject') : t('Nicht übernommen. {0} sieht das an der Karte.', name);
     if (kept?.removed) note = t.message('The team server no longer has this result.');
     else if (kept === null && !offline) buttons = other(t('Teamstand neu laden'), () => setRefreshKept(value => value + 1));
-    else if (!offline && !correction && kept?.decision === 'declined' && !kept.missing && !kept.correction) {
+    else if (!offline && name !== null && !correction && kept?.decision === 'declined' && !kept.missing && !kept.correction) {
       if (kept.daysLeft) note = t('Du kannst es noch {0} übernehmen, dann löscht der Teamserver es.', new Intl.NumberFormat(languageLocale(language), { style: 'unit', unit: 'day', unitDisplay: 'long' }).format(kept.daysLeft));
       buttons = other(t('Doch übernehmen'), again);
     }
@@ -402,7 +475,8 @@ function ResultReview({ target, name, declined, active, offline, onDecided, onTa
     note = [look.joined && a('joined', branch), test && a('passed', test.script),
       correction ? t('Der bisherige Ordner bleibt unverändert. Jeder wählt die neue Kopie auf dem eigenen Gerät.')
         : look.openFiles && ownFiles(a, !!test)].filter(Boolean).join(' ');
-    buttons = <>{main(correction ? t('Für das Team übernehmen') : a('now'), () => void adopt(look), merge)}{other(a('cancel'), () => setStep('open'))}</>;
+    buttons = <>{main(correction ? t('Für das Team übernehmen') : a('now'),
+      continuation && !continuationDecision ? undefined : () => void adopt(look), merge)}{other(a('cancel'), () => { if (continuation) requestFocus(); setStep('open'); })}</>;
     more = look.others && otherTest;
   } else if (test?.state === 'failed') {
     text = a('testFailed'); alert = wrong = refusable = true; note = look.openFiles && a('withoutOwn');
@@ -415,26 +489,33 @@ function ResultReview({ target, name, declined, active, offline, onDecided, onTa
       note = name === null ? t('Vorher läuft der Test „npm run {0}“.', test.script) : t('Vorher läuft der Test „npm run {0}“. Er führt Code von {1} auf diesem Gerät aus.', test.script, name);
       if (test.changed !== null) more = <div className="adoption-more"><p>{t('Dieses Ergebnis ändert den Test selbst. Er startet dann:')}</p><pre>{test.changed}</pre></div>;
     }
-    const label = test && test.state !== 'passed' ? t('Diese Korrektur testen') : t('Korrektur prüfen');
+    const label = test && test.state !== 'passed' ? t('Diese Korrektur testen')
+      : name === null && target.transferId ? t('Änderungen prüfen und freigeben') : t('Korrektur prüfen');
     buttons = main(correction ? label : a('adopt'), () => begin(look), merge);
   }
   const { transferId } = target;
   const refuse = refusable && transferId !== undefined && active && !offline && other(t('Nicht übernehmen'), () => void decline(transferId));
   const plain = !!look && (look.adopted || look.conflicts.length > 0);
-  if (step === 'taking') return <section className="card-changes own-result" aria-label={t('Ergebnis von {0}', name ?? '')}>
+  const resultLabel = name === null && target.transferId ? t('Eigene Änderungen') : t('Ergebnis von {0}', name ?? '');
+  if (step === 'taking') return <section className="card-changes own-result" aria-label={resultLabel}>
     <TakeBack target={target} onOpenCard={onOpenCard} onClose={() => { requestFocus(); setStep('done'); }}
       onDone={done => { requestFocus(); setOut(done); setShared(undefined); setFresh(true); setStep('out'); onTakenBack?.(); }} />
   </section>;
-  return <section className="card-changes own-result" aria-label={t('Ergebnis von {0}', name ?? '')}>
+  return <section className="card-changes own-result" aria-label={resultLabel}>
     {correction && step === 'done' ? <TeamCorrectionCheckout target={target} correction={correction} offline={offline} active={active} onOpenTeam={onOpenTeam} focusOnReady={focusCopy} />
     : <div className="adoption-bar" ref={bar} role="group" aria-label={a('area')} tabIndex={-1} data-step={step}
       onKeyDown={event => { if (event.repeat && event.key === 'Enter') event.preventDefault(); }}>
-      <p role={alert ? 'alert' : 'status'} data-wrong={wrong || undefined}>{text}{warning && <small data-warning>{warning}</small>}{note && <small>{note}</small>}
+      <p role={alert ? 'alert' : 'status'} data-wrong={wrong || undefined}>{text}
+        {step === 'confirm' && held && <small data-warning>{t('Ein Agent startet oder der Projektstand wechselt gerade. Warte kurz und bestätige dann erneut.')}</small>}
+        {warning && <small data-warning>{warning}</small>}{note && <small>{note}</small>}
         {correction?.amendment && (step === 'open' || step === 'confirm' || step === 'moved') && <small data-warning>
           <strong>{t('Nach dem Agentenlauf geändert')}</strong>{' '}
           {t('Dateiliste seit Laufende · {0} hinzugefügt, {1} weggelassen. Prüfe den Vergleich vor der Freigabe.',
             String(correction.amendment.added), String(correction.amendment.removed))}</small>}
         {correction?.impact && (step === 'open' || step === 'confirm' || step === 'moved') && <ImpactNotice impact={correction.impact} />}</p>
+      {continuation && typeof look?.canContinue === 'boolean' && (step === 'open' || step === 'confirm' || step === 'moved') &&
+        <ContinuationNotice key={continuation.token} change={continuation} canContinue={look.canContinue} choice={continuationDecision}
+          choose={step === 'confirm' ? setSelection : undefined} disabled={!answerable || !active || offline} />}
       {(buttons || refuse) && <span className="adoption-buttons">{buttons}{refuse}</span>}
     </div>}
     {error && !noFolder && !blocked && !unconfirmed && <p className="inline-error" role="alert">{t.message(error)}</p>}

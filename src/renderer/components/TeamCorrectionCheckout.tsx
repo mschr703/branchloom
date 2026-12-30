@@ -35,7 +35,7 @@ export function useResultFocus(active: boolean, waiting: boolean, initial = fals
     const from = origin.current, focused = document.activeElement;
     origin.current = undefined;
     if (focused && focused !== document.body && (focused !== from || !bar.current?.contains(focused))) return;
-    (bar.current?.querySelector<HTMLElement>('button:not(:disabled)') ?? bar.current)?.focus({ preventScroll: true });
+    (bar.current?.querySelector<HTMLElement>('input[type="radio"]:not(:disabled),button:not(:disabled)') ?? bar.current)?.focus({ preventScroll: true });
   });
   return { bar, requestFocus };
 }
