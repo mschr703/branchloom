@@ -114,8 +114,9 @@ it('asks once for the preview note and the revision on a card link, without carr
 it('sends a message to the running agent once, keeps what is typed next and gives a refused one back', async () => {
   const answers: Array<(sent: boolean) => void> = [];
   sendSession.mockImplementation(() => new Promise<void>((resolve, reject) => { answers.push(sent => sent ? resolve() : reject(Error('Session is not running'))); }));
-  await act(async () => { root.render(<CardPanel card={card} snapshot={{ ...snapshot, agents: [agent], sessions: [session] } as unknown as ProjectSnapshot}
+  const show = (state: string) => act(async () => { root.render(<CardPanel card={card} snapshot={{ ...snapshot, agents: [agent], sessions: [{ ...session, state }] } as unknown as ProjectSnapshot}
     mutate={async <T,>(action: () => Promise<T>) => action().catch(() => null)} onClose={close} onOpenCard={() => undefined} />); });
+  await show('running');
   await act(async () => { await Promise.resolve(); });
   const field = mount.querySelector<HTMLInputElement>('.terminal-controls input')!;
   const write = (text: string) => act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text); field.dispatchEvent(new Event('input', { bubbles: true })); });
@@ -130,6 +131,17 @@ it('sends a message to the running agent once, keeps what is typed next and give
   await write('Schatten.');
   await act(async () => { answers[1]!(false); });
   expect(field.value).toBe('Und einen Schatten.');
+  // Not sent yet, so the card does not take it along silently.
+  const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  await click('Karte schließen');
+  expect(ask).toHaveBeenCalledOnce(); expect(close).not.toHaveBeenCalled();
+  await enter();
+  await click('Karte schließen');
+  expect(ask).toHaveBeenCalledOnce(); expect(close).toHaveBeenCalledOnce();
+  // The field goes with the run, so nobody is asked about a text that is not to be seen.
+  await write('Zu spät'); await show('exited');
+  await click('Karte schließen');
+  expect(ask).toHaveBeenCalledOnce(); expect(close).toHaveBeenCalledTimes(2);
 });
 
 it('hands a note on a marked spot to the running agent or to the instructions, and asks before an unsent one is lost', async () => {
@@ -149,7 +161,10 @@ it('hands a note on a marked spot to the running agent or to the instructions, a
   expect(prompt.value).toContain('Rückmeldung zur Vorschau dieser Karte:\nZu klein.'); expect(document.activeElement).toBe(prompt); expect(sendSession).not.toHaveBeenCalled();
   await show([session]); await act(async () => { await Promise.resolve(); }); await mark('Zu groß.'); await click('An Beispielagent senden');
   expect(sendSession.mock.calls).toEqual([[{ sessionId: 'session', text: expect.stringContaining('Zu groß.') as string }]]);
-  await click('Karte schließen'); expect(close).toHaveBeenCalledOnce(); expect(asked).toHaveBeenCalledOnce();
+  // The sent note is through. The one in the instructions has not gone to an agent yet.
+  await click('Karte schließen'); expect(close).not.toHaveBeenCalled();
+  expect(asked).toHaveBeenCalledTimes(2); expect(asked).toHaveBeenLastCalledWith('Ungespeicherte Änderungen an dieser Karte verwerfen?');
+  asked.mockReturnValue(true); await click('Karte schließen'); expect(close).toHaveBeenCalledOnce();
 });
 
 it('notices a preview that was started next to the card', async () => {
