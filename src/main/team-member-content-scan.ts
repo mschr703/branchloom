@@ -1,5 +1,8 @@
 import { spawnSync } from 'node:child_process';
 
+// Mirror git-long-paths here. The disclosure worker also loads this file directly in Node, without a TS module resolver.
+export const gitPathOptions = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
+
 /** The source worker runs without application imports. No inherited checkout, index, config,
  * provider credentials or lazy downloads may influence the content scan or package. */
 export function memberGitEnvironment(localTransfer = false) {
@@ -118,7 +121,7 @@ export function scanTeamMemberCommittedContent(input: {
   const git = (args: string[], maxBuffer = MAX_GIT_OUTPUT, stdin?: string): Buffer => {
     const remaining = MAX_DURATION_MS - (Date.now() - started);
     if (remaining <= 0) throw new Error('inspection-limit');
-    const result = spawnSync('git', ['-c', 'core.fsmonitor=false', ...args], {
+    const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', ...args], {
       cwd: input.worktreePath, encoding: 'buffer', timeout: Math.max(1, remaining),
       maxBuffer, windowsHide: true, input: stdin === undefined ? undefined : Buffer.from(stdin),
       env: memberGitEnvironment(),
@@ -174,7 +177,7 @@ export function scanTeamMemberCommittedContent(input: {
     if (!input.notYetHead && currentHead.toLowerCase() !== input.headCommit.toLowerCase()) {
       add('[history]', 'invalid-history'); return finish();
     }
-    const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', input.baseCommit, input.headCommit], {
+    const ancestor = spawnSync('git', [...gitPathOptions, 'merge-base', '--is-ancestor', input.baseCommit, input.headCommit], {
       cwd: input.worktreePath, timeout: 5_000, windowsHide: true,
       env: memberGitEnvironment(),
     });

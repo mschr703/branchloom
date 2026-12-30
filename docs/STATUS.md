@@ -24,6 +24,8 @@ A paused workflow keeps its previous run linked until the attached process exits
 
 For a team start from a confirmed preview or a revision, the final Git checks run asynchronously. Stop can cancel them before the agent launches. A slow check triggers one fresh dispatch confirmation and another checkout comparison within the same 30-second budget. A timeout blocks launch and requires another explicit attempt. These checks do not lock the folder against other programs.
 
+On Windows the team handoff and card review check Git objects and commit metadata even when the path to the verification copy exceeds 259 characters. Unreadable objects still block a clean result. The application does not change system or global Git settings.
+
 Team assignment recovery uses the original device and membership. It requires the complete board, unbound cards and support for confirmed workflow steps. A missing save reply requires a manual check against the team library. A revised or removed template cannot be applied from an old receipt.
 
 Experimental features may change between releases. Check the release notes and the relevant feature guide before relying on a particular workflow.
