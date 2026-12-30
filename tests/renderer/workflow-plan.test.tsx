@@ -1304,6 +1304,30 @@ it('carries the exact two cards through a graph edit and creates only explicitly
   ] }));
 });
 
+it('counts distinct linked cards and their connections separately when expanding the order', async () => {
+  const f = setup();
+  const ids = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'unrelated'];
+  f.snapshot.cards = ids.map(id => ({ ...f.snapshot.cards[0]!, id, title: id }));
+  const prerequisites = [[], [1], [2], [2], [2], [3], [3, 4, 5, 6], [7]];
+  f.snapshot.directLinks = prerequisites.flatMap((parents, i) => parents.map(first => ({
+    firstId: ids[first - 1]!, nextId: ids[i]!, revision: 1,
+  })));
+  await f.render();
+  const group = f.host.querySelector('.wf-order')!;
+  expect(group.querySelector('h3')?.textContent).toContain('Cards 8 · Links 10');
+  expect(group.querySelectorAll('li')).toHaveLength(5);
+  const toggle = group.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(toggle.getAttribute('aria-controls')).toBe(group.querySelector('ul')!.id);
+  await f.click('Show all 10 links');
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(group.querySelectorAll('li')).toHaveLength(10);
+  expect(group.textContent).not.toContain('unrelated');
+  await act(async () => toggle.click());
+  expect(group.querySelectorAll('li')).toHaveLength(5);
+  expect(group.querySelector('h3')?.textContent).toContain('Cards 8 · Links 10');
+});
+
 it('shows the roots of a branched plan before the joined result, even with newest links first', async () => {
   const f = setup();
   const ids = ['menu', 'filter', 'select', 'total', 'finish'];

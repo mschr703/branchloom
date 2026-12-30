@@ -5,6 +5,8 @@ function row(de: string, en: string, fr: string, zh: string, ru: string) {
 }
 
 const labels = {
+  links: row('Verbindungen', 'Links', 'Liens', '关联', 'Связи'),
+  showLinks: row('Alle {n} Verbindungen anzeigen', 'Show all {n} links', 'Afficher les {n} liens', '显示全部 {n} 个关联', 'Показать все связи ({n})'),
   unlink: row('Verbindung lösen', 'Remove link', 'Supprimer le lien', '移除关联', 'Удалить связь'),
   unlinkHint: row('Die zweite Karte wartet dann nicht mehr auf die erste. Beide Karten bleiben erhalten.',
     'The second card will no longer wait for the first. Both cards stay on the board.',
