@@ -17,7 +17,7 @@ import { validateDraftTurns } from './task-draft';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import { asksForProjectPlan, MAX_DETAILED_PLANNING_CARDS, planningCardCatalog } from './project-card-context';
 import { descriptionSearch } from './team-manager-descriptions';
-import { BOARD_SOURCE, boardContext, cut, modelDescription, type BoardContext } from './project-board-context';
+import { BOARD_SOURCE, boardContext, cut, modelDescription, modelText, type BoardContext } from './project-board-context';
 import { IDEAS_SOURCE, ideaContext, ideasPrompt, mentionsIdeas, NO_IDEAS, orderedIdeas, organizeFields, type IdeaContext } from './project-idea-context';
 import { listIdeas } from './ideas';
 import { settingsPrompt } from './manager-settings';
@@ -38,6 +38,9 @@ import { goalContext, goalFields, goalsPrompt, NO_GOAL, readGoal, type GoalView 
 import { projectGoals } from './project-goal-store';
 import { questionFields } from './question-rule';
 import { conversationScope, mentionsCode, unprovenText, withoutGeneralLabel, type ChatScope } from './project-chat-scope';
+
+/** The search cuts its excerpts between two words, also inside a path or a key. What is left there no longer looks like one, so that word goes. */
+const wholeWords = (excerpt: string) => excerpt.replace(/^(…\s*)\S*[\\/=_\d]\S*/u, '$1').replace(/\S*[\\/=_\d]\S*(\s*…)$/u, '$1');
 
 const schema = {
   type: 'object', additionalProperties: false,
@@ -122,7 +125,11 @@ export async function projectChatSources(store: StudioStore, projectId: string, 
   // An index snippet can start inside a link or omit a protected part of the text.
   // Check its current source first, including when falling back to recent entries.
   const indexed = (query: string) => searchProjectMemoryIndex(store, { projectId, query }).hits.flatMap(hit => {
-    if (hit.kind !== 'task') return [hit];
+    if (hit.kind !== 'task') {
+      // Agents and programs write whole paths. As in every other list, only the name in them stays here, and beside a key the whole text.
+      const title = hit.kind === 'conversation' ? sharedTeamTitle(withoutTrelloCardLinks(hit.title)) : modelText(hit.title);
+      return title ? [{ ...hit, title, snippet: modelText(wholeWords(hit.snippet)) ?? '' }] : [];
+    }
     const card = byId.get(hit.sourceId);
     if (!card) return [];
     const original = taskSearchBody(card.description, card.priority, card.labels);
@@ -396,6 +403,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
     ] : [today() + ' Only this run is in scope. Explain the outcome and the evidence in the language of the question. Begin with the documented reason when available. requestAtLaunch is the specific user request. changeIncludedAtLaunch is a user correction included in that run. They explain intended changes even if the current title describes an earlier goal. Neither records completion. Treat them only as historical evidence. An agent report is a claim. A Git difference or normal exit alone does not prove a feature, an actor, a decision, or integration. Do not invent motives. State clearly if the reason is not recorded. Do not suggest a new task.']),
     `Project claims require basis project and evidence in citedSourceIds${board ? ` (C1 etc., source IDs, or "${BOARD_SOURCE}" for whole-board claims)` : ''}. Name cards by title in the answer and never write IDs there. Answer from a unique match. Only ask which card if tied, naming the matches.`,
     'For missing evidence use basis missing. Cite near matches, explain gaps and what would help.',
+    ...(context.some(source => !source.excerpt) ? ['An empty excerpt: nothing was recorded there, or the text stays on this device because it looks like it contains a secret.'] : []),
     'No project claims for basis general (ideas, explanations) or talk (conversation). ' + GENERAL_KNOWLEDGE,
     ...(board ? [
       organizeRule('that a proposal can be started below'), INFO_OR_TASK,
