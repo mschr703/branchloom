@@ -6,8 +6,9 @@ import { canLeaveFeedback } from '../../src/renderer/trial-feedback-leave';
 import { BatchResults } from '../../src/renderer/components/BatchResults';
 import { LiveProject } from '../../src/renderer/components/LiveProject';
 import { HeaderTools } from '../../src/renderer/components/HeaderTools';
+import type { ChangedRequirement } from '../../src/shared/integration-evidence';
 import type { LiveRequest, PreviewStatus } from '../../src/shared/live-presentation';
-import type { ResultBatchCard, ResultTrial, ResultTrialPage, ResultTrialView } from '../../src/shared/result-batch';
+import type { ResultBatchCard, ResultBatchPreview, ResultTrial, ResultTrialPage, ResultTrialView } from '../../src/shared/result-batch';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import * as voice from '../../src/renderer/voice-recorder';
 import type { TrialFeedbackInput, TrialFeedbackReceipt } from '../../src/shared/result-batch';
@@ -50,7 +51,7 @@ function setup() {
       ...request, feedbackId: 'shown', frame: { kind: 'image', image: frame.picture, width: 1280, height: 800, incomplete: false, clipped: false,
         links: [{ page: 'help.html', x: 10, y: 25, width: 30, height: 15 }] },
     })),
-    previewResultBatch: vi.fn(async () => ({ projectId: 'p', cards, cardIds: ['a','b'], targetHead: 'd'.repeat(40),
+    previewResultBatch: vi.fn(async (): Promise<ResultBatchPreview> => ({ projectId: 'p', cards, cardIds: ['a','b'], targetHead: 'd'.repeat(40),
       targetBranch: 'main', resultHead: source.commit, previewToken: 'issued', diff: '+both',
       script: { name: 'check', pre: 'setup', body: 'verify.js', post: 'done' }, openFiles: true })),
     integrateResultBatch: vi.fn(async () => ({ projectId: 'p', integratedHead: source.commit,
@@ -106,6 +107,57 @@ it('inspects exactly the chosen commits and shows all three scripts before a sin
   expect(api.integrateResultBatch).toHaveBeenCalledWith({ projectId: 'p', cardIds: ['a','b'], previewToken: 'issued', confirm: true });
   expect(onIntegrated).toHaveBeenCalledOnce();
   expect(el.textContent).toContain('Tested and merged');
+});
+
+it('keeps a card apart whose requirements changed, says what changed and lets the others go on', async () => {
+  const { api, root, el, click } = setup();
+  const show = (version: number) => act(async () => { root.render(<BatchResults projectId="p" version={version} language="de" onIntegrated={vi.fn()} changesFor={id => () => opened(id)} />); });
+  const opened = vi.fn(), third = { cardId: 'c', title: 'Card c', sourceHead: 'c'.repeat(40) };
+  const changed: ChangedRequirement[] = [{ kind: 'rule', change: 'new', text: 'Antworte auf Deutsch.' }];
+  api.resultBatchCandidates.mockResolvedValueOnce([...cards, { ...third, requirements: { changed, nearby: [] } }]);
+  await show(0); await click('.result-action-title');
+  // Only the two that can go on count, so both are chosen at once.
+  expect([...el.querySelectorAll('.batch-selection label')].map(row => [row.querySelector('bdi')!.textContent, row.querySelector('input')!.checked])).toEqual([['Card a', true], ['Card b', true]]);
+  const apart = el.querySelector('.batch-individual')!;
+  expect(apart.querySelector('[role=status]')!.textContent).toBe('Seit dem letzten Lauf gelten andere Vorgaben. Ob das Ergebnis dazu passt, ist nicht geprüft.');
+  expect(apart.textContent).toContain('Neue Regel: „Antworte auf Deutsch.“');
+  await click('.batch-individual button');
+  expect(opened).toHaveBeenCalledExactlyOnceWith('c');
+  // The rule was switched off elsewhere. A refresh reads the choice again.
+  api.resultBatchCandidates.mockResolvedValueOnce([...cards, third]);
+  await show(1);
+  expect(el.querySelectorAll('.batch-selection label')).toHaveLength(3);
+  expect(el.querySelector('.batch-individual')).toBeNull();
+});
+
+it('says why no two cards are left when their requirements changed', async () => {
+  const { api, root, el, click } = setup();
+  api.resultBatchCandidates.mockResolvedValueOnce(cards.map(row => ({ ...row, requirements: { changed: [{ kind: 'design', change: 'changed' }], nearby: [] } })));
+  await act(async () => { root.render(<BatchResults projectId="p" version={0} language="en" onIntegrated={vi.fn()} />); });
+  await click('.result-action-title');
+  expect(el.querySelectorAll('.batch-selection input')).toHaveLength(0);
+  expect(el.querySelector('.batch-selection')!.textContent).toContain('Different requirements apply since the last run. Nobody has checked whether the result fits them.');
+  expect([...el.querySelectorAll('.batch-individual li')].map(row => row.textContent)).toEqual(['The design rules have changed.', 'The design rules have changed.']);
+  expect(api.previewResultBatch).not.toHaveBeenCalled();
+});
+
+it('shows a decision that may concern a card next to it before all of them go on', async () => {
+  const { api, root, el, click } = setup();
+  const nearby: ChangedRequirement[] = [{ kind: 'decision', change: 'new', text: 'Die Lampen am Fenster sind gelb.', via: 'possible', words: ['Fenster'] }];
+  const compared = await api.previewResultBatch();
+  api.previewResultBatch.mockClear();
+  api.previewResultBatch.mockResolvedValueOnce({ ...compared, cards: [cards[0]!, { ...cards[1]!, requirements: { changed: [], nearby } }] });
+  await act(async () => { root.render(<BatchResults projectId="p" version={0} language="de" onIntegrated={vi.fn()} />); });
+  await click('.result-action-title'); await click('.batch-selection .secondary-button');
+  const hint = el.querySelector('.batch-concerns')!;
+  expect(hint.previousElementSibling!.textContent).toContain('Card b');
+  expect(hint.querySelector('[data-warning]')!.textContent).toBe('Seit dem letzten Lauf hat sich etwas geändert, das auch diese Karte betreffen könnte.');
+  expect(hint.querySelector('li')!.textContent).toBe('Neue Entscheidung: „Die Lampen am Fenster sind gelb.“Gemeinsames Wort: Fenster');
+  expect(el.querySelectorAll('.batch-concerns')).toHaveLength(1);
+  // It comes before the button that takes everything over.
+  expect(hint.compareDocumentPosition(el.querySelector('.project-result-actions')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await click('.batch-selection .project-result-actions .secondary-button');
+  expect(api.integrateResultBatch).toHaveBeenCalledOnce();
 });
 
 it('refreshes an empty chooser after a follow-up run and keeps the second test separate during a refresh', async () => {
