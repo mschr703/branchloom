@@ -30,8 +30,8 @@ const show = (value: object, canManageTask = true) => act(async () => root.rende
 const radio = (label: string) => [...host.querySelectorAll('label')].find(item => item.textContent === label)!.querySelector('input')!;
 const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent === label);
 const change = (label: string, value: string) => act(async () => {
+  if (label === 'Denkstufe') return chooseEffort(effortSlider(host), value);
   const target = [...host.querySelectorAll('label')].find(item => item.firstChild?.textContent === label)!.querySelector<HTMLInputElement | HTMLSelectElement>('input, select')!;
-  if (target instanceof HTMLInputElement && target.type === 'range') return chooseEffort(target, value);
   Object.getOwnPropertyDescriptor(target instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype, 'value')!.set!.call(target, value);
   target.dispatchEvent(new Event(target instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
 });
