@@ -15,11 +15,14 @@ interface Scope { workspaceId: string; projectId: string; expectedMemberId: stri
 interface Read { revision: number; paths: string[]; commit?: string }
 
 /** The files and folders of a card in a hosted project. The team server has no files, so this device looks a new one up in the own project folder. */
-export function TeamCardPaths({ workspaceId, projectId, expectedMemberId, card, canManageTask, onReload }: Scope & { card: { id: string; revision: number }; canManageTask: boolean; onReload: () => Promise<void> }) {
+export function TeamCardPaths({ workspaceId, projectId, expectedMemberId, card, canManageTask, offline = false, onReload }: Scope & {
+  card: { id: string; revision: number }; canManageTask: boolean; /** The team server does not answer. What somebody started stays, saving waits. */ offline?: boolean; onReload: () => Promise<void>;
+}) {
   const t = useAgentContextText(), field = cardFieldLabels(t.language);
   const [read, setRead] = useState<Read | null>(null), [unread, setUnread] = useState(false), [round, setRound] = useState(0);
   const [typed, setTyped] = useState<string | null>(null), [looking, setLooking] = useState(false), [problem, setProblem] = useState(''), [unchecked, setUnchecked] = useState<string[]>([]);
   useEffect(() => {
+    if (offline) return;
     let live = true;
     window.studio.teamCardBrief({ workspaceId, projectId, expectedMemberId, cardId: card.id, expectedRevision: card.revision, withTask: true }).then((brief) => {
       if (!live) return;
@@ -27,13 +30,13 @@ export function TeamCardPaths({ workspaceId, projectId, expectedMemberId, card, 
       setRead(brief?.task ? { revision: brief.revision, paths: brief.task.references?.entries ?? [], commit: brief.base } : null);
     }, () => { if (live) setUnread(true); });
     return () => { live = false; };
-  }, [workspaceId, projectId, expectedMemberId, card.id, card.revision, round]);
+  }, [workspaceId, projectId, expectedMemberId, card.id, card.revision, round, offline]);
   const draft = useCardChoice({ cardId: card.id, revision: read?.revision ?? card.revision, current: JSON.stringify(read?.paths ?? []), reload: onReload,
     send: (value, request) => window.studio.setTeamCardPaths({ workspaceId, projectId, expectedMemberId, cardId: card.id, paths: JSON.parse(value) as string[], ...request }) });
 
   if (unread) return <section className="team-card-assignee team-card-paths" aria-label={t('Dateien und Ordner für Agenten')}>
     <p className="inline-error" role="alert">{t('Die Dateien und Ordner dieser Karte konnten nicht geladen werden.')}{' '}
-      <button type="button" className="text-button" onClick={() => setRound((value) => value + 1)}>{t('Erneut laden')}</button></p>
+      <button type="button" className="text-button" disabled={offline} onClick={() => setRound((value) => value + 1)}>{t('Erneut laden')}</button></p>
   </section>;
   const paths = JSON.parse(draft.value) as string[];
   if (!read || (!paths.length && !canManageTask)) return null;
@@ -41,7 +44,7 @@ export function TeamCardPaths({ workspaceId, projectId, expectedMemberId, card, 
   async function add(event: FormEvent) {
     event.preventDefault();
     const path = plainPath(typed ?? '');
-    if (looking || !path) return;
+    if (looking || offline || !path) return;
     if (!validProjectPath(path)) return setProblem(t('Bitte einen Pfad innerhalb des Projekts angeben, zum Beispiel docs/plan.md.'));
     setLooking(true); setProblem('');
     try {
@@ -72,12 +75,13 @@ export function TeamCardPaths({ workspaceId, projectId, expectedMemberId, card, 
       ? <button type="button" className="text-button" disabled={draft.busy} onClick={() => setTyped('')}>{t('Datei oder Ordner hinzufügen')}</button>
       : <form onSubmit={(event) => void add(event)}>
         <label className="field-label">{t('Pfad im Projekt')}<input autoFocus value={typed} maxLength={301} placeholder="docs/plan.md" spellCheck={false} disabled={looking || draft.busy} onChange={(event) => { setTyped(event.target.value); setProblem(''); }} /></label>
-        <button type="submit" className="secondary-button small" disabled={looking || draft.busy || !typed.trim()}>{t('Hinzufügen')}</button>
+        <button type="submit" className="secondary-button small" disabled={looking || offline || draft.busy || !typed.trim()}>{t('Hinzufügen')}</button>
         <button type="button" className="text-button" onClick={() => { setTyped(null); setProblem(''); }}>{t('Abbrechen')}</button>
       </form>)}
     {problem && <p className="inline-error" role="alert">{problem}</p>}
+    {draft.moved && <p className="inline-note" role="status">{field('planChanged')}</p>}
     {draft.pending && <div className="team-card-paths-save">
-      <button type="button" className="secondary-button small" disabled={draft.busy} onClick={() => void draft.apply()}>{draft.busy ? field('saving') : draft.uncertain ? field('resend') : t('Für alle speichern')}</button>
+      <button type="button" className="secondary-button small" disabled={offline || draft.busy} onClick={() => void draft.apply()}>{draft.busy ? field('saving') : draft.uncertain ? field('resend') : t('Für alle speichern')}</button>
       <button type="button" className="text-button" disabled={draft.busy} onClick={() => change(read.paths)}>{t('Verwerfen')}</button>
     </div>}
     {draft.problem && <p className="inline-error" role="alert">{teamFailure(draft.problem, t.language)}{' '}

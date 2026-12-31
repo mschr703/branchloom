@@ -175,6 +175,22 @@ it('asks again after the task changed, locks the choice during a start and hides
   expect(f.picker()).toBeNull();
 });
 
+it('keeps the choice for a run while the team server does not answer for a moment', async () => {
+  const f = await open();
+  await f.card(shop);
+  await f.choose('Münze');
+  const asked = f.finds.length;
+  await f.refresh({ offline: true });
+  expect(f.picker()).toBeNull();
+  expect(f.finds).toHaveLength(asked);
+  await f.refresh({ offline: false });
+  expect(f.finds.slice(asked)).toEqual([{ projectId, action: 'find', cardId: shop, query: '', keep: [coin] }]);
+  expect(f.picker()!.querySelector('summary')!.textContent).toContain('Ausgewählt: 1');
+  expect(f.box('Münze')!.checked).toBe(true);
+  await f.start();
+  expect(f.sent()).toEqual([{ id: coin, stamp: 'release-' + coin }]);
+});
+
 it('drops a choice whose release has ended and says so before the next start', async () => {
   const f = await open();
   await f.card(shop);

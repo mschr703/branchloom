@@ -11,8 +11,10 @@ import './card-memory-picker.css';
 const same = (a: ReferenceChoice, b: ReferenceChoice) => a.id === b.id && a.stamp === b.stamp;
 
 /** Released references for one own run. Nothing is chosen in advance. The device reads the texts again before it starts. */
-export function TeamRunKnowledge({ workspaceId, projectId, memberId, cardId, revision, language, disabled, failure, onChoice }: {
+export function TeamRunKnowledge({ workspaceId, projectId, memberId, cardId, revision, language, disabled, offline, failure, onChoice }: {
   workspaceId: string; projectId: string; memberId: string; cardId: string; revision: number; language: LanguagePreference; disabled: boolean;
+  /** The team server does not answer. The texts are out of sight then. The choice stays and is checked again afterwards. */
+  offline: boolean;
   /** A refused start. The choice may be the reason, so it is checked again. */
   failure: string;
   /** Has to stay the same function, or a choice is lost with every render. */
@@ -36,7 +38,7 @@ export function TeamRunKnowledge({ workspaceId, projectId, memberId, cardId, rev
   useEffect(() => () => onChoice([]), [onChoice]);
   useEffect(() => {
     let active = true;
-    if (typeof window.studio.teamRunKnowledge !== 'function') return;
+    if (offline || typeof window.studio.teamRunKnowledge !== 'function') return;
     void window.studio.teamRunKnowledge({ workspaceId, expectedMemberId: memberId,
       request: { projectId, action: 'find', cardId, query, keep: current.current.map(item => item.id) } }).then(found => {
       if (!active) return;
@@ -47,9 +49,9 @@ export function TeamRunKnowledge({ workspaceId, projectId, memberId, cardId, rev
       choose(current.current.filter(item => !lost.includes(item)));
     }, () => { if (active) setFailed(true); });
     return () => { active = false; };
-  }, [workspaceId, projectId, memberId, cardId, revision, query, failure, attempt]);
+  }, [workspaceId, projectId, memberId, cardId, revision, query, failure, attempt, offline]);
 
-  if (!failed && !result?.total && !dropped.length) return null;
+  if (offline || (!failed && !result?.total && !dropped.length)) return null;
   const full = chosen.length >= RUN_KNOWLEDGE_LIMIT, items = result?.items ?? [];
   const summary = chosen.length ? t('selected', { n: chosen.length }) : failed ? t('unavailable') : t(query ? 'found' : 'offers', { n: items.length });
   return <details className="card-memory-picker">
