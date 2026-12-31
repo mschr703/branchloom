@@ -174,16 +174,20 @@ export function openFindings(store: StudioStore, { cardId, checkout }: Pick<Star
 
 /** What the person told the manager before the start, and what they told an agent during a run. */
 function answers(store: StudioStore, cardId: string, chosen: readonly string[]): { entries: string[]; total: number } {
-  const rows = (store.db.prepare(`SELECT q.id, a.id AS answerId, q.question, a.answer, q.card_revision < c.work_revision AS earlier, a.created_at AS at
+  const rows = (store.db.prepare(`SELECT q.id, a.id AS answerId, q.question, a.answer, q.card_revision < c.work_revision AS earlier, a.created_at AS at,
+      q.delivery <> 'delivered' AND NOT EXISTS (SELECT 1 FROM sessions later JOIN session_start_packages start ON start.session_id = later.id
+        WHERE later.card_id = q.card_id AND later.started_at >= a.created_at) AS awaited
     FROM agent_questions q JOIN agent_question_answers a ON a.id = q.answer_id AND a.project_id = q.project_id
     JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
     WHERE q.card_id = @cardId
-    UNION ALL SELECT id, id, question, answer, 0, answered_at FROM card_questions WHERE card_id = @cardId AND answer IS NOT NULL
-    ORDER BY at DESC, id DESC`).all({ cardId }) as Array<{ id: string; answerId: string; question: string; answer: string; earlier: number }>)
+    UNION ALL SELECT id, id, question, answer, 0, answered_at, 0 FROM card_questions WHERE card_id = @cardId AND answer IS NOT NULL
+    ORDER BY at DESC, id DESC`).all({ cardId }) as Array<{ id: string; answerId: string; question: string; answer: string; earlier: number; awaited: number | null }>)
     .filter((row) => !chosen.includes(row.id) && !isReplacedAnswer(store, row.answerId));
-  const entries = rows.map((row) => bullet(`${clip(compact(row.question), 240)} ${clip(compact(row.answer), 700)}`
+  // No run has had the answer yet. Only this start can bring it to the agent, so it goes along whole.
+  const awaited = rows.filter((row) => row.awaited).reverse().map((row) => bullet(`You asked: ${row.question.trim()}\nThe user answered: ${row.answer.trim()}`));
+  const entries = rows.filter((row) => !row.awaited).map((row) => bullet(`${clip(compact(row.question), 240)} ${clip(compact(row.answer), 700)}`
     + (row.earlier ? ' (given before the card last changed)' : '')));
-  return { entries: fitting(entries, LIMITS.answers, 5).reverse(), total: rows.length };
+  return { entries: [...awaited, ...fitting(entries, LIMITS.answers, 5).reverse()], total: rows.length };
 }
 
 const ANSWERS = 'Answers the user already gave on this card:';
@@ -390,7 +394,8 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
   const required = projectRulePart(store, card.projectId);
   if (required) parts.push(required);
   if (review) {
-    const author = previousRun(store, card.id);
+    // The first look stays free of what the agent says about its own work. Its answer only goes along once a review held the work back.
+    const author = review.earlier ? previousRun(store, card.id) : undefined;
     parts.push({ id: 'review', ...(author && { reports: [author.sessionId] }), text: [
       `Review stage: ${review.stage}\nCommit range: ${review.targetHead}..${review.sourceHead}\n\n<review-evidence>\n${review.diff}\n</review-evidence>`,
       review.around && `<project-files>\n${review.around}\n</project-files>\nThese files of the same commit show what the change builds on. Judge the change, not them. `

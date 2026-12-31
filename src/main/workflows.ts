@@ -2,7 +2,8 @@ import { isQueueRoute } from '../shared/queue-route';
 import { sessionProcess } from './session-processes';
 import { basisSessionBlocker, basisWorkflowBlocker } from './worktree-basis-receipts';
 import { phaseRules, stepNeedsApproval } from './phase-rules';
-import { queueWorkflowIds, waitsForALook } from '../shared/queue-cards';
+import { queueRetry, queueWorkflowIds, waitsForALook } from '../shared/queue-cards';
+import { answersWait } from './agent-questions';
 import type { Session, Workflow } from '../shared/types';
 import { planInputBlocker, recordManualPlanResult } from './workflow-manual-review';
 import { WorkflowCardClaim, reviewedWorkflows, staleCardReview } from './workflow-card-review';
@@ -139,6 +140,16 @@ export class WorkflowEngine {
         checkPlanCardInputs(this.store, cardId, this.inOwnFolder(flow, cardId), flow.id);
     }
     return this.claim(input);
+  }
+
+  /** Who answers while the run still works has given the go-ahead for its step, just like somebody who answers afterwards. */
+  private goOnWithAnswers(id: string): void {
+    const flow = this.store.workflow(id);
+    // A round starts its cards itself and has already counted this one.
+    if (flow.startError || flow.plan || !answersWait(this.store.db, id)) return;
+    try { this.setState({ id, state: 'running', expected: queueRetry(flow).expected }); }
+    // It stays where it is, with its answers, until somebody starts it.
+    catch (error) { this.store.saveWorkflowStartError(id, error); }
   }
 
   /** Goes on with a step whose agent stopped at its usage limit. A planned card is still bound to its unchanged review. */
@@ -293,6 +304,7 @@ export class WorkflowEngine {
       if (current.plan) completed = this.rounds.record(current, session, completed);
       this.store.finishWorkflowCard(session.id, completed);
       if (current.state === 'running' && current.currentStep === linked.stepIndex && !completed) this.store.setWorkflowState(current.id, 'paused');
+      if (!completed) this.goOnWithAnswers(current.id);
     }
     // A different card may have been waiting for this session's capacity or
     // verified prerequisite. Never launch it from a stale renderer snapshot.

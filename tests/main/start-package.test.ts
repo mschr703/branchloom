@@ -483,7 +483,8 @@ describe('steps and reviews', () => {
     expect(text).toMatch(/<agent-report>\nEarlier run on this card\. Unverified report of an agent[^<]*\n- Checked, according to the agent: StartDistance steht in der amtlichen Referenz, Schreiben ist erlaubt\.[^<]*<\/agent-report>/);
     expect(parts.map(part => part.id)).not.toContain('previous');
     expect(text.trimEnd().endsWith('leave both lines out without mentioning them.')).toBe(true);
-    expect(f.start({ checkout, review }).text).not.toMatch(/<project-files>|<earlier-review>/);
+    // The first look is not coloured by what the agent says about its own work.
+    expect(f.start({ checkout, review }).text).not.toMatch(/<project-files>|<earlier-review>|<agent-report>|StartDistance/);
   });
 
   it('does not take the folder home of a project for somebody’s private folder', () => {

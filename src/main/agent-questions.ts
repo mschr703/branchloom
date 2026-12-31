@@ -9,7 +9,7 @@ type Row = {
   agent_name: string; card_revision: number; current_revision: number; card_changed: number; card_archived_at: string | null; session_state: string;
   question: string; asked_at: string; answer_id: string | null; answer: string | null; answer_source: 'user' | null;
   answered_at: string | null; delivery: AgentQuestionDelivery; delivered_at: string | null;
-  delivery_note: string | null; paused: number; ended: number; continued: number;
+  delivery_note: string | null; paused: number; ended: number; one_shot: number; taken: number; continued: number;
 };
 
 /** SQL for a question `q` and its card `c`: the card still asks for what the agent read. Sorting it changes nothing about that. */
@@ -33,6 +33,9 @@ const ENDED_SQL = `q.delivery = 'open' AND q.answer_id IS NULL
     WHERE step.session_id = s.id AND step.state = 'needs_review' AND step.step_index = route.current_step AND route.state = 'paused')
   AND s.id = (SELECT latest.id FROM sessions latest WHERE latest.card_id = q.card_id
     ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)`;
+/** Every start of a card takes along the answers it has. So one that came after the end of its run has arrived with the next start. */
+const TAKEN_SQL = `q.delivery = 'prepared' AND s.state <> 'running' AND EXISTS (SELECT 1 FROM sessions later
+  JOIN session_start_packages start ON start.session_id = later.id WHERE later.card_id = q.card_id AND later.started_at >= answer.created_at)`;
 const OPEN_SQL = `(${RECEIVABLE_SQL} OR ${PAUSED_SQL} OR ${ENDED_SQL})`;
 
 export function installAgentQuestions(db: Database.Database): void {
@@ -59,7 +62,8 @@ function questionRow(store: StudioStore, id: string): Row | undefined {
     NOT (${questionFitsCard}) AS card_changed, c.archived_at AS card_archived_at,
     s.state AS session_state, a.name AS agent_name,
     answer.answer, answer.source AS answer_source, answer.created_at AS answered_at,
-    ${PAUSED_SQL} AS paused, ${ENDED_SQL} AS ended,
+    ${PAUSED_SQL} AS paused, ${ENDED_SQL} AS ended, ${TAKEN_SQL} AS taken,
+    EXISTS (SELECT 1 FROM session_run_evidence launch WHERE launch.session_id = s.id AND launch.mode = 'one-shot' AND launch.agent_kind IN ('codex', 'claude')) AS one_shot,
     q.delivery = 'stale' AND EXISTS (SELECT 1 FROM session_waits pause WHERE pause.session_id = s.id AND pause.resumed_session_id IS NOT NULL) AS continued
     FROM agent_questions q JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
     JOIN sessions s ON s.id = q.session_id AND s.card_id = q.card_id AND s.project_id = q.project_id
@@ -74,11 +78,11 @@ function asQuestion(store: StudioStore, row: Row): AgentQuestion {
     sessionId: row.session_id, agentName: row.agent_name, cardRevision: row.card_revision,
     currentRevision: row.current_revision, cardChanged: row.card_changed === 1, cardArchived: Boolean(row.card_archived_at), sessionState: row.session_state, question: row.question,
     askedAt: row.asked_at, answerId: row.answer_id, answer: row.answer, answerSource: row.answer_source,
-    answeredAt: row.answered_at, delivery: row.delivery, deliveredAt: row.delivered_at,
-    deliveryNote: row.delivery_note,
+    answeredAt: row.answered_at, delivery: row.taken ? 'delivered' : row.delivery, deliveredAt: row.delivered_at,
+    deliveryNote: row.taken ? null : row.delivery_note,
     receivable: row.delivery === 'open' && !row.answer_id && !row.card_archived_at && row.session_state === 'running' &&
       !row.card_changed && store.latestSession(row.card_id)?.id === row.session_id,
-    paused: row.paused === 1, ended: row.ended === 1, continued: row.continued === 1,
+    paused: row.paused === 1, ended: row.ended === 1, oneShot: row.one_shot === 1, continued: row.continued === 1,
   };
 }
 
@@ -181,8 +185,15 @@ function terminalMessage(row: Row, answer: string): string {
   return `[Branchloom answer for question ${row.id}] Original question: ${terminalLine(row.question)}. Decision: ${terminalLine(answer)}. Please confirm in your work whether you applied this decision.`;
 }
 
+/** The run of the current step ended undone, and the person has answered all it asked. No later run has these answers yet. */
+export const answersWait = (db: Database.Database, workflowId: string): boolean => !routeQuestion(db, workflowId) && db.prepare(`SELECT 1 FROM workflow_progress asked
+  JOIN workflows route ON route.id = asked.workflow_id JOIN sessions s ON s.id = asked.session_id
+  JOIN agent_questions q ON q.session_id = s.id JOIN cards c ON c.id = q.card_id JOIN agent_question_answers answer ON answer.id = q.answer_id
+  WHERE asked.workflow_id = ? AND asked.state = 'needs_review' AND asked.step_index = route.current_step AND route.state = 'paused' AND s.state = 'exited' AND s.exit_code = 0
+    AND c.archived_at IS NULL AND ${questionFitsCard} AND q.delivery = 'prepared' AND NOT (${TAKEN_SQL})`).get(workflowId) !== undefined;
+
 /** Prepare once, then send to each exact live session. A crash never silently replays a prepared answer.
- * Where the run has ended, `goOn` starts its step again. Every start of the card reads the answers it has. */
+ * A run that works off its task takes no input: the answer lies ready for the next one. Where the run has ended, `goOn` starts its step again. */
 export function answerAgentQuestions(store: StudioStore, input: AnswerAgentQuestions,
   send: (sessionId: string, text: string) => void, goOn?: (workflowId: string) => void): AgentQuestion[] {
   if (!input || typeof input.projectId !== 'string' || !Array.isArray(input.questionIds)
@@ -211,7 +222,7 @@ export function answerAgentQuestions(store: StudioStore, input: AnswerAgentQuest
         continue;
       }
       assertReceivable(store, row);
-      if (terminalMessage(row, text).length > 10_000) throw new Error('Shared answer is too long for this terminal session.');
+      if (!row.one_shot && terminalMessage(row, text).length > 10_000) throw new Error('Shared answer is too long for this terminal session.');
     }
     const id = randomUUID();
     store.db.prepare("INSERT INTO agent_question_answers (id, project_id, answer, source, created_at) VALUES (?, ?, ?, 'user', ?)")
@@ -224,15 +235,16 @@ export function answerAgentQuestions(store: StudioStore, input: AnswerAgentQuest
     // The same run may have asked more. Its next one shall know all answers.
     if (routeQuestion(store.db, workflowId)) continue;
     const { session_id: run } = questionRow(store, [...ended].find(([, route]) => route === workflowId)![0])!;
-    const note = (values: string) => store.db.prepare(`UPDATE agent_questions SET ${values} WHERE session_id = @run AND delivery = 'prepared'`);
-    try {
-      goOn!(workflowId);
-      note("delivery = 'delivered', delivered_at = @at, delivery_note = NULL").run({ run, at: new Date().toISOString() });
-    } catch (error) { note('delivery_note = @text').run({ run, text: error instanceof Error ? error.message.slice(0, 300) : 'Start failed.' }); }
+    // Without a free place the card starts later. Until then the answer only lies ready.
+    try { goOn!(workflowId); }
+    catch (error) {
+      store.db.prepare("UPDATE agent_questions SET delivery_note = ? WHERE session_id = ? AND delivery = 'prepared'")
+        .run(error instanceof Error ? error.message.slice(0, 300) : 'Start failed.', run);
+    }
   }
   for (const id of prepared) {
-    if (ended.has(id)) continue;
     const row = questionRow(store, id)!;
+    if (ended.has(id) || row.one_shot) continue;
     try {
       assertReceivable(store, row);
       send(row.session_id, terminalMessage(row, text));

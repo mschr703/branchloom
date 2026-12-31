@@ -21,9 +21,10 @@ function questionTime(askedAt: string, locale: string, t: typeof decisionCopy.de
 function status(question: AgentQuestion, t: typeof decisionCopy.de): string {
   if (question.paused) return t.pausedDelivery;
   if (question.ended) return t.askedAndEnded;
+  if (question.receivable && question.oneShot) return t.answerAfterRun;
   if (question.continued) return t.continuedDelivery;
   if (question.delivery === 'delivered') return t.delivered;
-  if (question.delivery === 'prepared') return question.sessionState === 'running' ? t.prepared : t.nextStart;
+  if (question.delivery === 'prepared') return question.sessionState === 'running' && !question.oneShot ? t.prepared : t.nextStart;
   if (question.delivery === 'stale') return t.stale;
   if (question.delivery === 'failed') return t.failed;
   if (question.cardArchived) return t.archiveDelivery;
@@ -165,7 +166,7 @@ export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOp
         <button type="button" className="decision-subaction" onClick={() => onOpenCard(item.cardId)}>{t.card}</button>
         <button type="button" className="decision-subaction" onClick={() => onOpenSession(item.sessionId)}>{t.session}</button>
       </div>
-      {!item.receivable && <div className="agent-question-answer">
+      {(!item.receivable || item.oneShot) && <div className="agent-question-answer">
         {item.answer && <p><strong>{t.yourAnswer}</strong> {item.answer}</p>}
         <span>{status(item, t)}{item.deliveryNote ? ` · ${item.deliveryNote}` : ''}</span>
       </div>}

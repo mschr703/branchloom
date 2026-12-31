@@ -23,7 +23,8 @@ it('keeps the question of a run that has ended open for an answer', async () => 
     cardArchived: false, sessionState: 'exited', question: 'May I use the old tool?', askedAt: '2026-11-26T09:00:00.000Z', answerId: null, answer: null, answerSource: null,
     answeredAt: null, delivery: 'open', deliveredAt: null, deliveryNote: null, receivable: false, ended: true };
   const saved: AgentQuestion = { ...ended, id: 'question-3', ended: false, answerId: 'answer', answer: 'No.', delivery: 'prepared' };
-  Object.defineProperty(window, 'studio', { configurable: true, value: { agentQuestions: vi.fn(async () => [ended, saved]) } });
+  const working: AgentQuestion = { ...ended, id: 'question-4', cardId: 'card-2', ended: false, sessionState: 'running', receivable: true, oneShot: true };
+  Object.defineProperty(window, 'studio', { configurable: true, value: { agentQuestions: vi.fn(async () => [ended, saved, working]) } });
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
@@ -32,6 +33,7 @@ it('keeps the question of a run that has ended open for an answer', async () => 
     expect(row('question-2').closest('details')).toBeNull();
     expect(row('question-2').textContent).toContain('Der Lauf ist zu Ende. Mit deiner Antwort macht der Agent weiter.');
     expect([...row('question-2').querySelectorAll('button')].map(button => button.textContent)).toContain('Antworten');
+    expect(row('question-4').textContent).toContain('Der Agent arbeitet noch. Deine Antwort bekommt er nach diesem Lauf.');
     expect(row('question-3').closest('details')).not.toBeNull();
     expect(row('question-3').textContent).toContain('geht beim nächsten Start der Karte mit');
   } finally { await act(async () => root.unmount()); host.remove(); }

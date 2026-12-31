@@ -15,7 +15,9 @@ Eine solche Frage bleibt offen, solange der Schritt der Karte angehalten ist, ke
 - in der Liste **Nicht fertig geworden** der Automatik mit **Antworten** direkt an der Karte,
 - unter **Entscheidungen → Agentenfragen** wie jede andere Frage.
 
-Branchloom speichert die Antwort und beginnt den angehaltenen Schritt noch einmal. Die Antwort steht im Auftrag dieses Laufs unter den schon gegebenen Antworten. Hat derselbe Lauf mehrere Fragen gestellt, beginnt der neue erst nach der letzten Antwort. Kann die Karte gerade nicht starten, bleibt die Antwort mit dem Grund gespeichert und geht beim nächsten Start der Karte mit. Wer ohne Antwort weitermachen will, startet den Schritt im Ablauf der Karte neu. Die Frage gilt dann als erledigt.
+Branchloom speichert die Antwort und beginnt den angehaltenen Schritt noch einmal. Die Antwort steht ungekürzt im Auftrag dieses Laufs. In späteren Läufen steht sie dort noch in Kurzform. Hat derselbe Lauf mehrere Fragen gestellt, beginnt der neue erst nach der letzten Antwort. Kann die Karte gerade nicht starten, bleibt die Antwort mit dem Grund gespeichert und geht beim nächsten Start der Karte mit. Du kannst auch schon antworten, während der Lauf noch arbeitet. Die Antwort liegt dann bereit. Endet der Lauf ohne Fertigmeldung und sind alle seine Fragen beantwortet, macht die Karte von selbst weiter. Wird der Agent trotz seiner Frage fertig, bleibt es bei diesem einen Lauf.
+
+Wer ohne Antwort weitermachen will, startet den Schritt im Ablauf der Karte neu. Die Frage gilt dann als erledigt.
 
 ### Ähnliche Fragen als Vorschlag
 
