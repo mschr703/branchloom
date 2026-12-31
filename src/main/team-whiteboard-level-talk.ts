@@ -1,6 +1,7 @@
 import { answerTime } from '../shared/device-manager';
 import type { TeamWhiteboardTalkInput, WhiteboardTalkReply } from '../shared/whiteboard-talk';
 import type { StudioStore } from './store';
+import { patiently } from './team-patience';
 import type { TeamRemoteClient } from './team-remote-client';
 import { askAgent, workflowProfile } from './team-whiteboard-ai';
 import { requireWhiteboardManager, type WhiteboardManagerSource } from './team-whiteboard-manager';
@@ -38,7 +39,8 @@ export async function discussTeamWhiteboardLevel(remote: Remote, input: TeamWhit
     fixed: item => item.planState === 'accepted' && !('subBoard' in item && item.subBoard),
     edits: project.canEditDraft && whole.changeSetsEnabled ? { boards: !!whole.boardSetsEnabled } : undefined,
     cards: board?.cards.filter(card => !card.completedAt).map(card => ({ title: card.title, column: names.get(card.columnId) ?? '' })) }, (prompt, answer) => askAgent(profile, prompt, answer, answerTime('xhigh')));
-  await access();
-  if (managerKey !== undefined) await manager();
+  // The answer is ready. A silent team server says nothing against it.
+  await patiently(access);
+  if (managerKey !== undefined) await patiently(manager);
   return reply;
 }

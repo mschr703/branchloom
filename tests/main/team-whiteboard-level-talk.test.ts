@@ -51,6 +51,18 @@ const prompt = () => pipe.start.mock.calls.at(-1)![1] as string;
 const edit = (action: string, extra: object) => ({ action, box: null, title: null, text: null, shape: null, in: null, x: null, y: null, from: null, to: null, label: null, ...extra });
 const named = (rows: Row[], title: string) => rows.find(row => row.title === title)!.id;
 
+/** Asks a silent team server again at once instead of after four seconds. Every other timer keeps its time, also the ones of the connection. */
+function withoutTheWait() {
+  const real = setTimeout, spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((done: () => void, ms?: number, ...rest: []) =>
+    real(done, ms === 4_000 && new Error().stack!.includes('team-patience') ? 0 : ms, ...rest)) as typeof setTimeout);
+  onTestFinished(() => spy.mockRestore());
+}
+/** The next read of the team reaches a server that restarts. */
+function silentOnce(remote: TeamRemoteClient) {
+  const real = remote.workspace;
+  remote.workspace = async () => { remote.workspace = real; throw new Error('Coordinator request failed (HTTP 502).'); };
+}
+
 /** A host with a team, and the device of one member with an agent of its own. */
 async function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-talk-'));
@@ -171,6 +183,22 @@ describe('talking about the shared whiteboard', () => {
     answer();
     pipe.start.mockImplementationOnce(() => { revokeTeamMember(store.db, owner.credential, leaving.memberId); });
     await expect(ask({}, leaving)).rejects.toThrow('access was revoked');
+    expect(pipe.start).toHaveBeenCalledOnce();
+  });
+
+  it.each(['access', 'manager'] as const)('keeps a paid answer while the team server restarts right before the last look at the %s', async part => {
+    withoutTheWait();
+    const { store, owner, client, scope, add } = await fixture();
+    add('Bezahlen');
+    const agent = store.saveAgent({ kind: 'codex', name: 'Manager', model: 'own-model', enabled: true, command: 'codex', args: [] });
+    saveTeamManagerSettings(store, { credential: owner.credential, agentId: agent.id, model: 'manager-model', effort: 'medium', initiative: 'balanced', expectedRevision: 0 });
+    const who = { memberId: owner.owner.id, credential: owner.credential }, remote = client(who), other = client(who);
+    const whiteboardProfiles = { store, remote: other, manager: { settings: vi.fn() } };
+    const { manager } = await whiteboardManager(whiteboardProfiles, { ...scope, memberId: who.memberId });
+    answer();
+    pipe.start.mockImplementationOnce(() => { silentOnce(part === 'access' ? remote : other); });
+    const reply = await discussTeamWhiteboardLevel(remote, { ...scope, expectedMemberId: who.memberId, boardId: null, question: 'Was fehlt?', managerKey: manager!.key }, { store, whiteboardProfiles });
+    expect(reply.answer).toBe('Es fehlt die Kasse.');
     expect(pipe.start).toHaveBeenCalledOnce();
   });
 
