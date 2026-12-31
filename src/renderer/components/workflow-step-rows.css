@@ -11,6 +11,12 @@
 .workflow-step-row-settings label { display: flex; flex-direction: column; gap: 5px; min-width: 0; color: var(--muted); font-size: 12px; font-weight: 600; }
 .workflow-step-row-settings input,
 .workflow-step-row-settings select { min-width: 0; min-height: 34px; padding: 5px 8px; font-size: 12px; }
+.wf-side-by-side { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 10px; font-size: 13px; line-height: 1.5; }
+.wf-side-by-side > p { min-width: 0; flex: 1 1 270px; margin: 0; }
+.wf-side-by-side button { min-width: 0; min-height: 40px; white-space: normal; }
+@media (max-width: 620px), (pointer: coarse) {
+  .wf-side-by-side button { min-height: 44px; }
+}
 @media (max-width: 600px) {
   .workflow-step-row-settings { grid-template-columns: minmax(0, 1fr); }
   .workflow-step-row-head { align-items: flex-start; flex-direction: column; }

@@ -136,6 +136,16 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
   const [agentByColumn, setAgentByColumn] = useState<Record<string, string>>({});
   const [modelByColumn, setModelByColumn] = useState<Record<string, string>>({});
   const [effortByColumn, setEffortByColumn] = useState<Record<string, ColumnEffort | ''>>({});
+  // In a chosen Roblox game only one card works at a time, whatever a step allows. Until that is known, nothing is promised.
+  const [inTurns, setInTurns] = useState(true), team = Boolean(snapshot.team);
+  useEffect(() => {
+    setInTurns(true);
+    if (!showForm || team) return;
+    let active = true;
+    void Promise.resolve(window.studio.projectStudio?.({ projectId: snapshot.project.id, look: false }))
+      .then(known => { if (active) setInTurns(Boolean(known?.place)); }, () => undefined);
+    return () => { active = false; };
+  }, [showForm, team, snapshot.project.id]);
   const [queueTemplateId, setQueueTemplateId] = useState(snapshot.queue.templateWorkflowId ?? '');
   const [queueHours, setQueueHours] = useState(0);
   const [queueUntilText, setQueueUntilText] = useState('');
@@ -465,6 +475,8 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
         toggleWorktree={(id) => { toggle(id, worktreeIds, setWorktreeIds); if (worktreeIds.includes(id)) { setParallelIds((old) => old.filter((item) => item !== id)); setReviewIds((old) => old.filter((item) => item !== id)); } }}
         toggleParallel={(id) => { toggle(id, parallelIds, setParallelIds); if (!parallelIds.includes(id)) setReviewIds((old) => old.filter((item) => item !== id)); }}
         toggleReview={(id) => toggle(id, reviewIds, setReviewIds)}
+        free={team || inTurns ? 0 : cardIds.filter(id => !snapshot.cardWaits?.[id]?.some(wait => wait.state !== 'done')).length}
+        sideBySide={(id) => { setWorktreeIds(old => [...new Set([...old, id])]); setParallelIds(old => [...new Set([...old, id])]); }}
         changeAgent={(id, agentId) => {
           if (agentId && reviewIds.includes(id) && !snapshot.agents.some(agent => agent.id === agentId && agent.kind === 'codex')) return;
           setAgentByColumn(old => ({ ...old, [id]: agentId }));
