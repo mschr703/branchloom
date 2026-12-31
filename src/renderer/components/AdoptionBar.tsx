@@ -3,8 +3,10 @@ import { Check, GitMerge } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import { adoptionBusy, reasonText, type AdoptionStep, type useAdoption } from '../use-adoption';
 import type { CardMerge } from '../../shared/diff-review';
+import type { ChangedRequirement } from '../../shared/integration-evidence';
 import type { JoinedChange } from '../../shared/divergent-integration';
-import { adoptionText, ownFiles } from './adoption-language';
+import { adoptionText, ownFiles, requirementDraft } from './adoption-language';
+import { ChangedRequirements } from './ChangedRequirements';
 import { useCheckText } from './check-phrases-language';
 import { LeftIntegrations, leftOf } from './LeftIntegrations';
 import { TakeBackButton } from './TakeBackButton';
@@ -87,6 +89,9 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
   const askAgent = (merge: CardMerge) => onDraft?.([t('joinDraft', merge.branch), merge.open.length > 0 && t('joinDraftMarks', merge.branch, merge.open.join(', ')),
     merge.whole.length > 0 && t('joinDraftWhole', taken(merge).join(', ')), t('joinDraftEnd')].filter(Boolean).join('\n\n'));
 
+  /** The way to a new run for this page. The agent gets what changed as a draft where there is something to say. */
+  const newRun = (changed?: ChangedRequirement[]) => onDraft && changed?.length ? () => onDraft(requirementDraft(language, changed)) : onOpenPart && (() => onOpenPart('agent'));
+
   let text: ReactNode, note: ReactNode, warning: ReactNode, buttons: ReactNode, more: ReactNode, alert = false, wrong = false;
   switch (step.kind) {
     case 'loading': case 'checking': case 'saving': case 'merging': case 'adopting':
@@ -141,27 +146,34 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
       text = t('script'); more = <ScriptForm language={language} first={step.name ?? ''} onSave={name => { clicked.current = true; void adoption.saveScript(name); }} />;
       break;
     case 'confirm': {
-      if (reviews) { text = reviews.text; note = reviews.note; buttons = main(reviews.label, reviews.open); break; }
-      warning = adoption.secret && t('secrets', adoption.secret);
+      const { nearby, meanwhile } = step, prepareRun = newRun(nearby);
+      const concerns = [meanwhile && t('meanwhile'), nearby?.length && t(meanwhile ? 'concernsToo' : 'mayConcern')].filter(Boolean).join(' ');
+      if (meanwhile) alert = true;
+      if (nearby?.length) {
+        alert = true;
+        more = <div className="adoption-more"><ChangedRequirements items={nearby} language={language} />{prepareRun && <p>{t('noLongerFits')} {other(t('rerun'), prepareRun)}</p>}</div>;
+      }
+      if (reviews) { text = reviews.text; note = reviews.note; warning = concerns; buttons = main(reviews.label, reviews.open); break; }
+      warning = [concerns, adoption.secret && t('secrets', adoption.secret)].filter(Boolean).join(' ');
       note = [adoption.mergeDiff && t('joined', step.branch), step.script && t('passed', step.script), step.openFiles && ownFiles(t, !!step.script)].filter(Boolean).join(' ');
       const doubt = step.lastRun && ({ stopped: ['stoppedRun', 'halfDone'], elsewhere: ['otherRun', 'onlyHere'] } as const)[step.lastRun];
       if (step.untested) {
         // Nothing but the person stands between a joined result and the project here.
         text = <strong>{t('noTest')}</strong>; alert = true;
         warning = <>{doubt && <>{t(doubt[0])} {t(doubt[1])}<br /></>}{t('untested')}{warning && <><br />{warning}</>}</>;
-        buttons = <>{main(t('withoutTest'), () => void adoption.adopt(step.branch, { withoutTest: true, lastRun: step.lastRun }), <GitMerge size={16} aria-hidden />)}
+        buttons = <>{main(t('withoutTest'), () => void adoption.adopt(step.branch, { withoutTest: true, lastRun: step.lastRun, nearby }), <GitMerge size={16} aria-hidden />)}
           {other(t('folder'), adoption.mergeDiff ? joinedFolder : cardFolder)}{step.untested.others && other(t('nameTest'), adoption.nameTest)}</>;
         break;
       }
       if (doubt) {
         text = <strong>{t(doubt[0])}</strong>; alert = true;
         warning = <>{t(doubt[1])}{warning && <><br />{warning}</>}</>;
-        buttons = <>{main(t('anyway'), () => void adoption.adopt(step.branch, { lastRun: step.lastRun }), <GitMerge size={16} aria-hidden />)}
-          {onOpenPart && other(t('rerun'), () => onOpenPart('agent'))}</>;
+        buttons = <>{main(t('anyway'), () => void adoption.adopt(step.branch, { lastRun: step.lastRun, nearby }), <GitMerge size={16} aria-hidden />)}
+          {!nearby?.length && onOpenPart && other(t('rerun'), () => onOpenPart('agent'))}</>;
         break;
       }
       text = <strong>{t('confirm', step.branch)}</strong>;
-      buttons = main(t('now'), () => void adoption.adopt(step.branch), <GitMerge size={16} aria-hidden />);
+      buttons = main(t('now'), () => void adoption.adopt(step.branch, { nearby }), <GitMerge size={16} aria-hidden />);
       break;
     }
     case 'released':
@@ -192,16 +204,17 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
       break;
     }
     case 'stuck': {
-      const { obstacle, reason, files } = step;
+      const { obstacle, reason, files, changed } = step, prepareRun = newRun(changed);
       if (files?.length) more = <div className="adoption-more"><ul>{files.slice(0, 8).map(file => <li key={file}><code>{file}</code></li>)}{files.length > 8 && <li>+{files.length - 8}</li>}</ul></div>;
-      alert = true; wrong = ['other', 'files', 'qa', 'rerun'].includes(obstacle);
+      if (changed) more = <div className="adoption-more"><ChangedRequirements items={changed} language={language} /></div>;
+      alert = true; wrong = !changed && ['other', 'files', 'qa', 'rerun'].includes(obstacle);
       text = obstacle === 'order' ? t('order', target ?? '') : obstacle === 'agent' ? t('running') : obstacle === 'commit' ? t('uncommitted')
-        : obstacle === 'target' && files?.length ? t('openProjectFiles') : reviews ? reviews.text : reasonText(reason) ? checks.message(reason) : t('stopped');
-      note = obstacle === 'target' ? t('keepOwn') : reviews?.note;
+        : obstacle === 'target' && files?.length ? t('openProjectFiles') : changed ? t('requirements') : reviews ? reviews.text : reasonText(reason) ? checks.message(reason) : t('stopped');
+      note = obstacle === 'target' ? t('keepOwn') : changed && onDraft ? t('solveHint') : reviews?.note;
       if (reviews) { buttons = main(reviews.label, reviews.open); break; }
       const solve = obstacle === 'target' && item ? main(t('projectFolder'), () => void window.studio.openResultDirectory(item.projectId).catch(adoption.fail))
         : obstacle === 'files' ? main(t('folder'), cardFolder)
-          : obstacle === 'rerun' && onOpenPart ? main(t('rerun'), () => onOpenPart('agent'))
+          : obstacle === 'rerun' && prepareRun ? main(t('rerun'), prepareRun)
             : obstacle === 'qa' && onOpenPart ? main(t('checks'), () => onOpenPart('test'))
               : ['rerun', 'qa', 'review'].includes(obstacle) && onCard ? main(t('onCard'), () => { adoption.keep(); onCard(); }) : null;
       buttons = solve ? <>{solve}{other(t('again'), again)}</> : main(t('again'), again);

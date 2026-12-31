@@ -1,4 +1,5 @@
 import type { LanguagePreference } from '../language';
+import type { ChangedRequirement } from '../../shared/integration-evidence';
 
 function line(de: string, en: string, fr: string, zh: string, ru: string) {
   return { de, en, fr, 'zh-CN': zh, ru };
@@ -146,6 +147,43 @@ const labels = {
     'La validation n’est possible qu’une fois la dernière exécution de cette carte terminée avec succès.', '只有此卡片的最近一次运行成功结束后才能确认。', 'Одобрить можно только после успешного завершения последнего запуска этой карточки.'),
   reviewsDone: line('Alles ist freigegeben.', 'Everything is approved.', 'Tout est validé.', '已全部确认。', 'Всё одобрено.'),
   openReviews: line('Prüfung öffnen', 'Open the review', 'Ouvrir la vérification', '打开审核', 'Открыть проверку'),
+  requirements: line('Seit dem letzten Lauf gelten andere Vorgaben. Ob das Ergebnis dazu passt, ist nicht geprüft.', 'Different requirements apply since the last run. Nobody has checked whether the result fits them.',
+    'D’autres consignes s’appliquent depuis la dernière exécution. Personne n’a vérifié si le résultat y correspond.', '自上次运行以来，要求已发生变化。尚未检查结果是否符合。', 'С последнего запуска действуют другие требования. Подходит ли к ним результат, не проверено.'),
+  mayConcern: line('Seit dem letzten Lauf hat sich etwas geändert, das auch diese Karte betreffen könnte.', 'Something has changed since the last run that may concern this card too.',
+    'Depuis la dernière exécution, quelque chose a changé qui pourrait aussi concerner cette carte.', '自上次运行以来有内容发生了变化，可能也涉及此卡片。', 'С последнего запуска кое-что изменилось, и это может касаться и этой карточки.'),
+  meanwhile: line('Noch ist nichts übernommen. Während du geprüft hast, hat sich etwas geändert.', 'Nothing has been adopted yet. Something changed while you were reviewing.',
+    'Rien n’est encore intégré. Quelque chose a changé pendant votre vérification.', '目前还没有集成任何内容。在你检查期间有内容发生了变化。', 'Ещё ничего не перенесено. Пока вы проверяли, кое-что изменилось.'),
+  concernsToo: line('Das könnte auch diese Karte betreffen.', 'It may concern this card too.', 'Cela pourrait aussi concerner cette carte.', '这可能也涉及此卡片。', 'Это может касаться и этой карточки.'),
+  noLongerFits: line('Passt das Ergebnis nicht mehr dazu?', 'Does the result no longer fit?', 'Le résultat ne convient plus ?', '结果不再合适？', 'Результат больше не подходит?'),
+  requirementDraft: line('Seit deinem letzten Lauf hat sich geändert:', 'This has changed since your last run:', 'Voici ce qui a changé depuis ta dernière exécution :', '自你上次运行以来，以下内容发生了变化：', 'С твоего последнего запуска изменилось:'),
+  requirementDraftEnd: line('Prüfe, ob das Ergebnis dazu passt. Ändere nur, was dafür nötig ist, und sag am Ende, was du geprüft hast.',
+    'Check whether the result fits. Only change what is needed for that, and say at the end what you checked.',
+    'Vérifie si le résultat y correspond. Ne modifie que le nécessaire et indique à la fin ce que tu as vérifié.',
+    '请检查结果是否符合。只修改必要的部分，并在最后说明你检查了什么。', 'Проверь, подходит ли к этому результат. Меняй только необходимое и в конце напиши, что было проверено.'),
+  newRule: line('Neue Regel: „{0}“', 'New rule: “{0}”', 'Nouvelle règle : « {0} »', '新规则：“{0}”', 'Новое правило: «{0}»'),
+  goneRule: line('Regel gilt nicht mehr: „{0}“', 'Rule no longer applies: “{0}”', 'Règle qui ne s’applique plus : « {0} »', '规则不再有效：“{0}”', 'Правило больше не действует: «{0}»'),
+  otherRules: line('Die Projektregeln haben sich geändert.', 'The project rules have changed.', 'Les règles du projet ont changé.', '项目规则已更改。', 'Правила проекта изменились.'),
+  newDecision: line('Neue Entscheidung: „{0}“', 'New decision: “{0}”', 'Nouvelle décision : « {0} »', '新决定：“{0}”', 'Новое решение: «{0}»'),
+  movedDecision: line('Entscheidung ist anders zugeordnet: „{0}“', 'Decision is assigned differently: “{0}”', 'Décision attribuée autrement : « {0} »', '决定的关联已更改：“{0}”', 'Решение привязано иначе: «{0}»'),
+  goneDecision: line('Entscheidung gilt nicht mehr: „{0}“', 'Decision no longer applies: “{0}”', 'Décision qui ne s’applique plus : « {0} »', '决定不再有效：“{0}”', 'Решение больше не действует: «{0}»'),
+  someDecision: line('Eine Entscheidung ist dazugekommen.', 'A decision has been added.', 'Une décision s’est ajoutée.', '新增了一项决定。', 'Добавилось решение.'),
+  earlierDecision: line('Eine frühere Entscheidung gilt so nicht mehr.', 'An earlier decision no longer applies as it was.', 'Une décision antérieure ne s’applique plus telle quelle.', '之前的一项决定已不再按原样有效。', 'Прежнее решение в этом виде больше не действует.'),
+  newDesign: line('Neue Designregeln wurden freigegeben.', 'New design rules were approved.', 'De nouvelles règles de conception ont été validées.', '已批准新的设计规则。', 'Одобрены новые правила дизайна.'),
+  goneDesign: line('Die Designregeln wurden zurückgenommen.', 'The design rules were withdrawn.', 'Les règles de conception ont été retirées.', '设计规则已撤回。', 'Правила дизайна отозваны.'),
+  otherDesign: line('Die Designregeln haben sich geändert.', 'The design rules have changed.', 'Les règles de conception ont changé.', '设计规则已更改。', 'Правила дизайна изменились.'),
+  newStyle: line('Für diese Karte gilt jetzt ein Stil.', 'A style now applies to this card.', 'Un style s’applique désormais à cette carte.', '此卡片现在采用一种风格。', 'Для этой карточки теперь действует стиль.'),
+  goneStyle: line('Für diese Karte gilt kein Stil mehr.', 'No style applies to this card any more.', 'Plus aucun style ne s’applique à cette carte.', '此卡片不再采用任何风格。', 'Для этой карточки стиль больше не действует.'),
+  otherStyle: line('Der Stil für diese Karte hat sich geändert.', 'The style for this card has changed.', 'Le style de cette carte a changé.', '此卡片的风格已更改。', 'Стиль этой карточки изменился.'),
+  goneSource: line('Eine Quelle für diese Karte ist nicht mehr freigegeben.', 'A source for this card is no longer shared.', 'Une source de cette carte n’est plus autorisée.', '此卡片的一个来源已不再获准使用。', 'Один из источников этой карточки больше не разрешён.'),
+  otherSharing: line('Das Projekt wird jetzt anders geteilt. Damit gelten andere Vorgaben.', 'The project is now shared differently, so different requirements apply.', 'Le projet est désormais partagé autrement. D’autres consignes s’appliquent donc.',
+    '项目的共享方式已更改，因此适用不同的要求。', 'Проект теперь открыт иначе, поэтому действуют другие требования.'),
+  otherUnknown: line('Was genau anders ist, lässt sich nicht mehr feststellen.', 'It can no longer be determined what exactly is different.', 'Il n’est plus possible de déterminer ce qui a changé exactement.', '已无法确定具体有哪些不同。', 'Уже нельзя установить, что именно изменилось.'),
+  forThisCard: line('Entschieden für diese Karte.', 'Decided for this card.', 'Décidé pour cette carte.', '针对此卡片作出的决定。', 'Решено для этой карточки.'),
+  forEarlier: line('Entschieden für {0}, worauf diese Karte aufbaut.', 'Decided for {0}, which this card builds on.', 'Décidé pour {0}, dont dépend cette carte.', '针对{0}作出的决定，此卡片以其为基础。', 'Решено для {0}, на чём основана эта карточка.'),
+  forOthers: line('Entschieden für {0}.', 'Decided for {0}.', 'Décidé pour {0}.', '针对{0}作出的决定。', 'Решено для {0}.'),
+  sharedWord: line('Gemeinsames Wort: {0}', 'Word in common: {0}', 'Mot en commun : {0}', '共同的词：{0}', 'Общее слово: {0}'),
+  sharedWords: line('Gemeinsame Wörter: {0}', 'Words in common: {0}', 'Mots en commun : {0}', '共同的词：{0}', 'Общие слова: {0}'),
+  quoted: line('„{0}“', '“{0}”', '« {0} »', '“{0}”', '«{0}»'),
   onCard: line('Auf der Karte weitermachen', 'Continue on the card', 'Continuer sur la carte', '在卡片上继续', 'Продолжить в карточке'),
 } satisfies Record<string, ReturnType<typeof line>>;
 
@@ -171,6 +209,27 @@ const project: Partial<Record<AdoptionTextKey, ReturnType<typeof line>>> = {
 
 export const adoptionText = (language: LanguagePreference) => (key: AdoptionTextKey, ...values: string[]) =>
   ((/^(?:main|master)$/.test(values.at(-1) ?? '') && project[key]) || labels[key])[language].replace(/\{(\d)\}/g, (_, index: string) => values[Number(index)] ?? '');
+
+/** One thing that is different since a run, and how it came to this card. The words are those of the person who saved it. */
+export function requirementLine(language: LanguagePreference, { kind, change, text, via, cards = [], words = [] }: ChangedRequirement): { text: string; from: string } {
+  const t = adoptionText(language), said = kind === 'decision' || kind === 'rule' && change !== 'changed' ? text : undefined;
+  const key = ({
+    decision: said ? { new: 'newDecision', gone: 'goneDecision', changed: 'movedDecision' } : { new: 'someDecision', gone: 'earlierDecision', changed: 'earlierDecision' },
+    rule: said ? { new: 'newRule', gone: 'goneRule', changed: 'otherRules' } : { new: 'otherRules', gone: 'otherRules', changed: 'otherRules' },
+    design: { new: 'newDesign', gone: 'goneDesign', changed: 'otherDesign' }, style: { new: 'newStyle', gone: 'goneStyle', changed: 'otherStyle' },
+    source: { new: 'goneSource', gone: 'goneSource', changed: 'goneSource' }, project: { new: 'otherSharing', gone: 'otherSharing', changed: 'otherSharing' },
+    unknown: { new: 'otherUnknown', gone: 'otherUnknown', changed: 'otherUnknown' },
+  } as const satisfies Record<ChangedRequirement['kind'], Record<ChangedRequirement['change'], AdoptionTextKey>>)[kind][change];
+  const names = cards.map(card => t('quoted', card)).join(', ');
+  const from = via === 'direct' ? t('forThisCard') : names && t(via === 'prerequisite' ? 'forEarlier' : 'forOthers', names);
+  return { text: said ? t(key, said) : t(key), from: [from, via === 'possible' && words.length > 0 && t(words.length > 1 ? 'sharedWords' : 'sharedWord', words.join(', '))].filter(Boolean).join(' ') };
+}
+
+/** What a new run has to look at. The app sends all current requirements along with it anyway. */
+export const requirementDraft = (language: LanguagePreference, items: readonly ChangedRequirement[]) => {
+  const t = adoptionText(language);
+  return `${t('requirementDraft')}\n${items.map(item => { const { text, from } = requirementLine(language, item); return `- ${text}${from && ` (${from})`}`; }).join('\n')}\n\n${t('requirementDraftEnd')}`;
+};
 
 /** What becomes of open files in the project, and that the test did not see them. */
 export const ownFiles = (t: ReturnType<typeof adoptionText>, tested: boolean) => tested ? `${t('withoutOwn')} ${t('theyStay')}` : t('ownStay');

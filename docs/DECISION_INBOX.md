@@ -80,13 +80,26 @@ Alles bleibt auf diesem Gerät. Ist ein Projekt mit einem Team geteilt, gelten d
 
 ### Wenn sich eine Vorgabe während der Arbeit ändert
 
-Prüfe vor dem Merken, für welche Karten die Entscheidung gilt und welche frühere Vorgabe sie ersetzt. Eine Ersetzung übernimmt auch die Verknüpfungen der früheren Entscheidung. Ähnliche Wörter allein lösen bei laufenden Karten keine Änderung aus.
+Prüfe vor dem Merken, für welche Karten die Entscheidung gilt und welche frühere Vorgabe sie ersetzt. Eine Ersetzung übernimmt auch die Verknüpfungen der früheren Entscheidung.
 
-Ein lokal gestarteter Agent kann geänderte Vorgaben über sein Fragewerkzeug vor der Arbeit und vor dem Abschluss abrufen. Dafür braucht er einen aktiven Kartenlauf mit Startpaket. Ausgelassene Entscheidungen bleiben draußen. Bei mehr als fünf verknüpften Entscheidungen, zu langen Inhalten oder möglichen Zugangsdaten liefert das Werkzeug keine Teilliste aus. Branchloom schreibt keine Anweisungen in ein laufendes Terminal.
+| Nach dem Start geändert | Das Ergebnis des älteren Laufs |
+|---|---|
+| Eine Projektregel oder das bestätigte Design | wartet, bei allen Karten |
+| Der Stil | wartet, bei allen Karten, für die er gilt |
+| Eine Entscheidung zu dieser Karte oder zu einer, auf der sie aufbaut | wartet |
+| Eine Entscheidung mit gleichem Schlagwort, einem Verweis oder mehreren gemeinsamen Wörtern | wartet |
+| Eine Entscheidung, die mit der Karte nur ein einziges Wort gemeinsam hat | wartet nicht, vor der Übernahme steht ein Hinweis |
+| Die Freigabe einer Quelle, mit der der Lauf gearbeitet hat | wartet |
+
+Alle anderen Karten gehen weiter. Ein gemeinsames Wort allein beweist nichts: „Die Lampen am Fenster sind gelb“ kann eine Karte „Kamera am Fenster“ betreffen, muss es aber nicht. Das entscheidest du beim Übernehmen. In einem geteilten Teamprojekt wartet das Ergebnis auch bei einem einzelnen Wort. Eine Regel, die du aus- und unverändert wieder einschaltest, ist keine Änderung, und ihr Platz in der Liste auch nicht. Neue Karten auf dem Board halten kein fertiges Ergebnis zurück.
+
+An der Karte steht im Wortlaut, was sich geändert hat, bei einer Entscheidung auch, wofür sie gilt. **Neuen Lauf vorbereiten** legt daraus einen Auftrag im Feld der Karte ab, gestartet wird er von Hand. Kommt etwas dazu, während du das Ergebnis ansiehst, wird nichts übernommen. Branchloom zeigt es dir und fragt neu.
+
+Ein lokal gestarteter Agent kann geänderte Vorgaben über sein Fragewerkzeug vor der Arbeit und vor dem Abschluss abrufen. Dafür braucht er einen aktiven Kartenlauf mit Startpaket. Ausgelassene Entscheidungen bleiben draußen. Bei mehr als fünf verknüpften Entscheidungen, zu langen Inhalten oder möglichen Zugangsdaten liefert das Werkzeug keine Teilliste aus. Branchloom schreibt keine Anweisungen in ein laufendes Terminal. Eine Entscheidung mit nur einem gemeinsamen Wort bekommt der Agent als Hinweis, ohne darauf antworten zu müssen. An der Karte bleibt sie stehen, denn ein Abruf sagt nichts über das Ergebnis.
 
 Im privaten Gespräch kann der Manager für bis zu zwölf betroffene Karten den letzten Stand nennen. Er unterscheidet einen ausstehenden Abruf, den Abruf selbst und die Antwort des Agenten. Eine offene Frage oder ein Hindernis bleibt offen. Ein fehlender Abruf sagt nichts darüber aus, ob ein Gerät online ist.
 
-Ändert sich eine bestätigte Vorgabe, hält Branchloom die Übernahme des älteren Ergebnisses zurück. Der laufende Agent kann die aktuelle Fassung nach Prüfung bestätigen. Ist der Lauf beendet, braucht die Karte einen neuen Arbeitslauf mit der aktuellen Vorgabe. Ein reiner Prüflauf genügt dafür nicht. Auch nach einer Bestätigung zählen für die Übernahme nur Prüfungen zum aktuellen Stand. Bei der ersten Aktualisierung eines älteren Projekts dient der dann bekannte Stand als Vergleich für spätere Änderungen. Frühere Abrufe kann Branchloom nicht belegen.
+Wartet ein Ergebnis auf eine geänderte Vorgabe, geht es so weiter: Der laufende Agent kann die aktuelle Fassung nach Prüfung bestätigen. Ist der Lauf beendet, braucht die Karte einen neuen Arbeitslauf mit der aktuellen Vorgabe. Ein reiner Prüflauf genügt dafür nicht. Auch nach einer Bestätigung zählen für die Übernahme nur Prüfungen zum aktuellen Stand. Bei der ersten Aktualisierung eines älteren Projekts dient der dann bekannte Stand als Vergleich für spätere Änderungen. Frühere Abrufe kann Branchloom nicht belegen.
 
 ## Entscheidungen des Teams
 
