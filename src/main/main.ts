@@ -1753,7 +1753,7 @@ function installIpc(): void {
   bind('refreshRequirementClaim', (input: Parameters<StudioAPI['refreshRequirementClaim']>[0]) => refreshRequirementClaim(db, input));
   bind('removeRequirementClaim', (input: Parameters<StudioAPI['removeRequirementClaim']>[0]) => removeRequirementClaim(db, input));
   bind('resolveRequirementConflict', (input: Parameters<StudioAPI['resolveRequirementConflict']>[0]) => resolveRequirementConflict(db, input));
-  bind('projectChangelog', (input: Parameters<StudioAPI['projectChangelog']>[0]) => projectChangelog(db, input.projectId, input.period, new Date(), input.scope ?? 'head'));
+  bind('projectChangelog', (input: Parameters<StudioAPI['projectChangelog']>[0]) => projectChangelog(db, input.projectId, input.period, new Date(), input.scope ?? 'head', input.cardId));
   bind('setChangelogReversalIntent', (input: Parameters<StudioAPI['setChangelogReversalIntent']>[0]) => setChangelogReversalIntent(db, input));
   bind('listMilestones', (projectId: string) => listMilestones(db, projectId));
   bind('createMilestone', (input: Parameters<StudioAPI['createMilestone']>[0]) => createMilestone(db, input));
