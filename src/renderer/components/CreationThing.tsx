@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { AudioLines, Box, Headphones, Image, Map as MapIcon, Pause, Play, Shapes, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react';
-import { fileEnding, type Creation, type CreationKind, type CreationScope } from '../../shared/creations';
+import { fileEnding, madeKind, type Creation, type CreationKind, type CreationScope, type Suggestion } from '../../shared/creations';
 import { creationPhrases } from '../creations-language';
 import { useCreationPicture, useCreationPlayer, useCreationSound, useWholePicture } from '../creation-media';
 import './creations.css';
@@ -16,6 +16,8 @@ export function CreationThing({ scope, item, name = '' }: { scope: CreationScope
   const url = useCreationPicture(scope, item), Sign = kindIcons[item.kind];
   return item.svg ? <DrawingImage svg={item.svg} name={name} /> : url ? <img src={url} alt={name} draggable={false} data-photo={item.kind === 'picture' || undefined} /> : <Sign className="creation-sign" data-away={item.kind !== 'icon' && !item.here && !item.roblox && !item.built && item.model === undefined || undefined} aria-hidden={!name} aria-label={name || undefined} strokeWidth={1.5} />;
 }
+
+export const SuggestionThing = ({ scope, icon: { id, name, svg, model }, icon }: { scope: CreationScope; icon: Suggestion }) => <CreationThing scope={scope} item={{ id, name, svg, model, kind: madeKind(icon), here: true }} name={name} />;
 
 /** A sound on this device plays right here. One that stays at Roblox opens there. */
 export function ListenButton({ onOpen, ...sound }: { scope: CreationScope; item: Thing; onOpen(): void; onError(reason: unknown): void }) {

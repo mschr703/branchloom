@@ -54,7 +54,7 @@ it('asks for a few rough versions and shows them without keeping anything', asyn
   expect([cwd.startsWith(f.root), existsSync(cwd)]).toEqual([false, false]);
   // Without a rough version there is nothing to work out.
   f.answers.push({ models: [stand(5), stand(6)] });
-  expect((await f.call({ action: 'draw', kind: 'model', words: 'Tor', finer: true, language: 'de' })).asking).toEqual({ kind: 'model', wish: 'Tor' });
+  expect((await f.call({ action: 'draw', kind: 'model', words: 'Tor', finer: true, language: 'de' })).asking).toEqual([{ id: expect.any(String), kind: 'model', wish: 'Tor', since: expect.any(String), usual: { seconds: 0, runs: 1 } }]);
   await f.done();
 });
 
@@ -79,7 +79,7 @@ it('keeps game maps distinct from props when refining a saved layout, even with 
 it('does not present a prop with a tiny footprint as a map after a failed retry', async () => {
   const invalid = { models: [stand(3, [part('Pfeiler')]), stand(4)] };
   const view = await alone().build({ kind: 'map' }, invalid, invalid);
-  expect(view.failure).toBeTruthy();
+  expect(view.failed).toHaveLength(1);
   expect(view.rounds).toEqual([]);
 });
 
@@ -87,7 +87,7 @@ it('works a rough one out, and changes one with a sentence', async () => {
   const f = alone(), [first] = (await f.build({}, { models: [stand(2), stand(3)] })).rounds[0]!.icons;
   f.answers.push({ models: [stand(2, [part('Dach', { shape: 'wedge', at: [0, 3.5, 0] })])] });
   const asking = f.call({ action: 'draw', words: 'Ausarbeiten', basis: first!.id, finer: true, look: png, language: 'de' });
-  expect((await asking).asking).toEqual({ kind: 'model', wish: 'Marktstand aus Holz', change: 'Ausarbeiten', finer: true });
+  expect((await asking).asking).toMatchObject([{ kind: 'model', wish: 'Marktstand aus Holz', change: 'Ausarbeiten', basis: first!.id, finer: true }]);
   const { rounds } = await f.done(), [finer] = rounds.at(-1)!.icons;
   expect([rounds.at(-1)!.change, rounds.at(-1)!.icons.length, modelParts(finer!.model!).length]).toEqual(['Ausarbeiten', 1, 3]);
   const [, second] = f.asked;
@@ -117,13 +117,13 @@ it('sends a model back once when it cannot be used, and says so after that', asy
   // Better one that floats than none. The good ones come first.
   expect(rounds[0]!.icons.map(({ name }) => name)).toEqual(['Marktstand 3', 'Marktstand 2']);
   const failed = await f.build({}, { models: [] }, { models: 'none' });
-  expect([failed.failure, failed.rounds.length]).toEqual(['Es kam kein brauchbares Modell zurück. Versuch es noch einmal oder beschreib es anders.', 1]);
+  expect([failed.failed!.map(({ failure }) => failure), failed.rounds.length]).toEqual([['Es kam kein brauchbares Modell zurück. Versuch es noch einmal oder beschreib es anders.'], 1]);
   // A rough version has few parts, and one alone is no choice.
   await f.build({}, { models: [stand(2), { name: 'Schloss', parts: Array.from({ length: 17 }, (_, at) => part('Stein', { at: [0, at, 0] })) }] }, { models: [stand(2)] });
   expect(f.asked.at(-1)!.stdin).toContain('model 2 has 17 parts, at most 16 are allowed');
   // The same model once more is no change.
   const [kept] = rounds[0]!.icons;
-  expect((await f.build({ words: 'höher', basis: kept!.id }, { models: [stand(3)] }, { models: [stand(3)] })).failure).toContain('kein brauchbares Modell');
+  expect((await f.build({ words: 'höher', basis: kept!.id }, { models: [stand(3)] }, { models: [stand(3)] })).failed!.at(-1)!.failure).toContain('kein brauchbares Modell');
   expect(f.asked.at(-1)!.stdin).toContain('model 1 is the same as before');
 });
 
@@ -150,7 +150,7 @@ it('has a build agent of its own, next to the one for icons', async () => {
   f.store.saveAgent({ ...f.store.agent(other.id), enabled: false });
   await expect(f.call({ action: 'draw', kind: 'model', words: 'Tor', language: 'de' })).rejects.toThrow('Wähle zuerst einen Agenten mit Codex oder Claude Code zum Bauen.');
   // Something unknown is taken for an icon.
-  await expect(f.call({ action: 'draw', kind: 'toString', words: 'Tor', language: 'de' })).resolves.toMatchObject({ asking: { kind: 'icon' } });
+  await expect(f.call({ action: 'draw', kind: 'toString', words: 'Tor', language: 'de' })).resolves.toMatchObject({ asking: [{ kind: 'icon' }] });
   await f.done();
   setProjectRunPause(f.store, { projectId: f.projectId, paused: true });
   await expect(f.call({ action: 'draw', kind: 'model', words: 'Tor', language: 'de' })).rejects.toThrow('angehalten');

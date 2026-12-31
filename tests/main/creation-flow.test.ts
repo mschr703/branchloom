@@ -7,13 +7,16 @@ import { startCardCreations } from '../../src/main/creation-files';
 import { CreationService, type CreationParts } from '../../src/main/creation-service';
 import { removeFolder } from '../../src/main/remove-folder';
 import { StudioStore } from '../../src/main/store';
+import { setProjectRunPause } from '../../src/main/project-pause';
 import { setTeamCapabilityGrant } from '../../src/main/team-workspace';
-import { VERSION_CHANGED, type CreationFormat, type CreationScope, type CreationsView, type TeamCreationsRequest } from '../../src/shared/creations';
+import { CREATIONS_UNDERWAY, VERSION_CHANGED, type CreationFormat, type CreationScope, type CreationsView, type TeamCreationsRequest } from '../../src/shared/creations';
 import { teamOutage } from '../../src/shared/team-outage';
 import { teamCardFixture } from './team-card-fixture';
 
 /** What an agent answers, one drawing for each radius. */
 const icons = (...radii: number[]) => ({ icons: radii.map(radius => ({ name: `Münze ${radius}`, svg: `<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="${radius}" fill="#e8b04a"/></svg>` })) });
+/** Rough models, one for each height. */
+const stands = (...heights: number[]) => ({ models: heights.map(height => ({ name: `Stand ${height}`, parts: [['Boden', [4, 1, 4], [0, 0.5, 0]], ['Theke', [3, height, 1], [0, 1 + height / 2, 1]]].map(([name, size, at]) => ({ name, shape: 'block', size, at, turn: [0, 0, 0], color: '#8b5a2b', look: 'plain', mirror: false })) })) });
 const png = (name: string) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(name)]);
 /** Something that comes when the test says so. */
 function later<Value = void>() { let give!: (value: Value) => void; const come = new Promise<Value>(resolve => { give = resolve; }); return { come, give }; }
@@ -26,7 +29,7 @@ function computer(remote = {} as CreationParts['remote'], cloud?: CreationScope)
   onTestFinished(() => { vi.unstubAllEnvs(); store.close(); removeFolder(root); });
   const scope = cloud ?? { projectId: store.createProject({ name: 'Beispielprojekt', path: root }).id };
   store.saveWorkflowAgentSettings({ agentId: store.saveAgent({ name: 'Nora', kind: 'codex', command: process.execPath, args: [], model: null, enabled: true }).id, model: 'synthetic', effort: null });
-  const asked: string[] = [], stopped: string[] = [], answers: (object | Promise<object>)[] = [], paintings: string[][] = [];
+  const asked: string[] = [], stopped: string[] = [], answers: (object | Promise<object>)[] = [], paintings: (string[] | Promise<string[]>)[] = [];
   const open = () => new CreationService({ store, remote, owner: async () => null, raster: async svg => Buffer.from(`png ${svg.length}`),
     // Like the real program it ends as soon as nobody wants the answer any more.
     execute: async ({ stdin, outputPath, signal }) => {
@@ -35,7 +38,7 @@ function computer(remote = {} as CreationParts['remote'], cloud?: CreationScope)
       writeFileSync(outputPath, JSON.stringify(await Promise.race([answers.shift() ?? Promise.reject(new Error('Unexpected model call')), ended])));
     },
     paint: async () => {
-      const names = paintings.shift() ?? [], thread = randomUUID(), folder = join(process.env.CODEX_HOME!, 'generated_images', thread);
+      const names = await paintings.shift() ?? [], thread = randomUUID(), folder = join(process.env.CODEX_HOME!, 'generated_images', thread);
       mkdirSync(folder, { recursive: true });
       for (const [index, name] of names.entries()) writeFileSync(join(folder, `ig_${index}.png`), png(name));
       return { thread, said: JSON.stringify({ names, problem: null }), trouble: null };
@@ -49,11 +52,15 @@ function computer(remote = {} as CreationParts['remote'], cloud?: CreationScope)
     save: (creationId: string, format: CreationFormat) => service.file({ ...scope, creationId, format }),
     drafts: () => lies('drafts'), files: () => lies('files'),
     card: (title: string) => store.createCard({ projectId: scope.projectId, columnId: store.snapshot(scope.projectId).columns[0]!.id, title }).id,
+    /** Asks without waiting for the answer. */
+    async order(words: string, more: object = {}) { return (await call({ action: 'draw', words, language: 'de', ...more })).asking!.at(-1)!; },
+    /** Waits until only so many are still on their way. */
+    left: (count = 0) => vi.waitFor(async () => { const now = await read(); if ((now.asking?.length ?? 0) > count) throw new Error('Still asking'); return now; }),
     /** Asks, waits for the answer and gives back what came. */
     async draw(words: string, more: object = {}) {
-      await call({ action: 'draw', words, language: 'de', ...more });
-      const view = await vi.waitFor(async () => { const now = await read(); if (now.asking) throw new Error('Still asking'); return now; });
-      expect(view.failure).toBeUndefined();
+      await this.order(words, more);
+      const view = await this.left();
+      expect(view.failed).toBeUndefined();
       return view.rounds.at(-1)!.icons;
     },
     restart() { service.dispose(); store.close(); store = new StudioStore(file); service = open(); } };
@@ -74,7 +81,7 @@ async function together() {
   };
   return { server, cardId: server.card.id, boss: at({ member: owner.owner, credential: owner.credential }), mika: at(editor) };
 }
-const LOST = 'Coordinator is unavailable.';
+const LOST = 'Coordinator is unavailable.', CLOSED = 'Branchloom wurde geschlossen, bevor der Agent fertig war.';
 /** What stands in the collection and what is kept as an earlier version, by id. */
 const both = ({ collection, past }: CreationsView) => [collection, past!].map(items => items.map(({ id }) => id));
 
@@ -118,18 +125,17 @@ it.each(['alone', 'in a team'])('has everything from before when the app closes 
   const [first, other] = await f.draw('Münze');
   await f.keep(first!.id);
   await f.call({ action: 'draw', words: 'dickerer Rand', basis: first!.id, language: 'de' });
-  const { asking, ...before } = await f.read();
-  expect(asking).toEqual({ kind: 'icon', wish: 'Münze', change: 'dickerer Rand' });
+  const { asking, ...before } = await f.read(), [order] = asking!;
+  expect(asking).toEqual([{ id: expect.any(String), kind: 'icon', wish: 'Münze', change: 'dickerer Rand', basis: first!.id, of: before.rounds[0]!.id, since: expect.any(String) }]);
   f.restart();
-  expect(await f.read()).toEqual({ ...before, failure: 'Branchloom wurde geschlossen, bevor der Agent fertig war.', unanswered: { kind: 'icon', words: 'dickerer Rand', basis: first!.id } });
+  expect(await f.read()).toEqual({ ...before, failed: [{ ...order, failure: CLOSED }] });
   // The answer to the old question changes nothing any more.
   slow.give(icons(9, 8));
   await new Promise(resolve => setTimeout(resolve, 20));
   f.answers.push(icons(16, 15));
-  const [next] = await f.draw('dickerer Rand', { basis: first!.id }), view = await f.keep(next!.id);
+  const [next] = await f.draw('dickerer Rand', { basis: first!.id, again: order!.id }), view = await f.keep(next!.id);
   expect(both(view)).toEqual([[next!.id], [first!.id]]);
   expect(view.rounds.map(({ icons: made }) => made.map(({ name }) => name))).toEqual([['Münze 20', other!.name], ['Münze 16', 'Münze 15']]);
-  expect([view.failure, view.unanswered]).toEqual([undefined, undefined]);
 });
 
 it('lets one of two people win who hand in a new version at the same time, and leaves the other one their work', async () => {
@@ -280,9 +286,9 @@ it('holds a card back when nothing of the team server can be reached for a momen
 it('ends the agent when somebody calls the drawing off, and asks no other one', async () => {
   const f = computer(), slow = later<object>();
   f.answers.push(slow.come);
-  await f.call({ action: 'draw', words: 'Münze', language: 'de' });
+  const { id } = await f.order('Münze');
   await vi.waitFor(() => { if (!f.asked.length) throw new Error('Not asked yet'); });
-  expect((await f.call({ action: 'cancel' })).asking).toBeUndefined();
+  expect((await f.call({ action: 'cancel', orderId: id })).asking).toBeUndefined();
   // Nothing in this answer can be used. Usually that is worth a second question.
   slow.give({ icons: [] });
   await new Promise(resolve => setTimeout(resolve, 50));
@@ -359,17 +365,156 @@ it('shows what changed on a card while the agent is still drawing', async () => 
   expect(needs.map(({ name }) => name)).toEqual(['Glocke']);
 });
 
-it('still knows the wish after the app closed in the middle of a round', async () => {
+it('still knows everything that was on its way after the app closed', async () => {
   const f = computer(), slow = later<object>();
-  f.answers.push(slow.come);
-  await f.call({ action: 'draw', words: 'Leuchtturm bei Nacht', language: 'de' });
+  f.answers.push(slow.come, slow.come);
+  await f.order('Leuchtturm bei Nacht'); await f.order('Marktstand', { kind: 'model' });
+  const { asking, ...before } = await f.read();
   f.restart();
   slow.give(icons(20, 18));
-  const told = { failure: 'Branchloom wurde geschlossen, bevor der Agent fertig war.', unanswered: { kind: 'icon', words: 'Leuchtturm bei Nacht' } };
-  for (let look = 0; look < 2; look++) expect(await f.read()).toMatchObject(told);
+  for (let look = 0; look < 2; look++) expect(await f.read()).toEqual({ ...before, failed: asking!.map(order => ({ ...order, failure: CLOSED })) });
   // Nobody has to hear that again every day.
   f.restart();
-  expect(await f.read()).not.toHaveProperty('unanswered');
+  expect(await f.read()).toEqual(before);
+});
+
+it('still knows what an older Branchloom was asked for when it closed', async () => {
+  const f = computer();
+  f.store.db.exec("CREATE TABLE creation_questions (project_id TEXT NOT NULL, workspace_id TEXT NOT NULL DEFAULT '', member_id TEXT NOT NULL DEFAULT '', question_json TEXT NOT NULL, PRIMARY KEY (project_id, workspace_id, member_id))");
+  const ask = f.store.db.prepare('INSERT INTO creation_questions VALUES (?, ?, ?, ?)');
+  ask.run(f.scope.projectId, '', '', JSON.stringify({ kind: 'model', words: 'Leuchtturm' }));
+  ask.run(f.scope.projectId, 'w', 'm', JSON.stringify({ kind: 'icon', words: 'dickerer Rand', basis: 'x' }));
+  f.restart();
+  expect((await f.read()).failed).toMatchObject([{ kind: 'model', wish: 'Leuchtturm', failure: CLOSED }]);
+  f.restart();
+  expect(await f.read()).not.toHaveProperty('failed');
+});
+
+it('makes several things at the same time and shows each of them as soon as it is there', async () => {
+  const f = computer(), coin = later<object>(), stand = later<object>(), harbour = later<string[]>();
+  f.answers.push(coin.come, stand.come); f.paintings.push(harbour.come);
+  const first = await f.order('Münze');
+  await vi.waitFor(() => { expect(f.asked).toHaveLength(1); });
+  const second = await f.order('Marktstand', { kind: 'model' }), third = await f.order('Hafen', { kind: 'picture' });
+  expect((await f.read()).asking).toEqual([['icon', 'Münze', first], ['model', 'Marktstand', second], ['picture', 'Hafen', third]].map(([kind, wish, { id }]: any) => ({ id, kind, wish, since: expect.any(String) })));
+  // What was asked for later can be there first. It keeps its id, so that everybody sees what became of it.
+  stand.give(stands(2, 3));
+  const { asking, rounds } = await f.left(2);
+  expect([asking!.map(({ id }) => id), rounds.map(({ id, wish }) => [id, wish])]).toEqual([[first.id, third.id], [[second.id, 'Marktstand']]]);
+  coin.give(icons(20, 18)); harbour.give(['Hafen', 'Boot']);
+  const view = await f.left();
+  expect(new Set(view.rounds.map(({ id }) => id))).toEqual(new Set([first.id, second.id, third.id]));
+  for (const { since, at } of view.rounds) expect(Date.parse(at!)).toBeGreaterThanOrEqual(Date.parse(since!));
+  expect(view.failed).toBeUndefined();
+});
+
+it('calls off only the one that is meant, and ends only its agent', async () => {
+  const f = computer(), coin = later<object>(), star = later<object>();
+  f.answers.push(coin.come, star.come);
+  const first = await f.order('Münze');
+  await vi.waitFor(() => { expect(f.asked).toHaveLength(1); });
+  const second = await f.order('Stern');
+  await vi.waitFor(() => { expect(f.asked).toHaveLength(2); });
+  const { asking, failed } = await f.call({ action: 'cancel', orderId: first.id });
+  expect([asking!.map(({ id }) => id), failed, f.stopped]).toEqual([[second.id], undefined, [f.asked[0]]]);
+  coin.give(icons(9, 8)); star.give(icons(20, 18));
+  expect((await f.left()).rounds.map(({ wish }) => wish)).toEqual(['Stern']);
+});
+
+it('has no more than four on their way, all projects of this device together', async () => {
+  const f = computer(), slow = later<object>(), path = join(f.root, 'zweites');
+  mkdirSync(path);
+  const other = f.store.createProject({ name: 'Zweites', path }).id;
+  f.answers.push(...Array.from({ length: CREATIONS_UNDERWAY + 1 }, () => slow.come));
+  const first = await f.order('Münze');
+  for (const words of ['Stern', 'Herz']) await f.order(words);
+  await f.order('Mond', { projectId: other });
+  await expect(f.order('Boot')).rejects.toThrow('laufen schon vier Aufträge');
+  // From one project nobody ends what belongs to another one.
+  await f.call({ action: 'cancel', projectId: other, orderId: first.id });
+  expect((await f.read()).asking).toHaveLength(3);
+  await f.call({ action: 'cancel', orderId: first.id });
+  expect((await f.order('Boot')).wish).toBe('Boot');
+  slow.give(icons(20, 18));
+  expect((await f.left()).rounds).toHaveLength(3);
+});
+
+it('keeps what nothing came of until somebody tries once more or puts it away', async () => {
+  const f = computer(), pause = (paused: boolean) => setProjectRunPause(f.store, { projectId: f.scope.projectId, paused });
+  f.answers.push(icons(20, 18), ...Array.from({ length: 4 }, () => ({ icons: [] })));
+  const [coin] = await f.draw('Münze');
+  await f.order('mit Loch', { basis: coin!.id }); await f.left();
+  await f.order('Schlüssel');
+  const [hole, key] = (await f.left()).failed!, failure = 'Es kam keine brauchbare Zeichnung zurück. Versuch es noch einmal oder beschreib es anders.';
+  expect([hole, key]).toMatchObject([{ kind: 'icon', wish: 'Münze', change: 'mit Loch', basis: coin!.id, failure }, { kind: 'icon', wish: 'Schlüssel', failure }]);
+  // When the next try cannot even start, it is still there.
+  pause(true);
+  await expect(f.order('mit Loch', { basis: coin!.id, again: hole!.id })).rejects.toThrow('angehalten');
+  expect((await f.read()).failed).toHaveLength(2);
+  pause(false);
+  f.answers.push(icons(16, 15));
+  await f.order('mit Loch', { basis: coin!.id, again: hole!.id });
+  expect((await f.left()).failed!.map(({ id }) => id)).toEqual([key!.id]);
+  expect((await f.call({ action: 'cancel', orderId: key!.id })).failed).toBeUndefined();
+});
+
+it('knows which rounds are one piece of work, also after its beginning is gone', async () => {
+  const f = computer();
+  f.answers.push(icons(20, 18), icons(16, 15), icons(12, 11), icons(9, 8), icons(7, 6));
+  const [first] = await f.draw('Münze'), [second] = await f.draw('dickerer Rand', { basis: first!.id }), [star] = await f.draw('Stern');
+  const { rounds: [begin, next, other] } = await f.read();
+  expect([begin!.of, next!.of, other!.of]).toEqual([undefined, begin!.id, undefined]);
+  await f.call({ action: 'forget', roundId: begin!.id });
+  await f.draw('mit Loch', { basis: second!.id });
+  expect((await f.read()).rounds.at(-1)).toMatchObject({ wish: 'Münze', change: 'mit Loch', of: begin!.id });
+  // Something from the collection begins a new one once its suggestions are gone.
+  await f.keep(star!.id);
+  await f.call({ action: 'forget', roundId: other!.id });
+  expect(await f.order('spitzer', { basis: star!.id })).not.toHaveProperty('of');
+  await f.left();
+});
+
+it('remembers for which card something is made, also in everything that grows out of it', async () => {
+  const f = computer(), { needId } = await f.service.card({ ...f.scope, cardId: f.card('Laden bauen'), change: { action: 'addNeed', kind: 'icon', name: 'Münze', wait: false } } as never);
+  f.answers.push(icons(20, 18), icons(16, 15), icons(12, 11), { icons: [] });
+  const [coin] = await f.draw('Münze', { needId });
+  await f.draw('dickerer Rand', { basis: coin!.id });
+  await f.draw('Stern', { needId: 'unbekannt' });
+  await f.order('Kette', { needId });
+  const { rounds, failed } = await f.left(), made = [['Münze', needId], ['Münze', needId], ['Stern', undefined]];
+  expect([rounds.map(entry => [entry.wish, entry.needId]), failed![0]!.needId]).toEqual([made, needId]);
+  f.restart();
+  expect((await f.read()).rounds.map(entry => [entry.wish, entry.needId])).toEqual(made);
+});
+
+it('says how long such a thing takes only from what it measured here', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  const f = computer();
+  /** Asks, takes that long, and gives back what was known when it was asked. */
+  const took = async (seconds: number, more: object = {}, answer: object = icons(20, 18)) => {
+    const slow = later<object>();
+    f.answers.push(slow.come, answer);
+    const { usual } = await f.order('Münze', more);
+    vi.setSystemTime(Date.now() + seconds * 1_000);
+    slow.give(answer);
+    await f.left();
+    f.answers.length = 0;
+    return usual;
+  };
+  expect(await took(60)).toBeUndefined();
+  // One or two are no habit yet, so it is the last one that counts.
+  expect(await took(240)).toEqual({ seconds: 60, runs: 1 });
+  expect(await took(90)).toEqual({ seconds: 240, runs: 2 });
+  // Nothing came of this one, so it says nothing about the others.
+  expect(await took(900, {}, { icons: [] })).toEqual({ seconds: 90, runs: 3 });
+  for (const seconds of [100, 110, 120]) await took(seconds);
+  expect(await took(1)).toEqual({ seconds: 110, runs: 5 });
+  // A change is something else, and so is another thing or another level.
+  const basis = (await f.read()).rounds.at(-1)!.icons[0]!.id;
+  expect([await took(5, { basis }), await took(5, { kind: 'model' }, stands(2, 3))]).toEqual([undefined, undefined]);
+  f.store.saveWorkflowAgentSettings({ ...f.store.workflowAgentSettings(), effort: 'high' });
+  expect(await took(5)).toBeUndefined();
 });
 
 it('says so when somebody passes a version that was replaced in the meantime', async () => {
@@ -402,22 +547,14 @@ it('starts all the same when a folder or a link lies where a file belongs, and l
   expect(readdirSync(elsewhere)).toEqual(['notiz.txt']);
 });
 
-it('gives the words back after a failure, but not after somebody called it off', async () => {
-  const f = computer(), slow = later<object>(), ask = (words: string, more: object = {}) => f.call({ action: 'draw', words, language: 'de', ...more });
-  const settled = () => vi.waitFor(async () => { const view = await f.read(); if (view.asking) throw new Error('Still asking'); return view; });
-  f.answers.push(icons(20, 18), { icons: [] }, { icons: [] }, slow.come);
-  const [first] = await f.draw('Münze');
-  await ask('mit Loch', { basis: first!.id });
-  expect(await settled()).toMatchObject({ failure: expect.any(String), unanswered: { kind: 'icon', words: 'mit Loch', basis: first!.id } });
-  await ask('Schlüssel');
-  expect(await f.read()).not.toHaveProperty('failure');
-  // Whoever calls it off gets the words back right then, and only once.
-  const after = await f.call({ action: 'cancel' });
-  expect([after.failure, after.unanswered]).toEqual([undefined, { kind: 'icon', words: 'Schlüssel' }]);
-  expect(await f.read()).not.toHaveProperty('unanswered');
-  expect((await f.call({ action: 'cancel' })).unanswered).toBeUndefined();
+it('says nothing more about what somebody called off, also after a restart', async () => {
+  const f = computer(), slow = later<object>();
+  f.answers.push(slow.come);
+  const { id } = await f.order('Schlüssel');
+  const { asking, failed } = await f.call({ action: 'cancel', orderId: id });
+  expect([asking, failed]).toEqual([undefined, undefined]);
   f.restart();
-  expect(await f.read()).not.toHaveProperty('unanswered');
+  expect(await f.read()).not.toHaveProperty('failed');
 });
 
 it('goes on from an earlier version, and leaves a name alone that somebody chose', async () => {

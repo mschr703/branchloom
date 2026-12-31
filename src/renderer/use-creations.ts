@@ -67,9 +67,9 @@ export function useCreations(scope: CreationScope, host?: string, offline = fals
   }, []);
   /** Saved when somebody leaves the field, often with a click on the next thing. That click has to count. */
   const rename = useCallback((creationId: string, name: string) => attempt(() => send({ action: 'renameCreation', creationId, name }), true), []);
-  const run = useCallback((step: Step, before?: () => Promise<unknown>) => attempt(async () => { await before?.(); await send(step); }), []);
+  const run = useCallback((step: Step) => attempt(() => send(step)), []);
   /** The same for a step whose answer says more than that it worked. */
-  const ask = useCallback(async (step: Step) => { let next: CreationsView | undefined; await attempt(async () => { next = await send(step); }); return next; }, []);
+  const ask = useCallback(async (step: Step, before?: () => Promise<unknown>) => { let next: CreationsView | undefined; await attempt(async () => { await before?.(); next = await send(step); }); return next; }, []);
   /** Only looks at the project folder, while somebody may still be typing. What went wrong is for whoever asked. */
   const plan = useCallback((call: Pick<Extract<CopyCall, { action: 'planCopy' }>, 'creationId' | 'format' | 'anyFormat' | 'path'>) => send({ action: 'planCopy', ...call }), []);
   /** Answers with what is in the collection now. */
@@ -82,5 +82,5 @@ export function useCreations(scope: CreationScope, host?: string, offline = fals
   /** The file of the person that gave way at this place. */
   const saveOriginal = useCallback((original: string) => attempt(() => window.studio.saveCreation({ ...scope, original })), []);
   const clear = useCallback(() => setError(undefined), []);
-  return { view, left, error, busy, asking, look, alone, run, rename, ask, plan, add, save, saveOriginal, clear };
+  return { view, left, error, busy, look, alone, run, rename, ask, plan, add, save, saveOriginal, clear };
 }

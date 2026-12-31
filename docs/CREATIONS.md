@@ -18,14 +18,20 @@ Ist das Material da, sagt die Karte, dass es beim nächsten Lauf ins Projekt kom
 
 Fehlt dem Agenten etwas, an das niemand gedacht hat, trägt er es selbst ein. Das ist seine Angabe, Branchloom prüft den Platzhalter nicht nach.
 
+## Mehreres gleichzeitig
+
+Sobald ein Agent angefangen hat, ist das Feld wieder frei. Du kannst also ein Icon zeichnen und daneben ein 3D-Modell bauen lassen. Auf einem Computer laufen bis zu vier Aufträge gleichzeitig, alle Projekte zusammengezählt. Dein Limit ist dann entsprechend schneller aufgebraucht.
+
+Unter dem Feld hat jeder Auftrag seine eigene Zeile, der neueste steht oben. Ein Klick klappt ihn auf. Darin liegen die Vorschläge und alles, was du daran noch ändern lässt. Die Zeile sagt, wann es angefangen hat und seit wann es fertig ist. Hat Branchloom auf diesem Computer schon gemessen, wie lange so etwas dauert, steht dort auch, ob es gleich fertig sein müsste. Eine Prozentzahl gibt es nicht, denn die kennt niemand.
+
+Klappt etwas nicht, steht der Grund bei dem Auftrag. **Noch einmal** startet ihn neu, **Anders beschreiben** holt deine Worte zurück ins Feld. Das gilt auch, wenn du solange woanders warst oder Branchloom geschlossen wurde, bevor der Agent fertig war. Brichst du einen Auftrag ab, stehen die Worte wieder im Feld, außer du schreibst dort schon an etwas anderem.
+
 ## Ein Icon zeichnen lassen
 
 1. Öffne **Design** und dann **Erstellen**. Lass **Icon** ausgewählt und wähle beim ersten Mal, welcher Agent zeichnet.
 2. Schreib, was du brauchst, zum Beispiel „Münze, golden“, und klicke auf **Icons zeichnen**.
 3. Klicke einen Vorschlag an. Willst du etwas anders haben, schreib es in dasselbe Feld, zum Beispiel „dickerer Rand“, und klicke auf **Nachbessern**. Frühere Vorschläge findest du mit den Pfeilen wieder. Branchloom merkt sich die letzten 20 Runden.
 4. **In die Sammlung** behält das Icon. Mit dem Pfeil daneben speicherst du es als PNG.
-
-Kommt keine brauchbare Zeichnung zurück oder brichst du ab, stehen deine Worte wieder im Feld. Das gilt auch, wenn du solange woanders warst oder Branchloom geschlossen wurde, bevor der Agent fertig war. Dann steht dort auch, woran es lag.
 
 Der Agent bekommt deine Worte, den Projektnamen, den [Stil fürs Projekt](PROJECT_STYLE.md), freigegebene Designregeln und die zwei neuesten Icons der Sammlung, damit alles zusammenpasst. Beim Nachbessern kommen das Icon und ein Bild davon dazu. Er arbeitet ohne Werkzeuge und außerhalb des Projektordners. Er soll keine fremden Icons, Logos oder Figuren nachzeichnen. Das ist eine Anweisung an den Agenten, kein Filter. Prüfe das Ergebnis.
 
@@ -36,13 +42,13 @@ Icons sind SVG-Zeichnungen aus einfachen Formen. Skripte, Links, eingebettete Bi
 Für Szenen, Hintergründe, Figuren und alles, was zu viel für ein einfaches Icon ist. Du brauchst Codex mit einem ChatGPT-Abo ab Plus. Mit Claude Code geht es noch nicht.
 
 1. Wähle unter **Erstellen** die Art **Bild** und beim ersten Mal, welcher Agent mit Codex malt.
-2. Schreib, was du brauchst, zum Beispiel „Hafen am Abend“, und klicke auf **Bilder malen**. Das dauert ein paar Minuten. Du kannst solange woanders weiterarbeiten oder mit **Abbrechen** aufhören.
+2. Schreib, was du brauchst, zum Beispiel „Hafen am Abend“, und klicke auf **Bilder malen**. Du kannst solange etwas anderes anfangen, woanders weiterarbeiten oder mit **Abbrechen** aufhören.
 3. Klicke einen Vorschlag an und schreib, was anders sein soll, zum Beispiel „mehr Nebel“. **Nachbessern** ändert nur dieses eine Bild. Der alte Vorschlag bleibt mit den Pfeilen erreichbar.
 4. **In die Sammlung** behält das Bild. Mit dem Pfeil daneben speicherst du es als PNG.
 
 Auch ein eigenes Bild aus der Sammlung kannst du anklicken und **Nachbessern** lassen.
 
-Ein Bild verbraucht dein Codex-Limit deutlich schneller als Text, laut OpenAI im Schnitt drei- bis fünfmal so schnell. Extra bezahlt wird nichts: Branchloom gibt Codex dabei keine API-Schlüssel aus deiner Umgebung. Malt Codex kein Bild, zum Beispiel weil dein Limit erreicht ist, steht der Grund unter dem Feld.
+Ein Bild verbraucht dein Codex-Limit deutlich schneller als Text, laut OpenAI im Schnitt drei- bis fünfmal so schnell. Extra bezahlt wird nichts: Branchloom gibt Codex dabei keine API-Schlüssel aus deiner Umgebung. Malt Codex kein Bild, zum Beispiel weil dein Limit erreicht ist, steht der Grund bei dem Auftrag.
 
 Codex bekommt dasselbe wie beim Zeichnen von Icons, beim Nachbessern das Bild dazu. Es kann dabei keine Dateien deines Projekts lesen. Auch hier gilt: Es soll nichts von anderen nachmalen, das ist eine Anweisung und kein Filter. Prüfe das Ergebnis.
 

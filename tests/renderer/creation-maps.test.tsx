@@ -109,7 +109,7 @@ it('starts a world for a missing map without offering a previous 3D model for th
   expect(host.querySelector<HTMLTextAreaElement>('.creation-ask textarea')?.value).toBe('Insel');
   expect(button('An die Karte hängen')).toBeUndefined();
   await press('Spielwelt entwerfen');
-  expect(creations).toHaveBeenCalledWith({ ...scope, action: 'draw', kind: 'map', words: 'Insel', language: 'de' });
+  expect(creations).toHaveBeenCalledWith({ ...scope, action: 'draw', kind: 'map', words: 'Insel', needId: island.id, language: 'de' });
 });
 
 it('uses the right world from the history and attaches it to the original placeholder', async () => {
@@ -132,9 +132,11 @@ it('keeps the map target out of model and sound actions until the user returns t
   aimCreation({ ...card, kind: 'map', needId: island.id, name: island.name });
   await studio();
   const choose = (kind: string) => act(async () => { host.querySelector<HTMLInputElement>(`.creation-kinds input[aria-label="${kind}"]`)!.click(); });
+  const turn = (wish: string) => act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.creation-works button[aria-expanded]')].find(item => item.querySelector('b')!.textContent === wish)!.click(); });
   const changes = () => creations.mock.calls.map(([call]) => call).filter(call => call.action !== 'read');
   await choose('3D-Modell');
   expect(host.querySelector('.creation-aim')).toBeNull();
+  await turn('Boot');
   expect(button('An die Karte hängen')).toBeUndefined();
   await press('In die Sammlung');
   expect(changes()).toEqual([{ ...scope, action: 'keep', creationId: 'boat' }]);
@@ -155,6 +157,7 @@ it('keeps the map target out of model and sound actions until the user returns t
   await choose('Spielwelt');
   expect(host.querySelector('.creation-aim')?.textContent).toContain('Insel');
   expect(changes()).toHaveLength(2);
+  await turn('Insel');
   await press('An die Karte hängen');
   expect(changes().slice(2)).toEqual([
     { ...scope, action: 'keep', creationId: 'port' },

@@ -73,11 +73,41 @@
 .creation-tile[data-waiting] img { opacity: .22; filter: grayscale(1); }
 .creation-kept { position: absolute; top: 9px; right: 9px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--surface-2); color: var(--positive); }
 .creation-line { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 38px; color: var(--muted); font-size: 13px; }
-.creation-line > i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--focus); }
 .creation-steps { display: inline-flex; flex: none; align-items: center; gap: 2px; }
 .creation-steps small { font-size: 13px; font-variant-numeric: tabular-nums; }
 .creation-wish { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .creation-choose { display: inline-flex; flex: none; align-items: center; gap: 8px; }
+
+/* One piece of work after the other. Lines keep them apart, and only the open one takes up room. */
+.creation-works { margin: 0; padding: 0; border-bottom: 1px solid var(--border); list-style: none; }
+.creation-works > li { border-top: 1px solid var(--border); }
+/* The whole line opens it. Only what calls an order off lies above that. */
+.creation-works-head { position: relative; display: flex; align-items: center; gap: 12px; margin-inline: -8px; padding-inline: 8px; }
+.creation-works-head > button:first-child { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; min-height: 60px; padding: 8px 0; border: 0; background: transparent; color: var(--text); font: inherit; text-align: start; cursor: pointer; }
+.creation-works-head > button:first-child::after { content: ''; position: absolute; inset: 0; border-radius: 10px; }
+.creation-works-head > button:first-child:hover::after { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.creation-works-head > button:first-child:focus-visible { outline: 0; }
+.creation-works-head > button:first-child:focus-visible::after { outline: 2px solid var(--focus); outline-offset: -2px; }
+.creation-works-head > .text-button { z-index: 1; flex: none; }
+.creation-works-head svg { flex: none; color: var(--muted); }
+.creation-works-head > svg { transition: transform 160ms cubic-bezier(.2, 0, 0, 1); pointer-events: none; }
+.creation-works-head > button[aria-expanded='true'] ~ svg { transform: rotate(180deg); }
+.creation-works-head > button > span:not(.creation-works-look) { display: grid; flex: 1; min-width: 0; }
+.creation-works-head b { overflow: hidden; font-weight: 510; text-overflow: ellipsis; white-space: nowrap; }
+.creation-works-head small { overflow: hidden; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.creation-works-head small > i { display: inline-block; width: 8px; height: 8px; margin-inline: 1px 7px; border-radius: 50%; background: var(--focus); }
+.creation-works-head small > svg { margin-inline-end: 5px; vertical-align: -2px; }
+.creation-works [data-new] .creation-works-head b { font-weight: 650; }
+.creation-works [data-new] .creation-works-head small > svg { color: var(--positive); }
+.creation-works [data-state='failed'] .creation-works-head small, .creation-works [data-state='failed'] .creation-works-head small > svg { color: var(--danger); }
+.creation-works-look { display: flex; flex: none; gap: 4px; }
+.creation-works-look > i { position: relative; display: grid; place-items: center; box-sizing: border-box; width: 38px; height: 38px; padding: 4px; overflow: hidden; border-radius: 9px; background: var(--surface); }
+.creation-works-look img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.creation-works-look i:has([data-photo]) { padding: 0; }
+.creation-works-look img[data-photo] { object-fit: cover; }
+.creation-works-look [data-waiting]::before { content: ''; width: 50%; height: 50%; border-radius: 50%; background: color-mix(in srgb, var(--text) 16%, transparent); }
+.creation-works-body { padding: 6px 0 20px; }
+.creation-works + .text-button { margin: 8px 0 0 -8px; }
 
 .creation-side { display: grid; grid-template-columns: minmax(0, 1fr); align-self: stretch; align-content: start; gap: 24px; padding: 4px 0 4px 28px; border-left: 1px solid var(--border); }
 .creation-unchecked :is(i, i img) { display: block; box-sizing: border-box; width: 36px; height: 36px; object-fit: contain; }
@@ -333,7 +363,10 @@ dialog.creation-detail { width: min(760px, calc(100vw - 32px)); max-height: calc
   /* Only while the agent really draws. */
   :is(.creation-tile[data-waiting], .creation-model[data-waiting]) img { animation: creation-wait 1.8s ease-in-out infinite; animation-delay: calc(var(--at, 0) * 160ms); }
   :is(.creation-tile, .creation-model)[data-waiting]::before { animation: creation-sketch 3.2s ease-in-out infinite; animation-delay: calc(var(--at, 0) * -700ms); }
-  .creation-line > i { animation: creation-wait 1.8s ease-in-out infinite; }
+  .creation-works-head small > i { animation: creation-wait 1.8s ease-in-out infinite; }
+  .creation-works-look [data-waiting]::before { animation: creation-sketch 3.2s ease-in-out infinite; animation-delay: calc(var(--at, 0) * -700ms); }
+  /* It opens downwards from the line that was clicked. */
+  .creation-works-body[data-unfolds] { animation: creation-unfold 190ms cubic-bezier(.2, 0, 0, 1); interpolate-size: allow-keywords; }
   .creation-tile, .creation-field, .card-material-off, .creation-play, .card-need-kinds label { transition: border-color 120ms ease-out, box-shadow 120ms ease-out, background-color 120ms ease-out, opacity 120ms ease-out; }
   .creation-tile img { transition: opacity 140ms ease-out, transform 140ms ease-out; }
   .creation-tile[aria-pressed='true'] img { transform: scale(1.05); }
@@ -341,17 +374,21 @@ dialog.creation-detail { width: min(760px, calc(100vw - 32px)); max-height: calc
 }
 @keyframes creation-arrive { from { opacity: 0; transform: translateY(6px) scale(.95); } }
 @keyframes creation-out { from { opacity: 0; transform: translateX(-14px) scale(.9); } 55% { opacity: 1; } }
+@keyframes creation-unfold { from { height: 0; overflow: clip; opacity: 0; padding-block: 0; } to { height: auto; overflow: clip; } }
 @keyframes creation-wait { 50% { opacity: .5; } }
 @keyframes creation-sketch { 30% { border-radius: 26%; transform: rotate(45deg) scale(.9); } 65% { border-radius: 50% 50% 14% 50%; transform: rotate(45deg); } }
 @container creations (max-width: 860px) {
   .creation-columns { grid-template-columns: minmax(0, 1fr); }
   .creation-side { padding: 20px 0 0; border-top: 1px solid var(--border); border-left: 0; }
+  .creation-works:not(:has(+ .text-button)) { border-bottom: 0; }
 }
 @container creations (max-width: 460px) {
   .creation-tiles[data-kind='picture'] { grid-template-columns: minmax(0, 1fr); }
   .creation-kinds label:not(:has(:checked)) svg + span { display: none; }
   .creation-kinds label { padding-inline: 8px; }
   .creation-model { height: 260px; }
+  .creation-works-look > :is([data-waiting], :nth-child(n + 3)) { display: none; }
+  .creation-works-head small { white-space: normal; }
   /* Keep the composer, map and actions together below the sticky project tabs. */
   .creation-work:has(.creation-stage [data-kind='map']) { gap: 12px; }
   .creation-stage:has([data-kind='map']) .creation-model { height: clamp(200px, 100vh - 558px, 260px); }

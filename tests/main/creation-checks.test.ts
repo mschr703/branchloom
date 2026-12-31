@@ -223,12 +223,19 @@ it('knows an earlier database that only had what waits', async () => {
   expect(projectCreations(f.store, f.projectId)[0]!.notYet).toBe('Höher');
 
   // The same for the suggestions on this device.
-  const desk = new CreationDesk(f.store), scope = { projectId: f.projectId }, round = (wish: string, instead?: string) => ({ id: randomUUID(), wish, ...(instead && { instead }), icons: [] });
+  const desk = new CreationDesk(f.store), scope = { projectId: f.projectId }, round = (wish: string, instead?: string, more: object = {}) => ({ id: randomUUID(), wish, ...(instead && { instead }), icons: [], ...more });
   desk.add(scope, round('Tor'));
   f.store.db.exec('ALTER TABLE creation_rounds DROP COLUMN instead');
   installCreationDesk(f.store.db); installCreationDesk(f.store.db);
   desk.add(scope, round('Turm', id));
   expect(desk.rounds(scope).map(({ wish, instead }) => [wish, instead])).toEqual([['Tor', undefined], ['Turm', id]]);
+
+  // Rounds from before belong together when they changed the same wish.
+  desk.add(scope, round('Tor', undefined, { change: 'Breiter' })); desk.add(scope, round('Turm', undefined, { change: 'Höher' }));
+  f.store.db.exec('ALTER TABLE creation_rounds DROP COLUMN work');
+  installCreationDesk(f.store.db); installCreationDesk(f.store.db);
+  const [gate, tower, ...changed] = desk.rounds(scope);
+  expect([gate, tower, ...changed].map(entry => entry!.of)).toEqual([undefined, undefined, gate!.id, tower!.id]);
 });
 
 it('gives it back from the device of the owner and from the one of a member', async () => {
@@ -316,7 +323,7 @@ it('remembers over several rounds what a suggestion is meant to replace', async 
   const icon = () => ({ name: `Tor ${++made}`, svg: `<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="${10 + made}"/></svg>` });
   const open = () => new CreationService({ store, remote: f.client(f.admin), owner: async () => null, raster: async () => Buffer.from('png'), execute: async ({ outputPath }) => writeFileSync(outputPath, JSON.stringify({ icons: [icon(), icon(), icon(), icon()] })) }), { projectId, workspaceId, expectedMemberId } = f.scopeOf(f.admin), scope = { projectId, team: { workspaceId, expectedMemberId } };
   let service = open();
-  const call = (input: object): Promise<CreationsView> => service.handle({ ...scope, ...input } as never), draw = async (basis: string | undefined, words: string) => { const { rounds } = await call({ action: 'read' }); await call({ action: 'draw', words, language: 'de', ...(basis && { basis }) }); return vi.waitFor(async () => { const view = await call({ action: 'read' }); expect(view.failure).toBeUndefined(); expect(view.rounds.length).toBe(rounds.length + 1); return view.rounds.at(-1)!; }); };
+  const call = (input: object): Promise<CreationsView> => service.handle({ ...scope, ...input } as never), draw = async (basis: string | undefined, words: string) => { const { rounds } = await call({ action: 'read' }); await call({ action: 'draw', words, language: 'de', ...(basis && { basis }) }); return vi.waitFor(async () => { const view = await call({ action: 'read' }); expect(view.failed).toBeUndefined(); expect(view.rounds.length).toBe(rounds.length + 1); return view.rounds.at(-1)!; }); };
   store.saveWorkflowAgentSettings({ agentId: store.saveAgent({ name: 'Nora', kind: 'codex', command: process.execPath, args: [], model: null, enabled: true }).id, model: 'synthetic', effort: null });
   await f.rules(['icon']);
   const other = await f.keep(f.editor), first = (await draw(undefined, 'Ein Tor')).icons[0]!.id;

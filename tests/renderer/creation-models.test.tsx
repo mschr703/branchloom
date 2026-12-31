@@ -9,6 +9,7 @@ import { CardCreations } from '../../src/renderer/components/CardCreations';
 import { CreationStudio } from '../../src/renderer/components/CreationStudio';
 import { writeModel, type ModelPart } from '../../src/shared/block-model';
 import type { Creation, CreationCall, CreationRound, CreationsView } from '../../src/shared/creations';
+import { answer, fail, takeOrder } from './creation-orders';
 
 const { create, photograph } = vi.hoisted(() => ({ create: vi.fn(), photograph: vi.fn() }));
 vi.mock('../../src/renderer/components/result-model-scene', () => ({ createModelScene: create }));
@@ -17,13 +18,13 @@ vi.mock('../../src/renderer/components/model-photo', () => ({ photographModel: p
 const part = (name: string, y: number): ModelPart => ({ name, shape: 'block', size: [4, 1, 2.5], at: [0, y, 0], turn: [0, 0, 0], color: '#8b5a2b', look: 'plain', mirror: false });
 const stand = (parts: number, height = 0) => writeModel(Array.from({ length: parts }, (_, at) => part(`Brett ${at + height}`, .5 + at)));
 const built = (id: string, parts: number, height = 0) => ({ id, name: `Stand ${id}`, model: stand(parts, height) });
-const round = (id: string, models: CreationRound['icons'], change?: string): CreationRound => ({ id, wish: 'Marktstand', ...(change && { change }), icons: models });
+const round = (id: string, models: CreationRound['icons']): CreationRound => ({ id, wish: 'Marktstand', icons: models });
 const kept = (id: string, more: Partial<Creation> = {}): Creation => ({ ...built(id, 3), kind: 'model', built: true, cards: [], mine: true, ...more });
 let node: HTMLElement, root: ReturnType<typeof createRoot>, calls: CreationCall[], view: CreationsView, profile: { settings: object; overrideId: string | null; workflowId: null };
 const scene = { select: vi.fn(async (_: { kind: string; bytes: Uint8Array }) => {}), update: vi.fn(), dispose: vi.fn() };
 const creations = vi.fn(async (call: CreationCall): Promise<CreationsView> => {
   calls.push(call);
-  if (call.action === 'draw') { delete view.failure; view.asking = { kind: 'model', wish: 'Marktstand', ...(call.basis && { change: call.words }), ...(call.finer && { finer: true as const }) }; }
+  takeOrder(view, call);
   if (call.action === 'keep') view.collection.push(kept(call.creationId));
   return structuredClone(view);
 });
@@ -54,7 +55,7 @@ const settles = async (check: () => void) => {
 };
 const asked = (action: CreationCall['action']) => calls.filter(call => call.action === action);
 const stage = () => node.querySelector('.creation-stage .creation-model canvas')?.getAttribute('aria-label');
-const answers = (...rounds: CreationRound[]) => { view = { ...view, rounds: [...view.rounds, ...rounds] }; delete view.asking; };
+const answers = (...models: CreationRound['icons']) => answer(view, models);
 
 it('asks for models, and shows the first of them to turn around', async () => {
   await show();
@@ -65,9 +66,9 @@ it('asks for models, and shows the first of them to turn around', async () => {
   await type('Marktstand');
   await press('Modelle bauen');
   expect(asked('draw')).toEqual([{ projectId: 'p', action: 'draw', kind: 'model', words: 'Marktstand', language: 'de' }]);
-  expect(node.querySelector('[role="status"]')!.textContent).toContain('Der Agent baut, das dauert ein paar Minuten: Marktstand');
+  expect(node.querySelector('[role="status"]')!.textContent).toBe('Der Agent baut.');
   expect([node.querySelectorAll('.creation-tiles li').length, create.mock.calls.length]).toEqual([3, 0]);
-  answers(round('r1', [built('m1', 3), built('m2', 4), built('m3', 5)]));
+  answers(built('m1', 3), built('m2', 4), built('m3', 5));
   await settles(() => expect(node.querySelectorAll('.creation-tile img')).toHaveLength(3));
   await settles(() => expect(node.querySelector('.creation-model')!.getAttribute('data-state')).toBe('ready'));
   expect(stage()).toBe('„Stand m1“ in 3D');
@@ -92,15 +93,14 @@ it('says before, while and after why there are several of them, and nothing of t
   await type('Marktstand');
   await press('Modelle bauen');
   expect(said()).toBe(why);
-  answers(round('r1', [built('m1', 3), built('m2', 4), built('m3', 5)]));
-  await settles(() => expect(node.querySelectorAll('.creation-tile img')).toHaveLength(3));
-  expect(said()).toBe(why);
   // It counts what really came back.
-  answers(round('r2', [built('m4', 3), built('m5', 4)]));
+  answers(built('m1', 3), built('m2', 4));
+  await settles(() => expect(node.querySelectorAll('.creation-tile img')).toHaveLength(2));
+  expect(said()).toContain('2 grobe Entwürfe zur Auswahl.');
   await press('Stand m1');
   await press('Ausarbeiten');
   expect(said()).toBeUndefined();
-  answers(round('r3', [built('m6', 40)], 'Ausarbeiten'));
+  answers(built('m6', 40));
   await settles(() => expect(button('Stand m6')).toBeDefined());
   expect(said()).toBeUndefined();
   await press('Frühere Vorschläge');
@@ -115,9 +115,9 @@ it('works a rough one out, and goes on from what came of it', async () => {
   const [call] = asked('draw') as Extract<CreationCall, { action: 'draw' }>[];
   expect({ ...call, look: undefined }).toEqual({ projectId: 'p', action: 'draw', kind: 'model', words: 'Ausarbeiten', basis: 'n1', finer: true, look: undefined, language: 'de' });
   expect(new TextDecoder().decode(call!.look)).toBe('2 sides');
-  expect(node.querySelector('[role="status"]')!.textContent).toContain('Der Agent baut um, das dauert ein paar Minuten: Ausarbeiten');
+  expect(node.querySelector('[role="status"]')!.textContent).toBe('Der Agent baut um: Ausarbeiten');
   expect(node.querySelectorAll('.creation-tiles li')).toHaveLength(1);
-  answers(round('r2', [built('n3', 40)], 'Ausarbeiten'));
+  answers(built('n3', 40));
   await settles(() => expect(button('Stand n3')?.getAttribute('aria-pressed')).toBe('true'));
   expect([field().value, field().getAttribute('aria-label')]).toEqual(['', 'Was soll daran anders sein?']);
   // It is not rough any more.
@@ -138,15 +138,14 @@ it('says how it goes on with the big model before one is chosen', async () => {
   await type('Brunnen');
   await press('Ausarbeiten');
   expect(asked('draw')).toEqual([expect.objectContaining({ words: 'Ausarbeiten', basis: 's1', finer: true })]);
-  answers(round('r2', [built('s4', 40)], 'Ausarbeiten'));
-  await settles(() => expect(button('Stand s4')?.getAttribute('aria-pressed')).toBe('true'));
-  await press('Auswahl aufheben');
+  answers(built('s4', 40));
+  await settles(() => expect(stage()).toBe('„Stand s4“ in 3D'));
   expect(field().value).toBe('Brunnen');
   await press('In die Sammlung');
   expect(asked('keep')).toEqual([expect.objectContaining({ creationId: 's4' })]);
 });
 
-it('takes the words in the field along, and gives them back when nothing came of it', async () => {
+it('takes the words in the field along, and still has them when nothing came of it', async () => {
   view.rounds = [round('r1', [built('o1', 3)])];
   photograph.mockRejectedValue(new Error('No WebGL'));
   await show();
@@ -156,12 +155,16 @@ it('takes the words in the field along, and gives them back when nothing came of
   // Without a picture the agent still has the numbers.
   expect(asked('draw')[0]).toMatchObject({ words: 'mit Fass daneben', finer: true });
   expect((asked('draw')[0] as { look?: Uint8Array }).look).toBeUndefined();
-  view = { ...view, failure: 'Es kam kein brauchbares Modell zurück. Versuch es noch einmal oder beschreib es anders.' }; delete view.asking;
-  await settles(() => expect(field().value).toBe('mit Fass daneben'));
-  expect(button('Stand o1').getAttribute('aria-pressed')).toBe('true');
+  fail(view, 'Es kam kein brauchbares Modell zurück. Versuch es noch einmal oder beschreib es anders.');
+  await settles(() => expect(button('Anders beschreiben')).toBeDefined());
+  await press('Anders beschreiben');
+  await press('Frühere Vorschläge');
+  expect([field().value, button('Stand o1').getAttribute('aria-pressed')]).toEqual(['mit Fass daneben', 'true']);
   // Icons are not picked by themselves, and a paused project starts nothing.
   view = { ...view, paused: true };
   await act(async () => { root.render(<CreationStudio key="again" scope={{ projectId: 'p' }} cards={[]} />); });
+  expect(button('Noch einmal').disabled).toBe(true);
+  await press('Frühere Vorschläge');
   await press('Stand o1');
   expect(button('Ausarbeiten').disabled).toBe(true);
 });

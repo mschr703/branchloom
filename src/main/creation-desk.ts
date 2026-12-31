@@ -1,8 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { CREATION_ROUNDS, type CreationFile, type CreationQuestion, type CreationRound, type CreationScope } from '../shared/creations';
+import { CREATION_ROUNDS, type CreationFile, type CreationOrder, type CreationRound, type CreationScope, type MadeKind } from '../shared/creations';
 import { creationShelf } from './creation-own-files';
 import type { StudioStore } from './store';
 import { HERE, place, PLACE_COLUMNS } from './style-desk';
+
+/** Of so many runs of one sort it stays known how long they took. With fewer than HABIT the latest says more than the middle. */
+const TIMED = 5, HABIT = 3;
+/** No answer takes that long. The computer slept in between. */
+const LONGEST = 2 * 60 * 60;
 
 /** `rowid` keeps the order. The files are copies for this device: the picture for agents, and what a team server already sent. */
 export function installCreationDesk(db: Database.Database): void {
@@ -13,10 +19,14 @@ export function installCreationDesk(db: Database.Database): void {
     DELETE FROM creation_rounds WHERE project_id = OLD.id AND workspace_id = '';
     DELETE FROM creation_files WHERE project_id = OLD.id AND workspace_id = '';
   END;
-  CREATE TABLE IF NOT EXISTS creation_questions (${PLACE_COLUMNS}, question_json TEXT NOT NULL, PRIMARY KEY (project_id, workspace_id, member_id));
-  CREATE TRIGGER IF NOT EXISTS creation_questions_project_gone AFTER DELETE ON projects BEGIN DELETE FROM creation_questions WHERE project_id = OLD.id AND workspace_id = ''; END`);
-  if (!(db.pragma('table_info(creation_rounds)') as { name: string }[]).some(({ name }) => name === 'instead')) db.exec('ALTER TABLE creation_rounds ADD COLUMN instead TEXT');
-  if (!(db.pragma('table_info(creation_rounds)') as { name: string }[]).some(({ name }) => name === 'version_of')) db.exec('ALTER TABLE creation_rounds ADD COLUMN version_of TEXT');
+  CREATE TABLE IF NOT EXISTS creation_orders (id TEXT PRIMARY KEY, ${PLACE_COLUMNS}, order_json TEXT NOT NULL);
+  CREATE TRIGGER IF NOT EXISTS creation_orders_project_gone AFTER DELETE ON projects BEGIN DELETE FROM creation_orders WHERE project_id = OLD.id AND workspace_id = ''; END;
+  CREATE TABLE IF NOT EXISTS creation_times (id INTEGER PRIMARY KEY, sort TEXT NOT NULL, seconds INTEGER NOT NULL)`);
+  const columns = new Set((db.pragma('table_info(creation_rounds)') as { name: string }[]).map(({ name }) => name));
+  for (const column of ['instead', 'version_of', 'work', 'need_id', 'since', 'made_at']) if (!columns.has(column)) db.exec(`ALTER TABLE creation_rounds ADD COLUMN ${column} TEXT`);
+  // Rounds from before never said what they belong to. A change went on with the latest round for the same wish.
+  if (!columns.has('work')) db.exec(`UPDATE creation_rounds AS later SET work = (SELECT id FROM creation_rounds AS first WHERE first.wish = later.wish AND first.change_text IS NULL AND first.rowid < later.rowid
+    AND first.project_id = later.project_id AND first.workspace_id = later.workspace_id AND first.member_id = later.member_id ORDER BY first.rowid DESC LIMIT 1) WHERE change_text IS NOT NULL`);
 }
 
 /** Suggestions and copies of one person on this device. Nothing here goes to a team server by itself. */
@@ -25,32 +35,47 @@ export class CreationDesk {
   private get db() { return this.store.db; }
 
   rounds(scope: CreationScope): CreationRound[] {
-    return (this.db.prepare(`SELECT id, wish, change_text, icons_json, usage_json, instead, version_of AS versionOf FROM creation_rounds WHERE ${HERE} ORDER BY rowid`).all(...place(scope)) as
-      { id: string; wish: string; change_text: string | null; icons_json: string; usage_json: string | null; instead: string | null; versionOf: string | null }[]).map(({ id, wish, change_text, icons_json, usage_json, instead, versionOf }) =>
-      ({ id, wish, ...(change_text && { change: change_text }), ...(instead && { instead }), ...(versionOf && { versionOf }), icons: JSON.parse(icons_json), ...(usage_json && { usage: JSON.parse(usage_json) }) }));
+    return (this.db.prepare(`SELECT id, work, need_id AS needId, since, made_at AS at, wish, change_text, icons_json, usage_json, instead, version_of AS versionOf FROM creation_rounds WHERE ${HERE} ORDER BY rowid`).all(...place(scope)) as
+      { id: string; work: string | null; needId: string | null; since: string | null; at: string | null; wish: string; change_text: string | null; icons_json: string; usage_json: string | null; instead: string | null; versionOf: string | null }[]).map(({ id, work, needId, since, at, wish, change_text, icons_json, usage_json, instead, versionOf }) =>
+      ({ id, ...(work && { of: work }), ...(needId && { needId }), ...(since && { since }), ...(at && { at }), wish, ...(change_text && { change: change_text }), ...(instead && { instead }), ...(versionOf && { versionOf }), icons: JSON.parse(icons_json), ...(usage_json && { usage: JSON.parse(usage_json) }) }));
   }
 
   /** `bytes` has the files of the pictures in this round. */
-  add(scope: CreationScope, { id, wish, change, instead, versionOf, icons, usage }: CreationRound, bytes: ReadonlyMap<string, Buffer> = new Map()): void {
+  add(scope: CreationScope, { id, of, needId, since, at, wish, change, instead, versionOf, icons, usage }: CreationRound, bytes: ReadonlyMap<string, Buffer> = new Map()): void {
     const drafts = creationShelf(this.store, 'drafts');
     for (const { id: name, file } of icons) if (file) drafts.put(name, { file, bytes: bytes.get(name)! });
     this.db.transaction(() => {
-      this.db.prepare('INSERT INTO creation_rounds (id, project_id, workspace_id, member_id, wish, change_text, icons_json, usage_json, instead, version_of) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(id, ...place(scope), wish, change ?? null, JSON.stringify(icons), usage ? JSON.stringify(usage) : null, instead ?? null, versionOf ?? null);
+      this.db.prepare('INSERT INTO creation_rounds (id, project_id, workspace_id, member_id, wish, change_text, icons_json, usage_json, instead, version_of, work, need_id, since, made_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, ...place(scope), wish, change ?? null, JSON.stringify(icons), usage ? JSON.stringify(usage) : null, instead ?? null, versionOf ?? null, of ?? null, needId ?? null, since ?? null, at ?? null);
       this.db.prepare(`DELETE FROM creation_rounds WHERE ${HERE} AND id NOT IN (SELECT id FROM creation_rounds WHERE ${HERE} ORDER BY rowid DESC LIMIT ?)`).run(...place(scope), ...place(scope), CREATION_ROUNDS);
     })();
     this.sweep();
   }
 
   /** Stays until the answer is here, in case the app closes before that. */
-  ask(scope: CreationScope, question: CreationQuestion): void {
-    this.db.prepare('INSERT OR REPLACE INTO creation_questions (project_id, workspace_id, member_id, question_json) VALUES (?, ?, ?, ?)').run(...place(scope), JSON.stringify(question));
+  ask(scope: CreationScope, order: CreationOrder): void {
+    this.db.prepare('INSERT INTO creation_orders (id, project_id, workspace_id, member_id, order_json) VALUES (?, ?, ?, ?, ?)').run(order.id, ...place(scope), JSON.stringify(order));
   }
-  answered(scope: CreationScope): void { this.db.prepare(`DELETE FROM creation_questions WHERE ${HERE}`).run(...place(scope)); }
-  /** For the start of the app: what an agent was still working on when it closed. Each is told once. */
-  interrupted(): { scope: CreationScope; question: CreationQuestion }[] {
-    return (this.db.prepare('DELETE FROM creation_questions RETURNING project_id AS projectId, workspace_id AS workspaceId, member_id AS expectedMemberId, question_json AS question').all() as
-      { projectId: string; workspaceId: string; expectedMemberId: string; question: string }[]).map(({ projectId, question, ...team }) => ({ scope: { projectId, ...(team.workspaceId && { team }) }, question: JSON.parse(question) }));
+  answered(orderId: string): void { this.db.prepare('DELETE FROM creation_orders WHERE id = ?').run(orderId); }
+  /** For the start of the app: what agents were still working on when it closed. Each is told once. */
+  interrupted(): { scope: CreationScope; order: CreationOrder }[] {
+    const take = <Kept>(table: string, column: string) => (this.db.prepare(`DELETE FROM ${table} RETURNING project_id AS projectId, workspace_id AS workspaceId, member_id AS expectedMemberId, ${column} AS kept`).all() as
+      { projectId: string; workspaceId: string; expectedMemberId: string; kept: string }[]).map(({ projectId, kept, ...team }) => ({ scope: { projectId, ...(team.workspaceId && { team }) }, kept: JSON.parse(kept) as Kept }));
+    // Before there could be several, there was one question for each project.
+    const older = this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'creation_questions'").get()
+      ? take<{ kind: MadeKind; words: string; basis?: string }>('creation_questions', 'question_json').map(({ scope, kept: { kind, words, basis } }) => ({ scope, order: { id: randomUUID(), kind, wish: words, ...(basis && { change: words, basis }), since: new Date().toISOString() } })) : [];
+    return [...older, ...take<CreationOrder>('creation_orders', 'order_json').map(({ scope, kept }) => ({ scope, order: kept }))].sort((a, b) => a.order.since.localeCompare(b.order.since));
+  }
+
+  /** `sort` says what was made and by whom. Nothing in it comes from the person or the project. */
+  usual(sort: string): CreationOrder['usual'] {
+    const seconds = this.db.prepare('SELECT seconds FROM creation_times WHERE sort = ? ORDER BY id DESC').pluck().all(sort) as number[], runs = seconds.length;
+    return runs ? { seconds: (runs < HABIT ? seconds : [...seconds].sort((a, b) => a - b))[runs < HABIT ? 0 : Math.floor(runs / 2)]!, runs } : undefined;
+  }
+  took(sort: string, seconds: number): void {
+    if (seconds < 0 || seconds > LONGEST) return;
+    this.db.prepare('INSERT INTO creation_times (sort, seconds) VALUES (?, ?)').run(sort, Math.round(seconds));
+    this.db.prepare('DELETE FROM creation_times WHERE sort = ? AND id NOT IN (SELECT id FROM creation_times WHERE sort = ? ORDER BY id DESC LIMIT ?)').run(sort, sort, TIMED);
   }
 
   forget(scope: CreationScope, roundId: string): void {
