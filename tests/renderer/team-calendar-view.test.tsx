@@ -115,6 +115,12 @@ const write = (selector: string, value: string) => act(async () => {
 });
 const submitForm = () => act(async () => { mount!.querySelector<HTMLButtonElement>('.team-calendar-actions .primary-button')!.click(); });
 const alertText = () => mount!.querySelector('[role=alert]')?.textContent;
+/** Everybody who can come along stands in the list of the line “Dabei”. */
+const guestList = async () => {
+  await act(async () => { const field = mount!.querySelector<HTMLInputElement>('.appointment-people input')!; field.focus(); field.click(); });
+  return [...mount!.querySelectorAll<HTMLElement>('.appointment-people [role=option]')];
+};
+const choose = (option: HTMLElement) => act(async () => { option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); });
 /** The form stays away until someone plans an appointment. */
 const openForm = () => act(async () => { mount!.querySelector<HTMLButtonElement>('[aria-label="Neuer Termin"]')!.click(); });
 
@@ -136,9 +142,10 @@ it('offers one manager reminder to the selected invitees and submits its exact l
   await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
   await act(async () => { mount!.querySelector<HTMLButtonElement>('.calendar-day-entry.event')!.click(); });
-  const label = [...mount!.querySelectorAll('label')].find(item => item.textContent?.includes('Erinnerung durch den Teammanager'))!;
-  const select = label.querySelector('select')!;
-  expect(select.value).toBe('');
+  expect(mount!.querySelector('.appointment-manager')).toBeNull();
+  await choose((await guestList()).find(item => item.textContent!.includes('Manager'))!);
+  const select = mount!.querySelector<HTMLSelectElement>('.appointment-manager select')!;
+  expect(select.value).toBe('15');
   await act(async () => { select.value = '0'; select.dispatchEvent(new Event('change', { bubbles: true })); });
   await act(async () => { mount!.querySelector<HTMLButtonElement>('.team-calendar-actions .primary-button')!.click(); });
   expect(saveTeamCalendarEvent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -175,7 +182,8 @@ it('keeps the existing event workflow for older servers without advertising an u
   await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
   await openForm();
-  expect(mount?.textContent).not.toContain('Erinnerung durch den Teammanager');
+  expect(await guestList()).toEqual([]);
+  expect(mount?.textContent).not.toContain('Manager');
   expect(mount?.textContent).toContain('Termin anlegen');
 });
 
@@ -476,7 +484,7 @@ it('prefills the chosen day, identifies the signed-in account and saves only exp
   const day = mount!.querySelector<HTMLButtonElement>('.team-calendar-grid button:not(.outside)')!;
   const date = day.getAttribute('aria-label')!.split(',')[0]!;
   await act(async () => day.click());
-  const people = mount!.querySelectorAll('.team-calendar-participants label');
+  const people = await guestList();
   expect(people[0]!.textContent).toContain('Du auf diesem Gerät');
   expect(people[1]!.textContent).not.toContain('Du auf diesem Gerät');
   expect(people[2]!.textContent).toContain('Nur Planung');
@@ -491,8 +499,9 @@ it('prefills the chosen day, identifies the signed-in account and saves only exp
     enter('input[maxlength="160"]', 'Team review');
     enter('[aria-label="Anfang – Uhrzeit"]', '11:30');
     enter('[aria-label="Ende – Uhrzeit"]', '12:00');
-    people[1]!.querySelector('input')!.click();
   });
+  await choose(people[1]!);
+  expect(mount!.querySelector('.appointment-people-box > ul')!.textContent).toBe('DTDemo Team Tablet');
   await act(async () => mount!.querySelector<HTMLButtonElement>('.team-calendar-actions .primary-button')!.click());
   expect(saveTeamCalendarEvent).toHaveBeenCalledWith(expect.objectContaining({
     startsAt: new Date(date + 'T11:30').toISOString(), endsAt: new Date(date + 'T12:00').toISOString(), participantIds: ['other'],
@@ -756,12 +765,12 @@ it('names the limits for length and people before it sends anything', async () =
   expect(mount!.querySelector('.team-calendar-actions [role=alert]')?.textContent).toBe('Ein Termin darf höchstens 24 Stunden dauern.');
   expect(mount!.querySelectorAll('[role=alert]')).toHaveLength(1);
   await write('[aria-label="Ende – Datum"]', '2027-01-12');
-  const boxes = [...mount!.querySelectorAll<HTMLInputElement>('.team-calendar-participants input')];
-  for (const box of boxes) await act(async () => { box.click(); });
+  const people = await guestList();
+  for (const person of people) await choose(person);
   await submitForm();
   expect(alertText()).toBe('Ein Teamtermin darf höchstens 20 Personen haben.');
   expect(saveTeamCalendarEvent).not.toHaveBeenCalled();
-  await act(async () => { boxes[0]!.click(); });
+  await choose(people[0]!);
   await submitForm();
   expect(saveTeamCalendarEvent).toHaveBeenCalledOnce();
 });

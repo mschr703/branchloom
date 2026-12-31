@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
-import { Bot } from 'lucide-react';
+import { Bot, Check } from 'lucide-react';
 import { MANAGER, insertMention, mentionMatches, mentionParts, mentionQuery, mentions, type Mentionable, type MentionQuery } from '../team-mentions';
 import type { TeamProjectMessage } from '../../shared/team-project-discussion';
 import { teamMentionText } from './team-mentions-language';
@@ -36,19 +36,21 @@ export function MentionText({ text, people, me }: { text: string; people: readon
     : <span key={index} className={`team-mention${own && mentions(part, own, people) ? ' is-me' : ''}`}>{part}</span>)}</>;
 }
 
-type Option = Mentionable & { note?: string };
-type Props = { text: string; people: readonly TeamPerson[]; me: string; managerNote?: string; field: RefObject<HTMLTextAreaElement | null>;
-  onChange: (text: string) => void };
+export type MentionOption = Mentionable & { note?: string };
+type Props = { text: string; people: readonly MentionOption[]; /** Not offered to themselves. */ me?: string;
+  /** Puts the manager in front of the people. Without it `people` says whether there is one. */ manager?: boolean; managerNote?: string;
+  field: RefObject<HTMLTextAreaElement | HTMLInputElement | null>; onChange: (text: string) => void;
+  /** Tells who was chosen from the list. Text that only looks like a name says nothing. */ onPick?: (option: MentionOption) => void };
 
 /** The list after an @. It stays closed while nothing fits, so an ordinary @ never gets in the way. */
-export function useMentionList({ text, people, me, managerNote, field, onChange }: Props) {
+export function useMentionList({ text, people, me, manager = true, managerNote, field, onChange, onPick }: Props) {
   const id = useId();
   const [query, setQuery] = useState<MentionQuery | null>(null);
   const [index, setIndex] = useState(0);
   /** Escape closes the list for this @. A chosen name does as long as it stands there. */
   const closed = useRef<{ start: number; name: string } | undefined>(undefined);
   const caret = useRef<number | undefined>(undefined);
-  const everyone: Option[] = [{ ...MANAGER, note: managerNote }, ...people.filter(person => person.id !== me)];
+  const everyone: MentionOption[] = [...(manager ? [{ ...MANAGER, note: managerNote }] : []), ...people.filter(person => person.id !== me)];
   // The text may change without a key, for example when a message was sent.
   const current = query && text[query.start] === '@' && text.slice(query.start + 1, query.end) === query.text ? query : null;
   const options = current ? mentionMatches(current.text, everyone).slice(0, 8) : [];
@@ -56,7 +58,7 @@ export function useMentionList({ text, people, me, managerNote, field, onChange 
   const open = options.length > 0;
   function look() {
     const input = field.current;
-    if (!input || input.selectionStart !== input.selectionEnd) { setQuery(null); return; }
+    if (!input || input.selectionStart === null || input.selectionStart !== input.selectionEnd) { setQuery(null); return; }
     const next = mentionQuery(input.value, input.selectionStart);
     if (!next?.text || !next.text.startsWith(closed.current?.name ?? '')) closed.current = undefined;
     const shown = next && next.start !== closed.current?.start ? next : null;
@@ -75,11 +77,14 @@ export function useMentionList({ text, people, me, managerNote, field, onChange 
     caret.current = undefined;
     look();
   }, [text]);
-  function pick(option: Option) {
+  function pick(option: MentionOption) {
     if (!current) return;
-    closed.current = { start: current.start, name: option.name };
+    // A name that no longer fits stays out of the text. Whoever was chosen still counts.
+    const next = insertMention(text, current, option), limit = field.current?.maxLength ?? -1, fits = limit < 0 || next.text.length <= limit;
+    closed.current = { start: current.start, name: fits ? option.name : '' };
     setQuery(null);
-    put(insertMention(text, current, option));
+    if (fits) put(next);
+    onPick?.(option);
   }
   /** Puts an @ at the caret and opens the list. */
   function start() {
@@ -102,18 +107,23 @@ export function useMentionList({ text, people, me, managerNote, field, onChange 
     field: { 'aria-autocomplete': 'list', 'aria-controls': open ? id : undefined, 'aria-activedescendant': open ? `${id}-${active}` : undefined } as const };
 }
 
-export function MentionList({ list }: { list: ReturnType<typeof useMentionList> }) {
+export interface MentionListView { open: boolean; options: readonly MentionOption[]; active: number; id: string; pick: (option: MentionOption) => void;
+  /** Where several can be chosen: everybody who already is. */ chosen?: ReadonlySet<string> }
+
+export function MentionList({ list, label }: { list: MentionListView; label?: string }) {
   const t = teamMentionText.useText();
+  const { chosen: several } = list;
   const chosen = useRef<HTMLLIElement>(null);
   useLayoutEffect(() => { chosen.current?.scrollIntoView?.({ block: 'nearest' }); }, [list.active]);
   if (!list.open) return null;
-  return <ul className="team-mention-list" id={list.id} role="listbox" aria-label={t('Jemanden erwähnen')}>
-    {list.options.map((option, index) => <li key={option.id} id={`${list.id}-${index}`} role="option" aria-selected={index === list.active}
+  return <ul className="team-mention-list" id={list.id} role="listbox" aria-multiselectable={several && true} aria-label={label ?? t('Jemanden erwähnen')}>
+    {list.options.map((option, index) => <li key={option.id} id={`${list.id}-${index}`} role="option"
+      aria-selected={several ? several.has(option.id) : index === list.active} data-active={index === list.active || undefined}
       ref={index === list.active ? chosen : undefined}
       // The field keeps the focus and the caret.
       onMouseDown={event => { event.preventDefault(); list.pick(option); }}>
       <span aria-hidden="true">{option.id === MANAGER.id ? <Bot size={15} /> : [...option.name.trim()][0]?.toLocaleUpperCase()}</span>
-      <bdi>{option.name}</bdi>{option.note && <small>{option.note}</small>}
+      <bdi>{option.name}</bdi>{option.note && <small>{option.note}</small>}{several && <Check className="team-mention-check" size={15} aria-hidden="true" />}
     </li>)}
   </ul>;
 }

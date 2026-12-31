@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Plus, RefreshCw, X } from 'lucide-react';
+import { Bot, Plus, RefreshCw, X } from 'lucide-react';
 import { LEAD_MINUTES, type TeamReminderLeadMinutes } from '../../shared/team-reminder-rules';
 import { appointmentRange, CalendarTime, deviceZone, initialTime, localInput, localTimeInstants, MEETING_MS, sameMoments, savedTime, timeChange,
   type TimeField, type TimePart } from './CalendarTime';
@@ -12,15 +12,16 @@ import { teamCardCompletions, teamCardPlans, type TeamCalendarCard } from '../te
 import { hearTeamEvent, readTeamReminderPreferences, settleTeamEvent } from '../team-calendar-reminders';
 import type { MeetingProposal } from '../meeting-proposal';
 import type { TeamProjectMember } from '../../main/team-remote-client';
-import { memberColor } from '../../shared/team-member-color';
 import { shownFailure } from '../phrase-book';
+import { MANAGER } from '../team-mentions';
 import { useUiLanguage } from '../ui-language';
+import { AppointmentPeople } from './AppointmentPeople';
 import { CalendarDay, useDayLines, type CalendarDayEntry } from './CalendarDay';
 import { CalendarHead, CalendarLegend } from './CalendarHead';
 import { calendarCopy, calendarFormat } from './calendar-language';
 import { GoogleCalendarDialog } from './GoogleCalendarDialog';
 import { teamRoleName } from './team-access-language';
-import './team-member-color.css';
+import { MentionList, useMentionList, type MentionOption } from './TeamMentions';
 import './team-calendar-view.css';
 
 type Form = Omit<TeamCalendarMutationInput, 'eventId' | 'expectedRevision' | 'mutationId' | 'startsAt' | 'endsAt' | 'timeZone' | 'cancelled'> &
@@ -44,17 +45,6 @@ function proposedForm(proposal?: MeetingProposal): Form {
   if (original && proposal.action === 'cancel') return fromEvent(original);
   return { ...emptyForm(), title, kind, participantIds, cardId, startLocal, endLocal, agenda: original?.agenda ?? '',
     managerLeadMinutes: original?.managerLeadMinutes };
-}
-
-function MemberName({ member, current }: { member: TeamProjectMember; current: boolean }) {
-  const language = useUiLanguage();
-  const t = calendarCopy[language];
-  const initials = member.displayName.trim().split(/\s+/).slice(0, 2).map((part) => Array.from(part)[0]).join('');
-  return <>
-    <span className="team-member-avatar" aria-hidden="true" data-color={memberColor(member.id, member.colorKey)}>{initials.toLocaleUpperCase()}</span>
-    <span className="calendar-member-name"><bdi>{member.displayName}</bdi>
-      <small>{current ? t.current : ''}{teamRoleName(language, member)}</small></span>
-  </>;
 }
 
 interface TeamCalendarProps {
@@ -249,7 +239,14 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     ...visibleCompletions.map(item => ({ sort: localInput(item.completedAt), item, kind: 'completed' as const, at: item.completedAt })),
   ].sort((a, b) => a.sort.localeCompare(b.sort));
   const roster = new Map((members ?? []).map((member) => [member.id, member]));
-  const unavailable = members ? form.participantIds.filter((id) => !roster.has(id)) : [];
+  const people: MentionOption[] = (members ?? []).map(member => ({ id: member.id, name: member.displayName,
+    note: (member.id === currentMemberId ? t.current : '') + teamRoleName(language, member) }));
+  // Being in it means for the manager: it reminds everybody at this time. An older team server cannot keep that.
+  if (snapshot?.supportsManagerLead) people.push({ ...MANAGER, note: appointment('erinnert alle, die dabei sind') });
+  const managerLead = form.participantIds.length ? form.managerLeadMinutes ?? null : null;
+  const titleField = useRef<HTMLInputElement>(null), agendaField = useRef<HTMLTextAreaElement>(null);
+  const titleNames = useMentionList({ text: form.title, people, manager: false, field: titleField, onChange: title => change({ title }), onPick: ({ id }) => join(id) });
+  const agendaNames = useMentionList({ text: form.agenda, people, manager: false, field: agendaField, onChange: agenda => change({ agenda }), onPick: ({ id }) => join(id) });
   const cardNames = new Map(cards.map((card) => [card.id, card.title]));
   const todayKey = localDateKey(new Date());
   const startInstants = useMemo(() => form.startLocal ? localTimeInstants(form.startLocal) : [], [form.startLocal]);
@@ -260,6 +257,15 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     mutationId.current = null;
     setConfirmCancel(false);
     setError('');
+  }
+  /** The manager reminds people. With nobody in it yet, whoever asks for the manager comes along. */
+  function join(id: string) {
+    change(current => id === MANAGER.id
+      ? { managerLeadMinutes: current.managerLeadMinutes ?? 15, participantIds: current.participantIds.length ? current.participantIds : [currentMemberId] }
+      : current.participantIds.includes(id) ? {} : { participantIds: [...current.participantIds, id] });
+  }
+  function leave(id: string) {
+    change(current => id === MANAGER.id ? { managerLeadMinutes: null } : { participantIds: current.participantIds.filter(value => value !== id) });
   }
   /** Before anything else happens to the times, they stand in the zone in which the device is now. */
   function zoneMoved() {
@@ -348,8 +354,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     if (!cancelled && form.participantIds.length > MAX_EVENT_PEOPLE) {
       setError(appointment('Ein Teamtermin darf höchstens 20 Personen haben.')); return;
     }
-    const lead = form.participantIds.length ? form.managerLeadMinutes ?? null : null;
-    const changeLead = !cancelled && lead !== (editing?.managerLeadMinutes ?? null);
+    const changeLead = !cancelled && managerLead !== (editing?.managerLeadMinutes ?? null);
     if (changeLead && !snapshot.supportsManagerLead) {
       setError(appointment('Aktualisiere den Teamserver für Erinnerungen mit eigenem Vorlauf.')); return;
     }
@@ -361,7 +366,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
       const result = await window.studio.saveTeamCalendarEvent({ ...scope,
         eventId: editing?.id ?? null, expectedRevision: editing?.revision ?? 0,
         mutationId: mutationId.current, kind: source.kind, title: source.title,
-        ...(changeLead && { managerLeadMinutes: lead }),
+        ...(changeLead && { managerLeadMinutes: managerLead }),
         ...range,
         agenda: source.agenda, participantIds: source.participantIds, cardId: source.cardId, cancelled });
       hearTeamEvent(window.localStorage, { workspaceId, projectId, memberId: currentMemberId }, result.event);
@@ -410,7 +415,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
       {event.participantIds.length ? <div className="calendar-guests" aria-label={t.people}>{event.participantIds.map((id) => {
         const member = roster.get(id);
         return member ? <span key={id}><bdi>{member.displayName}</bdi>{id === currentMemberId ? t.you : ''}</span> : null;
-      })}</div> : null}</div>
+      })}{event.managerLeadMinutes != null && <span><Bot size={13} aria-hidden="true" />{MANAGER.name}</span>}</div> : null}</div>
   </li>;
 
   return <section className="team-calendar" aria-label={t.teamCalendar}>
@@ -451,7 +456,17 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
         <div className="team-calendar-detail-head"><h4>{editing ? t.event : t.newEvent}</h4>
           {!proposal && <button type="button" className="icon-button" aria-label={t.close} title={t.close} onClick={close}><X size={17} /></button>}</div>
         <fieldset disabled={!canManage || busy || cancelOnly || Boolean(editing?.cancelledAt)}><div className="calendar-title-row"><label>{t.kind}<select value={form.kind} onChange={(event) => change({ kind: event.currentTarget.value as Form['kind'] })}><option value="meeting">{t.meeting}</option><option value="review">{t.review}</option></select></label>
-          <label>{t.title}<input value={form.title} maxLength={160} onChange={(event) => change({ title: event.currentTarget.value })} /></label></div>
+          <label>{t.title}<input ref={titleField} value={form.title} maxLength={160} {...titleNames.field} onSelect={titleNames.look} onBlur={titleNames.close}
+            onKeyDown={titleNames.onKeyDown} onChange={(event) => { change({ title: event.currentTarget.value }); titleNames.look(); }} /></label>
+          <MentionList list={titleNames} /></div>
+          <AppointmentPeople key={editing?.id ?? ''} members={members} me={currentMemberId} ids={form.participantIds} manager={managerLead !== null} options={people}
+            locked={!editable || cancelOnly} onJoin={join} onLeave={leave} />
+          {managerLead !== null && <div className="appointment-manager"><label>{appointment('Der Manager erinnert alle')}
+            <select value={managerLead} onChange={event => change({ managerLeadMinutes: Number(event.currentTarget.value) as TeamReminderLeadMinutes })}>
+              {LEAD_MINUTES.map(minutes => <option key={minutes} value={minutes}>{minutes ? appointment('{0} vorher', leadLabel(minutes)) : leadLabel(minutes)}</option>)}
+            </select></label>
+            <small>{appointment('Abgeschaltete Erinnerungen und Ruhezeiten gelten weiterhin.')}</small>
+          </div>}
           <div className="team-calendar-time">
             <CalendarTime label={t.start} value={form.startLocal} instants={startInstants} instant={form.startInstant}
               onChange={(part, value) => changeTime('start', part, value)} onOccurrence={(startInstant) => change({ startInstant })} />
@@ -459,28 +474,10 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
               onChange={(part, value) => changeTime('end', part, value)} onOccurrence={(endInstant) => change({ endInstant })} />
           </div>
           <small>{t.zone} · {zone}</small>
-          <label>{t.agenda}<textarea value={form.agenda} maxLength={4_000} rows={3} onChange={(event) => change({ agenda: event.currentTarget.value })} /></label>
+          <div className="calendar-agenda-field"><label>{t.agenda}<textarea ref={agendaField} value={form.agenda} maxLength={4_000} rows={3} {...agendaNames.field} onSelect={agendaNames.look}
+            onBlur={agendaNames.close} onKeyDown={agendaNames.onKeyDown} onChange={(event) => { change({ agenda: event.currentTarget.value }); agendaNames.look(); }} /></label>
+            <MentionList list={agendaNames} /></div>
           <label>{t.card}<select value={form.cardId ?? ''} onChange={(event) => change({ cardId: event.currentTarget.value || null })}><option value="">{t.noCard}</option>{form.cardId && !cardNames.has(form.cardId) ? <option value={form.cardId}>{t.cardUnavailable}</option> : null}{cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label>
-          {snapshot.supportsManagerLead && <label>{appointment('Erinnerung durch den Teammanager')}
-            <select aria-label={appointment('Erinnerung durch den Teammanager')} disabled={!form.participantIds.length}
-              value={form.participantIds.length ? form.managerLeadMinutes ?? '' : ''}
-              onChange={event => change({ managerLeadMinutes: event.currentTarget.value === '' ? null :
-                Number(event.currentTarget.value) as TeamReminderLeadMinutes })}>
-              <option value="">{appointment('Persönlicher Vorlauf')}</option>
-              {LEAD_MINUTES.map(minutes => <option key={minutes} value={minutes}>{leadLabel(minutes)}</option>)}
-            </select>
-            <small>{appointment('Nur für eingeladene Personen. Abschaltung und Ruhezeiten gelten weiterhin.')}</small>
-          </label>}
-          <fieldset className="team-calendar-participants"><legend>{t.people} · {form.participantIds.length} {t.selected}</legend>
-            {!members ? <p>{t.membersLoading}</p> : !members.length ? <p>{t.noMembers}</p> : null}
-            {members?.map((member) => <label key={member.id}>
-              <MemberName member={member} current={member.id === currentMemberId} />
-              <input type="checkbox" checked={form.participantIds.includes(member.id)}
-                onChange={(event) => change({ participantIds: event.currentTarget.checked ? [...form.participantIds, member.id] : form.participantIds.filter((id) => id !== member.id) })} />
-            </label>)}
-            {unavailable.map((id) => <label key={id}><span>{t.memberGone}</span>
-              <input type="checkbox" checked onChange={() => change({ participantIds: form.participantIds.filter((value) => value !== id) })} /></label>)}
-          </fieldset>
         </fieldset>
         {editable && <div className="team-calendar-actions">{errorLine}
           <button type="button" className="primary-button small" disabled={busy || stale || conflict}

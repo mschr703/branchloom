@@ -10,7 +10,7 @@ export interface MentionPart { text: string; mention?: Mentionable }
 
 const continues = /^(?:[\p{L}\p{N}_]|[-'’][\p{L}\p{N}])/u;
 const joined = /[\p{L}\p{N}_@.+-]$/u;
-const same = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
+export const sameName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
 
 /** Splits a message at its mentions. The longest name wins, so “@Jo Berg” never marks “Jo”. */
 export function mentionParts(text: string, people: readonly Mentionable[]): MentionPart[] {
@@ -20,7 +20,7 @@ export function mentionParts(text: string, people: readonly Mentionable[]): Ment
   for (let at = text.indexOf('@'); at >= 0; at = text.indexOf('@', at + 1)) {
     if (joined.test(text.slice(Math.max(0, at - 2), at))) continue;
     const rest = text.slice(at + 1);
-    const mention = names.find(({ name }) => same(rest.slice(0, name.length), name) && !continues.test(rest.slice(name.length)));
+    const mention = names.find(({ name }) => sameName(rest.slice(0, name.length), name) && !continues.test(rest.slice(name.length)));
     if (!mention) continue;
     if (at > from) parts.push({ text: text.slice(from, at) });
     from = at + 1 + mention.name.length;
@@ -33,7 +33,7 @@ export function mentionParts(text: string, people: readonly Mentionable[]): Ment
 
 /** Equal names cannot be told apart in a text. Everybody with that name is meant then. */
 export const mentions = (text: string, person: Mentionable, people: readonly Mentionable[]) =>
-  mentionParts(text, people).some(({ mention }) => mention && mention !== MANAGER && person.name && same(mention.name, person.name));
+  mentionParts(text, people).some(({ mention }) => mention && mention !== MANAGER && person.name && sameName(mention.name, person.name));
 export const mentionsManager = (text: string) => mentionParts(text, []).some(({ mention }) => mention === MANAGER);
 
 /** The team server recognises a question for the manager only at the start of a message. */

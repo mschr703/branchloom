@@ -80,7 +80,8 @@ it('does not make calendar requests for drafts and only shares explicitly confir
   expect(api.saveTeamCalendarEvent).not.toHaveBeenCalled();
   expect(document.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('');
   expect(document.body.textContent).not.toContain('Interne Anmerkung');
-  await click('.team-calendar-participants input:not(:checked)');
+  await click('.appointment-people input');
+  await act(async () => { document.querySelector('.appointment-people [role=option][aria-selected=false]')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); });
   await click('.team-calendar-actions button');
   expect(api.saveTeamCalendarEvent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     workspaceId, projectId, expectedMemberId: memberId, eventId: null, expectedRevision: 0,

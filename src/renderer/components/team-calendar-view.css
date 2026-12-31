@@ -35,6 +35,7 @@
 .team-calendar-agenda li .team-calendar-card-link, .team-calendar-agenda li span { color: var(--muted); font-size: 12px; font-weight: 400; }
 .calendar-guests { display: flex; gap: 4px 12px; flex-wrap: wrap; }
 .calendar-guests span { padding-left: 8px; border-left: 2px solid var(--border); }
+.calendar-guests svg { margin-right: 4px; vertical-align: -2px; }
 .team-calendar-detail {
   scroll-margin-block: 12px;
   padding-left: 24px;
@@ -44,7 +45,7 @@
 .team-calendar-detail-head { display: flex; align-items: center; justify-content: space-between; min-height: 34px; margin-bottom: 14px; }
 .team-calendar-detail fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .calendar-title-row { display: grid; grid-template-columns: minmax(100px, .7fr) minmax(0, 1.3fr); gap: 8px; }
-.calendar-title-row label, .team-calendar-detail fieldset > label { display: grid; min-width: 0; gap: 6px; margin-bottom: 12px; }
+:is(.calendar-title-row, .calendar-agenda-field) > label, .team-calendar-detail fieldset > label { display: grid; min-width: 0; gap: 6px; margin-bottom: 12px; }
 .team-calendar-detail :is(input:not([type=checkbox]), select, textarea) {
   box-sizing: border-box;
   width: 100%;
@@ -82,33 +83,13 @@
   cursor: pointer;
   opacity: 0;
 }
-.team-calendar-detail fieldset > small, .team-calendar-participants p, .team-calendar-agenda > p, .team-calendar-detail > p {
+.team-calendar-detail fieldset > small, .team-calendar-agenda > p, .team-calendar-detail > p {
   display: block;
   color: var(--muted);
   font-size: 12px;
   line-height: 1.4;
   margin: 8px 0 12px;
 }
-.team-calendar-detail .team-calendar-participants { max-height: 235px; overflow-y: auto; scrollbar-width: thin; }
-.team-calendar-participants legend { margin-bottom: 4px; padding: 0; font-weight: 600; }
-.team-calendar-detail .team-calendar-participants label {
-  display: flex;
-  align-items: center;
-  min-height: 48px;
-  gap: 10px;
-  margin: 0;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--border);
-  cursor: pointer;
-}
-.team-calendar-participants label:has(input:checked) { background: color-mix(in srgb, var(--focus) 6%, var(--surface)); }
-.team-calendar-participants label:hover:has(input:enabled) { background: var(--surface-2); }
-.team-calendar-participants label:has(input:disabled) { cursor: default; }
-.team-calendar-participants .team-member-avatar { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 50%; font-size: 12px; font-weight: 600; }
-.calendar-member-name { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-.calendar-member-name bdi { font-weight: 580; }
-.calendar-member-name small { color: var(--muted); font-size: 12px; }
-.team-calendar-participants input[type=checkbox] { margin: 0 2px 0 auto; width: 18px; height: 18px; flex: none; min-height: 0; accent-color: var(--accent); }
 .team-calendar-actions { margin-top: 16px; gap: 12px; }
 .team-calendar-actions > .inline-error { flex: 1 0 100%; margin: 0; }
 /* On its own page the month, and beside it the agenda or an appointment, share the height of the window. */
