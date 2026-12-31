@@ -1,4 +1,5 @@
 import type { Card, Column } from '../shared/types';
+import { scanModelContext } from './sensitive-content';
 
 export const MAX_PLANNING_CONTEXT_CARDS = 300;
 export const MAX_DETAILED_PLANNING_CARDS = 20;
@@ -33,6 +34,17 @@ export function compactBoardTitles(cards: readonly { title: string }[], question
       : card.title.slice(0, 99).replace(/[\ud800-\udbff]$/, '') + '…'),
     partial: truncated || selected.length < cards.length || selected.some(card => card.title.length > 100),
   };
+}
+
+/** The active cards a planner should know, the fitting ones first, so that it does not plan one of them again.
+ * A title with an access key or a private path stays here and does not hold up the question. */
+export function cardsForPlanner(cards: readonly Pick<Card, 'id' | 'title' | 'columnId' | 'archivedAt'>[], question: string) {
+  const active = cards.filter(card => !card.archivedAt);
+  const safe = active.filter(card => !scanModelContext([{ field: '', text: card.title }]).length), kept = active.length - safe.length;
+  const known = relevantTitles(safe, question).slice(0, MAX_PLANNING_CONTEXT_CARDS)
+    .map(({ id, title, columnId }) => ({ id, title, columnId }));
+  return { known, share: `${known.length} of ${active.length}, the best matches first`
+    + (kept ? `, ${kept} kept back because the title holds an access key or a private path, tell the user once` : '') };
 }
 
 /** "A project" or "an idea for a card" is not this project. "Allgemein" would otherwise count as the overview word "all". */
