@@ -326,7 +326,8 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
     </div>}
     {busy ? <p className="review-diff-meta" role="status">{t('loading')}</p> : null}
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
-    {changed && preview && notes ? <p className="review-diff-warning" role="status">{t('changed')}</p> : null}
+    {/* After an adoption the comparison is empty, and nothing is left to look at again. */}
+    {changed && words && notes && (files.length || words.missing) ? <p className="review-diff-warning" role="status">{t('changed')}</p> : null}
     {editor && dirty && !selected && <div>
       <p className="review-diff-warning" role="status">{t('draftChanged')}</p>
       <ReviewCommentForm anchor={editor.anchor} draft={draft} busy={saving} stale t={t} onSave={stable.save}

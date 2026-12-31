@@ -516,6 +516,19 @@ it('names a single changed line in the singular', async () => {
   expect(page().querySelector('.review-diff-total')!.textContent).toContain('1 Zeile neu, 1 entfernt');
 });
 
+it('asks for another look only while there is something to look at', async () => {
+  await render();
+  const next = async (fingerprint: string, change: Partial<CardDiffPreview>) => {
+    read.mockResolvedValue(preview(undefined, { fingerprint: fingerprint.repeat(64), ...change }));
+    await click(button('Aktualisieren'));
+    return text().includes('Der Git-Stand hat sich geändert');
+  };
+  // The work went into the project, for example by the own click right above.
+  expect(await next('d', { files: [] })).toBe(false);
+  expect(await next('e', { files: [], untracked: { count: 1, paths: ['new.ts'] } })).toBe(true);
+  expect(await next('f', { files: [long] })).toBe(true);
+});
+
 it('explains a failed read without internal words or a stale notice', async () => {
   await render();
   read.mockResolvedValue({ ...await preview({ scope: 'base', ignoreWhitespace: false }), fingerprint: 'f'.repeat(64) });
