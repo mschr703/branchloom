@@ -388,7 +388,8 @@ export class WorkflowEngine {
         let launched = false;
         let waitingForPrerequisite = false;
         // Only one card at a time gets into Studio. The others of this step do not wait for it.
-        const line = step.parallel ? [false, true].flatMap(studio => pending.filter(row => this.startsInStudio(workflow, row.cardId) === studio)) : pending.slice(0, 1);
+        // Card by card means one at a time. A card that still waits for another one lets the next pass.
+        const line = step.parallel ? [false, true].flatMap(studio => pending.filter(row => this.startsInStudio(workflow, row.cardId) === studio)) : pending;
         for (const next of line) {
           const card = this.store.card(next.cardId);
           if (step.agentId && wireframeStartBlockReason(this.store, card.id)) {
