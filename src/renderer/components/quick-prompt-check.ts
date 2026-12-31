@@ -50,7 +50,7 @@ export async function checkPrompt(scope: RoleScope, item: Exclude<Item, { group:
     if (item.message.includes('{card}')) values.card = fields.card;
     if (item.message.includes('{selection}')) values.selection = fields.selection;
     const result = await window.studio.personalPrompts({ ...scope, action: 'prepare', revision: item.revision, id: item.id, values });
-    if ('error' in result) return result.error === 'full' ? 'unavailable' : result.error;
+    if ('error' in result) return result.error === 'full' || result.error === 'offline' ? 'unavailable' : result.error;
     if (!('text' in result) || result.text !== text) return 'changed';
   } catch {
     return item.group === 'team' ? 'failedTeam' : 'unavailable';
