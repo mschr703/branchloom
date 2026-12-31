@@ -54,7 +54,7 @@ export const adoptionBusy = (step: AdoptionStep) => ['loading', 'checking', 'sav
 /** Only a card that this device put in line itself can be taken out again here. */
 const waiting = (item?: IntegrationItem) => !!item && item.sourceKind !== 'member-transfer' && ['queued', 'ready', 'blocked'].includes(item.state);
 const unfinished = (item?: IntegrationItem) => !!item && item.state !== 'integrated';
-const stuck = (reason: unknown): AdoptionStep => ({ kind: 'stuck', reason, obstacle: obstacleOf(reason) });
+const stuck = (reason: unknown): Extract<AdoptionStep, { kind: 'stuck' }> => ({ kind: 'stuck', reason, obstacle: obstacleOf(reason) });
 const sameHints = (one?: ChangedRequirement[], other?: ChangedRequirement[]) => JSON.stringify(one ?? []) === JSON.stringify(other ?? []);
 
 /**
@@ -183,7 +183,7 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
       const changed = await requirements().then(found => found?.changed, () => undefined);
       return go(changed?.length ? { ...next, changed } : next);
     }
-    if (next.kind !== 'stuck' || next.obstacle !== 'target') return go(next);
+    if (next.obstacle !== 'target') return go(next);
     const files = await Promise.all([window.studio.reviewCardWorktree(cardId), window.studio.divergentIntegration(cardId)])
       .then(([review, attempt]) => review?.overlap.length ? review.overlap : attempt?.overlap, () => undefined);
     go({ ...next, files });
