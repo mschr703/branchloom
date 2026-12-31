@@ -62,7 +62,7 @@ Suppose two people changed different parts of the same file and the owner accept
 2. Keep **Ohne Agent auf aktuellen Stand bringen** to prepare a separate working copy without calling a model. Choose the agent option only if you want further work in that copy. Changing modes requires a fresh comparison.
 3. Confirm the exact comparison. Review and test the resulting files before sending them. The owner still approves the result separately.
 
-The existing folders stay intact. If the comparison cannot safely combine the files, agree with the owner in the card conversation on which edits to keep. After cancelling a reservation before work begins, reopen the card and compare again. A previous confirmation cannot authorize a different version.
+The existing folders stay intact. If the comparison cannot safely combine the files, agree with the owner in the card conversation on which edits to keep. It takes up to 24 text files of at most 256 KB each and 512 KB in all. Pictures, programs, hidden files, folders such as `users` or `home` and anything that looks like credentials are left out. Branchloom then names those files. Cancel the comparison and start the card again on the current team version. After cancelling a reservation before work begins, reopen the card and compare again. A previous confirmation cannot authorize a different version.
 
 ### Recheck a prerequisite after a permission change
 

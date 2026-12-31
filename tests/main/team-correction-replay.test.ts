@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
-import type { DiffGit } from '../../src/main/diff-review';
+import { repositoryDiff, type DiffGit } from '../../src/main/diff-review';
 import { withFolderTree } from '../../src/main/folder-tree';
 import { removeFolder } from '../../src/main/remove-folder';
 import { compareCorrectionReplay } from '../../src/main/team-correction-replay';
@@ -104,13 +104,58 @@ it('does not silently add over another addition, restore deleted files, delete, 
   }
 });
 
-it('rejects Windows aliases, non-regular files, partial lists and undecodable, binary or sensitive text', async () => {
+it('rejects Windows aliases, non-regular files and partial lists', async () => {
   for (const other of ['Map.txt', 'map.txt/inner.txt']) {
     await expect(replay({}, { [other]: 'occupied' }, d)).rejects.toThrow();
   }
   await expect(replay(a, a, { ...d, 'extra.txt': 'hidden' })).rejects.toThrow();
   await expect(replay(a, a, d, ['map.txt', 'map.txt'])).rejects.toThrow();
-  for (const value of [Buffer.from([0xff, 0x80]), 'bad\0text', 'password=example-value', 'version https://git-lfs.github.com/spec/v1\n'])
-    await expect(replay(a, a, { 'map.txt': value })).rejects.toThrow();
   await expect(replay(a, a, { 'map.txt': ['120000', 'target'] })).rejects.toThrow();
+});
+
+it('names files it cannot compare, whichever version holds them, and proposes nothing for the others', async () => {
+  const odd = { 'binary': 'bad\0text', 'not UTF-8': Buffer.from([0xff, 0x80]), 'a pointer to a picture': 'version https://git-lfs.github.com/spec/v1\n',
+    'like a credential': 'password=example-value', 'over 256 KB': 'station\n'.repeat(33_000) };
+  for (const [name, value] of Object.entries(odd)) {
+    const file = { 'map.txt': value }, more = { 'extra.txt': 'extra' };
+    for (const compared of [await replay(a, a, file), await replay(a, file, d), await replay(file, b, d), await replay(a, b, { ...file, ...more }, ['extra.txt', 'map.txt'])])
+      expect([name, compared]).toEqual([name, { status: 'unsupported', paths: ['map.txt'] }]);
+  }
+  // A file that somebody deleted needs a decision of its own. It does not hide why the whole comparison cannot work.
+  const old = { ...a, 'old.txt': 'old\n' };
+  expect(await replay(old, old, a, ['old.txt'])).toEqual({ status: 'conflict', paths: ['old.txt'] });
+  expect(await replay(old, old, { ...a, 'train.png': 'bad\0picture' }, ['old.txt', 'train.png'])).toEqual({ status: 'unsupported', paths: ['train.png'] });
+  for (const name of ['.gitignore', 'src/users/list.txt', 'tools/start.ps1']) {
+    const before = { ...a, [name]: 'one\n' };
+    expect(await replay(before, before, { ...before, [name]: 'two\n' }, [name])).toEqual({ status: 'unsupported', paths: [name] });
+  }
+});
+
+it('says that a contribution is too large as a whole, and still takes one that just fits', async () => {
+  const many = (count: number, value: string) => Object.fromEntries(Array.from({ length: count }, (_, index) => ['stop-' + (100 + index) + '.txt', value]));
+  const add = (files: Record<string, string>) => replay(a, b, { ...a, ...files }, Object.keys(files));
+  expect(await add(many(24, 'platform\n'))).toMatchObject({ status: 'ready', files: { length: 24 } });
+  expect(await add(many(25, 'platform\n'))).toEqual({ status: 'unsupported', paths: [] });
+  expect(await add(many(2, 'platform\n'.repeat(25_000)))).toMatchObject({ status: 'ready', files: { length: 2 } });
+  expect(await add(many(3, 'platform\n'.repeat(25_000)))).toEqual({ status: 'unsupported', paths: [] });
+  // What was there before counts as well, and so does what both sides added.
+  const long = many(3, 'platform\n'.repeat(25_000)), short = many(3, 'platform\n');
+  expect(await replay(long, long, short, Object.keys(short))).toEqual({ status: 'unsupported', paths: [] });
+  const both = (count: number, lines: number) => replay(many(count, 'middle\n'), many(count, 'first\n'.repeat(lines) + 'middle\n'), many(count, 'middle\n' + 'last\n'.repeat(lines)), Object.keys(many(count, '')));
+  expect(await both(2, 18_000)).toMatchObject({ status: 'ready', files: { length: 2 } });
+  expect(await both(3, 18_000)).toEqual({ status: 'unsupported', paths: [] });
+  expect(await both(1, 25_000)).toEqual({ status: 'unsupported', paths: ['stop-100.txt'] });
+});
+
+it('recognizes a large file in both real repositories, where Git stops in the middle of reading it', async () => {
+  const own = folder(), team = folder(), path = 'package-lock.json', small = '{}\n', large = '{ "station": 1 }\n'.repeat(20_000);
+  const compare = (mine: string, theirs: string) => {
+    const baseCommit = own.tree(path, small), currentCommit = team.tree(path, theirs);
+    writeFileSync(join(own.cwd, path), mine);
+    return withFolderTree(own.cwd, (changedTree, earlier) =>
+      compareCorrectionReplay({ baseCommit, currentCommit, changedTree, changedPaths: [path], earlier, current: repositoryDiff(team.cwd) }));
+  };
+  expect(await compare('{ "station": 2 }\n', small)).toMatchObject({ status: 'ready' });
+  expect(await compare(large, small)).toEqual({ status: 'unsupported', paths: [path] });
+  expect(await compare('{ "station": 2 }\n', large)).toEqual({ status: 'unsupported', paths: [path] });
 });

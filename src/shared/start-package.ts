@@ -66,6 +66,7 @@ export const MEMBER_CODE_REQUIRED = 'Start gesperrt. Prüft die Änderungen der 
 export type MemberReplayPreview =
   | { status: 'ready'; files: { path: string; before: string | null; after: string; combined: boolean }[] }
   | { status: 'conflict'; paths: string[] }
+  | { status: 'unsupported'; paths: string[] }
   | { status: 'unchanged' };
 
 export interface StartPackagePreview extends StartPackageReceipt {
