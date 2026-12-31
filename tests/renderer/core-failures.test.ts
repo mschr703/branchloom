@@ -142,7 +142,7 @@ it('says in every language why a card gets no folder of its own', () => {
 });
 
 it('says in every language why a card does not start or its result is not taken over', () => {
-  const files = ['agent-handoff', 'card-reference-lock', 'git-delete-check', 'result-batch', 'result-batch-worker', 'result-trial', 'run-source-access', 'start-package', 'start-waits',
+  const files = ['agent-handoff', 'card-reference-lock', 'git-delete-check', 'queue-outlook-worker', 'result-batch', 'result-batch-worker', 'result-trial', 'result-turn', 'run-source-access', 'start-package', 'start-waits',
     'studio-writer', 'trial-app', 'trial-process', 'usage-reserve', 'workflow-card-review', 'workflow-manual-review', 'workflow-plan-dependencies', 'workflow-plan-end',
     'workflow-round-results', 'workflow-round-trial'];
   const reasons = files.flatMap(name => [...readFileSync(resolve('src/main', `${name}.ts`), 'utf8').matchAll(/(?:Error\(|const \w+ = )'(\p{Lu}[^'\n]+\.)'/gu)].map(match => match[1]!));

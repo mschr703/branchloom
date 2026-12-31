@@ -2700,6 +2700,13 @@ function installIpc(): void {
     boardChanged(db, input.projectId, input.cardIds);
     return receipt;
   });
+  bind('adoptResultInTurn', async (input: Parameters<StudioAPI['adoptResultInTurn']>[0]) => {
+    await localBatch(input.projectId);
+    const receipt = await batchWorker(db, { action: 'turn', input });
+    boardChanged(db, input.projectId, [input.cardId]);
+    void finishAttempts(db, [input.cardId]).catch(() => undefined);
+    return receipt;
+  });
   const presentation = new LivePresentation(teamLocalService!, teamRemoteClient, teamMemberDevice, jointResults,
     async (projectId, source) => {
       const current = projectStaticPreviewWindows.get(projectId);

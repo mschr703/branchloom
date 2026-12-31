@@ -1125,6 +1125,8 @@ export interface StudioAPI {
   resultTrialPage(input: import('./result-batch').ResultTrialPage): Promise<import('./result-batch').ResultTrialView>;
   saveTrialFeedback(input: import('./result-batch').TrialFeedbackInput): Promise<import('./result-batch').TrialFeedbackReceipt>;
   integrateResultBatch(input: import('./result-batch').ResultBatchApproval): Promise<import('./result-batch').ResultBatchReceipt>;
+  /** One card of a confirmed selection in a project without a test. */
+  adoptResultInTurn(input: import('./result-batch').ResultTurn): Promise<import('./result-batch').ResultTurnReceipt>;
   livePresentation(input: import('./live-presentation').LiveRequest): Promise<import('./live-presentation').PreviewStatus>;
   liveDevicePage(input: import('./live-presentation').DevicePageRequest): Promise<import('./live-presentation').DevicePage>;
   resultWebsiteFrame(input: { projectId: string; head: string; mobile: boolean }): Promise<import('./team-joint-project').JointProjectFrame>;

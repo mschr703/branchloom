@@ -1,14 +1,15 @@
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
-import type { ResultBatchApproval, ResultBatchCard, ResultBatchComparison, ResultBatchPreview, ResultBatchReceipt, ResultTrial, ResultTrialApproval } from '../shared/result-batch';
+import type { ResultBatchApproval, ResultBatchCard, ResultBatchComparison, ResultBatchPreview, ResultBatchReceipt, ResultTrial, ResultTrialApproval, ResultTurn, ResultTurnReceipt } from '../shared/result-batch';
 import { StudioStore } from './store';
 import { batchTerminalBoundary, observeWorkerTerminals } from './local-launch-observations';
 import { exportTrialApp, integrateResultBatch, previewResultBatch, resultBatchCandidates, testResultBatch } from './result-batch';
+import { adoptInTurn } from './result-turn';
 
 type Request = { action: 'list'; projectId: string } |
   { action: 'app'; input: { projectId: string; id: string }; path: string } |
   { action: 'preview'; input: ResultBatchComparison } | { action: 'apply'; input: ResultBatchApproval } |
-  { action: 'test'; input: ResultTrialApproval };
-type Value = ResultBatchPreview | ResultBatchCard[] | ResultBatchReceipt | ResultTrial;
+  { action: 'test'; input: ResultTrialApproval } | { action: 'turn'; input: ResultTurn };
+type Value = ResultBatchPreview | ResultBatchCard[] | ResultBatchReceipt | ResultTrial | ResultTurnReceipt;
 type Reply = { ok: true; value: Value } | { ok: false; message: string };
 
 async function execute(file: string, request: Request, since: number): Promise<Value> {
@@ -21,6 +22,7 @@ async function execute(file: string, request: Request, since: number): Promise<V
       case 'preview': return previewResultBatch(store, request.input);
       case 'test': return await testResultBatch(store, request.input);
       case 'apply': return await integrateResultBatch(store, request.input);
+      case 'turn': return adoptInTurn(store, request.input);
     }
   } finally { store.close(); }
 }
