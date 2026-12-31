@@ -103,6 +103,72 @@ it('offers a card without paths only the way to add one, and stops at 20', async
   expect(button('Datei oder Ordner hinzufügen')).toBeUndefined();
 });
 
+it('repeats exactly the same request once the team server answers again', async () => {
+  await show();
+  await add('neu.md');
+  studio.setTeamCardPaths!.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+  await press('Für alle speichern');
+  await show({ offline: true });
+  expect(listed()).toEqual(['docs/karte.md', 'src/', 'neu.md']);
+  expect(button('Dieselbe Änderung erneut senden')!.disabled).toBe(true);
+  await show({ offline: false });
+  await press('Dieselbe Änderung erneut senden');
+  const sent = studio.setTeamCardPaths!.mock.calls.map(([request]) => request);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual(sent[0]);
+  expect(listed()).toEqual(['docs/karte.md', 'src/', 'neu.md']);
+  expect(button('Für alle speichern')).toBeUndefined();
+});
+
+it('asks for the list only while the team server answers, and again after an outage', async () => {
+  await show({ offline: true });
+  expect(host.textContent).toBe('');
+  expect(studio.teamCardBrief).not.toHaveBeenCalled();
+  await show({ offline: false });
+  expect(listed()).toEqual(['docs/karte.md', 'src/']);
+  await show({ offline: true });
+  expect(listed()).toEqual(['docs/karte.md', 'src/']);
+  saved = ['docs/neu.md'];
+  await show({ offline: false });
+  expect(listed()).toEqual(['docs/neu.md']);
+  expect(studio.teamCardBrief).toHaveBeenCalledTimes(2);
+});
+
+it('keeps a path somebody is typing while the team server is silent, and looks it up only afterwards', async () => {
+  await show();
+  await press('Datei oder Ordner hinzufügen');
+  await show({ offline: true });
+  await add('neu.md');
+  expect(button('Hinzufügen')!.disabled).toBe(true);
+  expect(studio.checkTeamProjectPath).not.toHaveBeenCalled();
+  await show({ offline: false });
+  expect(host.querySelector('input')!.value).toBe('neu.md');
+  await add('neu.md');
+  expect(listed()).toEqual(['docs/karte.md', 'src/', 'neu.md']);
+});
+
+it('asks again by itself after an outage, and offers no button until then', async () => {
+  studio.teamCardBrief!.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+  await show();
+  await show({ offline: true });
+  expect(button('Erneut laden')!.disabled).toBe(true);
+  await show({ offline: false });
+  expect(listed()).toEqual(['docs/karte.md', 'src/']);
+});
+
+it('says that somebody changed the card before an older list replaces the new one', async () => {
+  await show();
+  await add('neu.md');
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  saved = ['docs/karte.md', 'src/', 'von-ada.md']; revision = 5;
+  await show();
+  expect(listed()).toEqual(['docs/karte.md', 'src/', 'neu.md']);
+  expect(host.querySelector('[role="status"]')?.textContent).toBe('Die Karte hat sich geändert. Prüfe deine Eingaben vor dem Speichern.');
+  await press('Verwerfen');
+  expect(listed()).toEqual(['docs/karte.md', 'src/', 'von-ada.md']);
+  expect(host.querySelector('[role="status"]')).toBeNull();
+});
+
 it('says when it could not be read and asks again', async () => {
   studio.teamCardBrief!.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
   await show();

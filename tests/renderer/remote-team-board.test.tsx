@@ -2692,6 +2692,116 @@ it.each([
   } finally { await view.cleanup(); }
 });
 
+it('keeps what was typed for a running agent while the team server does not answer', async () => {
+  const view = setup(true, true, false, 'owner', { canAcceptPlan: true });
+  const memberId = uuid('000000000097'), run = { runId: uuid('000000000098'), actorId: uuid('000000000099'), actorName: 'Alex',
+    updatedAt: board.observedAt, stopRequestedAt: null, state: 'running' };
+  view.teamBoard.mockResolvedValue({ ...board, supportsRunSupplements: true,
+    cards: [{ ...board.cards[0], memberRun: run, supplement: { runId: run.runId, state: 'available' } }] });
+  Object.assign(window.studio, { supportsDeviceManager: () => true, teamRunSupplement: vi.fn(),
+    deviceManagerSettings: async () => ({ workspaceId, projectId, memberId, agentId: 'agent', revision: 1, attempts: 5, limit: 5, profiles: [{ id: 'agent', name: 'Lou' }] }) });
+  const field = () => view.host.querySelector<HTMLInputElement>('.team-run-supplement.manual input');
+  const review = () => [...view.host.querySelectorAll<HTMLButtonElement>('.team-run-supplement.manual button')].find(item => item.textContent === 'Änderung prüfen')!;
+  const type = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field()!, value);
+    field()!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const refresh = () => act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters > .text-button')!.click(); });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-run-write')!.click(); });
+    await type('Bitte auch die Fehlertexte');
+    expect(review().disabled).toBe(false);
+    view.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+    await refresh();
+    expect(field()?.value).toBe('Bitte auch die Fehlertexte');
+    expect(review().disabled).toBe(true);
+    // Nobody has to stop writing in the middle of a sentence.
+    expect(field()!.disabled).toBe(false);
+    await type('Bitte auch die Fehlertexte prüfen');
+    await refresh();
+    expect(field()!.value).toBe('Bitte auch die Fehlertexte prüfen');
+    expect(review().disabled).toBe(false);
+    view.teamBoard.mockRejectedValueOnce(new Error('Coordinator request failed (HTTP 403).'));
+    await refresh();
+    expect(field()).toBeNull();
+  } finally { await view.cleanup(); }
+});
+
+it('keeps a path that was being added to a card while the team server does not answer', async () => {
+  const view = setup(true, true, false, 'owner', { canAcceptPlan: true });
+  view.teamBoard.mockResolvedValue({ ...board, supportsAgentContext: true });
+  Object.assign(window.studio, { checkTeamProjectPath: async ({ path }: { path: string }) => ({ checked: true, path }), setTeamCardPaths: vi.fn(),
+    teamCardBrief: async (request: object) => ({ ...request, revision: 0, description: '', base: 'a'.repeat(40), task: {} }) });
+  const area = () => view.host.querySelector('.team-card-paths')!;
+  const button = (label: string) => [...area().querySelectorAll('button')].find(item => item.textContent === label)!;
+  const type = (value: string) => act(async () => {
+    const input = area().querySelector('input')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const refresh = () => act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters > .text-button')!.click(); });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    await act(async () => { button('Datei oder Ordner hinzufügen').click(); });
+    await type('docs/plan.md');
+    await act(async () => { button('Hinzufügen').click(); });
+    await act(async () => { button('Datei oder Ordner hinzufügen').click(); });
+    await type('src/halb');
+    view.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+    await refresh();
+    expect(area()?.querySelector('code')?.textContent).toBe('docs/plan.md');
+    expect(area().querySelector('input')!.value).toBe('src/halb');
+    expect(button('Hinzufügen').disabled).toBe(true);
+    expect(button('Für alle speichern').disabled).toBe(true);
+    await refresh();
+    expect(area().querySelector('input')!.value).toBe('src/halb');
+    expect(button('Hinzufügen').disabled).toBe(false);
+    expect(button('Für alle speichern').disabled).toBe(false);
+  } finally { await view.cleanup(); }
+});
+
+it.each(['board', 'card'] as const)('keeps the shared results opened from the %s while the team server does not answer', async place => {
+  const view = setup(true, false, false, 'admin', { canAcceptPlan: true });
+  const groupId = uuid('000000000023'), peer = uuid('000000000022');
+  const group = { groupId, revision: 1, state: 'blocked', locked: true, cardIds: [cardId, peer], expectedCards: { [cardId]: 0, [peer]: 0 },
+    runs: [cardId, peer].map((id, index) => ({ cardId: id, runId: uuid(`00000000002${index + 5}`), state: 'finished' })) };
+  view.teamBoard.mockResolvedValue({ ...board, recentMemberRuns: [],
+    cards: [cardId, peer].map(id => ({ ...board.cards[0], id, coordination: { id: groupId, openQuestions: 0 } })) });
+  Object.assign(window.studio, { teamJointOverview: vi.fn(),
+    teamManagerCoordination: vi.fn().mockResolvedValue({ workspaceId, projectId, groups: [group], proposals: [] }) });
+  const proto = HTMLDialogElement.prototype, polyfill = !proto.showModal;
+  if (polyfill) {
+    proto.showModal = function () { this.open = true; };
+    proto.close = function () { this.open = false; };
+  }
+  const click = (selector: string) => act(async () => document.querySelector<HTMLElement>(selector)!.click());
+  const refresh = () => click('.board-filters > .text-button');
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    if (place === 'card') {
+      await click('.task-card');
+      await click('.remote-team-card-detail [role="tab"][id$="review"]');
+    }
+    await click(place === 'card' ? '.remote-team-card-detail .joint-trigger' : '.joint-trigger');
+    const sheet = document.querySelector('.joint-sheet');
+    expect(sheet?.querySelectorAll('.joint-rows li')).toHaveLength(2);
+    view.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+    await refresh();
+    expect(document.querySelector('.joint-sheet')).toBe(sheet);
+    await refresh();
+    expect(document.querySelector('.joint-sheet')).toBe(sheet);
+    view.teamBoard.mockRejectedValueOnce(new Error('Coordinator request failed (HTTP 403).'));
+    await refresh();
+    expect(document.querySelector('.joint-sheet')).toBeNull();
+  } finally {
+    await view.cleanup();
+    if (polyfill) { Reflect.deleteProperty(proto, 'showModal'); Reflect.deleteProperty(proto, 'close'); }
+  }
+});
+
 it('uses the authorized, revisioned coordinator command for a priority change', async () => {
   const view = setup(true);
   try {
