@@ -174,6 +174,8 @@ Antwortet der Teamserver beim Start einer Karte nicht, beginnt der Agent nicht. 
 
 **Ins Projekt übernehmen** legt die Datei im Team nur in deinen eigenen Projektordner, ohne Commit. Ins gemeinsame Projekt bringt sie der Agent einer Karte. Ordner, die Branchloom selbst für die Agenten pflegt, sind dafür gesperrt. Liegt das Teamprojekt auf deinem Computer, geht es wie in einem eigenen Projekt, und das Team bekommt die Datei, sobald du den Stand hochlädst.
 
-Zurückholen und speichern kannst du deine ursprüngliche Datei auch, wenn der Teamserver nicht antwortet oder du in diesem Projekt nichts mehr ändern darfst.
+Antwortet der Teamserver kurz nicht, bleibt offen, was du gerade schreibst. Die Seite dahinter ist gesperrt, bis dein Zugriff wieder bestätigt ist. Ein entzogener Zugriff oder ein anderes Teamkonto schließt alles sofort.
+
+Zurückholen und speichern kannst du deine ursprüngliche Datei auch, während der Teamserver nicht antwortet oder wenn du in diesem Projekt nichts mehr ändern darfst.
 
 Ein älterer Teamserver kennt die Sammlung noch nicht. Dann kannst du trotzdem zeichnen, malen und bauen lassen und das Ergebnis als Datei speichern. Mitglieder mit einer älteren App können die Sammlung nicht mehr öffnen, sobald ein gebautes 3D-Modell oder ein Sound von Roblox darin liegt. Mitglieder mit einer älteren App sehen nicht, dass eine Karte warten soll oder etwas noch zu prüfen ist, und können sie trotzdem starten. Ziehst du ein Projekt in ein Cloud-Projekt um, kommt die Sammlung nicht mit. Speichere vorher, was du brauchst.

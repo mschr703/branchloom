@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { CreationPage } from '../../src/renderer/components/CreationPage';
 import { CreationStudio } from '../../src/renderer/components/CreationStudio';
 import { useTeamProjectNews } from '../../src/renderer/team-project-news';
 import type { Creation, CreationCall, CreationsView } from '../../src/shared/creations';
@@ -47,6 +48,69 @@ const type = (value: string, input: HTMLInputElement | HTMLTextAreaElement) => a
   input.dispatchEvent(new Event('input', { bubbles: true }));
 });
 const asked = (action: CreationCall['action']) => calls.filter(call => call.action === action);
+
+const NO_ACCESS = 'Projektzugriff konnte nicht bestätigt werden. Prüfe Verbindung und Teamkonto.', confirmed = { member: { id: 'm' }, projects: [{ id: 'p' }] };
+const failed = (message: string) => new Error(`Error invoking remote method 'studio:teamWorkspace': Error: ${message}`);
+/** The page of a team project confirms again and again who is reading there. */
+const page = async () => {
+  const access = vi.fn(async (): Promise<object> => confirmed);
+  Object.assign(window.studio, { teamWorkspace: access });
+  await act(async () => { root.render(<CreationPage source={{ team: { workspaceId: 'w', projectId: 'p', expectedMemberId: 'm' } }} language="de" onOpenCard={vi.fn()} onOpenAgents={vi.fn()} />); });
+  return { access, again: () => act(async () => { window.dispatchEvent(new Event('focus')); }) };
+};
+
+it.each(['Coordinator is unavailable.', 'Coordinator request failed (HTTP 502).'])('keeps what somebody is writing in a team project while its server does not answer (%s)', async silence => {
+  view.collection = [kept('a')];
+  const { access, again } = await page();
+  await type('Abendstern mit Hof', field());
+  await press('Stern a');
+  await type('hafen', search());
+  access.mockRejectedValue(failed(silence));
+  await again();
+  // The page is out of reach until the same person is confirmed again. What is open in front of it stays.
+  const open = (part: Element | null) => part && !part.closest('[hidden], [inert]'), reach = () => ({ page: open(field()), dialog: open(dialog()), told: Boolean(button(NO_ACCESS)) });
+  expect(reach()).toEqual({ page: false, dialog: true, told: true });
+  view.collection = [kept('a'), kept('b')];
+  access.mockResolvedValue(confirmed);
+  await press(NO_ACCESS);
+  expect([reach(), search().value, field().value]).toEqual([{ page: true, dialog: true, told: false }, 'hafen', 'Abendstern mit Hof']);
+  // What came in meanwhile is there as well.
+  expect(button('Stern b')).toBeDefined();
+});
+
+it('asks a silent team server for nothing, also while an agent works, and looks again as soon as it answers', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  view.asking = { kind: 'icon', wish: 'Mond' };
+  const { access, again } = await page(), wait = () => act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  access.mockRejectedValue(failed('Coordinator is unavailable.'));
+  await again();
+  calls = [];
+  await wait();
+  expect(asked('read')).toEqual([]);
+  delete view.asking;
+  access.mockResolvedValue(confirmed);
+  await again();
+  expect([asked('read').length, field().disabled]).toEqual([1, false]);
+});
+
+it.each([
+  ['a refusal', access => access.mockRejectedValue(failed('Team access was revoked or is unavailable.'))],
+  ['another signed-in member', access => access.mockResolvedValue({ ...confirmed, member: { id: 'other' } })],
+] as [string, (access: Awaited<ReturnType<typeof page>>['access']) => unknown][])('drops what somebody was writing after %s, even during an outage, and never brings it back', async (_, change) => {
+  view.collection = [kept('a')];
+  const { access, again } = await page();
+  await type('Abendstern', field());
+  await press('Stern a');
+  access.mockRejectedValue(failed('Coordinator is unavailable.'));
+  await again();
+  change(access);
+  await again();
+  expect([node.querySelector('textarea'), dialog(), Boolean(button(NO_ACCESS))]).toEqual([null, null, true]);
+  access.mockResolvedValue(confirmed);
+  await again();
+  expect([field().value, dialog()]).toEqual(['', null]);
+});
 
 it('leaves alone what somebody types in the dialog while news come in, and says there what did not work', async () => {
   view.collection = [kept('a')];

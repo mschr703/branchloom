@@ -20,7 +20,7 @@ import { ModelStage } from './ModelStage';
 import './idea-composer.css';
 import './creations.css';
 
-interface Props { scope: CreationScope; /** The team that works on this project of mine. */ host?: string; /** Missing in a team, where they are read when somebody wants to choose one. */ cards?: readonly CardChoice[]; onOpenCard?: (cardId: string) => void; onOpenAgents?: () => void }
+interface Props { scope: CreationScope; /** The team that works on this project of mine. */ host?: string; /** Missing in a team, where they are read when somebody wants to choose one. */ cards?: readonly CardChoice[]; /** The team server is silent. What somebody is writing stays meanwhile, out of reach. */ offline?: boolean; onOpenCard?: (cardId: string) => void; onOpenAgents?: () => void }
 
 /** One field, a few suggestions, and what the project keeps. */
 export function CreationStudio(props: Props) { return <Studio key={JSON.stringify(props.scope)} {...props} />; }
@@ -45,8 +45,8 @@ const makes = {
   model: { change: 'Was soll daran anders sein? Zum Beispiel: höheres Dach', making: 'Der Agent baut, das dauert ein paar Minuten: {0}', changing: 'Der Agent baut um, das dauert ein paar Minuten: {0}' },
   map: { change: 'Was soll sich ändern? Zum Beispiel die Brücke verbreitern', making: 'Der Agent entwirft die Spielwelt für „{0}“.', changing: 'Der Agent baut um, das dauert ein paar Minuten: {0}' },
 } as const satisfies Record<MadeKind, object>;
-function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
-  const t = creationPhrases.useText(), creations = useCreations(scope, host), { view, error, busy, asking, run } = creations;
+function Studio({ scope, host, cards: here, offline = false, onOpenCard, onOpenAgents }: Props) {
+  const t = creationPhrases.useText(), creations = useCreations(scope, host, offline), { view, error, busy, asking, run } = creations;
   const [folder, setFolder] = useState<string | null>(null), current = view?.folders?.find(entry => entry.id === folder);
   const destination = current ? { folderId: current.id } : {};
   const [words, setWords] = useState(''), [change, setChange] = useState(''), [link, setLink] = useState(''), [at, setAt] = useState<number>(), [picked, setPicked] = useState<Suggestion>(), [open, setOpen] = useState<string>();
@@ -128,7 +128,7 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
     tile.animate([{ transform: `translate(${current.from.left - to.left}px, ${current.from.top - to.top}px) scale(${current.from.width / to.width})`, transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }], { duration: 240, easing: 'cubic-bezier(.2, 0, 0, 1)' });
   }, [collection.length]);
 
-  if (!view) return error || creations.left ? <div className="creation-studio">{error !== undefined && <p role="alert" className="inline-error">{t.message(error)}</p>}<LeftCopies creations={creations} /></div> : null;
+  if (!view) return error || creations.left || offline ? <div className="creation-studio">{error !== undefined && !offline && <p role="alert" className="inline-error">{t.message(error)}</p>}<LeftCopies {...{ creations, offline }} /></div> : null;
   const made = rounds.at(-1)?.icons[0], say = says[kind];
   // Pictures come from one program only. Whoever does not have it is told before writing anything.
   const sounds = kind === 'sound', able = kind !== 'picture' ? agents ?? [] : (agents ?? []).filter(agent => agent.kind === 'codex' && agent.enabled), without = kind === 'picture' && agents !== undefined && !able.length;
@@ -182,7 +182,8 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
   const workOut = rough && <button type="button" className="primary-button" disabled={!free} onClick={() => void draw(true)}>{t('Ausarbeiten')}</button>;
   const question = t(picked ? 'Was soll daran anders sein?' : say.question), failure = error ?? playError ?? (sounds ? undefined : view.failure);
 
-  return <section ref={page} className="creation-studio" aria-label={t('Erstellen')}>
+  return <>{offline && <div className="creation-studio"><LeftCopies {...{ creations, offline }} /></div>}
+  <section ref={page} className="creation-studio" aria-label={t('Erstellen')} hidden={offline} inert={offline}>
     <div className="creation-columns"><div className="creation-work">
     {(aim || placed) && <p className="creation-aim" role="status" data-done={!aim || undefined}>
       <span>{aim ? t('Für „{0}“: {1}', aim.title, aim.name) : t('„{0}“ hängt jetzt an „{1}“.', placed!.name, placed!.title)}</span>
@@ -201,7 +202,7 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
       <div className="ideas-ask-tools">
         <span className="creation-kinds" role="radiogroup" aria-label={t('Was soll entstehen?')}>{creationKinds.map(each => { const Sign = kindIcons[each]; return <label key={each} title={t(kindNames[each])}>
           <input type="radio" name="creation-kind" aria-label={t(kindNames[each])} checked={kind === each} disabled={asking || Boolean(picked)} onChange={() => { setWanted(each); field.current?.focus(); }} /><Sign size={15} aria-hidden /><span>{t(kindNames[each])}</span></label>; })}</span>
-        {!without && kind !== 'sound' && <ConversationAgentSetup scope={{ projectId: scope.projectId, role: ROLES[kind], ...(scope.team && { team: scope.team }) }} agents={able} popup disabled={busy || asking} onReadyChange={setChosen} onOffer={setOffer} onOpenAgents={onOpenAgents} />}
+        {!without && kind !== 'sound' && <ConversationAgentSetup scope={{ projectId: scope.projectId, role: ROLES[kind], ...(scope.team && { team: scope.team }) }} agents={able} popup disabled={busy || asking || offline} onReadyChange={setChosen} onOffer={setOffer} onOpenAgents={onOpenAgents} />}
         {asking ? <button type="button" className="secondary-button" onClick={() => { wrote.current = false; void run({ action: 'cancel' }); }}>{t('Abbrechen')}</button>
           : filesOnly ? view.may && !view.unsupported && <button type="button" className="primary-button" disabled={busy} onClick={chooseSound}>{t('Datei wählen')}</button>
           : <button type="submit" className="primary-button" disabled={!ready}>{t(picked ? 'Nachbessern' : say.start)}</button>}
@@ -259,8 +260,8 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
     <CreationCollection {...{ scope, view, creations, current }} onLocation={setFolder} onOpen={setOpen} onError={setPlayError} />
     <LeftCopies creations={creations} />
     </div></div>
-    {detail && <CreationDetail key={detail.id} host={Boolean(host)} onLocation={setFolder} onOpen={setOpen} {...{ scope, cards, needs: missing, creations, returnTo, onOpenCard }} item={detail} may={view.may} onPass={view.checks?.may ? () => void pass(detail.id) : undefined} onReturn={view.checks?.may ? say => void run({ action: 'returnCreation', creationId: detail.id, ...(say && { say }) }) : undefined} onClose={() => { setOpen(undefined); setRemoved(undefined); }} onImprove={improvable(detail) && (() => improve(improvable(detail)!, detail.notYet))} />}
-  </section>;
+  </section>
+    {detail && <CreationDetail key={detail.id} host={Boolean(host)} onLocation={setFolder} onOpen={setOpen} {...{ scope, cards, needs: missing, creations, returnTo, onOpenCard }} item={detail} may={view.may} onPass={view.checks?.may ? () => void pass(detail.id) : undefined} onReturn={view.checks?.may ? say => void run({ action: 'returnCreation', creationId: detail.id, ...(say && { say }) }) : undefined} onClose={() => { setOpen(undefined); setRemoved(undefined); }} onImprove={improvable(detail) && (() => improve(improvable(detail)!, detail.notYet))} />}</>;
 }
 
 /** An icon as it was drawn, a model as it was built, or any picture that lies on this device, also one that somebody took themselves. */

@@ -8,17 +8,17 @@ const LOOK_MS = 1_000;
 export const makesCreations = () => typeof window.studio.creations === 'function';
 type Step = CreationCall extends infer Call ? Call extends CreationCall ? Omit<Call, keyof CreationScope> : never : never;
 
-/** What a project has made for it, while that part of the Design tab is open. */
-export function useCreations(scope: CreationScope, host?: string) {
+/** What a project has made for it, while that part of the Design tab is open. A team server that is `offline` is not asked again and again. */
+export function useCreations(scope: CreationScope, host?: string, offline = false) {
   const [view, setView] = useState<CreationsView>(), [left, setLeft] = useState<readonly ProjectCopy[]>(), [error, setError] = useState<unknown>(), [busy, setBusy] = useState(false);
   const live = useRef(true), read = useRef(false);
   /** One step after the other, so that an older answer never comes last. */
   const line = useRef<Promise<unknown>>(Promise.resolve());
   const send = useCallback((step: Step) => {
     const sent = line.current.then(() => window.studio.creations({ ...scope, ...step } as CreationCall)).then(next => {
+      if (live.current) setLeft(next.copies ?? []);
       // What lies in the project folder never brings back a collection that this person may no longer see.
-      if (next.alone || step.action === 'listCopies') { if (live.current) setLeft(next.copies ?? []); }
-      else { read.current = true; if (live.current) setView(next); }
+      if (!next.alone && step.action !== 'listCopies') { read.current = true; if (live.current) setView(next); }
       return next;
     }, reason => {
       if (live.current && step.action === 'read' && scope.team && reason instanceof Error && reason.message.endsWith(CREATION_DENIED)) {
@@ -37,21 +37,21 @@ export function useCreations(scope: CreationScope, host?: string) {
   const alone = useCallback(() => { void send({ action: 'listCopies' }).catch(() => {}); }, []);
   useEffect(() => {
     live.current = true;
-    if (makesCreations()) look();
+    if (makesCreations() && !offline) look();
     const off = window.studio.onStudioImportsChanged?.(() => {
       setView(current => current?.robloxSounds ? { ...current, robloxSounds: undefined } : current);
       if (makesCreations()) look();
     });
     return () => { live.current = false; off?.(); };
-  }, []);
+  }, [offline]);
   const news = scope.team?.workspaceId ?? host;
   useTeamProjectNews(news ?? '', scope.projectId, look, Boolean(news) && makesCreations());
   const asking = Boolean(view?.asking);
   useEffect(() => {
-    if (!asking) return;
+    if (!asking || offline) return;
     const timer = setInterval(look, LOOK_MS);
     return () => clearInterval(timer);
-  }, [asking]);
+  }, [asking, offline]);
 
   /** Whether it worked is the answer. What went wrong stays until the next step. With `aside` everything else can be pressed meanwhile and then waits for its turn. */
   const attempt = useCallback(async (work: () => Promise<unknown>, aside = false): Promise<boolean> => {

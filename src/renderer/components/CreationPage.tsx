@@ -18,14 +18,18 @@ export function CreationPage({ source, language, ...actions }: Props) {
 }
 
 function MemberStudio({ onOpenCard, onOpenAgents, language, ...access }: ConversationAccessProps & Omit<Props, 'source'>) {
-  const { workspaceId, projectId } = access;
-  const { value, error, refresh } = useTeamConversationAccess(access, async () => {
+  const { workspaceId, projectId, expectedMemberId } = access;
+  const { value, kept, error, interrupted, refresh } = useTeamConversationAccess(access, async () => {
     const { member, projects } = await window.studio.teamWorkspace(workspaceId);
     if (!projects.some(project => project.id === projectId)) throw Error('Project unavailable');
     return { memberId: member.id };
   });
-  if (!value) return error ? <button className="text-button" type="button" onClick={refresh}>{guideLabels(language)('access')}</button>
-    : <div aria-busy="true" />;
-  return <CreationStudio scope={{ projectId, team: { workspaceId, expectedMemberId: value.memberId } }}
-    onOpenCard={onOpenCard} onOpenAgents={onOpenAgents} />;
+  // A silent team server refused nothing. What somebody is writing stays, and so does the way to files of their own.
+  const memberId = (value ?? kept)?.memberId ?? (interrupted ? expectedMemberId : undefined);
+  return <>
+    {!value && (error ? <button className="text-button" type="button" onClick={refresh}>{guideLabels(language)('access')}</button>
+      : <div aria-busy="true" />)}
+    {memberId && <CreationStudio scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }} offline={!value}
+      onOpenCard={onOpenCard} onOpenAgents={onOpenAgents} />}
+  </>;
 }
