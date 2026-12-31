@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueueSwitchButton, runningQueueCards } from '../../src/renderer/components/QueueSwitch';
 import { queueCardsText } from '../../src/renderer/components/queue-cards-language';
@@ -47,9 +47,15 @@ async function board(value: ProjectSnapshot, answer = outlook(), language: Langu
     ...more,
   };
   const opened = vi.fn(), rules = vi.fn();
-  const host = await show(language, api, <QueueSwitchButton snapshot={value} language={language} onOpenCard={opened} onOpenRules={rules}
-    mutate={async <T,>(action: () => Promise<T>) => { try { return await action(); } catch { return null; } }} />);
-  return { host, api, opened, rules, button: () => host.querySelector<HTMLButtonElement>('.queue-switch')!, dialog: () => host.querySelector<HTMLDialogElement>('.queue-switch-dialog') };
+  let change: (value: ProjectSnapshot) => void;
+  function Page() {
+    const [now, setNow] = useState(value);
+    change = setNow;
+    return <QueueSwitchButton snapshot={now} language={language} onOpenCard={opened} onOpenRules={rules}
+      mutate={async <T,>(action: () => Promise<T>) => { try { return await action(); } catch { return null; } }} />;
+  }
+  const host = await show(language, api, <Page />);
+  return { host, api, opened, rules, again: (next: ProjectSnapshot) => act(async () => change(next)), button: () => host.querySelector<HTMLButtonElement>('.queue-switch')!, dialog: () => host.querySelector<HTMLDialogElement>('.queue-switch-dialog') };
 }
 const pick = (host: HTMLElement, label: string, value: string) => act(async () => {
   const field = [...host.querySelectorAll('label')].find(item => item.textContent!.startsWith(label))!.querySelector('select')!;
@@ -233,6 +239,15 @@ describe('a project without a commit', () => {
     expect(button(dialog()!, 'Ersten Stand vorbereiten')).toBeTruthy();
     // One card after the other works without it.
     expect(dialog()!.querySelector<HTMLButtonElement>('footer .primary-button')!.disabled).toBe(false);
+  });
+
+  it('is out of the way once the queue runs', async () => {
+    const { host, dialog, again } = await board(snapshot(), plain(4), 'de', { projectGitSetup: vi.fn(async () => place) });
+    await press(host, '.queue-switch');
+    await again(snapshot());
+    expect(dialog()!.querySelector('.project-git-setup')).toBeTruthy();
+    await again(snapshot({ state: 'running', templateWorkflowId: 'route' }));
+    expect(dialog()!.querySelector('.project-git-setup')).toBeNull();
   });
 
   it('asks for it with one card at a time only when a second agent is to read the change', async () => {
