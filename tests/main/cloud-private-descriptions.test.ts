@@ -76,8 +76,9 @@ function fixture({ reads = true, extra = [] as typeof cards } = {}) {
   const card = (title: string, nth = 0) => board.cards.filter(item => item.title === title)[nth]!;
   const read = () => cardBrief.mock.calls.map(([input]) => board.cards.find(item => item.id === input.cardId)!.title);
   const check = () => service.cloudPrivateChat({ ...scope, action: 'check', ticket });
+  const stop = () => service.cloudPrivateChat({ ...scope, action: 'stop', ticket });
   const switchOff = () => { store.saveAgent({ ...store.agent(agentId), enabled: false }); };
-  return { switchOff, scope, workspace, project, board, texts, remote, run, open, ask, card, read, check };
+  return { stop, switchOff, scope, workspace, project, board, texts, remote, run, open, ask, card, read, check };
 }
 
 it('answers from the descriptions of the cards that fit and links the right one of two with the same title', async () => {
@@ -187,6 +188,17 @@ it('asks no second time once the chosen agent was switched off meanwhile', async
     f.switchOff();
     return reply('Moment.', { basis: 'missing', openCards: [number(prompt, 'Getränkeautomat')] });
   }])).rejects.toThrow(errors.changed);
+  expect(f.run).toHaveBeenCalledOnce();
+});
+
+it('pays for no second question once the person stops while a further card is opened', async () => {
+  const f = fixture();
+  await expect(f.ask('Was kostet in unserem Projekt eine Limo?', [prompt => {
+    f.remote.cardBrief.mockImplementationOnce(async () => { await f.stop(); return { description: 'Eine Limo kostet 3 Münzen.' }; });
+    return reply('Moment.', { basis: 'missing', openCards: [number(prompt, 'Getränkeautomat')] });
+  }])).rejects.toThrow(errors.cancelled);
+  await new Promise(resolve => { setTimeout(resolve, 50); });
+  expect(f.read()).toEqual(['Getränkeautomat']);
   expect(f.run).toHaveBeenCalledOnce();
 });
 

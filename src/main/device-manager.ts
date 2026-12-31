@@ -16,6 +16,7 @@ import { validCalendarDate } from '../shared/card-schedule';
 import { recentFailure } from '../shared/manager-recent-run';
 import { deviceManagerMemory } from './device-manager-memory';
 import { obviousTerminalColumnName } from '../shared/review-destination';
+import { isTeamSilence } from '../shared/team-outage';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { TeamManagerCoordinationOverview, TeamManagerProposal } from '../shared/team-manager-coordination';
 import { cloudAccountOrigin } from './cloud-account-origin';
@@ -33,6 +34,7 @@ import { boardCardStates } from './project-card-states';
 import { sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
 import type { TeamConnectionStore } from './team-connection-store';
+import { patiently } from './team-patience';
 import type { CollaborativeTeamBoard, TeamRemoteClient } from './team-remote-client';
 import type { TeamMemberRunEventKind } from './team-workspace';
 import { managerProposal } from './team-manager-proposal';
@@ -303,10 +305,8 @@ export class DeviceManagerService {
         this.active = active;
         try {
           this.chargeChat(scope);
-          const answer = await this.invoke(active, connection, () => work(prompt => {
-            if (controller.signal.aborted) fail(controller.signal.reason);
-            return ask(agent, controller.signal, prompt);
-          }));
+          const answer = await this.invoke(active, connection, () => work(prompt =>
+            this.paid(controller.signal, check, () => ask(agent, controller.signal, prompt))));
           if (controller.signal.aborted) fail(controller.signal.reason);
           return answer;
         } finally { this.active = undefined; }
@@ -332,10 +332,8 @@ export class DeviceManagerService {
         this.chatTurns.add(active);
         try {
           const { token } = await this.connection(scope);
-          const answer = await withModelCalls(store.db, 'cloudPrivateChat', scope, () => this.invoke(active, token, () => work(prompt => {
-            if (controller.signal.aborted) fail(controller.signal.reason);
-            return chat(agent, controller.signal, prompt);
-          })));
+          const answer = await withModelCalls(store.db, 'cloudPrivateChat', scope, () => this.invoke(active, token, () => work(prompt =>
+            this.paid(controller.signal, check, () => chat(agent, controller.signal, prompt)))));
           if (controller.signal.aborted) fail(controller.signal.reason);
           return answer;
         } finally { this.chatTurns.delete(active); }
@@ -756,6 +754,15 @@ export class DeviceManagerService {
     }).immediate();
   }
 
+  /** One paid question in a conversation. Its answer waits while the team server is silent, and counts only for somebody who still may have it. */
+  private async paid<T>(signal: AbortSignal, check: () => Promise<boolean>, call: () => Promise<T>): Promise<T> {
+    const stopped = () => { if (signal.aborted) fail(signal.reason); };
+    stopped();
+    const answer = await call();
+    if (!await patiently(check, signal).finally(stopped)) fail(errors.changed);
+    return answer;
+  }
+
   private async invoke<T>(active: Active, connection: string, request: () => Promise<T>, effort?: DeviceManagerEffort) {
     const { controller, scope } = active;
     const { signal } = controller;
@@ -774,6 +781,7 @@ export class DeviceManagerService {
     // and grants here. A fresh full snapshot is still mandatory before returning results.
     let probing = false;
     let missed = 0;
+    let silent = false;
     const accessMonitor = setInterval(async () => {
       if (probing || signal.aborted) return;
       probing = true;
@@ -782,6 +790,7 @@ export class DeviceManagerService {
         if (check) {
           if (!await check() && !finished) controller.abort(errors.changed);
           missed = 0;
+          silent = false;
           return;
         }
         const [workspace, grant] = await Promise.all([
@@ -791,8 +800,12 @@ export class DeviceManagerService {
         authorizedProject(scope, workspace, !!active.deputy);
         if (active.deputy && hash(grant) !== hash(active.deputy)) fail(errors.denied);
         missed = 0;
+        silent = false;
       } catch (reason) {
         if (finished || signal.aborted) return;
+        // Silence says nothing about the access. What is paid goes on, and nothing of it is shown before the server has confirmed the access again.
+        silent = !active.followup && isTeamSilence(reason);
+        if (silent) return;
         if (active.followup || active.deputy || safeFailure(reason).message === errors.denied) controller.abort(errors.denied);
         else if (++missed >= 2) controller.abort(errors.unavailable);
       } finally { probing = false; }
@@ -800,7 +813,7 @@ export class DeviceManagerService {
     // The CLI has its own deadline. Retain the lock until process cleanup or a reported unconfirmed stop.
     // A private question may need the board, further cards and one correction. Each call keeps its own limit.
     const deadline = answerTime(effort) * (active.personal ? 2 : 1) + 5_000;
-    const timeout = setTimeout(() => controller.abort(errors.timeout), deadline);
+    const timeout = setTimeout(() => controller.abort(silent ? errors.unavailable : errors.timeout), deadline);
     const expiry = active.deputy?.assignment ? setTimeout(() => controller.abort(errors.denied),
       Math.min(deadline, Math.max(0, active.deputy.assignment.expiresAt - Date.now()))) : undefined;
     let grace: ReturnType<typeof setTimeout> | undefined;
@@ -877,7 +890,7 @@ export class DeviceManagerService {
         specialists.push({ ...plan, observation, question: followUp, requestId, finishedAt: new Date().toISOString(),
           ...(tokens ? { tokens } : {}) });
         notes.push({ number: plan.number, role, blocker: plan.task.blocker, observation, question: followUp });
-        before = await recheck();
+        before = await patiently(recheck, signal);
       }
       const budget = this.charge(scope);
       let managerTokens: CodexTokenUsage | undefined;
@@ -890,7 +903,7 @@ export class DeviceManagerService {
         ...(before.blocker ? { blocker: before.blocker } : {}),
         ...(notes.length ? { advice: notes } : {}) }, usage => { managerTokens = usage; }), before.preview.effort);
       if (signal.aborted) fail(errors.cancelled);
-      const after = await this.prepare(scope, input);
+      const after = await patiently(() => this.prepare(scope, input), signal);
       if (signal.aborted || after.digest !== pending.digest) fail(errors.changed);
       const described = usesDescriptions(after.preview.descriptions);
       let checked: DeviceManagerResult;

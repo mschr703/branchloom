@@ -1042,6 +1042,12 @@ const cancellations: Array<[string, (f: Fixture) => void, number, string]> = [
     f.remote.workspace.mockRejectedValueOnce(new Error('timeout')).mockRejectedValueOnce(new Error('offline'));
   }, 12_000, errors.unavailable],
   ['service timeout', () => {}, 95_000, errors.timeout],
+  ['service timeout after a short silence of the team server', f => {
+    f.remote.workspace.mockRejectedValueOnce(new Error('Coordinator request failed (HTTP 502).'));
+  }, 95_000, errors.timeout],
+  ['service timeout while the team server is silent', f => {
+    f.remote.workspace.mockImplementation(async () => { throw new Error('Coordinator is unavailable.'); });
+  }, 95_000, errors.unavailable],
 ];
 it.each(cancellations)('aborts on %s, holds the lock through cleanup and counts one attempt', async (_label, cancel, ms, error) => {
   const f = fixture();
@@ -1129,6 +1135,90 @@ it('allows a single missed membership check, never reloading card data until the
   expect(remote.workspace).toHaveBeenCalledTimes(4);
   expect(remote.board).toHaveBeenCalledTimes(1);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('keeps each paid opinion while the team server restarts, and asks nobody else before the server answers again', async () => {
+  const f = fixture();
+  await f.enable();
+  store.saveAgent({ ...f.agent, id: undefined, role: 'design', name: 'Design review' });
+  f.board.cards[1]!.labels = ['Design'];
+  const offer = await f.preview();
+  vi.useFakeTimers();
+  const answers = f.remote.workspace.getMockImplementation()!, opinion = f.review.getMockImplementation()!;
+  /** Half a minute of work, during which the team server goes away. */
+  const work = () => {
+    f.remote.workspace.mockImplementation(async () => { throw new Error('Coordinator request failed (HTTP 502).'); });
+    return new Promise(done => setTimeout(done, 30_000));
+  };
+  f.review.mockImplementationOnce(async (...call) => { await work(); return opinion(...call); });
+  f.run.mockImplementationOnce(async () => { await work(); return result; });
+  let shown: unknown;
+  const response = service.start({ ...f.scope, question, confirmed: true, approval: offer.approval,
+    specialistApprovals: [offer.specialists![0]!.approval] }).then(value => { shown = value; }, (reason: Error) => { shown = reason.message; });
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(shown).toBeUndefined();
+  expect(f.review.mock.calls[0]![1].aborted).toBe(false);
+  expect(f.run).not.toHaveBeenCalled();
+  f.remote.workspace.mockImplementation(answers);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(f.run).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(shown).toBeUndefined();
+  f.remote.workspace.mockImplementation(answers);
+  await vi.advanceTimersByTimeAsync(5_000);
+  await response;
+  expect(shown).toMatchObject({ answer, attempts: 2, specialists: [{ cardId: f.board.cards[1]!.id }] });
+  expect(f.review).toHaveBeenCalledOnce();
+  expect(f.run).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each([['the person stops', errors.cancelled], ['the server refuses', errors.denied], ['five minutes are over', errors.unavailable]] as const)(
+  'gives up a finished consultation that waits for the team server when %s', async (end, expected) => {
+  const f = fixture();
+  await f.enable();
+  const input = await f.approval();
+  vi.useFakeTimers();
+  const says = (words: string) => f.remote.workspace.mockImplementation(async () => { throw new Error(words); });
+  f.run.mockImplementationOnce(async () => { says('Hosted team: Coordinator is unavailable.'); return result; });
+  const outcome = service.start(input).then(() => 'shown', (reason: Error) => reason.message);
+  await vi.advanceTimersByTimeAsync(290_000);
+  expect(service.busy).toBe(true);
+  if (end === 'the person stops') service.stop(f.scope);
+  if (end === 'the server refuses') says('Team access was revoked or is unavailable.');
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(await outcome).toBe(expected);
+  expect(service.busy).toBe(false);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('lets the consultation of a deputy go on while the team server restarts, but not after the appointment ended', async () => {
+  const f = fixture(), deputyId = f.scope.memberId;
+  f.connection.role = 'admin'; f.workspace.member.role = 'admin'; f.roster[0]!.role = 'admin';
+  const assignment = { id: randomUUID(), ownerId: randomUUID(), ownerName: 'Owner', deputyId, deputyName: 'Deputy', expiresAt: Date.now() + 3_600_000, active: true };
+  const grant = { ...f.scope, revision: 2, assignment }, appointed = vi.fn(async () => structuredClone(grant));
+  Object.assign(f.remote, { teamManagerDeputy: appointed });
+  store.db.prepare('INSERT INTO device_manager_profiles(scope, agent_id, revision) VALUES (?, ?, 1)').run(service['key'](f.scope, grant), f.agent.id);
+  const first = await f.approval();
+  vi.useFakeTimers();
+  const slow = (seconds: number) => f.run.mockImplementationOnce(({ signal }) => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error(errors.cancelled)), { once: true });
+    setTimeout(() => resolve(result), seconds * 1_000);
+  }));
+  const start = (input: StartDeviceManager) => service.start(input).then(value => value.answer, (reason: Error) => reason.message);
+  slow(40);
+  const response = start(first);
+  await vi.advanceTimersByTimeAsync(0);
+  for (let look = 0; look < 5; look++) appointed.mockRejectedValueOnce(new Error('Coordinator request failed (HTTP 502).'));
+  await vi.advanceTimersByTimeAsync(41_000);
+  expect(await response).toBe(answer);
+  const second = await f.approval();
+  slow(40);
+  const ended = start(second);
+  await vi.advanceTimersByTimeAsync(0);
+  assignment.active = false;
+  await vi.advanceTimersByTimeAsync(6_000);
+  expect(await ended).toBe(errors.denied);
 });
 
 it('keeps checking the local session while one remote grant check is pending and discards late failures', async () => {
@@ -1572,6 +1662,23 @@ it('shares the device manager quota, counts failures and never exceeds the remai
   await expect(f.send({ action: 'ask', confirmed: true, approval: next.offers[0]!.approval })).rejects.toThrow(errors.limit);
   expect(f.run).toHaveBeenCalledTimes(4);
   expect(f.review).toHaveBeenCalledOnce();
+});
+
+it('ends a follow-up question when the team server is silent, because a failed access check stops them', async () => {
+  const f = await followupFixture();
+  const permit = await f.arm();
+  f.finish();
+  const started = Promise.withResolvers<AbortSignal>();
+  f.review.mockImplementationOnce((_agent, signal) => new Promise((_resolve, reject) => {
+    started.resolve(signal);
+    signal.addEventListener('abort', () => reject(Error('cancelled')));
+  }));
+  const pending = expect(f.poll(permit)).rejects.toThrow();
+  const signal = await started.promise;
+  f.read.mockRejectedValueOnce(Error('Coordinator request failed (HTTP 502).'));
+  await vi.advanceTimersByTimeAsync(6_100);
+  await pending;
+  expect(signal.aborted).toBe(true);
 });
 
 it('checks the live source while the specialist is active and blocks concurrent starts', async () => {
