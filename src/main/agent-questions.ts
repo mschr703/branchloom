@@ -9,7 +9,7 @@ type Row = {
   agent_name: string; card_revision: number; current_revision: number; card_changed: number; card_archived_at: string | null; session_state: string;
   question: string; asked_at: string; answer_id: string | null; answer: string | null; answer_source: 'user' | null;
   answered_at: string | null; delivery: AgentQuestionDelivery; delivered_at: string | null;
-  delivery_note: string | null; paused: number; ended: number; one_shot: number; taken: number; continued: number;
+  delivery_note: string | null; paused: number; ended: number; in_round: number; one_shot: number; taken: number; continued: number;
 };
 
 /** SQL for a question `q` and its card `c`: the card still asks for what the agent read. Sorting it changes nothing about that. */
@@ -66,6 +66,7 @@ function questionRow(store: StudioStore, id: string): Row | undefined {
     s.state AS session_state, a.name AS agent_name,
     answer.answer, answer.source AS answer_source, answer.created_at AS answered_at,
     ${PAUSED_SQL} AS paused, ${ENDED_SQL} AS ended, ${TAKEN_SQL} AS taken,
+    EXISTS (SELECT 1 FROM workflow_progress step JOIN workflow_plan_members member ON member.workflow_id = step.workflow_id WHERE step.session_id = s.id) AS in_round,
     EXISTS (SELECT 1 FROM session_run_evidence launch WHERE launch.session_id = s.id AND launch.mode = 'one-shot' AND launch.agent_kind IN ('codex', 'claude')) AS one_shot,
     q.delivery = 'stale' AND EXISTS (SELECT 1 FROM session_waits pause WHERE pause.session_id = s.id AND pause.resumed_session_id IS NOT NULL) AS continued
     FROM agent_questions q JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
@@ -85,7 +86,7 @@ function asQuestion(store: StudioStore, row: Row): AgentQuestion {
     deliveryNote: row.taken ? null : row.delivery_note,
     receivable: row.delivery === 'open' && !row.answer_id && !row.card_archived_at && row.session_state === 'running' &&
       !row.card_changed && store.latestSession(row.card_id)?.id === row.session_id,
-    paused: row.paused === 1, ended: row.ended === 1, oneShot: row.one_shot === 1, continued: row.continued === 1,
+    paused: row.paused === 1, ended: row.ended === 1, inRound: row.in_round === 1, oneShot: row.one_shot === 1, continued: row.continued === 1,
   };
 }
 
@@ -196,7 +197,7 @@ export const answersWait = (db: Database.Database, workflowId: string): boolean 
     AND c.archived_at IS NULL AND ${questionFitsCard} AND q.delivery = 'prepared' AND NOT (${TAKEN_SQL})`).get(workflowId) !== undefined;
 
 /** Prepare once, then send to each exact live session. A crash never silently replays a prepared answer.
- * A run that works off its task takes no input: the answer lies ready for the next one. Where the run has ended, `goOn` starts its step again. */
+ * A run that works off its task takes no input: the answer lies ready for the next one. Where the run has ended, `goOn` starts its step again, but never a card of a work round. */
 export function answerAgentQuestions(store: StudioStore, input: AnswerAgentQuestions,
   send: (sessionId: string, text: string) => void, goOn?: (workflowId: string) => void): AgentQuestion[] {
   if (!input || typeof input.projectId !== 'string' || !Array.isArray(input.questionIds)
@@ -208,7 +209,7 @@ export function answerAgentQuestions(store: StudioStore, input: AnswerAgentQuest
     || !input.answer.trim() || input.answer.length > 4_000 || /\0/.test(input.answer)) {
     throw new Error('Invalid shared answer.');
   }
-  const text = input.answer.trim(), ended = new Map<string, string>();
+  const text = input.answer.trim(), ended = new Map<string, string | null>();
   const prepared = store.db.transaction(() => {
     store.project(input.projectId);
     const rows = input.questionIds.map((id) => questionRow(store, id));
@@ -221,7 +222,7 @@ export function answerAgentQuestions(store: StudioStore, input: AnswerAgentQuest
       if (row.answer_id || row.delivery !== 'open') throw new Error('A selected question is already answered.');
       if (input.expectedRevisions[row.id] !== row.card_revision) throw new Error('Question revision changed; refresh the inbox.');
       if (row.ended && goOn) {
-        ended.set(row.id, store.db.prepare("SELECT workflow_id FROM workflow_progress WHERE session_id = ? AND state = 'needs_review'").pluck().get(row.session_id) as string);
+        ended.set(row.id, row.in_round ? null : store.db.prepare("SELECT workflow_id FROM workflow_progress WHERE session_id = ? AND state = 'needs_review'").pluck().get(row.session_id) as string);
         continue;
       }
       assertReceivable(store, row);
@@ -235,6 +236,7 @@ export function answerAgentQuestions(store: StudioStore, input: AnswerAgentQuest
     return questions.map((row) => row.id);
   }).immediate();
   for (const workflowId of new Set(ended.values())) {
+    if (!workflowId) continue;
     // The same run may have asked more. Its next one shall know all answers.
     if (routeQuestion(store.db, workflowId)) continue;
     const { session_id: run } = questionRow(store, [...ended].find(([, route]) => route === workflowId)![0])!;
