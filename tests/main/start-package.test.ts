@@ -422,6 +422,20 @@ describe('steps and reviews', () => {
     expect(f.start({ rework: [{ ...found, command: 'npm run test' }] }).text).toContain('Run "npm run test" before you finish.');
   });
 
+  it('hands a step the words of the review that did not release it, line by line', () => {
+    const f = fixture(), reason = '**Nicht bestanden.**\n\n- Die zweite Meldung zählt noch.\n- Der Test dazu fehlt.';
+    const { text, parts } = f.start({ stage: { name: 'Bauen', number: 1, total: 2, instruction: 'Zuerst die Tests.' }, rework: [{ about: 'review', command: null, reason, points: [] }] });
+    expect(text).toContain(`the independent review did not release the result. It only read the committed changes and said this. Work on these points and change nothing else unless the task asks for it:\n<review>\n${reason}\n</review>\n`);
+    expect(text).toContain('Never skip, delete or weaken a test only to make it pass.');
+    expect(text).toContain('Current stage: Bauen (step 1 of 2)');
+    expect(text).toContain('Zuerst die Tests.');
+    expect(text).toContain(`make ${DONE_MARKER} the exact final line`);
+    // The whole stage once more would say the opposite.
+    expect(text).not.toContain('Complete the work appropriate to this stage');
+    expect(text).not.toContain('The task itself is finished');
+    expect(parts.find(part => part.id === 'rework')).not.toHaveProperty('count');
+  });
+
   it('lets an independent review know the criteria, rules and answers, but no plans or notes of others', () => {
     const f = fixture();
     f.store.updateCard({ id: f.card.id, planningArea: 'Übersicht', nextStep: 'Beet 4 prüfen' });
@@ -436,7 +450,7 @@ describe('steps and reviews', () => {
     expect(text).toContain('Judge each point from the evidence');
     expect(text).toContain('<review-evidence>\ndiff --git a/x b/x\n</review-evidence>');
     expect(text).not.toContain('Check each point yourself');
-    expect(text.trimEnd().endsWith('Otherwise explain the issue and omit the markers.')).toBe(true);
+    expect(text.trimEnd().endsWith('Otherwise explain the issue and leave both lines out without mentioning them.')).toBe(true);
     expect(text).toContain(REVIEW_PASS_MARKER);
   });
 });

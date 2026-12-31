@@ -79,7 +79,7 @@ import { installProjectGoals } from './project-goal-store';
 import { installRunProofs, proofCounts } from './run-proof';
 import { finishedRunsByCard } from './finished-runs';
 import { installCodexObservedEvents } from './codex-observed-events';
-import { installQueueAgentReview } from './queue-agent-review';
+import { installQueueAgentReview, refusedReview } from './queue-agent-review';
 import { installBasisReceipts } from './worktree-basis-receipts';
 import { parseProjectPackage, type ProjectPackage } from './project-package';
 import { exportProjectWorkflows, importProjectWorkflows } from './project-workflows';
@@ -1805,7 +1805,8 @@ export class StudioStore {
           : step?.agentId && progress.some((item) => item.state === 'pending' && wireframeStartBlockReason(this, item.cardId))
             ? 'wireframe'
             : 'user';
-    return { ...value, pauseReason };
+    const refused = pauseReason === 'review' ? refusedReview(this, value, progress) : undefined;
+    return { ...value, pauseReason, ...(refused && { refused }) };
   }
   saveWorkflowStartError(id: string, reason: unknown): void {
     this.workflow(id);
@@ -2030,6 +2031,13 @@ export class StudioStore {
   }
   resetWorkflowReview(id: string, stepIndex: number): void {
     this.db.prepare(`UPDATE workflow_progress SET state = 'pending', session_id = NULL WHERE workflow_id = ? AND step_index = ? AND state = 'needs_review' AND ${stillInRoute}`).run(id, stepIndex);
+  }
+  /** Takes cards of the current step back to an earlier one. The others keep what they have finished. */
+  returnWorkflowCards(id: string, stepIndex: number, cardIds: string[]): void {
+    const current = this.workflow(id).currentStep;
+    const reset = this.db.prepare("UPDATE workflow_progress SET state = 'pending', session_id = NULL WHERE workflow_id = ? AND step_index BETWEEN ? AND ? AND card_id = ?");
+    for (const cardId of cardIds) reset.run(id, stepIndex, current, cardId);
+    this.db.prepare('UPDATE workflows SET current_step = ?, updated_at = ? WHERE id = ?').run(stepIndex, now(), id);
   }
   finishWorkflowCard(sessionId: string, complete: boolean): void {
     this.db.prepare("UPDATE workflow_progress SET state = ? WHERE session_id = ? AND state = 'running'").run(complete ? 'complete' : 'needs_review', sessionId);

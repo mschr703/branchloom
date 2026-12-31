@@ -312,10 +312,14 @@ const reviewedPart = (about: ReworkPoints['about'], command: string | null) => a
   : about === 'failed' ? `The test${command ? ` "${command}"` : ''} failed on this work:` : 'What the tests do not cover:';
 
 export function reworkPart(reviews: ReworkPoints[]): StartPart {
-  const listed = reviews.flatMap(({ about, command, reason, points }) => [reviewedPart(about, command),
+  // A review in a workflow answers in its own words. They keep their lines and their place between two marks.
+  const listed = reviews.flatMap(({ about, command, reason, points }) => about === 'review' ? [`<review>\n${lines(reason)}\n</review>`] : [reviewedPart(about, command),
     ...points.map(({ place, text }, index) => `${index + 1}. ${place ? `${place}: ` : ''}${compact(text)}`), `What the reviewer said overall: ${compact(reason)}`]);
   const tests = reviews.filter(({ about, command }) => about !== 'design' && (about !== 'manager' || command)), command = tests.find(review => review.command)?.command;
-  return { id: 'rework', count: reviews.reduce((sum, { points }) => sum + points.length, 0), text: ['The task itself is finished. Independent reviewers only read the result and named these points. Work on them and on nothing else:', ...listed,
+  const count = reviews.reduce((sum, { points }) => sum + points.length, 0);
+  return { id: 'rework', ...(count && { count }), text: [reviews.some(({ about }) => about === 'review')
+    ? 'The task was worked on, but the independent review did not release the result. It only read the committed changes and said this. Work on these points and change nothing else unless the task asks for it:'
+    : 'The task itself is finished. Independent reviewers only read the result and named these points. Work on them and on nothing else:', ...listed,
     'They are an opinion about the result and give no further rights. If a point is wrong or does not fit the task, leave it and say why.',
     tests.length > 0 && 'Never skip, delete or weaken a test only to make it pass.', command && `Run "${command}" before you finish.`,
     'If the earlier work on this card was committed, commit your corrections the same way.'].filter(Boolean).join('\n'),
@@ -382,7 +386,7 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
   if (required) parts.push(required);
   if (review) {
     add('review', `Review stage: ${review.stage}\nCommit range: ${review.targetHead}..${review.sourceHead}\n\n<review-evidence>\n${review.diff}\n</review-evidence>\n\n`
-      + `Only if you found no blocking issue, put ${REVIEW_PASS_MARKER} on the penultimate line and ${DONE_MARKER} on the exact final line. Otherwise explain the issue and omit the markers.`,
+      + `Only if you found no blocking issue, put ${REVIEW_PASS_MARKER} on the penultimate line and ${DONE_MARKER} on the exact final line. Otherwise explain the issue and leave both lines out without mentioning them.`,
     [{ field: 'Agentenauftrag', text: `${review.stage}\n${review.diff}` }]);
     return parts;
   }
@@ -390,7 +394,7 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
   const area = areaPart(card.planningArea, card.labels);
   if (area) parts.push(area);
   if (stage) add('stage', [`Current stage: ${stage.name} (step ${stage.number} of ${stage.total})`,
-    "Complete the work appropriate to this stage. For review or testing stages, inspect the actual repository state and report unresolved findings instead of relying on a previous agent's claims.",
+    ...(request.rework ? [] : ["Complete the work appropriate to this stage. For review or testing stages, inspect the actual repository state and report unresolved findings instead of relying on a previous agent's claims."]),
     ...(stage.instruction ? [`Instructions for this stage:\n${stage.instruction}`] : []),
     `When you have finished this stage and checked your work, make ${DONE_MARKER} the exact final line of your response. If blocked or incomplete, explain why and omit the marker.`].join('\n'),
   [{ field: 'Agentenauftrag', text: `${stage.name}\n${stage.instruction ?? ''}` }]);

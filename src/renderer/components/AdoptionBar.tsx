@@ -30,6 +30,8 @@ interface Props {
   onTakeBack?: () => void;
   /** Somebody just stepped back to this bar, so the keyboard goes on here. */
   returned?: boolean;
+  /** Something above it comes first. */
+  quiet?: boolean;
 }
 
 /** A click right after the one before must not answer a question nobody could read yet. */
@@ -37,7 +39,7 @@ const READING_TIME = 400;
 const asks = (step: AdoptionStep) => ['testFailed', 'confirm', 'merge'].includes(step.kind);
 
 /** Says where the work of a card stands on its way into the project, and offers the one step that comes next. */
-export function AdoptionBar({ adoption, language, branch, running, onShowAll, onDraft, onOpenPart, onCard, onCancel, onTakeBack, returned }: Props) {
+export function AdoptionBar({ adoption, language, branch, running, onShowAll, onDraft, onOpenPart, onCard, onCancel, onTakeBack, returned, quiet }: Props) {
   const { step, item, inLine, complete, joining } = adoption;
   const t = adoptionText(language), checks = useCheckText();
   /** The person wants to stop a merge that somebody already worked on. */
@@ -76,7 +78,7 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
     (bar.current?.querySelector<HTMLElement>('button:not(:disabled)') ?? bar.current)?.focus({ preventScroll: true });
   }, [step, busy, answerable]);
 
-  const main = (label: string, onClick: () => void, icon?: ReactNode) => <button type="button" className="primary-button"
+  const main = (label: string, onClick: () => void, icon?: ReactNode) => <button type="button" className={quiet ? 'secondary-button' : 'primary-button'}
     disabled={busy || (asks(step) && !answerable)} onClick={() => { clicked.current = true; onClick(); }}>{icon}{label}</button>;
   const other = (label: string, onClick: () => void) => <button type="button" className="text-button" disabled={busy}
     onClick={() => { clicked.current = true; onClick(); }}>{label}</button>;

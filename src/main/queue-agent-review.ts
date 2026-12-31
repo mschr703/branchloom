@@ -4,9 +4,14 @@ import { spawnSync } from 'node:child_process';
 import type Database from 'better-sqlite3';
 import type { Session, Workflow, WorktreeReview } from '../shared/types';
 import type { StudioStore } from './store';
+import type { ReworkPoints } from '../shared/design-review';
+import type { RefusedReview } from '../shared/review-refusal';
+import type { WorkflowStepCard } from '../shared/workflow-evidence';
 import { reviewCardWorktree } from './git-worktree';
 import { clip } from './memory-passage';
-import { REVIEW_PASS_MARKER } from './run-markers';
+import { phaseRules } from './phase-rules';
+import { DONE_MARKER, REVIEW_PASS_MARKER } from './run-markers';
+import { redactSensitiveText } from './sensitive-content';
 import { sessionRunEvidence } from './session-evidence';
 
 export { REVIEW_PASS_MARKER };
@@ -16,6 +21,7 @@ const MAX_DIFF = 100_000;
 /** Holds the names of all files such a diff can have. */
 const MAX_COMMITS = 40_000;
 const MAX_READ = 32 * 1024 * 1024;
+const MAX_REFUSAL = 8_000;
 
 function reviewGit(review: WorktreeReview, ...args: string[]) {
   return spawnSync('git', ['--no-pager', '-c', 'core.quotePath=false', ...args, `${review.targetHead}..${review.sourceHead}`, '--'], {
@@ -71,6 +77,8 @@ export function installQueueAgentReview(db: Database.Database): void {
     reviewed_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_queue_agent_reviews_card ON queue_agent_reviews(project_id, card_id, reviewed_at);`);
+  const launches = db.prepare('PRAGMA table_info(queue_review_launches)').all() as Array<{ name: string }>;
+  if (!launches.some(column => column.name === 'refusal')) db.exec('ALTER TABLE queue_review_launches ADD COLUMN refusal TEXT');
 }
 
 export function recordQueueReviewLaunch(store: StudioStore, input: {
@@ -78,6 +86,51 @@ export function recordQueueReviewLaunch(store: StudioStore, input: {
 }): void {
   store.db.prepare('INSERT INTO queue_review_launches (session_id, source_head, target_head) VALUES (?, ?, ?)')
     .run(input.sessionId, input.sourceHead, input.targetHead);
+}
+
+const outputLines = (output: string) => output.replace(/\r/g, '').trimEnd().split('\n').map((line) => line.trim());
+
+/** A reviewer that ended in the usual way without its release has said why instead. True once its words are saved. */
+export function recordReviewRefusal(store: StudioStore, session: Session, finalOutput: string): boolean {
+  const lines = outputLines(finalOutput);
+  if (session.state !== 'exited' || session.exitCode !== 0 || lines.at(-1) === DONE_MARKER && lines.at(-2) === REVIEW_PASS_MARKER
+    // Whoever ran into a usage limit has judged nothing.
+    || store.db.prepare('SELECT 1 FROM session_limit_waits WHERE session_id = ?').get(session.id)) return false;
+  const said = finalOutput.replace(/\r/g, '').split('\n').filter(line => ![DONE_MARKER, REVIEW_PASS_MARKER].includes(line.trim())).join('\n')
+    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').trim();
+  return Boolean(said) && store.db.prepare('UPDATE queue_review_launches SET refusal = ? WHERE session_id = ?')
+    .run(clip(redactSensitiveText(said).text, MAX_REFUSAL), session.id).changes === 1;
+}
+
+/** The last step before the review whose agent may change files. */
+function correctingStep(store: StudioStore, { steps }: Workflow): number | null {
+  for (let index = steps.length - 1; index >= 0; index--) {
+    const step = steps[index]!;
+    if (!step.qualityReview && step.agentId && phaseRules(store, step.columnId).access !== 'read-only') return index;
+  }
+  return null;
+}
+
+/** What the review said about the cards it did not release in this step. */
+export function refusedReview(store: StudioStore, workflow: Workflow, progress: readonly WorkflowStepCard[]): RefusedReview | undefined {
+  if (!workflow.steps[workflow.currentStep]?.qualityReview) return undefined;
+  const read = store.db.prepare(`SELECT r.refusal AS text, s.ended_at AS at, EXISTS(SELECT 1 FROM sessions l WHERE l.card_id = s.card_id AND l.rowid > s.rowid
+      AND l.id NOT IN (SELECT session_id FROM queue_review_launches)) AS later
+    FROM queue_review_launches r JOIN sessions s ON s.id = r.session_id WHERE s.id = ? AND r.refusal IS NOT NULL`);
+  const cards = progress.flatMap(({ cardId, sessionId, state }) => {
+    const row = state === 'needs_review' && sessionId ? read.get(sessionId) as { text: string; at: string; later: number } | undefined : undefined;
+    return row ? [{ cardId, sessionId: sessionId!, text: row.text, at: row.at, ...(row.later && { later: true as const }) }] : [];
+  });
+  return cards.length ? { cards, step: correctingStep(store, workflow) } : undefined;
+}
+
+/** The words the agent of this step has to work on. A newer review of the card in this route settles them. */
+export function reviewPoints(store: StudioStore, workflow: Workflow, cardId: string): ReworkPoints[] {
+  if (!workflow.steps.at(-1)?.qualityReview || correctingStep(store, workflow) !== workflow.currentStep) return [];
+  const reason = store.db.prepare(`SELECT r.refusal FROM queue_review_launches r JOIN sessions s ON s.id = r.session_id
+    JOIN session_usage_origins o ON o.session_id = s.id WHERE s.card_id = ? AND o.workflow_id = ? ORDER BY s.rowid DESC LIMIT 1`)
+    .pluck().get(cardId, workflow.id) as string | null | undefined;
+  return reason ? [{ about: 'review', command: null, reason, points: [] }] : [];
 }
 
 /** A review verdict is only recorded for a distinct, read-only process on the card's exact Git revision. */
@@ -91,8 +144,7 @@ export function recordQueueAgentReview(store: StudioStore, input: {
     || !step.useWorktree || step.parallel || session.state !== 'exited' || session.exitCode !== 0
     || !workflow.steps.slice(0, stepIndex).some((item) => item.agentId && item.agentId !== step.agentId)
     || workflow.steps.slice(0, stepIndex).some((item) => item.agentId === step.agentId)) return false;
-  const lines = finalOutput.replace(/\r/g, '').trimEnd().split('\n').map((line) => line.trim());
-  if (lines.at(-2) !== REVIEW_PASS_MARKER) return false;
+  if (outputLines(finalOutput).at(-2) !== REVIEW_PASS_MARKER) return false;
   const evidence = sessionRunEvidence(store, { projectId: session.projectId, sessionId: session.id });
   const launch = evidence.launch?.git;
   const result = evidence.gitResult?.git;

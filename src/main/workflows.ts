@@ -19,7 +19,7 @@ import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { wasTaskRevisedDuringSession } from './task-revisions';
 import { busyCards, teamCoordinationBlocker } from './team-coordination';
 import { queueDeadlineMatchesActiveStart } from './queue-activations';
-import { REVIEW_PASS_MARKER, queueReviewDiff, recordQueueAgentReview, recordQueueReviewLaunch } from './queue-agent-review';
+import { REVIEW_PASS_MARKER, queueReviewDiff, recordQueueAgentReview, recordQueueReviewLaunch, recordReviewRefusal, reviewPoints } from './queue-agent-review';
 import { reviewCardWorktree } from './git-worktree';
 import { requireReviewableLaunch } from './board-reviews';
 import { leaveSlotLine, waitForSlot } from './device-runs';
@@ -74,7 +74,7 @@ function queueRouteStepPreapproved(store: StudioStore, workflow: Workflow, stepI
   return active && claimed?.activationId === active.id ? active.id : null;
 }
 
-type WorkflowCommand = { id: string; state: 'running' | 'paused';
+type WorkflowCommand = { id: string; state: 'running' | 'paused'; correct?: true;
   expected?: Pick<Workflow, 'state' | 'currentStep' | 'pauseReason' | 'updatedAt'> & { cardStamp?: string } };
 
 /** Runners managing their own checkout can refuse a move before a session exists. */
@@ -190,6 +190,8 @@ export class WorkflowEngine {
     if (expected && (expected.state !== old.state || expected.currentStep !== old.currentStep
       || expected.pauseReason !== old.pauseReason || expected.updatedAt !== old.updatedAt))
       throw new Error('Workflow changed. Review the current step before continuing.');
+    const refused = input.correct ? old.refused : undefined;
+    if (input.correct && (input.state !== 'running' || refused?.step == null)) throw new Error('Workflow changed. Review the current step before continuing.');
     if (old.queueSkip && input.state !== 'paused') throw new Error('Dieser Queue-Workflow wurde übersprungen und kann nicht erneut gestartet werden. Sein Verlauf bleibt erhalten.');
     if (old.state === 'cancelled') throw new Error('Dieser Ablauf wurde beendet. Übernimm die Vorlage für einen neuen Ablauf.');
     if (old.state === 'done') throw new Error('Completed workflows cannot be restarted');
@@ -226,6 +228,8 @@ export class WorkflowEngine {
       } else if (old.state === 'paused' && progress.some((row) => row.state === 'manual_wait')) {
         if (this.store.confirmManualWait(old.id, old.currentStep)) recordManualPlanResult(this.store, old);
         this.store.clearWorkflowStartError(old.id);
+      } else if (refused) {
+        this.store.returnWorkflowCards(old.id, refused.step!, refused.cards.map(card => card.cardId));
       } else if (old.state === 'paused') {
         // A manual Resume is the only path that re-runs a failed or interrupted
         // card. This can repeat an external action, so the UI must show history.
@@ -260,8 +264,10 @@ export class WorkflowEngine {
       // prints only that message. The visible output may echo the prompt or hold
       // warnings, so it only counts for a CLI that leaves no final message, and never as a verdict.
       const evidence = finalMessage ?? (agent.kind === 'codex' || current.steps[linked.stepIndex]?.qualityReview ? '' : session.output);
-      let completed = session.state === 'exited' && session.exitCode === 0 && hasCompletionMarker(evidence)
-        && !wasTaskRevisedDuringSession(this.store, session.id);
+      const revised = wasTaskRevisedDuringSession(this.store, session.id);
+      let completed = session.state === 'exited' && session.exitCode === 0 && hasCompletionMarker(evidence) && !revised;
+      // A verdict about a task that has changed since is worth nothing, whichever way it went.
+      if (!revised && current.steps[linked.stepIndex]?.qualityReview && recordReviewRefusal(this.store, session, evidence)) completed = false;
       const coordination = completed && (basisSessionBlocker(this.store, session.id)
         ?? teamCoordinationBlocker(this.store, linked.cardId, session.id));
       if (coordination) {
@@ -468,12 +474,13 @@ export class WorkflowEngine {
             const task = step.qualityReview && review
               ? { review: { stage, targetHead: review.targetHead, sourceHead: review.sourceHead, diff: reviewDiff! } }
               : { stage: { name: stage, number: workflow.currentStep + 1, total: workflow.steps.length, instruction } };
+            const rework = reviewPoints(this.store, workflow, card.id);
             this.store.clearWorkflowStartError(id);
             // Further cards of this route line up again behind other waiting work.
             leaveSlotLine(this.store.db, { workflowId: id });
             // A review judges on its own, and a work round has approved exactly this many starts.
             const conversation = attempt || step.qualityReview ? undefined : stepConversation(this.store, workflow, card.id, agentId);
-            const session = this.runner.start({ cardId: card.id, agentId, ...task, mode: 'one-shot', useWorktree: this.inOwnFolder(workflow, card.id),
+            const session = this.runner.start({ cardId: card.id, agentId, ...task, ...(rework.length && { rework }), mode: 'one-shot', useWorktree: this.inOwnFolder(workflow, card.id),
               ...(attempt && { beforeRoundSpawn: attempt.beforeRoundSpawn }), ...(conversation && { conversation: { id: conversation.id, ...(conversation.changed && { changed: true }) } }),
               ...(cardClaim && { beforePlanSpawn: (sessionId: string) => {
                 assertNoWorkflowRound(this.store.db, workflow.projectId);

@@ -54,7 +54,7 @@ Bewusst übersprungene Queue-Workflows erscheinen nicht mehr als offene Freigabe
 
 Was an der Quelle ein einziger Klick ist, geht auch an der Zeile. Es sind dieselben Aufrufe mit denselben Prüfungen im Hauptprozess, und jeder Klick gilt für genau den Stand, der gerade zu sehen ist. Hat sich der Schritt oder die Karte inzwischen geändert, wird die Entscheidung abgelehnt und die Zeile bleibt stehen.
 
-- **Schritt freigeben**, **Schritt abschließen**, **Fortsetzen** und **Schritt erneut starten** an einem pausierten Workflow. Vor einem Neustart steht in der Zeile, dass sich Arbeit oder externe Aktionen wiederholen können. Schritte aus einem Workflow-Plan gehören nicht dazu, weil dort zuerst Auftrag und Agentenprofil geprüft werden. Ist das Projekt pausiert, fehlt der Knopf ebenfalls.
+- **Schritt freigeben**, **Schritt abschließen**, **Fortsetzen** und **Schritt erneut starten** an einem pausierten Workflow. Hat ein unabhängiger Review nicht freigegeben, heißt der Knopf [**Nachbessern lassen**](QUEUE.md#wenn-der-review-nicht-freigibt). Vor einem Neustart steht in der Zeile, dass sich Arbeit oder externe Aktionen wiederholen können. Schritte aus einem Workflow-Plan gehören nicht dazu, weil dort zuerst Auftrag und Agentenprofil geprüft werden. Ist das Projekt pausiert, fehlt der Knopf ebenfalls.
 - **Freigeben und starten** und **Freigeben und nach … verschieben** an einer Karte, deren [Spaltenregel](PHASE_RULES.md) eine Freigabe verlangt. Startet in der nächsten Spalte ein Agent, steht das dabei.
 - **Jetzt fortsetzen** und **Nicht fortsetzen** nach dem Nutzungslimit.
 - **Automatik fortsetzen** öffnet dasselbe Fenster wie am Board. Eingeschaltet wird sie erst nach der Prüfung darin.

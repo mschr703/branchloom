@@ -4,6 +4,8 @@ import { approvalTarget, moveApproval } from '../../shared/phase-rules';
 import type { ProjectSnapshot, Workflow } from '../../shared/types';
 import type { DecisionItem } from '../decision-inbox';
 import { languageLocale, type LanguagePreference } from '../language';
+import { openRefusal } from '../review-refusal';
+import { goOnAfterRefusal } from './ReviewRefusal';
 import { decisionCopy } from './decision-language';
 import { cardPanelCopy } from './card-panel-language';
 import { decisionRowText } from './decision-row-language';
@@ -54,6 +56,8 @@ export function directDecision(snapshot: ProjectSnapshot, item: DecisionItem, la
   const projectId = snapshot.project.id, card = snapshot.cards.find(entry => entry.id === item.cardId);
   if (item.kind === 'workflow' && !item.retry) {
     const flow = snapshot.workflows.find(entry => entry.id === item.workflowId);
+    const refusal = goesOn(snapshot, flow) ? openRefusal(flow, snapshot.columns, language) : undefined, way = refusal?.ways[0];
+    if (flow && refusal && way) return { label: way.label, text: refusal.note, run: () => goOnAfterRefusal(snapshot, flow, way) };
     return goesOn(snapshot, flow) ? { label: workflowPauseAction(flow, language), careful: flow.pauseReason === 'review',
       text: flow.pauseReason === 'manual' ? decisionRowText.text(language, 'Hier arbeitet kein Agent. Schließ den Schritt ab, wenn du fertig bist.')
         : flow.pauseReason === 'approval' ? decisionRowText.text(language, flow.steps[flow.currentStep]?.agentId ? 'Nach deiner Freigabe startet der Agent.' : 'Der nächste Schritt wartet auf deine Freigabe.') : null,

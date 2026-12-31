@@ -116,6 +116,17 @@ Der Review-Schritt kann auch in einem manuell gestarteten Workflow laufen; dann 
 
 **Was der Reviewer liest:** Er bekommt die ganze Änderung der Karte als Text, bis zu 100.000 Zeichen, dazu die Liste ihrer Commits. Er sieht nur, was darin steht, und führt nichts aus. Ist die Änderung größer oder enthält sie ein Bild oder eine andere Datei, die Git nicht als Text zeigt, beginnt der Review nicht. Die Meldung nennt dann die Datei. Schau diese Änderung selbst an oder teile die Aufgabe.
 
+### Wenn der Review nicht freigibt
+
+Der Ablauf hält an, und du liest die Antwort des Reviewers im Workflow, auf der Karte unter **Änderungen** und unter **Entscheidungen**.
+
+- **Nachbessern lassen** startet den letzten Agentenschritt vor dem Review noch einmal. Der Agent bekommt die Antwort des Reviewers als Auftrag und arbeitet in derselben Arbeitskopie weiter. Danach wird die neue Fassung geprüft.
+- **Erneut prüfen** legt dem Reviewer dieselbe Fassung noch einmal vor. Hast du die Karte inzwischen selbst nachgebessert, prüft er den neuen Stand.
+
+Hat die Warteschlange die Karte deshalb zur Seite gelegt, steht **Nachbessern lassen** auch dort an ihrer Zeile und unter **Entscheidungen**. Die Karte kommt damit zurück in die Warteschlange. **Alle noch einmal versuchen** lässt abgelehnte Fassungen nachbessern und startet bei den übrigen Karten den gescheiterten Schritt neu.
+
+Alles startet nur auf deinen Klick. Karten, die der Reviewer schon freigegeben hat, bleiben fertig. Bricht ein Review ab, endet er am Nutzungslimit oder hat sich die Aufgabe währenddessen geändert, gilt das nicht als Ablehnung. Dann bietet der Ablauf wie bisher **Schritt erneut starten** an. Zugangsdaten in der Antwort werden ausgeblendet, gespeichert werden höchstens 8.000 Zeichen.
+
 Die separate projektweite Schaltfläche **Sicher anhalten** lässt laufende Agenten fertig werden und sperrt neue Queue- und Workflow-Starts. Sie unterscheidet sich von der Queue-Pause, die die laufenden Agenten der Queue stoppt. [Ablauf und Grenzen](PROJECT_PAUSE.md).
 
 Die Warteschlange ist pro Projekt standardmäßig **aus**. Auf der Workflow-Seite wählt der Nutzer eine vorhandene Workflow-Route als Vorlage und aktiviert die Queue ausdrücklich. Danach nimmt sie freie, nicht archivierte Karten aus der Spalte **To Do** in Board-Reihenfolge. Diese Reihenfolge kann im Board mit den Auf/Ab-Schaltflächen unter jeder aktiven Karte geändert werden. Die Schaltflächen tauschen benachbarte aktive Karten in der vollständigen Spalte; ausgefilterte Karten zählen mit, archivierte Karten behalten ihren Platz. Das Umordnen allein startet keinen Agenten und nimmt keine Karte in die Queue auf. Bereits laufende Karten bleiben aktiv; die neue Reihenfolge gilt für die nächste noch freie Karte. Karten, die bereits zu einem Workflow gehören, werden nicht erneut eingeplant. Für jede gewählte Karte erstellt Branchloom atomar einen eigenen Workflow mit den Schritten der Vorlage. Die Vorlage selbst bleibt unverändert. Neue To-Do-Karten können aufgenommen werden, solange die Queue aktiv ist.

@@ -86,7 +86,8 @@ const CONNECTION_PAUSE_PREFIX = 'Gerät meldete offline.';
 function pauseMessage(workflow: Workflow): string {
   if (workflow.pauseReason === 'approval') return 'Workflow wartet auf eine ausdrückliche Schrittfreigabe.';
   if (workflow.pauseReason === 'manual') return workflow.startError?.message ?? 'Workflow wartet auf Bestätigung eines manuellen Schritts.';
-  if (workflow.pauseReason === 'review') return workflow.startError?.message ?? 'Agentenlauf prüfen; ein erneuter Start kann eine Aktion wiederholen.';
+  if (workflow.pauseReason === 'review') return workflow.startError?.message ?? (workflow.refused ? 'Die unabhängige Prüfung hat diese Fassung nicht freigegeben.'
+    : 'Agentenlauf prüfen; ein erneuter Start kann eine Aktion wiederholen.');
   if (workflow.pauseReason === 'wireframe') return 'Wireframe zur aktiven Karte im Designbereich speichern und aktuell freigeben. Danach Workflow und Queue bewusst fortsetzen.';
   return 'Aktiven Workflow prüfen und ausdrücklich fortsetzen.';
 }
@@ -246,14 +247,14 @@ export class ProjectQueueEngine {
   }
 
   /** A person starts the step again that failed or was interrupted. The queue looks after the card from then on, but does not begin to run for it. */
-  retryCard({ projectId, workflowId, expected }: QueueRetry): Workflow {
+  retryCard({ projectId, workflowId, expected, correct }: QueueRetry): Workflow {
     const flow = this.store.workflow(workflowId);
     if (flow.projectId !== projectId || !triesAgain(flow) || this.limited().has(workflowId)
       || !this.store.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id = ?').get(workflowId)) throw new Error('Workflow changed. Review the current step before continuing.');
     if (this.store.queueLaunchRetry(projectId)?.workflowId === workflowId) this.clearLaunchRetry(projectId);
     this.store.followQueueRoute(workflowId);
     this.failedInARow.delete(projectId);
-    try { this.workflows.setState({ id: workflowId, state: 'running', expected }); }
+    try { this.workflows.setState({ id: workflowId, state: 'running', expected, ...(correct && { correct }) }); }
     finally {
       if (['running', 'done'].includes(this.store.workflow(workflowId).state)) this.store.takeBackQueueCards(projectId, [workflowId]);
     }

@@ -12,6 +12,7 @@ import { reserveCardSession } from '../../src/main/parallel-runs';
 import { ProjectQueueEngine } from '../../src/main/queue';
 import { queueStartPreview, startReviewedProjectQueue } from '../../src/main/queue-start-review';
 import { REVIEW_PASS_MARKER, queueAgentReviewMatches, queueReviewDiff } from '../../src/main/queue-agent-review';
+import { confirmTaskRevision, taskRevisionHistory } from '../../src/main/task-revisions';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 import { WorkflowEngine } from '../../src/main/workflows';
@@ -21,7 +22,7 @@ const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
 
-function fixture(queueMode = false, kind: 'codex' | 'claude' = 'codex') {
+function fixture(queueMode = false, kind: 'codex' | 'claude' = 'codex', more = 0) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-agent-review-'));
   roots.push(root);
   const repo = join(root, 'repo');
@@ -39,11 +40,12 @@ function fixture(queueMode = false, kind: 'codex' | 'claude' = 'codex') {
   const reviewer = store.saveAgent({ name: 'Read-only reviewer', kind, command: kind, args: [], model: null, enabled: true });
   const card = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: 'Synthetic change' });
   const templateCard = queueMode ? store.createCard({ projectId: project.id, columnId: columns[1]!.id, title: 'Template' }) : null;
-  const route = store.createWorkflow({ projectId: project.id, name: 'Write and review', cardIds: [templateCard?.id ?? card.id], steps: [
+  const others = Array.from({ length: more }, (_, index) => store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: `Synthetic change ${index + 2}` }));
+  const route = store.createWorkflow({ projectId: project.id, name: 'Write and review', cardIds: [templateCard?.id ?? card.id, ...others.map(item => item.id)], steps: [
     { id: 'write', columnId: columns[2]!.id, agentId: writer.id, requireApproval: false, useWorktree: true },
     { id: 'review', columnId: columns[3]!.id, agentId: reviewer.id, requireApproval: false, useWorktree: true, qualityReview: true },
   ] });
-  const started: Array<{ session: Session; readOnly: boolean; review: CardStart['review'] }> = [];
+  const started: Array<{ session: Session; readOnly: boolean; review: CardStart['review']; input: CardStart & { agentId: string } }> = [];
   const runner = { start: (input: CardStart & { agentId: string }) => {
     const tree = ensureCardWorktree(store, input.cardId);
     const session = reserveCardSession(store, { cardId: input.cardId, agentId: input.agentId, worktreePath: tree.path });
@@ -51,12 +53,39 @@ function fixture(queueMode = false, kind: 'codex' | 'claude' = 'codex') {
       agentKind: reviewer.kind, mode: 'one-shot', configuredModel: null, configuredEffort: null,
       profileArgumentCount: 0, sources: ['manual-prompt'], promptDelivery: 'argv',
       git: captureRunGit(tree.path, 'card-worktree') });
-    started.push({ session, readOnly: input.readOnly === true, review: input.review });
+    started.push({ session, readOnly: input.readOnly === true, review: input.review, input });
     return session;
   }, stop: () => undefined } as unknown as SessionRunner;
   const engine = new WorkflowEngine(store, runner);
   const queue = queueMode ? new ProjectQueueEngine(store, engine) : null;
-  return { store, repo, project, card, route, writer, reviewer, started, engine, queue };
+  return { store, repo, project, card, others, route, writer, reviewer, started, engine, queue };
+}
+
+type Fixture = ReturnType<typeof fixture>;
+const PASSED = `No blocking findings.\n${REVIEW_PASS_MARKER}\n${DONE_MARKER}`;
+const view = (f: Fixture) => {
+  const { state, currentStep, pauseReason, updatedAt } = f.store.workflow(f.route.id);
+  return { state, currentStep, pauseReason, updatedAt };
+};
+const last = (f: Fixture) => f.started.at(-1)!;
+
+/** The agent of the run that began last writes a file, commits it and ends. */
+function write(f: Fixture, name: string, text: string) {
+  const { session } = last(f), { path } = f.store.cardWorktree(session.cardId)!;
+  writeFileSync(join(path, name), text);
+  git(path, 'add', '.');
+  git(path, '-c', 'user.name=Branchloom Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', `Write ${name}`);
+  f.store.appendOutput(session.id, DONE_MARKER);
+  f.engine.onSessionFinished(f.store.finishSession(session.id, 'exited', 0));
+}
+
+/** The reviewer that began last ends with these words. */
+async function answer(f: Fixture, said: string | null, exitCode = 0): Promise<Session> {
+  const { session, readOnly } = last(f);
+  expect(readOnly).toBe(true);
+  await recordSessionGitResult(f.store, session.id, f.store.cardWorktree(session.cardId)!.path);
+  f.engine.onSessionFinished(f.store.finishSession(session.id, exitCode ? 'failed' : 'exited', exitCode), said);
+  return session;
 }
 
 async function reachReview(f: ReturnType<typeof fixture>, alreadyStarted = false): Promise<Session> {
@@ -131,6 +160,126 @@ it('accepts Codex and Claude Code as reviewer, but no other program and no profi
       steps: [{ ...write!, agentId: alone.id }, { ...review!, agentId: alone.id }] })).toThrow('separate Codex or Claude Code preset');
   } finally { f.store.close(); }
 });
+
+it.each(['codex', 'claude'] as const)('keeps what a review of %s said and lets the agent before it correct exactly that', async kind => {
+  const f = fixture(false, kind), said = '**Not released.** The second report still gives points:\n\n- first 10\n- then 20';
+  try {
+    await reachReview(f);
+    const refused = await answer(f, `${said}\n${DONE_MARKER}`), expected = view(f);
+    const paused = f.store.workflow(f.route.id);
+    expect(paused).toMatchObject({ state: 'paused', currentStep: 1, pauseReason: 'review',
+      refused: { step: 0, cards: [{ cardId: f.card.id, sessionId: refused.id, text: said }] } });
+    // It is an answer and no failed start.
+    expect(paused.startError).toBeUndefined();
+    expect(paused.refused!.cards[0]).not.toHaveProperty('later');
+
+    const correct = (seen = expected) => f.engine.setState({ id: f.route.id, state: 'running', correct: true, expected: seen });
+    expect(() => correct({ ...expected, updatedAt: 'earlier' })).toThrow('Workflow changed');
+    expect(f.started).toHaveLength(2);
+    expect(correct()).toMatchObject({ state: 'running', currentStep: 0 });
+    expect(f.started).toHaveLength(3);
+    expect(last(f)).toMatchObject({ readOnly: false, input: { agentId: f.writer.id, useWorktree: true, stage: { number: 1, total: 2 },
+      rework: [{ about: 'review', command: null, reason: said, points: [] }] } });
+    // The second click of a double click.
+    expect(() => correct()).toThrow('Workflow changed');
+    expect(f.started).toHaveLength(3);
+
+    write(f, 'result.txt', 'corrected\n');
+    expect(f.started).toHaveLength(4);
+    expect(last(f)).toMatchObject({ readOnly: true, input: { agentId: f.reviewer.id } });
+    expect(last(f).input.rework).toBeUndefined();
+    expect(last(f).review!.diff).toContain('+corrected');
+    expect(last(f).review!.sourceHead).not.toBe(f.started[1]!.review!.sourceHead);
+    await answer(f, PASSED);
+    expect(f.store.workflow(f.route.id)).toMatchObject({ state: 'done' });
+    expect(f.store.workflow(f.route.id).refused).toBeUndefined();
+  } finally { f.store.close(); }
+}, 60_000);
+
+it('has the same version reviewed again without sending anything back', async () => {
+  const f = fixture();
+  try {
+    await reachReview(f);
+    await answer(f, 'I could not see how the second report is handled.');
+    f.engine.setState({ id: f.route.id, state: 'running', expected: view(f) });
+    expect(f.started).toHaveLength(3);
+    expect(last(f)).toMatchObject({ readOnly: true, review: { sourceHead: f.started[1]!.review!.sourceHead } });
+    expect(f.store.workflow(f.route.id).refused).toBeUndefined();
+    await answer(f, PASSED);
+    expect(f.store.workflow(f.route.id).state).toBe('done');
+  } finally { f.store.close(); }
+}, 60_000);
+
+it('takes only an answer for a refusal, never a run that broke off or a task that changed', async () => {
+  const f = fixture(), again = () => f.engine.setState({ id: f.route.id, state: 'running', expected: view(f) });
+  const open = () => { const flow = f.store.workflow(f.route.id); expect(flow).toMatchObject({ state: 'paused', pauseReason: 'review' }); return flow.refused; };
+  try {
+    await reachReview(f);
+    await answer(f, 'Half an answer', 1);
+    expect(open()).toBeUndefined();
+    // Without its own words nobody could correct anything.
+    expect(() => f.engine.setState({ id: f.route.id, state: 'running', correct: true, expected: view(f) })).toThrow('Workflow changed');
+    for (const said of [null, '', `${DONE_MARKER}\n`]) {
+      again();
+      await answer(f, said);
+      expect(open()).toBeUndefined();
+    }
+    again();
+    f.store.db.prepare('INSERT INTO session_limit_waits (session_id, column_id, card_revision, reached_at, round) VALUES (?, ?, 1, ?, 1)')
+      .run(last(f).session.id, f.store.card(f.card.id).columnId, new Date().toISOString());
+    await answer(f, 'You have reached your usage limit.');
+    expect(open()).toBeUndefined();
+    const task = { projectId: f.project.id, cardId: f.card.id };
+    for (const [description, said] of [['Changed while it was reviewed.', PASSED], ['Changed once more.', 'The result does not do what the task asks for.']] as const) {
+      again();
+      confirmTaskRevision(f.store, { ...task, expectedContentRevision: taskRevisionHistory(f.store, task).contentRevision, title: f.card.title, description, reason: 'Clearer' });
+      await answer(f, said);
+      expect(open()).toBeUndefined();
+    }
+  } finally { f.store.close(); }
+}, 60_000);
+
+it('sends back only the card the review did not release', async () => {
+  const f = fixture(false, 'codex', 1), other = f.others[0]!;
+  try {
+    f.engine.setState({ id: f.route.id, state: 'running' });
+    write(f, 'first.txt', 'one\n');
+    write(f, 'second.txt', 'two\n');
+    expect(f.started.map(({ session, readOnly }) => [session.cardId, readOnly])).toEqual([[f.card.id, false], [other.id, false], [f.card.id, true]]);
+    await answer(f, PASSED);
+    const refused = await answer(f, 'The second card misses its test.');
+    expect(f.store.workflow(f.route.id).refused).toMatchObject({ step: 0, cards: [{ cardId: other.id, sessionId: refused.id }] });
+    f.engine.setState({ id: f.route.id, state: 'running', correct: true, expected: view(f) });
+    write(f, 'second.txt', 'two with a test\n');
+    await answer(f, PASSED);
+    expect(f.started.slice(4).map(({ session, readOnly }) => [session.cardId, readOnly])).toEqual([[other.id, false], [other.id, true]]);
+    expect(f.store.workflow(f.route.id).state).toBe('done');
+  } finally { f.store.close(); }
+}, 60_000);
+
+it('says when somebody worked on the card since the review, and hides sign-in data in its words', async () => {
+  const f = fixture(), secret = `sk-${'a'.repeat(24)}`;
+  try {
+    await reachReview(f);
+    await answer(f, `The file holds ${secret} and must not.`);
+    expect(f.store.workflow(f.route.id).refused!.cards[0]).toEqual(expect.objectContaining({ text: 'The file holds [ausgeblendet: API-Schlüssel] and must not.' }));
+    const direct = reserveCardSession(f.store, { cardId: f.card.id, agentId: f.writer.id, worktreePath: f.store.cardWorktree(f.card.id)!.path });
+    f.store.finishSession(direct.id, 'exited', 0);
+    expect(f.store.workflow(f.route.id).refused!.cards[0]).toMatchObject({ later: true });
+  } finally { f.store.close(); }
+}, 60_000);
+
+it('leaves the correction to the person where no agent before the review may change files', async () => {
+  const f = fixture();
+  try {
+    await reachReview(f);
+    await answer(f, 'The result misses its test.');
+    f.store.db.prepare("UPDATE workflows SET steps_json = json_set(steps_json, '$[0].agentId', NULL) WHERE id = ?").run(f.route.id);
+    expect(f.store.workflow(f.route.id).refused).toMatchObject({ step: null });
+    expect(() => f.engine.setState({ id: f.route.id, state: 'running', correct: true, expected: view(f) })).toThrow('Workflow changed');
+    expect(f.started).toHaveLength(2);
+  } finally { f.store.close(); }
+}, 60_000);
 
 it('gives the reviewer a large change whole and names the file it cannot judge', () => {
   const f = fixture();

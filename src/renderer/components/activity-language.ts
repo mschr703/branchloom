@@ -308,6 +308,8 @@ const labels = {
   userPause: { de: 'Vom Nutzer pausiert', en: 'Paused by user', fr: 'Mis en pause par l’utilisateur', 'zh-CN': '用户已暂停', ru: 'Приостановлено пользователем' },
   review: { de: 'Prüfung nötig', en: 'Review required', fr: 'Vérification requise', 'zh-CN': '需要检查', ru: 'Нужна проверка' },
   reviewRun: { de: 'Agentenlauf prüfen', en: 'Review agent run', fr: 'Vérifier l’exécution de l’agent', 'zh-CN': '检查智能体运行', ru: 'Проверить запуск агента' },
+  refused: { de: 'Nicht freigegeben', en: 'Not released', fr: 'Non validé', 'zh-CN': '未通过审查', ru: 'Не одобрено' },
+  refusedRead: { de: 'Antwort der Prüfung lesen', en: 'Read the answer of the review', fr: 'Lire la réponse de la revue', 'zh-CN': '查看审查答复', ru: 'Прочитать ответ проверки' },
   confirm: { de: 'Bestätigung nötig', en: 'Confirmation required', fr: 'Confirmation requise', 'zh-CN': '需要确认', ru: 'Нужно подтверждение' },
   manual: { de: 'Manuellen Schritt abschließen', en: 'Complete manual step', fr: 'Terminer l’étape manuelle', 'zh-CN': '完成手动步骤', ru: 'Завершить ручной шаг' },
   approval: { de: 'Freigabe nötig', en: 'Approval required', fr: 'Approbation requise', 'zh-CN': '需要审批', ru: 'Нужно утверждение' },
@@ -375,7 +377,7 @@ const activityLabels = [
   'paused', 'review', 'confirm', 'approval', 'noneVisible', 'checkStart', 'notStarted', 'wireframe', 'waiting',
   'userPause', 'reviewRun', 'manual', 'nextStep', 'pauseReason', 'lastRun', 'agentRun', 'card', 'archived',
   'live', 'withoutRun', 'unknownTime', 'today', 'yesterday', 'slotWait', 'slotDevice', 'slotProject', 'slotReview', 'slotStudio',
-  'held', 'usageLimit', 'adoptedEnd', 'stepReviewFiles', 'stepReviewOpen',
+  'held', 'usageLimit', 'adoptedEnd', 'stepReviewFiles', 'stepReviewOpen', 'refused', 'refusedRead',
 ] as const;
 const generatedLabels = new Map(activityLabels.map(key => [labels[key].de, key]));
 
