@@ -46,11 +46,14 @@ header.calendar-head .calendar-head-actions :is(.icon-button, .secondary-button)
 .calendar-outcomes input { width: 14px; height: 14px; min-height: 0; margin: 0; accent-color: var(--accent); }
 .calendar-outcomes input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
+/* Two lines from here on. In a single one a long month or a message would move the buttons while somebody clicks through the year. */
 @container (max-width: 650px) {
-  .calendar-head { flex-wrap: wrap; }
+  .calendar-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 14px; }
   .calendar-head-month { font-size: 21px; }
+  .calendar-head > [role='status'] { justify-self: end; text-align: end; }
+  .calendar-head-move { grid-area: 2 / 1; justify-self: start; margin-left: -12px; }
   .calendar-head .calendar-head-move button { min-width: 44px; height: 44px; }
-  .calendar-head-actions { margin-left: auto; }
+  .calendar-head-actions { grid-area: 2 / 2; flex-wrap: wrap; justify-self: end; justify-content: flex-end; }
   header.calendar-head .calendar-head-actions :is(.icon-button, .primary-button, .secondary-button) { min-height: 44px; min-width: 44px; }
 }
 /* A phone keeps the plus, its name stays for screen readers. */
