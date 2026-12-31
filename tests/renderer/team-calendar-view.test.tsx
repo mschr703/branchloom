@@ -27,8 +27,9 @@ const snapshot: TeamCalendarSnapshot = { projectId, observedAt: new Date().toISO
 
 let mount: HTMLDivElement | null = null;
 let root: ReturnType<typeof createRoot> | null = null;
-const originalTimeZone = process.env.TZ;
-/** A new appointment starts with the next full hour, so late in the evening it ends on the next day. */
+// Without a value Node stays in the zone that was set last, and with it on that zone's date. So the real one is put back by name.
+const originalTimeZone = process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+/** A new appointment starts with the next full hour, so late in the evening it ends on the next day. At noon another zone has the same date. */
 const setClock = (hour: number, minute = 0) => vi.useFakeTimers({ toFake: ['Date'], now: new Date().setHours(hour, minute, 0, 0) });
 afterEach(async () => {
   await act(async () => { root?.unmount(); });
@@ -36,8 +37,7 @@ afterEach(async () => {
   mount?.remove(); mount = null; root = null;
   Reflect.deleteProperty(window, 'studio');
   window.localStorage.clear();
-  if (originalTimeZone === undefined) delete process.env.TZ;
-  else process.env.TZ = originalTimeZone;
+  process.env.TZ = originalTimeZone;
 });
 
 it('distinguishes a spring gap from both real instants in an autumn overlap', () => {
@@ -135,6 +135,7 @@ function setup(canManage: boolean, source = snapshot) {
 }
 
 it('offers one manager reminder to the selected invitees and submits its exact lead with the existing save', async () => {
+  setClock(12);
   process.env.TZ = 'UTC';
   const selected = { ...event, participantIds: [calendarProps.currentMemberId], timeZone: 'Europe/Berlin',
     startsAt: event.startsAt.slice(0, 17) + '25.300Z', endsAt: event.startsAt.slice(0, 17) + '45.300Z' };
