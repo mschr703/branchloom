@@ -167,8 +167,24 @@ export const isReplacedAnswer = ({ db }: Db, answerId: string) => db.prepare('SE
 type Matchable = Pick<ProjectDecision, 'what' | 'why' | 'question'> & { cards: readonly DecisionCard[]; tags?: readonly string[]; /** An answer to one agent. */ kind?: ProjectDecision['kind'] };
 export type MatchedCard = Pick<Card, 'id' | 'title' | 'description' | 'labels'> & Partial<Pick<Card, 'planningArea' | 'nextStep'>>;
 
+/** `words` is what both name when no card, link or label connects them. `near` is a single one of them, which proves no connection. */
+export interface DecisionMatch<T> { item: T; score: number; near: boolean; words: string[] }
+
+const stem = (term: string) => term.slice(0, Math.max(4, term.length - 2)), han = (term: string) => /\p{Script=Han}/u.test(term);
+/** Two forms of one word are one thing in common, and so are the overlapping pairs of a Chinese one. In the spelling of the decision. */
+function sharedWords(terms: readonly string[], source: string): string[] {
+  const words: string[] = [], text = plain(source);
+  for (const term of terms) {
+    const last = words.at(-1) ?? '', longer = last + term.slice(1);
+    if (han(term) && last.endsWith(term[0]!) && text.includes(longer)) words[words.length - 1] = longer;
+    else if (han(term) || !words.some(word => word.startsWith(stem(term)) && term.startsWith(stem(word)))) words.push(term);
+  }
+  const spelling = new Map((source.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []).reverse().map(word => [plain(word).trim(), word]));
+  return words.map(word => spelling.get(word) ?? word);
+}
+
 /** The decisions about the subject of this card, the best match first. Only words, links and labels decide, no model. `board` is the text of its cards. */
-export function matchingDecisions<T extends Matchable>(open: readonly T[], card: MatchedCard, ownTask: string, board: readonly string[]): T[] {
+export function matchDecisions<T extends Matchable>(open: readonly T[], card: MatchedCard, ownTask: string, board: readonly string[]): DecisionMatch<T>[] {
   if (!open.length) return [];
   const { references, labels } = memoryTopics(card, ownTask);
   const title = plain(card.title), text = plain([card.title, card.description, card.planningArea, card.nextStep, card.labels.join(' '), ownTask].join('\n'));
@@ -182,16 +198,20 @@ export function matchingDecisions<T extends Matchable>(open: readonly T[], card:
   return open.flatMap(item => {
     if (unsafe([item.what, item.why, item.question ?? ''])) return [];
     const head = telling(item.question ? `${item.question} ${item.what}` : item.what), rest = telling(item.why).filter(term => !head.includes(term));
-    const named = hits(head, text).length, all = named + hits(rest, text).length;
-    const score = item.cards.some(({ id }) => card.id.startsWith(id)) || references.has(noteTitleKey(item.what)) ? 100 : item.tags?.some(tag => labels.has(noteTitleKey(tag))) ? 50
-      // An answer was given for one card, so it has to be about more than the same word.
-      : item.kind !== 'answer' && hits(head, title).length || named && all > 1 ? all : 0;
-    return score ? [{ item, score }] : [];
-  }).sort((a, b) => b.score - a.score).map(({ item }) => item);
+    const linked = item.cards.some(({ id }) => card.id.startsWith(id)) || references.has(noteTitleKey(item.what)) ? 100 : item.tags?.some(tag => labels.has(noteTitleKey(tag))) ? 50 : 0;
+    if (linked) return [{ item, score: linked, near: false, words: [] }];
+    const named = hits(head, text), all = [...named, ...hits(rest, text)];
+    // An answer was given for one card, so it has to be about more than the same word.
+    if (!(item.kind !== 'answer' && hits(head, title).length || named.length && all.length > 1)) return [];
+    const words = sharedWords(all, [item.question, item.what, item.why].filter(Boolean).join('\n'));
+    return [{ item, score: all.length, near: words.length === 1 && !(han(words[0]!) && words[0]!.length > 3), words }];
+  }).sort((a, b) => b.score - a.score);
 }
+export const matchingDecisions = <T extends Matchable>(...input: Parameters<typeof matchDecisions<T>>): (T & { near?: true })[] =>
+  matchDecisions(...input).map(({ item, near }) => near ? { ...item, near } : item);
 
 /** What the person already decided on this device about the subject of this card. */
-export function cardDecisions(store: StudioStore, cardId: string, ownTask = '', without: readonly string[] = []): ProjectDecision[] {
+export function cardDecisions(store: StudioStore, cardId: string, ownTask = '', without: readonly string[] = []): (ProjectDecision & { near?: true })[] {
   const card = store.card(cardId);
   // Its own answers go along with every run of the card anyway.
   const open = saved(store, card.projectId).filter(item => !item.replaced && ![item.id, ...item.asked].some(id => without.includes(id)) && !(item.kind === 'answer' && item.cards.some(({ id }) => id === cardId)));

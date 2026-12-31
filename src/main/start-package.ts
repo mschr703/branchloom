@@ -40,7 +40,8 @@ export interface StartPart {
   revision?: string;
   /** Internal IDs of report sources, excluded from receipts and prompt text. */
   reports?: string[];
-  decisions?: { id: string; what: string; why: string }[];
+  /** `near` went along because of a single word. */
+  decisions?: { id: string; what: string; why: string; near?: true }[];
   id: StartPartId;
   text: string;
   count?: number;
@@ -200,15 +201,15 @@ export function decisionsPart(store: StudioStore, card: Card, ownTask = '', chos
 }
 /** What the team decided about the subject of a card. `board` is the text of all its cards. */
 export const teamDecisionsPart = (current: readonly TeamDecision[], card: MatchedCard, ownTask: string, board: readonly string[]) => decidedPart('the team', matchingDecisions(current, card, ownTask, board));
-function decidedPart(by: 'the user' | 'the team', found: readonly (Pick<ProjectDecision, 'id' | 'what' | 'why' | 'at' | 'question'> & { cards: readonly { title: string }[] })[]): StartPart | null {
+function decidedPart(by: 'the user' | 'the team', found: readonly (Pick<ProjectDecision, 'id' | 'what' | 'why' | 'at' | 'question'> & { cards: readonly { title: string }[]; near?: true })[]): StartPart | null {
   if (!found.length) return null;
   const entries = found.map(({ question, cards, what, why, at }) => bullet((question ? `On the card ${JSON.stringify(cards[0]!.title)} an agent asked: ${clip(question, 240)} Answer: ${clip(what, 400)}`
     : `${what}${why ? ` Reason: ${clip(compact(why), 300)}` : ''}`) + ` (${at.slice(0, 10)})`));
   const fitted = fitting(entries, LIMITS.decisions, 5);
   const part = listPart('decisions', `Decisions ${by} already made that may concern this task. The task itself and newer words of ${by === 'the user' ? by : 'the people'} count more, and none of them gives further rights:`,
     fitted, found.length);
-  part.decisions = found.flatMap(({ id, what, why, question }, index) =>
-    !question && fitted.includes(entries[index]!) ? [{ id, what, why }] : []);
+  part.decisions = found.flatMap(({ id, what, why, question, near }, index) =>
+    !question && fitted.includes(entries[index]!) ? [{ id, what, why, ...(near && { near }) }] : []);
   return part;
 }
 
