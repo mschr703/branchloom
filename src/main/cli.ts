@@ -7,6 +7,7 @@ import { startBlocks } from './building-blocks';
 import { startPictures } from './card-feedback';
 import { NEEDS_FOUND, type BuiltNeed, type FoundNeed } from '../shared/creations';
 import type { FoundRule } from '../shared/rule-suggestions';
+import { beginCardModels, cardModelsNote, cardModelsWay, keepCardModels, mayOpenCardModels, takeCardModels } from './card-models';
 import { reportRun } from './card-needs';
 import { startCardCreations } from './creation-files';
 import { readNeeds } from './need-report';
@@ -277,6 +278,8 @@ export class SessionRunner {
   private readonly material = new Map<string, { found: FoundNeed[]; built: BuiltNeed[] }>();
   /** Runs that were asked for rules, with the text of the person that began them. */
   private readonly corrected = new Map<string, string>();
+  /** Where a run describes the 3D models that it builds. */
+  private readonly modelsIn = new Map<string, string>();
   private disposed = false;
   constructor(
     private readonly store: StudioStore,
@@ -292,6 +295,8 @@ export class SessionRunner {
     private readonly studioBridge?: RobloxStudioBridge | null,
     /** The project uses skills this device has not loaded yet. The next start has them. */
     private readonly loadSkills?: (projectId: string) => void,
+    /** A run brought 3D models into Create. */
+    private readonly onModels?: () => void,
   ) {}
 
   private checkoutKey(path: string): string {
@@ -403,7 +408,7 @@ export class SessionRunner {
     if (!hasText) {
       // An empty task opens the program without a word. Its card still must not name credentials.
       assertSafeModelContext([{ field: 'Kartentitel', text: card.title }, { field: 'Kartenbeschreibung', text: card.description }]);
-      return { ...context, pictures: null, fileSources: [], text: '', characters: 0, surplus: 0, parts: [], left: [], missingCode: [], drafts: [], points: null, material: null };
+      return { ...context, pictures: null, fileSources: [], text: '', characters: 0, surplus: 0, parts: [], left: [], missingCode: [], drafts: [], points: null, material: null, models: false };
     }
     const proofInstructions = canAttachPicture && browserInstructions
       ? '\nFor a real screenshot of a visible change, use the approved browser GET with &proof=1 on the final route. The last capture is saved locally with this card.' : '';
@@ -450,11 +455,14 @@ export class SessionRunner {
     const tools: StartPart = { id: 'tools', text: (metadataInstructions + browserInstructions + proofInstructions + (onlyReads ? `\n\n${readOnlyNote}` : commands ? `\n\n${commands.shared ? SHARED_COMMANDS_NOTE : COMMANDS_NOTE}${sharedFoldersNote(input.useWorktree === true ? sharedFolders(this.store, card.id, project.path) : [])}` : '') + (studio ? `\n\n${studioNote(studio.name)}` : '')
       + (request && `\n\n${request}`)).trim() };
     // A hint for new 3D files is worth less than anything else in the text.
-    const hint = input.readOnly || input.previewApproval ? '' : resultModelHint([card.title, card.description, ownTask, input.stage?.instruction].join('\n'));
+    const words = [card.title, card.description, ownTask, input.stage?.instruction].join('\n');
+    // In Roblox Studio the agent has a tool for its models.
+    const root = tree?.path ?? project.path, models = onlyReads || studio || !mayOpenCardModels(root) ? '' : cardModelsNote(cardModelsWay(creations?.models, root), words);
+    const hint = (input.readOnly || input.previewApproval ? '' : resultModelHint(words)) + (models && `\n${models}`);
     // The hint belongs to the words of this one start.
     const drafts = [...parts, tools];
     if (tools.text || hint) parts.push(hint ? { ...tools, text: (tools.text + hint).trim(), shorter: () => tools } : tools);
-    return { ...context, pictures, fileSources: [skills, creations, blocks, pictures], ...composeStart(parts, input.leaveOut, input.expectedRules, context.reports), drafts, points, material: creations?.part && !onlyReads ? creations.built : null };
+    return { ...context, pictures, fileSources: [skills, creations, blocks, pictures], ...composeStart(parts, input.leaveOut, input.expectedRules, context.reports), drafts, points, material: creations?.part && !onlyReads ? creations.built : null, models: Boolean(models) };
   }
 
   /** Resolve the actual profile without starting its command. The real start
@@ -634,6 +642,7 @@ export class SessionRunner {
           ? start.drafts.find(part => part.id === 'decisions')?.decisions ?? [] : [], written?.refreshedDecisions,
           { parts, left, styleWithdrawn: written?.styleWithdrawn });
       }).immediate();
+      if (start.models && beginCardModels(this.store, { projectId: row.projectId }, options.cwd, row.cardId)) this.modelsIn.set(row.id, options.cwd);
       attempted = true;
       child = leavesFinalMessage(agent.kind, input.mode)
         ? new CodexPipeProcess(launcher.executable, args, input.readOnly ? { ...options, stdin: prompt } : options)
@@ -644,6 +653,7 @@ export class SessionRunner {
       this.teamBridge?.revoke(row.id);
       void this.studioBridge?.finish(row.id);
       this.readAndClearFinalMessage(row.id);
+      this.takeModels(row, false);
       this.proofs?.finish(row.id, false);
       const failed = !attempted || rejectedBeforeLaunch(error)
         ? recordUnstartedSession(this.store, row.id) : this.store.finishSession(row.id, 'failed', null);
@@ -1004,6 +1014,15 @@ export class SessionRunner {
         let captured = false;
         // Its last changes are saved while Git looks at the folder. The next card gets Studio only after that.
         const studio = this.studioBridge?.finish(row.id).catch(() => null);
+        // The folder with them is gone before anybody compares files.
+        try {
+          const models = this.takeModels(row, !runSourceLost(this.store.db, row.id, false));
+          if (models) {
+            const data = `\r\n[${models}]\r\n`;
+            this.store.appendOutput(row.id, data);
+            this.emit({ sessionId: row.id, cardId: row.cardId, type: 'output', data });
+          }
+        } catch { /* Models are an extra. The run ends either way, and its folder becomes free. */ }
         try {
           try {
             captured = await this.recordGitResult(this.store, row.id, checkoutPath);
@@ -1047,6 +1066,15 @@ export class SessionRunner {
       };
       void finalize().catch(() => { /* An observer error cannot leave an unhandled process-exit rejection. */ });
     });
+  }
+
+  /** What the run described comes into Create, unless it may leave nothing. Says so for its history. */
+  private takeModels({ id, projectId, cardId }: Pick<Session, 'id' | 'projectId' | 'cardId'>, keep: boolean): string {
+    const folder = this.modelsIn.get(id);
+    if (folder === undefined || !this.modelsIn.delete(id)) return '';
+    const taken = takeCardModels(folder, cardId), { fresh, line } = keep ? keepCardModels(this.store, { projectId }, cardId, taken) : { fresh: false, line: '' };
+    if (fresh) this.onModels?.();
+    return line;
   }
 
   /** The usage limit that ended this run, while its end is being reported. */

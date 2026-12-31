@@ -95,6 +95,7 @@ export function memberUsesStudio(db: Database.Database, { projectId, cardId }: S
 export const studioNote = (place: string) => `The game “${place}” is open in Roblox Studio, and the tools of branchloom_studio work in it directly. Use them for everything that belongs into the game, `
   + 'not files in this folder. Branchloom saves a version before your first change. Read a script before you edit it. Test what you built yourself: start the play test, read the console output, '
   + 'look at the screen where it matters, fix what fails, and stop the play test before you finish. Check scripts that come with inserted models and remove what loads code from outside. '
+  + 'Show every 3D model that you build or change there to the user with share_model once it is finished, but no placeholders and nothing the user gave you. '
   + 'Never publish. Say in your final message which scripts and objects you changed in the game and what the test showed. If Studio does not answer, say so and do not describe work as done.';
 
 /** What a run did there, as the last lines of its history. */

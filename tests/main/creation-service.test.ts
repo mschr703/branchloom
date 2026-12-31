@@ -423,7 +423,7 @@ it('has the files ready before an agent starts on the card, here and in a team',
   const { part } = startCardCreations(f.store, { projectId: f.own.projectId, id: cardId }, 'codex');
   expect(part).toMatchObject({ id: 'creations', count: 2 });
   expect(readdirSync(part!.folder!).sort()).toEqual(['muenze-180.svg', 'muenze-200.png', 'muenze-200.svg']);
-  expect(startCardCreations(f.store, { projectId: f.own.projectId, id: f.card('Ohne') }, 'codex')).toEqual({ part: null, args: [], built: [] });
+  expect(startCardCreations(f.store, { projectId: f.own.projectId, id: f.card('Ohne') }, 'codex')).toEqual({ part: null, args: [], built: [], models: 'spoken' });
   // The card tells its agent, and a look at the start writes nothing.
   removeFolder(part!.folder!);
   const claude = f.store.saveAgent({ ...f.agent, id: undefined, kind: 'claude', name: 'Claude' }), runner = new SessionRunner(f.store, () => undefined);
@@ -454,11 +454,11 @@ it('has the files ready before an agent starts on the card, here and in a team',
   await expect(start()).rejects.toThrow('Offline');
   // An app that is too old for this collection starts without it, as the ones before it did.
   f.teamCreations.mockRejectedValue(new Error('Ungültige Sammlung.'));
-  expect(await start()).toEqual({ part: null, args: [], built: [], waits: [] });
+  expect(await start()).toEqual({ part: null, args: [], built: [], models: 'spoken', waits: [] });
   // An older team server has none.
   f.teamCreations.mockRejectedValue(new Error('Old'));
   f.server.known = false;
-  expect(await start()).toEqual({ part: null, args: [], built: [], waits: [] });
+  expect(await start()).toEqual({ part: null, args: [], built: [], models: 'spoken', waits: [] });
 });
 
 it('gives it out as a file', async () => {

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
-import { CARD_MODELS, leaveCardModels, MODELS_PER_RUN, openCardModels, takeCardModels } from '../../src/main/card-models';
+import { CARD_MODELS, cardModelsNote, cardModelsWay, leaveCardModels, mayOpenCardModels, MODELS_PER_RUN, openCardModels, takeCardModels } from '../../src/main/card-models';
 import { CARD_ROUNDS, CreationDesk } from '../../src/main/creation-desk';
 import { removeFolder } from '../../src/main/remove-folder';
 import { StudioStore } from '../../src/main/store';
@@ -21,6 +21,7 @@ function fixture() {
   return { store, scope: { projectId }, card, desk: new CreationDesk(store), rounds: () => new CreationDesk(store).rounds({ projectId }) };
 }
 const fountain = { name: 'Brunnen', model: writeModel([part({ name: 'Becken', shape: 'cylinder', size: [6, 1, 6] }), part({ name: 'Säule', at: [0, 2, 0], size: [1, 3, 1] })]) };
+const nothing = { cardId: null, models: [], unusable: [] };
 const bench = { name: 'Bank', model: writeModel([part({ name: 'Sitz', size: [5, 0.4, 1.4], at: [0, 1.4, 0] })]) };
 
 it('reads the parts of a model in Studio back as they were built', () => {
@@ -49,43 +50,50 @@ it('knows the same model again, also in another order, with other names and some
 it('gives an agent a folder of its own that Git does not see', () => {
   const root = folder(), git = (...args: string[]) => spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true }).stdout;
   git('init', '-q');
-  expect(openCardModels(root)).toBe(true);
-  // After a run that ended without Branchloom it is still there, and so is what lies in it.
-  writeFileSync(join(root, CARD_MODELS, 'bank.json'), JSON.stringify({ name: 'Bank', parts: modelParts(bench.model) }));
-  expect(openCardModels(root)).toBe(true);
+  expect(openCardModels(root, 'market')).toBe(true);
   expect(readFileSync(join(root, CARD_MODELS, 'README.md'), 'utf8')).toContain('"shape": "cylinder"');
+  writeFileSync(join(root, CARD_MODELS, 'bank.json'), JSON.stringify({ name: 'Bank', parts: modelParts(bench.model) }));
   git('add', '-A');
   expect(git('status', '--porcelain')).toBe('');
-  expect(takeCardModels(root).models).toEqual([bench]);
+  // After a run that Branchloom did not see end it still says whose it is.
+  expect(openCardModels(root, 'park')).toBe(false);
+  expect(takeCardModels(root)).toEqual({ cardId: 'market', models: [bench], unusable: [] });
   expect(existsSync(join(root, CARD_MODELS))).toBe(false);
+  expect(takeCardModels(root)).toEqual(nothing);
 });
 
 it('leaves a folder alone that somebody else has there', () => {
   const root = folder(), outside = folder(), own = join(root, CARD_MODELS), model = JSON.stringify({ name: 'Bank', parts: modelParts(bench.model) });
   mkdirSync(own);
   writeFileSync(join(own, 'bank.json'), model);
-  expect(openCardModels(root)).toBe(false);
+  expect([mayOpenCardModels(root), openCardModels(root, 'market')]).toEqual([false, false]);
+  expect(takeCardModels(root)).toEqual(nothing);
   expect(readdirSync(own)).toEqual(['bank.json']);
   removeFolder(own);
   writeFileSync(join(outside, 'bank.json'), model);
   symlinkSync(outside, own, 'junction');
-  expect(openCardModels(root)).toBe(false);
+  expect([mayOpenCardModels(root), openCardModels(root, 'market')]).toEqual([false, false]);
   // An agent could put such a link there later.
-  expect(takeCardModels(root)).toEqual({ models: [], unusable: [] });
+  expect(takeCardModels(root, 'market')).toEqual({ ...nothing, cardId: 'market' });
   expect(readdirSync(outside)).toEqual(['bank.json']);
   removeFolder(own);
   writeFileSync(own, 'mine');
-  expect(openCardModels(root)).toBe(false);
+  expect([mayOpenCardModels(root), openCardModels(root, 'market')]).toEqual([false, false]);
   expect(readFileSync(own, 'utf8')).toBe('mine');
-  expect(openCardModels(join(root, 'gone'))).toBe(false);
+  expect(openCardModels(join(root, 'gone'), 'market')).toBe(false);
+  removeFolder(own);
+  expect(mayOpenCardModels(root)).toBe(true);
+  openCardModels(root, 'market');
+  expect(mayOpenCardModels(root)).toBe(true);
 });
 
 it('takes the models that an agent described and says which ones it could not read', () => {
   const root = folder(), own = join(root, CARD_MODELS), file = (name: string, content: unknown) => writeFileSync(join(own, name), typeof content === 'string' ? content : JSON.stringify(content));
-  expect(takeCardModels(root)).toEqual({ models: [], unusable: [] });
-  openCardModels(root);
-  expect(takeCardModels(root)).toEqual({ models: [], unusable: [] });
-  openCardModels(root);
+  openCardModels(root, 'market');
+  expect(takeCardModels(root)).toEqual({ ...nothing, cardId: 'market' });
+  openCardModels(root, 'market');
+  // The run knows its own folder, whatever an agent did to the mark in it.
+  file('.gitignore', '');
   file('brunnen.json', { name: ' Brunnen\nmit Säule ', parts: modelParts(fountain.model) });
   // What goes without saying may be missing.
   file('bank.json', { parts: [{ shape: 'block', size: [5, 0.4, 1.4], at: [0, 1.4, 0], color: '#AA3322' }] });
@@ -95,14 +103,34 @@ it('takes the models that an agent described and says which ones it could not re
   file('liste.json', []);
   file('notizen.txt', 'kein Modell');
   mkdirSync(join(own, 'mehr.json'));
-  expect(takeCardModels(root)).toEqual({ unusable: ['kaputt', 'Nichts', 'liste', 'Stadt'],
+  expect(takeCardModels(root, 'market')).toEqual({ cardId: 'market', unusable: ['kaputt', 'Nichts', 'liste', 'Stadt'],
     models: [{ name: 'bank', model: writeModel([part({ name: 'part 1', size: [5, 0.4, 1.4], at: [0, 1.4, 0] })]) }, { name: 'Brunnen mit Säule', model: fountain.model }] });
   expect(existsSync(own)).toBe(false);
 });
 
+it('asks only for models where there may be some', () => {
+  for (const words of ['Baue einen Brunnen als 3D-Modell', 'A low-poly tree', '添加3D模型', '3д-модель колодца', 'Export lamp.glb', 'Eine Bank in 3 D']) expect(cardModelsNote('spoken', words), words).toContain(`${CARD_MODELS}/README.md`);
+  for (const words of ['Fix the checkout button', 'Neues Datenmodell für Bestellungen', 'obj = JSON.parse(text)', 'Version 13D prüfen', '3 Drucker anschließen']) expect(cardModelsNote('spoken', words), words).toBe('');
+  expect(cardModelsNote('always', 'Den Marktplatz ausbauen')).toContain(CARD_MODELS);
+  for (const way of ['never', undefined] as const) expect(cardModelsNote(way, 'Ein Brunnen als 3D-Modell')).toBe('');
+});
+
+it('asks for them on every card of a project that is made of 3D files', () => {
+  const root = folder(), way = () => cardModelsWay('spoken', root), pack = (dependencies: object) => writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'park', dependencies }, null, 2));
+  expect(way()).toBe('spoken');
+  pack({ 'three-dots': '1.0.0' });
+  expect(way()).toBe('spoken');
+  for (const name of ['three', '@react-three/fiber', '@babylonjs/core']) { pack({ [name]: '1.0.0' }); expect([name, way()]).toEqual([name, 'always']); }
+  pack({});
+  for (const name of ['project.godot', 'default.project.json', 'Hafen.rbxl', 'baum.blend', 'ProjectSettings']) { writeFileSync(join(root, name), ''); expect([name, way()]).toEqual([name, 'always']); removeFolder(join(root, name)); }
+  // Whoever leaves them to people, or cannot have any, is asked nothing here either.
+  pack({ three: '1.0.0' });
+  expect([cardModelsWay('never', root), cardModelsWay(undefined, root), cardModelsWay('spoken', undefined), cardModelsWay('spoken', join(root, 'gone'))]).toEqual(['never', undefined, 'spoken', 'spoken']);
+});
+
 it('stops at a sensible number and size', () => {
   const root = folder(), names = Array.from({ length: MODELS_PER_RUN + 2 }, (_, at) => `m${at + 10}`);
-  openCardModels(root);
+  openCardModels(root, 'market');
   names.forEach((name, at) => writeFileSync(join(root, CARD_MODELS, `${name}.json`), JSON.stringify({ name, parts: [part({ size: [at + 1, 1, 1] })] })));
   writeFileSync(join(root, CARD_MODELS, 'a.json'), ' '.repeat(300_000));
   const { models, unusable } = takeCardModels(root);

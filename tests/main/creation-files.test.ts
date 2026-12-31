@@ -36,7 +36,7 @@ it('leaves only what hangs on the card right now', () => {
   startCreations(f.store, CARD, { items: [{ ...coin, name: 'Stern', svg: '<svg>new</svg>' }] }, 'codex');
   expect(readdirSync(folder!).sort()).toEqual(['stern.png', 'stern.svg']);
   expect(readFileSync(join(folder!, 'stern.svg'), 'utf8')).toBe('<svg>new</svg>');
-  expect(startCreations(f.store, CARD, { items: [] }, 'codex')).toEqual({ part: null, args: [], built: [] });
+  expect(startCreations(f.store, CARD, { items: [] }, 'codex')).toEqual({ part: null, args: [], built: [], models: 'spoken' });
   expect(() => startCreations(f.store, '../../x', { items: [coin] }, 'codex')).toThrow('Diese Karte gibt es nicht.');
 });
 

@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync, type Dirent } from 'node:fs';
 import { join } from 'node:path';
 import { checkedParts, looksSame, MODEL_LENGTH, PARTS_MOST, writeModel } from '../shared/block-model';
 import { CREATION_NAME, creationLine, type CreationScope } from '../shared/creations';
 import { CreationDesk } from './creation-desk';
 import { removeFolder } from './remove-folder';
-import type { OwnStudioTool, StudioRun } from './roblox-studio';
+import { studioPlace, type OwnStudioTool, type StudioRun } from './roblox-studio';
 import type { StudioStore } from './store';
 import { readStudioModel } from './studio-model-read';
 
@@ -15,7 +15,22 @@ export interface CardModel { name: string; model: string }
 export const CARD_MODELS = 'BranchloomModels';
 /** So many come in from one run. */
 export const MODELS_PER_RUN = 12;
-const FILE_SIZE = 256 * 1024, IGNORED = '.gitignore', EVERYTHING = '*\n';
+const FILE_SIZE = 256 * 1024, IGNORED = '.gitignore', README_FILE = 'README.md';
+/** Git ignores everything there. The first line says for which card Branchloom made it. */
+const mark = (cardId: string) => `# Branchloom ${cardId}\n*\n`, MARK = /^# Branchloom ([\w-]+)\r?\n\*\s*$/;
+
+/** Whether an agent describes the 3D models it builds: never, when its task speaks of some, or always, because the project has some. */
+export type CardModelsWay = 'never' | 'spoken' | 'always';
+const SPOKEN = /(?<!\d)3[\s-]?[dд](?![a-zа-я\d])|三维|立体|\.(?:glb|gltf|fbx|obj|stl|blend|rbxmx?)\b|\b(?:glb|gltf|mesh(?:es|part)?|low[\s-]?poly|voxels?)\b/iu;
+export const cardModelsNote = (way: CardModelsWay | undefined, words: string): string => way === 'always' || way === 'spoken' && SPOKEN.test(words)
+  ? `If you build a 3D model yourself for this task, also describe it in ${CARD_MODELS}/ the way ${CARD_MODELS}/${README_FILE} says, so that the user can look at it and have it improved.` : '';
+/** What the project of a 3D game or page has at its top: a library for it, a scene, or the file of an engine. */
+const LIBRARY = /"(?:three|babylonjs|playcanvas|aframe|@(?:react-three|babylonjs)\/[\w-]+)"\s*:/, ENGINE = /^(?:project\.godot|default\.project\.json|ProjectSettings)$|\.(?:uproject|blend|rbxlx?|glb|gltf)$/i;
+/** There every card may be about a model, also when nobody writes so. */
+export function cardModelsWay(way: CardModelsWay | undefined, root: string | undefined): CardModelsWay | undefined {
+  if (way !== 'spoken' || root === undefined) return way;
+  try { return readdirSync(root).some(name => ENGINE.test(name)) || LIBRARY.test(readFileSync(join(root, 'package.json'), 'utf8')) ? 'always' : way; } catch { return way; }
+}
 const example = { name: 'Fountain', parts: [{ name: 'basin', shape: 'cylinder', size: [6, 1, 6], at: [0, 0.5, 0], turn: [0, 0, 0], color: '#8a8f98', look: 'plain' }] };
 const README = `# 3D models for the user of Branchloom
 
@@ -26,23 +41,30 @@ ${JSON.stringify(example).replaceAll(':', ': ').replaceAll(',', ', ')}
 \`\`\`
 
 - \`name\` says what it shows, in the language of the task.
-- At most ${PARTS_MOST} parts. A finer shape becomes a few plain ones.
+- At most ${MODELS_PER_RUN} files with at most ${PARTS_MOST} parts each. A finer shape becomes a few plain ones.
 - y points up and the front looks along +z. One unit is one stud, about 28 cm.
 - \`shape\` is \`block\`, \`ball\`, \`cylinder\` (stands along y) or \`wedge\` (full height at its back, −z, and nothing at its front, +z).
 - \`size\` is the size before the part is turned, \`at\` its middle. \`turn\` are degrees, applied in the order z, x, y.
 - \`look\` is \`plain\`, \`metal\`, \`glass\` or \`glow\`.
+- From Roblox turn the whole model around first: x and z of \`at\` change their sign, and the turn around y gets 180 more.
 - Write the file again when you change the model later.
 - Leave out placeholders and what the user gave you.
 `;
 
-const isFolder = (path: string) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
-/** Before a run. False when there is no such place, or when the folder belongs to somebody else. */
-export function openCardModels(root: string): boolean {
-  const folder = join(root, CARD_MODELS), mark = join(folder, IGNORED);
+const there = (path: string) => lstatSync(path, { throwIfNoEntry: false });
+/** The card of a folder that Branchloom made. Anything else with this name belongs to somebody else. */
+function madeFor(folder: string): string | null {
+  try { return there(folder)?.isDirectory() ? MARK.exec(readFileSync(join(folder, IGNORED), 'utf8'))?.[1] ?? null : null; } catch { return null; }
+}
+export const mayOpenCardModels = (root: string): boolean => !there(join(root, CARD_MODELS)) || madeFor(join(root, CARD_MODELS)) !== null;
+/** Before a run. False when something else is there, or no such place. */
+export function openCardModels(root: string, cardId: string): boolean {
+  const folder = join(root, CARD_MODELS);
   try {
-    if (existsSync(folder) || lstatSync(folder, { throwIfNoEntry: false })) { if (!isFolder(folder) || readFileSync(mark, 'utf8') !== EVERYTHING) return false; } else mkdirSync(folder);
-    writeFileSync(mark, EVERYTHING);
-    writeFileSync(join(folder, 'README.md'), README);
+    if (there(folder)) return false;
+    mkdirSync(folder);
+    writeFileSync(join(folder, IGNORED), mark(cardId));
+    writeFileSync(join(folder, README_FILE), README);
     return true;
   } catch { return false; }
 }
@@ -58,18 +80,20 @@ function read(path: string, plain: string): CardModel | { unusable: string } {
     return model.length > MODEL_LENGTH ? { unusable: name } : { name, model };
   } catch { return { unusable: name }; }
 }
-/** After a run for which it was opened. The folder is gone afterwards, whatever the agent left there. */
-export function takeCardModels(root: string): { models: CardModel[]; unusable: string[] } {
-  const folder = join(root, CARD_MODELS), models: CardModel[] = [], unusable: string[] = [];
-  // Whoever put a link there does not lead Branchloom to another place.
-  if (!isFolder(folder)) return { models, unusable };
-  for (const entry of readdirSync(folder, { withFileTypes: true }).sort((one, other) => one.name < other.name ? -1 : 1)) {
+export interface TakenModels { cardId: string | null; models: CardModel[]; unusable: string[] }
+/** After a run, and before the next one for what is still there. The folder is gone afterwards, unless another program holds it. A run names the card for which it opened the folder. */
+export function takeCardModels(root: string, own?: string): TakenModels {
+  const folder = join(root, CARD_MODELS), models: CardModel[] = [], unusable: string[] = [], cardId = own ?? madeFor(folder);
+  let entries: Dirent[];
+  // Whoever put a link there does not lead Branchloom to another place. Models are an extra, so nothing here ends the work of an agent.
+  try { if (cardId === null || !there(folder)?.isDirectory()) return { cardId, models, unusable }; entries = readdirSync(folder, { withFileTypes: true }); } catch { return { cardId, models, unusable }; }
+  for (const entry of entries.sort((one, other) => one.name < other.name ? -1 : 1)) {
     if (!entry.isFile() || !/\.json$/i.test(entry.name)) continue;
     const found = read(join(folder, entry.name), entry.name.slice(0, -5).slice(0, CREATION_NAME));
     if ('unusable' in found) unusable.push(found.unusable); else if (models.length < MODELS_PER_RUN) models.push(found); else unusable.push(found.name);
   }
   try { removeFolder(folder); } catch { /* Another program holds something there. Git does not see it, and the next run goes on with it. */ }
-  return { models, unusable };
+  return { cardId, models, unusable };
 }
 
 /** Puts them where the person looks at suggestions. What is new there comes back by its name. */
@@ -84,6 +108,27 @@ export function leaveCardModels(store: Pick<StudioStore, 'db' | 'worktreeBase'>,
     return [name];
   });
 }
+
+/** The start of a run on this device. What an earlier one left there, because Branchloom was closed, still goes to its own card. */
+export function beginCardModels(store: Pick<StudioStore, 'db' | 'worktreeBase'>, scope: CreationScope, root: string, cardId: string): boolean {
+  try {
+    const before = takeCardModels(root);
+    if (before.cardId) leaveCardModels(store, scope, before.cardId, before.models);
+  } catch { /* An extra. The run begins either way. */ }
+  return openCardModels(root, cardId);
+}
+/** What a run left comes into Create. The line is for its history, and `fresh` says whether there is something new to look at. */
+export function keepCardModels(store: Pick<StudioStore, 'db' | 'worktreeBase'>, scope: CreationScope, cardId: string, { models, unusable }: Omit<TakenModels, 'cardId'>): { fresh: boolean; line: string } {
+  const listed = (words: readonly string[]) => words.join(', ');
+  try {
+    const names = leaveCardModels(store, scope, cardId, models);
+    return { fresh: names.length > 0, line: names.length ? `3D-Modelle in „Erstellen“: ${listed(names)}.${unusable.length ? ` Nicht lesbar: ${listed(unusable)}.` : ''}` : unusable.length ? `3D-Modelle, die nicht lesbar waren: ${listed(unusable)}.` : '' };
+  } catch { return { fresh: false, line: '' }; }
+}
+
+/** A project that has 3D models gets more of them. `kinds` are those of what it keeps and of what its cards miss. */
+export const hasCardModels = (store: Pick<StudioStore, 'db' | 'worktreeBase'>, scope: CreationScope, kinds: readonly string[]): boolean =>
+  kinds.some(kind => kind === 'model' || kind === 'map') || studioPlace(store.db, scope.projectId) !== null || new CreationDesk(store).hasModels(scope);
 
 /** One more tool for the agent of a card that works in Roblox Studio. There a model lies in no file. */
 export function modelTools(store: Pick<StudioStore, 'db' | 'worktreeBase'>, { projectId, cardId, workspaceId, memberId }: StudioRun, changed: () => void): OwnStudioTool[] {

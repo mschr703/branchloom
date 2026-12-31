@@ -15,6 +15,7 @@ import { conversationProfile, ONLY_CODEX } from './conversation-agent';
 import { cardCheckOverrides, changeChecks, checkedKinds, projectChecks } from './creation-checks';
 import { CreationDesk } from './creation-desk';
 import { changeFolders, projectFolders } from './creation-folders';
+import { hasCardModels } from './card-models';
 import { changeNeeds, projectNeeds, type StoredNeed } from './card-needs';
 import { fileName, startCreations, type StartMaterial } from './creation-files';
 import { OwnFiles, readOwnFile, type OwnFile } from './creation-own-files';
@@ -489,7 +490,7 @@ export class CreationService {
     const hung = shared ? (await this.withPictures(scope, shared.items, shared.past ?? [], shared.current)).filter(({ cards }) => cards.includes(cardId)) : [], items = [], needs = (shared?.needs ?? []).filter(need => need.cardId === cardId);
     for (const { id, kind: sort, name, svg, file, roblox, model, waits } of hung) items.push({ id, kind: sort, name, ...(waits && { waits }), ...(roblox ? { roblox } : model ? { model } : file ? { file, path: this.files.path(scope, id, file) } : svg && { svg, png: await this.picture(scope, id, svg) }) });
     const unseen = new Set(hung.flatMap(({ id, waits }) => waits ? [id] : [])), report = asks && shared?.needs && leavesFinalMessage(kind, 'one-shot') ? 'message' as const : null;
-    return { ...startCreations(this.parts.store, cardId, { items, needs, checks: shared?.checks?.kinds, overrides: checksForCard(shared, cardId)?.overrides, used: Boolean(report && (shared!.items.length || shared!.needs!.length)) }, kind, { look, report }), waits: needs.filter(({ wait, creationId }) => wait && (!creationId || unseen.has(creationId))).map(({ name }) => name) };
+    return { ...startCreations(this.parts.store, cardId, { items, needs, checks: shared?.checks?.kinds, overrides: checksForCard(shared, cardId)?.overrides, spatial: hasCardModels(this.parts.store, scope, [...shared?.items ?? [], ...shared?.needs ?? []].map(({ kind }) => kind)), used: Boolean(report && (shared!.items.length || shared!.needs!.length)) }, kind, { look, report }), waits: needs.filter(({ wait, creationId }) => wait && (!creationId || unseen.has(creationId))).map(({ name }) => name) };
   }
 
   /** After a run on a team card. What it says about missing things is no reason for the run to fail. */

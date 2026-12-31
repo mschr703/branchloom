@@ -69,7 +69,7 @@ function fixture() {
       exitCode: report.exitCode ?? null, changedPaths: report.changedPaths ?? [] }; return state; },
     async cancelMemberRun() { calls.push('cancel'); state = { ...state, state: 'cancelled' }; return state; },
   };
-  return { root, input, run, calls, remote };
+  return { root, input, run, calls, remote, /** The same card once more. */ reset: () => { run.id = randomUUID(); state = { ...run, state: 'reserved' }; } };
 }
 
 it.each([108, 147])('launches and reopens a worker with a %i character profile', async length => {
@@ -114,6 +114,30 @@ it.each(['private','public'] as const)('uses the selected %s policy without expo
   expect(result.state).toBe(visibility==='private'?'succeeded':'failed');
   expect(existsSync(join(result.worktreePath,'src','member.txt'))).toBe(true);
 },30_000);
+
+it('brings back the 3D models that the agent described, and the team never hears of that folder', async () => {
+  const f = fixture(), received = join(f.root, 'received.txt'), taken: unknown[] = [], shown: string[] = [], part = { name: 'Becken', shape: 'block', size: [3, 1, 3], at: [0, 0, 0], color: '#8899aa' };
+  writeFileSync(join(f.root, 'synthetic-agent.cjs'), `const fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(received)}, process.argv[2]);
+    if (fs.existsSync('BranchloomModels/README.md')) fs.writeFileSync('BranchloomModels/brunnen.json', ${JSON.stringify(JSON.stringify({ name: 'Brunnen', parts: [part] }))}); fs.writeFileSync('market.txt', 'done');`);
+  const report = vi.spyOn(f.remote, 'reportMemberRun'), start = (models: 'always' | 'spoken' | 'never', more: object = {}) => runTeamMemberWorker({ ...f.input, remote: f.remote, creations: { part: null, args: [], models },
+    onModels: found => { taken.push(found); return '3D-Modelle in „Erstellen“: Brunnen.'; }, onEvent: event => { shown.push(event.data); }, ...more });
+  const result = await start('always');
+  expect(result).toMatchObject({ state: 'succeeded', changedPaths: ['market.txt'] });
+  expect(readFileSync(received, 'utf8')).toContain('BranchloomModels/README.md');
+  expect(taken).toEqual([{ cardId: f.input.cardId, models: [{ name: 'Brunnen', model: expect.stringContaining('Becken') }], unusable: [] }]);
+  expect(shown.join('')).toContain('[3D-Modelle in „Erstellen“: Brunnen.]');
+  expect(existsSync(join(result.worktreePath, 'BranchloomModels'))).toBe(false);
+  expect(JSON.stringify(report.mock.calls)).not.toMatch(/Brunnen|BranchloomModels/);
+  // Here people make them, the task speaks of none, or nobody would take them.
+  for (const [models, more] of [['never'], ['spoken'], ['always', { onModels: undefined }]] as const) {
+    f.reset();
+    expect(await start(models, more)).toMatchObject({ state: 'succeeded', changedPaths: ['market.txt'] });
+  }
+  expect(taken).toHaveLength(1);
+  // The work of the agent counts, also when its models find no place.
+  f.reset();
+  expect(await start('always', { onModels: () => { throw Error('Synthetic full disk'); } })).toMatchObject({ state: 'succeeded', changedPaths: ['market.txt'] });
+}, 60_000);
 
 it('hands the chosen project knowledge to the local agent and keeps it out of every report', async () => {
   const f = fixture(), received = join(f.root, 'received.txt');

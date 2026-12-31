@@ -39,6 +39,7 @@ export class CreationDesk {
   constructor(private readonly store: Pick<StudioStore, 'db' | 'worktreeBase'>) {}
   private get db() { return this.store.db; }
 
+  hasModels(scope: CreationScope): boolean { return this.db.prepare(`SELECT 1 FROM creation_rounds WHERE ${HERE} AND icons_json LIKE '%"model":%' LIMIT 1`).get(...place(scope)) !== undefined; }
   rounds(scope: CreationScope): CreationRound[] {
     return (this.db.prepare(`SELECT id, work, need_id AS needId, card_id AS cardId, since, made_at AS at, wish, change_text, icons_json, usage_json, instead, version_of AS versionOf FROM creation_rounds WHERE ${HERE} ORDER BY rowid`).all(...place(scope)) as
       { id: string; work: string | null; needId: string | null; cardId: string | null; since: string | null; at: string | null; wish: string; change_text: string | null; icons_json: string; usage_json: string | null; instead: string | null; versionOf: string | null }[]).map(({ id, work, needId, cardId, since, at, wish, change_text, icons_json, usage_json, instead, versionOf }) =>

@@ -11,6 +11,7 @@ import { memberUsesStudio, studioPlace } from './roblox-studio';
 import { startSkills } from './agent-skills';
 import { startBlocks } from './building-blocks';
 import { startPictures, type StartPictures } from './card-feedback';
+import type { CardModelsWay } from './card-models';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 import { chosenRunKnowledge } from './team-run-knowledge';
@@ -26,7 +27,7 @@ type Scope = Pick<MemberStartRequest, 'workspaceId' | 'projectId' | 'expectedMem
 export async function previewMemberStart(store: StudioStore, remote: Pick<TeamRemoteClient, 'cardBrief' | 'runKnowledge'> & Partial<Pick<TeamRemoteClient, 'memberRunForCard'>>, input: MemberStartRequest,
   selectedRepository: (scope: Scope) => Promise<ProjectRepository | undefined>, checkout: (scope: Scope) => Promise<string | null>,
   fromChat: (scope: Scope) => Promise<boolean> = async () => false,
-  creations: (scope: Scope, cardId: string, kind: AgentPreset['kind']) => Promise<StartPictures> = async () => ({ part: null, args: [] }),
+  creations: (scope: Scope, cardId: string, kind: AgentPreset['kind']) => Promise<StartPictures & { models?: CardModelsWay }> = async () => ({ part: null, args: [] }),
   decisions: (scope: Scope) => Promise<MemberStart['decisions']> = async () => undefined,
   asked: (scope: Scope, words: { title: string; description: string }) => readonly CardQuestion[] = () => [],
   readReplay?: ReadReplay): Promise<StartPackagePreview | null> {
@@ -49,9 +50,10 @@ export async function previewMemberStart(store: StudioStore, remote: Pick<TeamRe
   if (input.replayRunId !== undefined && (!readReplay || !path || !brief.base || studio || step || input.readOnly || input.allowSupplements))
     throw Error(REPLAY_CHANGED);
   const replay = input.replayRunId !== undefined ? await readReplay!(path!, brief.base!) : undefined;
+  const made = await creations(scope, cardId, agent.kind);
   const drafts = memberStartParts({ replay: replay?.status === 'ready', cardId, title, description: brief.description, task, decisions: await decisions(scope), ...(repository ? { repository } : { receive: input.allowSupplements }),
     roleContext: cardRoleContext(store, { projectId, team: { workspaceId, expectedMemberId } }, input.agentId, cardId, !step),
-    skills: startSkills(store, { projectId, team: { workspaceId, expectedMemberId } }, agent, false).part, pictures: startPictures(store, { cardId, workspaceId }, agent.kind).part, creations: (await creations(scope, cardId, agent.kind)).part,
+    skills: startSkills(store, { projectId, team: { workspaceId, expectedMemberId } }, agent, false).part, pictures: startPictures(store, { cardId, workspaceId }, agent.kind).part, creations: made.part, models: made.models,
     blocks: input.readOnly ? null : startBlocks(store, { cardId, workspaceId }, agent.kind, { write: false, inGame: studio !== undefined }).part,
     ...(text && { knowledge: { text, count: knowledge.length } }), step, ...(!input.readOnly && { asked: asked(scope, { title, description: brief.description }) }), readOnly: input.readOnly, chat: !step && await fromChat(scope),
     commands, studio, agentKind: agent.kind, folder, seen });

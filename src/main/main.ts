@@ -95,6 +95,7 @@ import { savedSkillCatalog, startSkills } from './agent-skills';
 import { BlockDesk } from './block-desk';
 import { startBlocks, sweepBlockFolders } from './building-blocks';
 import { startPictures, sweepCardPictures } from './card-feedback';
+import { keepCardModels, modelTools } from './card-models';
 import { blockTools } from './game-blocks';
 import { startFeedback } from './feedback-app';
 import { ProjectStyleService } from './project-style-service';
@@ -721,7 +722,7 @@ function installIpc(): void {
   const developmentFiles = join(userDataDirectory, 'studio-development');
   const robloxStudio = new RobloxStudio(db.db, { developmentFiles, writerDirectory: join(app.getPath('appData'), 'Branchloom', 'studio-writers'), find: studioProgram, onChange: () => placeFree(),
     wanted: () => designAutomation.waitsForStudio() || [...slotLine(db.db).values()].some(wait => wait.reason === 'studio'), backups: join(userDataDirectory, 'roblox-copies'),
-    own: run => blockTools(db, run), keep: (run, shots) => keepStudioPictures(db.db, run, shots, smallerPicture) });
+    own: run => [...blockTools(db, run), ...modelTools(db, run, studioImportsChanged)], keep: (run, shots) => keepStudioPictures(db.db, run, shots, smallerPicture) });
   const studioBridge = new RobloxStudioBridge(robloxStudio);
   void studioBridge.start().catch(error => console.error('[Branchloom] optional bridge to Roblox Studio unavailable', error));
   app.once('before-quit', () => { studioBridge.close(); robloxStudio.dispose(); });
@@ -773,7 +774,7 @@ function installIpc(): void {
     if (waits) showLimitChange(session);
     else if (session.state === 'failed') eventNotices.changed();
   }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge, designProofCollector, () => placeFree(), studioBridge,
-  projectId => { void skillLibrary.prepare({ projectId }).catch(() => undefined); });
+  projectId => { void skillLibrary.prepare({ projectId }).catch(() => undefined); }, studioImportsChanged);
   teamLocalService.setAgentStarter((cardId, agentId) => runner!.start({ cardId, agentId, useWorktree: true, ...ownWay(agentId) }));
   workflowEngine = new WorkflowEngine(db, runner, () => net.isOnline());
   app.prependOnceListener('before-quit', () => workflowEngine.rounds.dispose());
@@ -1391,6 +1392,11 @@ function installIpc(): void {
         ...(!input.readOnly && { asked: words => teamCardQuestions.questions(questionOwner, input.cardId, words) }),
         onStartPackage: (run, receipt) => { agentStarted = true; teamCardQuestions.began(questionOwner, input.cardId); material.given = receipt.parts.some(({ id }) => id === 'creations'); recordLocalTeamStart(db, run, receipt); },
         ...(made?.part && !input.readOnly && { onMissing: found => { material.found = found; } }),
+        onModels: taken => {
+          const { fresh, line } = keepCardModels(db, { projectId: input.projectId, team }, input.cardId, taken);
+          if (fresh) studioImportsChanged();
+          return line;
+        },
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
         ...(input.readOnly === true && { readOnly: true as const }), commands: claudeCommands(db.db, input.projectId).allowed, studio,
