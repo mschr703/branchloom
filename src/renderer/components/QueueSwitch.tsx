@@ -108,10 +108,11 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
   useEffect(() => { if (width?.set === wanted) setWanted(undefined); }, [width?.set, wanted]);
   const noCommit = outlook?.commit === false;
   const needsGit = noCommit && (width!.reason === 'no-git' || Boolean(reviewer));
-  // Once shown it stays and says what came of it.
-  const [git, setGit] = useState(false);
-  useEffect(() => { if (needsGit) setGit(true); }, [needsGit]);
   const off = queue.state === 'off', running = queue.state === 'running';
+  // Once shown it stays and says what came of it, until the queue starts.
+  const [git, setGit] = useState(false);
+  useEffect(() => { if (running) setGit(false); }, [running]);
+  useEffect(() => { if (needsGit) setGit(true); }, [needsGit]);
   const possible = columns.some(isTodoColumn) && later.length > 1;
   const complete = Boolean(agentId && work && done && work !== done) && !(reviewer && noCommit) &&
     !levelNeedsProof(agent, { model, effort }, null, codex.models, 'card-run');
