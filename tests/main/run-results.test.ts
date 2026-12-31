@@ -7,6 +7,7 @@ import { recordFinalHandoff } from '../../src/main/run-handoff';
 import { expandRunDiff, previewRunDiff, runResults } from '../../src/main/run-results';
 import { recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
+import { USAGE_DAYS } from '../../src/shared/usage';
 
 const cleanup: Array<() => void> = [];
 afterEach(() => { for (const done of cleanup.splice(0).reverse()) done(); });
@@ -77,6 +78,18 @@ describe('what a run left behind', () => {
     const after = (await f.read(answered.id)).get(answered.id)!;
     expect(after).toMatchObject({ commits: [], inProject: null, run: { changes: { files: 0 } } });
     expect(after.earlier).toBeUndefined();
+  });
+
+  it('keeps the numbers of every card when the work one of them left untouched is older than the numbers reach', async () => {
+    const f = fixture();
+    const built = await f.run(cwd => { f.commit(cwd, 'water.txt', 'daily\n', 'Water every bed'); }, true);
+    const answered = await f.run(() => undefined, true, built);
+    const other = await f.run(cwd => { f.commit(cwd, 'sun.txt', 'noon\n', 'Give them sun'); }, true);
+    f.store.db.prepare('UPDATE sessions SET started_at = ? WHERE id = ?').run(new Date(Date.now() - (USAGE_DAYS + 1) * 86_400_000).toISOString(), built.id);
+    const rows = await f.read(answered.id, other.id);
+    expect(rows.get(other.id)).toMatchObject({ commitCount: 1, inProject: false, run: { changes: { files: 1 } } });
+    expect(rows.get(answered.id)).toMatchObject({ commits: [], run: { changes: { files: 0 } } });
+    expect(rows.get(answered.id)!.earlier).toBeUndefined();
   });
 
   it('claims nothing once Git lost the commits, and never answers for another project', async () => {

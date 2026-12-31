@@ -63,14 +63,17 @@ const gameRuns = ({ db }: StudioStore, runs: readonly RunResult['run'][]) => new
   WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(runs.filter(run => !run.changes?.files).map(run => run.id))) as Array<{ id: string; output: string }>)
   .flatMap(({ id, output }) => changedTheGame(output) ? id : []));
 
+/** Older runs than the usage view reaches have no numbers. */
+const numbersSince = () => new Date(Date.now() - (USAGE_DAYS * 24 - 1) * 3_600_000).toISOString();
+
 /** The earlier run of the same card whose work each of these runs found and left untouched. */
 function untouchedWork(store: StudioStore, projectId: string, runs: readonly RunResult['run'][]) {
   const made = store.db.prepare(`SELECT s.id, s.started_at AS at FROM sessions s JOIN session_run_evidence e ON e.session_id = s.id
       JOIN session_run_git_result g ON g.session_id = s.id
     WHERE s.card_id = (SELECT card_id FROM sessions WHERE id = @id) AND (s.started_at, s.rowid) < (SELECT started_at, rowid FROM sessions WHERE id = @id)
-      AND COALESCE(${RUN_SAVE}, g.git_head) = @head AND e.git_head <> @head ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1`);
+      AND s.started_at > @reach AND COALESCE(${RUN_SAVE}, g.git_head) = @head AND e.git_head <> @head ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1`), reach = numbersSince();
   const earlier = new Map(runs.flatMap(({ id, changes }) => {
-    const found = changes && !changes.files && !changes.open && changes.base === changes.head ? made.get({ id, head: changes.head }) as { id: string; at: string } | undefined : undefined;
+    const found = changes && !changes.files && !changes.open && changes.base === changes.head ? made.get({ id, reach, head: changes.head }) as { id: string; at: string } | undefined : undefined;
     return found ? [[id, found] as const] : [];
   }));
   if (!earlier.size) return new Map<string, { id: string; changes: RunGitChanges }>();
@@ -85,10 +88,9 @@ export async function runResults(store: StudioStore, input: { projectId: string;
   const project = store.project(input.projectId);
   const ids = new Set(input.sessionIds);
   if (!ids.size) return [];
-  // Runs of another project and removed ones are left out. Older ones than the usage view reaches have no numbers.
+  // Runs of another project and removed ones are left out.
   const { since } = store.db.prepare(`SELECT MIN(started_at) AS since FROM sessions WHERE project_id = ? AND started_at > ?
-    AND id IN (SELECT value FROM json_each(?))`).get(project.id, new Date(Date.now() - (USAGE_DAYS * 24 - 1) * 3_600_000).toISOString(),
-    JSON.stringify([...ids])) as { since: string | null };
+    AND id IN (SELECT value FROM json_each(?))`).get(project.id, numbersSince(), JSON.stringify([...ids])) as { since: string | null };
   if (!since) return [];
   const runs = store.usageSessions({ projectId: project.id, since }).sessions.filter(run => ids.has(run.id));
   const git = runs.some(run => run.changes) ? await history(project.path, read) : null;
