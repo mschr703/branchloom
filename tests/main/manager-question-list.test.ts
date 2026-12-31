@@ -241,7 +241,7 @@ it('asks more than once whether a card is work and where it belongs', () => {
   expect(questions.filter(({ expect: { plan } }) => plan?.column).map(question => question.id)).toEqual(['karte-verschieben', 'karte-fertig', 'probefahrt-fertig', 'logo-einplanen']);
 });
 
-it('asks everything in the order of the list, a few at once, and hands over each answer as it comes', { timeout: 20_000 }, async () => {
+it('asks everything in the order of the list, a few at once, and hands over each answer as it comes', async () => {
   let running = 0, most = 0;
   const came: string[] = [], three = Promise.withResolvers<void>(), another = Promise.withResolvers<void>();
   const answers = await askAll(chosen, async (call, question, place) => {

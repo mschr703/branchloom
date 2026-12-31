@@ -126,8 +126,9 @@ describe('a run that goes on with the work', () => {
   it('gives up earlier messages before a start fails for want of room, and never the newest', () => {
     const { say, start } = written();
     for (const letter of 'abc') say(letter.repeat(2_000));
-    const review = { stage: 'Review', targetHead: 'a', sourceHead: 'b', diff: '+'.repeat(START_TEXT_LIMIT - 4_500) };
-    const { text, surplus, left } = start({ review });
+    // The evidence of a review has room of its own. The instruction of a step shares it with the messages.
+    const stage = { name: 'Testing', number: 2, total: 2, instruction: '+'.repeat(START_TEXT_LIMIT - 4_500) };
+    const { text, surplus, left } = start({ stage });
     expect(surplus).toBe(0);
     expect(text).toContain(`(2 earlier messages are not listed here.)\n- ${'c'.repeat(2_000)}\n`);
     expect(left).toEqual([{ id: 'conversation', reason: 'size', count: 2 }]);
