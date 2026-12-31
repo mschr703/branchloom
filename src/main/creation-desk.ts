@@ -7,6 +7,8 @@ import { HERE, place, PLACE_COLUMNS } from './style-desk';
 
 /** Of so many runs of one sort it stays known how long they took. With fewer than HABIT the latest says more than the middle. */
 const TIMED = 5, HABIT = 3;
+/** So many models that agents built on cards stay here. */
+export const CARD_ROUNDS = 40;
 /** No answer takes that long. The computer slept in between. */
 const LONGEST = 2 * 60 * 60;
 
@@ -23,11 +25,14 @@ export function installCreationDesk(db: Database.Database): void {
   CREATE TRIGGER IF NOT EXISTS creation_orders_project_gone AFTER DELETE ON projects BEGIN DELETE FROM creation_orders WHERE project_id = OLD.id AND workspace_id = ''; END;
   CREATE TABLE IF NOT EXISTS creation_times (id INTEGER PRIMARY KEY, sort TEXT NOT NULL, seconds INTEGER NOT NULL)`);
   const columns = new Set((db.pragma('table_info(creation_rounds)') as { name: string }[]).map(({ name }) => name));
-  for (const column of ['instead', 'version_of', 'work', 'need_id', 'since', 'made_at']) if (!columns.has(column)) db.exec(`ALTER TABLE creation_rounds ADD COLUMN ${column} TEXT`);
+  for (const column of ['instead', 'version_of', 'work', 'need_id', 'card_id', 'since', 'made_at']) if (!columns.has(column)) db.exec(`ALTER TABLE creation_rounds ADD COLUMN ${column} TEXT`);
   // Rounds from before never said what they belong to. A change went on with the latest round for the same wish.
   if (!columns.has('work')) db.exec(`UPDATE creation_rounds AS later SET work = (SELECT id FROM creation_rounds AS first WHERE first.wish = later.wish AND first.change_text IS NULL AND first.rowid < later.rowid
     AND first.project_id = later.project_id AND first.workspace_id = later.workspace_id AND first.member_id = later.member_id ORDER BY first.rowid DESC LIMIT 1) WHERE change_text IS NOT NULL`);
 }
+
+/** An agent built it on a card, and nobody asked for it here. What somebody had done about it later is theirs. */
+const LEFT = '(card_id IS NOT NULL AND change_text IS NULL)';
 
 /** Suggestions and copies of one person on this device. Nothing here goes to a team server by itself. */
 export class CreationDesk {
@@ -35,19 +40,21 @@ export class CreationDesk {
   private get db() { return this.store.db; }
 
   rounds(scope: CreationScope): CreationRound[] {
-    return (this.db.prepare(`SELECT id, work, need_id AS needId, since, made_at AS at, wish, change_text, icons_json, usage_json, instead, version_of AS versionOf FROM creation_rounds WHERE ${HERE} ORDER BY rowid`).all(...place(scope)) as
-      { id: string; work: string | null; needId: string | null; since: string | null; at: string | null; wish: string; change_text: string | null; icons_json: string; usage_json: string | null; instead: string | null; versionOf: string | null }[]).map(({ id, work, needId, since, at, wish, change_text, icons_json, usage_json, instead, versionOf }) =>
-      ({ id, ...(work && { of: work }), ...(needId && { needId }), ...(since && { since }), ...(at && { at }), wish, ...(change_text && { change: change_text }), ...(instead && { instead }), ...(versionOf && { versionOf }), icons: JSON.parse(icons_json), ...(usage_json && { usage: JSON.parse(usage_json) }) }));
+    return (this.db.prepare(`SELECT id, work, need_id AS needId, card_id AS cardId, since, made_at AS at, wish, change_text, icons_json, usage_json, instead, version_of AS versionOf FROM creation_rounds WHERE ${HERE} ORDER BY rowid`).all(...place(scope)) as
+      { id: string; work: string | null; needId: string | null; cardId: string | null; since: string | null; at: string | null; wish: string; change_text: string | null; icons_json: string; usage_json: string | null; instead: string | null; versionOf: string | null }[]).map(({ id, work, needId, cardId, since, at, wish, change_text, icons_json, usage_json, instead, versionOf }) =>
+      ({ id, ...(work && { of: work }), ...(needId && { needId }), ...(cardId && { cardId }), ...(since && { since }), ...(at && { at }), wish, ...(change_text && { change: change_text }), ...(instead && { instead }), ...(versionOf && { versionOf }), icons: JSON.parse(icons_json), ...(usage_json && { usage: JSON.parse(usage_json) }) }));
   }
 
   /** `bytes` has the files of the pictures in this round. */
-  add(scope: CreationScope, { id, of, needId, since, at, wish, change, instead, versionOf, icons, usage }: CreationRound, bytes: ReadonlyMap<string, Buffer> = new Map()): void {
+  add(scope: CreationScope, { id, of, needId, cardId, since, at, wish, change, instead, versionOf, icons, usage }: CreationRound, bytes: ReadonlyMap<string, Buffer> = new Map()): void {
     const drafts = creationShelf(this.store, 'drafts');
     for (const { id: name, file } of icons) if (file) drafts.put(name, { file, bytes: bytes.get(name)! });
     this.db.transaction(() => {
-      this.db.prepare('INSERT INTO creation_rounds (id, project_id, workspace_id, member_id, wish, change_text, icons_json, usage_json, instead, version_of, work, need_id, since, made_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(id, ...place(scope), wish, change ?? null, JSON.stringify(icons), usage ? JSON.stringify(usage) : null, instead ?? null, versionOf ?? null, of ?? null, needId ?? null, since ?? null, at ?? null);
-      this.db.prepare(`DELETE FROM creation_rounds WHERE ${HERE} AND id NOT IN (SELECT id FROM creation_rounds WHERE ${HERE} ORDER BY rowid DESC LIMIT ?)`).run(...place(scope), ...place(scope), CREATION_ROUNDS);
+      this.db.prepare('INSERT INTO creation_rounds (id, project_id, workspace_id, member_id, wish, change_text, icons_json, usage_json, instead, version_of, work, need_id, card_id, since, made_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, ...place(scope), wish, change ?? null, JSON.stringify(icons), usage ? JSON.stringify(usage) : null, instead ?? null, versionOf ?? null, of ?? null, needId ?? null, cardId ?? null, since ?? null, at ?? null);
+      // Neither pushes the other out.
+      const left = Number(cardId !== undefined && change === undefined);
+      this.db.prepare(`DELETE FROM creation_rounds WHERE ${HERE} AND ${LEFT} = ? AND id NOT IN (SELECT id FROM creation_rounds WHERE ${HERE} AND ${LEFT} = ? ORDER BY rowid DESC LIMIT ?)`).run(...place(scope), left, ...place(scope), left, left ? CARD_ROUNDS : CREATION_ROUNDS);
     })();
     this.sweep();
   }

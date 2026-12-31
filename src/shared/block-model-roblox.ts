@@ -15,6 +15,23 @@ export function studioParts(parts: readonly ModelPart[]) {
   });
 }
 
+export type StudioPart = ReturnType<typeof studioParts>[number];
+/** The three turns of a part, from the rows of its matrix. When the first one stands upright, the other two are the same and only their sum counts. */
+function turnOf(rows: readonly Vec[]): Vec {
+  const [a, , c] = rows[0]!, [d, e, f] = rows[1]!, [g, , i] = rows[2]!, upright = Math.abs(f) > 0.99999, degrees = (value: number) => value * 180 / Math.PI;
+  return [degrees(Math.asin(Math.max(-1, Math.min(1, -f)))), degrees(upright ? Math.atan2(-g, a) : Math.atan2(c, i)), upright ? 0 : degrees(Math.atan2(d, e))];
+}
+/** The way back, for a model that somebody built in Studio. */
+export function fromStudio(parts: readonly StudioPart[]): ModelPart[] {
+  return parts.map(({ called, shape, size: [x, y, z], at: [a, b, c], rows, color, look }) => {
+    const lying = shape === 'cylinder', own = rows.map(([right, up, front], of) => {
+      const row = lying ? [-up!, right!, front!] : [-right!, up!, -front!];
+      return (of === 1 ? row : row.map(value => -value)) as Vec;
+    });
+    return { name: called, shape, size: lying ? [y!, x!, z!] : [x!, y!, z!], at: [-a!, b!, -c!], turn: turnOf(own), color, look, mirror: false };
+  });
+}
+
 function modelElements(name: string, parts: readonly ModelPart[]): string {
   const items = studioParts(parts).map(({ called, shape, size, at, rows, color, look }, index) => {
     return `<Item class="Part" referent="P${index}"><Properties><string name="Name">${escaped(called)}</string><bool name="Anchored">true</bool>`

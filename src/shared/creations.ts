@@ -75,6 +75,8 @@ export interface CreationRound {
   of?: string;
   /** What is missing on a card, when it was made for that. */
   needId?: string;
+  /** The card on which an agent built it. Nobody asked for the first one here. */
+  cardId?: string;
   /** When somebody asked for it and when it was there. Older rounds do not know. */
   since?: string;
   at?: string;

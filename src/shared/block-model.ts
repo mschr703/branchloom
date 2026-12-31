@@ -98,6 +98,19 @@ export function placed(parts: readonly ModelPart[]): PlacedPart[] {
   const all = spread(parts), { low, high } = around(all.map(boxOf)), [x, y, z] = [(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2];
   return all.map(part => ({ ...part, at: [part.at[0] - x, part.at[1] - y, part.at[2] - z] }));
 }
+/** So much gets lost on the way into a game and back. */
+const NEAR = 0.05, SAME_TURN = 0.9995;
+/** Whether two models look the same. Names, the order of the parts and the place where they stand say nothing about that. */
+export function looksSame(one: string, other: string): boolean {
+  if (one === other) return true;
+  const left = placed(modelParts(other)), near = (a: Vec, b: Vec) => a.every((value, axis) => Math.abs(value - b[axis]!) < NEAR);
+  const all = placed(modelParts(one));
+  return all.length === left.length && all.every(part => {
+    const at = left.findIndex(({ shape, size, at, turn, color, look }) => shape === part.shape && color === part.color && look === part.look && near(size, part.size) && near(at, part.at)
+      && (shape === 'ball' || Math.abs(turn.reduce((sum, value, axis) => sum + value * part.turn[axis]!, 0)) > SAME_TURN));
+    return at >= 0 && left.splice(at, 1).length > 0;
+  });
+}
 /** How wide, high and deep it is. */
 export function modelSize(parts: readonly ModelPart[]): Vec {
   const { low, high } = around(spread(parts).map(boxOf));
