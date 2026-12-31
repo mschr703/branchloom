@@ -217,6 +217,9 @@ it.each(['codex', 'claude'] as const)('keeps what a review of %s said and lets t
     expect(last(f)).toMatchObject({ readOnly: true, input: { agentId: f.reviewer.id } });
     expect(last(f).input.rework).toBeUndefined();
     expect(last(f).review!.diff).toContain('+corrected');
+    // The next review knows why the last one held the work back, and sees more of the project than the change.
+    expect(last(f).review).toMatchObject({ earlier: said, around: expect.stringContaining('Also in the project, not shown: README.md') });
+    expect(f.started[1]!.review!.earlier).toBeUndefined();
     expect(last(f).review!.sourceHead).not.toBe(f.started[1]!.review!.sourceHead);
     await answer(f, PASSED);
     expect(f.store.workflow(f.route.id)).toMatchObject({ state: 'done' });

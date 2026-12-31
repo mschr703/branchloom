@@ -19,7 +19,8 @@ import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { wasTaskRevisedDuringSession } from './task-revisions';
 import { busyCards, teamCoordinationBlocker } from './team-coordination';
 import { queueDeadlineMatchesActiveStart } from './queue-activations';
-import { REVIEW_PASS_MARKER, queueReviewDiff, recordQueueAgentReview, recordQueueReviewLaunch, recordReviewRefusal, reviewPoints, workToReview } from './queue-agent-review';
+import { filesAround } from './review-context';
+import { REVIEW_PASS_MARKER, heldBackFor, queueReviewDiff, recordQueueAgentReview, recordQueueReviewLaunch, recordReviewRefusal, reviewPoints, workToReview } from './queue-agent-review';
 import { requireReviewableLaunch } from './board-reviews';
 import { leaveSlotLine, waitForSlot } from './device-runs';
 import { agentForStep, recordStepAgentReplacement } from './card-agent-choice';
@@ -470,8 +471,9 @@ export class WorkflowEngine {
             // A review compares commits, and the agent before it may not have been allowed to make one.
             if (step.qualityReview) saveCardWork(this.store, { cardId: card.id });
             const review = step.qualityReview ? workToReview(this.store, workflow, card.id) : null;
+            const diff = review ? queueReviewDiff(review) : '';
             const task = review
-              ? { review: { stage, targetHead: review.base, sourceHead: review.sourceHead, diff: queueReviewDiff(review) } }
+              ? { review: { stage, targetHead: review.base, sourceHead: review.sourceHead, diff, around: filesAround(review.path, review.sourceHead, diff), earlier: heldBackFor(this.store, id, card.id) } }
               : { stage: { name: stage, number: workflow.currentStep + 1, total: workflow.steps.length, instruction } };
             const rework = reviewPoints(this.store, workflow, card.id);
             this.store.clearWorkflowStartError(id);

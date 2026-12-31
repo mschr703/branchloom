@@ -10,6 +10,7 @@ import { keepDecision, projectDecisions } from '../../src/main/decisions';
 import { createReviewComment, previewCardDiff } from '../../src/main/diff-review';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { createReviewRuleFromComment, updateReviewRule } from '../../src/main/review-rules';
+import { recordAgentHandoff } from '../../src/main/run-handoff';
 import { DONE_MARKER, REVIEW_PASS_MARKER } from '../../src/main/run-markers';
 import { cardStartParts, composeStart, rulesPart, type StartRequest } from '../../src/main/start-package';
 import { ProjectGoals } from '../../src/main/project-goals';
@@ -437,7 +438,7 @@ describe('steps and reviews', () => {
   it('hands a step the words of the review that did not release it, line by line', () => {
     const f = fixture(), reason = '**Nicht bestanden.**\n\n- Die zweite Meldung zählt noch.\n- Der Test dazu fehlt.';
     const { text, parts } = f.start({ stage: { name: 'Bauen', number: 1, total: 2, instruction: 'Zuerst die Tests.' }, rework: [{ about: 'review', command: null, reason, points: [] }] });
-    expect(text).toContain(`the independent review did not release the result. It only read the committed changes and said this. Work on these points and change nothing else unless the task asks for it:\n<review>\n${reason}\n</review>\n`);
+    expect(text).toContain(`the independent review did not release the result. It only read the committed changes, the files around them and your handoff, and said this. Work on these points and change nothing else unless the task asks for it. Where a point is mistaken or asks for a fact that no code shows, leave the code as it is and answer the point with your source under Checked in your handoff. The next review reads it:\n<review>\n${reason}\n</review>\n`);
     expect(text).toContain('Never skip, delete or weaken a test only to make it pass.');
     expect(text).toContain('Current stage: Bauen (step 1 of 2)');
     expect(text).toContain('Zuerst die Tests.');
@@ -467,6 +468,22 @@ describe('steps and reviews', () => {
     expect(text).not.toContain('Check each point yourself');
     expect(text.trimEnd().endsWith('Otherwise explain the issue and leave both lines out without mentioning them.')).toBe(true);
     expect(text).toContain(REVIEW_PASS_MARKER);
+  });
+
+  it('shows a review what the change builds on, why the last one held it back and what the agent answers', () => {
+    const f = fixture(), checkout = f.worktree();
+    const run = f.store.createSession({ cardId: f.card.id, agentId: f.agent.id });
+    recordAgentHandoff(f.store, run.id, { new: 'Der Himmel ist fertig.', checked: 'StartDistance steht in der amtlichen Referenz, Schreiben ist erlaubt.' });
+    f.store.finishSession(run.id, 'exited', 0);
+    const review = { stage: 'Prüfen', targetHead: 'a'.repeat(40), sourceHead: 'b'.repeat(40), diff: 'diff --git a/x b/x' };
+    const { text, parts } = f.start({ checkout, review: { ...review, around: '===== y (not changed)\nreturn 1', earlier: 'StartDistance ist nicht belegt.' } });
+    expect(text).toContain('<project-files>\n===== y (not changed)\nreturn 1\n</project-files>');
+    expect(text).toContain('is no fault by itself');
+    expect(text).toContain('<earlier-review>\nStartDistance ist nicht belegt.\n</earlier-review>');
+    expect(text).toMatch(/<agent-report>\nEarlier run on this card\. Unverified report of an agent[^<]*\n- Checked, according to the agent: StartDistance steht in der amtlichen Referenz, Schreiben ist erlaubt\.[^<]*<\/agent-report>/);
+    expect(parts.map(part => part.id)).not.toContain('previous');
+    expect(text.trimEnd().endsWith('leave both lines out without mentioning them.')).toBe(true);
+    expect(f.start({ checkout, review }).text).not.toMatch(/<project-files>|<earlier-review>/);
   });
 
   it('does not take the folder home of a project for somebody’s private folder', () => {
