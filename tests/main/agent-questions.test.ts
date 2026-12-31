@@ -112,6 +112,31 @@ describe('shared agent questions', () => {
     } finally { f.store.close(); }
   });
 
+  it('still takes the answer, and more questions, while somebody only sorts the card', () => {
+    const f = fixture(), cardId = f.cards[0]!.id, sessionId = f.runs[0]!.id, sent: string[] = [];
+    const ask = () => recordAgentQuestion(f.store, { sessionId, requestId: randomUUID(), question: 'May members read them?' });
+    const saved = (id: string) => agentQuestions(f.store, f.project.id).find((row) => row.id === id);
+    try {
+      f.store.updateCard({ id: cardId, labels: ['later'], priority: 'high', planningArea: 'Backend' });
+      const { id, cardRevision } = f.questions[0]!;
+      expect(saved(id)).toMatchObject({ receivable: true, cardRevision, currentRevision: cardRevision + 1, cardChanged: false });
+      expect(agentQuestionDecisionCount(f.store, f.project.id)).toBe(3);
+      const next = ask();
+      expect(next).toMatchObject({ receivable: true });
+      f.store.updateCard({ id: cardId, labels: [] });
+      answerAgentQuestions(f.store, answerInput(f, [0]), (to) => sent.push(to));
+      expect(sent).toEqual([sessionId]);
+      expect(saved(id)).toMatchObject({ delivery: 'delivered' });
+      // What the card asks for is another matter, also when it was sorted before.
+      f.store.updateCard({ id: cardId, description: 'New direction' });
+      expect(saved(next.id)).toMatchObject({ receivable: false, cardChanged: true });
+      expect(ask).toThrow('changed after this session started');
+      expect(() => answerAgentQuestions(f.store, { projectId: f.project.id, questionIds: [next.id], expectedRevisions: { [next.id]: next.cardRevision },
+        answer: 'Yes.' }, (to) => sent.push(to))).toThrow('changed since the question was asked');
+      expect(sent).toHaveLength(1);
+    } finally { f.store.close(); }
+  });
+
   it('suggests two currently receivable questions without writing an answer, then drops a stale card', () => {
     const f = fixture();
     try {

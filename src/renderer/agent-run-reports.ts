@@ -137,7 +137,7 @@ export function agentRunReports(snapshot: ProjectSnapshot, language: LanguagePre
     const question = running && !superseded && !card.archivedAt ? questions.filter(row =>
       row.projectId === projectId && row.cardId === cardId && row.sessionId === id && row.receivable
       && row.delivery === 'open' && row.answerId === null && row.sessionState === 'running' && !row.cardArchived
-      && row.currentRevision === row.cardRevision && (!snapshot.team || snapshot.team.revisions[cardId] === row.cardRevision)
+      && (!snapshot.team || snapshot.team.revisions[cardId] === row.currentRevision)
       && Date.parse(row.askedAt) >= Date.parse(startedAt))
       .sort((a, b) => Date.parse(b.askedAt) - Date.parse(a.askedAt))[0] : undefined;
     const stuck = running && !superseded && !question && !card.archivedAt ? session.standstill : undefined;

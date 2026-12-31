@@ -27,7 +27,7 @@ function status(question: AgentQuestion, t: typeof decisionCopy.de): string {
   if (question.delivery === 'failed') return t.failed;
   if (question.cardArchived) return t.archiveDelivery;
   if (question.sessionState !== 'running') return t.endedDelivery;
-  if (question.currentRevision !== question.cardRevision) return t.changedDelivery;
+  if (question.cardChanged) return t.changedDelivery;
   if (!question.receivable) return t.newerDelivery;
   return t.openQuestion;
 }

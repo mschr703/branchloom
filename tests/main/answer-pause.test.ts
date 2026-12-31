@@ -247,6 +247,20 @@ describe('continuing after the pause', () => {
     expect(agentQuestionDecisionCount(store, project.id)).toBe(0);
   });
 
+  it('carries the question over although somebody sorted the card during the pause', async () => {
+    const { store, runner, project, session } = await paused(), sent: string[] = [];
+    store.updateCard({ id: session.cardId, labels: ['later'] });
+    expect(agentQuestions(store, project.id)).toMatchObject([{ paused: true }]);
+    expect(agentQuestionDecisionCount(store, project.id)).toBe(1);
+    const next = continueCodexSession(store, runner, { sessionId: session.id });
+    const [open] = agentQuestions(store, project.id);
+    expect(open).toMatchObject({ sessionId: next.id, question: 'Which colour?', receivable: true });
+    // The continued run has read the card as it is now.
+    expect(open!.cardRevision).toBe(open!.currentRevision);
+    answerAgentQuestions(store, { projectId: project.id, questionIds: [open!.id], expectedRevisions: { [open!.id]: open!.cardRevision }, answer: 'Blue' }, id => sent.push(id));
+    expect(sent).toEqual([next.id]);
+  });
+
   it('counts the silence of the continued run from its own start', async () => {
     const { store, runner, session, state, at, lookups } = await paused();
     state.now = Date.parse(minute(60));

@@ -122,8 +122,7 @@ it('never borrows a launch HEAD, a partial hash, a mismatched scope or a pre-exi
 
 it('surfaces only the latest receivable question on that live card and revision', () => {
   const live = { ...snapshot, sessions: [running] };
-  const stale = [{ ...question, delivery: 'delivered' as const }, { ...question, receivable: false },
-    { ...question, currentRevision: 2 }, { ...question, projectId: 'other' },
+  const stale = [{ ...question, delivery: 'delivered' as const }, { ...question, receivable: false }, { ...question, projectId: 'other' },
     { ...question, cardId: 'other' }, { ...question, sessionId: 'other' }];
   expect(agentRunReports(live, 'en', [], stale)).toEqual(agentRunReports(live, 'en'));
   expect(agentRunReports(snapshot, 'en', [], [question])[0]?.questionId).toBeUndefined();
@@ -131,6 +130,14 @@ it('surfaces only the latest receivable question on that live card and revision'
   expect(agentRunReports(revised, 'en', [], [question])[0]?.questionId).toBeUndefined();
   expect(agentRunReports(live, 'zh-CN', [], [{ ...question, id: 'old', askedAt: startedAt }, question])[0])
     .toMatchObject({ state: 'running', questionId: 'q', detail: question.question, at: askedAt, label: '有待回答的问题' });
+});
+
+it('still surfaces it after somebody only sorted the card, also in a shared project', () => {
+  const live = { ...snapshot, sessions: [running] }, sorted = { ...question, currentRevision: 2 };
+  const shared = (c: number) => ({ ...live, team: { workspaceId: 'w', revisions: { c } } });
+  for (const shown of [live, shared(2)]) expect(agentRunReports(shown, 'en', [], [sorted])[0]?.questionId).toBe('q');
+  // Somebody edited the card after the questions were read. Only the next read knows whether this one still fits.
+  expect(agentRunReports(shared(3), 'en', [], [sorted])[0]?.questionId).toBeUndefined();
 });
 
 it('names the usage limit and the planned time instead of a plain stop', () => {

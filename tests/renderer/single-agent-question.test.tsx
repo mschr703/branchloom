@@ -122,6 +122,25 @@ it('opens only the question linked by the feed and never redirects text to anoth
   } finally { await act(async () => root.unmount()); }
 });
 
+it('says that the card changed only when it asks for something else', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  // Both cards were edited after the question. One of them was only sorted, and then another agent started on it.
+  const questions = [['edited', true], ['sorted', false]].map(([id, cardChanged]) => ({
+    id, cardChanged, projectId: 'p', sessionId: 's' + id, agentName: 'Alex', cardId: 'c' + id, cardTitle: 'Card ' + id,
+    cardRevision: 1, currentRevision: 2, sessionState: 'running', question: 'Question ' + id,
+    askedAt: '2026-11-26T09:00:00.000Z', delivery: 'open', receivable: false, answerId: null,
+  }));
+  vi.stubGlobal('studio', { agentQuestions: async () => questions });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<AgentQuestions projectId="p" onOpenCard={vi.fn()} onOpenSession={vi.fn()} />); });
+    const said = (id: string) => host.querySelector(`[data-agent-question-id="${id}"] .agent-question-answer`)?.textContent;
+    expect(said('edited')).toBe('Karte geändert · nicht zustellbar');
+    expect(said('sorted')).toBe('Neuere Kartensitzung · nicht zustellbar');
+  } finally { act(() => root.unmount()); }
+});
+
 it('reveals the linked historical question and delivery status without offering an answer', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const answerAgentQuestions = vi.fn();

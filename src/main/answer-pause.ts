@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { ANSWER_PAUSE_MINUTES, type AnswerWait, type KeptRunningReason } from '../shared/device-runs';
 import type { Session } from '../shared/types';
-import { receivableAgentQuestions } from './agent-questions';
+import { questionFitsCard, receivableAgentQuestions } from './agent-questions';
 import { assertCardApiContractResume } from './api-contract';
 import { assertCardComponentChoiceResume } from './card-component-choice';
 import type { SessionRunner } from './cli';
@@ -128,13 +128,14 @@ export function continueCodexSession(store: StudioStore, runner: Pick<SessionRun
     const paused = closePause(store.db, input.sessionId, next.id);
     const limited = closeLimitWait(store.db, input.sessionId, { sessionId: next.id, by });
     if (!(paused || limited) || input.picker) return;
-    const revision = store.db.prepare('SELECT content_revision FROM session_card_revisions WHERE session_id = ?').pluck().get(next.id);
-    const open = store.db.prepare("SELECT * FROM agent_questions WHERE session_id = ? AND delivery = 'open' AND answer_id IS NULL AND card_revision = ?")
-      .all(input.sessionId, revision) as Array<{ id: string; project_id: string; card_id: string; request_id: string; card_revision: number; question: string }>;
+    const open = store.db.prepare(`SELECT q.*, next.content_revision AS next_revision FROM agent_questions q JOIN cards c ON c.id = q.card_id
+      JOIN session_card_revisions next ON next.session_id = ? AND next.card_id = q.card_id
+      WHERE q.session_id = ? AND q.delivery = 'open' AND q.answer_id IS NULL AND ${questionFitsCard}`)
+      .all(next.id, input.sessionId) as Array<{ id: string; project_id: string; card_id: string; request_id: string; next_revision: number; question: string }>;
     const carry = store.db.prepare(`INSERT INTO agent_questions (id, project_id, card_id, session_id, request_id, card_revision, question, asked_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
     for (const row of open) {
-      carry.run(randomUUID(), row.project_id, row.card_id, next.id, row.request_id, row.card_revision, row.question, next.startedAt);
+      carry.run(randomUUID(), row.project_id, row.card_id, next.id, row.request_id, row.next_revision, row.question, next.startedAt);
       store.db.prepare("UPDATE agent_questions SET delivery = 'stale' WHERE id = ?").run(row.id);
     }
   }).immediate();
