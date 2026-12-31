@@ -202,6 +202,8 @@ export function ProjectCheckPanel({ projectId, remote, language, onOpenCard }: P
   const [view, setView] = useState<View>();
   const [draft, setDraft] = useState<Config>();
   const [dirty, setDirty] = useState(false);
+  /** What somebody wrote before an action failed. It stays out of sight until a new read confirms the same check. */
+  const [aside, putAside] = useState<{ revision: string; draft: Config }>();
   const [editing, edit] = useState(false);
   const [searched, setSearched] = useState(false);
   const [pending, setPending] = useState<Action>();
@@ -233,15 +235,18 @@ export function ProjectCheckPanel({ projectId, remote, language, onOpenCard }: P
           return;
         }
       }
-      setDraft(editable(current));
-      setDirty(false);
-      edit(!watching(current.phase) && (current.phase === 'idle' || current.phase === 'ready' || !current.history.length));
+      const unsent = aside?.revision === current.revision ? aside.draft : undefined;
+      putAside(undefined);
+      setDraft(unsent ?? editable(current));
+      setDirty(!!unsent);
+      edit(!!unsent || !watching(current.phase) && (current.phase === 'idle' || current.phase === 'ready' || !current.history.length));
       if (action !== 'view') setSearched(false);
       return current.phase;
     } catch {
       if (token !== sequence.current) return;
       // A stale or refused response may have lost access. Require a new read, not a second write.
       setFailed(true);
+      if (view && draft && dirty) putAside({ revision: view.revision, draft });
       setView(undefined);
       setDraft(undefined);
       setDirty(false);
@@ -273,8 +278,10 @@ export function ProjectCheckPanel({ projectId, remote, language, onOpenCard }: P
     previous.current = view?.phase;
   }, [view?.phase]);
 
-  if (!view || !draft) return <div className="project-check-body">{failed ? <>
-    <p role="alert">{t('Die Projektprüfung ist gerade nicht verfügbar. Prüfe deinen Projektzugriff und versuche es erneut.')}</p>
+  const discard = dirty || aside ? t('Ungespeicherte Änderungen verwerfen?') : undefined;
+  if (!view || !draft) return <div className="project-check-body" data-feedback-discard={discard}>{failed ? <>
+    <p role="alert">{t('Die Projektprüfung ist gerade nicht verfügbar. Prüfe deinen Projektzugriff und versuche es erneut.')}
+      {aside && ' ' + t('Dein Text ist noch da.')}</p>
     <div><button type="button" className="secondary-button" onClick={() => void request('view')}>{t('Aktualisieren')}</button></div>
   </> : <p role="status">{t('Projektprüfung wird geladen …')}</p>}</div>;
 
@@ -334,7 +341,7 @@ export function ProjectCheckPanel({ projectId, remote, language, onOpenCard }: P
   }
 
   return <>
-    <div ref={scroll} className="project-check-body" data-feedback-discard={dirty ? t('Ungespeicherte Änderungen verwerfen?') : undefined}>
+    <div ref={scroll} className="project-check-body" data-feedback-discard={discard}>
       {view.message && view.message !== 'Wartet auf eine neue Übernahme ins Projekt.' && <p role={phase === 'error' || phase === 'stopped' && config?.target.kind === 'studio'
         ? 'alert' : 'status'}>{checkMessage(t, view.message)}</p>}
       {editing && <Setup team={!!remote} t={t} view={view} config={draft} change={change}
