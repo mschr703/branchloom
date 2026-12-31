@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { PROJECT_CAPACITIES } from '../../shared/parallel-runs';
 import { RotateCcw } from 'lucide-react';
 import { queueRetry, queueWorkflowIds, triesAgain, waitsForALook, type QueueCardWait, type QueueOutlook, type QueueWaiting, type QueueWidth } from '../../shared/queue-cards';
@@ -105,19 +105,16 @@ function RunQuestion({ workflow, title, language, disabled, onAnswer }: {
   const t = queueCardsText.speak(language);
   const [open, setOpen] = useState(false), [answer, setAnswer] = useState('');
   if (!open) return <button type="button" className="secondary-button small" disabled={disabled} aria-label={`${t('Antworten')}: ${title}`} onClick={() => setOpen(true)}>{t('Antworten')}</button>;
-  const send = (event: FormEvent) => {
-    event.preventDefault();
-    if (answer.trim() && !disabled) void onAnswer(workflow, answer.trim());
-  };
-  return <form className="queue-card-answer" onSubmit={send}>
+  // Not a form of its own: the list also stands inside the form of the window that switches the queue.
+  return <div className="queue-card-answer">
     <label><span>{t('Deine Antwort')}</span>
       <textarea autoFocus rows={3} maxLength={4000} value={answer} disabled={disabled} onChange={event => setAnswer(event.target.value)} /></label>
     <small>{t('Mit deiner Antwort macht der Agent an dieser Karte weiter.')}</small>
     <div className="queue-card-actions">
-      <button type="submit" className="primary-button small" disabled={disabled || !answer.trim()}>{t('Antwort senden')}</button>
+      <button type="button" className="primary-button small" disabled={disabled || !answer.trim()} onClick={() => void onAnswer(workflow, answer.trim())}>{t('Antwort senden')}</button>
       <button type="button" className="text-button" disabled={disabled} onClick={() => { setOpen(false); setAnswer(''); }}>{t('Abbrechen')}</button>
     </div>
-  </form>;
+  </div>;
 }
 
 /** The cards the queue has taken, by what they need: nothing, a look, or a new try. */

@@ -22,6 +22,8 @@
 .queue-card-actions a { color: var(--accent); }
 .queue-card-actions button { display: inline-flex; align-items: center; gap: 6px; }
 .queue-card-answer { display: grid; flex: 1 1 100%; gap: 8px; }
+/* The question keeps its whole width, the answer stands below it. */
+.queue-card-actions:has(.queue-card-answer) { flex: 1 1 100%; }
 .queue-card-answer label { display: grid; gap: 4px; }
 .queue-card-answer textarea { width: 100%; resize: vertical; }
 .queue-cards-more { margin-top: 10px; }

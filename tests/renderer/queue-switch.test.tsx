@@ -285,6 +285,24 @@ describe('a card that failed', () => {
     expect(api.retryQueueCard).not.toHaveBeenCalled();
   });
 
+  it('takes the answer to the question a run ended with, and does nothing else', async () => {
+    const asks = flow('b', { state: 'paused', pauseReason: 'review', queueHold: { reason: 'Der Agent wartet auf deine Antwort.', at }, question: { id: 'q', text: 'Darf ich?', revision: 2 } });
+    const answerAgentQuestions = vi.fn(async () => []);
+    const { host, dialog } = await board(snapshot({ state: 'paused', templateWorkflowId: 'route' }, { workflows: [route, asks] }), outlook(), 'de', { answerAgentQuestions });
+    await press(host, '.queue-switch');
+    await press(dialog()!, '[aria-label="Antworten: Gurken"]');
+    // The window is a form already. The app sends nothing from a second one inside it.
+    expect(dialog()!.querySelectorAll('form form')).toHaveLength(0);
+    const field = dialog()!.querySelector<HTMLTextAreaElement>('.queue-card-answer textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Nein.');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => button(dialog()!, 'Antwort senden').click());
+    expect(answerAgentQuestions).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', questionIds: ['q'], expectedRevisions: { q: 2 }, answer: 'Nein.' });
+    expect(document.querySelectorAll('dialog')).toHaveLength(1);
+  });
+
   it('changes nothing about the route of a queue that runs', async () => {
     const { host, api, dialog } = await board(snapshot({ state: 'running', templateWorkflowId: 'route' }, { workflows: [route, failed] }));
     await press(host, '.queue-switch');
