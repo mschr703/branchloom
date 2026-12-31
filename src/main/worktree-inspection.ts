@@ -143,10 +143,10 @@ export async function verifiedCardWorktree(store: StudioStore, record: CardWorkt
     || !await samePath(resolve(admin, await gitPointer(join(admin, 'gitdir'))), marker)
     || !await samePath(resolve(admin, await gitPointer(join(admin, 'commondir'))), targetCommon))
     throw new Error('Git-Verknüpfungen des Worktrees sind nicht eindeutig.');
-  const actualRoot = (await git(record.path, ['rev-parse', '--show-toplevel'], deadline)).trim();
-  const actualCommon = (await git(record.path, ['rev-parse', '--path-format=absolute', '--git-common-dir'], deadline)).trim();
-  const branch = (await git(record.path, ['rev-parse', '--symbolic-full-name', 'HEAD'], deadline)).trim();
-  if (!await samePath(actualRoot, record.path) || !await samePath(actualCommon, targetCommon)
+  // One start of Git answers all three. The radar asks this for every card folder again and again.
+  const answers = (await git(record.path, ['rev-parse', '--show-toplevel', '--path-format=absolute', '--git-common-dir', '--symbolic-full-name', 'HEAD'], deadline)).trim().split(/\r?\n/);
+  const [actualRoot = '', actualCommon = '', branch] = answers;
+  if (answers.length !== 3 || !await samePath(actualRoot, record.path) || !await samePath(actualCommon, targetCommon)
     || branch !== `refs/heads/${record.branch}`) throw new Error('Worktree gehört nicht mehr zum erwarteten Projekt und Branch.');
   return record.path;
 }
