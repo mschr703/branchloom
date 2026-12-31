@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { discussProject, projectChatSources } from '../../src/main/project-chat';
+import { searchProjectMemoryIndex } from '../../src/main/project-memory-index';
 import { StudioStore } from '../../src/main/store';
 
 function fixture() {
@@ -112,4 +113,66 @@ it('leaves places for code and commits beside many matching cards', async () => 
   const sources = await f.find('Wo steckt der Automat im Code?');
   expect(sources.length).toBeLessThanOrEqual(8);
   expect(new Set(sources.map(source => source.kind))).toEqual(new Set(['task', 'commit', 'code']));
+});
+
+/** The same thing in a run, in a file and in a commit. `detail` is what stands beside it. */
+async function recorded(detail: string, title = 'Bild im Spiel') {
+  const f = fixture(), { path } = f.project;
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', '-c', 'core.safecrlf=false', ...args], { cwd: path, stdio: 'ignore' });
+  mkdirSync(join(path, 'docs'));
+  writeFileSync(join(path, 'docs', 'kamera.md'), `In der Datei steht die Kamera neben ${detail} beschrieben.\n`);
+  git('init', '-q');
+  git('add', 'docs');
+  git('commit', '-qm', `Commit holt die Kamera aus ${detail}`);
+  const agent = f.store.saveAgent({ name: 'Codex', kind: 'codex', command: process.execPath, args: [], model: null, enabled: true });
+  f.store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: 'low' });
+  const run = f.store.createSession({ cardId: f.card(title).id, agentId: agent.id });
+  f.store.db.prepare('UPDATE sessions SET output=? WHERE id=?').run(`Im Bericht folgt die Kamera der Figur. Siehe ${detail} dazu.`, run.id);
+  f.store.finishSession(run.id, 'exited', 0);
+  let prompt = '';
+  const question = 'Was steht in Bericht, Datei und Commit?';
+  const reply = await discussProject(f.store, { projectId: f.project.id, turns: [{ role: 'user', text: question }] }, async call => {
+    prompt = call.stdin!;
+    writeFileSync(call.outputPath, JSON.stringify({ answer: 'Sie folgt der Figur.', basis: 'project', organizeGoal: '', citedSourceIds: ['conversation:' + run.id],
+      suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
+  });
+  return { prompt, reply, run, found: await f.find(question) };
+}
+
+/** Put together here, because no file of this repository may hold such a path. */
+const inHome = (start: string, file: string, by = '/') => [start, 'beispiel', 'spiel', file].join(by);
+it.each([inHome('C:/Users', 'kamera.lua'), inHome('C:\\Users', 'kamera.lua', '\\'), inHome('/home', 'kamera.lua')])
+('answers from a run, a file and a commit that name %s, and leaves out whose folder it is', async path => {
+  const { prompt, reply, found } = await recorded(path);
+  for (const text of ['Im Bericht folgt die Kamera', 'In der Datei steht die Kamera', 'Commit holt die Kamera']) expect(prompt).toContain(text);
+  expect(prompt).toContain('kamera.lua');
+  expect(prompt).not.toContain('beispiel');
+  expect(prompt).not.toContain('An empty excerpt');
+  expect(new Set(found.map(source => source.kind))).toEqual(new Set(['conversation', 'commit', 'code']));
+  expect(reply.sources[0]!.snippet).toContain('Im Bericht folgt die Kamera');
+});
+
+it('keeps back what a run, a file and a commit say beside an access key, and still answers', async () => {
+  const key = 'ghp_' + 'a1B2'.repeat(9), { prompt, reply, run, found } = await recorded(key, 'Bild mit ' + key);
+  for (const text of [key, 'Im Bericht folgt die Kamera', 'In der Datei steht die Kamera', 'Commit holt die Kamera']) expect(prompt).not.toContain(text);
+  // The manager can say that there is something it does not know. A commit has no other name than its text.
+  expect(found.map(({ kind, snippet }) => ({ kind, snippet })).sort((a, b) => a.kind.localeCompare(b.kind))).toEqual([{ kind: 'code', snippet: '' }, { kind: 'conversation', snippet: '' }]);
+  expect(prompt).toContain('An empty excerpt');
+  expect(reply.sources.map(source => source.sessionId)).toEqual([run.id]);
+});
+
+const houses = (count: number) => 'Haus Weg Tor Dach Wand '.repeat(9).split(' ').slice(0, count).join(' ');
+it.each([
+  ['a path before the word', `${inHome('C:/Users', 'bild.lua')} ${houses(4)} Kamera`, '…beispiel/spiel/bild.lua'],
+  ['a key before the word', `ghp_${'a1B2'.repeat(9)} ${houses(7)} Kamera`, '…' + 'a1B2'.repeat(9)],
+  ['a path behind the word', `Kamera ${houses(6)} ${inHome('C:/Users', 'bild.lua')}`, 'C:/Users/beispiel…'],
+])('leaves out %s where the search cut it in half', async (_, part, rest) => {
+  const f = fixture();
+  const agent = f.store.saveAgent({ name: 'Codex', kind: 'codex', command: process.execPath, args: [], model: null, enabled: true });
+  const run = f.store.createSession({ cardId: f.card('Bild im Spiel').id, agentId: agent.id });
+  f.store.db.prepare('UPDATE sessions SET output=? WHERE id=?').run(`${houses(30)} ${part} ${houses(30)}`, run.id);
+  f.store.finishSession(run.id, 'exited', 0);
+  const [cut] = searchProjectMemoryIndex(f.store, { projectId: f.project.id, query: 'Kamera' }).hits;
+  expect(cut!.snippet).toContain(rest);
+  expect((await f.find('Was macht die Kamera?')).map(source => source.snippet)).toEqual([cut!.snippet.replace(rest, '…')]);
 });
