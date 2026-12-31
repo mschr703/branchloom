@@ -66,6 +66,8 @@ async function outcomes(store: StudioStore, look: () => Promise<unknown>, change
   }
   return seen;
 }
+/** Somebody puts a column to the very left. No card moves. */
+const toTheFront = (store: StudioStore, projectId: string, columnId: string) => { while (store.snapshot(projectId).columns[0]!.id !== columnId) store.reorderColumn({ id: columnId, direction: 'left' }); };
 const all = (changes: Record<string, unknown>, result: unknown) => Object.fromEntries(Object.keys(changes).map(name => [name, result]));
 
 /** A team is only asked over its service. This device knows nothing about its cards. */
@@ -242,6 +244,8 @@ it('does the same in a cloud project, and a card in the archive takes nothing ou
     mistake: async () => { await to(named('Executing')); await to(named('Done')); },
     archive: () => archive(id),
     otherArchive: () => archive(f.card),
+    itsColumnInFront: async () => { await to(shipped); toTheFront(f.store, f.projectId, shipped); },
+    doneGone: async () => { await to(shipped); f.store.moveCard({ id: f.card, columnId: shipped }); f.store.deleteColumn(named('Done')); },
   };
   expect(await outcomes(f.store, look, sorted)).toEqual(all(sorted, adopted));
   const asked = {
@@ -249,6 +253,8 @@ it('does the same in a cloud project, and a card in the archive takes nothing ou
     step: () => remote.setCardPlanning({ ...at(), ...plan, nextStep: 'Print the timetable' }),
     description: () => f.store.updateCard({ id, description: 'The third stop is missing as well.' }),
     reopened: () => to(named('Executing')),
+    reopenedBehindDone: async () => { await to(named('Executing')); toTheFront(f.store, f.projectId, named('Done')); },
+    unmarked: () => { for (const completed of [true, false]) f.store.setCardCompleted({ id, completed }); },
     sortedAfterwards: async () => { await remote.setCardTitle({ ...at(), title: 'Add the third stop' }); await remote.setCardPriority({ ...at(), priority: 'high' }); },
     // The next result of the same card only waits. What is in the project stays the same.
     nextResult: () => handOver(f, f.developer, id),
@@ -314,6 +320,8 @@ it('does the same on the device that holds the project of a team, for the work o
   const asked = {
     title: () => store.updateCard({ id, title: 'Add the third stop' }),
     reopened: () => store.moveCard({ id, columnId: first!.id }),
+    reopenedBehindDone: () => { const done = store.card(id).columnId; store.moveCard({ id, columnId: first!.id }); toTheFront(store, projectId, done); },
+    unmarked: () => { for (const completed of [true, false]) store.setCardCompleted({ id, completed }); },
     newRun: () => store.finishSession(store.createSession({ cardId: id, agentId: store.agents()[0]!.id }).id, 'exited', 1),
   };
   expect(await outcomes(store, look, asked)).toEqual(all(asked, { ...adopted, waits: true }));

@@ -25,9 +25,17 @@ export function installAdoptedCards(db: Database.Database): void {
       workflow_id TEXT PRIMARY KEY REFERENCES workflows(id) ON DELETE CASCADE,
       card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
       content_revision INTEGER NOT NULL, session_id TEXT, adopted_at TEXT NOT NULL);`);
+  const add = (table: string, ...names: string[]) => {
+    const known = (db.pragma(`table_info(${table})`) as { name: string }[]).map(column => column.name);
+    for (const name of names) if (!known.includes(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} INTEGER`);
+  };
   // The version of the card its result answers. Unknown for results that an earlier version of the app adopted.
-  if (!(db.pragma('table_info(card_adoptions)') as { name: string }[]).some(column => column.name === 'content_revision'))
-    db.exec('ALTER TABLE card_adoptions ADD COLUMN content_revision INTEGER');
+  add('card_adoptions', 'content_revision');
+  // Where both columns of a move stood at that moment. Somebody may put them in another order later or delete one of them.
+  add('card_column_events', 'from_position', 'to_position');
+  db.exec(`CREATE TRIGGER IF NOT EXISTS card_column_event_places AFTER INSERT ON card_column_events
+    BEGIN UPDATE card_column_events SET from_position = (SELECT position FROM columns WHERE id = NEW.from_column_id),
+      to_position = (SELECT position FROM columns WHERE id = NEW.to_column_id) WHERE id = NEW.id; END`);
 }
 
 export interface Adoption {
@@ -154,22 +162,40 @@ export function reopenAdopted(db: Database.Database, card: Card, to: Column, now
 }
 
 /**
+ * Somebody opened the card again since then: took its mark away, or pulled it to the left and did not bring it back.
+ * The last word counts: a mark or a column for finished work finishes the card once more. Only what happened to the card
+ * says so. Another order of the columns, a new name or a deleted column moves no card.
+ */
+export function openedAgain(db: Database.Database, cardId: string, since: string | null): boolean {
+  const moves = db.prepare(`SELECT to_column_name AS name, recorded_at AS at,
+      coalesce(from_position, (SELECT position FROM columns WHERE id = from_column_id)) AS source,
+      coalesce(to_position, (SELECT position FROM columns WHERE id = to_column_id)) AS target
+    FROM card_column_events WHERE card_id = ? AND recorded_at >= ? ORDER BY rowid`).all(cardId, since) as { name: string; at: string; source: number | null; target: number | null }[];
+  // A move to the left takes the mark of the adoption along. Every other time somebody set or took it on purpose.
+  const mark = db.prepare(`SELECT recorded_at AS at, after_value IS NOT NULL AS done FROM card_schedule_events mark WHERE card_id = ? AND kind = 'completion' AND recorded_at >= ?
+    AND (after_value IS NOT NULL OR NOT EXISTS (SELECT 1 FROM card_column_events WHERE card_id = mark.card_id AND recorded_at = mark.recorded_at AND to_position < from_position))
+    ORDER BY rowid DESC LIMIT 1`).get(cardId, since) as { at: string; done: number } | undefined;
+  const finished = moves.map(move => finishedColumnName(move.name)).lastIndexOf(true);
+  if (mark && !mark.done && (moves[finished]?.at ?? '') <= mark.at) return true;
+  const later = moves.slice(finished + 1).filter(move => !mark?.done || move.at >= mark.at), last = later.at(-1);
+  return !!last && (last.target ?? -Infinity) < Math.max(...later.map(move => move.source ?? Infinity));
+}
+
+/**
  * The adopted result still is all this card asks for: nobody changed the work, started it again or opened the card again since then.
  * How the card is sorted says nothing about that, and its column alone proves nothing. Whether the commits still are in the project is up to Git.
  */
 export function adoptedResultStands(store: StudioStore, cardId: string): boolean {
   const { db } = store;
-  const result = db.prepare(`SELECT i.card_fingerprint AS fingerprint, a.content_revision AS revision, ${fitsCard('a')} AS fits,
-      -- The column may have a new name, and the card may have gone further to the right. Only the way back to the left opens it again.
-      a.completed_at IS NULL AND (SELECT position FROM columns WHERE id = c.column_id) >= (SELECT position FROM columns WHERE id = a.column_id)
-        AND NOT EXISTS (SELECT 1 FROM card_schedule_events WHERE card_id = c.id AND kind = 'completion' AND after_value IS NULL AND recorded_at >= a.finished_at) AS stays
-    FROM card_adoptions a JOIN cards c ON c.id = a.card_id JOIN integration_items i ON i.id = a.item_id AND i.card_id = a.card_id AND i.state = 'integrated'
+  const result = db.prepare(`SELECT i.card_fingerprint AS fingerprint, a.content_revision AS revision, ${fitsCard('a')} AS fits, a.completed_at AS mark, a.finished_at AS since
+    FROM card_adoptions a JOIN integration_items i ON i.id = a.item_id AND i.card_id = a.card_id AND i.state = 'integrated'
     WHERE a.card_id = @cardId AND NOT EXISTS (SELECT 1 FROM sessions WHERE card_id = @cardId AND started_at >= a.finished_at
       UNION ALL SELECT 1 FROM team_member_runs WHERE card_id = @cardId AND created_at >= a.finished_at)`)
-    .get({ cardId }) as { fingerprint: string; revision: number | null; fits: number; stays: number } | undefined;
+    .get({ cardId }) as { fingerprint: string; revision: number | null; fits: number; mark: string | null; since: string } | undefined;
   if (!result || cardSessionOccupied(db, cardId)) return false;
   if (result.revision === null) return result.fingerprint === cardFingerprint(store, cardId);
-  return !!result.fits && (!!result.stays || finishedByHand(db, cardId));
+  // On a board without a column for finished work only a mark says that the card is finished.
+  return !!result.fits && !openedAgain(db, cardId, result.since) && (!result.mark || finishedByHand(db, cardId));
 }
 
 /** The result this route was ended with is still the state of its card. */
