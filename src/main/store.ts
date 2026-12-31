@@ -216,6 +216,8 @@ interface ColumnRow { id: string; project_id: string; name: string; position: nu
 interface CardRow { id: string; project_id: string; column_id: string; title: string; description: string; priority: CardPriority; labels_json: string; wireframe_required: number; position: number; created_at: string; updated_at: string; archived_at: string | null; assignee_member_id: string | null; planned_due_date: string | null; completed_at: string | null; planning_area: string | null; next_step: string | null }
 interface AgentRow { id: string; name: string; kind: AgentPreset['kind']; command: string; args_json: string; model: string | null; enabled: number; role: AgentRole | null; removed: number }
 interface SessionRow { id: string; project_id: string; card_id: string; agent_id: string; state: SessionState; started_at: string; ended_at: string | null; exit_code: number | null; output: string; last_output_at: string | null; worktree_path: string | null; codex_thread_id: string | null; codex_ephemeral: number }
+/** Everything about a run but its text. */
+type SessionFacts = Omit<SessionRow, 'output'>;
 interface CommandTerminalRow { id: string; project_id: string; shell: CommandShell; state: SessionState; started_at: string; ended_at: string | null; exit_code: number | null; output: string; card_id: string | null; worktree_path: string | null }
 /** `missing` names finished prerequisites whose code is not there yet. Null while another card still has to be finished, then nobody looked. */
 export interface QueueLineCard { card: Card; waits: boolean; missing: QueueMissingCode[] | null }
@@ -715,13 +717,20 @@ export class StudioStore {
     })();
   }
 
-  snapshot(projectId: string): ProjectSnapshot {
-    const recentSessions = this.db.prepare('SELECT * FROM sessions WHERE project_id = ? ORDER BY started_at DESC LIMIT 200').all(projectId) as SessionRow[];
+  /** The text of one run can have 200,000 characters. `held` names ended runs whose text the window still has, each with the time of its
+   * last output. As long as nothing was added, they come without it and are listed in `heldOutputs`. */
+  snapshot(projectId: string, held: Record<string, string | null> = {}): ProjectSnapshot {
+    return this.readProject(projectId, (run) => run.state !== 'running' && !this.unsavedOutput.has(run.id) && held[run.id] === run.last_output_at);
+  }
+  private readProject(projectId: string, withoutText: (run: SessionFacts) => boolean): ProjectSnapshot {
+    const facts = (this.db.pragma('table_info(sessions)') as Array<{ name: string }>).map((item) => item.name).filter((name) => name !== 'output').join(', ');
+    const recentSessions = this.db.prepare(`SELECT ${facts} FROM sessions WHERE project_id = ? ORDER BY started_at DESC LIMIT 200`).all(projectId) as SessionFacts[];
     // Keep recovery transcripts available even when the ordinary recent-run cap is reached.
-    const interruptedRows = this.db.prepare(`SELECT * FROM sessions WHERE project_id = ? AND interrupted_at IS NOT NULL
-      AND interruption_reviewed_at IS NULL ORDER BY interrupted_at DESC, id DESC LIMIT 100`).all(projectId) as SessionRow[];
+    const interruptedRows = this.db.prepare(`SELECT ${facts} FROM sessions WHERE project_id = ? AND interrupted_at IS NOT NULL
+      AND interruption_reviewed_at IS NULL ORDER BY interrupted_at DESC, id DESC LIMIT 100`).all(projectId) as SessionFacts[];
     const visibleSessions = [...new Map([...recentSessions, ...interruptedRows].map((row) => [row.id, row])).values()]
       .sort((a, b) => b.started_at.localeCompare(a.started_at));
+    const text = this.db.prepare('SELECT output FROM sessions WHERE id = ?').pluck(), held = new Set(visibleSessions.filter(withoutText).map((row) => row.id));
     const rows = this.db.prepare(`SELECT * FROM cards WHERE project_id = ?
       AND id NOT IN (SELECT card_id FROM local_card_trash) ORDER BY position, created_at, id`)
       .all(projectId) as Array<CardRow & { content_revision: number }>;
@@ -762,7 +771,8 @@ export class StudioStore {
       ...(team ? { team: { workspaceId: team.workspaceId,
         revisions: Object.fromEntries(rows.map((row) => [row.id, row.content_revision])) }, ...snapshotResults(this.db, projectId, rows.map(row => row.id)) } : {}),
       agents: this.agents(),
-      sessions: visibleSessions.map((row) => this.shownSession(row)),
+      sessions: visibleSessions.map((row) => held.has(row.id) ? session({ ...row, output: '' }) : this.shownSession({ ...row, output: text.get(row.id) as string })),
+      ...(held.size ? { heldOutputs: [...held] } : {}),
       interruptedSessions: this.interruptedSessions(projectId),
       workflows,
       notes: (this.db.prepare(`${noteSelect} WHERE n.project_id = ? ORDER BY n.updated_at DESC`).all(projectId) as NoteRow[]).map(note),
@@ -938,7 +948,7 @@ export class StudioStore {
     return this.eligibleQueueCards(projectId).slice(0, limit);
   }
   private eligibleQueueCards(projectId: string): Card[] {
-    const snapshot = this.snapshot(projectId);
+    const snapshot = this.readProject(projectId, () => true);
     const todo = snapshot.columns.find((item) => item.name.trim().toLowerCase() === 'to do');
     if (!todo) throw new Error('Für die Warteschlange fehlt eine To-Do-Spalte.');
     const waiting = snapshot.cards.filter((item) => item.columnId === todo.id && !item.archivedAt), ids = new Set(waiting.map((item) => item.id));
@@ -969,7 +979,7 @@ export class StudioStore {
   }
   /** Cards in To Do that belong to a route of their own, or that a person has put away for good. */
   queueLeavesOut(projectId: string): number {
-    const free = new Set(this.eligibleQueueCards(projectId).map(card => card.id)), snapshot = this.snapshot(projectId), infos = new Set([...snapshot.references ?? [], ...this.db.prepare(heldManagerCards).pluck().all() as string[]]);
+    const free = new Set(this.eligibleQueueCards(projectId).map(card => card.id)), snapshot = this.readProject(projectId, () => true), infos = new Set([...snapshot.references ?? [], ...this.db.prepare(heldManagerCards).pluck().all() as string[]]);
     const todo = snapshot.columns.find(isTodoColumn)!.id;
     const taken = new Set(this.db.prepare(`SELECT card_id FROM queue_runs WHERE project_id = ? AND workflow_id NOT IN (SELECT workflow_id FROM queue_run_skips)`).pluck().all(projectId) as string[]);
     return snapshot.cards.filter(card => card.columnId === todo && !card.archivedAt && !infos.has(card.id) && !free.has(card.id) && !taken.has(card.id)).length;
