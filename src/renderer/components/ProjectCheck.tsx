@@ -18,10 +18,12 @@ interface Props {
 
 /** Sharing the local board does not implicitly grant permission for this check. */
 export function HostedProjectCheck({ workspaceId, ...props }: Omit<Props, 'remote'> & { workspaceId: string }) {
-  const { data } = useTeamProjectRead({ workspaceId, projectId: props.projectId }, async (scope, { member, project }) =>
+  const { data, kept } = useTeamProjectRead({ workspaceId, projectId: props.projectId }, async (scope, { member, project }) =>
     member.role === 'owner' && !member.planningOnly && project.canReadCode === true && project.canStartAgent === true && !project.archived
       ? scope : undefined);
-  return data ? <ProjectCheckButton {...props} key={data.expectedMemberId} remote={data} /> : null;
+  // A silent team server refused nothing. The goal and the steps somebody is writing stay, and every action still asks again.
+  const remote = data ?? kept;
+  return remote ? <ProjectCheckButton {...props} key={remote.expectedMemberId} remote={remote} /> : null;
 }
 
 function CheckDialog({ close, returnTo, ...props }: Props & { close: () => void; returnTo: () => HTMLButtonElement | null }) {
