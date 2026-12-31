@@ -34,5 +34,5 @@ export function useTeamProjectRead<T>({ workspaceId, projectId, expectedMemberId
   read: (scope: Required<TeamReadScope>, access: TeamProjectAccess) => Promise<T>) {
   const access = useTeamConversationAccess({ workspaceId, projectId, expectedMemberId }, expected =>
     readConfirmedProject({ workspaceId, projectId, expectedMemberId: expected }, read));
-  return { data: access.value?.data, error: access.error, interrupted: access.interrupted, refresh: access.refresh };
+  return { data: access.value?.data, kept: access.kept?.data, error: access.error, interrupted: access.interrupted, refresh: access.refresh };
 }

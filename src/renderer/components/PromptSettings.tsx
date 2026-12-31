@@ -20,12 +20,16 @@ const Problem = ({ text, language, retry }: { text: string; language: LanguagePr
 
 /** The access is confirmed again and again. Private prompts disappear as soon as the account or its access changes. */
 export function SharedPromptSettings({ project, language }: { project: SharedProjectTarget; language: LanguagePreference }) {
-  const { data, error, refresh } = useTeamProjectRead(project, async (scope, access) => ({ scope, name: access.project.name, archived: access.project.archived }));
-  if (error) return <Problem text={settingsCopy[language].accessError} language={language} retry={refresh} />;
-  if (!data) return <p role="status">{settingsCopy[language].checkingAccess}</p>;
-  if (data.archived) return <p>{settingsSectionText(language)('archivedPrompts')}</p>;
-  const { projectId, workspaceId, expectedMemberId } = data.scope;
-  return <PromptSettings scope={{ projectId, team: { workspaceId, expectedMemberId } }} name={data.name} language={language} />;
+  const { data, kept, error, refresh } = useTeamProjectRead(project, async (scope, access) => ({ scope, name: access.project.name, archived: access.project.archived }));
+  // Nobody refused anything while the team server is silent. A prompt somebody is writing then stays open.
+  const shown = data ?? kept;
+  const problem = error && <Problem text={settingsCopy[language].accessError} language={language} retry={refresh} />;
+  if (!shown) return problem || <p role="status">{settingsCopy[language].checkingAccess}</p>;
+  if (shown.archived) return problem || <p>{settingsSectionText(language)('archivedPrompts')}</p>;
+  const { projectId, workspaceId, expectedMemberId } = shown.scope;
+  return <>{problem}
+    <div hidden={!data} inert={!data}><PromptSettings scope={{ projectId, team: { workspaceId, expectedMemberId } }} name={shown.name} language={language} /></div>
+  </>;
 }
 
 /** A project hosted on this device only appears among the local ones. Its prompts belong to the owner of the team. */
