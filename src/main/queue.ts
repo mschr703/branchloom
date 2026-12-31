@@ -24,13 +24,20 @@ import { limitedWorkflows } from './usage-limit-route';
 import { askAboutLimitWait, limitWaits } from './usage-limit-wait';
 import { branchHeads, queueCanWaitForAutomaticIntegration, WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
 import { agentForStep } from './card-agent-choice';
+import { gitAnswers, SlowGit } from './git-defaults';
 import { studioWait, usesStudio } from './roblox-studio';
 import { saveCardWork } from './card-work-commit';
 import { goesOnWithQueue, keepsQueuePlace, needsPerson, queueTakesSeveral } from './queue-outlook';
-import { PROJECT_FOLDER_BUSY, PROJECT_FOLDER_NEXT, queueWorkflowIds, triesAgain, type QueueRetry, WAITING_FOR_APPROVAL, WAITING_FOR_CARDS, WAITING_FOR_LIMIT } from '../shared/queue-cards';
+import { PROJECT_FOLDER_BUSY, PROJECT_FOLDER_NEXT, queueWorkflowIds, triesAgain, type QueueRetry, WAITING_FOR_APPROVAL, WAITING_FOR_CARDS, WAITING_FOR_GIT, WAITING_FOR_LIMIT } from '../shared/queue-cards';
 import { queueGivesOwnFolder, queueWidth, usesProjectFolder, wantsProjectFolder } from './queue-width';
 
 const RETRY_DELAYS_MS = [5_000, 20_000] as const;
+/** How long the queue leaves Git alone when it answers beside the app, but is too slow again right after. */
+const GIT_PAUSES_MS = [30_000, 60_000, 120_000, 240_000] as const;
+/** A card counts as failed when Git was too slow for so many starts in a row. */
+const SLOW_STARTS = 6;
+/** When it compares the code of waiting cards again that Git could not compare. In a very large project that always takes long. */
+const LOOK_PAUSES_MS = [300_000, 900_000, 3_600_000] as const;
 /** So many cards in a row point to a common cause. */
 const FAILED_IN_A_ROW = 3;
 
@@ -96,6 +103,14 @@ const over = (time: string | null) => time !== null && Date.parse(time) <= Date.
 /** Until the card that reached it may go on, no new card starts with the same provider. */
 const stopsNewCards = (wait: LimitWait) => !over(wait.resumeAt ?? wait.resetsAt);
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+/** Its step did not begin because Git was too slow. Nothing is wrong with the card. */
+const unanswered = (flow: Workflow) => flow.state === 'paused' && flow.pauseReason === 'user' && flow.startError?.message === SlowGit.text;
+
+interface Pause { times: number; until: number }
+const nextPause = (last: Pause | undefined, lengths: readonly number[]): Pause => {
+  const times = (last?.times ?? 0) + 1;
+  return { times, until: Date.now() + lengths[Math.min(times, lengths.length) - 1]! };
+};
 
 /** A finished card whose result cannot be accepted. `pause` stops a queue with one card, `hold` stays at the card. */
 interface Refused { pause: string; hold: string; /** The claim ends with it. */ final?: true }
@@ -114,6 +129,12 @@ export class ProjectQueueEngine {
   private disposed = false;
   /** Where the branches stood, and which usage limits held, when the waiting cards were last looked at. */
   private readonly seen = new Map<string, string>();
+  private readonly looks = new Map<string, Pause>();
+  /** Projects whose cards from before the last pause still have to go on. */
+  private readonly unbegun = new Set<string>();
+  private readonly asking = new Set<string>();
+  private readonly gitPauses = new Map<string, Pause>();
+  private readonly slowStarts = new Map<string, { workflowId: string; times: number }>();
   private readonly retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly deadlineTimers = new Map<string, ReturnType<typeof setTimeout>>();
   constructor(private readonly store: StudioStore, private readonly workflows: WorkflowEngine,
@@ -189,7 +210,9 @@ export class ProjectQueueEngine {
       } else start();
       this.scheduleDeadline(input.projectId, grant);
       this.failedInARow.delete(input.projectId);
-      if (together) this.beginAgain(input.projectId);
+      this.gitPauses.delete(input.projectId);
+      this.slowStarts.delete(input.projectId);
+      this.unbegun.add(input.projectId);
       this.pump(input.projectId);
       return this.store.projectQueue(input.projectId);
     }
@@ -247,8 +270,8 @@ export class ProjectQueueEngine {
       WHERE p.workflow_id = ? AND s.state = 'running'`).get(flow.id) !== undefined;
   }
 
-  /** Cards from before the pause go on where nothing would be repeated. An interrupted run waits for the person. */
-  private beginAgain(projectId: string): void {
+  /** Cards from before the pause go on where nothing would be repeated. An interrupted run waits for the person. False when the queue stopped. */
+  private beginAgain(projectId: string): boolean {
     for (const id of queueWorkflowIds(this.store.projectQueue(projectId))) {
       const flow = this.store.workflow(id);
       if (flow.state === 'done') this.due.add(id);
@@ -257,11 +280,25 @@ export class ProjectQueueEngine {
       if (flow.pauseReason !== 'user') continue;
       // Only the next step was held back while the agent went on.
       if (this.agentRuns(flow)) { this.store.setWorkflowState(id, 'running'); continue; }
-      try { this.workflows.setState({ id, state: 'running' }); }
+      try { this.begin(projectId, id); }
       catch (error) {
-        if (error instanceof AgentSpawnError) { this.scheduleLaunchRetry(projectId, id, error); if (this.store.projectQueue(projectId).state !== 'running') return; }
+        if (error instanceof SlowGit) throw error;
+        if (error instanceof AgentSpawnError) { this.scheduleLaunchRetry(projectId, id, error); if (this.store.projectQueue(projectId).state !== 'running') return false; }
         else this.store.holdQueuedCard({ projectId, workflowId: id, reason: errorText(error), kind: 'route' });
       }
+    }
+    return true;
+  }
+
+  /** Starts the next step of a card. The queue waits for a slow Git, but not forever. */
+  private begin(projectId: string, workflowId: string): void {
+    const last = this.slowStarts.get(projectId), times = (last?.workflowId === workflowId ? last.times : 0) + 1;
+    this.slowStarts.delete(projectId);
+    try { this.workflows.setState({ id: workflowId, state: 'running' }); }
+    catch (error) {
+      if (!(error instanceof SlowGit)) throw error;
+      if (times < SLOW_STARTS) { this.slowStarts.set(projectId, { workflowId, times }); throw error; }
+      throw new Error(error.message);
     }
   }
 
@@ -310,17 +347,49 @@ export class ProjectQueueEngine {
 
   /** Some reasons to wait end without any event in this app. Meant for short intervals. */
   checkWaiting(): void {
-    const projects = this.store.db.prepare("SELECT project_id AS id, pause_reason AS reason FROM project_queues WHERE state = 'running' AND pause_reason IN (?, ?, ?)")
-      .all(WAITING_GIT_INTEGRATION, WAITING_FOR_LIMIT, WAITING_FOR_CARDS) as Array<{ id: string; reason: string }>;
-    for (const { id, reason } of projects) {
-      // Looking at every waiting card asks Git many times. A commit or merge outside of this app shows in the branches.
-      if (reason !== WAITING_GIT_INTEGRATION) {
-        const seen = [branchHeads(this.store.project(id).path), ...limitWaits(this.store.db).filter(stopsNewCards).map(wait => wait.sessionId)].join();
-        if (this.seen.get(id) === seen) continue;
-        this.seen.set(id, seen);
+    const projects = this.store.db.prepare("SELECT project_id FROM project_queues WHERE state = 'running'").pluck().all() as string[];
+    for (const id of projects) {
+      const queue = this.store.projectQueue(id), reason = queue.pauseReason;
+      // The next step of a card begins without the queue, so the queue may not know yet.
+      if (reason === WAITING_FOR_GIT || queueWorkflowIds(queue).some(flow => unanswered(this.store.workflow(flow)))) {
+        this.note(id, WAITING_FOR_GIT);
+        this.askGit(id);
+        continue;
       }
-      this.pump(id);
+      try { if (reason === WAITING_GIT_INTEGRATION || (reason === WAITING_FOR_LIMIT || reason === WAITING_FOR_CARDS) && this.newsForCards(id)) this.pump(id); }
+      catch (error) {
+        if (!(error instanceof SlowGit)) throw error;
+        this.note(id, WAITING_FOR_GIT);
+      }
     }
+  }
+
+  /** Looking at every waiting card asks Git many times. A commit or merge outside of this app shows in the branches. */
+  private newsForCards(projectId: string): boolean {
+    const seen = [branchHeads(this.store.project(projectId).path), ...limitWaits(this.store.db).filter(stopsNewCards).map(wait => wait.sessionId)].join();
+    const look = this.looks.get(projectId), again = look !== undefined && look.until <= Date.now();
+    if (this.seen.get(projectId) === seen && !again) return false;
+    this.seen.set(projectId, seen);
+    if (again) this.looks.set(projectId, nextPause(look, LOOK_PAUSES_MS));
+    return true;
+  }
+
+  private waitsForGit(projectId: string): boolean {
+    return this.store.db.prepare("SELECT 1 FROM project_queues WHERE project_id = ? AND state = 'running' AND pause_reason = ?").get(projectId, WAITING_FOR_GIT) !== undefined;
+  }
+
+  /** Asks beside the app. Every question it waits for itself holds everything up for ten seconds. */
+  private askGit(projectId: string): void {
+    if (this.asking.has(projectId) || (this.gitPauses.get(projectId)?.until ?? 0) > Date.now()) return;
+    this.asking.add(projectId);
+    void gitAnswers(this.store.project(projectId).path).then((answers) => {
+      this.asking.delete(projectId);
+      if (!answers || this.disposed || !this.store.db.open || !this.waitsForGit(projectId)) return;
+      this.note(projectId, null);
+      this.pump(projectId);
+      if (this.waitsForGit(projectId)) this.gitPauses.set(projectId, nextPause(this.gitPauses.get(projectId), GIT_PAUSES_MS));
+      else this.gitPauses.delete(projectId);
+    });
   }
 
   onBoardChanged(projectId: string): void {
@@ -576,7 +645,12 @@ export class ProjectQueueEngine {
         if (!this.deviceOnline()) { this.pauseForConnectionLoss(projectId); return; }
         const queue = this.store.projectQueue(projectId);
         if (queue.state !== 'running' || !queue.templateWorkflowId) return;
+        if (queue.pauseReason === WAITING_FOR_GIT) return;
         const width = queueWidth(this.store, projectId).cards;
+        if (this.unbegun.has(projectId)) {
+          if (queueTakesSeveral(this.store, projectId, width) && !this.beginAgain(projectId)) return;
+          this.unbegun.delete(projectId);
+        }
         if (!this.settle(projectId, width)) return;
         this.design?.advance();
         const next = this.claim(projectId, width);
@@ -600,7 +674,8 @@ export class ProjectQueueEngine {
       }
       this.pause(projectId, 'Queue hat 50 sofortige Übergänge erreicht. Ergebnisse prüfen und bewusst fortsetzen.');
     } catch (error) {
-      this.pause(projectId, `Warteschlange angehalten: ${errorText(error)}`);
+      if (error instanceof SlowGit) this.note(projectId, WAITING_FOR_GIT);
+      else this.pause(projectId, `Warteschlange angehalten: ${errorText(error)}`);
     } finally {
       this.pumping.delete(projectId);
       if (!waiting) leaveSlotLine(this.store.db, { projectId });
@@ -614,9 +689,11 @@ export class ProjectQueueEngine {
     const together = queueTakesSeveral(this.store, projectId, width), limited = this.limited();
     for (const id of queueWorkflowIds(this.store.projectQueue(projectId))) {
       let flow = this.store.workflow(id);
-      const retry = this.store.queueLaunchRetry(projectId);
-      if (retry?.workflowId === id) {
-        if (flow.state === 'paused' && Date.parse(retry.retryAt) > Date.now()) continue;
+      const retry = this.store.queueLaunchRetry(projectId), silent = unanswered(flow);
+      // There is one repeated start for each project.
+      if (silent && retry && retry.workflowId !== id) continue;
+      if (silent || retry?.workflowId === id) {
+        if (flow.state === 'paused' && retry && Date.parse(retry.retryAt) > Date.now()) continue;
         if (flow.state === 'paused') {
           if (!together && this.store.activeSessionForProject(projectId)) { this.pause(projectId, 'CLI-Startwiederholung abgebrochen: Im Projekt läuft bereits ein Agent. Ablauf prüfen.'); return false; }
           if (!this.launch(projectId, id, together)) return false;
@@ -664,13 +741,14 @@ export class ProjectQueueEngine {
     return false;
   }
 
-  /** False when the queue stopped. A failed start is tried again or belongs to its card. */
+  /** False when the queue stopped. A failed start is tried again or belongs to its card. Without an answer from Git everything waits. */
   private launch(projectId: string, workflowId: string, together: boolean): boolean {
     try {
-      this.workflows.setState({ id: workflowId, state: 'running' });
+      this.begin(projectId, workflowId);
       if (this.store.queueLaunchRetry(projectId)) this.clearLaunchRetry(projectId);
       return true;
     } catch (error) {
+      if (error instanceof SlowGit) throw error;
       if (error instanceof AgentSpawnError) this.scheduleLaunchRetry(projectId, workflowId, error);
       else {
         const message = `Workflow-Start fehlgeschlagen: ${errorText(error)}`;
@@ -779,8 +857,9 @@ export class ProjectQueueEngine {
     let next: Card | undefined, limitReached = false, forStudio: Card | undefined;
     const studio = studioWait(db, projectId);
     const waiting: string[] = [];
-    for (const { card, waits: held } of this.store.queueLine(projectId)) {
-      if (held) { waiting.push(card.id); continue; }
+    let unsure = false;
+    for (const { card, waits: held, missing } of this.store.queueLine(projectId)) {
+      if (held) { waiting.push(card.id); unsure ||= missing?.some(item => item.reason === 'unknown') === true; continue; }
       if (startAsked(this.store, card.id)) continue;
       const agent = stopped.size || studio ? this.firstAgent(template, card.id) : null;
       if (agent && stopped.has(agent.preset.kind)) { limitReached = true; continue; }
@@ -789,6 +868,8 @@ export class ProjectQueueEngine {
       next = card;
       break;
     }
+    if (!unsure) this.looks.delete(projectId);
+    else if (!this.looks.has(projectId)) this.looks.set(projectId, nextPause(undefined, LOOK_PAUSES_MS));
     if (!next) {
       if (forStudio && waitForSlot(db, { projectId }, cardRunGate(this.store, forStudio.id, undefined, true))) return { waitsFor: studio, inLine: true };
       if (limitReached) return { waitsFor: WAITING_FOR_LIMIT };

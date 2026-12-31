@@ -1,8 +1,9 @@
 import type { BegunQueueCard, QueueCardWait, QueueOutlook, QueueWaiting } from '../shared/queue-cards';
-import { queueWorkflowIds } from '../shared/queue-cards';
+import { queueWorkflowIds, WAITING_FOR_GIT } from '../shared/queue-cards';
 import type { Card, Workflow } from '../shared/types';
 import { waitedNeeds } from './card-needs';
 import { deviceRunLimit } from './device-runs';
+import { SlowGit } from './git-defaults';
 import { cardRunGate } from './parallel-runs';
 import { queueMissingCode, type QueueMissingCode } from './queue-git-dependencies';
 import { queueWidth } from './queue-width';
@@ -14,8 +15,15 @@ const SHOWN = 5;
 export const needsPerson = (workflow: Workflow) => workflow.state === 'paused' && ['approval', 'manual', 'review', 'wireframe'].includes(workflow.pauseReason ?? '');
 
 /** Several cards share the queue. Then a card that needs a person never stops the others. */
-export function queueTakesSeveral(store: StudioStore, projectId: string, width = queueWidth(store, projectId).cards): boolean {
-  return width > 1 || queueWorkflowIds(store.projectQueue(projectId)).length > 1;
+export function queueTakesSeveral(store: StudioStore, projectId: string, width?: number): boolean {
+  const taken = queueWorkflowIds(store.projectQueue(projectId));
+  if (taken.length > 1) return true;
+  try { return (width ?? queueWidth(store, projectId).cards) > 1; }
+  catch (error) {
+    if (!(error instanceof SlowGit)) throw error;
+    // Stopping a card cannot wait for Git. A folder of its own started from a commit, so the project has one.
+    return taken.some(id => store.workflow(id).steps.some(step => step.useWorktree));
+  }
 }
 
 /** A card that waits for a release before its first agent keeps its place. Otherwise the queue would take card after card. */
@@ -63,6 +71,8 @@ export function queueOrder(store: StudioStore, projectId: string, limit: number,
 
 /** Only reads. What the queue would do now, without claiming anything. */
 export function queueOutlook(store: StudioStore, projectId: string): QueueOutlook {
+  // The queue asks beside the app whether Git answers again. Until then the app would only wait once more.
+  if (store.projectQueue(projectId).pauseReason === WAITING_FOR_GIT) throw new SlowGit();
   const { next, waiting } = queueOrder(store, projectId, SHOWN);
   return { width: queueWidth(store, projectId), deviceLimit: deviceRunLimit(store.db), next: next.map(({ id, title }) => ({ id, title })), waiting,
     leftOut: store.queueLeavesOut(projectId) };

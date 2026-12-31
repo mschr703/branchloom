@@ -5,7 +5,7 @@ import { reviewBaseMessages } from '../shared/team-review-base';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { TeamRemoteClient } from './team-remote-client';
 import { heldMemberRuns, heldReviews, heldStarts } from './device-runs';
-import { checkedOutRef, commitOf, readSetting, repositoryOf, writeSetting } from './git-defaults';
+import { checkedOutRef, commitOf, readSetting, repositoryOf, SlowGit, writeSetting } from './git-defaults';
 import { linkedFolders } from './linked-folders';
 import type { StudioStore } from './store';
 import { stillAtTeamCheckout } from './team-agent-checkout';
@@ -66,7 +66,7 @@ export function agentWorksIn(store: StudioStore, projectId: string, repositoryId
   const running = store.db.prepare("SELECT DISTINCT project_id FROM sessions WHERE state = 'running'").pluck().all() as string[];
   return [...new Set([...running, ...heldStarts(store.db).map(held => held.projectId), ...heldReviews(store.db).map(held => held.projectId)])].some(id => {
     if (id === projectId) return true;
-    try { return repositoryOf(store.project(id).path).id === repositoryId; } catch { return false; }
+    try { return repositoryOf(store.project(id).path).id === repositoryId; } catch (error) { return error instanceof SlowGit; /* Then it may be this one. */ }
   });
 }
 

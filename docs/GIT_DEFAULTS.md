@@ -13,6 +13,8 @@ Ohne Auswahl folgt Branchloom dem Branch, der im Projektordner offen ist. Mit ei
 
 Gibt es den gewählten Branch nicht mehr, startet kein neuer Arbeitsordner. Branchloom weicht nicht still auf einen anderen Branch aus.
 
+Antwortet Git beim Start nicht innerhalb von zehn Sekunden, startet die Karte nicht und nennt diesen Grund. Sie arbeitet dann weder im Projektordner noch von einem anderen Stand aus. Versuch es gleich noch einmal. Die [Warteschlange](QUEUE.md#wenn-git-nicht-rechtzeitig-antwortet) tut das von selbst.
+
 ## Übernommenes automatisch hochladen
 
 Der Schalter steht unter **Einstellungen → Git**, im Teamprojekt beim Owner unter **Team → Gemeinsamer Projektstand**. Außerdem fragt Branchloom nach dem ersten **Übernehmen** einmal danach. Er ist aus, bis du ihn einschaltest, gilt für dieses Repository auf diesem Gerät und lässt sich jederzeit ausschalten.
@@ -21,7 +23,7 @@ Der Schalter steht unter **Einstellungen → Git**, im Teamprojekt beim Owner un
 - Kann jeder das Repository ohne Anmeldung lesen, warnt Branchloom davor. Das prüft es mit einem Abruf ohne Konto bei der Adresse des Repositories. Kommt keine klare Antwort, steht auch das da.
 - Hochgeladen werden nur Commits, die du übernommen hast. Liegen im Branch eigene Commits davor, hält Branchloom an, nennt ihre Zahl und wartet auf **Alles hochladen**. Eigene Commits, die nach dem Übernehmen kamen, bleiben auf dem Gerät. Tags und andere Branches gehen nie mit.
 - Branchloom überschreibt nichts. Liegt am Ziel etwas Neueres, bleibt alles, wie es ist, und du holst es zuerst selbst.
-- Ohne Verbindung versucht Branchloom es von selbst wieder, erst nach einer Minute, dann immer seltener, höchstens eine Stunde später. Es läuft nur, solange die App offen ist. **Nochmal versuchen** startet sofort.
+- Ohne Verbindung, oder wenn Git auf diesem Computer nicht rechtzeitig antwortet, versucht Branchloom es von selbst wieder, erst nach einer Minute, dann immer seltener, höchstens eine Stunde später. Es läuft nur, solange die App offen ist. **Nochmal versuchen** startet sofort.
 - Wechselt der Projektordner den Branch oder die Adresse, fragt Branchloom neu, bevor es dorthin hochlädt.
 - Hat das Repository einen eigenen Hook `pre-push`, startet er nur mit deinem Klick auf **Prüfen und hochladen**. Der Hook von Git LFS läuft mit.
 - Branchloom nutzt die Anmeldung, die Git auf dem Gerät schon hat, und fragt nie selbst nach einem Kennwort.
