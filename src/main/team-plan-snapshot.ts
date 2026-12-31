@@ -88,21 +88,12 @@ function countExcluded({ db }: StudioStore, projectId: string): TeamPlanSnapshot
     .get({ projectId }) as TeamPlanSnapshot['excluded'];
 }
 
-// "The password is wrong" gives nothing away. Only these words may follow, because any other one can be the password itself.
-const ABOUT_A_SECRET = String.raw`(?:(?:not|no longer|still|already|now|newly|too|nicht mehr|noch nicht|nicht|noch|schon|jetzt|neu|wieder|zu)\s+)?(?:`
-  + 'wrong|incorrect|invalid|valid|correct|right|required|needed|optional|missing|empty|expired|removed|deleted|stored|saved|kept|hashed|encrypted|hidden'
-  + '|shown|visible|sent|checked|verified|accepted|rejected|entered|forgotten|lost|short|long|weak|available|created|revoked|renewed|refreshed|collected|used|spent'
-  + '|falsch|richtig|korrekt|ungültig|gültig|nötig|notwendig|erforderlich|leer|abgelaufen|gesetzt|geändert|zurückgesetzt|entfernt|gelöscht|gespeichert|hinterlegt|verschlüsselt'
-  + '|verborgen|versteckt|sichtbar|gesendet|verschickt|geprüft|bestätigt|angenommen|abgelehnt|eingegeben|vergessen|verloren|kurz|lang|schwach|verfügbar|vorhanden|erstellt|erzeugt'
-  + String.raw`|widerrufen|erneuert|eingesammelt|gesammelt|verbraucht|benutzt|(?:set|changed|reset)(?!\s+to\b)|replaced(?!\s+(?:by|with)\b)|ersetzt(?!\s+durch\b)`
-  + String.raw`)\b(?!\s*[:=])`;
 // A known-pattern screen, never a proof of absence. Do not retain matched values.
 const sensitiveText = [
   /BL[CSM]1\.|BL1\.[\w-]+\.[\w-]+|-----BEGIN [^-]{0,40}PRIVATE KEY-----/i,
   /\b(?:github_pat_|gh[pousr]_|glpat-|xox[baprs]-|sk[-_](?:live_|test_|proj-)?)[\w-]{12,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/,
   /(?:^|[^a-z0-9_-])[a-z0-9_-]{43}(?![a-z0-9_-])/i,
-  new RegExp(String.raw`(?:passw(?:ord|ort|d)|kennwort|\bpwd|api[ _-]?key|token|secret|authorization|cookie|private[ _-]?key|session[ _-]?id|x-amz-signature|x-goog-signature)["']?\s*`
-    + String.raw`(?:[:=]|ist?\b(?!\s+${ABOUT_A_SECRET}))\s*\S|\bbearer\s+\S`, 'i'),
+  /(?:passw(?:ord|ort|d)|kennwort|\bpwd|api[ _-]?key|token|secret|authorization|cookie|private[ _-]?key|session[ _-]?id|x-amz-signature|x-goog-signature)["']?\s*(?:[:=]|ist\b|is\b)\s*\S|\bbearer\s+\S/i,
   /\b(?:username|benutzername|anmeldename|login|user[_-]?id)["']?\s*=\s*\S|\b(?:username|benutzername|anmeldename)["']?\s*:\s*\S/i,
   /(?:[a-z][a-z0-9+.-]{0,24}:)?\/\/[^\s/?#]+@|[?&#](?:sig(?:nature)?|key|auth|code|credential|password|invite|session)=\S/i,
   /\b(?:file:|data:(?:[\w.+-]+\/[\w.+-]+)?[;,])|(?:^|[^a-z0-9+.-])[a-z]:[\\/]|\\\\[^\\\s]+\\|(?:%USERPROFILE%|\$HOME|~)[\\/]/i,

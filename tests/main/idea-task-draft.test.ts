@@ -49,16 +49,15 @@ it('continues a long remainder on another line and refuses one that no list can 
   await expect(draft([{ name: 'Rooms', cards: cards('Room', 64) }, { name: 'Tickets', cards: long(33) }])).rejects.toThrow('Invalid task stage');
 });
 
-it('keeps what a plan says about a password and leaves out what could be one', async () => {
+it('keeps the plan when a sentence could contain a password and leaves out only that part', async () => {
   const told = (result: string) => draft([{ name: 'Sign-in', cards: [{ ...card('sign-in', 'Sign in'), result }] }]);
-  for (const sentence of ['When the password is incorrect, an error appears.', 'If the token is expired, ask for a new sign-in.',
-    'The API key is not stored in the browser.', 'Das Passwort ist falsch. Eine Meldung erscheint.', 'Der Token ist noch nicht eingesammelt.',
-    'Das Testpasswort ist ersetzt, alle Termine bleiben.', 'Das Passwort ist zu kurz und wird abgelehnt.', 'Das Passwort ist neu gesetzt.'])
+  for (const sentence of ['A wrong password shows an error.', 'Ein falsches Passwort zeigt eine Meldung.', 'Ohne Token bleibt die Tür zu.'])
     expect((await told(sentence)).tasks[0]!.result).toBe(sentence);
   for (const [answer, kept] of [
-    ['Das Passwort ist Sonnenblume.', 'Das Passwort […]'], ['Das Passwort ist jetzt Sonnenblume.', 'Das Passwort […]'],
-    ['The password is correcthorse.', 'The password […]'], ['The password is wrong: hunter2', 'The password […]'],
-    ['The password is set to hunter2.', 'The password is set […]'], ['Das Passwort ist ersetzt durch Sonnenblume.', 'Das Passwort ist ersetzt […]'],
+    ['Das Passwort ist Sonnenblume.', 'Das Passwort […]'], ['Das Passwort ist geändert auf Winter99.', 'Das Passwort […]'],
+    ['The password is correct-horse-battery-staple.', 'The password […]'], ['The password is set to hunter2.', 'The password […]'],
+    // The same screen protects the cards and messages of a team. It cannot tell a state from a value, so a harmless sentence loses its end too.
+    ['Das Passwort ist falsch. Eine Meldung erscheint.', 'Das Passwort […] Eine Meldung erscheint.'],
     ['Falsch: Meldung. Mit richtigem Passwort: Bereich erscheint. Neu laden: Abfrage.', 'Falsch: Meldung. Mit richtigem […] Neu laden: Abfrage.'],
     ['Open https://shop.test/join?code=ABCD and look.', 'Open […]'], ['Save it to C:\\Users\\kim\\shop.', 'Save it to […]'],
   ]) expect((await told(answer!)).tasks[0]!.result).toBe(kept);

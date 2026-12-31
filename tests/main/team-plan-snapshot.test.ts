@@ -148,7 +148,7 @@ it('round trips a deterministic graph without reading or transferring private co
 it('returns only counts and a safe position for suspicious plan text, even when other fields contain a second match', () => {
   const { store, primary, read } = fixture();
   for (const unsafe of [
-    'password: exampleValue', 'Passwort ist Testbeispiel', 'Authorization: Basic synthetic', 'username=demo',
+    'password: exampleValue', 'Passwort ist Testbeispiel', 'Das Passwort ist geändert auf Winter99', 'The password is correct-horse-battery-staple', 'Authorization: Basic synthetic', 'username=demo',
     'https://owner:example@example.invalid/Docs', 'https://example.invalid/a?access_token=synthetic',
     'https://example.invalid/a?%61pi%5F%6Bey=synthetic', 'https%253A%252F%252Fperson%2540example.invalid',
     'https://example.invalid/blob?sig=example', 'https://example.invalid/a?X-Amz-Signature=synthetic',
