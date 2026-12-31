@@ -77,7 +77,7 @@ function inspect(range: Range, signal: AbortSignal, timeout: number): Promise<Ca
 async function sameHead(path: string, expected: string, signal: AbortSignal, targetBranch?: string, repositoryKey?: string) {
   const { stdout } = await git('git', ['--no-pager', 'rev-parse', 'HEAD', '--abbrev-ref', 'HEAD',
     ...(repositoryKey ? ['--path-format=absolute', '--git-common-dir'] : [])], {
-    cwd: path, signal, encoding: 'utf8', windowsHide: true, timeout: 3_000, maxBuffer: 4096, env: localEnvironment(),
+    cwd: path, signal, encoding: 'utf8', windowsHide: true, timeout: 10_000, maxBuffer: 4096, env: localEnvironment(),
   });
   const [head, branch, directory] = stdout.trim().split(/\r?\n/);
   if (repositoryKey) {
@@ -120,6 +120,9 @@ export class CardDisclosureCheckService {
       if (controller.signal.aborted) return;
       const current = await this.matchesReview(next, controller.signal);
       if (!controller.signal.aborted) finishDisclosure(this.store, next, current ? summary ?? 'failed' : 'stale');
+    } catch {
+      // Git gave no answer. The person has to hear that nobody looked.
+      finishDisclosure(this.store, next, 'failed');
     } finally {
       this.active = undefined;
       releaseDisclosure(this.store, next);
@@ -127,12 +130,13 @@ export class CardDisclosureCheckService {
   }
 
   // Unlike a manual integration preview, background work never runs a synchronous Git status or diff.
+  // It throws if Git gives no answer, because that says nothing about the commits.
   private async matchesReview(review: DisclosureReview, signal: AbortSignal) {
     if (!review.repository_key || ![review.source_head, review.target_head].every(hash => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(hash))) return false;
     const same = await Promise.all([
       sameHead(review.worktree_path, review.source_head, signal, review.worktree_branch, review.repository_key),
       sameHead(review.target_path, review.target_head, signal, review.target_branch, review.repository_key),
-    ]).catch(() => null);
+    ]).catch((error: unknown) => { if (!signal.aborted) throw error; });
     if (signal.aborted || this.closed || !same?.every(Boolean)) return false;
     const current = cardDisclosure(this.store, review.card_id);
     return current?.id === review.id && current.worktree_path === review.worktree_path &&
