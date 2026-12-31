@@ -45,7 +45,7 @@ Basisbranch, eigener Arbeitsordner, Abrufen, Pull Requests, zusätzliche Dateien
 
 ## Prompts
 
-Zeigt deine Prompts und im Team die gemeinsamen. **Prompts verwalten** öffnet die Bibliothek. Dieselben Prompts stehen im Board und in der Kopfzeile bereit, siehe [Projektprompts](TEAM_PROMPTS.md).
+Zeigt deine Prompts und im Team die gemeinsamen. **Prompts verwalten** öffnet die Bibliothek. Dieselben Prompts stehen im Board und in der Kopfzeile bereit, siehe [Projektprompts](TEAM_PROMPTS.md). In einem gemeinsamen Projekt bleibt ein Prompt, den du gerade schreibst, auch dann offen, wenn der Teamserver kurz nicht antwortet.
 
 ## Agenten
 
