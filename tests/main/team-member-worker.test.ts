@@ -88,6 +88,14 @@ it.each([108, 147])('launches and reopens a worker with a %i character profile',
   expect(localMemberWorktreePath(worktreeBase, projectId, f.run.id)).toBe(result.worktreePath);
 }, 30_000);
 
+it.skipIf(process.platform !== 'win32')('names the reason when the folder of the run lies too deep for Git', async () => {
+  const f = fixture();
+  const worktreeBase = join(f.root, 'w'.repeat(213 - f.root.length));
+  await expect(runTeamMemberWorker({ ...f.input, worktreeBase, remote: f.remote })).rejects.toThrow('ist für Git unter Windows zu lang.');
+  expect(f.calls).toContain('cancel');
+  expect(f.calls).not.toContain('running');
+}, 30_000);
+
 it.each(['private','public'] as const)('uses the selected %s policy without exposing protected filenames', async visibility => {
   const f = fixture();
   const repository = { id:'47', revision:3, fullName:'example/source', commit:f.run.baseCommit,
