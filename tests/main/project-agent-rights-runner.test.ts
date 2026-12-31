@@ -207,9 +207,10 @@ describe('Codex workflow access at the actual session boundary', () => {
         .toThrow('Independent review requires');
       const session = runner.start({ cardId: card.id, agentId: agent.id, mode: 'one-shot',
         useWorktree: true, readOnly: true,
-        review: { stage: 'Review', targetHead: 'a'.repeat(40), sourceHead: 'b'.repeat(40), diff: 'Explicit review evidence' } });
+        // Longer than a Windows command line, and every quotation mark would count twice there.
+        review: { stage: 'Review', targetHead: 'a'.repeat(40), sourceHead: 'b'.repeat(40), diff: `Explicit review evidence ${'"'.repeat(90_000)}` } });
       const args = pty.spawn.mock.calls.at(-1)?.[1] as string[];
-      const options = pty.spawn.mock.calls.at(-1)?.[2] as { env: Record<string, string> };
+      const options = pty.spawn.mock.calls.at(-1)?.[2] as { env: Record<string, string>; stdin?: string };
       if (kind === 'codex') {
         expect(args).toContain('read-only');
         expect(args.filter((arg) => arg === '--ignore-user-config')).toHaveLength(1);
@@ -225,8 +226,10 @@ describe('Codex workflow access at the actual session boundary', () => {
       }
       expect(args).not.toContain('--approve-for-me');
       expect(args).not.toContain('--dangerously-bypass-approvals-and-sandbox');
-      expect(args.join(' ')).toContain('Explicit review evidence');
-      expect(args.join(' ')).not.toContain('UNTRUSTED_');
+      expect(args.at(-1)).toBe(kind === 'codex' ? '-' : '-p');
+      expect(args.join(' ')).not.toContain('Explicit review evidence');
+      expect(options.stdin).toContain(`Explicit review evidence ${'"'.repeat(90_000)}\n</review-evidence>`);
+      expect(options.stdin).not.toContain('UNTRUSTED_');
       expect(options.env.REVIEW_META).toBeUndefined();
       expect(options.env.REVIEW_BROWSER).toBeUndefined();
       runner.stop(session.id);

@@ -489,8 +489,11 @@ export function composeStart(drafts: readonly StartPart[], leaveOut: readonly St
       + (gone.length ? `\n\nLeft out because this task was too long: ${gone.join(', ')}.` : '');
   };
   let text = write();
+  // The evidence of a review has a limit of its own and goes over standard input, where a quotation mark counts once.
+  const evidence = parts.find(part => part.id === 'review')?.text.length;
   // Reserve the Windows cost of the named folders here as well as checking the complete launch line later.
-  const length = () => quotedLength(text) + (process.platform === 'win32' ? parts.find(part => part.id === 'skills')?.skillAccess?.length ?? 0 : 0);
+  const length = () => evidence !== undefined ? text.length - evidence
+    : quotedLength(text) + (process.platform === 'win32' ? parts.find(part => part.id === 'skills')?.skillAccess?.length ?? 0 : 0);
   for (const [id, entries] of shortening) {
     if (length() <= START_TEXT_LIMIT) break;
     const part = parts.find((item) => item.id === id);

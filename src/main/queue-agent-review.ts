@@ -5,33 +5,52 @@ import type Database from 'better-sqlite3';
 import type { Session, Workflow, WorktreeReview } from '../shared/types';
 import type { StudioStore } from './store';
 import { reviewCardWorktree } from './git-worktree';
+import { clip } from './memory-passage';
 import { REVIEW_PASS_MARKER } from './run-markers';
 import { sessionRunEvidence } from './session-evidence';
 
 export { REVIEW_PASS_MARKER };
+
+/** About 30,000 tokens. The order of a review goes over standard input, so a command line sets no limit here. */
+const MAX_DIFF = 100_000;
+/** Holds the names of all files such a diff can have. */
+const MAX_COMMITS = 40_000;
+const MAX_READ = 32 * 1024 * 1024;
+
+function reviewGit(review: WorktreeReview, ...args: string[]) {
+  return spawnSync('git', ['--no-pager', '-c', 'core.quotePath=false', ...args, `${review.targetHead}..${review.sourceHead}`, '--'], {
+    cwd: review.path, encoding: 'utf8', windowsHide: true, timeout: 30_000,
+    maxBuffer: MAX_READ, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  });
+}
+
+/** The name behind `a/` or `b/`. Every line of a file begins with a space, a plus or a minus, so only a header can match. */
+const unreadable = (diff: string) => [...diff.matchAll(/^Binary files (.+) differ$/gm)].map(([, names]) =>
+  (/ and "?b\/(.+?)"?$/.exec(names!) ?? /^"?a\/(.+?)"? and \/dev\/null$/.exec(names!))?.[1] ?? names!);
+
+function largestFile(diff: string): string {
+  const files = diff.split(/^(?=diff --git )/m), largest = files.reduce((most, file) => file.length > most.length ? file : most, '');
+  return (/^\+\+\+ "?b\/(.+?)"?\t?$/m.exec(largest) ?? /^--- "?a\/(.+?)"?\t?$/m.exec(largest))?.[1] ?? '…';
+}
 
 /** Give the reviewer the exact, bounded committed diff. A run that only reads
  * must not depend on shell approvals to discover what it is reviewing. */
 export function queueReviewDiff(review: WorktreeReview): string {
   if (!review.canFastForward || review.sourceStatus.length)
     throw new Error('Independent review needs a clean, fast-forward card worktree.');
-  const result = spawnSync('git', ['--no-pager', 'diff', '--no-ext-diff', '--no-textconv',
-    '--full-index', '--no-color', `${review.targetHead}..${review.sourceHead}`, '--'], {
-    cwd: review.path, encoding: 'utf8', windowsHide: true, timeout: 30_000,
-    maxBuffer: 96 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-  });
-  if (result.error || result.status !== 0 || !result.stdout?.trim())
+  const result = reviewGit(review, 'diff', '--no-ext-diff', '--no-textconv', '--full-index', '--no-color', '--src-prefix=a/', '--dst-prefix=b/');
+  const overflow = (result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS';
+  if (!overflow && (result.error || result.status !== 0) || !result.stdout?.trim())
     throw new Error('Independent review could not read the committed Git diff.');
   const diff = result.stdout.trimEnd();
-  if (diff.length > 18_000 || /^Binary files |^GIT binary patch/m.test(diff))
-    throw new Error('Committed diff is too large or binary for the bounded independent review. Review it manually.');
-  const commits = spawnSync('git', ['--no-pager', 'log', '--no-show-signature',
-    '--format=commit %H%nAuthor: %an <%ae>%nSubject: %s', '--name-status',
-    `${review.targetHead}..${review.sourceHead}`, '--'], {
-    cwd: review.path, encoding: 'utf8', windowsHide: true, timeout: 30_000,
-    maxBuffer: 32 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-  });
-  if (commits.error || commits.status !== 0 || !commits.stdout?.trim() || commits.stdout.length > 4_000)
+  // A shortened change or a picture nobody looked at must never count as reviewed.
+  const unseen = unreadable(diff);
+  if (unseen.length)
+    throw new Error(`Independent review reads only text and cannot see ${clip(unseen.slice(0, 3).join(', '), 300)}${unseen.length > 3 ? ' …' : ''}. Review this change yourself.`);
+  if (overflow || diff.length > MAX_DIFF)
+    throw new Error(`This change is too large for the independent review, most of it is in ${clip(largestFile(diff), 300)}. The review reads up to 100,000 characters. Review it yourself or split the task.`);
+  const commits = reviewGit(review, 'log', '--no-show-signature', '--format=commit %H%nAuthor: %an <%ae>%nSubject: %s', '--name-status');
+  if (commits.error || commits.status !== 0 || !commits.stdout?.trim() || commits.stdout.length > MAX_COMMITS)
     throw new Error('Independent review could not read bounded commit metadata. Review it manually.');
   return `Commit records:\n${commits.stdout.trimEnd()}\n\nCommitted diff:\n${diff}`;
 }

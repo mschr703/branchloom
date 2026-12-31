@@ -593,7 +593,9 @@ export class SessionRunner {
         ...(onlyReads && !finalFile
           ? buildAgentArgs(readOnlyAgent(agent), prompt, input.mode ?? 'interactive', undefined, launchOverrides, undefined, false, conversation)
           : buildAgentArgs(commands ? commandAgent(agent, commands, this.store.worktreeBase, { studio: studio !== null, links: worktree ? sharedFolders(this.store, card.id, project.path) : [] })
-            : studio ? studioCodexProfile(agent) : agent, prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, withoutHelpers, conversation))];
+            : studio ? studioCodexProfile(agent) : agent, input.readOnly ? '' : prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, withoutHelpers, conversation)),
+        // The evidence of a review can be longer than a command line. Both programs then read the order from standard input.
+        ...(input.readOnly ? [agent.kind === 'claude' ? '-p' : '-'] : [])];
       // A terminal on Windows would only end with the number 206.
       refuseSurplus(commandLineSurplus(launcher.executable, args));
     } catch (error) {
@@ -634,7 +636,7 @@ export class SessionRunner {
       }).immediate();
       attempted = true;
       child = leavesFinalMessage(agent.kind, input.mode)
-        ? new CodexPipeProcess(launcher.executable, args, options)
+        ? new CodexPipeProcess(launcher.executable, args, input.readOnly ? { ...options, stdin: prompt } : options)
         : spawnPty(launcher.executable, args, options);
     } catch (error) {
       this.metadataBridge?.revoke(row.id);

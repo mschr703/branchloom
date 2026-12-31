@@ -7,11 +7,11 @@ import { DONE_MARKER, type CardStart, type SessionRunner } from '../../src/main/
 import { keepDecision } from '../../src/main/decisions';
 import { setIntegrationTestScript, runIntegrationTest } from '../../src/main/integration-evidence';
 import { advanceAutomaticIntegrations, enqueueIntegration, prepareIntegration, setIntegrationPolicy } from '../../src/main/integration-queue';
-import { ensureCardWorktree } from '../../src/main/git-worktree';
+import { ensureCardWorktree, reviewCardWorktree } from '../../src/main/git-worktree';
 import { reserveCardSession } from '../../src/main/parallel-runs';
 import { ProjectQueueEngine } from '../../src/main/queue';
 import { queueStartPreview, startReviewedProjectQueue } from '../../src/main/queue-start-review';
-import { REVIEW_PASS_MARKER, queueAgentReviewMatches } from '../../src/main/queue-agent-review';
+import { REVIEW_PASS_MARKER, queueAgentReviewMatches, queueReviewDiff } from '../../src/main/queue-agent-review';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 import { WorkflowEngine } from '../../src/main/workflows';
@@ -131,6 +131,32 @@ it('accepts Codex and Claude Code as reviewer, but no other program and no profi
       steps: [{ ...write!, agentId: alone.id }, { ...review!, agentId: alone.id }] })).toThrow('separate Codex or Claude Code preset');
   } finally { f.store.close(); }
 });
+
+it('gives the reviewer a large change whole and names the file it cannot judge', () => {
+  const f = fixture();
+  try {
+    const { path } = ensureCardWorktree(f.store, f.card.id), base = git(path, 'rev-parse', 'HEAD');
+    const diff = (files: Record<string, string | Buffer>) => {
+      git(path, 'reset', '-q', '--hard', base);
+      mkdirSync(join(path, 'Bilder'), { recursive: true });
+      for (const [name, content] of Object.entries(files)) writeFileSync(join(path, name), content);
+      git(path, 'add', '.');
+      git(path, '-c', 'user.name=Branchloom Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Change');
+      return queueReviewDiff(reviewCardWorktree(f.store, f.card.id)!);
+    };
+    const lines = (count: number) => Array.from({ length: count }, (_, index) => `local value${index} = ${index} -- a line of an ordinary module\n`).join('');
+    const whole = diff({ 'zug.luau': lines(1200) });
+    expect(whole.length).toBeGreaterThan(60_000);
+    expect(whole).toContain('+local value0 = 0');
+    expect(whole).toContain('+local value1199 = 1199');
+    // Only Git itself says that a file is a picture, a line about one does not.
+    expect(diff({ 'notes.md': 'Binary files a/x.png and b/x.png differ\nGIT binary patch\n' })).toContain('+GIT binary patch');
+    const picture = Buffer.from([0x89, 0x50, 0, 1, 2, 0]);
+    expect(() => diff({ 'zug.luau': lines(2), 'Bilder/Zug größer.png': picture })).toThrow('cannot see Bilder/Zug größer.png. Review this change yourself.');
+    expect(() => diff({ 'a.png': picture, 'b.png': picture, 'c.png': picture, 'd.png': picture })).toThrow('cannot see a.png, b.png, c.png ….');
+    expect(() => diff({ 'klein.luau': lines(20), 'Land schaft.luau': lines(2500) })).toThrow('most of it is in Land schaft.luau.');
+  } finally { f.store.close(); }
+}, 60_000);
 
 it('rejects a verdict if the card worktree changed after the recorded Git result', async () => {
   const f = fixture();
