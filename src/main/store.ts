@@ -79,7 +79,7 @@ import { installProjectGoals } from './project-goal-store';
 import { installRunProofs, proofCounts } from './run-proof';
 import { finishedRunsByCard } from './finished-runs';
 import { installCodexObservedEvents } from './codex-observed-events';
-import { installQueueAgentReview, refusedReview } from './queue-agent-review';
+import { installQueueAgentReview, refusedReview, workedOn } from './queue-agent-review';
 import { installBasisReceipts } from './worktree-basis-receipts';
 import { parseProjectPackage, type ProjectPackage } from './project-package';
 import { exportProjectWorkflows, importProjectWorkflows } from './project-workflows';
@@ -1051,7 +1051,8 @@ export class StudioStore {
     this.db.prepare('UPDATE workflows SET steps_json = ? WHERE id = ?').run(json(flow.steps.map((step, index) => {
       const now = steps[index];
       // Whoever built it does not review it.
-      const builtIt = step.qualityReview && flow.steps.slice(0, flow.currentStep).some(({ agentId }) => agentId === now?.agentId);
+      const builtIt = step.qualityReview && !!now?.agentId && (flow.steps.slice(0, flow.currentStep).some(({ agentId }) => agentId === now.agentId)
+        || flow.cardIds.some(id => workedOn(this.db, workflowId, id, now.agentId!)));
       return index < flow.currentStep || !step.agentId || !now?.agentId || builtIt ? step : { ...step, agentId: now.agentId, model: now.model, effort: now.effort };
     })), workflowId);
   }

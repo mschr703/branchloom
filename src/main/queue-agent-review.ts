@@ -197,6 +197,11 @@ export function recordQueueAgentReview(store: StudioStore, input: Verdict): bool
   return released;
 }
 
+/** Whoever worked on the card in this route is not independent, also where the card brought its own agent for that. */
+export const workedOn = (db: Database.Database, workflowId: string, cardId: string, agentId: string): boolean => Boolean(db.prepare(`SELECT 1 FROM sessions s
+  JOIN session_usage_origins o ON o.session_id = s.id LEFT JOIN queue_review_launches r ON r.session_id = s.id
+  WHERE o.workflow_id = ? AND s.card_id = ? AND s.agent_id = ? AND r.session_id IS NULL`).get(workflowId, cardId, agentId));
+
 function releases(store: StudioStore, input: Verdict): boolean {
   const { session, workflow, stepIndex, finalOutput } = input;
   if (basisSessionBlocker(store, session.id) || basisWorkflowBlocker(store, workflow.id)) return false;
@@ -204,7 +209,8 @@ function releases(store: StudioStore, input: Verdict): boolean {
   if (!step?.qualityReview || stepIndex !== workflow.steps.length - 1 || !step.agentId || step.agentId !== session.agentId
     || !step.useWorktree || step.parallel || session.state !== 'exited' || session.exitCode !== 0
     || !workflow.steps.slice(0, stepIndex).some((item) => item.agentId && item.agentId !== step.agentId)
-    || workflow.steps.slice(0, stepIndex).some((item) => item.agentId === step.agentId)) return false;
+    || workflow.steps.slice(0, stepIndex).some((item) => item.agentId === step.agentId)
+    || workedOn(store.db, workflow.id, session.cardId, step.agentId)) return false;
   if (outputLines(finalOutput).at(-2) !== REVIEW_PASS_MARKER) return false;
   const evidence = sessionRunEvidence(store, { projectId: session.projectId, sessionId: session.id });
   const launch = evidence.launch?.git;

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setCardAgentChoice } from '../../src/main/card-agent-choice';
 import { saveCardWorkspace } from '../../src/main/card-workspace';
 import { DONE_MARKER } from '../../src/main/cli';
-import { REVIEW_PASS_MARKER } from '../../src/main/queue-agent-review';
+import { REVIEW_PASS_MARKER, reviewOfCommit } from '../../src/main/queue-agent-review';
 import { queueOutlook } from '../../src/main/queue-outlook';
 import { queueRetry } from '../../src/shared/queue-cards';
 import { isQueueRoute, usualQueueColumns, type QueueRouteInput } from '../../src/shared/queue-route';
@@ -166,6 +166,29 @@ describe('a second agent that reads every finished change', () => {
     f.store.saveQueueRoute(route(f, { agentId: f.claude.id, reviewerId: f.codex.id }));
     f.queue.retryCard(queueRetry(f.flowOf('Karte 1')!));
     expect(f.starts.at(-1)).toMatchObject({ agentId: f.claude.id, readOnly: true });
+  }, TIME);
+
+  it('is not the agent that only this card has for the work', async () => {
+    const f = board({ cards: 1, capacity: 1 });
+    const own = f.store.saveAgent({ name: 'Own', kind: 'claude', command: f.claude.command, args: [], model: null, enabled: true });
+    setCardAgentChoice(f.store, { projectId: f.project.id, cardId: f.id('Karte 1'), choice: { agentId: own.id, model: null, effort: null } });
+    switchOn(f, { reviewerId: f.claude.id });
+    expect(f.starts.at(-1)).toMatchObject({ agentId: own.id });
+    await f.succeed('Karte 1');
+    await f.fail('Karte 1');
+    f.queue.setState({ projectId: f.project.id, state: 'off' });
+    f.store.saveQueueRoute(route(f, { reviewerId: own.id }));
+    f.queue.retryCard(queueRetry(f.flowOf('Karte 1')!));
+    expect(f.starts.at(-1)).toMatchObject({ agentId: f.claude.id, readOnly: true });
+    await f.fail('Karte 1');
+    // Whatever way it got there, its own word releases nothing.
+    const flow = f.flowOf('Karte 1')!;
+    f.store.db.prepare('UPDATE workflows SET steps_json = ? WHERE id = ?').run(JSON.stringify(flow.steps.map(step => step.qualityReview ? { ...step, agentId: own.id } : step)), flow.id);
+    f.queue.retryCard(queueRetry(f.flowOf('Karte 1')!));
+    expect(f.starts.at(-1)).toMatchObject({ agentId: own.id, readOnly: true });
+    await f.end('Karte 1', 0, PASSED);
+    expect(f.flowOf('Karte 1')).toMatchObject({ state: 'paused' });
+    expect(reviewOfCommit(f.store.db, f.id('Karte 1'), f.starts.at(-1)!.review!.sourceHead)).toBeNull();
   }, TIME);
 });
 
