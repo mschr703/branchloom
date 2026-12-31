@@ -170,10 +170,13 @@ async function git(cwd: string, args: string[], maxBuffer = 3_000_000): Promise<
   return result.stdout;
 }
 
+/** Git was too slow on a busy computer. That says nothing about the project. */
+const unanswered = (error: unknown) => error instanceof Error && 'killed' in error && error.killed === true;
+
 async function baseCommit(cwd: string): Promise<string> {
   for (const candidate of ['refs/heads/main', 'refs/heads/master', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main', 'refs/remotes/origin/master', 'HEAD']) {
     try { return (await git(cwd, ['rev-parse', '--verify', `${candidate}^{commit}`])).trim(); }
-    catch { /* Try the next available local reference. */ }
+    catch (error) { if (unanswered(error)) throw error; /* Try the next available local reference. */ }
   }
   throw new Error('No readable Git commit');
 }
@@ -390,9 +393,15 @@ async function doRefresh(store: StudioStore, projectId: string, force: boolean, 
       return true;
     }).immediate();
     if (!published && retry) return doRefresh(store, projectId, force, false);
-  } catch {
+  } catch (error) {
     store.db.transaction(() => {
       if (version() !== before || store.project(projectId).path !== project.path) return;
+      // Keep what was read last. The next refresh reads only what has changed since.
+      if (unanswered(error) && currentIndex(store, projectId)) {
+        store.db.prepare("UPDATE project_memory_index_state SET state='partial', warning=? WHERE project_id=?")
+          .run('Git hat gerade nicht geantwortet. Suche und Treffer zeigen den zuletzt gelesenen Stand.', projectId);
+        return;
+      }
       store.db.prepare("DELETE FROM project_memory_sources WHERE project_id = ? AND kind IN ('commit', 'code')").run(projectId);
       store.db.prepare('DELETE FROM project_memory_files WHERE project_id=?').run(projectId);
       saveState(store, projectId, { git_ref: null, repository: null, project_prefix: null, state: 'git-unavailable', code_files_seen: 0, code_files_indexed: 0, warning: 'Git-Historie oder Quellstand ist für dieses Projekt derzeit nicht lesbar.' });

@@ -5,6 +5,7 @@ import { useUiLanguage } from '../ui-language';
 import { languageLocale } from '../language';
 import { projectChatText } from './project-chat-language';
 import { settingNote } from './setup-hint-language';
+import { memoryText } from './memory-phrases-language';
 import { ProjectChatContext } from './ProjectChatContext';
 
 type Props = {
@@ -32,6 +33,7 @@ export function ProjectChatInfo({ reply, previous, active, onOpenCard, onOpenSes
   const sources = reply?.sources ?? previous?.sources ?? [];
   const overview = (reply ?? previous)?.overview ?? [], count = sources.length + overview.length;
   const indexedAt = reply?.index.indexedAt ?? previous?.indexedAt;
+  const warning = reply?.index.warning && memoryText.message(language, reply.index.warning);
   const label = reply || previous ? t.lastSources : t.chatInfo;
   function dismiss() {
     setShown(false);
@@ -64,7 +66,7 @@ export function ProjectChatInfo({ reply, previous, active, onOpenCard, onOpenSes
     <button className="project-chat-info" ref={button} type="button" aria-controls={id} aria-expanded={open}
       aria-label={label} title={label} onClick={() => setShown(value => !value)}>
       <Info size={17} aria-hidden="true" />
-      {reply?.index.warning && <span className="chat-source-warning" title={reply.index.warning} />}
+      {warning && <span className="chat-source-warning" title={warning} />}
     </button>
     <aside ref={panel} id={id} tabIndex={-1} aria-label={label} hidden={!open}
       className="project-chat-evidence project-chat-sources">
@@ -84,7 +86,7 @@ export function ProjectChatInfo({ reply, previous, active, onOpenCard, onOpenSes
         </p>
         {reply?.supplied && <ProjectChatContext language={language} supplied={reply.supplied}
           cited={reply.sources} kinds={kinds} />}
-        {reply?.index.warning && <p className="project-chat-warning">{reply.index.warning}</p>}
+        {warning && <p className="project-chat-warning">{warning}</p>}
         {count > 0 && <ol>{overview.map(id => <li key={id}><strong>{overviews[id]}</strong></li>)}{sources.map(hit => {
           const jump = hit.kind === 'task' && hit.cardId && onOpenCard ? () => onOpenCard(hit.cardId!)
             : hit.kind === 'conversation' && hit.sessionId && onOpenSession ? () => onOpenSession(hit.sessionId!)
