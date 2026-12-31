@@ -32,9 +32,9 @@ export async function reviewCardWorktreeConflicts(store: StudioStore, cardId: st
   try {
     targetRoot = (await git(project.path, ['rev-parse', '--show-toplevel'], deadline)).trim();
     targetCommon = (await git(targetRoot, ['rev-parse', '--path-format=absolute', '--git-common-dir'], deadline)).trim();
-    targetHead = (await git(targetRoot, ['rev-parse', '--verify', 'HEAD'], deadline)).trim();
+    targetHead = await head(targetRoot, deadline);
     const path = await verifiedCardWorktree(store, own, targetRoot, targetCommon, deadline);
-    ownPaths = await changedPaths(path, targetRoot, deadline, baseOf(cardId)?.commit);
+    ownPaths = await changedPaths(path, targetRoot, deadline, baseOf(cardId)?.commit ?? targetHead);
   } catch (error) { ownReason = error instanceof Error ? error.message : 'Git-Prüfung fehlgeschlagen.'; }
 
   const peers: ConflictRadarPeer[] = [];
@@ -45,7 +45,7 @@ export async function reviewCardWorktreeConflicts(store: StudioStore, cardId: st
       if (!ownPaths) throw new Error(ownReason ?? 'Diese Karte konnte nicht geprüft werden.');
       const path = await verifiedCardWorktree(store, record, targetRoot, targetCommon, deadline);
       if (await samePath(own.path, path)) throw new Error('Beide Karten teilen denselben Worktree.');
-      const otherPaths = await changedPaths(path, targetRoot, deadline, baseOf(record.cardId)?.commit);
+      const otherPaths = await changedPaths(path, targetRoot, deadline, baseOf(record.cardId)?.commit ?? targetHead);
       const commonPaths = overlap(ownPaths, otherPaths);
       peers.push({ cardId: record.cardId, cardTitle: title, sessionId: null, state: commonPaths.length ? 'overlap' : 'clear', changedCount: otherPaths.size, commonPaths: commonPaths.slice(0, 30), commonCount: commonPaths.length, reason: null });
     } catch (error) {
@@ -150,7 +150,7 @@ export async function reviewProjectConflicts(store: StudioStore, projectId: stri
           const { paths, basis } = await inspectBasis(store, record, since ?? projectHead, prefix, deadline, session.id);
           return { session, title, path, paths, basis, from: since ?? projectHead, reason: null };
         }
-        return { session, title, path, paths: await changedPaths(path, targetRoot, deadline, since), reason: null };
+        return { session, title, path, paths: await changedPaths(path, targetRoot, deadline, since ?? projectHead), reason: null };
       } catch (error) {
         return { session, title, path: null, paths: null, reason: error instanceof Error ? error.message : 'Git-Prüfung fehlgeschlagen.' };
       }
