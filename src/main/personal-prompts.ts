@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { personalPromptLimit, promptIcons, promptNameLimit, promptPreview, promptTextLimit, validPromptText,
   type PersonalPrompt, type PersonalPromptLibrary, type PersonalPromptRequest, type PersonalPromptResult } from '../shared/personal-prompts';
+import { isTeamSilence } from '../shared/team-outage';
 import type { TeamPromptScope } from '../shared/team-prompts';
 import { sensitivePromptText as sensitive } from './team-prompts-safety';
 import type { StudioStore } from './store';
@@ -11,6 +12,8 @@ type Protection = Pick<TeamSecretStorage,'isAsyncEncryptionAvailable'|'encryptSt
 type Remote = Pick<TeamRemoteClient,'workspace'|'checkoutSession'>;
 const uuid = (id:unknown) => typeof id==='string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
 const unavailable = {error:'unavailable'} as const;
+// Nobody refused anything. The text on screen may stay for the next attempt.
+const offline = {error:'offline'} as const;
 const changed = {error:'changed'} as const;
 const invalid = {error:'invalid'} as const;
 const unsafe = {error:'unsafe'} as const;
@@ -96,7 +99,7 @@ export class PersonalPrompts {
     const key = libraryKey(input);
     const raw = this.stored(key);
     const result = await this.handle(input);
-    if ('error' in result) return result;
+    if ('error' in result) return result.error === 'offline' ? unavailable : result;
     if (!('library' in result) || result.library.revision !== revision || raw !== this.stored(key)) return changed;
     const saved = result.library.prompts.find(prompt => prompt.id === id);
     if (!saved) return changed;
@@ -154,6 +157,6 @@ export class PersonalPrompts {
         ? this.store.db.prepare('INSERT INTO settings(key,value_json) VALUES (?,?) ON CONFLICT(key) DO NOTHING').run(key,encoded)
         : this.store.db.prepare('UPDATE settings SET value_json=? WHERE key=? AND value_json=?').run(encoded,key,raw);
       return saved.changes===1 ? {library:next} : changed;
-    } catch { return unavailable; }
+    } catch (error) { return isTeamSilence(error) ? offline : unavailable; }
   }
 }

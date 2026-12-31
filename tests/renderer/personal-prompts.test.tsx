@@ -381,7 +381,7 @@ it.each([
 const localEdit = { name:'Local draft', icon:'code', message:'Review {selection} for {project}.', favorite:false } as const;
 const remoteEdit = { ...review, message:'Changed in another window.' };
 
-async function interruptedEdit(error:'changed'|'unavailable' = 'changed') {
+async function interruptedEdit(error:'changed'|'unavailable'|'offline' = 'changed') {
   const f = await setup([review],'manage','en');
   const confirm = vi.spyOn(window,'confirm').mockReturnValue(false);
   onTestFinished(()=>{confirm.mockRestore();});
@@ -445,6 +445,23 @@ function expectPrivateEditHidden() {
   const text=[dialog.textContent,...values].join('\n');
   for (const value of [localEdit.name,localEdit.message,review.name,review.message]) expect(text).not.toContain(value);
 }
+
+it('puts an unsaved prompt aside while the team server does not answer and brings it back after reload',async()=>{
+  const f=await interruptedEdit('offline');
+  f.personalPrompts.mockResolvedValueOnce({error:'offline'})
+    .mockResolvedValueOnce({library:{revision:'current',prompts:[review]}});
+  for (const label of ['Reload','Reload']) {
+    expect(document.querySelector('dialog [role=alert]')?.textContent).toContain('The team server is not answering');
+    expectPrivateEditHidden();
+    await f.choose(label);
+  }
+  expect(document.querySelector('dialog [role=alert]')).toBeNull();
+  expect(document.querySelector<HTMLInputElement>('dialog input:not([type=checkbox])')?.value).toBe(localEdit.name);
+  expect(document.querySelector<HTMLTextAreaElement>('dialog textarea')?.value).toBe(localEdit.message);
+  expect(f.personalPrompts.mock.calls.map(([request])=>request.action)).toEqual(['read','save','read','read']);
+  await f.choose('Save');
+  expect(f.personalPrompts).toHaveBeenLastCalledWith({...scope,action:'save',revision:'current',prompt:{...localEdit,id:review.id}});
+});
 
 it.each(['save','reload'] as const)('removes private text from the dialog when storage is unavailable on %s',async phase=>{
   const f=await interruptedEdit(phase==='save'?'unavailable':'changed');

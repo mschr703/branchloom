@@ -7,6 +7,7 @@ import { UiLanguageContext } from '../../src/renderer/ui-language';
 import { QuickPrompts, type PromptRun } from '../../src/renderer/components/QuickPrompts';
 import { agentPrompts, quickPromptText } from '../../src/renderer/components/quick-prompt-language';
 import { managerPromptText } from '../../src/renderer/components/manager-prompt-language';
+import { personalPromptText } from '../../src/renderer/components/personal-prompt-language';
 import { workCopy } from '../../src/renderer/components/work-chat-copy';
 import { promptPreview, validPromptText, type PersonalPromptRequest, type PersonalPromptResult } from '../../src/shared/personal-prompts';
 
@@ -237,14 +238,17 @@ it('prepares the saved prompt by revision and id with only the requested card, o
   expect(f.onManager).not.toHaveBeenCalled();
 });
 
-it.each(['changed', 'unsafe', 'rejected', 'different text'] as const)('keeps a failed preparation in the panel (%s)', async failure => {
+it.each(['changed', 'unsafe', 'offline', 'rejected', 'different text'] as const)('keeps a failed preparation in the panel (%s)', async failure => {
   const f = await fillReviewPrompt(false);
   if (failure === 'rejected') f.personalPrompts.mockRejectedValueOnce(Error('Unavailable'));
   else f.personalPrompts.mockResolvedValueOnce(failure === 'different text' ? { text: 'Review another invoice' } : { error: failure });
   await f.submit();
   expect(f.onManager).not.toHaveBeenCalled();
   expect(f.onRun).not.toHaveBeenCalled();
-  expect(f.panel()!.querySelector('[role=alert]')?.textContent?.trim()).toBeTruthy();
+  const text = f.panel()!.querySelector('[role=alert]')?.textContent?.trim();
+  expect(text).toBeTruthy();
+  // Trying again starts over here, so nothing may promise that the filled fields stay.
+  if (failure === 'offline') expect(text).toContain(personalPromptText('de')('unavailable'));
 });
 
 it.each(['manager declined', 'run declined', 'occupied'])('keeps the filled prompt and recipient for a retry (%s)', async reason => {
