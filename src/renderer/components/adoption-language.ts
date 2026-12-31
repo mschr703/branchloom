@@ -149,6 +149,8 @@ const labels = {
   openReviews: line('Prüfung öffnen', 'Open the review', 'Ouvrir la vérification', '打开审核', 'Открыть проверку'),
   requirements: line('Seit dem letzten Lauf gelten andere Vorgaben. Ob das Ergebnis dazu passt, ist nicht geprüft.', 'Different requirements apply since the last run. Nobody has checked whether the result fits them.',
     'D’autres consignes s’appliquent depuis la dernière exécution. Personne n’a vérifié si le résultat y correspond.', '自上次运行以来，要求已发生变化。尚未检查结果是否符合。', 'С последнего запуска действуют другие требования. Подходит ли к ним результат, не проверено.'),
+  leftOut: line('Nicht auswählbar, weil seit dem letzten Lauf andere Vorgaben gelten:', 'Cannot be selected because different requirements apply since the last run:',
+    'Sélection impossible, car d’autres consignes s’appliquent depuis la dernière exécution :', '无法选择，因为自上次运行以来要求已发生变化：', 'Нельзя выбрать, потому что с последнего запуска действуют другие требования:'),
   mayConcern: line('Seit dem letzten Lauf hat sich etwas geändert, das auch diese Karte betreffen könnte.', 'Something has changed since the last run that may concern this card too.',
     'Depuis la dernière exécution, quelque chose a changé qui pourrait aussi concerner cette carte.', '自上次运行以来有内容发生了变化，可能也涉及此卡片。', 'С последнего запуска кое-что изменилось, и это может касаться и этой карточки.'),
   meanwhile: line('Noch ist nichts übernommen. Während du geprüft hast, hat sich etwas geändert.', 'Nothing has been adopted yet. Something changed while you were reviewing.',

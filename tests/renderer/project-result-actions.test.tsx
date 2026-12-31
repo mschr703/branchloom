@@ -119,7 +119,7 @@ it('keeps a card apart whose requirements changed, says what changed and lets th
   // Only the two that can go on count, so both are chosen at once.
   expect([...el.querySelectorAll('.batch-selection label')].map(row => [row.querySelector('bdi')!.textContent, row.querySelector('input')!.checked])).toEqual([['Card a', true], ['Card b', true]]);
   const apart = el.querySelector('.batch-individual')!;
-  expect(apart.querySelector('[role=status]')!.textContent).toBe('Seit dem letzten Lauf gelten andere Vorgaben. Ob das Ergebnis dazu passt, ist nicht geprüft.');
+  expect(apart.querySelector('[role=status]')!.textContent).toBe('Nicht auswählbar, weil seit dem letzten Lauf andere Vorgaben gelten:');
   expect(apart.textContent).toContain('Neue Regel: „Antworte auf Deutsch.“');
   await click('.batch-individual button');
   expect(opened).toHaveBeenCalledExactlyOnceWith('c');
@@ -136,7 +136,7 @@ it('says why no two cards are left when their requirements changed', async () =>
   await act(async () => { root.render(<BatchResults projectId="p" version={0} language="en" onIntegrated={vi.fn()} />); });
   await click('.result-action-title');
   expect(el.querySelectorAll('.batch-selection input')).toHaveLength(0);
-  expect(el.querySelector('.batch-selection')!.textContent).toContain('Different requirements apply since the last run. Nobody has checked whether the result fits them.');
+  expect(el.querySelector('.batch-selection')!.textContent).toContain('Cannot be selected because different requirements apply since the last run:');
   expect([...el.querySelectorAll('.batch-individual li')].map(row => row.textContent)).toEqual(['The design rules have changed.', 'The design rules have changed.']);
   expect(api.previewResultBatch).not.toHaveBeenCalled();
 });

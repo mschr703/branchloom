@@ -151,7 +151,7 @@ function BatchPanel({ projectId, language, onIntegrated, onOpenCard, changesFor,
   </div> : null;
   const changes = adoptionText(language);
   const heldHint = held.length > 0 && <div className="batch-individual">
-    <p role="status">{changes('requirements')}</p>
+    <p role="status">{changes('leftOut')}</p>
     {held.map(row => <div key={row.cardId}>{single(row)}<ChangedRequirements items={row.requirements!.changed} language={language} limit={3} /></div>)}
   </div>;
   const saveOpenCards = chosen.flatMap(row => row.openToken ? [row.openToken] : []);
