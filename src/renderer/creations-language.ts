@@ -221,6 +221,7 @@ export const creationPhrases = phraseBook({
   Ordnername: ['Folder name', 'Nom du dossier', '文件夹名称', 'Название папки'],
   Ordnerpfad: ['Folder path', 'Chemin du dossier', '文件夹路径', 'Путь к папке'],
   'Ohne Ordner': ['Unfiled', 'Sans dossier', '未归档', 'Без папки'],
+  '{0} {0|Entwurf|Entwürfe}': ['{0} {0|draft|drafts}', '{0} {0|ébauche|ébauches}', '{0} 个草稿', '{0} {0|черновик|черновика|черновиков}'],
   'Neuer Ordner': ['New folder', 'Nouveau dossier', '新建文件夹', 'Новая папка'],
   'Ordner speichern': ['Save folder', 'Enregistrer le dossier', '保存文件夹', 'Сохранить папку'],
   'Ordner umbenennen': ['Rename folder', 'Renommer le dossier', '重命名文件夹', 'Переименовать папку'],

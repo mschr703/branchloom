@@ -99,6 +99,8 @@ Neben den Vorschlägen steht, was im Projekt noch fehlt, und darunter die Sammlu
 
 Eine Datei darf bis zu 25 MB groß sein. Branchloom legt eine eigene Kopie an, deine Datei bleibt, wo sie ist.
 
+Mit **Neuer Ordner** ordnest du die Sammlung, auch Ordner in Ordnern. Links stehen die Ordner mit der Zahl ihrer Entwürfe, rechts liegt, was im offenen Ordner ist. Beides ist eine Fläche, damit du siehst, woher die Entwürfe kommen. Einen Entwurf ziehst du auf einen anderen Ordner oder verschiebst ihn im geöffneten Eintrag.
+
 Ein Klick öffnet einen Eintrag. Dort änderst du den Namen, hängst ihn an Karten, speicherst ihn oder entfernst ihn. Icons, Bilder und gebaute Modelle kannst du nachbessern, Icons als PNG oder SVG speichern, Modelle als GLB oder RBXMX. Bis zu 200 Stück passen hinein. Entfernst du etwas, verschwindet es auch von den Karten. Was davon schon im Projekt liegt, bleibt dort.
 
 Im geöffneten Eintrag kannst du genauer hinsehen:

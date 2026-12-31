@@ -1,5 +1,5 @@
-import { useRef, useState, type DragEvent } from 'react';
-import { Check, ChevronRight, Folder, FolderOpen, FolderPlus, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useRef, useState, type CSSProperties, type DragEvent } from 'react';
+import { Check, ChevronRight, FolderPlus, LayoutGrid, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { CREATION_NAME, type Creation, type CreationFolder, type CreationScope, type CreationsView } from '../../shared/creations';
 import { creationPhrases } from '../creations-language';
 import type { useCreations } from '../use-creations';
@@ -52,6 +52,12 @@ export function CreationLocation({ item, folders, creations, onLocation }: {
   </section>;
 }
 
+/** The front of the folder leans towards you while it is open. */
+function FolderMark({ open }: { open: boolean }) {
+  return <svg className="folder-mark" data-open={open || undefined} viewBox="0 0 24 24" width={17} height={17} aria-hidden>
+    <path d="M3 19V6.5a2 2 0 0 1 2-2h4.2l2 2.6H19a2 2 0 0 1 2 2V19" /><path d="M3 10.5L21 10.5L21 19.5L3 19.5Z" /></svg>;
+}
+
 type Editing = { from: string | null; name: string; previous?: string; folderId: string };
 type Props = {
   scope: CreationScope; view: CreationsView; creations: Actions; current?: CreationFolder;
@@ -65,8 +71,16 @@ export function CreationCollection({ scope, view, creations, current, onLocation
   const [over, setOver] = useState<string | null>(), drag = useRef<{ creationId: string; from: string | null; expectedRevision: number }>(undefined);
   const title = useRef<HTMLHeadingElement>(null);
   const from = current?.id ?? null, canEdit = may && !unsupported && view.folders !== undefined;
+  // Nothing moves before somebody opens another folder.
+  const seen = useRef(from), turned = useRef(false);
+  if (seen.current !== from) { seen.current = from; turned.current = true; }
   const path = pathTo(folders, current), listed = new Set(current?.creationIds ?? folders.flatMap(folder => folder.creationIds));
   const kept = collection.filter(item => !item.waits && (current ? listed.has(item.id) : !listed.has(item.id))).reverse();
+  const rows = ordered(folders), within = (folder?: CreationFolder) => {
+    if (folder === current) return kept.length;
+    const ids = new Set(folder ? folder.creationIds : folders.flatMap(entry => entry.creationIds));
+    return collection.filter(item => !item.waits && ids.has(item.id) === Boolean(folder)).length;
+  };
   const editable = current?.mine && canEdit, empty = current && !current.creationIds.length && !folders.some(folder => folder.parentId === current.id);
   const choose = (id: string | null) => { setEdit(undefined); onLocation(id); };
   const cancel = () => { setEdit(undefined); title.current?.focus({ preventScroll: true }); };
@@ -92,9 +106,9 @@ export function CreationCollection({ scope, view, creations, current, onLocation
     setCollapsed(false);
   };
   const entry = (folder?: CreationFolder, depth = 0) => {
-    const id = folder?.id ?? null, name = folder?.name ?? t('Ohne Ordner'), active = id === from, Icon = active ? FolderOpen : Folder;
+    const id = folder?.id ?? null, name = folder?.name ?? t('Ohne Ordner'), active = id === from, count = within(folder);
     const allowed = () => canEdit && !busy && drag.current && drag.current.from !== id;
-    return <button type="button" key={id ?? ''} title={name} style={{ paddingInlineStart: 6 + depth * 10 }} aria-current={active ? 'location' : undefined}
+    return <button type="button" key={id ?? ''} title={count ? `${name} · ${t('{0} {0|Entwurf|Entwürfe}', count)}` : name} style={{ paddingInlineStart: 8 + depth * 12 }} aria-current={active ? 'location' : undefined}
       data-over={id === over || undefined} disabled={busy} onClick={() => choose(id)}
       onDragOver={event => { if (allowed()) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setOver(id); } }}
       onDragLeave={() => setOver(undefined)}
@@ -104,39 +118,40 @@ export function CreationCollection({ scope, view, creations, current, onLocation
         if (allowed() && source && event.dataTransfer.getData(dragType) === source.creationId)
           void run({ action: 'moveCreation', ...source, folderId: id });
         end();
-      }}><Icon size={15} aria-hidden /><span>{name}</span></button>;
+      }}>{folder ? <FolderMark open={active || id === over} /> : <LayoutGrid size={15} aria-hidden />}<span>{name}</span>{count > 0 && <i data-count={count} aria-hidden />}</button>;
   };
+  const tree = folders.length > 0 && !collapsed, naming = edit && edit.from === from && canEdit && <form className="creation-folder-name" onSubmit={event => { event.preventDefault(); void save(); }}
+    onKeyDown={event => { if (!busy && event.key === 'Escape' && !event.nativeEvent.isComposing) { event.stopPropagation(); event.preventDefault(); cancel(); } }}>
+    <input key={edit.folderId} autoFocus type="text" aria-label={t('Ordnername')} placeholder={t('Ordnername')} disabled={busy} maxLength={CREATION_NAME}
+      value={edit.name} onChange={event => setEdit({ ...edit, name: event.target.value })} />
+    <button type="submit" className="icon-button" disabled={busy || !edit.name.trim()} aria-label={t('Ordner speichern')} title={t('Ordner speichern')}><Check size={16} aria-hidden /></button>
+    <button type="button" className="icon-button" disabled={busy} aria-label={t('Abbrechen')} title={t('Abbrechen')} onClick={cancel}><X size={16} aria-hidden /></button>
+  </form>, renaming = edit?.previous !== undefined;
   const toggle = t(collapsed ? 'Ordner einblenden' : 'Ordner ausblenden');
   return <section className="creation-collection" aria-label={t('Sammlung')} data-folders={folders.length > 0 || undefined}>
     <header>
       {folders.length > 0 && <button type="button" className="icon-button" aria-label={toggle} title={toggle} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
         {collapsed ? <PanelLeftOpen size={16} aria-hidden /> : <PanelLeftClose size={16} aria-hidden />}</button>}
       <h3 ref={title} tabIndex={-1}>{t('Sammlung')}</h3>
-      {editable && <button type="button" className="icon-button" disabled={busy} aria-label={t('Ordner umbenennen')} title={t('Ordner umbenennen')}
-        onClick={() => setEdit({ from, name: current.name, previous: current.name, folderId: current.id })}><Pencil size={15} aria-hidden /></button>}
-      {editable && empty && <button type="button" className="icon-button" disabled={busy} aria-label={t('Leeren Ordner entfernen')} title={t('Leeren Ordner entfernen')} onClick={() => void remove()}><Trash2 size={15} aria-hidden /></button>}
       {canEdit && <button type="button" className="icon-button" disabled={busy} aria-label={t('Neuer Ordner')} title={t('Neuer Ordner')}
         onClick={() => setEdit({ from, name: '', folderId: crypto.randomUUID() })}><FolderPlus size={16} aria-hidden /></button>}
       {may && !unsupported && <button type="button" className="icon-button" disabled={busy} aria-label={t('Datei hinzufügen')} title={t('Datei hinzufügen')} onClick={() => void creations.add(from ? { folderId: from } : {})}><Plus size={16} aria-hidden /></button>}
     </header>
-    {current && <nav className="creation-path" aria-label={t('Ordnerpfad')}>
-      <button className="text-button" type="button" disabled={busy} onClick={() => choose(null)}>{t('Sammlung')}</button>
-      {path.map(part => <span key={part.id}><ChevronRight size={13} aria-hidden />{part === current ? <strong>{part.name}</strong> :
-        <button className="text-button" type="button" disabled={busy} onClick={() => choose(part.id)}>{part.name}</button>}</span>)}
-    </nav>}
-    {edit && edit.from === from && canEdit && <form className="creation-folder-name" onSubmit={event => { event.preventDefault(); void save(); }}
-      onKeyDown={event => { if (!busy && event.key === 'Escape' && !event.nativeEvent.isComposing) { event.stopPropagation(); event.preventDefault(); cancel(); } }}>
-      <input key={edit.folderId} autoFocus type="text" aria-label={t('Ordnername')} placeholder={t('Ordnername')} disabled={busy} maxLength={CREATION_NAME}
-        value={edit.name} onChange={event => setEdit({ ...edit, name: event.target.value })} />
-      <button type="submit" className="icon-button" disabled={busy || !edit.name.trim()} aria-label={t('Ordner speichern')} title={t('Ordner speichern')}><Check size={16} aria-hidden /></button>
-      <button type="button" className="icon-button" disabled={busy} aria-label={t('Abbrechen')} title={t('Abbrechen')} onClick={cancel}><X size={16} aria-hidden /></button>
-    </form>}
+    {!renaming && naming}
     <div className="creation-shelf">
-      {folders.length > 0 && !collapsed && <nav className="creation-folders" aria-label={t('Ordner')}>
-        {entry()}{ordered(folders).map(({ folder, depth }) => entry(folder, depth))}
-      </nav>}
+      {tree && <nav className="creation-folders" aria-label={t('Ordner')}>{entry()}{rows.map(({ folder, depth }) => entry(folder, depth))}</nav>}
+      <div className="creation-open" role={folders.length ? 'group' : undefined} aria-label={folders.length ? current?.name ?? t('Ohne Ordner') : undefined} data-turned={turned.current || undefined}
+        style={{ '--tab': current ? rows.findIndex(({ folder }) => folder === current) + 1 : 0 } as CSSProperties}>
+      {current && (renaming && naming || <div className="creation-open-head"><nav className="creation-path" aria-label={t('Ordnerpfad')}>
+        {!tree && <button className="text-button" type="button" disabled={busy} onClick={() => choose(null)}>{t('Sammlung')}</button>}
+        {path.map((part, step) => <span key={part.id}>{(step > 0 || !tree) && <ChevronRight size={13} aria-hidden />}{part === current ? <strong>{part.name}</strong> :
+          <button className="text-button" type="button" disabled={busy} onClick={() => choose(part.id)}>{part.name}</button>}</span>)}
+      </nav>
+      {editable && <button type="button" className="icon-button" disabled={busy} aria-label={t('Ordner umbenennen')} title={t('Ordner umbenennen')}
+        onClick={() => setEdit({ from, name: current.name, previous: current.name, folderId: current.id })}><Pencil size={14} aria-hidden /></button>}
+      {editable && empty && <button type="button" className="icon-button" disabled={busy} aria-label={t('Leeren Ordner entfernen')} title={t('Leeren Ordner entfernen')} onClick={() => void remove()}><Trash2 size={14} aria-hidden /></button>}</div>)}
       {unsupported ? <p className="creation-note">{t('Der Teamserver kennt diese Sammlung noch nicht. Speichere es so lange als Datei.')}</p> :
-        kept.length ? <ul>{kept.map(item => {
+        kept.length ? <ul key={from ?? ''}>{kept.map(item => {
           const cards = item.cards.length ? t('Hängt an {0} {0|Karte|Karten}', item.cards.length) : undefined;
           const draggable = canEdit && item.mine && folders.length > 0 && !busy;
           return <li key={item.id} data-creation={item.id}>
@@ -149,6 +164,7 @@ export function CreationCollection({ scope, view, creations, current, onLocation
           </li>;
         })}</ul> : folders.length ? <p className="creation-note">{t('Hier sind noch keine Entwürfe.')}</p>
           : may && <p className="creation-note">{t('Was du aufnimmst, liegt hier für alle Karten bereit.')}</p>}
+      </div>
     </div>
     {!may && !unsupported && <p className="creation-note">{t('Aufnehmen kann, wer hier Agenten starten oder Karten verwalten darf.')}</p>}
   </section>;

@@ -120,6 +120,28 @@ it('adds and renames a subfolder, keeps a suggestion there and returns to it aft
   expect(node.querySelector('[data-creation="r1a"]')).not.toBeNull();
 });
 
+it('says which folder is open and how much lies in each, and lets the drafts come out of it once somebody opens one', async () => {
+  const folder = (id: string, name: string, creationIds: string[]) => ({ id, name, parentId: null, mine: true, creationIds });
+  view.folders = [folder('a', 'Wagen', ['1', '2']), folder('b', 'Zug', [])];
+  view.collection = [kept('1'), kept('2'), kept('3')];
+  await show();
+  const inside = () => node.querySelector<HTMLElement>('.creation-open')!, rows = () => [...node.querySelectorAll<HTMLElement>('.creation-folders button')];
+  const marks = () => rows().map(row => row.querySelector('.folder-mark')?.hasAttribute('data-open'));
+  expect(rows().map(row => row.querySelector<HTMLElement>('[data-count]')?.dataset.count)).toEqual(['1', '2', undefined]);
+  expect([inside().getAttribute('aria-label'), inside().dataset.turned]).toEqual(['Ohne Ordner', undefined]);
+  // What lies in no folder does not look like one either.
+  expect(marks()).toEqual([undefined, false, false]);
+  await press('Wagen');
+  expect([inside().getAttribute('aria-label'), inside().dataset.turned]).toEqual(['Wagen', 'true']);
+  expect(marks()).toEqual([undefined, true, false]);
+  expect(inside().style.getPropertyValue('--tab')).toBe('1');
+  expect([...inside().querySelectorAll('li')]).toHaveLength(2);
+  // What can be done with a folder stands where its drafts are.
+  expect(inside().contains(button('Ordner umbenennen'))).toBe(true);
+  await press('Ordner umbenennen');
+  expect(inside().contains(node.querySelector('.creation-folder-name'))).toBe(true);
+});
+
 it('moves one linked item by dragging and back from the dialog without changing its card', async () => {
   view.folders = [{ id: 'a', name: 'Wagen', parentId: null, mine: true, creationIds: [] }];
   view.collection = [kept('1', { cards: ['c1'] }), kept('2'), kept('3', { mine: false })];
