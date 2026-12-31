@@ -222,11 +222,13 @@ describe('comparing proposed edits on the shared Whiteboard', () => {
     await open();
     offer(proposal);
     await question('Sortier es um');
-    load.mockRejectedValueOnce(new Error("Error invoking remote method 'team:whiteboard': Error: Coordinator is unavailable."));
-    await emit({ event: { type: 'revision', revision: 1 } });
-    expect(button('Übernehmen')?.disabled).toBe(true);
-    await emit({ event: { type: 'revision', revision: 1 } });
-    expect(button('Übernehmen')?.disabled).toBe(false);
+    for (const silence of ['Coordinator is unavailable.', 'Coordinator request failed (HTTP 502).']) {
+      load.mockRejectedValueOnce(new Error("Error invoking remote method 'team:whiteboard': Error: " + silence));
+      await emit({ event: { type: 'revision', revision: 1 } });
+      expect(button('Übernehmen')?.disabled, silence).toBe(true);
+      await emit({ event: { type: 'revision', revision: 1 } });
+      expect(button('Übernehmen')?.disabled, silence).toBe(false);
+    }
     await act(async () => root.render(view({ canEdit: false })));
     expect(find('.wb-proposal')).toBeNull();
     expect(canvas()).toEqual(['Einwurf', 'Preis', 'Ausgabe']);

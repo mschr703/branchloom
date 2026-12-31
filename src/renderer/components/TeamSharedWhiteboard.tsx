@@ -60,7 +60,7 @@ import { SketchHandoff } from '../sketch-handoff';
 import { teamSketchText } from './team-sketch-language';
 import { useProposalText } from './whiteboard-proposal-language';
 import type { ProposedLook } from '../whiteboard-proposal-parts';
-import { failureText as message } from '../failure-text';
+import { failureText as message, isTransportOutage } from '../failure-text';
 import { canvasLabels, namedEdges } from './canvas-language';
 import { useTeamWhiteboardPhrases, type TeamWhiteboardPhrase, type TeamWhiteboardPhrases } from './team-whiteboard-phrases-language';
 import { inWords, type Trouble } from './team-whiteboard-trouble';
@@ -519,7 +519,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       // source (and any answer based on it) shareable during reconnect.
       setSelections([]);
       // A proposal can be corrected or applied once the host answers again, unless it said no.
-      if (!comparingRef.current || !message(reason).includes('Coordinator is unavailable')) {
+      if (!comparingRef.current || !isTransportOutage(message(reason))) {
         selectedIdsRef.current = []; setSelectedIds([]);
         setNodes((current) => current.map((node) => ({ ...node, selected: false })));
       }

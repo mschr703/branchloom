@@ -686,8 +686,8 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
         setError(message); setPresence([]); setPresenceState('unavailable');
         if (!isTransportOutage(message)) {
           setWorkspace(null); setBoard(null); setHosted(null); setMembers(null); closeManagement(); previousRoster = '';
+          setStopMemberId(undefined); refused.current?.();
         }
-        if (!isUnanswered(message)) { setStopMemberId(undefined); refused.current?.(); }
       } finally { pending = false; }
     };
     void load();
