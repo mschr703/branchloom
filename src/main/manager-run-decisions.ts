@@ -4,14 +4,15 @@ import type Database from 'better-sqlite3';
 import { isDecision, isReplaced, otherTags } from '../shared/decisions';
 import { teamDecisions } from '../shared/team-decision';
 import type { StartPackageReceipt, StartPartInfo, StartPartLeft } from '../shared/start-package';
+import type { ChangedRequirement, RequirementChanges } from '../shared/integration-evidence';
 import type { Session } from '../shared/types';
-import { boardTexts, matchingDecisions } from './decisions';
+import { boardTexts, matchDecisions } from './decisions';
 import { designContext } from './design-guide';
 import { styleContext } from './project-style';
 import { projectRules } from './review-rules';
 import { releasedRules } from './team-project-context';
 import { installRunSourceAccess, runSourceLost } from './run-source-access';
-import { compact, unsafe } from './memory-passage';
+import { clip, compact, unsafe } from './memory-passage';
 import { rulesPart } from './start-package';
 import type { StudioStore } from './store';
 import { teamDecisionMessages } from './team-decision-messages';
@@ -25,6 +26,8 @@ export function installManagerRunDecisions(store: StudioStore): void {
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manager_run_decisions'").get()) {
       if (!db.prepare("SELECT 1 FROM pragma_table_info('manager_member_decisions') WHERE name='hosted'").get())
         db.exec('ALTER TABLE manager_member_decisions ADD COLUMN hosted INTEGER');
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('manager_run_decisions') WHERE name='known'").get())
+        db.exec('ALTER TABLE manager_run_decisions ADD COLUMN known TEXT');
       if (!db.prepare("SELECT 1 FROM pragma_table_info('manager_run_decisions') WHERE name='selected'").get()) {
         db.exec("ALTER TABLE manager_run_decisions ADD COLUMN selected TEXT NOT NULL DEFAULT '[]'");
         // Older versions recorded the exact rule text stamp on the launch, not on the decision receipt.
@@ -46,7 +49,7 @@ export function installManagerRunDecisions(store: StudioStore): void {
     db.exec(`CREATE TABLE manager_run_decisions (
       session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
       scope TEXT NOT NULL, original TEXT NOT NULL, selected TEXT NOT NULL DEFAULT '[]', offered TEXT, receipt TEXT, read_at TEXT,
-      outcome TEXT CHECK(outcome IN ('considered','blocked','question')), answered_at TEXT
+      outcome TEXT CHECK(outcome IN ('considered','blocked','question')), answered_at TEXT, known TEXT
     );
     CREATE TABLE manager_member_decisions (
       run_id TEXT PRIMARY KEY REFERENCES team_member_runs(id) ON DELETE CASCADE,
@@ -55,8 +58,8 @@ export function installManagerRunDecisions(store: StudioStore): void {
     // Older versions kept no decision versions. Compare future changes against the upgrade,
     // without inventing evidence of earlier delivery or changing completed runs.
     const projects = db.prepare('SELECT project_id FROM sessions UNION SELECT project_id FROM team_member_runs').pluck().all() as string[];
-    const local = db.prepare(`INSERT INTO manager_run_decisions (session_id,scope,original)
-      SELECT id,?,? FROM sessions WHERE card_id=? AND project_id=?`);
+    const local = db.prepare(`INSERT INTO manager_run_decisions (session_id,scope,original,known)
+      SELECT id,?,?,? FROM sessions WHERE card_id=? AND project_id=?`);
     const member = db.prepare(`INSERT INTO manager_member_decisions (run_id,original)
       SELECT id,? FROM team_member_runs WHERE card_id=? AND project_id=?`);
     for (const project of projects) {
@@ -65,9 +68,9 @@ export function installManagerRunDecisions(store: StudioStore): void {
         .pluck().all(project, project) as string[];
       for (const card of cards) {
         // A style is optional. Only the saved launch can establish that it went along.
-        const { scope, version } = current(card, '[]', true);
-        local.run(scope, version, card, project);
-        member.run(version, card, project);
+        const { scope, version, known } = current(card, { omitStyle: true });
+        local.run(scope, version(), known(), card, project);
+        member.run(version(), card, project);
       }
     }
   }).immediate();
@@ -78,8 +81,14 @@ interface Change { id: string; what: string; why: string; tags?: string[]; cards
 interface RecordRow {
   session_id: string; scope: string; selected: string; original: string; offered: string | null; receipt: string | null;
   read_at: string | null; outcome: 'considered' | 'question' | 'blocked' | null; answered_at: string | null;
-  omitStyle?: boolean;
+  known: string | null; omitStyle?: boolean;
 }
+/** What a run started from. `seen` is each decision that shared a word with its card, even one that half the board uses. `told` is what went along because of a single one. */
+interface Known { seen: string[]; told: string[] }
+type Run = Partial<Pick<RecordRow, 'session_id' | 'selected' | 'original' | 'offered' | 'known' | 'omitStyle'>>;
+/** Earlier receipts have one stamp for all rules together. */
+const TOGETHER = '"rules:';
+const short = (digest: string) => digest.slice(0, 16);
 
 type LaunchRow = RecordRow & { parts_json: string | null; left_json: string | null; told_json: string | null };
 const styleKey = (version: string) => (JSON.parse(version) as string[]).find(key => key.startsWith('style:'));
@@ -103,14 +112,14 @@ function launchStyle<T extends LaunchRow>(row: T) {
 }
 
 /** Only confirmed notes can trigger a check, never questions, drafts or unconfirmed suggestions. */
-function privateChanges(db: Database.Database, projectId: string): Change[] {
+function privateChanges(db: Database.Database, projectId: string, replaced = false): Change[] {
   const rows = db.prepare(`SELECT n.id,n.title,n.body,n.tags_json,coalesce(d.cards_json,'[]') AS cards_json
     FROM notes n LEFT JOIN decision_details d ON n.id=d.note_id
     WHERE n.project_id=? AND n.tags_json<>'[]' ORDER BY n.rowid DESC`).all(projectId) as
     { id: string; title: string; body: string; tags_json: string; cards_json: string }[];
   return rows.flatMap(row => {
     const tags = JSON.parse(row.tags_json) as string[];
-    if (!isDecision(tags) || isReplaced(tags)) return [];
+    if (replaced ? !isReplaced(tags) : !isDecision(tags) || isReplaced(tags)) return [];
     return [{ id: row.id, what: compact(row.title), why: row.body.trim(), tags: otherTags(tags),
       cards: (JSON.parse(row.cards_json) as string[]).map(id => ({ id })) }];
   });
@@ -152,44 +161,65 @@ function changes(db: Database.Database, projectId: string, local: boolean, hoste
   const guide = db.prepare('SELECT approved_json FROM project_design_guides WHERE project_id=?').pluck().get(projectId) as string | null;
   const design = guide && scope ? designContext(JSON.parse(guide), local ? null : scope) : '';
   const stamp = (text: string) => createHash('sha256').update(text).digest('hex');
-  const global = [...(rules.length ? ['rules:' + stamp(rulesPart(rules, rules.length, local ? 'from the user' : 'from its owner').text)] : []),
-    ...(design ? ['design:' + stamp(design)] : [])];
+  const together = rules.length ? ['rules:' + stamp(rulesPart(rules, rules.length, local ? 'from the user' : 'from its owner').text)] : [];
+  // The place of a rule in the list says nothing about what holds.
+  const each = [...new Set(rules)].map(rule => 'rule:' + stamp(rule));
   let board: string[] | undefined;
-  return (cardId: string, selected = '[]', omitStyle = false, sessionId?: string) => {
-    const style = scope && !omitStyle ? styleContext({ db }, projectId, cardId) : '';
-    const sent = new Set(JSON.parse(selected) as string[]);
-    const linked = decisions.map(item => ({ ...item, cards: item.cards.flatMap(({ id }) => {
+  return (cardId: string, run: Run = {}) => {
+    const style = scope && !run.omitStyle ? styleContext({ db }, projectId, cardId) : '';
+    const sent = new Set(JSON.parse(run.selected ?? '[]') as string[]);
+    const start = run.known ? JSON.parse(run.known) as Known : null;
+    const linked = decisions.map(item => ({ ...item, digest: hash([item.id, item.what, item.why]), cards: item.cards.flatMap(({ id }) => {
       if (local) return [id];
       const hits = id.length >= 8 ? cards.filter(key => key.startsWith(id)) : [];
       return hits.length === 1 ? hits : [];
     }) }));
-    const upstream = linked.some(item => !item.cards.includes(cardId)) ? prerequisites(db, projectId, cardId, sessionId) : new Set([cardId]);
+    const upstream = linked.some(item => !item.cards.includes(cardId)) ? prerequisites(db, projectId, cardId, run.session_id) : new Set([cardId]);
     const other = linked.filter(item => !item.cards.some(id => upstream.has(id)));
     const card = other.length ? db.prepare('SELECT title,description,labels_json,planning_area,next_step FROM cards WHERE project_id=? AND id=?')
       .get(projectId, cardId) as { title: string; description: string; labels_json: string; planning_area: string; next_step: string } | undefined : undefined;
     // A topic hit is a reason to check, never an instruction or permission.
-    const possible = new Set(card ? matchingDecisions(other.map(item => ({ ...item, cards: [] })),
-      { ...card, id: cardId, labels: JSON.parse(card.labels_json), planningArea: card.planning_area, nextStep: card.next_step },
-      '', board ??= boardTexts({ db }, projectId)).map(item => item.id) : []);
-    const entries = linked.flatMap(({ id, what, why, cards }) => {
-      const via = cards.includes(cardId) ? 'direct' : cards.some(key => upstream.has(key)) ? 'prerequisite' : sent.has(id) || possible.has(id) ? 'possible' : null;
-      return via ? [{ id, key: (via === 'direct' ? '' : via + ':') + hash([id, what, why]), what, why, via }] : [];
+    const find = (items: typeof other, texts: readonly string[]) => card ? matchDecisions(items.map(item => ({ ...item, cards: [] })),
+      { ...card, id: cardId, labels: JSON.parse(card.labels_json), planningArea: card.planning_area, nextStep: card.next_step }, '', texts) : [];
+    const shared = new Map(find(other, []).map(({ item, words }) => [item.id, short(hash([item.digest, words]))]));
+    const matches = new Map(shared.size ? find(other.filter(item => shared.has(item.id)), board ??= boardTexts({ db }, projectId)).map(match => [match.item.id, match]) : []);
+    const near: { key: string; seen: string; what: string; why: string; cards: string[]; words: string[] }[] = [];
+    const entries = linked.flatMap(({ id, what, why, cards, digest }) => {
+      const match = matches.get(id), held = 'possible:' + digest;
+      let via = cards.includes(cardId) ? 'direct' as const : cards.some(key => upstream.has(key)) ? 'prerequisite' as const
+        // A match that this run answers for stays one, whatever else came onto the board.
+        : sent.has(id) || run.original?.includes(held) || run.offered?.includes(held) ? 'possible' as const : null;
+      if (!via && match) {
+        const key = short(digest), seen = shared.get(id)!;
+        // It held before the start and shares nothing more with this card since then. Only the board around them changed.
+        const before = match.words.length > 0 && (start?.told.includes(key) || start?.seen.includes(seen));
+        // A single word proves no connection. The person sees it before anything is taken over. Nobody would in a shared project.
+        if (!before && match.near && local) near.push({ key, seen, what, why, cards, words: match.words });
+        else if (!before) via = 'possible';
+      }
+      return via ? [{ id, key: (via === 'direct' ? '' : via + ':') + digest, what, why, via, cards, words: match?.words ?? [] }] : [];
     });
-    const version = JSON.stringify([...global, ...(style ? ['style:' + stamp(style)] : []), ...entries.map(entry => entry.key)].sort());
-    return { scope: scope ?? 'closed', entries, rules, design, style, version };
+    const all = linked.map(item => short(item.digest));
+    const rest = [...(design ? ['design:' + stamp(design)] : []), ...(style ? ['style:' + stamp(style)] : []), ...entries.map(entry => entry.key)];
+    return { scope: scope ?? 'closed', entries, near, rules, design, style, all,
+      /** What the run got because of a single word and what no longer holds. */
+      gone: start?.told.filter(key => !all.includes(key)) ?? [],
+      /** In the form of a saved one, so that the two can be compared. */
+      version: (saved = '') => JSON.stringify([...(saved.includes(TOGETHER) ? together : each), ...rest].sort()),
+      known: (told: string[] = [], open: string[] = []) => JSON.stringify({ seen: [...shared.values()].filter(key => !open.includes(key)), told } satisfies Known) };
   };
 }
 
 /** An unconfirmed chat proposal, a similarity hit or an ordinary answer is never a new order. */
 export function rememberManagerDecisions(store: StudioStore, session: Pick<Session, 'id' | 'projectId' | 'cardId'>) {
   // The final package may still leave out the optional style for this particular start.
-  const { scope, version } = approved(store, session.projectId)(session.cardId, '[]', true);
-  store.db.prepare('INSERT INTO manager_run_decisions (session_id,scope,original) VALUES (?,?,?)').run(session.id, scope, version);
+  const { scope, version, known } = approved(store, session.projectId)(session.cardId, { omitStyle: true });
+  store.db.prepare('INSERT INTO manager_run_decisions (session_id,scope,original,known) VALUES (?,?,?,?)').run(session.id, scope, version(), known());
 }
 
 /** Keep the IDs of decisions matched only by the user's own task. Never persist the task here. */
 export function bindDecisionSources(store: StudioStore, sessionId: string, thread: string | null,
-  sent: { id: string; what: string; why: string }[], refreshed?: 'sent' | 'removed', start?: Pick<StartPackageReceipt, 'parts' | 'left'> & { styleWithdrawn?: boolean }) {
+  sent: { id: string; what: string; why: string; near?: true }[], refreshed?: 'sent' | 'removed', start?: Pick<StartPackageReceipt, 'parts' | 'left'> & { styleWithdrawn?: boolean }) {
   const session = store.session(sessionId);
   const previous = thread ? store.db.prepare(`SELECT d.session_id FROM manager_run_decisions d JOIN sessions s ON s.id=d.session_id
     WHERE s.card_id=? AND s.codex_thread_id=? AND s.id<>?
@@ -200,10 +230,12 @@ export function bindDecisionSources(store: StudioStore, sessionId: string, threa
   const style = start?.parts.find(part => part.id === 'style');
   const omitted = start?.left.some(part => part.id === 'style');
   const forCard = approved(store, session.projectId);
-  const current = forCard(session.cardId, prior, omitted);
+  // A message with the decisions replaces what the conversation went by. Any other goes on with it.
+  const before = { original: refreshed ? undefined : earlier?.offered ?? earlier?.original, known: earlier?.known, omitStyle: omitted };
+  const current = forCard(session.cardId, { ...before, selected: prior });
   const priorStyle = earlier && styleKey(earlier.offered ?? earlier.original);
   const checksStyle = !!thread || !start || start.parts.length > 0;
-  const currentStyle = styleKey(current.version);
+  const currentStyle = styleKey(current.version());
   // Only an explicit withdrawal in the outgoing delta can retire the old instruction.
   // An omitted or filtered style is not evidence that the project withdrew it.
   const withdrawn = !!earlier && start?.styleWithdrawn && !omitted && !currentStyle;
@@ -214,20 +246,26 @@ export function bindDecisionSources(store: StudioStore, sessionId: string, threa
   if (earlier) {
     // A bare resume carries no updates. An explicit message may replace a decision
     // only with the complete current set, or explicitly withdraw the last decision.
-    const decisions = (version: string) => (JSON.parse(version) as string[]).filter(key => !/^(rules|design|style):/.test(key));
+    const decisions = (version: string) => (JSON.parse(version) as string[]).filter(key => !/^(rules?|design|style):/.test(key));
     const complete = refreshed === 'removed' ? current.entries.length === 0 && !sent.length
       : refreshed === 'sent' && sent.length > 0 && current.entries.every(entry => sent.some(item =>
         entry.id === item.id && entry.what === item.what && entry.why === item.why && compact(item.why).length <= 300));
     if (earlier.scope !== current.scope || (earlier.offered && earlier.outcome !== 'considered')
-      || !complete && hash(decisions(earlier.offered ?? earlier.original)) !== hash(decisions(current.version)))
+      || !complete && hash(decisions(earlier.offered ?? earlier.original)) !== hash(decisions(current.version())))
       throw Error('Eine Entscheidung zum Gespräch hat sich geändert. Prüfe den Auftrag und starte einen neuen Lauf.');
   }
-  if (!sent.length && !prior && !style) return;
-  const selected = JSON.stringify([...new Set([...(prior ? JSON.parse(prior) as string[] : []), ...sent.map(item => item.id)])]);
-  const bound = forCard(session.cardId, selected, omitted);
-  for (const item of sent) if (!bound.entries.some(entry => entry.id === item.id && entry.what === item.what && entry.why === item.why))
-    throw Error('Eine Entscheidung hat sich geändert. Prüfe den Auftrag erneut.');
-  store.db.prepare('UPDATE manager_run_decisions SET selected=?, original=? WHERE session_id=?').run(selected, bound.version, sessionId);
+  if (!sent.length && !earlier && !style) return;
+  const keys = new Map(sent.map(item => [item, short(hash([item.id, item.what, item.why]))]));
+  if ([...keys.values()].some(key => !current.all.includes(key))) throw Error('Eine Entscheidung hat sich geändert. Prüfe den Auftrag erneut.');
+  // In a shared project a single word still counts like any other match.
+  const single = sent.filter(item => item.near && current.scope === 'private');
+  const selected = JSON.stringify([...new Set([...(prior ? JSON.parse(prior) as string[] : []), ...sent.filter(item => !single.includes(item)).map(item => item.id)])]);
+  const bound = forCard(session.cardId, { ...before, selected });
+  const told = [...(refreshed || !earlier?.known ? [] : (JSON.parse(earlier.known) as Known).told), ...single.map(item => keys.get(item)!)];
+  // What the conversation was not told stays open.
+  const open = earlier ? bound.near.filter(item => !told.includes(item.key)).map(item => item.seen) : [];
+  store.db.prepare('UPDATE manager_run_decisions SET selected=?, original=?, known=? WHERE session_id=?')
+    .run(selected, bound.version(), bound.known(told, open), sessionId);
 }
 
 /** Only the approved card context participates. This digest never includes a personal prompt or private rules. */
@@ -241,18 +279,19 @@ export function conflictBasis(db: Database.Database, projectId: string, cardId: 
   const remote = db.prepare('SELECT original,hosted FROM manager_member_decisions WHERE run_id=?').get(runId) as
     { original: string; hosted: number | null } | undefined;
   const local = record(db, runId);
-  const current = changes(db, projectId, false, remote?.hosted === 1)(cardId, local?.selected, local?.omitStyle, local?.session_id);
-  const status = local && state(local, current);
-  return { version: current.version, confirmed: member
-    ? !!remote && remote.hosted !== null && remote.original === current.version
-    : status === 'unchanged' || status === 'considered' };
+  const forCard = changes(db, projectId, false, remote?.hosted === 1);
+  const status = local && state(local, forCard(cardId, local));
+  // Conflicts from before carry this stamp. It keeps its form and says nothing about a run.
+  return { version: forCard(cardId, local && { selected: local.selected, omitStyle: local.omitStyle, session_id: local.session_id }).version(TOGETHER),
+    confirmed: member ? !!remote && remote.hosted !== null && remote.original === forCard(cardId, remote).version(remote.original)
+      : status === 'unchanged' || status === 'considered' };
 }
 
 /** A member run stays under the existing two-party supplement policy. Never send local decisions to a different device. */
 export function rememberMemberDecisions(db: Database.Database, projectId: string, cardId: string, runId: string, hosted: boolean) {
   if (conflictBlocks(db, cardId)) throw Error('Team coordination needs review.');
   const { version } = changes(db, projectId, false, hosted)(cardId);
-  db.prepare('INSERT INTO manager_member_decisions (run_id,original,hosted) VALUES (?,?,?)').run(runId, version, Number(hosted));
+  db.prepare('INSERT INTO manager_member_decisions (run_id,original,hosted) VALUES (?,?,?)').run(runId, version(), Number(hosted));
 }
 
 /** A private run cannot stand in for a team result. With no requirements on either side,
@@ -261,9 +300,9 @@ export function localTeamDecisionState(db: Database.Database, projectId: string,
   if (conflictBlocks(db, cardId) || runSourceLost(db, runId, false)) return 'stale';
   const row = record(db, runId);
   if (!row) return 'current';
-  const current = changes(db, projectId, false)(cardId, row.selected, row.omitStyle, row.session_id);
+  const current = changes(db, projectId, false)(cardId, row);
   if (row.scope === 'private' && current.scope !== 'closed' && row.original === '[]' && row.selected === '[]'
-    && row.offered === null && current.version === '[]') return 'private';
+    && row.offered === null && current.version() === '[]') return 'private';
   const status = state(row, current);
   return status === 'unchanged' || status === 'considered' ? 'current' : 'stale';
 }
@@ -275,8 +314,8 @@ export function teamDecisionStale(db: Database.Database, projectId: string, card
     { original: string; hosted: number | null } | undefined;
   if (!row) return false;
   // Older runs did not record the authority. Never deliver either list on that basis.
-  return row.original !== changes(db, projectId, false, row.hosted === 1)(cardId).version ||
-    row.hosted === null && row.original !== changes(db, projectId, false, true)(cardId).version;
+  const differs = (hosted: boolean) => row.original !== changes(db, projectId, false, hosted)(cardId, row).version(row.original);
+  return differs(row.hosted === 1) || row.hosted === null && differs(true);
 }
 
 export const MEMBER_REQUIREMENTS_CHANGED = 'A team decision, rule or source permission changed or could not be verified. Start a new run with the current requirements.';
@@ -288,8 +327,8 @@ export function requireMemberDecisions(db: Database.Database, projectId: string,
 type Version = ReturnType<ReturnType<typeof approved>>;
 function state(row: RecordRow, current: Version) {
   if (row.scope !== current.scope || row.scope === 'closed') return 'unavailable';
-  if (!row.offered && row.original === current.version) return 'unchanged';
-  if (row.offered !== current.version) return 'waiting';
+  if (!row.offered && row.original === current.version(row.original)) return 'unchanged';
+  if (!row.offered || row.offered !== current.version(row.offered)) return 'waiting';
   return row.outcome ?? 'received';
 }
 
@@ -305,7 +344,7 @@ export function managerDecisionStale(store: StudioStore, sessionId: string): boo
   if (!row) return false;
   const session = store.session(sessionId);
   if (conflictBlocks(store.db, session.cardId)) return true;
-  const status = state(row, approved(store, session.projectId)(session.cardId, row.selected, row.omitStyle, session.id));
+  const status = state(row, approved(store, session.projectId)(session.cardId, row));
   return status !== 'unchanged' && status !== 'considered';
 }
 
@@ -334,14 +373,68 @@ export function requireCurrentManagerRevision(store: StudioStore, cardId: string
 export function managerDecisionBasis(store: StudioStore, cardId: string): string[] {
   const writer = latestWriter(store, cardId);
   const row = writer ? record(store.db, writer) : undefined;
-  const current = approved(store, store.card(cardId).projectId)(cardId, row?.selected, row?.omitStyle, writer);
-  return current.version !== '[]' ? [hash([current.scope, current.version])] : [];
+  const current = approved(store, store.card(cardId).projectId)(cardId, row ?? { session_id: writer });
+  // A hint that came later was not part of what somebody looked at. Without one the form stays, so that earlier evidence still counts.
+  const version = current.version(row ? row.offered ?? row.original : TOGETHER), hints = row ? [...current.near.map(item => item.key), ...current.gone].sort() : [];
+  return version !== '[]' || hints.length ? [hash([current.scope, version, ...(hints.length ? [hints] : [])])] : [];
+}
+
+/** The words of a decision that no longer holds, as long as a note or message still has them. */
+function former(db: Database.Database, projectId: string, local: boolean) {
+  let old: [string, string][] | undefined;
+  return (digest: string) => (old ??= (local ? privateChanges(db, projectId, true) : teamDecisions(teamDecisionMessages(db, projectId), () => true).replaced)
+    .map(({ id, what, why }) => [hash([id, what, why]), what])).find(([key]) => key.startsWith(digest))?.[1];
+}
+
+/** What is different now from what the run behind the result of this card started with, in the words that a person saved.
+ * As long as `changed` is empty, `requireCurrentManagerRevision` lets it go on. */
+export function requirementChanges(store: StudioStore, cardId: string): RequirementChanges {
+  const { db } = store, { projectId } = store.card(cardId), writer = latestWriter(store, cardId);
+  const changed: ChangedRequirement[] = writer && runSourceLost(db, writer, false) ? [{ kind: 'source', change: 'gone' }] : [];
+  const row = writer ? record(db, writer) : undefined;
+  if (!row || conflictBlocks(db, cardId)) return { changed, nearby: [] };
+  const local = localProject(store, projectId), current = approved(store, projectId)(cardId, row), status = state(row, current);
+  if (row.scope !== current.scope) return { changed: [...changed, { kind: 'project', change: 'changed' }], nearby: [] };
+  const words = (text = '') => !text || unsafe([text]) ? {} : { text: clip(compact(text), 200) };
+  const title = db.prepare('SELECT title FROM cards WHERE id=?').pluck();
+  const names = (cards: readonly string[]) => cards.filter(id => id !== cardId).flatMap(id => title.get(id) as string | undefined ?? []);
+  const earlier = former(db, projectId, local);
+  // An edited one leaves nothing of its earlier words. What holds instead stands above.
+  const list = (kind: 'rule' | 'decision', came: ChangedRequirement[], went: (string | undefined)[]) => changed.push(...came,
+    ...went.filter((text, at) => text || !came.length && went.indexOf(text) === at).map(text => ({ kind, change: 'gone' as const, ...words(text) })));
+  if (status !== 'unchanged' && status !== 'considered') {
+    // What the agent last answered for, or read before the person took it back.
+    const saved = row.offered && (row.outcome === 'considered' || row.original === current.version(row.original)) ? row.offered : row.original;
+    const before = JSON.parse(saved) as string[], now = JSON.parse(current.version(saved)) as string[];
+    const added = now.filter(key => !before.includes(key)), removed = before.filter(key => !now.includes(key));
+    const isRule = (key: string) => key.startsWith('rule:');
+    // One that was switched off is still in the list.
+    const rules = new Map([...current.rules, ...projectRules(db, projectId).map(({ body }) => body)].map(body => ['rule:' + createHash('sha256').update(body).digest('hex'), body]));
+    list('rule', added.filter(isRule).map(key => ({ kind: 'rule', change: 'new', ...words(rules.get(key)) })), removed.filter(isRule).map(key => rules.get(key)));
+    for (const kind of ['rules', 'design', 'style'] as const) {
+      const came = added.some(key => key.startsWith(kind + ':')), went = removed.some(key => key.startsWith(kind + ':'));
+      if (came || went) changed.push({ kind: kind === 'rules' ? 'rule' : kind, change: came && went ? 'changed' : came ? 'new' : 'gone' });
+    }
+    const digest = (key: string) => key.replace(/^(?:prerequisite|possible):/, '');
+    const fresh = current.entries.filter(({ key }) => added.includes(key));
+    list('decision', fresh.map(({ key, what, via, cards, words: shared }) => ({ kind: 'decision',
+      // The run knew it, but not that it belongs to this card in this way.
+      change: removed.some(other => digest(other) === digest(key)) ? 'changed' : 'new', ...words(what), via,
+      ...(names(cards).length > 0 && { cards: names(cards) }), ...(shared.length > 0 && { words: shared }) })),
+    removed.filter(key => !/^(?:rules?|design|style):|^unknown$/.test(key) && !fresh.some(entry => digest(entry.key) === digest(key))).map(key => earlier(digest(key))));
+    if (!changed.length) changed.push({ kind: 'unknown', change: 'changed' });
+  }
+  const nearby: ChangedRequirement[] = current.near.map(({ what, cards, words: shared }) => ({ kind: 'decision', change: 'new', ...words(what), via: 'possible',
+    ...(names(cards).length > 0 && { cards: names(cards) }), words: shared }));
+  // The one that took its place says more.
+  if (!nearby.length) for (const key of current.gone) nearby.push({ kind: 'decision', change: 'gone', ...words(earlier(key)) });
+  return { changed, nearby };
 }
 
 /** Only explicit, bounded decisions. A partial set could misrepresent an exception. */
 export function managerDecisionText(store: StudioStore, cardId: string): string | null {
-  const { entries } = approved(store, store.card(cardId).projectId)(cardId);
-  if (entries.some(entry => entry.via !== 'direct')) return null;
+  const { entries, near } = approved(store, store.card(cardId).projectId)(cardId);
+  if (near.length || entries.some(entry => entry.via !== 'direct')) return null;
   const text = entries.map(({ what }) => what).join('\n');
   return entries.length > 5 || text.length > 1200 || unsafe([text]) ? null : text;
 }
@@ -361,11 +454,21 @@ export function decisionDeliveries(store: StudioStore, projectId: string) {
   const forCard = approved(store, projectId);
   return latest.flatMap(row => {
     const item = launchStyle(row);
-    const status = runSourceLost(store.db, item.session_id, false) ? 'blocked' : state(item, forCard(item.card_id, item.selected, item.omitStyle, item.session_id));
+    const status = runSourceLost(store.db, item.session_id, false) ? 'blocked' : state(item, forCard(item.card_id, item));
     if (status === 'unchanged' || status === 'unavailable' || unsafe([item.title, item.agent])) return [];
     return [{ card: item.title.slice(0, 100), agent: item.agent.slice(0, 80), running: item.state === 'running', status,
       ...(status !== 'waiting' && { at: item.answered_at ?? item.read_at }) }];
   }).slice(0, 12);
+}
+
+/** For a working agent. These prove no connection, so they neither stop it nor ask for a receipt. */
+function nearbyDecisions(store: StudioStore, projectId: string, { near, gone }: Version) {
+  const nearby = near.filter(({ what, why }) => what.length + why.length <= 1400 && !unsafe([what, why])).slice(0, 5)
+    .map(({ what, why, words }) => ({ what, why, sharedWords: words }));
+  const earlier = former(store.db, projectId, localProject(store, projectId));
+  const withdrawn = gone.slice(0, 5).map(earlier).map(text => text && !unsafe([text]) ? text : 'One of the decisions from the start of this run. Its text is no longer saved.');
+  return (nearby.length > 0 || withdrawn.length > 0) && { ...(nearby.length > 0 && { nearby }), ...(withdrawn.length > 0 && { withdrawn }),
+    nearbyNote: 'These share only one word with this card. Follow a nearby decision if your work touches its subject, no longer follow a withdrawn one, otherwise go on. No reply is needed. If you cannot tell whether it applies, say so in your final message.' };
 }
 
 /** The only parameters the caller controls are the action and an opaque receipt. Project, card and run are bound by the caller's live grant. */
@@ -378,23 +481,24 @@ export function exchangeManagerDecisions(store: StudioStore, sessionId: string, 
       || store.db.prepare('SELECT 1 FROM run_proofs WHERE session_id=? AND only_reads=1').get(sessionId)
       || store.db.prepare('SELECT 1 FROM local_card_trash WHERE card_id=?').get(card.id))
       throw Error('Decision updates unavailable.');
-    const current = approved(store, card.projectId)(card.id, row.selected, row.omitStyle, sessionId);
+    const current = approved(store, card.projectId)(card.id, row);
     const status = state(row, current);
     if (status === 'unavailable') throw Error('Decision scope changed.');
     const now = new Date().toISOString();
     if (input.decisions === 'read' && Object.keys(input).length === 1) {
-      if (status !== 'waiting' && status !== 'received') return { status };
+      const nearby = nearbyDecisions(store, card.projectId, current);
+      if (status !== 'waiting' && status !== 'received') return { status, ...nearby };
       // Repeated reads must return the very same evidence and receipt.
       const shown = current.entries;
       if (shown.length > 5 || current.rules.join('\n').length > 30_000 || unsafe([...current.rules, current.design, current.style]) || shown.some(entry => entry.what.length + entry.why.length > 1400 || unsafe([entry.what, entry.why])))
         throw Error('Review these decisions in Branchloom.');
       const receipt = status === 'received' ? row.receipt! : randomUUID();
       if (status === 'waiting') store.db.prepare(`UPDATE manager_run_decisions SET original=?, offered=?, receipt=?, read_at=?, outcome=NULL, answered_at=NULL
-        WHERE session_id=?`).run(row.original, current.version, receipt, now, sessionId);
-      return { status: 'changed', receipt, version: hash(current.version),
+        WHERE session_id=?`).run(row.original, current.version(), receipt, now, sessionId);
+      return { status: 'changed', receipt, version: hash(current.version()),
         decisions: shown.map(({ what, why, via, key }) => ({ what, why, via, version: key })),
         projectRules: current.rules, design: current.design, style: current.style,
-        supersedes: 'previous matching decisions, project rules, approved design and project style. Check possible impacts before continuing.', complete: true };
+        supersedes: 'previous matching decisions, project rules, approved design and project style. Check possible impacts before continuing.', complete: true, ...nearby };
     }
     const { decisions, receipt, outcome } = input;
     if (decisions !== 'reply' || Object.keys(input).length !== 3 || status !== 'received' || !row.receipt || receipt !== row.receipt

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { DONE_MARKER, type CardStart, type SessionRunner } from '../../src/main/cli';
+import { keepDecision } from '../../src/main/decisions';
 import { setIntegrationTestScript, runIntegrationTest } from '../../src/main/integration-evidence';
 import { advanceAutomaticIntegrations, enqueueIntegration, prepareIntegration, setIntegrationPolicy } from '../../src/main/integration-queue';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
@@ -177,7 +178,16 @@ it('binds a queue reviewer verdict to its start and Git pair before local automa
     expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
     const script = f.store.db.prepare('SELECT auto_test_script_hash AS hash FROM project_queues WHERE project_id = ?')
       .get(f.project.id) as { hash: string };
-    expect((await runIntegrationTest(f.store, f.card.id, 30_000, script.hash, activation.id)).state).toBe('passed');
+    const test = async () => expect((await runIntegrationTest(f.store, f.card.id, 30_000, script.hash, activation.id)).state).toBe('passed');
+    // Nobody would see here that this decision may concern the card.
+    const unsure = keepDecision(f.store, { projectId: f.project.id, what: 'Das Fenster im Synthetic-Bereich bleibt offen.', why: '', replaces: [], language: 'de' });
+    expect(prepareIntegration(f.store, f.card.id).state).toBe('ready');
+    await test();
+    expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
+    expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(targetHead);
+    f.store.deleteNote(unsure.id);
+    expect(prepareIntegration(f.store, f.card.id).state).toBe('ready');
+    await test();
     expect(advanceAutomaticIntegrations(f.store)).toMatchObject([{ state: 'integrated', reviewMode: 'queue-unattended' }]);
     expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(sourceHead);
   } finally { f.queue?.dispose(); f.store.close(); }
