@@ -5,13 +5,13 @@ import { languageLocale } from './language';
 /** One go at it. Without suggestions it is on its way, or nothing came of it. */
 export interface WorkStep extends Pick<CreationOrder, 'id' | 'kind' | 'wish' | 'change' | 'needId'> { round?: CreationRound; order?: CreationOrder; failure?: string }
 /** What somebody asked for, with everything that became of it. */
-export interface Work { id: string; kind: MadeKind; wish: string; steps: WorkStep[] }
+export interface Work { id: string; kind: MadeKind; wish: string; steps: WorkStep[]; /** The card on which an agent built it. */ cardId?: string }
 /** How many suggestions there are for something new. */
 export const WANTED = { icon: ICONS_WANTED, picture: PICTURES_WANTED, model: MODELS_WANTED, map: MODELS_WANTED } as const satisfies Record<MadeKind, number>;
 export const running = ({ steps }: Work): CreationOrder[] => steps.flatMap(({ order, failure }) => order && failure === undefined ? [order] : []);
 export const isBuilt = (kind: MadeKind): boolean => kind === 'model' || kind === 'map';
 
-/** The latest work comes first. It goes by when somebody asked, so nothing moves when an agent is done. */
+/** The latest work comes first, and what agents built on cards below everything that somebody asked for. It goes by when somebody asked, so nothing moves when an agent is done. */
 export function worksOf({ rounds, asking = [], failed = [] }: Pick<CreationsView, 'rounds' | 'asking' | 'failed'>): Work[] {
   const works = new Map<string, Work>(), when = ({ since }: { since?: string }) => since ? Date.parse(since) : 0;
   const steps = [
@@ -23,7 +23,8 @@ export function worksOf({ rounds, asking = [], failed = [] }: Pick<CreationsView
     works.delete(id);
     works.set(id, { ...work, steps: [...work.steps, step] });
   }
-  return [...works.values()].reverse();
+  const all = [...works.values()].reverse().map(work => { const cardId = work.steps.flatMap(({ round }) => round?.cardId ?? [])[0]; return cardId ? { ...work, cardId } : work; });
+  return [...all.filter(({ cardId }) => !cardId), ...all.filter(({ cardId }) => cardId)];
 }
 
 const MINUTE = 60_000, HOUR = 60, DAY = 24 * HOUR;

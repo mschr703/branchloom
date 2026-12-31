@@ -70,6 +70,22 @@ Der Agent beschreibt nur Formen, Maße und Farben. Daraus baut Branchloom die Da
 
 Texturen, Schrift, runde organische Formen, Knochen und Animationen gehen so nicht. Dafür nimmst du ein 3D-Programm und fügst die fertige Datei mit dem Plus hinzu.
 
+## 3D-Modelle aus Karten
+
+Baut ein Agent in einer Karte ein 3D-Modell, liegt es nach dem Lauf auch unter **Erstellen**, im Abschnitt **Aus Karten**. Dabei steht, aus welcher Karte es kommt. Du kannst es ansehen, drehen, in die Sammlung legen und nachbessern.
+
+1. Öffne die Zeile und klicke auf **Nachbessern**. Schreib in das Feld, was anders sein soll, zum Beispiel „mit einer Statue oben drauf“.
+2. Die neue Fassung erscheint daneben. Mit den Pfeilen findest du die frühere wieder.
+3. **An die Karte hängen** gibt die neue Fassung an die Karte zurück, aus der das Modell kam. Ihr Agent bekommt sie beim nächsten Lauf.
+
+An der Karte selbst stehen die Modelle unter **Material** bei **Vom Agenten gebaut**. Von dort kommst du direkt zu dem Modell in **Erstellen**.
+
+Damit das geht, bittet Branchloom den Agenten beim Start, jedes fertige Modell zusätzlich aus einfachen Teilen zu beschreiben. Das passiert, wenn die Aufgabe von 3D spricht, wenn in **Erstellen** oder an den Karten des Projekts schon 3D-Modelle vorkommen, wenn ein Roblox-Spiel verbunden ist oder wenn das Projekt selbst in 3D ist, zum Beispiel mit three.js, Godot, Unity oder Rojo. Die Beschreibung liegt nur während des Laufs im Ordner `BranchloomModels` der Arbeitskopie. Git sieht ihn nicht, und danach ist er wieder weg. In Roblox Studio liest Branchloom die Teile aus dem Spiel, sobald der Agent ein Modell als fertig meldet. Das gilt auch, wenn ein Mitglied eine Teamkarte auf dem eigenen Gerät startet.
+
+Was du siehst, ist diese Beschreibung und keine Kopie. Im Projekt kann das Modell feiner sein, etwa mit Texturen oder runden Formen. Darum ersetzt nichts das Original von selbst. Beschreibt ein Agent sein Modell nicht, erscheint hier auch keines. Aus einem Lauf kommen höchstens zwölf Modelle. Baut der Agent später an derselben Karte ein Modell mit demselben Namen anders, wird daraus die nächste Fassung. Ist die Karte nicht mehr auf dem Board, bleibt das Modell hier liegen, bis du es verwirfst. Branchloom behält die neuesten 40 Modelle aus Karten.
+
+Kommen 3D-Modelle in deinem Projekt von Menschen, siehe [Immer erst prüfen](#immer-erst-prüfen), bittet Branchloom den Agenten nicht darum.
+
 ## Eine Spielwelt entwerfen
 
 Wähle **Design → Erstellen → Spielwelt**. Beschreibe den Start, das Ziel und den Weg dazwischen. Ein Beispiel wäre „Vom Hafen führen zwei Wege zu einem Leuchtturm. Auf einem Weg liegt eine Brücke.“ Der für 3D-Modelle gewählte Bauagent entwirft zunächst mehrere Anordnungen aus einfachen Blöcken.
@@ -174,7 +190,7 @@ Der Teil **Material** lässt sich in der [Vorschau vor dem Start](CARD_CONTEXT.m
 
 ## Im Team
 
-Die Sammlung und die Liste **Fehlt noch** gehören dem Projekt, alle Mitglieder sehen sie. Ändern kann sie, wer dort Agenten starten oder Karten verwalten darf. Umbenennen und aus der Sammlung entfernen können nur der Owner und wer es aufgenommen hat. Vorschläge bleiben auf dem Computer, auf dem sie entstanden sind. Jeder zeichnet, malt und baut mit seinem eigenen Agenten.
+Die Sammlung und die Liste **Fehlt noch** gehören dem Projekt, alle Mitglieder sehen sie. Ändern kann sie, wer dort Agenten starten oder Karten verwalten darf. Umbenennen und aus der Sammlung entfernen können nur der Owner und wer es aufgenommen hat. Vorschläge bleiben auf dem Computer, auf dem sie entstanden sind. Das gilt auch für Modelle aus Karten: Sie liegen dort, wo der Agent gelaufen ist, und das Team sieht sie erst in der Sammlung. Jeder zeichnet, malt und baut mit seinem eigenen Agenten.
 
 Gezeichnete Icons und gebaute 3D-Modelle bekommt jeder. Gemalte Bilder und eigene Dateien bleiben auf dem Computer, auf dem sie entstanden sind oder ausgewählt wurden, das Team sieht nur Name, Art und Größe. Startet jemand anderes die Karte, arbeitet der Agent dort weiter mit dem Platzhalter. Hat diese Person dieselbe Datei auch, wählt sie sie an der Karte oder in der Sammlung aus. Branchloom vergleicht den Inhalt und nimmt keine andere.
 

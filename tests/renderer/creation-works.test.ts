@@ -28,6 +28,14 @@ it('leaves everything where it is when an agent is done, whoever is faster', () 
   expect(ids({ rounds: [round('x', [])] })).toEqual([]);
 });
 
+it('keeps what agents built on cards below what somebody asked for, also when somebody goes on with it', () => {
+  const works = worksOf({
+    rounds: [round('a', [icon('a1')]), round('b', [model('b1')], { cardId: 'c1' }), round('c', [model('c1')], { cardId: 'c2', since: at(1), at: at(1) }), round('d', [model('d1')], { of: 'b', change: 'höher', since: at(2) })],
+    asking: [order('e', { since: at(-5) })],
+  });
+  expect(works.map(({ id, cardId, steps }) => [id, cardId, steps.length])).toEqual([['e', undefined, 1], ['a', undefined, 1], ['b', 'c1', 2], ['c', 'c2', 1]]);
+});
+
 it('says when something began and, only from what was measured, what to expect', () => {
   const running = (usual?: CreationOrder['usual']) => ({ rounds: [], asking: [order('a', usual && { usual })] });
   expect([text(running()), text(running(), 2), text(running(), 61)]).toEqual(['Gerade angefangen', 'Angefangen vor 2 Min.', 'Angefangen vor 1 Std.']);

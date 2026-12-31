@@ -17,6 +17,7 @@ import type { PlannerInvocation } from '../../src/main/workflow-planner';
 import { modelParts, writeModel, type ModelPart } from '../../src/shared/block-model';
 import { modelGlb } from '../../src/shared/block-model-glb';
 import { checkedCreations, type CreationsView } from '../../src/shared/creations';
+import { leaveCardModels } from '../../src/main/card-models';
 import { teamCardFixture } from './team-card-fixture';
 
 const part = (name: string, more: Partial<ModelPart> = {}): ModelPart => ({ name, shape: 'block', size: [4, 1, 4], at: [0, 0.5, 0], turn: [0, 0, 0], color: '#8b5a2b', look: 'plain', mirror: false, ...more });
@@ -56,6 +57,19 @@ it('asks for a few rough versions and shows them without keeping anything', asyn
   f.answers.push({ models: [stand(5), stand(6)] });
   expect((await f.call({ action: 'draw', kind: 'model', words: 'Tor', finer: true, language: 'de' })).asking).toEqual([{ id: expect.any(String), kind: 'model', wish: 'Tor', since: expect.any(String), usual: { seconds: 0, runs: 1 } }]);
   await f.done();
+});
+
+it('goes on from what an agent built on a card, and shows it there until a version hangs on that card', async () => {
+  const f = alone(), scope = { projectId: f.projectId }, other = f.store.createCard({ ...scope, columnId: f.store.snapshot(f.projectId).columns[0]!.id, title: 'Hafen bauen' }).id;
+  const on = async (cardId: string) => (await f.service.card({ ...scope, cardId })).built?.map(({ name }) => name);
+  leaveCardModels(f.store, scope, f.cardId, [stand(2), stand(3)].map(({ name, parts }) => ({ name, model: writeModel(parts) })));
+  expect([await on(f.cardId), await on(other)]).toEqual([['Marktstand 2', 'Marktstand 3'], undefined]);
+  const [first] = (await f.call({ action: 'read' })).rounds, { rounds } = await f.build({ words: 'Höher', basis: first!.icons[0]!.id }, { models: [stand(9)] }), changed = rounds.at(-1)!, creationId = changed.icons[0]!.id;
+  expect(changed).toMatchObject({ of: first!.id, cardId: f.cardId, change: 'Höher', icons: [{ name: 'Marktstand 9' }] });
+  expect(await on(f.cardId)).toEqual(['Marktstand 9', 'Marktstand 3']);
+  await f.call({ action: 'keep', creationId });
+  await f.call({ action: 'hangCreation', creationId, cardId: f.cardId, on: true });
+  expect(await on(f.cardId)).toEqual(['Marktstand 3']);
 });
 
 it('keeps game maps distinct from props when refining a saved layout, even with a conflicting kind', async () => {

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { canFollow, checkActions, COLLECTION_WRONG, creationFormats, currentVersion, nextEndings, seriesOf, VERSION_CHANGED, VERSION_SAME, VERSION_UNSUPPORTED, CREATION_DENIED as DENIED, FOLDER_CHANGED, isFolderChange, type FolderChange, CREATION_GONE, CREATION_NAME, CREATION_ROUNDS, CREATION_WORDS, creationLine, CREATIONS_AT_ONCE, CREATIONS_UNDERWAY, fileEnding, fitsNeed, madeKind, NEED_OTHER, needActions, type AddCreationFileCall, type BuiltNeed, type CardCreations, type CardCreationsCall, type CardNeed, type CheckChange, type Creation, type CreationCall,
-  type CreationChange, type CreationFile, type CreationFileCall, type CreationFormat, type CreationOrder, type CreationScope, type CreationsView, type FoundNeed, type MadeKind, type NeedChange, type SharedCreations, type Suggestion } from '../shared/creations';
+  type CreationChange, type CreationFile, type CreationFileCall, type CreationFormat, type CreationOrder, type CreationRound, type CreationScope, type CreationsView, type FoundNeed, type MadeKind, type NeedChange, type SharedCreations, type Suggestion } from '../shared/creations';
 import { modelParts } from '../shared/block-model';
 import { modelGlb } from '../shared/block-model-glb';
 import { modelRbxmx } from '../shared/block-model-roblox';
@@ -449,10 +449,18 @@ export class CreationService {
     void { icon: icons, picture: pictures, model: models, map: models }[kind]().then(made => {
       if (!waited()) return;
       const at = new Date();
-      this.desk.add(scope, { id, ...(of && { of }), ...(need && { needId: need }), since: order.since, at: at.toISOString(), wish, ...(change && { change }), ...(instead && { instead }), ...(versionOf && { versionOf }), icons: made, usage }, bytes);
+      this.desk.add(scope, { id, ...(of && { of }), ...(need && { needId: need }), ...(origin?.cardId && { cardId: origin.cardId }), since: order.since, at: at.toISOString(), wish, ...(change && { change }), ...(instead && { instead }), ...(versionOf && { versionOf }), icons: made, usage }, bytes);
       this.desk.took(sort, (at.getTime() - since.getTime()) / 1_000);
     }).catch(reason => { if (waited()) this.fail(key, order, reason instanceof Error ? reason.message : String(reason)); })
       .finally(() => { if (waited()) { this.underway.delete(id); this.desk.answered(id); } });
+  }
+
+  /** What agents built on a card. A version that hangs there says more. */
+  private builtOn(scope: CreationScope, cardId: string, collection: readonly Creation[]): Pick<CardCreations, 'built'> {
+    const works = new Map<string, CreationRound[]>(), hangs = new Set(collection.flatMap(({ id, cards }) => cards.includes(cardId) ? [id] : []));
+    for (const round of this.desk.rounds(scope)) { const work = round.of ?? round.id; works.set(work, [...works.get(work) ?? [], round]); }
+    const built = [...works.values()].flatMap(rounds => rounds.some(round => round.cardId === cardId) && !rounds.some(({ icons }) => icons.some(({ id }) => hangs.has(id))) ? rounds.at(-1)!.icons.slice(0, 1) : []);
+    return built.length ? { built } : {};
   }
 
   /** What the agent of one card gets, and what is still missing there. */
@@ -463,7 +471,7 @@ export class CreationService {
       : asked.action === 'hangCreation' ? { action: asked.action, creationId: asked.creationId, cardId, on: asked.on, ...(asked.needId !== undefined && { needId: asked.needId }) }
         : asked.action === 'passCreation' ? { action: asked.action, creationId: asked.creationId }
         : asked.action === 'changeNeed' ? { action: asked.action, needId: asked.needId, wait: asked.wait } : { action: 'removeNeed' as const, needId: asked.needId };
-    const only = (collection: readonly Creation[], needs: readonly CardNeed[]) => ({ ...this.sounds(scope), items: collection.flatMap(({ cards, mine: _, ...item }) => cards.includes(cardId) ? [item] : []), needs: needs.filter(need => need.cardId === cardId), ...(needId && { needId }) });
+    const only = (collection: readonly Creation[], needs: readonly CardNeed[]) => ({ ...this.sounds(scope), ...this.builtOn(scope, cardId, collection), items: collection.flatMap(({ cards, mine: _, ...item }) => cards.includes(cardId) ? [item] : []), needs: needs.filter(need => need.cardId === cardId), ...(needId && { needId }) });
     if (!team) {
       await owner(projectId);
       if (change) this.changeHere(projectId, change);

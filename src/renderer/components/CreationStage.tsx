@@ -18,10 +18,11 @@ const why = { rough: '{0} grobe Entwürfe zur Auswahl. So siehst du früh, welch
 export interface StageActions {
   show(stepId: string): void; pick(icon: Suggestion): void; workOut(icon: Suggestion): void; save(icon: Suggestion): void; keep(icon: Suggestion): void; open(creationId: string): void; forget(roundId: string): void;
   cancel(order: CreationOrder): void; /** Clears a failed one away. */ remove(orderId: string): void; again(order: CreationOrder): void; rephrase(order: CreationOrder): void;
-  /** Only while a card waits for something like this. */
+  /** The field is about this one now. */ improve(icon: Suggestion): void; openCard?(cardId: string): void;
+  /** Only while a card waits for something like this, or for a new version of what was built there. */
   place?(icon: Suggestion): void;
 }
-interface Props { scope: CreationScope; view: CreationsView; work: Work; step: WorkStep; picked?: Suggestion; busy: boolean; /** An agent could start now. */ free: boolean; /** Nobody has seen it yet. */ fresh: boolean; actions: StageActions }
+interface Props { scope: CreationScope; view: CreationsView; work: Work; step: WorkStep; /** The card on which an agent built it. Without a title it is off the board. */ home?: { cardId: string; title?: string }; picked?: Suggestion; busy: boolean; /** An agent could start now. */ free: boolean; /** Nobody has seen it yet. */ fresh: boolean; actions: StageActions }
 
 /** The suggestions of one piece of work, or how far the agent is with them. */
 export function CreationStage(props: Props) {
@@ -63,23 +64,31 @@ function Failure({ view, step, steps, busy, free, actions }: PartProps) {
   </div>;
 }
 
-function Suggestions({ scope, view, work, step, steps, picked, busy, free, fresh, actions }: PartProps) {
+function Suggestions({ scope, view, work, step, steps, home, picked, busy, free, fresh, actions }: PartProps) {
   const t = creationPhrases.useText(), [arrives] = useState(fresh), round = step.round!, { collection, past } = view;
   const chosen = round.icons.find(({ id }) => id === picked?.id), shown = chosen ?? round.icons[0]!;
   /** What the buttons are about. A model on the stage has them without being chosen first. */
-  const about = chosen ?? (shown.model === undefined ? undefined : shown), kept = about && collection.some(({ id }) => id === about.id), archived = about && past?.some(({ id }) => id === about.id);
-  const rough = about?.model !== undefined && isRough(about.model), next = rough ? 'secondary-button' : 'primary-button', saves = t(about?.model === undefined ? 'Als PNG speichern' : 'Als GLB speichern');
+  const about = chosen ?? (shown.model === undefined ? undefined : shown), kept = about && collection.find(({ id }) => id === about.id), archived = about && past?.some(({ id }) => id === about.id);
+  /** What an agent built on a card is no draft. The next step is to have it changed. */
+  const built = round.cardId !== undefined && round.change === undefined, alone = about && !chosen && round.icons.length === 1;
+  const rough = !built && about?.model !== undefined && isRough(about.model), next = rough || built || kept?.cards.length ? 'secondary-button' : 'primary-button', saves = t(about?.model === undefined ? 'Als PNG speichern' : 'Als GLB speichern');
   // What this round began with may have a newer version by now, or be gone.
   const origin = round.versionOf ?? round.instead, newest = origin && currentVersion(origin, view), before = newest && canFollow(newest) ? newest : undefined, renews = before?.notYet !== undefined, adds = view.may && !view.unsupported;
   return <div className="creation-stage" data-fresh={arrives || undefined} role="group" aria-label={t('Vorschläge')}>
     {shown.model !== undefined && <ModelStage scope={scope} item={shown} />}
-    <ul className="creation-tiles" data-kind={work.kind} data-picked={Boolean(chosen) || undefined}>{round.icons.map((icon, tile) => <li key={icon.id} style={{ '--at': tile } as CSSProperties}>
+    {/* One from a card already stands there in large, and nobody chooses it from several. */}
+    {!(built && round.icons.length === 1) && <ul className="creation-tiles" data-kind={work.kind} data-picked={Boolean(chosen) || undefined}>{round.icons.map((icon, tile) => <li key={icon.id} style={{ '--at': tile } as CSSProperties}>
       <button type="button" className="creation-tile" data-tile={icon.id} aria-pressed={icon === chosen} aria-label={icon.name} title={icon.name} onClick={() => actions.pick(icon)}>
-        <SuggestionThing scope={scope} icon={icon} />{collection.some(({ id }) => id === icon.id) && <span className="creation-kept" title={t('In der Sammlung')}><Check size={14} aria-label={t('In der Sammlung')} /></span>}</button></li>)}</ul>
+        <SuggestionThing scope={scope} icon={icon} />{collection.some(({ id }) => id === icon.id) && <span className="creation-kept" title={t('In der Sammlung')}><Check size={14} aria-label={t('In der Sammlung')} /></span>}</button></li>)}</ul>}
+    {built && home && <div className="creation-from"><p className="creation-note creation-why">{home.title === undefined ? t('Gebaut in einer Karte, die nicht mehr auf dem Board ist.') : t('Gebaut in „{0}“.', home.title)} {t('Der Agent hat es aus einfachen Teilen beschrieben. Im Projekt kann es feiner sein.')}</p>
+      {home.title !== undefined && actions.openCard && <button type="button" className="text-button" onClick={() => actions.openCard!(home.cardId)}>{t('Zur Karte')}</button>}</div>}
+    {home && !built && actions.place && <p className="creation-note">{t('Häng die neue Fassung an die Karte. Dann bekommt sie der Agent beim nächsten Lauf.')}</p>}
     <Reason count={round.icons.length} rough={round.icons.every(icon => icon.model !== undefined && isRough(icon.model))} />
     <div className="creation-line">{steps}<span className="creation-wish">{round.change && <bdi>{round.change}</bdi>}</span>
       {about && <span className="creation-choose">
         <button type="button" className="icon-button" aria-label={saves} title={saves} disabled={busy} onClick={() => actions.save(about)}><Download size={16} aria-hidden /></button>
+        {/* With several of them somebody chooses one first. */}
+        {alone && <button type="button" className={built ? 'primary-button' : 'secondary-button'} onClick={() => actions.improve(about)}>{t('Nachbessern')}</button>}
         {/* The next step for a rough model. It can also be kept the way it is. */}
         {rough && <button type="button" className="primary-button" disabled={!free} onClick={() => actions.workOut(about)}>{t('Ausarbeiten')}</button>}
         {archived ? <span className="creation-note">{t('Frühere Fassung')}</span>

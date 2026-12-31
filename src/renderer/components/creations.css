@@ -13,6 +13,8 @@
 .creation-mount strong { color: var(--text); font-weight: 600; }
 .creation-note { margin: 0; color: var(--muted); font-size: 13px; }
 .creation-why { text-wrap: pretty; }
+.creation-from { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.creation-from > .text-button { flex: none; margin: -4px -8px -4px 0; }
 .creation-words { display: flex; align-items: flex-start; gap: 6px; }
 .creation-words textarea { flex: 1; min-width: 0; }
 .creation-ask .ideas-ask-tools > :is(.primary-button, .secondary-button) { margin-left: auto; }
@@ -108,6 +110,9 @@
 .creation-works-look [data-waiting]::before { content: ''; width: 50%; height: 50%; border-radius: 50%; background: color-mix(in srgb, var(--text) 16%, transparent); }
 .creation-works-body { padding: 6px 0 20px; }
 .creation-works + .text-button { margin: 8px 0 0 -8px; }
+.creation-studio .creation-works-from { margin: 28px 0 10px; }
+.creation-studio .creation-works-from:first-child { margin-top: 0; }
+.creation-works-from small { margin-inline-start: 6px; color: var(--muted); font-size: 13px; font-weight: 400; }
 
 .creation-side { display: grid; grid-template-columns: minmax(0, 1fr); align-self: stretch; align-content: start; gap: 24px; padding: 4px 0 4px 28px; border-left: 1px solid var(--border); }
 .creation-unchecked :is(i, i img) { display: block; box-sizing: border-box; width: 36px; height: 36px; object-fit: contain; }
@@ -322,6 +327,11 @@ dialog.creation-detail { width: min(760px, calc(100vw - 32px)); max-height: calc
 .card-material-items li:is(:hover, :focus-within) .creation-play, .card-material-items .creation-play[data-on] { opacity: 1; }
 .card-material .inline-error { margin: 6px 0 0; }
 
+.card-built { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-top: 10px; }
+.card-built > span { color: var(--muted); font-size: 13px; }
+.card-built > .text-button { margin-inline-start: auto; }
+.card-built li > button { display: grid; place-items: center; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
+.card-built li > button:hover { background: var(--surface-3); }
 .card-material .card-needs { padding-top: 4px; }
 .card-needs li { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .card-needs li + li { border-top: 1px solid var(--border); }

@@ -3,7 +3,7 @@ import { Hammer, Pencil, Search, Upload, X, type LucideIcon } from 'lucide-react
 import { isRough } from '../../shared/block-model';
 import { CREATION_WORDS, creationKinds, CREATIONS_UNDERWAY, fitsNeed, madeKind, MODELS_WANTED, type CardNeed, type CreationCall, type CreationKind, type CreationOrder, type CreationScope, type CreationsView, type MadeKind, type Suggestion } from '../../shared/creations';
 import type { AgentPreset } from '../../shared/types';
-import { aimCreation, useCreationAim } from '../creation-aim';
+import { aimCreation, creationSeen, useCreationAim, useShownCreation } from '../creation-aim';
 import { modelLook } from '../creation-media';
 import { basisOf, improvable, isBuilt, worksOf, type Work } from '../creation-works';
 import { creationPhrases } from '../creations-language';
@@ -81,8 +81,10 @@ function Studio({ scope, host, cards: here, offline = false, onOpenCard, onOpenA
   const seriesId = open && view?.past?.find(({ id }) => id === open)?.version?.seriesId;
   const detail = collection.find(({ id }) => id === open) ?? (seriesId ? collection.filter(({ version }) => version?.seriesId === seriesId).sort((a, b) => b.version!.number - a.version!.number)[0] : undefined);
 
-  const needs = view?.needs ?? [], missing = needs.filter(need => !need.creationId), forCards = works.some(({ steps }) => steps.some(({ needId }) => needId !== undefined));
+  const needs = view?.needs ?? [], missing = needs.filter(need => !need.creationId), forCards = works.some(({ cardId, steps }) => cardId !== undefined || steps.some(({ needId }) => needId !== undefined));
   const cards = useCardChoices(scope, here, missing.length > 0 || unchecked.length > 0 || open !== undefined || forCards), titles = new Map(cards?.map(card => [card.id, card.title]));
+  /** The card on which an agent built it. It has no title once it is off the board, and nothing is said while nobody knows the cards. */
+  const builtOn = ({ cardId }: Work) => cardId && cards?.length ? { cardId, title: titles.get(cardId) } : undefined;
   /** What is in the field from now on: a wish about one of the suggestions, or something new. */
   const about = (icon?: Suggestion, wish = '') => { aside(); setRetries(undefined); setPicked(icon); setChange(wish); };
   /** Somebody comes from a card. What is missing there is already in the field. */
@@ -93,6 +95,19 @@ function Studio({ scope, host, cards: here, offline = false, onOpenCard, onOpenA
     if (view) creations.look();
     field.current?.focus();
   }, [target]);
+  /** Somebody comes from the card on which it was built. */
+  const sight = useShownCreation(scope.projectId), arrives = useRef(false);
+  useEffect(() => {
+    if (!sight || !view) return;
+    const home = works.find(work => shows(work, sight));
+    creationSeen();
+    if (home) { arrives.current = true; aside(); setOpened({ work: home.id, step: shows(home, sight)!.id }); }
+  }, [sight, view]);
+  useLayoutEffect(() => {
+    if (!arrives.current) return;
+    arrives.current = false;
+    page.current?.querySelector<HTMLElement>('.creation-works-head > [aria-expanded="true"]')?.focus();
+  }, [opened]);
   // Once its card has it, nothing is made for it any more.
   const awaits = missing.some(({ id }) => id === target?.needId), awaited = useRef(false);
   useEffect(() => { if (awaited.current && !awaits) aimCreation(undefined); awaited.current = awaits; }, [awaits]);
@@ -185,12 +200,15 @@ function Studio({ scope, host, cards: here, offline = false, onOpenCard, onOpenA
     if (!await run({ action: 'keep', creationId: icon.id, ...destination })) flight.current = undefined;
   };
   // The card it was made for comes first, whatever somebody is after in the meantime.
-  const own = missing.find(({ id }) => id === step?.needId), goal = own ? { cardId: own.cardId, needId: own.id, title: titles.get(own.cardId) ?? '' } : target && work && fitsNeed(target.kind, work.kind) ? target : undefined;
+  const own = missing.find(({ id }) => id === step?.needId), home = work && builtOn(work);
+  /** Only a version that somebody had changed goes back to where the first one was built. The one in the project may be finer than what the agent described. */
+  const back = home?.title !== undefined && step?.change !== undefined && !collection.some(({ id, cards }) => cards.includes(home.cardId) && step.round?.icons.some(icon => icon.id === id)) ? { cardId: home.cardId, title: home.title } : undefined;
+  const goal: { cardId: string; needId?: string; title: string } | undefined = own ? { cardId: own.cardId, needId: own.id, title: titles.get(own.cardId) ?? '' } : target && work && fitsNeed(target.kind, work.kind) ? target : back;
   /** From a suggestion to the card that asked for it, in one step. */
   const place = async (icon: Suggestion, { cardId, needId, title }: NonNullable<typeof goal>) => {
-    if (!collection.some(({ id }) => id === icon.id) && !await run({ action: 'keep', creationId: icon.id, ...destination }) || !await run({ action: 'hangCreation', creationId: icon.id, cardId, on: true, needId })) return;
+    if (!collection.some(({ id }) => id === icon.id) && !await run({ action: 'keep', creationId: icon.id, ...destination }) || !await run({ action: 'hangCreation', creationId: icon.id, cardId, on: true, ...(needId && { needId }) })) return;
     setPlaced({ cardId, title, name: icon.name }); setPicked(undefined);
-    if (needId === target?.needId) aimCreation(undefined);
+    if (needId && needId === target?.needId) aimCreation(undefined);
   };
   const addSound = async () => {
     const name = words.trim();
@@ -200,7 +218,7 @@ function Studio({ scope, host, cards: here, offline = false, onOpenCard, onOpenA
   };
   const pass = (creationId: string) => run({ action: 'passCreation', creationId });
   const listen = (creationId: string) => void run({ action: 'openSound', creationId });
-  const question = t(picked ? 'Was soll daran anders sein?' : say.question), failure = error ?? playError, tells = placed ?? aim, nothingYet = !works.some(work => work.kind === kind);
+  const question = t(picked ? 'Was soll daran anders sein?' : say.question), failure = error ?? playError, tells = placed ?? aim, nothingYet = !works.some(work => !work.cardId && work.kind === kind);
   /** A model from the collection has no suggestions around it. */
   const single = picked?.model !== undefined && !works.some(work => shows(work, picked.id)) ? picked : undefined;
 
@@ -247,8 +265,10 @@ function Studio({ scope, host, cards: here, offline = false, onOpenCard, onOpenA
     </div>}
     {works.length > 0 && <CreationWorks {...{ scope, view, works, isNew }} open={work?.id} onCancel={order => void cancel(order)}
       cards={new Map(needs.flatMap(({ id, cardId }) => titles.has(cardId) ? [[id, titles.get(cardId)!] as const] : []))}
+      origins={new Map(works.flatMap(work => { const from = builtOn(work); return from ? [[work.id, from.title === undefined ? t('aus einer Karte, die nicht mehr auf dem Board ist') : t('aus „{0}“', from.title)] as const] : []; }))}
       onTurn={({ id }) => { aside(); setOpened({ work: id === work?.id ? undefined : id }); if (picked && !change.trim()) about(); }}>
-      {work && step && <CreationStage {...{ scope, view, work, step, picked, busy }} free={can(work.kind)} fresh={isNew(step.id)} actions={{
+      {work && step && <CreationStage {...{ scope, view, work, step, picked, busy, home }} free={can(work.kind)} fresh={isNew(step.id)} actions={{
+        improve: icon => { about(icon); field.current?.focus(); }, ...(onOpenCard && { openCard: onOpenCard }),
         show: id => { aside(); setOpened({ work: work.id, step: id }); }, pick: icon => about(icon.id === picked?.id ? undefined : icon), workOut: icon => void workOut(icon), keep: icon => void keep(icon), open: setOpen,
         save: icon => void creations.save(icon.id, icon.file ? 'file' : icon.model === undefined ? 'png' : 'glb'), forget: roundId => void clear({ action: 'forget', roundId }), ...(goal && { place: icon => void place(icon, goal) }),
         cancel: order => void cancel(order), remove: orderId => void clear({ action: 'cancel', orderId }), rephrase: order => { aside(); setRetries(order.id); bring(order); field.current?.focus(); },

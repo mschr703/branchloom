@@ -313,6 +313,8 @@ export interface CardCreations {
   unsupported?: true;
   items: Omit<Creation, 'cards' | 'mine'>[];
   needs: CardNeed[];
+  /** What agents built on this card, from this device only. The newest of each, and only as long as no version of it hangs here. */
+  built?: Suggestion[];
   /** What was just added, so that the next step can go on with it. */
   needId?: string;
 }
