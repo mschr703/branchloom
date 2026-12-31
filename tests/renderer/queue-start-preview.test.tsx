@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueueStartPreview } from '../../src/renderer/components/QueueStartPreview';
+import type { DeviceRunOverview } from '../../src/shared/device-runs';
 import type { QueueOutlook } from '../../src/shared/queue-cards';
 import { queueStartReview } from '../../src/shared/queue-start-review';
 import { WorkflowView } from '../../src/renderer/components/WorkflowView';
@@ -40,7 +41,7 @@ function button(text: string): HTMLButtonElement {
 }
 
 async function mount(mode: () => 'workspace' | 'full', start = vi.fn(async () => snapshot.queue), onClose = vi.fn(),
-  currentSnapshot: () => ProjectSnapshot = () => snapshot) {
+  currentSnapshot: () => ProjectSnapshot = () => snapshot, more: object = {}) {
   const studio = {
     queueStartPreview: vi.fn(async () => {
       const currentMode = mode(); const current = currentSnapshot();
@@ -48,6 +49,7 @@ async function mount(mode: () => 'workspace' | 'full', start = vi.fn(async () =>
         { projectId: 'project', mode: 'manual', updatedAt: null }, 1, `${currentMode}-${current.queue.autoTest}-${current.queue.state}`);
     }),
     setProjectQueue: start,
+    ...more,
   };
   vi.stubGlobal('studio', studio);
   host = document.createElement('div'); document.body.append(host);
@@ -56,6 +58,60 @@ async function mount(mode: () => 'workspace' | 'full', start = vi.fn(async () =>
     mutate={async <T,>(action: () => Promise<T>) => action()} onClose={onClose} />));
   return studio;
 }
+
+const device = (keepAwake: boolean) => ({ observedAt: route.createdAt, limit: null, answerPauseMinutes: null, limitContinue: true, keepAwake, occupied: 0,
+  running: [], waiting: [], paused: [], leftovers: [], morePaused: 0, testedAt: null, projects: [] }) satisfies DeviceRunOverview;
+const awake = () => host!.querySelector<HTMLInputElement>('.queue-keep-awake input');
+const awakeHint = () => document.getElementById(awake()!.getAttribute('aria-describedby')!)!.textContent;
+
+describe('an offer to keep the computer awake', () => {
+  it('stands before the start, says why, and is taken and taken back with one click', async () => {
+    const setKeepAwake = vi.fn(async ({ enabled }: { enabled: boolean }) => device(enabled));
+    const { setProjectQueue } = await mount(() => 'workspace', undefined, undefined, undefined, { deviceRuns: async () => device(false), setKeepAwake });
+    expect(awake()!.closest('label')!.textContent).toBe('Computer wach halten, solange Agenten arbeiten');
+    expect(awake()!.checked).toBe(false);
+    expect(awakeHint()).toBe('Schläft dieser Computer ein, stehen alle Agenten still.');
+    await act(async () => awake()!.click());
+    expect(setKeepAwake).toHaveBeenLastCalledWith({ enabled: true });
+    expect(awake()!.checked).toBe(true);
+    expect(awakeHint()).toContain('Auf Akku oder zugeklappt kann ein Laptop trotzdem einschlafen.');
+    await act(async () => awake()!.click());
+    expect(setKeepAwake).toHaveBeenLastCalledWith({ enabled: false });
+    expect(awake()!.checked).toBe(false);
+    expect(setProjectQueue).not.toHaveBeenCalled();
+  });
+
+  it('shows the choice of the settings and leaves the checked start as it is', async () => {
+    const { setProjectQueue } = await mount(() => 'workspace', undefined, undefined, undefined, { deviceRuns: async () => device(true), setKeepAwake: async () => device(false) });
+    expect(awake()!.checked).toBe(true);
+    await act(async () => awake()!.click());
+    await act(async () => button('Starten').click());
+    expect(host!.querySelector('[role=alert]')).toBeNull();
+    expect(setProjectQueue).toHaveBeenCalledOnce();
+  });
+
+  it('shows the click at once and takes it back with a reason when it was not saved', async () => {
+    let refuse!: (reason: Error) => void;
+    const setKeepAwake = vi.fn(() => new Promise<DeviceRunOverview>((_resolve, reject) => { refuse = reject; }));
+    const { setProjectQueue } = await mount(() => 'workspace', undefined, undefined, undefined, { deviceRuns: async () => device(false), setKeepAwake });
+    await act(async () => awake()!.click());
+    expect(awake()!.checked).toBe(true);
+    await act(async () => awake()!.click());
+    expect(setKeepAwake).toHaveBeenCalledOnce();
+    await act(async () => refuse(Error('database is locked')));
+    expect(awake()!.checked).toBe(false);
+    expect(host!.querySelector('[role=alert]')!.textContent).toBe('Die Auswahl wurde nicht gespeichert.');
+    await act(async () => button('Starten').click());
+    expect(setProjectQueue).toHaveBeenCalledOnce();
+  });
+
+  it('is left out when this device cannot say what is set', async () => {
+    const { setProjectQueue } = await mount(() => 'workspace', undefined, undefined, undefined, { deviceRuns: async () => { throw Error('database is locked'); } });
+    expect(awake()).toBeNull();
+    await act(async () => button('Starten').click());
+    expect(setProjectQueue).toHaveBeenCalledOnce();
+  });
+});
 
 describe('queue start preview', () => {
   it('requests a fresh preview for the optional deadline stop and clears it on a new review', async () => {
@@ -288,7 +344,8 @@ describe('queue start preview', () => {
     await act(async () => button('Starten').click());
     expect(host?.getAttribute('role')).toBeNull();
     expect(host?.querySelector('[role="dialog"]')).not.toBeNull();
-    expect(host?.querySelector('[role="alert"]')?.textContent).toContain('Queue is offline');
+    // The buttons stay in view while the rest scrolls, and the reason stays with them.
+    expect(button('Starten').closest('footer')!.querySelector('[role="alert"]')?.textContent).toContain('Queue is offline');
   });
 
   it('lets the user reload a failed rights check before starting', async () => {

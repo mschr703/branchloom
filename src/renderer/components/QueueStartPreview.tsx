@@ -2,9 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { QueueStartReview } from '../../shared/queue-start-review';
 import { languageLocale, type LanguagePreference } from '../language';
+import { useDeviceRuns } from '../useDeviceRuns';
 import { workflowLabels } from './workflow-language';
 import { cardAgentCopy } from './card-agent-language';
 import { cardWorkspaceCopy } from './card-workspace-language';
+import { KeepAwakeChoice } from './KeepAwakeChoice';
 import { queueCardsText } from './queue-cards-language';
 import { QueueWaitingCards, QueueWidthNote } from './QueueCards';
 import { queueStartText, type QueueStartText } from './queue-start-phrases-language';
@@ -49,6 +51,7 @@ function QueueStartDialog({ projectId, templateId, hours, endAt, language = 'de'
   const [starting, setStarting] = useState(false);
   const [retry, setRetry] = useState(0);
   const several = (review?.width.cards ?? 1) > 1;
+  const device = useDeviceRuns();
   const ready = review && Boolean(review.requestStopAtDeadline) === requestStop;
 
   useLayoutEffect(() => {
@@ -149,6 +152,7 @@ function QueueStartDialog({ projectId, templateId, hours, endAt, language = 'de'
               {t(requestStop ? 'deadlineStopHint' : 'afterDeadline')}
             </small>}
           </dd></div>
+          {device.overview ? <KeepAwakeChoice language={language} overview={device.overview} disabled={starting} onSaved={device.accept} /> : null}
           <div><dt>{s('Agentenrechte')}</dt><dd>{review.route.usesCodex ? review.codexMode === 'full' ? s('Codex: Voller CLI-Zugriff') : s('Codex: Projektmodus') : review.route.otherRights.length ? null : s('Kein Codex-Schritt in dieser Route')}{review.route.usesCodex && review.codexMode === 'full' && <small>{s('Der Codex-Prozess kann mit deinen Benutzerrechten auch außerhalb des Projektordners handeln.')}</small>}
             {review.route.otherRights.map(({ name, rights }, index) => <small key={index}>{name}: {runRightsText(language, rights)}</small>)}</dd></div>
         </dl>
@@ -165,8 +169,11 @@ function QueueStartDialog({ projectId, templateId, hours, endAt, language = 'de'
         </details>
         {review.queueState === 'paused' && review.pauseReason ? <p className="queue-start-policy" role="status">{s('Vorheriger Halt: {0}', s.message(review.pauseReason))}</p> : null}
       </> : !error ? <p role="status">{s('Aktuellen Projektstand laden …')}</p> : null}
-      {error ? <div className="queue-start-error"><p className="inline-error" role="alert">{s.message(error)}</p>{!review ? <button type="button" className="secondary-button small" onClick={() => { setRequestStop(false); setRetry(value => value + 1); }}>{s('Erneut laden')}</button> : null}</div> : null}
-      <footer className="dialog-actions"><button type="button" className="secondary-button" disabled={starting} onClick={onClose}>{s('Zurück')}</button><button type="button" className="primary-button" disabled={!ready || starting} onClick={() => void start()}>{starting || (review && !ready) ? s('Prüfe…') : s('Starten')}</button></footer>
+      <footer className="dialog-actions">
+        {error ? <div className="queue-start-error"><p className="inline-error" role="alert">{s.message(error)}</p>{!review ? <button type="button" className="secondary-button small" onClick={() => { setRequestStop(false); setRetry(value => value + 1); }}>{s('Erneut laden')}</button> : null}</div> : null}
+        <button type="button" className="secondary-button" disabled={starting} onClick={onClose}>{s('Zurück')}</button>
+        <button type="button" className="primary-button" disabled={!ready || starting} onClick={() => void start()}>{starting || (review && !ready) ? s('Prüfe…') : s('Starten')}</button>
+      </footer>
     </section>
   </div>;
 }
