@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ProjectCheckConfig as Config, ProjectCheckPhase, ProjectCheckRequest, ProjectCheckReport,
   ProjectCheckScope, ProjectCheckTarget as Target, ProjectCheckView as View } from '../../shared/project-check';
 import type { TeamAgentScope } from '../../shared/team-agent-setup';
+import { failureText, isTransportOutage } from '../failure-text';
 import type { LanguagePreference } from '../language';
 import { projectCheckText, measuredDetail, type CheckText } from './project-check-language';
 import { ProjectCheckSteps, stepName, targetName, validSteps, withoutObservations } from './ProjectCheckSteps';
@@ -16,6 +17,7 @@ const outcomes = { pass: 'Bestanden', fail: 'Fehlgeschlagen', untested: 'Nicht g
 const studioRefresh = 'Übernahmen ändern die Testkopie nicht. Speichere den neuen Stand in Studio und bestätige ihn vor jeder Wiederholung.';
 const confirmCopy = 'Ist der aktuelle Stand in „{0}“ gespeichert? Dieselben Schritte jetzt erneut prüfen?';
 const teamNotice = 'Die Karte ist für das Team sichtbar. Sie enthält den Prüfbericht und die Schritte zum Nachstellen.';
+const slowGit = 'Git hat zu lange gebraucht. Versuch es gleich noch einmal.';
 const targetKey = (target: Target) => JSON.stringify([target.kind, target.id, target.name]);
 const busy = (phase: ProjectCheckPhase) => phase === 'planning' || phase === 'checking';
 const watching = (phase: ProjectCheckPhase) => busy(phase) || phase === 'waiting';
@@ -207,12 +209,14 @@ export function ProjectCheckPanel({ projectId, remote, language, onOpenCard }: P
   const [editing, edit] = useState(false);
   const [searched, setSearched] = useState(false);
   const [pending, setPending] = useState<Action>();
-  const [failed, setFailed] = useState(false);
+  /** Silence refused nothing, so the window keeps asking. A refusal ends that. */
+  const [failed, setFailed] = useState<'silent' | 'refused'>();
   const sequence = useRef(0);
   const locked = useRef(false);
   const scroll = useRef<HTMLDivElement>(null);
   const previous = useRef<ProjectCheckPhase | undefined>(undefined);
   const running = !!view && watching(view.phase);
+  const asking = running || failed === 'silent';
   const team = !!remote;
 
   async function request(action: Action, config?: Config) {
@@ -226,7 +230,7 @@ export function ProjectCheckPanel({ projectId, remote, language, onOpenCard }: P
       if (!current?.revision) throw Error();
       if (remote && current.targets.some(target => target.kind === 'site')) throw Error();
       setView(current);
-      setFailed(false);
+      setFailed(undefined);
       if (action === 'targets') {
         setSearched(true);
         // Discovery is not approval. Keep the entered goal and do not switch windows.
@@ -242,10 +246,11 @@ export function ProjectCheckPanel({ projectId, remote, language, onOpenCard }: P
       edit(!!unsent || !watching(current.phase) && (current.phase === 'idle' || current.phase === 'ready' || !current.history.length));
       if (action !== 'view') setSearched(false);
       return current.phase;
-    } catch {
+    } catch (error) {
       if (token !== sequence.current) return;
+      const reason = failureText(error);
       // A stale or refused response may have lost access. Require a new read, not a second write.
-      setFailed(true);
+      setFailed(isTransportOutage(reason) || reason === slowGit ? 'silent' : 'refused');
       if (view && draft && dirty) putAside({ revision: view.revision, draft });
       setView(undefined);
       setDraft(undefined);
@@ -260,19 +265,19 @@ export function ProjectCheckPanel({ projectId, remote, language, onOpenCard }: P
     return () => { sequence.current++; };
   }, []);
   useEffect(() => {
-    if (!running || pending) return;
+    if (!asking || pending) return;
     let live = true;
     let timer: number;
     // Team reads verify current access and fetch the shared board. Keep at most one poll in flight.
-    const delay = (phase?: ProjectCheckPhase) => team ? (phase === 'waiting' ? 15_000 : 5_000)
+    const delay = (phase?: ProjectCheckPhase) => team || !phase ? (phase === 'waiting' ? 15_000 : 5_000)
       : (phase === 'waiting' ? 5_000 : 1_500);
     const poll = async () => {
       const phase = document.hidden ? view?.phase : await request('view');
-      if (live && phase && watching(phase)) timer = window.setTimeout(poll, delay(phase));
+      if (live && (!phase || watching(phase))) timer = window.setTimeout(poll, delay(phase));
     };
     timer = window.setTimeout(poll, delay(view?.phase));
     return () => { live = false; window.clearTimeout(timer); };
-  }, [running, pending, view?.phase, team]);
+  }, [asking, pending, view?.phase, team]);
   useLayoutEffect(() => {
     if (previous.current !== view?.phase && scroll.current) scroll.current.scrollTop = 0;
     previous.current = view?.phase;
@@ -280,7 +285,8 @@ export function ProjectCheckPanel({ projectId, remote, language, onOpenCard }: P
 
   const discard = dirty || aside ? t('Ungespeicherte Änderungen verwerfen?') : undefined;
   if (!view || !draft) return <div className="project-check-body" data-feedback-discard={discard}>{failed ? <>
-    <p role="alert">{t('Die Projektprüfung ist gerade nicht verfügbar. Prüfe deinen Projektzugriff und versuche es erneut.')}
+    <p role={failed === 'silent' ? 'status' : 'alert'}>{t(failed === 'silent' ? 'Gerade kommt keine Antwort. Branchloom fragt weiter nach.'
+      : 'Die Projektprüfung ist gerade nicht verfügbar. Prüfe deinen Projektzugriff und versuche es erneut.')}
       {aside && ' ' + t('Dein Text ist noch da.')}</p>
     <div><button type="button" className="secondary-button" onClick={() => void request('view')}>{t('Aktualisieren')}</button></div>
   </> : <p role="status">{t('Projektprüfung wird geladen …')}</p>}</div>;

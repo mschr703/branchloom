@@ -12,6 +12,7 @@ import { ReserveError } from './usage-reserve';
 import { createSiteChecks } from './project-check-site';
 import { listProjectCheckStudios, runStudioProjectCheck } from './project-check-studio';
 import type { StudioStore } from './store';
+import { patiently } from './team-patience';
 import { executePlanner } from './workflow-planner';
 
 type RecordState = Omit<ProjectCheckView, 'profiles' | 'targets' | 'canRepair'> & { basis?: string; batch: string };
@@ -120,7 +121,7 @@ export class ProjectChecks {
     const text = repairText(report, job.state.config?.language);
     const previous = previousRepair(job.state.history);
     await this.confirmSite(scope, job);
-    const board = await this.current(scope, key, job, basis, false, previous?.id);
+    const board = await patiently(() => this.current(scope, key, job, basis, false, previous?.id), job.controller.signal, silent);
     if (!board.canRepair) throw notReady();
     if (previous && board.repairPending?.(previous.id) !== false) {
       report.repair = previous;
@@ -135,7 +136,8 @@ export class ProjectChecks {
 
   private async work(scope: ProjectCheckScope, key: string, job: Active, action: 'plan' | 'run' | 'repair', config: ProjectCheckConfig, basis: string) {
     const { state, controller } = job, { signal } = controller;
-    const current = () => this.current(scope, key, job, basis);
+    // Asked before every paid call and before a result counts. Silence only makes the check wait.
+    const current = (allowOldMeasurement = false) => patiently(() => this.current(scope, key, job, basis, allowOldMeasurement), signal, silent);
     const ask = async (schema: object, prompt: string) => {
       await current();
       const agent = this.agent(config);
@@ -156,13 +158,13 @@ export class ProjectChecks {
         throw error;
       }
     };
-    // Do not continue a long external probe on a stale permission, paused board or switched account.
+    // Do not continue a long external probe on a stale permission, paused board or switched account. Silence says none of that.
     let validating = false;
     const guard = setInterval(() => {
       if (validating || signal.aborted) return;
       validating = true;
       void this.current(scope, key, job, basis, action === 'run').then(() => this.agent(config))
-        .catch(error => { if (!(error instanceof SlowGit)) controller.abort(); }).finally(() => { validating = false; });
+        .catch(error => { if (!silent(error)) controller.abort(); }).finally(() => { validating = false; });
     }, 12_000);
     guard.unref();
     try {
@@ -182,8 +184,7 @@ export class ProjectChecks {
             : config.target.kind === 'site' ? await this.site.run(scope, config.target, config.steps, signal) : undefined;
           // A different accepted card changes the version, not the viewer's rights.
           // Keep the readings private and tied to the snapshot in which they were taken.
-          const checkAccess = () => this.current(scope, key, job, basis, true);
-          await checkAccess();
+          await current(true);
           let readings: Awaited<ReturnType<typeof assessCheck>> | undefined;
           let analysisMissing = false;
           let analysisError: unknown;
@@ -196,7 +197,7 @@ export class ProjectChecks {
             analysisError = error;
             result = readings;
           }
-          await checkAccess();
+          await current(true);
           this.agent(config);
           if (!job.superseded) await this.confirmSite(scope, job);
           if (this.active.get(key) !== job || signal.aborted) throw stale();
@@ -234,6 +235,8 @@ export class ProjectChecks {
       state.message = error instanceof CheckProblem || error instanceof ReserveError ? error.message :
         action === 'repair' || (config.repair && state.history[0]?.phase === 'failed' && state.basis === basis)
           ? 'Nacharbeit nicht bestätigt. Bitte das Board vor einem erneuten Versuch prüfen.'
+          : error instanceof SlowGit ? error.message
+          : isTeamSilence(error) ? 'Prüfung unterbrochen. Der Teamserver hat zu lange nicht geantwortet.'
           : 'Prüfung unterbrochen. Bitte Profil, Berechtigung und Testziel prüfen.';
     } finally {
       clearInterval(guard);
@@ -264,9 +267,28 @@ export class ProjectChecks {
     });
   }
 
+  private stop(scope: ProjectCheckScope, key: string, state: RecordState) {
+    this.watching.delete(key);
+    this.active.get(key)?.controller.abort();
+    this.active.delete(key);
+    this.disarm(state);
+    state.phase = 'stopped';
+    state.message = state.config?.target.kind === 'studio'
+      ? 'Stopp angefordert. Bitte prüfen, ob die Testkopie in Studio wieder im Bearbeitungsmodus ist.'
+      : 'Prüfung und automatische Wiederholung gestoppt.';
+    this.write(scope, state);
+  }
+
   async request(input: ProjectCheckRequest): Promise<ProjectCheckView> {
     const requested = checkedScope(input?.scope);
-    const board = await this.board.read(requested);
+    const board = await this.board.read(requested).catch((error: unknown) => {
+      // Whoever has seen a check knows its revision and may end it, also while the team server does not answer.
+      if (input.action === 'stop') for (const key of [...this.active.keys(), ...this.watching.keys()]) {
+        const state = this.read(key);
+        if (state.revision === input.revision) this.stop(this.active.get(key)?.scope ?? this.watching.get(key)!, key, state);
+      }
+      throw error;
+    });
     const scope = board.binding ? { ...requested, binding: board.binding } : requested;
     const key = fingerprint(scope);
     const targets: ProjectCheckConfig['target'][] = [];
@@ -282,17 +304,8 @@ export class ProjectChecks {
     if (state.history[0] && state.basis !== board.key) state.history[0].superseded = true;
     if (input.action !== 'view' && input.action !== 'targets') {
       if (input.revision !== state.revision) throw stale();
-      if (input.action === 'stop') {
-        this.watching.delete(key);
-        this.active.get(key)?.controller.abort();
-        this.active.delete(key);
-        this.disarm(state);
-        state.phase = 'stopped';
-        state.message = state.config?.target.kind === 'studio'
-          ? 'Stopp angefordert. Bitte prüfen, ob die Testkopie in Studio wieder im Bearbeitungsmodus ist.'
-          : 'Prüfung und automatische Wiederholung gestoppt.';
-        this.write(scope, state);
-      } else if (input.action === 'retry' || input.action === 'repair') {
+      if (input.action === 'stop') this.stop(scope, key, state);
+      else if (input.action === 'retry' || input.action === 'repair') {
         if (!state.config?.steps.length || !state.history.length) throw stale();
         if (input.action === 'retry' && state.config.steps.some(step => step.manual))
           throw new CheckProblem('Bitte die eigenen Beobachtungen erneut bestätigen.');
