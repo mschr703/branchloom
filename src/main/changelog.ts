@@ -8,6 +8,7 @@ import { changelogGitDetails } from './changelog-git';
 import { changelogReversals } from './changelog-reversals';
 import type { CardWorktree } from './store';
 import type { StudioStore } from './store';
+import { removedFolder } from './worktree-removal';
 
 const MAX_VISIBLE = 100;
 const MAX_OUTPUT = 512 * 1024;
@@ -21,6 +22,8 @@ const MAX_AGENT_RUNS = 20;
 const MAX_CARD_EVENTS = 100;
 const MAX_CODEX_EVENTS = 120;
 
+/** Limits a question about the project to one card, before any of the limits above counts. */
+type Only = { sql: string; args: string[] };
 type QaRow = { id: string; card_id: string; card_title: string; ended_at: string; status: ChangelogQaObservation['status']; git_evidence_json: string };
 type ReviewRow = { card_id: string; card_title: string; count: number; last_at: string };
 type AgentRunRow = { id: string; card_id: string; card_title: string; agent_id: string; agent_name: string;
@@ -53,11 +56,11 @@ function checkoutObservation(value: string): Pick<ChangelogQaObservation, 'check
   } catch { return { checkoutState: 'not-recorded', checkoutHead: null }; }
 }
 
-function cardEvents(store: StudioStore, projectId: string, since: string, until: string):
+function cardEvents(store: StudioStore, projectId: string, since: string, until: string, only: Only):
   { events: ChangelogCardEvent[]; total: number } {
   const completionFrom = `FROM card_schedule_events e JOIN cards c ON c.id = e.card_id
-    WHERE c.project_id = ? AND e.kind = 'completion' AND e.recorded_at >= ? AND e.recorded_at <= ?`;
-  const args = [projectId, since, until];
+    WHERE c.project_id = ? AND e.kind = 'completion' AND e.recorded_at >= ? AND e.recorded_at <= ?${only.sql}`;
+  const args = [projectId, since, until, ...only.args];
   const completionTotal = (store.db.prepare(`SELECT COUNT(*) AS count ${completionFrom}`).get(...args) as { count: number }).count;
   const completions = store.db.prepare(`SELECT e.id, e.card_id, c.title AS card_title, e.after_value, e.recorded_at ${completionFrom}
     ORDER BY e.recorded_at DESC, e.rowid DESC LIMIT ${MAX_CARD_EVENTS}`).all(...args) as CardCompletionRow[];
@@ -72,7 +75,7 @@ function cardEvents(store: StudioStore, projectId: string, since: string, until:
   if (hasMoves) {
     const hasPassages = (store.db.pragma('table_info(card_column_events)') as { name: string }[]).some((field) => field.name === 'passage');
     const moveFrom = `FROM card_column_events e JOIN cards c ON c.id = e.card_id
-      WHERE c.project_id = ? AND e.recorded_at >= ? AND e.recorded_at <= ?`;
+      WHERE c.project_id = ? AND e.recorded_at >= ? AND e.recorded_at <= ?${only.sql}`;
     moveTotal = (store.db.prepare(`SELECT COUNT(*) AS count ${moveFrom}`).get(...args) as { count: number }).count;
     const moves = store.db.prepare(`SELECT e.id, e.card_id, c.title AS card_title, e.from_column_name, e.to_column_name, e.recorded_at${hasPassages ? ', e.passage' : ''} ${moveFrom}
       ORDER BY e.recorded_at DESC, e.rowid DESC LIMIT ${MAX_CARD_EVENTS}`).all(...args) as CardMoveRow[];
@@ -84,15 +87,15 @@ function cardEvents(store: StudioStore, projectId: string, since: string, until:
   return { events: events.slice(0, MAX_CARD_EVENTS), total: completionTotal + moveTotal };
 }
 
-function codexEvents(store: StudioStore, projectId: string, since: string, until: string):
+function codexEvents(store: StudioStore, projectId: string, since: string, until: string, only: Only):
   { events: ChangelogCodexEvent[]; total: number } {
   const from = `FROM codex_observed_events e
     JOIN sessions s ON s.id = e.session_id AND s.project_id = ?
     JOIN cards c ON c.id = s.card_id AND c.project_id = ?
     JOIN agents a ON a.id = s.agent_id
     LEFT JOIN session_run_evidence launch ON launch.session_id = s.id
-    WHERE e.observed_at >= ? AND e.observed_at <= ?`;
-  const args = [projectId, projectId, since, until];
+    WHERE e.observed_at >= ? AND e.observed_at <= ?${only.sql}`;
+  const args = [projectId, projectId, since, until, ...only.args];
   const total = (store.db.prepare(`SELECT COUNT(*) AS count ${from}`).get(...args) as { count: number }).count;
   const rows = store.db.prepare(`SELECT e.id, e.session_id, c.id AS card_id, c.title AS card_title,
     COALESCE(launch.agent_name, a.name) AS agent_name, e.kind, e.result, e.exit_code, e.file_count, e.observed_at ${from}
@@ -107,18 +110,18 @@ function codexEvents(store: StudioStore, projectId: string, since: string, until
   })) };
 }
 
-function localEvidence(store: StudioStore, projectId: string, since: string, until: string): Pick<ProjectChangelog, 'qaObservations' | 'qaTotal' | 'reviewActivity' | 'reviewTotal' | 'cardEvents' | 'cardEventTotal' | 'agentRuns' | 'agentRunTotal' | 'codexEvents' | 'codexEventTotal'> {
+function localEvidence(store: StudioStore, projectId: string, since: string, until: string, only: Only): Pick<ProjectChangelog, 'qaObservations' | 'qaTotal' | 'reviewActivity' | 'reviewTotal' | 'cardEvents' | 'cardEventTotal' | 'agentRuns' | 'agentRunTotal' | 'codexEvents' | 'codexEventTotal'> {
   const qaFilter = `FROM card_qa_reports q JOIN cards c ON c.id = q.card_id
-    WHERE c.project_id = ? AND q.project_id = ? AND q.ended_at >= ? AND q.ended_at <= ? AND q.status IN ('passed','failed','error')`;
-  const qaArgs = [projectId, projectId, since, until];
+    WHERE c.project_id = ? AND q.project_id = ? AND q.ended_at >= ? AND q.ended_at <= ? AND q.status IN ('passed','failed','error')${only.sql}`;
+  const qaArgs = [projectId, projectId, since, until, ...only.args];
   const qaTotal = (store.db.prepare(`SELECT COUNT(*) AS count ${qaFilter}`).get(...qaArgs) as { count: number }).count;
   const qaRows = store.db.prepare(`SELECT q.id, q.card_id, c.title AS card_title, q.ended_at, q.status, q.git_evidence_json ${qaFilter}
     ORDER BY q.ended_at DESC, q.rowid DESC LIMIT ${MAX_QA_OBSERVATIONS}`).all(...qaArgs) as QaRow[];
   const qaObservations = qaRows.map((row) => ({ id: row.id, cardId: row.card_id, cardTitle: oneLine(row.card_title),
     endedAt: row.ended_at, status: row.status, ...checkoutObservation(row.git_evidence_json) }));
 
-  const reviewFilter = 'FROM review_comments r JOIN cards c ON c.id = r.card_id WHERE c.project_id = ? AND r.created_at >= ? AND r.created_at <= ?';
-  const reviewArgs = [projectId, since, until];
+  const reviewFilter = `FROM review_comments r JOIN cards c ON c.id = r.card_id WHERE c.project_id = ? AND r.created_at >= ? AND r.created_at <= ?${only.sql}`;
+  const reviewArgs = [projectId, since, until, ...only.args];
   const reviewTotal = (store.db.prepare(`SELECT COUNT(*) AS count ${reviewFilter}`).get(...reviewArgs) as { count: number }).count;
   const reviewRows = store.db.prepare(`SELECT r.card_id, c.title AS card_title, COUNT(*) AS count, MAX(r.created_at) AS last_at ${reviewFilter}
     GROUP BY r.card_id ORDER BY last_at DESC, r.card_id LIMIT ${MAX_REVIEW_CARDS}`).all(...reviewArgs) as ReviewRow[];
@@ -128,8 +131,8 @@ function localEvidence(store: StudioStore, projectId: string, since: string, unt
     LEFT JOIN session_usage_origins u ON u.session_id = s.id
     WHERE s.project_id = ? AND c.project_id = ? AND s.started_at <= ?
       AND (s.state = 'running' OR COALESCE(s.ended_at, s.started_at) >= ?)
-      AND COALESCE(s.ended_at, s.started_at) <= ?`;
-  const runArgs = [projectId, projectId, until, since, until];
+      AND COALESCE(s.ended_at, s.started_at) <= ?${only.sql}`;
+  const runArgs = [projectId, projectId, until, since, until, ...only.args];
   const agentRunTotal = (store.db.prepare(`SELECT COUNT(*) AS count ${runFilter}`).get(...runArgs) as { count: number }).count;
   const runRows = store.db.prepare(`SELECT s.id, s.card_id, c.title AS card_title, s.agent_id, COALESCE(launch.agent_name, a.name) AS agent_name,
     u.origin, s.state, s.exit_code, s.started_at, s.ended_at, s.last_output_at ${runFilter}
@@ -139,18 +142,18 @@ function localEvidence(store: StudioStore, projectId: string, since: string, unt
     origin: row.origin === 'workflow' || row.origin === 'queue' ? row.origin : 'direct',
     state: row.state, exitCode: row.exit_code, startedAt: row.started_at, endedAt: row.ended_at,
     ...(row.last_output_at ? { lastOutputAt: row.last_output_at } : {}) }));
-  const cards = cardEvents(store, projectId, since, until);
-  const codex = codexEvents(store, projectId, since, until);
+  const cards = cardEvents(store, projectId, since, until, only);
+  const codex = codexEvents(store, projectId, since, until, only);
   return { qaObservations, qaTotal, reviewActivity, reviewTotal,
     cardEvents: cards.events, cardEventTotal: cards.total,
     agentRuns, agentRunTotal, codexEvents: codex.events, codexEventTotal: codex.total };
 }
 
-function integrationEvidence(store: StudioStore, projectId: string, since: string, until: string):
+function integrationEvidence(store: StudioStore, projectId: string, since: string, until: string, only: Only):
   { rows: IntegrationRow[]; receipts: ChangelogIntegrationReceipt[]; total: number } {
   const from = 'FROM integration_items i JOIN cards c ON c.id = i.card_id';
-  const where = "WHERE i.project_id = ? AND c.project_id = ? AND i.state = 'integrated' AND i.updated_at >= ? AND i.updated_at <= ?";
-  const args = [projectId, projectId, since, until];
+  const where = `WHERE i.project_id = ? AND c.project_id = ? AND i.state = 'integrated' AND i.updated_at >= ? AND i.updated_at <= ?${only.sql}`;
+  const args = [projectId, projectId, since, until, ...only.args];
   const total = (store.db.prepare(`SELECT COUNT(*) AS count ${from} ${where}`).get(...args) as { count: number }).count;
   const rows = store.db.prepare(`SELECT i.card_id, c.title AS card_title, i.updated_at, i.integrated_head,
     i.target_branch, i.approval_mode, i.review_mode, i.repository_key, i.source_head, i.target_head, i.card_fingerprint,
@@ -259,16 +262,32 @@ export function limitChangelogCommits(all: ChangelogCommit[]): { commits: Change
   return { commits: all.slice(0, MAX_VISIBLE), moreAvailable: all.length > MAX_VISIBLE };
 }
 
-/** Read-only history of project HEAD, optionally including verified saved card worktrees. */
-export async function projectChangelog(store: StudioStore, projectId: string, period: ChangelogPeriod, now = new Date(), scope: ChangelogScope = 'head'): Promise<ProjectChangelog> {
+/** Commits of one card that the project already has: its adoption and where its runs ended. Git answers for exactly
+ * these, because the newest hundred of a busy project soon belong to other cards. */
+async function adoptedCommits(store: StudioStore, path: string, head: string, cardId: string, integrated: (string | null)[], since: string): Promise<string[]> {
+  const ends = store.db.prepare(`SELECT r.git_head FROM session_run_git_result r JOIN sessions s ON s.id = r.session_id
+    WHERE s.card_id = ? AND r.git_checked_at >= ? ORDER BY r.git_checked_at DESC LIMIT ${MAX_VISIBLE + 1}`).pluck().all(cardId, since) as (string | null)[];
+  const own = [...new Set([...integrated, ...ends])].filter((hash): hash is string => /^[a-f0-9]{40,64}$/i.test(hash ?? ''));
+  if (!own.length) return [];
+  const open = await git(path, ['rev-list', '--ignore-missing', `--since=${since}`, ...own, `^${head}`]);
+  if (open.failed) throw new Error('Git-Changelog konnte nicht gelesen werden.');
+  const missing = new Set(open.stdout.split('\n'));
+  return own.filter((hash) => !missing.has(hash));
+}
+
+/** Read-only history of project HEAD, optionally including verified saved card worktrees. For one card it reads only
+ * what belongs to this card, so the work of the others cannot push it out. */
+export async function projectChangelog(store: StudioStore, projectId: string, period: ChangelogPeriod, now = new Date(), scope: ChangelogScope = 'head', cardId?: string): Promise<ProjectChangelog> {
   if (period !== 'day' && period !== 'week') throw new Error('Ungültiger Changelog-Zeitraum.');
   if (scope !== 'head' && scope !== 'saved-worktrees') throw new Error('Ungültige Changelog-Quelle.');
   if (!Number.isFinite(now.getTime())) throw new Error('Ungültiger Prüfzeitpunkt.');
   const project = store.project(projectId);
+  if (cardId && store.card(cardId).projectId !== projectId) throw new Error('Die Karte gehört nicht zu diesem Projekt.');
+  const only: Only = cardId ? { sql: ' AND c.id = ?', args: [cardId] } : { sql: '', args: [] };
   const checkedAt = now.toISOString();
   const since = new Date(now.getTime() - (period === 'day' ? 24 : 7 * 24) * 60 * 60 * 1_000).toISOString();
-  const evidence = localEvidence(store, projectId, since, checkedAt);
-  const integration = integrationEvidence(store, projectId, since, checkedAt);
+  const evidence = localEvidence(store, projectId, since, checkedAt, only);
+  const integration = integrationEvidence(store, projectId, since, checkedAt, only);
   const base = { projectId, period, scope, since, until: checkedAt, checkedAt, head: null, commits: [] as ChangelogCommit[], moreAvailable: false,
     issues: [] as ChangelogIssue[], checkedWorktrees: 0, ...evidence,
     integrationReceipts: integration.receipts, integrationTotal: integration.total };
@@ -279,14 +298,13 @@ export async function projectChangelog(store: StudioStore, projectId: string, pe
   const hash = head.stdout.trim();
   if (!/^[a-f0-9]{40,64}$/i.test(hash)) throw new Error('Git-HEAD ist ungültig.');
   base.integrationReceipts = await verifyIntegrationPresence(project.path, hash, integration);
-  const result = await git(project.path, [
-    'log', '--no-show-signature', '--no-decorate', '--no-ext-diff', '-z',
-    `--since=${since}`, `--until=${checkedAt}`, `--max-count=${MAX_VISIBLE + 1}`,
-    '--format=%H%x00%cI%x00%an%x00%s%x00', 'HEAD',
-  ]);
+  const log = (...range: string[]) => ['log', '--no-show-signature', '--no-decorate', '--no-ext-diff', '-z',
+    `--since=${since}`, `--until=${checkedAt}`, `--max-count=${MAX_VISIBLE + 1}`, '--format=%H%x00%cI%x00%an%x00%s%x00', ...range];
+  const adopted = cardId ? await adoptedCommits(store, project.path, hash, cardId, integration.rows.map((row) => row.integrated_head), since) : null;
+  const result = adopted && !adopted.length ? { stdout: '', failed: false }
+    : await git(project.path, log(...adopted ? ['--ignore-missing', '--no-walk', ...adopted] : ['HEAD']));
   if (result.failed) throw new Error('Git-Changelog konnte nicht gelesen werden.');
-  const all = parseChangelogLog(result.stdout);
-  const headHistory = limitChangelogCommits(all);
+  const headHistory = limitChangelogCommits(parseChangelogLog(result.stdout));
   const withHeadSource = headHistory.commits.map((commit) => ({ ...commit, sources: [{ kind: 'project-head' as const }] }));
   const issues: ChangelogIssue[] = [];
   let checkedWorktrees = 0;
@@ -300,7 +318,8 @@ export async function projectChangelog(store: StudioStore, projectId: string, pe
   if (scope === 'head') return ready(withHeadSource, headHistory.moreAvailable);
 
   const byHash = new Map<string, ChangelogCommit>(withHeadSource.map((commit) => [commit.hash, commit]));
-  const saved = store.cardWorktreesForProject(projectId);
+  // The newest folders first. A folder that Branchloom took away itself is not missing.
+  const saved = store.cardWorktreesForProject(projectId).filter((record) => (!cardId || record.cardId === cardId) && !removedFolder(store, record)).reverse();
   if (saved.length > MAX_WORKTREES) issues.push({ cardId: null, cardTitle: null, reason: `Nur ${MAX_WORKTREES} von ${saved.length} gespeicherten Karten-Worktrees wurden geprüft.` });
   let moreAvailable = headHistory.moreAvailable;
   const deadline = Date.now() + WORKTREE_BUDGET_MS;
@@ -319,12 +338,7 @@ export async function projectChangelog(store: StudioStore, projectId: string, pe
       cardTitle = store.card(record.cardId).title.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 120);
       if (record.projectId !== projectId) throw new Error('Projektzuordnung fehlt.');
       await verifySavedWorktree(store, record, projectRoot, commonDir, deadline);
-      const log = await checkedGit(record.path, [
-        'log', '--no-show-signature', '--no-decorate', '--no-ext-diff', '-z',
-        `--since=${since}`, `--until=${checkedAt}`, `--max-count=${MAX_VISIBLE + 1}`,
-        '--format=%H%x00%cI%x00%an%x00%s%x00', 'HEAD',
-      ], deadline);
-      const history = limitChangelogCommits(parseChangelogLog(log));
+      const history = limitChangelogCommits(parseChangelogLog(await checkedGit(record.path, log('HEAD', ...cardId ? [`^${hash}`] : []), deadline)));
       if (history.moreAvailable) moreAvailable = true;
       const source: ChangelogSource = { kind: 'card-worktree', cardId: record.cardId, cardTitle, branch: record.branch };
       for (const commit of history.commits) {

@@ -703,7 +703,7 @@ export interface StudioAPI {
   snapshot(projectId: string, held?: Record<string, string | null>): Promise<ProjectSnapshot>;
   codexReserve(input?: import('./usage-reserve').ReserveChoice): Promise<import('./usage-reserve').ReserveDetails>;
   usageSessions(input: { projectId: string; since: string }): Promise<UsageSessionPage>;
-  projectChangelog(input: { projectId: string; period: ChangelogPeriod; scope?: ChangelogScope }): Promise<ProjectChangelog>;
+  projectChangelog(input: { projectId: string; period: ChangelogPeriod; scope?: ChangelogScope; cardId?: string }): Promise<ProjectChangelog>;
   setChangelogReversalIntent(input: import('./changelog').ChangelogReversalDecision): Promise<import('./changelog').ChangelogReversal>;
   listMilestones(projectId: string): Promise<import('./milestones').ProjectMilestone[]>;
   createMilestone(input: { projectId: string; label: string }): Promise<import('./milestones').ProjectMilestone>;
