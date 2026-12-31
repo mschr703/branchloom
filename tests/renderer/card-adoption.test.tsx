@@ -1063,6 +1063,8 @@ it.each(['de', 'en', 'fr', 'zh-CN', 'ru'] as const)('says in %s what changed sin
     if (item.text && ['decision', 'rule'].includes(item.kind) && !(item.kind === 'rule' && item.change === 'changed')) expect(said.text).toContain('main');
     if ('words' in item && item.kind === 'decision') { expect(said.from).toMatch(/A.*master.*b.*main/); expect(said.from).not.toMatch(/undefined|\{\d\}/); }
   }
+  // A source that is released again must not read as if it were still withdrawn.
+  expect(requirementLine(language, { kind: 'source', change: 'changed' }).text).not.toBe(requirementLine(language, { kind: 'source', change: 'gone' }).text);
   // Each kind reads differently.
   expect(new Set(all.filter(item => !item.text).map(item => requirementLine(language, item).text)).size).toBeGreaterThanOrEqual(10);
 });

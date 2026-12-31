@@ -89,7 +89,7 @@ Prüfe vor dem Merken, für welche Karten die Entscheidung gilt und welche früh
 | Eine Entscheidung zu dieser Karte oder zu einer, auf der sie aufbaut | wartet |
 | Eine Entscheidung mit gleichem Schlagwort, einem Verweis oder mehreren gemeinsamen Wörtern | wartet |
 | Eine Entscheidung, die mit der Karte nur ein einziges Wort gemeinsam hat | wartet nicht, vor der Übernahme steht ein Hinweis |
-| Die Freigabe einer Quelle, mit der der Lauf gearbeitet hat | wartet |
+| Die Freigabe einer Quelle, mit der der Lauf gearbeitet hat | wartet, auch wenn du sie danach neu freigibst |
 
 Alle anderen Karten gehen weiter. Ein gemeinsames Wort allein beweist nichts: „Die Lampen am Fenster sind gelb“ kann eine Karte „Kamera am Fenster“ betreffen, muss es aber nicht. Das entscheidest du beim Übernehmen. In einem geteilten Teamprojekt wartet das Ergebnis auch bei einem einzelnen Wort. Eine Regel, die du aus- und unverändert wieder einschaltest, ist keine Änderung, und ihr Platz in der Liste auch nicht. Neue Karten auf dem Board halten kein fertiges Ergebnis zurück.
 

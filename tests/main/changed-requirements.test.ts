@@ -4,9 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { AgentCardMetadataBridge } from '../../src/main/agent-card-metadata-bridge';
+import { localCardKnowledge } from '../../src/main/card-knowledge';
+import { localCardReferences } from '../../src/main/card-reference';
 import { decideDecisionDraft, keepDecision, suggestDecisions } from '../../src/main/decisions';
 import { bindDecisionSources, exchangeManagerDecisions, managerDecisionStale, requireCurrentManagerRevision, requirementChanges } from '../../src/main/manager-run-decisions';
 import { addStarterRules, deleteReviewRule, updateReviewRule } from '../../src/main/review-rules';
+import { bindRunSources } from '../../src/main/run-source-access';
 import { recordSessionStartPackage } from '../../src/main/session-evidence';
 import { composeStart, decisionsPart, projectRulePart, rulesPart } from '../../src/main/start-package';
 import { StudioStore } from '../../src/main/store';
@@ -266,6 +269,30 @@ describe('the explanation', () => {
     const [first, second] = changed(f, f.music).sort((a, b) => Number(!!a.text) - Number(!!b.text));
     expect(first).toEqual({ kind: 'rule', change: 'new' });
     expect(second!.text!.length).toBeLessThanOrEqual(201);
+  });
+
+  it('says of a source whether it is still released, and lets only a new run go on', () => {
+    const f = train(), { projectId } = f, source = f.card('Maße vom Abteil', 'Das Abteil ist zwei Meter breit.');
+    const { preview } = localCardReferences(f.store, { projectId, action: 'preview', cardIds: [source] });
+    localCardReferences(f.store, { projectId, action: 'convert', confirmed: true, cards: preview!.map(({ id, stamp }) => ({ id, stamp })) });
+    const knowledge = (action: 'release' | 'withdraw') => localCardKnowledge(f.store, { projectId, action, confirmed: true,
+      cards: localCardKnowledge(f.store, { projectId, action: 'knowledge', cardIds: [source] }).cards.map(({ id, stamp }) => ({ id, stamp })) });
+    const finishWithSource = () => { const id = f.run(f.seats); bindRunSources(f.store.db, id, f.seats, null, [source]); f.store.finishSession(id, 'exited', 0); };
+    const said = () => { expect(f.held()).toEqual([f.seats]); return requirementChanges(f.store, f.seats).changed; };
+    knowledge('release');
+    finishWithSource();
+    f.finish(f.music);
+    expect(f.held()).toEqual([]);
+    knowledge('withdraw');
+    expect(said()).toEqual([{ kind: 'source', change: 'gone' }]);
+    knowledge('release');
+    expect(said()).toEqual([{ kind: 'source', change: 'changed' }]);
+    // A release belongs to the exact text that somebody looked at.
+    f.store.updateCard({ id: source, description: 'Das Abteil ist drei Meter breit.' });
+    expect(said()).toEqual([{ kind: 'source', change: 'gone' }]);
+    knowledge('release');
+    finishWithSource();
+    expect(f.held()).toEqual([]);
   });
 
   it('compares with what a working agent last answered for', () => {

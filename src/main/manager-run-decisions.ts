@@ -6,6 +6,7 @@ import { teamDecisions } from '../shared/team-decision';
 import type { StartPackageReceipt, StartPartInfo, StartPartLeft } from '../shared/start-package';
 import type { ChangedRequirement, RequirementChanges } from '../shared/integration-evidence';
 import type { Session } from '../shared/types';
+import { textHash } from './card-knowledge';
 import { boardTexts, matchDecisions } from './decisions';
 import { designContext } from './design-guide';
 import { styleContext } from './project-style';
@@ -386,11 +387,19 @@ function former(db: Database.Database, projectId: string, local: boolean) {
     .map(({ id, what, why }) => [hash([id, what, why]), what])).find(([key]) => key.startsWith(digest))?.[1];
 }
 
+/** Released once more since, which the run knew nothing about. It stays held back, because it went by a release that was taken back. */
+function releasedAgain(db: Database.Database, run: string) {
+  const lost = db.prepare(`SELECT c.title,c.description,k.text_hash AS hash FROM run_reference_access r
+    LEFT JOIN card_knowledge k ON k.id=r.source_id LEFT JOIN cards c ON c.id=k.id AND c.archived_at IS NULL
+    WHERE r.run_id=? AND r.member=0 AND r.withdrawn=1`).all(run) as { title: string | null; description: string; hash: string | null }[];
+  return lost.every(({ title, description, hash }) => title !== null && hash === textHash({ title, description }));
+}
+
 /** What is different now from what the run behind the result of this card started with, in the words that a person saved.
  * As long as `changed` is empty, `requireCurrentManagerRevision` lets it go on. */
 export function requirementChanges(store: StudioStore, cardId: string): RequirementChanges {
   const { db } = store, { projectId } = store.card(cardId), writer = latestWriter(store, cardId);
-  const changed: ChangedRequirement[] = writer && runSourceLost(db, writer, false) ? [{ kind: 'source', change: 'gone' }] : [];
+  const changed: ChangedRequirement[] = writer && runSourceLost(db, writer, false) ? [{ kind: 'source', change: releasedAgain(db, writer) ? 'changed' : 'gone' }] : [];
   const row = writer ? record(db, writer) : undefined;
   if (!row || conflictBlocks(db, cardId)) return { changed, nearby: [] };
   const local = localProject(store, projectId), current = approved(store, projectId)(cardId, row), status = state(row, current);

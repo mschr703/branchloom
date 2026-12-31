@@ -175,6 +175,7 @@ const labels = {
   goneStyle: line('Für diese Karte gilt kein Stil mehr.', 'No style applies to this card any more.', 'Plus aucun style ne s’applique à cette carte.', '此卡片不再采用任何风格。', 'Для этой карточки стиль больше не действует.'),
   otherStyle: line('Der Stil für diese Karte hat sich geändert.', 'The style for this card has changed.', 'Le style de cette carte a changé.', '此卡片的风格已更改。', 'Стиль этой карточки изменился.'),
   goneSource: line('Eine Quelle für diese Karte ist nicht mehr freigegeben.', 'A source for this card is no longer shared.', 'Une source de cette carte n’est plus autorisée.', '此卡片的一个来源已不再获准使用。', 'Один из источников этой карточки больше не разрешён.'),
+  otherSource: line('Eine Quelle für diese Karte wurde neu freigegeben.', 'A source for this card was shared again.', 'Une source de cette carte a été autorisée à nouveau.', '此卡片的一个来源已重新获准使用。', 'Один из источников этой карточки разрешён заново.'),
   otherSharing: line('Das Projekt wird jetzt anders geteilt. Damit gelten andere Vorgaben.', 'The project is now shared differently, so different requirements apply.', 'Le projet est désormais partagé autrement. D’autres consignes s’appliquent donc.',
     '项目的共享方式已更改，因此适用不同的要求。', 'Проект теперь открыт иначе, поэтому действуют другие требования.'),
   otherUnknown: line('Was genau anders ist, lässt sich nicht mehr feststellen.', 'It can no longer be determined what exactly is different.', 'Il n’est plus possible de déterminer ce qui a changé exactement.', '已无法确定具体有哪些不同。', 'Уже нельзя установить, что именно изменилось.'),
@@ -217,7 +218,7 @@ export function requirementLine(language: LanguagePreference, { kind, change, te
     decision: said ? { new: 'newDecision', gone: 'goneDecision', changed: 'movedDecision' } : { new: 'someDecision', gone: 'earlierDecision', changed: 'earlierDecision' },
     rule: said ? { new: 'newRule', gone: 'goneRule', changed: 'otherRules' } : { new: 'otherRules', gone: 'otherRules', changed: 'otherRules' },
     design: { new: 'newDesign', gone: 'goneDesign', changed: 'otherDesign' }, style: { new: 'newStyle', gone: 'goneStyle', changed: 'otherStyle' },
-    source: { new: 'goneSource', gone: 'goneSource', changed: 'goneSource' }, project: { new: 'otherSharing', gone: 'otherSharing', changed: 'otherSharing' },
+    source: { new: 'otherSource', gone: 'goneSource', changed: 'otherSource' }, project: { new: 'otherSharing', gone: 'otherSharing', changed: 'otherSharing' },
     unknown: { new: 'otherUnknown', gone: 'otherUnknown', changed: 'otherUnknown' },
   } as const satisfies Record<ChangedRequirement['kind'], Record<ChangedRequirement['change'], AdoptionTextKey>>)[kind][change];
   const names = cards.map(card => t('quoted', card)).join(', ');
