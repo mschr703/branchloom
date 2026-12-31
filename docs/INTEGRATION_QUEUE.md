@@ -12,7 +12,8 @@ Im Reiter **Änderungen** steht oben eine Leiste mit genau einem nächsten Schri
 | Zusammengeführt, aber das Projekt hat keinen Test | [**Ohne Test übernehmen**](G02_DIVERGENT_INTEGRATION.md#ohne-automatischen-test) nach einer Warnung |
 | Der letzte Lauf wurde gestoppt | [**Trotzdem übernehmen**](#nach-einem-gestoppten-lauf) nach einer Warnung, oder **Neuen Lauf vorbereiten** |
 | Der letzte Lauf ist gescheitert | **Neuen Lauf vorbereiten** |
-| Eine Entscheidung, Regel oder Quelle für die Karte hat sich [nach dem Lauf geändert](DECISION_INBOX.md#wenn-sich-eine-vorgabe-während-der-arbeit-ändert) | **Neuen Lauf vorbereiten**. Der Agent arbeitet dann mit der aktuellen Vorgabe |
+| Eine Entscheidung, Regel oder Quelle für die Karte hat sich [nach dem Lauf geändert](DECISION_INBOX.md#wenn-sich-eine-vorgabe-während-der-arbeit-ändert) | Darunter steht, was sich geändert hat. **Neuen Lauf vorbereiten** schreibt es in den Auftrag, der Agent arbeitet dann mit der aktuellen Vorgabe |
+| Eine neue Entscheidung hat mit der Karte nur ein Wort gemeinsam | Sie steht als Hinweis bei **Geprüft, jetzt übernehmen**. Passt das Ergebnis nicht dazu, **Neuen Lauf vorbereiten** |
 | Test nicht bestanden | **Vom Agenten beheben lassen** oder **Test wiederholen** |
 | Alles belegt | **Geprüft, jetzt übernehmen** schreibt ins Projekt. Ist das Ziel nicht `main` oder `master`, steht der Branch dabei |
 | Eine Datei lässt sich nicht mitnehmen | Die Leiste nennt sie, **Ordner öffnen** |
@@ -20,7 +21,7 @@ Im Reiter **Änderungen** steht oben eine Leiste mit genau einem nächsten Schri
 | Im Projekt kam seitdem Neues dazu | Branchloom führt beide Stände [in einem eigenen Ordner](G02_DIVERGENT_INTEGRATION.md) zusammen und zeigt das Ergebnis |
 | Karte und Projekt ändern dieselben Stellen | **Vom Agenten lösen lassen** oder selbst im Ordner |
 | Git schreibt gerade eine andere Karte | Kurz warten, dann **Erneut prüfen** |
-| Seit dem Ansehen kam etwas dazu | **Angesehen, weiter** nach dem neuen Vergleich |
+| Seit dem Ansehen kam etwas dazu | **Angesehen, weiter** nach dem neuen Vergleich. Bei einer neuen Vorgabe zeigt die Leiste sie und fragt neu |
 
 Das sind meist zwei Klicks, mit und ohne Test. Der zweite ist die Erklärung, die gezeigte Änderung geprüft zu haben, und die Freigabe. Er lässt sich erst nach einem Moment drücken, damit ein Doppelklick ihn nicht auslöst. Die Knöpfe für den Agenten legen nur einen Auftrag im Feld der Karte ab, gestartet wird er von Hand.
 

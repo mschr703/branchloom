@@ -1,0 +1,4 @@
+.changed-requirements { margin: 0; padding-inline-start: 18px; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.changed-requirements li + li { margin-top: 6px; }
+.changed-requirements small { display: block; margin-top: 1px; color: var(--muted); font-size: 12px; }
+.batch-concerns > p { margin: 0 0 4px; color: var(--warning); font-size: 13px; }
