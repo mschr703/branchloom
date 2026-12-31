@@ -77,6 +77,21 @@ it('opens a card with a running agent on that agent and names the running agent 
   expect(host.querySelector<HTMLDetailsElement>('details.card-start')?.open).toBe(false);
 });
 
+it('compares the folder of a running card with all others only while its changes are open', async () => {
+  const compare = vi.fn(() => new Promise<never>(() => {}));
+  studio.reviewCardConflicts = compare;
+  const running = { ...snapshot, sessions: [session('running')] };
+  await show({ snapshot: running });
+  expect(openTab()).toContain('Agent');
+  expect(compare).not.toHaveBeenCalled();
+  await act(async () => tabs()[3]!.click());
+  expect(compare).toHaveBeenCalledTimes(1);
+  await act(async () => tabs()[2]!.click());
+  await show({ card: { ...card, id: 'other', title: 'Tor bauen' }, snapshot: { ...running, sessions: [session('running', 'other')] } });
+  expect(openTab()).toContain('Agent');
+  expect(compare).toHaveBeenCalledTimes(1);
+});
+
 it('stays on the part someone chose when an agent starts, and starts afresh with another card', async () => {
   await show();
   await act(async () => tabs()[2]!.click());
