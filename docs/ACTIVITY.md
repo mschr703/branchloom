@@ -10,7 +10,7 @@ Ein beendeter Lauf lässt sich mit **In Memory speichern** ausdrücklich als lok
 
 Mit **Strg/⌘+K** durchsucht ein Suchbegriff ab zwei Zeichen auch die gespeicherten Ausgaben beendeter Agentenläufe im aktuellen Projekt. Die Treffer zeigen einen kurzen Auszug und öffnen die exakte Sitzung in **Aktivität**, selbst wenn sie älter als die 200 im normalen Snapshot angezeigten Läufe ist. Die Suche nutzt einen Volltextindex in derselben lokalen SQLite-Datei; sie schreibt keine Transkripte ins Projekt-Repository und startet keinen Agenten. Sie ist eine Stichwortsuche, keine semantische Suche oder automatische Memory-Notiz. Laufende Sitzungen werden erst nach ihrem Ende indiziert; pro Lauf bleiben weiterhin nur die letzten 200.000 Zeichen gespeichert.
 
-Die Aktivitätsliste lädt derzeit höchstens die jüngsten 200 Sitzungen pro Projekt. Pro Sitzung bleiben die letzten 200.000 Zeichen Ausgabe erhalten. Was ein Agent im Terminal schreibt, sichert Branchloom einmal in der Sekunde und noch einmal am Ende des Laufs. Nur bei einem Absturz kann die letzte Sekunde fehlen. Der Export erfolgt bewusst durch den Nutzer und wird nicht automatisch ins Projekt-Repository geschrieben.
+Die Aktivitätsliste lädt derzeit höchstens die jüngsten 200 Sitzungen pro Projekt. Pro Sitzung bleiben die letzten 200.000 Zeichen Ausgabe erhalten. Was ein Agent im Terminal schreibt, sichert Branchloom einmal in der Sekunde und noch einmal am Ende des Laufs. Nur bei einem Absturz kann die letzte Sekunde fehlen. Den Text eines beendeten Laufs lädt das Fenster nur einmal und danach erst wieder, wenn etwas dazugekommen ist. Der Export erfolgt bewusst durch den Nutzer und wird nicht automatisch ins Projekt-Repository geschrieben.
 
 ## Nutzung
 

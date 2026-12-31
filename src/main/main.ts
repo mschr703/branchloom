@@ -1727,9 +1727,9 @@ function installIpc(): void {
     previewedPackage = null;
     return created;
   });
-  bind('snapshot', (projectId: string) => db.db.transaction(() => {
+  bind('snapshot', (projectId: string, held?: Record<string, string | null>) => db.db.transaction(() => {
     runEvents.release();
-    const snapshot = db.snapshot(projectId);
+    const snapshot = db.snapshot(projectId, held);
     return { ...snapshot, sessions: markStandstills(db.db, markClaudeTerminals(db.db, markLimitWaits(db.db, markPausedSessions(db.db, snapshot.sessions)))), workflows: markLimitedWorkflows(db.db, markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows))),
       cardWaits: cardWaits(db, projectId), ...(localProject(db, projectId) && { goals: projectGoals(db.db, projectId) }), directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
       basisRestrictions: basisResumeRestrictions(db, snapshot.sessions) };

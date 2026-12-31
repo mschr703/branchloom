@@ -108,6 +108,7 @@ import { managerEntry, type ManagerNavigate } from './components/ManagerNavigati
 import { questionLabel } from './components/manager-question-language';
 import { SharedProjectNavigation, projectNavigationStatus, WorkspaceNavigation } from './components/WorkspaceNavigation';
 import { reportedView, sharedViewName, viewName, type View, type ProjectViews } from './project-views';
+import { loadSnapshot } from './load-snapshot';
 import { useTeamProjects, type SharedProjectTarget } from './use-team-projects';
 import { useAccountTeams } from './use-account-teams';
 import { projectProfileUpdates } from './project-profile-events';
@@ -169,6 +170,8 @@ export function App() {
   activeRemoteBoard.current = remoteBoard;
   const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
   const snapshotRequest = useRef(0);
+  /** As it came, without what an agent has written live since. */
+  const loadedSnapshot = useRef<ProjectSnapshot | null>(null);
   const [view, setCurrentView] = useState<View>('board');
   const currentView = useRef(view);
   currentView.current = view;
@@ -656,8 +659,8 @@ export function App() {
     // A late call from the project before must not cancel the load of the open one.
     if (!projectId || !window.studio || activeProjectId.current !== projectId) return;
     const request = ++snapshotRequest.current;
-    const data = await window.studio.snapshot(projectId);
-    if (request === snapshotRequest.current && activeProjectId.current === projectId) setSnapshot(data);
+    const data = await loadSnapshot(projectId, loadedSnapshot.current);
+    if (request === snapshotRequest.current && activeProjectId.current === projectId) { loadedSnapshot.current = data; setSnapshot(data); }
   }, [projectId]);
 
   useEffect(() => {
@@ -701,8 +704,8 @@ export function App() {
     setOpenPlan(null);
     if (!projectId) return;
     let active = true;
-    window.studio.snapshot(projectId).then((data) => {
-      if (active && request === snapshotRequest.current && activeProjectId.current === projectId) setSnapshot(data);
+    loadSnapshot(projectId, loadedSnapshot.current).then((data) => {
+      if (active && request === snapshotRequest.current && activeProjectId.current === projectId) { loadedSnapshot.current = data; setSnapshot(data); }
     }).catch((reason: unknown) => { if (active) setError(messageOf(reason)); });
     return () => { active = false; };
   }, [projectId]);
