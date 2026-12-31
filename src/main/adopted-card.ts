@@ -6,7 +6,9 @@ import { finishedColumnName } from '../shared/review-destination';
 import type { Card, Column, Workflow } from '../shared/types';
 import { pendingReview } from './board-reviews';
 import { isCardReference } from './card-reference-lock';
-import { saveRelease } from './card-releases';
+import { finishedByHand, saveRelease } from './card-releases';
+import { fitsCard } from './card-work-revision';
+import { cardFingerprint } from './integration-fingerprint';
 import { cardSessionOccupied } from './local-session-occupancy';
 import { cardRunDependencies, runDependencyRows } from './parallel-runs';
 import { latestCardRun, PhaseApprovalRefused } from './phase-rules';
@@ -23,6 +25,9 @@ export function installAdoptedCards(db: Database.Database): void {
       workflow_id TEXT PRIMARY KEY REFERENCES workflows(id) ON DELETE CASCADE,
       card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
       content_revision INTEGER NOT NULL, session_id TEXT, adopted_at TEXT NOT NULL);`);
+  // The version of the card its result answers. Unknown for results that an earlier version of the app adopted.
+  if (!(db.pragma('table_info(card_adoptions)') as { name: string }[]).some(column => column.name === 'content_revision'))
+    db.exec('ALTER TABLE card_adoptions ADD COLUMN content_revision INTEGER');
 }
 
 export interface Adoption {
@@ -73,8 +78,12 @@ export function finishAdoptedCard(store: StudioStore, { itemId, cardId, byPerson
     store.moveCard({ id: cardId, columnId: target.id, ...(byPerson && { approval: { cardUpdatedAt: card.updatedAt, sessionId: latestCardRun(store, cardId)?.id ?? null } }) });
   // The rest of the app knows finished work by the name of its column. Everywhere else the card has to say so itself.
   const completedAt = finishedColumnName(target.name) || card.completedAt ? null : store.setCardCompleted({ id: cardId, completed: true }).completedAt!;
-  db.prepare('INSERT OR REPLACE INTO card_adoptions (item_id, card_id, column_id, completed_at, finished_at) VALUES (?, ?, ?, ?, ?)')
-    .run(itemId, cardId, target.id, completedAt, new Date().toISOString());
+  db.prepare(`INSERT OR REPLACE INTO card_adoptions (item_id, card_id, column_id, completed_at, finished_at, content_revision)
+    VALUES (@itemId, @cardId, @columnId, @completedAt, @finishedAt, (SELECT CASE WHEN @earlier THEN NULL
+      -- Without a person who looked at the card, the result only answers what its last run was asked.
+      WHEN i.review_mode = 'queue-unattended' THEN (SELECT content_revision FROM session_card_revisions WHERE session_id = @sessionId)
+      ELSE c.content_revision END FROM integration_items i JOIN cards c ON c.id = i.card_id WHERE i.id = @itemId))`)
+    .run({ itemId, cardId, columnId: target.id, completedAt, finishedAt: new Date().toISOString(), earlier: Number(!!earlier), sessionId: latestSession(db, cardId) });
   renewManualResults(store, confirmed);
   if (!earlier) releaseWaitingCards(store, card);
   return true;
@@ -144,8 +153,27 @@ export function reopenAdopted(db: Database.Database, card: Card, to: Column, now
   return true;
 }
 
+/**
+ * The adopted result still is all this card asks for: nobody changed the work, started it again or opened the card again since then.
+ * How the card is sorted says nothing about that, and its column alone proves nothing. Whether the commits still are in the project is up to Git.
+ */
+export function adoptedResultStands(store: StudioStore, cardId: string): boolean {
+  const { db } = store;
+  const result = db.prepare(`SELECT i.card_fingerprint AS fingerprint, a.content_revision AS revision, ${fitsCard('a')} AS fits,
+      -- The column may have a new name, and the card may have gone further to the right. Only the way back to the left opens it again.
+      a.completed_at IS NULL AND (SELECT position FROM columns WHERE id = c.column_id) >= (SELECT position FROM columns WHERE id = a.column_id)
+        AND NOT EXISTS (SELECT 1 FROM card_schedule_events WHERE card_id = c.id AND kind = 'completion' AND after_value IS NULL AND recorded_at >= a.finished_at) AS stays
+    FROM card_adoptions a JOIN cards c ON c.id = a.card_id JOIN integration_items i ON i.id = a.item_id AND i.card_id = a.card_id AND i.state = 'integrated'
+    WHERE a.card_id = @cardId AND NOT EXISTS (SELECT 1 FROM sessions WHERE card_id = @cardId AND started_at >= a.finished_at
+      UNION ALL SELECT 1 FROM team_member_runs WHERE card_id = @cardId AND created_at >= a.finished_at)`)
+    .get({ cardId }) as { fingerprint: string; revision: number | null; fits: number; stays: number } | undefined;
+  if (!result || cardSessionOccupied(db, cardId)) return false;
+  if (result.revision === null) return result.fingerprint === cardFingerprint(store, cardId);
+  return !!result.fits && (!!result.stays || finishedByHand(db, cardId));
+}
+
 /** The result this route was ended with is still the state of its card. */
 export function adoptionStands(store: StudioStore, workflowId: string): boolean {
-  return !!store.db.prepare(`SELECT 1 FROM workflow_adoptions a JOIN cards c ON c.id = a.card_id AND c.content_revision = a.content_revision AND c.archived_at IS NULL
-    WHERE a.workflow_id = ? AND a.session_id IS (SELECT id FROM sessions WHERE card_id = c.id ORDER BY started_at DESC, rowid DESC LIMIT 1)`).get(workflowId);
+  return !!store.db.prepare(`SELECT 1 FROM workflow_adoptions a JOIN cards c ON c.id = a.card_id AND c.archived_at IS NULL
+    WHERE a.workflow_id = ? AND ${fitsCard('a')} AND a.session_id IS (SELECT id FROM sessions WHERE card_id = c.id ORDER BY started_at DESC, rowid DESC LIMIT 1)`).get(workflowId);
 }

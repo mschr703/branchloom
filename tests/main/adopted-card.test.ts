@@ -3,8 +3,10 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { adoptedResultStands } from '../../src/main/adopted-card';
 import { boardReviewData } from '../../src/main/board-reviews';
-import { cardWaits, freeCards } from '../../src/main/card-waits';
+import { createCardCriterion } from '../../src/main/card-acceptance';
+import { cardWaits, freeCards, releaseCardWaits } from '../../src/main/card-waits';
 import { markCardReferences } from '../../src/main/card-reference';
 import type { SessionRunner } from '../../src/main/cli';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
@@ -13,7 +15,9 @@ import { approveIntegration, cardFingerprint, enqueueIntegration, finishEarlierA
 import { integrationResultFolder } from '../../src/main/integration-results';
 import { cardRunGate, reserveCardSession, setCardRunDependencies } from '../../src/main/parallel-runs';
 import { phaseRules, setPhaseRules } from '../../src/main/phase-rules';
+import { addStarterRules } from '../../src/main/review-rules';
 import { StudioStore } from '../../src/main/store';
+import { lookAtTakeBack, takeBack } from '../../src/main/take-back';
 import { createTeamWorkspace } from '../../src/main/team-workspace';
 import { workflowRunEvidence } from '../../src/main/workflow-evidence';
 import { globalInboxItems } from '../../src/main/global-inbox';
@@ -46,9 +50,10 @@ function setup() {
   const column = (name: string) => store.snapshot(projectId).columns.find(item => item.name === name)!.id;
   const card = (title: string, at = 'Executing') => store.createCard({ projectId, columnId: column(at), title }).id;
   /** A simulated agent worked in the folder of the card and committed. */
-  const work = (cardId: string) => {
+  const work = (cardId: string, during?: () => void) => {
     const tree = ensureCardWorktree(store, cardId);
     const session = reserveCardSession(store, { cardId, agentId: agent.id, worktreePath: tree.path });
+    during?.();
     appendFileSync(join(tree.path, `${cardId}.txt`), 'work\n');
     git(tree.path, 'add', '.'); git(tree.path, 'commit', '-qm', 'Work');
     store.finishSession(session.id, 'exited', 0);
@@ -459,6 +464,8 @@ describe('a planned route behind an adopted card', () => {
     f.adopt(first);
     expect(flow('First')).toMatchObject({ state: 'done', adoptedAt: expect.any(String) });
     expect(() => checkPlanInputs(f.store, flow('Second'), true)).not.toThrow();
+    f.store.updateCard({ id: first, labels: ['checked'], priority: 'high' });
+    expect(() => checkPlanInputs(f.store, flow('Second'), true)).not.toThrow();
     f.store.updateCard({ id: first, title: 'First, but different' });
     expect(() => checkPlanInputs(f.store, flow('Second'), true)).toThrow('Abschluss');
   });
@@ -471,6 +478,138 @@ describe('a planned route behind an adopted card', () => {
     f.store.db.prepare("INSERT INTO sessions (id, project_id, card_id, agent_id, state, started_at, ended_at, exit_code, worktree_path) VALUES ('own', ?, ?, ?, 'exited', ?, ?, 0, ?)")
       .run(f.projectId, first, f.agent.id, new Date().toISOString(), new Date().toISOString(), ensureCardWorktree(f.store, first).path);
     expect(workflowManualIssues(f.store, f.projectId)).toHaveLength(1);
+  });
+});
+
+describe('the result behind a finished card', () => {
+  /** Every change starts from the same adopted card. */
+  const after = (f: Setup, id: string, changes: Record<string, () => unknown>) => Object.fromEntries(Object.entries(changes).map(([name, change]) => {
+    f.store.db.exec('SAVEPOINT adopted');
+    try { change(); return [name, adoptedResultStands(f.store, id)]; } finally { f.store.db.exec('ROLLBACK TO adopted; RELEASE adopted'); }
+  }));
+  const all = (changes: Record<string, () => unknown>, stands: boolean) => Object.fromEntries(Object.keys(changes).map(name => [name, stands]));
+  const again = (f: Setup, id: string) => takeBack(f.store, { projectId: f.projectId, cardId: id, confirm: true,
+    token: lookAtTakeBack(f.store, { projectId: f.projectId, cardId: id })!.token });
+
+  it('stands while the card is only sorted, and falls once somebody asks for more', () => {
+    const f = setup(), plan = f.card('Plan', 'Done'), other = f.card('Neighbour', 'Done'), id = f.card('Shelf');
+    setCardRunDependencies(f.store, { cardId: id, prerequisiteCardIds: [plan] });
+    releaseCardWaits(f.store, { prerequisiteCardId: plan, revision: 0, cardIds: [id], released: true });
+    expect(adoptedResultStands(f.store, id)).toBe(false);
+    f.work(id);
+    expect(adoptedResultStands(f.store, id)).toBe(false);
+    f.adopt(id);
+    const later = f.store.createColumn({ projectId: f.projectId, name: 'Shipped' }).id;
+    const to = (columnId: string) => f.store.moveCard({ id, columnId });
+    const sorted = {
+      nothing: () => undefined,
+      label: () => f.store.updateCard({ id, labels: ['checked'] }),
+      priority: () => f.store.updateCard({ id, priority: 'high' }),
+      area: () => f.store.updateCard({ id, planningArea: 'Kitchen' }),
+      date: () => f.store.updateCard({ id, plannedDueDate: '2027-01-08' }),
+      place: () => f.store.reorderCard({ id, direction: 'up' }),
+      neighbour: () => f.store.reorderCard({ id: other, direction: 'down' }),
+      further: () => to(later),
+      mistake: () => { to(f.column('Executing')); to(f.column('Done')); },
+      archive: () => { f.store.setCardArchived({ id, archived: true }); f.store.setCardArchived({ id, archived: false }); },
+      rule: () => addStarterRules(f.store, { projectId: f.projectId, rules: ['Every shelf has two boards.'] }),
+      unlinked: () => setCardRunDependencies(f.store, { cardId: id, prerequisiteCardIds: [] }),
+      renamed: () => f.store.updateColumn({ id: f.column('Done'), name: 'On the wall' }),
+    };
+    expect(after(f, id, sorted)).toEqual(all(sorted, true));
+    const session = () => f.store.createSession({ cardId: id, agentId: f.agent.id }).id;
+    const asked = {
+      title: () => f.store.updateCard({ id, title: 'Shelf with a door' }),
+      description: () => f.store.updateCard({ id, description: 'It needs a door.' }),
+      step: () => f.store.updateCard({ id, nextStep: 'Add the door' }),
+      criterion: () => createCardCriterion(f.store, { cardId: id, text: 'The door closes.' }),
+      linked: () => setCardRunDependencies(f.store, { cardId: id, prerequisiteCardIds: [plan, other] }),
+      running: session,
+      stopped: () => f.store.finishSession(session(), 'stopped', null),
+      reopened: () => to(f.column('Executing')),
+      reopenedForGood: () => {
+        for (const cardId of [plan, other, id]) f.store.moveCard({ id: cardId, columnId: f.column('Executing') });
+        f.store.deleteColumn(f.column('Done'));
+      },
+      // Neither its column nor another label makes the old result fit the new task.
+      finishedByHand: () => { f.store.updateCard({ id, description: 'It needs a door.' }); to(f.column('Executing')); to(f.column('Done')); },
+      sortedAfterwards: () => { f.store.updateCard({ id, title: 'Shelf with a door' }); f.store.updateCard({ id, labels: ['checked'] }); },
+    };
+    expect(after(f, id, asked)).toEqual(all(asked, false));
+    f.store.updateCard({ id, labels: ['checked'] });
+    f.restart();
+    expect(adoptedResultStands(f.store, id)).toBe(true);
+  });
+
+  it('falls with its mark on a board without a column for finished work', () => {
+    const f = setup(), id = f.card('Shelf'), marked = f.card('Table');
+    f.store.updateColumn({ id: f.column('Done'), name: 'On the wall' });
+    f.store.db.prepare("UPDATE columns SET symbol = 'done' WHERE name = 'On the wall'").run();
+    f.work(id); f.adopt(id);
+    f.work(marked); f.store.setCardCompleted({ id: marked, completed: true });
+    git(f.store.cardWorktree(marked)!.path, 'rebase', '-q', 'main');
+    f.adopt(marked);
+    const unmark = (cardId: string) => () => f.store.setCardCompleted({ id: cardId, completed: false });
+    const label = (cardId: string) => () => f.store.updateCard({ id: cardId, labels: ['checked'] });
+    expect(after(f, id, { label: label(id), unmarked: unmark(id), reopened: () => f.store.moveCard({ id, columnId: f.column('Planning') }) }))
+      .toEqual({ label: true, unmarked: false, reopened: false });
+    expect(after(f, marked, { label: label(marked), unmarked: unmark(marked), markedAgain: () => { unmark(marked)(); f.store.setCardCompleted({ id: marked, completed: true }); } }))
+      .toEqual({ label: true, unmarked: false, markedAgain: true });
+  });
+
+  it('falls when the result is taken back, and stands again with the next adoption', () => {
+    const f = setup(), id = f.card('Shelf');
+    f.work(id); f.adopt(id);
+    again(f, id);
+    expect(adoptedResultStands(f.store, id)).toBe(false);
+    f.store.updateCard({ id, labels: ['once more'] });
+    expect(adoptedResultStands(f.store, id)).toBe(false);
+    again(f, id);
+    expect(adoptedResultStands(f.store, id)).toBe(true);
+    f.store.updateCard({ id, labels: ['checked'] });
+    expect(adoptedResultStands(f.store, id)).toBe(true);
+    f.store.updateCard({ id, title: 'Shelf with a door' });
+    expect(adoptedResultStands(f.store, id)).toBe(false);
+  });
+
+  it('answers the version its last run worked on unless a person looked at the card', () => {
+    const f = setup(), queued = (title: string) => {
+      const id = f.card(title);
+      git(ensureCardWorktree(f.store, id).path, 'rebase', '-q', 'main');
+      return id;
+    };
+    /** The queue adopts by itself what an agent reviewed. */
+    const unattended = (id: string) => {
+      enqueueIntegration(f.store, id); prepareIntegration(f.store, id);
+      f.store.db.prepare("UPDATE integration_items SET state = 'integrating', owner_pid = 999999999, approval_mode = 'automatic', review_mode = 'queue-unattended' WHERE card_id = ?").run(id);
+      git(f.repo, 'merge', '-q', '--ff-only', f.store.cardWorktree(id)!.branch);
+      integrationQueue(f.store, f.projectId);
+    };
+    const sorted = queued('Sorted');
+    f.work(sorted, () => f.store.updateCard({ id: sorted, labels: ['soon'] })); unattended(sorted);
+    const changed = queued('Changed');
+    f.work(changed, () => f.store.updateCard({ id: changed, description: 'Two boards' })); unattended(changed);
+    const confirmed = queued('Confirmed');
+    f.work(confirmed, () => f.store.updateCard({ id: confirmed, description: 'Two boards' })); f.adopt(confirmed);
+    expect([sorted, changed, confirmed].map(id => [f.store.card(id).title, f.stage(id), adoptedResultStands(f.store, id)]))
+      .toEqual([['Sorted', 'Done', true], ['Changed', 'Done', false], ['Confirmed', 'Done', true]]);
+  });
+
+  it('is only taken as it is when an earlier version adopted it', () => {
+    const f = setup(), id = f.card('Shelf'), edited = f.card('Table');
+    f.work(id); f.adopt(id);
+    git(ensureCardWorktree(f.store, edited).path, 'rebase', '-q', 'main');
+    f.work(edited); f.adopt(edited);
+    f.store.db.exec('ALTER TABLE card_adoptions DROP COLUMN content_revision');
+    f.restart();
+    const change = { nothing: () => undefined, label: () => f.store.updateCard({ id, labels: ['checked'] }), title: () => f.store.updateCard({ id, title: 'Shelf with a door' }) };
+    expect(after(f, id, change)).toEqual({ nothing: true, label: false, title: false });
+    // Finishing old results later must not vouch for a task that changed in the meantime.
+    forget(f, edited, 'Planning');
+    f.store.updateCard({ id: edited, title: 'Table for two' });
+    expect(finishEarlierAdoptions(f.store)).toEqual([f.projectId]);
+    expect(f.stage(edited)).toBe('Done');
+    expect(adoptedResultStands(f.store, edited)).toBe(false);
   });
 });
 
