@@ -1,4 +1,5 @@
 import { checkedTaskPlan, LEFT_OUT } from '../shared/idea-task-plan';
+import { containsKnownCredential } from './team-member-content-scan';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 
 /** Validate the shape, controls and each field's size first. A whole stage may
@@ -21,9 +22,12 @@ function withoutSecrets(text: string): string {
   return suspiciousTeamPlanText(kept) ? LEFT_OUT : kept;
 }
 
-/** A model may put an example password into a test. That must not cost the whole answer. */
+/** A model may put an example password into a test. That must not cost the whole answer. A real key still does. */
 export function answerWithoutSecrets(value: unknown): unknown {
-  if (typeof value === 'string') return withoutSecrets(value);
+  if (typeof value === 'string') {
+    if (containsKnownCredential(value)) throw Error('Protected draft.');
+    return withoutSecrets(value);
+  }
   if (Array.isArray(value)) return value.map(answerWithoutSecrets);
   return value && typeof value === 'object'
     ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, answerWithoutSecrets(inner)])) : value;
