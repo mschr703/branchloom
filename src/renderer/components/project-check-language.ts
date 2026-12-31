@@ -29,6 +29,10 @@ export const projectCheckText = phraseBook({
   'Aktualisieren': ['Refresh', 'Actualiser', '刷新', 'Обновить'],
   'Ungespeicherte Änderungen verwerfen?': ['Discard unsaved changes?', 'Abandonner les modifications non enregistrées ?', '放弃未保存的更改？', 'Отменить несохранённые изменения?'],
   'Projektprüfung wird geladen …': ['Loading project check…', 'Chargement de la vérification…', '正在加载项目检查…', 'Загрузка проверки проекта…'],
+  'Gerade kommt keine Antwort. Branchloom fragt weiter nach.': [
+    'No answer right now. Branchloom keeps asking.', 'Aucune réponse pour l’instant. Branchloom continue de vérifier.',
+    '暂时没有响应，Branchloom 会继续查询。', 'Сейчас ответа нет. Branchloom продолжает проверять.',
+  ],
   'Dein Text ist noch da.': ['Your text is still here.', 'Votre texte est toujours là.', '你填写的内容还在。', 'Ваш текст сохранился.'],
   'Die Projektprüfung ist gerade nicht verfügbar. Prüfe deinen Projektzugriff und versuche es erneut.': [
     'Project checks are unavailable. Check your project access and try again.',
@@ -354,6 +358,14 @@ export const projectCheckText = phraseBook({
   'Nacharbeit nicht bestätigt. Bitte das Board vor einem erneuten Versuch prüfen.': [
     'Follow-up unconfirmed. Check the board before trying again.', 'Création de la carte non confirmée. Vérifiez le tableau avant de réessayer.',
     '尚未确认创建返工卡片。请先检查面板再重试。', 'Создание карточки не подтверждено. Перед повтором проверьте доску.',
+  ],
+  'Prüfung unterbrochen. Der Teamserver hat zu lange nicht geantwortet.': [
+    'Check interrupted. The team server took too long to answer.', 'Vérification interrompue. Le serveur d’équipe a mis trop de temps à répondre.',
+    '检查已中断。团队服务器响应时间过长。', 'Проверка прервана. Сервер команды слишком долго не отвечал.',
+  ],
+  'Git hat zu lange gebraucht. Versuch es gleich noch einmal.': [
+    'Git took too long. Try again in a moment.', 'Git a mis trop de temps. Réessayez dans un instant.',
+    'Git 用时过长。请稍后重试。', 'Git не ответил вовремя. Повторите попытку чуть позже.',
   ],
   'Prüfung unterbrochen. Bitte Profil, Berechtigung und Testziel prüfen.': [
     'Check interrupted. Verify the profile, permissions and target.', 'Vérification interrompue. Vérifiez le profil, les droits et la cible.',

@@ -31,6 +31,8 @@ Sorting the board never opens an accepted correction again and never pays for an
 - Corrections accepted before this rule existed cannot tell sorting from new work. Every edit opens them again until the next acceptance. In a cloud project the move into the finished column already counts as one, even when the app made it.
 - A cloud project needs a team service that knows the rule. With an older one every edit still opens the correction again.
 
+A running check also survives a moment without an answer. What the reviewer already reads has left this device, so it may finish. Branchloom asks again for up to five minutes before every further reviewer call, before a result counts and before it creates a follow-up card. After that the check ends and names the reason. A refusal or a pause still ends it at once. A click on **Stop check** counts even if the team server does not answer just then. Until the server has confirmed the reader again, the open window shows nothing of the check and keeps asking by itself.
+
 If a different version arrives during a check, the measurements stay attached to the older version. They cannot publish a repair for the newer version. A missing reviewer answer is distinguished from a failed measurement. A blocked Codex reserve does not consume an extra call.
 
 Stopping, restarting the app or losing access does not silently rearm automation. No review alone launches an implementation agent, approves a change, merges code or deploys a project.
