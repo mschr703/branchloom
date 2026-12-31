@@ -10,7 +10,9 @@ import type { LanguagePreference } from './language';
 import { shownFailure } from './phrase-book';
 import { queueReason } from './queue-reason';
 import { queueCardsText } from './components/queue-cards-language';
-import { finishedCard, queueRetry, queueWorkflowIds, triesAgain, type QueueRetry } from '../shared/queue-cards';
+import { reviewRefusalText } from './components/review-refusal-language';
+import { goesBackToQueue, openRefusal } from './review-refusal';
+import { finishedCard, queueRetry, queueWorkflowIds, type QueueRetry } from '../shared/queue-cards';
 import type { ProjectSnapshot, Workflow } from '../shared/types';
 import { queueStoppedAtLimit } from '../shared/usage-limit';
 
@@ -93,13 +95,22 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
       const pause = refused(workflow) ? { title: t.reviewStep, next: queueCardsText.text(language, 'Erledigt, sobald du die Karte verschiebst, archivierst oder ihr Ergebnis übernimmst.') }
         : pauseLabels[workflow.pauseReason ?? 'user'];
       const checkAgain = changedSinceCardWait(workflow);
+      const refusal = openRefusal(workflow, snapshot.columns, language);
       const card = cards.get(workflow.cardIds[0]!);
       // The queue has one card for each route, so its title says more than the name of the route.
-      if (card && triesAgain(workflow) && (workflow.queueHold || queueWorkflowIds(snapshot.queue).includes(workflow.id))) return {
-        id: `workflow:${workflow.id}`, kind: 'workflow', category: 'review', title: card.title, nextAction: '',
+      const queued = goesBackToQueue(snapshot, workflow) ? card : undefined;
+      if (queued && !refusal) return {
+        id: `workflow:${workflow.id}`, kind: 'workflow', category: 'review', title: queued.title, nextAction: '',
         reason: `${queueReason(workflow, snapshot.sessions, language)} ${queueCardsText.text(language, 'Ein neuer Versuch kann wiederholen, was der Agent schon getan hat.')}`,
         context: [column?.name, agent?.name].filter(Boolean).join(' · ') || null, updatedAt: workflow.updatedAt,
-        workflowId: workflow.id, sessionId: null, cardId: card.id, retry: queueRetry(workflow),
+        workflowId: workflow.id, sessionId: null, cardId: queued.id, retry: queueRetry(workflow),
+      };
+      if (refusal) return {
+        id: `workflow:${workflow.id}`, kind: 'workflow', category: 'review',
+        title: `${reviewRefusalText.text(language, 'Nicht freigegeben')}: ${queued?.title ?? workflow.name}`, label: reviewRefusalText.text(language, 'Nicht freigegeben'), subject: queued?.title ?? workflow.name,
+        reason: agent ? reviewRefusalText.text(language, '{0} hat diese Fassung nicht freigegeben.', agent.name) : reviewRefusalText.text(language, 'Die unabhängige Prüfung hat diese Fassung nicht freigegeben.'),
+        agentCaption: caption, context: caption?.text ?? ([stepLabel, withoutAgent, cardsLabel].filter(Boolean).join(' · ') || null),
+        nextAction: refusal.note, updatedAt: workflow.updatedAt, workflowId: workflow.id, sessionId: null, cardId: queued?.id ?? null,
       };
       return {
         id: `workflow:${workflow.id}`, kind: 'workflow', category: refused(workflow) ? 'review' : workflow.pauseReason === 'approval' || workflow.pauseReason === 'manual' || workflow.pauseReason === 'review' ? workflow.pauseReason : 'paused',

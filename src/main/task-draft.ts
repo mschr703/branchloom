@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { adviceCall, adviceLauncher, canAdvise } from './advice-call';
 import { decidedPrompt } from './chat-decisions';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
+import { cardsForPlanner } from './project-card-context';
 import { readProjectReadmeContext } from './project-context';
 import { removeFolder } from './remove-folder';
 import { StudioStore } from './store';
@@ -68,15 +69,15 @@ export async function discussTaskDraft(
   const directory = mkdtempSync(join(tmpdir(), 'branchloom-task-draft-'));
   try {
     const columns = snapshot.columns.map(({ name }) => name).slice(0, 20);
-    const cards = snapshot.cards.filter((card) => !card.archivedAt).slice(0, 30).map(({ title }) => title);
-    const decided = decidedPrompt(store, input.projectId, turns.flatMap(turn => turn.role === 'user' ? [turn.text] : []));
+    const asked = turns.flatMap(turn => turn.role === 'user' ? [turn.text] : []);
+    const cards = cardsForPlanner(snapshot.cards, [...asked].reverse().join('\n'));
+    const decided = decidedPrompt(store, input.projectId, asked);
     const readme = taskDraftProjectContext(snapshot.project.path);
     assertSafeModelContext([
       { field: 'Projektname', text: snapshot.project.name },
       { field: 'Projekt-README', text: readme },
       ...decided.map(text => ({ field: 'Entscheidungen', text })),
       ...columns.map((text, index) => ({ field: `Boardspalte ${index + 1}`, text })),
-      ...cards.map((text, index) => ({ field: `Kartentitel ${index + 1}`, text })),
       ...turns.map((turn, index) => ({ field: `Gesprächsbeitrag ${index + 1} (${turn.role})`, text: turn.text })),
     ]);
     const prompt = [
@@ -89,7 +90,7 @@ export async function discussTaskDraft(
       'Return only JSON matching the schema. This response is a proposal; no card is created automatically.',
       `Project: ${snapshot.project.name}`,
       `Board columns: ${JSON.stringify(columns)}`,
-      `Existing active card titles: ${JSON.stringify(cards)}`,
+      `Existing active card titles (${cards.share}): ${JSON.stringify(cards.known.map(({ title }) => title))}`,
       ...decided,
       `Project README context: ${JSON.stringify(readme)}`,
       `Conversation: ${JSON.stringify(turns)}`,

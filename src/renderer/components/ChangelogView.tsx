@@ -488,6 +488,12 @@ export function ChangelogView({ projectId, cardTitles = [], cardId, onOpenCard, 
   const [agentName, setAgentName] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [result, setResult] = useState<ProjectChangelog | null>(null);
+  const [shownCard, setShownCard] = useState(cardId);
+  if (shownCard !== cardId) {
+    // What was read for one card is neither the history of the project nor of another card.
+    setShownCard(cardId); setResult(null);
+    if (cardId) setScope('saved-worktrees');
+  }
   const [marks, setMarks] = useState<{ projectId: string; items: HistoryMilestone[] | null }>();
   const milestones = marks?.projectId === projectId ? marks.items : undefined;
   useEffect(() => {
@@ -542,12 +548,12 @@ export function ChangelogView({ projectId, cardTitles = [], cardId, onOpenCard, 
     let live = true;
     setLoading(true); setError(''); setCopied(false);
     if (result && (result.projectId !== projectId || result.period !== period || result.scope !== scope)) setResult(null);
-    void window.studio.projectChangelog({ projectId, period, scope })
+    void window.studio.projectChangelog({ projectId, period, scope, ...(cardId && { cardId }) })
       .then((value) => { if (live) setResult(value); })
       .catch((reason: unknown) => { if (live) setError(t.message(reason)); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [projectId, period, scope, refresh]);
+  }, [projectId, period, scope, cardId, refresh]);
 
   useEffect(() => {
     let live = true;

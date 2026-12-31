@@ -42,7 +42,8 @@ function fixture() {
   git(repo, 'init', '-q'); git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'Baseline');
   writeFileSync(script, `const fs = require('node:fs'), args = process.argv.slice(2);
     if (args[0] === '--version') { console.log('simulated 1.0'); process.exit(0); }
-    fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args.at(-1)) + '\\n');
+    // A review gets its order over standard input, every other run as its last argument.
+    fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args.at(-1) === '-' ? fs.readFileSync(0, 'utf8') : args.at(-1)) + '\\n');
     const at = args.indexOf('--output-last-message');
     if (at >= 0) fs.writeFileSync(args[at + 1], 'Simulated report of the working agent.\\nHandoff\\nNew: Beds know their day.\\nUse: harvestDay(bed)\\n[JARVIS_STEP_DONE]');`);
   vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: [script] });

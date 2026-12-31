@@ -280,6 +280,37 @@ describe('parallel session reservation and dependency gate', () => {
     } finally { store.close(); }
   });
 
+  it.each([
+    ['its predecessor stands behind it', ['second', 'first'], ['first', 'second'], 'done'],
+    ['its predecessor is not part of the route', ['second', 'other'], ['other'], 'paused'],
+  ] as const)('goes on card by card although the first one still waits, because %s', (_, order, begun, end) => {
+    const { store, project, agent, first, second } = fixture();
+    try {
+      const [, working] = store.snapshot(project.id).columns;
+      const cards = { first, second, other: store.createCard({ projectId: project.id, columnId: first.columnId, title: 'Independent' }) };
+      store.saveAgent({ ...agent, args: ['{prompt}'] });
+      setCardRunDependencies(store, { cardId: second.id, prerequisiteCardIds: [first.id] });
+      const { id } = store.createWorkflow({ projectId: project.id, name: 'One by one', cardIds: order.map(name => cards[name].id), steps: [
+        { id: 'run', columnId: working!.id, agentId: agent.id, requireApproval: false },
+      ] });
+      const started: string[] = [];
+      const engine = new WorkflowEngine(store, { start: ({ cardId, agentId }: { cardId: string; agentId: string }) => {
+        started.push(cardId);
+        return reserveCardSession(store, { cardId, agentId });
+      } } as unknown as SessionRunner);
+      engine.setState({ id, state: 'running' });
+      for (let run = 1; run <= begun.length; run++) {
+        expect(started).toEqual(begun.slice(0, run).map(name => cards[name].id));
+        const session = store.activeSessionForProject(project.id)!;
+        store.appendOutput(session.id, DONE_MARKER);
+        engine.onSessionFinished(store.finishSession(session.id, 'exited', 0));
+      }
+      expect(started).toHaveLength(begun.length);
+      expect(store.workflow(id).state).toBe(end);
+      if (end === 'paused') expect(store.workflow(id).startError?.message).toContain('Karte „Second“: Vorgänger „First“ ist noch nicht fertig.');
+    } finally { store.close(); }
+  });
+
   it('accepts a linked completed workflow result only while it is the latest run', () => {
     const { store, project, agent, first, second } = fixture();
     addDependency(store, first.id, second.id);

@@ -79,8 +79,8 @@
 .agent-setup-level input[type="range"]:focus,
 .agent-setup-level .effort-reset:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .agent-setup-level :is(input[type="range"], .effort-reset):disabled { opacity: .55; cursor: default; }
-/* The active stop is always named. Where the scale fits, label the other ticks too. */
-@container effort (min-width: 290px) {
+/* The active stop is always named. Where all six names fit, label the other ticks too. */
+@container effort (min-width: 350px) {
   .agent-setup-level .effort-stops {
     display: flex;
     justify-content: space-between;

@@ -61,6 +61,32 @@ describe('changelog filters', () => {
     }
   });
 
+  it('asks for the history of one card alone and for all of it when the card is cleared', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const projectChangelog = vi.fn(async (input: { scope?: ProjectChangelog['scope'] }) => ({ ...report, scope: input.scope ?? 'head' }));
+    const show = (cardId?: string) => act(async () => root.render(<ChangelogView projectId="synthetic" cardId={cardId} />));
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('studio', { ...previewApi, projectChangelog });
+    try {
+      await show();
+      await show('card-1');
+      projectChangelog.mockImplementationOnce(() => new Promise(() => undefined));
+      await show();
+      expect(projectChangelog.mock.calls.map(([input]) => input)).toEqual([
+        { projectId: 'synthetic', period: 'week', scope: 'head' },
+        { projectId: 'synthetic', period: 'week', scope: 'saved-worktrees', cardId: 'card-1' },
+        { projectId: 'synthetic', period: 'week', scope: 'saved-worktrees' },
+      ]);
+      // What was read for one card is not the history of the project.
+      expect(host.querySelector('.changelog-timeline')).toBeNull();
+      expect(host.textContent).not.toContain('Agent card');
+    } finally {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('opens the exact pending integration from the project summary after a second card run', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);

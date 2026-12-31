@@ -24,9 +24,12 @@ export const claudeEnvironment = () => reviewerEnvironment(['ANTHROPIC_API_KEY',
 /** What the program is told to be when somebody asks it about a project. */
 export const ADVISER_ROLE = 'You advise people on their project from the supplied material alone. You have no tools and change nothing.';
 
-/** One answer in the form of the schema: no tools, settings, extensions, questions or saved conversation. */
-export const claudeArguments = (role: string, schema: object, model: string | null, effort: string | null) => ['-p', '--safe-mode', '--tools', '',
-  '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands', '--permission-mode', 'dontAsk', '--no-session-persistence',
+/** No tools, settings, extensions, questions or saved conversation. Whoever judges the work of others is steered by nothing they wrote into the folder. */
+export const claudeReadsOnly = ['--safe-mode', '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands',
+  '--permission-mode', 'dontAsk', '--no-session-persistence'];
+
+/** One answer in the form of the schema. */
+export const claudeArguments = (role: string, schema: object, model: string | null, effort: string | null) => ['-p', ...claudeReadsOnly,
   '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--system-prompt', role, '--json-schema', JSON.stringify(schema),
   ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : [])];
 

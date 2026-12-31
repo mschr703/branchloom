@@ -2,11 +2,12 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import { SLOT_WAIT_TEXT } from '../../src/main/device-runs';
+import { SlowGit } from '../../src/main/git-defaults';
 import { PENDING_REVIEW_TEXT } from '../../src/main/pending-reviews';
 import { shownFailure } from '../../src/renderer/phrase-book';
 import * as shared from '../../src/shared/queue-cards';
 
-const notes = [shared.WAITING_FOR_CARDS, shared.WAITING_FOR_APPROVAL, shared.WAITING_FOR_LIMIT, shared.PROJECT_FOLDER_BUSY, shared.PROJECT_FOLDER_NEXT];
+const notes = [shared.WAITING_FOR_CARDS, shared.WAITING_FOR_APPROVAL, shared.WAITING_FOR_LIMIT, shared.WAITING_FOR_GIT, shared.PROJECT_FOLDER_BUSY, shared.PROJECT_FOLDER_NEXT];
 /** As the main process saves them. A changed wording there must also be changed here. */
 const saved = [
   'Von dir angehalten. Setze die Karte fort, wenn sie weiterlaufen soll.',
@@ -42,6 +43,15 @@ it.each([
   const whole = text.replace('{0}', 'Tomaten'), shown = foreign.map(language => shownFailure(language, whole));
   expect(new Set([whole, ...shown]).size).toBe(5);
   for (const item of shown) { expect(item).toContain('Tomaten'); expect(item).not.toMatch(/Vorgänger|Queue-Karte/); }
+});
+
+it('says in every language that Git was too slow for the start of a card', () => {
+  for (const text of [SlowGit.text, `Workflow-Start fehlgeschlagen: ${SlowGit.text}`]) {
+    expect(shownFailure('de', text)).toBe(text);
+    const shown = foreign.map(language => shownFailure(language, text));
+    expect(new Set([text, ...shown]).size).toBe(5);
+    for (const item of shown) expect(item).not.toMatch(/gebraucht|Versuch es|fehlgeschlagen/);
+  }
 });
 
 it('says in every language that a card waits for the test, the design review or the corrections of another one', () => {

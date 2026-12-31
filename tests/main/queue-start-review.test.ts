@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setCardAgentChoice } from '../../src/main/card-agent-choice';
 import { setClaudeCommands } from '../../src/main/claude-commands';
 import { queueStartPreview, startReviewedProjectQueue } from '../../src/main/queue-start-review';
 import { saveDevEnvironmentProfile } from '../../src/main/dev-environment';
@@ -51,6 +52,24 @@ describe('reviewed project queue start', () => {
     expect(setState).not.toHaveBeenCalled();
     startReviewedProjectQueue(store, engine, { ...input, reviewToken: more.token });
     expect(setState).toHaveBeenCalledOnce();
+    store.close();
+  });
+
+  it('names no rights for a Claude Code profile that only reviews, unless a card works with it', () => {
+    const { store, project, templateCard, queued, template } = fixture();
+    const columns = store.snapshot(project.id).columns;
+    const judge = store.saveAgent({ name: 'Simulated judge', kind: 'claude', command: 'claude', args: [], model: null, enabled: true });
+    const route = store.createWorkflow({ projectId: project.id, name: 'Reviewed', cardIds: [templateCard.id], steps: [
+      { id: 'write', columnId: columns[2]!.id, agentId: template.steps[0]!.agentId, requireApproval: false },
+      { id: 'judge', columnId: columns[3]!.id, agentId: judge.id, requireApproval: false, useWorktree: true, qualityReview: true }] });
+    const input = { projectId: project.id, state: 'running' as const, templateWorkflowId: route.id, durationHours: 1 as const };
+    const only = queueStartPreview(store, input).route;
+    expect(only.otherRights).toEqual([]);
+    expect(only.steps.at(-1)).toContain('Simulated judge · unabhängiger Review');
+    // The first step follows its column, so the agent of a card takes its place there.
+    store.updateColumn({ id: columns[2]!.id, agentId: template.steps[0]!.agentId });
+    setCardAgentChoice(store, { projectId: project.id, cardId: queued.id, choice: { agentId: judge.id, model: null, effort: null } });
+    expect(queueStartPreview(store, input).route.otherRights).toMatchObject([{ name: 'Simulated judge' }]);
     store.close();
   });
 

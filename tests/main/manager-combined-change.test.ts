@@ -54,7 +54,11 @@ it('blocks a stale individual and joint approval but preserves an unrelated card
   const preview = previewResultBatch(f.store, f.selection);
   f.approve([f.cardId]);
   expect(prepareIntegration(f.store, f.cardId)).toMatchObject({ state: 'blocked', reason: expect.stringContaining('decision') });
-  expect(resultBatchCandidates(f.store, f.projectId).map(row => row.cardId)).toEqual([f.checkout]);
+  // It stays in sight with what changed, but only the other card is still free.
+  expect(Object.fromEntries(resultBatchCandidates(f.store, f.projectId).map(row => [row.cardId, row.requirements]))).toStrictEqual({
+    [f.cardId]: { changed: [{ kind: 'decision', change: 'new', text: 'Only coffee is free. Keep all other prices.', via: 'direct' }], nearby: [] },
+    [f.checkout]: undefined,
+  });
   await expect(f.apply(preview.previewToken)).rejects.toThrow('decision');
   expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(f.base);
 }, 120_000);

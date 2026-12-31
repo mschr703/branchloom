@@ -27,7 +27,7 @@ The model only names what is missing and drafts new cards. Whether something may
 - **A failed run** starts again only if it worked on its own until the end. Stopped runs, runs in a terminal and runs at a usage limit are left alone.
 - **An agent that runs in circles** is stopped when the same command error came back six times in a row. A long silence is no reason. The report quotes the error.
 
-The manager uses the same places as every other agent. If none is free, the work waits. Before each start it checks whether the card has changed since. Turning the order off or choosing **Nur berichten** drops everything that has not started. A paused project starts nothing.
+The manager uses the same places as every other agent. If none is free, or Git does not answer in time, the work waits. Before each start it checks whether the card has changed since. Turning the order off or choosing **Nur berichten** drops everything that has not started. A paused project starts nothing.
 
 An order from before this choice existed keeps **Nur berichten**. If others work on the board too, the manager only reports.
 

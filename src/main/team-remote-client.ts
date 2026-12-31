@@ -108,7 +108,7 @@ import type { TeamManagerBrief } from './team-manager-brief';
 import type { TeamManagerReply, TeamManagerReplyResult, TeamManagerReplySource } from './team-manager-replies';
 import type { ColumnEffort, StudioAPI } from '../shared/types';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
-import { RESULT_ADOPTED, RESULT_GONE, type CardResult, type MemberResult, type MemberResultAnswer, type MemberResultDecisionReceipt } from './team-member-results';
+import { MAX_ADOPTED_RESULTS, RESULT_ADOPTED, RESULT_GONE, type AdoptedResult, type CardResult, type MemberResult, type MemberResultAnswer, type MemberResultDecisionReceipt } from './team-member-results';
 import type { TeamCardBrief, TeamCardBriefRequest } from '../shared/team-card-brief';
 import { checkedCardTask } from '../shared/team-card-task';
 import { checkedBriefRequest, checkedCardBrief, withheldCardDescription } from './team-card-brief';
@@ -372,7 +372,11 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards' 
     /** How the last run of this card ended. Older team servers only name the latest runs of the whole project. */
     lastMemberRun?: EndedMemberRun;
     /** The newest result a member handed over for this card. Only a cloud project names it. */
-    lastResult?: CardResult }>;
+    lastResult?: CardResult;
+    /** Only for the focused card of a reader who asks for all results: its result is in the project and still is all the card asks for. */
+    settled?: boolean }>;
+  /** Only for a reader who asks for all results: what came into the project, also from cards the board does not show. */
+  adoptedResults?: AdoptedResult[];
   recentMemberRuns: Array<EndedMemberRun & { cardId: string }>;
 }
 
@@ -926,6 +930,7 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
       (archive && !validArchiveStamp(card.archiveStamp)) ||
       (card.workflowBound !== undefined && typeof card.workflowBound !== 'boolean') ||
       (card.workflowBound === false && card.workflowStep !== undefined) ||
+      (card.settled !== undefined && typeof card.settled !== 'boolean') ||
       (card.assigneeMemberId !== null &&
         (typeof card.assigneeMemberId !== 'string' || !UUID.test(card.assigneeMemberId)))) {
       throw new Error('Coordinator returned an invalid team board.');
@@ -977,7 +982,8 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
         ...(run.agent !== undefined ? { agent: checkedTeamAgent(run.agent) } : {}),
         ...(validTeamBranch(run.baseBranch) ? { baseBranch: run.baseBranch } : {}), ...(run.readOnly === true ? { readOnly: true as const } : {}) } : null,
       ...(card.lastMemberRun != null ? { lastMemberRun: endedMemberRun(record(card.lastMemberRun)) } : {}),
-      ...(card.lastResult != null ? { lastResult: checkedCardResult(record(card.lastResult)) } : {}) };
+      ...(card.lastResult != null ? { lastResult: checkedCardResult(record(card.lastResult)) } : {}),
+      ...(typeof card.settled === 'boolean' ? { settled: card.settled } : {}) };
   });
   const recentMemberRuns = item.recentMemberRuns.map((raw) => {
     const run = record(raw);
@@ -1010,7 +1016,15 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
     ...(trash && item.pendingTrashRequests === true ? { pendingTrashRequests: true } : {}),
     queueState: item.queueState as TeamBoardSnapshot['queueState'],
     projectPauseState: item.projectPauseState as TeamBoardSnapshot['projectPauseState'],
-    truncated: item.truncated, ...(item.totalCards !== undefined ? { totalCards: Number(item.totalCards) } : {}), recentMemberRuns };
+    truncated: item.truncated, ...(item.totalCards !== undefined ? { totalCards: Number(item.totalCards) } : {}), recentMemberRuns,
+    ...(item.adoptedResults !== undefined ? { adoptedResults: checkedAdoptedResults(item.adoptedResults) } : {}) };
+}
+
+function checkedAdoptedResults(value: unknown): AdoptedResult[] {
+  const results = Array.isArray(value) && value.length <= MAX_ADOPTED_RESULTS ? value.map(record) : [null];
+  if (!results.every(result => result && [result.cardId, result.transferId, result.runId].every(id => typeof id === 'string' && UUID.test(id))) ||
+    new Set(results.map(result => result!.cardId)).size !== results.length) throw new Error('Coordinator returned an invalid team board.');
+  return results.map(result => ({ cardId: String(result!.cardId), transferId: String(result!.transferId), runId: String(result!.runId) }));
 }
 
 function checkedCardAgent(value: unknown): TeamCardAgent {
@@ -2160,12 +2174,15 @@ export class TeamRemoteClient {
   }
 
   /** `all` loads every open card, `first` and the default the bounded list. An older team server always answers with its first 200. */
-  async board(input: { workspaceId: string; projectId: string; focusCardId?: string; expectedMemberId?: string; cards?: 'all' | 'first' }):
+  async board(input: { workspaceId: string; projectId: string; focusCardId?: string; expectedMemberId?: string; cards?: 'all' | 'first';
+    /** Adds what the board does not show, and whether the focused card is settled. Older team servers answer without both. */
+    results?: 'all' }):
     Promise<CollaborativeTeamBoard> {
     if (!UUID.test(input.projectId) || (input.focusCardId !== undefined && !UUID.test(input.focusCardId)))
       throw new Error('Invalid team project.');
     const all = input.cards === 'all';
-    const query = new URLSearchParams({ ...(input.focusCardId && { focusCardId: input.focusCardId }), ...(all && { cards: 'all' }) }).toString();
+    const query = new URLSearchParams({ ...(input.focusCardId && { focusCardId: input.focusCardId }), ...(all && { cards: 'all' }),
+      ...(input.results && { results: input.results }) }).toString();
     return checkedBoard(await this.projectRead(input, `/v1/projects/${input.projectId}/board${query && '?' + query}`, undefined, 15_000,
       all ? MAX_BOARD_RESPONSE : MAX_RESPONSE), all ? MAX_FULL_TEAM_BOARD_CARDS : MAX_TEAM_BOARD_CARDS);
   }

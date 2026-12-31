@@ -1,5 +1,5 @@
 import { endCardScript, hasScript, notePreparation, preparation, runCardScript, runningCardScript, scriptRuns } from './card-scripts';
-import { repositoryOf } from './git-defaults';
+import { repositoryOf, unlessSlow } from './git-defaults';
 import { ensureCardWorktree } from './git-worktree';
 import { cardRunGate } from './parallel-runs';
 import type { StudioStore } from './store';
@@ -10,7 +10,7 @@ export async function prepareCardFolder(store: StudioStore, cardId: string,
   request?: { signal: AbortSignal | undefined; predecessors: () => unknown; preparedFolder: () => void }): Promise<void> {
   const { projectId } = store.card(cardId);
   let repositoryId: string;
-  try { repositoryId = repositoryOf(store.project(projectId).path).id; } catch { return; /* The start itself names the reason. */ }
+  try { repositoryId = repositoryOf(store.project(projectId).path).id; } catch (error) { return unlessSlow(error, undefined); /* The start itself names the reason. */ }
   if (!hasScript(store, repositoryId, 'prepare')) return;
   if (scriptRuns(cardId)) throw new Error('Das Vorbereitungsskript dieser Karte läuft noch.');
   const record = store.cardWorktree(cardId);

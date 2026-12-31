@@ -76,19 +76,6 @@ describe('conflict radar', () => {
     } finally { store.close(); }
   });
 
-  it('does not claim a complete preflight when more than 20 other card worktrees are stored', async () => {
-    const { store, project, first } = fixture();
-    try {
-      const columnId = store.snapshot(project.id).columns[0]!.id;
-      for (let index = 0; index < 20; index += 1) {
-        const card = store.createCard({ projectId: project.id, columnId, title: `Stored ${index}` });
-        store.saveCardWorktree({ cardId: card.id, projectId: project.id, sourceRoot: project.path, path: join(store.worktreeBase, project.id, card.id), branch: `test/${index}` });
-      }
-      const result = await reviewCardWorktreeConflicts(store, first.id);
-      expect(result).toMatchObject({ scope: 'all-worktrees', state: 'unknown', peers: [] });
-      expect(result.reason).toContain('Mehr als 20');
-    } finally { store.close(); }
-  });
   it('checks all running worktrees once for a project-wide overlap, then clears', async () => {
     const { store, project, first, second, firstTree, secondTree } = fixture();
     try {

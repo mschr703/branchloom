@@ -10,6 +10,7 @@ import {
   WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH, WHITEBOARD_SECTION_MAX_HEIGHT, savedWhiteboardPosition, whiteboardColumnNodeSize,
 } from '../shared/whiteboard-geometry';
 import type { StudioStore } from './store';
+import { SORTED, WORK_CHANGED } from './card-work-revision';
 import { cardRunGate, validateCardRunDependencyAddition } from './parallel-runs';
 import { linkSynthesisSourcesToCard, reviewedSynthesisSources } from './ideas';
 import { MAX_WHITEBOARD_NODES } from '../shared/whiteboard-board-map';
@@ -811,7 +812,7 @@ export function insertWhiteboardEdgeDependency(store: StudioStore, preview: Whit
     throw new Error('Die Startabhängigkeit hat sich seit der Vorschau geändert. Erneut prüfen.');
   store.db.prepare(`INSERT INTO whiteboard_edge_dependencies (edge_id, child_card_id, prerequisite_card_id, created_at)
     VALUES (?, ?, ?, ?)`).run(current.edgeId, current.childCardId, current.prerequisiteCardId, new Date().toISOString());
-  store.db.prepare('UPDATE cards SET content_revision = content_revision + 1 WHERE id = ?').run(current.childCardId);
+  store.db.prepare(`UPDATE cards SET ${WORK_CHANGED} WHERE id = ?`).run(current.childCardId);
   const row = store.db.prepare(`SELECT edge.*, dependency.child_card_id AS dependency_child_id,
     dependency.prerequisite_card_id AS dependency_prerequisite_id FROM whiteboard_edges edge
     JOIN whiteboard_edge_dependencies dependency ON dependency.edge_id = edge.id WHERE edge.id = ?`).get(current.edgeId) as EdgeRow;
@@ -846,7 +847,7 @@ export function deleteWhiteboardEdge(store: StudioStore, input: { projectId: str
         throw new Error('Eine laufende Karte oder Projekt-Queue verhindert das Aufheben der Startabhängigkeit.');
     }
     store.db.prepare('DELETE FROM whiteboard_edges WHERE id = ? AND project_id = ?').run(saved.id, input.projectId);
-    if (relation) store.db.prepare('UPDATE cards SET content_revision = content_revision + 1 WHERE id = ?').run(relation.childId);
+    if (relation) store.db.prepare(`UPDATE cards SET ${SORTED} WHERE id = ?`).run(relation.childId);
   }).immediate();
 }
 

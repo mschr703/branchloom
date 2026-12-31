@@ -382,6 +382,33 @@ it('tells everybody in the team at the card what waits for the owner and what th
   expect((await ask('/member-results')).status).toBe(404); expect((await ask(`/member-results/${target.transferId}/package`)).status).toBe(404);
 });
 
+it('tells a check of the whole project what came in and which card is settled, however the owner sorts the cards', async () => {
+  const f = await team(), server = new TeamCoordinatorHttp(f.store); onTestFinished(() => server.close());
+  const url = `${await server.start()}/v1/projects/${f.projectId}/board?cards=all`, { id } = f.card;
+  const seen = async (query = `&results=all&focusCardId=${id}`) => {
+    const { adoptedResults, cards } = checkedBoard(await (await fetch(url + query, { headers: { Authorization: `Bearer ${f.credential}` } })).json());
+    return { adoptedResults, settled: cards.find(card => card.id === id)?.settled };
+  };
+  expect(await seen('')).toEqual({ adoptedResults: undefined, settled: undefined });
+  const { target, runId } = await f.handOver({ 'new.txt': 'new\n' });
+  expect(await seen()).toEqual({ adoptedResults: [], settled: false });
+  await f.adopt(target);
+  const adoptedResults = [{ cardId: id, transferId: target.transferId, runId }];
+  expect(await seen()).toEqual({ adoptedResults, settled: true });
+  f.store.updateCard({ id, labels: ['checked'], priority: 'high' });
+  expect(await seen()).toEqual({ adoptedResults, settled: true });
+  f.store.updateCard({ id, title: 'Jump twice' });
+  expect(await seen()).toEqual({ adoptedResults, settled: false });
+  f.store.setCardArchived({ id, archived: true });
+  expect(await seen()).toEqual({ adoptedResults, settled: undefined });
+  f.store.setCardArchived({ id, archived: false });
+  // What waits takes nothing out of the project, and what left the project is out of it.
+  await f.handOver({ 'new.txt': 'newer\n' });
+  expect(await seen()).toEqual({ adoptedResults, settled: false });
+  takeBack(f.store, { projectId: f.projectId, cardId: id, token: lookAtTakeBack(f.store, { projectId: f.projectId, cardId: id })!.token, confirm: true });
+  expect(await seen()).toEqual({ adoptedResults: [], settled: false });
+});
+
 it('names in the bell what still waits for the owner, and only the newest result of a card', async () => {
   const f = await team(); expect(f.waits()).toEqual([]);
   const first = await f.handOver({ 'game.txt': lines({ 3: 'jump' }) }), entry = (transferId: string) => expect.objectContaining({ id: 'result:' + transferId, kind: 'teamResult', category: 'approval',

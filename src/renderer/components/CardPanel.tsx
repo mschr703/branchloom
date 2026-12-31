@@ -18,6 +18,7 @@ import { languageLocale } from '../language';
 import { CardTalk } from './CardTalk';
 import { workCopy } from './work-chat-copy';
 import { shownFailure } from '../phrase-book';
+import { cardRefusal } from '../review-refusal';
 import { useUiLanguage } from '../ui-language';
 import { cardAgentLabel, cardDiagnostic, cardPanelCopy } from './card-panel-language';
 import { trashBoardCard, type TrashChange } from '../card-trash-source';
@@ -83,6 +84,7 @@ import { START_TEXT_LIMIT, type WaitingStart } from '../../shared/start-package'
 import { basisCopy } from '../worktree-basis-language';
 import { CardColleagueResult, ColleagueResultNotice, colleagueResult } from './CardColleagueResult';
 import { CardChanges } from './CardChanges';
+import { CardRefusal } from './ReviewRefusal';
 import { CardDevEnvironmentPanel } from './CardDevEnvironmentPanel';
 import { useCardPreview } from './CardPreviewPane';
 import { pageMarkCopy } from './page-mark-language';
@@ -267,6 +269,8 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   const [runGate, setRunGate] = useState<CardRunGate | null>(null);
   const sessions = useMemo(() => snapshot.sessions.filter((item) => item.cardId === card.id).sort((a, b) => b.startedAt.localeCompare(a.startedAt)), [snapshot.sessions, card.id]);
   const hasRunningSession = sessions.some((item) => item.state === 'running');
+  // What a review did not release can still be adopted, but the person has to read it before.
+  const refused = hasRunningSession ? undefined : cardRefusal(snapshot, card.id, language);
   const place = runGate?.cardId === card.id ? runGate : null;
   // A start that waits for its place keeps what it was asked for, also after the card was closed.
   const waiting = hasRunningSession ? undefined : askedToWait?.cardId === card.id ? askedToWait : place?.startWaits;
@@ -405,7 +409,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
       setConflictError('');
       setConflictBusy(false);
     }
-    const stop = startConflictRadarRefresh(session?.state === 'running' && changesOpen, () => { void reviewConflicts(); });
+    const stop = startConflictRadarRefresh(session?.state === 'running' && changesOpen, reviewConflicts);
     return stop;
   }, [card.id, session?.id, session?.state, changesOpen]);
   const sessionAgent = session ? snapshot.agents.find((item) => item.id === session.agentId) : null;
@@ -977,7 +981,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
           </div> },
           { id: 'changes', label: s('changes'), icon: GitBranch, content: <div className="card-part">
         {colleague ? <CardColleagueResult key={colleague.transferId} snapshot={snapshot} card={card} result={colleague} ownerMemberId={ownerMemberId} active={shownPart === 'changes'}
-          onChanged={() => void mutate(async () => null)} onOpenCard={onOpenCard} /> : diffCard === card.id ? <CardChanges key={card.id} onCommentDraft={setUnsentComment} card={card} snapshot={snapshot} round={diffRound} running={hasRunningSession} areaRef={integrationRef}
+          onChanged={() => void mutate(async () => null)} onOpenCard={onOpenCard} /> : diffCard === card.id ? <CardChanges key={card.id} onCommentDraft={setUnsentComment} card={card} snapshot={snapshot} refusal={refused && <CardRefusal {...refused} snapshot={snapshot} cardId={card.id} language={language} mutate={mutate} />} round={diffRound} running={hasRunningSession} areaRef={integrationRef}
           goOn={!!adoptionSource && pendingAdoption?.key === adoption && pendingAdoption?.source === adoptionSource}
           onGoingOn={() => setPendingAdoption(current => current && current.key === adoption ? { ...current, source: null } : current)}
           focusComment={criterionReviewFocus ?? focusReviewComment} onAdopted={() => void reviewWorktree()} onOpenCard={onOpenWorktree}

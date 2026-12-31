@@ -7,6 +7,7 @@ export const runSources = ['card-text', 'manual-prompt', 'saved-card-plan', 'tas
   'linked-whiteboard', 'approved-design', 'api-contract', 'component-reference', 'card-memory', 'team-coordination',
   'codex-resume-id', 'claude-resume-id', 'codex-resume-picker'] as const;
 export type RunSource = typeof runSources[number];
+/** 'argv': handed over with the start, for an independent review over standard input. */
 export type PromptDelivery = 'argv' | 'pty-delayed' | 'pty-written' | 'resume' | 'none' | 'unknown';
 export type VersionCheck = 'unchecked' | 'ready' | 'timeout' | 'error';
 

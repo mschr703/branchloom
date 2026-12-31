@@ -51,8 +51,8 @@ export function taskScope(store: StudioStore, flow: Workflow): string {
   const card = store.card(flow.cardIds[0]!);
   if (card.projectId !== flow.projectId || flow.cardIds.length !== 1 || !flow.plan)
     throw new Error('Die Karte gehört nicht zu diesem Ablauf.');
-  const revision = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(card.id);
-  // Finishing and reopening a card does not change content_revision. Never revive the old approval.
+  const work = store.db.prepare('SELECT work_revision FROM cards WHERE id = ?').pluck();
+  // Sorting a card does not change work_revision and keeps the approval. Nor does finishing and reopening it, but that never revives the old one.
   const completionEvent = store.db.prepare(`SELECT id FROM card_schedule_events WHERE card_id=? AND kind='completion'
     ORDER BY rowid DESC LIMIT 1`).pluck().get(card.id);
   const profiles = store.db.prepare(`SELECT step_index, digest FROM workflow_plan_step_profiles
@@ -60,16 +60,18 @@ export function taskScope(store: StudioStore, flow: Workflow): string {
   const rules = store.db.prepare(`SELECT column_id, access, next, next_column_id, revision FROM phase_rules
     WHERE column_id IN (SELECT value FROM json_each(?)) ORDER BY column_id`).all(JSON.stringify(flow.steps.map(step => step.columnId)));
   return digest([flow.id, flow.projectId, flow.name, flow.plan, flow.steps, profiles, rules,
-    card.id, card.archivedAt, card.completedAt, completionEvent, card.plannedDueDate, card.assigneeMemberId, revision,
-    runDependencyRows(store, [card.id]),
+    card.id, card.archivedAt, card.completedAt, completionEvent, card.assigneeMemberId, work.get(card.id),
+    // The same goes for the cards it waits for. Whether they still are finished gets asked before every start.
+    runDependencyRows(store, [card.id]).map(row => ({ ...row, content_revision: work.get(row.prerequisite_id) })),
     store.db.prepare('SELECT digest FROM workflow_plan_manual_results WHERE workflow_id=?').pluck().get(flow.id)]);
 }
 
-/** A separate launch or replaced checkout may leave the card text and the workflow draft untouched. */
+/** A separate launch, a replaced checkout or a move there and back may leave the card text and the workflow draft untouched. */
 export function draftEvidence(store: StudioStore, cardId: string) {
   const last = store.db.prepare('SELECT id FROM sessions WHERE card_id=? ORDER BY started_at DESC, rowid DESC LIMIT 1')
     .pluck().get(cardId);
-  return digest([last, store.cardWorktree(cardId)]);
+  const moved = store.db.prepare('SELECT id FROM card_column_events WHERE card_id=? ORDER BY rowid DESC LIMIT 1').pluck().get(cardId);
+  return digest([last, moved, store.cardWorktree(cardId)]);
 }
 
 const changedBase = 'Die Git-Basis hat sich geändert oder ist nicht lesbar. Prüfe den Projektstand und plane die Arbeitsrunde neu.';
@@ -182,7 +184,7 @@ export function reviewRound(store: StudioStore, projectId: string, runId: string
   if (!rows.length) throw new Error('Wähle einen übernommenen Ablauf.');
   const readProfile = profileReader(store, projectId);
   const tasks: WorkflowRoundTask[] = [];
-  const state = new Map<string, { scope: string; columnId: string; updatedAt: string; cardUpdatedAt: string; evidence: string; basis?: RoundBase }>();
+  const state = new Map<string, { scope: string; columnId: string; updatedAt: string; evidence: string; basis?: RoundBase }>();
   const bindings = store.db.prepare('SELECT digest FROM workflow_plan_step_profiles WHERE workflow_id = ? AND step_index = ?').pluck();
   const basis = roundBases(store, projectId);
   let stopping = false;
@@ -193,7 +195,7 @@ export function reviewRound(store: StudioStore, projectId: string, runId: string
       || flow.plan.after.some(id => !state.has(id))) throw new Error('Der Ablauf ist nicht mehr vollständig.');
     const card = store.card(row.card_id);
     state.set(flow.id, { scope: taskScope(store, flow), columnId: card.columnId, updatedAt: flow.updatedAt,
-      cardUpdatedAt: card.updatedAt, evidence: draftEvidence(store, card.id) });
+      evidence: draftEvidence(store, card.id) });
     const task: WorkflowRoundTask = { workflowId: flow.id, cardId: card.id, title: card.title, description: card.description,
       after: flow.plan.after, boundary: null, steps: [] };
     tasks.push(task);
@@ -224,7 +226,9 @@ export function reviewRound(store: StudioStore, projectId: string, runId: string
   // A command between checks may also have changed uncommitted inputs.
   const terminal = store.db.prepare('SELECT id FROM command_terminals WHERE project_id=? ORDER BY rowid DESC LIMIT 1')
     .pluck().get(projectId) as string | undefined;
-  return { preview, state, terminal, seal: digest([projectId, runId, workflowRoundGeneration(store.db, projectId), preview, [...state], terminal]) };
+  // The click needs exactly the cards that were on the screen. Only the running round lets somebody sort them.
+  const shown = tasks.map(task => store.db.prepare('SELECT content_revision, updated_at FROM cards WHERE id=?').get(task.cardId));
+  return { preview, state, terminal, seal: digest([projectId, runId, workflowRoundGeneration(store.db, projectId), preview, [...state], terminal, shown]) };
 }
 
 type Review = ReturnType<typeof reviewRound>;

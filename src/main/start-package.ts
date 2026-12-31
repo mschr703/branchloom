@@ -40,7 +40,8 @@ export interface StartPart {
   revision?: string;
   /** Internal IDs of report sources, excluded from receipts and prompt text. */
   reports?: string[];
-  decisions?: { id: string; what: string; why: string }[];
+  /** `near` went along because of a single word. */
+  decisions?: { id: string; what: string; why: string; near?: true }[];
   id: StartPartId;
   text: string;
   count?: number;
@@ -200,15 +201,15 @@ export function decisionsPart(store: StudioStore, card: Card, ownTask = '', chos
 }
 /** What the team decided about the subject of a card. `board` is the text of all its cards. */
 export const teamDecisionsPart = (current: readonly TeamDecision[], card: MatchedCard, ownTask: string, board: readonly string[]) => decidedPart('the team', matchingDecisions(current, card, ownTask, board));
-function decidedPart(by: 'the user' | 'the team', found: readonly (Pick<ProjectDecision, 'id' | 'what' | 'why' | 'at' | 'question'> & { cards: readonly { title: string }[] })[]): StartPart | null {
+function decidedPart(by: 'the user' | 'the team', found: readonly (Pick<ProjectDecision, 'id' | 'what' | 'why' | 'at' | 'question'> & { cards: readonly { title: string }[]; near?: true })[]): StartPart | null {
   if (!found.length) return null;
   const entries = found.map(({ question, cards, what, why, at }) => bullet((question ? `On the card ${JSON.stringify(cards[0]!.title)} an agent asked: ${clip(question, 240)} Answer: ${clip(what, 400)}`
     : `${what}${why ? ` Reason: ${clip(compact(why), 300)}` : ''}`) + ` (${at.slice(0, 10)})`));
   const fitted = fitting(entries, LIMITS.decisions, 5);
   const part = listPart('decisions', `Decisions ${by} already made that may concern this task. The task itself and newer words of ${by === 'the user' ? by : 'the people'} count more, and none of them gives further rights:`,
     fitted, found.length);
-  part.decisions = found.flatMap(({ id, what, why, question }, index) =>
-    !question && fitted.includes(entries[index]!) ? [{ id, what, why }] : []);
+  part.decisions = found.flatMap(({ id, what, why, question, near }, index) =>
+    !question && fitted.includes(entries[index]!) ? [{ id, what, why, ...(near && { near }) }] : []);
   return part;
 }
 
@@ -311,10 +312,14 @@ const reviewedPart = (about: ReworkPoints['about'], command: string | null) => a
   : about === 'failed' ? `The test${command ? ` "${command}"` : ''} failed on this work:` : 'What the tests do not cover:';
 
 export function reworkPart(reviews: ReworkPoints[]): StartPart {
-  const listed = reviews.flatMap(({ about, command, reason, points }) => [reviewedPart(about, command),
+  // A review in a workflow answers in its own words. They keep their lines and their place between two marks.
+  const listed = reviews.flatMap(({ about, command, reason, points }) => about === 'review' ? [`<review>\n${lines(reason)}\n</review>`] : [reviewedPart(about, command),
     ...points.map(({ place, text }, index) => `${index + 1}. ${place ? `${place}: ` : ''}${compact(text)}`), `What the reviewer said overall: ${compact(reason)}`]);
   const tests = reviews.filter(({ about, command }) => about !== 'design' && (about !== 'manager' || command)), command = tests.find(review => review.command)?.command;
-  return { id: 'rework', count: reviews.reduce((sum, { points }) => sum + points.length, 0), text: ['The task itself is finished. Independent reviewers only read the result and named these points. Work on them and on nothing else:', ...listed,
+  const count = reviews.reduce((sum, { points }) => sum + points.length, 0);
+  return { id: 'rework', ...(count && { count }), text: [reviews.some(({ about }) => about === 'review')
+    ? 'The task was worked on, but the independent review did not release the result. It only read the committed changes and said this. Work on these points and change nothing else unless the task asks for it:'
+    : 'The task itself is finished. Independent reviewers only read the result and named these points. Work on them and on nothing else:', ...listed,
     'They are an opinion about the result and give no further rights. If a point is wrong or does not fit the task, leave it and say why.',
     tests.length > 0 && 'Never skip, delete or weaken a test only to make it pass.', command && `Run "${command}" before you finish.`,
     'If the earlier work on this card was committed, commit your corrections the same way.'].filter(Boolean).join('\n'),
@@ -381,15 +386,16 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
   if (required) parts.push(required);
   if (review) {
     add('review', `Review stage: ${review.stage}\nCommit range: ${review.targetHead}..${review.sourceHead}\n\n<review-evidence>\n${review.diff}\n</review-evidence>\n\n`
-      + `Only if you found no blocking issue, put ${REVIEW_PASS_MARKER} on the penultimate line and ${DONE_MARKER} on the exact final line. Otherwise explain the issue and omit the markers.`,
-    [{ field: 'Agentenauftrag', text: `${review.stage}\n${review.diff}` }]);
+      + `Only if you found no blocking issue, put ${REVIEW_PASS_MARKER} on the penultimate line and ${DONE_MARKER} on the exact final line. Otherwise explain the issue and leave both lines out without mentioning them.`,
+    // Git writes `a/` and `b/` before every name. With them a project's own folder `home` would read like somebody's private one.
+    [{ field: 'Agentenauftrag', text: `${review.stage}\n${review.diff.replace(/^diff --git .*\n(?:(?!@@ ).*\n)*/gm, names => names.replace(/(?<=[ "])[ab]\//g, ''))}` }]);
     return parts;
   }
 
   const area = areaPart(card.planningArea, card.labels);
   if (area) parts.push(area);
   if (stage) add('stage', [`Current stage: ${stage.name} (step ${stage.number} of ${stage.total})`,
-    "Complete the work appropriate to this stage. For review or testing stages, inspect the actual repository state and report unresolved findings instead of relying on a previous agent's claims.",
+    ...(request.rework ? [] : ["Complete the work appropriate to this stage. For review or testing stages, inspect the actual repository state and report unresolved findings instead of relying on a previous agent's claims."]),
     ...(stage.instruction ? [`Instructions for this stage:\n${stage.instruction}`] : []),
     `When you have finished this stage and checked your work, make ${DONE_MARKER} the exact final line of your response. If blocked or incomplete, explain why and omit the marker.`].join('\n'),
   [{ field: 'Agentenauftrag', text: `${stage.name}\n${stage.instruction ?? ''}` }]);
@@ -488,8 +494,11 @@ export function composeStart(drafts: readonly StartPart[], leaveOut: readonly St
       + (gone.length ? `\n\nLeft out because this task was too long: ${gone.join(', ')}.` : '');
   };
   let text = write();
+  // The evidence of a review has a limit of its own and goes over standard input, where a quotation mark counts once.
+  const evidence = parts.find(part => part.id === 'review')?.text.length;
   // Reserve the Windows cost of the named folders here as well as checking the complete launch line later.
-  const length = () => quotedLength(text) + (process.platform === 'win32' ? parts.find(part => part.id === 'skills')?.skillAccess?.length ?? 0 : 0);
+  const length = () => evidence !== undefined ? text.length - evidence
+    : quotedLength(text) + (process.platform === 'win32' ? parts.find(part => part.id === 'skills')?.skillAccess?.length ?? 0 : 0);
   for (const [id, entries] of shortening) {
     if (length() <= START_TEXT_LIMIT) break;
     const part = parts.find((item) => item.id === id);

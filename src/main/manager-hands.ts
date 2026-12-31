@@ -9,6 +9,7 @@ import { latestTest } from './card-tests';
 import { cardWorkspace } from './card-workspace';
 import type { CardStart } from './cli';
 import { placeFree } from './design-automation';
+import { SlowGit } from './git-defaults';
 import { actionOfRun, actionsSince, closeAction, correctionRounds, isHeldCard, openActions, releaseManagerCard, saveManagerCard, startedAgain, type NewAction, type SavedAction } from './manager-action-store';
 import { assertProjectCanStart } from './project-pause';
 import { localProject } from './worktree-basis';
@@ -40,11 +41,15 @@ export interface ManagerAccess {
 export const NO_CARD_AGENT = 'Choose an agent for this card or column';
 /** Shown in words of the app. */
 export const CHANGED = 'changed';
+/** How long Git is left alone in a project where it did not answer. The app waits for every question. */
+const GIT_REST = 5 * 60_000;
 
 const midnight = (now: number) => { const day = new Date(now); day.setHours(0, 0, 0, 0); return day.toISOString(); };
 
 /** Does what a look found necessary, within the limits of the level that a person chose. The model only names points and drafts. Everything here follows fixed rules. */
 export class ManagerHands {
+  private readonly rests = new Map<string, number>();
+
   constructor(private readonly store: StudioStore, private readonly access: ManagerAccess, private readonly now: () => number) {}
 
   /** What follows from a look. New cards are created here, everything with an agent waits for `act`. */
@@ -104,8 +109,17 @@ export class ManagerHands {
     // The manager wrote it after a look at the work, so nobody has to ask about it again.
     cardIsClear(this.store, cardId);
     saveManagerCard(this.store.db, { cardId, because, at: new Date(this.now()).toISOString() });
-    return { kind: 'card', cardId, state: level === 'auto' && this.startsAlone(cardId) ? 'open' : 'done' };
+    return { kind: 'card', cardId, state: level === 'auto' && this.mayStart(projectId, cardId) ? 'open' : 'done' };
   }
+
+  /** Without an answer from Git the card stays open, and `act` asks again before it starts. */
+  private mayStart(projectId: string, cardId: string): boolean {
+    if (this.gitRests(projectId)) return true;
+    try { return this.startsAlone(cardId); }
+    catch (error) { if (!(error instanceof SlowGit)) throw error; this.restGit(projectId); return true; }
+  }
+  private gitRests(projectId: string): boolean { return (this.rests.get(projectId) ?? 0) > this.now(); }
+  private restGit(projectId: string): void { this.rests.set(projectId, this.now() + GIT_REST); }
 
   /** Nothing that nobody has seen may end up in the project. Such a card needs a folder of its own, and a queue that takes results over unseen does not get it either. */
   private startsAlone(cardId: string): boolean {
@@ -117,6 +131,7 @@ export class ManagerHands {
   /** Begins what is still open, as far as there is room. Returns whether anything changed. */
   act(projectId: string, allowed: () => boolean): boolean {
     let changed = false;
+    if (this.gitRests(projectId)) return changed;
     for (const action of openActions(this.store.db, projectId)) {
       if (!allowed()) break;
       const at = new Date(this.now()).toISOString(), done = (outcome: Parameters<typeof closeAction>[3]) => { closeAction(this.store.db, action.id, at, outcome); changed = true; };
@@ -125,7 +140,10 @@ export class ManagerHands {
       try {
         const begun = this.begin(projectId, action, allowed);
         if (begun) done(begun);
-      } catch (error) { done({ dropped: error instanceof Error ? error.message : String(error) }); }
+      } catch (error) {
+        if (error instanceof SlowGit) { this.restGit(projectId); break; }
+        done({ dropped: error instanceof Error ? error.message : String(error) });
+      }
     }
     return changed;
   }

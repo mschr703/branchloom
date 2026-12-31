@@ -5,10 +5,18 @@ Branchloom uses three GitHub Actions workflows:
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
 | `CI` | Every push and pull request | Required `verify` check. Documentation-only changes run changed-line and public-content checks. Code changes also run the audit, typecheck, build, affected Vitest tests on ten parallel Windows shards, and a visible Board smoke. Mobile checks run when the mobile client, shared types, or root package manifests change. |
-| `Full CI` | Manual **Run workflow** | The complete Vitest suite on ten Windows shards, team and Electron smokes, Windows installer, portable package, package scans, and a final result gate. Run this before a milestone or when a quick check leaves uncertainty. |
+| `Full CI` | Manual **Run workflow**, and [every night](#the-nightly-run) on `main` | The complete Vitest suite on ten Windows shards, team and Electron smokes, Windows installer, portable package, package scans, and a final result gate. Run this before a milestone or when a quick check leaves uncertainty. |
 | `Windows release` | Version tag `v*` | Repeats full release verification, builds and checks the installer, then publishes it with update metadata. |
 
 The fast check is a feedback gate, not a claim that every interaction passed. A change-scope job runs the diff and public-content checks first. For code changes, build/audit/mobile checks and ten shards of Vitest tests related to changed files then run in parallel. A missing comparison commit falls back to the full test suite. A documentation-only change skips the npm and code jobs. The required `verify` job succeeds only after the scope check and every applicable parallel job succeed; it also fails if one was cancelled or unexpectedly skipped.
+
+## The nightly run
+
+GitHub starts Full CI every night at 03:17 UTC on the latest commit on `main`. A broken desktop smoke or package is then known by the next morning, even if nobody started a run by hand. The run also shows what breaks without a new commit, such as a test that depends on the date or a newly reported vulnerability in a package.
+
+It builds and checks the installer and the portable package like a manual run, but does not keep them. Before a milestone, still start Full CI by hand, so that the result belongs to the exact commit and both packages can be downloaded.
+
+GitHub may start a scheduled run late or drop it when it is very busy, and it switches the schedule off after 60 days without activity in the repository.
 
 ## How the tests are split
 

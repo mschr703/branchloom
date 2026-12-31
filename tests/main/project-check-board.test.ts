@@ -334,9 +334,13 @@ it('recovers the original card after a lost reply and refuses an automatic desti
   expect(started).not.toHaveBeenCalled();
 });
 
-it('distinguishes a reported team run, an adopted package and a real test, with no authority to repair for developers', async () => {
+/** An older team server does not know this question and answers without the results that the board does not show. */
+const older: typeof fetch = (url, init) => fetch(String(url).replace('&results=all', ''), init);
+
+it.each([['this', undefined], ['an older', older]] as const)(
+  'distinguishes a reported team run, an adopted package and a real test on %s server, with no authority to repair for developers', async (_server, request) => {
   const hosted = await hostedProject(), owner = profile(), developer = profile();
-  const adapter = createProjectCheckBoard(owner.store, hosted.client(), vi.fn());
+  const adapter = createProjectCheckBoard(owner.store, hosted.client(hosted.owner, request), vi.fn());
   const colleague = createProjectCheckBoard(developer.store, hosted.client(hosted.developer), vi.fn());
   const ownScope = hosted.scope(), theirScope = hosted.scope(hosted.developer);
   const before = await adapter.read(ownScope), view = await colleague.read(theirScope);
@@ -356,13 +360,17 @@ it('distinguishes a reported team run, an adopted package and a real test, with 
   await hosted.restart();
   expect(await adapter.read(ownScope)).toEqual({ ...current, binding: expect.any(String) });
   expect((await adapter.read(ownScope, hosted.card)).repairPending?.(hosted.card)).toBe(false);
+  hosted.store.updateCard({ id: hosted.card, priority: 'high' });
+  // The older server cannot say that nobody changed the work.
+  expect((await adapter.read(ownScope, hosted.card)).repairPending?.(hosted.card)).toBe(!!request);
   hosted.store.updateCard({ id: hosted.card, title: 'Revised route' });
   expect((await adapter.read(ownScope, hosted.card)).repairPending?.(hosted.card)).toBe(true);
 });
 
-it('waits again after a newer cancelled team run even when the last successful adoption is still visible', async () => {
+it.each([['this', undefined], ['an older', older]] as const)(
+  'waits again on %s server after a newer cancelled team run even when the last successful adoption is still visible', async (_server, request) => {
   const hosted = await hostedProject(), owner = profile();
-  const remote = hosted.client(), scope = hosted.scope(), cardId = hosted.card;
+  const remote = hosted.client(hosted.owner, request), scope = hosted.scope(), cardId = hosted.card;
   const latest = vi.spyOn(remote, 'memberRunForCard');
   const board = createProjectCheckBoard(owner.store, remote, vi.fn());
   const { manifest } = await handOver(hosted, hosted.developer);
@@ -379,5 +387,6 @@ it('waits again after a newer cancelled team run even when the last successful a
   expect(cancelled.key).toBe(ordinary.key);
   expect(cancelled.repairPending?.(cardId)).toBe(true);
   expect(accepted.repairPending?.(cardId)).toBe(false);
-  expect(latest).toHaveBeenCalledTimes(2);
+  // This server answers with the board. Only an older one is asked for the run.
+  expect(latest).toHaveBeenCalledTimes(request ? 2 : 0);
 });

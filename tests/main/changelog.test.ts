@@ -321,8 +321,8 @@ describe('project changelog', () => {
       expect(expanded.commits.find((item) => item.hash === firstHash)?.sources).toEqual([{ kind: 'card-worktree', cardId: first.id, cardTitle: first.title, branch: firstWorktree.branch }]);
       expect(expanded.commits.find((item) => item.hash === shared)?.sources).toEqual([
         { kind: 'project-head' },
-        { kind: 'card-worktree', cardId: first.id, cardTitle: first.title, branch: firstWorktree.branch },
         { kind: 'card-worktree', cardId: second.id, cardTitle: second.title, branch: secondWorktree.branch },
+        { kind: 'card-worktree', cardId: first.id, cardTitle: first.title, branch: firstWorktree.branch },
       ]);
     } finally { store.close(); }
   });

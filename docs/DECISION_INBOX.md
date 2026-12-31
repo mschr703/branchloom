@@ -54,7 +54,7 @@ Bewusst übersprungene Queue-Workflows erscheinen nicht mehr als offene Freigabe
 
 Was an der Quelle ein einziger Klick ist, geht auch an der Zeile. Es sind dieselben Aufrufe mit denselben Prüfungen im Hauptprozess, und jeder Klick gilt für genau den Stand, der gerade zu sehen ist. Hat sich der Schritt oder die Karte inzwischen geändert, wird die Entscheidung abgelehnt und die Zeile bleibt stehen.
 
-- **Schritt freigeben**, **Schritt abschließen**, **Fortsetzen** und **Schritt erneut starten** an einem pausierten Workflow. Vor einem Neustart steht in der Zeile, dass sich Arbeit oder externe Aktionen wiederholen können. Schritte aus einem Workflow-Plan gehören nicht dazu, weil dort zuerst Auftrag und Agentenprofil geprüft werden. Ist das Projekt pausiert, fehlt der Knopf ebenfalls.
+- **Schritt freigeben**, **Schritt abschließen**, **Fortsetzen** und **Schritt erneut starten** an einem pausierten Workflow. Hat ein unabhängiger Review nicht freigegeben, heißt der Knopf [**Nachbessern lassen**](QUEUE.md#wenn-der-review-nicht-freigibt). Vor einem Neustart steht in der Zeile, dass sich Arbeit oder externe Aktionen wiederholen können. Schritte aus einem Workflow-Plan gehören nicht dazu, weil dort zuerst Auftrag und Agentenprofil geprüft werden. Ist das Projekt pausiert, fehlt der Knopf ebenfalls.
 - **Freigeben und starten** und **Freigeben und nach … verschieben** an einer Karte, deren [Spaltenregel](PHASE_RULES.md) eine Freigabe verlangt. Startet in der nächsten Spalte ein Agent, steht das dabei.
 - **Jetzt fortsetzen** und **Nicht fortsetzen** nach dem Nutzungslimit.
 - **Automatik fortsetzen** öffnet dasselbe Fenster wie am Board. Eingeschaltet wird sie erst nach der Prüfung darin.
@@ -80,13 +80,26 @@ Alles bleibt auf diesem Gerät. Ist ein Projekt mit einem Team geteilt, gelten d
 
 ### Wenn sich eine Vorgabe während der Arbeit ändert
 
-Prüfe vor dem Merken, für welche Karten die Entscheidung gilt und welche frühere Vorgabe sie ersetzt. Eine Ersetzung übernimmt auch die Verknüpfungen der früheren Entscheidung. Ähnliche Wörter allein lösen bei laufenden Karten keine Änderung aus.
+Prüfe vor dem Merken, für welche Karten die Entscheidung gilt und welche frühere Vorgabe sie ersetzt. Eine Ersetzung übernimmt auch die Verknüpfungen der früheren Entscheidung.
 
-Ein lokal gestarteter Agent kann geänderte Vorgaben über sein Fragewerkzeug vor der Arbeit und vor dem Abschluss abrufen. Dafür braucht er einen aktiven Kartenlauf mit Startpaket. Ausgelassene Entscheidungen bleiben draußen. Bei mehr als fünf verknüpften Entscheidungen, zu langen Inhalten oder möglichen Zugangsdaten liefert das Werkzeug keine Teilliste aus. Branchloom schreibt keine Anweisungen in ein laufendes Terminal.
+| Nach dem Start geändert | Das Ergebnis des älteren Laufs |
+|---|---|
+| Eine Projektregel oder das bestätigte Design | wartet, bei allen Karten |
+| Der Stil | wartet, bei allen Karten, für die er gilt |
+| Eine Entscheidung zu dieser Karte oder zu einer, auf der sie aufbaut | wartet |
+| Eine Entscheidung mit gleichem Schlagwort, einem Verweis oder mehreren gemeinsamen Wörtern | wartet |
+| Eine Entscheidung, die mit der Karte nur ein einziges Wort gemeinsam hat | wartet nicht, vor der Übernahme steht ein Hinweis |
+| Die Freigabe einer Quelle, mit der der Lauf gearbeitet hat | wartet, auch wenn du sie danach neu freigibst |
+
+Alle anderen Karten gehen weiter. Ein gemeinsames Wort allein beweist nichts: „Die Lampen am Fenster sind gelb“ kann eine Karte „Kamera am Fenster“ betreffen, muss es aber nicht. Das entscheidest du beim Übernehmen. Formen eines Worts wie „Lampe“ und „Lampen“ zählen als eins, ein Wort von vielen Karten zählt mit. In einem geteilten Teamprojekt wartet das Ergebnis auch bei einem einzelnen Wort. Eine Regel, die du aus- und unverändert wieder einschaltest, ist keine Änderung, und ihr Platz in der Liste auch nicht. Neue oder archivierte Karten halten ein fertiges Ergebnis nur zurück, wenn dadurch eine Entscheidung mit mehreren gemeinsamen Wörtern zum ersten Mal passt. Der Agent hatte sie dann nicht bekommen.
+
+An der Karte steht im Wortlaut, was neu ist, was geändert wurde und was nicht mehr gilt, bei einer Entscheidung auch, wofür sie gilt. Hast du den früheren Wortlaut gelöscht, steht nur da, dass etwas weggefallen ist. **Neuen Lauf vorbereiten** legt daraus einen Auftrag im Feld der Karte ab, gestartet wird er von Hand. Kommt etwas dazu, während du das Ergebnis ansiehst, wird nichts übernommen. Branchloom zeigt es dir und fragt neu.
+
+Ein lokal gestarteter Agent kann geänderte Vorgaben über sein Fragewerkzeug vor der Arbeit und vor dem Abschluss abrufen. Dafür braucht er einen aktiven Kartenlauf mit Startpaket. Ausgelassene Entscheidungen bleiben draußen. Bei mehr als fünf verknüpften Entscheidungen, zu langen Inhalten oder möglichen Zugangsdaten liefert das Werkzeug keine Teilliste aus. Branchloom schreibt keine Anweisungen in ein laufendes Terminal. Eine Entscheidung mit nur einem gemeinsamen Wort bekommt der Agent als Hinweis, ohne darauf antworten zu müssen. An der Karte bleibt sie stehen, denn ein Abruf sagt nichts über das Ergebnis. Gilt sie später nicht mehr, erfahren es der Agent beim nächsten Abruf und du an der Karte. Bei mehr als fünf solchen Hinweisen sagt ihm Branchloom, dass du die übrigen prüfen sollst.
 
 Im privaten Gespräch kann der Manager für bis zu zwölf betroffene Karten den letzten Stand nennen. Er unterscheidet einen ausstehenden Abruf, den Abruf selbst und die Antwort des Agenten. Eine offene Frage oder ein Hindernis bleibt offen. Ein fehlender Abruf sagt nichts darüber aus, ob ein Gerät online ist.
 
-Ändert sich eine bestätigte Vorgabe, hält Branchloom die Übernahme des älteren Ergebnisses zurück. Der laufende Agent kann die aktuelle Fassung nach Prüfung bestätigen. Ist der Lauf beendet, braucht die Karte einen neuen Arbeitslauf mit der aktuellen Vorgabe. Ein reiner Prüflauf genügt dafür nicht. Auch nach einer Bestätigung zählen für die Übernahme nur Prüfungen zum aktuellen Stand. Bei der ersten Aktualisierung eines älteren Projekts dient der dann bekannte Stand als Vergleich für spätere Änderungen. Frühere Abrufe kann Branchloom nicht belegen.
+Wartet ein Ergebnis auf eine geänderte Vorgabe, geht es so weiter: Der laufende Agent kann die aktuelle Fassung nach Prüfung bestätigen. Ist der Lauf beendet, braucht die Karte einen neuen Arbeitslauf mit der aktuellen Vorgabe. Ein reiner Prüflauf genügt dafür nicht. Auch nach einer Bestätigung zählen für die Übernahme nur Prüfungen zum aktuellen Stand. Bei der ersten Aktualisierung eines älteren Projekts dient der dann bekannte Stand als Vergleich für spätere Änderungen. Frühere Abrufe kann Branchloom nicht belegen.
 
 ## Entscheidungen des Teams
 

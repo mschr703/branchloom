@@ -8,6 +8,7 @@ import { attestIntegrationReview, integrationEvidence, npmScriptApprovalHash, ru
 import { approveIntegration, enqueueIntegration, prepareIntegration } from '../../src/main/integration-queue';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { createCardCriterion } from '../../src/main/card-acceptance';
+import { keepDecision } from '../../src/main/decisions';
 import { setProjectRunCapacity } from '../../src/main/parallel-runs';
 import { StudioStore } from '../../src/main/store';
 import { ProjectQueueEngine, testCompletedQueueCard } from '../../src/main/queue';
@@ -252,6 +253,33 @@ describe('commit-bound integration evidence', () => {
       expect(integrationEvidence(store, card.id).review?.current).toBe(false);
     } finally { store.close(); }
   });
+
+  it('asks for a new look when a decision that may concern the card arrives while its result is on screen', async () => {
+    const { store, project, card, repo, sourceHead } = fixture();
+    try {
+      const look = async () => {
+        expect(prepareIntegration(store, card.id).state).toBe('ready');
+        expect((await runIntegrationTest(store, card.id)).state).toBe('passed');
+        return attestIntegrationReview(store, { cardId: card.id, confirm: true });
+      };
+      const adopt = () => approveIntegration(store, { cardId: card.id, confirm: true });
+      setIntegrationTestScript(store, { projectId: project.id, scriptName: 'verify' });
+      const first = await look();
+      expect(first).toMatchObject({ review: { current: true }, test: { current: true } });
+      expect(first).not.toHaveProperty('requirements');
+
+      keepDecision(store, { projectId: project.id, what: 'Neben dem Feature steht eine gelbe Lampe.', why: '', replaces: [], language: 'de' });
+      const nearby = [{ kind: 'decision', change: 'new', text: 'Neben dem Feature steht eine gelbe Lampe.', via: 'possible', words: ['Feature'] }];
+      expect(integrationEvidence(store, card.id)).toMatchObject({ review: { current: false }, test: { current: false }, requirements: { changed: [], nearby } });
+      expect(() => attestIntegrationReview(store, { cardId: card.id, confirm: true })).toThrow('Card changed since preparation');
+      expect(adopt).toThrow('Card changed since preparation');
+      expect(git(repo, ['rev-parse', 'HEAD'])).not.toBe(sourceHead);
+
+      expect(await look()).toMatchObject({ review: { current: true }, test: { current: true }, requirements: { changed: [], nearby } });
+      expect(adopt().state).toBe('integrated');
+      expect(git(repo, ['rev-parse', 'HEAD'])).toBe(sourceHead);
+    } finally { store.close(); }
+  }, 60_000);
 
   it('marks an orphaned running test interrupted after restart and never replays it', () => {
     const { store, project, card, dbPath } = fixture();

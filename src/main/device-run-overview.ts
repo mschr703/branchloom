@@ -1,10 +1,11 @@
 import type { DeviceLeftover, DevicePaused, DeviceProjectLimit, DeviceRunning, DeviceRunOverview, DeviceWaiting } from '../shared/device-runs';
-import type { QueueWidth } from '../shared/queue-cards';
+import { WAITING_FOR_GIT, type QueueWidth } from '../shared/queue-cards';
 import type { Workflow } from '../shared/types';
 import { receivableAgentQuestions } from './agent-questions';
 import { answerPauseMinutes, answerPauses, answerWait } from './answer-pause';
 import { deviceRunCount, deviceRunLimit, heldMemberRuns, heldReviews, slotLine } from './device-runs';
 import { wireframeStartBlockReason } from './card-wireframe-gate';
+import { SlowGit } from './git-defaults';
 import { knownLeftovers, programName } from './leftover-processes';
 import { occupiedSessions, pendingExits } from './local-session-occupancy';
 import { cardRunGate, projectRunCapacity } from './parallel-runs';
@@ -96,6 +97,13 @@ function waitingQueue(store: StudioStore, projectId: string, projectName: string
   return { ...entry, reason: queueWidth(store, projectId).cards > 1 ? 'project' : 'queue' };
 }
 
+/** While Git does not answer, nobody can say which card is free. The first one still shows that the queue waits. */
+function silentQueue(store: StudioStore, projectId: string, projectName: string): DeviceWaiting | null {
+  const [first, ...others] = store.queueCandidates(projectId, 20);
+  return first ? { id: `queue:${projectId}`, kind: 'queue', projectId, projectName, workflowId: null, cardId: first.id, title: first.title,
+    reason: 'retry', detail: WAITING_FOR_GIT, position: null, since: null, behind: others.length } : null;
+}
+
 /** The number of the project counts, unless its queue can only take one card at a time. */
 const queueLimit = (width: QueueWidth): DeviceProjectLimit['effective'] => ({ value: width.cards, source: width.cards > 1 ? 'project' : 'queue' });
 
@@ -161,6 +169,16 @@ export function deviceRunOverview(store: StudioStore): DeviceRunOverview {
       .all() as Array<{ id: string; projectId: string }>;
     const queues = store.db.prepare("SELECT project_id FROM project_queues WHERE state = 'running' ORDER BY updated_at, project_id")
       .pluck().all() as string[];
+    // Every question without an answer holds the app up, so there is one for each project at most.
+    const silent = new Set(queues.filter(id => store.projectQueue(id).pauseReason === WAITING_FOR_GIT));
+    const asked = <Value>(projectId: string, ask: () => Value, unanswered: () => Value): Value => {
+      if (!silent.has(projectId)) {
+        try { return ask(); }
+        catch (error) { if (!(error instanceof SlowGit)) throw error; }
+        silent.add(projectId);
+      }
+      return unanswered();
+    };
     const line = [...slotLine(store.db)];
     const place = new Map(line.filter(([, wait]) => wait.reason === 'device').map(([key], index) => [key, index + 1]));
     const order = new Map(line.map(([key], index) => [key, index]));
@@ -168,14 +186,15 @@ export function deviceRunOverview(store: StudioStore): DeviceRunOverview {
     const waiting = [
       ...flows.filter(row => projects.has(row.projectId))
         .flatMap(row => waitingCards(store, store.workflow(row.id), projects.get(row.projectId)!)),
-      ...queues.filter(id => projects.has(id)).flatMap(id => waitingQueue(store, id, projects.get(id)!) ?? []),
+      ...queues.filter(id => projects.has(id)).flatMap(id => asked(id, () => waitingQueue(store, id, projects.get(id)!), () => silentQueue(store, id, projects.get(id)!)) ?? []),
     ].map(item => ({ ...item, position: item.reason === 'device' ? place.get(key(item)) ?? null : null }))
       .sort((left, right) => (order.get(key(left)) ?? line.length) - (order.get(key(right)) ?? line.length));
     const paused = pausedRows(store, projects, new Set(running.map(run => run.id)));
     const shown = new Set([...running.filter(run => run.kind === 'session').map(run => run.projectId), ...waiting.map(item => item.projectId)]);
     const limits = [...shown].map((projectId): DeviceProjectLimit => {
       const capacity = projectRunCapacity(store, projectId);
-      const own: DeviceProjectLimit['effective'] = queues.includes(projectId) ? queueLimit(queueWidth(store, projectId)) : { value: capacity, source: 'project' };
+      const set: DeviceProjectLimit['effective'] = { value: capacity, source: 'project' };
+      const own = queues.includes(projectId) ? asked(projectId, () => queueLimit(queueWidth(store, projectId)), () => set) : set;
       return { projectId, projectName: projects.get(projectId) ?? store.project(projectId).name, capacity,
         running: running.filter(run => run.kind === 'session' && run.projectId === projectId).length,
         effective: limit !== null && limit <= own.value ? { value: limit, source: 'device' } : own };

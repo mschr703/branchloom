@@ -70,17 +70,17 @@ describe('an approved start that has to wait for a slot', () => {
     expect(f.flow().state).toBe('paused');
   });
 
-  it('asks for a new check when the reviewed card changed in the meantime', () => {
+  it.each([['paused', { title: 'Another task' }], ['running', { labels: ['soon'], priority: 'low' as const }]])('asks for a new check only when the reviewed work changed in the meantime (%s, %j)', (state, edit) => {
     const f = busyDevice();
     const shown = reviewedWorkflows(f.store, f.scope.projectId, [f.flow()])[0]!;
     f.engine.setStateFromView({ id: shown.id, state: 'running', expected: { state: shown.state, currentStep: shown.currentStep,
       pauseReason: shown.pauseReason, updatedAt: shown.updatedAt, cardStamp: shown.cardReview!.stamp } });
     expect(f.flow().state).toBe('running');
-    f.store.updateCard({ id: shown.cardIds[0]!, title: 'Another task' });
+    f.store.updateCard({ id: shown.cardIds[0]!, ...edit });
     f.free();
-    expect(f.start).not.toHaveBeenCalled();
-    expect(f.flow().state).toBe('paused');
-    expect(f.flow().startError?.message).toContain('Kartenstand hat sich geändert');
+    expect(f.start).toHaveBeenCalledTimes(state === 'running' ? 1 : 0);
+    expect(f.flow().state).toBe(state);
+    if (state === 'paused') expect(f.flow().startError?.message).toContain('Kartenstand hat sich geändert');
   });
 });
 

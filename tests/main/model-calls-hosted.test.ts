@@ -40,7 +40,8 @@ it('counts a manager call for the team on the device that ran it and tells nobod
       headers: { Authorization: `Bearer ${owner.credential}`, 'Content-Type': 'application/json' } });
     const answer = await response.text();
     expect(response.status, answer).toBe(200);
-    expect(answer).not.toMatch(/4321|inputTokens|durationMs/);
+    // A random id can contain these digits.
+    expect(answer.replace(/[0-9a-f-]{36}/g, '')).not.toMatch(/4321|inputTokens|durationMs/);
     const since = new Date(Date.now() - 60_000).toISOString();
     expect(store.usageSessions({ projectId: project.id, since }).calls).toMatchObject([{ purpose: 'manager', completed: true, tokens: { inputTokens: 4321 } }]);
     expect(store.usageSessions({ projectId: other.id, since }).calls).toEqual([]);

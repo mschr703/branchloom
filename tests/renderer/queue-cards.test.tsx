@@ -244,6 +244,27 @@ describe('the cards of the queue', () => {
     expect(single.part('held')!.querySelector('.queue-cards-again')).toBeNull();
   });
 
+  it('has a version the review did not release corrected instead of reviewed again', async () => {
+    const steps = [{ id: 'execute', columnId: 'execute', agentId: 'agent', requireApproval: false }, { id: 'review', columnId: 'review', agentId: 'checker', requireApproval: false, qualityReview: true }];
+    const refused = (cardId: string, more: Partial<Workflow> = {}) => flow(cardId, { steps, state: 'paused', currentStep: 1, pauseReason: 'review',
+      refused: { step: 0, cards: [{ cardId, sessionId: `run-${cardId}`, text: 'The bed is still empty.', at }] }, queueHold: { reason: 'Die unabhängige Prüfung hat diese Fassung nicht freigegeben.', at }, ...more });
+    const { api, part } = await page(snapshot({}, [refused('a')]));
+    expect(rows(part('held'))[0]).toContain('Die unabhängige Prüfung hat diese Fassung nicht freigegeben.');
+    expect(part('held')!.textContent).not.toContain('Noch einmal versuchen');
+    expect(part('held')!.textContent).not.toContain('Ein neuer Versuch kann wiederholen');
+    const button = [...part('held')!.querySelectorAll<HTMLButtonElement>('li button')].find(item => item.textContent === 'Nachbessern lassen')!;
+    expect(button.getAttribute('aria-label')).toBe('Nachbessern lassen: Tomaten');
+    await act(async () => button.click());
+    expect(api.retryQueueCard).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', workflowId: 'flow-a', correct: true,
+      expected: { state: 'paused', currentStep: 1, pauseReason: 'review', updatedAt: at } });
+    await clearShown();
+    // Together with a card whose agent did not get through, and one that somebody worked on since its review.
+    const later = refused('c'), mixed = await page(snapshot({}, [refused('a'), stuck[2]!, { ...later, id: 'flow-d', cardIds: ['d'], refused: { step: 0, cards: [{ ...later.refused!.cards[0]!, cardId: 'd', later: true }] } }]));
+    expect(mixed.part('held')!.textContent).toContain('Ein neuer Versuch kann wiederholen');
+    await press(mixed.part('held')!, '.queue-cards-again');
+    expect(Object.fromEntries(mixed.api.retryQueueCard.mock.calls.map(([input]: [{ workflowId: string; correct?: true }]) => [input.workflowId, input.correct]))).toEqual({ 'flow-a': true, 'flow-c': undefined, 'flow-d': undefined });
+  });
+
   it('offers no new try where none is possible', async () => {
     const { part } = await page(snapshot({ activeWorkflowId: active[0]!, activeWorkflowIds: active }, [...busy, flow('a', { id: 'held', state: 'done', queueHold: { reason: failedTest, at } })]));
     for (const name of ['active', 'finished', 'held']) expect(part(name)!.textContent).not.toContain('Noch einmal versuchen');

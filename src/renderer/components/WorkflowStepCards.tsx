@@ -2,6 +2,7 @@ import type { WorkflowStepCard } from '../../shared/workflow-evidence';
 import { changedSinceCardWait, type workflowStepProgress } from '../workflow-step-progress';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
+import { reviewRefusalText } from './review-refusal-language';
 import { workflowLabels } from './workflow-language';
 import { firstCardWait } from './workflow-pause';
 import './workflow-step-cards.css';
@@ -47,7 +48,8 @@ export function WorkflowStepCards({ progress, language, onOpenCard, onOpenSessio
       ? 'stepFollowUpFailed' : 'stepFollowUp');
     if (row.state === 'running') return t(recording ? 'stepRecording' : 'running');
     if (row.state === 'complete') return t('stepProcessed');
-    if (row.state === 'needs_review') return t('stepNeedsReview');
+    if (row.state === 'needs_review') return workflow.refused?.cards.some(card => card.cardId === row.cardId)
+      ? reviewRefusalText.text(language, 'Nicht freigegeben') : t('stepNeedsReview');
     if (row.state === 'manual_wait') return t('stepManual');
     const waiting = snapshot.cardWaits?.[row.cardId]?.filter(wait => wait.state !== 'done' && cards.has(wait.cardId));
     if (waiting?.length) return t('stepWaitsFor', waiting.map(wait => cards.get(wait.cardId)!.title).join(' · '));

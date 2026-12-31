@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { accessSync, constants, readFileSync } from 'node:fs';
 import type { GitUploadProblem, GitUploadTarget, GitUploadView } from '../shared/git-upload';
-import { checkedOutRef, commitOf, findRepository, git, readSetting, repositoryOf, writeSetting, type Repository } from './git-defaults';
+import { checkedOutRef, commitOf, findRepository, git, readSetting, repositoryOf, SlowGit, unlessSlow, writeSetting, type Repository } from './git-defaults';
 import { fetchCheckout, fetchProblem, remoteOf, talk } from './git-fetch';
 import { settingsOf } from './git-settings';
 import { repositoryKey } from './git-worktree';
@@ -67,7 +67,7 @@ function targetOf(repository: Repository): Target | null {
   let [url, another] = own.length ? own : valuesOf('url');
   // Git may put another beginning before the address, and an empty one takes back those before it.
   if (another !== undefined || !url || settings.all.some(([key, value]) => key.startsWith('url.') && url!.startsWith(value)))
-    try { [url, another] = lines(git(root, 'remote', 'get-url', '--push', '--all', '--', remote)); } catch { return null; }
+    try { [url, another] = lines(git(root, 'remote', 'get-url', '--push', '--all', '--', remote)); } catch (error) { return unlessSlow(error, null); }
   if (!url || another) return null;
   const followed = settings.get(`branch.${name}.remote`) === remote ? settings.get(`branch.${name}.merge`) : '';
   const ref = followed.startsWith('refs/heads/') ? followed : head;
@@ -88,6 +88,7 @@ export function uploadProblem(message: string): GitUploadProblem {
 function pushCheck(root: string): 'none' | 'lfs' | 'own' {
   // Without the usual options, which leave out every check.
   const found = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-path', 'hooks/pre-push'], { cwd: root, env: gitEnvironment(), encoding: 'utf8', timeout: 10_000, windowsHide: true });
+  if ((found.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') throw new SlowGit();
   const file = found.stdout?.trim();
   if (found.status !== 0 || !file) return 'own';
   let text: string;
@@ -121,7 +122,7 @@ function planOf(root: string, remote: string, spans: readonly Span[]): Plan & { 
   if (all && !last && spans.every(([, after]) => inside(root, after, head))) return { commit: null, own: 0, head };
   return { commit: head, own: all, head };
 }
-const inside = (root: string, commit: string, head: string) => { try { git(root, 'merge-base', '--is-ancestor', commit, head); return true; } catch { return false; } };
+const inside = (root: string, commit: string, head: string) => { try { git(root, 'merge-base', '--is-ancestor', commit, head); return true; } catch (error) { return unlessSlow(error, false); } };
 
 type Push = (repository: Repository, target: { remote: string; ref: string }, commit: string, options: { automatic: boolean; check: 'none' | 'lfs' | 'own'; stopped: AbortSignal }) => Promise<GitUploadProblem | 'ended' | null>;
 /** One commit to one branch, and only forwards. Without a plus sign and without any force the remote refuses everything else. */
@@ -145,6 +146,8 @@ interface Work { done: Promise<void>; stop: AbortController }
  */
 export class GitUploads {
   private readonly working = new Map<string, Work>();
+  /** The app waits for every question, so a Git that does not answer is left alone until then. */
+  private readonly quiet = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private stopped = false;
 
@@ -303,10 +306,11 @@ export class GitUploads {
     const keys = this.store.db.prepare(`SELECT key FROM settings WHERE key GLOB '${PREFIX}*' ORDER BY key`).pluck().all() as string[];
     await Promise.all(keys.map(async key => {
       const id = key.slice(PREFIX.length), { on, root } = this.read(id);
-      if (!on || this.working.has(id)) return;
+      if (!on || this.working.has(id) || (this.quiet.get(id) ?? 0) > now.getTime()) return;
       let repository: Repository;
       // A folder that is gone may come back, for example on another drive.
-      try { repository = repositoryOf(root); } catch { return; }
+      try { repository = repositoryOf(root); }
+      catch (error) { if (error instanceof SlowGit) this.quiet.set(id, now.getTime() + FIRST_WAIT_MS); return; }
       if (repository.id !== id) return;
       const { nextAt } = this.collect(repository);
       if (nextAt && Date.parse(nextAt) <= now.getTime()) await this.begin(repository, { automatic: true, now });

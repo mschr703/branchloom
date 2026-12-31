@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { saveCardWork } from '../../src/main/card-work-commit';
+import { keepDecision } from '../../src/main/decisions';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { attestIntegrationReview, setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { enqueueIntegration, integrationQueue, prepareIntegration, withdrawIntegration } from '../../src/main/integration-queue';
@@ -12,6 +13,7 @@ import { integrationResultFolder } from '../../src/main/integration-results';
 import { batchTerminalBoundary, holdTerminalUntilExit, observeWorkerTerminals, recordTerminalObservation, releaseExitedTerminal, terminalOccupied } from '../../src/main/local-launch-observations';
 import { reserveCardSession } from '../../src/main/parallel-runs';
 import { setProjectRunPause } from '../../src/main/project-pause';
+import { addStarterRules } from '../../src/main/review-rules';
 import { exportTrialApp, scratch as trialScratch, integrateResultBatch, previewResultBatch, resultBatchCandidates, resultBatchHistory, testResultBatch } from '../../src/main/result-batch';
 import { beginTrial, collectTrialSite, lastResultTrial, resultTrialPage } from '../../src/main/result-trial';
 import { TrialFeedback } from '../../src/main/result-trial-feedback';
@@ -505,6 +507,31 @@ describe('local trial before integration', () => {
 });
 
 describe('joint local results', () => {
+  it('shows a decision that may concern a card before all go on, and keeps apart what changed requirements hold back', async () => {
+    const f = await fixture(), camera = await f.finish('Kamera am Fenster', 'c.txt', 'third\n');
+    const selection = { projectId: f.projectId, cardIds: [f.a.card.id, f.b.card.id, camera.card.id] };
+    const requirements = (cards = resultBatchCandidates(f.store, f.projectId)) => cards.map(card => card.requirements);
+    const decide = (what: string) => keepDecision(f.store, { projectId: f.projectId, what, why: '', replaces: [], language: 'de' });
+    const nearby = (text: string) => ({ kind: 'decision', change: 'new', text, via: 'possible', words: ['Fenster'] });
+    expect(requirements()).toEqual([undefined, undefined, undefined]);
+    decide('Die Lampen am Fenster sind gelb.');
+    const seen = [undefined, undefined, { changed: [], nearby: [nearby('Die Lampen am Fenster sind gelb.')] }];
+    expect(requirements()).toEqual(seen);
+    const preview = previewResultBatch(f.store, selection);
+    expect(requirements(preview.cards)).toEqual(seen);
+
+    // The person confirmed what was on screen, and this was not.
+    decide('Der Vorhang am Fenster ist rot.');
+    await expect(integrateResultBatch(f.store, { ...selection, previewToken: preview.previewToken, confirm: true })).rejects.toThrow('Der Stand hat sich geändert');
+    expect(requirements(previewResultBatch(f.store, selection).cards)[2]!.nearby).toHaveLength(2);
+
+    // A rule counts for every card. They stay in sight, but none goes on like this.
+    addStarterRules(f.store, { projectId: f.projectId, rules: ['Antworte auf Deutsch.'] });
+    expect(requirements().map(item => item?.changed)).toEqual(Array(3).fill([{ kind: 'rule', change: 'new', text: 'Antworte auf Deutsch.' }]));
+    expect(() => previewResultBatch(f.store, selection)).toThrow('decision, rule or source permission changed');
+    expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(f.base);
+  }, 90_000);
+
   it.each(['before', 'during'])('rejects withdrawal of an earlier writer %s the joint integration test', async timing => {
     const f = await fixture();
     const { store, a, repo, projectId } = f;

@@ -104,7 +104,7 @@ export interface Workflow {
   stepCards?: import('./workflow-evidence').WorkflowStepCard[];
   /** A paused step still has an attached process. Never persisted. */
   waitingForExit?: true;
-  cardReview?: { stamp: string; cardId: string; revision: number; criteria: string[] }; plan?: import('./workflow-plan').WorkflowPlanMember; id: string; projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[]; state: WorkflowState; currentStep: number; haltpoint?: WorkflowStepHaltpoint; slotWait?: import('./device-runs').SlotWaitReason; limitWait?: import('./usage-limit').LimitWait; pauseReason?: 'approval' | 'manual' | 'review' | 'wireframe' | 'haltpoint' | 'user'; startError?: { message: string; at: string }; queueSkip?: { reason: string; at: string }; /** The queue went on without this card. Its route can still be continued. */ queueHold?: { reason: string; at: string }; /** Its card was put back into To Do. The queue takes it again with a new route. */ queueReturned?: true; /** The route ended because the result of its card was adopted. Steps after that never ran. */ adoptedAt?: string; createdAt: string; updatedAt: string }
+  cardReview?: { stamp: string; cardId: string; revision: number; criteria: string[] }; plan?: import('./workflow-plan').WorkflowPlanMember; id: string; projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[]; state: WorkflowState; currentStep: number; haltpoint?: WorkflowStepHaltpoint; slotWait?: import('./device-runs').SlotWaitReason; limitWait?: import('./usage-limit').LimitWait; pauseReason?: 'approval' | 'manual' | 'review' | 'wireframe' | 'haltpoint' | 'user'; /** The independent review of the current step did not release these cards. */ refused?: import('./review-refusal').RefusedReview; startError?: { message: string; at: string }; queueSkip?: { reason: string; at: string }; /** The queue went on without this card. Its route can still be continued. */ queueHold?: { reason: string; at: string }; /** Its card was put back into To Do. The queue takes it again with a new route. */ queueReturned?: true; /** The route ended because the result of its card was adopted. Steps after that never ran. */ adoptedAt?: string; createdAt: string; updatedAt: string }
 export interface ProjectQueue { projectId: string; state: QueueState; templateWorkflowId: string | null; activeWorkflowId: string | null; /** All routes the queue is working on. `activeWorkflowId` is the first of them. */ activeWorkflowIds?: string[]; pauseReason: string | null; completedCount: number; updatedAt: string | null; continueBlocked?: boolean; autoResumeIdle?: boolean; autoResumeAfterRestart?: boolean; autoTest?: boolean; autoQa?: boolean; autoIntegrateUnreviewed?: boolean; autoApproveRouteSteps?: boolean; runUntil?: string | null; requestStopAtDeadline?: true }
 export interface ProjectRunPauseActivity { kind: 'agent' | 'team-agent' | 'integration-test' | 'integration'; id: string; cardId: string; title: string; startedAt: string }
 export interface ProjectRunPause { projectId: string; state: 'active' | 'requested' | 'paused'; requestedAt: string | null; running: ProjectRunPauseActivity[] }
@@ -703,7 +703,7 @@ export interface StudioAPI {
   snapshot(projectId: string, held?: Record<string, string | null>): Promise<ProjectSnapshot>;
   codexReserve(input?: import('./usage-reserve').ReserveChoice): Promise<import('./usage-reserve').ReserveDetails>;
   usageSessions(input: { projectId: string; since: string }): Promise<UsageSessionPage>;
-  projectChangelog(input: { projectId: string; period: ChangelogPeriod; scope?: ChangelogScope }): Promise<ProjectChangelog>;
+  projectChangelog(input: { projectId: string; period: ChangelogPeriod; scope?: ChangelogScope; cardId?: string }): Promise<ProjectChangelog>;
   setChangelogReversalIntent(input: import('./changelog').ChangelogReversalDecision): Promise<import('./changelog').ChangelogReversal>;
   listMilestones(projectId: string): Promise<import('./milestones').ProjectMilestone[]>;
   createMilestone(input: { projectId: string; label: string }): Promise<import('./milestones').ProjectMilestone>;
@@ -975,7 +975,8 @@ export interface StudioAPI {
   deleteDraftWorkflow(id: string): Promise<string>;
   /** Saves the route of the plain queue switch. The queue must be off. Nothing starts. */
   saveQueueRoute(input: import('./queue-route').QueueRouteInput): Promise<Workflow>;
-  setWorkflowState(input: { id: string; state: 'running' | 'paused'; expected?: Pick<Workflow, 'state' | 'currentStep' | 'pauseReason' | 'updatedAt'> & { cardStamp?: string } }): Promise<Workflow>;
+  /** With `correct` the agent before the review works on what the review named, and the review follows again. */
+  setWorkflowState(input: { id: string; state: 'running' | 'paused'; correct?: true; expected?: Pick<Workflow, 'state' | 'currentStep' | 'pauseReason' | 'updatedAt'> & { cardStamp?: string } }): Promise<Workflow>;
   setWorkflowStepHaltpoint(input: { id: string; afterStepIndex: number | null }): Promise<Workflow>;
   workflowRunEvidence(input: { projectId: string; workflowId: string }): Promise<import('./workflow-evidence').WorkflowRunEvidence>;
   queueStartPreview(input: { projectId: string; templateWorkflowId: string; durationHours: 0 | 1 | 4 | 8; endAt?: string; requestStopAtDeadline?: true }): Promise<import('./queue-start-review').QueueStartReview>;

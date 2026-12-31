@@ -47,8 +47,11 @@ export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, 
   if (!route) throw new Error('Die gewählte Route existiert nicht mehr. Wähle eine aktuelle Vorlage.');
   const follows = route.steps.some(step => stepFollowsColumn(step, snapshot.columns.find(item => item.id === step.columnId)));
   const fixedAgent = (cardId: string) => cardAgent(follows ? snapshot.cardAgents?.[cardId] : null, undefined, snapshot.agents);
-  const usedIds = new Set([...route.steps.map(step => step.agentId), ...snapshot.cards.map(card => card.archivedAt ? null : fixedAgent(card.id)?.agent?.id)]);
+  const fixedIds = snapshot.cards.map(card => card.archivedAt ? null : fixedAgent(card.id)?.agent?.id);
+  const usedIds = new Set([...route.steps.map(step => step.agentId), ...fixedIds]);
   const used = snapshot.agents.filter(agent => usedIds.has(agent.id));
+  // An independent review only reads, whatever its profile may do elsewhere.
+  const working = new Set([...route.steps.filter(step => !step.qualityReview).map(step => step.agentId), ...fixedIds]);
   const approved = route.steps.map((step, index) => step.requireApproval || (index ? [route.steps[index - 1]!] : candidates)
     .some(({ columnId }) => wantsApproval(snapshot.phaseRules, snapshot.columns, columnId, step.columnId)));
   // The stop was agreed for the cards of this start. A card that goes on belongs to an earlier one.
@@ -56,7 +59,7 @@ export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, 
   return {
     project: { id: snapshot.project.id, name: snapshot.project.name, path: snapshot.project.path },
     route: { id: route.id, name: route.name, usesCodex: used.some(({ kind }) => kind === 'codex'),
-      otherRights: used.filter(({ kind }) => kind !== 'codex').map(agent => ({ name: agent.name, rights: runRights(agent, commands) })),
+      otherRights: used.filter(({ id, kind }) => kind !== 'codex' && working.has(id)).map(agent => ({ name: agent.name, rights: runRights(agent, commands) })),
       agentStepsWithoutApproval: route.steps.filter((step, index) => step.agentId && !approved[index]).length,
       agentStepsWithApproval: route.steps.filter((step, index) => step.agentId && approved[index]).length,
       steps: route.steps.map((step, index) => {

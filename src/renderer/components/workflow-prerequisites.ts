@@ -1,5 +1,19 @@
 import type { ProjectSnapshot } from '../../shared/types';
 
+/** Each chosen card builds on the one before it, so no two of them can ever be in work together. */
+export function inOneLine(waits: ProjectSnapshot['cardWaits'], selection: readonly string[]): boolean {
+  if (!waits || selection.length < 2) return false;
+  const chosen = new Set(selection);
+  // In a line the cards have 0, 1, 2 … chosen cards before them. A gap in that count means a second branch.
+  const places = new Set(selection.map(id => {
+    const before = new Set<string>(), stack = [id];
+    while (stack.length) for (const wait of waits[stack.pop()!] ?? [])
+      if (wait.state !== 'done' && !before.has(wait.cardId)) { before.add(wait.cardId); stack.push(wait.cardId); }
+    return [...before].filter(other => chosen.has(other)).length;
+  }));
+  return places.size === chosen.size;
+}
+
 type Requirement = { id: string; title: string; action: 'select' | 'confirm' | 'check' };
 
 /** Offer existing, untouched prerequisites in work order. A wait can need a human

@@ -51,6 +51,36 @@ describe('model handoff guard', () => {
     expect(scanModelContext([{ field: 'code', text: 'Use process.env.OPENAI_API_KEY in src/config.ts.\nDocument .env.example with a placeholder.\nWork in packages/ui.' }])).toEqual([]);
   });
 
+  /** Put together here, so that no check of this repository takes an example for the folder of a real person. */
+  const real = (text: string) => text.replaceAll('HOME', 'home').replaceAll('USERS', 'Users');
+  const held = (text: string) => scanModelContext([{ field: 'Text', text: real(text) }]).length > 0;
+
+  it('leaves a folder of the project alone that is called like the one above all user folders', async () => {
+    const inside = ['src/views/HOME/components/Banner.vue', 'Ändere src/views/HOME/components/Banner.vue.', 'Zeile\nsrc/views/HOME/components/Banner.vue:4:2', '(templates/HOME/partials/nav.html)', '/* src/views/HOME/parts/nav.ts */', '// src/views/HOME/parts/nav.ts',
+      '`src/components/HOME/hero/index.tsx`', '**src/pages/HOME/parts/nav.ts**', "import Banner from '@/views/HOME/components/Banner.vue'", '+++ b/src/pages/HOME/parts/nav.ts', '+src/pages/HOME/parts/nav.ts', '{"path":"resources/views/HOME/partials/nav.blade.php"}',
+      'Features/USERS/Commands/Create.cs', 'Seiten/Übersicht/HOME/teile/Kopf.tsx', 'HOME/templates/HOME/partials/nav.html', 'app/(tabs)/HOME/details/[id].tsx', 'src/app/[lang]/HOME/parts/Hero.tsx', 'src/pdf-export/HOME/parts/nav.ts', './src/views/HOME/parts/nav.ts', "import Hero from '~/components/HOME/hero/Hero.vue'", "import Hero from '$lib/HOME/hero/Hero.svelte'",
+      "  { path: '/start', component: () => import('@/views/HOME/parts/Start.vue') },", '| /start | src/views/HOME/parts/Start.vue |', 'Die Seite /start fehlt. Siehe src/views/HOME/parts/Start.vue',
+      'Siehe https://example.com/entwurf und baue src/views/HOME/components/Banner.vue um.', '/Volumes/SSD ist voll.\nÄndere src/views/HOME/components/Banner.vue.', 'Ein langer Text. '.repeat(40) + 'src/views/HOME/components/Banner.vue',
+      ...[...'"\'`([{<>,;=|*„“‚‘«»'].flatMap(sign => [`${sign}src/views/HOME/parts/nav.ts`, `/start${sign} src/views/HOME/parts/nav.ts`]), '/start: src/views/HOME/parts/nav.ts'];
+    expect(inside.filter(held)).toEqual([]);
+    expect(inside.filter(text => held(JSON.stringify({ body: `Ändern:\n${text}` })))).toEqual([]);
+    expect(redactSensitiveText(real('src/views/HOME/parts/Banner.vue, src/HOME/bin:/HOME/max/x und /HOME/max/shop/x'))).toEqual({ text: real('src/views/HOME/parts/Banner.vue, src/HOME/bin:[ausgeblendet: privater Benutzerpfad]x und [ausgeblendet: privater Benutzerpfad]shop/x'), redacted: true });
+    const { store, project } = fixture();
+    let calls = 0;
+    try {
+      await proposeWorkflow(store, { projectId: project.id, request: real('Baue src/views/HOME/components/Banner.vue um.') }, async () => { calls++; }).catch(() => undefined);
+      expect(calls).toBe(1);
+    } finally { store.close(); }
+  });
+
+  it('still finds the folder of a person, however the path begins', () => {
+    const outside = ['/HOME/max/shop/x', '(/HOME/max/x)', '"/HOME/max/x"', '**/HOME/max/x**', 'Zeile\n/HOME/max/x', 'PATH=/HOME/max/bin', '+/HOME/max/x', '-I/HOME/max/include', '$ROOT/HOME/max/x', '~/HOME/max/x', './HOME/max/x', '../HOME/max/x',
+      'C:/USERS/max/x', 'DateiC:\\USERS\\max\\x', 'C:\\USERS\\max\\x', '/c/USERS/max/x', 'c/USERS/max/x', '/mnt/c/USERS/max/x', 'mnt/c/USERS/max/x', '/Volumes/SSD/USERS/max/x', 'Volumes/SSD/USERS/max/x', '/Volumes/Macintosh HD/USERS/max/x', '/Volumes/Meine große Platte/USERS/max/x', 'C:/Meine Dateien/USERS/max/x', '/var/HOME/max/x', 'var/HOME/max/x', '„var/HOME/max/x“', 'usr/HOME/max/x', 'export/HOME/max/x', 'C:\\temp\\rootfs/HOME/max/x', '/data/Old\\ Disk/HOME/max/x', 'Siehe https://example.com/entwurf\n/data/Old Disk/HOME/max/x', 'mnt/data/HOME/max/x', 'Macintosh HD/USERS/max/x', "option '-L/Volumes/Big Disk/USERS/max/x'", '/Volumes/Max’s Disk/USERS/max/x', '/data/Old Disk/HOME/max/x', '/data/Ubuntu 22.04 alt/HOME/max/x', '\\\\nas\\Alte Daten/HOME/max/x', '$DISK/My Files/HOME/max/x', '~/USERS/max/x', '[Bild](/HOME/max/x/y.png)',
+      'file:///HOME/max/x', '//nas/HOME/max/x', 'max@host:/HOME/max/x', 'https://example.com/HOME/max/x', 'a/HOME/max/x', '/HOME/max/src/views/HOME/parts/Banner.vue', 'src/HOME/x//HOME/max/y', 'src/HOME/bin:/HOME/max/bin', '/ordner'.repeat(80) + '/HOME/max/x'];
+    expect(outside.filter(text => !held(text))).toEqual([]);
+    expect(outside.filter(text => !text.includes('\\') && !held(JSON.stringify({ body: `Ändern:\n${text}` })))).toEqual([]);
+  });
+
   it('recognizes a concrete home path and named key assignment without echoing them', () => {
     const key = 'OPENROUTER_API_KEY=' + 'k'.repeat(20);
     const home = ['C:', 'Users', 'example', 'Documents'].join('\\');

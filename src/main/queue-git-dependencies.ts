@@ -1,5 +1,5 @@
 import type { MissingPredecessorCode } from '../shared/start-package';
-import { git } from './git-defaults';
+import { git, unlessSlow } from './git-defaults';
 import { reviewCardWorktree } from './git-worktree';
 import { integrationEvidence } from './integration-evidence';
 import { integrationPolicy, integrationQueue, queueUnreviewedIntegrationAuthorized } from './integration-queue';
@@ -30,7 +30,7 @@ function unintegratedPredecessors(store: StudioStore, cardId: string, known: Rea
 
 /** Where the project and all its branches stand. Every way in which missing code arrives moves one of them. Null when Git cannot tell. */
 export function branchHeads(path: string): string | null {
-  try { return git(path, 'rev-parse', 'HEAD', '--branches'); } catch { return null; }
+  try { return git(path, 'rev-parse', 'HEAD', '--branches'); } catch (error) { return unlessSlow(error, null); }
 }
 
 /** The finished predecessors whose code this card would not find where the queue starts it. */

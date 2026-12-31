@@ -17,8 +17,8 @@ export const triesAgain = (workflow: Workflow): boolean => !workflow.queueSkip &
   && (workflow.state === 'draft' ? Boolean(workflow.queueHold)
     : workflow.state === 'paused' && (workflow.pauseReason === 'review' || workflow.pauseReason === 'user' && Boolean(workflow.startError ?? workflow.queueHold)));
 
-/** `expected` is what the person saw. A second click then finds that something has changed. */
-export interface QueueRetry { projectId: string; workflowId: string; expected: Pick<Workflow, 'state' | 'currentStep' | 'pauseReason' | 'updatedAt'> }
+/** `expected` is what the person saw. A second click then finds that something has changed. `correct` only comes from a person, see `setWorkflowState`. */
+export interface QueueRetry { projectId: string; workflowId: string; correct?: true; expected: Pick<Workflow, 'state' | 'currentStep' | 'pauseReason' | 'updatedAt'> }
 
 export const queueRetry = ({ id, projectId, state, currentStep, pauseReason, updatedAt }: Workflow): QueueRetry =>
   ({ projectId, workflowId: id, expected: { state, currentStep, pauseReason, updatedAt } });
@@ -63,5 +63,6 @@ export interface BegunQueueCard { id: string; title: string; setAside: boolean }
 export const WAITING_FOR_CARDS = 'Die übrigen Karten warten auf andere Karten.';
 export const WAITING_FOR_APPROVAL = 'Die begonnenen Karten warten auf deine Freigabe.';
 export const WAITING_FOR_LIMIT = 'Der Anbieter hat sein Nutzungslimit erreicht. Neue Karten mit ihm starten erst danach.';
+export const WAITING_FOR_GIT = 'Git antwortet gerade nicht. Neue Karten starten von selbst, sobald es wieder antwortet.';
 export const PROJECT_FOLDER_BUSY = 'Im Projektordner arbeitet eine Karte. Daneben startet keine weitere.';
 export const PROJECT_FOLDER_NEXT = 'Die nächste Karte arbeitet im Projektordner. Sie startet, sobald keine andere mehr läuft.';
