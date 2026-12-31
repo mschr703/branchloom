@@ -13,6 +13,7 @@ import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { addTeamProject, acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace, revokeTeamMember } from '../../src/main/team-workspace';
 import { checkedBoardReviewData, type BoardReviewChange } from '../../src/shared/board-reviews';
+import { teamOutage } from '../../src/shared/team-outage';
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(),'branchloom-review-'));
@@ -228,6 +229,55 @@ it('observes remote pause before and during a private consultation, including wi
     expect((await service.handle({projectId,team,action:'list'})).opinions).toEqual([]);
   } finally {service.dispose();await server.close();device.close();}
 },20000);
+
+it('keeps the opinion of a reviewer while the team server is silent, and drops it once the server refuses',async()=>{
+  const {store,a,projectId,read}=fixture();
+  const team={workspaceId:randomUUID(),expectedMemberId:randomUUID()};
+  const server:{list?:Error;title?:Error}={};
+  const answers=async<T>(says:Error|undefined,value:()=>T)=>{ if (says) throw says; return value(); };
+  let asked=0, signal!:AbortSignal, answer!:()=>void;
+  const service=new BoardReviewService(store,{ boardReviews:(_scope:unknown,change:BoardReviewChange)=>answers(server.list,()=>read(change)),
+    boardReviewContext:()=>answers(server.title,()=>store.card(a).title) } as never,(_agent,given,_schema,_prompt,parse)=>new Promise((resolve,reject)=>{
+    asked++;
+    signal=given;
+    given.addEventListener('abort',()=>reject(new Error('stopped')),{once:true});
+    answer=()=>resolve(parse({text:'Is the focus visible?'}));
+  }));
+  vi.useFakeTimers({toFake:['Date','setTimeout','clearTimeout','setInterval','clearInterval']});
+  onTestFinished(()=>{ service.dispose(); vi.useRealTimers(); });
+  const seconds=(count:number)=>vi.advanceTimersByTimeAsync(count*1_000);
+  const agentId=store.saveAgent({kind:'codex',enabled:true,name:'Reviewer',command:'codex',args:[],model:null}).id;
+  const row=read({action:'assign',role:'ux',required:true,cardIds:[a],revision:0}).reviews[0]!;
+  await service.handle({projectId,team,action:'profile',role:'ux',agentId});
+  const consult=async()=>{
+    const result=service.handle({projectId,team,action:'consult',id:row.id,version:row.version,revision:1,agentId,confirmed:true}).catch((reason:Error)=>reason);
+    await seconds(0);
+    return {result};
+  };
+  for (const end of ['refusal','silence','answer'] as const) {
+    server.list=server.title=undefined;
+    const {result}=await consult();
+    server.list=server.title=new Error(teamOutage('https://team.example/cloud'));
+    // Longer than the reviewer itself may take. What it has already read is not read any less by stopping it.
+    await seconds(60);
+    expect(signal.aborted).toBe(false);
+    answer();
+    await seconds(200);
+    expect(service.busy).toBe(true);
+    if (end==='refusal') server.list=server.title=new Error('Team role does not permit reviews.');
+    if (end==='answer') {
+      server.list=undefined;
+      await seconds(60);
+      expect(service.busy).toBe(true);
+      server.title=undefined;
+    }
+    await seconds(end==='silence' ? 110 : 5);
+    expect(service.busy).toBe(false);
+    if (end==='answer') expect(await result).toMatchObject({opinions:[{id:row.id,text:'Is the focus visible?'}]});
+    else expect(await result).toBeInstanceOf(Error);
+  }
+  expect(asked).toBe(3);
+});
 
 it('never carries an invisible private requirement into a new or existing team',()=>{
   const {store,projectId,a}=fixture();
