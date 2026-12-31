@@ -1074,7 +1074,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       focusRun={focusTopic?.cardId === topicCardId && focusTopic.runId
         ? { runId: focusTopic.runId, token: focusTopic.token } : null} /> : null}
     {readError && !(onlyCard && entries.length && isTransportOutage(readError)) ? <p className="team-discussion-error" role="alert">{isTransportOutage(readError)
-      ? <OfflineHelp language={language} workspaceId={workspaceId} memberId={memberId} showsEarlier={entries.length > 0} />
+      ? <OfflineHelp language={language} workspaceId={workspaceId} memberId={memberId} reason={readError} showsEarlier={entries.length > 0} />
       : `${t.chatOffline}: ${shownFailure(language, readError)}`}</p> : null}
     {loading ? <p className="team-discussion-empty" role="status">{t.loadingMessages}</p>
       : !readError && entries.length === 0 ? <div className="team-discussion-empty">

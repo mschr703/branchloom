@@ -3,7 +3,7 @@ import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { LinkedTeamReview } from '../team-card-focus';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPlanningRequests } from './TeamCardPlanningRequests';
-import { failureText } from '../failure-text';
+import { failureText, isTransportOutage } from '../failure-text';
 import { teamFailure } from '../team-failure';
 import { useUiLanguage } from '../ui-language';
 import { cardProposalLabels } from './team-card-proposal-language';
@@ -104,9 +104,8 @@ function TeamCardContent({ workspaceId, projectId, cardId, cardTitle, updatedAt,
         setError('');
       } catch (reason) {
         if (!active) return;
-        const detail = failureText(reason);
         // Keep the protected offline draft on transport failure only. A denied read clears the displayed data.
-        if (!/(?:^|: )Coordinator is unavailable\.$/.test(detail)) setAccess(null);
+        if (!isTransportOutage(failureText(reason))) setAccess(null);
         setError(teamFailure(reason, language));
       }
     }

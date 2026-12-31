@@ -134,7 +134,7 @@ it('limits editing and decisions to verified rights and removes revoked content'
   } finally { await view.cleanup(); }
 });
 
-it('keeps the active draft on transport failure and blocks stale approvals until reconnection', async () => {
+it.each(['Coordinator is unavailable.', 'Coordinator request failed (HTTP 502).'])('keeps the active draft while the team server does not answer (%s) and blocks stale approvals until reconnection', async silence => {
   const view = setup(vi.fn().mockResolvedValue(hosted));
   const render = (stamp: string) => view.root.render(<CardTeamDraftSection projectId="project" cardId={card.id}
     cardTitle="Plan" updatedAt={stamp} teamReviewFocus={focus} />);
@@ -142,7 +142,7 @@ it('keeps the active draft on transport failure and blocks stale approvals until
     await act(async () => { render('a'); });
     const draft = view.host.querySelector('[data-testid="shared-draft"]');
     expect(draft).not.toBeNull();
-    view.api.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+    view.api.teamBoard.mockRejectedValueOnce(new Error(silence));
     await act(async () => { render('b'); });
     expect(view.host.querySelector('[data-testid="shared-draft"]')).toBe(draft);
     expect(view.host.querySelector<HTMLButtonElement>('.team-planning-request-actions .secondary-button')?.disabled).toBe(true);

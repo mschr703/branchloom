@@ -607,7 +607,8 @@ it.each(['teamWorkspace', 'teamBoard', 'teamProjectMembers'] as const)(
       let fail!: (error: Error) => void;
       api.teamBoard.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
       await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
-      expect(host.querySelector('.team-work-area-switch')).toBeNull();
+      // Nobody refused anything, so the page around it stays.
+      expect(host.querySelector('.team-work-area-switch')).not.toBeNull();
       expect(host.textContent).toContain(stoppedHere);
       await act(async () => { fail(Error('Coordinator request failed (HTTP 503).')); });
       expect(host.textContent).toContain(stoppedHere);

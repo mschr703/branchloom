@@ -2663,18 +2663,22 @@ it.each([
   } finally { await view.cleanup(); }
 });
 
-it('retains the last authenticated draft during a transport outage but blocks new agent starts', async () => {
-  const view = setup(false, true);
+it.each([
+  ['Coordinator is unavailable.', true], ['Coordinator request failed (HTTP 502).', false], ['Coordinator request failed (HTTP 429).', false],
+] as const)('retains the last authenticated draft while the team server does not answer (%s) but blocks new agent starts', async (silence, unreachable) => {
+  const view = setup(false, true), onRefused = vi.fn();
   try {
-    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} onRefused={onRefused} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
     await selectLocalProfile(view.host);
-    view.teamBoard.mockRejectedValueOnce(new Error("Error invoking remote method 'studio:teamBoard': Error: Coordinator is unavailable."));
+    view.teamBoard.mockRejectedValueOnce(new Error("Error invoking remote method 'studio:teamBoard': Error: " + silence));
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters > .text-button')!.click(); });
+    expect(onRefused).not.toHaveBeenCalled();
     expect(view.host.textContent).toContain('Build sign-in');
     expect(view.host.querySelector('[role="dialog"]')).not.toBeNull();
     expect(view.host.textContent).toContain('Verbindung unterbrochen');
-    expect(view.host.textContent).toContain('ob der lokale Teamserver läuft');
+    // An error from the server came over a working connection, so there is nothing to check on this side.
+    expect(view.host.textContent!.includes('ob der lokale Teamserver läuft')).toBe(unreachable);
     const card = view.host.querySelector('.remote-team-card-detail')!;
     expect([...card.querySelectorAll('[role=alert]')]).toHaveLength(0);
     expect(card.querySelector('.remote-card-notice')!.textContent).toBe('Verbindung unterbrochen. Lass die Karte offen, dann wird dein Text gesendet, sobald sie wieder da ist.');
