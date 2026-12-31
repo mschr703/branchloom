@@ -391,9 +391,11 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
   if (adoption && pendingAdoption?.key !== adoption) setPendingAdoption({ key: adoption, source: adoptionSource });
   else if (pendingAdoption?.source && pendingAdoption.source !== adoptionSource) setPendingAdoption({ ...pendingAdoption, source: null });
   const workflowHaltpoints = snapshot.workflows.filter((flow) => flow.cardIds.includes(card.id) && flow.haltpoint);
+  const changesOpen = shownPart === 'changes';
   useEffect(() => {
     // A drawer can stay open across periodic snapshots. Check at most once per
     // 30 seconds, while its current agent is running, without blocking renders.
+    // Only the changes show the result, and a running card opens on its agent.
     const key = `${card.id}:${session?.id ?? ''}:${session?.state ?? ''}`;
     if (conflictSessionKey.current !== key) {
       conflictSessionKey.current = key;
@@ -403,9 +405,9 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
       setConflictError('');
       setConflictBusy(false);
     }
-    const stop = startConflictRadarRefresh(session?.state === 'running', () => { void reviewConflicts(); });
+    const stop = startConflictRadarRefresh(session?.state === 'running' && changesOpen, () => { void reviewConflicts(); });
     return stop;
-  }, [card.id, session?.id, session?.state]);
+  }, [card.id, session?.id, session?.state, changesOpen]);
   const sessionAgent = session ? snapshot.agents.find((item) => item.id === session.agentId) : null;
   const sessionInputMode = useSessionInputMode(card.projectId, session, sessionAgent?.kind);
   useEffect(() => {
