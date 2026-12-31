@@ -12,7 +12,9 @@ import { projectCodexWorkflowAccess } from './project-agent-rights';
 import type { ProjectQueueEngine } from './queue';
 import type { StudioStore } from './store';
 
-export function queueStartPreview(store: StudioStore, input: { projectId: string; templateWorkflowId: string; durationHours: 0 | 1 | 4 | 8; endAt?: string; requestStopAtDeadline?: true }): QueueStartReview {
+export interface QueueStartInput { projectId: string; templateWorkflowId: string; durationHours: 0 | 1 | 4 | 8; endAt?: string; requestStopAtDeadline?: true }
+
+export function queueStartPreview(store: StudioStore, input: QueueStartInput): QueueStartReview {
   if (!input || typeof input.projectId !== 'string' || typeof input.templateWorkflowId !== 'string')
     throw new Error('Choose a project and workflow route before starting the queue.');
   if (![0, 1, 4, 8].includes(input.durationHours)) throw new Error('Choose a valid queue duration.');
@@ -65,9 +67,13 @@ export function queueStartPreview(store: StudioStore, input: { projectId: string
     .get(input.projectId) as { hash: string | null } | undefined;
   const testConfig = store.db.prepare('SELECT script_name FROM integration_test_config WHERE project_id = ?')
     .get(input.projectId) as { script_name: string } | undefined;
-  const token = createHash('sha256').update(JSON.stringify({ review, project: snapshot.project,
-    columns: snapshot.columns, cards: snapshot.cards, workflows: snapshot.workflows, agents: snapshot.agents, cardAgents: snapshot.cardAgents, cardWorkspaces: snapshot.cardWorkspaces, phaseRules: snapshot.phaseRules,
-    queue: snapshot.queue, runPause: snapshot.runPause, dependencies, approvals, codex, integration,
+  // A card that is already on its way moves on while the person reads. Only what this start would take or set aside asks them again.
+  const cards = store.queueableCards(input.projectId), taken = new Set(cards.map(card => card.id));
+  const ofTaken = (choices?: Record<string, unknown>) => Object.entries(choices ?? {}).filter(([id]) => taken.has(id));
+  const { activeWorkflowId, activeWorkflowIds, completedCount, updatedAt, ...queue } = snapshot.queue;
+  const token = createHash('sha256').update(JSON.stringify({ review: { ...review, waiting: null, begun: review.begun.filter(card => card.setAside) },
+    columns: snapshot.columns, cards, route: selectedRoute, agents: snapshot.agents, cardAgents: ofTaken(snapshot.cardAgents), cardWorkspaces: ofTaken(snapshot.cardWorkspaces), phaseRules: snapshot.phaseRules,
+    queue, runPause: snapshot.runPause?.state, dependencies, approvals, codex, integration,
     autoTestScriptHash: autoTest?.hash ?? null, testScript: testConfig?.script_name ?? null,
     autoQaProfileHash: autoQaPolicy?.hash ?? null, qaProfile: qaProfile?.fingerprint ?? null })).digest('hex');
   return { ...review, token };

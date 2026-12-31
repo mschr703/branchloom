@@ -41,7 +41,8 @@ export function goesOnWithQueue(store: StudioStore, flow: Workflow): boolean {
 /** The cards from before the pause and what a new start does with them. */
 export function begunQueueCards(store: StudioStore, projectId: string): BegunQueueCard[] {
   const queue = store.projectQueue(projectId), several = queueTakesSeveral(store, projectId);
-  return queueWorkflowIds(queue).map(id => store.workflow(id)).filter(flow => !flow.queueReturned).map((flow) => {
+  // A paused queue keeps the place of a card that finished meanwhile. Without a test of its own nothing is left to do for it.
+  return queueWorkflowIds(queue).map(id => store.workflow(id)).filter(flow => !flow.queueReturned && (flow.state !== 'done' || queue.autoTest)).map((flow) => {
     const card = store.card(flow.cardIds[0]!);
     return { id: card.id, title: card.title, setAside: several ? !goesOnWithQueue(store, flow)
       : queue.continueBlocked === true && needsPerson(flow) && !store.activeSessionForProject(projectId) };
