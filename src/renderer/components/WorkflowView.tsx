@@ -8,7 +8,7 @@ import { queueSwitchText } from './queue-switch-language';
 import { canOnlyRead } from '../../shared/phase-rules';
 import { isQueueRoute } from '../../shared/queue-route';
 import { stepCardAdoption } from '../../shared/workflow-evidence';
-import { queueWorkflowIds, waitsForALook, type QueueOutlook } from '../../shared/queue-cards';
+import { queueWorkflowIds, waitsForALook } from '../../shared/queue-cards';
 import { queueStoppedAtLimit } from '../../shared/usage-limit';
 import { FixedCardAgents } from './CardAgentChoice';
 import { FlowWorkspaces } from './CardWorkspace';
@@ -20,6 +20,7 @@ import type { QueueResults } from '../../shared/queue-results';
 import { languageLocale, type LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { useEscape } from '../use-escape';
+import { useQueueOutlook } from '../use-queue-outlook';
 import type { Mutate } from './shared';
 import { WorkflowPlanner } from './WorkflowPlanner';
 import { WorkflowManualReview, hasManualIssue, reviewedStep } from './WorkflowManualReview';
@@ -157,8 +158,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
   const [skipWorkflowId, setSkipWorkflowId] = useState<string | null>(null);
   const [skipReason, setSkipReason] = useState('');
   const [deleteWorkflowId, setDeleteWorkflowId] = useState<string | null>(null);
-  const [outlookAnswer, setOutlookAnswer] = useState<{ projectId: string; outlook: QueueOutlook | null; error: string | null } | null>(null);
-  const outlook = outlookAnswer?.projectId === snapshot.project.id ? outlookAnswer.outlook : null;
+  const queueAnswer = useQueueOutlook(snapshot, readQueue), outlook = queueAnswer?.outlook ?? null;
   const severalCards = (outlook?.width.cards ?? 1) > 1;
   const activeIds = queueWorkflowIds(snapshot.queue);
   const [queueReport, setQueueReport] = useState<{ projectId: string; results: QueueResults | null; error: string | null } | null>(null);
@@ -190,16 +190,6 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       setQueueStartRequest({ projectId: snapshot.project.id, templateId: queueTemplateId, hours: endAt ? 0 : queueHours, endAt });
     } catch (reason) { setQueueUntilError(deadlineError(reason, language)); }
   }
-  useEffect(() => {
-    if (!readQueue) { setOutlookAnswer(null); return; }
-    let active = true;
-    const projectId = snapshot.project.id;
-    void window.studio.queueOutlook(projectId).then(
-      (value) => { if (active) setOutlookAnswer({ projectId, outlook: value, error: null }); },
-      (error: unknown) => { if (active) setOutlookAnswer({ projectId, outlook: null, error: error instanceof Error ? error.message : t('previewMissing') }); },
-    );
-    return () => { active = false; };
-  }, [snapshot, readQueue]);
   useEffect(() => {
     if (!readQueue) { setQueueReport(null); return; }
     let active = true;
@@ -445,7 +435,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       <label className="queue-policy"><input type="checkbox" checked={snapshot.queue.autoApproveRouteSteps === true} disabled={snapshot.queue.state === 'running'} onChange={(event) => { const enabled = event.currentTarget.checked; if (enabled && !window.confirm(t('preapproveQuestion'))) { event.currentTarget.checked = false; return; } void mutate(() => window.studio.setQueueAutoApproveRouteSteps({ projectId: snapshot.project.id, enabled, confirm: enabled })); }} /><span>{t('preapprove')}</span></label>
       <label className="queue-policy"><input type="checkbox" checked={snapshot.queue.autoIntegrateUnreviewed === true} disabled={snapshot.queue.state === 'running'} onChange={(event) => { const enabled = event.currentTarget.checked; if (enabled && !window.confirm(t('integrateQuestion'))) { event.currentTarget.checked = false; return; } void mutate(() => window.studio.setQueueAutoIntegrateUnreviewed({ projectId: snapshot.project.id, enabled, confirm: enabled })); }} /><span>{t('integrate')}</span></label>
       <QueueRule all short={t('completedShort', snapshot.queue.completedCount)}>{t('completedHint', snapshot.queue.completedCount)}</QueueRule>
-      <QueueNextCards outlook={outlook} error={outlookAnswer?.projectId === snapshot.project.id ? outlookAnswer.error : null} language={language} />
+      <QueueNextCards outlook={outlook} error={queueAnswer?.error || null} language={language} />
       {!hasTodoColumn ? <p className="inline-note" role="status">{t('requiresTodo')}</p> : null}
       {snapshot.queue.pauseReason ? <p className="inline-note" role="status">{shownFailure(language, snapshot.queue.pauseReason)}</p> : null}
         {snapshot.queue.state !== 'running' && queueActions}

@@ -24,7 +24,7 @@ import { limitedWorkflows } from './usage-limit-route';
 import { askAboutLimitWait, limitWaits } from './usage-limit-wait';
 import { branchHeads, queueCanWaitForAutomaticIntegration, WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
 import { agentForStep } from './card-agent-choice';
-import { gitAnswers, SlowGit } from './git-defaults';
+import { gitAnswers, SlowGit, withBranchLook } from './git-defaults';
 import { studioWait, usesStudio } from './roblox-studio';
 import { saveCardWork } from './card-work-commit';
 import { goesOnWithQueue, keepsQueuePlace, needsPerson, queueTakesSeveral } from './queue-outlook';
@@ -856,20 +856,23 @@ export class ProjectQueueEngine {
     if (width > 1 && (sessions.some(session => !session.worktreePath) || open.some(flow => usesProjectFolder(this.store, flow)))) return { waitsFor: PROJECT_FOLDER_BUSY };
     const template = this.store.workflow(queue.templateWorkflowId!);
     const stopped = new Set(waits.filter(stopsNewCards).map(wait => this.store.agent(this.store.session(wait.sessionId).agentId).kind));
-    let next: Card | undefined, limitReached = false, forStudio: Card | undefined;
     const studio = studioWait(db, projectId);
-    const waiting: string[] = [];
-    let unsure = false;
-    for (const { card, waits: held, missing } of this.store.queueLine(projectId)) {
-      if (held) { waiting.push(card.id); unsure ||= missing?.some(item => item.reason === 'unknown') === true; continue; }
-      if (startAsked(this.store, card.id)) continue;
-      const agent = stopped.size || studio ? this.firstAgent(template, card.id) : null;
-      if (agent && stopped.has(agent.preset.kind)) { limitReached = true; continue; }
-      // Cards that do not need Studio go on in the meantime.
-      if (studio && agent && usesStudio(this.store, card.id, agent.preset, agent.columnId)) { forStudio ??= card; continue; }
-      next = card;
-      break;
-    }
+    // This only looks for the next card. Its start asks Git anew.
+    const { next, limitReached, forStudio, waiting, unsure } = withBranchLook(() => {
+      let next: Card | undefined, limitReached = false, forStudio: Card | undefined, unsure = false;
+      const waiting: string[] = [];
+      for (const { card, waits: held, missing } of this.store.queueLine(projectId)) {
+        if (held) { waiting.push(card.id); unsure ||= missing?.some(item => item.reason === 'unknown') === true; continue; }
+        if (startAsked(this.store, card.id)) continue;
+        const agent = stopped.size || studio ? this.firstAgent(template, card.id) : null;
+        if (agent && stopped.has(agent.preset.kind)) { limitReached = true; continue; }
+        // Cards that do not need Studio go on in the meantime.
+        if (studio && agent && usesStudio(this.store, card.id, agent.preset, agent.columnId)) { forStudio ??= card; continue; }
+        next = card;
+        break;
+      }
+      return { next, limitReached, forStudio, waiting, unsure };
+    });
     if (!unsure) this.looks.delete(projectId);
     else if (!this.looks.has(projectId)) this.looks.set(projectId, nextPause(undefined, LOOK_PAUSES_MS));
     if (!next) {

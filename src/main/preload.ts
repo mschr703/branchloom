@@ -762,6 +762,7 @@ const studio: StudioAPI = {
   setProjectRunPause: (input) => invoke('setProjectRunPause', input),
   queueCandidates: (projectId) => invoke('queueCandidates', projectId),
   queueOutlook: (projectId) => invoke('queueOutlook', projectId),
+  queueWidth: (projectId) => invoke('queueWidth', projectId),
   queueResults: (projectId) => invoke('queueResults', projectId),
   retryQueueCard: (input) => invoke('retryQueueCard', input),
   skipQueuedCard: (input) => invoke('skipQueuedCard', input),

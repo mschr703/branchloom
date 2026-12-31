@@ -26,7 +26,7 @@ import { WAITING_FOR_CARDS } from '../../src/shared/queue-cards';
 import { board, closeBoards, finishByHand, runByHand, type Board } from './queue-side-by-side-fixture';
 
 /** A busy computer. Git needs longer than ten seconds for these questions, and Node ends them then. Whoever waits longer gets an answer. */
-const computer = vi.hoisted(() => ({ slow: (_question: string, _beside: boolean): boolean => false, /** Questions for which the whole app waits, and those of them without an answer. */ held: 0, lost: 0, /** Questions beside the app. */ beside: 0 }));
+const computer = vi.hoisted(() => ({ slow: (_question: string, _beside: boolean): boolean => false, /** Questions for which the whole app waits, and those of them without an answer. */ held: 0, lost: 0, /** Questions beside the app. */ beside: 0, /** Those of them that are through. */ answered: 0 }));
 vi.mock('node:child_process', async original => {
   const real = await original<typeof import('node:child_process')>(), { promisify } = await import('node:util');
   const late = (file: string, args: readonly string[], limit?: number, beside = false) => file === 'git' && limit !== undefined && limit <= 10_000 && computer.slow(args.join(' '), beside);
@@ -46,9 +46,11 @@ vi.mock('node:child_process', async original => {
   };
   const execFile = (...given: Parameters<typeof real.execFile>) => {
     const [file, args, options, answer] = given as unknown as [string, string[], { timeout?: number }, (error: Error | null, output: string, message: string) => void];
-    if (file === 'git') computer.beside += 1;
-    if (!late(file, args, options?.timeout, true)) return real.execFile(...given);
-    setImmediate(() => answer(Object.assign(new Error('Command failed: git'), { code: null, killed: true, signal: 'SIGTERM' }), '', ''));
+    if (file !== 'git') return real.execFile(...given);
+    computer.beside += 1;
+    const through: typeof answer = (...result) => { computer.answered += 1; answer(...result); };
+    if (!late(file, args, options?.timeout, true)) return (real.execFile as unknown as (...input: unknown[]) => unknown)(file, args, options, through) as never;
+    setImmediate(() => through(Object.assign(new Error('Command failed: git'), { code: null, killed: true, signal: 'SIGTERM' }), '', ''));
     return undefined as never;
   };
   const changed = { spawnSync, execFileSync, execFile: Object.assign(execFile, { [promisify.custom]: (real.execFile as never)[promisify.custom] }) };
@@ -233,10 +235,12 @@ describe('the code of the card before while Git does not answer', () => {
 /** Looks after the queue again so many seconds later. False when it leaves Git alone. */
 async function asksAfter(f: Board, seconds: number): Promise<boolean> {
   vi.setSystemTime(Date.now() + seconds * 1_000);
-  const { beside, held } = computer;
+  const { beside } = computer;
   f.queue.checkWaiting();
   if (computer.beside === beside) return false;
-  await vi.waitFor(() => expect(computer.held).toBeGreaterThan(held), { timeout: 20_000 });
+  await vi.waitFor(() => expect(computer.answered).toBe(computer.beside), { timeout: 20_000 });
+  // The queue goes on right after the answer.
+  await new Promise(resolve => setImmediate(resolve));
   return true;
 }
 
@@ -300,8 +304,11 @@ describe('a queue while Git does not answer', () => {
     computer.slow = everything;
     f.queue.pauseCard(f.flowOf('Karte 1')!.id);
     expect(f.state.stops).toEqual(names(1));
-    expect(f.now()).toMatchObject({ state: 'running', pauseReason: WAITING });
+    // Nothing else waits, so nobody needs Git.
+    expect(f.now()).toMatchObject({ state: 'running', pauseReason: null });
     f.card('Karte 2');
+    f.queue.onBoardChanged(f.project.id);
+    expect(f.now()).toMatchObject({ state: 'running', pauseReason: WAITING });
     computer.slow = nothing;
     f.queue.checkWaiting();
     await vi.waitFor(() => expect(f.running()).toEqual(names(2)), { timeout: 20_000 });
@@ -509,8 +516,13 @@ describe('a queue while Git does not answer', () => {
     expect(f.now().continueBlocked).toBe(true);
     f.start();
     const other = f.card('Karte 2'), runner = new SessionRunner(f.store, () => undefined, () => undefined);
+    const start = () => runner.start({ cardId: other.id, agentId: missing.id, prompt: 'Synthetic', mode: 'one-shot', cols: 80, rows: 24 });
     computer.slow = everything;
-    expect(() => runner.start({ cardId: other.id, agentId: missing.id, prompt: 'Synthetic', mode: 'one-shot', cols: 80, rows: 24 })).toThrow(SLOW);
+    // Git has said by now that the project has a commit, so it does not hide what else is missing.
+    expect(start).toThrow('not-installed');
+    // For another branch nobody knows that yet.
+    f.git(f.path, 'switch', '-q', '-c', 'another');
+    expect(start).toThrow(SLOW);
   }, TIME);
 
   it('does not ask whether it may take several cards while it works on several', () => {
@@ -525,12 +537,23 @@ describe('a queue while Git does not answer', () => {
 });
 
 describe('the runs of this computer while Git does not answer', () => {
-  it('are still listed, and nobody asks again for the queue', () => {
+  it('say that all places are taken without a question', () => {
     const f = board({ cards: 3, capacity: 2 });
     f.start();
     computer.slow = everything;
-    const queue = { kind: 'queue', title: 'Karte 3', reason: 'retry', detail: WAITING }, { lost } = computer;
-    expect(deviceRunOverview(f.store)).toMatchObject({ running: [{ title: 'Karte 1' }, { title: 'Karte 2' }], waiting: [queue], projects: [{ effective: { value: 2, source: 'project' } }] });
+    const { lost } = computer;
+    expect(deviceRunOverview(f.store)).toMatchObject({ running: [{ title: 'Karte 1' }, { title: 'Karte 2' }], waiting: [{ kind: 'queue', title: 'Karte 3', reason: 'project' }],
+      projects: [{ effective: { value: 2, source: 'project' } }] });
+    expect(computer.lost).toBe(lost);
+  }, TIME);
+
+  it('are still listed, and nobody asks again for the queue', async () => {
+    const f = await builtOn(3);
+    f.start();
+    expect(f.running()).toEqual(names(3));
+    computer.slow = everything;
+    const queue = { kind: 'queue', title: 'Karte 2', reason: 'retry', detail: WAITING }, { lost } = computer;
+    expect(deviceRunOverview(f.store)).toMatchObject({ running: [{ title: 'Karte 3' }], waiting: [queue], projects: [{ effective: { value: 2, source: 'project' } }] });
     expect(computer.lost).toBe(lost + 1);
     // Now the queue knows it too.
     f.queue.onBoardChanged(f.project.id);

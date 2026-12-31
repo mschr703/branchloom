@@ -2,13 +2,14 @@ import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { ArrowRight, ListVideo, Pause, X } from 'lucide-react';
 import { PROJECT_CAPACITIES } from '../../shared/parallel-runs';
 import { canOnlyRead } from '../../shared/phase-rules';
-import { queueWorkflowIds, type QueueOutlook } from '../../shared/queue-cards';
+import { queueWorkflowIds } from '../../shared/queue-cards';
 import { isQueueRoute, isTodoColumn, usualQueueColumns } from '../../shared/queue-route';
 import type { AgentPreset, ColumnEffort, ProjectSnapshot, Workflow } from '../../shared/types';
 import { workflowPlanAgentReady } from '../../shared/workflow-plan';
 import { languageLocale, type LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { useModalDialog } from '../use-modal-dialog';
+import { useQueueOutlook, useQueueWidth } from '../use-queue-outlook';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { agentKindName, agentOptionLabel } from './AgentIdentity';
 import { AgentModelFields, levelNeedsProof, useCodexModels } from './AgentSetup';
@@ -38,20 +39,6 @@ export function runningQueueCards(snapshot: ProjectSnapshot): number {
   return new Set(snapshot.sessions.filter(item => item.state === 'running' && taken.has(item.cardId)).map(item => item.cardId)).size;
 }
 
-function useQueueOutlook(snapshot: ProjectSnapshot, wanted: boolean) {
-  const [answer, setAnswer] = useState<{ projectId: string; outlook: QueueOutlook | null; error: string }>();
-  useEffect(() => {
-    if (!wanted) return;
-    let active = true;
-    const projectId = snapshot.project.id;
-    void window.studio.queueOutlook(projectId).then(
-      outlook => { if (active) setAnswer({ projectId, outlook, error: '' }); },
-      (error: unknown) => { if (active) setAnswer({ projectId, outlook: null, error: error instanceof Error ? error.message : String(error) }); });
-    return () => { active = false; };
-  }, [snapshot, wanted]);
-  return answer?.projectId === snapshot.project.id ? answer : undefined;
-}
-
 interface Props {
   snapshot: ProjectSnapshot; mutate: Mutate; language: LanguagePreference;
   onOpenCard?: (cardId: string) => void;
@@ -65,8 +52,7 @@ export function QueueSwitchButton(props: Props) {
   const t = queueSwitchText.speak(language);
   const [open, setOpen] = useState(false);
   const state = snapshot.queue?.state ?? 'off';
-  const answer = useQueueOutlook(snapshot, state === 'running');
-  const cards = answer?.outlook?.width.cards;
+  const cards = useQueueWidth(snapshot, state === 'running')?.cards;
   const running = state === 'running' ? runningQueueCards(snapshot) : 0;
   return <>
     <button type="button" className="queue-switch" data-state={state} aria-haspopup="dialog" onClick={() => setOpen(true)}
@@ -114,7 +100,7 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
   const [start, setStart] = useState<{ templateId: string; hours: number; endAt?: string }>();
   const codex = useCodexModels(true);
 
-  const answer = useQueueOutlook(snapshot, true);
+  const answer = useQueueOutlook(snapshot);
   const outlook = answer?.outlook;
   const width = outlook?.width;
   // The choice shows at once. The answer of the main process takes its place.

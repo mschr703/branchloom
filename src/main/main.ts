@@ -340,7 +340,8 @@ import { noteClaudeRun, settleSetupHint, SetupHints, teamSetupFacts } from './se
 import { cardStudio, checkStudioTarget, memberUsesStudio, RobloxStudio, setCardStudio, setProjectStudio, studioPlace } from './roblox-studio';
 import { type MemberStudio, RobloxStudioBridge } from './roblox-studio-bridge';
 import { chosenStudio } from './roblox-studio-client';
-import { queueOutlook } from './queue-outlook';
+import { queueOutlookBeside } from './queue-outlook-worker';
+import { queueWidth } from './queue-width';
 import { queueStartPreview, startReviewedProjectQueue } from './queue-start-review';
 import { AgentBrowserBridge } from './agent-browser-bridge';
 import { installPreviewControls } from './agent-preview-wiring';
@@ -2383,7 +2384,8 @@ function installIpc(): void {
     return state;
   });
   bind('queueCandidates', (projectId: string) => db.runnableQueueCandidates(projectId, 5));
-  bind('queueOutlook', (projectId: string) => queueOutlook(db, projectId));
+  bind('queueOutlook', (projectId: string) => queueOutlookBeside(db, projectId));
+  bind('queueWidth', (projectId: string) => queueWidth(db, projectId));
   bind('queueResults', (projectId: string) => queueResults(db, projectId));
   bind('retryQueueCard', (input: Parameters<StudioAPI['retryQueueCard']>[0]) => queueEngine.retryCard(input));
   bind('skipQueuedCard', (input: Parameters<StudioAPI['skipQueuedCard']>[0]) => db.skipQueuedCard(input));

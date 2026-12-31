@@ -1,10 +1,10 @@
 import type { MissingPredecessorCode } from '../shared/start-package';
-import { git, unlessSlow } from './git-defaults';
+import { branchesInside, commitOf, git, unlessSlow } from './git-defaults';
 import { reviewCardWorktree } from './git-worktree';
 import { integrationEvidence } from './integration-evidence';
 import { integrationPolicy, integrationQueue, queueUnreviewedIntegrationAuthorized } from './integration-queue';
 import { cardRunGate } from './parallel-runs';
-import { missingPredecessorCode } from './predecessor-code';
+import { missingPredecessorCode, predecessorCode, predecessors } from './predecessor-code';
 import { queueAutoQaCurrent } from './queue-auto-qa';
 import { queueUsesOwnFolder } from './queue-width';
 import type { StudioStore } from './store';
@@ -28,6 +28,12 @@ function unintegratedPredecessors(store: StudioStore, cardId: string, known: Rea
   return found;
 }
 
+/** Finished cards whose whole branch the project already has and whose folder has nothing open. Another look at them would only say the same again. */
+function arrived(store: StudioStore, cardId: string, code: ReturnType<typeof predecessorCode>): string[] {
+  const project = store.project(store.card(cardId).projectId).path, head = commitOf(project, 'HEAD'), inside = head ? branchesInside(project, head) : null;
+  return [...code].flatMap(([id, { reason }]) => !reason && inside?.has(`refs/heads/${store.cardWorktree(id)?.branch}`) ? [id] : []);
+}
+
 /** Where the project and all its branches stand. Every way in which missing code arrives moves one of them. Null when Git cannot tell. */
 export function branchHeads(path: string): string | null {
   try { return git(path, 'rev-parse', 'HEAD', '--branches'); } catch (error) { return unlessSlow(error, null); }
@@ -36,10 +42,12 @@ export function branchHeads(path: string): string | null {
 /** The finished predecessors whose code this card would not find where the queue starts it. */
 export function queueMissingCode(store: StudioStore, cardId: string, routeId: string | null): QueueMissingCode[] {
   // A team agreement decides about the order of its cards itself.
-  const code = coordinationForCard(store, cardId) ? [] : missingPredecessorCode(store, cardId, queueUsesOwnFolder(store, cardId, routeId));
+  if (coordinationForCard(store, cardId)) return unintegratedPredecessors(store, cardId, new Set());
+  const ownFolder = queueUsesOwnFolder(store, cardId, routeId), cards = predecessors(store, cardId), code = predecessorCode(store, cardId, ownFolder, cards);
+  const missing = missingPredecessorCode(store, cardId, ownFolder, cards, code);
   // The person already started this card without the accepted code. That holds until the card before changes.
-  return [...code.filter(item => !item.accepted).map(({ accepted: _accepted, ...item }) => item),
-    ...unintegratedPredecessors(store, cardId, new Set(code.map(item => item.cardId)))];
+  return [...missing.filter(item => !item.accepted).map(({ accepted: _accepted, ...item }) => item),
+    ...unintegratedPredecessors(store, cardId, new Set([...missing.map(item => item.cardId), ...arrived(store, cardId, code)]))];
 }
 
 export const queueMissingCodeText = ({ title, reason }: QueueMissingCode): string =>

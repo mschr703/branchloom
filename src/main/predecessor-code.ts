@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import { existsSync } from 'node:fs';
 import type { RunDependency } from '../shared/parallel-runs';
 import type { MissingPredecessorCode } from '../shared/start-package';
-import { cardBase, commitOf, git, isBranch, unlessSlow } from './git-defaults';
+import { branchesInside, cardBase, commitOf, git, isBranch, oncePerLook, unlessSlow } from './git-defaults';
 import { cardRunGate } from './parallel-runs';
 import { includes, pastRuns } from './run-handoff';
 import { RUN_SAVE } from './run-saves';
@@ -106,7 +106,10 @@ function mergedTips(store: StudioStore, cards: Predecessor[], place: Place) {
     const ref = tree && 'refs/heads/' + tree.branch;
     if (ref && isBranch(ref)) refs.add(ref);
   }
-  return branchTips(place.project, refs, place.commit);
+  const inside = branchesInside(place.project, place.commit);
+  if (inside === undefined) return { tips: branchTips(place.project, refs, place.commit), all: false };
+  // One look at the whole project says it for every branch, also which one is not there yet.
+  return { tips: new Map([...refs].flatMap(ref => inside?.has(ref) ? [[ref, commitOf(place.project, ref)!] as const] : [])), all: inside !== null };
 }
 
 function branchTips(project: string, refs: Set<string>, mergedInto?: string) {
@@ -132,21 +135,21 @@ export function codeOf(store: StudioStore, cardId: string, place: Place): Predec
   return inspectCode(store, cardId, place);
 }
 
-function inspectCode(store: StudioStore, cardId: string, place: Place, merged?: ReadonlyMap<string, string>): PredecessorCode {
+function inspectCode(store: StudioStore, cardId: string, place: Place, merged?: ReturnType<typeof mergedTips>): PredecessorCode {
   const elsewhere = memberCode(store, cardId, place);
   if (elsewhere) return elsewhere;
   const runs = pastRuns(store, cardId, 5), last = runs.find((run) => run.git)?.git ?? null, tree = store.cardWorktree(cardId);
   const ref = tree && 'refs/heads/' + tree.branch;
-  const included = ref ? merged?.get(ref) : undefined;
+  const included = ref ? merged?.tips.get(ref) : undefined;
   const head = ref ? included ?? commitOf(place.project, ref) : last?.head ?? null;
   const commit = head && (head !== last?.head || runs.some((run) => run.git?.committed)) ? head : null;
-  const there = commit === null || commit === included || includes(place.project, commit, place.commit);
+  const there = commit === null || commit === included || (ref && merged?.all ? false : includes(place.project, commit, place.commit));
   if (there === null) return { commit, reason: 'unknown' };
   if (!there) return { commit, reason: place.commit !== place.base && includes(place.project, commit!, place.base) ? 'behind' : 'apart' };
   if (tree) {
     const code = commit ? { commit, reason: null } : recordedCode(store, tree, place);
     if (code.reason || !existsSync(tree.path)) return code;
-    try { return { commit: code.commit, reason: git(tree.path, ...cleanStatus('project', standingExtras(store, cardId, tree.path))) ? 'uncommitted' : null }; }
+    try { return { commit: code.commit, reason: oncePerLook(tree.path, () => git(tree.path, ...cleanStatus('project', standingExtras(store, cardId, tree.path)))) ? 'uncommitted' : null }; }
     catch { return { commit: code.commit, reason: 'unknown' }; }
   }
   if (!last?.dirty) return { commit, reason: null };
@@ -166,11 +169,11 @@ export function predecessorCode(store: StudioStore, cardId: string, ownFolder: b
   if (purpose === 'preview' && !place.own) onProjectHead?.(place.project, place.commit);
   const merged = mergedTips(store, cards, place);
   const code = new Map(cards.map(card => [card.cardId, inspectCode(store, card.cardId, place, merged)] as const));
-  if (purpose === 'start' && merged.size) {
+  if (purpose === 'start' && merged.tips.size) {
     // A clean checkout can have advanced while another folder was being read.
     // Recheck the tips in one pass, without walking their ancestry again.
-    const current = branchTips(place.project, new Set(merged.keys()));
-    for (const [ref, commit] of merged) if (current.get(ref) !== commit)
+    const current = branchTips(place.project, new Set(merged.tips.keys()));
+    for (const [ref, commit] of merged.tips) if (current.get(ref) !== commit)
       throw new Error('Git base or source changed since preparation. Prepare and verify again.');
   }
   return code;
