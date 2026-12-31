@@ -1,4 +1,6 @@
-import { createServer } from 'node:net';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer, type AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { previewListenerOwnershipAsync, windowsLoopbackListenerPid, windowsProcessDescendsFrom } from '../../src/main/preview-listener';
 
@@ -37,5 +39,21 @@ describe('Windows preview listener ownership', () => {
       expect(await previewListenerOwnershipAsync(address.port, process.pid)).toBe('owned');
       expect(await previewListenerOwnershipAsync(address.port, Number.MAX_SAFE_INTEGER)).toBe('foreign');
     } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
+  });
+
+  it.runIf(process.platform === 'win32')('looks through all processes only until a server is known, and again once another program answered', async () => {
+    const other = createServer();
+    const server = spawn(process.execPath, ['-e', "require('node:net').createServer().listen(0, '127.0.0.1', function () { process.send(this.address().port); })"],
+      { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true });
+    try {
+      const [[port]] = await Promise.all([once(server, 'message') as Promise<[number]>, new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve))]);
+      // No process descends from nobody, so nobody gets a yes only for a server that is already known.
+      const known = {}, nobody = Number.MAX_SAFE_INTEGER;
+      expect(await previewListenerOwnershipAsync(port, nobody, known)).toBe('foreign');
+      expect(await previewListenerOwnershipAsync(port, process.pid, known)).toBe('owned');
+      expect(await previewListenerOwnershipAsync(port, nobody, known)).toBe('owned');
+      expect(await previewListenerOwnershipAsync((other.address() as AddressInfo).port, nobody, known)).toBe('foreign');
+      expect(await previewListenerOwnershipAsync(port, nobody, known)).toBe('foreign');
+    } finally { server.kill(); await new Promise<void>((resolve) => other.close(() => resolve())); }
   });
 });
