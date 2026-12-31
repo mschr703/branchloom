@@ -8,7 +8,7 @@ import { STARTER_TITLE } from '../shared/starter-pack';
 import type { AgentPreset } from '../shared/types';
 import { planningRows, type PlannerRunner } from './project-planning-model';
 import { withheldCardDescription } from './team-card-brief';
-import { checkedPlanningDraft } from './idea-task-content';
+import { answerWithoutSecrets, checkedPlanningDraft } from './idea-task-content';
 
 const object = (properties: Record<string, unknown>) => ({
   type: 'object', additionalProperties: false, properties, required: Object.keys(properties),
@@ -164,6 +164,7 @@ export function taskPrompt({ text, message, plan, depth = 'balanced' }: Extract<
 export function draftTasks(run: PlannerRunner, signal: AbortSignal, prompt: string, agent: AgentPreset,
   profile?: PlanningProfile, depth: PlanDepth = 'balanced') {
   const full = depth === 'full', effort = profile ? profile.effort : 'low';
+  const read = full ? groupedDraft : checkedPlanningDraft;
   return run(profile ? { ...agent, model: profile.model } : agent, signal, full ? grouped : schema, prompt,
-    full ? groupedDraft : checkedPlanningDraft, undefined, undefined, effort, draftTime(effort), undefined, 'task-plan');
+    answer => read(answerWithoutSecrets(answer)), undefined, undefined, effort, draftTime(effort), undefined, 'task-plan');
 }
