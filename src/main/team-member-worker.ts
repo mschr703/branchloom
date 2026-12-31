@@ -63,6 +63,7 @@ import { disabledHooks, localGitEnvironment } from './worktree-inspection';
 import { gitPathOptions, requireCompleteGitPaths } from './git-long-paths';
 import { collectManagerProof } from './team-manager-check';
 import type { TeamManagerCheck, TeamManagerProof } from '../shared/team-manager-coordination';
+import { isTeamSilence } from '../shared/team-outage';
 import { TeamRemoteAccessDeniedError } from './team-remote-client';
 import type { PendingTeamMemberReport, TeamMemberReportOutboxStore } from './team-member-report-outbox';
 import type { MemberRunTrace } from './team-member-run-notes';
@@ -785,8 +786,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
             accessStop.abort();
           }
         }, (error: unknown) => {
-          // An outage says nothing about the access to a repository. The next report asks for it again.
-          const offline = error instanceof Error && error.message.includes('Coordinator is unavailable');
+          // Silence says nothing about the run or the access to a repository. The next report asks again.
+          const offline = isTeamSilence(error);
           if (automatic || repository && !offline) {
             reportRejected = true;
             accessStop.abort();
