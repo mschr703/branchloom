@@ -184,7 +184,7 @@ function checkManualWorktree(store: StudioStore, flow: Workflow, cardId: string,
     JOIN session_finalizations f ON f.session_id=s.id AND f.stop_requested_at IS NULL
       AND f.process_exit_code=0 AND f.git_capture_state='captured'
     JOIN session_usage_origins o ON o.session_id=s.id AND o.workflow_id=p.workflow_id AND o.origin='workflow'
-    JOIN session_card_revisions r ON r.session_id=s.id AND r.card_id=c.id AND r.content_revision=c.content_revision
+    JOIN session_card_revisions r ON r.session_id=s.id AND r.card_id=c.id AND ${fitsCard('r')}
     JOIN card_worktrees t ON t.card_id=c.id AND t.project_id=c.project_id AND t.path=s.worktree_path AND t.created_at<=s.started_at
     JOIN session_run_git_result g ON g.session_id=s.id AND g.git_scope='card-worktree' AND g.preexisting_changes=0
     WHERE p.workflow_id=@flow AND p.step_index=@prior AND p.card_id=@card AND p.state='complete'
