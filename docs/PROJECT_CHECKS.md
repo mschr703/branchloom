@@ -24,6 +24,12 @@ Each assignment has a cap of 1–5 rounds and 1–10 reviewer calls, including t
 
 Automatic repeats are optional for project evidence. While the app is running they watch for a newly accepted project version. An open correction on the last report holds back the next round until the correction has been accepted or removed. An explicit retry with the same failure refers back to the existing open card within that assignment. A manual observation, a pinned static site and a Studio test copy need fresh confirmation. For Studio, save the correction in your unpublished test copy, then confirm the named copy and repeat the route. No files are synced into Studio.
 
+Sorting the board never opens an accepted correction again and never pays for another round. That covers labels, priority, area, due date, order, a move to the right and the archive. A correction is open again when its work changes: the title, description, acceptance criteria, next step, API contract, components, development account or a new connection to a card it has to wait for. The same goes for another run, a move back to the left and an acceptance that was taken back. The old result then proves nothing about the new version.
+
+- Accepting a result yourself covers the card as it is at that moment. A result that came in without a person, or in a cloud project, only covers the version its run started with.
+- Corrections accepted before this rule existed cannot tell sorting from new work. Every edit opens them again until the next acceptance.
+- A cloud project needs a team service that knows the rule. With an older one every edit still opens the correction again.
+
 If a different version arrives during a check, the measurements stay attached to the older version. They cannot publish a repair for the newer version. A missing reviewer answer is distinguished from a failed measurement. A blocked Codex reserve does not consume an extra call.
 
 Stopping, restarting the app or losing access does not silently rearm automation. No review alone launches an implementation agent, approves a change, merges code or deploys a project.
