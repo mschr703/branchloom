@@ -24,7 +24,7 @@ Bricht ein Lauf ab, wird er gestoppt oder endet er mit einem Fehler, steht dort 
 
 ## Was der nächste Lauf bekommt
 
-Die neueste Übergabe geht mit höchstens 1.500 Zeichen mit. Sie ist als ungeprüfter Bericht gekennzeichnet, nicht als Anweisung, und der Agent soll sie am Code prüfen. Liegt der genannte Commit nicht im Arbeitsordner, steht das dabei. In der Vorschau vor dem Start heißt der Teil **Früherer Lauf dieser Karte** und lässt sich abwählen. Beim [Agentenwechsel](AGENT_HANDOFF.md) erscheint er stattdessen als eigene Passage, die du bearbeiten kannst. Eine [unabhängige Prüfung](QUEUE.md) liest die Übergabe als Angabe des Agenten. Eine genannte Quelle kann eine Frage klären, die der Code nicht beantwortet. Ob der Code stimmt, belegt sie nie.
+Die neueste Übergabe geht mit höchstens 1.500 Zeichen mit. Sie ist als ungeprüfter Bericht gekennzeichnet, nicht als Anweisung, und der Agent soll sie am Code prüfen. Liegt der genannte Commit nicht im Arbeitsordner, steht das dabei. In der Vorschau vor dem Start heißt der Teil **Früherer Lauf dieser Karte** und lässt sich abwählen. Beim [Agentenwechsel](AGENT_HANDOFF.md) erscheint er stattdessen als eigene Passage, die du bearbeiten kannst. Eine [unabhängige Prüfung](QUEUE.md) urteilt zuerst ohne die Übergabe. Erst wenn sie die Arbeit schon einmal zurückgehalten hat, liest sie die Übergabe als Angabe des Agenten. Eine genannte Quelle kann eine Frage klären, die der Code nicht beantwortet. Ob der Code stimmt, belegt sie nie.
 
 ## Wenn eine andere Karte darauf aufbaut
 
