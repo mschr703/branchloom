@@ -101,6 +101,7 @@ it.each([false, true])('keeps the first decision and the model recipient outside
 
 it.each([
   ['timeout', undefined, 'nicht rechtzeitig fertig'],
+  ['offline', undefined, 'Teamserver hat zu lange nicht geantwortet'],
   ['answer', undefined, 'nicht als Plan verwenden'],
   ['reserve', undefined, 'Codex-Reserve'],
   ['agent', 'login', 'Claude Code ist nicht angemeldet'],
