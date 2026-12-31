@@ -190,7 +190,7 @@ export function IdeaTaskGraph({ nodes, external, earlierNames, focus, select, ch
           onChange={event => patch(node, { later: !event.target.checked }, true)} /></label>
         <button ref={node === selected ? row : undefined} type="button" aria-pressed={node === selected} onClick={() => open(node.key)}>
           <strong>{label(node.key)}</strong>
-          {related(node) === 'before' && <small>{copy('before')} · #{number}</small>}
+          {related(node) === 'before' && <small>{copy('before').replace('{0}', '#' + number)}</small>}
           {(node.after.length > 0 || earlierNames?.has(node.key)) && <span>{t('waits')}{' '}
             <TaskWaitNames cards={tasks} after={node.after} existing={earlierNames?.get(node.key)} /></span>}
           <small>{b(node.priority)} · {node.role === 'manual' ? t('myself') : p(node.role)}</small>

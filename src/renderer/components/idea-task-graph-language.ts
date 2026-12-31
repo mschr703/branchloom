@@ -23,6 +23,6 @@ const labels = {
   full: line('Alle acht Voraussetzungen gewählt.', 'All eight prerequisites selected.', 'Les huit prérequis sont sélectionnés.', '已选满八项前置任务。', 'Уже выбрано восемь предшествующих задач.'),
   deferred: line('Zurückgestellt', 'Deferred', 'Tâches reportées', '已推迟', 'Отложено'),
   undo: line('Rückgängig', 'Undo', 'Annuler', '撤销', 'Отменить'),
-  before: line('Voraussetzung', 'Prerequisite', 'Prérequis', '前置任务', 'Предшествующая задача'),
+  before: line('Voraussetzung für {0}', 'Prerequisite for {0}', 'Prérequis de {0}', '{0} 的前置任务', 'Нужна для {0}'),
 };
 export const taskGraphText = (language: LanguagePreference) => (key: keyof typeof labels) => labels[key][language];
