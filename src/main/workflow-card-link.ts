@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { WorkflowCardLink, WorkflowEdge } from '../shared/parallel-runs';
 import { TEAM_ORDER_CHANGED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
+import { SORTED, WORK_CHANGED } from './card-work-revision';
 import { cardRunGate, insertManualRunDependency, validateCardRunDependencyAddition } from './parallel-runs';
 import { projectPauseRequested } from './project-pause';
 import type { StudioStore } from './store';
@@ -56,7 +57,7 @@ export function linkWorkflowCards(store: StudioStore, input: WorkflowCardLink) {
       validateCardRunDependencyAddition(store, next.id, first.id);
       insertManualRunDependency(store, next.id, first.id);
     }
-    store.db.prepare('UPDATE cards SET content_revision = content_revision + 1, updated_at = ? WHERE id = ?')
+    store.db.prepare(`UPDATE cards SET ${input.remove ? SORTED : WORK_CHANGED}, updated_at = ? WHERE id = ?`)
       .run(new Date().toISOString(), next.id);
     return cardRunGate(store, next.id);
   }).immediate();

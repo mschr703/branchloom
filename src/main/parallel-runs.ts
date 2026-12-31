@@ -21,32 +21,16 @@ import { pendingBoardReviews, pendingReview as pendingSignature } from './board-
 import { producerWorkflows, workflowPrerequisites } from './team-workflow-progress';
 import { handFinish, installCardReleases } from './card-releases';
 import { sparseProject } from './worktree-extras';
+import { fitsCard, installCardRevisions, SORTED, WORK_CHANGED } from './card-work-revision';
 
 const DEFAULT_CAPACITY = 4;
 
 export function installParallelRuns(db: Database.Database): void {
-  const cardColumns = db.pragma('table_info(cards)') as Array<{ name: string }>;
-  if (!cardColumns.some((column) => column.name === 'content_revision')) {
-    db.exec('ALTER TABLE cards ADD COLUMN content_revision INTEGER NOT NULL DEFAULT 0');
-  }
+  installCardRevisions(db);
   const qaColumns = db.pragma('table_info(card_qa_reports)') as Array<{ name: string }>;
   if (!qaColumns.some((column) => column.name === 'content_revision')) {
     db.exec('ALTER TABLE card_qa_reports ADD COLUMN content_revision INTEGER');
   }
-  // Recreate the trigger for existing databases so host-side planning edits invalidate stale team commands too.
-  db.exec('DROP TRIGGER IF EXISTS card_content_revision_update');
-  db.exec(`CREATE TRIGGER card_content_revision_update AFTER UPDATE OF title, description, priority, labels_json, wireframe_required, planning_area, next_step ON cards
-    WHEN OLD.title <> NEW.title OR OLD.description <> NEW.description OR OLD.priority <> NEW.priority
-      OR OLD.labels_json <> NEW.labels_json OR OLD.wireframe_required <> NEW.wireframe_required
-      OR OLD.planning_area IS NOT NEW.planning_area OR OLD.next_step IS NOT NEW.next_step
-    BEGIN UPDATE cards SET content_revision = OLD.content_revision + 1 WHERE id = NEW.id; END;
-  CREATE TRIGGER IF NOT EXISTS card_criterion_revision_insert AFTER INSERT ON card_acceptance_criteria
-    BEGIN UPDATE cards SET content_revision = content_revision + 1 WHERE id = NEW.card_id; END;
-  CREATE TRIGGER IF NOT EXISTS card_criterion_revision_update AFTER UPDATE OF text, position ON card_acceptance_criteria
-    WHEN OLD.text <> NEW.text OR OLD.position <> NEW.position
-    BEGIN UPDATE cards SET content_revision = content_revision + 1 WHERE id = NEW.card_id; END;
-  CREATE TRIGGER IF NOT EXISTS card_criterion_revision_delete AFTER DELETE ON card_acceptance_criteria
-    BEGIN UPDATE cards SET content_revision = content_revision + 1 WHERE id = OLD.card_id; END;`);
   const capacityTable = `CREATE TABLE IF NOT EXISTS project_run_capacity (
     project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
     max_running INTEGER NOT NULL CHECK (max_running BETWEEN 1 AND ${MAX_PROJECT_CAPACITY})
@@ -111,25 +95,25 @@ export function setProjectRunCapacity(store: StudioStore, input: { projectId: st
 const manualStepAhead = `EXISTS (SELECT 1 FROM json_each(flow.steps_json) step
   WHERE step.key >= flow.current_step AND json_extract(step.value, '$.agentId') IS NULL)`;
 
-function verifiedWorkflowResult(store: StudioStore, prerequisiteCardId: string, contentRevision: number, latestSessionId: string | null): boolean {
+function verifiedWorkflowResult(store: StudioStore, prerequisiteCardId: string, latestSessionId: string | null): boolean {
   if (!latestSessionId) return false;
   // Corrections belong to the work that was reviewed, as long as they ended well.
   const reviewed = store.db.prepare(`SELECT correction.earlier FROM (${correctionRuns}) correction JOIN sessions session ON session.id = correction.run
     JOIN session_card_revisions revision ON revision.session_id = session.id
-    WHERE correction.card_id = ? AND correction.run = ? AND session.state = 'exited' AND session.exit_code = 0 AND revision.content_revision = ?`)
-    .pluck().get(prerequisiteCardId, latestSessionId, contentRevision) as string | null | undefined;
-  if (reviewed) return verifiedWorkflowResult(store, prerequisiteCardId, contentRevision, reviewed);
+    WHERE correction.card_id = ? AND correction.run = ? AND session.state = 'exited' AND session.exit_code = 0 AND ${fitsCard('revision')}`)
+    .pluck().get(prerequisiteCardId, latestSessionId) as string | null | undefined;
+  if (reviewed) return verifiedWorkflowResult(store, prerequisiteCardId, reviewed);
   return Boolean(store.db.prepare(`SELECT 1 FROM workflow_progress progress
     JOIN workflows flow ON flow.id = progress.workflow_id
     JOIN sessions session ON session.id = progress.session_id AND session.card_id = progress.card_id
     JOIN session_card_revisions revision ON revision.session_id = session.id AND revision.card_id = session.card_id
     WHERE progress.card_id = ? AND progress.session_id = ? AND progress.state = 'complete'
       AND session.state = 'exited' AND session.exit_code = 0
-      AND revision.content_revision = ? AND flow.state IN ('paused', 'running', 'done', 'cancelled')
+      AND ${fitsCard('revision')} AND flow.state IN ('paused', 'running', 'done', 'cancelled')
       -- Ending an unfinished plan releases the card, but does not approve the agent's partial result.
       AND (flow.state <> 'cancelled' OR NOT EXISTS (SELECT 1 FROM workflow_plan_members m
         WHERE m.workflow_id = flow.id AND m.card_id = progress.card_id AND ${manualStepAhead}))
-    LIMIT 1`).get(prerequisiteCardId, latestSessionId, contentRevision));
+    LIMIT 1`).get(prerequisiteCardId, latestSessionId));
 }
 
 export interface RunDependencyRow {
@@ -179,8 +163,8 @@ export function cardRunDependencies(store: StudioStore, cardId: string, rows = r
     if (reason) coordination.set(row.prerequisite_id, reason);
     const after = basisReviewCutoff(store, row.prerequisite_id, latest?.endedAt);
     const reports = store.db.prepare(`SELECT id, ended_at FROM card_qa_reports
-      WHERE card_id = ? AND status = 'passed' AND content_revision = ? AND started_at > ?
-      ORDER BY ended_at DESC, id DESC LIMIT 10`).all(row.prerequisite_id, row.content_revision, after) as Array<{ id: string; ended_at: string }>;
+      WHERE card_id = ? AND status = 'passed' AND ${fitsCard('card_qa_reports')} AND started_at > ?
+      ORDER BY ended_at DESC, id DESC LIMIT 10`).all(row.prerequisite_id, after) as Array<{ id: string; ended_at: string }>;
     const eligible = !reason && latest && latest.state !== 'running' && latest.endedAt ? reports : [];
     const approval = (store.db.prepare(`SELECT approval.qa_report_id, approval.note FROM card_dependency_approvals_v2 approval
       WHERE approval.child_card_id = ? AND approval.prerequisite_card_id = ? AND approval.approved_at >= ?`)
@@ -189,10 +173,10 @@ export function cardRunDependencies(store: StudioStore, cardId: string, rows = r
       WHERE approval.child_card_id = ? AND approval.prerequisite_card_id = ?`).get(cardId, row.prerequisite_id)
       : undefined)) as { qa_report_id: string; note: string } | undefined;
     const approvedReport = approval && latest?.endedAt && store.db.prepare(`SELECT 1 FROM card_qa_reports
-      WHERE id = ? AND card_id = ? AND status = 'passed' AND content_revision = ? AND started_at > ?`)
-      .get(approval.qa_report_id, row.prerequisite_id, row.content_revision, after);
+      WHERE id = ? AND card_id = ? AND status = 'passed' AND ${fitsCard('card_qa_reports')} AND started_at > ?`)
+      .get(approval.qa_report_id, row.prerequisite_id, after);
     const hand = active || reason ? undefined : handFinish(store, row);
-    const status: RunDependency['status'] = active || reason ? 'blocked' : verifiedWorkflowResult(store, row.prerequisite_id, row.content_revision, latest?.id ?? null)
+    const status: RunDependency['status'] = active || reason ? 'blocked' : verifiedWorkflowResult(store, row.prerequisite_id, latest?.id ?? null)
       ? 'workflow' : approvedReport ? 'approved' : hand?.releasedAt ? 'released' : 'blocked';
     return { prerequisiteCardId: row.prerequisite_id, prerequisiteTitle: row.title, source: row.source, status,
       approvalNote: status === 'approved' ? approval!.note : null,
@@ -395,8 +379,9 @@ export function setCardRunDependencies(store: StudioStore, input: { cardId: stri
     // Keep creation times and valid QA approvals of untouched edges.
     const remove = store.db.prepare('DELETE FROM card_run_dependencies WHERE child_card_id = ? AND prerequisite_card_id = ?');
     for (const { id } of existing) if (!selected.includes(id)) remove.run(card.id, id);
-    for (const id of selected) if (!existing.some(row => row.id === id)) insertManualRunDependency(store, card.id, id);
-    store.db.prepare('UPDATE cards SET content_revision = content_revision + 1 WHERE id = ?').run(card.id);
+    const added = selected.filter(id => !existing.some(row => row.id === id));
+    for (const id of added) insertManualRunDependency(store, card.id, id);
+    store.db.prepare(`UPDATE cards SET ${added.length ? WORK_CHANGED : SORTED} WHERE id = ?`).run(card.id);
     return cardRunGate(store, card.id);
   }).immediate();
 }

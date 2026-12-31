@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import { finishedColumnName } from '../shared/review-destination';
+import { fitsCard } from './card-work-revision';
 import type { StudioStore } from './store';
 import { coordinationForCard } from './team-coordination';
 
@@ -33,14 +34,14 @@ export function handFinish(store: StudioStore, link: Link): HandFinish | undefin
   if (!finishedByHand(db, link.prerequisite_id)) return undefined;
   const shared = !!db.prepare('SELECT 1 FROM team_projects t JOIN cards c ON c.project_id=t.project_id WHERE c.id=?').get(link.prerequisite_id);
   if (shared && (memberActive(db, link.prerequisite_id) || agreementHold(store, link.prerequisite_id))) return undefined;
-  const saved = db.prepare(`SELECT content_revision AS revision, session_id AS session, reopened, released_at AS releasedAt,
+  const saved = db.prepare(`SELECT ${fitsCard('saved', 'prerequisite_card_id')} AS fits, session_id AS session, reopened, released_at AS releasedAt,
       released_by AS by, member_run_id AS run, content_hash AS hash
-    FROM card_dependency_releases WHERE child_card_id=? AND prerequisite_card_id=?`).get(link.child_card_id, link.prerequisite_id) as
-    (Basis & { revision: number; releasedAt: string; by: string | null }) | undefined;
+    FROM card_dependency_releases saved WHERE child_card_id=? AND prerequisite_card_id=?`).get(link.child_card_id, link.prerequisite_id) as
+    (Basis & { fits: number; releasedAt: string; by: string | null }) | undefined;
   if (!saved || shared !== Boolean(saved.by)) return { releasedAt: null };
   const now = basis(db, link.prerequisite_id);
   // Moving, sorting or assigning a team card also raises its revision. Only the work itself matters here.
-  const same = shared ? saved.hash === now.hash && saved.run === now.run : saved.revision === link.content_revision;
+  const same = shared ? saved.hash === now.hash && saved.run === now.run : saved.fits;
   return same && saved.session === now.session && saved.reopened === now.reopened && saved.releasedAt >= link.created_at
     ? { releasedAt: saved.releasedAt, ...(saved.by && { by: saved.by }) } : { releasedAt: null, again: true };
 }

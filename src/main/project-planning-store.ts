@@ -304,7 +304,8 @@ export function projectPlanningData(store: StudioStore, projectId: string, chang
     const order = reorder(before.rows, before.active, input.reorder ? tasks.filter(edit => !target(edit)) : []);
     const stamp = new Date().toISOString();
     const update = db.prepare(`UPDATE cards SET priority=?, planning_area=?, position=?, updated_at=?,
-      content_revision=content_revision+? WHERE project_id=? AND id=? AND content_revision=?`);
+      content_revision=content_revision+?, work_revision=CASE WHEN ? THEN content_revision+1 ELSE work_revision END
+      WHERE project_id=? AND id=? AND content_revision=?`);
     const move = db.prepare('UPDATE cards SET position=? WHERE project_id=? AND id=?');
     const log = db.prepare(`INSERT INTO team_card_commands (workspace_id, mutation_id, actor_id, project_id, card_id,
       command, payload_json, base_revision, committed_revision, created_at)
@@ -320,8 +321,9 @@ export function projectPlanningData(store: StudioStore, projectId: string, chang
       for (const id of edit.after) insertManualRunDependency(store, row.id, id);
       // Priority and area changes already increment the revision via card_content_revision_update.
       // A pure move must preserve evidence. An edge-only change needs one explicit increment.
+      // A card that now needs another one first was finished too early, so an older result no longer fits it.
       const result = content
-        ? update.run(priority, area, position, stamp, Number(!changed), projectId, row.id, row.revision)
+        ? update.run(priority, area, position, stamp, Number(!changed), Number(edit.after.length > 0), projectId, row.id, row.revision)
         : move.run(position, projectId, row.id);
       if (result.changes !== 1) throw Error(PLANNING_CHANGED);
       if (columnId) store.moveCard({ id: row.id, columnId });
