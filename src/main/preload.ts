@@ -885,6 +885,7 @@ const studio: StudioAPI = {
   saveTrialFeedback: input => invoke('saveTrialFeedback', input),
   previewResultBatch: input => invoke('previewResultBatch', input),
   integrateResultBatch: input => invoke('integrateResultBatch', input),
+  adoptResultInTurn: input => invoke('adoptResultInTurn', input),
   livePresentation: input => invoke('livePresentation', input),
   liveDevicePage: input => invoke('liveDevicePage', input),
   resultWebsiteFrame: scope => invoke('resultWebsiteFrame', scope),
