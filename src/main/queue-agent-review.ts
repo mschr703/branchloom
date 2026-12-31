@@ -10,7 +10,7 @@ import { sessionRunEvidence } from './session-evidence';
 
 export { REVIEW_PASS_MARKER };
 
-/** Give the reviewer the exact, bounded committed diff. A read-only Codex run
+/** Give the reviewer the exact, bounded committed diff. A run that only reads
  * must not depend on shell approvals to discover what it is reviewing. */
 export function queueReviewDiff(review: WorktreeReview): string {
   if (!review.canFastForward || review.sourceStatus.length)

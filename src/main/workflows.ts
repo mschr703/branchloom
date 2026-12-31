@@ -258,8 +258,8 @@ export class WorkflowEngine {
       const agent = this.store.agent(session.agentId);
       // Codex exec writes its actual final message to a separate file, Claude Code
       // prints only that message. The visible output may echo the prompt or hold
-      // warnings, so it only counts for a CLI that leaves no final message.
-      const evidence = finalMessage ?? (agent.kind === 'codex' ? '' : session.output);
+      // warnings, so it only counts for a CLI that leaves no final message, and never as a verdict.
+      const evidence = finalMessage ?? (agent.kind === 'codex' || current.steps[linked.stepIndex]?.qualityReview ? '' : session.output);
       let completed = session.state === 'exited' && session.exitCode === 0 && hasCompletionMarker(evidence)
         && !wasTaskRevisedDuringSession(this.store, session.id);
       const coordination = completed && (basisSessionBlocker(this.store, session.id)

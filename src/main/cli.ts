@@ -40,6 +40,7 @@ import { buildAntigravityArgs } from './antigravity';
 import { codexWorkflowProfileArgs, projectCodexWorkflowAccess } from './project-agent-rights';
 import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
 import { assertClaudeCardProfile, claudeRunArgs, runRights } from '../shared/agent-run-rights';
+import { canOnlyRead } from '../shared/phase-rules';
 import { refuseDuringSetup } from './claude-terminal';
 import { claudeCommands, commandAgent, COMMANDS_NOTE, lacksCommands, SHARED_COMMANDS_NOTE, sharedFoldersNote, withoutPush } from './claude-commands';
 import { checkStudioTarget, studioNote, studioPlace, studioReport, usesStudio } from './roblox-studio';
@@ -47,6 +48,7 @@ import { NO_STUDIO_ACCESS, studioCodexArgs, studioCodexProfile, type RobloxStudi
 import type { CodexUsageLimit } from './codex-usage-limit';
 import { assertConversationRules, conversationFileParts, conversationMessage, recordTold } from './claude-conversation';
 import { noteClaudeRun } from './setup-hints';
+import { claudeReadsOnly } from './claude-call';
 import { ClaudeJsonlOutput, claudeStreamArgs, keepsClaudeConversation, streamsClaude } from './claude-jsonl';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
 import { CommandEvidence, type RunSign } from './open-commands';
@@ -168,7 +170,7 @@ export async function detectAgents(profiles: AgentPreset[] = [], env: NodeJS.Pro
 export function buildAgentArgs(agent: AgentPreset, prompt: string, mode: 'interactive' | 'one-shot', finalMessagePath?: string,
   column?: { model: string | null; effort: ColumnEffort | null }, codexAccess: CodexWorkflowAccessMode = 'workspace', readOnly = false,
   conversation?: CardStart['conversation']): string[] {
-  if (readOnly && (mode !== 'one-shot' || agent.kind !== 'codex')) throw new Error('Independent review requires a one-shot Codex CLI run.');
+  if (readOnly && (mode !== 'one-shot' || !canOnlyRead(agent.kind))) throw new Error('Independent review requires a one-shot run of Codex or Claude Code.');
   if (agent.kind === 'antigravity') return buildAntigravityArgs(agent.args, prompt, mode, column?.model ?? agent.model, column?.effort ?? null);
   const profileArgs = agent.kind === 'codex' && mode === 'one-shot' ? codexWorkflowProfileArgs(agent.args) : [];
   const args = mode === 'one-shot' && agent.kind === 'codex'
@@ -176,7 +178,7 @@ export function buildAgentArgs(agent: AgentPreset, prompt: string, mode: 'intera
       : [codexAccess === 'full' ? '--dangerously-bypass-approvals-and-sandbox' : '--approve-for-me']),
       ...(finalMessagePath ? ['--output-last-message', finalMessagePath] : []),
       ...profileArgs.filter((arg) => !readOnly || arg !== '--ignore-user-config')]
-    : mode === 'one-shot' && agent.kind === 'claude' ? claudeStreamArgs(claudeRunArgs(agent.args)) : [...agent.args];
+    : mode === 'one-shot' && agent.kind === 'claude' ? claudeStreamArgs(readOnly ? claudeReadsOnly : claudeRunArgs(agent.args)) : [...agent.args];
   const model = column?.model ?? agent.model;
   if (model) {
     if (agent.kind === 'codex' || agent.kind === 'gemini') args.push('-m', model);
@@ -481,8 +483,8 @@ export class SessionRunner {
     const agent = this.store.agent(agentId);
     if (!agent.enabled) throw new Error(`${agent.name} is disabled`);
     checkCodexReserve(agent.kind);
-    if (input.readOnly && (agent.kind !== 'codex' || input.mode !== 'one-shot' || input.useWorktree !== true || !input.review))
-      throw new Error('Independent review requires an explicit one-shot Codex prompt in a card worktree.');
+    if (input.readOnly && (!canOnlyRead(agent.kind) || input.mode !== 'one-shot' || input.useWorktree !== true || !input.review))
+      throw new Error('Independent review requires an explicit one-shot prompt for Codex or Claude Code in a card worktree.');
     // The independent review has its own, equally narrow rights.
     const onlyReads = !input.readOnly && phaseRules(this.store, column.id).access === 'read-only';
     if (onlyReads) readOnlyAgent(agent);
@@ -514,7 +516,7 @@ export class SessionRunner {
         throw new Error('Die Regeln haben sich seit der Vorschau geändert. Prüfe den Auftrag erneut.');
     };
     // Claude Code saves every conversation. Remembered here, the person can go on writing on the card.
-    const conversation = input.conversation ?? (agent.kind === 'claude' && input.mode === 'one-shot' && !shared && keepsClaudeConversation(agent.args) ? { id: null } : undefined);
+    const conversation = input.conversation ?? (agent.kind === 'claude' && input.mode === 'one-shot' && !shared && !input.readOnly && keepsClaudeConversation(agent.args) ? { id: null } : undefined);
     const known = input.conversation?.id, written = known && input.conversation!.message
       ? conversationMessage(this.store, { cardId: card.id, conversation: known, message: input.prompt?.trim() ?? '', moved: input.conversation!.moved, cutOff: input.conversation!.cutOff, drafts: start.drafts }) : null;
     const goesOn = Boolean(known) && !input.conversation!.changed && !input.conversation!.message;
@@ -540,7 +542,7 @@ export class SessionRunner {
     if (memory?.target) assertMemoryCheckout(memory.target, worktree?.cwd ?? project.path, runGit.head);
     const codexNarrow = onlyReads && agent.kind === 'codex' ? codexWithoutHelpers(launcher, input.mode === 'one-shot' ? null : agent.args, worktree?.cwd ?? project.path) : [];
     const row = reserveCardSession(this.store, { cardId: card.id, agentId, worktreePath: worktree?.path,
-      codexEphemeral: input.mode === 'one-shot' && (agent.kind === 'codex' || Boolean(conversation)), studio: studio !== null });
+      codexEphemeral: input.mode === 'one-shot' && (agent.kind === 'codex' || Boolean(conversation) || input.readOnly === true), studio: studio !== null });
     let finalFile: { directory: string; path: string } | null = null;
     try {
       if (prompt) {

@@ -3,6 +3,7 @@ import { workflowLabels } from './workflow-language';
 import type { LanguagePreference } from '../language';
 import { agentOptionLabel } from './AgentIdentity';
 import { AgentAvailability, type useAgentAvailability } from './AgentAvailability';
+import { canOnlyRead } from '../../shared/phase-rules';
 import type { AgentPreset, Column, ColumnEffort } from '../../shared/types';
 import { AgentModelFields, type ColumnValues, type useCodexModels } from './AgentSetup';
 import './workflow-step-rows.css';
@@ -59,7 +60,7 @@ export function WorkflowStepRows(props: Props) {
           <label className="approval-check"><input type="checkbox" checked={props.approvalIds.includes(column.id)} disabled={!selected} onChange={() => props.toggleApproval(column.id)} /> {t('beforeStart')}</label>
           <label className="approval-check"><input type="checkbox" aria-label={t('treeFor', column.name)} checked={props.worktreeIds.includes(column.id) && Boolean(agentId)} disabled={!selected || !agentId || review} onChange={() => props.toggleWorktree(column.id)} /> {t('localCopies')}</label>
           <label className="approval-check"><input type="checkbox" aria-label={t('parallelFor', column.name)} checked={props.parallelIds.includes(column.id) && props.worktreeIds.includes(column.id) && Boolean(agentId)} disabled={!selected || !agentId || review || !props.worktreeIds.includes(column.id)} onChange={() => props.toggleParallel(column.id)} /> {t('parallel')}</label>
-          <label className="approval-check"><input type="checkbox" aria-label={t('independentFor', column.name)} checked={review} disabled={!selected || agent?.kind !== 'codex' || !props.worktreeIds.includes(column.id) || props.parallelIds.includes(column.id)} onChange={() => props.toggleReview?.(column.id)} /> {t('independent')}</label>
+          <label className="approval-check"><input type="checkbox" aria-label={t('independentFor', column.name)} checked={review} disabled={!selected || !agent || !canOnlyRead(agent.kind) || !props.worktreeIds.includes(column.id) || props.parallelIds.includes(column.id)} onChange={() => props.toggleReview?.(column.id)} /> {t('independent')}</label>
         </div>
         <div className="workflow-step-row-settings">
           <label>{t('agent')}
@@ -67,7 +68,7 @@ export function WorkflowStepRows(props: Props) {
               onChange={event => props.changeAgent(column.id, event.target.value)}>
               <option value="">{t('manualMode')}</option>
               {props.agents.filter(item => item.enabled || item.id === agentId).map(item =>
-                <option key={item.id} value={item.id} disabled={!item.enabled || review && item.kind !== 'codex'}>
+                <option key={item.id} value={item.id} disabled={!item.enabled || review && !canOnlyRead(item.kind)}>
                   {item.enabled && props.programs ? props.programs.label(item) : agentOptionLabel(item, item.role, language)}
                   {item.enabled ? '' : t('disabledOption')}
                 </option>)}

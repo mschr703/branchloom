@@ -460,7 +460,8 @@ it.each(['free', 'done', 'chain', 'one card', 'manual', 'team', 'game', 'unknown
 it.each(['working folder', 'missing', 'review'] as const)('protects the %s choice when a draft profile changes', async mode => {
   const f = setup();
   const codex = { ...agents[0]!, id: 'editor', kind: 'codex' as const, name: 'Edit', command: 'codex' };
-  const enabled = [codex, { ...codex, name: 'Second', id: 'second' }, agents[0]!];
+  const claude = { ...codex, name: 'Third', id: 'third', kind: 'claude' as const, command: 'claude' };
+  const enabled = [codex, { ...codex, name: 'Second', id: 'second' }, claude, agents[0]!];
   f.snapshot.agents = enabled;
   const locateAgents = vi.fn(async () => enabled.map(({ id, kind, command }) => ({
     profileId: id, kind, command, status: id === 'builder' ? 'missing' : 'found', available: id !== 'builder',
@@ -496,9 +497,15 @@ it.each(['working folder', 'missing', 'review'] as const)('protects the %s choic
     expect(copies!.disabled).toBe(true);
     expect(parallel!.disabled).toBe(true);
     expect(modal.querySelector<HTMLOptionElement>(agent + ' option[value="builder"]')?.disabled).toBe(true);
-    await f.change(agent, 'second');
-    expect(review!.checked).toBe(true);
-    expect(copies!.checked).toBe(true);
+    // Codex and Claude Code can be held to reading, a program of one's own cannot.
+    for (const id of ['second', 'third']) {
+      expect(modal.querySelector<HTMLOptionElement>(`${agent} option[value="${id}"]`)?.disabled).toBe(false);
+      await f.change(agent, id);
+      expect(modal.querySelector<HTMLSelectElement>(agent)!.value).toBe(id);
+      expect(review!.checked).toBe(true);
+      expect(review!.disabled).toBe(false);
+      expect(copies!.checked).toBe(true);
+    }
     await act(async () => review!.click());
     expect(copies!.disabled).toBe(false);
     expect(parallel!.disabled).toBe(false);
@@ -507,7 +514,7 @@ it.each(['working folder', 'missing', 'review'] as const)('protects the %s choic
   await act(async () => parallel!.click());
   await f.change(agent, mode === 'missing' ? 'builder' : 'second');
   if (mode === 'missing') {
-    expect(locateAgents).toHaveBeenCalledExactlyOnceWith({ profileIds: ['editor', 'second', 'builder'], refresh: false });
+    expect(locateAgents).toHaveBeenCalledExactlyOnceWith({ profileIds: ['editor', 'second', 'third', 'builder'], refresh: false });
     expect(modal.querySelector(row + ' .agent-availability')?.textContent).toContain('Program missing');
     expect(modal.querySelector('.dialog-actions small')?.textContent).toContain('Alex');
     expect(modal.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled).toBe(false);
@@ -527,7 +534,7 @@ it.each(['working folder', 'missing', 'review'] as const)('protects the %s choic
 it('explains an invalid review before saving and keeps any save error inside the draft', async () => {
   const f = setup();
   f.snapshot.agents = ['Writer', 'Reviewer'].map(name => ({
-    ...agents[0]!, id: name, name, kind: 'codex' as const, command: 'codex',
+    ...agents[0]!, id: name, name, kind: name === 'Writer' ? 'codex' as const : 'claude' as const, command: 'sample',
   }));
   const create = vi.fn()
     .mockRejectedValueOnce(new Error("Error invoking remote method 'studio:createWorkflow': Error: Example card was moved"))
@@ -559,7 +566,7 @@ it('explains an invalid review before saving and keeps any save error inside the
   await click(first + ' .step-main input');
   await f.change(first + ' select', 'Reviewer');
   expect(submit.disabled).toBe(true);
-  expect(feedback().textContent).toContain('different Codex profile');
+  expect(feedback().textContent).toContain('different profile for the review');
   await f.change(first + ' select', 'Writer');
   expect(submit.disabled).toBe(false);
   await click(third + ' .step-main input');

@@ -21,7 +21,7 @@ const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
 
-function fixture(queueMode = false) {
+function fixture(queueMode = false, kind: 'codex' | 'claude' = 'codex') {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-agent-review-'));
   roots.push(root);
   const repo = join(root, 'repo');
@@ -36,7 +36,7 @@ function fixture(queueMode = false) {
   const project = store.createProject({ name: 'Synthetic review', path: repo });
   const columns = store.snapshot(project.id).columns;
   const writer = store.saveAgent({ name: 'Writer', kind: 'custom', command: process.execPath, args: [], model: null, enabled: true });
-  const reviewer = store.saveAgent({ name: 'Read-only Codex reviewer', kind: 'codex', command: 'codex', args: [], model: null, enabled: true });
+  const reviewer = store.saveAgent({ name: 'Read-only reviewer', kind, command: kind, args: [], model: null, enabled: true });
   const card = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: 'Synthetic change' });
   const templateCard = queueMode ? store.createCard({ projectId: project.id, columnId: columns[1]!.id, title: 'Template' }) : null;
   const route = store.createWorkflow({ projectId: project.id, name: 'Write and review', cardIds: [templateCard?.id ?? card.id], steps: [
@@ -77,8 +77,8 @@ async function reachReview(f: ReturnType<typeof fixture>, alreadyStarted = false
   return reviewerSession;
 }
 
-it('completes a manual read-only reviewer step without issuing an automatic queue receipt', async () => {
-  const f = fixture();
+it.each(['codex', 'claude'] as const)('completes a manual read-only reviewer step of %s without issuing an automatic queue receipt', async kind => {
+  const f = fixture(false, kind);
   try {
     const reviewSession = await reachReview(f);
     f.engine.onSessionFinished(f.store.finishSession(reviewSession.id, 'exited', 0),
@@ -105,8 +105,8 @@ it('issues the receipt for every card of a running queue and not only for the fi
   } finally { f.store.close(); }
 }, 60_000);
 
-it('ignores a review marker echoed in PTY output when the Codex final message has no verdict', async () => {
-  const f = fixture();
+it.each(['codex', 'claude'] as const)('ignores a review marker echoed in the output when the final message of %s has no verdict', async kind => {
+  const f = fixture(false, kind);
   try {
     const reviewSession = await reachReview(f);
     f.store.appendOutput(reviewSession.id, `${REVIEW_PASS_MARKER}\n${DONE_MARKER}`);
@@ -115,6 +115,22 @@ it('ignores a review marker echoed in PTY output when the Codex final message ha
     expect((f.store.db.prepare('SELECT COUNT(*) AS count FROM queue_agent_reviews').get() as { count: number }).count).toBe(0);
   } finally { f.store.close(); }
 }, 60_000);
+
+it('accepts Codex and Claude Code as reviewer, but no other program and no profile that did the work', () => {
+  const f = fixture();
+  try {
+    const [write, review] = f.route.steps;
+    const saved = (kind: 'codex' | 'claude' | 'gemini' | 'antigravity' | 'custom') => {
+      const agent = f.store.saveAgent({ name: `Reviewer ${kind}`, kind, command: kind, args: [], model: null, enabled: true });
+      return f.store.createWorkflow({ projectId: f.project.id, name: kind, cardIds: [f.card.id], steps: [write!, { ...review!, agentId: agent.id }] });
+    };
+    for (const kind of ['codex', 'claude'] as const) expect(saved(kind).steps[1]).toMatchObject({ qualityReview: true, useWorktree: true, parallel: false });
+    for (const kind of ['gemini', 'antigravity', 'custom'] as const) expect(() => saved(kind)).toThrow('separate Codex or Claude Code preset');
+    const alone = f.store.saveAgent({ name: 'Only one', kind: 'claude', command: 'claude', args: [], model: null, enabled: true });
+    expect(() => f.store.createWorkflow({ projectId: f.project.id, name: 'Judges itself', cardIds: [f.card.id],
+      steps: [{ ...write!, agentId: alone.id }, { ...review!, agentId: alone.id }] })).toThrow('separate Codex or Claude Code preset');
+  } finally { f.store.close(); }
+});
 
 it('rejects a verdict if the card worktree changed after the recorded Git result', async () => {
   const f = fixture();

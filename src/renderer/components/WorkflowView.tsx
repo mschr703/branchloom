@@ -5,6 +5,7 @@ import { deviceRunCopy } from './device-runs-language';
 import { onlyWaitingForSlot, workflowPauseAction, workflowPauseDescription } from './workflow-pause';
 import { QueueSwitchDialog, runningQueueCards } from './QueueSwitch';
 import { queueSwitchText } from './queue-switch-language';
+import { canOnlyRead } from '../../shared/phase-rules';
 import { isQueueRoute } from '../../shared/queue-route';
 import { stepCardAdoption } from '../../shared/workflow-evidence';
 import { queueWorkflowIds, waitsForALook, type QueueOutlook } from '../../shared/queue-cards';
@@ -478,7 +479,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
         free={team || inTurns ? 0 : cardIds.filter(id => !snapshot.cardWaits?.[id]?.some(wait => wait.state !== 'done')).length}
         sideBySide={(id) => { setWorktreeIds(old => [...new Set([...old, id])]); setParallelIds(old => [...new Set([...old, id])]); }}
         changeAgent={(id, agentId) => {
-          if (agentId && reviewIds.includes(id) && !snapshot.agents.some(agent => agent.id === agentId && agent.kind === 'codex')) return;
+          if (agentId && reviewIds.includes(id) && !snapshot.agents.some(agent => agent.id === agentId && canOnlyRead(agent.kind))) return;
           setAgentByColumn(old => ({ ...old, [id]: agentId }));
           setModelByColumn(old => ({ ...old, [id]: '' }));
           setEffortByColumn(old => ({ ...old, [id]: '' }));

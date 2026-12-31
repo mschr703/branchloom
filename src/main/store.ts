@@ -15,6 +15,7 @@ import { queueWorkflowIds } from '../shared/queue-cards';
 import { cardLabels, cardPriority } from '../shared/card-metadata';
 import { validCalendarDate, type CardScheduleEvent } from '../shared/card-schedule';
 import { columnSettings } from '../shared/column-settings';
+import { canOnlyRead } from '../shared/phase-rules';
 import { normalizedWorkflowStep, workflowStepSettings } from '../shared/workflow-step-settings';
 import { validateWorkflowProposal } from './workflow-proposal';
 import { addStepCards } from './workflow-evidence';
@@ -1825,10 +1826,10 @@ export class StudioStore {
       if (step.parallel != null && typeof step.parallel !== 'boolean') throw new Error('Paralleler Schritt muss ein Ja/Nein-Wert sein.');
       if (step.parallel && (!agent || !step.useWorktree)) throw new Error('Parallele Agenten brauchen getrennte Karten-Worktrees.');
       if (step.qualityReview != null && typeof step.qualityReview !== 'boolean') throw new Error('Review step must be a yes/no value.');
-      if (step.qualityReview && (index !== steps.length - 1 || agent?.kind !== 'codex' || !step.useWorktree || step.parallel
+      if (step.qualityReview && (index !== steps.length - 1 || !agent || !canOnlyRead(agent.kind) || !step.useWorktree || step.parallel
         || !steps.slice(0, index).some((previous) => previous.agentId && previous.agentId !== step.agentId)
         || steps.slice(0, index).some((previous) => previous.agentId === step.agentId)))
-        throw new Error('Independent review must be the final, nonparallel worktree step with a separate Codex CLI preset.');
+        throw new Error('Independent review must be the final, nonparallel worktree step with a separate Codex or Claude Code preset.');
       return { ...step, ...workflowStepSettings(agent?.kind ?? null, step.model, step.effort), useWorktree: step.useWorktree === true, parallel: step.parallel === true, qualityReview: step.qualityReview === true };
     });
   }
