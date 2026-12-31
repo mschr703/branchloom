@@ -13,6 +13,7 @@ import { IdeaTaskAncestors, taskAncestors } from './IdeaTaskAncestors';
 import { IdeaTaskTarget } from './IdeaTaskTarget';
 import { boardLabels } from '../board-language';
 import { coreFailure, shownFailure } from '../phrase-book';
+import { PlanDrafts } from '../plan-drafts';
 import { useUiLanguage } from '../ui-language';
 import { useModalDialog } from '../use-modal-dialog';
 import { levelName } from './AgentSetup';
@@ -69,8 +70,8 @@ function firstWorkflowStage(layers: ReturnType<typeof taskLayers>, count: number
   return best || Math.round(target);
 }
 
-// As with brainstorming, closing the room retains the draft only for this account and window.
-const drafts = new Map<string, Draft>();
+const drafts = new PlanDrafts<Draft>();
+const draftKey = (context: string, source: string, ids: string[]) => JSON.stringify([context, source, ids]);
 function withoutCurrent(items: TaskAncestor[]) {
   return items.map(({ child, key, title, transferId, cardId }) => ({ child, key, title, transferId, ...(cardId && { cardId }) }));
 }
@@ -109,12 +110,14 @@ export function IdeaTaskPlan({ scope, goal = '', handoff, inRoom, roomHasEntry, 
     // Returning to a previous selection should not opt its private discussion back in.
     if (inRoom && handoff?.approved && !included) handoff.include(undefined);
   }, [inRoom, included, handoff?.approved, handoff?.include]);
-  const open = (source: string, ids: string[], keySource = source) => setOpened({ key: JSON.stringify([context, keySource, ids]), context, goal: source, chosen: ids });
+  const open = (source: string, ids: string[], keySource = source) => setOpened({ key: draftKey(context, keySource, ids), context, goal: source, chosen: ids });
   const available = taskPlanningAvailable();
   useEffect(() => {
     if (available && starterPlan) { open(starterPlan.goal, [], starterPlan.firstProject ? '' : starterPlan.goal); starterPlan.consumed(); }
   }, [starterPlan, available]);
   if (!available) return null;
+  const kept = newNote ? undefined : drafts.get(draftKey(context, included ? discussion! : goal, chosen));
+  const waiting = !kept?.approval && kept?.plan?.tasks.length;
   const trigger = !roomHasEntry && <button type="button" className={inRoom ? 'primary-button' : 'secondary-button small'} disabled={disabled} aria-haspopup="dialog"
       aria-describedby={inRoom ? previewId : undefined}
       onClick={async () => {
@@ -129,7 +132,7 @@ export function IdeaTaskPlan({ scope, goal = '', handoff, inRoom, roomHasEntry, 
       {discussion && <label><input type="checkbox" disabled={disabled} checked={included}
         onChange={event => handoff?.include(event.currentTarget.checked ? fingerprint : undefined)} />{t('handoff')}</label>}
       {trigger}
-      <small id={previewId}>{t(hasQuestion ? 'openQuestion' : newNote ? 'notePreview' : chosen.length || discussion ? 'preview' : 'startPreview')}</small>
+      <small id={previewId}>{waiting ? t('draftWaiting').replace('{count}', String(waiting)) : t(hasQuestion ? 'openQuestion' : newNote ? 'notePreview' : chosen.length || discussion ? 'preview' : 'startPreview')}</small>
     </div> : trigger}
     {!!goal && <ConversationPlanButton scope={scope} goal={goal} disabled={disabled} templateLabel={t('workflow')} />}
     {opened?.context === context && createPortal(<PlanDialog key={opened.key} opening={opened} scope={scope} close={() => setOpened(undefined)}
