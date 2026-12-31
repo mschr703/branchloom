@@ -453,7 +453,7 @@ it('opens the joint chooser from the overview or card, moves focus and preserves
   await mount(api, { items, snapshot: local });
   const pane = node('.project-result-content')!;
   const jump = node('.result-day [data-group=needs] .result-batch-link')!;
-  expect(jump.textContent).toBe('Karten für gemeinsamen Test wählen');
+  expect(jump.textContent).toBe('Mehrere Karten übernehmen');
   expect(api.resultBatchCandidates).not.toHaveBeenCalled();
   pane.scrollTop = 320;
   jump.focus();
