@@ -5,9 +5,8 @@ import { isTodoColumn, queueTakesFrom } from '../shared/queue-route';
 import { finishedColumnName } from '../shared/review-destination';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { QueueState } from '../shared/types';
+import { adoptedResultStands } from './adopted-card';
 import { repositoryKey } from './git-worktree';
-import { cardFingerprint } from './integration-fingerprint';
-import { cardSessionOccupied } from './local-session-occupancy';
 import { requireManualColumn } from './manual-card-column';
 import { projectPauseRequested } from './project-pause';
 import { scanModelContext } from './sensitive-content';
@@ -90,15 +89,6 @@ function repairState(repairId: string | undefined, pending: boolean) {
   return repairId === undefined ? {} : { repairPending: (id: string) => id !== repairId || pending };
 }
 
-function currentLocalAdoption(store: StudioStore, projectId: string, cardId: string) {
-  const fingerprint = store.db.prepare(`SELECT i.card_fingerprint FROM integration_items i
-    JOIN card_adoptions a ON a.item_id=i.id AND a.card_id=i.card_id
-    WHERE i.project_id=? AND i.card_id=? AND i.state='integrated'
-      AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.card_id=i.card_id AND s.started_at>=a.finished_at)`)
-    .pluck().get(projectId, cardId);
-  return !!fingerprint && !cardSessionOccupied(store.db, cardId) && fingerprint === cardFingerprint(store, cardId);
-}
-
 // Read only accepted commits. No worktree contents, session reports or test logs enter the model.
 // One bounded history walk for the entire project, rather than one blocking Git call per card.
 async function localSnapshot(store: StudioStore, projectId: string, repairId?: string) {
@@ -132,7 +122,7 @@ async function localSnapshot(store: StudioStore, projectId: string, repairId?: s
     const paused = projectPauseRequested(store, projectId);
     const columnId = manualColumn(columns, store.projectQueue(projectId).state);
     const pending = !validManagerId(repairId) || (cards.some(c => c.id === repairId) &&
-      (!accepted.some(([id]) => id === repairId) || !currentLocalAdoption(store, projectId, repairId)));
+      (!accepted.some(([id]) => id === repairId) || !adoptedResultStands(store, repairId)));
     const board: ProjectCheckBoard = {
       ...repairState(repairId, pending),
       key: digest('local', projectId, accepted), title: label(project.name), paused, canRepair: !!columnId && !paused,
