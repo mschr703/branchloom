@@ -88,6 +88,17 @@ it.each(languages)('shows the joint results, the checked copy, its check log and
   expect(copy.textContent).toContain('Größen zuordnen');
 });
 
+it.each(languages)('says in %s that the team server gives no answer right now', async language => {
+  let silent = false;
+  const read = async () => { if (silent) throw Error('Coordinator is unavailable.'); return { ...scope, groups: [group] }; };
+  const page = await walk(language, results(overview, { teamManagerCoordination: read }), <TeamJointResults {...project} memberId={owner} board={board} members={null} />, '.joint-trigger');
+  silent = true;
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(page.querySelector('.joint-body > [role=status]')?.textContent)
+    .toBe(jointText.text(language, 'Gerade kommt keine Antwort. Branchloom fragt weiter nach. Angefangenes ist noch da.'));
+  expect(rest(page, language)).toEqual([]);
+});
+
 it.each(languages)('shows a share, its preview and the report of the owner in %s', async language => {
   const open: JointOverview = { ...overview, owner: false, fingerprint: null, parts: [{ ...parts[0]!, digest: null, sharedAt: null }, { ...parts[1]!, canShare: false, digest: null, sharedAt: null }] };
   const share = { ...scope, cardId: id(6), runId: id(8), selection: open.selection, digest, generation: 1, approval: id(15),
