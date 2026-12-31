@@ -7,7 +7,7 @@ import type { TaskTransfer, TaskTransferRequest } from '../../src/shared/idea-ta
 import type { StarterCards, StarterCardsCall } from '../../src/shared/starter-pack';
 import type { ProjectSnapshot } from '../../src/shared/types';
 import { ConversationPlanProvider } from '../../src/renderer/components/ConversationPlan';
-import { IdeaTaskPlan } from '../../src/renderer/components/IdeaTaskPlan';
+import { IdeaTaskPlan, waitingTasks } from '../../src/renderer/components/IdeaTaskPlan';
 import { IdeasView } from '../../src/renderer/components/IdeasView';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import { questionText } from '../../src/renderer/question-text';
@@ -426,6 +426,24 @@ it('keeps the first project goal in the ordinary room on reopen, scoped to this 
   await click('Mit dem Teammanager planen');
   expect(goal()).not.toContain('Fahrt durch den Wald');
   expect(f.projectPlanning.mock.calls.every(([call]) => call.action === 'prepareTasks')).toBe(true);
+});
+
+it('says how many tasks wait in a draft, and how many were put aside once the others are cards', async () => {
+  const f = await fixture(false, true);
+  await click('Schließen');
+  await act(async () => root.render(<UiLanguageContext.Provider value="de"><IdeaTaskPlan inRoom scope={f.scope} /></UiLanguageContext.Provider>));
+  expect(waitingTasks(f.scope.projectId)).toBe(0);
+  await click('Mit dem Teammanager planen');
+  await type('.itp-talk textarea', 'Fahrt im Zug');
+  await click('Vorschlag anfordern');
+  expect(waitingTasks(f.scope.projectId)).toBe(4);
+  expect(waitingTasks(crypto.randomUUID())).toBe(0);
+  await type('.itp-change', 'Kaffee kommt später');
+  await click('Entwurf ändern');
+  await click('Ins Kanban übernehmen');
+  expect(waitingTasks(f.scope.projectId)).toBe(0);
+  await click('Schließen');
+  expect(host.textContent).toContain('Zurückgestellte Aufgaben liegen hier bereit: 2');
 });
 
 it.each([false, true])('says when a part of the answer was left out (%s)', async missing => {

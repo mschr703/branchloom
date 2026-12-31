@@ -105,6 +105,15 @@ Danach lädt Branchloom das Übernommene von selbst hoch, zum Beispiel zu GitHub
 
 Es ist dieselbe Leiste mit denselben Regeln wie [an der Karte](INTEGRATION_QUEUE.md). Bei einem Konflikt legt **Vom Agenten lösen lassen** den Auftrag als Entwurf auf die Karte und öffnet sie, auch im selbst gehosteten Teamprojekt. **Abbrechen** nimmt die Karte wieder aus der Reihe. Mehrere fertige Karten kannst du nacheinander übernehmen, ohne auf eine hängende zu warten.
 
+### Mehrere Karten auf einmal
+
+Unter **Karten gemeinsam testen oder übernehmen** wählst du bis zu 20 fertige Karten aus, einzeln oder mit **Alle auswählen**, und siehst ihre gemeinsame Änderung. Wie es danach weitergeht, hängt vom Projekt ab:
+
+- **Mit Test** läuft er auf dem gemeinsamen Stand. Besteht er, kommen alle zusammen ins Projekt. Dafür müssen die anderen Agenten des Projekts fertig sein.
+- **Ohne Test**, etwa bei einem Roblox-Spiel, bestätigst du einmal mit **Ohne Test übernehmen**. Die Karten kommen dann einzeln nacheinander ins Projekt, auch während andere Agenten weiterarbeiten. Ob sie zusammen laufen, hat niemand geprüft. **Nach dieser Karte anhalten** beendet die Reihe.
+
+Ohne Test hält Branchloom bei der ersten Karte an, die dich braucht, zum Beispiel wenn sie dieselbe Stelle ändert wie das Projekt oder dort inzwischen etwas Neues liegt. Was schon übernommen ist, bleibt, und die übrigen Karten liegen weiter bereit.
+
 ### Zurücknehmen
 
 Bei einer Karte, die du hier übernommen hast, steht **Zurücknehmen**. Branchloom zeigt, was verschwindet, und nimmt es mit einem Klick [wieder aus dem Projekt](INTEGRATION_QUEUE.md#zurücknehmen). Danach ist die Karte wieder offen, und **Doch wieder übernehmen** bringt die Änderung zurück. Im Cloud-Projekt öffnet der Knopf das Ergebnis an der Karte, dort geht es weiter.

@@ -26,7 +26,7 @@ Der Automat zeigt den Preis.
 Done when:
 1. Neben jedem Getränk steht der Preis.
 2. Bei zu wenig Münzen ist er rot.
-Check each point yourself before you finish. Say which ones you could not check.
+Check each point yourself before you finish. Say which ones you could not check. If only a person can judge a point, for example by looking at the result or playing it, name it and leave it open for them. That alone does not make your work incomplete.
 
 Next planned step for this card: Farbe prüfen
 

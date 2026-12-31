@@ -39,7 +39,7 @@ import { TerminalLauncher } from './components/TerminalLauncher';
 import { QuickPrompts, type PromptRun } from './components/QuickPrompts';
 import { FeedbackRound, FeedbackRoundEntry } from './components/FeedbackRound';
 import { StarterPack } from './components/StarterPack';
-import { taskPlanningAvailable } from './components/IdeaTaskPlan';
+import { taskPlanningAvailable, waitingTasks } from './components/IdeaTaskPlan';
 import { MilestonesView } from './components/MilestonesView';
 import { SearchPalette, TeamSearchPalette } from './components/SearchPalette';
 import { ActivityView } from './components/ActivityView';
@@ -1339,6 +1339,7 @@ export function App() {
   // An empty board resumes the same unsent draft as the welcome page. Chat remains a separate choice.
   const firstPlan = {
     openDraft: taskPlanningAvailable() && (remoteBoard || !localSnapshot?.team) ? () => openTaskPlan('') : undefined,
+    waiting: !remoteBoard && localSnapshot ? waitingTasks(localSnapshot.project.id) : 0,
     discuss: planFromBoard,
   };
   const starterPlan = starterGoal && starterGoal.page === pageKey && !accessLost

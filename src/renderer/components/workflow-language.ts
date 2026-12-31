@@ -137,7 +137,6 @@ const labels = {
     'zh-CN': '请先选择工作流路径，检查后再启动。',
     ru: 'Сначала выберите маршрут процесса. Проверьте его перед запуском.',
   },
-  previewMissing: { de: 'Vorschau nicht verfügbar.', en: 'Preview unavailable.', fr: 'Aperçu indisponible.', 'zh-CN': '预览不可用。', ru: 'Предпросмотр недоступен.' },
   resultsMissing: { de: 'Abfrage nicht verfügbar.', en: 'Results unavailable.', fr: 'Résultats indisponibles.', 'zh-CN': '无法获取结果。', ru: 'Результаты недоступны.' },
   workflows: { de: 'Workflows', en: 'Workflows', fr: 'Flux de travail', 'zh-CN': '工作流', ru: 'Процессы' },
   intro: {

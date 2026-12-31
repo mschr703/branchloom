@@ -157,9 +157,10 @@ export function captureRunGit(cwd: string, scope: RunGitPoint['scope']): RunGitP
 const execFileAsync = promisify(execFile);
 export type GitResultCommand = (cwd: string, args: string[], signal: AbortSignal) => Promise<string | null>;
 
-/** A run without this receipt offers nothing to adopt, and Git is not asked a second time. With several agents and a
-    virus scanner each call can take a second, so only a Git that hangs should reach this limit. */
-const GIT_RESULT_DEADLINE_MS = 30_000;
+/** A run without this receipt offers nothing to adopt, and the release of a reviewer does not count. With several agents
+    and a virus scanner each call can take a second. If time still runs out, Git is asked again: the folder stays
+    reserved for this run until then, so a later answer describes the same work. */
+const GIT_RESULT_DEADLINE_MS = 30_000, GIT_RESULT_ATTEMPTS = 3;
 
 /** Async Git calls share one deadline, including checks before path collection. */
 async function gitResultCommand(cwd: string, args: string[], signal: AbortSignal): Promise<string | null> {
@@ -184,8 +185,17 @@ export async function recordSessionGitResult(store: StudioStore, sessionId: stri
   const expected = session.worktreePath ?? store.project(session.projectId).path;
   const samePath = process.platform === 'win32' ? resolve(cwd).toLowerCase() === resolve(expected).toLowerCase() : resolve(cwd) === resolve(expected);
   if (!samePath || launch.git_scope !== (session.worktreePath ? 'card-worktree' : 'project')) return false;
-  const signal = AbortSignal.timeout(options.deadlineMs ?? GIT_RESULT_DEADLINE_MS);
-  const command = options.command ?? gitResultCommand;
+  for (let attempt = 1; attempt <= GIT_RESULT_ATTEMPTS; attempt++) {
+    const signal = AbortSignal.timeout(options.deadlineMs ?? GIT_RESULT_DEADLINE_MS);
+    if (await readSessionGitResult(store, sessionId, cwd, { ...launch, git_head: launch.git_head }, signal, options.command ?? gitResultCommand)) return true;
+    if (!signal.aborted) return false;
+  }
+  return false;
+}
+
+/** One look at the folder. Every question in it shares the same deadline. */
+async function readSessionGitResult(store: StudioStore, sessionId: string, cwd: string,
+  launch: Pick<LaunchRow, 'git_scope' | 'git_dirty'> & { git_head: string }, signal: AbortSignal, command: GitResultCommand): Promise<boolean> {
   const run = async (args: string[]): Promise<string | null> => {
     if (signal.aborted) return null;
     return new Promise((resolveCommand) => {

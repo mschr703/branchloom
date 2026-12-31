@@ -1,3 +1,5 @@
+import { readFileSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { stepUsesOwnFolder } from '../shared/card-workspace';
 import { queueWorkflowIds, type QueueWidth } from '../shared/queue-cards';
 import { isQueueRoute } from '../shared/queue-route';
@@ -7,8 +9,33 @@ import { commitOf } from './git-defaults';
 import { projectRunCapacity } from './parallel-runs';
 import type { StudioStore } from './store';
 
-/** An own folder starts from a commit, so a project without one keeps its single folder. */
-export const hasCommit = (path: string): boolean => commitOf(path, 'HEAD') !== null;
+const begun = new Map<string, string>();
+
+/** The repository of this folder and what its HEAD names. Null when only Git can tell. */
+function headMark(path: string): string | null {
+  try {
+    for (let folder = path, above = dirname(folder); ; folder = above, above = dirname(folder)) {
+      const entry = join(folder, '.git'), found = statSync(entry, { bigint: true, throwIfNoEntry: false });
+      if (found) {
+        const directory = found.isDirectory() ? entry : resolve(folder, /^gitdir: (.+)$/m.exec(readFileSync(entry, 'utf8'))![1]!.trim());
+        return [entry, found.ino, found.birthtimeNs, readFileSync(join(directory, 'HEAD'), 'utf8')].join('\0');
+      }
+      if (above === folder) return null;
+    }
+  } catch { return null; }
+}
+
+/**
+ * An own folder starts from a commit, so a project without one keeps its single folder. A branch that has one keeps it.
+ * This is asked all the time, so Git is only asked again once HEAD names something else.
+ */
+export function hasCommit(path: string): boolean {
+  const mark = headMark(path);
+  if (mark && begun.get(path) === mark) return true;
+  const found = commitOf(path, 'HEAD') !== null;
+  if (found && mark) begun.set(path, mark); else begun.delete(path);
+  return found;
+}
 
 /** The number of the project also counts for its queue. Above one, every card works in its own folder. */
 export function queueWidth(store: StudioStore, projectId: string): QueueWidth {

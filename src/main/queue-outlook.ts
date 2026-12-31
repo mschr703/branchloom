@@ -3,7 +3,7 @@ import { queueWorkflowIds, WAITING_FOR_GIT } from '../shared/queue-cards';
 import type { Card, Workflow } from '../shared/types';
 import { waitedNeeds } from './card-needs';
 import { deviceRunLimit } from './device-runs';
-import { SlowGit } from './git-defaults';
+import { SlowGit, withBranchLook } from './git-defaults';
 import { cardRunGate } from './parallel-runs';
 import { queueMissingCode, type QueueMissingCode } from './queue-git-dependencies';
 import { hasCommit, queueWidth } from './queue-width';
@@ -58,7 +58,8 @@ function waitsFor(store: StudioStore, cardId: string, code: QueueMissingCode[]):
 }
 
 /** The first free cards, and the first ones that the queue leaves in To Do because they wait for others. */
-export function queueOrder(store: StudioStore, projectId: string, limit: number, routeId = store.projectQueue(projectId).templateWorkflowId): { next: Card[]; waiting: QueueWaiting } {
+export const queueOrder = (...input: Parameters<typeof readOrder>): ReturnType<typeof readOrder> => withBranchLook(() => readOrder(...input));
+function readOrder(store: StudioStore, projectId: string, limit: number, routeId = store.projectQueue(projectId).templateWorkflowId): { next: Card[]; waiting: QueueWaiting } {
   const next: Card[] = [], waiting: QueueWaiting = { cards: [], more: false };
   for (const { card, waits, missing } of store.queueLine(projectId, routeId)) {
     if (!waits) { if (next.length < limit) next.push(card); }

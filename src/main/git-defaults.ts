@@ -88,7 +88,70 @@ export function enabledFetches(store: StudioStore): string[] {
   return rows.map(row => row.key.slice('git_defaults:'.length)).filter(id => defaultsOf(store, id).autoFetch);
 }
 
+/** Where all branches stood at one moment, and which of them a commit already contains. */
+interface BranchLook { tips: ReadonlyMap<string, string>; inside: Map<string, ReadonlySet<string> | null> }
+let looks: Map<string, BranchLook | null> | undefined;
+const answered = new Map<string, unknown>();
+
+/**
+ * While `read` runs, Git says only once for each folder where its branches stand. A pass over many cards needs that again and again,
+ * and every single question starts a process that holds the app up. Only for reading: what starts or adopts something asks anew.
+ */
+export function withBranchLook<Value>(read: () => Value): Value {
+  if (looks) return read();
+  looks = new Map();
+  try { return read(); } finally { looks = undefined; answered.clear(); }
+}
+
+/** Several cards can wait for the same one. During a look its folder is only asked once. */
+export function oncePerLook<Value>(question: string, ask: () => Value): Value {
+  if (!looks) return ask();
+  if (!answered.has(question)) answered.set(question, ask());
+  return answered.get(question) as Value;
+}
+
+function branchLook(root: string): BranchLook | null {
+  if (!looks) return null;
+  const known = looks.get(root);
+  if (known !== undefined) return known;
+  let look: BranchLook | null = null;
+  try {
+    const tips = new Map<string, string>();
+    for (const line of git(root, 'for-each-ref', '--format=%(objecttype) %(objectname) %(refname)', 'refs/heads').split('\n')) {
+      const [type, commit, ref] = line.split(' ');
+      if (type === 'commit' && commit && oid.test(commit) && ref) tips.set(ref, commit);
+    }
+    look = { tips, inside: new Map() };
+  } catch { /* All branches at once can be too much for Git, and a question about a single one still has an answer. */ }
+  looks.set(root, look);
+  return look;
+}
+
+/** The branches whose whole work `commit` contains. Undefined outside of a look, null when Git cannot say it for all at once. */
+export function branchesInside(root: string, commit: string): ReadonlySet<string> | null | undefined {
+  if (!looks) return undefined;
+  const look = branchLook(root);
+  if (!look) return null;
+  let inside = look.inside.get(commit);
+  if (inside === undefined) {
+    inside = null;
+    try {
+      // A branch that moved since the look counts for the next one.
+      inside = new Set(git(root, 'for-each-ref', `--merged=${commit}`, '--format=%(objectname) %(refname)', 'refs/heads').split('\n')
+        .flatMap(line => { const [tip, ref] = line.split(' '); return ref && look.tips.get(ref) === tip ? [ref] : []; }));
+    } catch { /* Then each card is compared on its own. */ }
+    look.inside.set(commit, inside);
+  }
+  return inside;
+}
+
 export function commitOf(root: string, ref: string): string | null {
+  if (ref === 'HEAD') return oncePerLook('HEAD\0' + root, () => askCommit(root, ref));
+  const look = ref.startsWith('refs/heads/') ? branchLook(root) : null;
+  return look ? look.tips.get(ref) ?? null : askCommit(root, ref);
+}
+
+function askCommit(root: string, ref: string): string | null {
   try {
     const commit = git(root, 'rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`);
     return oid.test(commit) ? commit : null;

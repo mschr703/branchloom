@@ -110,6 +110,7 @@ const labels = {
     'La proposition ferait perdre des liens vers des cartes existantes. Votre brouillon est conservé. Modifiez chaque tâche concernée ou demandez à garder son titre.',
     '新建议会丢失已有卡片的关联。草稿已保留。请逐项修改相关任务，或要求保留原来的标题。',
     'Новый вариант потеряет связи с существующими карточками. Черновик сохранён. Измените задачи по отдельности или попросите сохранить их названия.'),
+  deferredWaiting: line('Zurückgestellte Aufgaben liegen hier bereit: {count}', 'Deferred tasks waiting here: {count}', 'Tâches reportées en attente ici : {count}', '暂缓的任务保留在这里：{count}', 'Отложенные задачи ждут здесь: {count}'),
   continueLater: line('Zurückgestellte Aufgaben bearbeiten', 'Edit deferred tasks', 'Modifier les tâches reportées', '编辑暂缓的任务', 'Редактировать отложенные задачи'),
   prior: line('Frühere Voraussetzung prüfen', 'Check earlier prerequisite', 'Vérifier le prérequis précédent', '核实先前的前置条件', 'Проверить предыдущее условие'),
   savedStage: line('Etappen auf diesem Gerät', 'Stages on this device', 'Étapes sur cet appareil', '此设备上的阶段', 'Этапы на устройстве'),

@@ -626,7 +626,8 @@ describe('joint local results', () => {
   it('offers the standard test only for an unconfigured project without changing its queue policy', async () => {
     const { store, projectId, preview, repo } = await fixture();
     setIntegrationTestScript(store, { projectId, scriptName: '' });
-    expect(() => preview()).toThrow('no npm script named test');
+    // Other scripts are no test. The cards then go in one after another.
+    expect(preview().script).toBeNull();
     commit(repo, 'package.json', JSON.stringify({ private: true, scripts: { test: 'node verify.js' } }));
     expect(preview().script).toMatchObject({ name: 'test', body: 'node verify.js' });
     expect(store.db.prepare('SELECT 1 FROM integration_test_config WHERE project_id=?').get(projectId)).toBeUndefined();

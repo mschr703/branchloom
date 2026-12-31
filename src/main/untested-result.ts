@@ -27,6 +27,10 @@ function scriptsOf(path: string, commit: string): Record<string, unknown> {
   } catch { return {}; }
 }
 
+/** A person entered a test, or this commit names one in its package.json. */
+export const hasProjectTest = (store: StudioStore, projectId: string, path: string, commit: string): boolean =>
+  !!store.db.prepare('SELECT 1 FROM integration_test_config WHERE project_id = ?').get(projectId) || hasTest(scriptsOf(path, commit));
+
 /**
  * Two states were joined, and the project has no test that says whether they work together. Null for everything that never needed one.
  * A project that only did not choose its test yet still has one, and so does a result whose last test failed.
