@@ -22,7 +22,7 @@ const presence = [{ memberId: teammate.id, displayName: teammate.displayName, ob
 
 let cleanup: () => Promise<void>;
 let mounted: ReturnType<typeof createRoot>;
-afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); });
+afterEach(async () => { await cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 async function setup() {
   const api = {
@@ -286,6 +286,119 @@ it('distinguishes a presence outage from a board outage and restores reports aft
   api.teamWorkspace.mockRejectedValueOnce(new Error('Team access was revoked or is unavailable.'));
   await refresh();
   expect(onRefused).toHaveBeenCalledOnce();
+});
+
+/** Mounts the page again, because some parts look only once whether the app offers their call. */
+async function mountWith(offers: object, extra: object = {}) {
+  const view = await setup();
+  await act(async () => mounted.render(null));
+  Object.assign(view.api, offers);
+  await view.render(extra);
+  return view;
+}
+const type = (field: Element | null, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value);
+  field!.dispatchEvent(new Event('input', { bubbles: true }));
+});
+
+it.each(['teamWorkspace', 'teamBoard', 'teamProjectMembers'] as const)('keeps open editors and what was typed there while %s gets no answer', async read => {
+  const profile = { projectId: scope.projectId, name: 'Shared work', picture: null, revision: 3 };
+  const { api, host, click } = await mountWith({ teamProjectProfile: vi.fn().mockResolvedValue(profile),
+    projectRepositories: vi.fn().mockResolvedValue({ owner: true, grants: [], repositories: [], local: {} }),
+    teamGithubDeadlines: vi.fn().mockResolvedValue([{ memberId: teammate.id, displayName: 'Bea', role: 'developer', state: 'open' }]) });
+  api.teamWorkspace.mockResolvedValue({ ...workspace, githubDeadlines: true });
+  await poll();
+  const about = () => document.querySelector<HTMLTextAreaElement>('.team-project-editor textarea[name=description]');
+  const repository = () => host.querySelector<HTMLInputElement>('.repo-form input');
+  await click('.project-repositories .repo-head .text-button');
+  await type(repository(), 'team/code');
+  await click('.github-deadlines-title');
+  await click('.github-deadlines fieldset label:last-child input');
+  await click('.team-project-profile .text-button');
+  await type(about(), 'Half a description');
+  const period = () => host.querySelector<HTMLInputElement>('.github-deadlines fieldset label:last-child input');
+  const kept = () => {
+    expect(about()?.value).toBe('Half a description');
+    expect(repository()?.value).toBe('team/code');
+    expect(period()?.checked).toBe(true);
+  };
+  kept();
+  api[read].mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+  await poll();
+  kept();
+  await poll();
+  kept();
+  // Any other answer than silence hides it all, also one about the members that nobody can use.
+  api[read].mockRejectedValueOnce(new Error(read === 'teamProjectMembers' ? 'Invalid team data' : 'Team access was revoked or is unavailable.'));
+  await poll();
+  expect(about()).toBeNull();
+  expect(repository()).toBeNull();
+  expect(host.querySelector('.github-deadlines')).toBeNull();
+});
+
+it('keeps the open planning of the project while the team server does not answer', async () => {
+  // The planning stands here for an administrator whose team manager answers on the device of the owner.
+  const idle = { status: 'idle', digest: 'first', cards: [{ id: 'design', title: 'Review design', column: 'To do', columnId: 'todo', priority: 'none', after: [] }],
+    completed: 0, covered: 0, batches: 1, total: 2, excluded: { archived: 0, completed: 0, locked: 0 }, canApply: true, canPlan: true,
+    agents: [{ id: 'planner', name: 'Planner', kind: 'claude', model: null }], preferredAgentId: 'planner', suggestions: [], unclassified: [] };
+  const { api, click } = await mountWith({ projectPlanning: vi.fn().mockResolvedValue(idle),
+    teamManagerSettings: vi.fn().mockResolvedValue({ workspaceId: scope.workspaceId, repliesSupported: false }),
+    teamWorkspace: vi.fn().mockResolvedValue({ ...workspace, member: { ...workspace.member, role: 'admin' },
+      projects: [{ ...project, canProposePlan: true, canAcceptPlan: true }] }) });
+  await click('[data-area=manager]');
+  await click('.pp-open');
+  const goal = () => document.querySelector<HTMLTextAreaElement>('dialog textarea');
+  await type(goal(), 'A quiet start screen');
+  api.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+  await poll();
+  expect(goal()?.value).toBe('A quiet start screen');
+  await poll();
+  expect(goal()?.value).toBe('A quiet start screen');
+});
+
+it.each(['activity', 'manager'] as const)('keeps the shared results open in the %s view while the team server does not answer', async place => {
+  const pair = [board.cards[0]!, { ...board.cards[0]!, id: 'api', title: 'Build API' }].map(card => ({ ...card, memberRun: null, coordination: { id: 'pair', openQuestions: 0 } }));
+  const group = { groupId: 'pair', revision: 1, state: 'blocked', locked: true, cardIds: ['design', 'api'], expectedCards: { design: 1, api: 1 },
+    runs: ['design', 'api'].map(cardId => ({ cardId, runId: 'run-' + cardId, state: 'finished' })) };
+  const { api, click } = await mountWith({ teamJointOverview: vi.fn(), teamBoard: vi.fn().mockResolvedValue({ ...board, columns: [], cards: pair }),
+    teamManagerCoordination: vi.fn().mockResolvedValue({ ...scope, canManage: true, canAnalyze: false, groups: [group], proposals: [], truncated: false }) },
+  place === 'activity' ? { area: 'activity' } : {});
+  if (place === 'manager') await click('[data-area=manager]');
+  await click('.joint-trigger');
+  const sheet = document.querySelector('.joint-sheet');
+  expect(sheet?.querySelectorAll('.joint-rows li')).toHaveLength(2);
+  for (const read of ['teamWorkspace', 'teamBoard'] as const) {
+    api[read].mockRejectedValueOnce(new Error('Coordinator request failed (HTTP 502).'));
+    await poll();
+    expect(document.querySelector('.joint-sheet'), read).toBe(sheet);
+    await poll();
+    expect(document.querySelector('.joint-sheet'), read).toBe(sheet);
+  }
+  api.teamWorkspace.mockRejectedValueOnce(new Error('Team access was revoked or is unavailable.'));
+  await poll();
+  expect(document.querySelector('.joint-sheet')).toBeNull();
+});
+
+it('keeps an agreement prepared from a hint in the activity view while only the list of members gets no answer', async () => {
+  vi.useFakeTimers({ now: Date.parse(observedAt) });
+  const cards = [board.cards[0]!, { ...board.cards[0]!, id: 'api', title: 'Build API' }].map(card => ({ ...card, revision: 1, memberRun: null }));
+  const hint = { cardIds: ['design', 'api'], expectedCards: { design: 1, api: 1 }, agreement: 'Use the same list.', reason: 'Gemeinsame Schnittstelle im Plan', source: 'evidence' };
+  const { api, click } = await mountWith({ saveTeamCoordination: vi.fn(), teamBoard: vi.fn().mockResolvedValue({ ...board, columns: [], cards }),
+    teamWorkspace: vi.fn().mockResolvedValue({ ...workspace, projects: [{ ...project, canAcceptPlan: true }] }),
+    teamManagerCoordination: vi.fn().mockResolvedValue({ ...scope, canManage: true, canAnalyze: false, groups: [], proposals: [hint], truncated: false }) }, { area: 'activity' });
+  const text = () => document.querySelector<HTMLTextAreaElement>('.manager-agreement textarea');
+  await click('.manager-signal-summary');
+  await act(async () => document.querySelector<HTMLButtonElement>('.manager-signal-review')!.click());
+  await type(text(), 'Both keep to the shared list.');
+  for (const members of [undefined, [{ ...owner, roleRevision: 1 }, teammate]]) {
+    const asked = api.teamProjectMembers.mock.calls.length;
+    if (members) api.teamProjectMembers.mockResolvedValue(members);
+    else api.teamProjectMembers.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+    expect(api.teamProjectMembers.mock.calls.length).toBeGreaterThan(asked);
+    // A changed role still starts over.
+    expect(text()?.value).toBe(members ? undefined : 'Both keep to the shared list.');
+  }
 });
 
 it('gives a planning-only member an open activity view and no way into results they cannot see', async () => {

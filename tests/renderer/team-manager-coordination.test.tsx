@@ -803,9 +803,83 @@ it('reuses the timeline overview, never offers a member a binding action, and ch
   await ui.click('.manager-signal-review');
   expect(ui.find('.manager-agreement button[type=submit]')?.disabled).toBe(true);
   await ui.render('owner', overview, board, true);
+  expect(ui.find('.manager-agreement button[type=submit]')?.disabled).toBe(true);
+  await ui.render('member', { ...overview, canManage: false });
   expect(ui.find('.manager-signal-dialog')).toBeNull();
   expect(ui.save).not.toHaveBeenCalled();
 });
+
+it('keeps an agreement in preparation, but not the way to confirm it, while the team server does not answer', async () => {
+  const ui = await attention();
+  // The board itself knows of an open question, whatever happens to the list of suggestions.
+  const asking = { ...board, cards: [...board.cards.slice(0, 2), { ...board.cards[2]!, coordination: { id: 'other', openQuestions: 1 } }] };
+  await ui.render('owner', overview, asking);
+  await ui.click('.manager-signal-summary');
+  await ui.click('.manager-signal-review');
+  await enterAgreement('Both keep to the shared list.');
+  const text = () => (ui.find('.manager-agreement textarea') as HTMLTextAreaElement | null)?.value;
+  expect(ui.find('.manager-agreement button[type=submit]')?.disabled).toBe(false);
+  await ui.render('owner', null, asking, true);
+  expect(text()).toBe('Both keep to the shared list.');
+  // Nobody knows of a change, so nothing claims one.
+  expect(ui.find('.manager-agreement [role=alert]')).toBeNull();
+  expect(ui.find('.manager-agreement button[type=submit]')?.disabled).toBe(true);
+  // Nothing new can be opened from hints that nobody confirms.
+  expect(ui.find('.manager-signal-summary')).toBeNull();
+  await ui.render('owner', overview, asking);
+  expect(ui.find('.manager-signal-summary')).not.toBeNull();
+  await act(async () => { await Promise.resolve(); });
+  expect(text()).toBe('Both keep to the shared list.');
+  expect(ui.save).not.toHaveBeenCalled();
+  await ui.click('.manager-agreement button[type=submit]');
+  expect(ui.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agreement: 'Both keep to the shared list.' }));
+});
+
+it.each([['a hint', 'Team access was revoked or is unavailable.'], ['the list', 'Team access was revoked or is unavailable.'], ['the list', 'Invalid team data']] as const)(
+'keeps shared results opened from %s while the team server does not answer, but not after "%s"', async (place, answer) => {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
+  const { data, report } = discrepancyFixture();
+  const sheet = () => document.querySelector('.joint-sheet');
+  const outage = Error('Coordinator is unavailable.'), refusal = Error(answer);
+  const inspect = vi.fn(async () => { throw outage; });
+  let again: (reason?: Error) => Promise<void>;
+  if (place === 'a hint') {
+    const ui = await attention();
+    Object.assign(window.studio, { teamJointOverview: inspect });
+    ui.read.mockResolvedValue(report);
+    await ui.render('owner', report, data);
+    await ui.click('.manager-signal-summary');
+    await ui.click('.manager-signal-results');
+    again = reason => reason === refusal ? ui.render('owner', { ...report, projectId: 'other' }, data)
+      : ui.render('owner', reason ? null : report, data, !!reason);
+  } else {
+    const ui = await setup(report, data);
+    Object.assign(window.studio, { teamJointOverview: inspect });
+    await ui.click(ui.toggle());
+    await ui.click(ui.panel().querySelector<HTMLElement>('.manager-actions [aria-haspopup=dialog]')!);
+    again = async reason => {
+      if (reason) ui.read.mockRejectedValue(reason); else ui.read.mockResolvedValue(report);
+      await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+    };
+  }
+  const opened = sheet();
+  expect(opened).not.toBeNull();
+  await again(outage);
+  expect(sheet() === opened).toBe(true);
+  await again();
+  expect(sheet() === opened).toBe(true);
+  await again(refusal);
+  expect(sheet()).toBeNull();
+});
+
+async function enterAgreement(value: string) {
+  const field = document.querySelector<HTMLTextAreaElement>('.manager-agreement textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
 
 it('discards late results for another account and consults the server only after material board changes', async () => {
   const ui = await attention();
