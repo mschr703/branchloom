@@ -196,9 +196,10 @@ describe('conflict radar', () => {
 
   it.each(languages)('compares one card with the others in %s', async language => {
     for (const scope of ['all-worktrees', undefined] as const) for (const state of ['overlap', 'unknown', 'idle', 'clear'] as const) for (const others of [[], peers]) {
-      const reason = state === 'unknown' ? 'Mehr als 20 weitere Karten-Worktrees; diese Prüfung wäre unvollständig.' : null;
+      const reason = state === 'unknown' ? `Die Zeit reichte nicht für alle. ${others.length ? '5 Karten sind' : '1 Karte ist'} nicht verglichen.` : null;
       const host = await show(language, {}, <ConflictRadarNotice result={{ ...base, scope, state, reason, peers: others } as ConflictRadarResult} />);
       expect(rest(host, language)).toEqual([]);
+      if (reason) expect(host.textContent).toContain(heard(language, reason));
       if (others.length) expect(host.textContent).toContain(say(language, '{0} gemeinsame {0|Datei|Dateien}', 5));
       await clearShown();
     }

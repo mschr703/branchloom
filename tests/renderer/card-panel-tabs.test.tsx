@@ -92,6 +92,20 @@ it('compares the folder of a running card with all others only while its changes
   expect(compare).toHaveBeenCalledTimes(1);
 });
 
+it('gives the computer a rest after a long comparison', async () => {
+  vi.useFakeTimers();
+  try {
+    const compare = vi.fn(() => new Promise<never>((_, fail) => { setTimeout(() => fail(new Error('Synthetic')), 20_000); }));
+    studio.reviewCardConflicts = compare;
+    await show({ snapshot: { ...snapshot, sessions: [session('running')] } });
+    await act(async () => tabs()[3]!.click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(compare).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(compare).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});
+
 it('stays on the part someone chose when an agent starts, and starts afresh with another card', async () => {
   await show();
   await act(async () => tabs()[2]!.click());

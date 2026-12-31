@@ -1,31 +1,40 @@
 import type { ConflictRadarPeer, ConflictRadarResult, ProjectConflictIssue, ProjectConflictPair, ProjectConflictRadarResult } from '../shared/conflict-radar';
 import type { Session } from '../shared/types';
 import { cardBases } from './git-defaults';
-import type { StudioStore } from './store';
+import type { CardWorktree, StudioStore } from './store';
 import { changedPaths, CHECK_BUDGET_MS, git, head, overlap, samePath, verifiedCardWorktree, verifiedWorktree } from './worktree-inspection';
 import { inspectBasis, localProject } from './worktree-basis';
+import { removedFolder } from './worktree-removal';
 import type { CardBasis } from '../shared/worktree-basis';
 
 export { changedPaths };
 const MAX_PROJECT_RUNS = 20;
 const MAX_VISIBLE_PAIRS = 12;
 
-/** Manual preflight also includes stopped cards whose worktrees still contain changes. */
+/** A folder that somebody else deleted has no sentence of its own. The system would name it with its path, in English. */
+function failed(error: unknown): string {
+  if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return 'Gespeicherter Karten-Worktree fehlt.';
+  return error instanceof Error ? error.message : 'Git-Prüfung fehlgeschlagen.';
+}
+
+/** Compares a card with every other card folder, also after its agent has stopped. A folder that Branchloom took away
+ * holds nothing any more. Cards with a running agent come first, then the newest, in case the time is too short for all. */
 export async function reviewCardWorktreeConflicts(store: StudioStore, cardId: string): Promise<ConflictRadarResult> {
   const card = store.card(cardId);
   const checkedAt = new Date().toISOString();
-  const records = store.cardWorktreesForProject(card.projectId);
+  const records = store.cardWorktreesForProject(card.projectId).filter((item) => !removedFolder(store, item));
   const own = records.find((item) => item.cardId === cardId);
   const base = { cardId, sessionId: null, checkedAt, ownChangedCount: null, peers: [] as ConflictRadarPeer[], scope: 'all-worktrees' as const };
   if (!own) return { ...base, state: 'idle', reason: 'Für diese Karte gibt es noch keinen Git-Worktree.' };
-  const others = records.filter((item) => item.cardId !== cardId);
-  if (others.length > 20) return { ...base, state: 'unknown', reason: 'Mehr als 20 weitere Karten-Worktrees; diese Prüfung wäre unvollständig.' };
+  const running = new Set(store.runningSessionsForProject(card.projectId).map((item) => item.cardId));
+  const others = records.filter((item) => item.cardId !== cardId).reverse()
+    .sort((left, right) => Number(running.has(right.cardId)) - Number(running.has(left.cardId)));
 
   const deadline = Date.now() + CHECK_BUDGET_MS;
   const project = store.project(card.projectId);
   let targetRoot = '';
   let targetCommon = '';
-  let ownPaths: Set<string> | null = null;
+  let ownPaths: Set<string>;
   let ownReason: string | null = null;
   let targetHead = '';
   const baseOf = cardBases(store, card.projectId);
@@ -35,28 +44,32 @@ export async function reviewCardWorktreeConflicts(store: StudioStore, cardId: st
     targetHead = await head(targetRoot, deadline);
     const path = await verifiedCardWorktree(store, own, targetRoot, targetCommon, deadline);
     ownPaths = await changedPaths(path, targetRoot, deadline, baseOf(cardId)?.commit ?? targetHead);
-  } catch (error) { ownReason = error instanceof Error ? error.message : 'Git-Prüfung fehlgeschlagen.'; }
+  } catch (error) { return { ...base, state: 'unknown', reason: failed(error) }; }
 
-  const peers: ConflictRadarPeer[] = [];
-  for (const record of others) {
+  const compare = async (record: CardWorktree): Promise<ConflictRadarPeer[]> => {
     let title = 'Unbekannte Karte';
     try {
       title = store.card(record.cardId).title;
-      if (!ownPaths) throw new Error(ownReason ?? 'Diese Karte konnte nicht geprüft werden.');
       const path = await verifiedCardWorktree(store, record, targetRoot, targetCommon, deadline);
       if (await samePath(own.path, path)) throw new Error('Beide Karten teilen denselben Worktree.');
       const otherPaths = await changedPaths(path, targetRoot, deadline, baseOf(record.cardId)?.commit ?? targetHead);
       const commonPaths = overlap(ownPaths, otherPaths);
-      peers.push({ cardId: record.cardId, cardTitle: title, sessionId: null, state: commonPaths.length ? 'overlap' : 'clear', changedCount: otherPaths.size, commonPaths: commonPaths.slice(0, 30), commonCount: commonPaths.length, reason: null });
+      return [{ cardId: record.cardId, cardTitle: title, sessionId: null, state: commonPaths.length ? 'overlap' : 'clear', changedCount: otherPaths.size, commonPaths: commonPaths.slice(0, 30), commonCount: commonPaths.length, reason: null }];
     } catch (error) {
-      peers.push({ cardId: record.cardId, cardTitle: title, sessionId: null, state: 'unknown', changedCount: null, commonPaths: [], commonCount: 0, reason: error instanceof Error ? error.message : 'Git-Prüfung fehlgeschlagen.' });
+      // Out of time is no finding about this card. All of them are counted together below.
+      if (Date.now() >= deadline) return [];
+      return [{ cardId: record.cardId, cardTitle: title, sessionId: null, state: 'unknown', changedCount: null, commonPaths: [], commonCount: 0, reason: failed(error) }];
     }
-  }
+  };
+  const peers: ConflictRadarPeer[] = [];
+  for (let start = 0; start < others.length; start += 4) peers.push(...(await Promise.all(others.slice(start, start + 4).map(compare))).flat());
+  const missed = others.length - peers.length;
   try {
-    if (targetHead && (await git(targetRoot, ['rev-parse', '--verify', 'HEAD'], deadline)).trim() !== targetHead) ownReason = 'Ziel-Commit hat sich während der Prüfung geändert.';
+    if (await head(targetRoot, deadline) !== targetHead) ownReason = 'Ziel-Commit hat sich während der Prüfung geändert.';
   } catch { ownReason = 'Ziel-Commit konnte nach der Prüfung nicht erneut gelesen werden.'; }
+  if (missed) ownReason = `Die Zeit reichte nicht für alle. ${missed} ${missed === 1 ? 'Karte ist' : 'Karten sind'} nicht verglichen.`;
   const state = peers.some((peer) => peer.state === 'overlap') ? 'overlap' : peers.some((peer) => peer.state === 'unknown') || ownReason ? 'unknown' : 'clear';
-  return { ...base, state, ownChangedCount: ownPaths?.size ?? null, peers, reason: ownReason ?? (others.length ? null : 'Keine weitere Karte hat einen gespeicherten Worktree.') };
+  return { ...base, state, ownChangedCount: ownPaths.size, peers, reason: ownReason ?? (others.length ? null : 'Keine weitere Karte hat einen gespeicherten Worktree.') };
 }
 
 /** Read-only snapshot. Never starts, stops, merges or changes an agent session. */

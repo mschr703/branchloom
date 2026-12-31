@@ -2,9 +2,9 @@ import type { Phrases } from '../phrase-book';
 
 /** What requirement checks, conflict radar, plan reviews, saved output, repository structure and saved versions report in German. Keep the wording in step with src/main. */
 export const taskToolMessages = {
-  'Mehr als 20 weitere Karten-Worktrees; diese Prüfung wäre unvollständig.': ['More than 20 other card worktrees, so this check would be incomplete.', 'Plus de 20 autres worktrees de cartes : cette vérification serait incomplète.', '其他卡片工作树超过 20 个，此检查将不完整。', 'Рабочих деревьев других карточек больше 20, проверка была бы неполной.'],
   'Unbekannte Karte': ['Unknown card', 'Carte inconnue', '未知卡片', 'Неизвестная карточка'],
   'Diese Karte konnte nicht geprüft werden.': ['This card could not be checked.', 'Cette carte n’a pas pu être vérifiée.', '无法检查此卡片。', 'Не удалось проверить эту карточку.'],
+  'Die Zeit reichte nicht für alle. {0} {0|Karte ist|Karten sind} nicht verglichen.': ['There was not enough time for all of them. {0} {0|card was|cards were} not compared.', 'Le temps n’a pas suffi pour toutes. {0} {0|carte n’a pas été comparée|cartes n’ont pas été comparées}.', '时间不够，有 {0} 张卡片未比较。', 'Времени хватило не на все. Не сравнено карточек: {0}.'],
   'Beide Karten teilen denselben Worktree.': ['Both cards share the same worktree.', 'Les deux cartes partagent le même worktree.', '两张卡片共用同一个工作树。', 'Обе карточки используют одно рабочее дерево.'],
   'Ziel-Commit hat sich während der Prüfung geändert.': ['The target commit changed during the check.', 'Le commit cible a changé pendant la vérification.', '检查期间目标提交发生了更改。', 'Целевой коммит изменился во время проверки.'],
   'Ziel-Commit konnte nach der Prüfung nicht erneut gelesen werden.': ['The target commit could not be read again after the check.', 'Le commit cible n’a pas pu être relu après la vérification.', '检查后无法再次读取目标提交。', 'После проверки не удалось снова прочитать целевой коммит.'],
