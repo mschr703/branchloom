@@ -857,6 +857,27 @@ describe('explicit local workflow rounds', () => {
       expect(f.start).toHaveBeenCalledTimes(3);
     });
 
+  it('offers what is left after an interruption although its cards were sorted, but starts only the cards of the window', () => {
+    vi.useFakeTimers();
+    const f = setup();
+    const label = (text: string) => { for (const name of ['plan', 'hud']) f.store.updateCard({ id: f.card(name), labels: [text] }); };
+    const first = f.preview({ continueIndependent: true }).token;
+    label('first');
+    expect(() => f.confirm(first)).toThrow('Prüfe die Arbeitsrunde');
+    f.confirm(f.preview({ continueIndependent: true }).token);
+    f.finish(); f.finish();
+    const activationId = f.status().id;
+    new SessionRecoveryMonitor(f.store, () => false, () => true, vi.fn()).poll();
+    f.finish();
+    label('second');
+    const remaining = () => f.engine.rounds.request({ ...f.scope, action: 'remaining', activationId })!;
+    const { token } = remaining();
+    label('third');
+    expect(() => f.confirm(token)).toThrow('Prüfe die Arbeitsrunde');
+    f.confirm(remaining().token);
+    expect(f.start).toHaveBeenCalledTimes(4);
+  });
+
   it('does not infer an unchanged Git checkout from a stored worktree path after an interruption', () => {
     const f = setup();
     const folder = f.store.project(f.projectId).path;

@@ -12,6 +12,7 @@ import { terminalOccupied } from './local-launch-observations';
 import { profileReader } from './workflow-plan';
 import { projectPauseRequested } from './project-pause';
 import { cardRunGate } from './parallel-runs';
+import { fitsCard } from './card-work-revision';
 import type { StudioStore } from './store';
 
 type Review = ReturnType<typeof reviewRound>;
@@ -160,8 +161,7 @@ export class WorkflowRounds {
         const flow = flows.get(next.workflowId)!;
         const original = round.state.get(flow.id)!;
         if (flow.currentStep !== 0 || flow.updatedAt !== original.updatedAt || flow.plan?.runId !== round.runId
-          || draftEvidence(this.store, next.cardId) !== original.evidence
-          || this.store.card(next.cardId).updatedAt !== original.cardUpdatedAt || taskScope(this.store, flow) !== original.scope)
+          || draftEvidence(this.store, next.cardId) !== original.evidence || taskScope(this.store, flow) !== original.scope)
           return this.end(round, 'changed');
         // Set first, so a refusal is written on the card it kept from starting.
         round.current = flow.id;
@@ -260,7 +260,7 @@ export class WorkflowRounds {
     const reviewed = this.live(flow.projectId)?.state.get(flow.id);
     if (completed && ((reviewed && taskScope(this.store, flow) !== reviewed.scope)
       || !db.prepare(`SELECT 1 FROM session_card_revisions r JOIN cards c ON c.id = r.card_id
-      WHERE r.session_id = ? AND r.card_id = ? AND c.content_revision = r.content_revision
+      WHERE r.session_id = ? AND r.card_id = ? AND ${fitsCard('r')}
       AND c.archived_at IS NULL AND c.completed_at IS NULL`).get(session.id, session.cardId))) {
       this.store.saveWorkflowStartError(flow.id, new Error('Der Kartenstand ist nicht mehr belegt. Prüfe den Verlauf.'));
       completed = false;
