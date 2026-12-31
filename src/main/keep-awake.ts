@@ -1,7 +1,10 @@
 import type Database from 'better-sqlite3';
 import { deviceRunCount } from './device-runs';
+import { limitWaits } from './usage-limit-wait';
 
 const CHECK_EVERY = 10_000;
+/** What follows a run needs the computer as well: the test of its card, a look in the browser and the folder of the next card. */
+const AFTER_RUN = 15 * 60_000;
 
 /** Off until somebody switches it on, because it changes how this computer saves power. */
 export function installKeepAwake(db: Database.Database): void {
@@ -24,9 +27,10 @@ export function setKeepAwake(db: Database.Database, enabled: boolean): boolean {
 /** The part of Electron's `powerSaveBlocker` that is needed here. */
 export interface SleepBlocker { start(type: 'prevent-app-suspension'): number; stop(id: number): unknown }
 
-/** Asks the system not to fall asleep by itself while an agent works. The display may still switch off. */
+/** Asks the system not to fall asleep by itself while an agent works or is about to go on. The display may still switch off. */
 export class KeepAwake {
   private blocker: number | null = null;
+  private until = 0;
   private readonly timer: NodeJS.Timeout;
 
   constructor(private readonly db: Database.Database, private readonly system: SleepBlocker, every = CHECK_EVERY) {
@@ -38,8 +42,12 @@ export class KeepAwake {
   get active(): boolean { return this.blocker !== null; }
 
   check(): void {
-    if (!this.db.open) return this.release();
-    if (!keepAwakeEnabled(this.db) || deviceRunCount(this.db) === 0) return this.release();
+    if (!this.db.open || !keepAwakeEnabled(this.db)) return this.release();
+    const now = Date.now();
+    // A computer that sleeps would miss the end of a usage limit, and the conversation would not go on.
+    const planned = () => limitWaits(this.db).some(wait => Date.parse(wait.resumeAt ?? '') > now);
+    if (deviceRunCount(this.db) > 0 || planned()) this.until = now + AFTER_RUN;
+    if (now >= this.until) return this.release();
     this.blocker ??= this.system.start('prevent-app-suspension');
   }
 
