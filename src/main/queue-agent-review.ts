@@ -9,6 +9,7 @@ import type { RefusedReview } from '../shared/review-refusal';
 import type { AgentReviewAnswer } from '../shared/integration-evidence';
 import type { SessionReview } from '../shared/session-review';
 import type { WorkflowStepCard } from '../shared/workflow-evidence';
+import { requireAnswer } from './git-defaults';
 import { reviewCardWorktree } from './git-worktree';
 import { clip } from './memory-passage';
 import { phaseRules } from './phase-rules';
@@ -44,16 +45,19 @@ export function workToReview(store: StudioStore, workflow: Workflow, cardId: str
   if (!review || !canReview(store, workflow, review)) throw new Error('Independent review needs a clean card worktree with a new fast-forward commit.');
   const { path, sourceHead, targetHead } = review;
   if (review.canFastForward) return { path, sourceHead, targetHead, base: targetHead };
-  const base = spawnSync('git', ['merge-base', targetHead, sourceHead], { cwd: path, encoding: 'utf8', windowsHide: true, timeout: 30_000 }).stdout?.trim();
+  const found = spawnSync('git', ['merge-base', targetHead, sourceHead], { cwd: path, encoding: 'utf8', windowsHide: true, timeout: 30_000 }), base = found.stdout?.trim();
+  requireAnswer(found.error);
   if (!base) throw new Error('Independent review could not read the committed Git diff.');
   return { path, sourceHead, targetHead, base };
 }
 
 function reviewGit(work: CardWork, ...args: string[]) {
-  return spawnSync('git', ['--no-pager', '-c', 'core.quotePath=false', ...args, `${work.base}..${work.sourceHead}`, '--'], {
+  const result = spawnSync('git', ['--no-pager', '-c', 'core.quotePath=false', ...args, `${work.base}..${work.sourceHead}`, '--'], {
     cwd: work.path, encoding: 'utf8', windowsHide: true, timeout: 30_000,
     maxBuffer: MAX_READ, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
   });
+  requireAnswer(result.error);
+  return result;
 }
 
 /** Every line of a file begins with a space, a plus or a minus, so only Git's own headers can match here. */
