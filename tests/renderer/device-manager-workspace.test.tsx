@@ -204,18 +204,30 @@ it('guards an unsaved agreement during navigation and keeps its text while offli
   expect(leave()).toBe(false);
   await click('[data-area=members]');
   expect(confirm).toHaveBeenCalledTimes(2);
-  service.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
-  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-  expect(host.querySelector('.manager-agreement textarea')).toBe(input);
-  expect(host.querySelector<HTMLButtonElement>('.manager-agreement [type=submit]')?.disabled).toBe(true);
-  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-  expect(host.querySelector('.manager-agreement textarea')).toBe(input);
-  expect(host.querySelector<HTMLButtonElement>('.manager-agreement [type=submit]')?.disabled).toBe(false);
+  for (const read of ['teamBoard', 'teamWorkspace', 'teamProjectMembers'] as const) {
+    service[read].mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(host.querySelector('.manager-agreement textarea') === input, read).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('.manager-agreement [type=submit]')?.disabled, read).toBe(true);
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(host.querySelector('.manager-agreement textarea') === input, read).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('.manager-agreement [type=submit]')?.disabled, read).toBe(false);
+  }
   service.teamWorkspace.mockRejectedValueOnce(new Error('Team access was revoked or is unavailable.'));
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
   expect(host.querySelector('.manager-agreement')).toBeNull();
   expect(leave()).toBe(true);
   expect(service.saveTeamCoordination).not.toHaveBeenCalled();
+});
+
+it('starts the manager over when the own role changed', async () => {
+  const {host,service,click} = await load('owner');
+  await click('.manager-items .secondary-button');
+  const [self] = await service.teamProjectMembers();
+  service.teamProjectMembers.mockResolvedValue([{ ...self, roleRevision: 2 }]);
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(host.querySelector('.device-manager')).not.toBeNull();
+  expect(host.querySelector('.manager-agreement')).toBeNull();
 });
 
 it('opens help from the current card without forwarding coordination messages or generating an answer-fetch receipt', async () => {

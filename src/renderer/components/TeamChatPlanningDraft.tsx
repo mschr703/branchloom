@@ -23,8 +23,10 @@ export type PlanningSource = {
 const hidden = '[Sensitive planning text hidden]';
 
 /** Chat text is evidence for a human draft, never an instruction to change the canonical card. */
-export function TeamChatPlanningDraft({ workspaceId, projectId, expectedMemberId, source, onClose, onWork }: {
+export function TeamChatPlanningDraft({ workspaceId, projectId, expectedMemberId, source, onClose, onWork, offline = false }: {
   workspaceId: string; projectId: string; expectedMemberId: string; source: PlanningSource; onClose: () => void; onWork?: (held: boolean) => void;
+  /** The team server does not answer. Writing goes on, the proposal waits. */
+  offline?: boolean;
 }) {
   const t = planningText(useUiLanguage());
   const generation = useRef(0);
@@ -85,7 +87,7 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, expectedMemberId
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || loading || !selected || protectedCard || freshCard || baseRevision === null || !rationale.trim()) return;
+    if (busy || offline || loading || !selected || protectedCard || freshCard || baseRevision === null || !rationale.trim()) return;
     const ticket = generation.current;
     setBusy(true); setError('');
     try {
@@ -162,7 +164,7 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, expectedMemberId
           <label>{t('reason')}<textarea aria-label={t('rationale')} value={rationale} maxLength={500} disabled={busy}
             onChange={(event) => { setRationale(event.currentTarget.value); mutation.current = null; }} /></label>
           <p>{t(run ? 'runPolicy' : 'policy')}</p>
-          <button type="submit" disabled={busy || protectedCard || Boolean(freshCard) || !rationale.trim()
+          <button type="submit" disabled={busy || offline || protectedCard || Boolean(freshCard) || !rationale.trim()
             || (focused && Boolean(selected?.completedAt))
             || (!!run && step.trim() === (selected?.nextStep ?? '') && area.trim() === (selected?.planningArea ?? ''))}>
             {busy ? t('working') : t('submit')}</button>

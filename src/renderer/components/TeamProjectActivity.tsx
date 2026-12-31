@@ -505,7 +505,8 @@ function ActivitySession(props: Props) {
   return <section className="standard-page team-project-activity" aria-label={t.heading}>
     <header className="tpa-header">
       <h2>{t.heading}</h2>
-      {!problem && props.results}
+      {/* An open result window checks its own access. Only a refusal here takes it away, not a silent server or a minimized window. */}
+      {!blocked && <div className="tpa-open-results" hidden={!!problem}>{props.results}</div>}
       <button className="tpa-refresh" type="button" onClick={reload} aria-label={t.reload} title={t.reload}>
         <RefreshCw size={16} aria-hidden="true" /><span>{t.refresh}</span>
       </button>

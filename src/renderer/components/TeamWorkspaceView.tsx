@@ -559,7 +559,12 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
   const teamName = workspace?.workspaceName ?? hosted?.name ?? t.team;
   const memberId = workspace?.member.id ?? '';
   const currentMember = members?.find((item) => item.id === memberId);
+  // A list of members that did not arrive is no new role. Only a changed one starts the manager over.
+  const [roleRevision, setRoleRevision] = useState(currentMember?.roleRevision);
+  if (currentMember && currentMember.roleRevision !== roleRevision) setRoleRevision(currentMember.roleRevision);
   const managerOffline = Boolean(error || rosterError);
+  // No answer refuses nothing. What somebody has open or typed on this page stays, and its own calls say if they get through.
+  const refusedRead = [error, rosterError].some(reason => reason && !isTransportOutage(reason));
   const ownerPermission = currentMember?.role === 'owner' && currentMember.projectAccess === 'edit'
     && currentMember.canManageTask && currentMember.canStartAgent;
   const deputy = useTeamManagerDeputy({ workspaceId, projectId, memberId }, Boolean(admin && !managerOffline &&
@@ -712,10 +717,10 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
     {selectedProject && memberId && board && <TeamProjectActivity key={memberId} {...scoped}
       memberId={memberId} board={board} boardReadAt={readStartedAt} offline={Boolean(error)}
       onOpenCard={openCard} onReload={refreshMembers} canStartAgent={selectedProject.canStartAgent} codeLimit={codeLimit} members={members}
-      results={!managerOffline && !codeLimit && board.cards.some(c => c.coordination) && <TeamJointResults {...scoped}
+      results={!refusedRead && !codeLimit && board.cards.some(c => c.coordination) && <TeamJointResults {...scoped}
         board={board} memberId={memberId} members={members} onCard={openCard} />}
       attention={overview => <TeamManagerAttention {...scoped} memberId={memberId} members={members} board={board}
-        roleRevision={members?.find(member => member.id === memberId)?.roleRevision} canManage={!!admin && selectedProject.canAcceptPlan}
+        roleRevision={roleRevision} canManage={!!admin && selectedProject.canAcceptPlan}
         offline={Boolean(error)} overview={overview} onOpenCard={openCard} />} />}
     {!status && !board && <p className="team-workspace-muted" role="status">{t.loadingHistory}</p>}
   </>;
@@ -777,7 +782,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
       <header className="team-workspace-header">
         <div className="team-heading"><h2>{teamName}</h2>
           {selectedProject && <div className="team-workspace-switches">
-            {memberId && !managerOffline && !archived
+            {memberId && !refusedRead && !archived
               ? <TeamProjectProfile scope={{ ...scoped, expectedMemberId: memberId }} name={selectedProject.name}
                   editable={owner} onSaved={refreshMembers} />
               : <span>{selectedProject.name}{archived && ' ' + t.archivedTag}</span>}
@@ -820,9 +825,9 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
           onRoleChanged={archived ? undefined : refreshMembers} onRefresh={refreshMembers} presence={presence} presenceState={presenceState}
           canAssignColors={owner && !archived} agentAccess={agentAccess} offers={teamOffers(workspace)} cards={board?.cards} recentMemberRuns={board?.recentMemberRuns}
           observedAt={board?.observedAt} readStartedAt={readStartedAt} boardUnavailable={Boolean(error)} onOpenCard={onOpenCard} onAskGrant={askGrant} />}
-        {workArea === 'members' && !managerOffline && !archived && memberId &&
+        {workArea === 'members' && !refusedRead && !archived && memberId &&
           <ProjectRepositories {...scoped} expectedMemberId={memberId} covered={!!access} />}
-        {workArea === 'members' && workspace.githubDeadlines && owner && !managerOffline && !archived &&
+        {workArea === 'members' && workspace.githubDeadlines && owner && !refusedRead && !archived &&
           <TeamGithubDeadlines workspaceId={workspaceId} expectedMemberId={memberId} onChanged={refreshMembers} />}
         {owner && !localOwner && (currentMember?.role === 'owner' && (archived || currentMember.projectAccess === 'edit') ||
           !currentMember && Boolean(rosterError)) &&
@@ -832,7 +837,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
         {workArea === 'manager' && projectId === chatOverlayProjectId && <p className="team-workspace-muted">{t.chatOpen}</p>}
         {workArea === 'manager' && projectId !== chatOverlayProjectId && <div className="team-manager-area">
           {archived ? <p className="team-workspace-muted">{t.openActive}</p> : deviceManager ? board && (!managerOffline || managerEditing)
-            ? <DeviceTeamManager key={JSON.stringify([memberId, currentMember?.roleRevision, deputy.acting?.id])}
+            ? <DeviceTeamManager key={JSON.stringify([memberId, roleRevision, deputy.acting?.id])}
               {...scoped} memberId={memberId} board={board} onOpenCard={onOpenCard} onOpenRun={openManagerRun}
               members={members ?? []} onPrivateAnswers={setPrivateAnswers}
               onPrivateWork={setPrivateWork} onManagerNavigate={onManagerNavigate} onPlanApplied={refreshMembers}
@@ -843,12 +848,12 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
             : <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={memberId} isOwner={owner} localOwner={Boolean(localOwner)}
               scope={{ ...scoped, memberId }} host={host} hosts={members?.filter(member => member.role === 'owner' || member.role === 'admin').map(member => member.id)}
               onAskPrivately={managerOffline ? undefined : onAskManager} onQuestion={owner ? undefined : askInTeam}>
-              {!localOwner && !managerOffline && !planningLimitation(admin, selectedProject) && <ProjectPlanningButton className="secondary-button"
+              {!localOwner && !refusedRead && !planningLimitation(admin, selectedProject) && <ProjectPlanningButton className="secondary-button"
                 scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }} onApplied={refreshMembers} />}
             </TeamManagerSettingsPanel>}
           {!activityWithManager && managerActivity}
           {!archived && !managerOffline && <TeamManagerDeputyPanel key={'deputy:' + memberId} state={deputy} owner={owner} members={members ?? []} />}
-          {board && memberId && !managerOffline && !archived && !codeLimit && <TeamJointResults key={'joint:' + memberId} {...scoped} memberId={memberId}
+          {board && memberId && !refusedRead && !archived && !codeLimit && <TeamJointResults key={'joint:' + memberId} {...scoped} memberId={memberId}
             board={board} members={members} onCard={managerEditing ? undefined : onOpenCard} />}
           {board && !archived && <ManagerRunOrder key={selectedProject.id} cards={board.cards} offline={managerOffline}
             onOpenCard={!managerEditing && !managerOffline ? onOpenCard : undefined} />}

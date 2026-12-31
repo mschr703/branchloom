@@ -301,7 +301,9 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
   const writing = useRef(false);
   const scope = { workspaceId, projectId, expectedMemberId: memberId };
   const ready = state === 'ready' && !offline;
-  useEffect(() => { if (!ready) setJoint(undefined); }, [ready]);
+  // The result window asks the team server itself. Only a refusal here closes it, not a missing answer.
+  const refused = state === 'failed' || state === 'unsupported';
+  useEffect(() => { if (refused) setJoint(undefined); }, [refused]);
   useLayoutEffect(() => {
     onOverview?.(ready ? report : null);
     return () => onOverview?.(null);
@@ -541,7 +543,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
     : [proposals.length && t('{0} {0|Vorschlag|Vorschläge}', proposals.length),
       groups.length && t('{0} {0|Absprache|Absprachen}', groups.length)].filter(Boolean).join(' · ');
   return <section className="team-manager-coordination" aria-label={standalone ? t('Kartenabsprachen') : t('Team-Manager')}>
-    {joint && ready && <TeamJointReview workspaceId={workspaceId} projectId={projectId}
+    {joint && !refused && <TeamJointReview workspaceId={workspaceId} projectId={projectId}
       memberId={memberId} members={null} board={board} groupId={joint} onCard={onOpenCard}
       close={() => { setJoint(undefined); setRetry(current => current + 1); }} />}
     <button className="manager-toggle" type="button" aria-expanded={expanded} aria-controls={panelId}

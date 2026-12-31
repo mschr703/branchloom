@@ -1203,13 +1203,15 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     {readingEarlier && entries.length > 0 && !loading && <div className="team-chat-jump">
       <button type="button" onClick={jumpToLatest}><ArrowDown size={14} aria-hidden />{t.latest}</button>
     </div>}
-    {direct && canPost && runSettings && !readError && !loading && focusBoard && focusedCard &&
+    {/* Without an answer both drafts below stay as they are. Only the way to send them waits. */}
+    {direct && canPost && runSettings && !refused && !loading && focusBoard && focusedCard &&
       direct.token === focusTopic?.token && direct.cardId === topicCardId && focusedCard.revision === direct.revision &&
-      focusedCard.memberRun?.runId === direct.runId && managerRole && manager?.repliesSupported === false &&
+      focusedCard.memberRun?.runId === direct.runId && managerRole &&
+      (manager ? manager.repliesSupported === false : managerUnavailable === 'offline') &&
       <DirectRunSupplement key={direct.token} initialText={direct.text} scope={{ workspaceId, projectId, memberId }}
         board={focusBoard} card={focusedCard} settings={runSettings} disabled={busy || !!pending || answering}
-        onEditing={setSupplementEditing} />}
-    {planningSource && canPropose && !readError ? <TeamChatPlanningDraft key={`${planningSource.messageId}:${planningSource.managerReplyId ?? ''}`}
+        offline={!!readError || !manager} onEditing={setSupplementEditing} />}
+    {planningSource && canPropose && !refused ? <TeamChatPlanningDraft offline={!!readError} key={`${planningSource.messageId}:${planningSource.managerReplyId ?? ''}`}
       workspaceId={workspaceId} projectId={projectId} expectedMemberId={memberId} source={planningSource} onWork={setPlanDirty} onClose={() => setPlanningSource(null)} /> : null}
     {mayAskManager && managerSelected && !readError ? <div className="team-manager-ask" aria-label={t.askMessage}>
       <div><strong>{manager?.agentName} {t.ask}</strong><span>{t.source} {managerSelected.authorName} · {new Date(managerSelected.createdAt).toLocaleString(languageLocale(language), { dateStyle: 'short', timeStyle: 'short' })}</span></div>

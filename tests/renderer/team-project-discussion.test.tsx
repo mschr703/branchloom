@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { sendButton } from '../../src/renderer/dictation-chat';
 import { TeamProjectDiscussion, type TeamTopicFocus } from '../../src/renderer/components/TeamProjectDiscussion';
 import type { TeamProjectMessage } from '../../src/shared/team-project-discussion';
@@ -1762,6 +1762,95 @@ it('keeps the reading position and asks for the manager again after a short outa
     expect(teamManagerSettings).toHaveBeenCalledTimes(3);
     expect(host.textContent).not.toContain('Auswahl nicht erreichbar');
   } finally { await unmount(); }
+});
+
+it('keeps a planning proposal from the chat, but not the way to send it, while the team server does not answer', async () => {
+  const proposeTeamCardPlanning = vi.fn(async (input: Record<string, unknown>) => ({ request: { id: 'request-1', cardId: input.cardId,
+    sourceMessageId: input.sourceMessageId, sourceManagerReplyId: null }, repeated: false }));
+  const listTeamProjectMessages = vi.fn().mockResolvedValue([sample()]);
+  const { host, root, view, unmount } = mount({ listTeamProjectMessages, proposeTeamCardPlanning,
+    teamBoard: vi.fn().mockResolvedValue({ cards: [{ id: 'card-1', title: 'Review setup', planningArea: null, nextStep: null, revision: 3 }] }) },
+  true, [{ id: 'card-1', title: 'Review setup' }], false, true);
+  const refresh = () => act(async () => { host.querySelector<HTMLButtonElement>('.team-discussion-refresh')!.click(); });
+  const reason = () => host.querySelector<HTMLTextAreaElement>('.team-chat-planning-draft textarea');
+  const submit = () => host.querySelector<HTMLButtonElement>('.team-chat-planning-draft [type="submit"]')!;
+  try {
+    await act(async () => { root.render(view()); });
+    await act(async () => { [...host.querySelectorAll('button')].find(item => item.textContent === 'Planung aus Nachricht vorschlagen')!.click(); });
+    await typeInto(reason()!, 'We agreed on this yesterday.');
+    listTeamProjectMessages.mockRejectedValueOnce(unreachable('listTeamProjectMessages'));
+    await refresh();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Verbindung unterbrochen.');
+    expect(reason()?.value).toBe('We agreed on this yesterday.');
+    expect(submit().disabled).toBe(true);
+    await act(async () => { submit().form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await refresh();
+    expect(reason()?.value).toBe('We agreed on this yesterday.');
+    expect(proposeTeamCardPlanning).not.toHaveBeenCalled();
+    await act(async () => { submit().click(); });
+    expect(proposeTeamCardPlanning).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ rationale: 'We agreed on this yesterday.', baseRevision: 3 }));
+  } finally { await unmount(); }
+});
+
+it.each(['Team access was revoked or is unavailable.', 'Invalid team data'])('drops a planning proposal from the chat at once after the answer "%s"', async answer => {
+  const listTeamProjectMessages = vi.fn().mockResolvedValueOnce([sample()]).mockRejectedValue(new Error(answer));
+  const { host, root, view, unmount } = mount({ listTeamProjectMessages, teamBoard: vi.fn().mockResolvedValue({ cards: [{ id: 'card-1', title: 'Review setup', planningArea: null, nextStep: null, revision: 3 }] }) },
+    true, [{ id: 'card-1', title: 'Review setup' }], false, true);
+  try {
+    await act(async () => { root.render(view()); });
+    await act(async () => { [...host.querySelectorAll('button')].find(item => item.textContent === 'Planung aus Nachricht vorschlagen')!.click(); });
+    expect(host.querySelector('.team-chat-planning-draft')).not.toBeNull();
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-discussion-refresh')!.click(); });
+    expect(host.querySelector('.team-chat-planning-draft')).toBeNull();
+  } finally { await unmount(); }
+});
+
+/** A note to a running agent, opened from its result and changed. `again` repeats one of the two reads that it depends on. */
+async function openedNote(read: 'messages' | 'manager') {
+  const card = { id: 'card-1', title: 'Review setup', revision: 3, columnId: 'doing', assigneeMemberId: 'peer', completedAt: null,
+    memberRun: { runId: 'run-1', actorId: 'peer', actorName: 'Alex Morgan', state: 'running', updatedAt: '2026-11-29T05:00:00.000Z', stopRequestedAt: null },
+    supplement: { runId: 'run-1', state: 'available' } };
+  const board = { observedAt: '2026-11-29T05:00:00.000Z', projectPauseState: 'active', queueState: 'off', cards: [card] } as never;
+  const settings = { workspaceId, projectId, memberId, agentId: 'planner', revision: 1, profiles: [{ id: 'planner', name: 'Lou' }] } as never;
+  const focus: TeamTopicFocus = { cardId: 'card-1', runId: 'run-1', intent: 'revise', draft: 'Also check the way back.', token: 7 };
+  const listTeamProjectMessages = vi.fn().mockResolvedValue([]);
+  const teamManagerSettings = vi.fn().mockResolvedValue({ workspaceId, repliesSupported: false });
+  const teamRunSupplement = vi.fn(async (command: Record<string, unknown>) => ({ requestId: 'sent', text: '', ...command, state: 'offered', actorId: 'peer',
+    senderId: memberId, createdAt: '2026-11-29T05:00:00.000Z' }));
+  const { host, root, unmount } = mount({ listTeamProjectMessages, teamManagerSettings, teamRunSupplement, deviceManagerSettings: vi.fn().mockResolvedValue(settings),
+    teamBoard: vi.fn().mockResolvedValue(board) });
+  onTestFinished(unmount);
+  const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent!.trim() === label);
+  const note = () => host.querySelector<HTMLTextAreaElement>('.team-run-supplement textarea');
+  await act(async () => { root.render(<TeamProjectDiscussion workspaceId={workspaceId} projectId={projectId} memberId={memberId} canPost canAskManager active
+    topicCards={[{ id: 'card-1', title: 'Review setup' }]} focusTopic={focus} focusBoard={board} runSettings={settings} />); });
+  expect(note()?.value).toBe('Also check the way back.');
+  await typeInto(note()!, 'Check the way back and the door.');
+  const again = (failure?: Error) => act(async () => {
+    if (failure) (read === 'messages' ? listTeamProjectMessages : teamManagerSettings).mockRejectedValueOnce(failure);
+    if (read === 'messages') host.querySelector<HTMLButtonElement>('.team-discussion-refresh')!.click();
+    else document.dispatchEvent(new Event('visibilitychange'));
+  });
+  return { button, note, again, teamRunSupplement };
+}
+
+it.each(['messages', 'manager'] as const)('keeps a note to a running agent opened from its result while the %s get no answer', async read => {
+  const { button, note, again, teamRunSupplement } = await openedNote(read);
+  await again(unreachable('any'));
+  expect(note()?.value).toBe('Check the way back and the door.');
+  expect(button('Änderung prüfen')?.disabled).toBe(true);
+  await again();
+  expect(note()?.value).toBe('Check the way back and the door.');
+  await act(async () => { button('Änderung prüfen')!.click(); });
+  await act(async () => { button('Bitte an Mitglied senden')!.click(); });
+  expect(teamRunSupplement.mock.calls.map(([command]) => command).filter(command => command.action === 'offer'))
+    .toEqual([expect.objectContaining({ text: 'Check the way back and the door.', runId: 'run-1' })]);
+});
+
+it.each(['messages', 'manager'] as const)('drops a note to a running agent at once when the %s are refused', async read => {
+  const { note, again } = await openedNote(read);
+  await again(new Error('Team access was revoked or is unavailable.'));
+  expect(note()).toBeNull();
 });
 
 it('says plainly that a conversation cannot be opened without a connection', async () => {

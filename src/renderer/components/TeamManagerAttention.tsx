@@ -154,9 +154,10 @@ function SignalDialog({ scope, signals, limited, close, refresh, onResults, hint
   };
   const cancel = useCallback(() => setDraft(null), []);
   // The timeline/board may learn of a changed suggestion before the editor's next authenticated read.
-  const current = !!draft && signals.some(({ proposal }) => proposal && proposal.agreement === draft.agreement
+  // Without an answer nobody knows of a change, so none is claimed. Saving waits for the next read anyway.
+  const current = !!draft && (!!scope.offline || signals.some(({ proposal }) => proposal && proposal.agreement === draft.agreement
     && proposal.reason === draft.reason && proposal.cardIds.length === draft.cardIds.length
-    && proposal.cardIds.every(id => draft.cardIds.includes(id) && proposal.expectedCards[id] === draft.expectedCards[id]));
+    && proposal.cardIds.every(id => draft.cardIds.includes(id) && proposal.expectedCards[id] === draft.expectedCards[id])));
   const review = useMemo<Review | undefined>(() => draft
     ? { proposal: draft, current, cancel, saving: setSaving } : undefined, [draft, current, cancel]);
   useLayoutEffect(() => {
@@ -260,7 +261,8 @@ function Attention(props: Props) {
   const top = signals[0];
   const target = top?.cards.find(c => c.id === top.target);
   return <>
-    {all.length > 0 && <button className="manager-signal-summary" type="button" aria-haspopup="dialog"
+    {/* Hints that nobody confirms open nothing new. An agreement in preparation stays, it only waits. */}
+    {!props.offline && all.length > 0 && <button className="manager-signal-summary" type="button" aria-haspopup="dialog"
       title={top ? top.title + (target ? ' · ' + target.title : '') : hintLabels[language].empty} onClick={() => setOpen(true)}>
       <GitPullRequestArrow size={16} aria-hidden="true" />
       <span className="manager-signal-name">{boardNoticesLabel(language)}</span>
@@ -281,7 +283,7 @@ function Attention(props: Props) {
 }
 
 export function TeamManagerAttention(props: Props) {
-  if (props.offline || !props.memberId || (props.overview &&
+  if (!props.memberId || (props.overview &&
     (props.overview.projectId !== props.projectId || props.overview.workspaceId !== props.workspaceId))) return null;
   return <Attention key={[props.workspaceId, props.projectId, props.memberId, props.roleRevision, props.canManage].join('/')} {...props} />;
 }
