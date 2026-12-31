@@ -6,6 +6,9 @@ export const gitPathOptions = process.platform === 'win32' ? ['-c', 'core.longpa
 // conversion from add/checkout, on the other hand, do not imply missing paths.
 export function requireCompleteGitPaths(args: readonly string[], stderr?: string | null): void {
   if (process.platform !== 'win32' || !stderr?.trim()) return;
+  // Git keeps its own limit of about 215 characters for the folder of a working copy. core.longpaths does not change it.
+  if (/\$GIT_DIR' too big/i.test(stderr))
+    throw new Error('Der Pfad der Arbeitskopie ist für Git unter Windows zu lang. Branchloom braucht einen kürzeren Speicherort.');
   if (/filename too long|file name too long|dateiname (?:ist )?zu lang/i.test(stderr))
     throw new Error('Git kann einen langen Windows-Pfad nicht lesen. Kürze den Ordnernamen oder prüfe die Git-Einstellung für lange Pfade.');
   if (args.includes('status') || (args.includes('ls-files') && args.includes('--others')) ||

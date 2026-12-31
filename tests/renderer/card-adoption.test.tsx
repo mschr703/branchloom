@@ -981,6 +981,19 @@ describe('two states that moved apart', () => {
     expect(step(view)).toBe('confirm');
   });
 
+  it.each([
+    ['nothing of it is left', null, 'stuck', ['Erneut prüfen', 'Abbrechen']],
+    ['only its branch is left', 'The assigned integration worktree is missing. No Git action was retried.', 'merge', ['Neu zusammenführen', 'Abbrechen']],
+  ] as const)('never asks whether something is solved where Git could not make a folder and %s', async (_case, missing, kind, buttons) => {
+    const reason = 'Der Pfad der Arbeitskopie ist für Git unter Windows zu lang. Branchloom braucht einen kürzeren Speicherort.';
+    const view = await mount({ blocked: diverged, ...(missing && { queue: [row({ state: 'blocked', reason: missing })], merge: attempt({ state: 'missing', reason: missing }) }) });
+    view.studio.joinDivergentIntegration.mockRejectedValueOnce(Error(`Error invoking remote method 'studio:joinDivergentIntegration': Error: ${reason}`));
+    await view.press('Übernehmen');
+    expect([step(view), view.buttons()]).toEqual([kind, buttons]);
+    expect(view.bar()!.textContent).toContain(reason);
+    expect(view.bar()!.textContent).not.toContain('Der alte Ordner bleibt');
+  });
+
   it('starts over when the older folder does not fit any more', async () => {
     const reason = 'The card or the project moved on since both were joined.';
     const view = await mount({ queue: [row({ state: 'blocked', reason })], merge: attempt({ state: 'stale', reason }), joined: { state: 'stale', resultHead: null, reason } });

@@ -198,8 +198,8 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
         more = <div className="adoption-more"><ul>{attempt.conflicts.map(path => <li key={path}><code>{path}</code></li>)}</ul></div>;
       } else {
         // Someone still works in the folder, or it does not fit any more. A new one never costs the work in the old one.
-        const unfinished = !!problem || attempt.state === 'merging' || /in the integration worktree before review/.test(attempt.reason ?? '');
-        text = checks.message(problem ?? attempt.reason); wrong = !unfinished; note = t('mergeAgainHint');
+        const unfinished = !!folder && !!problem || attempt.state === 'merging' || /in the integration worktree before review/.test(attempt.reason ?? '');
+        text = checks.message(problem ?? attempt.reason); wrong = !unfinished; note = folder && t('mergeAgainHint');
         const over = () => void adoption.startOver();
         buttons = <>{unfinished ? main(t('solved'), again) : main(t('mergeAgain'), over)}{folder}{unfinished && other(t('mergeAgain'), over)}</>;
       }

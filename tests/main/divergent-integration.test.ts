@@ -45,10 +45,11 @@ function commit(cwd: string, file: string, body: string): string {
   return git(cwd, ['rev-parse', 'HEAD']);
 }
 const tested = JSON.stringify({ private: true, scripts: { test: 'node -e "process.exit(0)"' } });
-function fixture(packageJson: string | null = tested) {
+function fixture(packageJson: string | null = tested, deep = false) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-divergent-'));
   roots.push(root);
-  const repo = join(root, 'repo'); const data = join(root, 'data');
+  // Deep enough that the folder of a card just fits for Git on Windows, and the longer name of the joined one does not.
+  const repo = join(root, 'repo'), data = join(root, deep ? 'd'.repeat(209 - join(root, 'worktrees', 'x'.repeat(73)).length) : 'data');
   mkdirSync(repo); mkdirSync(data);
   git(repo, ['init', '-q']);
   if (packageJson !== null) commit(repo, 'package.json', packageJson);
@@ -70,8 +71,8 @@ function fixture(packageJson: string | null = tested) {
 
 type World = ReturnType<typeof fixture>;
 /** Card by card, as a person would: both cards ran at the same time, and the first one is in the project already. */
-function diverged(files: { first?: [string, string]; second?: [string, string]; packageJson?: string | null } = {}) {
-  const world = fixture(files.packageJson);
+function diverged(files: { first?: [string, string]; second?: [string, string]; packageJson?: string | null; deep?: boolean } = {}) {
+  const world = fixture(files.packageJson, files.deep);
   const first = world.card('First'), second = world.card('Second');
   const a = world.finish(first.id, ...(files.first ?? ['first.txt', 'first'] as [string, string]));
   const b = world.finish(second.id, ...(files.second ?? ['second.txt', 'second'] as [string, string]));
@@ -331,6 +332,27 @@ describe('joining a card and the project in a folder of their own', () => {
       expect(git(repo, ['rev-parse', 'HEAD'])).toBe(a.head);
     } finally { open.close(); }
   }, 480_000);
+
+  it('leaves nothing behind where Git could not make the folder, so the next click begins anew', () => {
+    // The project needs a program for its text files, and this device does not have it.
+    const world = diverged({ first: ['.gitattributes', '*.txt filter=missing\n'] }), { store, repo, second } = world;
+    try {
+      const filter = (name: string, value: string) => git(repo, ['config', `filter.missing.${name}`, value]);
+      filter('clean', 'cat'); filter('smudge', 'branchloom-no-such-program'); filter('required', 'true');
+      expect(() => joinDivergentIntegration(store, second.id)).toThrow(/filter/);
+      expect([divergentIntegration(store, second.id), folders(world), git(repo, ['branch', '--list', 'branchloom/*'])]).toEqual([null, [], '']);
+      filter('smudge', 'cat');
+      expect(joinDivergentIntegration(store, second.id)?.state).toBe('ready');
+    } finally { store.close(); }
+  }, 60_000);
+
+  it.runIf(process.platform === 'win32')('says in plain words when the folder lies too deep for Git', () => {
+    const world = diverged({ deep: true }), { store, repo, second } = world;
+    try {
+      expect(() => joinDivergentIntegration(store, second.id)).toThrow('Der Pfad der Arbeitskopie ist für Git unter Windows zu lang. Branchloom braucht einen kürzeren Speicherort.');
+      expect([divergentIntegration(store, second.id), folders(world), git(repo, ['branch', '--list', 'branchloom/*'])]).toEqual([null, [], '']);
+    } finally { store.close(); }
+  }, 60_000);
 
   it('names the files both changed and stops there, without a change to the project or the card', () => {
     const world = diverged(conflict), { repo, dbPath, store, second, a, b } = world;
