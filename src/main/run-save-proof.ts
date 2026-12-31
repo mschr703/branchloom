@@ -114,7 +114,8 @@ export async function readSaveProof(db: Database.Database, sessionId: string, cw
  * Text can only lose CR before LF. A deletion must remove an ordinary tracked file. */
 function matchesCommit(cwd: string, parent: string, head: string, files: Record<string, string>,
   lineFeeds?: ReadonlyMap<string, string>) {
-  const end = Date.now() + 5000;
+  // Only this moment can prove the save, and the commit before it may take minutes on a busy computer.
+  const end = Date.now() + 30_000;
   function git(args: string[], input?: string) {
     const timeout = end - Date.now();
     if (timeout <= 0) throw Error();
