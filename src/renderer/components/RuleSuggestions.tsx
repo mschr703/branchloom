@@ -1,6 +1,8 @@
-import { useCallback } from 'react';
+import { useCallback, useContext, useState } from 'react';
 import type { DeviceManagerScope } from '../../shared/device-manager';
 import type { CorrectionSource, RuleSuggestion } from '../../shared/rule-suggestions';
+import { SharedProject } from '../shared-project';
+import { RuleAim } from './RuleAim';
 import { ruleSuggestionText, type RuleSuggestionPhrase } from './rule-suggestion-language';
 import { SuggestionDrafts, type DraftChoice } from './SuggestionDrafts';
 
@@ -20,10 +22,13 @@ export function RuleSuggestions({ projectId, team, answer, cardId, ids, stamp, o
   stamp?: string;
   onOpenCard?: (cardId: string) => void;
 }) {
-  const t = ruleSuggestionText.useText();
+  const t = ruleSuggestionText.useText(), asks = !useContext(SharedProject) && !team;
+  /** Only about how the agent writes to the person. */
+  const [talk, setTalk] = useState<readonly string[]>([]);
   const read = useCallback(() => team ? window.studio?.teamRuleSuggestions?.(team) : window.studio?.ruleSuggestions?.(projectId), [projectId, team?.workspaceId, team?.memberId]);
   return <SuggestionDrafts<RuleSuggestion> read={read} changed={RULES_CHANGED} stamp={stamp} limit={2000} text={item => item.body}
-    decide={(id, choice) => team ? window.studio.decideTeamRuleSuggestion({ ...team, id, ...chosen(choice) }) : window.studio.decideRuleSuggestion({ projectId, id, ...chosen(choice) })}
+    decide={(id, choice) => team ? window.studio.decideTeamRuleSuggestion({ ...team, id, ...chosen(choice) }) : window.studio.decideRuleSuggestion({ projectId, id, ...chosen(choice), ...(asks && choice.accept && { talkOnly: talk.includes(id) }) })}
+    ask={asks ? ({ id }, busy) => <RuleAim talkOnly={talk.includes(id)} disabled={busy} onChange={only => setTalk(old => only ? [...old, id] : old.filter(item => item !== id))} /> : undefined}
     shows={item => (cardId === undefined || item.cardId === cardId) && (!ids || ids.includes(item.id)) && (!answer || item.answer === answer)}
     say={{ title: t('Als Projektregel merken?'), field: t('Regeltext'), accept: t('Übernehmen'), dismiss: t('Verwerfen'), kept: t('Gemerkt. Neue Agenten in diesem Projekt bekommen sie beim Start mit.'),
       hint: t(team ? 'Das siehst nur du. Was du übernimmst, bekommt jeder neue Agent in diesem Projekt beim Start mit, egal wer im Team ihn startet.' : 'Was du übernimmst, bekommt jeder neue Agent in diesem Projekt beim Start mit.') }}

@@ -159,6 +159,13 @@ const labels = {
   meanwhile: line('Noch ist nichts übernommen. Während du geprüft hast, hat sich etwas geändert.', 'Nothing has been adopted yet. Something changed while you were reviewing.',
     'Rien n’est encore intégré. Quelque chose a changé pendant votre vérification.', '目前还没有集成任何内容。在你检查期间有内容发生了变化。', 'Ещё ничего не перенесено. Пока вы проверяли, кое-что изменилось.'),
   concernsToo: line('Das könnte auch diese Karte betreffen.', 'It may concern this card too.', 'Cela pourrait aussi concerner cette carte.', '这可能也涉及此卡片。', 'Это может касаться и этой карточки.'),
+  talkSince: line('Seit dem letzten Lauf hat sich geändert, wie der Agent mit dir schreiben soll.', 'Since the last run, how the agent should write to you has changed.',
+    'Depuis la dernière exécution, la façon dont l’agent doit vous écrire a changé.', '自上次运行以来，对智能体如何给你写消息的要求发生了变化。', 'С последнего запуска изменилось то, как агент должен вам писать.'),
+  talkOnly: line('Nur fürs Gespräch, nicht fürs Ergebnis.', 'Only about the conversation, not the result.', 'Seulement pour la conversation, pas pour le résultat.', '仅针对对话，不针对结果。', 'Только для разговора, не для результата.'),
+  talkHint: line('Betrifft eine Regel nur, wie der Agent mit dir schreibt? Stell das unter „Workflows“ in den Projektregeln ein. Dann hält sie keine Karte mehr zurück.',
+    'Is a rule only about how the agent writes to you? Set that under “Workflows” in the project rules. It then no longer holds back any card.',
+    'Une règle concerne seulement la façon dont l’agent vous écrit ? Indiquez-le sous « Flux de travail » dans les règles du projet. Elle ne bloquera alors plus aucune carte.',
+    '某条规则只涉及智能体如何给你写消息？请在“工作流”中的项目规则里设置。之后它不会再阻止任何卡片。', 'Правило касается только того, как агент вам пишет? Укажите это в разделе «Процессы», в правилах проекта. Тогда оно больше не будет задерживать карточки.'),
   noLongerFits: line('Passt das Ergebnis nicht mehr dazu?', 'Does the result no longer fit?', 'Le résultat ne convient plus ?', '结果不再合适？', 'Результат больше не подходит?'),
   requirementDraft: line('Seit deinem letzten Lauf hat sich geändert:', 'This has changed since your last run:', 'Voici ce qui a changé depuis ta dernière exécution :', '自你上次运行以来，以下内容发生了变化：', 'С твоего последнего запуска изменилось:'),
   requirementDraftEnd: line('Prüfe, ob das Ergebnis dazu passt. Ändere nur, was dafür nötig ist, und sag am Ende, was du geprüft hast.',
@@ -233,11 +240,11 @@ const unsaid = {
 } as const satisfies Record<ChangedRequirement['kind'], readonly [AdoptionTextKey, AdoptionTextKey, AdoptionTextKey]>;
 
 /** One thing that is different since a run, and how it came to this card. The words are those of the person who saved it. */
-export function requirementLine(language: LanguagePreference, { kind, change, text, via, cards = [], words: shared = [] }: ChangedRequirement): { text: string; from: string } {
+export function requirementLine(language: LanguagePreference, { kind, change, text, via, cards = [], words: shared = [], talkOnly }: ChangedRequirement): { text: string; from: string } {
   const t = adoptionText(language), words = kind === 'decision' || kind === 'rule' ? text : undefined;
   const line = words && (kind === 'decision' || kind === 'rule') ? t(said[kind][change], words) : t(unsaid[kind][change === 'new' || change === 'again' ? 0 : change === 'gone' ? 1 : 2]);
   const names = cards.map(card => t('quoted', card)).join(', ');
-  const from = via === 'direct' ? t('forThisCard') : names && t(via === 'prerequisite' ? 'forEarlier' : 'forOthers', names);
+  const from = talkOnly ? t('talkOnly') : via === 'direct' ? t('forThisCard') : names && t(via === 'prerequisite' ? 'forEarlier' : 'forOthers', names);
   return { text: line, from: [from, via === 'possible' && shared.length > 0 && t(shared.length > 1 ? 'sharedWords' : 'sharedWord', shared.join(', '))].filter(Boolean).join(' ') };
 }
 

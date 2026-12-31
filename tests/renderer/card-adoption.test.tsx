@@ -8,6 +8,7 @@ import { mergeLines } from '../../src/renderer/components/AdoptionBar';
 import { adoptionText, requirementLine } from '../../src/renderer/components/adoption-language';
 import { NOT_TAKEN_BACK, NOT_WRITTEN, OPEN_OVERLAP } from '../../src/main/open-project-files';
 import { coreFailure } from '../../src/renderer/phrase-book';
+import { SharedProject } from '../../src/renderer/shared-project';
 import { obstacleOf } from '../../src/renderer/use-adoption';
 import type { CardDiffPreview, CardMerge } from '../../src/shared/diff-review';
 import type { DivergentIntegration, JoinedChange, LeftIntegration } from '../../src/shared/divergent-integration';
@@ -32,7 +33,7 @@ const diverged = 'Branches sind auseinander gelaufen; nur Fast-Forward ist erlau
 
 /** Stands in for the main process: the same order of steps, with a record of every one that writes. */
 async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview | null; script?: string | null; untested?: UntestedResult; lastRun?: LastRunDoubt; agentReview?: AgentReviewAnswer; requirements?: RequirementChanges; openFiles?: true; tests?: ('passed' | 'failed')[]; blocked?: string | null;
-  automatic?: boolean; merge?: DivergentIntegration | null; joined?: Partial<DivergentIntegration>; begun?: Partial<CardMerge>; api?: object; running?: boolean; goOn?: boolean } = {}) {
+  automatic?: boolean; merge?: DivergentIntegration | null; joined?: Partial<DivergentIntegration>; begun?: Partial<CardMerge>; api?: object; running?: boolean; goOn?: boolean; shared?: boolean } = {}) {
   let queue = world.queue ?? [], script = world.script ?? null, passed: string | null = null, merge = world.merge ?? null, id = 5, mode = world.automatic ? 'automatic' : 'manual';
   const state = { shown: world.shown === undefined ? diff() : world.shown, blocked: world.blocked ?? null, requirements: world.requirements, automatic: false, reviewed: false, head: undefined as string | undefined };
   const calls: string[] = [];
@@ -75,8 +76,8 @@ async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview
   onTestFinished(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
   const handlers = { onAdopted: vi.fn(), onOpenCard: vi.fn(), onDraft: vi.fn(), onOpenPart: vi.fn() };
   const onGoingOn = vi.fn();
-  const render = (running = !!world.running, goOn = !!world.goOn) => act(async () => root.render(<CardChanges goOn={goOn} onGoingOn={onGoingOn} card={cards[0]!} running={running} round={0} areaRef={null} loading="…"
-    snapshot={{ cards, queue: { state: 'off' } } as unknown as ProjectSnapshot} {...handlers}>{null}</CardChanges>));
+  const render = (running = !!world.running, goOn = !!world.goOn) => act(async () => root.render(<SharedProject.Provider value={!!world.shared}><CardChanges goOn={goOn} onGoingOn={onGoingOn} card={cards[0]!} running={running} round={0} areaRef={null} loading="…"
+    snapshot={{ cards, queue: { state: 'off' } } as unknown as ProjectSnapshot} {...handlers}>{null}</CardChanges></SharedProject.Provider>));
   await render();
   const bar = () => host.querySelector<HTMLElement>('.adoption-bar');
   const buttons = () => [...bar()?.querySelectorAll('button') ?? []].map(button => button.textContent);
@@ -583,6 +584,49 @@ describe('what is in the way', () => {
     expect(view.calls).toEqual(['enqueue', 'prepare']);
     await view.press('Geprüft, jetzt übernehmen');
     expect(view.calls).toEqual(['enqueue', 'prepare', 'review', 'adopt']);
+  });
+
+  const talk: ChangedRequirement = { ...rule, talkOnly: true }, talkLine = 'Neue Regel: „Antworte auf Deutsch.“Nur fürs Gespräch, nicht fürs Ergebnis.';
+  const talkSince = 'Seit dem letzten Lauf hat sich geändert, wie der Agent mit dir schreiben soll.';
+
+  it('names a rule that is only about the talk calmly before the last click', async () => {
+    const view = await mount({ requirements: { changed: [], nearby: [talk] } });
+    await view.press('Übernehmen');
+    expect(step(view)).toBe('confirm');
+    const said = view.bar()!.querySelector('[role=status]')!;
+    expect(said.textContent).toContain('Alles geprüft? Dann kommt es jetzt ins Projekt.');
+    expect(said.textContent).toContain(talkSince);
+    expect(said.querySelector('[data-warning]')).toBeNull();
+    expect(lines(view)).toEqual([talkLine]);
+    expect(view.buttons()).toEqual(['Geprüft, jetzt übernehmen', 'Abbrechen']);
+    await view.press('Geprüft, jetzt übernehmen');
+    expect(view.calls).toEqual(['enqueue', 'prepare', 'review', 'adopt']);
+  });
+
+  it.each([['released', 'Geprüft, jetzt übernehmen'], ['refused', 'Trotzdem übernehmen']] as const)('stands beside a review that %s the work, with one main button', async (verdict, label) => {
+    const view = await mount({ agentReview: { verdict, by: 'Mira' }, requirements: { changed: [], nearby: [talk] } });
+    await view.press('Übernehmen');
+    const said = view.bar()!.querySelector('p')!;
+    expect(said.textContent).toContain('Mira');
+    expect(said.textContent).toContain(talkSince);
+    expect([...view.host.querySelectorAll('.primary-button')].map(button => button.textContent)).toEqual([label]);
+    expect(lines(view)).toEqual([talkLine]);
+  });
+
+  it('keeps the warning when something else may concern the card as well', async () => {
+    const view = await mount({ requirements: { changed: [], nearby: [lamp, talk] } });
+    await view.press('Übernehmen');
+    expect(view.bar()!.querySelector('[role=alert] [data-warning]')!.textContent).toBe('Seit dem letzten Lauf hat sich etwas geändert, das auch diese Karte betreffen könnte.');
+    expect(view.bar()!.textContent).not.toContain(talkSince);
+    expect(lines(view)).toEqual([lampLine, talkLine]);
+  });
+
+  it.each<[string, boolean, { changed: ChangedRequirement; shared?: boolean }]>([['says at a card held by a rule', true, { changed: rule }], ['does not say at a card held by a decision', false, { changed: { ...lamp, via: 'direct' } }],
+    ['does not say in a shared project', false, { changed: rule, shared: true }]])('%s where a rule can be set to the talk', async (_, says, { changed, shared }) => {
+    const view = await mount({ blocked: requirement, shared, requirements: { changed: [changed], nearby: [] } });
+    await view.press('Übernehmen');
+    expect(lines(view)).toHaveLength(1);
+    expect(view.host.querySelector('.adoption-more')!.textContent!.includes('Betrifft eine Regel nur, wie der Agent mit dir schreibt? Stell das unter „Workflows“ in den Projektregeln ein.')).toBe(says);
   });
 
   it.each([['without a test', { untested: { script: null, others: false } }, 'Ohne Test übernehmen'], ['after a stopped run', { lastRun: 'stopped' as const }, 'Trotzdem übernehmen']])(

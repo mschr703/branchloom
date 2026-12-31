@@ -10,6 +10,7 @@
 .review-rules-list > li { padding: 12px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); }
 .review-rules-source { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .review-rules-list p { margin: 9px 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
+.review-rules-list .review-rules-aim { color: var(--muted); }
 .review-rules-list > li > p:first-child { margin-top: 0; }
 .review-rules-list > li > p:last-child { margin-bottom: 0; }
 .review-rules-list form label { display: grid; gap: 6px; font-size: 12px; }

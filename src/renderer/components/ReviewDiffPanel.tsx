@@ -24,7 +24,7 @@ const readable = (reason: unknown, t: ReviewDiffCopy) => isStale(reason) ? t('st
   : /zu groß|mehr als (?:60|1\.200) /.test(errorText(reason)) ? t('tooBig') : null;
 
 export function ReviewCommentHistory({ comments, rules, focusCommentId, previewAvailable, onPromote }: {
-  comments: ReviewComment[]; rules?: ReadonlySet<string>; focusCommentId?: string; previewAvailable: boolean; onPromote?: (comment: ReviewComment) => void;
+  comments: ReviewComment[]; rules?: ReadonlySet<string>; focusCommentId?: string; previewAvailable: boolean; onPromote?: (comment: ReviewComment, talkOnly?: boolean) => void;
 }) {
   const language = useUiLanguage(), t = reviewDiffText(language);
   return comments.length ? <details className="review-diff-history" open={Boolean(focusCommentId && comments.some(item => item.id === focusCommentId))}>
@@ -59,7 +59,7 @@ interface Comparison<P extends DiffPreview> {
   onShown?: (preview: P | null) => void;
   onDraftChange?: (dirty: boolean) => void;
   comments?: { list: () => Promise<ReviewComment[]>; create: (input: Omit<CreateReviewComment, 'cardId'>) => Promise<unknown>;
-    promote?: (comment: ReviewComment) => Promise<unknown>; /** Comments that are rules of the project already. */ rules?: () => Promise<string[]>;
+    promote?: (comment: ReviewComment, talkOnly?: boolean) => Promise<unknown>; /** Comments that are rules of the project already. */ rules?: () => Promise<string[]>;
     focus?: { id: string; token: number } | null };
   ref?: Ref<{ showAll: () => void }>;
 }
@@ -212,10 +212,10 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
     finally { setSaving(false); }
   }
 
-  async function promote(comment: ReviewComment) {
+  async function promote(comment: ReviewComment, talkOnly?: boolean) {
     setError('');
     try {
-      await notes!.promote!(comment);
+      await notes!.promote!(comment, talkOnly);
       setRules(old => new Set(old).add(comment.id));
       // The button is gone, so the keyboard goes on at its comment.
       document.getElementById(`review-comment-${comment.id}`)?.focus({ preventScroll: true });
@@ -248,7 +248,7 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
       setShowOrigin(false);
     },
     save: (text: string) => void save(text),
-    promote: notes?.promote ? (comment: ReviewComment) => void promote(comment) : undefined,
+    promote: notes?.promote ? (comment: ReviewComment, talkOnly?: boolean) => void promote(comment, talkOnly) : undefined,
   };
   // Stable functions keep files without a change from being drawn again.
   const latest = useRef(actions); latest.current = actions;
@@ -257,7 +257,7 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
     toggle: (path: string, open: boolean) => latest.current.toggle(path, open), unfold: (path: string, id: string) => latest.current.unfold(path, id),
     show: (path: string) => latest.current.show(path), draftChange: setDirty,
     select: canComment ? (anchor: DiffAnchor | null) => latest.current.select(anchor) : undefined, save: (text: string) => latest.current.save(text),
-    promote: canPromote ? (comment: ReviewComment) => latest.current.promote?.(comment) : undefined,
+    promote: canPromote ? (comment: ReviewComment, talkOnly?: boolean) => latest.current.promote?.(comment, talkOnly) : undefined,
   }), [canComment, canPromote]);
 
   const watchWidth = useCallback((node: HTMLDivElement | null) => {
@@ -384,6 +384,6 @@ export function ReviewDiffPanel({ cardId, projectId, round, focusComment, ref, o
   return <DiffComparison ref={ref} title={t('title')} hint={t('hint')} source={source} describe={describe} onShown={onShown} onDraftChange={onDraftChange}
     scopes={(['base', 'working', 'commit'] as const).map(item => [item, t(item)] as const)}
     comments={{ list: () => window.studio.listReviewComments(cardId), create: input => window.studio.createReviewComment({ cardId, ...input }), focus: focusComment,
-      promote: projectId ? comment => window.studio.createReviewRuleFromComment({ projectId, sourceKind: 'diff', sourceId: comment.id }) : undefined,
+      promote: projectId ? (comment, talkOnly) => window.studio.createReviewRuleFromComment({ projectId, sourceKind: 'diff', sourceId: comment.id, ...(talkOnly !== undefined && { talkOnly }) }) : undefined,
       rules: projectId ? async () => (await window.studio.reviewRules(projectId)).flatMap(rule => rule.sourceKind === 'diff' ? [rule.sourceId] : []) : undefined }} />;
 }

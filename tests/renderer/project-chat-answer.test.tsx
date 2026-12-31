@@ -203,6 +203,6 @@ describe('a correction of the manager', () => {
     expect(api.saveProjectChatThread.mock.calls[0]![0].turns[1]).toMatchObject({ rules: ['r1'] });
     expect(decideRuleSuggestion).not.toHaveBeenCalled();
     await act(async () => [...last().querySelectorAll('button')].find(button => button.textContent === 'Übernehmen')!.click());
-    expect(decideRuleSuggestion).toHaveBeenCalledExactlyOnceWith({ projectId: 'local', id: 'r1', accept: true });
+    expect(decideRuleSuggestion).toHaveBeenCalledExactlyOnceWith({ projectId: 'local', id: 'r1', accept: true, talkOnly: false });
   });
 });

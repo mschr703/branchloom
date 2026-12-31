@@ -174,7 +174,11 @@ describe('a comment as a rule of the project', () => {
     expect(place('two').querySelector('button')).toBeNull();
     expect(place('two').textContent).toContain('Projektregel, änderbar unter „Workflows“');
     await click(place('one').querySelector('button')!);
-    expect(promote).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', sourceKind: 'diff', sourceId: 'one' });
+    // First it asks what the rule is for.
+    expect(promote).not.toHaveBeenCalled();
+    await click(place('one').querySelectorAll<HTMLElement>('input[type=radio]')[1]!);
+    await click(button('Übernehmen'));
+    expect(promote).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', sourceKind: 'diff', sourceId: 'one', talkOnly: true });
     expect(place('one').querySelector('button')).toBeNull();
     expect(place('one').textContent).toContain('Projektregel');
     expect(document.activeElement).toBe(place('one'));
@@ -183,8 +187,9 @@ describe('a comment as a rule of the project', () => {
   it('keeps the button when that did not work', async () => {
     comments.mockResolvedValue([note('one', 1)]); rules.mockRejectedValue(new Error('no rules'));
     promote.mockRejectedValue(new Error('Maximal 30 Projektregeln. Alte Regeln zuerst entfernen.'));
-    await render(); await click(place('one').querySelector('button')!);
+    await render(); await click(place('one').querySelector('button')!); await click(button('Übernehmen'));
     expect(page().querySelector('[role=alert]')!.textContent).toContain('Maximal 30 Projektregeln');
+    await click(button('Abbrechen'));
     expect(place('one').querySelector('button')!.textContent).toBe('Als Projektregel übernehmen');
   });
 });
