@@ -45,7 +45,8 @@ describe('the address a card preview starts with', () => {
     pages.visited(a, 'http://127.0.0.1:41777//evil.example/x'); expect(next()).toEqual(['card', 'http://127.0.0.1:41777//evil.example/x']);
     runs.delete(a); runs.set(b, { id: 'run-3', port: 41001 });
     expect(next()).toEqual(['none', null]);
-    expect(JSON.stringify(store.db.prepare('SELECT * FROM card_pages').all())).not.toMatch(/geheim|4100|4177/u);
+    // A random card id can contain these digits.
+    expect(JSON.stringify(store.db.prepare('SELECT * FROM card_pages').all()).replaceAll(a, '')).not.toMatch(/geheim|4100|4177/u);
   });
 
   it('is never the preview of another card, also when the address was fine before', () => {
