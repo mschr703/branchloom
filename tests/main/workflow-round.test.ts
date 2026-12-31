@@ -260,8 +260,15 @@ describe('explicit local workflow rounds', () => {
       .run(f.projectId, f.card('hud'), later);
     const older = read();
     expect(older.unanswered).toBe(3);
-    expect(older.tasks[0]!.attempts[0]!.questions?.find(item => item.id === open.id)).toMatchObject({ text: open.question, inbox: false });
+    // Its run ended with it, so the person can still answer. That keeps it before the ones nobody can answer anymore.
+    expect(older.tasks[0]!.attempts[0]!.questions?.find(item => item.id === open.id)).toMatchObject({ text: open.question, inbox: true });
     expect(JSON.stringify(older)).not.toContain('Unrelated question');
+    // The answer alone starts no card of a round. A person confirms the next one.
+    const goOn = vi.fn();
+    const [settled] = answerAgentQuestions(f.store, { projectId: f.projectId, questionIds: [open.id], expectedRevisions: { [open.id]: open.cardRevision }, answer: 'One meter.' }, () => {}, goOn);
+    expect(settled).toMatchObject({ delivery: 'prepared', deliveryNote: null, inRound: true });
+    expect(goOn).not.toHaveBeenCalled();
+    f.store.db.prepare("UPDATE agent_questions SET answer_id = NULL, delivery = 'open' WHERE id = ?").run(open.id);
     f.store.db.prepare('INSERT INTO run_reference_access (run_id,member,source_id,withdrawn) VALUES (?,0,?,1)').run(sessionId, randomUUID());
     const withheld = read();
     expect(withheld.unanswered).toBe(3);

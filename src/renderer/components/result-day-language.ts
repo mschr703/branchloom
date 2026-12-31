@@ -78,6 +78,7 @@ const labels = {
   noRecord: line('Nicht erfasst', 'Not recorded', 'Aucune trace', '未记录', 'Нет записи'),
   noChange: line('Keine Datei geändert', 'No file changed', 'Aucun fichier modifié', '未更改文件', 'Файлы не изменены'),
   mixedChanges: line('Weitere Arbeit enthalten', 'Includes other work', 'Autres travaux inclus', '包含其他工作', 'Включены и другие изменения'),
+  earlierChanges: line('aus einem früheren Lauf, der letzte hat daran nichts geändert', 'from an earlier run, the last one left them as they were', 'd’une exécution précédente, la dernière n’y a rien changé', '来自更早的一次运行，最近一次没有再改动', 'из более раннего запуска, последний их не менял'),
   retest: line('Stand geändert. Erneut prüfen.', 'Work changed. Check again.', 'Version modifiée. Relancer le test.', '版本已变更，请重新测试。', 'Версия изменилась. Повторите проверку.'),
   uncertainTest: line('Stand unklar. Erneut prüfen.', 'Version unknown. Check again.', 'Version inconnue. Relancer le test.', '版本不明，请重新测试。', 'Версия неизвестна. Повторите проверку.'),
   noTest: line('Kein Test erfasst', 'No test recorded', 'Aucun test enregistré', '未记录测试', 'Нет записи о тесте'),

@@ -285,6 +285,14 @@ it('counts what a person finished without an agent and opens that card', async (
   expect(host.querySelector('.result-detail')).toBeNull();
 });
 
+it('asks for the answer a run ended without, instead of calling it broken off', async () => {
+  const { host, click, onQuestion } = await mount({}, {}, [{ id: 'wood', title: 'Forest', end: 6, state: 'attention', question: true, said: 'The forest stands.' }]);
+  expect(host.textContent).toContain('Should it play at night?');
+  expect(host.textContent).not.toContain('broke off');
+  await click('button', 'Answer');
+  expect(onQuestion).toHaveBeenCalledExactlyOnceWith('ask');
+});
+
 it('puts a question first and leads to its answer', async () => {
   const { one, click, onQuestion, onOpenCard } = await mount();
   expect(one('.result-day-sections li').textContent).toContain('Should it play at night?Mira is asking you');

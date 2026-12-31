@@ -231,7 +231,7 @@ export function ResultDay({ source, projectId, language, me, team, since, waitin
     <ul>{groups[group].slice(0, counts[group]).map(entry => <li key={entry.id} data-glide data-card={entry.id}>
       {group === 'done' || !entry.row ? <Finished entry={entry} language={language} actions={actions} />
         : group === 'running' ? <Running id={entry.id} item={entry.row.item} card={entry.card} now={now} task={source.cards.get(entry.id)?.description.trim()} language={language} actions={actions} />
-          : entry.card && entry.stage ? <Waiting entry={entry} card={entry.card} stage={entry.stage} projectId={projectId} language={language} actions={actions} />
+          : entry.card && entry.stage && !entry.row.item.questionId ? <Waiting entry={entry} card={entry.card} stage={entry.stage} projectId={projectId} language={language} actions={actions} />
             : entry.row.item.stuck ? <Stuck id={entry.id} item={entry.row.item} language={language} actions={actions} />
             : <Question id={entry.id} at={entry.at} item={entry.row.item} language={language} actions={actions} />}</li>)}</ul>
     {groups[group].length > counts[group] && <button type="button" className="text-button" onClick={() => { setCounts(before => ({ ...before, [group]: before[group] + 12 })); onMore?.(); }}>

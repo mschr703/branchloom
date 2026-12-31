@@ -196,12 +196,12 @@ describe('the cards of the queue', () => {
     await press(host, '[aria-label="Antworten: Gurken"]');
     const field = row.querySelector('textarea')!;
     expect(row.textContent).toContain('Mit deiner Antwort macht der Agent an dieser Karte weiter.');
-    expect(row.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+    expect(row.querySelector<HTMLButtonElement>('.queue-card-answer .primary-button')!.disabled).toBe(true);
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, ' Nein. ');
       field.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await act(async () => row.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    await act(async () => row.querySelector<HTMLButtonElement>('.queue-card-answer .primary-button')!.click());
     expect(answerAgentQuestions).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', questionIds: ['q'], expectedRevisions: { q: 3 }, answer: 'Nein.' });
     expect(api.retryQueueCard).not.toHaveBeenCalled();
   });

@@ -85,7 +85,8 @@ export async function ownRunEvidence(store: StudioStore, { projectId, cardId, ru
     .flatMap(({ endedAt, startedAt, notes }) => { const text = safe(notes!.new, 500); return text ? [{ day: (endedAt ?? startedAt).slice(0, 10), new: text }] : []; });
   // Commits that only Branchloom made have no words of anybody.
   const saves = new Set(store.db.prepare('SELECT head FROM session_run_saves WHERE session_id = ?').pluck().all(runId) as string[]);
-  const commits = (await runResults(store, { projectId, sessionIds: [runId] }).catch(() => []))[0]?.commits?.filter(({ commit }) => !saves.has(commit)).slice(0, ROOM.commits)
+  const found = (await runResults(store, { projectId, sessionIds: [runId] }).catch(() => []))[0];
+  const commits = (found?.earlier ? [] : found?.commits)?.filter(({ commit }) => !saves.has(commit)).slice(0, ROOM.commits)
     .flatMap(({ subject }) => safe(subject, 200) ?? []) ?? [];
   const run = quietly(() => previewRunDiff(store, { projectId, sessionId: runId, ignoreWhitespace: true }));
   const latest = store.db.prepare('SELECT id FROM sessions WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1').pluck().get(cardId) === runId;
