@@ -399,6 +399,57 @@ it.each(['draft', 'disabled', 'fixed', 'fixed duplicate', 'fixed removed', 'over
     expect(f.api.setWorkflowState).not.toHaveBeenCalled();
   });
 
+it.each(['free', 'done', 'chain', 'one card', 'manual', 'team', 'game', 'unknown'] as const)('says that a step takes free cards one after another (%s)', async mode => {
+  const f = setup(), create = vi.fn(async () => ({ id: 'draft' }));
+  const card = f.snapshot.cards[0]!;
+  f.snapshot.cards.push({ ...card, id: 'menu', title: 'Menu' }, { ...card, id: 'prices', title: 'Prices' });
+  const wait = (cardId: string, state: 'open' | 'done') => [{ cardId, title: cardId, source: 'manual' as const, state, revision: 1 }];
+  if (mode === 'chain') f.snapshot.cardWaits = { menu: wait('existing', 'open'), prices: wait('menu', 'open') };
+  if (mode === 'done') f.snapshot.cardWaits = { menu: wait('existing', 'done'), prices: wait('menu', 'open') };
+  if (mode === 'team') f.snapshot.team = { workspaceId: 'w', revisions: {} };
+  Object.assign(f.api, {
+    workflowAgentSettings: vi.fn().mockResolvedValue({ agentId: '', model: '', effort: '' }),
+    projectGitSetup: vi.fn().mockResolvedValue({ path: 'example', status: 'connected' }),
+    reviewedPlans: vi.fn().mockResolvedValue([]), reviewRules: vi.fn().mockResolvedValue([]),
+    queueOutlook: vi.fn().mockResolvedValue(null), queueResults: vi.fn().mockResolvedValue(null), createWorkflow: create,
+    ...(mode !== 'free' && { projectStudio: mode === 'unknown' ? vi.fn().mockRejectedValue(new Error('example'))
+      : vi.fn().mockResolvedValue({ place: mode === 'game' ? { key: 'example', name: 'Example game' } : null }) }),
+  });
+  await act(async () => f.root.render(<UiLanguageContext.Provider value="en">
+    <WorkflowView snapshot={f.snapshot} mutate={fn => fn()} />
+  </UiLanguageContext.Provider>));
+  await f.click('Workflow for existing cards');
+  const modal = f.host.querySelector<HTMLDialogElement>('.workflow-draft-modal')!;
+  const click = (item: Element) => act(async () => (item as HTMLElement).click());
+  const hint = () => modal.querySelector('.wf-side-by-side');
+  await f.change('.wf-draft-body > label input', 'Shop');
+  const boxes = [...modal.querySelectorAll('.option-grid input')];
+  for (const box of mode === 'one card' ? boxes.slice(0, 1) : boxes) await click(box);
+  const [, build, test] = modal.querySelectorAll('.step-main input');
+  await click(build!);
+  await click(test!);
+  expect(hint()).toBeNull();
+  if (mode !== 'manual') for (const row of modal.querySelectorAll('.workflow-step-row[data-selected] select')) await act(async () => {
+    (row as HTMLSelectElement).value = 'builder';
+    row.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  if (mode !== 'free' && mode !== 'done') { expect(hint()).toBeNull(); return; }
+  // One hint for the form, at the step where the cards begin.
+  expect(modal.querySelectorAll('.wf-side-by-side')).toHaveLength(1);
+  expect(hint()!.closest('.workflow-step-row')!.textContent).toContain('Build');
+  expect(hint()!.textContent).toContain(mode === 'free' ? '3 cards could start' : '2 cards could start');
+  await click(hint()!.querySelector('button')!);
+  expect(hint()).toBeNull();
+  const chosen = [...modal.querySelectorAll<HTMLInputElement>('.workflow-step-row[data-selected] .approval-check input')];
+  expect(chosen.map(box => box.checked)).toEqual([false, true, true, false, false, false, false, false]);
+  expect(document.activeElement).toBe(chosen[1]);
+  await click(modal.querySelector('button[type=submit]')!);
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ steps: [
+    expect.objectContaining({ columnId: 'step1', useWorktree: true, parallel: true }),
+    expect.objectContaining({ columnId: 'step2', useWorktree: false, parallel: false })] }));
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
 it.each(['working folder', 'missing', 'review'] as const)('protects the %s choice when a draft profile changes', async mode => {
   const f = setup();
   const codex = { ...agents[0]!, id: 'editor', kind: 'codex' as const, name: 'Edit', command: 'codex' };

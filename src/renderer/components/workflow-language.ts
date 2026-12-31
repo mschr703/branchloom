@@ -988,6 +988,20 @@ const labels = {
     ru: 'Отдельная рабочая копия для «{0}»',
   },
   tree: { de: 'Karten-Worktree', en: 'Card worktree', fr: 'Arbre de travail de la carte', 'zh-CN': '卡片工作树', ru: 'Рабочее дерево карточки' },
+  oneByOne: {
+    de: '{0} Karten könnten gleichzeitig beginnen. Dieser Schritt nimmt eine nach der anderen.',
+    en: '{0} cards could start at the same time. This step takes one after another.',
+    fr: '{0} cartes pourraient commencer en même temps. Cette étape les traite l’une après l’autre.',
+    'zh-CN': '有 {0} 张卡片可以同时开始。此步骤会逐张处理。',
+    ru: 'Одновременно можно начать столько карточек: {0}. Этот шаг выполняет их по одной.',
+  },
+  sideBySide: {
+    de: 'Gleichzeitig bearbeiten',
+    en: 'Work on them at the same time',
+    fr: 'Les traiter en même temps',
+    'zh-CN': '同时处理',
+    ru: 'Выполнять одновременно',
+  },
   parallelFor: {
     de: 'Karten in {0} parallel bearbeiten',
     en: 'Process cards in {0} in parallel',

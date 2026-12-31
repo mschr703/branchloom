@@ -26,6 +26,10 @@ interface Props {
   toggleWorktree: (id: string) => void;
   toggleParallel: (id: string) => void;
   toggleReview?: (id: string) => void;
+  /** How many of the chosen cards wait for nothing. Two of them could be in work at the same time. */
+  free?: number;
+  /** Ticks both boxes that a step needs for that. */
+  sideBySide?: (id: string) => void;
   changeAgent: (id: string, agentId: string) => void;
   changeModel: (id: string, model: string) => void;
   changeEffort: (id: string, effort: ColumnEffort | '') => void;
@@ -40,6 +44,8 @@ export function WorkflowStepRows(props: Props) {
   const currentLanguage = useUiLanguage();
   const language = props.language ?? currentLanguage;
   const t = workflowLabels(language);
+  // The first agent step decides how many cards begin. One hint is enough for the form.
+  const begins = props.columns.find(column => props.selectedIds.includes(column.id) && (props.agentByColumn[column.id] ?? column.agentId))?.id;
   return <div className="step-form-list">
     {props.columns.map((column) => {
       const selected = props.selectedIds.includes(column.id);
@@ -72,6 +78,16 @@ export function WorkflowStepRows(props: Props) {
             onModel={(model, effort) => { props.changeModel(column.id, model); props.changeEffort(column.id, effort); }}
             onEffort={(effort) => props.changeEffort(column.id, effort)} />
         </div>
+        {props.sideBySide && column.id === begins && agent?.enabled && !review && props.free! > 1
+          && !(props.parallelIds.includes(column.id) && props.worktreeIds.includes(column.id)) && <div className="wf-side-by-side">
+          <p role="status">{t('oneByOne', props.free!)}</p>
+          <button type="button" className="secondary-button" onClick={event => {
+            const row = event.currentTarget.closest('.workflow-step-row');
+            props.sideBySide!(column.id);
+            // The button goes away with the hint. The box for the own copy is the first one it ticked.
+            row?.querySelectorAll<HTMLElement>('.approval-check input')[1]?.focus({ preventScroll: true });
+          }}>{t('sideBySide')}</button>
+        </div>}
         {selected && review && <p className="field-help">{t('protectReview')}</p>}
         {props.programs && (program === 'missing' || program === 'unresolved') &&
           <AgentAvailability agent={agent} lookup={props.programs} />}
