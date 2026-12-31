@@ -18,6 +18,8 @@ Wenn du eine Anfrage stoppst, wartet Branchloom auf die Rückmeldung. Deine bish
 
 Eine Etappe fasst bis zu 64 Aufgaben. Schlägt der Teammanager mehr vor, stehen die übrigen unter **Weitere Etappen**. Kommt kein Vorschlag zustande, nennt die Meldung den Grund, zum Beispiel eine abgelaufene Zeit, eine unbrauchbare Antwort oder deine Codex-Reserve. Dein Text bleibt stehen und du kannst ihn noch einmal senden.
 
+Sieht ein Satz im Vorschlag nach Zugangsdaten oder einem privaten Pfad aus, steht ab dieser Stelle **[…]** und im Gespräch ein Hinweis dazu. Der übrige Entwurf bleibt erhalten. Ergänze den Satz bei Bedarf selbst.
+
 Unter **Wartet auf** soll nur stehen, was eine Aufgabe fertig braucht. Reicht eine Absprache, etwa ein Name, eine Datenform oder eine Größe, steht sie im Ergebnis beider Aufgaben, und beide können sofort beginnen. Eine spätere Aufgabe führt die Teile zusammen. Baut wirklich jedes Ergebnis auf dem vorigen auf, bleibt es bei einer Reihe. Das Modell schlägt diese Ordnung vor. Prüfe sie und ergänze eine Verbindung, wenn zwei Aufgaben doch dieselbe Datei oder denselben Bildschirm ändern.
 
 Wenn du nur einen Teil übernimmst, kannst du nach dem Anlegen der Karten oder nach einem Neustart **Zurückgestellte Aufgaben bearbeiten** wählen. Mit **Nächste Etappe auswählen** markierst du zusammengehörige Aufgaben. **Auswahl aufheben** macht das rückgängig. Prüfe, welche früheren Karten zuerst fertig sein müssen. Erst die bestätigte Übernahme legt neue Karten an.

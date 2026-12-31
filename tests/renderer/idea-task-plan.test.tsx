@@ -406,6 +406,15 @@ it('keeps the first project goal in the ordinary room on reopen, scoped to this 
   expect(f.projectPlanning.mock.calls.every(([call]) => call.action === 'prepareTasks')).toBe(true);
 });
 
+it.each([false, true])('says when a part of the answer was left out (%s)', async missing => {
+  const f = await fixture(false, true);
+  const taskPlan = { concept: 'Bahnhof', question: '', tasks: [card('gate', missing ? 'Zugang mit […]' : 'Zugang')] };
+  f.projectPlanning.mockImplementation(async call => ({ ...f.inventory, ...(call.action === 'draftTasks' && { status: 'ready' as const, taskPlan }) }));
+  await click('Vorschlag anfordern');
+  expect(document.querySelectorAll('.itp-node')).toHaveLength(1);
+  expect(document.querySelector('.itp-talk')!.textContent!.includes('Diese Stelle fehlt im Entwurf.')).toBe(missing);
+});
+
 it('selects a complete team stage without writing and saves the full editable draft only on confirmation', async () => {
   const f = await fixture(true, true);
   vi.stubGlobal('studio', { ...window.studio, teamWorkflowPlans: vi.fn() });

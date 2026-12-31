@@ -10,6 +10,8 @@ export const TASK_SOURCE_LIMIT = 32_000;
 export const TASK_MESSAGE_LIMIT = 2_000;
 export const TASK_RESULT_LIMIT = 600;
 export const TASK_TEST_LIMIT = 400;
+/** Stands in a draft where the answer looked like a password or a private path. */
+export const LEFT_OUT = '[…]';
 export const taskRoles = ['manual', 'general', 'code', 'design', 'test', 'planning'] as const;
 export type TaskNode = {
   key: string; title: string; result: string; test: string;
