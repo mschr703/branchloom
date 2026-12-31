@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Session, WorkflowStep } from '../../src/shared/types';
 import { queueLimitPause } from '../../src/shared/usage-limit';
+import { agentQuestions, answerAgentQuestions, recordAgentQuestion } from '../../src/main/agent-questions';
 import { AgentSpawnError, DONE_MARKER, type CardStart, type SessionRunner } from '../../src/main/cli';
 import { workflowRoundResults } from '../../src/main/workflow-round-results';
 import type { CodexUsageLimit } from '../../src/main/codex-usage-limit';
@@ -19,7 +20,7 @@ import { ProjectQueueEngine } from '../../src/main/queue';
 import { queueResults } from '../../src/main/queue-results';
 import { queueStartPreview, startReviewedProjectQueue } from '../../src/main/queue-start-review';
 import { SessionRecoveryMonitor } from '../../src/main/session-recovery';
-import { recordSessionLaunch } from '../../src/main/session-evidence';
+import { recordSessionLaunch, recordSessionStartPackage } from '../../src/main/session-evidence';
 import { recordProcessExited } from '../../src/main/session-finalization';
 import { StudioStore } from '../../src/main/store';
 import { UsageLimitMonitor } from '../../src/main/usage-limit-monitor';
@@ -78,6 +79,8 @@ function fixture(options: { cards?: number; steps?: Partial<WorkflowStep>[]; kin
       recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind, mode: 'one-shot',
         configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: [], promptDelivery: 'argv',
         git: { scope: 'project', head: null, dirty: null, checkedAt: new Date(state.now).toISOString() } });
+      // Like the app: a conversation that simply goes on is not told its task again.
+      if (!input.conversation?.id || input.conversation.changed) recordSessionStartPackage(store, session.id, { characters: 0, parts: [], left: [] });
       store.db.prepare('UPDATE sessions SET started_at = ? WHERE id = ?').run(new Date(state.now).toISOString(), session.id);
       starts.push({ ...input, sessionId: session.id });
       return store.session(session.id);
@@ -274,6 +277,25 @@ describe('a workflow after the usage limit', () => {
     continueLimitedRun(f.store, { workflows: f.workflows, queue: f.queue }, f.latest().sessionId, 'person');
     expect(f.latest().conversation).toEqual({ id: conversation });
     expect(f.store.card(f.cards[0]!.id).columnId).toBe(f.steps[0]!.columnId);
+  });
+
+  it('tells the conversation an answer that came while the agent still worked, and needs only the short message after the next limit', async () => {
+    const f = fixture();
+    f.workflows.setState({ id: f.flow().id, state: 'running' });
+    const run = f.latest().sessionId, conversation = f.thread(f.latest());
+    f.store.db.prepare('INSERT OR IGNORE INTO session_card_revisions (session_id, card_id, content_revision) SELECT ?, id, content_revision FROM cards WHERE id = ?').run(run, f.cards[0]!.id);
+    const { id } = recordAgentQuestion(f.store, { sessionId: run, requestId: randomUUID(), question: 'Which colour?' });
+    answerAgentQuestions(f.store, { projectId: f.project.id, questionIds: [id], expectedRevisions: { [id]: agentQuestions(f.store, f.project.id)[0]!.cardRevision }, answer: 'Green' },
+      () => { throw new Error('This one-shot run cannot accept terminal input.'); }, () => {});
+    await f.reachLimit();
+    await f.at(62);
+    expect(f.starts).toHaveLength(2);
+    expect(f.latest().conversation).toEqual({ id: conversation, changed: true });
+
+    await f.reachLimit();
+    await f.at(62);
+    expect(f.starts).toHaveLength(3);
+    expect(f.latest().conversation).toEqual({ id: conversation });
   });
 
   it('keeps the plan over a restart and leaves time to cancel', async () => {

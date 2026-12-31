@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import type { Session, Workflow } from '../shared/types';
 import { queueWorkflowIds } from '../shared/queue-cards';
 import { queueGoesOnAfterLimit, queueStoppedAtLimitSql } from '../shared/usage-limit';
+import { workedOnSince } from './agent-questions';
 import { assertCardApiContractResume } from './api-contract';
 import { assertCardComponentChoiceResume } from './card-component-choice';
 import { keepsClaudeConversation } from './claude-jsonl';
@@ -57,9 +58,13 @@ function assertSameWork(store: StudioStore, session: Session): void {
   assertCardComponentChoiceResume(store, session.cardId, session.id, store.project(session.projectId).path);
 }
 
+/** The person answered what the agent asked, but no run has had the answer yet. The conversation does not know it either. */
+const answerWaits = (db: Database.Database, cardId: string): boolean => db.prepare(`SELECT 1 FROM agent_questions q JOIN agent_question_answers a ON a.id = q.answer_id
+  WHERE q.card_id = ? AND q.delivery <> 'delivered' AND NOT ${workedOnSince('q.card_id', 'a.created_at')}`).get(cardId) !== undefined;
+
 /**
  * What the next run of this step does with its conversation. `id`: go on there. The whole task is only given again if it
- * has changed. Null: a new conversation that stays on this computer, so that it can go on after a limit. Undefined: none is kept.
+ * has changed or an answer waits. Null: a new conversation that stays on this computer, so that it can go on after a limit. Undefined: none is kept.
  */
 export function stepConversation(store: StudioStore, workflow: Workflow, cardId: string, agentId: string):
   { id: string | null; changed?: boolean; sessionId?: string } | undefined {
@@ -70,7 +75,7 @@ export function stepConversation(store: StudioStore, workflow: Workflow, cardId:
   if (session?.codexThreadId && session.codexEphemeral && session.agentId === agentId && limitedStep(store, session)?.workflow.id === workflow.id) {
     try {
       assertSameWork(store, session);
-      return { id: session.codexThreadId, changed: wait!.revised, sessionId: session.id };
+      return { id: session.codexThreadId, changed: wait!.revised || answerWaits(store.db, cardId), sessionId: session.id };
     } catch { /* A new conversation starts with the folder and the agreements as they are now. */ }
   }
   return limitContinueEnabled(store.db) ? { id: null } : undefined;
