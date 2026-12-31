@@ -147,6 +147,27 @@ describe('a single word in common', () => {
     expect(exchangeManagerDecisions(f.store, id, { decisions: 'read' })).toMatchObject({ status: 'unchanged', withdrawn: [LAMPS] });
   });
 
+  it('is remembered once an agent has read it, so that the agent and the person hear when it no longer holds', () => {
+    const f = train(), id = f.run(f.camera), lamps = f.decide(LAMPS), read = () => exchangeManagerDecisions(f.store, id, { decisions: 'read' });
+    expect(read()).toMatchObject({ status: 'unchanged', nearby: [{ what: LAMPS }] });
+    f.decide('Alle Lampen leuchten rot.', [f.lamp], [lamps.id]);
+    expect(read()).toMatchObject({ status: 'unchanged', withdrawn: [LAMPS] });
+    f.store.finishSession(id, 'exited', 0);
+    expect(f.held()).toEqual([]);
+    expect(requirementChanges(f.store, f.camera).nearby).toEqual([{ kind: 'decision', change: 'gone', text: LAMPS }]);
+    f.store.deleteNote(lamps.id);
+    expect(requirementChanges(f.store, f.camera).nearby).toEqual([{ kind: 'decision', change: 'gone' }]);
+  });
+
+  it('is one of five at most for a working agent, who is told that there are more', () => {
+    const f = train(), id = f.run(f.camera);
+    ['rot', 'blau', 'gelb', 'lila', 'rosa', 'grau'].forEach(color => f.decide(`Der Vorhang am Fenster ist ${color}.`));
+    const answer = exchangeManagerDecisions(f.store, id, { decisions: 'read' }) as { nearby: unknown[]; nearbyNote: string };
+    expect(answer.nearby).toHaveLength(5);
+    expect(answer.nearbyNote).toContain('1 more');
+    expect(requirementChanges(f.store, f.camera).nearby).toHaveLength(6);
+  });
+
   it('goes away with a new run that started with the decision', () => {
     const f = train();
     f.finish(f.camera);
@@ -169,16 +190,40 @@ describe('a single word in common', () => {
     expect(f.held()).toEqual([]);
   });
 
+  it('holds back what the same conversation was never told, also when too many cards used its words at that time', () => {
+    const f = train(), thread = randomUUID(), first = f.finish(f.camera);
+    f.store.db.prepare('UPDATE sessions SET codex_thread_id=? WHERE id=?').run(thread, first);
+    const others = ['eins', 'zwei', 'drei', 'vier'].map(name => f.card(`Fenster ${name} mit Kamera`));
+    f.decide('Die Kamera am Fenster bleibt aus.');
+    f.finish(f.camera, { thread, silent: true });
+    expect(f.held()).toEqual([]);
+    others.slice(2).forEach(id => f.store.db.prepare('UPDATE cards SET archived_at=? WHERE id=?').run(new Date().toISOString(), id));
+    expect(f.held()).toEqual([f.camera]);
+  });
+
   it('is a hint again when the decision an agent was given changes, and says so when it is gone', () => {
     const f = train(), lamps = f.decide(LAMPS);
     f.finish(f.camera);
     expect(f.hints()).toEqual([]);
     const next = f.decide('Die Lampen am Fenster sind rot.', [f.lamp], [lamps.id]);
     expect(f.held()).toEqual([]);
-    expect(requirementChanges(f.store, f.camera).nearby).toMatchObject([{ change: 'new', text: 'Die Lampen am Fenster sind rot.', words: ['Fenster'] }]);
+    const gone = { kind: 'decision', change: 'gone', text: LAMPS };
+    expect(requirementChanges(f.store, f.camera).nearby).toMatchObject([{ change: 'new', text: 'Die Lampen am Fenster sind rot.', words: ['Fenster'] }, gone]);
     f.decide('Die Lampen in der Küche hängen tiefer.', [f.lamp], [next.id]);
     expect(f.held()).toEqual([]);
-    expect(requirementChanges(f.store, f.camera).nearby).toEqual([{ kind: 'decision', change: 'gone', text: LAMPS }]);
+    expect(requirementChanges(f.store, f.camera).nearby).toEqual([gone]);
+    // Another hint must not hide it.
+    f.decide('Jede Kamera bekommt eine Abdeckung.');
+    expect(requirementChanges(f.store, f.camera).nearby).toMatchObject([{ change: 'new', text: 'Jede Kamera bekommt eine Abdeckung.' }, gone]);
+  });
+
+  it('says what an edited decision reads now, whether or not it still has a word in common', () => {
+    const f = train(), { id } = f.decide(LAMPS), cards = ['Lampen in der Küche'];
+    const say = (title: string) => { f.store.saveNote({ projectId: f.projectId, id, title, body: '', tags: ['entscheidung'], links: [] }); return requirementChanges(f.store, f.camera).nearby; };
+    f.finish(f.camera);
+    expect(say('Die Lampen am Fenster sind rot.')).toEqual([{ kind: 'decision', change: 'changed', text: 'Die Lampen am Fenster sind rot.', via: 'possible', cards, words: ['Fenster'] }]);
+    expect(say('Die Lampen im Flur sind rot.')).toEqual([{ kind: 'decision', change: 'changed', text: 'Die Lampen im Flur sind rot.', cards }]);
+    expect(say(LAMPS)).toEqual([]);
   });
 
   it('holds the result back when the words of the order made it more than a single word', () => {
@@ -222,6 +267,19 @@ describe('a board that grows', () => {
     f.finish(f.music);
     f.store.updateCard({ id: f.music, description: 'Die Musik spielt, sobald die Lampen gelb sind.' });
     expect(f.held()).toEqual([f.music]);
+  });
+
+  it('does not call a decision new that is older than the run, and asks nothing when the agent was given it', () => {
+    const f = train(), old = (title: string, tag: string) => f.store.db.prepare('UPDATE notes SET updated_at=? WHERE id=?').run('2026-01-01T00:00:00.000Z',
+      f.store.saveNote({ projectId: f.projectId, title, body: '', tags: ['entscheidung', tag], links: [] }).id);
+    old(LAMPS, 'licht');
+    old('Alles etwas leiser.', 'ton');
+    f.cards.forEach(id => f.finish(id));
+    f.store.updateCard({ id: f.camera, labels: ['Licht'] });
+    f.store.updateCard({ id: f.music, labels: ['Ton'] });
+    expect(f.held()).toEqual([f.music]);
+    expect(f.hints()).toEqual([]);
+    expect(requirementChanges(f.store, f.music).changed).toEqual([{ kind: 'decision', change: 'moved', text: 'Alles etwas leiser.', via: 'possible' }]);
   });
 });
 
@@ -269,17 +327,46 @@ describe('the explanation', () => {
     expect(changed(f, f.music)).toEqual(rules);
   });
 
-  it('says what holds instead when the earlier words are no longer saved', () => {
+  it('says what an edited rule or decision reads now, and names what is gone next to what came', () => {
     const f = train();
     const [rule] = addStarterRules(f.store, { projectId: f.projectId, rules: ['Antworte auf Deutsch.'] }), seats = f.decide('Es gibt zehn Plätze.', [f.seats]);
+    const edit = (title: string, body: string) => f.store.saveNote({ projectId: f.projectId, id: seats.id, title, body, tags: ['entscheidung'], links: [] });
     f.finish(f.seats);
     updateReviewRule(f.store, { projectId: f.projectId, id: rule!.id, body: 'Antworte auf Englisch.' });
-    f.store.saveNote({ projectId: f.projectId, id: seats.id, title: 'Es gibt zwölf Plätze.', body: '', tags: ['entscheidung'], links: [] });
-    expect(changed(f, f.seats)).toEqual([{ kind: 'rule', change: 'new', text: 'Antworte auf Englisch.' },
-      { kind: 'decision', change: 'new', text: 'Es gibt zwölf Plätze.', via: 'direct' }]);
+    edit('Es gibt zwölf Plätze.', '');
+    const english = { kind: 'rule', change: 'changed', text: 'Antworte auf Englisch.' };
+    expect(changed(f, f.seats)).toEqual([english, { kind: 'decision', change: 'changed', text: 'Es gibt zwölf Plätze.', via: 'direct' }]);
+    // Only the reason is a different one.
+    edit('Es gibt zehn Plätze.', 'Der Wagen ist kürzer.');
+    expect(changed(f, f.seats)).toEqual([english, { kind: 'decision', change: 'changed', text: 'Es gibt zehn Plätze.', via: 'direct' }]);
+
+    addStarterRules(f.store, { projectId: f.projectId, rules: ['Texte bleiben kurz.'] });
+    f.decide('Jeder Platz hat einen Tisch.', [f.seats]);
     deleteReviewRule(f.store, { projectId: f.projectId, id: rule!.id });
     f.store.deleteNote(seats.id);
-    expect(changed(f, f.seats)).toEqual([{ kind: 'rule', change: 'gone' }, { kind: 'decision', change: 'gone' }]);
+    expect(changed(f, f.seats)).toEqual([{ kind: 'rule', change: 'new', text: 'Texte bleiben kurz.' }, { kind: 'rule', change: 'gone' },
+      { kind: 'decision', change: 'new', text: 'Jeder Platz hat einen Tisch.', via: 'direct' }, { kind: 'decision', change: 'gone' }]);
+  });
+
+  it('gives the words of a decision that still holds, only no longer for this card', () => {
+    const f = train();
+    f.store.db.prepare('INSERT INTO card_run_dependencies(child_card_id,prerequisite_card_id,created_at) VALUES (?,?,?)').run(f.aisle, f.seats, new Date().toISOString());
+    f.decide('Alles wird aus Holz gebaut.', [f.seats]);
+    f.finish(f.aisle);
+    f.store.db.prepare('DELETE FROM card_run_dependencies').run();
+    expect(f.held()).toEqual([f.aisle]);
+    expect(changed(f, f.aisle)).toEqual([{ kind: 'decision', change: 'moved', text: 'Alles wird aus Holz gebaut.', cards: ['Sitze im Abteil'] }]);
+  });
+
+  it('says that a rule holds again when the agent looked while it was off', () => {
+    const f = train(), [rule] = addStarterRules(f.store, { projectId: f.projectId, rules: ['Antworte auf Deutsch.'] }), id = f.run(f.music);
+    const set = (enabled: boolean) => updateReviewRule(f.store, { projectId: f.projectId, id: rule!.id, enabled });
+    set(false);
+    exchangeManagerDecisions(f.store, id, { decisions: 'read' });
+    set(true);
+    f.store.finishSession(id, 'exited', 0);
+    expect(f.held()).toEqual([f.music]);
+    expect(changed(f, f.music)).toEqual([{ kind: 'rule', change: 'again', text: 'Antworte auf Deutsch.' }]);
   });
 
   it('keeps words back that must not be shown, and shortens a long rule', () => {

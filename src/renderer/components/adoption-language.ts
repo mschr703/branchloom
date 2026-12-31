@@ -163,11 +163,16 @@ const labels = {
     'Vérifie si le résultat y correspond. Ne modifie que le nécessaire et indique à la fin ce que tu as vérifié.',
     '请检查结果是否符合。只修改必要的部分，并在最后说明你检查了什么。', 'Проверь, подходит ли к этому результат. Меняй только необходимое и в конце напиши, что было проверено.'),
   newRule: line('Neue Regel: „{0}“', 'New rule: “{0}”', 'Nouvelle règle : « {0} »', '新规则：“{0}”', 'Новое правило: «{0}»'),
+  changedRule: line('Geänderte Regel: „{0}“', 'Changed rule: “{0}”', 'Règle modifiée : « {0} »', '已更改的规则：“{0}”', 'Изменённое правило: «{0}»'),
   goneRule: line('Regel gilt nicht mehr: „{0}“', 'Rule no longer applies: “{0}”', 'Règle qui ne s’applique plus : « {0} »', '规则不再有效：“{0}”', 'Правило больше не действует: «{0}»'),
+  againRule: line('Regel gilt wieder: „{0}“', 'Rule applies again: “{0}”', 'Règle de nouveau en vigueur : « {0} »', '规则重新生效：“{0}”', 'Правило снова действует: «{0}»'),
+  earlierRule: line('Eine frühere Regel gilt so nicht mehr.', 'An earlier rule no longer applies as it was.', 'Une règle antérieure ne s’applique plus telle quelle.', '之前的一项规则已不再按原样有效。', 'Прежнее правило в этом виде больше не действует.'),
   otherRules: line('Die Projektregeln haben sich geändert.', 'The project rules have changed.', 'Les règles du projet ont changé.', '项目规则已更改。', 'Правила проекта изменились.'),
   newDecision: line('Neue Entscheidung: „{0}“', 'New decision: “{0}”', 'Nouvelle décision : « {0} »', '新决定：“{0}”', 'Новое решение: «{0}»'),
+  changedDecision: line('Geänderte Entscheidung: „{0}“', 'Changed decision: “{0}”', 'Décision modifiée : « {0} »', '已更改的决定：“{0}”', 'Изменённое решение: «{0}»'),
   movedDecision: line('Entscheidung ist anders zugeordnet: „{0}“', 'Decision is assigned differently: “{0}”', 'Décision attribuée autrement : « {0} »', '决定的关联已更改：“{0}”', 'Решение привязано иначе: «{0}»'),
   goneDecision: line('Entscheidung gilt nicht mehr: „{0}“', 'Decision no longer applies: “{0}”', 'Décision qui ne s’applique plus : « {0} »', '决定不再有效：“{0}”', 'Решение больше не действует: «{0}»'),
+  againDecision: line('Entscheidung gilt wieder: „{0}“', 'Decision applies again: “{0}”', 'Décision de nouveau en vigueur : « {0} »', '决定重新生效：“{0}”', 'Решение снова действует: «{0}»'),
   someDecision: line('Eine Entscheidung ist dazugekommen.', 'A decision has been added.', 'Une décision s’est ajoutée.', '新增了一项决定。', 'Добавилось решение.'),
   earlierDecision: line('Eine frühere Entscheidung gilt so nicht mehr.', 'An earlier decision no longer applies as it was.', 'Une décision antérieure ne s’applique plus telle quelle.', '之前的一项决定已不再按原样有效。', 'Прежнее решение в этом виде больше не действует.'),
   newDesign: line('Neue Designregeln wurden freigegeben.', 'New design rules were approved.', 'De nouvelles règles de conception ont été validées.', '已批准新的设计规则。', 'Одобрены новые правила дизайна.'),
@@ -213,19 +218,24 @@ const project: Partial<Record<AdoptionTextKey, ReturnType<typeof line>>> = {
 export const adoptionText = (language: LanguagePreference) => (key: AdoptionTextKey, ...values: string[]) =>
   ((/^(?:main|master)$/.test(values.at(-1) ?? '') && project[key]) || labels[key])[language].replace(/\{(\d)\}/g, (_, index: string) => values[Number(index)] ?? '');
 
+/** With the words that a person saved, and without them when they are no longer there: what came, what is gone, and anything else. */
+const said = {
+  decision: { new: 'newDecision', gone: 'goneDecision', changed: 'changedDecision', moved: 'movedDecision', again: 'againDecision' },
+  rule: { new: 'newRule', gone: 'goneRule', changed: 'changedRule', moved: 'changedRule', again: 'againRule' },
+} as const satisfies Record<'decision' | 'rule', Record<ChangedRequirement['change'], AdoptionTextKey>>;
+const unsaid = {
+  decision: ['someDecision', 'earlierDecision', 'earlierDecision'], rule: ['otherRules', 'earlierRule', 'otherRules'],
+  design: ['newDesign', 'goneDesign', 'otherDesign'], style: ['newStyle', 'goneStyle', 'otherStyle'], source: ['otherSource', 'goneSource', 'otherSource'],
+  project: ['otherSharing', 'otherSharing', 'otherSharing'], unknown: ['otherUnknown', 'otherUnknown', 'otherUnknown'],
+} as const satisfies Record<ChangedRequirement['kind'], readonly [AdoptionTextKey, AdoptionTextKey, AdoptionTextKey]>;
+
 /** One thing that is different since a run, and how it came to this card. The words are those of the person who saved it. */
-export function requirementLine(language: LanguagePreference, { kind, change, text, via, cards = [], words = [] }: ChangedRequirement): { text: string; from: string } {
-  const t = adoptionText(language), said = kind === 'decision' || kind === 'rule' && change !== 'changed' ? text : undefined;
-  const key = ({
-    decision: said ? { new: 'newDecision', gone: 'goneDecision', changed: 'movedDecision' } : { new: 'someDecision', gone: 'earlierDecision', changed: 'earlierDecision' },
-    rule: said ? { new: 'newRule', gone: 'goneRule', changed: 'otherRules' } : { new: 'otherRules', gone: 'otherRules', changed: 'otherRules' },
-    design: { new: 'newDesign', gone: 'goneDesign', changed: 'otherDesign' }, style: { new: 'newStyle', gone: 'goneStyle', changed: 'otherStyle' },
-    source: { new: 'otherSource', gone: 'goneSource', changed: 'otherSource' }, project: { new: 'otherSharing', gone: 'otherSharing', changed: 'otherSharing' },
-    unknown: { new: 'otherUnknown', gone: 'otherUnknown', changed: 'otherUnknown' },
-  } as const satisfies Record<ChangedRequirement['kind'], Record<ChangedRequirement['change'], AdoptionTextKey>>)[kind][change];
+export function requirementLine(language: LanguagePreference, { kind, change, text, via, cards = [], words: shared = [] }: ChangedRequirement): { text: string; from: string } {
+  const t = adoptionText(language), words = kind === 'decision' || kind === 'rule' ? text : undefined;
+  const line = words && (kind === 'decision' || kind === 'rule') ? t(said[kind][change], words) : t(unsaid[kind][change === 'new' || change === 'again' ? 0 : change === 'gone' ? 1 : 2]);
   const names = cards.map(card => t('quoted', card)).join(', ');
   const from = via === 'direct' ? t('forThisCard') : names && t(via === 'prerequisite' ? 'forEarlier' : 'forOthers', names);
-  return { text: said ? t(key, said) : t(key), from: [from, via === 'possible' && words.length > 0 && t(words.length > 1 ? 'sharedWords' : 'sharedWord', words.join(', '))].filter(Boolean).join(' ') };
+  return { text: line, from: [from, via === 'possible' && shared.length > 0 && t(shared.length > 1 ? 'sharedWords' : 'sharedWord', shared.join(', '))].filter(Boolean).join(' ') };
 }
 
 /** What a new run has to look at. The app sends all current requirements along with it anyway. */

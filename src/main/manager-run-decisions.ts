@@ -78,14 +78,25 @@ export function installManagerRunDecisions(store: StudioStore): void {
 }
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-interface Change { id: string; what: string; why: string; tags?: string[]; cards: readonly { id: string }[] }
+interface Change { id: string; what: string; why: string; /** When it was last saved. */ at: string; tags?: string[]; cards: readonly { id: string }[] }
 interface RecordRow {
   session_id: string; scope: string; selected: string; original: string; offered: string | null; receipt: string | null;
   read_at: string | null; outcome: 'considered' | 'question' | 'blocked' | null; answered_at: string | null;
   known: string | null; omitStyle?: boolean;
 }
-/** What a run started from. `seen` is each decision that shared a word with its card, even one that half the board uses. `told` is what went along because of a single one. */
-interface Known { seen: string[]; told: string[] }
+/** What a run started from, only as fingerprints. */
+interface Known {
+  /** Each decision that shared a word with its card, even one that half the board uses. */
+  seen: string[];
+  /** What went along because of a single word. */
+  told: string[];
+  /** What the agent fetched later because of a single one. It stays a hint, because that says nothing about the result. */
+  read: string[];
+  /** The note or rule behind each of them, so that an edited one is not taken for a new one. */
+  from: Record<string, string>;
+}
+const NOTHING: Known = { seen: [], told: [], read: [], from: {} };
+const knownBy = (run?: { known?: string | null }) => run?.known ? { ...NOTHING, ...JSON.parse(run.known) as Partial<Known> } : null;
 type Run = Partial<Pick<RecordRow, 'session_id' | 'selected' | 'original' | 'offered' | 'known' | 'omitStyle'>>;
 /** Earlier receipts have one stamp for all rules together. */
 const TOGETHER = '"rules:';
@@ -114,14 +125,14 @@ function launchStyle<T extends LaunchRow>(row: T) {
 
 /** Only confirmed notes can trigger a check, never questions, drafts or unconfirmed suggestions. */
 function privateChanges(db: Database.Database, projectId: string, replaced = false): Change[] {
-  const rows = db.prepare(`SELECT n.id,n.title,n.body,n.tags_json,coalesce(d.cards_json,'[]') AS cards_json
+  const rows = db.prepare(`SELECT n.id,n.title,n.body,n.updated_at AS at,n.tags_json,coalesce(d.cards_json,'[]') AS cards_json
     FROM notes n LEFT JOIN decision_details d ON n.id=d.note_id
     WHERE n.project_id=? AND n.tags_json<>'[]' ORDER BY n.rowid DESC`).all(projectId) as
-    { id: string; title: string; body: string; tags_json: string; cards_json: string }[];
+    { id: string; title: string; body: string; at: string; tags_json: string; cards_json: string }[];
   return rows.flatMap(row => {
     const tags = JSON.parse(row.tags_json) as string[];
     if (replaced ? !isReplaced(tags) : !isDecision(tags) || isReplaced(tags)) return [];
-    return [{ id: row.id, what: compact(row.title), why: row.body.trim(), tags: otherTags(tags),
+    return [{ id: row.id, what: compact(row.title), why: row.body.trim(), at: row.at, tags: otherTags(tags),
       cards: (JSON.parse(row.cards_json) as string[]).map(id => ({ id })) }];
   });
 }
@@ -153,12 +164,12 @@ function prerequisites(db: Database.Database, projectId: string, cardId: string,
 
 function changes(db: Database.Database, projectId: string, local: boolean, hosted = false) {
   const scope = local ? 'private' : db.prepare('SELECT workspace_id FROM team_projects WHERE project_id=?').pluck().get(projectId) as string | undefined;
-  const decisions = local ? privateChanges(db, projectId)
+  const decisions: Change[] = local ? privateChanges(db, projectId)
     : scope ? teamDecisions(teamDecisionMessages(db, projectId), () => true).current : [];
   // A team message can carry a shortened ID. Do not select either of two cards with the same prefix.
   const cards = !local && decisions.length ? db.prepare('SELECT id FROM cards WHERE project_id=?').pluck().all(projectId) as string[] : [];
-  const rules = local ? projectRules(db, projectId).filter(rule => rule.enabled).map(rule => rule.body)
-    : scope ? releasedRules(db, projectId, hosted) : [];
+  const own = local ? projectRules(db, projectId).filter(rule => rule.enabled) : [];
+  const rules = local ? own.map(rule => rule.body) : scope ? releasedRules(db, projectId, hosted) : [];
   const guide = db.prepare('SELECT approved_json FROM project_design_guides WHERE project_id=?').pluck().get(projectId) as string | null;
   const design = guide && scope ? designContext(JSON.parse(guide), local ? null : scope) : '';
   const stamp = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -169,7 +180,7 @@ function changes(db: Database.Database, projectId: string, local: boolean, hoste
   return (cardId: string, run: Run = {}) => {
     const style = scope && !run.omitStyle ? styleContext({ db }, projectId, cardId) : '';
     const sent = new Set(JSON.parse(run.selected ?? '[]') as string[]);
-    const start = run.known ? JSON.parse(run.known) as Known : null;
+    const start = knownBy(run);
     const linked = decisions.map(item => ({ ...item, digest: hash([item.id, item.what, item.why]), cards: item.cards.flatMap(({ id }) => {
       if (local) return [id];
       const hits = id.length >= 8 ? cards.filter(key => key.startsWith(id)) : [];
@@ -184,30 +195,33 @@ function changes(db: Database.Database, projectId: string, local: boolean, hoste
       { ...card, id: cardId, labels: JSON.parse(card.labels_json), planningArea: card.planning_area, nextStep: card.next_step }, '', texts) : [];
     const shared = new Map(find(other, []).map(({ item, words }) => [item.id, short(hash([item.digest, words]))]));
     const matches = new Map(shared.size ? find(other.filter(item => shared.has(item.id)), board ??= boardTexts({ db }, projectId)).map(match => [match.item.id, match]) : []);
-    const near: { key: string; seen: string; what: string; why: string; cards: string[]; words: string[] }[] = [];
-    const entries = linked.flatMap(({ id, what, why, cards, digest }) => {
-      const match = matches.get(id), held = 'possible:' + digest;
+    const near: (typeof linked[number] & { words: string[] })[] = [];
+    const entries = linked.flatMap(item => {
+      const { id, cards, digest } = item, match = matches.get(id), words = match?.words ?? [], held = 'possible:' + digest;
       let via = cards.includes(cardId) ? 'direct' as const : cards.some(key => upstream.has(key)) ? 'prerequisite' as const
         // A match that this run answers for stays one, whatever else came onto the board.
         : sent.has(id) || run.original?.includes(held) || run.offered?.includes(held) ? 'possible' as const : null;
       if (!via && match) {
-        const key = short(digest), seen = shared.get(id)!;
-        // It held before the start and shares nothing more with this card since then. Only the board around them changed.
-        const before = match.words.length > 0 && (start?.told.includes(key) || start?.seen.includes(seen));
+        // The agent was given it. Or it held before the start and shares nothing more with this card since then, only the board around them changed.
+        const before = start?.told.includes(short(digest)) || words.length > 0 && start?.seen.includes(shared.get(id)!);
         // A single word proves no connection. The person sees it before anything is taken over. Nobody would in a shared project.
-        if (!before && match.near && local) near.push({ key, seen, what, why, cards, words: match.words });
+        if (!before && match.near && local) near.push({ ...item, words });
         else if (!before) via = 'possible';
       }
-      return via ? [{ id, key: (via === 'direct' ? '' : via + ':') + digest, what, why, via, cards, words: match?.words ?? [] }] : [];
+      return via ? [{ ...item, key: (via === 'direct' ? '' : via + ':') + digest, via, words }] : [];
     });
-    const all = linked.map(item => short(item.digest));
+    const all = new Map(linked.map(item => [short(item.digest), item])), answered = new Set(entries.map(entry => entry.id));
+    const from = Object.fromEntries([...own.map(({ id, body }) => [short(stamp(body)), id]),
+      ...linked.filter(({ id }) => answered.has(id) || shared.has(id)).map(({ id, digest }) => [short(digest), id])]) as Known['from'];
     const rest = [...(design ? ['design:' + stamp(design)] : []), ...(style ? ['style:' + stamp(style)] : []), ...entries.map(entry => entry.key)];
-    return { scope: scope ?? 'closed', entries, near, rules, design, style, all,
-      /** What the run got because of a single word and what no longer holds. */
-      gone: start?.told.filter(key => !all.includes(key)) ?? [],
+    return { scope: scope ?? 'closed', entries, near, rules, design, style, all, from,
+      /** What the run got because of a single word and what no longer holds. `now` is what it reads instead, unless that stands above anyway. */
+      gone: [...new Set([...start?.told ?? [], ...start?.read ?? []])].filter(key => !all.has(key)).map(key => ({ key, now: linked.find(item => item.id === start!.from[key]) }))
+        .filter(({ now }) => !now || !answered.has(now.id) && !near.some(item => item.id === now.id)),
       /** In the form of a saved one, so that the two can be compared. */
       version: (saved = '') => JSON.stringify([...(saved.includes(TOGETHER) ? together : each), ...rest].sort()),
-      known: (told: string[] = [], open: string[] = []) => JSON.stringify({ seen: [...shared.values()].filter(key => !open.includes(key)), told } satisfies Known) };
+      known: (told: string[] = [], before?: Known) => JSON.stringify({ seen: [...shared.values()].filter(key => !before || before.seen.includes(key)), told,
+        read: before?.read ?? [], from: { ...before?.from, ...from } } satisfies Known) };
   };
 }
 
@@ -257,16 +271,15 @@ export function bindDecisionSources(store: StudioStore, sessionId: string, threa
   }
   if (!sent.length && !earlier && !style) return;
   const keys = new Map(sent.map(item => [item, short(hash([item.id, item.what, item.why]))]));
-  if ([...keys.values()].some(key => !current.all.includes(key))) throw Error('Eine Entscheidung hat sich geändert. Prüfe den Auftrag erneut.');
+  if ([...keys.values()].some(key => !current.all.has(key))) throw Error('Eine Entscheidung hat sich geändert. Prüfe den Auftrag erneut.');
   // In a shared project a single word still counts like any other match.
   const single = sent.filter(item => item.near && current.scope === 'private');
   const selected = JSON.stringify([...new Set([...(prior ? JSON.parse(prior) as string[] : []), ...sent.filter(item => !single.includes(item)).map(item => item.id)])]);
   const bound = forCard(session.cardId, { ...before, selected });
-  const told = [...(refreshed || !earlier?.known ? [] : (JSON.parse(earlier.known) as Known).told), ...single.map(item => keys.get(item)!)];
-  // What the conversation was not told stays open.
-  const open = earlier ? bound.near.filter(item => !told.includes(item.key)).map(item => item.seen) : [];
+  // What the conversation was never told stays open, whatever the board looked like at that time.
+  const went = earlier && (refreshed ? { ...NOTHING, seen: knownBy(earlier)?.seen ?? [] } : knownBy(earlier) ?? NOTHING);
   store.db.prepare('UPDATE manager_run_decisions SET selected=?, original=?, known=? WHERE session_id=?')
-    .run(selected, bound.version(), bound.known(told, open), sessionId);
+    .run(selected, bound.version(), bound.known([...went?.told ?? [], ...single.map(item => keys.get(item)!)], went), sessionId);
 }
 
 /** Only the approved card context participates. This digest never includes a personal prompt or private rules. */
@@ -376,7 +389,7 @@ export function managerDecisionBasis(store: StudioStore, cardId: string): string
   const row = writer ? record(store.db, writer) : undefined;
   const current = approved(store, store.card(cardId).projectId)(cardId, row ?? { session_id: writer });
   // A hint that came later was not part of what somebody looked at. Without one the form stays, so that earlier evidence still counts.
-  const version = current.version(row ? row.offered ?? row.original : TOGETHER), hints = row ? [...current.near.map(item => item.key), ...current.gone].sort() : [];
+  const version = current.version(row ? row.offered ?? row.original : TOGETHER), hints = row ? [...current.near.map(item => short(item.digest)), ...current.gone.map(item => item.key)].sort() : [];
   return version !== '[]' || hints.length ? [hash([current.scope, version, ...(hints.length ? [hints] : [])])] : [];
 }
 
@@ -407,10 +420,17 @@ export function requirementChanges(store: StudioStore, cardId: string): Requirem
   const words = (text = '') => !text || unsafe([text]) ? {} : { text: clip(compact(text), 200) };
   const title = db.prepare('SELECT title FROM cards WHERE id=?').pluck();
   const names = (cards: readonly string[]) => cards.filter(id => id !== cardId).flatMap(id => title.get(id) as string | undefined ?? []);
-  const earlier = former(db, projectId, local);
-  // An edited one leaves nothing of its earlier words. What holds instead stands above.
-  const list = (kind: 'rule' | 'decision', came: ChangedRequirement[], went: (string | undefined)[]) => changed.push(...came,
-    ...went.filter((text, at) => text || !came.length && went.indexOf(text) === at).map(text => ({ kind, change: 'gone' as const, ...words(text) })));
+  const earlier = former(db, projectId, local), { from } = knownBy(row) ?? NOTHING, started = Date.parse(store.session(writer!).startedAt);
+  const original = JSON.parse(row.original) as string[], left = new Set<string>();
+  /** It was edited since the run got it. */
+  const edited = new Set(Object.entries(from).flatMap(([key, id]) => current.all.has(key) || current.from[key] ? [] : [id]));
+  const decision = ({ id, digest, what, cards, at, key, via, words: shared = [] }: Version['near'][number] & Partial<Version['entries'][number]>): ChangedRequirement => ({ kind: 'decision',
+    change: key && original.includes(key) ? 'again' : left.has(short(digest)) ? 'moved' : edited.has(id) ? 'changed'
+      // One from before the start came to this card in another way, for example with a label. A conversation may only not have been told yet.
+      : from[short(digest)] || !(Date.parse(at) < started) ? 'new' : 'moved', ...words(what), ...(via && { via }),
+    ...(names(cards).length > 0 && { cards: names(cards) }), ...(shared.length > 0 && { words: shared }) });
+  /** What is gone and left no words behind is said once. */
+  const once = (items: ChangedRequirement[]) => items.filter((item, at) => item.text || items.findIndex(other => !other.text) === at);
   if (status !== 'unchanged' && status !== 'considered') {
     // What the agent last answered for, or read before the person took it back.
     const saved = row.offered && (row.outcome === 'considered' || row.original === current.version(row.original)) ? row.offered : row.original;
@@ -419,25 +439,23 @@ export function requirementChanges(store: StudioStore, cardId: string): Requirem
     const isRule = (key: string) => key.startsWith('rule:');
     // One that was switched off is still in the list.
     const rules = new Map([...current.rules, ...projectRules(db, projectId).map(({ body }) => body)].map(body => ['rule:' + createHash('sha256').update(body).digest('hex'), body]));
-    list('rule', added.filter(isRule).map(key => ({ kind: 'rule', change: 'new', ...words(rules.get(key)) })), removed.filter(isRule).map(key => rules.get(key)));
+    const came = added.filter(isRule), rule = (key: string) => key.slice(5, 21), ids = came.map(key => current.from[rule(key)]);
+    changed.push(...came.map((key, at): ChangedRequirement => ({ kind: 'rule', change: original.includes(key) ? 'again' : edited.has(ids[at]!) ? 'changed' : 'new', ...words(rules.get(key)) })),
+      ...once(removed.filter(key => isRule(key) && !(from[rule(key)] && ids.includes(from[rule(key)]))).map(key => ({ kind: 'rule', change: 'gone', ...words(rules.get(key)) }))));
     for (const kind of ['rules', 'design', 'style'] as const) {
       const came = added.some(key => key.startsWith(kind + ':')), went = removed.some(key => key.startsWith(kind + ':'));
       if (came || went) changed.push({ kind: kind === 'rules' ? 'rule' : kind, change: came && went ? 'changed' : came ? 'new' : 'gone' });
     }
-    const digest = (key: string) => key.replace(/^(?:prerequisite|possible):/, '');
-    const fresh = current.entries.filter(({ key }) => added.includes(key));
-    list('decision', fresh.map(({ key, what, via, cards, words: shared }) => ({ kind: 'decision',
-      // The run knew it, but not that it belongs to this card in this way.
-      change: removed.some(other => digest(other) === digest(key)) ? 'changed' : 'new', ...words(what), via,
-      ...(names(cards).length > 0 && { cards: names(cards) }), ...(shared.length > 0 && { words: shared }) })),
-    removed.filter(key => !/^(?:rules?|design|style):|^unknown$/.test(key) && !fresh.some(entry => digest(entry.key) === digest(key))).map(key => earlier(digest(key))));
+    for (const key of removed) if (!/^(?:rules?|design|style):|^unknown$/.test(key)) left.add(short(key.replace(/^(?:prerequisite|possible):/, '')));
+    changed.push(...current.entries.filter(({ key }) => added.includes(key)).map(decision), ...once([...left].flatMap((key): ChangedRequirement[] => {
+      const now = current.all.get(key) ?? [...current.all.values()].find(item => item.id === from[key]);
+      if (!now) return [{ kind: 'decision', change: 'gone', ...words(earlier(key)) }];
+      return current.entries.some(entry => entry.id === now.id) ? [] : [decision({ ...now, words: [] })];
+    })));
     if (!changed.length) changed.push({ kind: 'unknown', change: 'changed' });
   }
-  const nearby: ChangedRequirement[] = current.near.map(({ what, cards, words: shared }) => ({ kind: 'decision', change: 'new', ...words(what), via: 'possible',
-    ...(names(cards).length > 0 && { cards: names(cards) }), words: shared }));
-  // The one that took its place says more.
-  if (!nearby.length) for (const key of current.gone) nearby.push({ kind: 'decision', change: 'gone', ...words(earlier(key)) });
-  return { changed, nearby };
+  return { changed, nearby: [...current.near.map(item => decision({ ...item, via: 'possible' })),
+    ...once(current.gone.map(({ key, now }) => now ? decision({ ...now, words: [] }) : { kind: 'decision', change: 'gone', ...words(earlier(key)) }))] };
 }
 
 /** Only explicit, bounded decisions. A partial set could misrepresent an exception. */
@@ -472,12 +490,15 @@ export function decisionDeliveries(store: StudioStore, projectId: string) {
 
 /** For a working agent. These prove no connection, so they neither stop it nor ask for a receipt. */
 function nearbyDecisions(store: StudioStore, projectId: string, { near, gone }: Version) {
-  const nearby = near.filter(({ what, why }) => what.length + why.length <= 1400 && !unsafe([what, why])).slice(0, 5)
-    .map(({ what, why, words }) => ({ what, why, sharedWords: words }));
+  const sent = near.filter(({ what, why }) => what.length + why.length <= 1400 && !unsafe([what, why])).slice(0, 5);
   const earlier = former(store.db, projectId, localProject(store, projectId));
-  const withdrawn = gone.slice(0, 5).map(earlier).map(text => text && !unsafe([text]) ? text : 'One of the decisions from the start of this run. Its text is no longer saved.');
-  return (nearby.length > 0 || withdrawn.length > 0) && { ...(nearby.length > 0 && { nearby }), ...(withdrawn.length > 0 && { withdrawn }),
-    nearbyNote: 'These share only one word with this card. Follow a nearby decision if your work touches its subject, no longer follow a withdrawn one, otherwise go on. No reply is needed. If you cannot tell whether it applies, say so in your final message.' };
+  const withdrawn = gone.slice(0, 5).map(({ key, now }) => { const text = now?.what ?? earlier(key);
+    return !text || unsafe([text]) ? 'One of the decisions this run was given. Its text is no longer saved.' : now ? `One of the decisions this run was given. It now reads: ${text}` : text; });
+  const more = near.length - sent.length + gone.length - withdrawn.length;
+  return { sent: sent.map(item => short(item.digest)), answer: (sent.length > 0 || withdrawn.length > 0 || more > 0) && {
+    ...(sent.length > 0 && { nearby: sent.map(({ what, why, words }) => ({ what, why, sharedWords: words })) }), ...(withdrawn.length > 0 && { withdrawn }),
+    nearbyNote: 'These share only one word with this card. Follow a nearby decision if your work touches its subject, no longer follow a withdrawn one, otherwise go on. No reply is needed. If you cannot tell whether it applies, say so in your final message.'
+      + (more > 0 ? ` ${more} more can only be seen in Branchloom. Ask the user in your final message to check them there.` : '') } };
 }
 
 /** The only parameters the caller controls are the action and an opaque receipt. Project, card and run are bound by the caller's live grant. */
@@ -495,7 +516,10 @@ export function exchangeManagerDecisions(store: StudioStore, sessionId: string, 
     if (status === 'unavailable') throw Error('Decision scope changed.');
     const now = new Date().toISOString();
     if (input.decisions === 'read' && Object.keys(input).length === 1) {
-      const nearby = nearbyDecisions(store, card.projectId, current);
+      const { sent, answer: nearby } = nearbyDecisions(store, card.projectId, current), known = knownBy(row) ?? NOTHING;
+      // When one of them no longer holds, the agent and the person have to hear of it.
+      store.db.prepare('UPDATE manager_run_decisions SET known=? WHERE session_id=?')
+        .run(JSON.stringify({ ...known, read: [...new Set([...known.read, ...sent])], from: { ...known.from, ...current.from } } satisfies Known), sessionId);
       if (status !== 'waiting' && status !== 'received') return { status, ...nearby };
       // Repeated reads must return the very same evidence and receipt.
       const shown = current.entries;

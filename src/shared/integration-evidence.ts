@@ -45,7 +45,8 @@ export type LastRunDoubt = 'stopped' | 'elsewhere';
 export interface ChangedRequirement {
   /** `unknown` when nothing says any more what it was. */
   kind: 'decision' | 'rule' | 'design' | 'style' | 'source' | 'project' | 'unknown';
-  change: 'new' | 'gone' | 'changed';
+  /** `moved`: it reads as before and concerns this card in another way or no longer. `again`: it did not hold when the agent last looked. */
+  change: 'new' | 'gone' | 'changed' | 'moved' | 'again';
   /** The words of the decision or rule. Missing when they are no longer saved. */
   text?: string;
   /** How a decision came to this card. */

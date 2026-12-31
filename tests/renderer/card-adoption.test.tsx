@@ -1054,17 +1054,22 @@ it.each(['de', 'en', 'fr', 'zh-CN', 'ru'] as const)('fills in names and scripts 
 });
 
 it.each(['de', 'en', 'fr', 'zh-CN', 'ru'] as const)('says in %s what changed since a run, whatever is still known about it', language => {
-  const all = (['decision', 'rule', 'design', 'style', 'source', 'project', 'unknown'] as const).flatMap(kind => (['new', 'gone', 'changed'] as const).flatMap(change =>
+  const changes = ['new', 'gone', 'changed', 'moved', 'again'] as const;
+  const all = (['decision', 'rule', 'design', 'style', 'source', 'project', 'unknown'] as const).flatMap(kind => changes.flatMap(change =>
     [{ kind, change }, { kind, change, text: 'main' }, { kind, change, text: 'main', via: 'direct' as const }, { kind, change, text: 'main', via: 'possible' as const, cards: ['A', 'master'], words: ['b', 'main'] }]));
   for (const item of all) {
     const said = requirementLine(language, item);
     expect(said.text).not.toMatch(/undefined|\{\d\}/);
     expect(said.text.length).toBeGreaterThan(5);
-    if (item.text && ['decision', 'rule'].includes(item.kind) && !(item.kind === 'rule' && item.change === 'changed')) expect(said.text).toContain('main');
+    if (item.text && ['decision', 'rule'].includes(item.kind)) expect(said.text).toContain('main');
     if ('words' in item && item.kind === 'decision') { expect(said.from).toMatch(/A.*master.*b.*main/); expect(said.from).not.toMatch(/undefined|\{\d\}/); }
   }
   // A source that is released again must not read as if it were still withdrawn.
   expect(requirementLine(language, { kind: 'source', change: 'changed' }).text).not.toBe(requirementLine(language, { kind: 'source', change: 'gone' }).text);
+  // An edited one is not a new one, and one that only concerns another card now is not gone.
+  expect(new Set(changes.map(change => requirementLine(language, { kind: 'decision', change, text: 'main' }).text)).size).toBe(5);
+  expect(new Set(changes.map(change => requirementLine(language, { kind: 'rule', change, text: 'main' }).text)).size).toBe(4);
+  expect(requirementLine(language, { kind: 'rule', change: 'gone' }).text).not.toBe(requirementLine(language, { kind: 'rule', change: 'new' }).text);
   // Each kind reads differently.
   expect(new Set(all.filter(item => !item.text).map(item => requirementLine(language, item).text)).size).toBeGreaterThanOrEqual(10);
 });
