@@ -152,7 +152,7 @@ export function decideRuleSuggestion(store: StudioStore, input: DecideRuleSugges
   return store.db.transaction(() => {
     const row = store.db.prepare(`${select} WHERE r.id = ? AND r.project_id = ? AND r.state = 'open'`).get(input.id, input.projectId) as Row | undefined;
     if (!row) throw new Error('Dieser Vorschlag ist nicht mehr offen.');
-    const rule = input.accept ? acceptCorrectionRule(store, { projectId: input.projectId, id: row.id, body: input.body ?? row.body, words: row.words }) : null;
+    const rule = input.accept ? acceptCorrectionRule(store, { projectId: input.projectId, id: row.id, body: input.body ?? row.body, words: row.words, talkOnly: input.talkOnly }) : null;
     store.db.prepare('UPDATE rule_suggestions SET state = ? WHERE id = ?').run(input.accept ? 'accepted' : 'dismissed', row.id);
     return rule;
   }).immediate();

@@ -203,7 +203,7 @@ function BatchPanel({ projectId, language, onIntegrated, onOpenCard, changesFor,
         : plan ? <>
           <div className="batch-target"><strong>{plan.targetBranch}</strong><code>{plan.targetHead.slice(0, 9)} → {plan.resultHead.slice(0, 9)}</code></div>
           {plan.cards.map(row => <Fragment key={row.cardId}><div className="batch-target"><bdi>{row.title}</bdi><code>{row.sourceHead.slice(0, 9)}</code></div>
-            {!!row.requirements?.nearby.length && <div className="batch-concerns"><p data-warning>{changes('mayConcern')}</p><ChangedRequirements items={row.requirements.nearby} language={language} /></div>}</Fragment>)}
+            {!!row.requirements?.nearby.length && <div className="batch-concerns">{row.requirements.nearby.some(item => !item.talkOnly) ? <p data-warning>{changes('mayConcern')}</p> : <p>{changes('talkSince')}</p>}<ChangedRequirements items={row.requirements.nearby} language={language} /></div>}</Fragment>)}
           <details className="batch-changes" open><summary>{t('compare')}</summary>
             <Patch diff={plan.diff} />
           </details>

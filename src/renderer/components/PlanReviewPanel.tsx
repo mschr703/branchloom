@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, MessageSquarePlus } from 'lucide-react';
 import { planFeedback, planLines, type PlanComment, type ReviewedPlan } from '../../shared/plan-review';
 import { failureText } from '../failure-text';
+import { RulePromotion } from './RuleAim';
 import { useTaskToolText, type TaskToolPhrase } from './task-tool-phrases-language';
 import './plan-review.css';
 
@@ -54,14 +55,14 @@ export function PlanReviewPanel({ plan, onRuleSaved }: { plan: ReviewedPlan; onR
     } catch (reason) { setError(`Kopieren fehlgeschlagen: ${failureText(reason)}`); }
   }
 
-  async function promote(comment: PlanComment, place: HTMLElement | null) {
+  async function promote(comment: PlanComment, talkOnly?: boolean) {
     setError(''); setNotice(null);
     try {
-      await window.studio.createReviewRuleFromComment({ projectId: plan.projectId, sourceKind: 'plan', sourceId: comment.id });
+      await window.studio.createReviewRuleFromComment({ projectId: plan.projectId, sourceKind: 'plan', sourceId: comment.id, ...(talkOnly !== undefined && { talkOnly }) });
       setRules((old) => new Set(old).add(comment.id));
       onRuleSaved?.();
       // The button is gone, so the keyboard goes on at its comment.
-      place?.focus({ preventScroll: true });
+      document.getElementById(`plan-comment-${comment.id}`)?.focus({ preventScroll: true });
     } catch (reason) { setError(failureText(reason)); }
   }
 
@@ -76,10 +77,10 @@ export function PlanReviewPanel({ plan, onRuleSaved }: { plan: ReviewedPlan; onR
         aria-pressed={line === item.number} onClick={() => { setLine(item.number); setBody(''); }}>
         <span>{item.number}</span><span>{shown[index] || ' '}</span><MessageSquarePlus size={13} aria-hidden="true" />
       </button>
-      {comments.filter((comment) => comment.line === item.number).map((comment) => <div className="plan-review-comment" tabIndex={-1} key={comment.id}>
+      {comments.filter((comment) => comment.line === item.number).map((comment) => <div className="plan-review-comment" id={`plan-comment-${comment.id}`} tabIndex={-1} key={comment.id}>
         <small>{t.date(comment.createdAt)}</small><p>{comment.body}</p>
         {rules.has(comment.id) ? <small className="plan-review-rule"><Check size={13} aria-hidden="true" />{t('Ist eine Projektregel')}</small>
-          : <button type="button" className="secondary-button" onClick={(event) => void promote(comment, event.currentTarget.closest<HTMLElement>('.plan-review-comment'))}>{t('Als Projektregel übernehmen')}</button>}
+          : <RulePromotion label={t('Als Projektregel übernehmen')} onPromote={(talkOnly) => void promote(comment, talkOnly)} />}
       </div>)}
     </div>)}</div>
     {line !== null && plan.state === 'open' ? <form className="plan-review-form" onSubmit={(event) => void save(event)}>

@@ -60,9 +60,10 @@ import { fixedTask } from '../shared/team-card-task';
 import { collectTeamMemberChangedPaths } from './team-member-changes';
 import { memberGitEnvironment } from './team-member-content-scan';
 import { disabledHooks, localGitEnvironment } from './worktree-inspection';
-import { gitPathOptions, requireCompleteGitPaths } from './git-long-paths';
+import { folderTooDeep, gitPathOptions, requireCompleteGitPaths } from './git-long-paths';
 import { collectManagerProof } from './team-manager-check';
 import type { TeamManagerCheck, TeamManagerProof } from '../shared/team-manager-coordination';
+import { isTeamSilence } from '../shared/team-outage';
 import { TeamRemoteAccessDeniedError } from './team-remote-client';
 import type { PendingTeamMemberReport, TeamMemberReportOutboxStore } from './team-member-report-outbox';
 import type { MemberRunTrace } from './team-member-run-notes';
@@ -225,7 +226,7 @@ function git(cwd: string, args: string[]): string {
   const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', disabledHooks, ...args], { cwd, encoding: 'utf8', timeout: 30_000,
     maxBuffer: 256 * 1024, windowsHide: true, env: args[0] === 'status' || args[0] === 'diff' ? localGitEnvironment() : memberGitEnvironment() });
   if (result.error || result.status !== 0) {
-    if (process.platform === 'win32' && /filename too long|git_dir too big/i.test(result.stderr ?? ''))
+    if (process.platform === 'win32' && (folderTooDeep(result.stderr) || /filename too long/i.test(result.stderr ?? '')))
       throw new Error('Der Git-Pfad ist für Windows zu lang. Wähle einen kürzeren Projektpfad.');
     throw new Error('Local Git command failed. Inspect the selected checkout.');
   }
@@ -785,8 +786,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
             accessStop.abort();
           }
         }, (error: unknown) => {
-          // An outage says nothing about the access to a repository. The next report asks for it again.
-          const offline = error instanceof Error && error.message.includes('Coordinator is unavailable');
+          // Silence says nothing about the run or the access to a repository. The next report asks again.
+          const offline = isTeamSilence(error);
           if (automatic || repository && !offline) {
             reportRejected = true;
             accessStop.abort();

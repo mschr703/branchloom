@@ -39,7 +39,7 @@ export function git(cwd: string, args: string[], deadline: number, maxBuffer = M
       windowsHide: true,
       env: localGitEnvironment(),
     }, (error, stdout, stderr) => {
-      if (error || (args[0] === 'status' && stderr.trim())) { reject(new Error('Git-Status konnte nicht vollständig gelesen werden.')); return; }
+      if (error || (args[0] === 'status' && stderr.trim())) { reject(new Error('Git-Status konnte nicht vollständig gelesen werden.', { cause: error })); return; }
       if (stdout.includes('\uFFFD')) { reject(new Error('Git-Pfadkodierung ist nicht eindeutig.')); return; }
       resolveResult(stdout);
     });

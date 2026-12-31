@@ -32,7 +32,7 @@ interface Access { memberId: string; destination: string; writable: boolean; pro
   archived: boolean; limitation: ReturnType<typeof planningLimitation> }
 const questions = new Map<string, string>();
 
-function TeamIdeas({ starterPlan, workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onOpenCard, refreshed = 0, access, registerLeaveGuard }: Props & { access: Access }) {
+function TeamIdeas({ starterPlan, workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onOpenCard, refreshed = 0, access, offline, registerLeaveGuard }: Props & { access: Access; offline: boolean }) {
   const t = ideasCopy[useUiLanguage()];
   const trello = teamTrelloText(useUiLanguage()), planning = planningText(useUiLanguage(), true);
   const [receipt, setReceipt] = useState<TeamTrelloReceipt>();
@@ -108,7 +108,7 @@ function TeamIdeas({ starterPlan, workspaceId, projectId, onOpenAgents, onOpenWh
   </>;
   // While somebody chooses, the way into the planning stands beside the choice.
   const entry = !chosen && planner;
-  return <section className="shared-ideas" aria-label={t.ideas}>
+  return <section className="shared-ideas" aria-label={t.ideas} hidden={offline} inert={offline}>
     {!access.writable && entry}
     {access.writable && <header className="shared-idea-entry">
       <h2>{t.ideas}</h2>
@@ -166,7 +166,7 @@ function TeamIdeas({ starterPlan, workspaceId, projectId, onOpenAgents, onOpenWh
 export function SharedIdeasView(props: Props) {
   const t = ideasCopy[useUiLanguage()];
   const { workspaceId, projectId } = props;
-  const { value: access, error, refresh } = useTeamConversationAccess(props, async () => {
+  const { value, kept, error, refresh } = useTeamConversationAccess(props, async () => {
     const workspace = await window.studio.teamWorkspace(workspaceId);
     const project = workspace.projects.find(item => item.id === projectId);
     if (!project || workspace.member.workspaceId !== workspaceId || workspace.member.revokedAt) throw new Error();
@@ -177,9 +177,12 @@ export function SharedIdeasView(props: Props) {
       archived: !!project.archived, limitation: planningLimitation(plan, project),
       propose: !plan && !project.archived && project.canProposePlan };
   });
-  if (error) return <div className="shared-ideas" role="alert">{error}
-    <button type="button" className="text-button" onClick={refresh}>{t.retry}</button>
-  </div>;
-  if (!access) return <p className="shared-ideas" role="status">{t.access}</p>;
-  return <TeamIdeas key={JSON.stringify([workspaceId, projectId, access.memberId, access.propose, access.plan])} {...props} access={access} />;
+  // Nobody refused anything while the team server is silent. An idea somebody is writing then stays open.
+  const access = value ?? kept;
+  return <>
+    {error ? <div className="shared-ideas" role="alert">{error}
+      <button type="button" className="text-button" onClick={refresh}>{t.retry}</button>
+    </div> : !access && <p className="shared-ideas" role="status">{t.access}</p>}
+    {access && <TeamIdeas key={JSON.stringify([workspaceId, projectId, access.memberId, access.propose, access.plan])} {...props} access={access} offline={!value} />}
+  </>;
 }

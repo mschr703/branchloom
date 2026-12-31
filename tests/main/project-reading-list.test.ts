@@ -165,6 +165,9 @@ it('blocks automatic integration on lost links and on changed interfaces even wh
   store.db.prepare(`INSERT INTO agent_questions (id, project_id, card_id, session_id, request_id, card_revision, question, asked_at, delivery)
     SELECT 'q',?,id,?,'r',content_revision,'Which price?',?,'open' FROM cards WHERE id=?`).run(project.id, session.id, session.startedAt, card.id);
   expect(() => requireCurrentContext(store, card.id, source, target)).toThrow('open question');
+  // A label does not answer it.
+  store.updateCard({ id: card.id, labels: ['later'] });
+  expect(() => requireCurrentContext(store, card.id, source, target)).toThrow('open question');
   store.db.prepare("UPDATE agent_questions SET delivery='stale'").run();
   rmSync(join(repo, 'src/menu.luau'));
   expect(() => requireCurrentContext(store, card.id, source, target)).toThrow('unavailable');

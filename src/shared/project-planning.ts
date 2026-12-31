@@ -209,7 +209,7 @@ export type ProjectPlanningState = PlanningInventory & {
   suggestions:PlanningSuggestion[];
   /** Cards whose placement uses the local fallback because the model returned no classification. */
   unclassified:string[];
-  error?:'agent'|'changed'|'unsafe'|'unavailable'|'timeout'|'answer'|'reserve';
+  error?:'agent'|'changed'|'unsafe'|'unavailable'|'timeout'|'offline'|'answer'|'reserve';
   /** What Claude Code itself named as the reason. */
   cause?:ClaudeCause;
   applied?:number;

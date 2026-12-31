@@ -6,7 +6,7 @@ import { deviceRunLimit } from './device-runs';
 import { SlowGit } from './git-defaults';
 import { cardRunGate } from './parallel-runs';
 import { queueMissingCode, type QueueMissingCode } from './queue-git-dependencies';
-import { queueWidth } from './queue-width';
+import { hasCommit, queueWidth } from './queue-width';
 import type { StudioStore } from './store';
 import { limitedWorkflows } from './usage-limit-route';
 
@@ -69,11 +69,16 @@ export function queueOrder(store: StudioStore, projectId: string, limit: number,
   return { next, waiting };
 }
 
+/** Nobody is asked to set Git up only because it is slow right now. */
+function begun(path: string): boolean {
+  try { return hasCommit(path); } catch (error) { if (error instanceof SlowGit) return true; throw error; }
+}
+
 /** Only reads. What the queue would do now, without claiming anything. */
 export function queueOutlook(store: StudioStore, projectId: string): QueueOutlook {
   // The queue asks beside the app whether Git answers again. Until then the app would only wait once more.
   if (store.projectQueue(projectId).pauseReason === WAITING_FOR_GIT) throw new SlowGit();
-  const { next, waiting } = queueOrder(store, projectId, SHOWN);
-  return { width: queueWidth(store, projectId), deviceLimit: deviceRunLimit(store.db), next: next.map(({ id, title }) => ({ id, title })), waiting,
+  const { next, waiting } = queueOrder(store, projectId, SHOWN), width = queueWidth(store, projectId);
+  return { width, commit: width.cards > 1 || width.reason !== 'no-git' && begun(store.project(projectId).path), deviceLimit: deviceRunLimit(store.db), next: next.map(({ id, title }) => ({ id, title })), waiting,
     leftOut: store.queueLeavesOut(projectId) };
 }

@@ -3,6 +3,7 @@ import { lstat, mkdir, realpath, rmdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { resolveExecutable } from './agent-launcher';
+import { folderTooDeep } from './git-long-paths';
 import { inspectOutgoing, type PublicPushPreview } from './project-git-local-preview';
 import { validSlug } from './project-repository-data';
 
@@ -56,7 +57,7 @@ function runGit(directory: string, args: string[], input = '', clone = false): P
         GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_GLOBAL: empty, GIT_CONFIG_NOSYSTEM: '1',
         GIT_ATTR_NOSYSTEM: '1', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: clone ? 'https' : '' },
     }, (error, stdout, stderr) => {
-      if (error && /file(?:name| name) too long|\$GIT_DIR' too big/i.test(stderr?.toString() ?? '')) {
+      if (error && (folderTooDeep(stderr?.toString()) || /file(?:name| name) too long/i.test(stderr?.toString() ?? ''))) {
         reject(new PathTooLong());
       } else if (error) reject(new LocalGitError(clone
         ? 'GitHub konnte nicht geladen werden. Prüfe Anmeldung, Zugriff und Zweig.'

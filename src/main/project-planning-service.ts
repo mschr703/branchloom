@@ -26,6 +26,7 @@ import { assertSafeModelContext } from './sensitive-content';
 import { TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { designProjectPlan, planningCallLimit, planningRows, plannedPortions, type PlannerRunner } from './project-planning-model';
 import { ReserveError } from './usage-reserve';
+import { isTeamSilence } from '../shared/team-outage';
 
 type Remote = Pick<TeamRemoteClient, 'projectPlanning' | 'checkProjectPlanning'> &
   Partial<Pick<TeamRemoteClient, 'checkoutSession' | 'board' | 'cardReferences' | 'workspace'>>;
@@ -47,6 +48,8 @@ const invalid = 'Invalid project planning request.';
 const stale = 'Team data changed. Reload before retrying.';
 /** After an hour the board has probably moved on. */
 const lifetime = 60*60_000;
+/** How long a plan keeps asking a team server that does not answer. After that its finished parts are lost. */
+const patience = 5*60_000;
 const validId = (id:unknown) => typeof id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
 
 function scopeOf({projectId,team,source}: PlanningScope):PlanningScope {
@@ -105,9 +108,23 @@ const rejected=(reason:unknown)=>reason instanceof Error && [stale,TEAM_ORDER_LO
 const denied=(reason:unknown)=>reason instanceof TeamRemoteAccessDeniedError ||
   reason instanceof Error && reason.message.includes('not permitted');
 
+/** Asks again while the team server does not answer. A refusal is an answer and ends the plan at once. */
+async function patiently(ask:()=>Promise<void>,signal:AbortSignal) {
+  for (const end=Date.now()+patience;;) {
+    try { return await ask(); }
+    catch (reason) { if (!isTeamSilence(reason) || signal.aborted || Date.now()>=end) throw reason; }
+    await new Promise<void>(resolve=>{
+      const done=()=>{ clearTimeout(timer); signal.removeEventListener('abort',done); resolve(); };
+      const timer=setTimeout(done,4_000);
+      signal.addEventListener('abort',done,{once:true});
+    });
+  }
+}
+
 /** What a person can act on. The message itself may come from a program, so it goes no further. */
 function draftFailure(reason: unknown): Pick<ProjectPlanningState, 'error' | 'cause'> {
   if (reason instanceof ReserveError) return { error: 'reserve' };
+  if (isTeamSilence(reason)) return { error: 'offline' };
   const message = reason instanceof Error ? reason.message : '', cause = claudeCause(message);
   return message === deviceManagerErrors.timeout ? { error: 'timeout' }
     : message === deviceManagerErrors.invalidAnswer ? { error: 'answer' } : { error: 'agent', ...(cause && { cause }) };
@@ -187,11 +204,12 @@ export class ProjectPlanningService {
       suggestions:job?.suggestions??[],unclassified:job?.unclassified??[],error:job?.error,...(job?.cause && {cause:job.cause})};
   }
 
-  private stop(job:Job,reason:'stopped'|'stale') {
+  private stop(job:Job,reason:'stopped'|'stale'|'timeout') {
     job.controller.abort();
-    job.status=reason;
+    job.status=reason==='timeout' ? 'failed' : reason;
     job.suggestions=[];
     job.unclassified=[];
+    if (reason==='timeout') job.error=reason;
     if (reason==='stale') { job.error='changed'; job.goal=''; }
   }
 
@@ -207,6 +225,15 @@ export class ProjectPlanningService {
       if (!current.canPlan || current.digest!==job.digest) throw Error(stale);
     }
     job.controller.signal.throwIfAborted();
+  }
+
+  /** Ends a plan that no longer applies. A team server that does not answer has not said so. */
+  private async holds(job:Job) {
+    try { await this.current(job); }
+    catch (reason) {
+      if (job.status==='running' && !isTeamSilence(reason)) this.stop(job,'stale');
+      throw reason;
+    }
   }
 
   /** The same check decides again when the person confirms. Without its answer, this proposal offers no references. */
@@ -231,18 +258,19 @@ export class ProjectPlanningService {
     const watch=setInterval(async()=>{
       if (checking || job.status!=='running') return;
       checking=true;
-      try { await this.current(job); }
-      catch { if(job.status==='running') this.stop(job,'stale'); }
-      finally { checking=false; }
+      await this.holds(job).catch(()=>{});
+      checking=false;
     },4_000);
-    const deadline=setTimeout(()=>this.stop(job,'stopped'),45*60_000);
+    const deadline=setTimeout(()=>{ if(job.status==='running') this.stop(job,'timeout'); },45*60_000);
+    // Before every paid call and before the result, the server has to confirm that the plan still applies.
+    const confirmed=()=>patiently(()=>this.holds(job),job.controller.signal);
     try {
       const answer=await designProjectPlan({cards:data.cards,rows,goal:job.goal,
         agent:job.profile ? {...job.agent,model:job.profile.model} : job.agent,effort:job.profile?.effort,columns:data.boardColumns,ideas:!!job.scope.source,
-        signal:job.controller.signal,run:this.run,before:()=>this.current(job),
+        signal:job.controller.signal,run:this.run,before:confirmed,
         progress:(covered,sorted)=>{ job.completed++; job.covered=covered; job.sorted=sorted; }});
       const [protections,projectName]=await Promise.all([this.protections(job),this.projectName(job.scope)]);
-      await this.current(job);
+      await confirmed();
       job.controller.signal.throwIfAborted();
       const cards=new Map(data.cards.map(card=>[card.id,card]));
       const agents=this.store.agents().filter(agent=>agent.enabled);
@@ -264,8 +292,9 @@ export class ProjectPlanningService {
       job.status='ready';
     } catch (reason) {
       if (!job.controller.signal.aborted) {
-        if (reason instanceof Error && reason.message===stale) this.stop(job,'stale');
-        else { job.status='failed'; job.error='agent'; job.cause=reason instanceof Error ? claudeCause(reason.message) : undefined; }
+        job.status='failed';
+        job.error=isTeamSilence(reason) ? 'offline' : 'agent';
+        job.cause=reason instanceof Error ? claudeCause(reason.message) : undefined;
       }
     } finally {
       clearInterval(watch);
@@ -488,16 +517,17 @@ export class ProjectPlanningService {
       await check();
       if (changed.size) throw Error(stale);
       if (request.remember) rememberPlanningProfile(this.store, scope, agent.id);
+      const holds = () => check().catch(reason => { if (!isTeamSilence(reason)) controller.abort(); throw reason; });
       let checking: Promise<void> | undefined;
       const watch = setInterval(() => {
-        checking ??= check().catch(() => controller.abort()).finally(() => { checking = undefined; });
+        checking ??= holds().catch(() => {}).finally(() => { checking = undefined; });
       }, 4000);
       try {
         const taskPlan = await draftTasks(this.run, controller.signal, prompt, agent, chosen, request.depth);
         const preferred = request.remember ? await this.preferred(scope) : { profile };
         clearInterval(watch);
         await checking;
-        try { await check(); } catch { controller.abort(); }
+        await patiently(holds, controller.signal);
         controller.signal.throwIfAborted();
         const recipient = draftRecipient(scope, data.digest, sources);
         const recipients = changed.size ? {} : Object.fromEntries(this.store.agents().filter(isTextAdvisor)
@@ -583,8 +613,7 @@ export class ProjectPlanningService {
     // The full board can exceed several megabytes. Poll only the authenticated
     // digest while this device still holds that exact snapshot.
     if (request.action==='status' && scope.team && job?.status==='running') {
-      try { await this.current(job); }
-      catch { if (job.status==='running') this.stop(job,'stale'); }
+      await this.holds(job).catch(()=>{});
       if (!job.controller.signal.aborted && job===this.job) return this.state(job.data,job);
     }
     const details=request.action==='start' && request.confirmed===true && request.includeDescriptions===true;

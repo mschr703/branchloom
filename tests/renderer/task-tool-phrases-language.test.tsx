@@ -245,6 +245,7 @@ describe('plans and rules', () => {
     await pressText(host, say(language, 'Feedback kopieren'));
     expect(alert(host)).toBe(heard(language, 'Kopieren fehlgeschlagen: denied'));
     await pressText(host, say(language, 'Als Projektregel übernehmen'));
+    await press(host, '.rule-promotion [type=submit]');
     expect(host.querySelector('.plan-review-rule')!.textContent).toBe(say(language, 'Ist eine Projektregel'));
     expect(host.textContent).not.toContain(say(language, 'Als Projektregel übernehmen'));
     expect(rest(host, language)).toEqual([]);

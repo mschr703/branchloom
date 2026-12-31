@@ -126,6 +126,7 @@ import { appShortcut, useShortcuts } from './shortcuts';
 import { queueTakesFrom } from '../shared/queue-route';
 import { ShortcutKeys } from './components/ShortcutKeys';
 import { ViewBoundary } from './components/ViewBoundary';
+import { SharedProject } from './shared-project';
 import { CanReload, useWindowReload, withoutDiscarding } from './window-reload';
 import { canCloseResults, canLeaveFeedback, focusOpenRoundEditor } from './trial-feedback-leave';
 import { Dictation } from './components/Dictation';
@@ -1511,6 +1512,7 @@ export function App() {
   const welcoming = !loading && !resuming && !selectedProject && !teamProjects.projects.length && view === 'board';
   return <UiLanguageContext.Provider value={language}>
   <CanReload.Provider value={reload.canReload}>
+  <SharedProject.Provider value={Boolean(snapshot?.team)}>
   <WhiteboardChat.Provider value={selectionChat.bridge}>
   <ReviewFollowupProvider>
   <AgentIdentityProvider agents={localSnapshot?.agents ?? []} sessions={localSnapshot?.sessions}>
@@ -1909,6 +1911,7 @@ export function App() {
   </AgentIdentityProvider>
   </ReviewFollowupProvider>
   </WhiteboardChat.Provider>
+  </SharedProject.Provider>
   </CanReload.Provider>
   </UiLanguageContext.Provider>;
 }

@@ -2,7 +2,8 @@
 .changed-requirements li + li { margin-top: 6px; }
 .changed-requirements small { display: block; margin-top: 1px; color: var(--muted); font-size: 12px; }
 /* The page of the results gives every paragraph a colour of its own. */
-.batch-selection .batch-concerns > p { margin: 0 0 4px; color: var(--warning); font-size: 13px; }
+.batch-selection .batch-concerns > p { margin: 0 0 4px; color: var(--muted); font-size: 13px; }
+.batch-selection .batch-concerns > p[data-warning] { color: var(--warning); }
 .batch-individual .changed-requirements { margin-top: 4px; }
 @media (max-width: 650px) {
   .changed-requirements + p > button { min-height: 44px; }

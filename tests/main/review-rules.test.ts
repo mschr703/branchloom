@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
 import { createPlanComment, saveReviewedPlan } from '../../src/main/plan-review';
-import { createReviewRuleFromComment, deleteReviewRule, listReviewRules, reviewRulePromptContext, updateReviewRule } from '../../src/main/review-rules';
+import { addStarterRules, createReviewRuleFromComment, deleteReviewRule, listReviewRules, reviewRulePromptContext, updateReviewRule } from '../../src/main/review-rules';
 import { proposeWorkflow, type PlannerInvocation } from '../../src/main/workflow-planner';
 
 const roots: string[] = [];
@@ -60,6 +60,48 @@ describe('explicit project review rules', () => {
     expect(() => updateReviewRule(store, null as unknown as Parameters<typeof updateReviewRule>[1])).toThrow('Ungültige Projektregel');
     expect(listReviewRules(store, project.id)[0]?.body).toBe(comment.body);
     store.close();
+  });
+
+  it('is for the result unless the person says that it is only about the talk', () => {
+    const { store, file, project, comment } = fixture(), at = { projectId: project.id, sourceKind: 'plan', sourceId: comment.id } as const;
+    const rule = createReviewRuleFromComment(store, { ...at, talkOnly: true });
+    expect(rule.talkOnly).toBe(true);
+    store.close();
+    const reopened = new StudioStore(file), only = () => listReviewRules(reopened, project.id)[0]!;
+    expect(only()).toEqual(rule);
+    // What it is for says nothing about its place among the rules.
+    updateReviewRule(reopened, { projectId: project.id, id: rule.id, talkOnly: false });
+    expect(only()).toEqual({ ...rule, talkOnly: undefined });
+    updateReviewRule(reopened, { projectId: project.id, id: rule.id, body: rule.body, talkOnly: true });
+    expect(only()).toEqual(rule);
+    // New words stay for what the old ones were for, until the person says something else.
+    expect(updateReviewRule(reopened, { projectId: project.id, id: rule.id, body: 'Sag mir zuerst das Ergebnis.' }).talkOnly).toBe(true);
+    deleteReviewRule(reopened, { projectId: project.id, id: rule.id });
+    expect(createReviewRuleFromComment(reopened, at).talkOnly).toBeUndefined();
+    for (const talkOnly of ['yes', 1, null]) expect(() => updateReviewRule(reopened, { projectId: project.id, id: only().id, talkOnly } as never)).toThrow('Ungültige Projektregel');
+    reopened.close();
+  });
+
+  it('comes from the starter pack for the result, also when its words were once only about the talk', () => {
+    const { store, project } = fixture(), add = () => addStarterRules(store, { projectId: project.id, rules: ['Antworte auf Deutsch.'] })[0]!;
+    const { id } = add();
+    updateReviewRule(store, { projectId: project.id, id, talkOnly: true });
+    // The rule is already there, so it stays what the person made of it.
+    expect(add()).toMatchObject({ id, talkOnly: true });
+    deleteReviewRule(store, { projectId: project.id, id });
+    expect(add().talkOnly).toBeUndefined();
+    store.close();
+  });
+
+  it('is for the result in every project file from before', () => {
+    const { store, file, project, comment } = fixture();
+    createReviewRuleFromComment(store, { projectId: project.id, sourceKind: 'plan', sourceId: comment.id, talkOnly: true });
+    store.db.exec('DROP TABLE talk_rules');
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(listReviewRules(reopened, project.id)).toMatchObject([{ body: comment.body, enabled: true }]);
+    expect(listReviewRules(reopened, project.id)[0]!.talkOnly).toBeUndefined();
+    reopened.close();
   });
 
   it('can promote a diff comment with anchored file provenance', () => {

@@ -8,6 +8,7 @@ import { CardPictures } from '../../src/renderer/components/ResultPictures';
 import { daySentence, periodText, reasonText, resultDayText, sectionText } from '../../src/renderer/components/result-day-language';
 import { resultPeriods } from '../../src/renderer/result-day';
 import type { RunResult } from '../../src/shared/run-results';
+import type { SessionReview } from '../../src/shared/session-review';
 import type { ProjectSnapshot, StudioApi } from '../../src/shared/types';
 
 type Props = ComponentProps<typeof ResultOverview>;
@@ -18,7 +19,7 @@ const currentCard = 'Current card test passed. Version at the end of the run unc
 const DAY = 24 * 60;
 const cardCheck = (state: string, current: boolean | null, startedAt = ago(5)) => ({ projectId, cardId: 'hats', test: { state, current, startedAt } });
 
-interface Run { id: string; title: string; end: number; state?: AgentFeedItem['state']; stage?: 'adopted'; said?: string; open?: string; question?: boolean; limit?: object; tested?: true; report?: string }
+interface Run { id: string; title: string; end: number; state?: AgentFeedItem['state']; stage?: 'adopted'; said?: string; open?: string; question?: boolean; limit?: object; tested?: true; report?: string; card?: string; review?: SessionReview['verdict'] }
 const runs: Run[] = [
   { id: 'music', title: 'Harbour music', end: 4, state: 'running', question: true },
   { id: 'night', title: 'Day and night', end: 18, state: 'running' },
@@ -32,14 +33,15 @@ const runs: Run[] = [
 
 async function mount(options: Partial<Props> = {}, api: Partial<Record<keyof StudioApi, unknown>> = {}, given = runs, more: object[] = []) {
   vi.useFakeTimers({ now, toFake: ['Date', 'setInterval', 'clearInterval'] });
-  const session = (run: Run) => ({ id: run.id, projectId, cardId: run.id, agentId: 'agent', state: run.state === 'running' ? 'running' : run.state === 'attention' ? 'failed' : 'exited',
+  const session = (run: Run) => ({ id: run.id, projectId, cardId: run.card ?? run.id, ...(run.review && { review: { verdict: run.review, head: 'b' } }), agentId: 'agent', state: run.state === 'running' ? 'running' : run.state === 'attention' ? 'failed' : 'exited',
     exitCode: 0, startedAt: ago(run.end + 5), endedAt: run.state === 'running' ? null : ago(run.end), worktreePath: 'folder', limitWait: run.limit });
-  const snapshot = { project: { id: projectId }, agents: [], cards: [...given.map(({ id, title }) => ({ id, projectId, title, description: `Task of ${title}`, archivedAt: null })), ...more],
+  const snapshot = { project: { id: projectId }, agents: [], cards: [...given.filter(run => !run.card).map(({ id, title }) => ({ id, projectId, title, description: `Task of ${title}`, archivedAt: null })), ...more],
     sessions: given.map(session) } as unknown as ProjectSnapshot;
-  const items = given.map((run): AgentFeedItem => ({ id: run.id, projectId, cardId: run.id, cardTitle: run.title, source: 'local', sessionId: run.id, agentName: 'Mira',
+  const later = (run: Run) => given.some(other => (other.card ?? other.id) === (run.card ?? run.id) && other.end < run.end);
+  const items = given.map((run): AgentFeedItem => ({ id: run.id, projectId, cardId: run.card ?? run.id, ...(later(run) && { superseded: true }), cardTitle: run.title, source: 'local', sessionId: run.id, agentName: run.review ? 'Noor' : 'Mira',
     at: ago(run.end), state: run.state ?? 'finished', label: 'State', report: run.report, ...(run.limit && { limit: 'Continues at 15:40' }), ...(run.question && { questionId: 'ask', detail: 'Should it play at night?' }) }) as AgentFeedItem);
   const results = given.filter(run => run.state !== 'running').map((run): RunResult => ({ commits: [], commitCount: 0, inProject: run.stage === 'adopted',
-    run: { id: run.id, changes: { base: 'a', head: 'b', open: false, files: 1, added: 1, removed: 0 } } as RunResult['run'],
+    run: { id: run.id, changes: { base: run.review ? 'b' : 'a', head: 'b', open: false, files: run.review ? 0 : 1, added: run.review ? 0 : 1, removed: 0 } } as RunResult['run'],
     ...(run.said && { handoff: { notes: { new: run.said, use: 'buyHat()', checked: 'npm test', open: run.open ?? '' } } }), ...(run.tested && { tested: true }) }));
   const studio = { runResults: vi.fn(async () => structuredClone(results)), approveIntegration: vi.fn(), designCheck: vi.fn(async () => cardCheck('passed', true)), ...api };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -75,6 +77,32 @@ it('says in one sentence and three numbers what is finished, what runs and what 
   expect(hats.querySelector('h5')!.textContent).toBe('Players can buy hats in the shop now');
   for (const text of ['Shop system v2', 'Eight hats', 'Own prices', '+1', 'Still openThe hats have no pictures yet', 'Built, not in the project yet', currentCard]) expect(hats.textContent).toContain(text);
   expect(hats.textContent).not.toMatch(/Fourth point|buyHat|npm test/);
+});
+
+it('shows the work and what the review said about it, never the review as work that changed nothing', async () => {
+  const read = (id: string, end: number, review: SessionReview['verdict'], report: string): Run => ({ id, card: 'hats', title: 'Shop system v2', end, review, report });
+  const released = await mount({}, {}, [...runs, read('second', 6, 'released', 'Nothing blocks the shop.'), read('first', 9, 'refused', 'Hats cost nothing.')]);
+  const hats = released.card('hats');
+  for (const text of ['Players can buy hats in the shop now', 'Mira', 'Built, not in the project yet', 'Reviewed and released by Noor']) expect(hats.textContent).toContain(text);
+  expect(hats.textContent).not.toMatch(/changed nothing|not released/);
+  expect(released.numbers()).toEqual(['1Finished today', '1Running now', '4Needs you']);
+  await released.click('[data-card=hats] button', 'Take a look');
+  const detail = released.one('.result-detail').textContent!;
+  expect(detail).toContain('Independent reviewReviewed and released by Noor');
+  expect(detail).toContain('Nothing blocks the shop.');
+  expect(detail).not.toContain('Hats cost nothing.');
+});
+
+it('does not offer to adopt what the review refused, and lets a correction after it count again', async () => {
+  const refused: Run = { id: 'look', card: 'talk', title: 'NPC talk', end: 45, review: 'refused', report: 'Nobody answers.' };
+  const names = (view: Awaited<ReturnType<typeof mount>>) => [...view.card('talk').querySelectorAll('button')].map(entry => entry.textContent);
+  const before = await mount({}, {}, runs), after = await mount({}, {}, [...runs, refused]);
+  expect(names(before)).toContain('Adopt');
+  expect(names(after)).not.toContain('Adopt');
+  expect(after.card('talk').textContent).toContain('Reviewed by Noor, but not released');
+  const fixed = await mount({}, {}, [...runs, refused, { id: 'again', card: 'talk', title: 'NPC talk', end: 30 }]);
+  expect(names(fixed)).toContain('Adopt');
+  expect(fixed.card('talk').textContent).not.toContain('Noor');
 });
 
 it('names a test only after it ran on this work', async () => {

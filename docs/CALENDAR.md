@@ -38,7 +38,7 @@ This delivery is in-app and per device; it is not a push message or a server-sid
 
 **Mitteilungen anpassen → Teamkalender-Erinnerungen → Auch erinnern, wenn Branchloom beendet ist** is off until a person turns it on for this device. It is available only in the installed Windows app. A portable copy or source run has no lasting place that Windows can start and name in a notification, so the option stays disabled there.
 
-When it is on, Branchloom registers one task for the signed-in Windows user in the Windows Task Scheduler. The task needs no administrator rights and never wakes the computer. It starts Branchloom without a window at the next known reminder times and every 15 minutes in between. Each check reads the current events of all saved teams with the saved access, shows due reminders as Windows notifications and ends.
+When it is on, Branchloom registers one task for the signed-in Windows user in the Windows Task Scheduler. The task needs no administrator rights and never wakes the computer. It starts Branchloom without a window at the next known reminder times and every 15 minutes in between. If Windows does not accept new times at once, for example on a busy computer, the check tries again up to three times. Each check reads the current events of all saved teams with the saved access, shows due reminders as Windows notifications and ends.
 
 - **Closed window:** Closing the last window ends Branchloom on Windows. The scheduled check covers this case.
 - **Computer off, asleep or signed out:** Nothing runs. After the next sign-in or wake-up, Windows starts a missed check. A reminder is then caught up once if the event has not ended yet.
@@ -54,7 +54,7 @@ Each event time is announced at most once per device and lead time, each change 
 
 A team that this device hosts is read from its own database during the check, because its coordinator closes together with Branchloom. The check opens this database read-only and starts no agents, terminals or migrations. If a person opens Branchloom during a check, the check ends and the window opens.
 
-`background-reminders.json` in the Branchloom profile contains scoped IDs, times, the reminder settings and the result of the last check. It never contains titles, agendas or access data. Turning the option off removes the task and the planned times. Uninstalling removes the task as well. Clicking a notification opens the event only after access, cancellation and participation have been checked again.
+`background-reminders.json` in the Branchloom profile contains scoped IDs, times, the reminder settings and the result of the last check. It never contains titles, agendas or access data. While another program, for example a virus scanner, has this file open, Windows does not let Branchloom replace it. Branchloom then tries again for about a second and a half. A file that stays busy does not count as an option that was turned off, and the next check tries again. Turning the option off removes the task and the planned times. Uninstalling removes the task as well. Clicking a notification opens the event only after access, cancellation and participation have been checked again.
 
 The settings report success only after Windows has actually started a check. `npm run smoke:background-reminders` checks the whole flow on Windows with a synthetic team and a disposable profile, including the real Task Scheduler and the Windows notification history. It runs as a scheduled task itself, removes everything it created and never changes the task of an installed Branchloom.
 

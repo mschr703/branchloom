@@ -5,13 +5,15 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { DONE_MARKER, type CardStart, type SessionRunner } from '../../src/main/cli';
 import { keepDecision } from '../../src/main/decisions';
-import { setIntegrationTestScript, runIntegrationTest } from '../../src/main/integration-evidence';
+import { addStarterRules, updateReviewRule } from '../../src/main/review-rules';
+import { joinDivergentIntegration } from '../../src/main/divergent-integration';
+import { integrationEvidence, setIntegrationTestScript, runIntegrationTest } from '../../src/main/integration-evidence';
 import { advanceAutomaticIntegrations, enqueueIntegration, prepareIntegration, setIntegrationPolicy } from '../../src/main/integration-queue';
-import { ensureCardWorktree, reviewCardWorktree } from '../../src/main/git-worktree';
+import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { reserveCardSession } from '../../src/main/parallel-runs';
 import { ProjectQueueEngine } from '../../src/main/queue';
 import { queueStartPreview, startReviewedProjectQueue } from '../../src/main/queue-start-review';
-import { REVIEW_PASS_MARKER, queueAgentReviewMatches, queueReviewDiff } from '../../src/main/queue-agent-review';
+import { REVIEW_PASS_MARKER, markReviews, queueAgentReviewMatches, queueReviewDiff, workToReview } from '../../src/main/queue-agent-review';
 import { confirmTaskRevision, taskRevisionHistory } from '../../src/main/task-revisions';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
@@ -115,6 +117,32 @@ it.each(['codex', 'claude'] as const)('completes a manual read-only reviewer ste
     expect(f.store.workflow(f.route.id).state).toBe('done');
     expect((f.store.db.prepare('SELECT COUNT(*) AS count FROM queue_agent_reviews').get() as { count: number }).count).toBe(0);
     expect(git(f.repo, 'rev-parse', 'HEAD')).not.toBe(git(f.store.cardWorktree(f.card.id)!.path, 'rev-parse', 'HEAD'));
+  } finally { f.store.close(); }
+}, 60_000);
+
+it('marks a review with its answer and leaves the run that did the work as it is', async () => {
+  const f = fixture();
+  try {
+    const session = await reachReview(f), head = last(f).review!.sourceHead;
+    const marks = () => markReviews(f.store.db, f.store.snapshot(f.project.id).sessions).map(({ id, review }) => [id, review]);
+    const work = [f.started[0]!.session.id, undefined];
+    // Until it has ended with one of the two answers it has not said anything.
+    expect(marks()).toEqual(expect.arrayContaining([work, [session.id, { verdict: 'open', head }]]));
+    await answer(f, 'The points are counted twice.\n' + DONE_MARKER);
+    expect(marks()).toEqual(expect.arrayContaining([work, [session.id, { verdict: 'refused', head }]]));
+    // Whoever adopts it reads the answer about exactly the commit that goes in.
+    enqueueIntegration(f.store, f.card.id);
+    const answered = () => { expect(prepareIntegration(f.store, f.card.id).state).toBe('ready'); return integrationEvidence(f.store, f.card.id).agentReview; };
+    expect(answered()).toEqual({ by: 'Read-only reviewer', verdict: 'refused' });
+    f.engine.setState({ id: f.route.id, state: 'running', expected: view(f) });
+    await answer(f, PASSED);
+    expect(answered()).toEqual({ by: 'Read-only reviewer', verdict: 'released' });
+    expect(marks()).toEqual(expect.arrayContaining([work, [session.id, { verdict: 'refused', head }], [last(f).session.id, { verdict: 'released', head }]]));
+    const { path } = f.store.cardWorktree(f.card.id)!;
+    writeFileSync(join(path, 'later.txt'), 'Nobody reviewed this\n');
+    git(path, 'add', '.');
+    git(path, '-c', 'user.name=Branchloom Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Later work');
+    expect(answered()).toBeUndefined();
   } finally { f.store.close(); }
 }, 60_000);
 
@@ -337,7 +365,7 @@ it('gives the reviewer a large change whole and names the file it cannot judge',
         mkdirSync(join(path, repository), { recursive: true });
       }
       git(path, '-c', 'user.name=Branchloom Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Change');
-      return queueReviewDiff(reviewCardWorktree(f.store, f.card.id)!);
+      return queueReviewDiff(workToReview(f.store, f.route, f.card.id));
     };
     const lines = (count: number) => Array.from({ length: count }, (_, index) => `local value${index} = ${index} -- a line of an ordinary module\n`).join('');
     const whole = diff({ 'zug.luau': lines(1200) });
@@ -358,6 +386,39 @@ it('gives the reviewer a large change whole and names the file it cannot judge',
     expect(() => diff({ 'zug.luau': lines(2), '.gitattributes': '*.png diff\n', 'Bilder/Wagen.png': picture })).toThrow('cannot see Bilder/Wagen.png. Review');
     expect(() => diff({ 'zug.luau': lines(2), '.gitmodules': '[submodule "module"]\n\tpath = module\n\turl = ./module\n\tignore = all\n' }, 'module')).toThrow('cannot see module. Review');
     expect(() => diff({ 'klein.luau': lines(20), 'Land schaft.luau': lines(2500) })).toThrow('most of it is in Land schaft.luau.');
+  } finally { f.store.close(); }
+}, 60_000);
+
+/** Another card, or the person, brings something into the project. */
+function projectMovesOn(f: Fixture, name: string): string {
+  writeFileSync(join(f.repo, name), 'Of another card\n');
+  git(f.repo, 'add', '--', name);
+  git(f.repo, '-c', 'user.name=Branchloom Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', `Adopt ${name}`);
+  return git(f.repo, 'rev-parse', 'HEAD');
+}
+
+it('reviews the work of the card itself while other cards go into the project beside it', async () => {
+  const f = fixture();
+  try {
+    const base = git(f.repo, 'rev-parse', 'HEAD');
+    f.engine.setState({ id: f.route.id, state: 'running' });
+    projectMovesOn(f, 'first.txt');
+    write(f, 'result.txt', 'reviewed\n');
+    const { review, session } = last(f), head = git(f.store.cardWorktree(f.card.id)!.path, 'rev-parse', 'HEAD');
+    expect([last(f).readOnly, review?.targetHead, review?.sourceHead]).toEqual([true, base, head]);
+    expect(review!.diff).toContain('diff --git a/result.txt b/result.txt');
+    // Read against the present project, the work of the other card would look deleted.
+    expect(review!.diff).not.toContain('first.txt');
+    projectMovesOn(f, 'second.txt');
+    await answer(f, PASSED);
+    expect(f.store.workflow(f.route.id).state).toBe('done');
+    expect(markReviews(f.store.db, f.store.snapshot(f.project.id).sessions).find(({ id }) => id === session.id)?.review).toEqual({ verdict: 'released', head });
+    // Both states still have to be joined and looked at before anything goes in.
+    enqueueIntegration(f.store, f.card.id);
+    expect(prepareIntegration(f.store, f.card.id)).toMatchObject({ state: 'blocked', reason: expect.stringContaining('Branches sind auseinander') });
+    joinDivergentIntegration(f.store, f.card.id);
+    expect(prepareIntegration(f.store, f.card.id).state).toBe('ready');
+    expect(integrationEvidence(f.store, f.card.id)).toMatchObject({ agentReview: { by: 'Read-only reviewer', verdict: 'released', joined: true }, untested: { others: true } });
   } finally { f.store.close(); }
 }, 60_000);
 
@@ -388,9 +449,8 @@ it('blocks an unattended queue start whose route has no final independent review
   } finally { f.queue?.dispose(); f.store.close(); }
 });
 
-it('binds a queue reviewer verdict to its start and Git pair before local automatic integration', async () => {
-  const f = fixture(true);
-  try {
+/** The queue adopts by itself what its tests and its review have passed. */
+function startUnattended(f: Fixture) {
     setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'verify' });
     f.store.setQueueAutoTest({ projectId: f.project.id, enabled: true, confirm: true });
     f.store.setQueueAutoApproveRouteSteps({ projectId: f.project.id, enabled: true, confirm: true });
@@ -402,6 +462,25 @@ it('binds a queue reviewer verdict to its start and Git pair before local automa
     expect(preview.route.steps.at(-1)).toContain('unabhängiger Review');
     startReviewedProjectQueue(f.store, f.queue!, { projectId: f.project.id, state: 'running',
       templateWorkflowId: f.route.id, durationHours: 0, endAt, reviewToken: preview.token });
+}
+
+it('keeps to exactly the state that goes in where nobody looks at the joined result', async () => {
+  const f = fixture(true);
+  try {
+    startUnattended(f);
+    await reachReview(f, true);
+    projectMovesOn(f, 'first.txt');
+    await answer(f, PASSED);
+    const flow = () => f.store.workflow(f.store.projectQueue(f.project.id).activeWorkflowId!);
+    expect([flow().state, flow().startError?.message]).toEqual(['paused', expect.stringContaining('clean, matching Git evidence is missing')]);
+    expect(f.store.db.prepare('SELECT COUNT(*) FROM queue_agent_reviews').pluck().get()).toBe(0);
+  } finally { f.queue?.dispose(); f.store.close(); }
+}, 120_000);
+
+it('binds a queue reviewer verdict to its start and Git pair before local automatic integration', async () => {
+  const f = fixture(true);
+  try {
+    startUnattended(f);
     const reviewSession = await reachReview(f, true);
     const activeWorkflowId = f.store.projectQueue(f.project.id).activeWorkflowId!;
     f.engine.onSessionFinished(f.store.finishSession(reviewSession.id, 'exited', 0),
@@ -433,6 +512,11 @@ it('binds a queue reviewer verdict to its start and Git pair before local automa
     f.store.deleteNote(unsure.id);
     expect(prepareIntegration(f.store, f.card.id).state).toBe('ready');
     await test();
+    // The person has said already that this one does not concern the result.
+    const [talk] = addStarterRules(f.store, { projectId: f.project.id, rules: ['Antworte auf Deutsch.'] });
+    expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
+    updateReviewRule(f.store, { projectId: f.project.id, id: talk!.id, talkOnly: true });
+    expect(integrationEvidence(f.store, f.card.id)).toMatchObject({ test: { current: true }, requirements: { changed: [], nearby: [{ kind: 'rule', talkOnly: true }] } });
     expect(advanceAutomaticIntegrations(f.store)).toMatchObject([{ state: 'integrated', reviewMode: 'queue-unattended' }]);
     expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(sourceHead);
   } finally { f.queue?.dispose(); f.store.close(); }

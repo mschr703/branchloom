@@ -77,7 +77,7 @@ function PromptDialog(props:Props) {
     .sort((a,b)=>(favoritesFirst && Number(b.favorite)-Number(a.favorite)) || a.name.localeCompare(b.name,language));
   const preview = active && promptPreview(active.message,project,values);
   const fields = (['card','selection'] as const).filter(key=>active?.message.includes('{'+key+'}'));
-  const stale = problem==='changed' || problem==='unavailable';
+  const stale = problem==='changed' || problem==='unavailable' || problem==='offline';
   const locked = useRef<PersonalPromptRequest['action']|'team'|null>(null);
   function leave() {
     if (!locked.current && (!editor || window.confirm(t('discard')))) close();

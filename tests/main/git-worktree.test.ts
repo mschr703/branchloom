@@ -117,6 +117,27 @@ describe('per-card Git worktrees', () => {
     } finally { complete(false); runner.dispose(); store.close(); }
   }, 60_000);
 
+  it('makes the folder of a card again after Git failed halfway, and never drops a branch with work of its own', () => {
+    const { store, repository, project, card } = fixture();
+    const save = (...args: string[]) => git(repository, ['-c', 'user.name=Studio Test', '-c', 'user.email=studio-test@example.invalid', ...args]);
+    const filter = (name: string, value: string) => git(repository, ['config', `filter.missing.${name}`, value]);
+    try {
+      writeFileSync(join(repository, '.gitattributes'), '*.txt filter=missing\n');
+      git(repository, ['add', '.gitattributes']); save('commit', '-qm', 'Text needs a program');
+      // This device does not have the program the project needs.
+      filter('clean', 'cat'); filter('smudge', 'branchloom-no-such-program'); filter('required', 'true');
+      expect(() => ensureCardWorktree(store, card.id)).toThrow(/nicht vollständig vorbereiten/);
+      expect(git(repository, ['branch', '--list', 'jarvis/*'])).toBe('');
+      const other = store.createCard({ projectId: project.id, columnId: card.columnId, title: 'With a branch of its own' }), kept = `jarvis/card-${other.id}`;
+      git(repository, ['branch', kept, save('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'Work nobody took over')]);
+      const before = git(repository, ['rev-parse', kept]);
+      expect(() => ensureCardWorktree(store, other.id)).toThrow(/nicht vollständig vorbereiten/);
+      expect(git(repository, ['rev-parse', kept])).toBe(before);
+      filter('smudge', 'cat');
+      expect(readFileSync(join(ensureCardWorktree(store, card.id).path, 'tracked.txt'), 'utf8')).toBe('original');
+    } finally { store.close(); }
+  }, 60_000);
+
   it('creates a branch outside the repo and reuses uncommitted changes after app restart', () => {
     const { repository, store, dbPath, card } = fixture();
     const first = ensureCardWorktree(store, card.id);

@@ -68,7 +68,7 @@
 .itp-editor .text-button, .itp-list .text-button { display: flex; text-align: left; }
 .itp-editor legend { padding: 0; }
 .itp-list { background: var(--surface-2); }
-.itp-map-area { max-height: clamp(168px, 30dvh, 224px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.itp-map-area { max-height: clamp(168px, 30dvh, 224px); overflow: auto; scrollbar-width: thin; }
 .itp-map { display: block; margin-inline: auto; }
 .itp-editor textarea[aria-invalid=true] { border-color: var(--danger); }
 .itp-dialog .itp-repair {

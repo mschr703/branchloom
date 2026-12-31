@@ -107,6 +107,21 @@ it('reserves space for other sources, supports searching older decisions and dro
   expect(find('', 'First').items).toEqual([]);
 });
 
+it('keeps offering an answer after somebody sorted the card, before or after the question', () => {
+  const { card, find } = fixture(), offered = () => find('', 'inventory_key').items.map(item => item.id);
+  const run = store.createSession({ cardId: card.id, agentId: store.agents()[0]!.id });
+  store.db.prepare('INSERT INTO session_card_revisions (session_id, card_id, content_revision) SELECT ?, id, content_revision FROM cards WHERE id = ?').run(run.id, card.id);
+  store.updateCard({ id: card.id, labels: ['later'] });
+  const { id, projectId, cardRevision } = recordAgentQuestion(store, { sessionId: run.id, requestId: randomUUID(), question: 'Which field?' });
+  answerAgentQuestions(store, { projectId, questionIds: [id], expectedRevisions: { [id]: cardRevision }, answer: 'Use inventory_key.' }, () => {});
+  store.finishSession(run.id, 'exited', 0);
+  expect(offered()).toEqual([id]);
+  store.updateCard({ id: card.id, priority: 'high' });
+  expect(offered()).toEqual([id]);
+  store.updateCard({ id: card.id, title: 'B' });
+  expect(offered()).toEqual([]);
+});
+
 it('matches only unique explicit titles outside code, exact card links and the current project', () => {
   const { card, note, find, otherId } = fixture();
   const direct = note('Direct', 'Details', [], [card.id]);

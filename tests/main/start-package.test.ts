@@ -284,6 +284,16 @@ describe('answers, sources and rules', () => {
     expect(f.start({ answered: [ids[5]!] }).text).not.toContain('Frage 6?');
   });
 
+  it('marks an answer only after the card asks for something else, not after somebody sorted it', () => {
+    const f = fixture(), answer = '- Welches Datum zeigt das Beet? Den Erntetag.';
+    f.question('Welches Datum zeigt das Beet?', 'Den Erntetag.', '2026-12-20T10:00:00.000Z');
+    f.store.updateCard({ id: f.card.id, labels: ['später'] });
+    expect(f.start().text).toContain(answer);
+    expect(f.start().text).not.toContain('given before');
+    f.store.updateCard({ id: f.card.id, description: 'Auch im Winter.' });
+    expect(f.start().text).toContain(`${answer} (given before the card last changed)`);
+  });
+
   it('names sources without reading them and skips a missing file', () => {
     const f = fixture();
     addCardContextReference(f.store, { cardId: f.card.id, kind: 'file', target: 'plan.md' });

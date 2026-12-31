@@ -139,6 +139,18 @@ describe('a suggested project rule', () => {
     expect(openRuleSuggestions(store, project.id)).toMatchObject([{ words: euro.words, cardId: null, cardTitle: null }]);
   });
 
+  it('is only about the talk when the person says so, also for a rule that is there already', () => {
+    const { store, project, at } = fixture();
+    const suggest = (text: string) => suggestRules(store, at, [{ rule: text, words: text }], said(text))[0]!.id;
+    const accept = (id: string, talkOnly?: boolean) => decideRuleSuggestion(store, { projectId: project.id, id, accept: true, ...(talkOnly !== undefined && { talkOnly }) })!;
+    expect(accept(suggest('Bitte auf Deutsch antworten')).talkOnly).toBeUndefined();
+    expect(accept(suggest('Bitte zuerst das Ergebnis nennen'), true).talkOnly).toBe(true);
+    // The person rewrote it into words that are a rule already. What they chose on screen counts.
+    const same = decideRuleSuggestion(store, { projectId: project.id, id: suggest('Bitte immer kurz antworten'), accept: true, body: 'Bitte auf Deutsch antworten', talkOnly: true })!;
+    expect(same.talkOnly).toBe(true);
+    expect(listReviewRules(store, project.id).map(rule => [rule.body, !!rule.talkOnly])).toEqual([['Bitte zuerst das Ergebnis nennen', true], ['Bitte auf Deutsch antworten', true]]);
+  });
+
   it('is refused while the project has thirty rules, and stays open', () => {
     const { store, project, at } = fixture();
     const add = store.db.prepare("INSERT INTO review_rules VALUES (?, ?, ?, 1, 'starter', ?, '', '2026-12-25', '2026-12-25')");

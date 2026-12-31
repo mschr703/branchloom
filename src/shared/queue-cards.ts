@@ -47,6 +47,8 @@ export interface QueueWaiting {
 
 export interface QueueOutlook {
   width: QueueWidth;
+  /** Folders of their own and an independent review need a first commit. */
+  commit: boolean;
   /** All runs of this computer together. Null: no limit. */
   deviceLimit: number | null;
   /** The next cards in their order. */

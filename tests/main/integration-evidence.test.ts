@@ -9,6 +9,7 @@ import { approveIntegration, enqueueIntegration, prepareIntegration } from '../.
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { createCardCriterion } from '../../src/main/card-acceptance';
 import { keepDecision } from '../../src/main/decisions';
+import { addStarterRules, updateReviewRule } from '../../src/main/review-rules';
 import { setProjectRunCapacity } from '../../src/main/parallel-runs';
 import { StudioStore } from '../../src/main/store';
 import { ProjectQueueEngine, testCompletedQueueCard } from '../../src/main/queue';
@@ -277,6 +278,23 @@ describe('commit-bound integration evidence', () => {
 
       expect(await look()).toMatchObject({ review: { current: true }, test: { current: true }, requirements: { changed: [], nearby } });
       expect(adopt().state).toBe('integrated');
+      expect(git(repo, ['rev-parse', 'HEAD'])).toBe(sourceHead);
+    } finally { store.close(); }
+  }, 60_000);
+
+  it('keeps test and review for a rule that is only about the talk, and names it before the result goes in', async () => {
+    const { store, project, card, repo, sourceHead } = fixture();
+    try {
+      setIntegrationTestScript(store, { projectId: project.id, scriptName: 'verify' });
+      expect((await runIntegrationTest(store, card.id)).state).toBe('passed');
+      attestIntegrationReview(store, { cardId: card.id, confirm: true });
+      const [rule] = addStarterRules(store, { projectId: project.id, rules: ['Antworte auf Deutsch.'] });
+      expect(integrationEvidence(store, card.id)).toMatchObject({ review: { current: false }, test: { current: false }, requirements: { changed: [{ kind: 'rule' }], nearby: [] } });
+      expect(() => approveIntegration(store, { cardId: card.id, confirm: true })).toThrow('Card changed since preparation');
+      updateReviewRule(store, { projectId: project.id, id: rule!.id, talkOnly: true });
+      expect(integrationEvidence(store, card.id)).toMatchObject({ review: { current: true }, test: { current: true },
+        requirements: { changed: [], nearby: [{ kind: 'rule', change: 'new', text: 'Antworte auf Deutsch.', talkOnly: true }] } });
+      expect(approveIntegration(store, { cardId: card.id, confirm: true }).state).toBe('integrated');
       expect(git(repo, ['rev-parse', 'HEAD'])).toBe(sourceHead);
     } finally { store.close(); }
   }, 60_000);

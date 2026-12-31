@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { CircleAlert, CircleHelp, Clock, FlaskConical, Globe2, MapPin, X } from 'lucide-react';
+import { CircleAlert, CircleHelp, Clock, FlaskConical, Globe2, MapPin, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import type { AgentFeedItem } from '../agent-feed-types';
 import type { LanguagePreference } from '../language';
 import { asksTeam, dayEntries, inPeriod, resultPeriods, type DayEntry, type DayGroup, type ResultPeriod } from '../result-day';
-import { canAdopt, type ResultStage } from '../result-review';
+import { canAdopt, type ResultStage, type WorkReview } from '../result-review';
 import { formatUsageDuration } from '../usage-data';
 import type { ResultCard, useResultCards } from '../use-result-cards';
 import { displayDuration } from './activity-language';
@@ -66,10 +66,18 @@ export function TestStamp({ test, language }: { test: CardTestResult; language: 
     {known || test.historical ? testDescription(test, language) : t(test.current === false ? 'retest' : 'uncertainTest')}</span>;
 }
 
-export function Proofs({ card: { row: { item }, proof }, test, language }: { card: ResultCard; test?: CardTestResult | null; language: LanguagePreference }) {
+const verdicts = { released: ['reviewReleased', 'passed'], refused: ['reviewRefused', 'failed'], open: ['reviewOpen', 'unknown'] } as const;
+/** What another agent said after reading the work. It is a judgement, not a test. */
+export function ReviewStamp({ review: { verdict, agentName }, language }: { review: WorkReview; language: LanguagePreference }) {
+  const [text, state] = verdicts[verdict], Icon = verdict === 'released' ? ShieldCheck : ShieldAlert;
+  return <span className="result-proof" data-state={state}><Icon size={15} aria-hidden /><bdi>{resultDayText(language)(text, agentName)}</bdi></span>;
+}
+
+export function Proofs({ card: { row: { item }, facts: { review }, proof }, test, language }: { card: ResultCard; test?: CardTestResult | null; language: LanguagePreference }) {
   const t = resultDayText(language), points = pointProofText.useText();
   const looked = item.source === 'local' && !!item.qaReportId && !item.checkFailed;
   return <>
+    {review && <ReviewStamp review={review} language={language} />}
     {test && <TestStamp test={test} language={language} />}
     {looked && <span className="result-proof" data-state="source"><Globe2 size={15} aria-hidden />{t('looked')}</span>}
     {proof && <span className="result-proof" data-state="source"><MapPin size={15} aria-hidden />{points('Fundstellen für {0} von {1} {1|Punkt|Punkten}', proof.shown, proof.of)}</span>}
@@ -125,8 +133,8 @@ function Stuck({ id, item, language, actions }: { id: string; item: AgentFeedIte
 function Waiting({ entry: { id, group, at, outcome }, card, stage, projectId, language, actions }: { entry: DayEntry; card: ResultCard; stage: ResultStage; projectId: string } & Shared) {
   const { item, report } = card.row;
   const t = resultDayText(language), explain = explanationText(language), test = useCardTest(card, projectId);
-  // After a failed test the first step is a look, not the adoption.
-  const adopt = group === 'needs' && actions.mayAdopt && !(test?.current && test.state === 'failed') && canAdopt(card.facts, stage);
+  // After a failed test or a refusal the first step is a look, not the adoption.
+  const adopt = group === 'needs' && actions.mayAdopt && !(test?.current && test.state === 'failed') && card.facts.review?.verdict !== 'refused' && canAdopt(card.facts, stage);
   // The card holds the comparison and the test of what a member handed over.
   const received = group === 'needs' && stage === 'review' ? card.facts.handedOver : undefined;
   // Without a sentence for others, the first line of the report is still the agent's own word.

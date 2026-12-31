@@ -111,6 +111,21 @@ it('puts only the version that was worked on by hand into the project and keeps 
   expect((await f.service.file({ ...f.scope, creationId: lamp, format: 'file' })).bytes.toString()).toBe(model('Lampe'));
 });
 
+it('takes the place of a placeholder in its own format until somebody chooses another one', async () => {
+  const f = computer(), cardId = f.card('Bahnsteig'), clock = await f.add('Uhr.svg', drawing(20)), path = 'assets/icons/platzhalter.svg';
+  const look = async (more: object = {}) => (await f.call({ action: 'planCopy', creationId: clock, format: 'png', ...more })).plan!;
+  await f.call({ action: 'hangCreation', creationId: clock, cardId, on: true });
+  changeNeeds(f.store, f.scope.projectId, { action: 'reportNeeds', cardId, found: [{ kind: 'icon', name: 'Uhr', place: `${path}, Zeile 3` }], built: [] });
+  // Without the placeholder there is nothing to go by.
+  expect(await look({ anyFormat: true })).toMatchObject({ format: 'png', step: 'new' });
+  f.write(path, drawing(4));
+  const { format, token, ...plan } = await look({ anyFormat: true });
+  expect([format, plan]).toMatchObject(['svg', { path, step: 'replace', from: 'card', cardId }]);
+  expect(await look()).toMatchObject({ path: 'assets/icons/uhr.png', format: 'png', step: 'new', from: 'card', cardId });
+  await f.call({ action: 'putCopy', creationId: clock, format, path, token, confirmed: true, replace: true });
+  expect([f.text(path).includes("r='20'"), f.names(), await f.copies()]).toEqual([true, ['README.md', 'platzhalter.svg'], [[path, clock, undefined, 'same', 'restore']]]);
+});
+
 it('writes nothing when the person only looks, and stops when the place changed in the meantime', async () => {
   const f = computer(), seat = await f.add('Sitz.rbxmx', model('Sitz')), before = f.names();
   const { path, token } = await f.plan(seat);

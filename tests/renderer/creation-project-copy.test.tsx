@@ -22,8 +22,8 @@ const answer = async (call: CreationCall): Promise<CreationsView> => {
   if (call.action !== 'read') await waited;
   if (refuse[call.action]) { const reason = refuse[call.action]!; delete refuse[call.action]; throw new Error(reason); }
   if (call.action === 'planCopy') {
-    const { creationId, format } = call, said = call.path === undefined ? suggested : { path: call.path }, ending = format === 'file' ? 'rbxmx' : format, path = call.path ?? suggested.path.replace(/\.[^.]+$/, `.${ending}`);
-    return structuredClone({ ...view, plan: { creationId, format, size: 2_400, step: 'new' as const, token: `${path} ${format}`, ...said, path, ...at(path, creationId, format) }, ...(call.path === undefined && { places: ['', 'src', 'assets', 'assets/modelle'] }) });
+    const { creationId } = call, format = call.anyFormat && suggested.format || call.format, said = call.path === undefined ? suggested : { path: call.path }, ending = format === 'file' ? 'rbxmx' : format, path = call.path ?? suggested.path.replace(/\.[^.]+$/, `.${ending}`);
+    return structuredClone({ ...view, plan: { creationId, size: 2_400, step: 'new' as const, token: `${path} ${format}`, ...said, format, path, ...at(path, creationId, format) }, ...(call.path === undefined && { places: ['', 'src', 'assets', 'assets/modelle'] }) });
   }
   if (call.action === 'putCopy') {
     const { creationId, format, path } = call, { ready: _, ...git } = { ...at(path, creationId, format).git } as { ready?: number } & NonNullable<CopyPlan['git']>, number = view.collection.find(({ id }) => id === creationId)?.version?.number;
@@ -174,6 +174,24 @@ it('shows both pictures before one takes the place of the other', async () => {
   await act(async () => { form()!.querySelector<HTMLInputElement>('input[type="radio"]')!.click(); });
   await later(0);
   expect(asked('planCopy').at(-1)).toMatchObject({ format: 'png', path: 'assets/komet.png' });
+});
+
+it('goes along with the format of a placeholder until the person chooses one', async () => {
+  view = { ...view, collection: [star()], past: [] };
+  suggested = { path: STAR, format: 'svg', from: 'card', cardId: 'c1' };
+  at = (_path, _creationId, format) => format === 'svg' ? { step: 'replace', there: { size: 900, at: '2026-12-28T10:00:00' } } : {};
+  await open(undefined, 'Stern');
+  await press('Ins Projekt übernehmen');
+  const formats = () => [...form()!.querySelectorAll<HTMLInputElement>('input[type="radio"]')], chosen = () => formats().filter(({ checked }) => checked).map(({ nextSibling }) => nextSibling!.textContent);
+  expect(asked('planCopy')).toEqual([{ projectId: 'p', action: 'planCopy', creationId: 'star', format: 'png', anyFormat: true }]);
+  expect([chosen(), name().value, name().nextSibling!.textContent, button('Ersetzen').disabled]).toEqual([['SVG'], 'stern', '.svg', false]);
+  expect(outcome()).toMatch(/^Vorgeschlagen, weil „Wagen einrichten“ dort einen Platzhalter hat\.Dort liegt der Platzhalter für „Wagen einrichten“\./);
+  // From here on only what the person chooses counts.
+  await act(async () => { formats()[0]!.click(); });
+  expect([asked('planCopy').at(-1), chosen(), name().nextSibling!.textContent]).toEqual([{ projectId: 'p', action: 'planCopy', creationId: 'star', format: 'png' }, ['PNG'], '.png']);
+  await act(async () => { formats()[1]!.click(); });
+  await press('Ersetzen');
+  expect(asked('putCopy')).toMatchObject([{ creationId: 'star', format: 'svg', path: STAR, replace: true }]);
 });
 
 it('says what went wrong and looks again before the next try', async () => {

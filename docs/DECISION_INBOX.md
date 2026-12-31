@@ -85,6 +85,7 @@ Prüfe vor dem Merken, für welche Karten die Entscheidung gilt und welche früh
 | Nach dem Start geändert | Das Ergebnis des älteren Laufs |
 |---|---|
 | Eine Projektregel oder das bestätigte Design | wartet, bei allen Karten |
+| Eine Projektregel [nur fürs Gespräch](REVIEW_RULES.md#wofür-eine-regel-gilt) | wartet nicht, vor der Übernahme steht ein Hinweis |
 | Der Stil | wartet, bei allen Karten, für die er gilt |
 | Eine Entscheidung zu dieser Karte oder zu einer, auf der sie aufbaut | wartet |
 | Eine Entscheidung mit gleichem Schlagwort, einem Verweis oder mehreren gemeinsamen Wörtern | wartet |

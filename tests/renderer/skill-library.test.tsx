@@ -137,6 +137,17 @@ it('names the programs a pack needs and only links to their maker', async () => 
   expect(asked('open')).toEqual([{ action: 'open', page: { program: 'https://www.blender.org/download/' } }]);
 });
 
+it('marks a pack as installed once nothing of it is missing', async () => {
+  const { host, press } = await mount();
+  const state = () => host.querySelector('.skill-packs em')?.textContent;
+  await press('Colour');
+  await press('Installieren');
+  expect(state()).toBeUndefined();
+  await press('Webseite');
+  await press('Installieren');
+  expect(state()).toBe('Installiert');
+});
+
 it('shows skills without a project but does not offer to install them', async () => {
   const { host, press } = await mount({}, null);
   await press('Colour');

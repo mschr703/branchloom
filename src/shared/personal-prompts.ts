@@ -12,7 +12,7 @@ export type PersonalPromptRequest = RoleScope & (
   { action:'delete'; revision:string; id:string; confirmed:true } |
   { action:'prepare'; revision:string; id:string; values:PromptValues }
 );
-export type PersonalPromptResult = { library:PersonalPromptLibrary } | { text:string } |
+export type PersonalPromptResult = { library:PersonalPromptLibrary } | { text:string } | { error:'offline' } |
   { error:'invalid'|'changed'|'unsafe'|'unavailable'|'full' };
 export const personalPromptLimit = 50;
 export const promptNameLimit = 60;

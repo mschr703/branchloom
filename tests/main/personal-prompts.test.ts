@@ -39,6 +39,8 @@ function fixture(role:'owner'|'viewer'='owner') {
   };
   const handle = (input:PersonalPromptRequest) =>
     new PersonalPrompts(store,remote,protection).handle(input);
+  const teamCopy = (...input:Parameters<PersonalPrompts['teamCopy']>) =>
+    new PersonalPrompts(store,remote,protection).teamCopy(...input);
   const restart = () => { store.close(); store = new StudioStore(file); };
   const saved = () => store.db.prepare("SELECT value_json FROM settings WHERE key LIKE 'personal-prompts/%'").pluck().all();
   const linkTeam = () => {
@@ -47,7 +49,7 @@ function fixture(role:'owner'|'viewer'='owner') {
       .run(projectId,team.workspaceId).changes===1;
   };
   const save = {projectId,action:'save',revision:null,prompt:draft} as const;
-  return {projectId,team,session,member,project,remote,handle,save,restart,saved,protection,vault,linkTeam};
+  return {projectId,team,session,member,project,remote,handle,teamCopy,save,restart,saved,protection,vault,linkTeam};
 }
 
 it('persists protected definitions only and expands explicit literal values only for a checked draft',async () => {
@@ -210,6 +212,33 @@ it('keeps the encrypted record when access is revoked or the project archived du
     expect(f.remote.workspace).toHaveBeenCalledTimes(2);
     expect(f.saved()).toEqual(before);
   }
+});
+
+it.each(['Coordinator is unavailable.','Coordinator request failed (HTTP 502).'])(
+  'tells a silent team server (%s) from a refusal, stores nothing and saves once it answers',async silence => {
+  const f = fixture('viewer');
+  const request = {...f.save,team:f.team};
+  const saved = library(await f.handle(request));
+  const before = f.saved();
+  const edit = {...request,revision:saved.revision,prompt:{...saved.prompts[0]!,favorite:false}};
+  const ask = f.remote.workspace.getMockImplementation()!;
+  // Silence at the first question and right before storing.
+  for (const answered of [0,1]) {
+    let left = answered;
+    f.remote.workspace.mockImplementation(async () => {
+      if (left-- > 0) return ask();
+      throw new Error(silence);
+    });
+    expect(await f.handle(edit)).toEqual({error:'offline'});
+    expect(f.saved()).toEqual(before);
+  }
+  expect(await f.handle({projectId:f.projectId,team:f.team,action:'read'})).toEqual({error:'offline'});
+  // A suggestion for the team keeps its own answer.
+  expect(await f.teamCopy({projectId:f.projectId,...f.team},saved.prompts[0]!.id,saved.revision!)).toEqual({error:'unavailable'});
+  f.remote.workspace.mockRejectedValueOnce(new Error('Team access was revoked or is unavailable.'));
+  expect(await f.handle(edit)).toEqual({error:'unavailable'});
+  f.remote.workspace.mockImplementation(ask);
+  expect(library(await f.handle(edit)).prompts).toMatchObject([{...draft,favorite:false}]);
 });
 
 it('rejects preparation if a required permission or the project name changes during decryption',async () => {

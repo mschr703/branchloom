@@ -151,9 +151,9 @@ it('keeps local copies restricted to the linked owner even when an editor can wr
   expect(share).not.toHaveBeenCalled();
 });
 
-function teamView(expectedMemberId = editor.member.id) {
+function teamView(expectedMemberId = editor.member.id, projectId = 'one') {
   let canLeave: (() => boolean) | undefined;
-  const view = <SharedIdeasView workspaceId="ws" projectId="one" expectedMemberId={expectedMemberId}
+  const view = <SharedIdeasView workspaceId="ws" projectId={projectId} expectedMemberId={expectedMemberId}
     registerLeaveGuard={guard => { canLeave = guard; return () => { canLeave = undefined; }; }} onOpenWhiteboard={onShared} />;
   return { render: () => act(async () => root.render(view)), canLeave: () => canLeave?.() };
 }
@@ -231,6 +231,50 @@ it('offers no manual sharing to readers and clears an open draft when editing ri
   expect(document.querySelector('dialog')).toBeNull();
   await write();
   expect([title().value, body().value]).toEqual(['', '']);
+  expect(share).not.toHaveBeenCalled();
+});
+
+const focus = () => act(async () => window.dispatchEvent(new Event('focus')));
+
+it.each(['Coordinator is unavailable.', 'Coordinator request failed (HTTP 502).'])(
+  'keeps an unsent idea while the team server does not answer (%s) and shares it only after a fresh check', async silence => {
+    workspace.mockResolvedValue(editor);
+    const view = teamView();
+    await view.render(); await write(); await fill();
+    workspace.mockRejectedValue(new Error("Error invoking remote method 'studio:teamWorkspace': Error: " + silence));
+    await focus(); await focus();
+    // The page behind stays out of reach until the same reader is confirmed again.
+    expect(document.querySelector('.shared-ideas[role="alert"]')).not.toBeNull();
+    expect(document.querySelector('.ideas-ask')?.closest('[hidden][inert]')).toBeTruthy();
+    expect([title().value, body().value]).toEqual(['Anlegestelle', 'Kurzer Weg']);
+    expect(view.canLeave()).toBe(false);
+    await act(async () => button('Im Team-Whiteboard teilen').click());
+    expect(share).not.toHaveBeenCalled();
+    expect(body().value).toBe('Kurzer Weg');
+    workspace.mockResolvedValue(editor);
+    await focus();
+    expect(document.querySelector('.shared-ideas[role="alert"]')).toBeNull();
+    expect(document.querySelector('.ideas-ask')!.closest('[hidden]')).toBeNull();
+    await act(async () => button('Im Team-Whiteboard teilen').click());
+    expect(share).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: 'Anlegestelle', body: 'Kurzer Weg' }));
+  });
+
+it.each([
+  ['a refusal', () => { workspace.mockRejectedValue(new Error('Team access was revoked or is unavailable.')); return focus(); }],
+  ['another signed-in member', () => { workspace.mockResolvedValue({ ...editor, member: { ...editor.member, id: 'next' } }); return focus(); }],
+  ['a switch to another member and back', async () => { await teamView('next').render(); await teamView().render(); }],
+  ['a switch to another member whose check is still running', () => { workspace.mockReturnValue(new Promise(() => undefined)); return teamView('next').render(); }],
+  ['a switch to another project', () => teamView(undefined, 'two').render()],
+] as const)('drops an unsent idea after %s, even during an outage, and never brings it back', async (_, change) => {
+  workspace.mockResolvedValue(editor);
+  await teamView().render(); await write(); await fill();
+  const outage = () => workspace.mockRejectedValue(new Error('Coordinator is unavailable.'));
+  outage(); await focus();
+  expect(body().value).toBe('Kurzer Weg');
+  await change();
+  expect(document.querySelector('dialog, .ideas-ask')).toBeNull();
+  outage(); await focus();
+  expect(document.querySelector('dialog, .ideas-ask')).toBeNull();
   expect(share).not.toHaveBeenCalled();
 });
 

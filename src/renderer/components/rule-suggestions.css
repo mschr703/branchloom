@@ -13,6 +13,9 @@
 .rule-suggestion-from button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .rule-suggestion-from button:hover { color: var(--text); }
 .rule-suggestions li > .rule-suggestion-actions { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+/* The question comes before the buttons that answer it. */
+.rule-suggestions li:has(> .rule-aim) { grid-template-columns: minmax(0, 1fr); }
+.rule-suggestions li:has(> .rule-aim) > .rule-suggestion-actions { grid-column: 1; grid-row: auto; margin-top: 6px; }
 .rule-suggestion-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .rule-suggestion-actions button { min-height: 32px; font-size: 13px; }
 .rule-suggestions .rule-suggestion-kept { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; outline: none; }

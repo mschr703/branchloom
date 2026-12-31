@@ -6,6 +6,8 @@ import type { Session, Workflow, WorktreeReview } from '../shared/types';
 import type { StudioStore } from './store';
 import type { ReworkPoints } from '../shared/design-review';
 import type { RefusedReview } from '../shared/review-refusal';
+import type { AgentReviewAnswer } from '../shared/integration-evidence';
+import type { SessionReview } from '../shared/session-review';
 import type { WorkflowStepCard } from '../shared/workflow-evidence';
 import { reviewCardWorktree } from './git-worktree';
 import { clip } from './memory-passage';
@@ -23,9 +25,33 @@ const MAX_COMMITS = 40_000;
 const MAX_READ = 32 * 1024 * 1024;
 const MAX_REFUSAL = 8_000;
 
-function reviewGit(review: WorktreeReview, ...args: string[]) {
-  return spawnSync('git', ['--no-pager', '-c', 'core.quotePath=false', ...args, `${review.targetHead}..${review.sourceHead}`, '--'], {
-    cwd: review.path, encoding: 'utf8', windowsHide: true, timeout: 30_000,
+/** The work of a card since it left the project at `base`. */
+type CardWork = Pick<WorktreeReview, 'path' | 'sourceHead' | 'targetHead'> & { base: string };
+
+/** Nobody looks at the joined result before the queue adopts it, so there a review has to be about exactly what goes in. */
+const adoptsUnseen = (store: StudioStore, workflow: Workflow) => {
+  const queue = store.projectQueue(workflow.projectId);
+  return queue.autoIntegrateUnreviewed && queueWorkflowIds(queue).includes(workflow.id);
+};
+
+/** Cards work side by side, so the project may have moved on since this one began. Both are joined and tested later, with a person. */
+const canReview = (store: StudioStore, workflow: Workflow, review: WorktreeReview): boolean => !review.sourceStatus.length && (review.canFastForward
+  || !adoptsUnseen(store, workflow) && review.ahead > 0 && review.blockers.every(reason => reason.startsWith('Branches sind auseinander')));
+
+/** What the review of this card reads. Against a project that moved on, the work of other cards would look deleted. */
+export function workToReview(store: StudioStore, workflow: Workflow, cardId: string): CardWork {
+  const review = reviewCardWorktree(store, cardId);
+  if (!review || !canReview(store, workflow, review)) throw new Error('Independent review needs a clean card worktree with a new fast-forward commit.');
+  const { path, sourceHead, targetHead } = review;
+  if (review.canFastForward) return { path, sourceHead, targetHead, base: targetHead };
+  const base = spawnSync('git', ['merge-base', targetHead, sourceHead], { cwd: path, encoding: 'utf8', windowsHide: true, timeout: 30_000 }).stdout?.trim();
+  if (!base) throw new Error('Independent review could not read the committed Git diff.');
+  return { path, sourceHead, targetHead, base };
+}
+
+function reviewGit(work: CardWork, ...args: string[]) {
+  return spawnSync('git', ['--no-pager', '-c', 'core.quotePath=false', ...args, `${work.base}..${work.sourceHead}`, '--'], {
+    cwd: work.path, encoding: 'utf8', windowsHide: true, timeout: 30_000,
     maxBuffer: MAX_READ, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
   });
 }
@@ -43,11 +69,9 @@ const unreadable = (file: string) => /^Binary files .+ differ$/m.test(file) || f
 
 /** Give the reviewer the exact, bounded committed diff. A run that only reads
  * must not depend on shell approvals to discover what it is reviewing. */
-export function queueReviewDiff(review: WorktreeReview): string {
-  if (!review.canFastForward || review.sourceStatus.length)
-    throw new Error('Independent review needs a clean, fast-forward card worktree.');
+export function queueReviewDiff(work: CardWork): string {
   // `.gitmodules` of the reviewed folder could hide a changed repository, so nothing there decides what is shown.
-  const result = reviewGit(review, 'diff', '--no-ext-diff', '--no-textconv', '--full-index', '--no-color', '--src-prefix=a/', '--dst-prefix=b/',
+  const result = reviewGit(work, 'diff', '--no-ext-diff', '--no-textconv', '--full-index', '--no-color', '--src-prefix=a/', '--dst-prefix=b/',
     '--submodule=short', '--ignore-submodules=none');
   const overflow = (result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS';
   if (!overflow && (result.error || result.status !== 0) || !result.stdout?.trim())
@@ -60,7 +84,7 @@ export function queueReviewDiff(review: WorktreeReview): string {
   const largest = files.reduce((most, file) => file.length > most.length ? file : most, '');
   if (overflow || diff.length > MAX_DIFF)
     throw new Error(`This change is too large for the independent review, most of it is in ${clip(fileName(largest), 300)}. The review reads up to 100,000 characters. Review it yourself or split the task.`);
-  const commits = reviewGit(review, 'log', '--no-show-signature', '--format=commit %H%nAuthor: %an <%ae>%nSubject: %s', '--name-status');
+  const commits = reviewGit(work, 'log', '--no-show-signature', '--format=commit %H%nAuthor: %an <%ae>%nSubject: %s', '--name-status');
   if (commits.error || commits.status !== 0 || !commits.stdout?.trim() || commits.stdout.length > MAX_COMMITS)
     throw new Error('Independent review could not read bounded commit metadata. Review it manually.');
   return `Commit records:\n${commits.stdout.trimEnd()}\n\nCommitted diff:\n${diff}`;
@@ -84,6 +108,28 @@ export function installQueueAgentReview(db: Database.Database): void {
   CREATE INDEX IF NOT EXISTS idx_queue_agent_reviews_card ON queue_agent_reviews(project_id, card_id, reviewed_at);`);
   const launches = db.prepare('PRAGMA table_info(queue_review_launches)').all() as Array<{ name: string }>;
   if (!launches.some(column => column.name === 'refusal')) db.exec('ALTER TABLE queue_review_launches ADD COLUMN refusal TEXT');
+  if (!launches.some(column => column.name === 'released_at')) db.exec('ALTER TABLE queue_review_launches ADD COLUMN released_at TEXT');
+}
+
+/** A review leaves no work of its own. The mark keeps views from showing it as the result of its card. */
+export function markReviews(db: Database.Database, sessions: Session[]): Session[] {
+  if (!sessions.length) return sessions;
+  const rows = db.prepare(`SELECT r.session_id AS id, r.source_head AS head, r.refusal, r.released_at AS released
+    FROM queue_review_launches r JOIN sessions s ON s.id = r.session_id WHERE s.project_id = ?`)
+    .all(sessions[0]!.projectId) as { id: string; head: string; refusal: string | null; released: string | null }[];
+  if (!rows.length) return sessions;
+  const reviews = new Map(rows.map(({ id, head, refusal, released }): [string, SessionReview] =>
+    [id, { verdict: released ? 'released' : refusal ? 'refused' : 'open', head }]));
+  return sessions.map(session => reviews.has(session.id) ? { ...session, review: reviews.get(session.id)! } : session);
+}
+
+/** The last answer about exactly this commit. Work after it was never reviewed. */
+export function reviewOfCommit(db: Database.Database, cardId: string, head: string): Pick<AgentReviewAnswer, 'by' | 'verdict'> | null {
+  const row = db.prepare(`SELECT a.name AS by, r.released_at AS released FROM queue_review_launches r
+    JOIN sessions s ON s.id = r.session_id JOIN agents a ON a.id = s.agent_id
+    WHERE s.card_id = ? AND r.source_head = ? AND (r.released_at IS NOT NULL OR r.refusal IS NOT NULL)
+    ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1`).get(cardId, head) as { by: string; released: string | null } | undefined;
+  return row ? { by: row.by, verdict: row.released ? 'released' : 'refused' } : null;
 }
 
 export function recordQueueReviewLaunch(store: StudioStore, input: {
@@ -142,17 +188,29 @@ export function reviewPoints(store: StudioStore, workflow: Workflow, cardId: str
   return reason ? [{ about: 'review', command: null, reason, points: [] }] : [];
 }
 
+type Verdict = { session: Session; workflow: Workflow; stepIndex: number; finalOutput: string };
+
 /** A review verdict is only recorded for a distinct, read-only process on the card's exact Git revision. */
-export function recordQueueAgentReview(store: StudioStore, input: {
-  session: Session; workflow: Workflow; stepIndex: number; finalOutput: string;
-}): boolean {
+export function recordQueueAgentReview(store: StudioStore, input: Verdict): boolean {
+  const released = releases(store, input);
+  if (released) store.db.prepare('UPDATE queue_review_launches SET released_at = ? WHERE session_id = ?').run(new Date().toISOString(), input.session.id);
+  return released;
+}
+
+/** Whoever worked on the card in this route is not independent, also where the card brought its own agent for that. */
+export const workedOn = (db: Database.Database, workflowId: string, cardId: string, agentId: string): boolean => Boolean(db.prepare(`SELECT 1 FROM sessions s
+  JOIN session_usage_origins o ON o.session_id = s.id LEFT JOIN queue_review_launches r ON r.session_id = s.id
+  WHERE o.workflow_id = ? AND s.card_id = ? AND s.agent_id = ? AND r.session_id IS NULL`).get(workflowId, cardId, agentId));
+
+function releases(store: StudioStore, input: Verdict): boolean {
   const { session, workflow, stepIndex, finalOutput } = input;
   if (basisSessionBlocker(store, session.id) || basisWorkflowBlocker(store, workflow.id)) return false;
   const step = workflow.steps[stepIndex];
   if (!step?.qualityReview || stepIndex !== workflow.steps.length - 1 || !step.agentId || step.agentId !== session.agentId
     || !step.useWorktree || step.parallel || session.state !== 'exited' || session.exitCode !== 0
     || !workflow.steps.slice(0, stepIndex).some((item) => item.agentId && item.agentId !== step.agentId)
-    || workflow.steps.slice(0, stepIndex).some((item) => item.agentId === step.agentId)) return false;
+    || workflow.steps.slice(0, stepIndex).some((item) => item.agentId === step.agentId)
+    || workedOn(store.db, workflow.id, session.cardId, step.agentId)) return false;
   if (outputLines(finalOutput).at(-2) !== REVIEW_PASS_MARKER) return false;
   const evidence = sessionRunEvidence(store, { projectId: session.projectId, sessionId: session.id });
   const launch = evidence.launch?.git;
@@ -162,9 +220,11 @@ export function recordQueueAgentReview(store: StudioStore, input: {
     .get(session.id) as { sourceHead: string; targetHead: string } | undefined;
   if (!launch || !result || !source || launch.scope !== 'card-worktree' || result.scope !== 'card-worktree'
     || launch.dirty !== false || result.dirty !== false || !launch.head || launch.head !== result.head
-    || !reviewedDiff || reviewedDiff.sourceHead !== launch.head || reviewedDiff.targetHead !== source.targetHead
+    || !reviewedDiff || reviewedDiff.sourceHead !== launch.head
     || result.head !== source.sourceHead || session.worktreePath !== source.path
-    || !source.canFastForward || source.sourceStatus.length) return false;
+    || !canReview(store, workflow, source)) return false;
+  const exact = source.canFastForward && reviewedDiff.targetHead === source.targetHead;
+  if (!exact) return !adoptsUnseen(store, workflow);
   const queue = store.projectQueue(session.projectId);
   // The same read-only stage may be used in a manually started workflow, and the queue may have been started again since it
   // took the card. The verdict counts there, but only the claim of the current start may create an auto-merge receipt.

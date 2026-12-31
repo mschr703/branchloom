@@ -182,7 +182,7 @@ it('drops all previous card contents on a changed account, including an in-fligh
   expect(f.api.teamBoard).toHaveBeenCalledTimes(2);
 });
 
-it('freezes an unsaved agreement during an outage, recovers it for the same reader and drops it on revocation', async () => {
+it.each(['Coordinator is unavailable.', 'Coordinator request failed (HTTP 502).'])('freezes an unsaved agreement while the team server does not answer (%s), recovers it for the same reader and drops it on revocation', async silence => {
   const f = setup();
   await f.render();
   await f.click('Vorschlag prüfen');
@@ -193,7 +193,7 @@ it('freezes an unsaved agreement during an outage, recovers it for the same read
     field().dispatchEvent(new Event('input', { bubbles: true }));
   });
   const refresh = () => act(async () => { window.dispatchEvent(new Event('focus')); });
-  f.api.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+  f.api.teamBoard.mockRejectedValueOnce(new Error(silence));
   await refresh();
   expect(f.host.textContent).toContain('Verbindung unterbrochen');
   expect(field().closest('[inert][hidden]')).toBeTruthy();

@@ -20,7 +20,7 @@ describe('what the queue will do', () => {
     const f = board({ cards: 6, capacity: 4 });
     waits(f, 'Karte 2', 'Karte 1');
     waits(f, 'Karte 4', 'Karte 1', 'Karte 3');
-    expect(queueOutlook(f.store, f.project.id)).toEqual({ width: { cards: 4, set: 4, reason: null }, deviceLimit: null,
+    expect(queueOutlook(f.store, f.project.id)).toEqual({ width: { cards: 4, set: 4, reason: null }, commit: true, deviceLimit: null,
       next: ['Karte 1', 'Karte 3', 'Karte 5', 'Karte 6'].map(title => ({ id: f.id(title), title })),
       waiting: { more: false, cards: [
         { id: f.id('Karte 2'), title: 'Karte 2', waitsFor: [{ title: 'Karte 1', state: 'open' }] },

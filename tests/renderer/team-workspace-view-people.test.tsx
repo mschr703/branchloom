@@ -270,12 +270,14 @@ it('distinguishes a presence outage from a board outage and restores reports aft
   expect(host.textContent).toContain('Live-Status nicht erreichbar');
   expect(host.textContent).toContain('Agent · Läuft');
   expect(host.textContent).not.toContain('Entwurf gerade bearbeitet');
-  api.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
-  await refresh();
-  expect(host.textContent).toContain('Zustand ungewiss');
-  expect(host.textContent).not.toContain('Agent · Läuft');
-  await refresh();
-  expect(host.textContent).toContain('Agent · Läuft');
+  for (const silence of ['Coordinator is unavailable.', 'Coordinator request failed (HTTP 502).', 'Coordinator request failed (HTTP 429).']) {
+    api.teamBoard.mockRejectedValueOnce(new Error(silence));
+    await refresh();
+    expect(host.textContent, silence).toContain('Zustand ungewiss');
+    expect(host.textContent).not.toContain('Agent · Läuft');
+    await refresh();
+    expect(host.textContent).toContain('Agent · Läuft');
+  }
   expect(host.textContent).toContain('Entwurf gerade bearbeitet');
 });
 

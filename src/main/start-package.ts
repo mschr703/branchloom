@@ -174,7 +174,7 @@ export function openFindings(store: StudioStore, { cardId, checkout }: Pick<Star
 
 /** What the person told the manager before the start, and what they told an agent during a run. */
 function answers(store: StudioStore, cardId: string, chosen: readonly string[]): { entries: string[]; total: number } {
-  const rows = (store.db.prepare(`SELECT q.id, a.id AS answerId, q.question, a.answer, q.card_revision < c.content_revision AS earlier, a.created_at AS at
+  const rows = (store.db.prepare(`SELECT q.id, a.id AS answerId, q.question, a.answer, q.card_revision < c.work_revision AS earlier, a.created_at AS at
     FROM agent_questions q JOIN agent_question_answers a ON a.id = q.answer_id AND a.project_id = q.project_id
     JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
     WHERE q.card_id = @cardId

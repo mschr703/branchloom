@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DiffSettings } from '../../src/renderer/components/DiffSettings';
-import { HostedPromptSettings, PromptSettings } from '../../src/renderer/components/PromptSettings';
+import { HostedPromptSettings, PromptSettings, SharedPromptSettings } from '../../src/renderer/components/PromptSettings';
 import { boardPreferenceStorage } from '../../src/renderer/board-view-preference';
 import { readDiffPreferences } from '../../src/renderer/diff-view-model';
 import { LANGUAGE_OPTIONS } from '../../src/renderer/language';
@@ -109,6 +109,32 @@ it('clears both lists during a member switch within the same project', async () 
   await act(async () => next.resolve(library(own('Analyse'))));
   expect(names()).toEqual(['Analyse']);
 });
+
+it.each(['Coordinator is unavailable.', 'Coordinator request failed (HTTP 502).'])(
+  'keeps an unsaved prompt open while the team server does not answer (%s) and closes it on a refusal', async silence => {
+    const teamWorkspace = vi.fn().mockResolvedValue({ member: { ...owner, role: 'member' }, projects: [{ id: 'p1', name: 'Musterprojekt' }] });
+    vi.stubGlobal('studio', { ...studio, teamWorkspace });
+    studio.personalPrompts.mockResolvedValue(library());
+    studio.teamPrompts.mockResolvedValue(published('m1'));
+    await render(<SharedPromptSettings project={{ projectId: 'p1', projectName: 'Musterprojekt', workspaceId: 'w1', expectedMemberId: 'm1' }} language="de" />);
+    const dialog = () => document.querySelector('dialog.personal-prompts');
+    const press = (label: string) => act(async () => [...document.querySelectorAll('button')].find(item => item.textContent!.trim() === label)!.click());
+    await press('Prompts verwalten'); await press('Neuer Prompt');
+    const text = () => dialog()?.querySelector('textarea');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text(), 'Halb geschrieben');
+      text()!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    teamWorkspace.mockRejectedValue(new Error(silence));
+    await focus();
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(host.querySelector('.prompt-settings')?.closest('[hidden][inert]')).toBeTruthy();
+    expect(text()?.value).toBe('Halb geschrieben');
+    teamWorkspace.mockRejectedValue(new Error('Team access was revoked or is unavailable.'));
+    await focus();
+    expect(dialog()).toBeNull();
+    expect(host.querySelector('.prompt-settings')).toBeNull();
+  });
 
 it('keeps the view of changes for the next start', async () => {
   await render(<DiffSettings language="de" />);

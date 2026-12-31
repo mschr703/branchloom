@@ -767,8 +767,8 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
         cardsRead.current = [];
         setBoard(null); setRights(null); setCanRequestStop(false); setCanApplyPlanning(false);
         setOwnMemberId(null); selectCard(null); setMembers(null); setQuery('');
+        reportRefusal.current?.();
       }
-      if (!isUnanswered(message)) reportRefusal.current?.();
       throw reason;
     } finally { if (generation === boardRead.current) boardPending.current = false; }
   }, [workspaceId, projectId, pinnedReader, selectCard, restart, language]);
@@ -1162,7 +1162,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
       {selection.toggle}
       <button className="text-button board-refresh" type="button" title={t('refresh')} onClick={() => setReloadToken((value) => value + 1)}><RefreshCw size={16} aria-hidden="true" /><span className="sr-only">{t('refresh')}</span></button></div>}
     {error ? <p className="inline-error remote-team-board-error" role="alert">{offline
-      ? <OfflineHelp language={language} key={ownMemberId} workspaceId={workspaceId} memberId={ownMemberId} showsEarlier={Boolean(board)} />
+      ? <OfflineHelp language={language} key={ownMemberId} workspaceId={workspaceId} memberId={ownMemberId} reason={error} showsEarlier={Boolean(board)} />
       : refusal}</p> : null}
     {refused && <div className="remote-team-board-refused">{teamAccessDenied(error) && <JoinAgain />}{refresh}</div>}
     {control}

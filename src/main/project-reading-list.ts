@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Card } from '../shared/types';
+import { questionFitsCard } from './agent-questions';
 import { cardContextReferences } from './card-context';
 import { cardBase, git } from './git-defaults';
 import { pathsInCommit } from './git-paths';
@@ -125,7 +126,7 @@ function changes(folder: string, from: string, to: string) {
 export function requireCurrentContext(store: StudioStore, cardId: string, source: string, target: string): void {
   const card = store.card(cardId), folder = store.project(card.projectId).path;
   if (store.db.prepare(`SELECT 1 FROM agent_questions q JOIN cards c ON c.id=q.card_id AND c.project_id=q.project_id
-    WHERE q.card_id=? AND q.answer_id IS NULL AND q.delivery='open' AND c.content_revision=q.card_revision`).get(cardId))
+    WHERE q.card_id=? AND q.answer_id IS NULL AND q.delivery='open' AND ${questionFitsCard}`).get(cardId))
     throw Error('Resolve the open question on this card before automatic integration.');
   const linked = cardContextReferences(store, cardId).filter(entry => entry.kind === 'file' || entry.kind === 'folder');
   const refs = linked.map(entry => entry.kind === 'folder' ? entry.target + '/' : entry.target).filter(path => path !== './');

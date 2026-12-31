@@ -88,6 +88,14 @@ it.each([108, 147])('launches and reopens a worker with a %i character profile',
   expect(localMemberWorktreePath(worktreeBase, projectId, f.run.id)).toBe(result.worktreePath);
 }, 30_000);
 
+it.skipIf(process.platform !== 'win32')('names the reason when the folder of the run lies too deep for Git', async () => {
+  const f = fixture();
+  const worktreeBase = join(f.root, 'w'.repeat(213 - f.root.length));
+  await expect(runTeamMemberWorker({ ...f.input, worktreeBase, remote: f.remote })).rejects.toThrow('ist für Git unter Windows zu lang.');
+  expect(f.calls).toContain('cancel');
+  expect(f.calls).not.toContain('running');
+}, 30_000);
+
 it.each(['private','public'] as const)('uses the selected %s policy without exposing protected filenames', async visibility => {
   const f = fixture();
   const repository = { id:'47', revision:3, fullName:'example/source', commit:f.run.baseCommit,
@@ -1093,7 +1101,7 @@ it('runs a local CLI in its own verified worktree and sends only bounded relativ
 const sourceRepository = (commit: string) => ({ id: '47', revision: 3, fullName: 'example/source', commit,
   visibility: 'private' as const, rules: '', privatePaths: [], defaultBranch: 'main', ownerType: 'User' as const });
 
-it.each(['project folder', 'project repository'])('retries a running heartbeat during a long local CLI after connection recovery without starting twice, in a %s', async place => {
+it.each(['project folder', 'project repository'])('retries a running heartbeat during a long local CLI while the team server restarts, without starting twice, in a %s', async place => {
   const f = fixture();
   const releaseFile = join(f.root, 'release-agent');
   writeFileSync(join(f.root, 'synthetic-agent.cjs'), `const fs = require('node:fs');
@@ -1104,12 +1112,13 @@ it.each(['project folder', 'project repository'])('retries a running heartbeat d
       fs.writeFileSync('src/member.txt', 'done');
       clearInterval(timer);
     }, 20);`);
-  let failedOnce = false;
+  // First nobody answers, then only what stands in front of the server.
+  const silence = ['Coordinator is unavailable.', 'Coordinator request failed (HTTP 502).'];
   const remote = { ...f.remote, async reportMemberRun(input: Parameters<TeamMemberRunRemote['reportMemberRun']>[0]) {
-    if (input.state === 'running' && !failedOnce) {
-      failedOnce = true;
+    const missing = input.state === 'running' && silence.shift();
+    if (missing) {
       f.calls.push('running-offline');
-      throw new Error('Coordinator is unavailable.');
+      throw new Error(missing);
     }
     return f.remote.reportMemberRun(input);
   } };
@@ -1118,15 +1127,15 @@ it.each(['project folder', 'project repository'])('retries a running heartbeat d
     ...(place === 'project repository' && { repository: sourceRepository(f.run.baseCommit) }),
     onEvent: (event) => { if (event.type === 'state') events.push(event.data); } });
   try {
-    const deadline = Date.now() + 22_000;
+    const deadline = Date.now() + 35_000;
     while (f.calls.filter((call) => call === 'running').length < 1 && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    expect(f.calls).toEqual(['reserve', 'claim', 'running-offline', 'running']);
+    expect(f.calls).toEqual(['reserve', 'claim', 'running-offline', 'running-offline', 'running']);
     writeFileSync(releaseFile, 'go');
     const result = await pending;
     expect(result).toMatchObject({ state: 'succeeded', reportConfirmed: true });
-    expect(f.calls).toEqual(['reserve', 'claim', 'running-offline', 'running', 'succeeded']);
+    expect(f.calls).toEqual(['reserve', 'claim', 'running-offline', 'running-offline', 'running', 'succeeded']);
     // Once per outage, and it does not stay on the card after the connection is back.
     expect(events.filter(event => event.startsWith('Coordinator'))).toEqual([
       'Coordinator is unavailable; the local process continues.', 'Coordinator is available again; the local process continues.']);
@@ -1134,7 +1143,7 @@ it.each(['project folder', 'project repository'])('retries a running heartbeat d
     writeFileSync(releaseFile, 'go');
     await pending.catch(() => undefined);
   }
-}, 30_000);
+}, 50_000);
 
 it('stops a run in a project repository as soon as the team refuses its report, also right after an outage', async () => {
   const f = fixture();
