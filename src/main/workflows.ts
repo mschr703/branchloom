@@ -19,8 +19,7 @@ import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { wasTaskRevisedDuringSession } from './task-revisions';
 import { busyCards, teamCoordinationBlocker } from './team-coordination';
 import { queueDeadlineMatchesActiveStart } from './queue-activations';
-import { REVIEW_PASS_MARKER, queueReviewDiff, recordQueueAgentReview, recordQueueReviewLaunch, recordReviewRefusal, reviewPoints } from './queue-agent-review';
-import { reviewCardWorktree } from './git-worktree';
+import { REVIEW_PASS_MARKER, queueReviewDiff, recordQueueAgentReview, recordQueueReviewLaunch, recordReviewRefusal, reviewPoints, workToReview } from './queue-agent-review';
 import { requireReviewableLaunch } from './board-reviews';
 import { leaveSlotLine, waitForSlot } from './device-runs';
 import { agentForStep, recordStepAgentReplacement } from './card-agent-choice';
@@ -470,12 +469,9 @@ export class WorkflowEngine {
             const instruction = workflow.plan?.instructions[workflow.currentStep];
             // A review compares commits, and the agent before it may not have been allowed to make one.
             if (step.qualityReview) saveCardWork(this.store, { cardId: card.id });
-            const review = step.qualityReview ? reviewCardWorktree(this.store, card.id) : null;
-            if (step.qualityReview && (!review || !review.canFastForward))
-              throw new Error('Independent review needs a clean card worktree with a new fast-forward commit.');
-            const reviewDiff = review ? queueReviewDiff(review) : null;
-            const task = step.qualityReview && review
-              ? { review: { stage, targetHead: review.targetHead, sourceHead: review.sourceHead, diff: reviewDiff! } }
+            const review = step.qualityReview ? workToReview(this.store, workflow, card.id) : null;
+            const task = review
+              ? { review: { stage, targetHead: review.base, sourceHead: review.sourceHead, diff: queueReviewDiff(review) } }
               : { stage: { name: stage, number: workflow.currentStep + 1, total: workflow.steps.length, instruction } };
             const rework = reviewPoints(this.store, workflow, card.id);
             this.store.clearWorkflowStartError(id);

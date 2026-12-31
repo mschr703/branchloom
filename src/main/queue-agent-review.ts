@@ -24,9 +24,33 @@ const MAX_COMMITS = 40_000;
 const MAX_READ = 32 * 1024 * 1024;
 const MAX_REFUSAL = 8_000;
 
-function reviewGit(review: WorktreeReview, ...args: string[]) {
-  return spawnSync('git', ['--no-pager', '-c', 'core.quotePath=false', ...args, `${review.targetHead}..${review.sourceHead}`, '--'], {
-    cwd: review.path, encoding: 'utf8', windowsHide: true, timeout: 30_000,
+/** The work of a card since it left the project at `base`. */
+type CardWork = Pick<WorktreeReview, 'path' | 'sourceHead' | 'targetHead'> & { base: string };
+
+/** Nobody looks at the joined result before the queue adopts it, so there a review has to be about exactly what goes in. */
+const adoptsUnseen = (store: StudioStore, workflow: Workflow) => {
+  const queue = store.projectQueue(workflow.projectId);
+  return queue.autoIntegrateUnreviewed && queueWorkflowIds(queue).includes(workflow.id);
+};
+
+/** Cards work side by side, so the project may have moved on since this one began. Both are joined and tested later, with a person. */
+const canReview = (store: StudioStore, workflow: Workflow, review: WorktreeReview): boolean => !review.sourceStatus.length && (review.canFastForward
+  || !adoptsUnseen(store, workflow) && review.ahead > 0 && review.blockers.every(reason => reason.startsWith('Branches sind auseinander')));
+
+/** What the review of this card reads. Against a project that moved on, the work of other cards would look deleted. */
+export function workToReview(store: StudioStore, workflow: Workflow, cardId: string): CardWork {
+  const review = reviewCardWorktree(store, cardId);
+  if (!review || !canReview(store, workflow, review)) throw new Error('Independent review needs a clean card worktree with a new fast-forward commit.');
+  const { path, sourceHead, targetHead } = review;
+  if (review.canFastForward) return { path, sourceHead, targetHead, base: targetHead };
+  const base = spawnSync('git', ['merge-base', targetHead, sourceHead], { cwd: path, encoding: 'utf8', windowsHide: true, timeout: 30_000 }).stdout?.trim();
+  if (!base) throw new Error('Independent review could not read the committed Git diff.');
+  return { path, sourceHead, targetHead, base };
+}
+
+function reviewGit(work: CardWork, ...args: string[]) {
+  return spawnSync('git', ['--no-pager', '-c', 'core.quotePath=false', ...args, `${work.base}..${work.sourceHead}`, '--'], {
+    cwd: work.path, encoding: 'utf8', windowsHide: true, timeout: 30_000,
     maxBuffer: MAX_READ, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
   });
 }
@@ -44,11 +68,9 @@ const unreadable = (file: string) => /^Binary files .+ differ$/m.test(file) || f
 
 /** Give the reviewer the exact, bounded committed diff. A run that only reads
  * must not depend on shell approvals to discover what it is reviewing. */
-export function queueReviewDiff(review: WorktreeReview): string {
-  if (!review.canFastForward || review.sourceStatus.length)
-    throw new Error('Independent review needs a clean, fast-forward card worktree.');
+export function queueReviewDiff(work: CardWork): string {
   // `.gitmodules` of the reviewed folder could hide a changed repository, so nothing there decides what is shown.
-  const result = reviewGit(review, 'diff', '--no-ext-diff', '--no-textconv', '--full-index', '--no-color', '--src-prefix=a/', '--dst-prefix=b/',
+  const result = reviewGit(work, 'diff', '--no-ext-diff', '--no-textconv', '--full-index', '--no-color', '--src-prefix=a/', '--dst-prefix=b/',
     '--submodule=short', '--ignore-submodules=none');
   const overflow = (result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS';
   if (!overflow && (result.error || result.status !== 0) || !result.stdout?.trim())
@@ -61,7 +83,7 @@ export function queueReviewDiff(review: WorktreeReview): string {
   const largest = files.reduce((most, file) => file.length > most.length ? file : most, '');
   if (overflow || diff.length > MAX_DIFF)
     throw new Error(`This change is too large for the independent review, most of it is in ${clip(fileName(largest), 300)}. The review reads up to 100,000 characters. Review it yourself or split the task.`);
-  const commits = reviewGit(review, 'log', '--no-show-signature', '--format=commit %H%nAuthor: %an <%ae>%nSubject: %s', '--name-status');
+  const commits = reviewGit(work, 'log', '--no-show-signature', '--format=commit %H%nAuthor: %an <%ae>%nSubject: %s', '--name-status');
   if (commits.error || commits.status !== 0 || !commits.stdout?.trim() || commits.stdout.length > MAX_COMMITS)
     throw new Error('Independent review could not read bounded commit metadata. Review it manually.');
   return `Commit records:\n${commits.stdout.trimEnd()}\n\nCommitted diff:\n${diff}`;
@@ -182,9 +204,11 @@ function releases(store: StudioStore, input: Verdict): boolean {
     .get(session.id) as { sourceHead: string; targetHead: string } | undefined;
   if (!launch || !result || !source || launch.scope !== 'card-worktree' || result.scope !== 'card-worktree'
     || launch.dirty !== false || result.dirty !== false || !launch.head || launch.head !== result.head
-    || !reviewedDiff || reviewedDiff.sourceHead !== launch.head || reviewedDiff.targetHead !== source.targetHead
+    || !reviewedDiff || reviewedDiff.sourceHead !== launch.head
     || result.head !== source.sourceHead || session.worktreePath !== source.path
-    || !source.canFastForward || source.sourceStatus.length) return false;
+    || !canReview(store, workflow, source)) return false;
+  const exact = source.canFastForward && reviewedDiff.targetHead === source.targetHead;
+  if (!exact) return !adoptsUnseen(store, workflow);
   const queue = store.projectQueue(session.projectId);
   // The same read-only stage may be used in a manually started workflow, and the queue may have been started again since it
   // took the card. The verdict counts there, but only the claim of the current start may create an auto-merge receipt.
