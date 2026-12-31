@@ -83,6 +83,30 @@ it('asks for models, and shows the first of them to turn around', async () => {
   expect(saveCreation).toHaveBeenCalledWith({ projectId: 'p', creationId: 'm2', format: 'glb' });
 });
 
+it('says before, while and after why there are several of them, and nothing of the kind about a single one', async () => {
+  const why = '3 grobe Entwürfe zur Auswahl. So siehst du früh, welche Richtung passt. Ausgearbeitet wird nur der, den du wählst.', said = () => node.querySelector('.creation-why')?.textContent;
+  await show();
+  expect(node.textContent).not.toContain('grobe Entwürfe');
+  await act(async () => { node.querySelector<HTMLInputElement>('[aria-label="3D-Modell"]')!.click(); });
+  expect(node.textContent).toContain('Zuerst entstehen 3 grobe Entwürfe zur Auswahl. Ausgearbeitet wird nur der, den du wählst.');
+  await type('Marktstand');
+  await press('Modelle bauen');
+  expect(said()).toBe(why);
+  answers(round('r1', [built('m1', 3), built('m2', 4), built('m3', 5)]));
+  await settles(() => expect(node.querySelectorAll('.creation-tile img')).toHaveLength(3));
+  expect(said()).toBe(why);
+  // It counts what really came back.
+  answers(round('r2', [built('m4', 3), built('m5', 4)]));
+  await press('Stand m1');
+  await press('Ausarbeiten');
+  expect(said()).toBeUndefined();
+  answers(round('r3', [built('m6', 40)], 'Ausarbeiten'));
+  await settles(() => expect(button('Stand m6')).toBeDefined());
+  expect(said()).toBeUndefined();
+  await press('Frühere Vorschläge');
+  expect(said()).toContain('2 grobe Entwürfe zur Auswahl.');
+});
+
 it('works a rough one out, and goes on from what came of it', async () => {
   view.rounds = [round('r1', [built('n1', 3), built('n2', 4)])];
   await show();

@@ -254,6 +254,7 @@ it('asks for one thing at first and shows the suggestions when they are there', 
   expect(node.textContent).toContain('Münze, golden');
   // A drawing is only ever a picture, never a part of the page.
   expect(node.querySelector('.creation-tiles circle')).toBeNull();
+  expect(node.querySelector('.creation-why')!.textContent).toBe('2 Vorschläge zur Auswahl. Nimm den, der am besten passt, oder lass ihn noch ändern.');
 });
 
 it('can be called off, and says when no drawing came', async () => {

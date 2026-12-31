@@ -12,6 +12,7 @@
 .creation-mount fieldset input[type="number"] { width: 6em; }
 .creation-mount strong { color: var(--text); font-weight: 600; }
 .creation-note { margin: 0; color: var(--muted); font-size: 13px; }
+.creation-why { text-wrap: pretty; }
 .creation-words { display: flex; align-items: flex-start; gap: 6px; }
 .creation-words textarea { flex: 1; min-width: 0; }
 .creation-ask .ideas-ask-tools > :is(.primary-button, .secondary-button) { margin-left: auto; }

@@ -2,7 +2,7 @@
 
 Manche Dinge macht kein Agent so, wie du sie haben willst: ein Icon, ein Bild, einen Sound, ein 3D-Modell. An der Karte sagst du, was fehlt und wer es macht. Der Agent arbeitet solange mit einem Platzhalter weiter und setzt das Echte ein, sobald es da ist.
 
-Icons kann ein Agent für dich zeichnen, vier Vorschläge auf einmal. Das geht mit Codex und Claude Code. Einfache 3D-Modelle baut er auch, zuerst grob und dann ausgearbeitet. Bilder malt Codex, zwei Vorschläge auf einmal. Das alles kostet nur den Verbrauch deines eigenen Kontos. Sounds für Roblox-Spiele suchst du in der freien Sammlung von Roblox. Für alles andere wählst du eine fertige Datei.
+Icons kann ein Agent für dich zeichnen, vier Vorschläge auf einmal. Das geht mit Codex und Claude Code. Einfache 3D-Modelle baut er auch, zuerst grob und dann ausgearbeitet. Bilder malt Codex, zwei Vorschläge auf einmal. Es sind mehrere, damit du vergleichst, bevor viel Arbeit in eine Richtung fließt. Weiter geht es nur mit dem Vorschlag, den du wählst. Das steht auch an den Vorschlägen selbst. Das alles kostet nur den Verbrauch deines eigenen Kontos. Sounds für Roblox-Spiele suchst du in der freien Sammlung von Roblox. Für alles andere wählst du eine fertige Datei.
 
 ## Was an einer Karte fehlt
 
@@ -53,7 +53,7 @@ Vorschläge liegen auf deinem Computer, bis ihre Runde aus den letzten 20 heraus
 Für Möbel, Stände, Häuser, Bäume und kleine Orte aus einfachen Formen: Quader, Kugeln, Zylinder und Keile in glatten Farben. Das geht mit Codex und Claude Code. Blender oder ein anderes 3D-Programm brauchst du nicht.
 
 1. Wähle unter **Erstellen** die Art **3D-Modell**. Ein Klick auf den Namen des Agenten bestimmt, wer baut, mit welchem Modell und mit welcher Denkstufe. Eine höhere Denkstufe verbraucht mehr und dauert länger. Diese Wahl gilt nur fürs Bauen in diesem Projekt.
-2. Schreib, was du brauchst, zum Beispiel „Marktstand aus Holz“, und klicke auf **Modelle bauen**. Du bekommst drei grobe Fassungen aus wenigen Teilen. Klicke sie an, ziehe mit der Maus, um sie zu drehen, und halte dich noch nicht an fehlenden Einzelheiten auf.
+2. Schreib, was du brauchst, zum Beispiel „Marktstand aus Holz“, und klicke auf **Modelle bauen**. Du bekommst drei grobe Fassungen aus wenigen Teilen. So siehst du früh, welche Richtung passt. Klicke sie an, ziehe mit der Maus, um sie zu drehen, und halte dich noch nicht an fehlenden Einzelheiten auf.
 3. **Ausarbeiten** macht aus der groben Fassung die fertige. Was dabei im Feld steht, zum Beispiel „mit Fässern daneben“, berücksichtigt der Agent.
 4. Willst du etwas anders haben, schreib es in dasselbe Feld, zum Beispiel „höheres Dach“, und klicke auf **Nachbessern**. Frühere Fassungen findest du mit den Pfeilen wieder.
 5. **In die Sammlung** behält das Modell.

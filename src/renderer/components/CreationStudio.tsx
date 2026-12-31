@@ -45,6 +45,8 @@ const makes = {
   model: { change: 'Was soll daran anders sein? Zum Beispiel: höheres Dach', making: 'Der Agent baut, das dauert ein paar Minuten: {0}', changing: 'Der Agent baut um, das dauert ein paar Minuten: {0}' },
   map: { change: 'Was soll sich ändern? Zum Beispiel die Brücke verbreitern', making: 'Der Agent entwirft die Spielwelt für „{0}“.', changing: 'Der Agent baut um, das dauert ein paar Minuten: {0}' },
 } as const satisfies Record<MadeKind, object>;
+/** Why there are several of them, and what becomes of the one that somebody picks. */
+const why = { rough: '{0} grobe Entwürfe zur Auswahl. So siehst du früh, welche Richtung passt. Ausgearbeitet wird nur der, den du wählst.', ready: '{0} Vorschläge zur Auswahl. Nimm den, der am besten passt, oder lass ihn noch ändern.' } as const;
 function Studio({ scope, host, cards: here, offline = false, onOpenCard, onOpenAgents }: Props) {
   const t = creationPhrases.useText(), creations = useCreations(scope, host, offline), { view, error, busy, asking, run } = creations;
   const [folder, setFolder] = useState<string | null>(null), current = view?.folders?.find(entry => entry.id === folder);
@@ -180,6 +182,7 @@ function Studio({ scope, host, cards: here, offline = false, onOpenCard, onOpenA
   const archived = onStage && view.past?.some(item => item.id === onStage.id);
   // The next step for a rough model. It can also be kept the way it is.
   const workOut = rough && <button type="button" className="primary-button" disabled={!free} onClick={() => void draw(true)}>{t('Ausarbeiten')}</button>;
+  const reason = (count: number, rough: boolean) => count > 1 && <p className="creation-note creation-why">{t(rough ? why.rough : why.ready, count)}</p>;
   const question = t(picked ? 'Was soll daran anders sein?' : say.question), failure = error ?? playError ?? (sounds ? undefined : view.failure);
 
   return <>{offline && <div className="creation-studio"><LeftCopies {...{ creations, offline }} /></div>}
@@ -215,12 +218,13 @@ function Studio({ scope, host, cards: here, offline = false, onOpenCard, onOpenA
       : without ? <p className="creation-note">{t('Bilder malt Codex. Das ist in ChatGPT ab Plus enthalten, mit Claude Code geht es noch nicht.')} {onOpenAgents && <button type="button" className="text-button" onClick={onOpenAgents}>{t('Agenten öffnen')}</button>}</p>
       : kind === 'picture' && !asking && failure === undefined && (!made || madeKind(made) !== 'picture') && <p className="creation-note">{t('Ein Bild verbraucht dein Codex-Limit deutlich schneller als Text.')}</p>}
     {failure !== undefined && !asking && <p role="alert" className="inline-error">{t.message(failure)}</p>}
-    {kind === 'map' && !asking && !failure && !picked && !view.paused && !round && <p className="creation-note">{t('Zuerst entstehen grobe Entwürfe aus Blöcken. Wähle einen aus, um ihn auszuarbeiten.')}</p>}
+    {(kind === 'model' || kind === 'map') && !asking && !failure && !picked && !view.paused && !round && <p className="creation-note">{t('Zuerst entstehen {0} grobe Entwürfe zur Auswahl. Ausgearbeitet wird nur der, den du wählst.', MODELS_WANTED)}</p>}
     {view.paused && !asking && !sounds && <p className="creation-note">{t('Das Projekt ist angehalten. Der Agent fängt erst an, wenn es weitergeht.')}</p>}
 
     {asking ? <div className="creation-stage">
       {(kind === 'model' || kind === 'map') && <div className="creation-model" data-waiting aria-hidden>{view.asking!.change && picked && look(picked)}</div>}
       <ul className="creation-tiles" data-kind={kind} aria-hidden>{Array.from({ length: view.asking!.change && kind !== 'icon' ? 1 : WANTED[view.asking!.kind] }, (_, tile) => <li key={tile} className="creation-tile" data-waiting style={{ '--at': tile } as CSSProperties}>{view.asking!.change && picked && look(picked)}</li>)}</ul>
+      {!(view.asking!.change && kind !== 'icon') && reason(WANTED[view.asking!.kind], kind === 'model' || kind === 'map')}
       <p className="creation-line" role="status"><i aria-hidden />{view.asking!.change ? t(makes[view.asking!.kind].changing, view.asking!.change) : t(makes[view.asking!.kind].making, view.asking!.wish)}</p>
     </div> : picked?.model !== undefined && !inRound ? <div className="creation-stage" role="group" aria-label={picked.name}>
       <ModelStage scope={scope} item={picked} />
@@ -230,6 +234,7 @@ function Studio({ scope, host, cards: here, offline = false, onOpenCard, onOpenA
       <ul className="creation-tiles" data-kind={round.icons[0] && madeKind(round.icons[0])} data-picked={inRound || undefined}>{round.icons.map((icon, tile) => <li key={icon.id} style={{ '--at': tile } as CSSProperties}>
         <button type="button" className="creation-tile" data-tile={icon.id} aria-pressed={icon.id === picked?.id} aria-label={icon.name} title={icon.name} onClick={() => pick(icon)}>
           {look(icon)}{collection.some(({ id }) => id === icon.id) && <span className="creation-kept" title={t('In der Sammlung')}><Check size={14} aria-label={t('In der Sammlung')} /></span>}</button></li>)}</ul>
+      {reason(round.icons.length, round.icons.every(icon => icon.model !== undefined && isRough(icon.model)))}
       <div className="creation-line">
         {rounds.length > 1 && <span className="creation-steps">
           <button type="button" className="icon-button" aria-label={t('Frühere Vorschläge')} title={t('Frühere Vorschläge')} disabled={index === 0} onClick={() => setAt(index - 1)}><ChevronLeft size={16} aria-hidden /></button>
