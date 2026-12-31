@@ -1,9 +1,10 @@
 import type { Column, ColumnEffort, QueueState, Workflow } from './types';
 
-/** The plain switch of the queue: one agent works on the card, then the card waits in the next column for a person. */
+/** The plain switch of the queue: one agent works on the card, a second one may read what it did, then the card waits in the next column for a person. */
 export interface QueueRouteInput {
   projectId: string; name: string; workColumnId: string; doneColumnId: string;
   agentId: string; model: string | null; effort: ColumnEffort | null;
+  reviewerId?: string | null;
 }
 
 /** The route behind that switch belongs to no card. With one of its own it would keep that card out of the queue. */

@@ -1050,7 +1050,9 @@ export class StudioStore {
     const { steps } = workflow(row), flow = this.workflow(workflowId);
     this.db.prepare('UPDATE workflows SET steps_json = ? WHERE id = ?').run(json(flow.steps.map((step, index) => {
       const now = steps[index];
-      return index < flow.currentStep || !step.agentId || !now?.agentId ? step : { ...step, agentId: now.agentId, model: now.model, effort: now.effort };
+      // Whoever built it does not review it.
+      const builtIt = step.qualityReview && flow.steps.slice(0, flow.currentStep).some(({ agentId }) => agentId === now?.agentId);
+      return index < flow.currentStep || !step.agentId || !now?.agentId || builtIt ? step : { ...step, agentId: now.agentId, model: now.model, effort: now.effort };
     })), workflowId);
   }
 
@@ -1890,9 +1892,11 @@ export class StudioStore {
       if (!input.agentId) throw new Error('Wähle einen Agenten für die Warteschlange.');
       if (input.workColumnId === input.doneColumnId || [input.workColumnId, input.doneColumnId].some(id => isTodoColumn(this.column(id))))
         throw new Error('Wähle zwei verschiedene Spalten hinter To Do.');
+      const committed = hasCommit(this.project(input.projectId).path), reviewed = Boolean(input.reviewerId);
+      if (reviewed && !committed) throw new Error('Die unabhängige Prüfung braucht einen ersten gespeicherten Git-Stand.');
       const steps = this.validatedWorkflowSteps(input.projectId, [
-        { id: randomUUID(), columnId: input.workColumnId, agentId: input.agentId, model: input.model, effort: input.effort, requireApproval: false, cardAgentFirst: true },
-        { id: randomUUID(), columnId: input.doneColumnId, agentId: null, requireApproval: false },
+        { id: randomUUID(), columnId: input.workColumnId, agentId: input.agentId, model: input.model, effort: input.effort, requireApproval: false, cardAgentFirst: true, useWorktree: reviewed },
+        { id: randomUUID(), columnId: input.doneColumnId, agentId: input.reviewerId || null, requireApproval: false, useWorktree: reviewed, qualityReview: reviewed },
       ]);
       const name = trimmed(input.name, 'Workflow name'), stamp = now();
       const old = this.db.prepare("SELECT id FROM workflows WHERE project_id = ? AND card_ids_json = '[]' AND state = 'draft' ORDER BY rowid LIMIT 1")
@@ -1901,7 +1905,7 @@ export class StudioStore {
       if (old) this.db.prepare('UPDATE workflows SET name = ?, steps_json = ?, updated_at = ? WHERE id = ?').run(name, json(steps), stamp, id);
       else this.db.prepare('INSERT INTO workflows VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, input.projectId, name, '[]', json(steps), 'draft', 0, stamp, stamp);
       // Every finished card waits for a person in this route. With folders of their own the others need not wait for that.
-      if (hasCommit(this.project(input.projectId).path)) this.setQueueContinueBlocked({ projectId: input.projectId, enabled: true });
+      if (committed) this.setQueueContinueBlocked({ projectId: input.projectId, enabled: true });
       return this.workflow(id);
     }).immediate();
   }
