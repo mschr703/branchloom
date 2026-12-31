@@ -1,3 +1,4 @@
+import type { ExecFileException } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { checkedCardDetails } from '../shared/new-card';
 import type { ProjectCheckScope } from '../shared/project-check';
@@ -6,6 +7,7 @@ import { finishedColumnName } from '../shared/review-destination';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { QueueState } from '../shared/types';
 import { adoptedResultStands } from './adopted-card';
+import { SlowGit, unlessSlow } from './git-defaults';
 import { repositoryKey } from './git-worktree';
 import { requireManualColumn } from './manual-card-column';
 import { projectPauseRequested } from './project-pause';
@@ -89,6 +91,17 @@ function repairState(repairId: string | undefined, pending: boolean) {
   return repairId === undefined ? {} : { repairPending: (id: string) => id !== repairId || pending };
 }
 
+/** A busy computer gets a second try. Any other answer of Git is about the project. */
+async function patientGit(path: string, ...question: string[]) {
+  for (let again = true; ; again = false) {
+    try { return await git(path, question, Date.now() + 4_000); }
+    catch (error) {
+      if (!((error as Error).cause as ExecFileException | null | undefined)?.killed) throw error;
+      if (!again) throw new SlowGit();
+    }
+  }
+}
+
 // Read only accepted commits. No worktree contents, session reports or test logs enter the model.
 // One bounded history walk for the entire project, rather than one blocking Git call per card.
 async function localSnapshot(store: StudioStore, projectId: string, repairId?: string) {
@@ -98,10 +111,9 @@ async function localSnapshot(store: StudioStore, projectId: string, repairId?: s
   const accepted: string[][] = [];
   const proof = new Map<string, string>();
   if (saved.length) {
-    const deadline = Date.now() + 8_000;
     try {
-      const repository = repositoryKey((await git(path, ['rev-parse', '--path-format=absolute', '--git-common-dir'], deadline)).trimEnd());
-      const history = new Set((await git(path, ['rev-list', '--max-count=30000', 'HEAD', '--'], deadline)).trim().split(/\r?\n/));
+      const repository = repositoryKey((await patientGit(path, 'rev-parse', '--path-format=absolute', '--git-common-dir')).trimEnd());
+      const history = new Set((await patientGit(path, 'rev-list', '--max-count=30000', 'HEAD', '--')).trim().split(/\r?\n/));
       for (const row of saved) {
         if (row.repository !== repository || !history.has(row.head) || !history.has(row.source)) continue;
         accepted.push([row.id, row.head, row.source]);
@@ -109,7 +121,7 @@ async function localSnapshot(store: StudioStore, projectId: string, repairId?: s
           proof.set(row.id, 'Vor Übernahme von ' + row.source.slice(0, 12) + ' bestand npm run ' + row.script + ' (Exit 0).');
         }
       }
-    } catch { throw Error(moved); }
+    } catch (error) { throw unlessSlow(error, Error(moved)); }
   }
   return () => {
     if (!localProject(store, projectId)) throw Error(denied);
@@ -192,8 +204,9 @@ export function createProjectCheckBoard(store: StudioStore, remote: Remote, chan
     async read(scope: BoundScope, repairId?: string): Promise<ProjectCheckBoard> {
       const team = teamScope(scope);
       if (team) return (await teamSnapshot(remote, team, scope.binding, repairId)).board;
-      const snapshot = await localSnapshot(store, scope.projectId, repairId);
-      return store.db.transaction(snapshot)().board;
+      const look = async () => store.db.transaction(await localSnapshot(store, scope.projectId, repairId))().board;
+      // Somebody can accept a card while Git still answers. Only another look then shows the project as it is.
+      return look().catch(error => { if ((error as Error).message !== moved) throw error; return look(); });
     },
     async repair(scope: BoundScope, expectedKey: string, title: string, description: string, idempotencyKey: string,
       current: () => boolean = () => true) {
