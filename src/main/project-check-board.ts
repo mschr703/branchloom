@@ -138,6 +138,8 @@ async function teamRepairPending(remote: Remote, scope: Team, actor: Awaited<Ret
   if (data.totalCards !== data.cards.length || new Set(data.cards.map(c => c.id)).size !== data.cards.length) return true;
   const card = data.cards.find(c => c.id === cardId);
   if (!card) return false;
+  if (card.settled !== undefined) return !card.settled;
+  // An older team server cannot tell sorting from a change of the work. There every edit opens the card again.
   const result = card.lastResult, last = card.lastMemberRun;
   if (!remote.memberRunForCard || card.runningSince || card.memberRun || !result || result.decision !== 'adopted' ||
       result.outdated || !last || last.runId !== result.runId || last.actorId !== result.memberId ||
@@ -165,15 +167,15 @@ async function teamSnapshot(remote: Remote, scope: Team, expectedBinding?: strin
     return project.canAcceptPlan && (member.role === 'owner' || member.role === 'admin');
   };
   await access();
-  const data = await remote.board({ ...scope, cards: 'all' });
+  const data = await remote.board({ ...scope, cards: 'all', results: 'all', ...(validManagerId(repairId) && { focusCardId: repairId }) });
   if (data.truncated) throw Error(moved);
   const base = await remote.teamAgentBase(scope, expectedMemberId);
   const pending = !validManagerId(repairId) || await teamRepairPending(remote, scope, actor, data, repairId);
   const mayCreate = await access();
   const paused = data.projectPauseState !== 'active';
   const columnId = manualColumn(data.columns, data.queueState);
-  const accepted = data.cards.flatMap(c => c.lastResult?.decision === 'adopted' ?
-    [[c.id, c.lastResult.transferId, c.lastResult.runId]] : []).sort(([a], [b]) => a!.localeCompare(b!));
+  const adopted = data.adoptedResults ?? data.cards.flatMap(({ id, lastResult }) => lastResult?.decision === 'adopted' ? [{ ...lastResult, cardId: id }] : []);
+  const accepted = adopted.map(({ cardId, transferId, runId }) => [cardId, transferId, runId]).sort(([a], [b]) => a!.localeCompare(b!));
   const board: ProjectCheckBoard = {
     ...repairState(repairId, pending),
     binding, key: digest('team', workspaceId, projectId, expectedMemberId, base.kind, base.commit, base.revision, accepted),

@@ -156,7 +156,7 @@ import { RESULTS_FULL, RESULTS_OF_RUN_FULL, TeamMemberTransferStore, type Member
 import { checkedRetention, cleanMemberResults, RESULT_CLEANING_PAUSE, type ResultRetention } from './team-member-result-cleaning';
 import { currentOwnerCopy, manageOwnerCopy } from './team-owner-copy';
 import { correctionProject, inspectMemberCorrection, installCorrectionGrants, ownerCorrectionState, receiveCorrection, recoverySource, requireCorrectionRun, shareMemberCorrection } from './team-member-correction';
-import { checkResultAdoption, decideMemberResult, installMemberResults, lastCardResults, listMemberResults, memberResultPackage, RESULT_ADOPTED, RESULT_DENIED, RESULT_GONE } from './team-member-results';
+import { adoptedResults, cardSettled, checkResultAdoption, decideMemberResult, installMemberResults, lastCardResults, listMemberResults, memberResultPackage, RESULT_ADOPTED, RESULT_DENIED, RESULT_GONE } from './team-member-results';
 import { assertProjectCanStart, PROJECT_PAUSE_MESSAGE } from './project-pause';
 import { claimHostedTeamInvite, requireHostedAccount } from './team-hosted-accounts';
 
@@ -1458,6 +1458,10 @@ export class TeamCoordinatorHttp {
         const cardValues = requestUrl.searchParams.getAll('cards');
         if (cardValues.length > 1 || (cardValues.length === 1 && cardValues[0] !== 'all'))
           return reply(response, 400, { error: 'Invalid card selection' });
+        // A check of the whole project also needs what the board does not show, and whether the focused card is settled.
+        const resultValues = requestUrl.searchParams.getAll('results');
+        if (resultValues.length > 1 || (resultValues.length === 1 && resultValues[0] !== 'all'))
+          return reply(response, 400, { error: 'Invalid result selection' });
         const view = this.store.db.transaction(() => {
           const reader = requireTeamProjectCapability(this.store.db, actorCredential, board[1]!, 'read');
           const snapshot = teamBoardSnapshot(this.store, board[1]!, focusValues[0], cardValues.length ? MAX_FULL_TEAM_BOARD_CARDS : undefined);
@@ -1521,8 +1525,10 @@ export class TeamCoordinatorHttp {
           const corrections = this.corrections(board[1]!);
           const cardResults = this.resultPickup || !this.hostedAccountsRequired ? lastCardResults(this.store.db,
             board[1]!, new Set(visibleCardIds), !this.resultPickup, corrections, !corrections && this.resultPickup === 'project') : null;
+          const adopted = resultValues.length && cardResults ? adoptedResults(this.store.db,
+            board[1]!, !this.resultPickup, corrections, !corrections && this.resultPickup === 'project') : null;
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
-          return { ...snapshot, totalCards, dataState: this.dataState, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
+          return { ...snapshot, totalCards, ...(adopted && { adoptedResults: adopted }), dataState: this.dataState, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
             supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, supportsCardAgents: true, supportsCardBases: true, supportsPhaseRules: true, supportsCardReleases: true,
             ...(this.hostedAccountsRequired && { teamColumnAgents: true, supportsAgentContext: true }),
             ...(repositoryRequired(this.store.db, board[1]!) && { repositoryBases: true }),
@@ -1556,6 +1562,7 @@ export class TeamCoordinatorHttp {
             completedAt: completedAt.get(card.id) ?? null,
             memberRun: memberRuns.get(card.id) ?? null,
             ...(cardResults?.has(card.id) && { lastResult: cardResults.get(card.id) }),
+            ...(adopted && card.id === focusValues[0] && { settled: cardSettled(this.store, card.id, cardResults!.get(card.id), !this.resultPickup) }),
             ...(!memberRuns.has(card.id) && lastMemberRuns.has(card.id) && { lastMemberRun: lastMemberRuns.get(card.id) }) })), recentMemberRuns };
         })();
         return reply(response, 200, view);

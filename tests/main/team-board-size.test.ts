@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -56,7 +57,7 @@ it('counts only open cards of this project and rejects an unknown request', asyn
   expect(all.totalCards).toBe(201);
   expect(all.cards.map(card => card.id)).not.toEqual(expect.arrayContaining([cards[0]!.id]));
   expect(all.cards).toHaveLength(201);
-  for (const query of ['?cards=some', '?cards=', '?cards=all&cards=all']) expect((await get(query)).status).toBe(400);
+  for (const query of ['?cards=some', '?cards=', '?cards=all&cards=all', '?results=some', '?results=', '?results=all&results=all']) expect((await get(query)).status).toBe(400);
 });
 
 it('stays bounded above 1,000 cards, says how many there are and still includes a linked card', async () => {
@@ -67,6 +68,23 @@ it('stays bounded above 1,000 cards, says how many there are and still includes 
   expect(all).toMatchObject({ totalCards: 1_002, truncated: true });
   expect(all.cards).toHaveLength(1_000);
   expect(all.cards.some(card => card.id === outside.id)).toBe(true);
+});
+
+it('believes no malformed answer about adopted results', async () => {
+  let answer = {};
+  const { board } = await hosted(1, value => ({ ...value, ...answer })), adopted = () => ({ cardId: randomUUID(), transferId: randomUUID(), runId: randomUUID() });
+  const [first, second] = [adopted(), adopted()];
+  answer = { adoptedResults: [first, { ...second, more: 'private' }] };
+  expect((await board()).adoptedResults).toEqual([first, second]);
+  for (const adoptedResults of [null, {}, [null], [{ ...first, runId: undefined }], [{ ...first, cardId: 'card' }], [first, { ...second, cardId: first.cardId }], Array.from({ length: 5_001 }, adopted)]) {
+    answer = { adoptedResults };
+    await expect(board()).rejects.toThrow('invalid team board');
+  }
+  const { cards: [card] } = (answer = {}, await board());
+  answer = { cards: [{ ...card, settled: true }] };
+  expect((await board()).cards).toMatchObject([{ settled: true }]);
+  answer = { cards: [{ ...card, settled: 'yes' }] };
+  await expect(board()).rejects.toThrow('invalid team board');
 });
 
 it('accepts the bounded list of an older team server without inventing a total', async () => {
