@@ -66,8 +66,8 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
   const cards = new Map(snapshot.cards.map((card) => [card.id, card]));
   const agents = new Map(snapshot.agents.map((agent) => [agent.id, agent]));
   const open = snapshot.workflows
-    // Its card already asks, or says when it goes on.
-    .filter((workflow) => !workflow.queueSkip && !workflow.limitWait && !workflow.queueReturned && (workflow.state === 'paused' || refused(workflow)))
+    // Its card already asks, or says when it goes on. A question of its agent stands with the questions.
+    .filter((workflow) => !workflow.queueSkip && !workflow.limitWait && !workflow.queueReturned && !workflow.question && (workflow.state === 'paused' || refused(workflow)))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const finished = open.filter(finishedCard).flatMap((workflow): DecisionItem[] => {
     const card = cards.get(workflow.cardIds[0]!);

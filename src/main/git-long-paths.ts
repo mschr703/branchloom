@@ -13,6 +13,9 @@ export function requireCompleteGitPaths(args: readonly string[], stderr?: string
     throw new Error('Der Pfad der Arbeitskopie ist für Git unter Windows zu lang. Branchloom braucht einen kürzeren Speicherort.');
   if (/filename too long|file name too long|dateiname (?:ist )?zu lang/i.test(stderr))
     throw new Error('Git kann einen langen Windows-Pfad nicht lesen. Kürze den Ordnernamen oder prüfe die Git-Einstellung für lange Pfade.');
+  // Git names the first folder it could not open. Nobody should have to look for it.
+  const folder = /could not open directory '(.+?)\/?': /i.exec(stderr)?.[1];
+  if (folder) throw new Error(`Git kann den Ordner „${folder}“ nicht lesen. Prüfe seine Zugriffsrechte und die Länge des Pfads.`);
   if (args.includes('status') || (args.includes('ls-files') && args.includes('--others')) ||
       /could not open directory|cannot stat|unable to (?:access|create) file/i.test(stderr))
     throw new Error('Git konnte nicht alle Dateien lesen. Prüfe lange Pfade und die Zugriffsrechte im Ordner.');

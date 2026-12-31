@@ -23,6 +23,12 @@ export const jointText = phraseBook({
   'Prüfe deine Verbindung und die Projektberechtigung.': ['Check your connection and your project permissions.', 'Vérifiez votre connexion et vos droits sur le projet.', '请检查你的连接和项目权限。', 'Проверьте соединение и свои права в проекте.'],
   'Bitte aktualisiere den Teamserver für die gemeinsame Vorschau.': ['Please update the team server for the joint preview.', 'Mettez à jour le serveur d’équipe pour l’aperçu commun.', '请更新团队服务器以使用共同预览。', 'Обновите сервер команды для общего предпросмотра.'],
   'Der aktuelle Stand konnte nicht bestätigt werden. Prüfe die Absprache und lade die Ergebnisse neu.': ['The current state could not be confirmed. Check the agreement and reload the results.', 'L’état actuel n’a pas pu être confirmé. Vérifiez l’accord et rechargez les résultats.', '无法确认当前状态。请检查约定并重新加载结果。', 'Не удалось подтвердить текущее состояние. Проверьте договорённость и загрузите результаты заново.'],
+  'Gerade kommt keine Antwort. Branchloom fragt weiter nach. Angefangenes ist noch da.': [
+    'No answer right now. Branchloom keeps asking. Anything you started is still here.',
+    'Aucune réponse pour l’instant. Branchloom continue de vérifier. Ce que vous avez commencé est toujours là.',
+    '暂时没有响应，Branchloom 会继续查询。你已开始的内容还在。',
+    'Сейчас ответа нет. Branchloom продолжает проверять. Всё начатое сохранилось.',
+  ],
   'Ergebnisse teilen für {0}': ['Share results for {0}', 'Partage des résultats pour {0}', '为 {0} 开启结果共享', 'Передача результатов для {0}'],
   'Erlaubt, selbst geprüfte Dateien und Git-Pakete mit dem Team-Host zu teilen. Überträgt noch keine Dateien.': ['Allows sharing personally checked files and Git packages with the team host. Does not transfer any files yet.', 'Permet de partager avec l’hôte de l’équipe des fichiers et paquets Git vérifiés personnellement. Aucun fichier n’est encore transféré.', '允许与团队主机共享本人检查过的文件和 Git 包。此时尚不传输任何文件。', 'Разрешает передавать хосту команды лично проверенные файлы и пакеты Git. Сами файлы пока не передаются.'],
   'Erlaubt die Weitergabe von Dateien und Git-Paketen nach persönlicher Freigabe. Der Schalter allein überträgt keine Dateien.': ['Allows passing on files and Git packages after personal approval. The switch alone does not transfer any files.', 'Permet de transmettre des fichiers et paquets Git après validation personnelle. L’interrupteur seul ne transfère aucun fichier.', '允许在本人批准后传递文件和 Git 包。仅打开开关不会传输任何文件。', 'Разрешает передавать файлы и пакеты Git после личного подтверждения. Сам переключатель файлы не передаёт.'],

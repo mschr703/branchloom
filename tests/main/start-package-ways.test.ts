@@ -269,7 +269,9 @@ describe('one text for every way to start a card', () => {
     expect(review).toContain('Task: Erntetag am Beet anzeigen');
     expect(review).toContain('1. Der Erntetag steht an jedem Beet.');
     expect(review).toContain('diff --git a/harvest.md b/harvest.md');
-    expect(review).not.toMatch(/Simulated report|plan\.md|Beds know their day|handoff/i);
+    expect(review).not.toMatch(/Simulated report|- plan\.md|Beds know their day|handoff/i);
+    // A reviewer has no tools. A list of files to open would only mislead it, their names say that they exist.
+    expect(review).toContain('Also in the project, not shown: ');
   }, 60_000);
 
   it('second step of a workflow: the notes of the first one, once and without the message around them', async () => {

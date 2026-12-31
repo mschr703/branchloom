@@ -15,6 +15,7 @@ import { localWhiteboardAttachment } from './team-whiteboard-projection';
 import { runIsolatedTextReview } from './device-manager-cli';
 import { advisorLabel, isTextAdvisor } from './text-advisor';
 import { requireProjectRecipient } from './project-chat-recipient';
+import { patiently } from './team-patience';
 import { requireWhiteboardManager, type WhiteboardManagerSource } from './team-whiteboard-manager';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
@@ -264,12 +265,13 @@ export async function discussTeamWhiteboardSelection(remote: Remote, input: Team
   let proposal: WhiteboardChange[] = [], refused = false;
   // The answer stands on its own. A proposal is either complete or not offered at all.
   if (edits) try { proposal = readProposal(reply.changes, scope, previous); } catch { refused = true; }
-  const after = await current(remote, input, false);
+  // The answer is ready. A silent team server says nothing against it.
+  const after = await patiently(() => current(remote, input, false));
   if (after.memberId !== before.memberId || after.sourceFingerprint !== before.sourceFingerprint ||
     (input.managerKey && after.boardRevision !== before.boardRevision) ||
     (codex && (after.protectedSource || after.archived)))
     throw new Error('Team identity or selected plan sources changed while answering. Select the boxes again.');
-  if (input.managerKey) await requireWhiteboardManager(deps.whiteboardProfiles, managerScope, input.managerKey);
+  if (input.managerKey) await patiently(() => requireWhiteboardManager(deps.whiteboardProfiles, managerScope, input.managerKey!));
   const citedNodeIds = [...new Set(reply.citedNodeIds as string[])];
   return { workspaceId: input.workspaceId, projectId: input.projectId, memberId: before.memberId,
     sourceFingerprint: before.sourceFingerprint, sources: before.selection.sources,

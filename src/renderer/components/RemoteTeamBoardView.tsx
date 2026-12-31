@@ -1097,7 +1097,8 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
         workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId} cards={board.cards}
         events={runEventsError ? [] : latestEvents} observedAt={board.observedAt}
         animate={boardLayout === 'kanban' && !selected && !drag.draggingCardId} onOpenCard={selectCard} />}
-      {board && ownMemberId && !offline && !rights?.archived && !rights?.codeLimit && <TeamJointResults workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
+      {/* The window has its own answer to a silent team server. Taking it away would drop what somebody checked or wrote there. */}
+      {board && ownMemberId && !rights?.archived && !rights?.codeLimit && <TeamJointResults workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
           board={board} members={members} key={ownMemberId} onCard={selectCard} />}
       <div className="board-header-tools">
         <BoardStatusMenu language={language} unit="reported" runs={boardSize.statusBar || offline ? [] : running.map(card => ({ id: card.id,
@@ -1398,9 +1399,9 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
               canDelete={(runId) => canRequestStop || (runId === visibleMemberRun?.id && visibleMemberRun.actorId === ownMemberId)} />}
             {cutOff ? cutOff !== 'freed' && <p className="inline-note" role="status">{t(cutOff === 'waiting' ? 'cutWaiting' : visibleMemberRun?.stopRequestedAt ? 'cutStopping' : 'cutWorking')}</p>
               : pendingReport?.state ? <p className="inline-note" role="status">{pendingReport.state === 'succeeded' ? t('localEnd') : t('localFailed')} {t('pendingReport', pendingReport.runId.slice(0, 8))}</p> : null}
-            {ownMemberId && editable && canApplyPlanning && rights.canStartAgent && rights.canManageTask && rights.canAcceptPlan && !offline &&
+            {ownMemberId && !rights.archived && canApplyPlanning && rights.canStartAgent && rights.canManageTask && rights.canAcceptPlan &&
               <DirectRunSupplement scope={{ workspaceId, projectId, memberId: ownMemberId }} card={selected} board={board}
-                disabled={moving || titleEditing || planningEditing || teamEditing}
+                disabled={moving || titleEditing || planningEditing || teamEditing} offline={offline}
                 onEditing={setSupplementEditing} onSent={() => void reload().catch(() => undefined)} />}
             {ownMemberId && <TeamRunSupplement workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId}
               cardId={selected.id} link={selected.supplement} offline={offline} onChanged={() => void reload()} />}
@@ -1481,9 +1482,9 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
                 key={`follow:${ownMemberId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
                 card={selected} cards={board.cards} profile={programBlocked ? undefined : profile} offline={offline} canStartAgent={!reads} hasCheckout={Boolean(checkoutPath)}
                 paused={board.projectPauseState !== 'active'} modelOverride={runModel.trim()} effort={runEffort} />}
-              {ownMemberId && !offline && !references.ids.has(selected.id) && <TeamRunKnowledge key={`knowledge:${ownMemberId}:${selected.id}:${visibleMemberRun?.id}`}
+              {ownMemberId && !references.ids.has(selected.id) && <TeamRunKnowledge key={`knowledge:${ownMemberId}:${selected.id}:${visibleMemberRun?.id}`}
                 workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId} cardId={selected.id} revision={selected.revision}
-                language={language} disabled={workerBusy} failure={workerError} onChoice={setKnowledgeChoice} />}
+                language={language} disabled={workerBusy} offline={offline} failure={workerError} onChoice={setKnowledgeChoice} />}
               <TeamStepStart workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId} cardId={selected.id}
                 revision={selected.revision} language={language} step={selected.workflowStep} profileId={selectedAgentId ?? ''}
                 model={runModel + runEffort} disabled={offline || workerBusy || board.projectPauseState !== 'active'}>
@@ -1558,8 +1559,8 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
             {board.supportsCardBases && ownMemberId && <TeamCardBaseControl key={`base:${ownMemberId}:${selected.id}`} language={language} workspaceId={workspaceId}
               projectId={projectId} expectedMemberId={ownMemberId} card={selected} members={members} checkout={offline ? null : checkoutPath} repositoryBases={board.repositoryBases}
               canManageTask={rights.canManageTask && !offline} onReload={reload} />}
-            {board.supportsAgentContext && ownMemberId && rights.canStartAgent && !rights.archived && !offline && <TeamCardPaths key={`paths:${ownMemberId}:${selected.id}`} workspaceId={workspaceId}
-              projectId={projectId} expectedMemberId={ownMemberId} card={selected} canManageTask={rights.canManageTask} onReload={reload} />}
+            {board.supportsAgentContext && ownMemberId && rights.canStartAgent && !rights.archived && <TeamCardPaths key={`paths:${ownMemberId}:${selected.id}`} workspaceId={workspaceId}
+              projectId={projectId} expectedMemberId={ownMemberId} card={selected} canManageTask={rights.canManageTask} offline={offline} onReload={reload} />}
             <TeamCardPlanningControl onEditing={setPlanningEditing} key={`planning:${ownMemberId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId}
               card={selected} expectedMemberId={ownMemberId ?? undefined} canApply={canApplyPlanning} offline={offline} onReload={reload} onSaved={() => setNotice(t('savedPlan'))} />
             {rights.canAcceptPlan && canApplyPlanning && ownMemberId ? <TeamCardTitleControl expectedMemberId={ownMemberId}
@@ -1610,7 +1611,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
               active={part === 'review'} language={language} onOpen={() => onOpenDesignProofs(selected.id, ownMemberId)} />}
           </div>
           {rights.codeLimit && (selected.coordination || visibleMemberRun) && <p className="remote-card-code-limit">{codeLimitText(language, rights.codeLimit)}</p>}
-          {selected.coordination && ownMemberId && !offline && !rights.archived && !rights.codeLimit && <TeamJointResults workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
+          {selected.coordination && ownMemberId && !rights.archived && !rights.codeLimit && <TeamJointResults workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
               board={board} members={members} key={`results:${ownMemberId}:${selected.id}`} groupId={selected.coordination.id} onCard={switchDetail} />}
         </> },
         { id: 'history', label: viewName('changelog', language), icon: History, content: <>

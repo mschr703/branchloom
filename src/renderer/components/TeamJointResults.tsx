@@ -11,6 +11,7 @@ import { projectActivityText } from '../team-project-language';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { teamFailure } from '../team-failure';
+import { failureText, isTransportOutage } from '../failure-text';
 import { JointFileLabel, TeamJointProject, useJointDelivery, useJointProject } from './TeamJointProject';
 import { JointCheckSummaryView, type SetChecks } from './JointCheckSummaryView';
 import type { JointCheckStatus, SetJointCheckStatus } from '../../shared/team-joint-check-status';
@@ -61,6 +62,18 @@ const message = (reason: unknown) => {
   if (/teamserver aktualisieren/i.test(value)) return 'Bitte aktualisiere den Teamserver für die gemeinsame Vorschau.';
   return 'Der aktuelle Stand konnte nicht bestätigt werden. Prüfe die Absprache und lade die Ergebnisse neu.';
 };
+
+const silence = (reason: unknown) => isTransportOutage(failureText(reason));
+
+/** Silence refuses nothing. What was read and typed stays in place, but out of sight and out of reach until the team server
+ * confirms it again. A refusal or another shared state clears it as always. */
+function UntilAnswered({ waiting, children }: { waiting: boolean; children: React.ReactNode }) {
+  const t = useJointText();
+  return <>
+    {waiting && <p role="status">{t('Gerade kommt keine Antwort. Branchloom fragt weiter nach. Angefangenes ist noch da.')}</p>}
+    <div hidden={waiting} inert={waiting}>{children}</div>
+  </>;
+}
 
 export function TeamShareSwitch({ member, onSaved, ...scope }: JointProject & {
   member: TeamProjectMember; onSaved: () => void;
@@ -228,6 +241,10 @@ function ResultsDialog(props: DialogProps) {
   const [groups, setGroups] = useState<TeamManagerGroupStatus[] | null>(null);
   const [selected, setSelected] = useState(props.groupId ?? props.watch?.groupId ?? props.latest);
   const [failure, setFailure] = useState('');
+  const [silent, setSilent] = useState(false);
+  // A list of members that did not arrive is no change of their rights. A refusal closes this window from outside.
+  const [members, setMembers] = useState(props.members);
+  if (props.members && props.members !== members) setMembers(props.members);
   const [reload, setReload] = useState(0);
   const [transition, setTransition] = useState<ReviewTransition | null>(null);
   const [activated, setActivated] = useState<ReviewTransition | null>(null);
@@ -268,9 +285,14 @@ function ResultsDialog(props: DialogProps) {
         const report = await window.studio.teamManagerCoordination({ workspaceId, projectId, expectedMemberId: memberId });
         if (!active) return;
         if (report.workspaceId !== workspaceId || report.projectId !== projectId) throw Error();
-        setFailure(''); setGroups(report.groups); setTruncated(report.truncated);
+        setFailure(''); setSilent(false); setGroups(report.groups); setTruncated(report.truncated);
         setSelected(id => id ?? report.groups[0]?.groupId);
-      } catch (reason) { if (active) { setFailure(message(reason)); setGroups(null); } }
+      } catch (reason) {
+        if (!active) return;
+        const unanswered = silence(reason);
+        setFailure(message(reason)); setSilent(unanswered);
+        if (!unanswered) setGroups(null);
+      }
       finally { pending = false; }
     }
     void read();
@@ -278,6 +300,7 @@ function ResultsDialog(props: DialogProps) {
     document.addEventListener('visibilitychange', read);
     return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', read); };
   }, [workspaceId, projectId, memberId, reload]);
+  const waiting = silent && !!groups;
   const group = groups?.find(item => item.groupId === selected);
   const watched = groups?.find(item => item.groupId === props.watch?.groupId && item.revision === props.watch.revision);
   const names = new Map(board.cards.map(card => [card.id, card.title]));
@@ -286,7 +309,7 @@ function ResultsDialog(props: DialogProps) {
   const label = (id: string) => names.get(id) || t('Karte {0}', cardNumber(id));
   const version = group && [group.groupId, group.revision, ...group.runs.map(run => run.runId),
     ...group.cardIds.map(id => group.expectedCards[id]),
-    ...props.members?.filter(m => m.id === memberId).map(m => [m.roleRevision, m.canShareResult].join(':')) ?? []].join('/');
+    ...members?.filter(m => m.id === memberId).map(m => [m.roleRevision, m.canShareResult].join(':')) ?? []].join('/');
   return <dialog ref={ref} className="joint-sheet" aria-labelledby={heading} onCancel={event => {
     if (event.target !== event.currentTarget || event.defaultPrevented) return;
     event.preventDefault(); event.stopPropagation(); dismiss();
@@ -298,7 +321,8 @@ function ResultsDialog(props: DialogProps) {
     <div className="joint-body">
       {props.watch && <JointNotice key={props.watch.id} {...props}
         showGroup={watched && watched.groupId !== selected ? () => { if (leave()) setSelected(watched.groupId); } : undefined} />}
-      {failure ? <div role="alert">{t.message(failure)} <button type="button" className="text-button"
+      <UntilAnswered waiting={waiting}>
+      {failure && !waiting ? <div role="alert">{t.message(failure)} <button type="button" className="text-button"
         onClick={() => setReload(x => x + 1)}>{t('Neu laden')}</button></div>
         : promotion.pending ? <p role="status">{t('Projektstand wird gewechselt und auf diesem Gerät geprüft …')}</p>
         : promotion.error ? <div className="review-base-accepted">
@@ -326,7 +350,7 @@ function ResultsDialog(props: DialogProps) {
           </label>}
           {truncated && <p>{t('Die 40 zuletzt aktualisierten Absprachen werden angezeigt.')}</p>}
           {group && (ready(group)
-            ? <ContributionReview key={version} {...props} group={group} onTransition={setTransition}
+            ? <ContributionReview key={version} {...props} members={members} group={group} unconfirmed={waiting} onTransition={setTransition}
                 onRecorded={clearWait} onPromote={promotion.promote} />
             : <div className="joint-wait">
               <h3>{board.projectPauseState === 'active' ? t(resultLabel(group)) : t('Projekt pausiert')}</h3>
@@ -334,9 +358,10 @@ function ResultsDialog(props: DialogProps) {
                 {' · '}<time dateTime={group.combinedTest.at}>{date(t, group.combinedTest.at)}</time></p> : <p>{t.message(group.detail)}</p>}
               <TeamManagerNextStep group={group} cards={board.cards}
                 onOpenCard={props.onCard ? id => { close(); props.onCard?.(id); } : undefined} />
-              <CardRows {...props} group={group} />
+              <CardRows {...props} members={members} group={group} />
             </div>)}
         </>}
+      </UntilAnswered>
     </div>
   </dialog>;
 }
@@ -387,6 +412,8 @@ function CardRows({ group, board, members, close, onCard, status, result, action
 }
 
 function ContributionReview(props: GroupProps & {
+  /** The agreements themselves got no answer. Everything here is hidden with them. */
+  unconfirmed: boolean;
   onPromote: PromoteReview; onTransition: (value: ReviewTransition) => void; onRecorded: () => void;
 }) {
   const t = useJointText();
@@ -400,6 +427,7 @@ function ContributionReview(props: GroupProps & {
   const [withdraw, setWithdraw] = useState<(JointPart & { selection: string }) | null>(null);
   const [busy, setBusy] = useState<Busy | null>('loading');
   const [error, setError] = useState('');
+  const [silent, setSilent] = useState(false);
   const [retry, setRetry] = useState(0);
   const generation = useRef(0);
   const operation = useRef(false);
@@ -411,7 +439,7 @@ function ContributionReview(props: GroupProps & {
     if (next.workspaceId !== workspaceId || next.projectId !== projectId || next.memberId !== memberId ||
       next.groupId !== groupId || next.revision !== revision ||
       next.parts.map(p => [p.cardId, p.runId].join('/')).join('|') !== runs) throw Error();
-    setStatus(next);
+    setStatus(next); setSilent(false);
     setResult(value => value && next.owner && value.fingerprint === next.fingerprint &&
       value.baseCommit === next.baseCommit ? value : null);
     setPreview(value => value && value.selection === next.selection &&
@@ -420,12 +448,18 @@ function ContributionReview(props: GroupProps & {
       p.runId === value.runId && p.actorId === memberId && p.generation === value.generation && p.digest === value.digest) ? value : null);
   }
   function invalidate(reason: unknown) {
+    setSilent(false);
     setStatus(null); setPreview(null); setResult(null); setWithdraw(null); setError(message(reason));
+  }
+  /** An action without an answer may have arrived. The next read shows what is true, nothing is sent twice by itself. */
+  function rejectAction(reason: unknown) {
+    if (silence(reason)) { setSilent(true); return; }
+    actionError.current = true;
+    invalidate(reason);
   }
   function rejectProject(reason: unknown) {
     generation.current++;
-    actionError.current = true;
-    invalidate(reason);
+    rejectAction(reason);
   }
 
   useEffect(() => {
@@ -459,7 +493,10 @@ function ContributionReview(props: GroupProps & {
             }
           } catch { /* Older servers cannot attest to a switch. Keep the original error. */ }
         }
-        if (ticket === generation.current) invalidate(reason);
+        if (ticket !== generation.current) return;
+        if (!silence(reason)) { invalidate(reason); return; }
+        setSilent(true);
+        if (!actionError.current) setError(message(reason));
       } finally { pending = false; if (ticket === generation.current) setBusy(null); }
     }
     void read();
@@ -509,7 +546,7 @@ function ContributionReview(props: GroupProps & {
         await window.studio.openTeamJointResult({ ...scope, fingerprint: status.fingerprint, commit: result.commit, confirmed: true });
       }
     } catch (reason) {
-      if (ticket === generation.current) { actionError.current = true; invalidate(reason); }
+      if (ticket === generation.current) rejectAction(reason);
     }
     finally { operation.current = false; if (ticket === generation.current) setBusy(null); }
   }
@@ -534,6 +571,7 @@ function ContributionReview(props: GroupProps & {
     {props.members?.some(m => m.id === memberId && m.canStartAgent) &&
       <TeamAgentSetupPanel workspaceId={workspaceId} projectId={projectId} memberId={memberId} compact />}
   </section>;
+  const waiting = silent && !!status;
   const count = status?.parts.length ?? 0;
   const currentWatch = props.watch?.groupId === groupId && props.watch.revision === revision ? props.watch : null;
   const activeCheck = currentWatch?.state === 'waiting' || currentWatch?.state === 'checking';
@@ -546,7 +584,7 @@ function ContributionReview(props: GroupProps & {
     status.workspaceId === workspaceId && status.projectId === projectId && status.memberId === memberId &&
     status.groupId === groupId && status.revision === revision &&
     status.fingerprint === result.fingerprint && status.baseCommit === result.baseCommit;
-  return <>
+  return <UntilAnswered waiting={waiting}>
     {error && <div role="alert" className="joint-error">{t.message(error)}
       {error === jointMessage.conflict && !actionError.current &&
         <span> {t('Die gemeinsame Git-Kopie setzt Mitgliedsläufe voraus. Lokale Projektläufe können hier nicht einbezogen werden.')}</span>}
@@ -591,7 +629,8 @@ function ContributionReview(props: GroupProps & {
           scope={scope} board={props.board} members={props.members} overview={status} revisions={group.expectedCards}
           invalidate={rejectProject}
           status={reportHere ? status.checkStatus : undefined} changeStatus={changeStatus} check={status.check}
-          result={result} sharedAt={reportHere?.sharedAt} disabled={!!busy || paused} open={() => void act('opening')}
+          result={result} sharedAt={reportHere?.sharedAt} disabled={!!busy || paused} unconfirmed={waiting || props.unconfirmed}
+          open={() => void act('opening')}
           publish={!status.report && status.owner && typeof window.studio.publishTeamJointReport === 'function'
             ? () => void act('publishing') : undefined} />}
       </div> : null}
@@ -622,7 +661,7 @@ function ContributionReview(props: GroupProps & {
       </>}
     </>}
     {busy && <p className="joint-progress" role="status">{t(progress[busy])}</p>}
-  </>;
+  </UntilAnswered>;
 }
 
 function ShareReview({ preview, title, disabled, paused, onSend, onCancel }: {
@@ -650,21 +689,21 @@ function ShareReview({ preview, title, disabled, paused, onSend, onCancel }: {
   </section>;
 }
 
-function ResultView({ scope, board, members, overview, revisions, result, open, onCard, disabled: blocked, publish, sharedAt, invalidate, status, changeStatus, check }: {
+function ResultView({ scope, board, members, overview, revisions, result, open, onCard, disabled: blocked, unconfirmed, publish, sharedAt, invalidate, status, changeStatus, check }: {
   board: CollaborativeTeamBoard; members: Props['members']; overview: JointOverview;
   revisions: TeamManagerGroupStatus['expectedCards'];
   onCard?: Props['onCard'];
   check?: JointOverview['check'];
   status?: JointCheckStatus; changeStatus?: SetChecks;
   scope: JointScope; invalidate: (reason: unknown) => void;
-  result: JointResult; sharedAt?: string; open: () => void; disabled: boolean; publish?: () => void;
+  result: JointResult; sharedAt?: string; open: () => void; disabled: boolean; unconfirmed: boolean; publish?: () => void;
 }) {
   const t = useJointText();
   const [confirm, setConfirm] = useState(false);
   const test = result.fieldTest;
   const { project, loading, trigger, load, close } = useJointProject(scope, result, invalidate);
   const [checking, setChecking] = useState(false);
-  const disabled = blocked || loading || checking;
+  const disabled = blocked || loading || checking || unconfirmed;
   const canPreview = typeof window.studio.previewTeamJointProject === 'function';
   const numbers = teamCardNumbers(board.cards);
   const recipients = result.contributions.flatMap(({ cardId, runId }) => {
@@ -681,7 +720,7 @@ function ResultView({ scope, board, members, overview, revisions, result, open, 
       result.contributions.some(item => item.cardId === part.cardId && item.runId === part.runId));
   const delivery = useJointDelivery(canNote ? recipients : [], disabled, project, trigger, onCard);
   if (project) return <>
-    <TeamJointProject scope={scope} recipients={recipients} project={project} loading={disabled}
+    <TeamJointProject scope={scope} recipients={recipients} project={project} loading={disabled} unconfirmed={unconfirmed}
       load={load} close={close} delivery={canNote ? delivery : undefined} />
     {delivery.receipt}
   </>;

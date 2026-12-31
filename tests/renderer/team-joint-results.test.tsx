@@ -572,6 +572,105 @@ it('clears a failed upload without surfacing private error details or retrying',
   expect(send()).toBeNull();
 });
 
+const silence = Error("Error invoking remote method 'studio:teamJointOverview': Error: Coordinator is unavailable.");
+/** What a person can see in the window. Whatever waits out of sight does not count. */
+const seen = (selector: string) => [...document.querySelectorAll('dialog ' + selector)].filter(node => !node.closest('[hidden]'));
+const asking = () => seen('[role=status]').filter(line =>
+  line.textContent === 'Gerade kommt keine Antwort. Branchloom fragt weiter nach. Angefangenes ist noch da.');
+
+it.each(['teamManagerCoordination', 'teamJointOverview', 'neither'] as const)(
+  'keeps the checked files and the consent out of sight until the team server answers again and sends nothing by itself (%s)', async silent => {
+    const { api, open } = await setup();
+    await open();
+    await review();
+    await agree();
+    if (silent !== 'teamJointOverview') api.teamManagerCoordination.mockRejectedValue(silence);
+    if (silent !== 'teamManagerCoordination') api.teamJointOverview.mockRejectedValue(silence);
+    await tick(8_000);
+    expect(asking()).toHaveLength(1);
+    expect(seen('.joint-share, [role=alert]')).toHaveLength(0);
+    expect(send()?.closest('[inert]')).toBeTruthy();
+    api.teamManagerCoordination.mockResolvedValue({ ...project, groups: [group], proposals: [], canManage: false, canAnalyze: false, truncated: false });
+    api.teamJointOverview.mockResolvedValue(draft);
+    await tick(8_000);
+    expect(asking()).toHaveLength(0);
+    expect(seen('.joint-share')).toHaveLength(1);
+    expect(send()?.closest('[inert]')).toBeNull();
+    expect(find<HTMLInputElement>('.joint-consent input')?.checked).toBe(true);
+    expect(send()?.disabled).toBe(false);
+    expect(api.previewTeamJointShare).toHaveBeenCalledOnce();
+    expect(api.confirmTeamJointShare).not.toHaveBeenCalled();
+  });
+
+it.each([['arrived', shared], ['got lost', draft]] as const)('shows what the team server knows after a share that %s without an answer', async (outcome, known) => {
+  const { api, open } = await setup();
+  await open();
+  await review();
+  await agree();
+  api.confirmTeamJointShare.mockRejectedValueOnce(silence);
+  api.teamJointOverview.mockResolvedValue(known);
+  await click(send());
+  expect(asking()).toHaveLength(1);
+  expect(seen('[role=alert]')).toHaveLength(0);
+  await tick();
+  expect(asking()).toHaveLength(0);
+  expect(Boolean(send())).toBe(outcome === 'got lost');
+  expect(Boolean(button('Zurückziehen'))).toBe(outcome === 'arrived');
+  await tick(10_000);
+  expect(api.confirmTeamJointShare).toHaveBeenCalledOnce();
+});
+
+it('keeps an earlier failure of the person in sight after the team server answers again', async () => {
+  const { api, open } = await setup();
+  api.previewTeamJointShare.mockRejectedValueOnce(Error(jointMessage.changed));
+  await open();
+  await review();
+  await tick();
+  expect(find('dialog [role=alert]')?.textContent).toContain(jointMessage.changed);
+  api.teamJointOverview.mockRejectedValue(silence);
+  await tick();
+  expect(asking()).toHaveLength(1);
+  expect(seen('[role=alert]')).toHaveLength(0);
+  api.teamJointOverview.mockResolvedValue(draft);
+  await tick();
+  expect(asking()).toHaveLength(0);
+  expect(seen('[role=alert]')[0]?.textContent).toContain(jointMessage.changed);
+});
+
+it.each(['teamManagerCoordination', 'teamJointOverview'] as const)('names the problem if %s never answered and shows the results once it does', async read => {
+  const { api, open } = await setup();
+  api[read].mockRejectedValue(silence);
+  await open();
+  await tick(8_000);
+  expect(asking()).toHaveLength(0);
+  expect(seen('[role=alert]')[0]?.textContent).toContain('Prüfe deine Verbindung und die Projektberechtigung.');
+  expect(button('Neu laden')).toBeTruthy();
+  if (read === 'teamJointOverview') api.teamJointOverview.mockResolvedValue(draft);
+  else api.teamManagerCoordination.mockResolvedValue({ ...project, groups: [group], proposals: [], canManage: false, canAnalyze: false, truncated: false });
+  await tick(8_000);
+  expect(seen('[role=alert]')).toHaveLength(0);
+  expect(seen('.joint-review')).toHaveLength(1);
+});
+
+it('clears the hidden files at once when the team server refuses the agreements', async () => {
+  const { api, open } = await setup();
+  await open();
+  await review();
+  api.teamManagerCoordination.mockRejectedValue(silence);
+  await tick(8_000);
+  expect(asking()).toHaveLength(1);
+  api.teamManagerCoordination.mockRejectedValue(Error('Coordinator request failed (HTTP 403).'));
+  await tick(8_000);
+  expect(asking()).toHaveLength(0);
+  expect(text()).not.toContain(mapping);
+  expect(seen('[role=alert]')[0]?.textContent).toContain('Projektberechtigung');
+  // A silence after the refusal brings nothing of it back, not even out of sight.
+  api.teamManagerCoordination.mockRejectedValue(silence);
+  await tick(8_000);
+  expect(asking()).toHaveLength(0);
+  expect(find('.joint-review')).toBeNull();
+});
+
 it.each(['selection', 'generation'])('drops withdrawal confirmation after a change of %s', async changed => {
   const { api, open } = await setup(shared);
   await open();

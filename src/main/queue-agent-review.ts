@@ -14,6 +14,7 @@ import { reviewCardWorktree } from './git-worktree';
 import { clip } from './memory-passage';
 import { phaseRules } from './phase-rules';
 import { DONE_MARKER, REVIEW_PASS_MARKER } from './run-markers';
+import { changedFiles, fileName } from './review-context';
 import { redactSensitiveText } from './sensitive-content';
 import { sessionRunEvidence } from './session-evidence';
 
@@ -25,6 +26,8 @@ const MAX_DIFF = 100_000;
 const MAX_COMMITS = 40_000;
 const MAX_READ = 32 * 1024 * 1024;
 const MAX_REFUSAL = 8_000;
+/** What the next review reads of it. */
+const MAX_EARLIER = 4_000;
 
 /** The work of a card since it left the project at `base`. */
 type CardWork = Pick<WorktreeReview, 'path' | 'sourceHead' | 'targetHead'> & { base: string };
@@ -59,11 +62,6 @@ function reviewGit(work: CardWork, ...args: string[]) {
   requireAnswer(result.error);
   return result;
 }
-
-/** Every line of a file begins with a space, a plus or a minus, so only Git's own headers can match here. */
-const changedFiles = (diff: string) => diff.split(/^(?=diff --git )/m);
-const fileName = (file: string) => (/^(?:Binary files .+ and|\+\+\+) "?b\/(.+?)"?(?: differ|\t)?$/m.exec(file)
-  ?? /^(?:Binary files|---) "?a\/(.+?)"?(?: and \/dev\/null differ|\t)?$/m.exec(file))?.[1] ?? '…';
 
 /** A picture, the short text Git LFS keeps in place of one, or the commit number of another repository.
  * The folder can have Git print a picture as text. Git itself knows a picture by the character zero. */
@@ -172,6 +170,12 @@ const lastReview = (store: StudioStore, workflowId: string, cardId: string) => s
   FROM queue_review_launches r JOIN sessions s ON s.id = r.session_id JOIN session_usage_origins o ON o.session_id = s.id
   WHERE s.card_id = ? AND o.workflow_id = ? AND (r.refusal IS NOT NULL OR s.state = 'exited' AND s.exit_code = 0) ORDER BY s.rowid DESC LIMIT 1`)
   .get(cardId, workflowId) as { sessionId: string; text: string | null; at: string; later: number } | undefined;
+
+/** Why the last review of this card in the route held the work back. The next one begins with these points instead of finding them anew. */
+export function heldBackFor(store: StudioStore, workflowId: string, cardId: string): string | undefined {
+  const said = lastReview(store, workflowId, cardId)?.text;
+  return said ? clip(said, MAX_EARLIER) : undefined;
+}
 
 /** What the review said about the cards it did not release in this step. */
 export function refusedReview(store: StudioStore, workflow: Workflow, progress: readonly WorkflowStepCard[]): RefusedReview | undefined {

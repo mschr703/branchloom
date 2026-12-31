@@ -3,6 +3,7 @@ import type { TeamProjectMember } from '../../main/team-remote-client';
 import type { DeviceManagerScope } from '../../shared/device-manager';
 import { deputyTerms, type DeputyAssignment, type DeputyCommand, type DeputyPeriod, type DeviceDeputy } from '../../shared/team-manager-deputy';
 import './team-manager-deputy.css';
+import { failureText, isTransportOutage } from '../failure-text';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { deputyLabels } from './team-manager-deputy-language';
@@ -11,6 +12,7 @@ export function useTeamManagerDeputy({ workspaceId, projectId, memberId }: Devic
   const t = deputyLabels(useUiLanguage());
   const available = !!(enabled && memberId && typeof window.studio.teamManagerDeputy === 'function');
   const [record, setRecord] = useState<DeviceDeputy>();
+  const [silent, setSilent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const generation = useRef(0);
@@ -22,12 +24,18 @@ export function useTeamManagerDeputy({ workspaceId, projectId, memberId }: Devic
     const call = ++generation.current;
     try {
       const current = await window.studio.teamManagerDeputy({ workspaceId, projectId, memberId });
-      if (call === generation.current) setRecord(current);
-    } catch { if (call === generation.current) setRecord(undefined); }
+      if (call === generation.current) { setRecord(current); setSilent(false); }
+    } catch (reason) {
+      if (call === generation.current) {
+        // Silence confirms nothing and refuses nothing.
+        if (isTransportOutage(failureText(reason))) setSilent(true);
+        else setRecord(undefined);
+      }
+    }
     finally { if (call === generation.current) reading.current = false; }
   }, [workspaceId, projectId, memberId, available]);
   useLayoutEffect(() => {
-    setRecord(undefined); setNotice(''); setBusy(false);
+    setRecord(undefined); setSilent(false); setNotice(''); setBusy(false);
     if (!available) return;
     void load();
     const refresh = () => { if (!document.hidden) void load(); };
@@ -38,9 +46,10 @@ export function useTeamManagerDeputy({ workspaceId, projectId, memberId }: Devic
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [load, available]);
-  const current = available && record?.workspaceId === workspaceId && record.projectId === projectId &&
+  const last = available && record?.workspaceId === workspaceId && record.projectId === projectId &&
     record.memberId === memberId ? record : undefined;
-  const expiry = current?.assignment?.expiresAt;
+  const current = silent ? undefined : last;
+  const expiry = last?.assignment?.expiresAt;
   useLayoutEffect(() => {
     if (!expiry) return;
     const timer = setTimeout(() => { setRecord(undefined); void load(); }, Math.max(0, expiry - Date.now()));
@@ -68,10 +77,11 @@ export function useTeamManagerDeputy({ workspaceId, projectId, memberId }: Devic
       }
     }
   };
-  const assignment = current?.assignment;
-  const acting = current?.acceptedHere && assignment?.active && assignment.deputyId === memberId &&
-    assignment.expiresAt > Date.now() ? assignment : undefined;
-  return { current, acting, change, busy, notice };
+  const duty = last?.assignment;
+  const onDuty = last?.acceptedHere && duty?.active && duty.deputyId === memberId && duty.expiresAt > Date.now() ? duty : undefined;
+  return { current, acting: silent ? undefined : onDuty, change, busy, notice,
+    /** The last substitution the team server confirmed, while it does not answer. It allows nothing, it only keeps open work in place. */
+    unconfirmed: silent && onDuty ? last : undefined };
 }
 
 export function DeputyIdentity({ assignment }: { assignment: DeputyAssignment }) {

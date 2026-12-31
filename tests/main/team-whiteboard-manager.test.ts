@@ -19,6 +19,14 @@ import type { TeamRemoteClient } from '../../src/main/team-remote-client';
 const launch = vi.hoisted(() => vi.fn());
 vi.mock('../../src/main/device-manager-cli', () => ({ runIsolatedTextReview: launch }));
 
+/** Asks a silent team server again at once instead of after four seconds. Every other timer keeps its time, also the ones of the connection. */
+function withoutTheWait() {
+  const real = setTimeout, spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((done: () => void, ms?: number, ...rest: []) =>
+    real(done, ms === 4_000 && new Error().stack!.includes('team-patience') ? 0 : ms, ...rest)) as typeof setTimeout);
+  onTestFinished(() => spy.mockRestore());
+}
+const silence = () => new Error('Coordinator is unavailable.');
+
 function fixture(hosted = false) {
   const root = mkdtempSync(join(tmpdir(),'whiteboard-manager-'));
   const store = new StudioStore(join(root,'test.sqlite'));
@@ -177,6 +185,47 @@ it.each(['effort','rights','session','revision'])('suppresses an answer after a 
   expect(launch).toHaveBeenCalledOnce();
   expect(f.workflow).not.toHaveBeenCalled();
   expect(f.postProjectMessage).not.toHaveBeenCalled();
+});
+
+it.each(['whiteboard','session','device','restart'])('keeps the paid answer when the team server is silent for a moment at its end: %s',async part=>{
+  withoutTheWait();
+  const f = fixture();
+  const shown = await f.display();
+  launch.mockImplementationOnce(async () => {
+    if (part==='whiteboard') vi.mocked(f.remote.whiteboard).mockRejectedValueOnce(silence());
+    if (part==='session') f.checkoutSession.mockRejectedValueOnce(silence());
+    if (part==='device') f.manager.settings.mockRejectedValueOnce(new Error('DEVICE_MANAGER_UNAVAILABLE'));
+    if (part==='restart') f.workspace.mockRejectedValueOnce(new Error('Coordinator request failed (HTTP 502).')).mockRejectedValueOnce(silence());
+    return f.result();
+  });
+  expect(await f.ask(shown!.key)).toMatchObject({answer:'Private reply',managerKey:shown!.key});
+  expect(launch).toHaveBeenCalledOnce();
+});
+
+it.each(['rights','effort'])('still suppresses the answer if the first word after the silence is a change of %s',async reason=>{
+  withoutTheWait();
+  const f = fixture();
+  const shown = await f.display();
+  launch.mockImplementationOnce(async () => {
+    f.checkoutSession.mockRejectedValueOnce(silence());
+    if (reason==='rights') f.project.canStartAgent = false; else f.config.effort = 'high';
+    return f.result();
+  });
+  await expect(f.ask(shown!.key)).rejects.toThrow('Managerprofil');
+});
+
+it('asks nobody for a paid answer while the team server is silent before it',async()=>{
+  const f = fixture();
+  const shown = await f.display();
+  f.checkoutSession.mockRejectedValueOnce(silence());
+  // Nobody knows of another manager, so nothing claims one.
+  await expect(f.ask(shown!.key)).rejects.toThrow('Coordinator is unavailable.');
+  f.manager.settings.mockRejectedValueOnce(new Error('DEVICE_MANAGER_UNAVAILABLE'));
+  await expect(f.ask(shown!.key)).rejects.toThrow('Coordinator is unavailable.');
+  // Any other failure is an answer. Then the manager on the screen no longer counts.
+  f.checkoutSession.mockRejectedValueOnce(new Error('The sign-in on this device is damaged.'));
+  await expect(f.ask(shown!.key)).rejects.toThrow('Managerprofil');
+  expect(launch).not.toHaveBeenCalled();
 });
 
 it('says why no manager can answer instead of hiding every reason behind the same empty choice', async () => {

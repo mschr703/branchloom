@@ -9,7 +9,7 @@ type Row = {
   agent_name: string; card_revision: number; current_revision: number; card_changed: number; card_archived_at: string | null; session_state: string;
   question: string; asked_at: string; answer_id: string | null; answer: string | null; answer_source: 'user' | null;
   answered_at: string | null; delivery: AgentQuestionDelivery; delivered_at: string | null;
-  delivery_note: string | null; paused: number; continued: number;
+  delivery_note: string | null; paused: number; ended: number; one_shot: number; taken: number; continued: number;
 };
 
 /** SQL for a question `q` and its card `c`: the card still asks for what the agent read. Sorting it changes nothing about that. */
@@ -25,6 +25,21 @@ const PAUSED_SQL = `q.delivery = 'open' AND q.answer_id IS NULL
   AND EXISTS (SELECT 1 FROM session_waits pause WHERE pause.session_id = s.id AND pause.ended_at IS NULL)
   AND s.id = (SELECT latest.id FROM sessions latest WHERE latest.card_id = q.card_id
     ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)`;
+
+/** A run that works off its task and ends cannot wait for a person. What it asked stays open while its step is not done, and the answer goes into the next run. */
+const ENDED_SQL = `q.delivery = 'open' AND q.answer_id IS NULL
+  AND c.archived_at IS NULL AND ${questionFitsCard} AND s.state IN ('exited', 'failed')
+  AND EXISTS (SELECT 1 FROM workflow_progress step JOIN workflows route ON route.id = step.workflow_id
+    WHERE step.session_id = s.id AND step.state = 'needs_review' AND step.step_index = route.current_step AND route.state = 'paused')
+  AND s.id = (SELECT latest.id FROM sessions latest WHERE latest.card_id = q.card_id
+    ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)`;
+/** A later run that works on the card. An independent review only reads along, its agent has not got anything yet. */
+export const workedOnSince = (cardId: string, time: string) => `EXISTS (SELECT 1 FROM sessions later JOIN session_start_packages start ON start.session_id = later.id
+  WHERE later.card_id = ${cardId} AND later.started_at >= ${time}
+    AND NOT EXISTS (SELECT 1 FROM json_each(start.parts_json) part WHERE json_extract(part.value, '$.id') = 'review'))`;
+/** Every start of a card takes along the answers it has. So one that came after the end of its run has arrived with the next start. */
+const TAKEN_SQL = `q.delivery = 'prepared' AND s.state <> 'running' AND ${workedOnSince('q.card_id', 'answer.created_at')}`;
+const OPEN_SQL = `(${RECEIVABLE_SQL} OR ${PAUSED_SQL} OR ${ENDED_SQL})`;
 
 export function installAgentQuestions(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS agent_question_answers (
@@ -50,7 +65,8 @@ function questionRow(store: StudioStore, id: string): Row | undefined {
     NOT (${questionFitsCard}) AS card_changed, c.archived_at AS card_archived_at,
     s.state AS session_state, a.name AS agent_name,
     answer.answer, answer.source AS answer_source, answer.created_at AS answered_at,
-    ${PAUSED_SQL} AS paused,
+    ${PAUSED_SQL} AS paused, ${ENDED_SQL} AS ended, ${TAKEN_SQL} AS taken,
+    EXISTS (SELECT 1 FROM session_run_evidence launch WHERE launch.session_id = s.id AND launch.mode = 'one-shot' AND launch.agent_kind IN ('codex', 'claude')) AS one_shot,
     q.delivery = 'stale' AND EXISTS (SELECT 1 FROM session_waits pause WHERE pause.session_id = s.id AND pause.resumed_session_id IS NOT NULL) AS continued
     FROM agent_questions q JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
     JOIN sessions s ON s.id = q.session_id AND s.card_id = q.card_id AND s.project_id = q.project_id
@@ -65,11 +81,11 @@ function asQuestion(store: StudioStore, row: Row): AgentQuestion {
     sessionId: row.session_id, agentName: row.agent_name, cardRevision: row.card_revision,
     currentRevision: row.current_revision, cardChanged: row.card_changed === 1, cardArchived: Boolean(row.card_archived_at), sessionState: row.session_state, question: row.question,
     askedAt: row.asked_at, answerId: row.answer_id, answer: row.answer, answerSource: row.answer_source,
-    answeredAt: row.answered_at, delivery: row.delivery, deliveredAt: row.delivered_at,
-    deliveryNote: row.delivery_note,
+    answeredAt: row.answered_at, delivery: row.taken ? 'delivered' : row.delivery, deliveredAt: row.delivered_at,
+    deliveryNote: row.taken ? null : row.delivery_note,
     receivable: row.delivery === 'open' && !row.answer_id && !row.card_archived_at && row.session_state === 'running' &&
       !row.card_changed && store.latestSession(row.card_id)?.id === row.session_id,
-    paused: row.paused === 1, continued: row.continued === 1,
+    paused: row.paused === 1, ended: row.ended === 1, oneShot: row.one_shot === 1, continued: row.continued === 1,
   };
 }
 
@@ -79,19 +95,19 @@ export function agentQuestions(store: StudioStore, projectId: string): AgentQues
     JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
     JOIN sessions s ON s.id = q.session_id AND s.card_id = q.card_id AND s.project_id = q.project_id
     WHERE q.project_id = ?
-    ORDER BY CASE WHEN ${RECEIVABLE_SQL} OR ${PAUSED_SQL} THEN 0 WHEN q.answer_id IS NULL THEN 1 ELSE 2 END,
+    ORDER BY CASE WHEN ${OPEN_SQL} THEN 0 WHEN q.answer_id IS NULL THEN 1 ELSE 2 END,
       q.asked_at DESC, q.id DESC LIMIT 100`)
     .all(projectId) as Array<{ id: string }>;
   return rows.map((row) => questionRow(store, row.id)).filter((row): row is Row => Boolean(row)).map((row) => asQuestion(store, row));
 }
 
-/** Count only questions that still need this person: in their exact running card session, or in a run paused for them. */
+/** Count only questions that still need this person: in their exact running card session, in a run paused for them, or from a run that ended with them. */
 export function agentQuestionDecisionCount(store: StudioStore, projectId: string): number {
   store.project(projectId);
   const row = store.db.prepare(`SELECT COUNT(*) AS count FROM agent_questions q
     JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
     JOIN sessions s ON s.id = q.session_id AND s.card_id = q.card_id AND s.project_id = q.project_id
-    WHERE q.project_id = ? AND (${RECEIVABLE_SQL} OR ${PAUSED_SQL})`)
+    WHERE q.project_id = ? AND ${OPEN_SQL}`)
     .get(projectId) as { count: number };
   return row.count;
 }
@@ -100,15 +116,20 @@ export function agentQuestionDecisionCount(store: StudioStore, projectId: string
 export const waitingQuestionCards = (store: StudioStore, projectId: string) => store.db.prepare(`SELECT DISTINCT q.card_id FROM agent_questions q
   JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
   JOIN sessions s ON s.id = q.session_id AND s.card_id = q.card_id AND s.project_id = q.project_id
-  WHERE q.project_id = ? AND (${RECEIVABLE_SQL} OR ${PAUSED_SQL})`).pluck().all(projectId) as string[];
+  WHERE q.project_id = ? AND ${OPEN_SQL}`).pluck().all(projectId) as string[];
 
 /** Across all local projects: every question that a person still has to answer, also for a run that was paused meanwhile. */
 export function openAgentQuestions(db: Database.Database): Array<{ id: string; projectId: string; cardId: string; title: string; sessionId: string; question: string; askedAt: string }> {
   return db.prepare(`SELECT q.id, q.project_id AS projectId, q.card_id AS cardId, c.title, q.session_id AS sessionId, q.question, q.asked_at AS askedAt
     FROM agent_questions q JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
     JOIN sessions s ON s.id = q.session_id AND s.card_id = q.card_id AND s.project_id = q.project_id
-    WHERE ${RECEIVABLE_SQL} OR ${PAUSED_SQL} ORDER BY q.asked_at, q.id`).all() as ReturnType<typeof openAgentQuestions>;
+    WHERE ${OPEN_SQL} ORDER BY q.asked_at, q.id`).all() as ReturnType<typeof openAgentQuestions>;
 }
+
+/** What the run asked with which the current step of this route ended. The route waits for a person then, it did not fail. */
+export const routeQuestion = (db: Database.Database, workflowId: string) => db.prepare(`SELECT q.id, q.question AS text, q.card_revision AS revision FROM workflow_progress asked
+  JOIN sessions s ON s.id = asked.session_id JOIN agent_questions q ON q.session_id = s.id JOIN cards c ON c.id = q.card_id
+  WHERE asked.workflow_id = ? AND ${ENDED_SQL} ORDER BY q.asked_at, q.id LIMIT 1`).get(workflowId) as { id: string; text: string; revision: number } | undefined;
 
 /** Across all local projects: the oldest question that each running agent provably still waits on. */
 export function receivableAgentQuestions(db: Database.Database): Array<{ id: string; projectId: string; cardId: string; sessionId: string; askedAt: string }> {
@@ -167,9 +188,17 @@ function terminalMessage(row: Row, answer: string): string {
   return `[Branchloom answer for question ${row.id}] Original question: ${terminalLine(row.question)}. Decision: ${terminalLine(answer)}. Please confirm in your work whether you applied this decision.`;
 }
 
-/** Prepare once, then send to each exact live session. A crash never silently replays a prepared answer. */
+/** The run of the current step ended undone, and the person has answered all it asked. No later run has these answers yet. */
+export const answersWait = (db: Database.Database, workflowId: string): boolean => !routeQuestion(db, workflowId) && db.prepare(`SELECT 1 FROM workflow_progress asked
+  JOIN workflows route ON route.id = asked.workflow_id JOIN sessions s ON s.id = asked.session_id
+  JOIN agent_questions q ON q.session_id = s.id JOIN cards c ON c.id = q.card_id JOIN agent_question_answers answer ON answer.id = q.answer_id
+  WHERE asked.workflow_id = ? AND asked.state = 'needs_review' AND asked.step_index = route.current_step AND route.state = 'paused' AND s.state = 'exited' AND s.exit_code = 0
+    AND c.archived_at IS NULL AND ${questionFitsCard} AND q.delivery = 'prepared' AND NOT (${TAKEN_SQL})`).get(workflowId) !== undefined;
+
+/** Prepare once, then send to each exact live session. A crash never silently replays a prepared answer.
+ * A run that works off its task takes no input: the answer lies ready for the next one. Where the run has ended, `goOn` starts its step again. */
 export function answerAgentQuestions(store: StudioStore, input: AnswerAgentQuestions,
-  send: (sessionId: string, text: string) => void): AgentQuestion[] {
+  send: (sessionId: string, text: string) => void, goOn?: (workflowId: string) => void): AgentQuestion[] {
   if (!input || typeof input.projectId !== 'string' || !Array.isArray(input.questionIds)
     || input.questionIds.length < 1 || input.questionIds.length > 12
     || input.questionIds.some((id) => typeof id !== 'string' || !id)
@@ -179,7 +208,7 @@ export function answerAgentQuestions(store: StudioStore, input: AnswerAgentQuest
     || !input.answer.trim() || input.answer.length > 4_000 || /\0/.test(input.answer)) {
     throw new Error('Invalid shared answer.');
   }
-  const text = input.answer.trim();
+  const text = input.answer.trim(), ended = new Map<string, string>();
   const prepared = store.db.transaction(() => {
     store.project(input.projectId);
     const rows = input.questionIds.map((id) => questionRow(store, id));
@@ -191,8 +220,12 @@ export function answerAgentQuestions(store: StudioStore, input: AnswerAgentQuest
     for (const row of questions) {
       if (row.answer_id || row.delivery !== 'open') throw new Error('A selected question is already answered.');
       if (input.expectedRevisions[row.id] !== row.card_revision) throw new Error('Question revision changed; refresh the inbox.');
+      if (row.ended && goOn) {
+        ended.set(row.id, store.db.prepare("SELECT workflow_id FROM workflow_progress WHERE session_id = ? AND state = 'needs_review'").pluck().get(row.session_id) as string);
+        continue;
+      }
       assertReceivable(store, row);
-      if (terminalMessage(row, text).length > 10_000) throw new Error('Shared answer is too long for this terminal session.');
+      if (!row.one_shot && terminalMessage(row, text).length > 10_000) throw new Error('Shared answer is too long for this terminal session.');
     }
     const id = randomUUID();
     store.db.prepare("INSERT INTO agent_question_answers (id, project_id, answer, source, created_at) VALUES (?, ?, ?, 'user', ?)")
@@ -201,8 +234,20 @@ export function answerAgentQuestions(store: StudioStore, input: AnswerAgentQuest
     for (const row of questions) update.run(id, row.id);
     return questions.map((row) => row.id);
   }).immediate();
+  for (const workflowId of new Set(ended.values())) {
+    // The same run may have asked more. Its next one shall know all answers.
+    if (routeQuestion(store.db, workflowId)) continue;
+    const { session_id: run } = questionRow(store, [...ended].find(([, route]) => route === workflowId)![0])!;
+    // Without a free place the card starts later. Until then the answer only lies ready.
+    try { goOn!(workflowId); }
+    catch (error) {
+      store.db.prepare("UPDATE agent_questions SET delivery_note = ? WHERE session_id = ? AND delivery = 'prepared'")
+        .run(error instanceof Error ? error.message.slice(0, 300) : 'Start failed.', run);
+    }
+  }
   for (const id of prepared) {
     const row = questionRow(store, id)!;
+    if (ended.has(id) || row.one_shot) continue;
     try {
       assertReceivable(store, row);
       send(row.session_id, terminalMessage(row, text));

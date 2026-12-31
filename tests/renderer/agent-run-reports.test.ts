@@ -132,6 +132,12 @@ it('surfaces only the latest receivable question on that live card and revision'
     .toMatchObject({ state: 'running', questionId: 'q', detail: question.question, at: askedAt, label: '有待回答的问题' });
 });
 
+it('surfaces the question a run ended with until it is answered', () => {
+  const ended = { ...question, sessionState: 'exited', receivable: false, ended: true };
+  expect(agentRunReports(snapshot, 'de', [receipt], [ended])[0]).toMatchObject({ state: 'attention', label: 'Rückfrage offen', questionId: 'q', detail: question.question, at: askedAt });
+  expect(agentRunReports(snapshot, 'de', [receipt], [{ ...ended, ended: false, answerId: 'a', delivery: 'prepared' }])[0]).toMatchObject({ state: 'finished' });
+});
+
 it('still surfaces it after somebody only sorted the card, also in a shared project', () => {
   const live = { ...snapshot, sessions: [running] }, sorted = { ...question, currentRevision: 2 };
   const shared = (c: number) => ({ ...live, team: { workspaceId: 'w', revisions: { c } } });

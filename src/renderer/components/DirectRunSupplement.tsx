@@ -18,6 +18,8 @@ type Props = {
   card: Card;
   settings?: DeviceManagerSettings;
   disabled: boolean;
+  /** The team server does not answer. Writing goes on, sending waits. */
+  offline?: boolean;
   initialText?: string;
   onEditing: (value: boolean) => void;
   onSent?: () => void;
@@ -68,25 +70,25 @@ export function DirectRunSupplement(props: Props) {
 }
 
 function Authorized(props: Props) {
-  const { scope, settings } = props;
+  const { scope, settings, offline } = props;
   const [local, setLocal] = useState<DeviceManagerSettings>();
-  const { memberId, projectId, workspaceId } = scope;
+  const { memberId, projectId, workspaceId } = scope, known = !!local;
   useEffect(() => {
-    if (settings) return;
+    if (settings || offline || known) return;
     let live = true;
     void window.studio.deviceManagerSettings({ memberId, projectId, workspaceId }).then(current => {
       if (live && allowed(current, scope)) setLocal(current);
     }).catch(() => { if (live) setLocal(undefined); });
     return () => { live = false; };
-  }, [memberId, projectId, workspaceId, settings]);
+  }, [memberId, projectId, workspaceId, settings, offline, known]);
   const grant = useTeamManagerDeputy(scope, !!local?.deputy);
-  const current = settings ?? local;
-  if (!current || !allowed(current, scope) || (local?.deputy && (grant.acting?.id !== local.deputy.id ||
-    grant.current?.revision !== local.assignmentRevision))) return null;
-  return <Editor {...props} settings={current} />;
+  const current = settings ?? local, duty = grant.acting ? grant.current : grant.unconfirmed;
+  if (!current || !allowed(current, scope) || (local?.deputy && (duty?.assignment?.id !== local.deputy.id ||
+    duty.revision !== local.assignmentRevision))) return null;
+  return <Editor {...props} settings={current} offline={offline || (!!local?.deputy && !grant.acting)} />;
 }
 
-function Editor({ scope, card, settings, disabled, initialText, onEditing, onSent }: Props & { settings: DeviceManagerSettings }) {
+function Editor({ scope, card, settings, disabled, offline = false, initialText, onEditing, onSent }: Props & { settings: DeviceManagerSettings }) {
   const language = useUiLanguage();
   const t = supplementLabels(language), plan = managerPlanLabels(language);
   const [text, setText] = useState(initialText);
@@ -94,6 +96,8 @@ function Editor({ scope, card, settings, disabled, initialText, onEditing, onSen
   const [sent, setSent] = useState<SupplementLink>();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
+  /** The request left this device, so the member may have it. */
+  const [left, setLeft] = useState(false);
   const live = useRef(true);
   const sending = useRef(false);
   const editing = text !== undefined;
@@ -106,7 +110,7 @@ function Editor({ scope, card, settings, disabled, initialText, onEditing, onSen
     return () => { live.current = false; };
   }, []);
   const check = async () => {
-    if (!offer || disabled || sending.current) return;
+    if (!offer || disabled || offline || sending.current) return;
     setBusy(true); sending.current = true;
     let attempted = false;
     try {
@@ -123,12 +127,12 @@ function Editor({ scope, card, settings, disabled, initialText, onEditing, onSen
       attempted = true;
       const link = await transmitRunOffer(offer);
       if (live.current) { setSent(link); setText(undefined); setOffer(undefined); onSent?.(); }
-    } catch { if (live.current) setFailure(attempted ? t('unavailable') : plan('changed')); }
+    } catch { if (live.current) { setLeft(attempted); setFailure(attempted ? t('unavailable') : plan('changed')); } }
     finally { sending.current = false; if (live.current) setBusy(false); }
   };
   if (sent) return <TeamRunSupplement workspaceId={scope.workspaceId} projectId={scope.projectId}
     expectedMemberId={scope.memberId} cardId={card.id} link={sent} />;
-  if (text === undefined) return <button type="button" className="text-button team-run-write" disabled={disabled}
+  if (text === undefined) return <button type="button" className="text-button team-run-write" disabled={disabled || offline}
     onClick={() => { setText(''); setFailure(''); }}><Send size={14} aria-hidden /> {t('manual')}</button>;
   return <section className="team-run-supplement manual" aria-label={t('manual')}>
     <strong>{t('title')} · <bdi>{card.title}</bdi></strong>
@@ -142,12 +146,12 @@ function Editor({ scope, card, settings, disabled, initialText, onEditing, onSen
           onChange={event => setText(event.currentTarget.value)} />}</label>}
     {failure && <p role="alert">{failure}</p>}
     <div>
-      {offer ? <button className="primary-button small" type="button" disabled={disabled || busy || !!failure}
+      {offer ? <button className="primary-button small" type="button" disabled={disabled || offline || busy || !!failure}
         onClick={() => void check()}>{t('send')}</button>
-      : <button className="secondary-button small" type="button" disabled={disabled || !text.trim() || text.length > 240}
-        onClick={() => setOffer(runOffer(scope, settings, card, text))}>{plan('preview')}</button>}
-      {offer && !failure && <button className="text-button" type="button" disabled={busy}
-        onClick={() => setOffer(undefined)}>{plan('edit')}</button>}
+      : <button className="secondary-button small" type="button" disabled={disabled || offline || !text.trim() || text.length > 240}
+        onClick={() => { setLeft(false); setOffer(runOffer(scope, settings, card, text)); }}>{plan('preview')}</button>}
+      {offer && !left && <button className="text-button" type="button" disabled={busy}
+        onClick={() => { setOffer(undefined); setFailure(''); }}>{plan('edit')}</button>}
       <button className="text-button" type="button" disabled={busy}
         onClick={() => { setOffer(undefined); setText(undefined); }}>{plan('cancel')}</button>
     </div>

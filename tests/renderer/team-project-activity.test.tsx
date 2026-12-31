@@ -259,7 +259,7 @@ it('distinguishes empty, disconnected and revoked access without showing raw fai
   expect(text()).toContain('Noch keine Meldungen');
   await render({ offline: true });
   expect(text()).toContain('Verbindung unterbrochen');
-  expect(text()).not.toContain('Ergebnisse');
+  expect(find('.tpa-header [hidden]')?.textContent).toBe('Ergebnisse');
   expect(text()).not.toContain('Projektaktionen');
   await render({ boardReadAt: Date.now() - 46_000 });
   expect(text()).toContain('veraltet');
@@ -275,6 +275,35 @@ it('distinguishes empty, disconnected and revoked access without showing raw fai
   await click(find('.tpa-refresh'));
   expect(onReload).toHaveBeenCalledOnce();
   expect(text()).toContain('Agent fertig');
+});
+
+it('keeps an open result window while this view has nothing current to show and closes it with the access', async () => {
+  const api = studio();
+  const { render } = await mount(api, { results: <input className="open-result" /> });
+  const open = () => find('.open-result') as HTMLInputElement | null;
+  const shown = () => !!open() && !open()!.closest('[hidden]');
+  expect(shown()).toBe(true);
+  open()!.value = 'Half a note';
+  for (const state of [{ offline: true }, { boardReadAt: Date.now() - 46_000 }]) {
+    await render(state);
+    expect(shown()).toBe(false);
+    expect(open()?.value).toBe('Half a note');
+    await render();
+    expect(shown()).toBe(true);
+    expect(open()?.value).toBe('Half a note');
+  }
+  let away = true;
+  const visible = vi.spyOn(document, 'hidden', 'get').mockImplementation(() => away);
+  onTestFinished(() => visible.mockRestore());
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(open()?.value).toBe('Half a note');
+  away = false;
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(shown()).toBe(true);
+  expect(open()?.value).toBe('Half a note');
+  api.teamActiveMemberRuns.mockRejectedValueOnce(new Error('Team action is not permitted for this project.'));
+  await tick();
+  expect(open()).toBeNull();
 });
 
 it('scopes delayed reads to the active project and ignores late replies from before a reload', async () => {

@@ -69,8 +69,8 @@ async function setup(onCard?: (cardId: string) => void) {
     if (polyfill) { Reflect.deleteProperty(proto, 'showModal'); Reflect.deleteProperty(proto, 'close'); }
     vi.useRealTimers(); vi.unstubAllGlobals();
   });
-  const render = (value: CollaborativeTeamBoard = board, reader = session) => act(async () => {
-    root.render(<StrictMode><TeamJointResults {...reader} board={value} members={null} onCard={onCard} /></StrictMode>);
+  const render = (value: CollaborativeTeamBoard = board, reader = session, members: object[] | null = null) => act(async () => {
+    root.render(<StrictMode><TeamJointResults {...reader} board={value} members={members as never} onCard={onCard} /></StrictMode>);
   });
   await render();
   await click(find('.joint-trigger'));
@@ -155,6 +155,125 @@ it('drops the note and its recipient on changed access and starts blank after a 
   expect((find('.joint-observation select') as HTMLSelectElement).value).toBe('');
   expect((find('.joint-observation textarea') as HTMLTextAreaElement).value).toBe('');
   expect(api.sendTeamJointNote).toHaveBeenCalledOnce();
+});
+
+/** What a person can see in the window. Whatever waits out of sight does not count. */
+const seen = (selector: string) => [...document.querySelectorAll('dialog ' + selector)].filter(node => !node.closest('[hidden]'));
+const asking = () => seen('[role=status]').filter(line =>
+  line.textContent === 'Gerade kommt keine Antwort. Branchloom fragt weiter nach. Angefangenes ist noch da.');
+const silence = Error("Error invoking remote method 'studio:teamJointOverview': Error: Coordinator is unavailable.");
+/** Opens the prepared copy, writes a note to one card and lets the team server fall silent. */
+async function silentNote() {
+  const { api } = await setup();
+  api.previewTeamJointProject.mockResolvedValue({ ...project, noteViewId: 'd'.repeat(64) });
+  await click(button('Projekt öffnen'));
+  await click(find('.joint-observation summary'));
+  await writeNote('select', id(6));
+  await writeNote('textarea', 'Vertraulicher Entwurf');
+  api.teamJointOverview.mockRejectedValue(silence);
+  await step();
+  expect(find('.joint-observation')?.closest('[hidden]')).toBeTruthy();
+  return api;
+}
+
+it('drops a hidden note for good once the team server refuses access', async () => {
+  const api = await silentNote();
+  api.teamJointOverview.mockRejectedValue(Error('Coordinator request failed (HTTP 403).'));
+  await step();
+  expect(find('.joint-observation')).toBeNull();
+  expect(asking()).toHaveLength(0);
+  expect(seen('[role=alert]')[0]?.textContent).toContain('Projektberechtigung');
+  api.teamJointOverview.mockResolvedValue(status);
+  await step();
+  expect(find('.joint-observation')).toBeNull();
+  expect(document.body.textContent).not.toContain('Vertraulicher Entwurf');
+});
+
+it('drops a hidden note if the first answer shows another shared state', async () => {
+  const api = await silentNote();
+  api.teamJointOverview.mockResolvedValue({ ...status, fingerprint: 'f'.repeat(64) });
+  await step();
+  expect(asking()).toHaveLength(0);
+  expect(find('.joint-observation')).toBeNull();
+  expect(find('.joint-build')?.closest('[hidden]')).toBeNull();
+  expect(api.sendTeamJointNote).not.toHaveBeenCalled();
+});
+
+it('keeps the report in place if the capture of the project got no answer, and captures nothing by itself', async () => {
+  const { api } = await setup();
+  api.previewTeamJointProject.mockRejectedValueOnce(silence);
+  await click(button('Projekt öffnen'));
+  expect(asking()).toHaveLength(1);
+  expect((button('Projekt öffnen') as HTMLButtonElement).disabled).toBe(true);
+  await step();
+  expect(asking()).toHaveLength(0);
+  expect(find('.joint-result')?.closest('[hidden]')).toBeNull();
+  expect((button('Projekt öffnen') as HTMLButtonElement).disabled).toBe(false);
+  expect(api.previewTeamJointProject).toHaveBeenCalledOnce();
+  expect(api.prepareTeamJointResult).toHaveBeenCalledOnce();
+});
+
+it.each(['teamJointOverview', 'teamManagerCoordination'] as const)('takes a live presentation off the page while %s gets no answer', async read => {
+  const { api } = await setup();
+  const target = { workspaceId: scope.workspaceId, projectId: scope.projectId, expectedMemberId: scope.memberId };
+  Object.assign(api, { livePresentation: vi.fn(async () => ({ ...target, canShare: true, owner: true, presenting: false, stream: null })) });
+  await click(button('Projekt öffnen'));
+  expect(find('.live-project')).toBeTruthy();
+  api[read].mockRejectedValue(silence);
+  await step(); await step();
+  expect(asking()).toHaveLength(1);
+  expect(find('.live-project')).toBeNull();
+  expect(find('.joint-project')).toBeTruthy();
+  if (read === 'teamJointOverview') api.teamJointOverview.mockResolvedValue(status);
+  else api.teamManagerCoordination.mockResolvedValue({ ...session, groups: [group] });
+  await step(); await step();
+  expect(find('.live-project')?.closest('[hidden]')).toBeNull();
+  expect(find('.live-project')).toBeTruthy();
+});
+
+it.each(['Coordinator is unavailable.', 'Coordinator request failed (HTTP 502).'])(
+  'keeps the prepared copy and an unsent note out of sight until the team server answers again (%s)', async silence => {
+    const { api } = await setup();
+    api.previewTeamJointProject.mockResolvedValue({ ...project, noteViewId: 'd'.repeat(64) });
+    await click(button('Projekt öffnen'));
+    await click(find('.joint-observation summary'));
+    await writeNote('select', id(6));
+    await writeNote('textarea', 'Im Menü fehlt der Weg zurück');
+    const outage = Error("Error invoking remote method 'studio:teamJointOverview': Error: " + silence);
+    api.teamJointOverview.mockRejectedValue(outage);
+    api.teamManagerCoordination.mockRejectedValue(outage);
+    await step(); await step();
+    const field = () => find('.joint-observation textarea') as HTMLTextAreaElement | null;
+    expect(field()?.closest('[hidden]')).toBeTruthy();
+    expect(asking()).toHaveLength(1);
+    expect(seen('[role=alert]')).toHaveLength(0);
+    api.teamJointOverview.mockResolvedValue(status);
+    api.teamManagerCoordination.mockResolvedValue({ ...session, groups: [group] });
+    await step(); await step();
+    expect(field()!.closest('[hidden]')).toBeNull();
+    expect(asking()).toHaveLength(0);
+    expect(field()!.value).toBe('Im Menü fehlt der Weg zurück');
+    expect((find('.joint-observation select') as HTMLSelectElement).value).toBe(id(6));
+    expect(api.prepareTeamJointResult).toHaveBeenCalledOnce();
+    expect(api.sendTeamJointNote).not.toHaveBeenCalled();
+  });
+
+it('keeps an unsent note while only the list of members gets no answer and drops it with a changed role', async () => {
+  const { api, render } = await setup();
+  const reader = { id: session.memberId, displayName: 'Ada', role: 'developer', roleRevision: 4, canShareResult: true, canStartAgent: false };
+  await render(board, session, [reader]);
+  await click(find('.joint-build'));
+  api.previewTeamJointProject.mockResolvedValue({ ...project, noteViewId: 'd'.repeat(64) });
+  await click(button('Projekt öffnen'));
+  await click(find('.joint-observation summary'));
+  await writeNote('textarea', 'Im Menü fehlt der Weg zurück');
+  const text = () => (find('.joint-observation textarea') as HTMLTextAreaElement | null)?.value;
+  await render(board, session, null);
+  expect(text()).toBe('Im Menü fehlt der Weg zurück');
+  await render(board, session, [reader]);
+  expect(text()).toBe('Im Menü fehlt der Weg zurück');
+  await render(board, session, [{ ...reader, roleRevision: 5 }]);
+  expect(text()).toBeUndefined();
 });
 
 it('offers a rejected note for correction only in its original editor', async () => {
@@ -568,6 +687,24 @@ it('discards the microphone on cancellation and ignores a late transcript after 
   await act(async () => arrived('Private words'));
   expect(find('.joint-observation')).toBeNull();
   expect(document.body.textContent).not.toContain('Private words');
+  expect(api.sendTeamJointNote).not.toHaveBeenCalled();
+});
+
+it.each(['teamJointOverview', 'teamManagerCoordination'] as const)('ends the dictation but keeps the text while %s gets no answer', async read => {
+  const { discard, recognize } = microphone();
+  const { api } = await setup();
+  api.previewTeamJointProject.mockResolvedValueOnce({ ...project, noteViewId: 'c'.repeat(64) });
+  await click(button('Projekt öffnen'));
+  await click(find('.joint-observation summary'));
+  await writeNote('select', id(6));
+  await writeNote('textarea', 'Alter Hinweis');
+  await click(button('Diktieren'));
+  api[read].mockRejectedValue(silence);
+  await step(); await step();
+  expect(asking()).toHaveLength(1);
+  expect(discard).toHaveBeenCalledOnce();
+  expect(recognize).not.toHaveBeenCalled();
+  expect((find('.joint-observation textarea') as HTMLTextAreaElement).value).toBe('Alter Hinweis');
   expect(api.sendTeamJointNote).not.toHaveBeenCalled();
 });
 

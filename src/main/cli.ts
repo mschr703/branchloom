@@ -391,7 +391,7 @@ export class SessionRunner {
     if (onlyReads && ((shared && agent.kind !== 'codex') || input.previewApproval !== undefined)) throw new Error('Diese Spalte erlaubt nur Lesen. Dieser Start braucht mehr Rechte.');
     const sharedLaunch = shared && teamAgentLaunch(shared, card.id, input.readOnly, agent.kind === 'codex');
     const directTask = input.directCardStart === true && !input.readOnly && hasText;
-    const metadataInstructions = withoutHelpers ? '' : this.metadataBridge?.instructions(card.projectId, directTask ? agent : undefined) ?? '';
+    const metadataInstructions = withoutHelpers ? '' : this.metadataBridge?.instructions(card.projectId, directTask ? agent : undefined, !leavesFinalMessage(agent.kind, input.mode)) ?? '';
     if (input.previewApproval !== undefined && (!directTask || shared || input.useWorktree !== true || !this.browserBridge))
       throw new Error('Offline preview requires a direct local card run.');
     const browserInstructions = input.previewApproval !== undefined

@@ -17,7 +17,7 @@ import { ReviewFailure } from '../../src/main/isolated-claude-review';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { reserveCardSession, setProjectRunCapacity } from '../../src/main/parallel-runs';
 import { ProjectQueueEngine, type testCompletedQueueCard } from '../../src/main/queue';
-import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
+import { captureRunGit, recordSessionGitResult, recordSessionLaunch, recordSessionStartPackage } from '../../src/main/session-evidence';
 import { recordGitCaptureSettled, recordProcessExited } from '../../src/main/session-finalization';
 import { StudioStore } from '../../src/main/store';
 import { UsageLimitMonitor } from '../../src/main/usage-limit-monitor';
@@ -77,6 +77,7 @@ export function board(options: BoardOptions = {}) {
         configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: [], promptDelivery: 'argv',
         git: options.git === false ? { scope: 'project', head: null, dirty: null, checkedAt: new Date(state.now).toISOString() }
           : captureRunGit(folder ?? path, folder ? 'card-worktree' : 'project') });
+      recordSessionStartPackage(store, session.id, { characters: 1, parts: input.readOnly ? [{ id: 'review', characters: 1 }] : [], left: [] });
       starts.push({ ...input, sessionId: session.id, title: store.card(input.cardId).title, folder });
       return store.session(session.id);
     },
@@ -162,6 +163,8 @@ export function board(options: BoardOptions = {}) {
       await end(title, 0, `Done\n${DONE_MARKER}`, `Done\n${DONE_MARKER}`);
     },
     fail: (title: string, output = '') => end(title, 1, null, output),
+    /** The agent ends in the usual way, but says that it is not done. */
+    stopShort: (title: string, output = 'I am waiting for an answer.') => end(title, 0, output, output),
     reachLimit: (title: string, minutes: number | null = 60) => {
       const session = sessionOf(title);
       // The store stamps a start with the real clock. A limit from before the start would belong to an earlier run.
