@@ -118,6 +118,22 @@ describe('what a card hands to an agent', () => {
     expect([left, surplus]).toEqual([[], 0]);
   });
 
+  it('tells an agent in a copy of its own that other cards can be in work', () => {
+    const f = fixture(), note = 'Other cards can be worked on at the same time';
+    expect(f.start().text).not.toContain(note);
+    // The preview already says it while the start still has to make the folder.
+    const planned = f.start({ checkout: { path: f.repo, ownFolder: false, creates: true } }).text;
+    const checkout = f.worktree();
+    const own = f.start({ checkout }).text;
+    expect(own.startsWith('Work on this card in the current project folder.\nYou work in your own copy of the project.')).toBe(true);
+    expect([times(own, note), times(planned, note)]).toEqual([1, 1]);
+    const talk = f.start({ checkout, earlier: ['Zeig auch das Datum.'], ownTask: 'Und den Wochentag.' }).text;
+    expect([times(talk, note), talk.includes('preserve unrelated changes')]).toEqual([1, true]);
+    // A review only reads what is there, and there is just one open game.
+    expect(f.start({ checkout, review: { stage: 'Prüfen', targetHead: 'a', sourceHead: 'b', diff: '+ 1' } }).text).not.toContain(note);
+    expect(f.start({ checkout, inGame: true }).text).not.toContain(note);
+  });
+
   it('tells what the card is good for as long as its goal is open', () => {
     const f = fixture(), goals = new ProjectGoals(f.store, () => undefined), projectId = f.project.id, other = f.other('Gießplan anzeigen');
     const part = (cardId: string, signs: number[]) => ({ key: cardId, cardId, title: '', description: '', points: [], after: [], signs });
