@@ -170,6 +170,16 @@ describe('the cards of the queue', () => {
     expect(rows((await page({ ...board, sessions: [{ ...session, state: 'exited' }] })).part('active'))[0]).toContain('Das Ergebnis wird geprüft.');
   });
 
+  it('leaves out a finished card while the queue is paused, unless the queue tests it', async () => {
+    const flows = [flow('c', { state: 'done', currentStep: 2 }), flow('b', { state: 'paused', pauseReason: 'user' })];
+    const shown = async (queue: Partial<ProjectSnapshot['queue']>, sessions: ProjectSnapshot['sessions'] = []) => [...(await page({ ...snapshot({ activeWorkflowId: 'flow-c',
+      activeWorkflowIds: ['flow-c', 'flow-b'], ...queue }, flows), sessions })).host.querySelectorAll('[data-queue] li')].some(row => row.textContent!.includes('Kürbis'));
+    expect(await shown({ state: 'running' })).toBe(true);
+    expect(await shown({ state: 'paused' })).toBe(false);
+    expect(await shown({ state: 'paused', autoTest: true })).toBe(true);
+    expect(await shown({ state: 'paused' }, [{ id: 'run', cardId: 'c', state: 'running' } as ProjectSnapshot['sessions'][number]])).toBe(true);
+  });
+
   it('skips each of the paused cards on its own once the queue is stopped', async () => {
     const paused = [flow('a', { state: 'paused', pauseReason: 'review' }), flow('b', { state: 'paused', pauseReason: 'review' })];
     const { api, host, part } = await page(snapshot({ state: 'paused', activeWorkflowId: 'flow-a', activeWorkflowIds: ['flow-a', 'flow-b', 'flow-c'] }, [...paused, flow('c')]));
