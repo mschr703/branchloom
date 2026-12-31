@@ -29,6 +29,7 @@ export const projectCheckText = phraseBook({
   'Aktualisieren': ['Refresh', 'Actualiser', '刷新', 'Обновить'],
   'Ungespeicherte Änderungen verwerfen?': ['Discard unsaved changes?', 'Abandonner les modifications non enregistrées ?', '放弃未保存的更改？', 'Отменить несохранённые изменения?'],
   'Projektprüfung wird geladen …': ['Loading project check…', 'Chargement de la vérification…', '正在加载项目检查…', 'Загрузка проверки проекта…'],
+  'Dein Text ist noch da.': ['Your text is still here.', 'Votre texte est toujours là.', '你填写的内容还在。', 'Ваш текст сохранился.'],
   'Die Projektprüfung ist gerade nicht verfügbar. Prüfe deinen Projektzugriff und versuche es erneut.': [
     'Project checks are unavailable. Check your project access and try again.',
     'La vérification est indisponible. Vérifiez votre accès au projet et réessayez.',

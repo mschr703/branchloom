@@ -18,7 +18,7 @@ Studio checks can measure seating, standing, changes in camera pose, movement an
 
 ## Scope and limits
 
-The configuration and latest assignment are personal on this device. A team requires confirmed membership with code read and agent start access. Creating a follow-up also requires appropriate planning rights and a manual destination. An already submitted card may remain after a stop. If confirmation is lost, check the board before creating a new assignment.
+The configuration and latest assignment are personal on this device. A team requires confirmed membership with code read and agent start access. Creating a follow-up also requires appropriate planning rights and a manual destination. An already submitted card may remain after a stop. If confirmation is lost, check the board before creating a new assignment. When an action fails, unsent text waits out of sight. It returns once a refresh confirms that the check is still the same. Nothing is sent again by itself.
 
 Each assignment has a cap of 1–5 rounds and 1–10 reviewer calls, including the optional planning call. The counter measures review calls. Team counts live in the check itself. Local calls also appear under reviews in usage history. Prices and subscription quotas are separate. A plan uses the goal and up to 100 task titles. The assessment uses the approved route and bounded observations. No private terminal log or Studio screenshot is required.
 
