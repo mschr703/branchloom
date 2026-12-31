@@ -6,6 +6,17 @@ Unter **Entscheidungen → Dieses Projekt → Agentenfragen** stehen die Origina
 
 Ein verdeckter Quell-Electron-Test führt diesen Klickpfad mit drei echten synthetischen CLI-Sitzungen aus: Er öffnet die Projekt-Inbox, übernimmt einen Wortlautvorschlag, wählt die dritte Karte wieder ab, beantwortet die übrigen zwei Fragen und prüft gespeicherten Antwortbeleg, sichtbare Zustellstatus und die Ausgabe beider empfangender CLI-Prozesse. Danach beantwortet er die zuvor ausgelassene dritte Frage einzeln und prüft deren eigene Zustellung. Ein separater Datenbank-Neustarttest liest Antwort, Nutzerquelle, Empfänger und Status erneut; der Electron-Test selbst startet den Prozess nicht neu.
 
+### Fragen eines Laufs, der schon zu Ende ist
+
+Läufe der [Automatik](QUEUE.md) arbeiten einen Schritt ab und enden dann. Sie können nicht auf eine Antwort warten. Der Agent erfährt das mit seinem Auftrag: Er stellt seine Frage, erledigt alles, was nicht von ihr abhängt, und lässt die Fertigmeldung weg, wenn die Karte ohne Antwort nicht fertig wird.
+
+Eine solche Frage bleibt offen, solange der Schritt der Karte angehalten ist, kein neuerer Lauf an ihr begonnen hat und ihr Auftrag gleich geblieben ist. Beantworten lässt sie sich an zwei Stellen:
+
+- in der Liste **Nicht fertig geworden** der Automatik mit **Antworten** direkt an der Karte,
+- unter **Entscheidungen → Agentenfragen** wie jede andere Frage.
+
+Branchloom speichert die Antwort und beginnt den angehaltenen Schritt noch einmal. Die Antwort steht im Auftrag dieses Laufs unter den schon gegebenen Antworten. Hat derselbe Lauf mehrere Fragen gestellt, beginnt der neue erst nach der letzten Antwort. Kann die Karte gerade nicht starten, bleibt die Antwort mit dem Grund gespeichert und geht beim nächsten Start der Karte mit. Wer ohne Antwort weitermachen will, startet den Schritt im Ablauf der Karte neu. Die Frage gilt dann als erledigt.
+
 ### Ähnliche Fragen als Vorschlag
 
 Bei mindestens zwei **aktuell zustellbaren** Fragen verschiedener Karten zeigt die Inbox optional einen Wortlautvorschlag. Die lokale, deterministische Prüfung verlangt mindestens drei gemeinsame Inhaltsbegriffe und eine hohe Wortüberlappung; Verneinung, Frageart (Möglichkeit oder Pflicht) und Zahlen müssen übereinstimmen. Der Vorschlag nennt die gemeinsamen Begriffe und zeigt alle betroffenen Originalfragen. Er ist ein Hinweis, keine semantische Gleichheitsprüfung: Geltungsbereich, Rollen und Folgen müssen vom Nutzer gelesen werden. Maximal drei Vorschläge mit je höchstens vier Karten erscheinen aus den 100 aktuell sichtbaren Fragen.
@@ -20,6 +31,6 @@ Der Hauptprozess prüft beim Speichern und unmittelbar vor jeder Terminaleingabe
 - Dasselbe Werkzeug nimmt auch die [Übergabe](RUN_HANDOFF.md) am Ende eines Laufs an. Sie erscheint an der Karte, nicht unter den Fragen.
 - Nur Fragen, die der Agent tatsächlich über das lokale Werkzeug meldet, erscheinen. Freier Terminaltext wird nicht als Frage interpretiert.
 - Neue Kartenläufe erhalten die Werkzeuganleitung im Auftrag. Beim gezielten Codex-Fortsetzen wird der Sitzungstoken neu vergeben, die Anleitung aber nicht automatisch als neue Nachricht wiederholt.
-- Die projektweite Inbox enthält die Fragen des aktiven Projekts. Der Navigationszähler zählt Fragen, die noch an ihre genaue laufende Sitzung zugestellt werden können, und Fragen eines Laufs, der [deswegen pausiert](DEVICE_RUNS.md#pause-bei-offener-frage) ist. Solche Fragen lassen sich nach **Fortsetzen** beantworten. Die Sammelansicht aller Projekte bleibt für Fragen offen.
+- Die projektweite Inbox enthält die Fragen des aktiven Projekts. Der Navigationszähler zählt Fragen, die noch an ihre genaue laufende Sitzung zugestellt werden können, Fragen eines Laufs, der [deswegen pausiert](DEVICE_RUNS.md#pause-bei-offener-frage) ist, und Fragen, mit denen ein Lauf der Automatik [geendet hat](#fragen-eines-laufs-der-schon-zu-ende-ist). Pausierte Läufe nehmen die Antwort nach **Fortsetzen** an. Die Sammelansicht aller Projekte bleibt für Fragen offen.
 - Der Agent bestätigt noch keine inhaltliche Übernahme mit einem überprüfbaren Folgebeleg. Ein späterer Adapter kann dies ergänzen, ohne PTY-Zustellung fälschlich als Übernahme zu behandeln.
 - Die Ansicht zeigt höchstens 100 aktuelle Fragen je Projekt; ältere Fragen bleiben in SQLite erhalten.

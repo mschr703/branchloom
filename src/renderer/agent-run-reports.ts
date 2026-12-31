@@ -134,9 +134,10 @@ export function agentRunReports(snapshot: ProjectSnapshot, language: LanguagePre
     const superseded = previous !== undefined && previous > Date.parse(startedAt);
     const interrupted = state === 'failed' && snapshot.interruptedSessions?.some(row =>
       row.projectId === projectId && row.cardId === cardId && row.sessionId === id);
-    const question = running && !superseded && !card.archivedAt ? questions.filter(row =>
-      row.projectId === projectId && row.cardId === cardId && row.sessionId === id && row.receivable
-      && row.delivery === 'open' && row.answerId === null && row.sessionState === 'running' && !row.cardArchived
+    const question = !superseded && !card.archivedAt ? questions.filter(row =>
+      row.projectId === projectId && row.cardId === cardId && row.sessionId === id
+      && (running ? row.receivable && row.sessionState === 'running' : row.ended)
+      && row.delivery === 'open' && row.answerId === null && !row.cardArchived
       && (!snapshot.team || snapshot.team.revisions[cardId] === row.currentRevision)
       && Date.parse(row.askedAt) >= Date.parse(startedAt))
       .sort((a, b) => Date.parse(b.askedAt) - Date.parse(a.askedAt))[0] : undefined;
@@ -154,7 +155,7 @@ export function agentRunReports(snapshot: ProjectSnapshot, language: LanguagePre
       id: 'local:' + id, sessionId: id, projectId, source: 'local', cardId, cardTitle: card.title, canOpenCard: !card.archivedAt,
       agentId, agentName: launch?.agentName || agents.get(agentId) || t.agent,
       at: question?.askedAt ?? end ?? startedAt,
-      state: running ? 'running' : session.limitWait?.ask || state === 'failed' ? 'attention' : state === 'stopped' ? 'stopped' : 'finished',
+      state: running ? 'running' : question || session.limitWait?.ask || state === 'failed' ? 'attention' : state === 'stopped' ? 'stopped' : 'finished',
       label: question ? t.question : stuck ? standstillName(language, stuck) : interrupted ? t.interrupted : session.limitWait ? usageLimitCopy(language).reached : t[state],
       ...(superseded && !running && { superseded: true }),
       ...(!superseded && !card.completedAt && !card.archivedAt && card.nextStep?.trim() && { nextStep: visibleText(card.nextStep).slice(0, 180) }),

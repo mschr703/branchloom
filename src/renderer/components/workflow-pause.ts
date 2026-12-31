@@ -4,6 +4,7 @@ import { changedSinceCardWait } from '../workflow-step-progress';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { reviewRefusalText } from './review-refusal-language';
+import { queueCardsText } from './queue-cards-language';
 import { limitDescription } from './UsageLimit';
 import { usageLimitCopy } from './usage-limit-language';
 import { workflowLabels } from './workflow-language';
@@ -40,6 +41,7 @@ export function workflowPauseDescription(workflow: Workflow, language: LanguageP
   const t = workflowLabels(language);
   if (workflow.waitingForExit) return t('stepProcessLive');
   if (workflow.limitWait) return limitDescription(language, workflow.limitWait);
+  if (workflow.question) return queueCardsText.text(language, 'Der Agent fragt: {0}', workflow.question.text);
   if (workflow.stepCards && workflow.startError?.message.startsWith('Karte „')) {
     if (changedSinceCardWait(workflow)) return t('stepCheckAgain');
     const message = firstCardWait(workflow.startError.message);

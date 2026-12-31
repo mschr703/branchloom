@@ -189,6 +189,8 @@ describe('the cards of the queue', () => {
     const row = [...part('held')!.querySelectorAll('li')].find(item => item.textContent!.includes('Gurken'))!;
     expect(row.textContent).toContain('Der Agent fragt: Darf ich das alte Werkzeug nehmen?');
     expect(row.textContent).not.toContain('Noch einmal versuchen');
+    // It stands with the questions there, not a second time as a run to look at.
+    expect(decisionItems(snapshot({}, [asks, failed])).map(item => item.workflowId)).toEqual(['flow-a']);
     // One of the two cards can be tried again, so there is nothing to try for all of them.
     expect(part('held')!.textContent).not.toContain('Alle 2 noch einmal versuchen');
     await press(host, '[aria-label="Antworten: Gurken"]');
