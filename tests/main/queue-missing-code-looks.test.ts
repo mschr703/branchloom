@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { deviceRunOverview, queueHead } from '../../src/main/device-run-overview';
 import { setCardRunDependencies } from '../../src/main/parallel-runs';
 import { queueOutlook } from '../../src/main/queue-outlook';
 import { queueStartPreview } from '../../src/main/queue-start-review';
@@ -55,6 +56,20 @@ it('looks at each waiting card once before a start', () => {
   looks.code = []; looks.folder = [];
   queueStartPreview(f.store, { projectId: f.project.id, templateWorkflowId: f.template.id, durationHours: 1 });
   expect(looks).toEqual({ code: waiting(), folder: [] });
+});
+
+it('looks at each waiting card once for all runs of this device, and at none when Git was already asked', () => {
+  const { waiting: shown, projects } = deviceRunOverview(f.store);
+  expect(shown).toMatchObject([{ kind: 'queue', title: 'Karte 3', reason: 'prerequisite', behind: 1 }]);
+  expect(looks).toEqual({ code: waiting(), folder: [] });
+  const heads = new Map([[f.project.id, queueHead(f.store, f.project.id)]]);
+  looks.code = [];
+  expect(deviceRunOverview(f.store, heads)).toMatchObject({ waiting: shown, projects });
+  // The card went on while Git was asked. Until the next reading nothing is said about the queue.
+  f.store.moveCard({ id: f.id('Karte 3'), columnId: f.columns.at(-1)!.id });
+  expect(deviceRunOverview(f.store, heads).waiting).toEqual([]);
+  expect(deviceRunOverview(f.store, new Map()).waiting).toEqual([]);
+  expect(looks).toEqual({ code: [], folder: [] });
 });
 
 it('does not look again and again while a provider is at its usage limit', async () => {

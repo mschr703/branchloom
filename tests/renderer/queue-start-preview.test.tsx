@@ -46,7 +46,7 @@ async function mount(mode: () => 'workspace' | 'full', start = vi.fn(async () =>
     queueStartPreview: vi.fn(async () => {
       const currentMode = mode(); const current = currentSnapshot();
       return queueStartReview(current, route.id, [candidate], { projectId: 'project', mode: currentMode },
-        { projectId: 'project', mode: 'manual', updatedAt: null }, 1, `${currentMode}-${current.queue.autoTest}-${current.queue.state}`);
+        { projectId: 'project', mode: 'manual', updatedAt: null }, 1, `${currentMode}-${current.queue.autoTest}-${current.queue.state}-${current.queue.autoResumeAfterRestart}`);
     }),
     setProjectQueue: start,
     ...more,
@@ -331,6 +331,15 @@ describe('queue start preview', () => {
     expect(host?.textContent).toContain('Eine ruhende Queue darf nach App-Neustart');
     await act(async () => button('Starten').click());
     expect(studio.setProjectQueue).toHaveBeenCalledOnce();
+  });
+
+  it('starts with one click although a card that is already on its way went on meanwhile', async () => {
+    const review = queueStartReview(snapshot, route.id, [candidate], { projectId: 'project', mode: 'workspace' }, { projectId: 'project', mode: 'manual', updatedAt: null }, 1, 'same');
+    const queueStartPreview = vi.fn(async () => review).mockResolvedValueOnce({ ...review, begun: [{ id: 'begun', title: 'Card on its way', setAside: false }] });
+    const { setProjectQueue } = await mount(() => 'workspace', undefined, undefined, undefined, { queueStartPreview });
+    expect(host?.textContent).toContain('Card on its way');
+    await act(async () => button('Starten').click());
+    expect(setProjectQueue).toHaveBeenCalledOnce();
   });
 
   it('keeps the previous pause reason visible before resuming', async () => {

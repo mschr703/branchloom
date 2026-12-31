@@ -970,6 +970,8 @@ export class StudioStore {
     const claimed = new Set(this.db.prepare(`SELECT card_id FROM queue_runs WHERE project_id = ? AND workflow_id NOT IN (${returnedQueueRuns})`).pluck().all(projectId) as string[]);
     return waiting.filter((item) => !linked.has(item.id) && !claimed.has(item.id)).sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   }
+  /** Everything in To Do that the queue may take, also what still waits for another card. Git is not asked. */
+  queueableCards(projectId: string): Card[] { return this.eligibleQueueCards(projectId); }
   /** To Do in its order, and whether a card waits for another one. Only cards with a prerequisite need a closer look, and each one asks Git many times. */
   * queueLine(projectId: string, routeId = this.projectQueue(projectId).templateWorkflowId): Generator<QueueLineCard> {
     const cards = this.eligibleQueueCards(projectId);

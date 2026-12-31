@@ -5,14 +5,14 @@ import { receivableAgentQuestions } from './agent-questions';
 import { answerPauseMinutes, answerPauses, answerWait } from './answer-pause';
 import { deviceRunCount, deviceRunLimit, heldMemberRuns, heldReviews, slotLine } from './device-runs';
 import { wireframeStartBlockReason } from './card-wireframe-gate';
-import { SlowGit } from './git-defaults';
+import { SlowGit, withBranchLook } from './git-defaults';
 import { knownLeftovers, programName } from './leftover-processes';
 import { occupiedSessions, pendingExits } from './local-session-occupancy';
 import { cardRunGate, projectRunCapacity } from './parallel-runs';
 import { studioWait } from './roblox-studio';
 import { queueMissingCode, queueMissingCodeText, WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
 import { queueWidth } from './queue-width';
-import type { StudioStore } from './store';
+import type { QueueLineCard, StudioStore } from './store';
 import { returnedQueueRuns } from './queue-holds';
 import { limitedQueues, limitedWorkflows } from './usage-limit-route';
 import { keepAwakeEnabled } from './keep-awake';
@@ -82,19 +82,41 @@ function waitingCards(store: StudioStore, flow: Workflow, projectName: string): 
   return shown;
 }
 
-function waitingQueue(store: StudioStore, projectId: string, projectName: string): DeviceWaiting | null {
-  const free = store.nextQueueCard(projectId), next = free ?? store.waitingQueueCandidates(projectId, 1)[0];
-  if (!next) return null;
+/** What only Git can say about a running queue: how many cards it takes at once, which one comes next, and what that one waits for. */
+export interface QueueHead { width: QueueWidth; next: { id: string; free: boolean; waitsFor: string } | null }
+
+/** Null when Git does not answer. */
+export function queueHead(store: StudioStore, projectId: string): QueueHead | null {
+  try { return withBranchLook(() => readHead(store, projectId)); }
+  catch (error) { if (error instanceof SlowGit) return null; throw error; }
+}
+function readHead(store: StudioStore, projectId: string): QueueHead {
+  const width = queueWidth(store, projectId), route = store.projectQueue(projectId).templateWorkflowId;
+  let first: QueueLineCard | undefined;
+  for (const line of store.queueLine(projectId)) {
+    if (!line.waits) return { width, next: { id: line.card.id, free: true, waitsFor: '' } };
+    first ??= line;
+  }
+  if (!first) return { width, next: null };
+  const { card: { id }, missing } = first;
+  return { width, next: { id, free: false, waitsFor: cardRunGate(store, id).blockers.join(' ')
+    || (missing ?? queueMissingCode(store, id, route)).map(queueMissingCodeText).join(' ') } };
+}
+
+function waitingQueue(store: StudioStore, projectId: string, projectName: string, { next, width }: QueueHead): DeviceWaiting | null {
+  const line = store.queueCandidates(projectId, 20), card = next && store.queueableCards(projectId).find(item => item.id === next.id);
+  // Git was asked a moment ago. If the card has started since then, the next reading knows more.
+  if (!next || !card) return null;
   const queue = store.projectQueue(projectId);
   const wait = slotLine(store.db).get(`queue:${projectId}`);
   const retry = store.queueLaunchRetry(projectId);
-  const entry = { id: `queue:${projectId}`, kind: 'queue' as const, projectId, projectName, workflowId: null, cardId: next.id, title: next.title,
-    detail: null, position: null, since: wait?.since ?? null, behind: Math.max(0, store.queueCandidates(projectId, 20).length - 1) };
+  const entry = { id: `queue:${projectId}`, kind: 'queue' as const, projectId, projectName, workflowId: null, cardId: card.id, title: card.title,
+    detail: null, position: null, since: wait?.since ?? null, behind: Math.max(0, line.length - 1) };
   if (wait) return { ...entry, reason: wait.reason, detail: wait.reason === 'studio' ? studioWait(store.db, projectId) : null };
   if (retry) return { ...entry, reason: 'retry', detail: queue.pauseReason };
-  if (!free) return queue.pauseReason === WAITING_GIT_INTEGRATION ? { ...entry, reason: 'integration', detail: queue.pauseReason }
-    : { ...entry, reason: 'prerequisite', detail: cardRunGate(store, next.id).blockers.join(' ') || queueMissingCode(store, next.id, queue.templateWorkflowId).map(queueMissingCodeText).join(' ') };
-  return { ...entry, reason: queueWidth(store, projectId).cards > 1 ? 'project' : 'queue' };
+  if (!next.free) return queue.pauseReason === WAITING_GIT_INTEGRATION ? { ...entry, reason: 'integration', detail: queue.pauseReason }
+    : { ...entry, reason: 'prerequisite', detail: next.waitsFor };
+  return { ...entry, reason: width.cards > 1 ? 'project' : 'queue' };
 }
 
 /** While Git does not answer, nobody can say which card is free. The first one still shows that the queue waits. */
@@ -159,26 +181,29 @@ function lastTest(store: StudioStore): string | null {
     UNION ALL SELECT coalesce(ended_at, started_at) FROM integration_test_runs)`).pluck().get() as string | null;
 }
 
-/** Reads recorded state across all local projects. Nothing is started, paused or acknowledged here. */
-export function deviceRunOverview(store: StudioStore): DeviceRunOverview {
+const runningQueues = (store: StudioStore) =>
+  store.db.prepare("SELECT project_id FROM project_queues WHERE state = 'running' ORDER BY updated_at, project_id").pluck().all() as string[];
+
+/** The queues whose next card depends on what Git says. While one waits for Git to answer again, it is not asked. */
+export const queuesToAsk = (store: StudioStore): string[] => {
+  const projects = activeProjects(store);
+  return runningQueues(store).filter(id => projects.has(id) && store.projectQueue(id).pauseReason !== WAITING_FOR_GIT);
+};
+
+/**
+ * Reads recorded state across all local projects. Nothing is started, paused or acknowledged here.
+ * With `heads` the answers of Git are already there, and the app does not wait for a single one.
+ */
+export function deviceRunOverview(store: StudioStore, heads?: ReadonlyMap<string, QueueHead | null>): DeviceRunOverview {
   return store.db.transaction((): DeviceRunOverview => {
     const projects = activeProjects(store);
     const limit = deviceRunLimit(store.db);
     const running = runningRows(store);
     const flows = store.db.prepare("SELECT id, project_id AS projectId FROM workflows WHERE state = 'running' ORDER BY updated_at, id")
       .all() as Array<{ id: string; projectId: string }>;
-    const queues = store.db.prepare("SELECT project_id FROM project_queues WHERE state = 'running' ORDER BY updated_at, project_id")
-      .pluck().all() as string[];
+    const queues = runningQueues(store).filter(id => projects.has(id)), toAsk = new Set(queuesToAsk(store));
     // Every question without an answer holds the app up, so there is one for each project at most.
-    const silent = new Set(queues.filter(id => store.projectQueue(id).pauseReason === WAITING_FOR_GIT));
-    const asked = <Value>(projectId: string, ask: () => Value, unanswered: () => Value): Value => {
-      if (!silent.has(projectId)) {
-        try { return ask(); }
-        catch (error) { if (!(error instanceof SlowGit)) throw error; }
-        silent.add(projectId);
-      }
-      return unanswered();
-    };
+    const known = new Map(queues.map(id => [id, !toAsk.has(id) ? null : heads ? heads.get(id) : queueHead(store, id)]));
     const line = [...slotLine(store.db)];
     const place = new Map(line.filter(([, wait]) => wait.reason === 'device').map(([key], index) => [key, index + 1]));
     const order = new Map(line.map(([key], index) => [key, index]));
@@ -186,15 +211,19 @@ export function deviceRunOverview(store: StudioStore): DeviceRunOverview {
     const waiting = [
       ...flows.filter(row => projects.has(row.projectId))
         .flatMap(row => waitingCards(store, store.workflow(row.id), projects.get(row.projectId)!)),
-      ...queues.filter(id => projects.has(id)).flatMap(id => asked(id, () => waitingQueue(store, id, projects.get(id)!), () => silentQueue(store, id, projects.get(id)!)) ?? []),
+      ...queues.flatMap((id) => {
+        const head = known.get(id);
+        // A queue that began while Git was asked says nothing yet.
+        return (head ? waitingQueue(store, id, projects.get(id)!, head) : head === null ? silentQueue(store, id, projects.get(id)!) : null) ?? [];
+      }),
     ].map(item => ({ ...item, position: item.reason === 'device' ? place.get(key(item)) ?? null : null }))
       .sort((left, right) => (order.get(key(left)) ?? line.length) - (order.get(key(right)) ?? line.length));
     const paused = pausedRows(store, projects, new Set(running.map(run => run.id)));
     const shown = new Set([...running.filter(run => run.kind === 'session').map(run => run.projectId), ...waiting.map(item => item.projectId)]);
     const limits = [...shown].map((projectId): DeviceProjectLimit => {
       const capacity = projectRunCapacity(store, projectId);
-      const set: DeviceProjectLimit['effective'] = { value: capacity, source: 'project' };
-      const own = queues.includes(projectId) ? asked(projectId, () => queueLimit(queueWidth(store, projectId)), () => set) : set;
+      const width = known.get(projectId)?.width;
+      const own: DeviceProjectLimit['effective'] = width ? queueLimit(width) : { value: capacity, source: 'project' };
       return { projectId, projectName: projects.get(projectId) ?? store.project(projectId).name, capacity,
         running: running.filter(run => run.kind === 'session' && run.projectId === projectId).length,
         effective: limit !== null && limit <= own.value ? { value: limit, source: 'device' } : own };
