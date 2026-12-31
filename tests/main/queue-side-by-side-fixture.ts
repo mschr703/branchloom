@@ -162,6 +162,8 @@ export function board(options: BoardOptions = {}) {
       await end(title, 0, `Done\n${DONE_MARKER}`, `Done\n${DONE_MARKER}`);
     },
     fail: (title: string, output = '') => end(title, 1, null, output),
+    /** The agent ends in the usual way, but says that it is not done. */
+    stopShort: (title: string, output = 'I am waiting for an answer.') => end(title, 0, output, output),
     reachLimit: (title: string, minutes: number | null = 60) => {
       const session = sessionOf(title);
       // The store stamps a start with the real clock. A limit from before the start would belong to an earlier run.

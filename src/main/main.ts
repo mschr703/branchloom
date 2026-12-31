@@ -281,7 +281,7 @@ import { analyzeWhiteboardImpact, createCardFromWhiteboardImpact } from './white
 import { acceptRepoMap, previewRepoMap } from './repo-map-import';
 import { parseProjectPackage, PROJECT_PACKAGE_LIMIT } from './project-package';
 import { ProjectQueueEngine } from './queue';
-import { queueWorkflowIds } from '../shared/queue-cards';
+import { queueRetry, queueWorkflowIds } from '../shared/queue-cards';
 import { runAutomaticQueueQa } from './queue-auto-qa';
 import { queueResults } from './queue-results';
 import { SessionRecoveryMonitor } from './session-recovery';
@@ -2523,6 +2523,10 @@ function installIpc(): void {
   bind('answerAgentQuestions', (input: Parameters<StudioAPI['answerAgentQuestions']>[0]) => answerAgentQuestions(db, input, (sessionId, text) => {
     if (!runner) throw new Error('Agent runner is unavailable.');
     runner.send({ sessionId, text });
+  }, workflowId => {
+    const again = queueRetry(db.workflow(workflowId));
+    if (db.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id = ?').get(workflowId)) queueEngine.retryCard(again);
+    else workflowEngine.setState({ id: workflowId, state: 'running', expected: again.expected });
   }));
   bind('globalInboxItems', (input: Parameters<StudioAPI['globalInboxItems']>[0]) => globalInboxItems(db, input));
   bind('acknowledgeReviewInboxComment', (input: Parameters<StudioAPI['acknowledgeReviewInboxComment']>[0]) => acknowledgeReviewInboxComment(db, input));

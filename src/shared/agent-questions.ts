@@ -26,9 +26,13 @@ export interface AgentQuestion {
   receivable: boolean;
   /** The run was paused while it waited. It has to continue before the answer can reach it. */
   paused?: boolean;
+  /** The run ended with this question. The answer goes into the next one, which begins at once. */
+  ended?: boolean;
   /** The same question stays open in the run that continued this conversation. */
   continued?: boolean;
 }
+
+export const answerable = (question: Pick<AgentQuestion, 'receivable' | 'ended'>): boolean => question.receivable || Boolean(question.ended);
 
 export interface AgentQuestionSuggestion {
   questionIds: string[];

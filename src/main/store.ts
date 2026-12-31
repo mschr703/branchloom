@@ -16,6 +16,7 @@ import { cardLabels, cardPriority } from '../shared/card-metadata';
 import { validCalendarDate, type CardScheduleEvent } from '../shared/card-schedule';
 import { columnSettings } from '../shared/column-settings';
 import { canOnlyRead } from '../shared/phase-rules';
+import { routeQuestion } from './agent-questions';
 import { normalizedWorkflowStep, workflowStepSettings } from '../shared/workflow-step-settings';
 import { validateWorkflowProposal } from './workflow-proposal';
 import { addStepCards } from './workflow-evidence';
@@ -1798,6 +1799,8 @@ export class StudioStore {
       if (adoptedAt) value.adoptedAt = adoptedAt;
     }
     if (value.state !== 'paused') return value;
+    const question = routeQuestion(this.db, value.id);
+    if (question) value.question = question;
     const step = value.steps[value.currentStep];
     const progress = this.workflowProgress(value.id, value.currentStep);
     // Pausing marks an in-flight row for review before the stop request can

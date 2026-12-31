@@ -86,6 +86,7 @@ const CONNECTION_PAUSE_PREFIX = 'Gerät meldete offline.';
 function pauseMessage(workflow: Workflow): string {
   if (workflow.pauseReason === 'approval') return 'Workflow wartet auf eine ausdrückliche Schrittfreigabe.';
   if (workflow.pauseReason === 'manual') return workflow.startError?.message ?? 'Workflow wartet auf Bestätigung eines manuellen Schritts.';
+  if (workflow.pauseReason === 'review' && workflow.question) return 'Der Agent wartet auf deine Antwort.';
   if (workflow.pauseReason === 'review') return workflow.startError?.message ?? (workflow.refused ? 'Die unabhängige Prüfung hat diese Fassung nicht freigegeben.'
     : 'Agentenlauf prüfen; ein erneuter Start kann eine Aktion wiederholen.');
   if (workflow.pauseReason === 'wireframe') return 'Wireframe zur aktiven Karte im Designbereich speichern und aktuell freigeben. Danach Workflow und Queue bewusst fortsetzen.';
@@ -735,7 +736,8 @@ export class ProjectQueueEngine {
   private setAside(projectId: string, flow: Workflow, reason: string, kind: 'route' | 'check', failed: boolean): boolean {
     this.store.holdQueuedCard({ projectId, workflowId: flow.id, reason, kind });
     if (flow.state === 'done' && flow.cardIds[0]) this.design?.endWithQueue(flow.cardIds[0]);
-    if (!failed) return true;
+    // An agent that asks has not failed.
+    if (!failed || this.store.workflow(flow.id).question) return true;
     const count = (this.failedInARow.get(projectId) ?? 0) + 1;
     this.failedInARow.set(projectId, count);
     if (count < FAILED_IN_A_ROW) return true;
