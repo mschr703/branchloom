@@ -30,10 +30,10 @@ function fixture() {
   const project = store.createProject({ name: 'Garden', path: repo });
   const agent = store.agents()[0]!, columnId = store.snapshot(project.id).columns[0]!.id;
   /** Records a run the way the runner does. Nothing is started. */
-  async function run(work: (cwd: string) => void, own = false) {
-    const card = store.createCard({ projectId: project.id, columnId, title: 'Water the beds' });
-    let cwd = repo;
-    if (own) { cwd = join(root, card.id); git(repo, 'worktree', 'add', '-q', '-b', `card-${card.id}`, cwd); }
+  async function run(work: (cwd: string) => void, own = false, again?: { card: string; cwd: string }) {
+    const card = again ? store.card(again.card) : store.createCard({ projectId: project.id, columnId, title: 'Water the beds' });
+    let cwd = again?.cwd ?? repo;
+    if (own && !again) { cwd = join(root, card.id); git(repo, 'worktree', 'add', '-q', '-b', `card-${card.id}`, cwd); }
     const session = store.createSession({ cardId: card.id, agentId: agent.id, worktreePath: own ? cwd : null });
     recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind, mode: 'one-shot', configuredModel: null,
       configuredEffort: null, profileArgumentCount: 0, sources: ['card-text'], promptDelivery: 'argv',
@@ -41,7 +41,7 @@ function fixture() {
     work(cwd);
     store.finishSession(session.id, 'exited', 0);
     expect(await recordSessionGitResult(store, session.id, cwd)).toBe(true);
-    return { id: session.id, cwd, branch: `card-${card.id}` };
+    return { id: session.id, card: card.id, cwd, branch: `card-${card.id}` };
   }
   const read = async (...ids: string[]) => new Map((await runResults(store, { projectId: project.id, sessionIds: ids })).map(row => [row.run.id, row]));
   return { store, project, repo, git, commit, run, read };
@@ -64,6 +64,19 @@ describe('what a run left behind', () => {
     rows = await f.read(first.id);
     expect(rows.get(first.id)).toMatchObject({ inProject: true, commitCount: 2 });
     expect([...rows.keys()]).toEqual([first.id]);
+  });
+
+  it('keeps the work of a card in view when its last run only answered and changed nothing', async () => {
+    const f = fixture();
+    const built = await f.run(cwd => { f.commit(cwd, 'water.txt', 'daily\n', 'Water every bed'); }, true);
+    const answered = await f.run(() => undefined, true, built);
+    expect((await f.read(answered.id)).get(answered.id)).toMatchObject({ earlier: built.id, inProject: false, commitCount: 1,
+      run: { id: answered.id, changes: { files: 1, added: 1 } } });
+    // Once the project has that work, the last run is what it was: a run without a change.
+    f.git(f.repo, 'merge', '-q', '--no-edit', built.branch);
+    const after = (await f.read(answered.id)).get(answered.id)!;
+    expect(after).toMatchObject({ commits: [], inProject: null, run: { changes: { files: 0 } } });
+    expect(after.earlier).toBeUndefined();
   });
 
   it('claims nothing once Git lost the commits, and never answers for another project', async () => {

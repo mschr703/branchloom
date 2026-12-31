@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { RUN_COMMITS_LIMIT, RUN_RESULTS_LIMIT, type ExpandRunDiff, type RunDiffPreview, type RunDiffRequest, type RunResult } from '../shared/run-results';
 import type { ExpandedCardDiff } from '../shared/diff-review';
-import { USAGE_DAYS } from '../shared/usage';
+import { USAGE_DAYS, type RunGitChanges } from '../shared/usage';
 import { checkedDiffPaths, expandChanges, readCommit, readFittingChanges, repositoryDiff, type DiffGit } from './diff-review';
 import { changedTheGame } from './roblox-studio';
 import { handoffNotes } from './run-handoff';
@@ -63,6 +63,22 @@ const gameRuns = ({ db }: StudioStore, runs: readonly RunResult['run'][]) => new
   WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(runs.filter(run => !run.changes?.files).map(run => run.id))) as Array<{ id: string; output: string }>)
   .flatMap(({ id, output }) => changedTheGame(output) ? id : []));
 
+/** The earlier run of the same card whose work each of these runs found and left untouched. */
+function untouchedWork(store: StudioStore, projectId: string, runs: readonly RunResult['run'][]) {
+  const made = store.db.prepare(`SELECT s.id, s.started_at AS at FROM sessions s JOIN session_run_evidence e ON e.session_id = s.id
+      JOIN session_run_git_result g ON g.session_id = s.id
+    WHERE s.card_id = (SELECT card_id FROM sessions WHERE id = @id) AND (s.started_at, s.rowid) < (SELECT started_at, rowid FROM sessions WHERE id = @id)
+      AND COALESCE(${RUN_SAVE}, g.git_head) = @head AND e.git_head <> @head ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1`);
+  const earlier = new Map(runs.flatMap(({ id, changes }) => {
+    const found = changes && !changes.files && !changes.open && changes.base === changes.head ? made.get({ id, head: changes.head }) as { id: string; at: string } | undefined : undefined;
+    return found ? [[id, found] as const] : [];
+  }));
+  if (!earlier.size) return new Map<string, { id: string; changes: RunGitChanges }>();
+  const since = [...earlier.values()].map(({ at }) => at).sort()[0]!;
+  const numbers = new Map(store.usageSessions({ projectId, since }).sessions.map(run => [run.id, run.changes]));
+  return new Map([...earlier].flatMap(([run, { id }]) => { const changes = numbers.get(id); return changes ? [[run, { id, changes }] as const] : []; }));
+}
+
 export async function runResults(store: StudioStore, input: { projectId: string; sessionIds: string[] }, read: ReadGit = readGit): Promise<RunResult[]> {
   if (!input || typeof input.projectId !== 'string' || !Array.isArray(input.sessionIds) || input.sessionIds.length > RUN_RESULTS_LIMIT
     || input.sessionIds.some(id => typeof id !== 'string')) throw new Error('Diese Abfrage der Ergebnisse ist ungültig.');
@@ -92,9 +108,10 @@ export async function runResults(store: StudioStore, input: { projectId: string;
     return { run, commits: own.slice(0, RUN_COMMITS_LIMIT).map(({ commit, subject, at }) => ({ commit, subject, at })), commitCount: own.length, inProject };
   };
   const known = runs.map(run => run.id), notes = handoffNotes(store.db, known), tested = testedRuns(store, known), games = gameRuns(store, runs);
+  const untouched = untouchedWork(store, project.id, runs);
   return runs.map((run): RunResult => {
-    const handoff = notes.get(run.id);
-    return { ...inGit(run), ...(handoff && { handoff }), ...(tested.has(run.id) && { tested: true as const }), ...(games.has(run.id) && { inGame: true as const }) };
+    const handoff = notes.get(run.id), work = untouched.get(run.id), stands = work && inGit({ ...run, changes: work.changes });
+    return { ...(stands && stands.inProject !== true ? { ...stands, earlier: work!.id } : inGit(run)), ...(handoff && { handoff }), ...(tested.has(run.id) && { tested: true as const }), ...(games.has(run.id) && { inGame: true as const }) };
   });
 }
 
