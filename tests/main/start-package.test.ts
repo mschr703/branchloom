@@ -182,6 +182,8 @@ describe('what a card hands to an agent', () => {
     const { text, parts } = f.start();
     expect(text).toContain('30. Punkt 30 ');
     expect(text).toContain('Check each point yourself before you finish. Say which ones you could not check.');
+    // Otherwise a card whose only point needs a look at the game never gets its mark, and another run changes nothing about that.
+    expect(text).toContain('leave it open for them. That alone does not make your work incomplete.');
     expect(parts.find((part) => part.id === 'criteria')?.count).toBe(30);
   });
 });
@@ -460,6 +462,7 @@ describe('steps and reviews', () => {
     // The evidence comes last and the frame is English. A German card still wants a German answer.
     expect(text).toContain('Write it in the language of the task.');
     expect(text).toContain('Judge each point from the evidence');
+    expect(text).toContain('leave it open for them. That alone is no reason to hold the work back.');
     expect(text).toContain('<review-evidence>\ndiff --git a/x b/x\n</review-evidence>');
     expect(text).not.toContain('Check each point yourself');
     expect(text.trimEnd().endsWith('Otherwise explain the issue and leave both lines out without mentioning them.')).toBe(true);

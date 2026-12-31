@@ -238,11 +238,14 @@ const intros = {
     + 'The person who gave the task reads your answer. Write it in the language of the task.',
 };
 
+/** Neither the agent nor its reviewer can ever settle such a point. Without this the card would come back forever, although nothing is wrong with it. */
+const byEye = (says: string) => `If only a person can judge a point, for example by looking at the result or playing it, name it and leave it open for them. ${says}`;
+
 /** The words for one card, wherever its data comes from: this device or the team server. */
 export function criteriaPart(criteria: readonly string[], review = false): StartPart {
   return { id: 'criteria', count: criteria.length, text: ['Done when:', ...criteria.map((text, index) => `${index + 1}. ${lines(text).trim().replace(/\n/g, '\n   ')}`),
-    review ? 'Judge each point from the evidence. Say which ones it cannot show.'
-      : 'Check each point yourself before you finish. Say which ones you could not check.'].join('\n'),
+    review ? `Judge each point from the evidence. Say which ones it cannot show. ${byEye('That alone is no reason to hold the work back.')}`
+      : `Check each point yourself before you finish. Say which ones you could not check. ${byEye('That alone does not make your work incomplete.')}`].join('\n'),
   check: [{ field: 'Abnahmekriterien', text: criteria.map(compact).join('\n') }] };
 }
 
