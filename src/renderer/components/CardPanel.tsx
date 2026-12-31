@@ -405,7 +405,7 @@ export function CardPanel({ registerRevisionGuard, onBackToWorkflow, onOpenAgent
       setConflictError('');
       setConflictBusy(false);
     }
-    const stop = startConflictRadarRefresh(session?.state === 'running' && changesOpen, () => { void reviewConflicts(); });
+    const stop = startConflictRadarRefresh(session?.state === 'running' && changesOpen, reviewConflicts);
     return stop;
   }, [card.id, session?.id, session?.state, changesOpen]);
   const sessionAgent = session ? snapshot.agents.find((item) => item.id === session.agentId) : null;

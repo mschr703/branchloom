@@ -66,6 +66,30 @@ describe('open-card conflict polling', () => {
     stop();
   });
 
+  it('rests three times as long as the last check took', async () => {
+    vi.useFakeTimers();
+    let takes = 20_000;
+    const check = vi.fn(() => new Promise<void>(done => { setTimeout(done, takes); }));
+    const stop = startConflictRadarRefresh(true, check);
+    await vi.advanceTimersByTimeAsync(CONFLICT_RADAR_REFRESH_MS * 2);
+    expect(check).toHaveBeenCalledTimes(1);
+    takes = 2_000;
+    await vi.advanceTimersByTimeAsync(CONFLICT_RADAR_REFRESH_MS);
+    expect(check).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(CONFLICT_RADAR_REFRESH_MS);
+    expect(check).toHaveBeenCalledTimes(3);
+    stop();
+  });
+
+  it('goes on after the computer slept in the middle of a check', async () => {
+    vi.useFakeTimers();
+    const check = vi.fn(() => new Promise<void>(done => { setTimeout(() => { vi.setSystemTime(Date.now() + 8 * 3_600_000); done(); }, 1_000); }));
+    const stop = startConflictRadarRefresh(true, check);
+    await vi.advanceTimersByTimeAsync(CONFLICT_RADAR_REFRESH_MS * 4);
+    expect(check).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
   it('waits for the window when an agent starts behind it, unless that agent has ended by then', () => {
     vi.useFakeTimers();
     hide(true);

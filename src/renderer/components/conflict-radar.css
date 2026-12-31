@@ -18,4 +18,7 @@
 .conflict-radar li span { color: var(--muted); }
 .conflict-radar-paths { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .conflict-radar-paths code { border: 1px solid var(--border); border-radius: 4px; background: var(--surface); padding: 2px 5px; overflow-wrap: anywhere; }
+.conflict-radar summary { width: fit-content; color: var(--muted); font-size: 12px; cursor: pointer; }
+.conflict-radar summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.conflict-radar details[open] > ul { margin-top: 6px; gap: 2px; }
 .conflict-radar small { color: var(--muted); font-size: 11px; line-height: 1.4; }

@@ -35,6 +35,23 @@ describe('conflict radar notice', () => {
     expect(html).not.toContain('keine gemeinsamen geänderten');
   });
 
+  it('puts the cards without a common file into one closed line below the others', () => {
+    const peer = (cardTitle: string, more: object) => ({ cardId: cardTitle, cardTitle, sessionId: null, changedCount: 1, commonPaths: [], commonCount: 0, reason: null, ...more });
+    const peers = [peer('Fertig A', { state: 'clear' }), peer('Wartet', { state: 'overlap', commonPaths: ['src/file.ts'], commonCount: 1 }),
+      peer('Fertig B', { state: 'clear' }), peer('Gelöscht', { state: 'unknown', reason: 'Gespeicherter Karten-Worktree fehlt.' })];
+    const show = (more: object) => renderToStaticMarkup(createElement(ConflictRadarNotice, { result: { ...base, scope: 'all-worktrees', ...more } as ConflictRadarResult })).split('<details');
+    const [open = '', closed = ''] = show({ state: 'overlap', peers });
+    expect(open).toContain('Wartet');
+    expect(open).toContain('Gespeicherter Karten-Worktree fehlt.');
+    expect(open).not.toContain('Fertig');
+    expect(closed).toContain('2 Karten ohne gleiche Datei');
+    expect(closed).toContain('Fertig A');
+    expect(closed).toContain('Fertig B');
+    expect(closed.slice(0, closed.indexOf('>'))).not.toContain('open');
+    expect(show({ state: 'clear', peers: peers.slice(0, 1) })[1]).toContain('1 Karte ohne gleiche Datei');
+    expect(show({ state: 'overlap', peers: peers.slice(1, 2) })).toHaveLength(1);
+  });
+
   it('labels a clear result as a momentary observation', () => {
     const result: ConflictRadarResult = { ...base, peers: [{ cardId: 'second', cardTitle: 'Zweite Karte', sessionId: 'other', state: 'clear', changedCount: 1, commonPaths: [], commonCount: 0, reason: null }] };
     const html = renderToStaticMarkup(createElement(ConflictRadarNotice, { result }));

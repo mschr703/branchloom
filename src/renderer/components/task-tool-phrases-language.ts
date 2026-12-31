@@ -110,7 +110,7 @@ export const taskToolText = phraseBook({
   'Karten-Worktrees vergleichen': ['Compare card worktrees', 'Comparer les worktrees des cartes', '比较卡片工作树', 'Сравнить рабочие деревья карточек'],
   'Parallele Änderungen': ['Parallel changes', 'Modifications parallèles', '并行更改', 'Параллельные изменения'],
   '{0} gemeinsame {0|Datei|Dateien}': ['{0} {0|file|files} in common', '{0} {0|fichier commun|fichiers communs}', '{0} {0|个共同文件|个共同文件}', '{0} {0|общий файл|общих файла|общих файлов}'],
-  'Keine gleiche Datei im aktuellen Git-Stand.': ['No common file in the current Git state.', 'Aucun fichier commun dans l’état Git actuel.', '当前 Git 状态中没有相同的文件。', 'В текущем состоянии Git общих файлов нет.'],
+  '{0} {0|Karte|Karten} ohne gleiche Datei': ['{0} {0|card|cards} without a common file', '{0} {0|carte|cartes} sans fichier commun', '{0} 张卡片没有相同的文件', '{0} {0|карточка|карточки|карточек} без общих файлов'],
   'Unvollständig: {0}': ['Incomplete: {0}', 'Incomplet : {0}', '不完整：{0}', 'Не полностью: {0}'],
   'Git-Prüfung fehlgeschlagen.': ['Git check failed.', 'La vérification Git a échoué.', 'Git 检查失败。', 'Проверка Git не удалась.'],
   'und {0} weitere': ['and {0} more', 'et {0} de plus', '另有 {0} 个', 'и ещё {0}'],
