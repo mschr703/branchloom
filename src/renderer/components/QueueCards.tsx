@@ -113,7 +113,10 @@ export function QueueTakenCards({ snapshot, language, mutate, beforeRetry, onOpe
   const isActive = (workflow: Workflow) => activeIds.includes(workflow.id);
   const taken = [...activeIds.flatMap(id => snapshot.workflows.find(workflow => workflow.id === id) ?? []),
     ...snapshot.workflows.filter(workflow => workflow.queueHold && !workflow.queueSkip && !isActive(workflow))
-      .sort((a, b) => b.queueHold!.at.localeCompare(a.queueHold!.at))].filter(workflow => !workflow.queueReturned);
+      .sort((a, b) => b.queueHold!.at.localeCompare(a.queueHold!.at))].filter(workflow => !workflow.queueReturned
+    // A paused queue keeps the place of a card that is finished. Only a queue with a test still does something with it.
+    && !(workflow.state === 'done' && snapshot.queue.state !== 'running' && !snapshot.queue.autoTest
+      && !snapshot.sessions.some(session => session.state === 'running' && workflow.cardIds.includes(session.cardId))));
   // The agent did its part and nothing went wrong. Only a look is missing.
   const finished = taken.filter(waitsForALook);
   const held = taken.filter(workflow => !waitsForALook(workflow) && (triesAgain(workflow) || !isActive(workflow)));
