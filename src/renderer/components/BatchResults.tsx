@@ -1,10 +1,12 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight, GitMerge } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { failureText } from '../failure-text';
 import { BATCH_QUEUE_WAIT } from '../../shared/result-batch';
 import type { ResultBatchCard, ResultBatchPreview, ResultBatchReceipt, ResultTrial } from '../../shared/result-batch';
+import { adoptionText } from './adoption-language';
+import { ChangedRequirements } from './ChangedRequirements';
 import { presentationText } from './presentation-text';
 import { ResultTrialReport } from './ResultTrialReport';
 import './result-actions.css';
@@ -29,6 +31,9 @@ interface BatchProps {
   onOpenCard?: (id: string) => void;
   changesFor?: (id: string) => (() => void) | undefined;
 }
+
+/** What changed since its last run keeps a card out until it goes on by itself. */
+const heldBack = (row: ResultBatchCard) => !!row.requirements?.changed.length;
 
 /** Only an explicit jump from the cards page opens this chooser. Ordinary tab switches preserve it. */
 export const BatchVisit = createContext(0);
@@ -104,7 +109,7 @@ function BatchPanel({ projectId, language, onIntegrated, onOpenCard, changesFor,
   useEffect(() => {
     if (refreshed.current === version) return;
     refreshed.current = version;
-    if (expanded && !busy && !editing && !plan && (!options || options.length < 2 || options.some(row => row.individualPending)))
+    if (expanded && !busy && !editing && !plan && (!options || options.length < 2 || options.some(row => row.individualPending || heldBack(row))))
       setAttempt(n => n + 1);
   }, [version, expanded, busy, editing, plan, options]);
 
@@ -122,24 +127,33 @@ function BatchPanel({ projectId, language, onIntegrated, onOpenCard, changesFor,
     void window.studio.resultBatchCandidates(projectId).then(rows => {
       if (token !== task.current) return;
       setOptions(rows);
-      if (rows.length === 2) setSelected(rows.map(row => row.cardId));
+      const free = rows.filter(row => !heldBack(row));
+      if (free.length === 2) setSelected(free.map(row => row.cardId));
     }).catch(error => { if (token === task.current) setProblem(String(error)); });
     return () => { task.current++; };
   }, [projectId, expanded, attempt, referenceKey]);
 
   if (!window.studio.resultBatchCandidates) return null;
   const chosen = options?.filter(row => selected.includes(row.cardId)) ?? [];
-  const individual = (options?.length === 1 ? options : chosen).filter(row => row.individualPending);
+  const held = options?.filter(heldBack) ?? [], free = options?.filter(row => !heldBack(row)) ?? [];
+  const individual = (free.length === 1 ? free : chosen).filter(row => row.individualPending);
+  /** The way to a card that only goes on by itself. */
+  const single = (row: ResultBatchCard) => {
+    const show = changesFor?.(row.cardId);
+    const same = options?.some(other => other !== row && other.title === row.title);
+    const label = <bdi>{row.title}{same && ' · ' + row.cardId}</bdi>;
+    return show ? <button type="button" className="text-button result-batch-link" key={row.cardId}
+      disabled={!!busy} onClick={show}>{t('showChanges')} · {label}</button> : <p key={row.cardId}>{label}</p>;
+  };
   const singleHint = individual.length > 0 ? <div className="batch-individual">
     <p role="status">{t('singlePending')}</p>
-    {individual.map(row => {
-      const show = changesFor?.(row.cardId);
-      const same = options?.some(other => other !== row && other.title === row.title);
-      const label = <bdi>{row.title}{same && ' · ' + row.cardId}</bdi>;
-      return show ? <button type="button" className="text-button result-batch-link" key={row.cardId}
-        disabled={!!busy} onClick={show}>{t('showChanges')} · {label}</button> : <p key={row.cardId}>{label}</p>;
-    })}
+    {individual.map(single)}
   </div> : null;
+  const changes = adoptionText(language);
+  const heldHint = held.length > 0 && <div className="batch-individual">
+    <p role="status">{changes('requirements')}</p>
+    {held.map(row => <div key={row.cardId}>{single(row)}<ChangedRequirements items={row.requirements!.changed} language={language} limit={3} /></div>)}
+  </div>;
   const saveOpenCards = chosen.flatMap(row => row.openToken ? [row.openToken] : []);
   async function check(action: 'prepare' | 'test' | 'submit') {
     if (busy || editing || individual.length) return;
@@ -185,10 +199,11 @@ function BatchPanel({ projectId, language, onIntegrated, onOpenCard, changesFor,
     {expanded && <div className="batch-selection" inert={editing}>
       {problem ? <><p role="alert">{failureText(problem) === BATCH_QUEUE_WAIT ? t('queueWait') : shownFailure(language, problem)}</p>
         <button type="button" className="text-button" onClick={() => setAttempt(n => n + 1)}>{t('fail')}</button></>
-        : !options ? <p role="status">{t('wait')}</p> : options.length < 2 ? <><p role="status">{t('missing')}</p>{singleHint}</>
+        : !options ? <p role="status">{t('wait')}</p> : free.length < 2 ? <>{options.length < 2 && <p role="status">{t('missing')}</p>}{singleHint}{heldHint}</>
         : plan ? <>
           <div className="batch-target"><strong>{plan.targetBranch}</strong><code>{plan.targetHead.slice(0, 9)} → {plan.resultHead.slice(0, 9)}</code></div>
-          {plan.cards.map(row => <div key={row.cardId} className="batch-target"><bdi>{row.title}</bdi><code>{row.sourceHead.slice(0, 9)}</code></div>)}
+          {plan.cards.map(row => <Fragment key={row.cardId}><div className="batch-target"><bdi>{row.title}</bdi><code>{row.sourceHead.slice(0, 9)}</code></div>
+            {!!row.requirements?.nearby.length && <div className="batch-concerns"><p data-warning>{changes('mayConcern')}</p><ChangedRequirements items={row.requirements.nearby} language={language} /></div>}</Fragment>)}
           <details className="batch-changes" open><summary>{t('compare')}</summary>
             <Patch diff={plan.diff} />
           </details>
@@ -204,12 +219,12 @@ function BatchPanel({ projectId, language, onIntegrated, onOpenCard, changesFor,
           </div>
         </> : <>
           <p>{t('choose')}</p>
-          {options.map(row => <label key={row.cardId} className="batch-target">
+          {free.map(row => <label key={row.cardId} className="batch-target">
             <input type="checkbox" checked={selected.includes(row.cardId)} disabled={!!busy || (selected.length >= 20 && !selected.includes(row.cardId))}
               onChange={() => setSelected(ids => ids.includes(row.cardId) ? ids.filter(id => id !== row.cardId) : [...ids, row.cardId])} />
             <bdi>{row.title}</bdi><code>{row.openToken ? t('unsaved') : row.sourceHead.slice(0, 9)}</code>
           </label>)}
-          {singleHint ?? (saveOpenCards.length > 0 && <p>{t('saveHelp')}</p>)}
+          {singleHint ?? (saveOpenCards.length > 0 && <p>{t('saveHelp')}</p>)}{heldHint}
           <button type="button" className="secondary-button" disabled={!!busy || selected.length < 2 || individual.length > 0}
             onClick={() => void check('prepare')}>{t(busy ? 'wait' : saveOpenCards.length ? 'save' : 'compare')} · {selected.length}</button>
         </>}
