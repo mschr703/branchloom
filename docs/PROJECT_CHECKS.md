@@ -18,7 +18,7 @@ Studio checks can measure seating, standing, changes in camera pose, movement an
 
 ## Scope and limits
 
-The configuration and latest assignment are personal on this device. A team requires confirmed membership with code read and agent start access. Creating a follow-up also requires appropriate planning rights and a manual destination. An already submitted card may remain after a stop. If confirmation is lost, check the board before creating a new assignment.
+The configuration and latest assignment are personal on this device. A team requires confirmed membership with code read and agent start access. Creating a follow-up also requires appropriate planning rights and a manual destination. An already submitted card may remain after a stop. If confirmation is lost, check the board before creating a new assignment. When an action fails, unsent text waits out of sight. It returns once a refresh confirms that the check is still the same. Nothing is sent again by itself.
 
 Each assignment has a cap of 1–5 rounds and 1–10 reviewer calls, including the optional planning call. The counter measures review calls. Team counts live in the check itself. Local calls also appear under reviews in usage history. Prices and subscription quotas are separate. A plan uses the goal and up to 100 task titles. The assessment uses the approved route and bounded observations. No private terminal log or Studio screenshot is required.
 
@@ -30,6 +30,8 @@ Sorting the board never opens an accepted correction again and never pays for an
 - Accepting a result yourself covers the card as it is at that moment. A result that came in without a person, or in a cloud project, only covers the version its run started with.
 - Corrections accepted before this rule existed cannot tell sorting from new work. Every edit opens them again until the next acceptance. In a cloud project the move into the finished column already counts as one, even when the app made it.
 - A cloud project needs a team service that knows the rule. With an older one every edit still opens the correction again.
+
+A running check also survives a moment without an answer. What the reviewer already reads has left this device, so it may finish. Branchloom asks again for up to five minutes before every further reviewer call, before a result counts and before it creates a follow-up card. After that the check ends and names the reason. A refusal or a pause still ends it at once. A click on **Stop check** counts even if the team server does not answer just then. Until the server has confirmed the reader again, the open window shows nothing of the check and keeps asking by itself.
 
 If a different version arrives during a check, the measurements stay attached to the older version. They cannot publish a repair for the newer version. A missing reviewer answer is distinguished from a failed measurement. A blocked Codex reserve does not consume an extra call.
 

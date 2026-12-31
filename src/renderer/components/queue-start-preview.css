@@ -1,4 +1,5 @@
-.queue-start-review{width:min(620px,calc(100vw - 32px));max-height:min(760px,calc(100vh - 32px));overflow:auto}
+/* The rules of `.dialog` come later, so the size of this window needs both classes. */
+.dialog.queue-start-review{width:min(620px,calc(100vw - 32px));max-height:min(760px,calc(100vh - 32px));overflow:auto;scroll-padding-bottom:84px}
 .queue-start-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
 .queue-start-heading h2{margin:0;font-size:19px;font-weight:600;letter-spacing:-.015em;outline:none}
 .queue-start-heading p{margin:5px 0 0;color:var(--muted);font-size:13px}
@@ -16,17 +17,26 @@
 .queue-start-scope p{margin:7px 0 0}
 .queue-start-scope small{display:block;margin-top:7px}
 .queue-start-policy{margin:14px 0 0}
-.queue-start-review .dialog-actions{margin-top:18px}
-.queue-start-review .queue-deadline-stop {
+/* The start and the reason it failed stay in sight below long lists. */
+.queue-start-review > .dialog-actions {
+  position: sticky; bottom: -24px; z-index: 1; align-items: center; flex-wrap: wrap;
+  margin: 0 -24px -24px; padding: 14px 24px; border-top: 1px solid var(--border); background: var(--surface);
+}
+.queue-start-error { flex: 1 0 100%; }
+.queue-start-error > p { margin: 0; }
+.queue-start-error > button { margin-top: 8px; }
+.queue-start-review :is(.queue-deadline-stop, .queue-keep-awake) {
   display: flex; flex-direction: row; align-items: flex-start; gap: 8px; padding-block: 8px;
   cursor: pointer; color: var(--text); font-size: 13px; font-weight: 520;
 }
-.queue-start-review .queue-deadline-stop input {
+.queue-start-review .queue-keep-awake { padding-top: 0; }
+.queue-start-review :is(.queue-deadline-stop, .queue-keep-awake) input {
   flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent);
 }
-.queue-deadline-stop input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.queue-deadline-stop:hover { text-decoration: underline; text-underline-offset: 3px; }
-@media(max-width:560px){.queue-start-facts>div{grid-template-columns:1fr;gap:3px}.queue-start-review{max-height:calc(100vh - 20px)}}
+:is(.queue-deadline-stop, .queue-keep-awake) input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+:is(.queue-deadline-stop, .queue-keep-awake):hover { text-decoration: underline; text-underline-offset: 3px; }
+@media(max-width:560px){.queue-start-facts>div{grid-template-columns:1fr;gap:3px}.dialog.queue-start-review{max-height:calc(100vh - 20px)}}
+@media (max-width: 600px) { .queue-start-review > .dialog-actions { bottom: -18px; margin: 0 -18px -18px; padding: 12px 18px; } }
 .queue-start-more { border-top: 1px solid var(--border); font-size: 13px; }
 .queue-start-more > summary { padding: 11px 0; font-weight: 600; cursor: pointer; }
 .queue-start-more > .queue-start-facts { margin: 0; }

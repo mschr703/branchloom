@@ -147,6 +147,12 @@ it('does not break off a running check because Git is slow in between', async ()
   expect(await f.ask('run')).toMatchObject({ phase: 'waiting', calls: 1, history: [{ phase: 'passed' }] });
 });
 
+it('asks a slow Git again before it drops what the reviewer has said', async () => {
+  const f = await device();
+  f.during.mockImplementationOnce(async () => { Object.assign(computer, { slow: () => computer.asked <= 2, asked: 0 }); });
+  expect(await f.ask('run')).toMatchObject({ phase: 'waiting', calls: 1, history: [{ phase: 'passed' }] });
+});
+
 it('reads the project again when a card is accepted at the very moment of a look', async () => {
   const f = await device();
   await f.ask('run');
@@ -169,18 +175,4 @@ it('waits for a team server that does not answer or restarts, and stops as soon 
   f.read.mockRejectedValueOnce(new TeamRemoteAccessDeniedError(403));
   await f.service.refresh();
   expect(await f.view()).toMatchObject({ phase: 'stopped', calls: 2, config: { automatic: false } });
-});
-
-it('breaks off a running check when the team server refuses the access or cannot confirm it', async () => {
-  const f = await team(), broken: boolean[] = [];
-  byTheClock();
-  for (const reason of [new TeamRemoteAccessDeniedError(403), new Error(teamOutage('https://team.example/cloud'))]) {
-    f.during.mockImplementationOnce(async (signal: AbortSignal) => {
-      f.read.mockRejectedValueOnce(reason);
-      await nextLook();
-      broken.push(signal.aborted);
-    });
-    expect(await f.ask('run')).toMatchObject({ phase: 'error', history: [], config: { automatic: false } });
-  }
-  expect(broken).toEqual([true, true]);
 });

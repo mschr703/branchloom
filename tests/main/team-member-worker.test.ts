@@ -1596,7 +1596,7 @@ it.each(['profile changed', 'offline', 'stop requested'] as const)(
       ...f.remote,
       async reportMemberRun(input) {
         if (input.state === 'running' && ticks > 1) {
-          if (reason === 'offline') throw Error('Coordinator is unavailable');
+          if (reason === 'offline') throw Error('Coordinator is unavailable.');
           if (reason === 'stop requested') return { ...await f.remote.reportMemberRun(input), stopRequestedAt: new Date().toISOString() };
         }
         return f.remote.reportMemberRun(input);

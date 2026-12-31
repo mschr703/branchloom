@@ -15,7 +15,7 @@ Der Commit trägt deine Git-Identität. Ist keine eingerichtet, steht dort Branc
 
 ## Ohne automatischen Test
 
-Viele Projekte haben keinen Test, der sich auf Knopfdruck starten lässt, etwa Spiele ohne `package.json`. Ihre zusammengeführten Ergebnisse lassen sich trotzdem übernehmen. Die Leiste warnt dann, dass niemand geprüft hat, ob beide Stände zusammen laufen. **Ordner öffnen** führt zum fertigen Ergebnis, damit du es vorher ausprobieren kannst. **Ohne Test übernehmen** ist die eigene Bestätigung dafür. Sie gilt nur für diese Karte und diesen Stand.
+Viele Projekte haben keinen Test, der sich auf Knopfdruck starten lässt, etwa Spiele ohne `package.json`. Ihre zusammengeführten Ergebnisse lassen sich trotzdem übernehmen. Die Leiste warnt dann, dass niemand geprüft hat, ob beide Stände zusammen laufen. **Ordner öffnen** führt zum fertigen Ergebnis, damit du es vorher ausprobieren kannst. **Ohne Test übernehmen** ist die eigene Bestätigung dafür. Sie gilt nur für diese Karte und diesen Stand. Sind mehrere Karten fertig, bestätigst du sie [auf einmal](RESULTS.md#mehrere-karten-auf-einmal).
 
 - Nennt die `package.json` nur andere Skripte, macht **Test eintragen** eines davon zum Test des Projekts.
 - Ist ein Test eingestellt oder für diesen Stand schon einer durchgefallen, gibt es diesen Weg nicht.

@@ -6,6 +6,7 @@ import type { LanguagePreference } from '../../src/renderer/language';
 import type { Mutate } from '../../src/renderer/components/shared';
 import { QueueStartPreview } from '../../src/renderer/components/QueueStartPreview';
 import { queueStartText } from '../../src/renderer/components/queue-start-phrases-language';
+import { settingsSectionText } from '../../src/renderer/components/settings-section-language';
 import { clearShown, leftInGerman, press, show } from './shown-language';
 
 afterEach(clearShown);
@@ -65,6 +66,16 @@ describe.each(others)('the start of the queue in %s', language => {
     const host = await open(language, async () => { throw new Error('spawn EIO 17'); });
     expect(host.querySelector('[role=alert]')!.textContent).toBe('spawn EIO 17');
     expect(left(host)).toEqual([]);
+  });
+
+  it.each([false, true])('offers to keep the computer awake, now set to %s', async keepAwake => {
+    const german = settingsSectionText('de'), t = settingsSectionText(language), keys = ['sleep', 'keepAwake', keepAwake ? 'keepAwakeHint' : 'sleepStops'] as const;
+    const host = await show(language, { queueStartPreview: async () => review, deviceRuns: async () => ({ keepAwake }) },
+      <QueueStartPreview projectId="project" templateId="route" hours={1} language={language} mutate={action => action()} onClose={() => {}} />);
+    const row = host.querySelector('.queue-keep-awake')!.closest('dl > div')!;
+    expect(row.textContent).toBe(keys.map(key => t(key)).join(''));
+    for (const key of keys) expect(t(key)).not.toBe(german(key));
+    expect(left(host).filter(piece => !piece.startsWith('Freigabe · '))).toEqual([]);
   });
 
   it('says that it is loading', async () => {

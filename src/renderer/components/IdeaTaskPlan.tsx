@@ -72,6 +72,10 @@ function firstWorkflowStage(layers: ReturnType<typeof taskLayers>, count: number
 
 const drafts = new PlanDrafts<Draft>();
 const draftKey = (context: string, source: string, ids: string[]) => JSON.stringify([context, source, ids]);
+const contextOf = (projectId: string, team?: Props['scope']['team']) => JSON.stringify([projectId, team?.workspaceId, team?.expectedMemberId]);
+const unsent = (draft?: Draft) => !draft?.approval && draft?.plan?.tasks.length || 0;
+/** How many tasks wait in the plan that opens in a project of one's own when no idea is selected. */
+export const waitingTasks = (projectId: string) => unsent(drafts.get(draftKey(contextOf(projectId), '', [])));
 function withoutCurrent(items: TaskAncestor[]) {
   return items.map(({ child, key, title, transferId, cardId }) => ({ child, key, title, transferId, ...(cardId && { cardId }) }));
 }
@@ -103,7 +107,7 @@ export function IdeaTaskPlan({ scope, goal = '', handoff, inRoom, roomHasEntry, 
   const newNote = !scope.team && !chosen.length ? saveForPlan : undefined;
   const discussion = newNote ? undefined : handoff?.discussion;
   const [opened, setOpened] = useState<Opening>();
-  const context = JSON.stringify([scope.projectId, scope.team?.workspaceId, scope.team?.expectedMemberId]);
+  const context = contextOf(scope.projectId, scope.team);
   const fingerprint = discussion ? JSON.stringify([context, chosen, discussion]) : undefined;
   const included = !!fingerprint && handoff?.approved === fingerprint;
   useEffect(() => {
@@ -117,7 +121,7 @@ export function IdeaTaskPlan({ scope, goal = '', handoff, inRoom, roomHasEntry, 
   }, [starterPlan, available]);
   if (!available) return null;
   const kept = newNote ? undefined : drafts.get(draftKey(context, included ? discussion! : goal, chosen));
-  const waiting = !kept?.approval && kept?.plan?.tasks.length;
+  const waiting = unsent(kept), rest = kept?.approval && kept.plan ? kept.plan.tasks.length - kept.approval.cards.length : 0;
   const trigger = !roomHasEntry && <button type="button" className={inRoom ? 'primary-button' : 'secondary-button small'} disabled={disabled} aria-haspopup="dialog"
       aria-describedby={inRoom ? previewId : undefined}
       onClick={async () => {
@@ -132,7 +136,7 @@ export function IdeaTaskPlan({ scope, goal = '', handoff, inRoom, roomHasEntry, 
       {discussion && <label><input type="checkbox" disabled={disabled} checked={included}
         onChange={event => handoff?.include(event.currentTarget.checked ? fingerprint : undefined)} />{t('handoff')}</label>}
       {trigger}
-      <small id={previewId}>{waiting ? t('draftWaiting').replace('{count}', String(waiting)) : t(hasQuestion ? 'openQuestion' : newNote ? 'notePreview' : chosen.length || discussion ? 'preview' : 'startPreview')}</small>
+      <small id={previewId}>{waiting ? t('draftWaiting').replace('{count}', String(waiting)) : rest > 0 ? t('deferredWaiting').replace('{count}', String(rest)) : t(hasQuestion ? 'openQuestion' : newNote ? 'notePreview' : chosen.length || discussion ? 'preview' : 'startPreview')}</small>
     </div> : trigger}
     {!!goal && <ConversationPlanButton scope={scope} goal={goal} disabled={disabled} templateLabel={t('workflow')} />}
     {opened?.context === context && createPortal(<PlanDialog key={opened.key} opening={opened} scope={scope} close={() => setOpened(undefined)}

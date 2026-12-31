@@ -992,6 +992,8 @@ export interface StudioAPI {
   setProjectRunPause(input: { projectId: string; paused: boolean }): Promise<ProjectRunPause>;
   queueCandidates(projectId: string): Promise<Card[]>;
   queueOutlook(projectId: string): Promise<import('./queue-cards').QueueOutlook>;
+  /** Only how many cards run at once, for the board. The outlook asks Git about every card that waits. */
+  queueWidth(projectId: string): Promise<import('./queue-cards').QueueWidth>;
   queueResults(projectId: string): Promise<import('./queue-results').QueueResults>;
   /** Starts the step of a queue card again that failed or was interrupted, also while the queue is paused or off. */
   retryQueueCard(input: import('./queue-cards').QueueRetry): Promise<Workflow>;
@@ -1123,6 +1125,8 @@ export interface StudioAPI {
   resultTrialPage(input: import('./result-batch').ResultTrialPage): Promise<import('./result-batch').ResultTrialView>;
   saveTrialFeedback(input: import('./result-batch').TrialFeedbackInput): Promise<import('./result-batch').TrialFeedbackReceipt>;
   integrateResultBatch(input: import('./result-batch').ResultBatchApproval): Promise<import('./result-batch').ResultBatchReceipt>;
+  /** One card of a confirmed selection in a project without a test. */
+  adoptResultInTurn(input: import('./result-batch').ResultTurn): Promise<import('./result-batch').ResultTurnReceipt>;
   livePresentation(input: import('./live-presentation').LiveRequest): Promise<import('./live-presentation').PreviewStatus>;
   liveDevicePage(input: import('./live-presentation').DevicePageRequest): Promise<import('./live-presentation').DevicePage>;
   resultWebsiteFrame(input: { projectId: string; head: string; mobile: boolean }): Promise<import('./team-joint-project').JointProjectFrame>;

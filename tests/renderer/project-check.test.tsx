@@ -253,6 +253,78 @@ it('retries exactly the confirmed sequence and stops on a stale revision without
   expect(projectCheck).toHaveBeenCalledTimes(3);
 });
 
+const unanswered = (reason: string) => new Error(`Error invoking remote method 'studio:projectCheck': Error: ${reason}`);
+const keepsAsking = 'Gerade kommt keine Antwort. Branchloom fragt weiter nach.';
+
+it.each(['Coordinator is unavailable.', 'Coordinator request failed (HTTP 502).', 'Git hat zu lange gebraucht. Versuch es gleich noch einmal.'])(
+  'shows a running check again by itself after a moment without an answer: %s', async reason => {
+    const { projectCheck } = await mount(view({ config, phase: 'checking', calls: 1 }), 'de', { ...scope, workspaceId: 'w', expectedMemberId: 'reader' });
+    projectCheck.mockRejectedValueOnce(unanswered(reason)).mockRejectedValueOnce(unanswered(reason)).mockResolvedValue({ ...failed(), revision: 'r2' });
+    for (const calls of [2, 3]) {
+      await advance(5_000);
+      expect(projectCheck).toHaveBeenCalledTimes(calls);
+      expect(find('[role=status]').textContent).toBe(keepsAsking);
+      // Nobody has confirmed the reader again yet.
+      expect(find('dialog').textContent).not.toContain(config.goal);
+    }
+    await advance(5_000);
+    expect(find('.project-check-report').textContent).toContain('Buchung fehlgeschlagen');
+    await advance(60_000);
+    expect(projectCheck.mock.calls.map(([request]) => request.action)).toEqual(['view', 'view', 'view', 'view']);
+  });
+
+it('stops asking about a running check once it is refused', async () => {
+  const { projectCheck } = await mount(view({ config, phase: 'checking', calls: 1 }), 'de', { ...scope, workspaceId: 'w', expectedMemberId: 'reader' });
+  projectCheck.mockRejectedValueOnce(unanswered('Coordinator is unavailable.')).mockRejectedValue(unanswered('Team access was revoked or is unavailable.'));
+  await advance(5_000);
+  expect(find('[role=status]').textContent).toBe(keepsAsking);
+  await advance(5_000);
+  expect(find('[role=alert]').textContent).toContain('Prüfe deinen Projektzugriff');
+  await advance(60_000);
+  expect(projectCheck).toHaveBeenCalledTimes(3);
+});
+
+it.each([['the first one', view()], ['a new one after a finished check', failed()]])(
+  'puts unsent text aside when an action fails and brings it back once the same check is confirmed: %s', async (_name, initial) => {
+    const { projectCheck } = await mount(initial);
+    const again = initial.history.length > 0;
+    if (again) await click('Neue Prüfung einrichten');
+    await set('textarea', 'Eine Fahrt stornieren');
+    await set('select', config.agentId);
+    const silence = unanswered('Coordinator is unavailable.');
+    projectCheck.mockRejectedValueOnce(silence).mockRejectedValueOnce(silence);
+    const leave = confirm(), send = again ? 'Prüfung starten' : 'Abläufe vorschlagen';
+    await click(send);
+    expect(find('textarea')).toBeNull();
+    expect(find('[role=status]').textContent).toBe(keepsAsking + ' Dein Text ist noch da.');
+    leave.mockReturnValueOnce(false);
+    await cancel();
+    expect(find('dialog')).toBeTruthy();
+    await click('Aktualisieren');
+    expect(find('textarea')).toBeNull();
+    await advance(5_000);
+    expect(find<HTMLTextAreaElement>('textarea').value).toBe('Eine Fahrt stornieren');
+    expect(find<HTMLSelectElement>('select').value).toBe(config.agentId);
+    expect(button(send).disabled).toBe(false);
+    expect(projectCheck.mock.calls.map(([request]) => request.action)).toEqual(['view', again ? 'run' : 'plan', 'view', 'view']);
+    leave.mockReturnValueOnce(false);
+    await cancel();
+    expect(find('dialog')).toBeTruthy();
+  });
+
+it('drops unsent text once the check itself has changed', async () => {
+  const { projectCheck } = await mount();
+  await set('textarea', 'Veraltet');
+  await set('select', config.agentId);
+  projectCheck.mockRejectedValueOnce(new Error('private data'))
+    .mockResolvedValueOnce(view({ config, phase: 'ready', calls: 1, revision: 'r2' }));
+  await click('Abläufe vorschlagen');
+  await click('Aktualisieren');
+  expect(find<HTMLTextAreaElement>('textarea').value).toBe(config.goal);
+  await cancel();
+  expect(find('dialog')).toBeNull();
+});
+
 it('offers no repair for a missing observation and requires confirmation before replacing a spent check', async () => {
   const { projectCheck } = await mount(view({ config, calls: 3, phase: 'untested', history: [{ at: 1000,
     phase: 'untested', summary: 'Kein Nachweis', observations: [{ status: 'untested', detail: 'Offen' }] }] }));

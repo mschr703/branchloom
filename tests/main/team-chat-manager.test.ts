@@ -348,6 +348,33 @@ it('asks a silent server only once at a time and answers soon after it is back',
   expect(await f.status()).toMatchObject({ state: 'reading' });
 });
 
+it('keeps the answer of the model while the team server restarts, and pays for no second one', async () => {
+  const f = fixture();
+  await f.on(); f.say(f.colleague, wish);
+  await f.look(1);
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  const asked = Promise.withResolvers<{ signal: AbortSignal; answer: (turn: ChatTurn) => void }>();
+  f.model.mockImplementationOnce((_agent, signal) => new Promise((answer, reject) => {
+    signal.addEventListener('abort', () => reject(Error('stopped')), { once: true });
+    asked.resolve({ signal, answer });
+  }));
+  const looking = f.look(1), { signal, answer } = await asked.promise;
+  const answers = f.remote.workspace.getMockImplementation()!;
+  f.remote.workspace.mockImplementation(async () => { throw Error('Coordinator request failed (HTTP 502).'); });
+  await vi.advanceTimersByTimeAsync(40_000);
+  expect(signal.aborted).toBe(false);
+  answer(says('Mache ich.'));
+  await vi.advanceTimersByTimeAsync(20_000);
+  // Nothing goes to the team before its server has confirmed again who speaks for it.
+  expect(f.posts()).toEqual([]);
+  f.remote.workspace.mockImplementation(answers);
+  await vi.advanceTimersByTimeAsync(5_000);
+  await looking;
+  expect(f.posts().map(post => post.text)).toEqual(['Mache ich.']);
+  expect(f.model).toHaveBeenCalledOnce();
+});
+
 it.each(['', ' after a restart'])('takes back that the server is silent once it answers again, also when nobody wrote anything%s', async restart => {
   const f = fixture();
   await f.on();

@@ -1,6 +1,7 @@
 import { ListTree, MessageCircle } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import { phraseBook } from '../phrase-book';
+import { accountText } from './account-language';
 import { taskText } from './idea-task-language';
 import './plan-from-board.css';
 
@@ -13,15 +14,17 @@ export const boardPlanning = phraseBook({
 
 export interface BoardPlan {
   openDraft?: () => void;
+  /** Tasks in the draft that `openDraft` goes on with. */
+  waiting?: number;
   discuss: (message: string) => void;
 }
 
-export function PlanFromBoard({ language, openDraft, discuss, team }: BoardPlan & { language: LanguagePreference; team?: boolean }) {
-  const t = boardPlanning.speak(language);
+export function PlanFromBoard({ language, openDraft, waiting, discuss, team }: BoardPlan & { language: LanguagePreference; team?: boolean }) {
+  const t = boardPlanning.speak(language), plan = taskText(language), goesOn = !!openDraft && !!waiting;
   return <div className="board-first-plan">
-    <strong>{t('Was möchtest du bauen?')}</strong>
+    <strong>{goesOn ? plan('draftWaiting').replace('{count}', String(waiting)) : t('Was möchtest du bauen?')}</strong>
     {openDraft && <button className="primary-button small" type="button" aria-haspopup="dialog" onClick={openDraft}>
-      <ListTree size={16} aria-hidden />{taskText(language)('plan')}
+      <ListTree size={16} aria-hidden />{goesOn ? accountText(language)('openDraft') : plan('plan')}
     </button>}
     <button className={openDraft ? 'text-button' : 'secondary-button small'} type="button"
       onClick={() => discuss(t('Ich möchte folgendes Projekt planen: '))}>

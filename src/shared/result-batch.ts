@@ -29,7 +29,8 @@ export interface ResultBatchPreview extends ResultBatchSelection {
   resultHead: string;
   cards: ResultBatchCard[];
   diff: string;
-  script: { name: string; body: string; pre: string | null; post: string | null };
+  /** Null where the project has no test. Its cards then go in one after another, see `ResultTurn`. */
+  script: { name: string; body: string; pre: string | null; post: string | null } | null;
   /** There are open files in the project folder. They stay as they are, and the test does not see them. */
   openFiles?: true;
 }
@@ -37,6 +38,22 @@ export interface ResultBatchPreview extends ResultBatchSelection {
 export interface ResultBatchApproval extends ResultBatchSelection {
   previewToken: string;
   confirm: boolean;
+}
+
+/** The next card of a confirmed selection, for a project without a test. Both commits are the ones the person saw. */
+export interface ResultTurn {
+  projectId: string;
+  cardId: string;
+  sourceHead: string;
+  targetHead: string;
+  confirm: true;
+  withoutTest: true;
+}
+
+export interface ResultTurnReceipt {
+  projectId: string;
+  cardId: string;
+  integratedHead: string;
 }
 
 export interface ResultBatchReceipt extends ResultBatchSelection {

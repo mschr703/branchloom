@@ -27,6 +27,7 @@ import { TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { designProjectPlan, planningCallLimit, planningRows, plannedPortions, type PlannerRunner } from './project-planning-model';
 import { ReserveError } from './usage-reserve';
 import { isTeamSilence } from '../shared/team-outage';
+import { patiently } from './team-patience';
 
 type Remote = Pick<TeamRemoteClient, 'projectPlanning' | 'checkProjectPlanning'> &
   Partial<Pick<TeamRemoteClient, 'checkoutSession' | 'board' | 'cardReferences' | 'workspace'>>;
@@ -48,8 +49,6 @@ const invalid = 'Invalid project planning request.';
 const stale = 'Team data changed. Reload before retrying.';
 /** After an hour the board has probably moved on. */
 const lifetime = 60*60_000;
-/** How long a plan keeps asking a team server that does not answer. After that its finished parts are lost. */
-const patience = 5*60_000;
 const validId = (id:unknown) => typeof id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
 
 function scopeOf({projectId,team,source}: PlanningScope):PlanningScope {
@@ -107,19 +106,6 @@ function placeOf({place}:{place?:PlanningPlace},data:PlanningInventory) {
 const rejected=(reason:unknown)=>reason instanceof Error && [stale,TEAM_ORDER_LOCKED,TEAM_ORDER_CYCLE].includes(reason.message);
 const denied=(reason:unknown)=>reason instanceof TeamRemoteAccessDeniedError ||
   reason instanceof Error && reason.message.includes('not permitted');
-
-/** Asks again while the team server does not answer. A refusal is an answer and ends the plan at once. */
-async function patiently(ask:()=>Promise<void>,signal:AbortSignal) {
-  for (const end=Date.now()+patience;;) {
-    try { return await ask(); }
-    catch (reason) { if (!isTeamSilence(reason) || signal.aborted || Date.now()>=end) throw reason; }
-    await new Promise<void>(resolve=>{
-      const done=()=>{ clearTimeout(timer); signal.removeEventListener('abort',done); resolve(); };
-      const timer=setTimeout(done,4_000);
-      signal.addEventListener('abort',done,{once:true});
-    });
-  }
-}
 
 /** What a person can act on. The message itself may come from a program, so it goes no further. */
 function draftFailure(reason: unknown): Pick<ProjectPlanningState, 'error' | 'cause'> {

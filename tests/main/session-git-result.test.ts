@@ -185,7 +185,8 @@ it.each(['unrelated', 'clean with untracked files', 'clean with same-head change
         },
       });
       expect(captured).toBe(false);
-      expect(signals.size).toBe(1);
+      // All questions of one look share its deadline. Only when time ran out is there another look.
+      expect(signals.size).toBe(reason === 'parallel timeout' ? 3 : 1);
       if (reason === 'unrelated') {
         expect(calls).toContain('merge-base');
         expect(calls).not.toContain('diff');
@@ -193,7 +194,7 @@ it.each(['unrelated', 'clean with untracked files', 'clean with same-head change
         expect(calls).toEqual(expect.arrayContaining(['diff', 'ls-files', 'status']));
       }
       if (reason === 'parallel timeout') {
-        expect([...signals][0]!.aborted).toBe(true);
+        expect([...signals].every(signal => signal.aborted)).toBe(true);
         release(' M edited.txt');
         await new Promise<void>(resolveRead => setImmediate(resolveRead));
       }
@@ -258,6 +259,28 @@ it('records the finished work when Git answers slowly on a busy computer', async
     expect(sessionRunEvidence(store, { projectId: project.id, sessionId: session.id }).gitResult)
       .toMatchObject({ fileCount: 1, files: ['offen.mjs'], git: { head: git('rev-parse', 'HEAD').trim(), dirty: false } });
     expect(store.usageSessions({ projectId: project.id, since: new Date(Date.now() - 3_600_000).toISOString() }).sessions.find(run => run.id === session.id)?.changes).toMatchObject({ files: 1, added: 2, removed: 0 });
+  } finally { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); }
+});
+
+it('asks Git once more when the time ran out, so a finished run does not lose its result', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-run-git-again-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  try {
+    const project = store.createProject({ name: 'Synthetic', path: root }), agent = store.agents()[0]!;
+    const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Reviewer on a busy computer' });
+    const session = store.createSession({ cardId: card.id, agentId: agent.id }), head = 'a'.repeat(40);
+    recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind, mode: 'one-shot', configuredModel: null, configuredEffort: null, profileArgumentCount: 0,
+      sources: ['card-text'], promptDelivery: 'argv', git: { scope: 'project', head, dirty: false, checkedAt: new Date().toISOString() } });
+    const signals: AbortSignal[] = [];
+    const captured = await recordSessionGitResult(store, session.id, root, { deadlineMs: 200, command: async (_, [name], signal) => {
+      if (!signals.includes(signal)) signals.push(signal);
+      // The first look gets no answer in time.
+      if (signals.length === 1) return new Promise<string | null>(() => undefined);
+      return name === 'rev-parse' ? head : name === 'cat-file' ? 'commit' : '';
+    } });
+    expect(captured).toBe(true);
+    expect(signals.map(signal => signal.aborted)).toEqual([true, false]);
+    expect(sessionRunEvidence(store, { projectId: project.id, sessionId: session.id }).gitResult).toMatchObject({ fileCount: 0, git: { head, dirty: false } });
   } finally { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); }
 });
 

@@ -34,6 +34,16 @@ export const replayText = phraseBook({
     'Ces fichiers ne peuvent pas être fusionnés automatiquement. Indiquez les fichiers concernés dans la discussion de la carte et consultez le propriétaire. Les deux versions sont conservées.',
     '无法自动合并以下文件。请在卡片对话中列出文件名，并与所有者讨论更改。两个版本都将保留。',
     'Эти файлы нельзя объединить автоматически. Укажите имена файлов в чате карточки и обсудите изменения с владельцем. Обе версии сохранятся.'],
+  'Dieser Beitrag lässt sich nicht automatisch vergleichen. Das geht mit bis zu 24 Textdateien, je höchstens 256 KB und zusammen 512 KB. Ausgenommen sind Bilder, Programme, versteckte Dateien, Ordner wie „users“ oder „home“ und alles, was nach Zugangsdaten aussieht.': [
+    'This contribution cannot be compared automatically. That works with up to 24 text files of at most 256 KB each and 512 KB in all. Pictures, programs, hidden files, folders such as “users” or “home” and anything that looks like credentials are left out.',
+    'Cette contribution ne peut pas être comparée automatiquement. La comparaison accepte jusqu’à 24 fichiers texte, de 256 Ko chacun et de 512 Ko au total. Les images, les programmes, les fichiers cachés, les dossiers comme « users » ou « home » et tout ce qui ressemble à des identifiants sont exclus.',
+    '无法自动比较此贡献。最多可比较 24 个文本文件，每个不超过 256 KB，总计不超过 512 KB。图片、程序、隐藏文件、名为“users”或“home”等的文件夹，以及疑似凭据的内容不在比较范围内。',
+    'Этот вклад нельзя сравнить автоматически. Сравнение принимает до 24 текстовых файлов, каждый до 256 КБ, вместе до 512 КБ. Изображения, программы, скрытые файлы, папки вроде «users» или «home» и всё, что похоже на учётные данные, не сравниваются.'],
+  'Brich den Vergleich ab und starte die Karte auf dem aktuellen Teamstand neu. Deine bisherige Kopie bleibt erhalten.': [
+    'Cancel the comparison and start the card again on the current team version. Your previous copy is kept.',
+    'Annulez la comparaison et relancez la carte à partir de la version actuelle de l’équipe. Votre copie précédente est conservée.',
+    '请取消比较，并基于团队当前版本重新启动此卡片。你原有的副本会保留。',
+    'Отмените сравнение и запустите карточку заново на текущей версии команды. Ваша прежняя копия сохранится.'],
   'Beim Start erhält der Agent eine neue Arbeitskopie mit den gezeigten Änderungen. Deine bisherige Kopie und der Teamstand bleiben erhalten. Das Ergebnis wird danach separat geprüft und übernommen.': [
     'On start, the agent receives a new working copy with the changes shown. Your previous copy and the team version stay intact. The result will need separate review and approval.',
     'Au démarrage, l’agent reçoit une nouvelle copie de travail avec les modifications affichées. Votre copie précédente et la version de l’équipe restent intactes. Le résultat sera ensuite vérifié et intégré séparément.',

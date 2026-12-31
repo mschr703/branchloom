@@ -9,6 +9,8 @@ import { adoptionText } from './adoption-language';
 import { ChangedRequirements } from './ChangedRequirements';
 import { presentationText } from './presentation-text';
 import { ResultTrialReport } from './ResultTrialReport';
+import { forgetTurns, stopTurns, takeTurns, useResultTurns } from '../result-turns';
+import { turnText } from './result-turn-language';
 import './result-actions.css';
 
 // Retain the complete patch for review. Only compact Git's metadata hashes in
@@ -38,13 +40,17 @@ const heldBack = (row: ResultBatchCard) => !!row.requirements?.changed.length;
 /** Only an explicit jump from the cards page opens this chooser. Ordinary tab switches preserve it. */
 export const BatchVisit = createContext(0);
 
+/** So many cards fit into one common look. */
+const MOST_CARDS = 20;
+
 export function BatchResults(props: BatchProps) {
   return <BatchPanel key={props.projectId} {...props} />;
 }
 
 function BatchPanel({ projectId, language, onIntegrated, onOpenCard, changesFor, version, referenceKey }: BatchProps) {
-  const t = presentationText(language);
-  const [expanded, setExpanded] = useState(false);
+  const t = presentationText(language), turn = turnText(language);
+  const turns = useResultTurns(projectId), moving = turns?.state === 'running' || turns?.state === 'stopping';
+  const [expanded, setExpanded] = useState(!!turns);
   const [options, setOptions] = useState<ResultBatchCard[]>();
   const [selected, setSelected] = useState<string[]>([]);
   const [plan, setPlan] = useState<ResultBatchPreview>();
@@ -133,6 +139,13 @@ function BatchPanel({ projectId, language, onIntegrated, onOpenCard, changesFor,
     return () => { task.current++; };
   }, [projectId, expanded, attempt, referenceKey]);
 
+  // The results on this page are only read again once no further card is on its way.
+  const arrived = turns && !moving ? turns.done : 0, known = useRef(arrived);
+  useEffect(() => {
+    if (arrived && arrived !== known.current) onIntegrated();
+    known.current = arrived;
+  }, [arrived]);
+
   if (!window.studio.resultBatchCandidates) return null;
   const chosen = options?.filter(row => selected.includes(row.cardId)) ?? [];
   const held = options?.filter(heldBack) ?? [], free = options?.filter(row => !heldBack(row)) ?? [];
@@ -154,6 +167,7 @@ function BatchPanel({ projectId, language, onIntegrated, onOpenCard, changesFor,
     <p role="status">{changes('leftOut')}</p>
     {held.map(row => <div key={row.cardId}>{single(row)}<ChangedRequirements items={row.requirements!.changed} language={language} limit={3} /></div>)}
   </div>;
+  const all = selected.length >= Math.min(free.length, MOST_CARDS), at = turns?.cards[turns.done];
   const saveOpenCards = chosen.flatMap(row => row.openToken ? [row.openToken] : []);
   async function check(action: 'prepare' | 'test' | 'submit') {
     if (busy || editing || individual.length) return;
@@ -187,6 +201,8 @@ function BatchPanel({ projectId, language, onIntegrated, onOpenCard, changesFor,
         setProblem(error instanceof Error ? error.message : t('fail'));
         setPlan(undefined);
         if (action === 'test') readTrial();
+        // Choosing fewer cards can be all it takes. After a test the whole choice is read again.
+        if (action !== 'prepare') setOptions(undefined);
       }
     } finally {
       // Only this action holds the lock, including when its response was discarded.
@@ -197,9 +213,17 @@ function BatchPanel({ projectId, language, onIntegrated, onOpenCard, changesFor,
     <button ref={toggle} className="result-action-title" type="button" aria-expanded={expanded} disabled={!!busy}
       onClick={() => setExpanded(!expanded)}><GitMerge size={16} />{t('merge')}<ChevronRight size={16} /></button>
     {expanded && <div className="batch-selection" inert={editing}>
-      {problem ? <><p role="alert">{failureText(problem) === BATCH_QUEUE_WAIT ? t('queueWait') : shownFailure(language, problem)}</p>
-        <button type="button" className="text-button" onClick={() => setAttempt(n => n + 1)}>{t('fail')}</button></>
-        : !options ? <p role="status">{t('wait')}</p> : free.length < 2 ? <>{options.length < 2 && <p role="status">{t('missing')}</p>}{singleHint}{heldHint}</>
+      {problem && <><p role="alert">{failureText(problem) === BATCH_QUEUE_WAIT ? t('queueWait') : shownFailure(language, problem)}</p>
+        <button type="button" className="text-button" onClick={() => setAttempt(n => n + 1)}>{t('fail')}</button></>}
+      {turns ? <>
+        <p role="status">{moving ? turn('now', turns.done + 1, turns.cards.length, at!.title) : turns.state === 'done' ? turn('done', turns.done) : turn('stopped', turns.done, turns.cards.length)}
+          {turns.state === 'stopping' && ' ' + turn('stopping')}</p>
+        {turns.problem !== undefined && at && <><p role="alert">{turn('stuck', shownFailure(language, turns.problem))}</p>{single(at)}</>}
+        <div className="project-result-actions">
+          {turns.state === 'running' && turns.done + 1 < turns.cards.length && <button type="button" className="text-button" onClick={() => stopTurns(projectId)}>{turn('stop')}</button>}
+          {!moving && <button type="button" className="secondary-button" onClick={() => { forgetTurns(projectId); setAttempt(n => n + 1); }}>{turn('more')}</button>}
+        </div>
+      </> : !options ? !problem && <p role="status">{t('wait')}</p> : free.length < 2 ? <>{options.length < 2 && <p role="status">{t('missing')}</p>}{singleHint}{heldHint}</>
         : plan ? <>
           <div className="batch-target"><strong>{plan.targetBranch}</strong><code>{plan.targetHead.slice(0, 9)} → {plan.resultHead.slice(0, 9)}</code></div>
           {plan.cards.map(row => <Fragment key={row.cardId}><div className="batch-target"><bdi>{row.title}</bdi><code>{row.sourceHead.slice(0, 9)}</code></div>
@@ -207,20 +231,25 @@ function BatchPanel({ projectId, language, onIntegrated, onOpenCard, changesFor,
           <details className="batch-changes" open><summary>{t('compare')}</summary>
             <Patch diff={plan.diff} />
           </details>
-          <strong>npm run {plan.script.name}</strong>
-          <pre>{[plan.script.pre, plan.script.body, plan.script.post].filter(Boolean).join('\n')}</pre>
-          <p>{t('warning')}{plan.openFiles && ` ${t('ownFiles')}`}</p>
+          {plan.script ? <>
+            <strong>npm run {plan.script.name}</strong>
+            <pre>{[plan.script.pre, plan.script.body, plan.script.post].filter(Boolean).join('\n')}</pre>
+            <p>{t('warning')}{plan.openFiles && ` ${t('ownFiles')}`}</p>
+          </> : <div className="batch-concerns"><strong>{changes('noTest')}</strong><p data-warning>{turn('inTurn')}</p></div>}
           <div className="project-result-actions">
-            <button type="button" className="primary-button" disabled={!!busy} onClick={() => void check('test')}>
+            {plan.script ? <><button type="button" className="primary-button" disabled={!!busy} onClick={() => void check('test')}>
               {t(busy === 'test' ? 'running' : 'test')}</button>
             <button type="button" className="secondary-button" disabled={!!busy} onClick={() => void check('submit')}>
-              {t(busy === 'submit' ? 'running' : 'accept')}</button>
+              {t(busy === 'submit' ? 'running' : 'accept')}</button></>
+              : <button type="button" className="primary-button" onClick={() => { setPlan(undefined); void takeTurns(plan); }}>{changes('withoutTest')} · {plan.cards.length}</button>}
             <button type="button" className="text-button" disabled={!!busy} onClick={() => setPlan(undefined)}>{t('edit')}</button>
           </div>
         </> : <>
           <p>{t('choose')}</p>
+          {free.length > 2 && <button type="button" className="text-button" disabled={!!busy}
+            onClick={() => setSelected(all ? [] : free.slice(0, MOST_CARDS).map(row => row.cardId))}>{turn(all ? 'none' : 'all')}</button>}
           {free.map(row => <label key={row.cardId} className="batch-target">
-            <input type="checkbox" checked={selected.includes(row.cardId)} disabled={!!busy || (selected.length >= 20 && !selected.includes(row.cardId))}
+            <input type="checkbox" checked={selected.includes(row.cardId)} disabled={!!busy || (selected.length >= MOST_CARDS && !selected.includes(row.cardId))}
               onChange={() => setSelected(ids => ids.includes(row.cardId) ? ids.filter(id => id !== row.cardId) : [...ids, row.cardId])} />
             <bdi>{row.title}</bdi><code>{row.openToken ? t('unsaved') : row.sourceHead.slice(0, 9)}</code>
           </label>)}

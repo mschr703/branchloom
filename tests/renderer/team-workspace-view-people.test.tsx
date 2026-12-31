@@ -264,7 +264,9 @@ it('lets a failed roster refresh recover without retaining removed members or in
 });
 
 it('distinguishes a presence outage from a board outage and restores reports after reconnecting', async () => {
-  const { host, api, refresh } = await setup();
+  const { host, api, refresh, render } = await setup();
+  const onRefused = vi.fn();
+  await render({ onRefused });
   api.teamProjectPresence.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
   await refresh();
   expect(host.textContent).toContain('Live-Status nicht erreichbar');
@@ -279,6 +281,11 @@ it('distinguishes a presence outage from a board outage and restores reports aft
     expect(host.textContent).toContain('Agent · Läuft');
   }
   expect(host.textContent).toContain('Entwurf gerade bearbeitet');
+  // Only a refusal makes the app look whether the whole access is gone.
+  expect(onRefused).not.toHaveBeenCalled();
+  api.teamWorkspace.mockRejectedValueOnce(new Error('Team access was revoked or is unavailable.'));
+  await refresh();
+  expect(onRefused).toHaveBeenCalledOnce();
 });
 
 it('gives a planning-only member an open activity view and no way into results they cannot see', async () => {

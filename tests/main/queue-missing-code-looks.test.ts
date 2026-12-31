@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setCardRunDependencies } from '../../src/main/parallel-runs';
 import { queueOutlook } from '../../src/main/queue-outlook';
@@ -37,6 +38,15 @@ it('looks at each waiting card once when the board changes', () => {
 
 it('looks at each waiting card once for what comes next', () => {
   expect(queueOutlook(f.store, f.project.id).waiting.cards.map(card => card.title)).toEqual(['Karte 3', 'Karte 4']);
+  expect(looks).toEqual({ code: waiting(), folder: [] });
+});
+
+it('does not compare a predecessor again whose whole work the project has', () => {
+  const branch = (title: string) => f.store.cardWorktree(f.id(title))!.branch;
+  execFileSync('git', ['-c', 'user.name=Example', '-c', 'user.email=qa@example.invalid', 'merge', '-q', '--no-ff', '-m', 'Adopt', branch('Karte 1')], { cwd: f.path, windowsHide: true });
+  const { next, waiting: { cards } } = queueOutlook(f.store, f.project.id);
+  expect(next.map(card => card.title)).toEqual(['Karte 3']);
+  expect(cards.map(card => card.title)).toEqual(['Karte 4']);
   expect(looks).toEqual({ code: waiting(), folder: [] });
 });
 

@@ -30,17 +30,20 @@ import { basisSessionBlocker } from './worktree-basis-receipts';
 import { requireCurrentManagerRevision, requirementChanges } from './manager-run-decisions';
 import { openRoundQuestion, requireBatchPlanResult } from './workflow-plan-inputs';
 import type { StudioStore } from './store';
+import { hasProjectTest } from './untested-result';
 
 const changed = 'Der Stand hat sich geändert. Prüfe die gemeinsame Vorschau erneut.';
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const now = () => new Date().toISOString();
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 
-function checkProject(store: StudioStore, projectId: string): void {
+/** `atWork` lets other cards go on meanwhile. Without a common test each card goes in by itself, which never had to wait for them. */
+function checkProject(store: StudioStore, projectId: string, atWork = false): void {
   store.project(projectId);
   assertProjectCanStart(store, projectId);
   if (!localProject(store, projectId))
     throw Error('Gemeinsame Integration ist nur für lokale Projekte verfügbar.');
+  if (atWork) return;
   if (store.projectQueue(projectId).state === 'running' ||
     projectRunPause(store, projectId).running.some(item => item.kind === 'agent' || item.kind === 'team-agent') ||
     store.db.prepare("SELECT 1 FROM workflows WHERE project_id=? AND state='running'").get(projectId) ||
@@ -122,12 +125,15 @@ function individualPending(store: StudioStore, projectId: string, cardId: string
 }
 
 export function resultBatchCandidates(store: StudioStore, projectId: string): ResultBatchCard[] {
-  try { checkProject(store, projectId); } catch { return []; }
+  try { checkProject(store, projectId, true); } catch { return []; }
   const trees = store.cardWorktreesForProject(projectId);
   if (!trees.length) return [];
   const repo = store.project(projectId).path;
   let target: string;
-  try { target = git(repo, ['rev-parse', '--verify', 'HEAD']).trim(); } catch { return []; }
+  try {
+    target = git(repo, ['rev-parse', '--verify', 'HEAD']).trim();
+    if (hasProjectTest(store, projectId, repo, target)) checkProject(store, projectId);
+  } catch { return []; }
   // Keep the chooser inexpensive. The explicit preview and final write both perform
   // the complete checkout identity, file collision and queue order checks.
   return trees.flatMap(({ cardId, path, branch }) => {
@@ -147,16 +153,16 @@ export function resultBatchCandidates(store: StudioStore, projectId: string): Re
   });
 }
 
-function checkSelection(store: StudioStore, input: ResultBatchSelection): void {
+function checkSelection(store: StudioStore, input: ResultBatchSelection, atWork = false): void {
   if (!input || typeof input.projectId !== 'string' || !Array.isArray(input.cardIds) || input.cardIds.length < 2 ||
     input.cardIds.length > 20 || new Set(input.cardIds).size !== input.cardIds.length ||
     !Array.from(input.cardIds).every(id => typeof id === 'string' && id.length > 0 && id.length <= 64))
     throw Error('Wähle zwei bis zwanzig unterschiedliche Karten.');
-  checkProject(store, input.projectId);
+  checkProject(store, input.projectId, atWork);
 }
 
-function selection(store: StudioStore, input: ResultBatchSelection) {
-  checkSelection(store, input);
+function selection(store: StudioStore, input: ResultBatchSelection, atWork = false) {
+  checkSelection(store, input, atWork);
   const sources = input.cardIds.map(id => source(store, input.projectId, id));
   const { targetBranch, targetHead, targetPath } = sources[0]!;
   if (sources.some(s => s.targetHead !== targetHead || s.targetBranch !== targetBranch || s.targetPath !== targetPath))
@@ -286,8 +292,11 @@ function combine(path: string, scope: Scope, publish = false) {
   return head;
 }
 
-function prepare(store: StudioStore, input: ResultBatchSelection, path: string) {
-  const scope = selection(store, input);
+/** The person has to see all of it before it goes in. One screen of the app still shows this much. */
+const LARGEST_DIFF = 1_000_000;
+
+function prepare(store: StudioStore, input: ResultBatchSelection, path: string, atWork = false) {
+  const scope = selection(store, input, atWork);
   const positions = queuePositions(store, scope);
   const contributors = trialSessions(store, scope), sessions = contributors();
   const { targetBranch, targetHead, name } = scope;
@@ -298,24 +307,26 @@ function prepare(store: StudioStore, input: ResultBatchSelection, path: string) 
   const resultHead = combine(path, scope);
   const range = targetHead + '..' + resultHead;
   const diff = git(path, ['diff', '--binary', '--full-index', '--no-ext-diff', '--no-textconv', '--no-color', range, '--']);
-  if (!diff || diff.length > 100_000 || diff.includes('\uFFFD'))
-    throw Error('Der gemeinsame Diff ist leer, zu groß oder nicht vollständig darstellbar. Prüfe die Karten einzeln.');
+  if (diff.length > LARGEST_DIFF) throw Error('Zusammen sind diese Änderungen zu groß für eine Ansicht. Wähle weniger Karten.');
+  if (!diff || diff.includes('\uFFFD')) throw Error('Der gemeinsame Diff ist leer oder nicht vollständig darstellbar. Prüfe die Karten einzeln.');
   const changes = readChanges(git(path, [...CHANGES, range, '--']));
   const open = openFiles(scope.targetPath), inTheWay = overlap(scope.targetPath, open, changes);
   if (inTheWay.length) throw Error(overlapReason(inTheWay));
-  const packageEntry = git(path, ['ls-tree', resultHead, '--', 'package.json']);
-  if (!/^100(644|755) blob /u.test(packageEntry)) throw Error('Dem Ergebnis fehlt eine reguläre package.json.');
-  const { body, pre, post, lifecycleHash } = integrationScriptDefinition(git(path, ['show', resultHead + ':package.json']), name);
+  const tested = hasProjectTest(store, input.projectId, path, resultHead);
+  // One of the cards brings the first test along. It runs for all of them, so nothing else may change meanwhile.
+  if (tested && atWork) checkProject(store, input.projectId);
+  if (tested && !/^100(644|755) blob /u.test(git(path, ['ls-tree', resultHead, '--', 'package.json']))) throw Error('Dem Ergebnis fehlt eine reguläre package.json.');
+  const test = tested ? integrationScriptDefinition(git(path, ['show', resultHead + ':package.json']), name) : null;
   const data = { projectId: input.projectId, cardIds: [...input.cardIds], targetBranch, targetHead, resultHead,
-    cards: scope.sources.map(s => s.card), diff, script: { name, body, pre, post } };
+    cards: scope.sources.map(s => s.card), diff, script: test && { name, body: test.body, pre: test.pre, post: test.post } };
   // The chosen sessions are in scope already. Bind any earlier writers to this exact preview too.
   const previewToken = digest([data, scope, positions, ...sessions.slice(scope.sources.length)]);
   const preview: ResultBatchPreview = { ...data, previewToken, ...(open.length > 0 && { openFiles: true }) };
-  return { scope, positions, preview, lifecycleHash, changes, contributors, sessions };
+  return { scope, positions, preview, lifecycleHash: test?.lifecycleHash ?? null, changes, contributors, sessions };
 }
 
 export function previewResultBatch(store: StudioStore, input: ResultBatchComparison): ResultBatchPreview {
-  checkSelection(store, input);
+  checkSelection(store, input, true);
   // A review may have started since the picker opened. Refuse before even saving
   // a sibling's open edits. queuePositions still validates the full live selection.
   if (input.cardIds.some(id => individualPending(store, input.projectId, id))) throw Error(BATCH_QUEUE_WAIT);
@@ -330,7 +341,7 @@ export function previewResultBatch(store: StudioStore, input: ResultBatchCompari
   }
   const temp = scratch();
   try {
-    const { preview } = prepare(store, input, temp.path);
+    const { preview } = prepare(store, input, temp.path, true);
     return { ...preview, cards: preview.cards.map(card => ({ ...card, ...requirements(store, card.cardId) })) };
   } finally { temp.remove(); }
 }
@@ -447,6 +458,7 @@ function checkout(store: StudioStore, input: ResultBatchApproval | ResultTrialAp
   if (typeof input.previewToken !== 'string' || !/^[0-9a-f]{64}$/u.test(input.previewToken)) throw Error(changed);
   const plan = prepare(store, input, path);
   if (plan.preview.previewToken !== input.previewToken) throw Error(changed);
+  if (!plan.lifecycleHash) throw Error('Dieses Projekt hat keinen Test. Übernimm die Karten nacheinander.');
   checkFullCopy(path, plan.preview.resultHead, path, deviceRunCount(store.db));
   git(path, ['checkout', '--quiet', '--detach', plan.preview.resultHead]);
   if (npmScriptApprovalHash(path, plan.scope.name) !== plan.lifecycleHash) throw Error(changed);
