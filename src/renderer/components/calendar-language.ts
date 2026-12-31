@@ -2,10 +2,10 @@ import { languageLocale, type LanguagePreference } from '../language';
 import type { CalendarAgendaEvent } from '../calendar-model';
 
 const de = {
-  calendar: 'Kalender',
   projectCalendar: 'Projektkalender',
   teamCalendar: 'Teamkalender',
   openTeam: 'Teamtermine öffnen',
+  monthRange: 'Monat wechseln',
   previous: 'Vorheriger Monat',
   nextMonth: 'Nächster Monat',
   today: 'Heute',
@@ -80,7 +80,6 @@ const de = {
   eventChanged: 'Der Termin wurde inzwischen geändert. Kalender aktualisieren und den Termin erneut auswählen. Deine nicht gesendeten Eingaben bleiben hier erhalten.',
   refresh: 'Aktualisieren',
   newEvent: 'Neuer Termin',
-  newItem: 'Neu',
   stale: 'Zuletzt bestätigter Stand von {time}. Neue Änderungen sind möglicherweise noch nicht sichtbar; Speichern nach Aktualisierung.',
   truncated: 'Mehr als 500 Termine gespeichert. Diese Ansicht zeigt nur die ersten 500.',
   wholeMonth: 'Ganzer Monat',
@@ -121,10 +120,10 @@ const de = {
 export const calendarCopy = {
   de,
   en: {
-    calendar: 'Calendar',
     projectCalendar: 'Project calendar',
     teamCalendar: 'Team calendar',
     openTeam: 'Open team events',
+    monthRange: 'Change month',
     previous: 'Previous month',
     nextMonth: 'Next month',
     today: 'Today',
@@ -199,7 +198,6 @@ export const calendarCopy = {
     eventChanged: 'This event has changed. Refresh the calendar and select it again. Your unsent changes remain here.',
     refresh: 'Refresh',
     newEvent: 'New event',
-    newItem: 'New',
     stale: 'Last confirmed at {time}. Recent changes might be missing. Refresh before saving.',
     truncated: 'More than 500 events saved. Only the first 500 appear here.',
     wholeMonth: 'Whole month',
@@ -237,10 +235,10 @@ export const calendarCopy = {
     cancel: 'Cancel event',
   },
   fr: {
-    calendar: 'Calendrier',
     projectCalendar: 'Calendrier du projet',
     teamCalendar: 'Calendrier d’équipe',
     openTeam: 'Voir les événements de l’équipe',
+    monthRange: 'Changer de mois',
     previous: 'Mois précédent',
     nextMonth: 'Mois suivant',
     today: 'Aujourd’hui',
@@ -315,7 +313,6 @@ export const calendarCopy = {
     eventChanged: 'L’événement a changé. Actualisez le calendrier et sélectionnez à nouveau l’événement. Les modifications non envoyées restent ici.',
     refresh: 'Actualiser',
     newEvent: 'Nouvel événement',
-    newItem: 'Créer',
     stale: 'Dernière confirmation à {time}. Certaines modifications peuvent manquer. Actualisez avant d’enregistrer.',
     truncated: 'Plus de 500 événements enregistrés. Seuls les 500 premiers sont affichés.',
     wholeMonth: 'Mois entier',
@@ -353,10 +350,10 @@ export const calendarCopy = {
     cancel: 'Annuler l’événement',
   },
   'zh-CN': {
-    calendar: '日历',
     projectCalendar: '项目日历',
     teamCalendar: '团队日历',
     openTeam: '查看团队日程',
+    monthRange: '切换月份',
     previous: '上个月',
     nextMonth: '下个月',
     today: '今天',
@@ -431,7 +428,6 @@ export const calendarCopy = {
     eventChanged: '日程已更改。请刷新日历并重新选择日程。尚未发送的更改会保留在这里。',
     refresh: '刷新',
     newEvent: '新建日程',
-    newItem: '新建',
     stale: '上次确认时间为 {time}。可能尚未显示最新更改，请刷新后再保存。',
     truncated: '已保存超过 500 项日程。此处仅显示前 500 项。',
     wholeMonth: '整月',
@@ -469,10 +465,10 @@ export const calendarCopy = {
     cancel: '取消日程',
   },
   ru: {
-    calendar: 'Календарь',
     projectCalendar: 'Календарь проекта',
     teamCalendar: 'Календарь команды',
     openTeam: 'Открыть события команды',
+    monthRange: 'Сменить месяц',
     previous: 'Предыдущий месяц',
     nextMonth: 'Следующий месяц',
     today: 'Сегодня',
@@ -547,7 +543,6 @@ export const calendarCopy = {
     eventChanged: 'Событие изменилось. Обновите календарь и снова выберите событие. Неотправленные изменения останутся здесь.',
     refresh: 'Обновить',
     newEvent: 'Новое событие',
-    newItem: 'Создать',
     stale: 'Последнее подтверждение в {time}. Новые изменения могут быть не видны. Обновите данные перед сохранением.',
     truncated: 'Сохранено более 500 событий. Здесь показаны только первые 500.',
     wholeMonth: 'Весь месяц',
@@ -607,6 +602,7 @@ export function calendarFormat(language: LanguagePreference) {
     // Both grids start on Monday. These dates are ISO week 1 of 2024.
     weekdays: Array.from({ length: 7 }, (_, index) => weekday.format(Date.UTC(2024, 0, index + 1))),
     month: (date: Date) => month.format(Date.UTC(date.getFullYear(), date.getMonth())),
+    monthParts: (date: Date) => month.formatToParts(Date.UTC(date.getFullYear(), date.getMonth())),
     day: (date: string) => full.format(new Date(date + 'T12:00:00Z')),
     // The agenda model already supplies local wall time. Format it without a second timezone conversion.
     time: (value: string) => clock.format(new Date('2000-01-01T' + value + ':00Z')),

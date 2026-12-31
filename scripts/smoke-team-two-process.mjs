@@ -319,8 +319,8 @@ try {
   await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-members-list li')]
     .find((item) => item.checkVisibility() && item.textContent.includes('Member')))`), 'member in refreshed owner team roster');
   await openProjectView(owner.page, 'Kalender');
-  await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector('.team-calendar-top-actions .primary-button'))`), 'owner team calendar');
-  await owner.page.evaluate(`document.querySelector('.team-calendar-top-actions .primary-button').click()`);
+  await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector('.calendar-head-actions .primary-button'))`), 'owner team calendar');
+  await owner.page.evaluate(`document.querySelector('.calendar-head-actions .primary-button').click()`);
   await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector('.team-calendar-detail input[type="date"]'))`),
     'owner team calendar form');
   try {
@@ -402,7 +402,7 @@ try {
     if (await owner.page.evaluate('Intl.DateTimeFormat().resolvedOptions().timeZone') !== 'Europe/Berlin')
       throw new Error('DST UI smoke requires the Electron renderer timezone Europe/Berlin (set TZ).');
     await owner.page.evaluate(`(async () => {
-      document.querySelector('.team-calendar-top-actions .primary-button').click();
+      document.querySelector('.calendar-head-actions .primary-button').click();
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const inputs = document.querySelectorAll('.team-calendar-time input');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -470,9 +470,9 @@ try {
     process.stdout.write('TEAM_CALENDAR_DST_UI_OK\n');
   }
   await openProjectView(member.page, 'Kalender');
-  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.team-calendar-top-actions [aria-label="Aktualisieren"]'))`),
+  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.calendar-head-actions [aria-label="Aktualisieren"]'))`),
     'member team calendar');
-  await member.page.evaluate(`document.querySelector('.team-calendar-top-actions [aria-label="Aktualisieren"]').click()`);
+  await member.page.evaluate(`document.querySelector('.calendar-head-actions [aria-label="Aktualisieren"]').click()`);
   await waitFor(() => member.page.evaluate(`document.querySelector('.team-calendar-agenda')
     ?.textContent.includes(${JSON.stringify(meetingTitle)})`), 'member sees owner meeting');
   const completedCard = await owner.page.evaluate(`window.studio.createCard({

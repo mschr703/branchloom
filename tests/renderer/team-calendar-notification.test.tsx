@@ -269,7 +269,7 @@ describe('the bell after Windows reminded for the closed app', () => {
       if (from === 'bell') host.querySelector<HTMLButtonElement>('.notification-reminder-open')!.click(); else activate({ ...account, projectId, eventId, startsAt });
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-    await act(async () => { host.querySelector<HTMLButtonElement>('.team-calendar-top-actions .primary-button')!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.calendar-head-actions .primary-button')!.click(); });
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title(), 'Synthetic draft');
       title().dispatchEvent(new Event('input', { bubbles: true })); });
     const leave = vi.spyOn(window, 'confirm').mockReturnValue(false);

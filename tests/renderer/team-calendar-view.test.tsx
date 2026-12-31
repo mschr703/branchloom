@@ -195,7 +195,7 @@ it('drops private fields and a pending cancellation when editing rights are remo
   const { teamCalendarEvents, saveTeamCalendarEvent } = setup(true);
   const render = (canManage: boolean) => act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage={canManage} members={[]} cards={[]} onOpenCard={() => undefined} />); });
-  const button = (text: string) => [...mount!.querySelectorAll('button')].find((item) => item.textContent === text);
+  const button = (text: string) => [...mount!.querySelectorAll('button')].find((item) => (item.getAttribute('aria-label') ?? item.textContent) === text);
   const title = () => mount!.querySelector<HTMLInputElement>('input[maxlength="160"]')!;
   const agenda = () => mount!.querySelector<HTMLTextAreaElement>('.team-calendar-detail textarea')!;
   await render(true);
@@ -239,7 +239,7 @@ it('ignores a delayed save from before a role change and clears an unsaved new a
   expect(title().value).toBe(event.title);
   expect(mount?.textContent).not.toContain('Termin gespeichert.');
   await render(true);
-  await act(async () => { button('Neu').click(); });
+  await act(async () => { button('Neuer Termin').click(); });
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title(), 'Unsent title');
     title().dispatchEvent(new Event('input', { bubbles: true }));
@@ -504,7 +504,7 @@ it('proposes the last half hour of today late in the evening', async () => {
   setup(true);
   await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
-  await act(async () => { mount!.querySelector<HTMLButtonElement>('.team-calendar-today')!.click(); });
+  await act(async () => { mount!.querySelector<HTMLButtonElement>('.calendar-head-today')!.click(); });
   await openForm();
   const today = new Date(), tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
   expect([...mount!.querySelectorAll<HTMLInputElement>('.team-calendar-time input')].map(field => field.value))
@@ -522,7 +522,7 @@ it('replaces an untouched day with today but keeps dates and times once the user
   await click('[aria-label="Nächster Monat"]');
   await click('.team-calendar-grid button:not(.outside)');
   expect(dates()[0]).not.toBe(today);
-  await click('.team-calendar-today');
+  await click('.calendar-head-today');
   await click('[aria-label="Neuer Termin"]');
   expect(dates()).toEqual([today, today]);
   await click('.team-calendar-grid button:not(.outside):not([aria-current])');
@@ -533,7 +533,7 @@ it('replaces an untouched day with today but keeps dates and times once the user
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(time, '12:15');
     time.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  await click('.team-calendar-today');
+  await click('.calendar-head-today');
   await click('[aria-label="Neuer Termin"]');
   expect(dates()).toEqual([selected, selected]);
   expect(time.value).toBe('12:15');
@@ -552,7 +552,7 @@ it('protects unsaved new appointments and edits when switching agenda entries', 
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title(), value);
       title().dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await select('Neu');
+    await select('Neuer Termin');
     await edit('New draft');
     await select(event.title);
     expect(title().value).toBe('New draft');
@@ -564,7 +564,7 @@ it('protects unsaved new appointments and edits when switching agenda entries', 
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(title().value).toBe('Updated draft');
     await select(other.title);
-    await select('Neu');
+    await select('Neuer Termin');
     expect(confirm).toHaveBeenCalledTimes(4);
     expect(title().value).toBe('Updated draft');
     confirm.mockReturnValueOnce(true);
@@ -643,7 +643,7 @@ it('keeps the last confirmed agenda visible but blocks writes during a fetch out
     canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
   await openForm();
   teamCalendarEvents.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
-  const refresh = [...mount!.querySelectorAll('button')].find((button) => button.textContent === 'Aktualisieren')!;
+  const refresh = [...mount!.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'Aktualisieren')!;
   await act(async () => { refresh.click(); });
   expect(mount?.textContent).toContain('Review the prototype');
   expect(mount?.textContent).toContain('Zuletzt bestätigter Stand');
@@ -659,7 +659,7 @@ it('clears confirmed calendar details when team access is revoked', async () => 
   const title = [...mount!.querySelectorAll('button')].find((button) => button.textContent === event.title)!;
   await act(async () => { title.click(); });
   teamCalendarEvents.mockRejectedValueOnce(new Error('Team access was revoked or is unavailable.'));
-  const refresh = [...mount!.querySelectorAll('button')].find((button) => button.textContent === 'Aktualisieren')!;
+  const refresh = [...mount!.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'Aktualisieren')!;
   await act(async () => { refresh.click(); });
   expect(mount?.textContent).not.toContain('Review the prototype');
   expect(mount?.textContent).not.toContain('Check the navigation');
@@ -670,7 +670,7 @@ it('does not repopulate calendar details from a manual refresh that predates an 
   const { teamCalendarEvents } = setup(true);
   await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
-  const refresh = [...mount!.querySelectorAll('button')].find((item) => item.textContent === 'Aktualisieren')!;
+  const refresh = [...mount!.querySelectorAll('button')].find((item) => item.getAttribute('aria-label') === 'Aktualisieren')!;
   let finish!: (value: TeamCalendarSnapshot) => void;
   teamCalendarEvents.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
     .mockRejectedValueOnce(new Error('Team access was revoked or is unavailable.'));
@@ -773,7 +773,7 @@ it('shows the same moments again instead of saving other ones when the device mo
   await act(async () => { root!.render(<TeamCalendarView {...calendarProps} canManage members={[]} cards={[]} onOpenCard={() => undefined}
     focusEvent={{ id: saved.id, startsAt: saved.startsAt, token: 5 }} />); });
   const fields = () => [...mount!.querySelectorAll<HTMLInputElement>('.team-calendar-time input')].map((field) => field.value);
-  const month = () => [mount!.querySelector('.team-calendar-month strong')!.textContent,
+  const month = () => [mount!.querySelector('.calendar-head-month')!.textContent,
     ...[...mount!.querySelectorAll('.calendar-day-pick')].map((day) => day.getAttribute('aria-label'))], before = month();
   await write('[aria-label="Ende – Uhrzeit"]', '12:00');
   process.env.TZ = 'America/New_York';

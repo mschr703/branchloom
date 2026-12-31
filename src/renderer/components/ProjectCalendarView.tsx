@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { AgentCaption } from './AgentCaption';
-import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { LocalAppointment, useLocalAppointments, type CalendarCards, type CalendarGuard } from './LocalAppointment';
 import { useAppointmentText } from './appointment-language';
 import type { ProjectSnapshot } from '../../shared/types';
@@ -8,6 +8,7 @@ import { calendarMonth, calendarMonthDays, localDateKey, projectAgendaEvents, te
 import { useTeamProjectRead, type TeamReadScope } from './useTeamProjectRead';
 import { useUiLanguage } from '../ui-language';
 import { CalendarDay, useDayLines } from './CalendarDay';
+import { CalendarHead, CalendarLegend, type CalendarKind } from './CalendarHead';
 import { agendaDetail, calendarCopy, calendarFormat } from './calendar-language';
 import { meetingCopy } from './meeting-language';
 import './project-calendar.css';
@@ -91,6 +92,9 @@ function CalendarAgenda({ agendaEvents: source, onOpenCard, team, limits, teamWo
   const agendaPages = Math.max(1, Math.ceil(agenda.length / AGENDA_PAGE_SIZE));
   const currentPage = Math.min(agendaPage, agendaPages);
   const visibleAgenda = agenda.slice((currentPage - 1) * AGENDA_PAGE_SIZE, currentPage * AGENDA_PAGE_SIZE);
+  const inGrid = new Set(days.map(day => day.date));
+  const kinds = new Set(agendaEvents.filter(item => inGrid.has(item.date)).map((item): CalendarKind =>
+    item.appointment ? 'event' : item.kind === 'run-started' || item.kind === 'run-ended' ? 'run' : item.kind));
   const runStartsByDate = new Map<string, number>();
   const runEndsByDate = new Map<string, number>();
   for (const event of agendaEvents) if (event.kind === 'run-ended') runEndsByDate.set(event.date, (runEndsByDate.get(event.date) ?? 0) + 1);
@@ -115,26 +119,17 @@ function CalendarAgenda({ agendaEvents: source, onOpenCard, team, limits, teamWo
   }
 
   return <section className="project-calendar standard-page" aria-label={t.projectCalendar}>
-    <header className="project-calendar-header"><h2>{t.calendar}</h2>
-      <div className="project-calendar-month-controls">{teamWorkspaceId && onOpenTeamCalendar ? <button type="button" className="text-button" onClick={() => onOpenTeamCalendar(teamWorkspaceId)}>{t.openTeam}</button> : null}<button type="button" className="icon-button" aria-label={t.previous} onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button><strong>{format.month(month)}</strong><button type="button" className="icon-button" aria-label={t.nextMonth} onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button><button type="button" className="secondary-button small" onClick={() => { const now = new Date(); setMonth(calendarMonth(now)); setSelected(localDateKey(now)); setAgendaScope('day'); setAgendaPage(1); }}>{t.today}</button></div>
-      {privateCalendar.open && <button className="primary-button small local-new" type="button"
-        onClick={() => privateCalendar.open?.(selected)}><Plus size={16} aria-hidden="true" />{t.newEvent}</button>}
-    </header>
+    <CalendarHead name={t.projectCalendar} month={month} onShift={shiftMonth}
+      onToday={() => { const now = new Date(); setMonth(calendarMonth(now)); setSelected(localDateKey(now)); setAgendaScope('day'); setAgendaPage(1); }}>
+      {teamWorkspaceId && onOpenTeamCalendar && <button type="button" className="secondary-button" onClick={() => onOpenTeamCalendar(teamWorkspaceId)}>{t.openTeam}</button>}
+      {privateCalendar.open && <button className="primary-button local-new" type="button"
+        onClick={() => privateCalendar.open?.(selected)}><Plus size={16} aria-hidden="true" /><span>{t.newEvent}</span></button>}
+    </CalendarHead>
     {privateCalendar.failed && <p role="alert">{t.unavailable}{' '}
       <button type="button" className="text-button" onClick={() => void privateCalendar.refresh()}>{t.retry}</button></p>}
     {privateCalendar.notice && <p className="project-calendar-help" role="status">{t[privateCalendar.notice]}</p>}
     {limits && <p className="project-calendar-help" role="status">{t.limits.replace('{limits}', limits)}</p>}
-    <div className="project-calendar-body"><div className="project-calendar-month">
-    <div className="project-calendar-legend">
-      <span><i className="planned" aria-hidden="true" />{t.planLegend}</span>
-      <span><i className="completed" aria-hidden="true" />{t.doneLegend}</span>
-      <span><i className="run" aria-hidden="true" />{t.runLegend}</span>
-      {allEvents.some(event => event.kind === 'run-ended') && <label className="calendar-outcomes">
-        <input type="checkbox" checked={results} onChange={event => {
-          setResults(event.currentTarget.checked); setAgendaPage(1);
-        }} />{meetingCopy(language)('results')}
-      </label>}
-    </div>
+    <div className="project-calendar-body"><div className="calendar-month">
     <div ref={grid} className="project-calendar-grid calendar-weeks" role="group" aria-label={format.month(month)} style={{ '--weeks': days.length / 7 } as CSSProperties}>
       {format.weekdays.map((day) => <span key={day}>{day}</span>)}
       {days.map((day) => {
@@ -154,6 +149,13 @@ function CalendarAgenda({ agendaEvents: source, onOpenCard, team, limits, teamWo
           onPick={() => { showDay(day); privateCalendar.open?.(day.date); }} onMore={() => showDay(day)} />;
       })}
     </div>
+    <CalendarLegend kinds={kinds}>
+      {allEvents.some(event => event.kind === 'run-ended') && <label className="calendar-outcomes">
+        <input type="checkbox" checked={results} onChange={event => {
+          setResults(event.currentTarget.checked); setAgendaPage(1);
+        }} />{meetingCopy(language)('results')}
+      </label>}
+    </CalendarLegend>
     </div><section className="project-calendar-agenda" aria-label={t.agendaLabel}><div className="project-calendar-agenda-head"><div><h3>{t.agenda}</h3><p>{agendaScope === 'month' ? format.month(month) : format.day(selected)} · {format.count('entries', agenda.length)}</p></div><div className="project-calendar-agenda-scope" role="group" aria-label={t.range}><button type="button" aria-pressed={agendaScope === 'month'} onClick={() => { setAgendaScope('month'); setAgendaPage(1); }}>{t.month}</button><button type="button" aria-pressed={agendaScope === 'day'} onClick={() => { setAgendaScope('day'); setAgendaPage(1); }}>{t.day}</button></div></div>
       {visibleAgenda.length ? <ul>{visibleAgenda.map((event) => {
         const detail = event.appointment ? [label('Privater Termin'), event.appointment.location].filter(Boolean).join(' · ')

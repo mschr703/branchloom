@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { ChevronLeft, ChevronRight, Plus, RefreshCw, X } from 'lucide-react';
+import { Plus, RefreshCw, X } from 'lucide-react';
 import { LEAD_MINUTES, type TeamReminderLeadMinutes } from '../../shared/team-reminder-rules';
 import { appointmentRange, CalendarTime, deviceZone, initialTime, localInput, localTimeInstants, MEETING_MS, sameMoments, savedTime, timeChange,
   type TimeField, type TimePart } from './CalendarTime';
@@ -16,6 +16,7 @@ import { memberColor } from '../../shared/team-member-color';
 import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { CalendarDay, useDayLines, type CalendarDayEntry } from './CalendarDay';
+import { CalendarHead, CalendarLegend } from './CalendarHead';
 import { calendarCopy, calendarFormat } from './calendar-language';
 import { GoogleCalendarDialog } from './GoogleCalendarDialog';
 import { teamRoleName } from './team-access-language';
@@ -413,24 +414,18 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
   </li>;
 
   return <section className="team-calendar" aria-label={t.teamCalendar}>
-    {!proposal && <header className="team-calendar-header"><h3>{t.teamCalendar}</h3>
-      <div className="team-calendar-month"><button type="button" aria-label={t.previous} onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button>
-        <strong>{format.month(month)}</strong>
-        <button type="button" aria-label={t.nextMonth} onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button>
-        <button type="button" className="team-calendar-today" onClick={() => showDay(localDateKey(new Date()))}>{t.today}</button>
-        {selectedDay ? <button type="button" className="team-calendar-month-all" onClick={() => setSelectedDay(null)}>{t.wholeMonth}</button> : null}</div>
-      <div className="team-calendar-top-actions">
-        {notice ? <span className="team-calendar-notice" role="status">{t[notice]}</span> : null}
-        {googleAvailable && snapshot && <GoogleCalendarDialog scope={scope} snapshot={snapshot} stale={stale} />}
-        <button type="button" className="icon-button" aria-label={t.refresh} title={t.refresh} onClick={() => void refresh('manual')}><RefreshCw size={16} /><span className="sr-only">{t.refresh}</span></button>
-        {canManage && snapshot && <button type="button" className="primary-button" aria-label={t.newEvent} disabled={busy} onClick={startNew}><Plus size={16} />{t.newItem}</button>}
-      </div></header>}
+    {!proposal && <CalendarHead name={t.teamCalendar} level="h3" month={month} onShift={shiftMonth} onToday={() => showDay(localDateKey(new Date()))}
+      status={notice ? <span className="team-calendar-notice" role="status">{t[notice]}</span> : null}>
+      {googleAvailable && snapshot && <GoogleCalendarDialog scope={scope} snapshot={snapshot} stale={stale} />}
+      <button type="button" className="icon-button" aria-label={t.refresh} title={t.refresh} onClick={() => void refresh('manual')}><RefreshCw size={16} aria-hidden="true" /></button>
+      {canManage && snapshot && <button type="button" className="primary-button" aria-label={t.newEvent} disabled={busy} onClick={startNew}><Plus size={16} aria-hidden="true" /><span>{t.newEvent}</span></button>}
+    </CalendarHead>}
     {!(shown && editable) && errorLine}
     {proposal && !snapshot && !error && <p role="status">{t.loadingCalendar}</p>}
     {stale && snapshot ? <p className="team-calendar-stale" role="status">{t.stale.replace('{time}', new Date(snapshot.observedAt).toLocaleTimeString(format.locale))}</p> : null}
     {snapshot?.truncated ? <p className="inline-note">{t.truncated}</p> : null}
     <div className={`team-calendar-layout${shown ? ' has-detail' : ''}`}>
-      {!proposal && <div className="team-calendar-main">
+      {!proposal && <div className="team-calendar-main"><div className="calendar-month">
         <div ref={grid} className="team-calendar-grid calendar-weeks" role="group" aria-label={t.days} style={{ '--weeks': days.length / 7 } as CSSProperties}>
           {format.weekdays.map((day) => <span key={day}>{day}</span>)}
           {days.map((day) => <CalendarDay key={day.date} day={day} today={day.date === todayKey} selected={selectedDay === day.date}
@@ -440,7 +435,9 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
             lines={lines} entries={byDay.get(day.date) ?? []} more={count => t.more.replace('{count}', String(count))}
             onPick={() => pickDay(day.date)} onMore={() => listDay(day.date)} />)}
         </div>
-        <div className="team-calendar-agenda"><div className="team-calendar-agenda-head"><h4>{t.agenda}</h4><small>{selectedDay ? new Date(selectedDay + 'T12:00:00').toLocaleDateString(format.locale, { dateStyle: 'medium' }) : format.month(month)} · {format.count('events', visible.length)} · {format.count('completions', visibleCompletions.length)}{boardTruncated ? t.boardLimit : ''}</small></div>
+        <CalendarLegend kinds={new Set(days.flatMap(day => (byDay.get(day.date) ?? []).map(entry => entry.kind)))} /></div>
+        <div className="team-calendar-agenda"><div className="team-calendar-agenda-head"><h4>{t.agenda}</h4>
+          {selectedDay && <button type="button" className="text-button team-calendar-month-all" onClick={() => setSelectedDay(null)}>{t.wholeMonth}</button>}<small>{selectedDay ? new Date(selectedDay + 'T12:00:00').toLocaleDateString(format.locale, { dateStyle: 'medium' }) : format.month(month)} · {format.count('events', visible.length)} · {format.count('completions', visibleCompletions.length)}{boardTruncated ? t.boardLimit : ''}</small></div>
           {!snapshot ? <p>{error ? t.unavailable : t.loadingCalendar}</p> : !agendaRows.length ? <p>{t.noTeamEvents}</p> : <ol>{agendaRows.map((row) => 'event' in row
             ? eventRow(row.event)
             : <li key={row.item.cardId + row.kind} className={row.kind}>

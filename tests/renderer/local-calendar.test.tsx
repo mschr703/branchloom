@@ -138,7 +138,7 @@ it('shows the same moments again instead of saving other ones when the device mo
   await input('dialog input[type="time"]', '03:00');
   const times = () => [...el.querySelectorAll<HTMLInputElement>('dialog input[type="date"], dialog input[type="time"]')].map((field) => field.value);
   const [, , , end] = times();
-  const month = () => [el.querySelector('.project-calendar-month-controls strong'), el.querySelector('.calendar-day-pick')]
+  const month = () => [el.querySelector('.calendar-head-month'), el.querySelector('.calendar-day-pick')]
     .map((item) => item!.getAttribute('aria-label') ?? item!.textContent), before = month();
   process.env.TZ = 'America/New_York';
   await click('dialog button[type="submit"]');

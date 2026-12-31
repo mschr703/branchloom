@@ -38,8 +38,8 @@ it.each([
     <ProjectCalendarView snapshot={snapshot} onOpenCard={vi.fn()} />
   </UiLanguageContext.Provider>);
   expect(host.querySelector('.project-calendar')?.getAttribute('aria-label')).toBe(name);
-  expect(host.querySelector('.project-calendar-month-controls strong')?.textContent)
-    .toBe(at.toLocaleDateString(languageLocale(language), { month: 'long', year: 'numeric' }));
+  expect(host.querySelector('.calendar-head-month')?.textContent?.replace(/\s/g, ' '))
+    .toBe(at.toLocaleDateString(languageLocale(language), { month: 'long', year: 'numeric' }).replace(/\s/g, ' '));
   const time = at.toLocaleTimeString(languageLocale(language), { hour: '2-digit', minute: '2-digit' });
   expect(host.querySelector('.is-planned time')?.getAttribute('datetime')).toBe(date);
   expect(host.querySelector('.is-completed time')?.getAttribute('datetime')).toBe(date + 'T14:25');
@@ -61,9 +61,9 @@ it.each([
   </UiLanguageContext.Provider>));
   try {
     await render(language);
-    expect(host.querySelector('.team-calendar-header h3')?.textContent).toBe(team);
+    expect(host.querySelector('.calendar-head-month')?.getAttribute('aria-label')?.startsWith(team + ': ')).toBe(true);
     expect(host.querySelector('.team-calendar-actions')).toBeNull();
-    await act(async () => host.querySelector<HTMLButtonElement>('.team-calendar-top-actions .primary-button')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('.calendar-head-actions .primary-button')!.click());
     expect(host.querySelector('.team-calendar-actions button')?.textContent).toBe(create);
     expect(host.querySelector('.team-calendar-agenda time')?.getAttribute('datetime')).toBe(stamp);
     expect(host.querySelector('.team-calendar-agenda time')?.textContent).toContain(time);
