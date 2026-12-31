@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, type SpawnSyncOptions } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { expect, it, onTestFinished } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { saveCardWork } from '../../src/main/card-work-commit';
 import { DONE_MARKER, type SessionRunner } from '../../src/main/cli';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
@@ -14,6 +14,17 @@ import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../.
 import { StudioStore } from '../../src/main/store';
 import { applyWorkflowPlan, saveWorkflowPlan } from '../../src/main/workflow-plan';
 import { WorkflowEngine } from '../../src/main/workflows';
+
+/** A busy computer. Each question to Git takes this long and the clock goes on by as much, but nobody waits for it here. */
+const computer = vi.hoisted(() => ({ takes: 0, ahead: 0 }));
+vi.mock('node:child_process', async original => {
+  const real = await original<typeof import('node:child_process')>();
+  return { ...real, spawnSync: (command: string, args: string[], options: SpawnSyncOptions) => {
+    const late = options.timeout && computer.takes >= options.timeout;
+    computer.ahead += late ? options.timeout! : computer.takes;
+    return late ? { error: new Error('Git took too long'), status: null, stdout: '', stderr: '' } : real.spawnSync(command, args, options);
+  } };
+});
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, windowsHide: true, encoding: 'utf8' }).trim();
 const original = 'synthetic original\n', changed = 'synthetic change\n';
@@ -110,6 +121,16 @@ it.each(['moved file', 'file moved with git mv', 'moved folder', 'first set of 4
   else for (let part = 0; part < 40; part++) f.write(`part-${part}.txt`, `part ${part}\n`);
   await f.finish();
   expect(exactRunSave(f.db, f.id, f.save())).toBe(true);
+}, 60_000);
+
+it('attests the save on a busy computer', async () => {
+  const f = fixture(), now = Date.now.bind(Date);
+  f.write('tracked.txt', changed);
+  await f.finish();
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now() + computer.ahead);
+  computer.takes = 4_000;
+  try { expect(exactRunSave(f.db, f.id, f.save())).toBe(true); }
+  finally { computer.takes = 0; clock.mockRestore(); }
 }, 60_000);
 
 it.each(['edit', 'extra'] as const)('leaves normal saving intact but excludes a later %s even on a repeated capture', async kind => {
