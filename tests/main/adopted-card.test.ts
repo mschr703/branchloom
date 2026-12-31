@@ -215,6 +215,8 @@ describe('the route of an adopted card', () => {
       } finally { db.exec('ROLLBACK TO changed; RELEASE changed'); }
     }
     expect(shown().stepCards).toHaveLength(2);
+    f.store.updateCard({ id: a, labels: ['checked'], priority: 'high' });
+    expect(shown().stepCards).toHaveLength(2);
     f.store.moveCard({ id: a, columnId: f.column('To Do') });
     expect(shown().stepCards).toBeUndefined();
   });
@@ -264,6 +266,21 @@ describe('the route of an adopted card', () => {
       hint(true);
       // A receipt for an adopted card remains necessary even after it left the active route.
       expect(db.prepare('DELETE FROM card_adoptions WHERE card_id=?').run(b).changes).toBe(1);
+      hint(false);
+    });
+    variant(() => {
+      // Somebody sorts the adopted cards. That takes nothing back.
+      f.store.updateCard({ id: b, labels: ['checked'], priority: 'high' });
+      f.store.moveCard({ id: b, columnId: f.store.createColumn({ projectId: f.projectId, name: 'Shipped' }).id });
+      hint(true);
+      f.store.updateCard({ id: b, description: 'Now it has to do something else.' });
+      hint(false);
+    });
+    variant(() => {
+      // Nobody knows what an earlier version of the app adopted, so every edit counts there.
+      db.prepare('UPDATE card_adoptions SET content_revision=NULL WHERE card_id=?').run(b);
+      hint(true);
+      f.store.updateCard({ id: b, labels: ['checked'] });
       hint(false);
     });
     variant(() => {

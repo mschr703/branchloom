@@ -1,5 +1,6 @@
 import { stepCardAdoption, type WorkflowRunEvidence, type WorkflowRunEvidenceRow, type WorkflowStepCard } from '../shared/workflow-evidence';
 import type { Workflow } from '../shared/types';
+import { fitsCard } from './card-work-revision';
 import type { StudioStore } from './store';
 import { runDependencyQuery } from './run-dependency-query';
 
@@ -7,8 +8,11 @@ const MAX_ROWS = 200;
 
 // Both a step and an input linked from outside it need a current receipt.
 // A later run in a different folder must never count for the recorded step.
-const currentReceipt = `a.item_id IS NOT NULL AND a.column_id=c.column_id
-  AND c.completed_at IS a.completed_at AND c.updated_at<=a.finished_at`;
+// Whoever sorts the card or moves it on leaves its receipt as it is. What an
+// earlier version of the app adopted says nothing about the work, so every edit counts there.
+const position = (columnId: string) => `(SELECT position FROM columns WHERE id=${columnId})`;
+const currentReceipt = `a.item_id IS NOT NULL AND ${position('c.column_id')}>=${position('a.column_id')} AND c.completed_at IS a.completed_at
+  AND CASE WHEN a.content_revision IS NULL THEN c.updated_at<=a.finished_at ELSE ${fitsCard('a')} END`;
 const matchesRun = `s.state='exited' AND s.exit_code=0 AND s.ended_at<=a.finished_at
   AND (latest.id=s.id OR (
     i.source_kind='local-run' AND latest.state='exited' AND latest.exit_code=0
@@ -16,9 +20,9 @@ const matchesRun = `s.state='exited' AND s.exit_code=0 AND s.ended_at<=a.finishe
     AND latest.started_at>=s.ended_at AND latest.ended_at BETWEEN latest.started_at AND a.finished_at
     AND NOT EXISTS (SELECT 1 FROM workflow_progress other WHERE other.session_id=latest.id)
     AND EXISTS (SELECT 1 FROM session_card_revisions r WHERE r.session_id=s.id
-      AND r.card_id=c.id AND r.content_revision=c.content_revision)
+      AND r.card_id=c.id AND ${fitsCard('r')})
     AND EXISTS (SELECT 1 FROM session_card_revisions r WHERE r.session_id=latest.id
-      AND r.card_id=c.id AND r.content_revision=c.content_revision)
+      AND r.card_id=c.id AND ${fitsCard('r')})
   ))`;
 const receiptJoins = `LEFT JOIN integration_items i ON i.card_id=c.id AND i.project_id=w.project_id AND i.state='integrated'
   LEFT JOIN card_adoptions a ON a.item_id=i.id AND a.card_id=c.id
