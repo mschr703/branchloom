@@ -63,12 +63,32 @@ describe('a single word in common', () => {
       { kind: 'decision', change: 'new', text: LAMPS, via: 'possible', cards: ['Lampen in der Küche'], words: ['Fenster'] }] });
   });
 
-  it('counts the forms of one word once and needs no named card', () => {
+  it.each([['Kamera am Fenster', LAMPS, 'In den Fenstern spiegelt sich sonst das Licht.', 'Fenster'],
+    ['Лампа у двери', 'Лампы горят всю ночь.', 'Лампу видно издалека.', 'Лампы']])('counts the forms of one word once and needs no named card: %s', (title, what, why, word) => {
+    const f = train(), id = f.card(title), run = f.finish(id);
+    keepDecision(f.store, { projectId: f.projectId, what, why, replaces: [], language: 'de' });
+    expect(managerDecisionStale(f.store, run)).toBe(false);
+    expect(requirementChanges(f.store, id).nearby).toMatchObject([{ text: what, words: [word] }]);
+  });
+
+  it.each([['Daten aus Datei lesen', 'Die Daten kommen aus einer Datei je Monat.'], ['Eingabe im Eingang', 'Jede Eingabe landet zuerst im Eingang.'],
+    ['Termin im Terminal', 'Ein Termin erscheint nie im Terminal.']])('takes two words that only begin alike for two: %s', (title, what) => {
+    const f = train(), id = f.card(title), run = f.finish(id);
+    f.decide(what);
+    expect(managerDecisionStale(f.store, run)).toBe(true);
+    expect(requirementChanges(f.store, id).changed[0]!.words).toHaveLength(2);
+  });
+
+  it('is not all there is when the other word is one that many cards use', () => {
     const f = train();
+    ['Fenster streichen', 'Fenster abdichten'].forEach(title => f.card(title));
     f.finish(f.camera);
-    keepDecision(f.store, { projectId: f.projectId, what: LAMPS, why: 'In den Fenstern spiegelt sich sonst das Licht.', replaces: [], language: 'de' });
-    expect(f.held()).toEqual([]);
-    expect(requirementChanges(f.store, f.camera).nearby).toMatchObject([{ text: LAMPS, words: ['Fenster'] }]);
+    f.decide('Die Kamera am Fenster bleibt aus.');
+    expect(f.held()).toEqual([f.camera]);
+    // Somebody else's card must not turn a held result into a free one.
+    f.card('Fenster messen');
+    expect(f.held()).toEqual([f.camera]);
+    expect(requirementChanges(f.store, f.camera).changed).toMatchObject([{ words: ['Kamera', 'Fenster'] }]);
   });
 
   it('counts the overlapping pairs of a Chinese word once', () => {

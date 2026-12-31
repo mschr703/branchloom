@@ -170,14 +170,21 @@ export type MatchedCard = Pick<Card, 'id' | 'title' | 'description' | 'labels'> 
 /** `words` is what both name when no card, link or label connects them. `near` is a single one of them, which proves no connection. */
 export interface DecisionMatch<T> { item: T; score: number; near: boolean; words: string[] }
 
-const stem = (term: string) => term.slice(0, Math.max(4, term.length - 2)), han = (term: string) => /\p{Script=Han}/u.test(term);
+const han = (term: string) => /\p{Script=Han}/u.test(term);
+/** Only these endings make another form of a word. With any other it may be a different one, such as Daten and Datei. */
+const ending = /^(?:e[mnrs]?|[ns]|[аеиоуыэюя])?$/;
+function sameWord(one: string, other: string): boolean {
+  let at = 0;
+  while (at < one.length && one[at] === other[at]) at++;
+  return at > 2 && ending.test(one.slice(at)) && ending.test(other.slice(at));
+}
 /** Two forms of one word are one thing in common, and so are the overlapping pairs of a Chinese one. In the spelling of the decision. */
 function sharedWords(terms: readonly string[], source: string): string[] {
   const words: string[] = [], text = plain(source);
   for (const term of terms) {
     const last = words.at(-1) ?? '', longer = last + term.slice(1);
     if (han(term) && last.endsWith(term[0]!) && text.includes(longer)) words[words.length - 1] = longer;
-    else if (han(term) || !words.some(word => word.startsWith(stem(term)) && term.startsWith(stem(word)))) words.push(term);
+    else if (han(term) || !words.some(word => sameWord(word, term))) words.push(term);
   }
   const spelling = new Map((source.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []).reverse().map(word => [plain(word).trim(), word]));
   return words.map(word => spelling.get(word) ?? word);
@@ -194,7 +201,7 @@ export function matchDecisions<T extends Matchable>(open: readonly T[], card: Ma
     if (!spread.has(term)) spread.set(term, others.filter(other => mentions(other, term)).length > Math.max(3, others.length / 4));
     return spread.get(term)!;
   };
-  const hits = (terms: readonly string[], where: string) => terms.filter(term => mentions(where, term) && !common(term));
+  const hits = (terms: readonly string[], where: string) => terms.filter(term => mentions(where, term)), rare = (terms: readonly string[]) => terms.filter(term => !common(term)).length;
   return open.flatMap(item => {
     if (unsafe([item.what, item.why, item.question ?? ''])) return [];
     const head = telling(item.question ? `${item.question} ${item.what}` : item.what), rest = telling(item.why).filter(term => !head.includes(term));
@@ -202,9 +209,10 @@ export function matchDecisions<T extends Matchable>(open: readonly T[], card: Ma
     if (linked) return [{ item, score: linked, near: false, words: [] }];
     const named = hits(head, text), all = [...named, ...hits(rest, text)];
     // An answer was given for one card, so it has to be about more than the same word.
-    if (!(item.kind !== 'answer' && hits(head, title).length || named.length && all.length > 1)) return [];
+    if (!(item.kind !== 'answer' && rare(hits(head, title)) || rare(named) && rare(all) > 1)) return [];
+    // A common word tells too little to find a decision with. Next to another one it still counts.
     const words = sharedWords(all, [item.question, item.what, item.why].filter(Boolean).join('\n'));
-    return [{ item, score: all.length, near: words.length === 1 && !(han(words[0]!) && words[0]!.length > 3), words }];
+    return [{ item, score: rare(all), near: words.length === 1 && !(han(words[0]!) && words[0]!.length > 3), words }];
   }).sort((a, b) => b.score - a.score);
 }
 export const matchingDecisions = <T extends Matchable>(...input: Parameters<typeof matchDecisions<T>>): (T & { near?: true })[] =>
