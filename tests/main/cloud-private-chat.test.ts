@@ -264,6 +264,48 @@ it.each([['one missed check', 'x', ''], ['two separate missed checks', 'x-x', ''
   expect(await result).toBe(expected || 'Synthetic advice');
 });
 
+it.each([['the server answers again', ''], ['it refuses the person', errors.denied], ['the person stops', errors.cancelled], ['the time for an answer is over', errors.unavailable]] as const)(
+  'keeps an answer to itself while the team server restarts, until %s', async (end, expected) => {
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  const f = fixture(), view = await f.select(), answers = f.remote.workspace.getMockImplementation()!;
+  let signal!: AbortSignal;
+  f.run.mockImplementationOnce((_agent, stop) => new Promise((resolve, reject) => {
+    signal = stop;
+    stop.addEventListener('abort', () => reject(Error(String(stop.reason))), { once: true });
+    f.remote.workspace.mockImplementation(async () => { throw Error('Coordinator request failed (HTTP 502).'); });
+    setTimeout(() => resolve(talk('Synthetic advice')), 40_000);
+  }));
+  let shown: string | undefined;
+  const result = f.ask(view.ticket).then(next => { shown = next!.answer; }, (reason: Error) => { shown = reason.message; });
+  await vi.advanceTimersByTimeAsync(39_000);
+  expect(signal.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(41_000);
+  expect(shown).toBeUndefined();
+  if (end === 'the server answers again') f.remote.workspace.mockImplementation(answers);
+  if (end === 'it refuses the person') { f.workspace.projects.length = 0; f.remote.workspace.mockImplementation(answers); }
+  if (end === 'the person stops') await f.service.cloudPrivateChat({ ...f.scope, action: 'stop', ticket: view.ticket });
+  await vi.advanceTimersByTimeAsync(end === 'the time for an answer is over' ? 110_000 : 5_000);
+  await result;
+  expect(shown).toBe(expected || 'Synthetic advice');
+  expect(f.run).toHaveBeenCalledOnce();
+  expect(f.service.busy).toBe(false);
+});
+
+it('names the time limit and not the team server once the server has answered again', async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  const f = fixture(), view = await f.select();
+  f.run.mockImplementationOnce((_agent, stop) => new Promise((_resolve, reject) => {
+    stop.addEventListener('abort', () => reject(Error(String(stop.reason))), { once: true });
+  }));
+  const outcome = f.ask(view.ticket).then(() => 'shown', (reason: Error) => reason.message);
+  await vi.advanceTimersByTimeAsync(0);
+  f.remote.workspace.mockRejectedValueOnce(Error('Coordinator request failed (HTTP 502).'));
+  await vi.advanceTimersByTimeAsync(190_000);
+  expect(await outcome).toBe(errors.timeout);
+});
+
 it('aborts only the matching ticket and will not launch twice or retry a paid attempt', async () => {
   const f = fixture();
   const view = await f.select();
