@@ -263,6 +263,7 @@ it.each([
   ['a refusal', () => { workspace.mockRejectedValue(new Error('Team access was revoked or is unavailable.')); return focus(); }],
   ['another signed-in member', () => { workspace.mockResolvedValue({ ...editor, member: { ...editor.member, id: 'next' } }); return focus(); }],
   ['a switch to another member and back', async () => { await teamView('next').render(); await teamView().render(); }],
+  ['a switch to another member whose check is still running', () => { workspace.mockReturnValue(new Promise(() => undefined)); return teamView('next').render(); }],
   ['a switch to another project', () => teamView(undefined, 'two').render()],
 ] as const)('drops an unsent idea after %s, even during an outage, and never brings it back', async (_, change) => {
   workspace.mockResolvedValue(editor);
