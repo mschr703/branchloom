@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setCardAgentChoice } from '../../src/main/card-agent-choice';
 import { saveCardWorkspace } from '../../src/main/card-workspace';
+import { DONE_MARKER } from '../../src/main/cli';
+import { REVIEW_PASS_MARKER, reviewOfCommit } from '../../src/main/queue-agent-review';
+import { queueOutlook } from '../../src/main/queue-outlook';
+import { queueRetry } from '../../src/shared/queue-cards';
 import { isQueueRoute, usualQueueColumns, type QueueRouteInput } from '../../src/shared/queue-route';
 import { board, closeBoards, type Board } from './queue-side-by-side-fixture';
 
@@ -113,6 +117,78 @@ describe('the switch of the queue', () => {
     saveCardWorkspace(f.store.db, f.id('Karte 1'), { folder: 'project', baseRef: null });
     switchOn(f);
     expect(f.starts.map(start => start.folder)).toEqual([null]);
+  }, TIME);
+});
+
+describe('a second agent that reads every finished change', () => {
+  const PASSED = `Nothing blocks this.\n${REVIEW_PASS_MARKER}\n${DONE_MARKER}`;
+
+  it('belongs to the route until somebody takes it out again', () => {
+    const f = board({ cards: 1 });
+    const saved = f.store.saveQueueRoute(route(f, { reviewerId: f.claude.id }));
+    expect(saved.steps).toMatchObject([{ agentId: f.codex.id, useWorktree: true, qualityReview: false, cardAgentFirst: true },
+      { columnId: columnId(f, 'Review'), agentId: f.claude.id, useWorktree: true, qualityReview: true }]);
+    expect(f.store.saveQueueRoute(route(f)).steps).toMatchObject([{ agentId: f.codex.id, useWorktree: false }, { agentId: null, qualityReview: false }]);
+  }, TIME);
+
+  it('is never the one who built it, and needs a commit to compare with', () => {
+    const f = board({ cards: 1 });
+    expect(() => f.store.saveQueueRoute(route(f, { reviewerId: f.codex.id }))).toThrow('Independent review must be the final');
+    expect(queueOutlook(f.store, f.project.id).commit).toBe(true);
+    const plain = board({ cards: 1, git: false });
+    expect(queueOutlook(plain.store, plain.project.id).commit).toBe(false);
+    expect(() => plain.store.saveQueueRoute(route(plain, { reviewerId: plain.claude.id }))).toThrow('Die unabhängige Prüfung braucht einen ersten gespeicherten Git-Stand.');
+    expect(plain.store.snapshot(plain.project.id).workflows.filter(isQueueRoute)).toEqual([]);
+  }, TIME);
+
+  it('releases one card and sets another one aside while the queue goes on', async () => {
+    const f = board({ cards: 3, capacity: 2 });
+    switchOn(f, { reviewerId: f.claude.id });
+    await f.succeed('Karte 1');
+    expect(f.starts.at(-1)).toMatchObject({ title: 'Karte 1', agentId: f.claude.id, readOnly: true, review: { diff: expect.stringContaining('Karte 1.txt') } });
+    // Something else went into the project meanwhile.
+    f.commit(f.path, 'other.txt', 'Of another card');
+    await f.end('Karte 1', 0, PASSED);
+    expect([f.flowOf('Karte 1')!.state, f.column('Karte 1')]).toEqual(['done', 'Review']);
+    expect(f.running()).toEqual(['Karte 2', 'Karte 3']);
+    await f.succeed('Karte 2');
+    await f.end('Karte 2', 0, 'Points are counted twice.');
+    expect(f.flowOf('Karte 2')).toMatchObject({ state: 'paused', pauseReason: 'review', queueHold: {} });
+    expect([f.now().state, f.running()]).toEqual(['running', ['Karte 3']]);
+  }, TIME);
+
+  it('stays another agent when the choice is turned round before a new try', async () => {
+    const f = board({ cards: 1, capacity: 1 });
+    switchOn(f, { reviewerId: f.claude.id });
+    await f.succeed('Karte 1');
+    await f.fail('Karte 1');
+    f.queue.setState({ projectId: f.project.id, state: 'off' });
+    f.store.saveQueueRoute(route(f, { agentId: f.claude.id, reviewerId: f.codex.id }));
+    f.queue.retryCard(queueRetry(f.flowOf('Karte 1')!));
+    expect(f.starts.at(-1)).toMatchObject({ agentId: f.claude.id, readOnly: true });
+  }, TIME);
+
+  it('is not the agent that only this card has for the work', async () => {
+    const f = board({ cards: 1, capacity: 1 });
+    const own = f.store.saveAgent({ name: 'Own', kind: 'claude', command: f.claude.command, args: [], model: null, enabled: true });
+    setCardAgentChoice(f.store, { projectId: f.project.id, cardId: f.id('Karte 1'), choice: { agentId: own.id, model: null, effort: null } });
+    switchOn(f, { reviewerId: f.claude.id });
+    expect(f.starts.at(-1)).toMatchObject({ agentId: own.id });
+    await f.succeed('Karte 1');
+    await f.fail('Karte 1');
+    f.queue.setState({ projectId: f.project.id, state: 'off' });
+    f.store.saveQueueRoute(route(f, { reviewerId: own.id }));
+    f.queue.retryCard(queueRetry(f.flowOf('Karte 1')!));
+    expect(f.starts.at(-1)).toMatchObject({ agentId: f.claude.id, readOnly: true });
+    await f.fail('Karte 1');
+    // Whatever way it got there, its own word releases nothing.
+    const flow = f.flowOf('Karte 1')!;
+    f.store.db.prepare('UPDATE workflows SET steps_json = ? WHERE id = ?').run(JSON.stringify(flow.steps.map(step => step.qualityReview ? { ...step, agentId: own.id } : step)), flow.id);
+    f.queue.retryCard(queueRetry(f.flowOf('Karte 1')!));
+    expect(f.starts.at(-1)).toMatchObject({ agentId: own.id, readOnly: true });
+    await f.end('Karte 1', 0, PASSED);
+    expect(f.flowOf('Karte 1')).toMatchObject({ state: 'paused' });
+    expect(reviewOfCommit(f.store.db, f.id('Karte 1'), f.starts.at(-1)!.review!.sourceHead)).toBeNull();
   }, TIME);
 });
 

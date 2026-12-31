@@ -3,6 +3,7 @@ import type { IntegrationItem } from '../shared/integration-queue';
 import type { HandoffNotes } from '../shared/run-handoff';
 import { runOutcome, type RunOutcome } from '../shared/run-outcome';
 import type { RunResult } from '../shared/run-results';
+import type { SessionReview } from '../shared/session-review';
 import type { Card, Session } from '../shared/types';
 import type { ActivityRow } from './components/result-activity';
 
@@ -21,8 +22,12 @@ export const groupOf = (stage: ResultStage): ResultGroup | null => groups[stage]
 /** `bare` is the whole last message of an agent. It did not write it for others. */
 export interface AgentNotes { notes: HandoffNotes; bare?: true }
 
+/** What an agent that only read the work said about it afterwards. */
+export interface WorkReview { verdict: SessionReview['verdict']; agentName: string; at: string; report?: string }
+
 export interface ResultFacts {
   row: ActivityRow;
+  review?: WorkReview;
   /** Only for a run on this device. */
   session?: Session;
   card?: Card;
@@ -55,6 +60,8 @@ export function resultStage(facts: ResultFacts): ResultStage {
   if (current?.state === 'integrated' || item.state === 'integrated' || result?.inProject === true) return 'adopted';
   if (item.checkFailed) return 'checkFailed';
   if (current) return current.state as Exclude<IntegrationItem['state'], 'integrated'>;
+  // Without the run whose work it read, a review has no result of its own to show.
+  if (session?.review) return 'ended';
   const files = changedFiles(facts);
   // Work in Roblox Studio is in the game at once. Git knows nothing about it.
   const inGame = !files && result?.inGame;

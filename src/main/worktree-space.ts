@@ -111,6 +111,17 @@ export function requireFullCopy(path: string) {
     throw new Error('Die Prüfung braucht eine vollständige Arbeitskopie.');
 }
 
+/** Git makes the branch before the folder and leaves it behind when the folder fails, for example without a filter the project needs.
+ * The next start could then never use the name again. A branch with work of its own or in another folder stays. */
+export function dropUnusedBranch(root: string, path: string, branch: string, commit: string): boolean {
+  if (existsSync(path)) return false;
+  try {
+    git(root, ['merge-base', '--is-ancestor', 'refs/heads/' + branch, commit]);
+    git(root, ['branch', '--quiet', '-D', '--', branch]);
+    return true;
+  } catch { return false; }
+}
+
 /** The caller owns a new path and a card or run branch. The branch is never reset, including on recovery.
  * Git's sparse patterns must be installed before populating the index, or the largest files would still peak on disk. */
 export function createCheckout(input: { root: string; path: string; commit: string; branch: string; kept?: boolean;
@@ -120,7 +131,11 @@ export function createCheckout(input: { root: string; path: string; commit: stri
   const size = checkoutSize(root, commit, selected);
   requireSpace(resources(path), storageNeed(size, running, extras));
   const sparse = selected.length > 0;
-  git(root, ['worktree', 'add', ...(sparse ? ['--no-checkout'] : []), ...(kept ? ['--', path, branch] : ['-b', branch, '--', path, commit])]);
+  try { git(root, ['worktree', 'add', ...(sparse ? ['--no-checkout'] : []), ...(kept ? ['--', path, branch] : ['-b', branch, '--', path, commit])]); }
+  catch (error) {
+    if (!kept) dropUnusedBranch(root, path, branch, commit);
+    throw error;
+  }
   if (sparse) {
     const paths = [...new Set([...selected, ...ROOT_FILES])];
     git(path, ['sparse-checkout', 'set', '--no-cone', '--no-sparse-index', '--stdin'], paths.map(name => '/' + name + '\n').join(''));

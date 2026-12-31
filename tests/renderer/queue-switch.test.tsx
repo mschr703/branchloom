@@ -27,7 +27,7 @@ const snapshot = (queue: Partial<ProjectSnapshot['queue']> = {}, more: Partial<P
   queue: { projectId: 'project', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null, continueBlocked: false, autoResumeIdle: false, runUntil: null, ...queue },
   ...more,
 } as ProjectSnapshot);
-const outlook = (more: Partial<QueueOutlook> = {}): QueueOutlook => ({ width: { cards: 4, set: 4, reason: null }, deviceLimit: null, next: [{ id: 'd', title: 'Bohnen' }], waiting: { cards: [], more: false }, leftOut: 0, ...more });
+const outlook = (more: Partial<QueueOutlook> = {}): QueueOutlook => ({ width: { cards: 4, set: 4, reason: null }, commit: true, deviceLimit: null, next: [{ id: 'd', title: 'Bohnen' }], waiting: { cards: [], more: false }, leftOut: 0, ...more });
 const session = (id: string, cardId: string, state: 'running' | 'exited' = 'running') => ({ id, cardId, projectId: 'project', agentId: 'agent', state, startedAt: at }) as ProjectSnapshot['sessions'][number];
 
 const methods = { show: HTMLDialogElement.prototype.showModal, close: HTMLDialogElement.prototype.close };
@@ -88,7 +88,7 @@ describe('switching the queue on', () => {
     await pick(dialog()!, 'Agent', 'other');
     await pick(dialog()!, 'Fertige Karten warten in', 'done');
     await press(host, '.queue-switch-dialog .primary-button');
-    expect(api.saveQueueRoute).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', name: 'Automatik', workColumnId: 'execute', doneColumnId: 'done', agentId: 'other', model: null, effort: null });
+    expect(api.saveQueueRoute).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', name: 'Automatik', workColumnId: 'execute', doneColumnId: 'done', agentId: 'other', model: null, effort: null, reviewerId: null });
     expect(api.queueStartPreview).toHaveBeenCalledWith(expect.objectContaining({ templateWorkflowId: 'route', durationHours: 8 }));
     expect(api.setProjectQueue).not.toHaveBeenCalled();
     await act(async () => button(host, 'Starten').click());
@@ -147,6 +147,95 @@ describe('the agent of the switch', () => {
     expect(dialog()!.textContent).toContain('Programm fehlt · Wähle unter Agenten ein installiertes Programm');
     await pick(dialog()!, 'Agent', 'other');
     expect(dialog()!.textContent).not.toContain('Wähle unter Agenten');
+  });
+});
+
+describe('who works and who reviews', () => {
+  const profile = (id: string, name: string, kind: string, role?: string) => ({ id, name, kind, command: kind, args: [], model: null, enabled: true, ...(role && { role }) });
+  const agents = [profile('agy', 'Antigravity CLI', 'antigravity'), profile('build', 'Bauer', 'claude', 'coding'), profile('claude', 'Claude Code', 'claude'), profile('codex', 'Codex CLI', 'codex'), profile('look', 'Abnahme', 'claude', 'review')];
+  const locateAgents = vi.fn(async () => agents.map(({ id, kind }) => ({ profileId: id, kind, command: kind, available: kind !== 'codex', version: null, status: kind === 'codex' ? 'missing' : 'found' })));
+  const only = (...ids: string[]) => ({ agents: agents.filter(item => ids.includes(item.id)) }) as unknown as Partial<ProjectSnapshot>;
+  const field = (host: HTMLElement, label: string) => [...host.querySelectorAll('label')].find(item => item.textContent!.startsWith(label))?.querySelector('select');
+  const opened = async (more: Partial<ProjectSnapshot>, api: object = {}, answer = outlook()) => {
+    const shown = await board(snapshot({}, more), answer, 'de', { locateAgents, ...api });
+    await press(shown.host, '.queue-switch');
+    return { ...shown, dialog: shown.dialog()!, save: () => press(shown.host, '.queue-switch-dialog .primary-button') };
+  };
+
+  it('suggests a profile for coding, then a program that is made for it', async () => {
+    expect(field((await opened({ agents } as unknown as Partial<ProjectSnapshot>)).dialog, 'Agent')!.value).toBe('build');
+    await clearShown();
+    expect(field((await opened(only('agy', 'claude', 'codex', 'look'))).dialog, 'Agent')!.value).toBe('claude');
+    await clearShown();
+    // Whoever only reviewed last did not build anything.
+    const reviewed = { ...session('1', 'a', 'exited'), agentId: 'look', review: { verdict: 'released', head: 'x' } } as unknown as ProjectSnapshot['sessions'][number];
+    expect(field((await opened({ ...only('agy', 'claude', 'look'), sessions: [reviewed] })).dialog, 'Agent')!.value).toBe('claude');
+  });
+
+  it('lets a second agent read every finished change', async () => {
+    const { dialog, api, save } = await opened(only('build', 'claude', 'codex', 'agy'));
+    const review = field(dialog, 'Unabhängige Prüfung')!;
+    expect([review.value, [...review.options].map(item => item.textContent)]).toEqual(['', ['Ohne', 'Claude Code', expect.stringContaining('Codex CLI')]]);
+    expect(dialog.textContent).not.toContain('Ein zweiter Agent liest');
+    await pick(dialog, 'Unabhängige Prüfung', 'claude');
+    expect(dialog.textContent).toContain('Gibt er sie nicht frei, bleibt die Karte bei dir liegen.');
+    await save();
+    expect(api.saveQueueRoute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: 'build', reviewerId: 'claude' }));
+  });
+
+  it('keeps the choice, and lets both change places', async () => {
+    const chosen = { ...route, steps: [{ ...steps[0]!, agentId: 'build' }, { ...steps[1]!, agentId: 'claude', qualityReview: true }] };
+    const { dialog } = await opened({ ...only('build', 'claude', 'agy'), workflows: [chosen] });
+    const both = () => [field(dialog, 'Agent')!.value, field(dialog, 'Unabhängige Prüfung')?.value];
+    expect(both()).toEqual(['build', 'claude']);
+    await pick(dialog, 'Agent', 'claude');
+    expect(both()).toEqual(['claude', 'build']);
+    await pick(dialog, 'Agent', 'agy');
+    expect(both()).toEqual(['agy', 'build']);
+    // This program cannot be kept from writing, so it never reviews.
+    await pick(dialog, 'Agent', 'build');
+    expect(both()).toEqual(['build', '']);
+  });
+
+  it('makes the reviewer itself where only one program is there', async () => {
+    const saveAgent = vi.fn(async () => profile('new-one', 'Prüfer', 'claude', 'review'));
+    const { dialog, api, save } = await opened(only('claude', 'codex', 'agy'), { saveAgent });
+    await pick(dialog, 'Unabhängige Prüfung', 'new');
+    expect(field(dialog, 'Unabhängige Prüfung')!.selectedOptions[0]!.textContent).toBe('Neuer Prüfer mit Claude Code');
+    expect(saveAgent).not.toHaveBeenCalled();
+    await save();
+    expect(saveAgent).toHaveBeenCalledExactlyOnceWith({ name: 'Prüfer', kind: 'claude', command: 'claude', args: [], model: null, enabled: true, role: 'review' });
+    expect(api.saveQueueRoute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: 'claude', reviewerId: 'new-one' }));
+    await clearShown();
+    const refused = await opened(only('claude'), { saveAgent: vi.fn(async () => { throw new Error('no'); }) });
+    await pick(refused.dialog, 'Unabhängige Prüfung', 'new');
+    await refused.save();
+    expect(refused.api.saveQueueRoute).not.toHaveBeenCalled();
+  });
+});
+
+describe('a project without a commit', () => {
+  const place = { status: 'connected' as const, path: '/garden', root: '/garden', missingCommit: true, emptyBranch: 'main' };
+  const plain = (set: 1 | 4) => outlook({ width: { cards: 1, set, reason: set === 1 ? null : 'no-git' }, commit: false });
+
+  it('gets its first state right where it is missing', async () => {
+    const projectGitSetup = vi.fn(async () => place);
+    const { host, dialog } = await board(snapshot(), plain(4), 'de', { projectGitSetup });
+    await press(host, '.queue-switch');
+    expect(dialog()!.textContent).toContain('Das Projekt hat noch keinen Commit');
+    expect(button(dialog()!, 'Ersten Stand vorbereiten')).toBeTruthy();
+    // One card after the other works without it.
+    expect(dialog()!.querySelector<HTMLButtonElement>('footer .primary-button')!.disabled).toBe(false);
+  });
+
+  it('asks for it with one card at a time only when a second agent is to read the change', async () => {
+    const { host, dialog } = await board(snapshot(), plain(1), 'de', { projectGitSetup: vi.fn(async () => place) });
+    await press(host, '.queue-switch');
+    expect(button(dialog()!, 'Ersten Stand vorbereiten')).toBeUndefined();
+    await pick(dialog()!, 'Unabhängige Prüfung', 'other');
+    expect(button(dialog()!, 'Ersten Stand vorbereiten')).toBeTruthy();
+    expect(dialog()!.textContent).toContain('Dafür braucht das Projekt zuerst einen gespeicherten Git-Stand.');
+    expect(dialog()!.querySelector<HTMLButtonElement>('footer .primary-button')!.disabled).toBe(true);
   });
 });
 
@@ -235,7 +324,8 @@ describe('the queue while it runs', () => {
 
   it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('leaves no German behind in %s', async language => {
     const names = ['Tomaten', 'Gurken', 'Salat', 'Bohnen', 'To Do', 'Executing', 'Review', 'Done', 'Autopilot'];
-    for (const value of [running, snapshot()]) {
+    const reviewed = snapshot({}, { workflows: [{ ...route, steps: [steps[0]!, { ...steps[1]!, agentId: 'other', qualityReview: true }] }] });
+    for (const value of [running, snapshot(), reviewed]) {
       const { host } = await board(value, outlook({ waiting: { more: false, cards: [{ id: 'b', title: 'Gurken', waitsFor: [{ title: 'Tomaten', state: 'open' }] }] } }), language);
       await press(host, '.queue-switch');
       for (const text of [queueSwitchText, queueCardsText]) expect(leftInGerman(host, language, text, names)).toEqual([]);

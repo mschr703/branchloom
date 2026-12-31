@@ -191,6 +191,14 @@ async function waitFor(check, label, timeout = 30_000) {
 }
 const expect = (value, label) => { if (!value) throw new Error(`Failed: ${label}`); note(`OK ${label}`); };
 const state = () => existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : {};
+/** What Branchloom last saved and what Windows will start next. Only times and marks, no event text. */
+function progress() {
+  const { scopes = [], launches = [], ...saved } = state();
+  const planned = simulate ? '' : system('schtasks.exe', '/Query', '/TN', TASK, '/XML').stdout ?? '';
+  return JSON.stringify({ ...saved, launches: launches.length, checkRunning: existsSync(join(profile, 'background-reminder-check.pid')),
+    windowsStartsAt: [...planned.matchAll(/<StartBoundary>([^<]+)/g)].map(([, time]) => time),
+    teams: scopes.map(({ confirmedAt, events }) => ({ confirmedAt, events })) }, null, 1);
+}
 const key = (event) => `${event.id}@${event.startsAt}`;
 const reminded = (event) => state().delivered?.includes(key(event)) === true;
 
@@ -338,7 +346,7 @@ try {
   await desktop.quit();
 } catch (error) {
   failed = true;
-  process.stderr.write(`BACKGROUND_REMINDERS_FAILED ${error.stack ?? error}\n${JSON.stringify(state(), null, 1).slice(0, 3000)}\n`);
+  process.stderr.write(`BACKGROUND_REMINDERS_FAILED ${error.stack ?? error}\n${progress()}\n`);
 } finally {
   if (!reportCleanUp(cleanUp())) failed = true;
   if (!simulate && installedTask() !== installedBefore) {

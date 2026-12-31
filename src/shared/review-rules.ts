@@ -12,12 +12,16 @@ export interface ReviewRule {
   sourceLabel: string;
   createdAt: string;
   updatedAt: string;
+  /** Only about how the agent writes to the person, as they said themselves. A change to it says nothing about a finished result.
+   * Counts in a project of one's own. In a shared one every rule is about the result. */
+  talkOnly?: true;
 }
 
 export interface CreateReviewRuleFromComment {
   projectId: string;
   sourceKind: Exclude<ReviewRuleSource, 'starter' | 'correction'>;
   sourceId: string;
+  talkOnly?: boolean;
 }
 
 /** The first one matters most. A rule the project already has is not added again. */
@@ -31,4 +35,5 @@ export interface UpdateReviewRule {
   id: string;
   body?: string;
   enabled?: boolean;
+  talkOnly?: boolean;
 }

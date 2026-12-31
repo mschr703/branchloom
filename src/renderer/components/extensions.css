@@ -102,16 +102,16 @@ dialog.extension-library {
 .skill-packs button { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid transparent; border-radius: 10px; background: var(--surface-2); color: inherit; font: inherit; text-align: start; }
 .skill-packs button:hover { border-color: var(--border); }
 .skill-packs strong, .skill-cell strong { font-size: 14px; font-weight: 580; }
-.skill-packs span, .skill-cell > span:not(:first-child) { color: var(--muted); font-size: 13px; line-height: 1.45; }
+.skill-packs span:not(.skill-pack-title), .skill-cell > span:not(:first-child) { color: var(--muted); font-size: 13px; line-height: 1.45; }
 .skill-packs small { margin-top: auto; padding-top: 4px; }
 .extension-kind:has(> .skill-grid) + .extension-kind .extension-group { border-top: 0; margin-top: 0; }
 .skill-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 0 32px; }
 .skill-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 13px 0; border: 0; border-bottom: 1px solid var(--border); background: none; color: inherit; font: inherit; text-align: start; overflow-wrap: anywhere; }
-.skill-cell > span:first-child { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.skill-pack-title, .skill-cell > span:first-child { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .skill-cell:hover strong { text-decoration: underline; text-underline-offset: 3px; }
 .skill-cell > span:not(:first-child) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.skill-cell em, .skill-reviewed em { flex: none; color: var(--muted); font-size: 13px; font-style: normal; }
-.skill-cell em[data-fresh] { color: var(--text); font-weight: 560; }
+.skill-packs em, .skill-cell em, .skill-reviewed em { flex: none; color: var(--muted); font-size: 13px; font-style: normal; }
+:is(.skill-packs, .skill-cell) em[data-fresh] { color: var(--text); font-weight: 560; }
 .extension-library .skill-cell small { margin-top: 2px; }
 .skill-address { display: grid; grid-template-columns: minmax(0, 420px) auto; justify-content: start; gap: 4px 8px; margin: 12px 0 6px; }
 .skill-address label { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }

@@ -24,6 +24,9 @@ const labels = {
   joined: line('In {0} kam seitdem Neues dazu. Unten steht, was zusammen herauskommt.', '{0} has moved on since. Below is what comes out of both together.',
     '{0} a avancé depuis. Le résultat des deux est affiché ci-dessous.', '{0} 之后又有了新内容。下方是合并后的结果。', 'В {0} с тех пор появилось новое. Ниже показан общий результат.'),
   passed: line('„npm run {0}“ ist bestanden.', '“npm run {0}” passed.', '« npm run {0} » a réussi.', '“npm run {0}”已通过。', '«npm run {0}» пройден.'),
+  releasedBy: line('{0} hat diesen Stand unabhängig geprüft und freigegeben.', '{0} reviewed this state independently and released it.', '{0} a relu cet état de façon indépendante et l’a validé.', '{0} 已独立审查并放行此状态。', '{0} независимо проверил это состояние и одобрил его.'),
+  releasedApart: line('{0} hat die Änderung dieser Karte freigegeben, aber nicht beides zusammen geprüft.', '{0} released the change of this card but did not review both together.', '{0} a validé la modification de cette carte, mais n’a pas relu l’ensemble.', '{0} 已放行此卡片的更改，但没有审查两者合并后的结果。', '{0} одобрил изменение этой карточки, но не проверял оба состояния вместе.'),
+  refusedBy: line('{0} hat diesen Stand nicht freigegeben.', '{0} did not release this state.', '{0} n’a pas validé cet état.', '{0} 未放行此状态。', '{0} не одобрил это состояние.'),
   noTest: line('Dieses Projekt hat keinen automatischen Test.', 'This project has no automatic test.', 'Ce projet n’a pas de test automatique.', '此项目没有自动测试。', 'В этом проекте нет автоматического теста.'),
   untested: line('Ob beide Stände zusammen laufen, ist nicht geprüft. Probier es am besten vorher im Ordner aus.', 'Whether both states work together is not checked. It is best to try it in the folder first.',
     'Rien ne garantit que les deux états fonctionnent ensemble. Essayez d’abord le résultat dans le dossier.', '尚未检查两个状态合在一起能否正常运行。最好先在文件夹中试一下。', 'Работают ли оба состояния вместе, не проверено. Лучше сначала попробуйте это в папке.'),
@@ -156,6 +159,13 @@ const labels = {
   meanwhile: line('Noch ist nichts übernommen. Während du geprüft hast, hat sich etwas geändert.', 'Nothing has been adopted yet. Something changed while you were reviewing.',
     'Rien n’est encore intégré. Quelque chose a changé pendant votre vérification.', '目前还没有集成任何内容。在你检查期间有内容发生了变化。', 'Ещё ничего не перенесено. Пока вы проверяли, кое-что изменилось.'),
   concernsToo: line('Das könnte auch diese Karte betreffen.', 'It may concern this card too.', 'Cela pourrait aussi concerner cette carte.', '这可能也涉及此卡片。', 'Это может касаться и этой карточки.'),
+  talkSince: line('Seit dem letzten Lauf hat sich geändert, wie der Agent mit dir schreiben soll.', 'Since the last run, how the agent should write to you has changed.',
+    'Depuis la dernière exécution, la façon dont l’agent doit vous écrire a changé.', '自上次运行以来，对智能体如何给你写消息的要求发生了变化。', 'С последнего запуска изменилось то, как агент должен вам писать.'),
+  talkOnly: line('Nur fürs Gespräch, nicht fürs Ergebnis.', 'Only about the conversation, not the result.', 'Seulement pour la conversation, pas pour le résultat.', '仅针对对话，不针对结果。', 'Только для разговора, не для результата.'),
+  talkHint: line('Betrifft eine Regel nur, wie der Agent mit dir schreibt? Stell das unter „Workflows“ in den Projektregeln ein. Dann hält sie keine Karte mehr zurück.',
+    'Is a rule only about how the agent writes to you? Set that under “Workflows” in the project rules. It then no longer holds back any card.',
+    'Une règle concerne seulement la façon dont l’agent vous écrit ? Indiquez-le sous « Flux de travail » dans les règles du projet. Elle ne bloquera alors plus aucune carte.',
+    '某条规则只涉及智能体如何给你写消息？请在“工作流”中的项目规则里设置。之后它不会再阻止任何卡片。', 'Правило касается только того, как агент вам пишет? Укажите это в разделе «Процессы», в правилах проекта. Тогда оно больше не будет задерживать карточки.'),
   noLongerFits: line('Passt das Ergebnis nicht mehr dazu?', 'Does the result no longer fit?', 'Le résultat ne convient plus ?', '结果不再合适？', 'Результат больше не подходит?'),
   requirementDraft: line('Seit deinem letzten Lauf hat sich geändert:', 'This has changed since your last run:', 'Voici ce qui a changé depuis ta dernière exécution :', '自你上次运行以来，以下内容发生了变化：', 'С твоего последнего запуска изменилось:'),
   requirementDraftEnd: line('Prüfe, ob das Ergebnis dazu passt. Ändere nur, was dafür nötig ist, und sag am Ende, was du geprüft hast.',
@@ -230,11 +240,11 @@ const unsaid = {
 } as const satisfies Record<ChangedRequirement['kind'], readonly [AdoptionTextKey, AdoptionTextKey, AdoptionTextKey]>;
 
 /** One thing that is different since a run, and how it came to this card. The words are those of the person who saved it. */
-export function requirementLine(language: LanguagePreference, { kind, change, text, via, cards = [], words: shared = [] }: ChangedRequirement): { text: string; from: string } {
+export function requirementLine(language: LanguagePreference, { kind, change, text, via, cards = [], words: shared = [], talkOnly }: ChangedRequirement): { text: string; from: string } {
   const t = adoptionText(language), words = kind === 'decision' || kind === 'rule' ? text : undefined;
   const line = words && (kind === 'decision' || kind === 'rule') ? t(said[kind][change], words) : t(unsaid[kind][change === 'new' || change === 'again' ? 0 : change === 'gone' ? 1 : 2]);
   const names = cards.map(card => t('quoted', card)).join(', ');
-  const from = via === 'direct' ? t('forThisCard') : names && t(via === 'prerequisite' ? 'forEarlier' : 'forOthers', names);
+  const from = talkOnly ? t('talkOnly') : via === 'direct' ? t('forThisCard') : names && t(via === 'prerequisite' ? 'forEarlier' : 'forOthers', names);
   return { text: line, from: [from, via === 'possible' && shared.length > 0 && t(shared.length > 1 ? 'sharedWords' : 'sharedWord', shared.join(', '))].filter(Boolean).join(' ') };
 }
 

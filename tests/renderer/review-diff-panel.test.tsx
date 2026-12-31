@@ -174,7 +174,11 @@ describe('a comment as a rule of the project', () => {
     expect(place('two').querySelector('button')).toBeNull();
     expect(place('two').textContent).toContain('Projektregel, änderbar unter „Workflows“');
     await click(place('one').querySelector('button')!);
-    expect(promote).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', sourceKind: 'diff', sourceId: 'one' });
+    // First it asks what the rule is for.
+    expect(promote).not.toHaveBeenCalled();
+    await click(place('one').querySelectorAll<HTMLElement>('input[type=radio]')[1]!);
+    await click(button('Übernehmen'));
+    expect(promote).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', sourceKind: 'diff', sourceId: 'one', talkOnly: true });
     expect(place('one').querySelector('button')).toBeNull();
     expect(place('one').textContent).toContain('Projektregel');
     expect(document.activeElement).toBe(place('one'));
@@ -183,8 +187,9 @@ describe('a comment as a rule of the project', () => {
   it('keeps the button when that did not work', async () => {
     comments.mockResolvedValue([note('one', 1)]); rules.mockRejectedValue(new Error('no rules'));
     promote.mockRejectedValue(new Error('Maximal 30 Projektregeln. Alte Regeln zuerst entfernen.'));
-    await render(); await click(place('one').querySelector('button')!);
+    await render(); await click(place('one').querySelector('button')!); await click(button('Übernehmen'));
     expect(page().querySelector('[role=alert]')!.textContent).toContain('Maximal 30 Projektregeln');
+    await click(button('Abbrechen'));
     expect(place('one').querySelector('button')!.textContent).toBe('Als Projektregel übernehmen');
   });
 });
@@ -514,6 +519,19 @@ it('names a single changed line in the singular', async () => {
   read.mockImplementation(async (_card, view) => preview(view, { files: [long] }));
   await render();
   expect(page().querySelector('.review-diff-total')!.textContent).toContain('1 Zeile neu, 1 entfernt');
+});
+
+it('asks for another look only while there is something to look at', async () => {
+  await render();
+  const next = async (fingerprint: string, change: Partial<CardDiffPreview>) => {
+    read.mockResolvedValue(preview(undefined, { fingerprint: fingerprint.repeat(64), ...change }));
+    await click(button('Aktualisieren'));
+    return text().includes('Der Git-Stand hat sich geändert');
+  };
+  // The work went into the project, for example by the own click right above.
+  expect(await next('d', { files: [] })).toBe(false);
+  expect(await next('e', { files: [], untracked: { count: 1, paths: ['new.ts'] } })).toBe(true);
+  expect(await next('f', { files: [long] })).toBe(true);
 });
 
 it('explains a failed read without internal words or a stale notice', async () => {

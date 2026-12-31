@@ -1,4 +1,4 @@
-import { gitPathOptions } from './git-long-paths';
+import { gitPathOptions, requireCompleteGitPaths } from './git-long-paths';
 import { latestRunEnd } from './latest-run';
 import { cardFingerprint, fingerprint } from './integration-fingerprint';
 import { spawnSync } from 'node:child_process';
@@ -12,7 +12,7 @@ import { lookAtCard, repositoryKey, reviewCardWorktree, type CardLook } from './
 import { dropLinks, linkedFolders } from './linked-folders';
 import { changesBetween, moveForward, openFiles, overlap, overlapReason } from './open-project-files';
 import { gitIn, namedBy, standingOf, type Standing } from './project-git';
-import { addFullCopy, checkFullCopy, requireFullCopy } from './worktree-space';
+import { addFullCopy, checkFullCopy, dropUnusedBranch, requireFullCopy } from './worktree-space';
 import { disabledHooks } from './worktree-inspection';
 import { deviceRunCount } from './device-runs';
 import { assertProjectCanStart } from './project-pause';
@@ -32,8 +32,10 @@ function git(cwd: string, args: string[], acceptConflict = false, raw = false, e
     cwd, encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 16 * 1024 * 1024,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env },
   });
-  if (result.error || (result.status !== 0 && !(acceptConflict && result.status === 1)))
+  if (result.error || (result.status !== 0 && !(acceptConflict && result.status === 1))) {
+    requireCompleteGitPaths(args, result.stderr);
     throw new Error(`Integration worktree: ${String(result.stderr || result.error?.message || 'Git failed').trim().slice(0, 500)}`);
+  }
   return { output: raw ? result.stdout : result.stdout.trim(), status: result.status ?? -1 };
 }
 
@@ -67,6 +69,8 @@ export function assertTargetFree(store: StudioStore, item: { id: number; reposit
 function rowForCard(store: StudioStore, cardId: string): AttemptRow | undefined {
   return store.db.prepare('SELECT * FROM divergent_integration_attempts WHERE card_id = ?').get(cardId) as AttemptRow | undefined;
 }
+
+const forgetAttempt = (store: StudioStore, cardId: string) => store.db.prepare('DELETE FROM divergent_integration_attempts WHERE card_id = ?').run(cardId);
 
 export function installDivergentIntegration(store: StudioStore): void {
   store.db.exec(`CREATE TABLE IF NOT EXISTS divergent_integration_attempts (
@@ -216,7 +220,12 @@ function createAttempt(store: StudioStore, queued: QueuedCard, cardId: string, r
     queued.target_head, queued.target_branch, queued.repository_key, queued.card_fingerprint, new Date().toISOString());
   // The row is durable before Git writes. A crash cannot silently create a second attempt.
   withoutHooks(options => {
-    git(review.targetPath, [...options, ...addFullCopy, '-b', branch, '--', path, queued.target_head]);
+    try { git(review.targetPath, [...options, ...addFullCopy, '-b', branch, '--', path, queued.target_head]); }
+    catch (error) {
+      // Without a folder there is nothing to go on with, so the next click begins anew.
+      if (dropUnusedBranch(review.targetPath, path, branch, queued.target_head)) forgetAttempt(store, cardId);
+      throw error;
+    }
     requireFullCopy(path);
     startMerge(path, queued.source_head, options);
   });
@@ -336,11 +345,10 @@ function saveMerge(path: string, row: AttemptRow, options: string[]): void {
 export function joinDivergentIntegration(store: StudioStore, cardId: string): DivergentIntegration | null {
   const queued = queuedCard(store, cardId);
   if (!queued || queued.state !== 'blocked') throw new Error('Prepare the blocked queue card before creating an integration worktree.');
-  const forget = () => store.db.prepare('DELETE FROM divergent_integration_attempts WHERE card_id = ?').run(cardId);
   let attempt = divergentIntegration(store, cardId);
-  if (attempt?.state === 'missing' && neverMade(store, rowForCard(store, cardId)!)) { forget(); attempt = null; }
+  if (attempt?.state === 'missing' && neverMade(store, rowForCard(store, cardId)!)) { forgetAttempt(store, cardId); attempt = null; }
   if (attempt && !['merging', 'stale'].includes(attempt.state)) return attempt;
-  if (attempt && reviewCardWorktree(store, cardId)?.canFastForward) { discardAttempt(store, cardId); forget(); return null; }
+  if (attempt && reviewCardWorktree(store, cardId)?.canFastForward) { discardAttempt(store, cardId); forgetAttempt(store, cardId); return null; }
   // Nothing from here on changes the card or the project, only the folder of the attempt. So one look at them is enough.
   const look = divergedCard(store, queued, cardId), { review } = look;
   if (!attempt) createAttempt(store, queued, cardId, review);

@@ -10,7 +10,7 @@ import { textHash } from './card-knowledge';
 import { boardTexts, matchDecisions } from './decisions';
 import { designContext } from './design-guide';
 import { styleContext } from './project-style';
-import { projectRules } from './review-rules';
+import { projectRules, talkRules } from './review-rules';
 import { releasedRules } from './team-project-context';
 import { installRunSourceAccess, runSourceLost } from './run-source-access';
 import { clip, compact, unsafe } from './memory-passage';
@@ -173,9 +173,27 @@ function changes(db: Database.Database, projectId: string, local: boolean, hoste
   const guide = db.prepare('SELECT approved_json FROM project_design_guides WHERE project_id=?').pluck().get(projectId) as string | null;
   const design = guide && scope ? designContext(JSON.parse(guide), local ? null : scope) : '';
   const stamp = (text: string) => createHash('sha256').update(text).digest('hex');
-  const together = rules.length ? ['rules:' + stamp(rulesPart(rules, rules.length, local ? 'from the user' : 'from its owner').text)] : [];
+  const together = (list: string[]) => list.length ? ['rules:' + stamp(rulesPart(list, list.length, local ? 'from the user' : 'from its owner').text)] : [];
   // The place of a rule in the list says nothing about what holds.
   const each = [...new Set(rules)].map(rule => 'rule:' + stamp(rule));
+  // Nobody would see the hint for such a rule in a shared project, so there it counts like any other.
+  const talk = local ? talkRules(db, projectId) : new Set<string>();
+  const isTalk = (key: string) => key.startsWith('rule:') && talk.has(key.slice(5));
+  const talkBodies = rules.filter(rule => talk.has(stamp(rule)));
+  /** The rules in the form of a saved version, and what differs only in how the agent writes to the person. */
+  const ruleKeys = (saved: string) => {
+    if (saved === TOGETHER) return { keys: together(rules.filter(rule => !talkBodies.includes(rule))), came: [], went: [] };
+    if (saved.includes(TOGETHER)) {
+      // One stamp for all of them. What was added since stands in front, so leave out the newest ones until it fits.
+      for (let count = 0; count <= talkBodies.length; count++) {
+        const later = talkBodies.slice(0, count), keys = together(rules.filter(rule => !later.includes(rule)));
+        if (keys.length ? saved.includes(keys[0]!) : false) return { keys, came: later.map(rule => 'rule:' + stamp(rule)), went: [] };
+      }
+      return { keys: together(rules), came: [], went: [] };
+    }
+    const had = saved ? (JSON.parse(saved) as string[]).filter(isTalk) : each.filter(isTalk);
+    return { keys: [...each.filter(key => !isTalk(key)), ...had], came: each.filter(key => isTalk(key) && !had.includes(key)), went: had.filter(key => !each.includes(key)) };
+  };
   let board: string[] | undefined;
   return (cardId: string, run: Run = {}) => {
     const style = scope && !run.omitStyle ? styleContext({ db }, projectId, cardId) : '';
@@ -215,12 +233,13 @@ function changes(db: Database.Database, projectId: string, local: boolean, hoste
     const from = Object.fromEntries([...own.map(({ id, body }) => [short(stamp(body)), id]),
       ...linked.filter(({ id }) => answered.has(id) || shared.has(id)).map(({ id, digest }) => [short(digest), id])]) as Known['from'];
     const rest = [...(design ? ['design:' + stamp(design)] : []), ...(style ? ['style:' + stamp(style)] : []), ...entries.map(entry => entry.key)];
-    return { scope: scope ?? 'closed', entries, near, rules, design, style, all, from,
+    return { scope: scope ?? 'closed', entries, near, rules, talkBodies, design, style, all, from,
       /** What the run got because of a single word and what no longer holds. `now` is what it reads instead, unless that stands above anyway. */
       gone: [...new Set([...start?.told ?? [], ...start?.read ?? []])].filter(key => !all.has(key)).map(key => ({ key, now: linked.find(item => item.id === start!.from[key]) }))
         .filter(({ now }) => !now || !answered.has(now.id) && !near.some(item => item.id === now.id)),
-      /** In the form of a saved one, so that the two can be compared. */
-      version: (saved = '') => JSON.stringify([...(saved.includes(TOGETHER) ? together : each), ...rest].sort()),
+      /** In the form of a saved one, so that the two can be compared. A rule only about the talk is in it when the saved one has it. */
+      version: (saved = '') => JSON.stringify([...ruleKeys(saved).keys, ...rest].sort()),
+      talk: (saved: string) => { const { came, went } = ruleKeys(saved); return { came, went }; },
       known: (told: string[] = [], before?: Known) => JSON.stringify({ seen: [...shared.values()].filter(key => !before || before.seen.includes(key)), told,
         read: before?.read ?? [], from: { ...before?.from, ...from } } satisfies Known) };
   };
@@ -435,17 +454,21 @@ export function requirementChanges(store: StudioStore, cardId: string): Requirem
     ...(names(cards).length > 0 && { cards: names(cards) }), ...(shared.length > 0 && { words: shared }) });
   /** What is gone and left no words behind is said once. */
   const once = (items: ChangedRequirement[]) => items.filter((item, at) => item.text || items.findIndex(other => !other.text) === at);
-  if (status !== 'unchanged' && status !== 'considered') {
-    // What the agent last answered for, or read before the person took it back.
-    const saved = row.offered && (row.outcome === 'considered' || row.original === current.version(row.original)) ? row.offered : row.original;
-    const before = JSON.parse(saved) as string[], now = JSON.parse(current.version(saved)) as string[];
-    const added = now.filter(key => !before.includes(key)), removed = before.filter(key => !now.includes(key));
-    const isRule = (key: string) => key.startsWith('rule:');
+  // What the agent last answered for, or read before the person took it back.
+  const saved = row.offered && (row.outcome === 'considered' || row.original === current.version(row.original)) ? row.offered : row.original;
+  const isRule = (key: string) => key.startsWith('rule:'), rule = (key: string) => key.slice(5, 21);
+  const ruleChanges = (came: string[], went: string[]): ChangedRequirement[] => {
+    if (!came.length && !went.length) return [];
     // One that was switched off is still in the list.
     const rules = new Map([...current.rules, ...projectRules(db, projectId).map(({ body }) => body)].map(body => ['rule:' + createHash('sha256').update(body).digest('hex'), body]));
-    const came = added.filter(isRule), rule = (key: string) => key.slice(5, 21), ids = came.map(key => current.from[rule(key)]);
-    changed.push(...came.map((key, at): ChangedRequirement => ({ kind: 'rule', change: original.includes(key) ? 'again' : edited.has(ids[at]!) ? 'changed' : 'new', ...words(rules.get(key)) })),
-      ...once(removed.filter(key => isRule(key) && !(from[rule(key)] && ids.includes(from[rule(key)]))).map(key => ({ kind: 'rule', change: 'gone', ...words(rules.get(key)) }))));
+    const ids = came.map(key => current.from[rule(key)]);
+    return [...came.map((key, at): ChangedRequirement => ({ kind: 'rule', change: original.includes(key) ? 'again' : edited.has(ids[at]!) ? 'changed' : 'new', ...words(rules.get(key)) })),
+      ...once(went.filter(key => !(from[rule(key)] && ids.includes(from[rule(key)]))).map(key => ({ kind: 'rule', change: 'gone', ...words(rules.get(key)) })))];
+  };
+  if (status !== 'unchanged' && status !== 'considered') {
+    const before = JSON.parse(saved) as string[], now = JSON.parse(current.version(saved)) as string[];
+    const added = now.filter(key => !before.includes(key)), removed = before.filter(key => !now.includes(key));
+    changed.push(...ruleChanges(added.filter(isRule), removed.filter(isRule)));
     for (const kind of ['rules', 'design', 'style'] as const) {
       const came = added.some(key => key.startsWith(kind + ':')), went = removed.some(key => key.startsWith(kind + ':'));
       if (came || went) changed.push({ kind: kind === 'rules' ? 'rule' : kind, change: came && went ? 'changed' : came ? 'new' : 'gone' });
@@ -458,8 +481,10 @@ export function requirementChanges(store: StudioStore, cardId: string): Requirem
     })));
     if (!changed.length) changed.push({ kind: 'unknown', change: 'changed' });
   }
+  const { came, went } = current.talk(saved);
   return { changed, nearby: [...current.near.map(item => decision({ ...item, via: 'possible' })),
-    ...once(current.gone.map(({ key, now }) => now ? decision({ ...now, words: [] }) : { kind: 'decision', change: 'gone', ...words(earlier(key)) }))] };
+    ...once(current.gone.map(({ key, now }) => now ? decision({ ...now, words: [] }) : { kind: 'decision', change: 'gone', ...words(earlier(key)) })),
+    ...ruleChanges(came, went).map(item => ({ ...item, talkOnly: true as const }))] };
 }
 
 /** Only explicit, bounded decisions. A partial set could misrepresent an exception. */
@@ -492,17 +517,21 @@ export function decisionDeliveries(store: StudioStore, projectId: string) {
   }).slice(0, 12);
 }
 
-/** For a working agent. These prove no connection, so they neither stop it nor ask for a receipt. */
-function nearbyDecisions(store: StudioStore, projectId: string, { near, gone }: Version) {
+/** For a working agent. These prove no connection, so they neither stop it nor ask for a receipt. The same goes for rules about how it writes
+ * to the person: once one of them is new or gone since `saved`, it gets all that hold now. */
+function nearbyDecisions(store: StudioStore, projectId: string, { near, gone, talk, talkBodies }: Version, saved?: string) {
   const sent = near.filter(({ what, why }) => what.length + why.length <= 1400 && !unsafe([what, why])).slice(0, 5);
   const earlier = former(store.db, projectId, localProject(store, projectId));
   const withdrawn = gone.slice(0, 5).map(({ key, now }) => { const text = now?.what ?? earlier(key);
     return !text || unsafe([text]) ? 'One of the decisions this run was given. Its text is no longer saved.' : now ? `One of the decisions this run was given. It now reads: ${text}` : text; });
-  const more = near.length - sent.length + gone.length - withdrawn.length;
-  return { sent: sent.map(item => short(item.digest)), answer: (sent.length > 0 || withdrawn.length > 0 || more > 0) && {
-    ...(sent.length > 0 && { nearby: sent.map(({ what, why, words }) => ({ what, why, sharedWords: words })) }), ...(withdrawn.length > 0 && { withdrawn }),
-    nearbyNote: 'These share only one word with this card. Follow a nearby decision if your work touches its subject, no longer follow a withdrawn one, otherwise go on. No reply is needed. If you cannot tell whether it applies, say so in your final message.'
-      + (more > 0 ? ` ${more} more can only be seen in Branchloom. Ask the user in your final message to check them there.` : '') } };
+  const decisions = near.length + gone.length, { came, went } = saved ? talk(saved) : { came: [], went: [] };
+  const talkRules = came.length + went.length > 0 && talkBodies.filter(body => !unsafe([body]));
+  const more = decisions - sent.length - withdrawn.length + (talkRules ? talkBodies.length - talkRules.length : 0);
+  return { sent: sent.map(item => short(item.digest)), answer: (decisions > 0 || talkRules) && {
+    ...(sent.length > 0 && { nearby: sent.map(({ what, why, words }) => ({ what, why, sharedWords: words })) }), ...(withdrawn.length > 0 && { withdrawn }), ...(talkRules && { talkRules }),
+    nearbyNote: [decisions > 0 && 'These share only one word with this card. Follow a nearby decision if your work touches its subject, no longer follow a withdrawn one, otherwise go on. No reply is needed. If you cannot tell whether it applies, say so in your final message.',
+      talkRules && 'talkRules are all project rules about how you write to the user. They replace the earlier ones from now on and change nothing about your task. No reply is needed.',
+      more > 0 && `${more} more can only be seen in Branchloom. Ask the user in your final message to check them there.`].filter(Boolean).join(' ') } };
 }
 
 /** The only parameters the caller controls are the action and an opaque receipt. Project, card and run are bound by the caller's live grant. */
@@ -520,19 +549,20 @@ export function exchangeManagerDecisions(store: StudioStore, sessionId: string, 
     if (status === 'unavailable') throw Error('Decision scope changed.');
     const now = new Date().toISOString();
     if (input.decisions === 'read' && Object.keys(input).length === 1) {
-      const { sent, answer: nearby } = nearbyDecisions(store, card.projectId, current), known = knownBy(row) ?? NOTHING;
+      const answers = status !== 'waiting' && status !== 'received';
+      const { sent, answer: nearby } = nearbyDecisions(store, card.projectId, current, answers ? row.offered ?? row.original : undefined), known = knownBy(row) ?? NOTHING;
       // When one of them no longer holds, the agent and the person have to hear of it.
       store.db.prepare('UPDATE manager_run_decisions SET known=? WHERE session_id=?')
         .run(JSON.stringify({ ...known, read: [...new Set([...known.read, ...sent])], from: { ...known.from, ...current.from } } satisfies Known), sessionId);
-      if (status !== 'waiting' && status !== 'received') return { status, ...nearby };
+      if (answers) return { status, ...nearby };
       // Repeated reads must return the very same evidence and receipt.
       const shown = current.entries;
       if (shown.length > 5 || current.rules.join('\n').length > 30_000 || unsafe([...current.rules, current.design, current.style]) || shown.some(entry => entry.what.length + entry.why.length > 1400 || unsafe([entry.what, entry.why])))
         throw Error('Review these decisions in Branchloom.');
-      const receipt = status === 'received' ? row.receipt! : randomUUID();
+      const receipt = status === 'received' ? row.receipt! : randomUUID(), offered = status === 'received' ? row.offered! : current.version();
       if (status === 'waiting') store.db.prepare(`UPDATE manager_run_decisions SET original=?, offered=?, receipt=?, read_at=?, outcome=NULL, answered_at=NULL
-        WHERE session_id=?`).run(row.original, current.version(), receipt, now, sessionId);
-      return { status: 'changed', receipt, version: hash(current.version()),
+        WHERE session_id=?`).run(row.original, offered, receipt, now, sessionId);
+      return { status: 'changed', receipt, version: hash(offered),
         decisions: shown.map(({ what, why, via, key }) => ({ what, why, via, version: key })),
         projectRules: current.rules, design: current.design, style: current.style,
         supersedes: 'previous matching decisions, project rules, approved design and project style. Check possible impacts before continuing.', complete: true, ...nearby };

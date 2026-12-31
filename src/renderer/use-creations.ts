@@ -71,7 +71,7 @@ export function useCreations(scope: CreationScope, host?: string) {
   /** The same for a step whose answer says more than that it worked. */
   const ask = useCallback(async (step: Step) => { let next: CreationsView | undefined; await attempt(async () => { next = await send(step); }); return next; }, []);
   /** Only looks at the project folder, while somebody may still be typing. What went wrong is for whoever asked. */
-  const plan = useCallback((call: Pick<Extract<CopyCall, { action: 'planCopy' }>, 'creationId' | 'format' | 'path'>) => send({ action: 'planCopy', ...call }), []);
+  const plan = useCallback((call: Pick<Extract<CopyCall, { action: 'planCopy' }>, 'creationId' | 'format' | 'anyFormat' | 'path'>) => send({ action: 'planCopy', ...call }), []);
   /** Answers with what is in the collection now. */
   const add = useCallback(async (call: Omit<AddCreationFileCall, keyof CreationScope> = {}) => {
     let added: string | undefined;

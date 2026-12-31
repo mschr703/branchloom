@@ -8,7 +8,7 @@ import './rule-suggestions.css';
 export type DraftChoice = { accept: true; text?: string } | { accept: false };
 
 /** Drafts read out of a person's own words. One can be seen in several places, and nothing holds until the person accepts it. */
-export function SuggestionDrafts<T extends { id: string }>({ read, decide, changed, stamp, shows, text, about, limit, say }: {
+export function SuggestionDrafts<T extends { id: string }>({ read, decide, changed, stamp, shows, text, about, ask, limit, say }: {
   /** Undefined where this app part does not know them. Keep it stable. */ read: () => Promise<T[]> | undefined;
   decide: (id: string, choice: DraftChoice) => Promise<unknown>;
   /** Whoever decides tells the others with this event. */ changed: string;
@@ -16,6 +16,7 @@ export function SuggestionDrafts<T extends { id: string }>({ read, decide, chang
   shows?: (item: T) => boolean;
   text: (item: T) => string;
   /** Where it comes from. */ about: (item: T) => ReactNode;
+  /** What else the person has to say before they accept it. */ ask?: (item: T, busy: boolean) => ReactNode;
   limit: number;
   say: { title: string; hint: string; kept: string; field: string; accept: string; dismiss: string };
 }) {
@@ -61,12 +62,14 @@ export function SuggestionDrafts<T extends { id: string }>({ read, decide, chang
       {editing?.id === item.id ? <form onSubmit={event => { event.preventDefault(); void choose(item.id, { accept: true, text: editing.text.trim() }); }}
         onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setEditing(undefined); } }}>
         <textarea aria-label={say.field} autoFocus rows={2} maxLength={limit} value={editing.text} disabled={busy} onChange={event => setEditing({ id: item.id, text: event.target.value })} />
+        {ask?.(item, busy)}
         <div className="rule-suggestion-actions">
           <button type="submit" className="secondary-button" disabled={busy || !editing.text.trim()}>{say.accept}</button>
           <button type="button" className="text-button" disabled={busy} onClick={() => setEditing(undefined)}>{t('Abbrechen')}</button>
         </div></form>
       : <p className="rule-suggestion-text"><bdi>{text(item)}</bdi></p>}
       <div className="rule-suggestion-from">{about(item)}</div>
+      {editing?.id !== item.id && ask?.(item, busy)}
       {editing?.id !== item.id && <div className="rule-suggestion-actions">
         <button type="button" className="secondary-button" disabled={busy} onClick={() => void choose(item.id, { accept: true })}>{say.accept}</button>
         <button type="button" className="text-button" disabled={busy} onClick={() => { setKept(false); setEditing({ id: item.id, text: text(item) }); }}>{t('Ändern')}</button>

@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { ArrowRight, ListVideo, Pause, X } from 'lucide-react';
 import { PROJECT_CAPACITIES } from '../../shared/parallel-runs';
+import { canOnlyRead } from '../../shared/phase-rules';
 import { queueWorkflowIds, type QueueOutlook } from '../../shared/queue-cards';
 import { isQueueRoute, isTodoColumn, usualQueueColumns } from '../../shared/queue-route';
 import type { AgentPreset, ColumnEffort, ProjectSnapshot, Workflow } from '../../shared/types';
@@ -9,9 +10,10 @@ import { languageLocale, type LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { useModalDialog } from '../use-modal-dialog';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
-import { agentOptionLabel } from './AgentIdentity';
+import { agentKindName, agentOptionLabel } from './AgentIdentity';
 import { AgentModelFields, levelNeedsProof, useCodexModels } from './AgentSetup';
 import { CriteriaProposals } from './CriteriaProposals';
+import { ProjectGitSetup } from './ProjectGitSetup';
 import { leftOutText, QueueTakenCards, QueueWidthNote } from './QueueCards';
 import { QueueStartPreview } from './QueueStartPreview';
 import { queueCardsText } from './queue-cards-language';
@@ -23,6 +25,12 @@ import './queue-switch.css';
 
 const DAY = 24;
 const SHOWN = 4;
+/** A reviewer that does not exist yet. It is made when the choice is saved. */
+const NEW = 'new';
+
+/** Without an earlier choice: a profile for coding, then Claude Code or Codex. Profiles for other work come last. */
+const builds = ({ role, kind }: AgentPreset) => role === 'coding' ? 0 : role ? 3 : kind === 'claude' || kind === 'codex' ? 1 : 2;
+const builder = (agents: AgentPreset[]) => [...agents].sort((a, b) => builds(a) - builds(b))[0];
 
 /** How many of the cards the queue has taken an agent works on right now. */
 export function runningQueueCards(snapshot: ProjectSnapshot): number {
@@ -73,7 +81,7 @@ export function QueueSwitchButton(props: Props) {
 
 export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOpenRules, onClose }: Props & { onClose: () => void }) {
   const t = queueSwitchText.speak(language), c = queueCardsText.speak(language), w = workflowLabels(language);
-  const title = useId();
+  const title = useId(), reviewHint = useId();
   const dialog = useModalDialog();
   const { queue, project } = snapshot;
   const columns = useMemo(() => [...snapshot.columns].sort((a, b) => a.position - b.position), [snapshot.columns]);
@@ -88,11 +96,16 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
   const [work, setWork] = useState(() => later.find(column => column.id === plain?.steps[0]?.columnId)?.id ?? usual.work);
   const [done, setDone] = useState(() => later.find(column => column.id === plain?.steps[1]?.columnId)?.id ?? usual.done);
   const [chosenAgent, setAgentId] = useState(() => known(plain?.steps[0]?.agentId) ?? known(columns.find(column => column.id === usual.work)?.agentId)
-    ?? known([...snapshot.sessions].sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]?.agentId));
+    ?? known(snapshot.sessions.filter(session => !session.review).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]?.agentId));
+  const [chosenReviewer, setReviewer] = useState(() => known(plain?.steps[1]?.agentId) ?? '');
   const lookup = useAgentAvailability(agents, project.id);
   // Without an earlier choice an agent that can start on this computer comes first.
-  const agentId = chosenAgent ?? (agents.find(agent => lookup.status(agent) === 'found') ?? agents[0])?.id ?? '';
+  const agentId = chosenAgent ?? (builder(agents.filter(agent => lookup.status(agent) === 'found')) ?? builder(agents))?.id ?? '';
   const agent = agents.find(item => item.id === agentId), lost = ['missing', 'unresolved'].includes(lookup.status(agent) ?? '');
+  const readers = agents.filter(item => item.id !== agentId && canOnlyRead(item.kind));
+  // With one program on this computer its second profile still reviews in a run of its own.
+  const canAdd = Boolean(agent && canOnlyRead(agent.kind) && !readers.some(item => item.kind === agent.kind));
+  const reviewer = chosenReviewer === NEW ? canAdd ? NEW : '' : readers.find(item => item.id === chosenReviewer)?.id ?? '';
   const [model, setModel] = useState(plain?.steps[0]?.model ?? '');
   const [effort, setEffort] = useState<ColumnEffort | ''>(plain?.steps[0]?.effort ?? '');
   const [routeId, setRouteId] = useState(() => routes.some(item => item.id === queue.templateWorkflowId) ? queue.templateWorkflowId! : '');
@@ -107,9 +120,14 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
   // The choice shows at once. The answer of the main process takes its place.
   const [wanted, setWanted] = useState<number>();
   useEffect(() => { if (width?.set === wanted) setWanted(undefined); }, [width?.set, wanted]);
+  const noCommit = outlook?.commit === false;
+  const needsGit = noCommit && (width!.reason === 'no-git' || Boolean(reviewer));
+  // Once shown it stays and says what came of it.
+  const [git, setGit] = useState(false);
+  useEffect(() => { if (needsGit) setGit(true); }, [needsGit]);
   const off = queue.state === 'off', running = queue.state === 'running';
   const possible = columns.some(isTodoColumn) && later.length > 1;
-  const complete = Boolean(agentId && work && done && work !== done) &&
+  const complete = Boolean(agentId && work && done && work !== done) && !(reviewer && noCommit) &&
     !levelNeedsProof(agent, { model, effort }, null, codex.models, 'card-run');
   const ready = !busy && possible && (!off || Boolean(routeId) || complete);
   const saved = snapshot.workflows.find(item => item.id === queue.templateWorkflowId);
@@ -123,8 +141,16 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
     try { return await mutate(action); } finally { setBusy(false); }
   }
   /** Null when it could not be saved. */
-  const saveRoute = () => change(() => window.studio.saveQueueRoute({ projectId: project.id, name: plain?.name ?? t('Automatik'),
-    workColumnId: work, doneColumnId: done, agentId, model: model.trim() || null, effort: effort || null })) as Promise<Workflow | null>;
+  async function saveRoute(): Promise<Workflow | null> {
+    let reviewerId = reviewer || null;
+    if (reviewer === NEW) {
+      const added = await change(() => window.studio.saveAgent({ name: t('Prüfer'), kind: agent!.kind, command: agent!.command, args: [], model: null, enabled: true, role: 'review' })) as AgentPreset | null;
+      if (!added) return null;
+      setReviewer(reviewerId = added.id);
+    }
+    return change(() => window.studio.saveQueueRoute({ projectId: project.id, name: plain?.name ?? t('Automatik'),
+      workColumnId: work, doneColumnId: done, agentId, model: model.trim() || null, effort: effort || null, reviewerId })) as Promise<Workflow | null>;
+  }
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!ready || running) return;
@@ -165,6 +191,8 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
         {width && (width.reason || outlook.deviceLimit !== null && outlook.deviceLimit < width.cards) ? <p>
           <QueueWidthNote width={width} deviceLimit={outlook.deviceLimit} language={language} /></p> : null}
       </fieldset>
+      {git && !snapshot.team && typeof window.studio.projectGitSetup === 'function' ? <ProjectGitSetup currentOnly projectId={project.id} language={language} disabled={busy}
+        onSaving={setBusy} onChanged={() => void mutate(async () => null)} /> : null}
       {!possible ? <p className="inline-note" role="status">{t('Dieses Projekt braucht eine Spalte „To Do“ und zwei weitere Spalten.')}</p> : null}
       {!running && possible ? <div className="queue-switch-fields">
         {off && routes.length ? <label className="is-wide">{t('Ablauf')}<select value={routeId} onChange={event => setRouteId(event.target.value)}>
@@ -173,7 +201,11 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
         </select></label> : null}
         {off && !routeId ? <>
           {agents.length ? <div className="queue-switch-agent">
-            <label>{t('Agent')}<select value={agentId} onChange={event => { setAgentId(event.target.value); setModel(''); setEffort(''); }}>
+            <label>{t('Agent')}<select value={agentId} onChange={event => {
+              setAgentId(event.target.value); setModel(''); setEffort('');
+              // Both change places, so the review does not go away unnoticed.
+              if (event.target.value === reviewer) setReviewer(agent && canOnlyRead(agent.kind) ? agentId : '');
+            }}>
               {agentId ? null : <option value="">{t('Agent wählen')}</option>}
               {agents.map(item => <option key={item.id} value={item.id}>{agentName(item)}</option>)}
             </select></label>
@@ -182,6 +214,13 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
             {lost ? <AgentAvailability key={agentId} agent={agent} lookup={lookup} disabled={busy} /> : null}
           </div> : <p className="inline-note" role="status">{t('Richte zuerst unter „Agenten“ einen Agenten ein.')}</p>}
           {Object.keys(snapshot.cardAgents ?? {}).length ? <p className="queue-switch-hint">{t('Hat eine Karte einen eigenen Agenten, nimmt sie den.')}</p> : null}
+          {readers.length || canAdd ? <label className="is-wide">{t('Unabhängige Prüfung')}<select value={reviewer} aria-describedby={reviewer ? reviewHint : undefined} onChange={event => setReviewer(event.target.value)}>
+            <option value="">{t('Ohne')}</option>
+            {readers.map(item => <option key={item.id} value={item.id}>{agentName(item)}</option>)}
+            {canAdd ? <option value={NEW}>{t('Neuer Prüfer mit {0}', agentKindName(agent!.kind, language))}</option> : null}
+          </select></label> : null}
+          {reviewer ? <p id={reviewHint}>{noCommit ? t('Dafür braucht das Projekt zuerst einen gespeicherten Git-Stand.')
+            : t('Ein zweiter Agent liest jede fertige Änderung und ändert selbst nichts. Gibt er sie nicht frei, bleibt die Karte bei dir liegen.')}</p> : null}
           <label>{t('Der Agent arbeitet in')}<select value={work} onChange={event => setWork(event.target.value)}>
             {later.map(column => <option key={column.id} value={column.id} disabled={column.id === done}>{column.name}</option>)}</select></label>
           <label>{t('Fertige Karten warten in')}<select value={done} onChange={event => setDone(event.target.value)}>

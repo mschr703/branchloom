@@ -81,6 +81,7 @@ const labels = {
     'A sentence is enough. Review the text and choose a profile before sending.',
     'Une phrase suffit. Relisez le texte et choisissez le profil avant l’envoi.',
     '只需一句话。发送前请核对文字并选择配置。', 'Достаточно одного предложения. Перед отправкой проверьте текст и выберите профиль.'),
+  draftWaiting: line('Dein Entwurf liegt hier bereit. Aufgaben darin: {count}', 'Your draft is waiting here. Tasks in it: {count}', 'Votre brouillon vous attend ici. Tâches : {count}', '你的草案保留在这里，任务数：{count}', 'Ваш черновик ждёт здесь. Задач в нём: {count}'),
   noSelection: line('Keine Idee ausgewählt', 'No ideas selected', 'Aucune idée sélectionnée', '尚未选择创意', 'Идеи не выбраны'),
   handoff: line('Gespräch in die Vorschau aufnehmen', 'Include conversation in preview', 'Inclure la discussion dans l’aperçu', '在预览中包含对话', 'Добавить обсуждение в предпросмотр'),
   preview: line('Vor dem Senden prüfst du den Text und wählst das Profil.', 'Review the text and choose a profile before sending.', 'Vérifiez le texte et choisissez le profil avant l’envoi.', '发送前可查看文本并选择配置。', 'Перед отправкой проверьте текст и выберите профиль.'),

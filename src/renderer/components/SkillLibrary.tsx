@@ -51,6 +51,13 @@ export function SkillLibrary({ language, shelf, query, plugins, onReview, onNarr
     return <SkillCell key={skill.id} title={skill.title} text={skill.text[language]} state={use && t(update ? 'update' : use.by === 'all' ? 'forAll' : 'mine')} fresh={update}
       note={`${skill.author} · ${licenseName(skill.license, t)}`} onOpen={() => onReview({ title: skill.title, skill, sources: [{ from: 'catalog', id: skill.id }] })} />;
   };
+  /** Says after the installation, and on every later visit, that nothing of a pack is missing. */
+  const packState = (pack: SkillPack) => {
+    const uses = pack.skills.map(id => { const skill = catalog.skills.find(item => item.id === id), use = skill && shelf.use(skill); return use && { by: use.by, old: use.digest !== skill.digest }; });
+    if (!uses.length || !uses.every(use => !!use)) return null;
+    const old = uses.some(use => use.old);
+    return <em data-fresh={old || undefined}>{t(old ? 'update' : uses.every(use => use.by === 'all') ? 'forAll' : 'packReady')}</em>;
+  };
   const open = (pack: SkillPack) => onReview({ title: pack.title[language], text: pack.text[language], pack,
     sources: pack.skills.map((id): SkillSourceRequest => ({ from: 'catalog', id })) });
   const groups = skillTopics.map(key => ({ key, skills: skills.filter(skill => skill.topic === key) })).filter(group => group.skills.length);
@@ -63,7 +70,7 @@ export function SkillLibrary({ language, shelf, query, plugins, onReview, onNarr
     {packs.length > 0 && <section aria-labelledby="skill-packs">
       <h3 id="skill-packs">{t('packs')}</h3>
       <div className="skill-packs">{packs.map(pack => <button key={pack.id} type="button" onClick={() => open(pack)}>
-        <strong>{pack.title[language]}</strong><span>{pack.text[language]}</span>
+        <span className="skill-pack-title"><strong>{pack.title[language]}</strong>{packState(pack)}</span><span>{pack.text[language]}</span>
         <small>{[t('count', { n: pack.skills.length }), ...pack.plugins.flatMap(id => plugins.has(id) ? [t('goesWith', { name: plugins.get(id)! })] : []),
           ...pack.programs.filter(program => program.required).map(program => t('needs', { name: program.name }))].join(' · ')}</small>
       </button>)}</div>

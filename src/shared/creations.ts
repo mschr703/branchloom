@@ -259,8 +259,8 @@ export type CreationCall = CreationScope & (
 export type CopyCall =
   /** What came from here, without asking the team server for anything. */
   | { action: 'listCopies' }
-  /** Only looks. Without a path it suggests one. */
-  | { action: 'planCopy'; creationId: string; format: CreationFormat; path?: string }
+  /** Only looks. Without a path it suggests one. With `anyFormat` nobody chose the format yet, so the placeholder of a card may decide it. */
+  | { action: 'planCopy'; creationId: string; format: CreationFormat; anyFormat?: true; path?: string }
   /** The person agreed to this plan. `replace` gives up what lies there and did not come from here like that. */
   | { action: 'putCopy'; creationId: string; format: CreationFormat; path: string; token: string; confirmed: true; replace?: true; commit?: true }
   /** Brings back what was there before anything came from here. */

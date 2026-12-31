@@ -9,6 +9,7 @@ import { localCardReferences } from '../../src/main/card-reference';
 import { decideDecisionDraft, keepDecision, suggestDecisions } from '../../src/main/decisions';
 import { bindDecisionSources, exchangeManagerDecisions, managerDecisionStale, requireCurrentManagerRevision, requirementChanges } from '../../src/main/manager-run-decisions';
 import { addStarterRules, deleteReviewRule, updateReviewRule } from '../../src/main/review-rules';
+import { decideRuleSuggestion, suggestRules } from '../../src/main/rule-suggestions';
 import { bindRunSources } from '../../src/main/run-source-access';
 import { recordSessionStartPackage } from '../../src/main/session-evidence';
 import { composeStart, decisionsPart, projectRulePart, rulesPart } from '../../src/main/start-package';
@@ -329,6 +330,114 @@ describe('project rules', () => {
   });
 });
 
+describe('a rule that is only about how the agent writes to the person', () => {
+  const GERMAN = 'Antworte auf Deutsch.', CALM = 'Keine Blitze im Tunnel.';
+  /** The person accepts what Branchloom made of their words, and says what it is for. */
+  const say = (f: ReturnType<typeof train>, body: string, talkOnly = true) => {
+    const [found] = suggestRules(f.store, { projectId: f.projectId, cardId: null, sessionId: null }, [{ rule: body, words: body }], [{ source: 'manager', text: body }]);
+    return decideRuleSuggestion(f.store, { projectId: f.projectId, id: found!.id, accept: true, talkOnly })!;
+  };
+  const set = (f: ReturnType<typeof train>, id: string, change: { enabled?: boolean; body?: string; talkOnly?: boolean }) => updateReviewRule(f.store, { projectId: f.projectId, id, ...change });
+  const nearby = (f: ReturnType<typeof train>) => requirementChanges(f.store, f.music).nearby;
+  const hint = (change: string, text?: string) => ({ kind: 'rule', change, ...(text && { text }), talkOnly: true });
+
+  it('is shown before the result goes in and holds nothing back, also after a restart', () => {
+    const f = train();
+    f.cards.forEach(card => f.finish(card));
+    say(f, GERMAN);
+    f.reopen();
+    expect(f.held()).toEqual([]);
+    expect(f.cards.map(card => requirementChanges(f.store, card))).toEqual(f.cards.map(() => ({ changed: [], nearby: [hint('new', GERMAN)] })));
+    // One about the result still does, and the two are told apart.
+    say(f, CALM, false);
+    expect(f.held()).toEqual(f.cards);
+    expect(requirementChanges(f.store, f.music)).toEqual({ changed: [{ kind: 'rule', change: 'new', text: CALM }], nearby: [hint('new', GERMAN)] });
+    // Every new run gets both.
+    f.finish(f.music);
+    expect(requirementChanges(f.store, f.music)).toEqual({ changed: [], nearby: [] });
+  });
+
+  it('is what the person says it is, in both directions and at once', () => {
+    const f = train();
+    f.finish(f.seats);
+    const { id } = say(f, GERMAN, false);
+    f.finish(f.music);
+    expect(f.held()).toEqual([f.seats]);
+    set(f, id, { talkOnly: true });
+    expect([f.held(), f.hints()]).toEqual([[], [f.seats]]);
+    set(f, id, { talkOnly: false });
+    expect([f.held(), f.hints()]).toEqual([[f.seats], []]);
+  });
+
+  it('says what an edited one reads now, and names one that is gone', () => {
+    const f = train(), { id } = say(f, GERMAN);
+    f.cards.forEach(card => f.finish(card));
+    expect(nearby(f)).toEqual([]);
+    set(f, id, { body: 'Antworte kurz und auf Deutsch.' });
+    expect(nearby(f)).toEqual([hint('changed', 'Antworte kurz und auf Deutsch.')]);
+    set(f, id, { body: GERMAN });
+    expect(nearby(f)).toEqual([]);
+    set(f, id, { enabled: false });
+    expect(nearby(f)).toEqual([hint('gone', GERMAN)]);
+    deleteReviewRule(f.store, { projectId: f.projectId, id });
+    expect(nearby(f)).toEqual([hint('gone')]);
+    expect(f.held()).toEqual([]);
+    set(f, addStarterRules(f.store, { projectId: f.projectId, rules: [GERMAN] })[0]!.id, { talkOnly: true });
+    expect(nearby(f)).toEqual([]);
+  });
+
+  it('can become one while it is edited, and the words it had before hold nothing back either', () => {
+    const f = train(), { id } = say(f, GERMAN, false);
+    f.finish(f.music);
+    set(f, id, { body: 'Antworte kurz und auf Deutsch.', talkOnly: true });
+    expect(f.held()).toEqual([]);
+    expect(nearby(f)).toEqual([hint('changed', 'Antworte kurz und auf Deutsch.')]);
+    // The other way round it is about the result again.
+    set(f, id, { body: 'Alle Texte im Spiel auf Deutsch.', talkOnly: false });
+    expect(f.held()).toEqual([f.music]);
+  });
+
+  it('reaches a working agent, who goes on without a reply', () => {
+    const f = train(), id = f.run(f.music), read = () => exchangeManagerDecisions(f.store, id, { decisions: 'read' });
+    expect(read()).toEqual({ status: 'unchanged' });
+    const rule = say(f, GERMAN);
+    expect(read()).toEqual({ status: 'unchanged', talkRules: [GERMAN], nearbyNote: expect.stringMatching(/^talkRules are all .*No reply is needed\.$/) });
+    // A decision with only one word in common stands next to it, under the same note.
+    f.decide('Die Musik in der Küche bleibt leise.');
+    expect(read()).toMatchObject({ nearby: [{ sharedWords: ['Musik'] }], talkRules: [GERMAN], nearbyNote: expect.stringMatching(/^These share only one word.*talkRules are all/) });
+    // The person still sees it, because reading says nothing about the result.
+    f.store.finishSession(id, 'exited', 0);
+    expect(nearby(f)).toMatchObject([{ kind: 'decision' }, hint('new', GERMAN)]);
+    // One that no longer holds is not in the list any more, even when nothing is left.
+    const next = f.run(f.seats);
+    set(f, rule.id, { enabled: false });
+    expect(exchangeManagerDecisions(f.store, next, { decisions: 'read' })).toMatchObject({ status: 'unchanged', talkRules: [] });
+  });
+
+  it('comes along with a change that needs an answer, and the same receipt stays good when one is added', () => {
+    const f = train(), id = f.run(f.music), read = () => exchangeManagerDecisions(f.store, id, { decisions: 'read' }) as { receipt: string; version: string; projectRules: string[] };
+    say(f, CALM, false);
+    const first = read();
+    expect(first).toMatchObject({ status: 'changed', projectRules: [CALM] });
+    say(f, GERMAN);
+    const second = read();
+    expect(second).toMatchObject({ status: 'changed', receipt: first.receipt, version: first.version, projectRules: [GERMAN, CALM] });
+    exchangeManagerDecisions(f.store, id, { decisions: 'reply', receipt: second.receipt, outcome: 'considered' });
+    f.store.finishSession(id, 'exited', 0);
+    expect(requirementChanges(f.store, f.music)).toEqual({ changed: [], nearby: [hint('new', GERMAN)] });
+  });
+
+  it('counts like any other in a shared project, where nobody would see the hint', () => {
+    const f = train(), { id } = say(f, GERMAN);
+    createTeamWorkspace(f.store.db, { workspaceName: 'Beispielteam', projectId: f.projectId, ownerName: 'Mara' });
+    f.finish(f.music);
+    expect(f.held()).toEqual([]);
+    set(f, id, { enabled: false });
+    expect(f.held()).toEqual([f.music]);
+    expect(requirementChanges(f.store, f.music)).toEqual({ changed: [{ kind: 'rule', change: 'gone', text: GERMAN }], nearby: [] });
+  });
+});
+
 describe('the explanation', () => {
   const changed = (f: ReturnType<typeof train>, id: string) => requirementChanges(f.store, id).changed;
 
@@ -461,6 +570,26 @@ describe('results from before this version', () => {
     expect(f.held()).toEqual([f.camera]);
     updateReviewRule(f.store, { projectId: f.projectId, id: rule!.id, enabled: false });
     expect(f.held()).toEqual([f.camera, f.music]);
+  });
+
+  it('are not held back by a later rule that is only about the talk', () => {
+    const f = train(), texts = ['Antworte auf Deutsch.', 'Keine Blitze.', 'Sag mir zuerst das Ergebnis.', 'Schreib mir ohne Fremdwörter.'];
+    addStarterRules(f.store, { projectId: f.projectId, rules: texts.slice(0, 2) });
+    const id = f.finish(f.music);
+    f.store.db.prepare('UPDATE manager_run_decisions SET original=? WHERE session_id=?').run(JSON.stringify(['rules:' + sha(rulesPart(texts.slice(0, 2)).text)]), id);
+    expect(f.held()).toEqual([]);
+    const add = (body: string) => addStarterRules(f.store, { projectId: f.projectId, rules: [body] }).find(rule => rule.body === body)!.id;
+    const set = (id: string, talkOnly: boolean) => updateReviewRule(f.store, { projectId: f.projectId, id, talkOnly });
+    const later = texts.slice(2).map(add);
+    expect(f.held()).toEqual([f.music]);
+    later.forEach(id => set(id, true));
+    expect(f.held()).toEqual([]);
+    expect(requirementChanges(f.store, f.music).nearby).toEqual([texts[3], texts[2]].map(text => ({ kind: 'rule', change: 'new', text, talkOnly: true })));
+    // One from the start can become such a rule as well. Only its place in the list must stay.
+    set(f.store.db.prepare('SELECT id FROM review_rules WHERE body=?').pluck().get(texts[0]) as string, true);
+    expect(f.held()).toEqual([]);
+    set(later[0]!, false);
+    expect(f.held()).toEqual([f.music]);
   });
 
   it('get the hint for a decision that came later', () => {

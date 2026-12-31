@@ -20,8 +20,8 @@ export interface RuleSuggestion {
   answer?: string;
 }
 
-/** `body`: the person changed the words first. */
-export type DecideRuleSuggestion = { projectId: string; id: string } & ({ accept: true; body?: string } | { accept: false });
+/** `body`: the person changed the words first. `talkOnly`: what they said the rule is for. */
+export type DecideRuleSuggestion = { projectId: string; id: string } & ({ accept: true; body?: string; talkOnly?: boolean } | { accept: false });
 
 /** The same for a shared project. Only its owner can accept, because then it holds for the agents of everyone. */
 export type DecideTeamRuleSuggestion = DeviceManagerScope & { id: string } & ({ accept: true; body?: string } | { accept: false });

@@ -383,6 +383,27 @@ it('names the limit instead of a failure when more ideas are chosen than one pla
   expect(f.projectPlanning).toHaveBeenCalledOnce();
 });
 
+/** Everything the window held is gone, only what the profile keeps is left. */
+async function restartApp(scope: Awaited<ReturnType<typeof fixture>>['scope'], onApplied?: () => void) {
+  window.dispatchEvent(new Event('pagehide'));
+  await act(async () => root.unmount());
+  vi.resetModules();
+  const { IdeaTaskPlan: Next } = await import('../../src/renderer/components/IdeaTaskPlan'), { UiLanguageContext: Language } = await import('../../src/renderer/ui-language');
+  root = createRoot(host);
+  await act(async () => root.render(<Language.Provider value="de"><Next inRoom scope={scope} chosen={['idea']} goal="Meine Fahrt" onApplied={onApplied} /></Language.Provider>));
+}
+
+it.each([false, true])('finds a draft again after the app was closed, unless it is meant for a team (team %s)', async team => {
+  const f = await fixture(team, true);
+  await click('Vorschlag anfordern');
+  expect(document.querySelector('.itp-dialog')!.textContent).toContain('Kaffee bestellen');
+  await restartApp(f.scope);
+  expect(host.textContent!.includes('Dein Entwurf liegt hier bereit. Aufgaben darin: 4')).toBe(!team);
+  await click('Mit dem Teammanager planen');
+  expect(document.querySelector('.itp-dialog')!.textContent!.includes('Kaffee bestellen')).toBe(!team);
+  expect(f.projectPlanning.mock.calls.filter(([call]) => call.action === 'draftTasks')).toHaveLength(1);
+});
+
 it('keeps the first project goal in the ordinary room on reopen, scoped to this project', async () => {
   const f = await fixture(false, true);
   await click('Schließen');
@@ -1193,6 +1214,21 @@ it.each([false, true])('keeps the original approval across a lost reply and reop
   expect(f.starterCards.mock.calls[1]).toEqual(f.starterCards.mock.calls[0]);
   expect(f.confirm).toHaveBeenCalledOnce();
   expect(f.onApplied).toHaveBeenCalledOnce();
+});
+
+it('goes on with exactly the confirmed order after the app was closed in the middle of it', async () => {
+  const f = await fixture(false, true);
+  await click('Vorschlag anfordern');
+  f.starterCards.mockRejectedValueOnce(new Error('Lost reply after commit'));
+  await click('Ins Kanban übernehmen');
+  await restartApp(f.scope, f.onApplied);
+  await click('Mit dem Teammanager planen');
+  await click('Übernahme fortsetzen');
+  // The same identity again, so nothing is created twice.
+  expect(f.starterCards.mock.calls[1]).toEqual(f.starterCards.mock.calls[0]);
+  expect(f.onApplied).toHaveBeenCalledOnce();
+  await restartApp(f.scope);
+  expect(host.textContent).not.toContain('Dein Entwurf liegt hier bereit');
 });
 
 it('waits for a matching receipt and checks permissions again after the room is reopened', async () => {

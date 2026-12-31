@@ -37,6 +37,7 @@ const copy = {
   optional: row('kann fehlen', 'optional', 'facultatif', '可选', 'по желанию'),
   forAll: row('Für alle', 'For everyone', 'Pour tous', '全体可用', 'Для всех'),
   mine: row('Nur für dich', 'Only for you', 'Pour vous seul', '仅你可用', 'Только для вас'),
+  packReady: row('Installiert', 'Installed', 'Installé', '已安装', 'Установлено'),
   update: row('Neue Fassung', 'New version', 'Nouvelle version', '有新版本', 'Новая версия'),
   more: row('Aus GitHub', 'From GitHub', 'Depuis GitHub', '来自 GitHub', 'С GitHub'),
   moreInfo: row('Bekannte Sammlungen, oder jedes andere öffentliche Repository.', 'Well-known collections, or any other public repository.', 'Des collections connues, ou tout autre dépôt public.', '知名合集，或任何其他公开仓库。', 'Известные подборки или любой другой публичный репозиторий.'),

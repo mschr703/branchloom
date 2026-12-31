@@ -120,14 +120,14 @@ export function CreationProjectCopy({ scope, host, item, versions, may, titles, 
   // The button was off while it was tried. Whoever used the keyboard goes on from there.
   useLayoutEffect(() => { if (!again.current || looking || busy) return; again.current = false; (main.current ?? form.current)?.focus(); }, [looking, busy]);
 
-  const check = async (format: CreationFormat, path?: string) => {
+  const check = async (format: CreationFormat, path?: string, anyFormat = false) => {
     const mine = ++ticket.current;
     clearTimeout(timer.current); setLooking(true);
     try {
-      const { plan: next, places: found } = await look({ creationId: item.id, format, ...(path !== undefined && { path }) });
+      const { plan: next, places: found } = await look({ creationId: item.id, format, ...(path !== undefined && { path }), ...(anyFormat && { anyFormat }) });
       if (mine !== ticket.current || !next) return;
       setPlan(next); setProblem(undefined);
-      if (found) { setPlaces([...found].sort((a, b) => a.localeCompare(b))); setPlace(placeOf(format, next.path)); }
+      if (found) { setPlaces([...found].sort((a, b) => a.localeCompare(b))); setPlace(placeOf(next.format, next.path)); }
     } catch (reason) { if (mine === ticket.current) { setPlan(undefined); setProblem(reason); } }
     finally { if (mine === ticket.current) setLooking(false); }
   };
@@ -135,7 +135,7 @@ export function CreationProjectCopy({ scope, host, item, versions, may, titles, 
   const start = (path?: string, format?: CreationFormat) => {
     const usual = copies.map(copy => formatAt(item, copy.path)).find(Boolean) ?? (view?.robloxSounds && formats.includes('rbxmx') ? 'rbxmx' : formats[0]!);
     clear(); setSaid(''); setUploads(false); setPlan(undefined); setProblem(undefined); setPlace(undefined); setInGit(true); setOpen(true);
-    void check(format ?? usual, path);
+    void check(format ?? usual, path, !format && path === undefined && formats.length > 1);
   };
   const close = () => { ticket.current++; clearTimeout(timer.current); setLooking(false); setOpen(false); };
   const change = (next: Place, wait = 0) => {

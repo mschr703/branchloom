@@ -8,10 +8,11 @@ import { mergeLines } from '../../src/renderer/components/AdoptionBar';
 import { adoptionText, requirementLine } from '../../src/renderer/components/adoption-language';
 import { NOT_TAKEN_BACK, NOT_WRITTEN, OPEN_OVERLAP } from '../../src/main/open-project-files';
 import { coreFailure } from '../../src/renderer/phrase-book';
+import { SharedProject } from '../../src/renderer/shared-project';
 import { obstacleOf } from '../../src/renderer/use-adoption';
 import type { CardDiffPreview, CardMerge } from '../../src/shared/diff-review';
 import type { DivergentIntegration, JoinedChange, LeftIntegration } from '../../src/shared/divergent-integration';
-import type { ChangedRequirement, LastRunDoubt, RequirementChanges, UntestedResult } from '../../src/shared/integration-evidence';
+import type { AgentReviewAnswer, ChangedRequirement, LastRunDoubt, RequirementChanges, UntestedResult } from '../../src/shared/integration-evidence';
 import type { IntegrationItem, SaveCardWork, SavedCardWork } from '../../src/shared/integration-queue';
 import type { TakeBackLook } from '../../src/shared/take-back';
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
@@ -31,8 +32,8 @@ const attempt = (more: Partial<DivergentIntegration> = {}): DivergentIntegration
 const diverged = 'Branches sind auseinander gelaufen; nur Fast-Forward ist erlaubt.';
 
 /** Stands in for the main process: the same order of steps, with a record of every one that writes. */
-async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview | null; script?: string | null; untested?: UntestedResult; lastRun?: LastRunDoubt; requirements?: RequirementChanges; openFiles?: true; tests?: ('passed' | 'failed')[]; blocked?: string | null;
-  automatic?: boolean; merge?: DivergentIntegration | null; joined?: Partial<DivergentIntegration>; begun?: Partial<CardMerge>; api?: object; running?: boolean; goOn?: boolean } = {}) {
+async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview | null; script?: string | null; untested?: UntestedResult; lastRun?: LastRunDoubt; agentReview?: AgentReviewAnswer; requirements?: RequirementChanges; openFiles?: true; tests?: ('passed' | 'failed')[]; blocked?: string | null;
+  automatic?: boolean; merge?: DivergentIntegration | null; joined?: Partial<DivergentIntegration>; begun?: Partial<CardMerge>; api?: object; running?: boolean; goOn?: boolean; shared?: boolean } = {}) {
   let queue = world.queue ?? [], script = world.script ?? null, passed: string | null = null, merge = world.merge ?? null, id = 5, mode = world.automatic ? 'automatic' : 'manual';
   const state = { shown: world.shown === undefined ? diff() : world.shown, blocked: world.blocked ?? null, requirements: world.requirements, automatic: false, reviewed: false, head: undefined as string | undefined };
   const calls: string[] = [];
@@ -43,7 +44,7 @@ async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview
     previewCardDiff: vi.fn(async () => state.shown), listReviewComments: vi.fn(async () => []),
     integrationQueue: vi.fn(async () => queue.map(item => ({ ...item }))),
     integrationPolicy: vi.fn(async () => ({ projectId: 'project', mode, updatedAt: null })),
-    integrationEvidence: vi.fn(async () => ({ configuredScript: script, ...(!script && world.untested && { untested: world.untested }), ...(world.lastRun && { lastRun: world.lastRun }), ...(state.requirements && { requirements: state.requirements }), ...(world.openFiles && { openFiles: true }), review: state.reviewed ? { current: true } : null,
+    integrationEvidence: vi.fn(async () => ({ configuredScript: script, ...(!script && world.untested && { untested: world.untested }), ...(world.lastRun && { lastRun: world.lastRun }), ...(world.agentReview && { agentReview: world.agentReview }), ...(state.requirements && { requirements: state.requirements }), ...(world.openFiles && { openFiles: true }), review: state.reviewed ? { current: true } : null,
       test: passed ? { current: true, state: passed, outputTail: 'line of output' } : null })),
     divergentIntegration: vi.fn(async () => queue.length ? merge : null),
     divergentIntegrationDiff: vi.fn(async (): Promise<JoinedChange> => ({ files: 1, hidden: [], diff: 'diff --git a/src/beds.ts b/src/beds.ts\nindex 1..2\n--- a/src/beds.ts\n+++ b/src/beds.ts\n@@ -1 +1 @@\n--- old\n+merged beds' })),
@@ -75,8 +76,8 @@ async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview
   onTestFinished(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
   const handlers = { onAdopted: vi.fn(), onOpenCard: vi.fn(), onDraft: vi.fn(), onOpenPart: vi.fn() };
   const onGoingOn = vi.fn();
-  const render = (running = !!world.running, goOn = !!world.goOn) => act(async () => root.render(<CardChanges goOn={goOn} onGoingOn={onGoingOn} card={cards[0]!} running={running} round={0} areaRef={null} loading="…"
-    snapshot={{ cards, queue: { state: 'off' } } as unknown as ProjectSnapshot} {...handlers}>{null}</CardChanges>));
+  const render = (running = !!world.running, goOn = !!world.goOn) => act(async () => root.render(<SharedProject.Provider value={!!world.shared}><CardChanges goOn={goOn} onGoingOn={onGoingOn} card={cards[0]!} running={running} round={0} areaRef={null} loading="…"
+    snapshot={{ cards, queue: { state: 'off' } } as unknown as ProjectSnapshot} {...handlers}>{null}</CardChanges></SharedProject.Provider>));
   await render();
   const bar = () => host.querySelector<HTMLElement>('.adoption-bar');
   const buttons = () => [...bar()?.querySelectorAll('button') ?? []].map(button => button.textContent);
@@ -254,6 +255,35 @@ describe('out of the project again', () => {
     const api = { lookAtTakeBack: vi.fn(async () => look({ way: 'again' })) }, view = await mount({ api, shown: null });
     await vi.waitFor(async () => { await act(async () => undefined); expect(view.bar()?.textContent).toBe('Nicht mehr im ProjektDoch wieder übernehmen'); });
   });
+});
+
+describe('the answer of an independent review', () => {
+  it('stands at the question before the adoption', async () => {
+    const view = await mount({ agentReview: { by: 'Prüfer', verdict: 'released' }, script: 'verify' });
+    await view.press('Übernehmen');
+    expect(view.bar()!.textContent).toContain('Prüfer hat diesen Stand unabhängig geprüft und freigegeben. „npm run verify“ ist bestanden.');
+    expect(view.buttons()).toEqual(['Geprüft, jetzt übernehmen', 'Abbrechen']);
+  });
+
+  it('says that nobody reviewed both together once the project moved on', async () => {
+    const view = await mount({ agentReview: { by: 'Prüfer', verdict: 'released', joined: true }, blocked: diverged, untested: { script: null, others: false } });
+    await view.press('Übernehmen');
+    expect(view.bar()!.textContent).toContain('Prüfer hat die Änderung dieser Karte freigegeben, aber nicht beides zusammen geprüft.');
+    expect(view.bar()!.textContent).not.toContain('unabhängig geprüft und freigegeben');
+    expect(view.buttons()).toContain('Ohne Test übernehmen');
+  });
+
+  it.each([[{}, 'Trotzdem übernehmen'], [{ lastRun: 'stopped' as const }, 'Trotzdem übernehmen'], [{ blocked: diverged, untested: { script: null, others: false } }, 'Ohne Test übernehmen']])(
+    'makes a refused state a decision of its own: %j', async (more, label) => {
+      const view = await mount({ ...more, agentReview: { by: 'Prüfer', verdict: 'refused' } });
+      await view.press('Übernehmen');
+      expect(view.bar()!.querySelector('[role=alert]')!.textContent).toContain('Prüfer hat diesen Stand nicht freigegeben.');
+      expect(view.bar()!.textContent!.includes('Der letzte Lauf wurde gestoppt.')).toBe('lastRun' in more);
+      expect(view.bar()!.textContent).not.toContain('Alles geprüft?');
+      expect(view.calls).not.toContain('adopt');
+      await view.press(label);
+      expect(view.bar()!.textContent).toContain('Ins Projekt übernommen');
+    });
 });
 
 describe('a last run that proves nothing', () => {
@@ -554,6 +584,49 @@ describe('what is in the way', () => {
     expect(view.calls).toEqual(['enqueue', 'prepare']);
     await view.press('Geprüft, jetzt übernehmen');
     expect(view.calls).toEqual(['enqueue', 'prepare', 'review', 'adopt']);
+  });
+
+  const talk: ChangedRequirement = { ...rule, talkOnly: true }, talkLine = 'Neue Regel: „Antworte auf Deutsch.“Nur fürs Gespräch, nicht fürs Ergebnis.';
+  const talkSince = 'Seit dem letzten Lauf hat sich geändert, wie der Agent mit dir schreiben soll.';
+
+  it('names a rule that is only about the talk calmly before the last click', async () => {
+    const view = await mount({ requirements: { changed: [], nearby: [talk] } });
+    await view.press('Übernehmen');
+    expect(step(view)).toBe('confirm');
+    const said = view.bar()!.querySelector('[role=status]')!;
+    expect(said.textContent).toContain('Alles geprüft? Dann kommt es jetzt ins Projekt.');
+    expect(said.textContent).toContain(talkSince);
+    expect(said.querySelector('[data-warning]')).toBeNull();
+    expect(lines(view)).toEqual([talkLine]);
+    expect(view.buttons()).toEqual(['Geprüft, jetzt übernehmen', 'Abbrechen']);
+    await view.press('Geprüft, jetzt übernehmen');
+    expect(view.calls).toEqual(['enqueue', 'prepare', 'review', 'adopt']);
+  });
+
+  it.each([['released', 'Geprüft, jetzt übernehmen'], ['refused', 'Trotzdem übernehmen']] as const)('stands beside a review that %s the work, with one main button', async (verdict, label) => {
+    const view = await mount({ agentReview: { verdict, by: 'Mira' }, requirements: { changed: [], nearby: [talk] } });
+    await view.press('Übernehmen');
+    const said = view.bar()!.querySelector('p')!;
+    expect(said.textContent).toContain('Mira');
+    expect(said.textContent).toContain(talkSince);
+    expect([...view.host.querySelectorAll('.primary-button')].map(button => button.textContent)).toEqual([label]);
+    expect(lines(view)).toEqual([talkLine]);
+  });
+
+  it('keeps the warning when something else may concern the card as well', async () => {
+    const view = await mount({ requirements: { changed: [], nearby: [lamp, talk] } });
+    await view.press('Übernehmen');
+    expect(view.bar()!.querySelector('[role=alert] [data-warning]')!.textContent).toBe('Seit dem letzten Lauf hat sich etwas geändert, das auch diese Karte betreffen könnte.');
+    expect(view.bar()!.textContent).not.toContain(talkSince);
+    expect(lines(view)).toEqual([lampLine, talkLine]);
+  });
+
+  it.each<[string, boolean, { changed: ChangedRequirement; shared?: boolean }]>([['says at a card held by a rule', true, { changed: rule }], ['does not say at a card held by a decision', false, { changed: { ...lamp, via: 'direct' } }],
+    ['does not say in a shared project', false, { changed: rule, shared: true }]])('%s where a rule can be set to the talk', async (_, says, { changed, shared }) => {
+    const view = await mount({ blocked: requirement, shared, requirements: { changed: [changed], nearby: [] } });
+    await view.press('Übernehmen');
+    expect(lines(view)).toHaveLength(1);
+    expect(view.host.querySelector('.adoption-more')!.textContent!.includes('Betrifft eine Regel nur, wie der Agent mit dir schreibt? Stell das unter „Workflows“ in den Projektregeln ein.')).toBe(says);
   });
 
   it.each([['without a test', { untested: { script: null, others: false } }, 'Ohne Test übernehmen'], ['after a stopped run', { lastRun: 'stopped' as const }, 'Trotzdem übernehmen']])(
@@ -979,6 +1052,19 @@ describe('two states that moved apart', () => {
     await view.press('Neu zusammenführen');
     expect(view.calls).toEqual(['prepare', 'withdraw', 'enqueue', 'prepare', 'join', 'prepare']);
     expect(step(view)).toBe('confirm');
+  });
+
+  it.each([
+    ['nothing of it is left', null, 'stuck', ['Erneut prüfen', 'Abbrechen']],
+    ['only its branch is left', 'The assigned integration worktree is missing. No Git action was retried.', 'merge', ['Neu zusammenführen', 'Abbrechen']],
+  ] as const)('never asks whether something is solved where Git could not make a folder and %s', async (_case, missing, kind, buttons) => {
+    const reason = 'Der Pfad der Arbeitskopie ist für Git unter Windows zu lang. Branchloom braucht einen kürzeren Speicherort.';
+    const view = await mount({ blocked: diverged, ...(missing && { queue: [row({ state: 'blocked', reason: missing })], merge: attempt({ state: 'missing', reason: missing }) }) });
+    view.studio.joinDivergentIntegration.mockRejectedValueOnce(Error(`Error invoking remote method 'studio:joinDivergentIntegration': Error: ${reason}`));
+    await view.press('Übernehmen');
+    expect([step(view), view.buttons()]).toEqual([kind, buttons]);
+    expect(view.bar()!.textContent).toContain(reason);
+    expect(view.bar()!.textContent).not.toContain('Der alte Ordner bleibt');
   });
 
   it('starts over when the older folder does not fit any more', async () => {

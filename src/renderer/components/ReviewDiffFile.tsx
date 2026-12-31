@@ -5,6 +5,7 @@ import { fileSize } from '../file-size';
 import { useUiLanguage } from '../ui-language';
 import { splitRows, textColumns, type DiffFoldRow, type DiffLineRow, type DiffRow } from '../diff-view-model';
 import type { ReviewDiffCopy } from './review-diff-language';
+import { RulePromotion } from './RuleAim';
 
 export type DiffAnchor = { filePath: string; side: DiffSide; line: number };
 
@@ -18,7 +19,7 @@ export const anchorKey = ({ filePath, side, line }: DiffAnchor) => `${filePath}\
 const signs: Partial<Record<DiffLine['kind'], string>> = { added: '+', removed: '−' };
 
 export function ReviewComments({ comments, rules, locale, t, place, onPromote }: {
-  comments: ReviewComment[]; locale: string; t: ReviewDiffCopy; place?: boolean; onPromote?: (comment: ReviewComment) => void;
+  comments: ReviewComment[]; locale: string; t: ReviewDiffCopy; place?: boolean; onPromote?: (comment: ReviewComment, talkOnly?: boolean) => void;
   /** Comments that are rules of the project already. */
   rules?: ReadonlySet<string>;
 }) {
@@ -26,7 +27,7 @@ export function ReviewComments({ comments, rules, locale, t, place, onPromote }:
     <span>{place ? `${item.filePath} · ${t(item.side === 'new' ? 'newLine' : 'oldLine', String(item.line))} · ` : ''}{new Date(item.createdAt).toLocaleString(locale)}</span>
     <p>{item.body}</p>
     {rules?.has(item.id) ? <span className="review-diff-rule"><Check size={13} aria-hidden="true" />{t('isRule')}</span>
-      : onPromote ? <button type="button" className="secondary-button" onClick={() => onPromote(item)}>{t('promote')}</button> : null}
+      : onPromote ? <RulePromotion label={t('promote')} onPromote={talkOnly => onPromote(item, talkOnly)} /> : null}
   </div>);
 }
 
@@ -95,7 +96,7 @@ interface Props {
     select?: (anchor: DiffAnchor | null) => void;
     save: (body: string) => void;
     draftChange?: (dirty: boolean) => void;
-    promote?: (comment: ReviewComment) => void;
+    promote?: (comment: ReviewComment, talkOnly?: boolean) => void;
   };
 }
 

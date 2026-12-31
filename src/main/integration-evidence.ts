@@ -4,12 +4,13 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import type { IntegrationEvidence, IntegrationTestEvidence, IntegrationTestState, UntestedResult } from '../shared/integration-evidence';
+import type { AgentReviewAnswer, IntegrationEvidence, IntegrationTestEvidence, IntegrationTestState, UntestedResult } from '../shared/integration-evidence';
 import type { ExpectedMemberIntegration } from '../shared/integration-queue';
 import { assertExpectedMemberIntegration, cardFingerprint, currentPreparedIntegration, integrationPolicy } from './integration-queue';
 import type { StudioStore } from './store';
 import { latestRunEnd } from './latest-run';
 import { requirementChanges } from './manager-run-decisions';
+import { reviewOfCommit } from './queue-agent-review';
 import { memberReviewPath } from './member-integration-source';
 import { openFiles } from './open-project-files';
 import { repositoryKey } from './git-worktree';
@@ -172,6 +173,14 @@ function adoptedVersion(store: StudioStore, projectId: string, item: EvidenceIte
   } catch { return null; }
 }
 
+/** The commit of the card itself also counts where it was joined with the project for the adoption. */
+function agentReview(store: StudioStore, item: EvidenceItem): AgentReviewAnswer | null {
+  if (item.state !== 'ready' || item.source_kind !== 'local-run') return null;
+  const own = store.db.prepare('SELECT original_source_head FROM divergent_integration_attempts WHERE item_id = ?').pluck().get(item.id) as string | undefined;
+  const answer = reviewOfCommit(store.db, item.card_id, own ?? item.source_head);
+  return answer && { ...answer, ...(own && own !== item.source_head && { joined: true }) };
+}
+
 function readIntegrationEvidence(store: StudioStore, cardId: string, verified?: PreparedSnapshot): IntegrationEvidence {
   const card = store.card(cardId);
   const config = configuredScript(store, card.projectId);
@@ -212,7 +221,8 @@ function readIntegrationEvidence(store: StudioStore, cardId: string, verified?: 
   let open = false;
   try { open = item.state === 'ready' && openFiles(store.project(card.projectId).path).length > 0; }
   catch { /* The approval asks Git again. */ }
-  return { configuredScript: config, test, ...(untested && { untested }), ...(lastRun && lastRun !== 'finished' && { lastRun }), ...(open && { openFiles: true }), ...requirements,
+  const reviewed = agentReview(store, item);
+  return { configuredScript: config, test, ...(reviewed && { agentReview: reviewed }), ...(untested && { untested }), ...(lastRun && lastRun !== 'finished' && { lastRun }), ...(open && { openFiles: true }), ...requirements,
     review: review ? { cardId, sourceHead: review.source_head, targetHead: review.target_head,
       cardFingerprint: review.card_fingerprint, reviewedAt: review.reviewed_at,
       current: evidenceCurrent(store, review, cardId, undefined, prepared), ...afterAdoption(review) } : null };

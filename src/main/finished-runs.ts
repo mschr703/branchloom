@@ -10,7 +10,7 @@ import { handoffNotes } from './run-handoff';
 const LIMIT = 200;
 type Row = { sessionId: string; cardId: string; projectId: string; at: string; files: number | null; apart: number; output: string | null };
 
-/** The last run of a card on this device ended by itself, and nobody has decided about it since. */
+/** The last run of a card on this device ended by itself, and nobody has decided about it since. A review after it only read that work. */
 const candidates = `SELECT s.id AS sessionId, s.card_id AS cardId, s.project_id AS projectId, s.ended_at AS at, g.file_count AS files, s.worktree_path IS NOT NULL AS apart,
     CASE WHEN g.file_count = 0 THEN substr(s.output, -6000) END AS output
   FROM sessions s JOIN cards c ON c.id = s.card_id AND c.project_id = s.project_id LEFT JOIN session_run_git_result g ON g.session_id = s.id
@@ -18,7 +18,7 @@ const candidates = `SELECT s.id AS sessionId, s.card_id AS cardId, s.project_id 
     AND (g.file_count IS NULL OR g.file_count = 0 OR s.worktree_path IS NOT NULL)
     AND c.archived_at IS NULL AND (c.completed_at IS NULL OR c.completed_at < s.ended_at)
     AND c.id NOT IN (SELECT id FROM card_references)
-    AND s.id = (SELECT latest.id FROM sessions latest WHERE latest.card_id = c.id ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)
+    AND s.id = (SELECT latest.id FROM sessions latest WHERE latest.card_id = c.id AND latest.id NOT IN (SELECT session_id FROM queue_review_launches) ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)
     AND NOT EXISTS (SELECT 1 FROM team_member_runs m WHERE m.card_id = c.id AND m.created_at > s.started_at AND ${taken('m')})
     AND NOT EXISTS (SELECT 1 FROM integration_items i WHERE i.card_id = c.id AND i.state IN ('integrating', 'integrated') AND i.updated_at >= s.started_at)
     AND NOT EXISTS (SELECT 1 FROM session_limit_waits l WHERE l.session_id = s.id AND l.ended_at IS NULL)`;

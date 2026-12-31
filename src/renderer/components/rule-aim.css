@@ -1,0 +1,11 @@
+/* The question stands in forms of different views, so it brings its own measures. */
+fieldset.rule-aim { min-width: 0; margin: 10px 0 0; padding: 0; border: 0; }
+fieldset.rule-aim legend { padding: 0; color: var(--text); font-size: 13px; font-weight: 550; }
+fieldset.rule-aim > div { display: flex; flex-wrap: wrap; gap: 0 20px; margin: 0; }
+fieldset.rule-aim > div > label { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; margin: 0; color: var(--text); font-size: 13px; cursor: pointer; }
+fieldset.rule-aim input[type="radio"] { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); }
+fieldset.rule-aim > p { max-width: 72ch; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+:root[data-theme='dark'] fieldset.rule-aim input[type="radio"] { color-scheme: dark; }
+.rule-promotion { display: grid; gap: 8px; }
+.rule-promotion .rule-promotion-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.rule-promotion .rule-promotion-actions button { min-height: 32px; margin: 0; font-size: 13px; }

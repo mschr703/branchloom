@@ -329,8 +329,10 @@ export class CreationService {
       case 'passCreation': return this.view(scope, await this.change(scope, shared, { action: call.action, creationId: call.creationId }));
       case 'returnCreation': return this.view(scope, await this.change(scope, shared, { action: call.action, creationId: call.creationId, ...(call.say !== undefined && { say: call.say }) }));
       case 'planCopy': {
-        const { root, item, piece } = await this.ready(scope, shared, String(call.creationId), call.format), items = [...shared.collection, ...shared.past ?? []];
-        const found = call.path === undefined ? await findPlace(root, placeWish(item, piece.ending, { items, needs: shared.needs, copies: this.copies.list(scope, root), known: this.copies.known(scope, root, piece) })) : undefined;
+        const asked = await this.ready(scope, shared, String(call.creationId), call.format), { root, item } = asked, items = [...shared.collection, ...shared.past ?? []];
+        const others = call.anyFormat === true ? creationFormats(item).filter(format => format !== call.format) : [];
+        const found = call.path === undefined ? await findPlace(root, { ...placeWish(item, asked.piece.ending, { items, needs: shared.needs, copies: this.copies.list(scope, root), known: this.copies.known(scope, root, asked.piece) }), others }) : undefined;
+        const other = found && others.find(format => format === fileEnding(found.path)), { piece } = other ? await this.ready(scope, shared, item.id, other) : asked;
         const plan = await this.copies.plan(scope, root, piece, found?.path ?? call.path!, { git: !scope.team });
         return { ...this.view(scope, shared), plan: { ...plan, ...(found && { from: found.from }), ...(found?.cardId && { cardId: found.cardId }) }, ...(found && { places: found.places }) };
       }

@@ -51,7 +51,7 @@ it('shows the rule, the words it rests on and where they were written', async ()
 it('makes a rule only of what the person accepts, and says what it does now', async () => {
   await draw(<RuleSuggestions projectId="garden" />);
   await press(named('Übernehmen'));
-  expect(decide).toHaveBeenCalledWith({ projectId: 'garden', id: 's1', accept: true });
+  expect(decide).toHaveBeenCalledWith({ projectId: 'garden', id: 's1', accept: true, talkOnly: false });
   expect(host.querySelector('li')).toBeNull();
   expect(host.querySelector('[role=status]')?.textContent).toContain('Neue Agenten in diesem Projekt bekommen sie beim Start mit.');
   expect(document.activeElement).toBe(host.querySelector('[role=status]'));
@@ -75,7 +75,7 @@ it('takes over the changed wording, and Cancel leaves the suggestion as it was',
   await press(named('Ändern'));
   await write('Knöpfe haben 8 Pixel Radius.');
   await press(named('Übernehmen'));
-  expect(decide).toHaveBeenCalledWith({ projectId: 'garden', id: 's1', accept: true, body: 'Knöpfe haben 8 Pixel Radius.' });
+  expect(decide).toHaveBeenCalledWith({ projectId: 'garden', id: 's1', accept: true, body: 'Knöpfe haben 8 Pixel Radius.', talkOnly: false });
 });
 
 it('goes away without a trace once it was dismissed', async () => {
@@ -157,6 +157,8 @@ describe('in a team', () => {
     await draw(<RuleSuggestions projectId="garden" team={team} answer="a2" />);
     expect(host.querySelectorAll('li')).toHaveLength(1);
     await press(named('Übernehmen'));
+    // The rules of a team are all for the result, so there is nothing to ask.
+    expect(host.querySelector('fieldset')).toBeNull();
     expect(decideTeam).toHaveBeenCalledExactlyOnceWith({ ...team, id: 's2', accept: true });
     expect(decide).not.toHaveBeenCalled();
     expect(host.querySelector('[role=status]')?.textContent).toContain('Gemerkt.');

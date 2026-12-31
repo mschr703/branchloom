@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi, onTestFinished } from 'vitest';
@@ -141,6 +142,28 @@ it('says why no two cards are left when their requirements changed', async () =>
   expect(api.previewResultBatch).not.toHaveBeenCalled();
 });
 
+/** The colour the real style sheet gives a hint next to a card. */
+const hintColour = (hint: Element) => {
+  const style = document.createElement('style');
+  style.textContent = readFileSync('src/renderer/components/changed-requirements.css', 'utf8');
+  document.head.append(style);
+  const rules = [...style.sheet!.cssRules].filter((rule): rule is CSSStyleRule => 'selectorText' in rule);
+  style.remove();
+  return rules.filter(rule => hint.querySelector('p')!.matches(rule.selectorText)).map(rule => rule.style.color).filter(Boolean).at(-1);
+};
+
+it('names a rule that is only about the talk at a card without a warning', async () => {
+  const { api, root, el, click } = setup();
+  const compared = await api.previewResultBatch();
+  api.previewResultBatch.mockResolvedValueOnce({ ...compared, cards: [cards[0]!, { ...cards[1]!, requirements: { changed: [], nearby: [{ kind: 'rule', change: 'new', text: 'Antworte auf Deutsch.', talkOnly: true }] } }] });
+  await act(async () => { root.render(<BatchResults projectId="p" version={0} language="de" onIntegrated={vi.fn()} />); });
+  await click('.result-action-title'); await click('.batch-selection .secondary-button');
+  const hint = el.querySelector('.batch-concerns')!;
+  expect(hint.querySelector('[data-warning]')).toBeNull();
+  expect(hintColour(hint)).toBe('var(--muted)');
+  expect(hint.textContent).toBe('Seit dem letzten Lauf hat sich geändert, wie der Agent mit dir schreiben soll.Neue Regel: „Antworte auf Deutsch.“Nur fürs Gespräch, nicht fürs Ergebnis.');
+});
+
 it('shows a decision that may concern a card next to it before all of them go on', async () => {
   const { api, root, el, click } = setup();
   const nearby: ChangedRequirement[] = [{ kind: 'decision', change: 'new', text: 'Die Lampen am Fenster sind gelb.', via: 'possible', words: ['Fenster'] }];
@@ -152,6 +175,7 @@ it('shows a decision that may concern a card next to it before all of them go on
   const hint = el.querySelector('.batch-concerns')!;
   expect(hint.previousElementSibling!.textContent).toContain('Card b');
   expect(hint.querySelector('[data-warning]')!.textContent).toBe('Seit dem letzten Lauf hat sich etwas geändert, das auch diese Karte betreffen könnte.');
+  expect(hintColour(hint)).toBe('var(--warning)');
   expect(hint.querySelector('li')!.textContent).toBe('Neue Entscheidung: „Die Lampen am Fenster sind gelb.“Gemeinsames Wort: Fenster');
   expect(el.querySelectorAll('.batch-concerns')).toHaveLength(1);
   // It comes before the button that takes everything over.
