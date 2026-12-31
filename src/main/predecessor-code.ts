@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import { existsSync } from 'node:fs';
 import type { RunDependency } from '../shared/parallel-runs';
 import type { MissingPredecessorCode } from '../shared/start-package';
-import { cardBase, commitOf, git, isBranch } from './git-defaults';
+import { cardBase, commitOf, git, isBranch, unlessSlow } from './git-defaults';
 import { cardRunGate } from './parallel-runs';
 import { includes, pastRuns } from './run-handoff';
 import { RUN_SAVE } from './run-saves';
@@ -67,7 +67,7 @@ function startPlace(store: StudioStore, cardId: string, ownFolder: boolean): Pla
   if (!head) return null;
   if (!ownFolder) return { project, commit: head, base: head, own: false };
   let base: string;
-  try { base = cardBase(store, projectId, cardId)?.commit ?? head; } catch { return null; }
+  try { base = cardBase(store, projectId, cardId)?.commit ?? head; } catch (error) { return unlessSlow(error, null); }
   const tree = store.cardWorktree(cardId);
   return { project, commit: (tree && commitOf(project, `refs/heads/${tree.branch}`)) ?? base, base, own: true };
 }
@@ -121,7 +121,10 @@ function branchTips(project: string, refs: Set<string>, mergedInto?: string) {
         tips.set(ref, commit);
       }
     }
-  } catch { /* Missing proofs need individual checks. A failed final read cannot confirm a tip. */ }
+  } catch (error) {
+    // Missing proofs need individual checks. A failed final read cannot confirm a tip.
+    if (!mergedInto) unlessSlow(error, null);
+  }
   return tips;
 }
 

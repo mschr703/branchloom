@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { FETCH_MINUTES, type GitBranch, type GitDefaults, type GitDefaultsView, type GitFetchState, type SaveGitDefaults } from '../shared/git-defaults';
@@ -8,15 +8,34 @@ import { cardWorkspace } from './card-workspace';
 import type { StudioStore } from './store';
 import { gitEnvironment, gitOptions, oid } from './worktree-inspection';
 
-const MAX_BRANCHES = 500;
+const MAX_BRANCHES = 500, LIMIT_MS = 10_000;
 const standard: GitDefaults = { baseRef: null, autoFetch: false, fetchMinutes: 15, ownFolder: false, autoCleanup: false, prRefresh: false, prException: false };
 const never: GitFetchState = { remote: null, lastSuccessAt: null, lastAttemptAt: null, problem: null, nextAt: null };
 
+/** On a busy computer Git can need longer than the app waits for it. That is neither a yes nor a no. */
+export class SlowGit extends Error {
+  static readonly text = 'Git hat zu lange gebraucht. Versuch es gleich noch einmal.';
+  constructor() { super(SlowGit.text); }
+}
+
+/** What a question comes to when Git refuses. Without any answer nothing follows from it. */
+export function unlessSlow<Value>(error: unknown, refused: Value): Value {
+  if (error instanceof SlowGit) throw error;
+  return refused;
+}
+
 export function git(cwd: string, ...args: string[]): string {
-  const result = spawnSync('git', [...gitOptions, ...args], { cwd, env: gitEnvironment(), encoding: 'utf8', timeout: 10_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true });
+  const result = spawnSync('git', [...gitOptions, ...args], { cwd, env: gitEnvironment(), encoding: 'utf8', timeout: LIMIT_MS, maxBuffer: 2 * 1024 * 1024, windowsHide: true });
+  if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') throw new SlowGit();
   if (result.error || result.status !== 0) throw new Error('Git konnte dieses Repository nicht lesen.');
   return result.stdout.trimEnd();
 }
+
+/** Whether Git answers in time again. It is asked beside the app, which goes on meanwhile. */
+export const gitAnswers = (path: string): Promise<boolean> => new Promise((resolve) => {
+  execFile('git', [...gitOptions, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { cwd: path, env: gitEnvironment(), timeout: LIMIT_MS, windowsHide: true },
+    error => resolve(!error?.killed));
+});
 
 export interface Repository { id: string; root: string; commonDir: string }
 
@@ -25,7 +44,7 @@ export function findRepository(path: string): Repository | null {
   let root: string, commonDir: string;
   try {
     [root, commonDir] = git(path, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir').split('\n').map(line => realpathSync.native(line.trim())) as [string, string];
-  } catch { return null; }
+  } catch (error) { return unlessSlow(error, null); }
   const key = process.platform === 'win32' ? commonDir.toLowerCase() : commonDir;
   const { ino, birthtimeNs } = statSync(commonDir, { bigint: true });
   return { root, commonDir, id: createHash('sha256').update(JSON.stringify([key, String(ino), String(birthtimeNs)])).digest('hex') };
@@ -73,11 +92,11 @@ export function commitOf(root: string, ref: string): string | null {
   try {
     const commit = git(root, 'rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`);
     return oid.test(commit) ? commit : null;
-  } catch { return null; }
+  } catch (error) { return unlessSlow(error, null); }
 }
 
 export function checkedOutRef(root: string): string | null {
-  try { return git(root, 'symbolic-ref', '--quiet', 'HEAD'); } catch { return null; }
+  try { return git(root, 'symbolic-ref', '--quiet', 'HEAD'); } catch (error) { return unlessSlow(error, null); }
 }
 
 export const branchExists = (root: string, ref: string): boolean => commitOf(root, ref) !== null;
@@ -104,8 +123,9 @@ export function branches(root: string): GitBranch[] {
   return branchOverview(root).branches;
 }
 
+/** A long history can always take too long to compare. Then there is no news either. */
 const contains = (root: string, commit: string, earlier: string): boolean => {
-  try { git(root, 'merge-base', '--is-ancestor', earlier, commit); return true; } catch { return false; }
+  try { git(root, 'merge-base', '--is-ancestor', earlier, commit); return true; } catch (error) { return error instanceof SlowGit; }
 };
 
 /** The branch of a fixed base, now on something that base does not contain. An older copy of the branch is no news. A remote says more about the team. */
@@ -150,7 +170,7 @@ export function cardBase(store: StudioStore, projectId: string, cardId?: string)
   // Asked often, and most people never choose one. Then no Git process is needed.
   if (!chosen && !store.db.prepare("SELECT 1 FROM settings WHERE key GLOB 'git_defaults:*' AND value_json LIKE '%\"baseRef\":\"refs/%' LIMIT 1").get()) return null;
   let repository: Repository;
-  try { repository = repositoryOf(store.project(projectId).path); } catch { return null; }
+  try { repository = repositoryOf(store.project(projectId).path); } catch (error) { return unlessSlow(error, null); }
   const baseRef = chosen ?? defaultsOf(store, repository.id).baseRef;
   if (!baseRef || baseRef === checkedOutRef(repository.root)) return null;
   const commit = commitOf(repository.root, baseRef);
@@ -175,7 +195,7 @@ export function startsInOwnFolder(store: StudioStore, cardId: string, chosen = c
   if (chosen) return chosen === 'own';
   const card = store.card(cardId);
   let repository: Repository;
-  try { repository = repositoryOf(store.project(card.projectId).path); } catch { return false; }
+  try { repository = repositoryOf(store.project(card.projectId).path); } catch (error) { return unlessSlow(error, false); }
   return standardOwnFolder(store, cardId, defaultsOf(store, repository.id));
 }
 

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { GitFetchProblem, GitFetchState } from '../shared/git-defaults';
-import { checkedOutRef, defaultsOf, enabledFetches, fetchStateOf, git, repositoryOf, saveFetchState, type Repository } from './git-defaults';
+import { checkedOutRef, defaultsOf, enabledFetches, fetchStateOf, git, repositoryOf, saveFetchState, SlowGit, type Repository } from './git-defaults';
 import { fetchEnvironment } from './git-fetch-environment';
 import { settingsOf } from './git-settings';
 import { letGoOnceStopped } from './stopped-output';
@@ -143,15 +143,21 @@ export class GitFetchSchedule {
         return (this.absent.get(id) ?? 0) <= now.getTime() && (!next || Date.parse(next) <= now.getTime());
       }));
       if (!due.size) return;
+      let silent = 0;
       for (const project of this.store.projects()) {
         let id: string;
-        try { id = repositoryOf(project.path).id; } catch { continue; }
+        try { id = repositoryOf(project.path).id; }
+        catch (error) {
+          // One folder may be slow by itself. After a second one Git answers nobody, and the app waits for every question.
+          if (error instanceof SlowGit && ++silent > 1) break;
+          continue;
+        }
         if (!due.delete(id)) continue;
         this.absent.delete(id);
         try { await this.fetch(this.store, project.id, now, true); } catch { /* The next minute tries again. */ }
         if (this.stopped || !due.size) return;
       }
-      for (const id of due) this.absent.set(id, now.getTime() + 60 * 60_000);
+      for (const id of due) this.absent.set(id, now.getTime() + (silent ? 5 : 60) * 60_000);
     } finally { this.busy = false; }
   }
 }

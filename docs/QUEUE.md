@@ -84,6 +84,14 @@ Eine erledigte Karte heißt noch nicht, dass die nächste ihren Code findet. Son
 
 Hast du die Karte im Kartenfenster schon einmal mit **Trotzdem starten** begonnen, gilt das auch für die Warteschlange, bis sich die andere Karte ändert. Einen Commit oder eine Übernahme außerhalb von Branchloom bemerkt die laufende Warteschlange nach einigen Sekunden an den Branches.
 
+### Wenn Git nicht rechtzeitig antwortet
+
+Auf einem überlasteten Computer braucht Git manchmal länger als zehn Sekunden für eine Antwort. Branchloom liest daraus weder ein Ja noch ein Nein.
+
+- **Die Warteschlange wartet:** Sie startet so lange nichts Neues und nennt den Grund. Laufende Agenten arbeiten weiter. Sobald Git wieder antwortet, geht es von selbst weiter.
+- **Ein Schritt konnte deshalb nicht beginnen:** Er wird noch einmal gestartet, denn der Agent hatte noch nicht angefangen. Gelingt das bei einer Karte sechsmal nacheinander nicht, gilt sie als gescheitert.
+- **Nur der Vergleich mit dem Code eines Vorgängers dauert zu lange:** Dann wartet nur diese Karte. In sehr großen Projekten kann das immer so sein. Die Warteschlange sieht nach fünf Minuten wieder nach, danach seltener, spätestens nach einer Stunde.
+
 ### Pausieren, Neustart und Endzeit
 
 - **Warteschlange pausieren** stoppt alle Agenten der Warteschlange. **Pausieren** an einem einzelnen Ablauf stoppt nur diese Karte und legt sie zur Seite.

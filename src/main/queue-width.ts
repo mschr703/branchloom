@@ -1,19 +1,14 @@
-import { execFileSync } from 'node:child_process';
 import { stepUsesOwnFolder } from '../shared/card-workspace';
-import type { QueueWidth } from '../shared/queue-cards';
+import { queueWorkflowIds, type QueueWidth } from '../shared/queue-cards';
 import { isQueueRoute } from '../shared/queue-route';
 import type { Workflow, WorkflowStep } from '../shared/types';
 import { cardWorkspace } from './card-workspace';
+import { commitOf } from './git-defaults';
 import { projectRunCapacity } from './parallel-runs';
 import type { StudioStore } from './store';
 
 /** An own folder starts from a commit, so a project without one keeps its single folder. */
-export function hasCommit(path: string): boolean {
-  try {
-    execFileSync('git', ['rev-parse', '--quiet', '--verify', 'HEAD^{commit}'], { cwd: path, windowsHide: true, timeout: 10_000, stdio: 'ignore' });
-    return true;
-  } catch { return false; }
-}
+export const hasCommit = (path: string): boolean => commitOf(path, 'HEAD') !== null;
 
 /** The number of the project also counts for its queue. Above one, every card works in its own folder. */
 export function queueWidth(store: StudioStore, projectId: string): QueueWidth {
@@ -24,8 +19,10 @@ export function queueWidth(store: StudioStore, projectId: string): QueueWidth {
 }
 
 /** The queue works with one card at a time and has one, so nothing else may start in this project. */
-export const queueKeepsAlone = (store: StudioStore, projectId: string): boolean => store.projectQueue(projectId).state === 'running'
-  && Boolean(store.activeSessionForProject(projectId)) && queueWidth(store, projectId).cards === 1;
+export function queueKeepsAlone(store: StudioStore, projectId: string): boolean {
+  const queue = store.projectQueue(projectId);
+  return queue.state === 'running' && queueWorkflowIds(queue).length < 2 && Boolean(store.activeSessionForProject(projectId)) && queueWidth(store, projectId).cards === 1;
+}
 
 /** The person chose the project folder for this card. The queue does not decide otherwise. */
 export function wantsProjectFolder(store: StudioStore, cardId: string, steps: readonly WorkflowStep[]): boolean {

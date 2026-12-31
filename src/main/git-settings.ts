@@ -1,4 +1,4 @@
-import { git } from './git-defaults';
+import { git, unlessSlow } from './git-defaults';
 
 /** What `git config` knows in one folder, asked once. Read it anew where something is about to happen, because a person can change it at any time. */
 export interface GitSettings {
@@ -16,7 +16,7 @@ const spelled = (key: string) => {
 };
 export function settingsOf(root: string): GitSettings {
   let output = '';
-  try { output = git(root, 'config', '--list', '-z'); } catch { /* Without settings Git does what it does by itself. */ }
+  try { output = git(root, 'config', '--list', '-z'); } catch (error) { unlessSlow(error, null); /* Without settings Git does what it does by itself. */ }
   const all = output.split('\0').filter(Boolean).map((entry): [string, string] => {
     const end = entry.indexOf('\n');
     return end < 0 ? [entry, ''] : [entry.slice(0, end), entry.slice(end + 1)];

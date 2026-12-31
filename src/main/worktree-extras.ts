@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { constants, copyFileSync, lstatSync, mkdirSync, opendirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, unlinkSync, type Stats } from 'node:fs';
 import { dirname, join, posix, relative, resolve } from 'node:path';
 import { MAX_COPY_BYTES, MAX_COPY_FILES, mayHoldSecrets, type ChosenExtra, type ExtraCandidate, type ExtraPreview, type ExtraProblem, type FolderExtras, type FolderExtrasView, type SaveFolderExtras } from '../shared/worktree-extras';
-import { git, readSetting, repositoryOf, writeSetting } from './git-defaults';
+import { git, readSetting, repositoryOf, unlessSlow, writeSetting } from './git-defaults';
 import type { StudioStore } from './store';
 import { gitEnvironment, gitOptions } from './worktree-inspection';
 import { deviceRunCount } from './device-runs';
@@ -112,7 +112,7 @@ export function checkoutChoice(store: StudioStore, root: string) {
 export function sparseProject(store: StudioStore, path: string): boolean {
   if (!store.db.prepare("SELECT 1 FROM settings WHERE key GLOB 'git_checkout:*' LIMIT 1").get()) return false;
   let repository;
-  try { repository = repositoryOf(path); } catch { return false; }
+  try { repository = repositoryOf(path); } catch (error) { return unlessSlow(error, false); }
   return selectedPaths(store, repository.id).length > 0;
 }
 
@@ -276,7 +276,7 @@ export function sharedFolders(store: StudioStore, cardId: string, projectPath: s
   else {
     let repository: ReturnType<typeof repositoryOf>;
     // Without a repository there is no card folder either. The start says so itself.
-    try { repository = repositoryOf(projectPath); } catch { return []; }
+    try { repository = repositoryOf(projectPath); } catch (error) { return unlessSlow(error, []); }
     [root, links] = [repository.root, savedExtras(store, repository.id).links.filter(path => info(join(repository.root, path))?.isDirectory())];
   }
   const inside = links.length ? relative(realpathSync.native(root), realpathSync.native(projectPath)).replaceAll('\\', '/') : '';

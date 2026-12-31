@@ -173,6 +173,8 @@ export const queueMessages = {
   'Die begonnenen Karten warten auf deine Freigabe.': ['The cards already taken are waiting for your approval.', 'Les cartes déjà prises attendent votre approbation.', '已领取的卡片正在等待你的批准。', 'Уже взятые карточки ждут вашего одобрения.'],
   'Der Anbieter hat sein Nutzungslimit erreicht.': ['The provider reached its usage limit.', 'Le fournisseur a atteint sa limite d’utilisation.', '该提供商已达到使用上限。', 'Провайдер достиг лимита использования.'],
   'Neue Karten mit ihm starten erst danach.': ['New cards that use it start only after it resets.', 'Les nouvelles cartes qui l’utilisent ne démarrent qu’ensuite.', '使用它的新卡片要等上限重置后才会启动。', 'Новые карточки с ним запустятся только после сброса.'],
+  'Git antwortet gerade nicht.': ['Git is not answering right now.', 'Git ne répond pas pour le moment.', 'Git 目前没有响应。', 'Git сейчас не отвечает.'],
+  'Neue Karten starten von selbst, sobald es wieder antwortet.': ['New cards start by themselves as soon as it answers again.', 'Les nouvelles cartes démarrent d’elles-mêmes dès qu’il répond à nouveau.', '恢复响应后，新卡片会自动启动。', 'Новые карточки запустятся сами, как только он снова ответит.'],
   'Im Projektordner arbeitet eine Karte.': ['A card is working in the project folder.', 'Une carte travaille dans le dossier du projet.', '有一张卡片正在项目文件夹中工作。', 'В папке проекта работает карточка.'],
   'Daneben startet keine weitere.': ['No other card starts beside it.', 'Aucune autre ne démarre en parallèle.', '期间不会启动其他卡片。', 'Рядом с ней другие не запускаются.'],
   'Die nächste Karte arbeitet im Projektordner.': ['The next card works in the project folder.', 'La carte suivante travaille dans le dossier du projet.', '下一张卡片将在项目文件夹中工作。', 'Следующая карточка работает в папке проекта.'],

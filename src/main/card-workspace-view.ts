@@ -2,7 +2,7 @@ import type { CardWorkspaceChoice, CardWorkspaceView } from '../shared/card-work
 import { TEAM_BASE_OWN_FOLDER } from '../shared/team-card-base';
 import { cardWorkspace, saveCardWorkspace, savedCardWorkspace } from './card-workspace';
 import { branchExists, branchName, branchOverview, cardBase, checkedOutRef, defaultsOf, git, gitDefaults, isBranch, movedBranch,
-  repositoryOf, standardOwnFolder, type Repository } from './git-defaults';
+  repositoryOf, standardOwnFolder, unlessSlow, type Repository } from './git-defaults';
 import { repositoryRequired } from './project-repository-run';
 import type { StudioStore } from './store';
 
@@ -13,7 +13,7 @@ const inTeam = (store: StudioStore, projectId: string) => Boolean(store.db.prepa
 export function cardWorkspaceView(store: StudioStore, cardId: string): CardWorkspaceView {
   const card = store.card(cardId), choice = cardWorkspace(store.db, cardId) ?? nothing;
   let repository: Repository | null;
-  try { repository = repositoryOf(store.project(card.projectId).path); } catch { repository = null; }
+  try { repository = repositoryOf(store.project(card.projectId).path); } catch (error) { repository = unlessSlow(error, null); }
   const defaults = repository && defaultsOf(store, repository.id);
   const last = store.latestSession(cardId), standardOwn = defaults ? standardOwnFolder(store, cardId, defaults) : false;
   const own = choice.folder ? choice.folder === 'own' : standardOwn;
@@ -23,7 +23,7 @@ export function cardWorkspaceView(store: StudioStore, cardId: string): CardWorks
   if (!repository || !defaults) return view;
   const repositoryPath = repository.root;
   let overview: ReturnType<typeof branchOverview>;
-  try { overview = branchOverview(repositoryPath); } catch { return view; }
+  try { overview = branchOverview(repositoryPath); } catch (error) { return unlessSlow(error, view); }
   const { branches, current } = overview;
   // Detached, unborn, hidden or beyond the branch list limit. Ask Git directly in these cases.
   const ref = current?.ref ?? checkedOutRef(repositoryPath);
@@ -34,7 +34,7 @@ export function cardWorkspaceView(store: StudioStore, cardId: string): CardWorks
   try {
     const selected = choice.team || (wanted && wanted !== ref) ? cardBase(store, card.projectId, cardId) : null;
     view.base = selected ?? { name: checkedOut ?? 'HEAD', commit: current?.commit ?? git(repositoryPath, 'rev-parse', '--verify', 'HEAD') };
-  } catch { view.baseMissing = choice.team ? choice.team.branch : wanted ? branchName(wanted) : checkedOut ?? 'HEAD'; }
+  } catch (error) { view.baseMissing = unlessSlow(error, choice.team ? choice.team.branch : wanted ? branchName(wanted) : checkedOut ?? 'HEAD'); }
   return view;
 }
 
