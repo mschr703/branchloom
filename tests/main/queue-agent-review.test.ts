@@ -285,11 +285,15 @@ it('gives the reviewer a large change whole and names the file it cannot judge',
   const f = fixture();
   try {
     const { path } = ensureCardWorktree(f.store, f.card.id), base = git(path, 'rev-parse', 'HEAD');
-    const diff = (files: Record<string, string | Buffer>) => {
+    const diff = (files: Record<string, string | Buffer>, repository?: string) => {
       git(path, 'reset', '-q', '--hard', base);
       mkdirSync(join(path, 'Bilder'), { recursive: true });
       for (const [name, content] of Object.entries(files)) writeFileSync(join(path, name), content);
       git(path, 'add', '.');
+      if (repository) {
+        git(path, 'update-index', '--add', '--cacheinfo', `160000,${base},${repository}`);
+        mkdirSync(join(path, repository), { recursive: true });
+      }
       git(path, '-c', 'user.name=Branchloom Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Change');
       return queueReviewDiff(reviewCardWorktree(f.store, f.card.id)!);
     };
@@ -303,6 +307,13 @@ it('gives the reviewer a large change whole and names the file it cannot judge',
     const picture = Buffer.from([0x89, 0x50, 0, 1, 2, 0]);
     expect(() => diff({ 'zug.luau': lines(2), 'Bilder/Zug größer.png': picture })).toThrow('cannot see Bilder/Zug größer.png. Review this change yourself.');
     expect(() => diff({ 'a.png': picture, 'b.png': picture, 'c.png': picture, 'd.png': picture })).toThrow('cannot see a.png, b.png, c.png ….');
+    // Git LFS keeps a short text in place of the picture, and another repository is only a commit number.
+    const pointer = (digit: string) => `version https://git-lfs.github.com/spec/v1\noid sha256:${digit.repeat(64)}\nsize 48213\n`;
+    expect(() => diff({ 'zug.luau': lines(2), 'Bilder/Wagen.png': pointer('a') })).toThrow('cannot see Bilder/Wagen.png. Review');
+    expect(diff({ 'notes.md': 'A pointer begins with this line:\nversion https://git-lfs.github.com/spec/v1\n' })).toContain('+version https://git-lfs');
+    expect(() => diff({ 'zug.luau': lines(2) }, 'module')).toThrow('cannot see module. Review');
+    // The checked folder itself may not hide it.
+    expect(() => diff({ 'zug.luau': lines(2), '.gitmodules': '[submodule "module"]\n\tpath = module\n\turl = ./module\n\tignore = all\n' }, 'module')).toThrow('cannot see module. Review');
     expect(() => diff({ 'klein.luau': lines(20), 'Land schaft.luau': lines(2500) })).toThrow('most of it is in Land schaft.luau.');
   } finally { f.store.close(); }
 }, 60_000);

@@ -114,7 +114,7 @@ Die lokale Integration ohne menschlichen Einzelreview verlangt als letzten Route
 
 Der Review-Schritt kann auch in einem manuell gestarteten Workflow laufen; dann entsteht kein Beleg für eine unbeaufsichtigte Queue-Übernahme. Fehlt der Positivmarker oder stimmt der Git-Stand nicht mehr, pausiert der Workflow. Die Sitzung bleibt zur Prüfung erhalten. Das Modellurteil garantiert keine semantische Korrektheit. Ein unbeaufsichtigter Nutzerprojekt-Nachtlauf ist noch kein geprüftes Produktergebnis.
 
-**Was der Reviewer liest:** Er bekommt die ganze Änderung der Karte als Text, bis zu 100.000 Zeichen, dazu die Liste ihrer Commits. Er sieht nur, was darin steht, und führt nichts aus. Ist die Änderung größer oder enthält sie ein Bild oder eine andere Datei, die Git nicht als Text zeigt, beginnt der Review nicht. Die Meldung nennt dann die Datei. Schau diese Änderung selbst an oder teile die Aufgabe.
+**Was der Reviewer liest:** Er bekommt die ganze Änderung der Karte als Text, bis zu 100.000 Zeichen, dazu die Liste ihrer Commits. Er sieht nur, was darin steht, und führt nichts aus. Ist die Änderung größer oder enthält sie etwas, das Git nicht als Text zeigt, beginnt der Review nicht. Das gilt für Bilder, auch in Git LFS, und für eingebundene andere Repositories (Submodule). Die Meldung nennt dann die Datei. Schau diese Änderung selbst an oder teile die Aufgabe.
 
 ### Wenn der Review nicht freigibt
 

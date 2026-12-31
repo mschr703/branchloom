@@ -30,31 +30,35 @@ function reviewGit(review: WorktreeReview, ...args: string[]) {
   });
 }
 
-/** The name behind `a/` or `b/`. Every line of a file begins with a space, a plus or a minus, so only a header can match. */
-const unreadable = (diff: string) => [...diff.matchAll(/^Binary files (.+) differ$/gm)].map(([, names]) =>
-  (/ and "?b\/(.+?)"?$/.exec(names!) ?? /^"?a\/(.+?)"? and \/dev\/null$/.exec(names!))?.[1] ?? names!);
+/** Every line of a file begins with a space, a plus or a minus, so only Git's own headers can match here. */
+const changedFiles = (diff: string) => diff.split(/^(?=diff --git )/m);
+const fileName = (file: string) => (/^(?:Binary files .+ and|\+\+\+) "?b\/(.+?)"?(?: differ|\t)?$/m.exec(file)
+  ?? /^(?:Binary files|---) "?a\/(.+?)"?(?: and \/dev\/null differ|\t)?$/m.exec(file))?.[1] ?? '…';
 
-function largestFile(diff: string): string {
-  const files = diff.split(/^(?=diff --git )/m), largest = files.reduce((most, file) => file.length > most.length ? file : most, '');
-  return (/^\+\+\+ "?b\/(.+?)"?\t?$/m.exec(largest) ?? /^--- "?a\/(.+?)"?\t?$/m.exec(largest))?.[1] ?? '…';
-}
+/** A picture, the short text Git LFS keeps in place of one, or the commit number of another repository. */
+const unreadable = (file: string) => /^Binary files .+ differ$/m.test(file)
+  || /^(?:(?:new|deleted) file mode|index \S+) 160000$/m.test(file)
+  || /^[ +-]version https:\/\/git-lfs\.github\.com\/spec\/v1$/m.test(file) && /^[+-]oid sha256:[0-9a-f]{64}$/m.test(file);
 
 /** Give the reviewer the exact, bounded committed diff. A run that only reads
  * must not depend on shell approvals to discover what it is reviewing. */
 export function queueReviewDiff(review: WorktreeReview): string {
   if (!review.canFastForward || review.sourceStatus.length)
     throw new Error('Independent review needs a clean, fast-forward card worktree.');
-  const result = reviewGit(review, 'diff', '--no-ext-diff', '--no-textconv', '--full-index', '--no-color', '--src-prefix=a/', '--dst-prefix=b/');
+  // `.gitmodules` of the reviewed folder could hide a changed repository, so nothing there decides what is shown.
+  const result = reviewGit(review, 'diff', '--no-ext-diff', '--no-textconv', '--full-index', '--no-color', '--src-prefix=a/', '--dst-prefix=b/',
+    '--submodule=short', '--ignore-submodules=none');
   const overflow = (result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS';
   if (!overflow && (result.error || result.status !== 0) || !result.stdout?.trim())
     throw new Error('Independent review could not read the committed Git diff.');
   const diff = result.stdout.trimEnd();
+  const files = changedFiles(diff), unseen = files.filter(unreadable).map(fileName);
   // A shortened change or a picture nobody looked at must never count as reviewed.
-  const unseen = unreadable(diff);
   if (unseen.length)
     throw new Error(`Independent review reads only text and cannot see ${clip(unseen.slice(0, 3).join(', '), 300)}${unseen.length > 3 ? ' …' : ''}. Review this change yourself.`);
+  const largest = files.reduce((most, file) => file.length > most.length ? file : most, '');
   if (overflow || diff.length > MAX_DIFF)
-    throw new Error(`This change is too large for the independent review, most of it is in ${clip(largestFile(diff), 300)}. The review reads up to 100,000 characters. Review it yourself or split the task.`);
+    throw new Error(`This change is too large for the independent review, most of it is in ${clip(fileName(largest), 300)}. The review reads up to 100,000 characters. Review it yourself or split the task.`);
   const commits = reviewGit(review, 'log', '--no-show-signature', '--format=commit %H%nAuthor: %an <%ae>%nSubject: %s', '--name-status');
   if (commits.error || commits.status !== 0 || !commits.stdout?.trim() || commits.stdout.length > MAX_COMMITS)
     throw new Error('Independent review could not read bounded commit metadata. Review it manually.');

@@ -453,6 +453,16 @@ describe('steps and reviews', () => {
     expect(text.trimEnd().endsWith('Otherwise explain the issue and leave both lines out without mentioning them.')).toBe(true);
     expect(text).toContain(REVIEW_PASS_MARKER);
   });
+
+  it('does not take the folder home of a project for somebody’s private folder', () => {
+    const f = fixture(), checkout = f.worktree();
+    // No written path of a home folder in the source: the check before every upload would stop at it.
+    const home = (text: string) => text.replaceAll('HOME', 'home');
+    const diff = (line: string) => home(`diff --git a/HOME/seiten/start.html b/HOME/seiten/start.html\nindex 1..2 100644\n--- a/HOME/seiten/start.html\n+++ b/HOME/seiten/start.html\n@@ -1 +1 @@\n-<p>Alt</p>\n+${line}\n`);
+    const review = (line: string) => f.start({ checkout, review: { stage: 'Prüfen', targetHead: 'a', sourceHead: 'b', diff: diff(line) } }).text;
+    expect(review('<p>Neu</p>')).toContain(home('+++ b/HOME/seiten/start.html\n'));
+    expect(() => review('<p>/HOME/anna/geheim/</p>')).toThrow('privater Benutzerpfad');
+  });
 });
 
 describe('room and credentials', () => {

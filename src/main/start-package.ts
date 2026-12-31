@@ -387,7 +387,8 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
   if (review) {
     add('review', `Review stage: ${review.stage}\nCommit range: ${review.targetHead}..${review.sourceHead}\n\n<review-evidence>\n${review.diff}\n</review-evidence>\n\n`
       + `Only if you found no blocking issue, put ${REVIEW_PASS_MARKER} on the penultimate line and ${DONE_MARKER} on the exact final line. Otherwise explain the issue and leave both lines out without mentioning them.`,
-    [{ field: 'Agentenauftrag', text: `${review.stage}\n${review.diff}` }]);
+    // Git writes `a/` and `b/` before every name. With them a project's own folder `home` would read like somebody's private one.
+    [{ field: 'Agentenauftrag', text: `${review.stage}\n${review.diff.replace(/^diff --git .*\n(?:(?!@@ ).*\n)*/gm, names => names.replace(/(?<=[ "])[ab]\//g, ''))}` }]);
     return parts;
   }
 
