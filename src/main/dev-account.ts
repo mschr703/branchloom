@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { CreateDevAccount, DevAccount, DevAccountAssignment, DevAccountOverview, DevAccountSeedConfig, DevAccountSeedAttempt } from '../shared/dev-account';
 import type { StudioStore } from './store';
+import { WORK_CHANGED } from './card-work-revision';
 
 interface AccountRow {
   id: string; project_id: string; service: string; environment: string; role: string;
@@ -131,7 +132,7 @@ export function assignDevAccount(store: StudioStore, input: { projectId: string;
         ON CONFLICT(card_id) DO UPDATE SET account_id = excluded.account_id, assigned_at = excluded.assigned_at`)
         .run(card.id, found.id, new Date().toISOString());
     } else store.db.prepare('DELETE FROM card_dev_account_assignments WHERE card_id = ?').run(card.id);
-    store.db.prepare('UPDATE cards SET content_revision = content_revision + 1, updated_at = ? WHERE id = ?')
+    store.db.prepare(`UPDATE cards SET ${WORK_CHANGED}, updated_at = ? WHERE id = ?`)
       .run(new Date().toISOString(), card.id);
   }).immediate();
   return devAccountOverview(store, input);

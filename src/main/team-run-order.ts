@@ -1,6 +1,7 @@
 import type { TeamCoordinationSave } from '../shared/team-coordination';
 import { checkedAgreementOrder, checkedTeamRunOrderChange, TEAM_ORDER_CHANGED, TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID,
   TEAM_ORDER_LOCKED, type TeamRunOrderChange, type TeamRunOrderResult } from '../shared/team-run-order';
+import { SORTED, WORK_CHANGED } from './card-work-revision';
 import { insertManualRunDependency, validateCardRunDependencyAddition } from './parallel-runs';
 import { isCardReference } from './card-reference-lock';
 import type { StudioStore } from './store';
@@ -89,7 +90,7 @@ export function changeTeamRunOrder(store: StudioStore, credential: string, input
     changeEdge(store, change);
     // Both review paths check the child's exact revision. Preserve the producer's evidence and the group agreement.
     const stamp = new Date().toISOString();
-    const updated = db.prepare(`UPDATE cards SET content_revision = content_revision + 1, updated_at = ?
+    const updated = db.prepare(`UPDATE cards SET ${action === 'add' ? WORK_CHANGED : SORTED}, updated_at = ?
       WHERE id = ? AND project_id = ? AND content_revision = ? AND archived_at IS NULL`)
       .run(stamp, childCardId, projectId, expectedChildRevision);
     if (updated.changes !== 1) throw new Error(TEAM_ORDER_CHANGED);

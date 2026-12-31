@@ -7,6 +7,7 @@ import { checkedPlanRequest, libraryLimit, invalidPlan,
   type PlanScope, type CardBinding } from '../shared/team-workflow-plan';
 import { TEAM_ORDER_CHANGED, TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { projectPauseRequested } from './project-pause';
+import { WORK_CHANGED } from './card-work-revision';
 import { insertManualRunDependency, runDependencyRows, validateCardRunDependencyAddition } from './parallel-runs';
 import { redactSensitiveText } from './sensitive-content';
 import type { StudioStore } from './store';
@@ -102,7 +103,7 @@ function apply(store: StudioStore, scope: PlanScope, plan: PlanDetail, command: 
   // cycle and fan-in checks as a single reorder, including all earlier inserts in this transaction.
   const existing = runDependencyRows(store, cards.map(item => item.cardId));
   const created = new Map<string, string[]>();
-  const refresh = db.prepare(`UPDATE cards SET content_revision = content_revision + 1, updated_at = ?
+  const refresh = db.prepare(`UPDATE cards SET ${WORK_CHANGED}, updated_at = ?
     WHERE id = ? AND project_id = ?`);
   for (const task of tasks) {
     const child = targets.get(task.id)!;
