@@ -582,7 +582,7 @@ function unreviewedQueueIntegrationAuthorized(store: StudioStore, row: Row): boo
   if (!reviewer?.sessionId || latestIntegrationRun(store, row.card_id)?.id !== reviewer.sessionId ||
     teamCoordinationBlocker(store, row.card_id, reviewer.sessionId, row.source_head)) return false;
   // Whether a later decision concerns this card is for a person to see.
-  if (requirementChanges(store, row.card_id).nearby.length) return false;
+  if (requirementChanges(store, row.card_id).nearby.some(item => !item.talkOnly)) return false;
   return !queue.autoQa || queueAutoQaReceiptMatches(store, { projectId: row.project_id, workflowId: claimed.workflowId,
     cardId: row.card_id, testId: test.id, sourceHead: row.source_head, activationId: activation.id });
 }

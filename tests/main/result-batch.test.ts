@@ -13,7 +13,7 @@ import { integrationResultFolder } from '../../src/main/integration-results';
 import { batchTerminalBoundary, holdTerminalUntilExit, observeWorkerTerminals, recordTerminalObservation, releaseExitedTerminal, terminalOccupied } from '../../src/main/local-launch-observations';
 import { reserveCardSession } from '../../src/main/parallel-runs';
 import { setProjectRunPause } from '../../src/main/project-pause';
-import { addStarterRules } from '../../src/main/review-rules';
+import { addStarterRules, listReviewRules, updateReviewRule } from '../../src/main/review-rules';
 import { exportTrialApp, scratch as trialScratch, integrateResultBatch, previewResultBatch, resultBatchCandidates, resultBatchHistory, testResultBatch } from '../../src/main/result-batch';
 import { beginTrial, collectTrialSite, lastResultTrial, resultTrialPage } from '../../src/main/result-trial';
 import { TrialFeedback } from '../../src/main/result-trial-feedback';
@@ -529,6 +529,10 @@ describe('joint local results', () => {
     addStarterRules(f.store, { projectId: f.projectId, rules: ['Antworte auf Deutsch.'] });
     expect(requirements().map(item => item?.changed)).toEqual(Array(3).fill([{ kind: 'rule', change: 'new', text: 'Antworte auf Deutsch.' }]));
     expect(() => previewResultBatch(f.store, selection)).toThrow('decision, rule or source permission changed');
+    // Once the person says that it is only about the talk, they go on together, and it is named at each of them.
+    updateReviewRule(f.store, { projectId: f.projectId, id: listReviewRules(f.store, f.projectId)[0]!.id, talkOnly: true });
+    expect(requirements(previewResultBatch(f.store, selection).cards).map(item => [item!.changed, item!.nearby.at(-1)]))
+      .toEqual(Array(3).fill([[], { kind: 'rule', change: 'new', text: 'Antworte auf Deutsch.', talkOnly: true }]));
     expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(f.base);
   }, 90_000);
 

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { DONE_MARKER, type CardStart, type SessionRunner } from '../../src/main/cli';
 import { keepDecision } from '../../src/main/decisions';
+import { addStarterRules, updateReviewRule } from '../../src/main/review-rules';
 import { joinDivergentIntegration } from '../../src/main/divergent-integration';
 import { integrationEvidence, setIntegrationTestScript, runIntegrationTest } from '../../src/main/integration-evidence';
 import { advanceAutomaticIntegrations, enqueueIntegration, prepareIntegration, setIntegrationPolicy } from '../../src/main/integration-queue';
@@ -511,6 +512,11 @@ it('binds a queue reviewer verdict to its start and Git pair before local automa
     f.store.deleteNote(unsure.id);
     expect(prepareIntegration(f.store, f.card.id).state).toBe('ready');
     await test();
+    // The person has said already that this one does not concern the result.
+    const [talk] = addStarterRules(f.store, { projectId: f.project.id, rules: ['Antworte auf Deutsch.'] });
+    expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
+    updateReviewRule(f.store, { projectId: f.project.id, id: talk!.id, talkOnly: true });
+    expect(integrationEvidence(f.store, f.card.id)).toMatchObject({ test: { current: true }, requirements: { changed: [], nearby: [{ kind: 'rule', talkOnly: true }] } });
     expect(advanceAutomaticIntegrations(f.store)).toMatchObject([{ state: 'integrated', reviewMode: 'queue-unattended' }]);
     expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(sourceHead);
   } finally { f.queue?.dispose(); f.store.close(); }

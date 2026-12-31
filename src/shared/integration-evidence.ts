@@ -55,12 +55,14 @@ export interface ChangedRequirement {
   cards?: string[];
   /** What a decision and the card both name when nobody connected them. */
   words?: string[];
+  /** A rule that is only about how the agent writes to the person. */
+  talkOnly?: true;
 }
 
 export interface RequirementChanges {
   /** Holds the result back until a new run. */
   changed: ChangedRequirement[];
-  /** Shares only a single word with the card. A person sees it before the result goes into the project. */
+  /** Shares only a single word with the card, or is a rule only about the talk. A person sees it before the result goes into the project. */
   nearby: ChangedRequirement[];
 }
 
