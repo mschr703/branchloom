@@ -151,9 +151,9 @@ it('keeps local copies restricted to the linked owner even when an editor can wr
   expect(share).not.toHaveBeenCalled();
 });
 
-function teamView(expectedMemberId = editor.member.id) {
+function teamView(expectedMemberId = editor.member.id, projectId = 'one') {
   let canLeave: (() => boolean) | undefined;
-  const view = <SharedIdeasView workspaceId="ws" projectId="one" expectedMemberId={expectedMemberId}
+  const view = <SharedIdeasView workspaceId="ws" projectId={projectId} expectedMemberId={expectedMemberId}
     registerLeaveGuard={guard => { canLeave = guard; return () => { canLeave = undefined; }; }} onOpenWhiteboard={onShared} />;
   return { render: () => act(async () => root.render(view)), canLeave: () => canLeave?.() };
 }
@@ -262,7 +262,8 @@ it.each(['Coordinator is unavailable.', 'Coordinator request failed (HTTP 502).'
 it.each([
   ['a refusal', () => { workspace.mockRejectedValue(new Error('Team access was revoked or is unavailable.')); return focus(); }],
   ['another signed-in member', () => { workspace.mockResolvedValue({ ...editor, member: { ...editor.member, id: 'next' } }); return focus(); }],
-  ['a switch to another member', () => teamView('next').render()],
+  ['a switch to another member and back', async () => { await teamView('next').render(); await teamView().render(); }],
+  ['a switch to another project', () => teamView(undefined, 'two').render()],
 ] as const)('drops an unsent idea after %s, even during an outage, and never brings it back', async (_, change) => {
   workspace.mockResolvedValue(editor);
   await teamView().render(); await write(); await fill();

@@ -5,7 +5,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import './native-dialog';
 import type { ProjectCheckConfig, ProjectCheckRequest, ProjectCheckView } from '../../src/shared/project-check';
 import type { LanguagePreference } from '../../src/renderer/language';
-import { ProjectCheckButton } from '../../src/renderer/components/ProjectCheck';
+import { HostedProjectCheck, ProjectCheckButton } from '../../src/renderer/components/ProjectCheck';
 import { projectCheckText, measuredDetail } from '../../src/renderer/components/project-check-language';
 
 const scope = { projectId: 'demo' };
@@ -37,12 +37,12 @@ const cancel = () => act(async () => { find('dialog').dispatchEvent(new Event('c
 const advance = (n: number) => act(async () => { await vi.advanceTimersByTimeAsync(n); });
 
 async function mount(initial: ProjectCheckView = view(), language: LanguagePreference = 'de',
-  remote?: { projectId: string; workspaceId: string; expectedMemberId: string }) {
+  remote?: { projectId: string; workspaceId: string; expectedMemberId: string }, teamWorkspace?: () => Promise<unknown>) {
   const projectCheck = vi.fn(async (_input: ProjectCheckRequest) => initial);
   const onOpenCard = vi.fn();
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('studio', { projectCheck });
+  vi.stubGlobal('studio', { projectCheck, teamWorkspace });
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -54,13 +54,29 @@ async function mount(initial: ProjectCheckView = view(), language: LanguagePrefe
     vi.useRealTimers();
   });
   await act(async () => {
-    root.render(<ProjectCheckButton {...scope} remote={remote} language={language} onOpenCard={onOpenCard} />);
+    root.render(teamWorkspace ? <HostedProjectCheck {...scope} workspaceId={remote!.workspaceId} language={language} onOpenCard={onOpenCard} />
+      : <ProjectCheckButton {...scope} remote={remote} language={language} onOpenCard={onOpenCard} />);
   });
   expect(projectCheck).not.toHaveBeenCalled();
   await act(async () => { find('.project-check-open').click(); });
   expect(projectCheck.mock.calls).toEqual([[{ scope: remote ?? scope, action: 'view' }]]);
   return { projectCheck, onOpenCard };
 }
+
+it.each(['Coordinator is unavailable.', 'Coordinator request failed (HTTP 502).'])(
+  'keeps a check somebody is writing for a hosted project while the team server does not answer (%s) and closes it on a refusal', async silence => {
+    const member = { id: 'owner', workspaceId: 'team', role: 'owner', revokedAt: null };
+    const teamWorkspace = vi.fn().mockResolvedValue({ member, projects: [{ id: 'demo', name: 'Demo', canReadCode: true, canStartAgent: true }] });
+    await mount(view(), 'de', { ...scope, workspaceId: 'team', expectedMemberId: 'owner' }, teamWorkspace);
+    await set('textarea', config.goal);
+    teamWorkspace.mockRejectedValue(new Error("Error invoking remote method 'studio:teamWorkspace': Error: " + silence));
+    await advance(40_000);
+    expect(teamWorkspace).toHaveBeenCalledTimes(4);
+    expect(find<HTMLTextAreaElement>('dialog textarea')?.value).toBe(config.goal);
+    teamWorkspace.mockRejectedValue(new Error('Team access was revoked or is unavailable.'));
+    await advance(20_000);
+    expect(find('dialog, .project-check-open')).toBeNull();
+  });
 
 it('plans once, waits for approval of the edited steps and only then enables explicitly selected options', async () => {
   const { projectCheck } = await mount();
