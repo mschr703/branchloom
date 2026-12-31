@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { ProjectCheckConfig, ProjectCheckReport, ProjectCheckRequest, ProjectCheckScope, ProjectCheckView } from '../shared/project-check';
+import { isTeamSilence } from '../shared/team-outage';
 import { canAdvise } from './advice-call';
+import { SlowGit } from './git-defaults';
 import { askAgent } from './manager-call';
 import { withModelCalls } from './model-calls';
 import type { createProjectCheckBoard, ProjectCheckBoard } from './project-check-board';
@@ -25,6 +27,8 @@ const first = (key: string): RecordState => ({ phase: 'idle', calls: 0, message:
 const stale = () => new CheckProblem('Die Prüfung hat sich geändert. Bitte nochmals öffnen.');
 const noBudget = () => new CheckProblem('Das Prüfbudget ist verbraucht. Für eine neue Runde bitte erneut bestätigen.');
 const notReady = () => new CheckProblem('Projekt oder Berechtigung geändert. Bitte den aktuellen Stand erneut prüfen.');
+/** Silence is no answer: neither the project nor the access has changed. */
+const silent = (error: unknown) => error instanceof SlowGit || isTeamSilence(error);
 const canRepeat = (state: RecordState, config: ProjectCheckConfig) =>
   state.history.length < config.maxRounds && state.calls < config.maxCalls;
 
@@ -157,7 +161,8 @@ export class ProjectChecks {
     const guard = setInterval(() => {
       if (validating || signal.aborted) return;
       validating = true;
-      void this.current(scope, key, job, basis, action === 'run').then(() => this.agent(config)).catch(() => controller.abort()).finally(() => { validating = false; });
+      void this.current(scope, key, job, basis, action === 'run').then(() => this.agent(config))
+        .catch(error => { if (!(error instanceof SlowGit)) controller.abort(); }).finally(() => { validating = false; });
     }, 12_000);
     guard.unref();
     try {
@@ -327,8 +332,8 @@ export class ProjectChecks {
           this.agent(state.config);
           if (repairId && board.repairPending?.(repairId) !== false) continue;
           if (state.basis !== board.key) this.begin(scope, key, state, board, state.config, 'run');
-        } catch {
-          if (!this.closed && this.watching.has(key) && this.read(key).revision === state.revision) {
+        } catch (error) {
+          if (!silent(error) && !this.closed && this.watching.has(key) && this.read(key).revision === state.revision) {
             this.watching.delete(key);
             this.disarm(state);
             state.phase = 'stopped';
