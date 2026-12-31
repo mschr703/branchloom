@@ -14,7 +14,7 @@ Im Menü des Boards zeigt **Alle Labels**, auf wie vielen Karten ein Label steht
 - **Löschen** nennt vorher die Zahl der betroffenen Karten. Es entfernt nur die Zuordnung, die Karten bleiben.
 - Hat sich das Label oder die Zahl der Karten inzwischen geändert, wird nichts gespeichert. Die Ansicht zeigt den neuen Stand.
 
-Labels gehören zum geprüften Inhalt einer Karte. Nach dem Umbenennen oder Löschen gelten Prüfungen und Freigaben an den betroffenen Karten deshalb als veraltet. Der Dialog sagt das vorher. Ein fertiges oder übernommenes Ergebnis bleibt trotzdem fertig, und Karten, die darauf warten, dürfen weiter beginnen. Eine andere Farbe ändert daran nichts. Arbeitet gerade ein Teammitglied an einer der Karten, bleibt alles unverändert.
+Labels gehören zum geprüften Inhalt einer Karte. Nach dem Umbenennen oder Löschen gelten Prüfungen und Freigaben an den betroffenen Karten deshalb als veraltet. Der Dialog sagt das vorher. Ein fertiges oder übernommenes Ergebnis bleibt trotzdem fertig. In einem lokalen Projekt dürfen Karten, die darauf warten, deshalb weiter beginnen. Ausgenommen sind Karten mit einer Pflichtprüfung und Schritte, die ein Mensch von Hand bestätigt hat. Beide brauchen danach eine neue Bestätigung. Eine andere Farbe ändert daran nichts. Arbeitet gerade ein Teammitglied an einer der Karten, bleibt alles unverändert.
 
 ## Mehrere Karten
 
