@@ -5,6 +5,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ConversationPlanProvider } from '../../src/renderer/components/ConversationPlan';
 import { ProjectChat } from '../../src/renderer/components/ProjectChat';
 import { projectChatText } from '../../src/renderer/components/project-chat-language';
+import type { LanguagePreference } from '../../src/renderer/language';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { ProjectChatInput, ProjectChatTurn, SaveProjectChatThreadInput } from '../../src/shared/project-chat';
 import type { ProjectMemoryHit } from '../../src/shared/project-memory-index';
@@ -16,7 +17,7 @@ const card: ProjectMemoryHit = { kind: 'task', sourceId: 'c1', title: 'Räder', 
   updatedAt: '2026-12-22T12:00:00.000Z', gitRef: null, path: null, cardId: 'c1', sessionId: null };
 type Answer = Record<string, unknown>;
 
-async function setup(answers: Answer[] = [], saved: Partial<ProjectChatTurn>[] = [], team?: { ownerMemberId: string } | null) {
+async function setup(answers: Answer[] = [], saved: Partial<ProjectChatTurn>[] = [], team?: { ownerMemberId: string } | null, language: LanguagePreference = 'de') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const snapshot = { project: { id: 'local', name: 'Radverleih' }, columns: [], cards: [{ id: 'c1', title: 'Räder', description: 'Zwei Räder.' }, { id: 'c2', title: 'Anhänger' }],
     sessions: [], workflows: [], notes: [], queue: { state: 'off' },
@@ -39,7 +40,7 @@ async function setup(answers: Answer[] = [], saved: Partial<ProjectChatTurn>[] =
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
   onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
-  await act(async () => root.render(<UiLanguageContext.Provider value="de">
+  await act(async () => root.render(<UiLanguageContext.Provider value={language}>
     <ConversationPlanProvider pageKey="local" workflows open={() => true}><ProjectChat snapshot={snapshot} /></ConversationPlanProvider>
   </UiLanguageContext.Provider>));
   const send = async (text: string) => {
@@ -165,6 +166,18 @@ describe('answer details in plain words', () => {
     await act(async () => host.querySelector<HTMLButtonElement>('.project-chat-info')!.click());
     expect(host.querySelector('.project-chat-evidence')!.textContent).toMatch(/Projektquellen vom \d/);
     expect(last().textContent).not.toMatch(/index/i);
+  });
+
+  it.each([
+    ['de', 'Git hat gerade nicht geantwortet. Suche und Treffer zeigen den zuletzt gelesenen Stand.'],
+    ['en', 'Git did not respond just now. Search and results show what was read last.'],
+  ] as const)('says in %s that the sources may be older', async (language, warning) => {
+    const { host, send } = await setup([{ answer: 'OK', basis: 'talk', index: { projectId: 'local', indexedAt: '2026-12-22T12:00:00.000Z',
+      warning: 'Git hat gerade nicht geantwortet. Suche und Treffer zeigen den zuletzt gelesenen Stand.' } }], [], undefined, language);
+    await send('Hallo');
+    expect(host.querySelector('.chat-source-warning')!.getAttribute('title')).toBe(warning);
+    await act(async () => host.querySelector<HTMLButtonElement>('.project-chat-info')!.click());
+    expect(host.querySelector('.project-chat-warning')!.textContent).toBe(warning);
   });
 
   it.each(['de', 'en', 'fr', 'zh-CN', 'ru'] as const)('keeps every hint free of index jargon in %s', language => {
