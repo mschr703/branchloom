@@ -351,8 +351,10 @@ function JointObservation({ scope, project, recipients, loading, delivery, compa
   </details>;
 }
 
-export function TeamJointProject({ project, loading, load, close, scope, recipients, delivery }: {
+export function TeamJointProject({ project, loading, unconfirmed, load, close, scope, recipients, delivery }: {
   scope?: JointScope;
+  /** The team server does not answer and this view is out of sight. Nobody presents what they cannot see or stop. */
+  unconfirmed?: boolean;
   recipients?: Recipient[];
   delivery?: ReturnType<typeof useJointDelivery>;
   project: JointProjectPreview; loading: boolean; load: Navigate; close: () => void;
@@ -410,7 +412,7 @@ export function TeamJointProject({ project, loading, load, close, scope, recipie
         <span>{t('Nur Skripte ({0})', scripts.length)}</span>
       </label>}
     </div>
-    {scope && page && image &&
+    {scope && page && image && !unconfirmed &&
       <LiveProject projectId={scope.projectId} language={language} remote={{ workspaceId: scope.workspaceId,
         projectId: scope.projectId, expectedMemberId: scope.memberId }} source={{ kind: 'joint', group: scope,
         fingerprint: project.fingerprint, commit, page, viewport }} />}
