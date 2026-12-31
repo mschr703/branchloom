@@ -1,6 +1,13 @@
 name: Full CI
 on:
   workflow_dispatch:
+  # Every night on the latest main, so that a broken check is known by the
+  # morning. Not on the hour, when GitHub is busiest and may start late.
+  schedule:
+    - cron: '17 3 * * *'
+
+permissions:
+  contents: read
 
 jobs:
   full-tests:
@@ -113,7 +120,9 @@ jobs:
       # The installer job uses the runner's default motion preference.
       - run: npm run smoke:package -- --reduced-motion
       - run: node scripts/check-package.mjs
+      # The nightly run checks both packages without keeping them.
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'schedule'
         with:
           name: branchloom-windows-portable
           path: out/make/zip/win32/x64/*.zip
@@ -163,6 +172,7 @@ jobs:
           path: out/installer/setup-window.png
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'schedule'
         with:
           name: branchloom-windows-installer
           path: out/installer/Branchloom-Setup-*.exe
