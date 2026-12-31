@@ -40,16 +40,19 @@ export function windowsProcessDescendsFrom(output: string, listenerPid: number, 
   return false;
 }
 
-/** Fail closed on Windows when the socket owner or ancestry cannot be determined. Windows can take seconds, so this never blocks the main event loop. */
-export async function previewListenerOwnershipAsync(port: number, rootPid: number): Promise<PreviewListenerOwnership> {
+/** Fail closed on Windows when the socket owner or ancestry cannot be determined. Windows can take seconds, so this never blocks the main event loop.
+ * A process keeps its parent for life. So a server that was once found below `rootPid` is `known`: while Windows keeps naming it for the port,
+ * nobody has to read every process of the computer again. */
+export async function previewListenerOwnershipAsync(port: number, rootPid: number, known: { listener?: number } = {}): Promise<PreviewListenerOwnership> {
   if (process.platform !== 'win32') return 'unsupported';
   try {
     const { stdout: sockets } = await execFileAsync('netstat.exe', ['-ano', '-p', 'tcp'], {
       encoding: 'utf8', timeout: 2500, windowsHide: true, maxBuffer: 2_000_000,
     });
     const listenerPid = windowsLoopbackListenerPid(sockets, port);
+    if (listenerPid && (listenerPid === rootPid || listenerPid === known.listener)) return 'owned';
+    known.listener = undefined;
     if (!listenerPid) return 'unverified';
-    if (listenerPid === rootPid) return 'owned';
     const { stdout: processes } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PROCESS_TABLE], {
       encoding: 'utf8', timeout: 6000, windowsHide: true, maxBuffer: 2_000_000,
     });
@@ -57,6 +60,8 @@ export async function previewListenerOwnershipAsync(port: number, rootPid: numbe
     const { stdout: latestSockets } = await execFileAsync('netstat.exe', ['-ano', '-p', 'tcp'], {
       encoding: 'utf8', timeout: 2500, windowsHide: true, maxBuffer: 2_000_000,
     });
-    return windowsLoopbackListenerPid(latestSockets, port) === listenerPid ? 'owned' : 'unverified';
+    if (windowsLoopbackListenerPid(latestSockets, port) !== listenerPid) return 'unverified';
+    known.listener = listenerPid;
+    return 'owned';
   } catch { return 'unverified'; }
 }

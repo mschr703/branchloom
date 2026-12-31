@@ -193,6 +193,8 @@ async function pageHasMarker(port: number, path: string, marker: string, within:
 /** Manual card preview process. Nothing is replayed after an app restart. */
 export class DevEnvironmentRunner {
   private readonly children = new Map<string, ChildProcessWithoutNullStreams>();
+  /** The server that was found below each started program. */
+  private readonly servers = new WeakMap<ChildProcessWithoutNullStreams, { listener?: number }>();
   private readonly uncertainTermination = new Set<string>();
   private disposed = false;
 
@@ -222,10 +224,16 @@ export class DevEnvironmentRunner {
     return run;
   }
 
+  private listenerOwnership(port: number, child: ChildProcessWithoutNullStreams) {
+    const known = this.servers.get(child) ?? {};
+    this.servers.set(child, known);
+    return previewListenerOwnershipAsync(port, child.pid!, known);
+  }
+
   /** A page may open only the same live run and, on Windows, its own listener. Asking for the owner never blocks Electron's main event loop. */
   async verifyCurrentPreviewAsync(cardId: string, expectedRunId: string): Promise<CardDevEnvironment> {
     const run = this.readyPreview(cardId, expectedRunId), child = this.children.get(run.id)!;
-    const ownership = await previewListenerOwnershipAsync(run.port, child.pid!);
+    const ownership = await this.listenerOwnership(run.port, child);
     const current = this.card(cardId);
     if (this.children.get(run.id) !== child || current?.id !== run.id || current.state !== 'ready' || !current.managed)
       throw new Error('The card preview changed during listener verification.');
@@ -249,7 +257,7 @@ export class DevEnvironmentRunner {
     while (!this.disposed && this.children.get(id) === child && Date.now() < deadline) {
       if (await pageHasMarker(port, profile.healthPath, profile.healthMarker, Math.min(PAGE_ANSWER_MS, deadline - Date.now()))) {
         if (this.children.get(id) !== child || this.row(id).state !== 'starting') return;
-        const ownership = await previewListenerOwnershipAsync(port, child.pid!);
+        const ownership = await this.listenerOwnership(port, child);
         if (ownership === 'unverified') { listenerUnverified = true; await new Promise((resolve) => setTimeout(resolve, 300)); continue; }
         if (ownership === 'foreign') {
           this.append(id, '\n[Another process owns the preview listener; the matching HTTP text is not proof of this card server.]\n');
@@ -266,7 +274,7 @@ export class DevEnvironmentRunner {
         // A port can change owner between the HTTP response and the OS snapshot.
         // Require a second independent ownership observation before calling it ready.
         await new Promise((resolve) => setTimeout(resolve, 200));
-        const confirmed = await previewListenerOwnershipAsync(port, child.pid!);
+        const confirmed = await this.listenerOwnership(port, child);
         if (this.children.get(id) !== child || this.row(id).state !== 'starting') return;
         if (confirmed === 'foreign') {
           this.append(id, '\n[Another process owns the preview listener; the matching HTTP text is not proof of this card server.]\n');
