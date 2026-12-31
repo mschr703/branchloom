@@ -9,6 +9,7 @@ import type { BackgroundReminderChoices, BackgroundReminderStatus, ReminderLangu
   from '../shared/background-reminders';
 import type { TeamCalendarEvent } from '../shared/team-calendar';
 import { changeText, reminderText } from './background-reminder-text';
+import { isBusy, onceFree } from './busy-file';
 
 const MAX_ACCOUNTS = 12;
 const MAX_TOASTS = 5;
@@ -169,11 +170,14 @@ export class BackgroundReminders {
   constructor(private readonly device: BackgroundReminderDevice) {}
 
   private now(): Date { return this.device.now?.() ?? new Date(); }
+  private wait(): Promise<void> { return (this.device.wait ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(RETRY_MS); }
 
   private async load(): Promise<SavedReminders> {
     if (!this.state) {
       let saved: unknown = null;
-      try { saved = JSON.parse(await readFile(this.device.file, 'utf8')); } catch { /* Missing or damaged means switched off. */ }
+      try { saved = JSON.parse(await onceFree(() => readFile(this.device.file, 'utf8'))); }
+      // Missing or damaged means switched off. A file that stays busy does not.
+      catch (error) { if (isBusy(error)) throw error; }
       this.state ??= clean(saved);
     }
     return this.state;
@@ -185,7 +189,7 @@ export class BackgroundReminders {
       const temporary = `${this.device.file}.${randomUUID()}.tmp`;
       try {
         await writeFile(temporary, content, { mode: 0o600, flag: 'wx' });
-        await rename(temporary, this.device.file);
+        await onceFree(() => rename(temporary, this.device.file));
       } finally { await rm(temporary, { force: true }); }
     });
     return this.writes;
@@ -312,14 +316,26 @@ export class BackgroundReminders {
       const waiting = this.due(state, null).filter(({ scope }) => !fresh.has(scope));
       pending = [...unanswered].filter((account) => waiting.some(({ scope }) => sameAccount(account, scope)));
       if (!pending.length || attempt === RETRIES) break;
-      await (this.device.wait ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(RETRY_MS);
+      await this.wait();
       if (stopped()) return;
     }
     await this.deliver(state, null, attempted, stopped, fresh);
     if (stopped()) return;
     state.lastCheck = { at: this.now().toISOString(), complete: !unanswered.size };
+    const next = this.times(state, this.now())[0];
     await this.reschedule(state);
     await this.write(state);
+    // A busy computer may answer too late. Until then, Windows only knows the times from before this check.
+    for (let attempt = 0; state.problem === 'schedule' && attempt < RETRIES; attempt++) {
+      await this.wait();
+      if (stopped()) return;
+      // A changed setting or an update may have registered its own times meanwhile.
+      if (state.problem !== 'schedule') break;
+      await this.reschedule(state);
+      await this.write(state);
+    }
+    // This time passed meanwhile. Windows would start its check late or, after another attempt, not at all.
+    if (next && next <= this.now()) this.again = true;
   }
 
   /** Returns false when some part of this team gave no trustworthy answer. */

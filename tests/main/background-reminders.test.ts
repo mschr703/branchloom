@@ -1,11 +1,17 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFile, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BackgroundReminders, type ReminderAccount, type ReminderRead, type ReminderToast }
   from '../../src/main/background-reminders';
 import { DEFAULT_TEAM_REMINDER_PREFERENCES, type TeamReminderPreferences } from '../../src/shared/team-reminder-rules';
 import type { TeamCalendarEvent } from '../../src/shared/team-calendar';
+
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>();
+  return { ...fs, readFile: vi.fn(fs.readFile), rename: vi.fn(fs.rename) };
+});
 
 const workspaceId = '11111111-1111-4111-8111-111111111111';
 const projectId = '22222222-2222-4222-8222-222222222222';
@@ -41,7 +47,10 @@ function device() {
     reads: 0, locked: false, waits: 0,
     delivery: 'shown' as 'shown' | 'failed' | 'unknown',
     seen: undefined as (() => Promise<boolean>) | undefined,
-    scheduleFails: false,
+    /** A number stands for so many attempts that Windows does not accept. */
+    scheduleFails: false as boolean | number,
+    registering: undefined as (() => void) | undefined,
+    waiting: undefined as (() => Promise<void>) | undefined,
     toasts: [] as ReminderToast[],
     scheduled: null as string[] | null,
     scheduleCalls: 0,
@@ -56,7 +65,8 @@ function device() {
     seen: world.seen,
     schedule: {
       apply: async (times, current, notBefore) => {
-        if (world.scheduleFails) throw new Error('Denied');
+        world.registering?.();
+        if (typeof world.scheduleFails === 'number' ? world.scheduleFails-- > 0 : world.scheduleFails) throw new Error('Denied');
         const token = JSON.stringify([times, notBefore]);
         if (token !== current) { world.scheduleCalls++; world.scheduled = times.map((time) => time.toISOString()); }
         return token;
@@ -64,7 +74,7 @@ function device() {
       remove: async () => { world.scheduleCalls++; world.scheduled = null; },
     },
     now: () => new Date(world.now),
-    wait: async () => { world.waits++; },
+    wait: async () => { world.waits++; await world.waiting?.(); },
   });
   return { world, start };
 }
@@ -430,6 +440,30 @@ describe('background reminders after Branchloom was closed', () => {
     expect(status).toMatchObject({ enabled: true, scheduled: false, problem: 'schedule' });
   });
 
+  it('registers a moved time again when Windows does not accept it at once', async () => {
+    const { world, start, check } = await enabled();
+    world.read = confirmed(meeting());
+    await check();
+    world.read = confirmed(meeting({ startsAt: '2026-12-22T14:00:00.000Z', endsAt: '2026-12-22T15:00:00.000Z', revision: 2 }));
+    world.scheduleFails = 1;
+    await check();
+    expect(world.scheduled).toEqual(['2026-12-22T13:45:00.000Z']);
+    expect(world.waits).toBe(1);
+    expect(await start().status()).toMatchObject({ scheduled: true, problem: null });
+  });
+
+  it('reminds of a time that passed while Windows was still registering it', async () => {
+    const { world, check } = await enabled();
+    const soon = '55555555-5555-4555-8555-555555555555';
+    world.read = confirmed(meeting(), meeting({ id: soon, startsAt: '2026-12-22T10:00:10.000Z' }));
+    await check();
+    world.now = '2026-12-22T09:45:00.000Z';
+    world.registering = () => { world.now = '2026-12-22T09:45:15.000Z'; };
+    await check();
+    expect(world.toasts.map((toast) => toast.id)).toEqual([eventId, soon]);
+    expect(world.scheduled).toEqual([]);
+  });
+
   it('leaves the Windows schedule alone while nothing changed or the switch is off', async () => {
     const { world, start } = device();
     const choices = { preferences: daytime, language: 'de' as const, dismissed: [], snoozed: {} };
@@ -463,6 +497,16 @@ describe('background reminders after Branchloom was closed', () => {
     expect(world.scheduled).toEqual(['2026-12-22T09:45:00.000Z', '2026-12-22T13:45:00.000Z']);
     await start().pause(new Date('2026-12-22T09:55:00.000Z'));
     expect(world.scheduled).toEqual(['2026-12-22T09:55:00.000Z', '2026-12-22T13:45:00.000Z']);
+  });
+
+  it('keeps that pause when a check was about to register its times again', async () => {
+    const { world, start } = await enabled();
+    world.read = confirmed(meeting());
+    world.scheduleFails = 1;
+    const reminders = start();
+    world.waiting = () => reminders.pause(new Date('2026-12-22T09:55:00.000Z'));
+    await reminders.check();
+    expect(world.scheduled).toEqual(['2026-12-22T09:55:00.000Z']);
   });
 
   it('starts switched off when its saved file is damaged', async () => {
@@ -513,6 +557,72 @@ describe('background reminders after Branchloom was closed', () => {
     world.read = confirmed(meeting(), meeting({ id: '77777777-7777-4777-8777-777777777777' }));
     await check();
     expect(await start().target('type=click&tag=4711')).toBeNull();
+  });
+});
+
+describe('a saved file that another program uses just then', () => {
+  const busy = (code: string) => Object.assign(new Error('Another program has this file open.'), { code });
+  const fs = vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  afterEach(async () => {
+    vi.mocked(rename).mockImplementation((await fs).rename);
+    vi.mocked(readFile).mockImplementation((await fs).readFile);
+  });
+
+  /** One meeting is due now, the next one in the afternoon. */
+  async function due() {
+    const { world, start, check } = await enabled();
+    const afternoon = meeting({ id: '55555555-5555-4555-8555-555555555555', startsAt: '2026-12-22T14:00:00.000Z', endsAt: '2026-12-22T15:00:00.000Z' });
+    world.read = confirmed(meeting(), afternoon);
+    await check();
+    world.now = '2026-12-22T09:45:00.000Z';
+    return { world, start, check };
+  }
+
+  it.each(['EPERM', 'EACCES', 'EBUSY'])('still plans the next reminder after a moment (%s)', async (code) => {
+    const { world, check } = await due();
+    const { rename: replace } = await fs;
+    let attempts = 0;
+    vi.mocked(rename).mockImplementation(async (from, to) => { if (attempts++ % 2 === 0) throw busy(code); await replace(from, to); });
+    await check(); await check();
+    expect(world.toasts.map((toast) => toast.id)).toEqual([eventId]);
+    expect(world.scheduled).toEqual(['2026-12-22T13:45:00.000Z']);
+    expect(readdirSync(directory)).toEqual(['background-reminders.json']);
+  });
+
+  it.runIf(process.platform === 'win32')('still plans the next reminder when Windows itself refuses to replace it', async () => {
+    const { world, check } = await due();
+    const reader = openSync(world.file, 'r');
+    setTimeout(() => closeSync(reader), 60);
+    await check();
+    expect(world.toasts.map((toast) => toast.id)).toEqual([eventId]);
+    expect(world.scheduled).toEqual(['2026-12-22T13:45:00.000Z']);
+  });
+
+  it('shows nothing that it could not note, and keeps the schedule for another try', async () => {
+    const { world, check } = await due();
+    const before = readFileSync(world.file, 'utf8');
+    vi.mocked(rename).mockRejectedValue(busy('EPERM'));
+    await expect(check()).rejects.toThrow('Another program');
+    expect(world.toasts).toEqual([]);
+    expect(world.scheduled).toEqual(['2026-12-22T09:45:00.000Z', '2026-12-22T13:45:00.000Z']);
+    expect(readFileSync(world.file, 'utf8')).toBe(before);
+    expect(readdirSync(directory)).toEqual(['background-reminders.json']);
+  });
+
+  it.each(['EPERM', 'EACCES', 'EBUSY'])('is read again after a moment (%s)', async (code) => {
+    const { start } = await due();
+    vi.mocked(readFile).mockRejectedValueOnce(busy(code));
+    expect(await start().status()).toMatchObject({ enabled: true, scheduled: true });
+  });
+
+  it('is not mistaken for a switch that is off when it stays busy', async () => {
+    const { world, check } = await due();
+    vi.mocked(readFile).mockRejectedValue(busy('EBUSY'));
+    await expect(check()).rejects.toThrow('Another program');
+    expect(world.scheduled).toEqual(['2026-12-22T09:45:00.000Z', '2026-12-22T13:45:00.000Z']);
+    vi.mocked(readFile).mockImplementation((await fs).readFile);
+    await check();
+    expect(world.toasts.map((toast) => toast.id)).toEqual([eventId]);
   });
 });
 
