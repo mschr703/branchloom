@@ -128,6 +128,33 @@ describe('the review before a start', () => {
     expect(alone({ steps: [{ useWorktree: true }] })).toEqual([undefined, undefined]);
   });
 
+  it('is still true when a begun card went on meanwhile, but not when a card changed that the start would take', () => {
+    const f = board({ cards: 3, capacity: 2, steps: [{ requireApproval: true }] });
+    f.start();
+    f.pause();
+    const review = preview(f), edit = (title: string) => f.store.updateCard({ ...f.store.card(f.id(title)), description: 'New' });
+    const start = (reviewToken: string) => startReviewedProjectQueue(f.store, f.queue, { projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id,
+      durationHours: 1, reviewToken });
+    expect(review.begun.map(card => card.title)).toEqual(['Karte 1', 'Karte 2']);
+    f.store.moveCard({ id: f.id('Karte 1'), columnId: f.columns.at(-1)!.id });
+    edit('Karte 2');
+    expect(preview(f).token).toBe(review.token);
+    edit('Karte 3');
+    expect(() => start(review.token)).toThrow('settings changed');
+    expect(start(preview(f).token).state).toBe('running');
+  });
+
+  it('no longer counts a finished card as begun, unless the queue tests it', async () => {
+    const f = board({ cards: 3, capacity: 2 });
+    f.start();
+    f.pause();
+    f.store.db.prepare("UPDATE workflows SET state = 'done' WHERE id = ?").run(f.flowOf('Karte 1')!.id);
+    expect(preview(f).begun.map(card => card.title)).toEqual(['Karte 2']);
+    setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'verify' });
+    f.store.setQueueAutoTest({ projectId: f.project.id, enabled: true, confirm: true });
+    expect(preview(f).begun.map(card => card.title)).toEqual(['Karte 1', 'Karte 2']);
+  });
+
   it('does not offer the stop at the end time while a begun card goes on', () => {
     const f = board({ cards: 3, capacity: 2, steps: [{ requireApproval: true }] });
     f.start();

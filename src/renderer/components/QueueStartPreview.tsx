@@ -106,7 +106,8 @@ function QueueStartDialog({ projectId, templateId, hours, endAt, language = 'de'
     try {
       const current = await loadReview();
       if (!live.current) return;
-      if (JSON.stringify(current) !== JSON.stringify(review)) {
+      // What only went on by itself meanwhile, like a card that is already on its way, is in neither of them.
+      if (current.token !== review.token) {
         setReview(current);
         setError('Projekt, Route oder Einstellungen haben sich geändert. Prüfe die aktualisierte Vorschau und klicke erneut.');
         return;

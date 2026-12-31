@@ -7,9 +7,11 @@ import { prepareCardFolder } from '../../src/main/card-folder-preparation';
 import { cardWorkspaceView, setCardWorkspace } from '../../src/main/card-workspace-view';
 import { SessionRunner, type CardStart } from '../../src/main/cli';
 import { deviceRunOverview } from '../../src/main/device-run-overview';
+import { cardSaveSnapshot } from '../../src/main/diff-review';
 import { holdStart } from '../../src/main/device-runs';
 import { branches, cardBase, gitDefaults, movedBranch, repositoryOf, saveGitDefaults, SlowGit, startsInOwnFolder, writeSetting } from '../../src/main/git-defaults';
 import { fetchRemote, GitFetchSchedule } from '../../src/main/git-fetch';
+import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { GitUploads } from '../../src/main/git-upload';
 import { setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { addAction, openActions } from '../../src/main/manager-action-store';
@@ -243,6 +245,19 @@ async function asksAfter(f: Board, seconds: number): Promise<boolean> {
   await new Promise(resolve => setImmediate(resolve));
   return true;
 }
+
+describe('the finished work of a card while Git does not answer', () => {
+  it('is neither good nor bad, so its review waits for an answer', () => {
+    const f = shop(), { path } = ensureCardWorktree(f.store, f.cardId);
+    writeFileSync(join(path, 'app.txt'), 'two\n');
+    git(path, 'add', '-A'); git(path, 'commit', '-qm', 'Two');
+    const read = cardSaveSnapshot(f.store, f.cardId);
+    computer.slow = question => question.includes(' diff ');
+    expect(() => cardSaveSnapshot(f.store, f.cardId)).toThrow(SLOW);
+    computer.slow = nothing;
+    expect(cardSaveSnapshot(f.store, f.cardId)).toEqual(read);
+  });
+});
 
 describe('a queue while Git does not answer', () => {
   it('starts nothing, and then goes on by itself with all its places', async () => {

@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { accessSync, constants, readFileSync } from 'node:fs';
 import type { GitUploadProblem, GitUploadTarget, GitUploadView } from '../shared/git-upload';
-import { checkedOutRef, commitOf, findRepository, git, readSetting, repositoryOf, SlowGit, unlessSlow, writeSetting, type Repository } from './git-defaults';
+import { checkedOutRef, commitOf, findRepository, git, readSetting, repositoryOf, requireAnswer, SlowGit, unlessSlow, writeSetting, type Repository } from './git-defaults';
 import { fetchCheckout, fetchProblem, remoteOf, talk } from './git-fetch';
 import { settingsOf } from './git-settings';
 import { repositoryKey } from './git-worktree';
@@ -88,7 +88,7 @@ export function uploadProblem(message: string): GitUploadProblem {
 function pushCheck(root: string): 'none' | 'lfs' | 'own' {
   // Without the usual options, which leave out every check.
   const found = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-path', 'hooks/pre-push'], { cwd: root, env: gitEnvironment(), encoding: 'utf8', timeout: 10_000, windowsHide: true });
-  if ((found.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') throw new SlowGit();
+  requireAnswer(found.error);
   const file = found.stdout?.trim();
   if (found.status !== 0 || !file) return 'own';
   let text: string;

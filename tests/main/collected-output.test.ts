@@ -1,3 +1,4 @@
+import Database from 'better-sqlite3';
 import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,6 +40,26 @@ it('shows the text of a terminal at once and writes it to the database once a se
   await vi.advanceTimersByTimeAsync(1_000);
   expect(saved()).toEqual({ output, at: lastOutputAt });
   everywhere();
+});
+
+it('does not hold the app up while an adoption beside it writes, and saves the text afterwards', async () => {
+  const { store, run, saved } = fixture(), beside = new Database(store.db.name);
+  try {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    beside.exec('BEGIN IMMEDIATE');
+    store.collectOutput(run.id, 'Sanding. ');
+    const begun = Date.now();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(Date.now() - begun).toBeLessThan(5_000);
+    expect(store.session(run.id).output).toBe('Sanding. ');
+    expect(saved().output).toBe('');
+    beside.exec('COMMIT');
+    // Everything else that is written waits instead of getting lost.
+    expect(store.db.pragma('busy_timeout', { simple: true })).toBe(30_000);
+    store.collectOutput(run.id, 'Painting.');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(saved().output).toBe('Sanding. Painting.');
+  } finally { beside.close(); }
 });
 
 it('keeps the last 200,000 characters, as with every single write', async () => {

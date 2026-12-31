@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { DiffTooLarge } from './diff-review';
+import { requireAnswer } from './git-defaults';
 
 export const NOT_GIT = 'The project folder could not be read by Git.';
 const nothing = process.platform === 'win32' ? 'NUL' : '/dev/null';
@@ -17,6 +18,7 @@ export function gitIn(cwd: string, env: NodeJS.ProcessEnv = {}): Git {
       env: { ...plain, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1', ...env },
     });
     if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS') throw new DiffTooLarge();
+    requireAnswer(result.error);
     if (result.error || !answers.includes(result.status ?? -1)) throw new Error(NOT_GIT);
     return { output: result.stdout, status: result.status! };
   };

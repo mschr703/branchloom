@@ -254,6 +254,9 @@ const note = (row: NoteRow): MemoryNote => ({
   createdAt: row.created_at, updatedAt: row.updated_at,
 });
 
+/** An adoption beside the app keeps the database to itself while Git writes. On a busy computer that takes a while, and nothing may get lost over it. */
+const BUSY_MS = 30_000;
+
 /** The only persisted state. The database lives in Electron userData, never inside a project or Git repository. */
 export class StudioStore {
   readonly db: Database.Database;
@@ -268,7 +271,7 @@ export class StudioStore {
     if (mode && isMainThread) throw Error('An existing database may only be attached by a worker.');
     this.appDataDirectory = dirname(file);
     this.worktreeBase = join(this.appDataDirectory, 'worktrees');
-    this.db = new Database(file, { fileMustExist: mode === 'attached-worker' });
+    this.db = new Database(file, { fileMustExist: mode === 'attached-worker', timeout: BUSY_MS });
     this.db.pragma('foreign_keys = ON');
     // Never rerun startup migrations or recover active sessions on a second connection.
     if (mode === 'attached-worker') return;
@@ -967,6 +970,8 @@ export class StudioStore {
     const claimed = new Set(this.db.prepare(`SELECT card_id FROM queue_runs WHERE project_id = ? AND workflow_id NOT IN (${returnedQueueRuns})`).pluck().all(projectId) as string[]);
     return waiting.filter((item) => !linked.has(item.id) && !claimed.has(item.id)).sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   }
+  /** Everything in To Do that the queue may take, also what still waits for another card. Git is not asked. */
+  queueableCards(projectId: string): Card[] { return this.eligibleQueueCards(projectId); }
   /** To Do in its order, and whether a card waits for another one. Only cards with a prerequisite need a closer look, and each one asks Git many times. */
   * queueLine(projectId: string, routeId = this.projectQueue(projectId).templateWorkflowId): Generator<QueueLineCard> {
     const cards = this.eligibleQueueCards(projectId);
@@ -1739,7 +1744,9 @@ export class StudioStore {
     this.unsavedOutput.set(id, { text: ((this.unsavedOutput.get(id)?.text ?? '') + text).slice(-200000), at: now() });
     this.outputSave ??= setTimeout(() => {
       this.outputSave = undefined;
-      try { this.saveOutput(); } catch { /* The text stays here for the next piece or the end of the run. */ }
+      // This can wait for somebody else who is writing, so the app does not.
+      this.db.pragma('busy_timeout = 0');
+      try { this.saveOutput(); } catch { /* The text stays here for the next piece or the end of the run. */ } finally { this.db.pragma(`busy_timeout = ${BUSY_MS}`); }
     }, 1_000);
   }
   private saveOutput(id?: string): void {

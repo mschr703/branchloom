@@ -295,7 +295,7 @@ import { holdMemberRun, setDeviceRunLimit, slotLine, workingAgentCount } from '.
 import { removeAgent, restoreAgent } from './agent-removal';
 import { KeepAwake, setKeepAwake } from './keep-awake';
 import { keptAgents } from '../shared/agent-removal';
-import { deviceRunOverview, markWaitingWorkflows } from './device-run-overview';
+import { markWaitingWorkflows } from './device-run-overview';
 import { linkInterruptedConversations } from './interrupted-conversations';
 import { LeftoverMonitor } from './leftover-processes';
 import { agentForEntry } from './card-agent-choice';
@@ -340,9 +340,9 @@ import { noteClaudeRun, settleSetupHint, SetupHints, teamSetupFacts } from './se
 import { cardStudio, checkStudioTarget, memberUsesStudio, RobloxStudio, setCardStudio, setProjectStudio, studioPlace } from './roblox-studio';
 import { type MemberStudio, RobloxStudioBridge } from './roblox-studio-bridge';
 import { chosenStudio } from './roblox-studio-client';
-import { queueOutlookBeside } from './queue-outlook-worker';
+import { deviceRunOverviewBeside, queueOutlookBeside, queueStartPreviewBeside } from './queue-outlook-worker';
 import { queueWidth } from './queue-width';
-import { queueStartPreview, startReviewedProjectQueue } from './queue-start-review';
+import { startReviewedProjectQueue } from './queue-start-review';
 import { AgentBrowserBridge } from './agent-browser-bridge';
 import { installPreviewControls } from './agent-preview-wiring';
 import { TeamAgentBridge } from './team-agent-bridge';
@@ -2197,15 +2197,15 @@ function installIpc(): void {
     queueEngine.onBoardChanged(input.projectId);
     return capacity;
   });
-  bind('deviceRuns', () => deviceRunOverview(db));
+  bind('deviceRuns', () => deviceRunOverviewBeside(db));
   bind('setDeviceRunLimit', (input: Parameters<StudioAPI['setDeviceRunLimit']>[0]) => {
     setDeviceRunLimit(db.db, input?.limit);
     queueEngine.resumeWaiting();
-    return deviceRunOverview(db);
+    return deviceRunOverviewBeside(db);
   });
   bind('setAnswerPauseMinutes', (input: Parameters<StudioAPI['setAnswerPauseMinutes']>[0]) => {
     setAnswerPauseMinutes(db.db, input?.minutes);
-    return deviceRunOverview(db);
+    return deviceRunOverviewBeside(db);
   });
   bind('linkWorkflowCards', (input: Parameters<StudioAPI['linkWorkflowCards']>[0]) => linkWorkflowCards(db, input));
   bind('setCardRunDependencies', (input: Parameters<StudioAPI['setCardRunDependencies']>[0]) => {
@@ -2273,19 +2273,19 @@ function installIpc(): void {
   });
   bind('endLeftoverProcess', async (input: Parameters<StudioAPI['endLeftoverProcess']>[0]) => {
     await leftoverMonitor?.end(input);
-    return deviceRunOverview(db);
+    return deviceRunOverviewBeside(db);
   });
   bind('endAnswerPause', (input: Parameters<StudioAPI['endAnswerPause']>[0]) => endAnswerPause(db, input));
   bind('setLimitContinue', (input: Parameters<StudioAPI['setLimitContinue']>[0]) => {
     setLimitContinue(db.db, input?.enabled);
-    return deviceRunOverview(db);
+    return deviceRunOverviewBeside(db);
   });
   const keepAwake = new KeepAwake(db.db, powerSaveBlocker);
   app.once('before-quit', () => keepAwake.dispose());
   bind('setKeepAwake', (input: Parameters<StudioAPI['setKeepAwake']>[0]) => {
     setKeepAwake(db.db, input?.enabled);
     keepAwake.check();
-    return deviceRunOverview(db);
+    return deviceRunOverviewBeside(db);
   });
   bind('planLimitContinue', (input: Parameters<StudioAPI['planLimitContinue']>[0]) => planLimitContinue(db, input));
   bind('endLimitWait', (input: Parameters<StudioAPI['endLimitWait']>[0]) => endLimitWait(db, input));
@@ -2356,7 +2356,7 @@ function installIpc(): void {
   });
   bind('setWorkflowStepHaltpoint', (input: Parameters<StudioAPI['setWorkflowStepHaltpoint']>[0]) => workflowEngine.setStepHaltpoint(input));
   bind('workflowRunEvidence', (input: Parameters<StudioAPI['workflowRunEvidence']>[0]) => workflowRunEvidence(db, input));
-  bind('queueStartPreview', (input: Parameters<StudioAPI['queueStartPreview']>[0]) => queueStartPreview(db, input));
+  bind('queueStartPreview', (input: Parameters<StudioAPI['queueStartPreview']>[0]) => queueStartPreviewBeside(db, input));
   bind('setProjectQueue', (input: Parameters<StudioAPI['setProjectQueue']>[0]) => startReviewedProjectQueue(db, queueEngine, input));
   bind('setQueueContinueBlocked', (input: Parameters<StudioAPI['setQueueContinueBlocked']>[0]) => db.setQueueContinueBlocked(input));
   bind('setQueueAutoResumeIdle', (input: Parameters<StudioAPI['setQueueAutoResumeIdle']>[0]) => db.setQueueAutoResumeIdle(input));

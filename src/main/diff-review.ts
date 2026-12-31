@@ -9,7 +9,7 @@ import { FULL_CARD_DIFF, type CardDiffFile, type CardDiffPreview, type CardDiffV
   type ExpandCardDiff, type ExpandedCardDiff, type ReviewComment } from '../shared/diff-review';
 import type { StudioStore } from './store';
 import { installCardMerges, openMerge, shownMerge } from './card-merge';
-import { cardBase } from './git-defaults';
+import { cardBase, requireAnswer } from './git-defaults';
 import { copyGitIndex } from './git-index-copy';
 import { lookAtCard, type CardLook } from './git-worktree';
 import { remembered } from './remembered';
@@ -67,6 +67,7 @@ function git(cwd: string, args: string[], maxBuffer = 32_000, input?: string, en
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...env },
   });
   if (result.error && (result.error as NodeJS.ErrnoException).code === 'ENOBUFS') throw new DiffTooLarge(TOO_LARGE);
+  requireAnswer(result.error);
   if (result.error || result.status !== 0) throw new Error(`Git-Diff konnte nicht gelesen werden: ${String(result.stderr || result.error?.message || 'Git-Fehler').trim().slice(0, 300)}`);
   requireCompleteGitPaths(args, result.stderr);
   return result.stdout;
