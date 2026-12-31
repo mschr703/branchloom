@@ -11,7 +11,7 @@ import { ensureCardWorktree, reviewCardWorktree } from '../../src/main/git-workt
 import { reserveCardSession } from '../../src/main/parallel-runs';
 import { ProjectQueueEngine } from '../../src/main/queue';
 import { queueStartPreview, startReviewedProjectQueue } from '../../src/main/queue-start-review';
-import { REVIEW_PASS_MARKER, queueAgentReviewMatches, queueReviewDiff } from '../../src/main/queue-agent-review';
+import { REVIEW_PASS_MARKER, markReviews, queueAgentReviewMatches, queueReviewDiff } from '../../src/main/queue-agent-review';
 import { confirmTaskRevision, taskRevisionHistory } from '../../src/main/task-revisions';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
@@ -115,6 +115,22 @@ it.each(['codex', 'claude'] as const)('completes a manual read-only reviewer ste
     expect(f.store.workflow(f.route.id).state).toBe('done');
     expect((f.store.db.prepare('SELECT COUNT(*) AS count FROM queue_agent_reviews').get() as { count: number }).count).toBe(0);
     expect(git(f.repo, 'rev-parse', 'HEAD')).not.toBe(git(f.store.cardWorktree(f.card.id)!.path, 'rev-parse', 'HEAD'));
+  } finally { f.store.close(); }
+}, 60_000);
+
+it('marks a review with its answer and leaves the run that did the work as it is', async () => {
+  const f = fixture();
+  try {
+    const session = await reachReview(f), head = last(f).review!.sourceHead;
+    const marks = () => markReviews(f.store.db, f.store.snapshot(f.project.id).sessions).map(({ id, review }) => [id, review]);
+    const work = [f.started[0]!.session.id, undefined];
+    // Until it has ended with one of the two answers it has not said anything.
+    expect(marks()).toEqual(expect.arrayContaining([work, [session.id, { verdict: 'open', head }]]));
+    await answer(f, 'The points are counted twice.\n' + DONE_MARKER);
+    expect(marks()).toEqual(expect.arrayContaining([work, [session.id, { verdict: 'refused', head }]]));
+    f.engine.setState({ id: f.route.id, state: 'running', expected: view(f) });
+    await answer(f, PASSED);
+    expect(marks()).toEqual(expect.arrayContaining([work, [session.id, { verdict: 'refused', head }], [last(f).session.id, { verdict: 'released', head }]]));
   } finally { f.store.close(); }
 }, 60_000);
 

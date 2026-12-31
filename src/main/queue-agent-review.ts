@@ -6,6 +6,7 @@ import type { Session, Workflow, WorktreeReview } from '../shared/types';
 import type { StudioStore } from './store';
 import type { ReworkPoints } from '../shared/design-review';
 import type { RefusedReview } from '../shared/review-refusal';
+import type { SessionReview } from '../shared/session-review';
 import type { WorkflowStepCard } from '../shared/workflow-evidence';
 import { reviewCardWorktree } from './git-worktree';
 import { clip } from './memory-passage';
@@ -84,6 +85,19 @@ export function installQueueAgentReview(db: Database.Database): void {
   CREATE INDEX IF NOT EXISTS idx_queue_agent_reviews_card ON queue_agent_reviews(project_id, card_id, reviewed_at);`);
   const launches = db.prepare('PRAGMA table_info(queue_review_launches)').all() as Array<{ name: string }>;
   if (!launches.some(column => column.name === 'refusal')) db.exec('ALTER TABLE queue_review_launches ADD COLUMN refusal TEXT');
+  if (!launches.some(column => column.name === 'released_at')) db.exec('ALTER TABLE queue_review_launches ADD COLUMN released_at TEXT');
+}
+
+/** A review leaves no work of its own. The mark keeps views from showing it as the result of its card. */
+export function markReviews(db: Database.Database, sessions: Session[]): Session[] {
+  if (!sessions.length) return sessions;
+  const rows = db.prepare(`SELECT r.session_id AS id, r.source_head AS head, r.refusal, r.released_at AS released
+    FROM queue_review_launches r JOIN sessions s ON s.id = r.session_id WHERE s.project_id = ?`)
+    .all(sessions[0]!.projectId) as { id: string; head: string; refusal: string | null; released: string | null }[];
+  if (!rows.length) return sessions;
+  const reviews = new Map(rows.map(({ id, head, refusal, released }): [string, SessionReview] =>
+    [id, { verdict: released ? 'released' : refusal ? 'refused' : 'open', head }]));
+  return sessions.map(session => reviews.has(session.id) ? { ...session, review: reviews.get(session.id)! } : session);
 }
 
 export function recordQueueReviewLaunch(store: StudioStore, input: {
@@ -142,10 +156,16 @@ export function reviewPoints(store: StudioStore, workflow: Workflow, cardId: str
   return reason ? [{ about: 'review', command: null, reason, points: [] }] : [];
 }
 
+type Verdict = { session: Session; workflow: Workflow; stepIndex: number; finalOutput: string };
+
 /** A review verdict is only recorded for a distinct, read-only process on the card's exact Git revision. */
-export function recordQueueAgentReview(store: StudioStore, input: {
-  session: Session; workflow: Workflow; stepIndex: number; finalOutput: string;
-}): boolean {
+export function recordQueueAgentReview(store: StudioStore, input: Verdict): boolean {
+  const released = releases(store, input);
+  if (released) store.db.prepare('UPDATE queue_review_launches SET released_at = ? WHERE session_id = ?').run(new Date().toISOString(), input.session.id);
+  return released;
+}
+
+function releases(store: StudioStore, input: Verdict): boolean {
   const { session, workflow, stepIndex, finalOutput } = input;
   if (basisSessionBlocker(store, session.id) || basisWorkflowBlocker(store, workflow.id)) return false;
   const step = workflow.steps[stepIndex];

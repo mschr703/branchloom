@@ -309,6 +309,7 @@ import { phasePreview } from './phase-preview';
 import { approvePhaseStart } from './phase-start';
 import { UsageLimitMonitor } from './usage-limit-monitor';
 import { continueLimitedRun, markLimitedWorkflows } from './usage-limit-route';
+import { markReviews } from './queue-agent-review';
 import { markStandstills } from './standstills';
 import { endLimitWait, limitWait, markLimitWaits, planLimitContinue, setLimitContinue } from './usage-limit-wait';
 import { AnswerPauseMonitor, continueCodexSession, endAnswerPause, markPausedSessions, setAnswerPauseMinutes } from './answer-pause';
@@ -1730,7 +1731,7 @@ function installIpc(): void {
   bind('snapshot', (projectId: string, held?: Record<string, string | null>) => db.db.transaction(() => {
     runEvents.release();
     const snapshot = db.snapshot(projectId, held);
-    return { ...snapshot, sessions: markStandstills(db.db, markClaudeTerminals(db.db, markLimitWaits(db.db, markPausedSessions(db.db, snapshot.sessions)))), workflows: markLimitedWorkflows(db.db, markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows))),
+    return { ...snapshot, sessions: markReviews(db.db, markStandstills(db.db, markClaudeTerminals(db.db, markLimitWaits(db.db, markPausedSessions(db.db, snapshot.sessions))))), workflows: markLimitedWorkflows(db.db, markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows))),
       cardWaits: cardWaits(db, projectId), ...(localProject(db, projectId) && { goals: projectGoals(db.db, projectId) }), directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
       basisRestrictions: basisResumeRestrictions(db, snapshot.sessions) };
   })());

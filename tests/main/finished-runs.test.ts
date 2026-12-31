@@ -77,6 +77,16 @@ it('limits the visible results and breaks ties by session id after filtering', (
   expect(items[199]).toBe('item-200');
 });
 
+it('keeps to the run that did the work when an agent only read it afterwards', () => {
+  const f = fixture();
+  f.run('work');
+  f.run('review', { from: 6, to: 7, files: 0 });
+  f.store.db.prepare("INSERT INTO queue_review_launches (session_id, source_head, target_head) VALUES ('review', ?, ?)").run('b'.repeat(40), 'a'.repeat(40));
+  expect(f.waits()).toEqual(['work']);
+  f.run('correction', { from: 8, to: 9 });
+  expect(f.waits()).toEqual(['correction']);
+});
+
 it('only counts the latest run of a card', () => {
   const f = fixture();
   f.run('first');

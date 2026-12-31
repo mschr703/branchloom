@@ -88,12 +88,22 @@ export function useResultCards(props: ResultCardSource, picked: string | null, b
     teamHistory.scope.workspaceId !== remote.workspaceId || teamHistory.scope.expectedMemberId !== remote.expectedMemberId);
   const visible = new Map(teamHistory?.resultCards.map(card => [card.id, card]));
   const { history } = resultActivity(props);
-  const seen = new Set<string>();
-  const latest = foreign ? [] : history.filter(({ item }) => {
-    if (item.superseded || item.canOpenCard === false || (remote && !visible.has(item.cardId)) || seen.has(item.cardId)) return false;
+  const sessions = useMemo(() => new Map(snapshot?.sessions?.map(session => [session.id, session])), [snapshot?.sessions]);
+  const seen = new Set<string>(), reviews = new Map<string, ActivityRow>();
+  const newest = foreign ? [] : history.filter(row => {
+    const { item } = row;
+    if (item.canOpenCard === false || (remote && !visible.has(item.cardId)) || seen.has(item.cardId)) return false;
+    // Whoever only read the work of the run before does not take its place.
+    if (item.source === 'local' && item.state !== 'running' && item.sessionId && sessions.get(item.sessionId)?.review) {
+      if (!item.superseded) reviews.set(item.cardId, row);
+      return false;
+    }
+    if (item.superseded && !reviews.has(item.cardId)) return false;
     seen.add(item.cardId);
     return true;
   });
+  const latest = [...newest, ...[...reviews.values()].filter(({ item }) => !seen.has(item.cardId))];
+  for (const { item } of latest) seen.add(item.cardId);
   const live = latest.filter(({ item }) => item.state === 'running' || item.starting);
   const rows = latest.filter(({ item }) => item.state !== 'running');
   const version = (props.version ?? 0) + adoptions + useTestNews(remote || brief ? undefined : 5_000);
@@ -112,8 +122,11 @@ export function useResultCards(props: ResultCardSource, picked: string | null, b
   /** Every record that decides about a stage has been read, or cannot be. */
   const ready = (!recorded.length || typeof window.studio.runResults !== 'function' || results !== unreadResults) &&
     (typeof window.studio.teamRunHandoff !== 'function' || targets.every(({ runId }) => records.has(runId)));
-  const sessions = useMemo(() => new Map(snapshot?.sessions?.map(session => [session.id, session])), [snapshot?.sessions]);
   const cards = useMemo(() => new Map(snapshot?.cards.map(card => [card.id, card])), [snapshot?.cards]);
+  const reviewOf = ({ cardId, sessionId }: ActivityRow['item']): ResultFacts['review'] => {
+    const row = reviews.get(cardId), review = row?.item.sessionId && row.item.sessionId !== sessionId ? sessions.get(row.item.sessionId)?.review : undefined;
+    return row && review && { verdict: review.verdict, agentName: row.item.agentName, at: row.item.at, report: row.report };
+  };
   const all = rows.map((row): ResultCard => {
     const { item } = row;
     const shared = item.source === 'team' ? teamHistory?.entries.filter(entry => entry.links.some(link =>
@@ -127,6 +140,7 @@ export function useResultCards(props: ResultCardSource, picked: string | null, b
     const facts: ResultFacts = { row, session: item.sessionId ? sessions.get(item.sessionId) : undefined, card: cards.get(item.cardId), result,
       notes: typeof teamRecord === 'object' ? teamRecord.notes ? { notes: teamRecord.notes } : undefined : result?.handoff,
       integration: item.source === 'local' ? queue?.find(entry => entry.cardId === item.cardId) : undefined,
+      review: reviewOf(item),
       teamAdopted: shared && !!adopted, teamAdoptedAt: adopted?.at ?? (received && (entered ? Date.parse(entered.updatedAt) : teamHistory?.adoptedAt.get(received.transferId))), teamCheckFailed: shared?.find(entry => !entry.revision)?.tone === 'failed',
       ...(received && { handedOver: { ...received, mine: !remote || !!teamHistory?.decidesResults } }) };
     const inTeam = !!remote || item.source === 'team', asking = remote ?? own, runId = inTeam ? item.runId : item.sessionId ?? item.runId;

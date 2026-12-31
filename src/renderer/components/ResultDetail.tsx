@@ -14,7 +14,7 @@ import { hasBlocks } from './BuildingBlocks';
 import { GitUpload } from './GitUpload';
 import { Stamp } from './ResultActivity';
 import { ResultAdoption, RunChanges } from './ResultChanges';
-import { OutcomeList, stageReason, TestStamp } from './ResultDay';
+import { OutcomeList, ReviewStamp, stageReason, TestStamp } from './ResultDay';
 import { ProofList } from './PointProof';
 import { pointProofText } from './point-proof-language';
 import { ResultReport } from './ResultReport';
@@ -86,7 +86,7 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
     if (card.proof) window.studio.cardProof?.(card.row.item.cardId).then(found => { if (active) setProof(found); }, () => undefined);
     return () => { active = false; };
   }, [card.row.item.cardId, card.row.item.sessionId, card.proof?.shown, card.proof?.of]);
-  const { row: { item, provider, report, files, fileCount }, result, session, notes } = facts;
+  const { row: { item, provider, report, files, fileCount }, result, session, notes, review } = facts;
   const adoptable = actions.canAdopt && canAdopt(facts, stage);
   const [adoption, setAdoption] = useState<'open' | 'done' | null>(() => adopting && adoptable ? 'open' : null);
   /** Out of the project again, right here. */
@@ -168,6 +168,7 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
       <dt>{d('change')}</dt>
       <dd>{count === null ? d('noRecord') : count ? countText('files', count, language) : d('noChange')}
         {changes?.mixed ? ' · ' + d('mixedChanges') : null}</dd>
+      {review && <><dt>{d('review')}</dt><dd className="result-proofs"><ReviewStamp review={review} language={language} /></dd></>}
       <dt>{d('functionCheck')}</dt>
       <dd className="result-proofs">{test ? <TestStamp test={test} language={language} />
         : d(stale ? 'retest' : test === null && item.source === 'local' ? 'noTest' : 'unavailable')}</dd>
@@ -181,6 +182,10 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
       <ProofList points={proof.points} />
     </section>}
     {!told && reportPart}
+    {review?.report && <section>
+      <h4>{d('review')}<span>{d('according', review.agentName)}</span></h4>
+      <ResultReport key={review.at} text={review.report} language={language} />
+    </section>}
     <details className="result-technical" open={details} onToggle={event => { const { open } = event.currentTarget; if (open !== details) { setDetails(open); keepDetails(open); } }}>
       <summary>{d('details')}</summary>
       <p className="result-facts">
