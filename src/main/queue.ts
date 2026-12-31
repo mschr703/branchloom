@@ -89,6 +89,7 @@ function pauseMessage(workflow: Workflow): string {
   if (workflow.pauseReason === 'review') return workflow.startError?.message ?? (workflow.refused ? 'Die unabhängige Prüfung hat diese Fassung nicht freigegeben.'
     : 'Agentenlauf prüfen; ein erneuter Start kann eine Aktion wiederholen.');
   if (workflow.pauseReason === 'wireframe') return 'Wireframe zur aktiven Karte im Designbereich speichern und aktuell freigeben. Danach Workflow und Queue bewusst fortsetzen.';
+  if (workflow.pauseReason === 'user' && workflow.startError) return workflow.startError.message;
   return 'Aktiven Workflow prüfen und ausdrücklich fortsetzen.';
 }
 

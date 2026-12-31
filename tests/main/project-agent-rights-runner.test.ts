@@ -214,6 +214,9 @@ describe('Codex workflow access at the actual session boundary', () => {
       if (kind === 'codex') {
         expect(args).toContain('read-only');
         expect(args.filter((arg) => arg === '--ignore-user-config')).toHaveLength(1);
+        // Neither the rules nor the AGENTS.md of the reviewed folder reach the one who judges it.
+        expect(args).toContain('--ignore-rules');
+        expect(args[args.indexOf('project_doc_max_bytes=0') - 1]).toBe('-c');
       } else {
         // No tools, and nothing the reviewed folder or the profile says about rights, hooks or memory.
         for (const [option, value] of [['--tools', ''], ['--setting-sources', ''], ['--permission-mode', 'dontAsk']]) {

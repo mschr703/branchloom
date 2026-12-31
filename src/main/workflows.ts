@@ -297,7 +297,9 @@ export class WorkflowEngine {
     // A different card may have been waiting for this session's capacity or
     // verified prerequisite. Never launch it from a stale renderer snapshot.
     for (const workflow of this.store.snapshot(session.projectId).workflows) {
-      if (workflow.state === 'running') this.pump(workflow.id, linked?.id === workflow.id ? cardClaim : undefined);
+      if (workflow.state !== 'running') continue;
+      // The other routes and the queue still have to learn that this run has ended.
+      try { this.pump(workflow.id, linked?.id === workflow.id ? cardClaim : undefined); } catch { /* The failed start has already paused its route. */ }
     }
     this.rounds.settle(session.projectId);
   }

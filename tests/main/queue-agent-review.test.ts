@@ -210,6 +210,48 @@ it('has the same version reviewed again without sending anything back', async ()
   } finally { f.store.close(); }
 }, 60_000);
 
+it('keeps the refusal while another review of the same version was stopped before it answered', async () => {
+  const f = fixture(), said = 'The second report still gives points.';
+  const stopReview = () => {
+    f.engine.setState({ id: f.route.id, state: 'running', expected: view(f) });
+    expect(last(f).readOnly).toBe(true);
+    f.engine.setState({ id: f.route.id, state: 'paused' });
+    f.engine.onSessionFinished(f.store.finishSession(last(f).session.id, 'stopped', null));
+    return f.store.workflow(f.route.id).refused;
+  };
+  try {
+    await reachReview(f);
+    const refused = await answer(f, said);
+    expect(stopReview()).toEqual({ step: 0, cards: [expect.objectContaining({ sessionId: refused.id, text: said })] });
+    f.engine.setState({ id: f.route.id, state: 'running', correct: true, expected: view(f) });
+    expect(last(f)).toMatchObject({ readOnly: false, input: { rework: [{ about: 'review', reason: said }] } });
+    // Nobody has judged the corrected version yet.
+    write(f, 'result.txt', 'corrected\n');
+    f.engine.setState({ id: f.route.id, state: 'paused' });
+    f.engine.onSessionFinished(f.store.finishSession(last(f).session.id, 'stopped', null));
+    expect(f.store.workflow(f.route.id)).toMatchObject({ state: 'paused', currentStep: 1, pauseReason: 'review' });
+    expect(f.store.workflow(f.route.id).refused).toBeUndefined();
+  } finally { f.store.close(); }
+}, 60_000);
+
+it('asks again before the corrected version goes into a review that needs an approval', async () => {
+  const f = fixture(), go = (correct = false) => f.engine.setState({ id: f.route.id, state: 'running', expected: view(f), ...(correct && { correct: true as const }) });
+  try {
+    f.store.db.prepare("UPDATE workflows SET steps_json = json_set(steps_json, '$[1].requireApproval', json('true')) WHERE id = ?").run(f.route.id);
+    go();
+    for (const [text, said] of [['first', 'The second report still gives points.'], ['corrected', PASSED]] as const) {
+      write(f, 'result.txt', `${text}\n`);
+      expect(last(f).readOnly).toBe(false);
+      expect(f.store.workflow(f.route.id)).toMatchObject({ state: 'paused', currentStep: 1, pauseReason: 'approval' });
+      go();
+      expect(last(f).review!.diff).toContain(`+${text}`);
+      await answer(f, said);
+      if (said !== PASSED) go(true);
+    }
+    expect(f.store.workflow(f.route.id).state).toBe('done');
+  } finally { f.store.close(); }
+}, 60_000);
+
 it('takes only an answer for a refusal, never a run that broke off or a task that changed', async () => {
   const f = fixture(), again = () => f.engine.setState({ id: f.route.id, state: 'running', expected: view(f) });
   const open = () => { const flow = f.store.workflow(f.route.id); expect(flow).toMatchObject({ state: 'paused', pauseReason: 'review' }); return flow.refused; };
@@ -312,7 +354,8 @@ it('gives the reviewer a large change whole and names the file it cannot judge',
     expect(() => diff({ 'zug.luau': lines(2), 'Bilder/Wagen.png': pointer('a') })).toThrow('cannot see Bilder/Wagen.png. Review');
     expect(diff({ 'notes.md': 'A pointer begins with this line:\nversion https://git-lfs.github.com/spec/v1\n' })).toContain('+version https://git-lfs');
     expect(() => diff({ 'zug.luau': lines(2) }, 'module')).toThrow('cannot see module. Review');
-    // The checked folder itself may not hide it.
+    // The checked folder itself may not hide it, neither by a setting nor by calling a picture a text.
+    expect(() => diff({ 'zug.luau': lines(2), '.gitattributes': '*.png diff\n', 'Bilder/Wagen.png': picture })).toThrow('cannot see Bilder/Wagen.png. Review');
     expect(() => diff({ 'zug.luau': lines(2), '.gitmodules': '[submodule "module"]\n\tpath = module\n\turl = ./module\n\tignore = all\n' }, 'module')).toThrow('cannot see module. Review');
     expect(() => diff({ 'klein.luau': lines(20), 'Land schaft.luau': lines(2500) })).toThrow('most of it is in Land schaft.luau.');
   } finally { f.store.close(); }

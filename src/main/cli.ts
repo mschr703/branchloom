@@ -174,7 +174,7 @@ export function buildAgentArgs(agent: AgentPreset, prompt: string, mode: 'intera
   if (agent.kind === 'antigravity') return buildAntigravityArgs(agent.args, prompt, mode, column?.model ?? agent.model, column?.effort ?? null);
   const profileArgs = agent.kind === 'codex' && mode === 'one-shot' ? codexWorkflowProfileArgs(agent.args) : [];
   const args = mode === 'one-shot' && agent.kind === 'codex'
-    ? [...(readOnly ? ['-a', 'never'] : []), 'exec', '--json', ...(conversation ? [] : ['--ephemeral']), ...(readOnly ? ['--sandbox', 'read-only', '--ignore-user-config']
+    ? [...(readOnly ? ['-a', 'never'] : []), 'exec', '--json', ...(conversation ? [] : ['--ephemeral']), ...(readOnly ? ['--sandbox', 'read-only', '--ignore-user-config', '--ignore-rules', '-c', 'project_doc_max_bytes=0']
       : [codexAccess === 'full' ? '--dangerously-bypass-approvals-and-sandbox' : '--approve-for-me']),
       ...(finalMessagePath ? ['--output-last-message', finalMessagePath] : []),
       ...profileArgs.filter((arg) => !readOnly || arg !== '--ignore-user-config')]

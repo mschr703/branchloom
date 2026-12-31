@@ -2032,11 +2032,12 @@ export class StudioStore {
   resetWorkflowReview(id: string, stepIndex: number): void {
     this.db.prepare(`UPDATE workflow_progress SET state = 'pending', session_id = NULL WHERE workflow_id = ? AND step_index = ? AND state = 'needs_review' AND ${stillInRoute}`).run(id, stepIndex);
   }
-  /** Takes cards of the current step back to an earlier one. The others keep what they have finished. */
+  /** Takes cards of the current step back to an earlier one. The others keep what they have finished. Whoever approved a later step has not seen the new version. */
   returnWorkflowCards(id: string, stepIndex: number, cardIds: string[]): void {
     const current = this.workflow(id).currentStep;
     const reset = this.db.prepare("UPDATE workflow_progress SET state = 'pending', session_id = NULL WHERE workflow_id = ? AND step_index BETWEEN ? AND ? AND card_id = ?");
     for (const cardId of cardIds) reset.run(id, stepIndex, current, cardId);
+    this.db.prepare('DELETE FROM workflow_step_approvals WHERE workflow_id = ? AND step_index > ?').run(id, stepIndex);
     this.db.prepare('UPDATE workflows SET current_step = ?, updated_at = ? WHERE id = ?').run(stepIndex, now(), id);
   }
   finishWorkflowCard(sessionId: string, complete: boolean): void {

@@ -35,8 +35,9 @@ const changedFiles = (diff: string) => diff.split(/^(?=diff --git )/m);
 const fileName = (file: string) => (/^(?:Binary files .+ and|\+\+\+) "?b\/(.+?)"?(?: differ|\t)?$/m.exec(file)
   ?? /^(?:Binary files|---) "?a\/(.+?)"?(?: and \/dev\/null differ|\t)?$/m.exec(file))?.[1] ?? '…';
 
-/** A picture, the short text Git LFS keeps in place of one, or the commit number of another repository. */
-const unreadable = (file: string) => /^Binary files .+ differ$/m.test(file)
+/** A picture, the short text Git LFS keeps in place of one, or the commit number of another repository.
+ * The folder can have Git print a picture as text. Git itself knows a picture by the character zero. */
+const unreadable = (file: string) => /^Binary files .+ differ$/m.test(file) || file.includes('\0')
   || /^(?:(?:new|deleted) file mode|index \S+) 160000$/m.test(file)
   || /^[ +-]version https:\/\/git-lfs\.github\.com\/spec\/v1$/m.test(file) && /^[+-]oid sha256:[0-9a-f]{64}$/m.test(file);
 
@@ -115,25 +116,29 @@ function correctingStep(store: StudioStore, { steps }: Workflow): number | null 
   return null;
 }
 
+/** The last review of the card in this route that ended with an answer. One that was stopped or broke off has not said anything new. */
+const lastReview = (store: StudioStore, workflowId: string, cardId: string) => store.db.prepare(`SELECT r.session_id AS sessionId, r.refusal AS text, s.ended_at AS at,
+    EXISTS(SELECT 1 FROM sessions l WHERE l.card_id = s.card_id AND l.rowid > s.rowid AND l.id NOT IN (SELECT session_id FROM queue_review_launches)) AS later
+  FROM queue_review_launches r JOIN sessions s ON s.id = r.session_id JOIN session_usage_origins o ON o.session_id = s.id
+  WHERE s.card_id = ? AND o.workflow_id = ? AND (r.refusal IS NOT NULL OR s.state = 'exited' AND s.exit_code = 0) ORDER BY s.rowid DESC LIMIT 1`)
+  .get(cardId, workflowId) as { sessionId: string; text: string | null; at: string; later: number } | undefined;
+
 /** What the review said about the cards it did not release in this step. */
 export function refusedReview(store: StudioStore, workflow: Workflow, progress: readonly WorkflowStepCard[]): RefusedReview | undefined {
   if (!workflow.steps[workflow.currentStep]?.qualityReview) return undefined;
-  const read = store.db.prepare(`SELECT r.refusal AS text, s.ended_at AS at, EXISTS(SELECT 1 FROM sessions l WHERE l.card_id = s.card_id AND l.rowid > s.rowid
-      AND l.id NOT IN (SELECT session_id FROM queue_review_launches)) AS later
-    FROM queue_review_launches r JOIN sessions s ON s.id = r.session_id WHERE s.id = ? AND r.refusal IS NOT NULL`);
   const cards = progress.flatMap(({ cardId, sessionId, state }) => {
-    const row = state === 'needs_review' && sessionId ? read.get(sessionId) as { text: string; at: string; later: number } | undefined : undefined;
-    return row ? [{ cardId, sessionId: sessionId!, text: row.text, at: row.at, ...(row.later && { later: true as const }) }] : [];
+    const said = state === 'needs_review' ? lastReview(store, workflow.id, cardId) : undefined;
+    // After a correction these words are about an older version than the one whose review was stopped.
+    if (!said?.text || said.later && said.sessionId !== sessionId) return [];
+    return [{ cardId, sessionId: said.sessionId, text: said.text, at: said.at, ...(said.later && { later: true as const }) }];
   });
   return cards.length ? { cards, step: correctingStep(store, workflow) } : undefined;
 }
 
-/** The words the agent of this step has to work on. A newer review of the card in this route settles them. */
+/** The words the agent of this step has to work on. A newer answer about the card in this route settles them. */
 export function reviewPoints(store: StudioStore, workflow: Workflow, cardId: string): ReworkPoints[] {
   if (!workflow.steps.at(-1)?.qualityReview || correctingStep(store, workflow) !== workflow.currentStep) return [];
-  const reason = store.db.prepare(`SELECT r.refusal FROM queue_review_launches r JOIN sessions s ON s.id = r.session_id
-    JOIN session_usage_origins o ON o.session_id = s.id WHERE s.card_id = ? AND o.workflow_id = ? ORDER BY s.rowid DESC LIMIT 1`)
-    .pluck().get(cardId, workflow.id) as string | null | undefined;
+  const reason = lastReview(store, workflow.id, cardId)?.text;
   return reason ? [{ about: 'review', command: null, reason, points: [] }] : [];
 }
 
@@ -161,14 +166,14 @@ export function recordQueueAgentReview(store: StudioStore, input: {
     || result.head !== source.sourceHead || session.worktreePath !== source.path
     || !source.canFastForward || source.sourceStatus.length) return false;
   const queue = store.projectQueue(session.projectId);
-  // The same read-only stage may be used in a manually started workflow. It
-  // completes there, but only a live queue claim may create an auto-merge receipt.
+  // The same read-only stage may be used in a manually started workflow, and the queue may have been started again since it
+  // took the card. The verdict counts there, but only the claim of the current start may create an auto-merge receipt.
   if (queue.state !== 'running' || !queueWorkflowIds(queue).includes(workflow.id)) return true;
   const activation = store.db.prepare(`SELECT a.id FROM queue_activations a
     JOIN queue_runs q ON q.activation_id = a.id
     WHERE a.project_id = ? AND a.ended_at IS NULL AND q.workflow_id = ? AND q.card_id = ?`)
     .get(session.projectId, workflow.id, session.cardId) as { id: string } | undefined;
-  if (!activation) return false;
+  if (!activation) return true;
   store.db.prepare(`INSERT INTO queue_agent_reviews (session_id, project_id, card_id, workflow_id, activation_id,
     reviewer_agent_id, source_head, target_head, reviewed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(session.id, session.projectId, session.cardId, workflow.id, activation.id,

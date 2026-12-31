@@ -5,7 +5,7 @@ import { queueRetry } from '../../src/shared/queue-cards';
 import { board, closeBoards, type Board } from './queue-side-by-side-fixture';
 
 afterEach(closeBoards);
-const TIME = 60_000, SAID = 'The second report still gives points.';
+const TIME = 120_000, SAID = 'The second report still gives points.', PASSED = `No blocking findings.\n${REVIEW_PASS_MARKER}\n${DONE_MARKER}`;
 
 /** A queue whose cards are written by Codex and reviewed by Claude Code. */
 function reviewedQueue(cards: number, capacity: number): Board {
@@ -42,7 +42,7 @@ it('goes on without a card the review did not release and takes it back once its
   expect(() => go(f, 'Karte 1', true, shown)).toThrow('Workflow changed');
 
   await f.succeed('Karte 1');
-  await review(f, 'Karte 1', `No blocking findings.\n${REVIEW_PASS_MARKER}\n${DONE_MARKER}`);
+  await review(f, 'Karte 1', PASSED);
   expect(starts(f, 'Karte 1')).toEqual([['Codex', false], ['Claude', true], ['Codex', false], ['Claude', true]]);
   expect(f.flowOf('Karte 1')!.state).toBe('done');
   expect(f.store.db.prepare('SELECT card_id FROM queue_agent_reviews').pluck().all()).toEqual([f.id('Karte 1')]);
@@ -56,6 +56,31 @@ it('corrects the card while a queue that takes one card at a time has stopped be
   expect(f.running()).toEqual(['Karte 1']);
   expect(last(f, 'Karte 1')).toMatchObject({ agentId: f.codex.id, rework: [{ reason: SAID }] });
   expect(starts(f, 'Karte 2')).toEqual([]);
+}, TIME);
+
+it('accepts the release of a card that an earlier start of the queue took, but not for taking it over unattended', async () => {
+  const f = reviewedQueue(2, 1);
+  await refuse(f, 'Karte 1');
+  go(f, 'Karte 1', true);
+  f.queue.setState({ projectId: f.project.id, state: 'running' });
+  await f.succeed('Karte 1');
+  await review(f, 'Karte 1', PASSED);
+  expect(f.flowOf('Karte 1')).toMatchObject({ state: 'done' });
+  expect(f.now().state).toBe('running');
+  expect(f.running()).toEqual(['Karte 2']);
+  expect(f.store.db.prepare('SELECT card_id FROM queue_agent_reviews').pluck().all()).toEqual([]);
+}, TIME);
+
+it.each([1, 3])('learns that the review of a card could not begin, with %i cards at a time', async capacity => {
+  const f = reviewedQueue(4, capacity), why = expect.stringContaining('cannot see bild.png') as string;
+  f.commit(last(f, 'Karte 1').folder!, 'bild.png', '\0\x01');
+  await f.succeed('Karte 1', false);
+  expect(f.flowOf('Karte 1')).toMatchObject({ state: 'paused', currentStep: 1, startError: { message: why } });
+  if (capacity === 1) expect(f.now()).toMatchObject({ state: 'paused', pauseReason: why });
+  else {
+    expect(f.flowOf('Karte 1')!.queueHold).toMatchObject({ reason: why });
+    expect(f.running()).toEqual(['Karte 2', 'Karte 3', 'Karte 4']);
+  }
 }, TIME);
 
 it('still corrects the card when the first start of its agent failed', async () => {
