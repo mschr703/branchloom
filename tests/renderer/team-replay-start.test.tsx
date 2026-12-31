@@ -116,6 +116,25 @@ it('shows conflicts and unchanged files without enabling a fallback, even if a n
   expect(launch).not.toHaveBeenCalled();
 });
 
+it('says which files cannot be compared, why, and what to do instead', async () => {
+  ask.mockResolvedValue({ ...ready, memberTask: undefined, memberCodeBlocked: true, replay: { status: 'unsupported', paths: ['assets/train.png'] } });
+  await show();
+  const reason = () => host.querySelector('[role=alert]')!.textContent;
+  expect(reason()).toContain('bis zu 24 Textdateien, je höchstens 256 KB und zusammen 512 KB');
+  expect([...host.querySelectorAll('.team-replay-start li')].map(item => item.textContent)).toEqual(['assets/train.png']);
+  expect(host.textContent).toContain('Brich den Vergleich ab und starte die Karte auf dem aktuellen Teamstand neu.');
+  // Nothing is wrong with these, so nobody has to look there.
+  expect(host.textContent).not.toMatch(/Startrechte|vollständige Arbeitskopie/);
+  expect([start().disabled, check()]).toEqual([true, null]);
+  // Too much in all: no single file is to blame.
+  ask.mockResolvedValue({ ...ready, memberTask: undefined, memberCodeBlocked: true, replay: { status: 'unsupported', paths: [] } });
+  await compare(); await settle();
+  expect(reason()).toContain('512 KB');
+  expect(host.querySelector('.team-replay-start ul')).toBeNull();
+  await click(start());
+  expect(launch).not.toHaveBeenCalled();
+});
+
 it('never accepts a missing, incomplete, unconfirmed or older preview, even where an ordinary start could continue', async () => {
   for (const result of [null, { ...ready, replay: undefined }, { ...ready, memberTask: undefined }, { ...ready, surplus: 5 },
     { ...ready, memberApartTask: 'apart', missingCode: [{ cardId: 'p', title: 'Clock', reason: 'apart' as const, accepted: false }] }]) {

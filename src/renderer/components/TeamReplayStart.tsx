@@ -18,6 +18,8 @@ function Comparison({ t, files }: { t: Text; files: Ready['files'] }) {
   </details>)}</>;
 }
 
+const names = (paths: string[]) => <ul>{paths.map(path => <li key={path}><bdi>{path}</bdi></li>)}</ul>;
+
 /** This deliberate start cannot be substituted by a standard launch, an answer in chat or a start with missing files. */
 export function TeamReplayStart({ request, replay, asked, language, disabled, agreement, revision, children, note }: TeamCardStartProps) {
   const t = replayText.speak(language);
@@ -67,7 +69,11 @@ export function TeamReplayStart({ request, replay, asked, language, disabled, ag
     {!withAgent && <p>{t('Der Vergleich bleibt lokal. Beim Bestätigen entsteht eine neue Kopie ohne KI. Prüfe und sende das Ergebnis anschließend separat.')}</p>}
     {result?.status === 'conflict' ? <>
       <p role="alert">{t('Diese Dateien lassen sich nicht automatisch zusammenführen. Nenne die Dateinamen im Kartengespräch und kläre die Änderungen mit dem Owner. Beide Fassungen bleiben erhalten.')}</p>
-      <ul>{result.paths.map(path => <li key={path}><bdi>{path}</bdi></li>)}</ul>
+      {names(result.paths)}
+    </> : result?.status === 'unsupported' ? <>
+      <p role="alert">{t('Dieser Beitrag lässt sich nicht automatisch vergleichen. Das geht mit bis zu 24 Textdateien, je höchstens 256 KB und zusammen 512 KB. Ausgenommen sind Bilder, Programme, versteckte Dateien, Ordner wie „users“ oder „home“ und alles, was nach Zugangsdaten aussieht.')}</p>
+      {result.paths.length > 0 && names(result.paths)}
+      <p>{t('Brich den Vergleich ab und starte die Karte auf dem aktuellen Teamstand neu. Deine bisherige Kopie bleibt erhalten.')}</p>
     </> : result?.status === 'unchanged' ? <p role="status">{t('Dein Beitrag ist bereits vollständig enthalten. Es ist kein neuer Lauf nötig.')}</p>
       : result?.status === 'ready' && <>{withAgent && <p>{t('Beim Start erhält der Agent eine neue Arbeitskopie mit den gezeigten Änderungen. Deine bisherige Kopie und der Teamstand bleiben erhalten. Das Ergebnis wird danach separat geprüft und übernommen.')}</p>}
         <Comparison t={t} files={result.files} /></>}

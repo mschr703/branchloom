@@ -3,10 +3,10 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import type { DiffGit } from './diff-review';
+import { DiffTooLarge, type DiffGit } from './diff-review';
 import { gitPathOptions } from './git-long-paths';
 import { removeFolderLater } from './remove-folder';
-import { COMMIT, disjointPaths, JOINT_LIMIT, JOINT_MAX_FILES, jointHash, jointPath, portableTreePath } from './team-joint-files';
+import { COMMIT, disjointPaths, JOINT_LIMIT, JOINT_MAX_FILES, jointHash, portableTreePath } from './team-joint-files';
 import { isGitBlob, safeJointText } from './team-joint-project-base';
 import { memberGitEnvironment } from './team-member-content-scan';
 
@@ -15,6 +15,8 @@ type ReplayFile = { path: string; mode: Entry['mode']; before: string | null; af
 export type CorrectionReplay =
   | { status: 'ready'; files: ReplayFile[]; token: string }
   | { status: 'conflict'; paths: string[] }
+  /** Too large, no plain text or not to be read here. Without a path it is too much in all. */
+  | { status: 'unsupported'; paths: string[] }
   | { status: 'unchanged' };
 
 const changed = 'The correction files cannot be compared. Review the current team version and the earlier result again.';
@@ -34,12 +36,14 @@ function entries(read: DiffGit, id: string) {
   return files;
 }
 
-function text(read: DiffGit, path: string, entry: Entry) {
-  const value = read(['cat-file', 'blob', entry.oid], 256 * 1024);
+/** Undefined where this comparison does not take the contents. A file that is missing here still fails. */
+function text(read: DiffGit, path: string, entry: Entry): string | undefined {
+  let value: string;
+  try { value = read(['cat-file', 'blob', entry.oid], 256 * 1024); }
+  catch (error) { if (error instanceof DiffTooLarge) return undefined; throw error; }
   const bytes = Buffer.from(value, 'utf8');
   // DiffGit decodes UTF-8. Never merge a decoded replacement character in place of a binary byte.
-  if (!isGitBlob(entry.oid, bytes) || !safeJointText(path, bytes)) throw Error(changed);
-  return value;
+  return isGitBlob(entry.oid, bytes) && safeJointText(path, bytes) ? value : undefined;
 }
 
 /** The two repositories may be shallow and unrelated. Supply the actual three blobs, with no merge drivers or checkout. */
@@ -70,7 +74,7 @@ export async function compareCorrectionReplay(input: {
 }): Promise<CorrectionReplay> {
   const { baseCommit, currentCommit, changedTree, changedPaths, earlier, current } = input;
   if (![baseCommit, currentCommit, changedTree].every(id => COMMIT.test(id) && id.length === baseCommit.length) ||
-      !changedPaths.length || changedPaths.length > JOINT_MAX_FILES || !changedPaths.every(jointPath) ||
+      !changedPaths.length || !changedPaths.every(portableTreePath) ||
       !disjointPaths([...changedPaths])) throw Error(changed);
   const paths = [...changedPaths].sort();
   const base = entries(earlier, baseCommit), source = entries(earlier, changedTree), target = entries(current, currentCommit);
@@ -81,8 +85,10 @@ export async function compareCorrectionReplay(input: {
   if (delta.length !== paths.length || !paths.every(path => delta.includes(path)) ||
       !disjointPaths([...new Set([...target.keys(), ...paths])])) throw Error(changed);
 
+  if (paths.length > JOINT_MAX_FILES) return { status: 'unsupported', paths: [] };
+
   // Finish all reads before awaiting a merge. An earlier uncommitted tree may live only inside withFolderTree.
-  const conflicts: string[] = [], files: ReplayFile[] = [];
+  const conflicts: string[] = [], unsupported: string[] = [], files: ReplayFile[] = [];
   let total = 0;
   const snapshots = paths.map(path => {
     const a = base.get(path), b = target.get(path), d = source.get(path);
@@ -96,11 +102,15 @@ export async function compareCorrectionReplay(input: {
     // cannot tell us whether this copy actually has the file the next run needs.
     const before = b ? text(current, path, b) : null;
     const proposed = text(earlier, path, d);
+    if (original === undefined || before === undefined || proposed === undefined) {
+      unsupported.push(path);
+      return;
+    }
     if (before === proposed) return;
     total += Math.max(Buffer.byteLength(proposed), Buffer.byteLength(before ?? ''));
-    if (total > JOINT_LIMIT) throw Error(changed);
     return { path, mode: d.mode, original, before, proposed };
   });
+  if (unsupported.length || total > JOINT_LIMIT) return { status: 'unsupported', paths: unsupported };
   if (conflicts.length) return { status: 'conflict', paths: conflicts };
   total = 0;
   for (const snapshot of snapshots) {
@@ -111,7 +121,8 @@ export async function compareCorrectionReplay(input: {
     if (after === null) { conflicts.push(path); continue; }
     if (after === before) continue;
     total += Buffer.byteLength(after);
-    if (total > JOINT_LIMIT || !safeJointText(path, Buffer.from(after))) throw Error(changed);
+    if (!safeJointText(path, Buffer.from(after))) return { status: 'unsupported', paths: [path] };
+    if (total > JOINT_LIMIT) return { status: 'unsupported', paths: [] };
     files.push({ path, mode, before, after, combined });
   }
   if (conflicts.length) return { status: 'conflict', paths: conflicts };
