@@ -27,7 +27,13 @@ Antwortet die Oberfläche nicht, fragt nach drei Sekunden ein Fenster des Betrie
 
 ## Computer wach halten
 
-**Computer wach halten, solange Agenten arbeiten** ist ausgeschaltet, bis du es unter **Einstellungen → Agentenläufe** wählst. Solange auf diesem Gerät ein Agent läuft, geht der Computer dann nicht von selbst in den Ruhezustand. Der Bildschirm darf ausgehen. Endet der letzte Lauf, gilt wieder das Verhalten des Betriebssystems. Zuklappen, der Netzschalter und ein leerer Akku lassen sich damit nicht verhindern.
+**Computer wach halten, solange Agenten arbeiten** ist ausgeschaltet, bis du es wählst. Den Schalter findest du unter **Einstellungen → Agentenläufe** und noch einmal in **Projektlauf prüfen**, dem letzten Schritt vor dem Start der [Automatik](QUEUE.md). Er gilt sofort und für alle Projekte auf diesem Computer. Der Bildschirm darf ausgehen.
+
+- Solange auf diesem Gerät ein Agent läuft, geht der Computer nicht von selbst in den Ruhezustand.
+- Dasselbe gilt, solange ein Lauf auf das Ende seines Nutzungslimits wartet und danach [von selbst weitergeht](#nach-dem-nutzungslimit-weiterarbeiten). Entscheidest du selbst, wie es weitergeht, hält dieser Lauf den Computer nicht wach.
+- Danach bleibt der Computer noch eine Viertelstunde wach. In dieser Zeit testet die Automatik die fertige Karte und bereitet die nächste vor. Dann gilt wieder das Verhalten des Betriebssystems.
+
+Zuklappen, der Netzschalter und ein leerer Akku lassen sich damit nicht verhindern. Auf Akku kann Windows einen Laptop auch bei eingeschaltetem Schalter schlafen legen.
 
 ## Pause bei offener Frage
 
@@ -49,7 +55,7 @@ Erreicht ein interaktiver Codex-Lauf sein Nutzungslimit, beendet Branchloom den 
 Ein interaktiver Lauf mit Claude Code wartet selbst. Ab Version 2.1.234 macht Claude Code nach dem Limit in seinem offenen Terminal weiter, und Branchloom lässt diesen Lauf in Ruhe. Das regelt Claude Code mit seiner eigenen Einstellung `autoContinueAtUsageLimit`, nicht dieser Schalter. Endet das Terminal oder Branchloom vorher, ist auch das Warten vorbei.
 
 - **Jetzt fortsetzen** beginnt sofort. **Nicht fortsetzen** beendet das Warten ohne neuen Lauf. Das Gespräch eines interaktiven Laufs bleibt an der Karte und lässt sich später von Hand fortsetzen.
-- Der Computer und Branchloom müssen zu dieser Zeit an sein. War die App geschlossen oder hat der Computer geschlafen, geht ein überfälliges Gespräch erst zwei Minuten nach dem Öffnen oder Aufwachen weiter. So bleibt Zeit zum Abbrechen.
+- Der Computer und Branchloom müssen zu dieser Zeit an sein, dabei hilft [Computer wach halten](#computer-wach-halten). War die App geschlossen oder hat der Computer geschlafen, geht ein überfälliges Gespräch erst zwei Minuten nach dem Öffnen oder Aufwachen weiter. So bleibt Zeit zum Abbrechen.
 - Höchstens drei Fortsetzungen folgen von selbst aufeinander. Danach fragt Branchloom.
 - Branchloom fragt auch beim Wochenlimit, wenn der Anbieter keine Uhrzeit nennt, wenn ein Guthaben aufgebraucht ist, wenn die Karte inzwischen verschoben oder geändert wurde und wenn das Fortsetzen nicht klappt. Diese Entscheidungen stehen auch in den Benachrichtigungen.
 - Die Fortsetzung zählt als neuer Lauf. Ist kein Platz frei, wartet sie auf den nächsten.
