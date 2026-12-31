@@ -57,16 +57,16 @@ it('opens the idea behind an answer', async () => {
 });
 
 it('names what an answer rests on when it covers the whole board, the agents or the history', async () => {
-  const { api, host, send, last, click } = await setup({ answer: 'In Review arbeitet Tim.', basis: 'project', overview: ['board', 'agents', 'history'], sources: [lamps] });
+  const { api, host, send, last, click } = await setup({ answer: 'In Review arbeitet Tim.', basis: 'project', overview: ['board', 'agents', 'history', 'calendar'], sources: [lamps] });
   await send('Prüf mal die Modellwahl');
   const list = last().querySelector('.project-chat-turn-sources')!;
-  expect(list.querySelector('summary')!.textContent).toContain('4 Quellen');
-  expect([...list.querySelectorAll('li')].map(row => row.textContent)).toEqual(['Kartenliste des Boards', 'Agenten dieses Projekts', 'Verlauf dieses Projekts', 'Idee · Tag und Nachti1']);
-  expect(api.saveProjectChatThread.mock.calls[0]![0].turns[1]).toMatchObject({ overview: ['board', 'agents', 'history'] });
+  expect(list.querySelector('summary')!.textContent).toContain('5 Quellen');
+  expect([...list.querySelectorAll('li')].map(row => row.textContent)).toEqual(['Kartenliste des Boards', 'Agenten dieses Projekts', 'Verlauf dieses Projekts', 'Termine mit dem Manager', 'Idee · Tag und Nachti1']);
+  expect(api.saveProjectChatThread.mock.calls[0]![0].turns[1]).toMatchObject({ overview: ['board', 'agents', 'history', 'calendar'] });
   await click(host.querySelector('.project-chat-info'));
   const panel = host.querySelector('.project-chat-sources')!;
-  expect(panel.querySelector('h3')!.textContent).toBe('Quellen zur letzten Antwort · 4');
-  expect([...panel.querySelectorAll('ol > li')].slice(0, 3).map(row => row.textContent)).toEqual(['Kartenliste des Boards', 'Agenten dieses Projekts', 'Verlauf dieses Projekts']);
+  expect(panel.querySelector('h3')!.textContent).toBe('Quellen zur letzten Antwort · 5');
+  expect([...panel.querySelectorAll('ol > li')].slice(0, 4).map(row => row.textContent)).toEqual(['Kartenliste des Boards', 'Agenten dieses Projekts', 'Verlauf dieses Projekts', 'Termine mit dem Manager']);
 });
 
 it.each(Object.entries(projectChatText))('says in %s that recorded events of the last 30 days go along', (_language, text) => {

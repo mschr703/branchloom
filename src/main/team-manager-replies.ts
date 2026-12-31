@@ -10,6 +10,8 @@ import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
 import type { TeamProjectMessage } from '../shared/team-project-discussion';
+import { CALENDAR_SOURCE, calendarPrompt, calendarState, managerCalendar } from './manager-calendar';
+import { hostedCalendar } from './team-calendar';
 import { readTeamManagerSettings, validManagerExpectation } from './team-manager-settings';
 import { authenticateTeamMember, requireTeamProjectCapability } from './team-workspace';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
@@ -258,7 +260,13 @@ function proposed(change: ManagerCardChange | undefined, reference: (id: string)
   return { changeBody, ...rest };
 }
 
-function managerPrompt(question: string, { source, messages, replies }: HumanContext, catalog: CardContext, describes: boolean, language: unknown): string {
+/** What the manager was brought into. The project is checked again before anything is saved. */
+function appointments(store: StudioStore, projectId: string, now: Date) {
+  const { calendar, names } = hostedCalendar(store.db, projectId);
+  return { known: managerCalendar(calendar, now), names, now };
+}
+
+function managerPrompt(question: string, { source, messages, replies }: HumanContext, catalog: CardContext, dates: ReturnType<typeof appointments>, describes: boolean, language: unknown): string {
   const { cards, board } = catalog;
   const numbers = new Map([...board?.hits ?? []].map(([id, hit]) => [hit.cardId!, id]));
   const detailed = new Set(cards.map(card => card.id));
@@ -300,6 +308,7 @@ function managerPrompt(question: string, { source, messages, replies }: HumanCon
     ...(board ? [...boardPrompt(board, describes), 'Project cards hold more about the cards that fit the question. boardId names the same card on the board. Every other card on the board can be cited by its short ID.']
       : [`${today()} plannedDueDate is the planned day of a card and done the day when a person marked it as finished. ${DAYS}`, statesPrompt(cards, false, catalog.partial)]),
     ...runsPausedPrompt(catalog.saved),
+    ...calendarPrompt(dates.known, { ...dates, numbers: new Map([...cards.map(({ id }) => [id, id] as const), ...numbers]) }),
     ...(catalog.more ? [`${catalog.more} more matching cards only stand on the board, in short. Disclose that limit when the question needs all of them.`] : []),
     ...(catalog.partial ? ['Only a subset of the board fits in this overview. Disclose that limit. Never infer that omitted cards do not exist.'] : []),
     `Project memory: ${JSON.stringify({ latest: latest.map(reference),
@@ -318,7 +327,7 @@ function bounded(text: string): string {
   return (end > MAX_ANSWER / 2 ? start.slice(0, end + 1) : start).trimEnd() + ' …';
 }
 
-type CheckedAnswer = { content: { body: string; citedCards: TeamManagerCardSource[] } & TeamManagerFinding; citedMessageIds: string[];
+type CheckedAnswer = { content: { body: string; citedCards: TeamManagerCardSource[] } & TeamManagerFinding; citedMessageIds: string[]; /** It rests on the appointments. */ dated: boolean;
   /** What the agent should repair once. */ problem?: string; /** Too weak to save if it stays like this. */ refusal?: string };
 
 /** The open card behind an ID that the agent was given, with the title that the team sees. */
@@ -349,7 +358,7 @@ function drawingBelow({ sketchTitle, suggestionBoxes, suggestionLines }: Record<
   return { sketch: openSketch({ ...sketch, title: typeof sketchTitle === 'string' && sketchTitle.trim() || sketch.boxes[0]!.title }) };
 }
 
-function checkedAnswer(raw: string, { source, messages }: HumanContext, catalog: CardContext, describes: boolean): CheckedAnswer {
+function checkedAnswer(raw: string, { source, messages }: HumanContext, catalog: CardContext, calendar: boolean, describes: boolean): CheckedAnswer {
   const { cards, board, listed, active } = catalog;
   let value: unknown;
   try { value = JSON.parse(raw); } catch { throw new Error('Team manager returned invalid JSON.'); }
@@ -369,12 +378,12 @@ function checkedAnswer(raw: string, { source, messages }: HumanContext, catalog:
   // A card in the drawing supports the answer, like one that would change.
   const shown = sketch?.boxes.flatMap(box => box.cardId ? [{ id: box.cardId, quote: '' }] : []) ?? [];
   const known = citations.filter(({ id }) => supplied.some(card => card.id === id));
-  const wholeBoard = citations.some(({ id }) => id === BOARD_SOURCE);
-  const unknownCards = citations.filter(citation => citation.id !== BOARD_SOURCE && !known.includes(citation)).map(citation => citation.given);
+  const dated = calendar && citations.some(({ id }) => id === CALENDAR_SOURCE), lists = [BOARD_SOURCE, ...(dated ? [CALENDAR_SOURCE] : [])];
+  const unknownCards = citations.filter(citation => !lists.includes(citation.id) && !known.includes(citation)).map(citation => citation.given);
   const messageIds = [...new Set(item.citedMessageIds as string[])];
   const knownMessages = messageIds.filter(id => messages.some(message => message.id === id));
   const unknownMessages = messageIds.filter(id => !knownMessages.includes(id));
-  const proven = known.length > 0 || meant.length > 0 || shown.length > 0 || wholeBoard;
+  const proven = known.length > 0 || meant.length > 0 || shown.length > 0 || citations.some(({ id }) => lists.includes(id));
   const unknown = [...unknownCards, ...unknownMessages].slice(0, 5);
   const claims = basis === 'project' || basis === undefined;
   const refusal = proven || !claims ? undefined
@@ -390,7 +399,7 @@ function checkedAnswer(raw: string, { source, messages }: HumanContext, catalog:
       : answer.length > MAX_ANSWER ? `is longer than ${MAX_ANSWER} characters` : unfit ?? undrawn;
   return { content: { body: bounded(named), citedCards, ...(basis && { basis }), ...(basis === 'project' && !proven && { unproven: true as const }), ...(organize && { organize }), ...(change && { change }), ...(sketch && { sketch }) },
     // The asked message is always shown as the reason for the answer.
-    citedMessageIds: knownMessages.includes(source.id) ? knownMessages : [source.id, ...knownMessages].slice(0, MAX_CONTEXT), ...(problem && { problem }), ...(refusal && { refusal }) };
+    citedMessageIds: knownMessages.includes(source.id) ? knownMessages : [source.id, ...knownMessages].slice(0, MAX_CONTEXT), dated, ...(problem && { problem }), ...(refusal && { refusal }) };
 }
 
 /** Reading a reply always checks current project access. No reply is a command or approval. */
@@ -596,7 +605,7 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
     // One second look, for an unusable answer or for cards that changed meanwhile. It belongs to the same request of the member.
     for (let attempt = 0, correction = ''; ; attempt++) {
       const catalog = teamCardContext(store, input.projectId, input.question, source.body, source.topic_card_id, earlier, answered);
-      const before = suppliedState(store, input.projectId, catalog);
+      const before = suppliedState(store, input.projectId, catalog), dates = appointments(store, input.projectId, new Date());
       assertSafeModelContext([{ field: 'Manager question', text: input.question },
         { field: 'Shared card references', text: JSON.stringify(catalog.memory) },
         ...context.flatMap((message) => [
@@ -610,12 +619,12 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
         question: input.question, mutationId: input.mutationId, includeDescriptions: describes });
       rmSync(call.outputPath, { force: true });
       await whileReplying(store, input.projectId, source.topic_card_id, () => execute({ ...call, topicCardId: source.topic_card_id,
-        stdin: managerPrompt(input.question, human, catalog, describes, input.language) + correction }));
+        stdin: managerPrompt(input.question, human, catalog, dates, describes, input.language) + correction }));
       const raw = readFileSync(call.outputPath, 'utf8');
       if (!raw || raw.length > 24_000) throw new Error('Team manager returned no bounded reply.');
       const isCurrent = (cited: readonly string[]) => before.relied(cited) === suppliedState(store, input.projectId, catalog).relied(cited);
       let answer: CheckedAnswer | undefined;
-      try { answer = checkedAnswer(raw, human, catalog, describes); } catch (reason) { if (attempt) throw reason; }
+      try { answer = checkedAnswer(raw, human, catalog, !!dates.known, describes); } catch (reason) { if (attempt) throw reason; }
       assertSafeModelContext([{ field: 'Manager answer', text: answer ? `${answer.content.body}\n${answer.content.organize ?? ''}\n${JSON.stringify([answer.content.change, answer.content.sketch])}` : raw }]);
       if (!answer || (answer.problem && !attempt)) {
         assertUnchanged();
@@ -624,10 +633,11 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
         continue;
       }
       if (answer.refusal) throw new Error(answer.refusal);
-      const { content, citedMessageIds } = answer;
+      const { content, citedMessageIds, dated } = answer;
       const saved = store.db.transaction((): TeamManagerReplyResult | null => {
         const current = assertUnchanged();
-        if (!isCurrent(content.citedCards.map(card => card.id))) return null;
+        if (!isCurrent(content.citedCards.map(card => card.id)) ||
+          dated && calendarState(dates.known) !== calendarState(appointments(store, input.projectId, dates.now).known)) return null;
         const old = oldReply(store, actor.workspaceId, input.mutationId);
         if (old) {
           if (old.project_id !== input.projectId || old.source_message_id !== source.id ||

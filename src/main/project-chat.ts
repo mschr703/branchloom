@@ -16,10 +16,12 @@ import type { StudioStore } from './store';
 import { validateDraftTurns } from './task-draft';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import { asksForProjectPlan, MAX_DETAILED_PLANNING_CARDS, planningCardCatalog } from './project-card-context';
+import { hostedCalendar } from './team-calendar';
 import { descriptionSearch } from './team-manager-descriptions';
 import { BOARD_SOURCE, boardContext, cut, modelDescription, modelText, type BoardContext } from './project-board-context';
 import { IDEAS_SOURCE, ideaContext, ideasPrompt, mentionsIdeas, NO_IDEAS, orderedIdeas, organizeFields, type IdeaContext } from './project-idea-context';
 import { listIdeas } from './ideas';
+import { CALENDAR_SOURCE, calendarPrompt, managerCalendar } from './manager-calendar';
 import { settingsPrompt } from './manager-settings';
 import { AGENTS_SOURCE, agentContext, agentsPrompt, mentionsAgents } from './project-agent-context';
 import { watchPrompt } from './manager-watch-store';
@@ -173,11 +175,11 @@ export async function projectChatSources(store: StudioStore, projectId: string, 
 }
 
 type Answer = Pick<ProjectChatReply, 'answer' | 'basis' | 'unproven' | 'overview' | 'organize' | 'organizeFrom' | 'organizeIds' | 'sources' | 'suggestion'>;
-type Evidence = { sources: ProjectMemoryHit[]; board?: BoardContext; ideas?: IdeaContext; decided?: DecisionContext; agents?: boolean; happened?: RecentContext; scope: ChatScope; run?: boolean;
+type Evidence = { sources: ProjectMemoryHit[]; board?: BoardContext; ideas?: IdeaContext; decided?: DecisionContext; agents?: boolean; happened?: RecentContext; calendar?: boolean; scope: ChatScope; run?: boolean;
   /** Absent where a card is not the person's alone to change. */ changeable?: { cards: readonly Card[]; references: readonly string[]; columns: readonly Column[]; goals: GoalView; split: SplitContext } };
 
 /** `problem` tells the agent what to repair. The answer beside it is what remains if it cannot. */
-function parseReply(raw: string, { sources, board, ideas, decided, agents, happened, scope, run, changeable }: Evidence, unproven: string): { reply: Answer; problem?: string } {
+function parseReply(raw: string, { sources, board, ideas, decided, agents, happened, calendar, scope, run, changeable }: Evidence, unproven: string): { reply: Answer; problem?: string } {
   let value: unknown;
   try { value = JSON.parse(raw); } catch { throw new Error('The project agent returned invalid JSON'); }
   if (!value || typeof value !== 'object') throw new Error('The project agent returned invalid JSON');
@@ -197,7 +199,7 @@ function parseReply(raw: string, { sources, board, ideas, decided, agents, happe
   // The same card can stand on the board and among the detailed sources. The detailed text wins.
   const byKey = new Map([...listed, ...[...listed.map(([, hit]) => hit), ...sources].map(hit => [sourceKey(hit), hit] as const)]);
   const ids = [...new Set(item.citedSourceIds as string[])];
-  const whole: (ChatOverview | undefined)[] = [board && BOARD_SOURCE, ideas && IDEAS_SOURCE, agents ? AGENTS_SOURCE : undefined, happened && HISTORY_SOURCE];
+  const whole: (ChatOverview | undefined)[] = [board && BOARD_SOURCE, ideas && IDEAS_SOURCE, agents ? AGENTS_SOURCE : undefined, happened && HISTORY_SOURCE, calendar ? CALENDAR_SOURCE : undefined];
   const unknown = ids.filter(id => !byKey.has(id) && !whole.some(item => item === id));
   const cited = new Map(ids.flatMap(id => byKey.get(id) ?? []).map(hit => [sourceKey(hit), byKey.get(sourceKey(hit))!] as const));
   const fields = item.suggestionKind === 'change' ? changeFrom(item) : undefined;
@@ -378,6 +380,8 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
   });
   // The plan texts of a team project follow other rules, and there nobody looks yet.
   const watched = own ? watchPrompt(store, input.projectId) : [], rules = own ? managerRules(store, input.projectId) : [];
+  const now = new Date(), team = snapshot && !own ? hostedCalendar(store.db, input.projectId) : undefined;
+  const dates = team?.names.size ? calendarPrompt(managerCalendar(team.calendar, now), { names: team.names, numbers: new Map([...board?.hits ?? []].map(([id, hit]) => [hit.cardId!, id])), now }) : [];
   assertSafeModelContext([
     { field: 'Project name', text: project.name },
     ...turns.map((turn, index) => ({ field: `Conversation turn ${index + 1}`, text: turn.text })),
@@ -388,6 +392,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
     ...(agents ? [{ field: 'Agents', text: JSON.stringify(agents) }] : []),
     ...(happened ? [{ field: 'Recent', text: JSON.stringify(happened) }] : []),
     ...watched.map(text => ({ field: 'Last look', text })),
+    ...dates.map(text => ({ field: 'Appointments', text })),
     ...(sketch ? [{ field: 'Sketch', text: JSON.stringify(sketch) }] : []),
     ...(change ? [{ field: 'Change', text: JSON.stringify(change) }] : []),
     ...(split ? [{ field: 'Work draft', text: JSON.stringify(split.data) }] : []),
@@ -410,6 +415,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
       ...(ideas ? ideasPrompt(ideas) : [NO_IDEAS]),
       ...(agents ? agentsPrompt(agents) : []),
       ...settingsPrompt(missing, AGENTS_SOURCE),
+      ...dates,
       ...watched,
       ...(happened ? recentPrompt(happened) : []),
       `For a new card${changeable ? ' or note' : ', note or plan'} use suggestionKind task or canvas with a complete editable draft. Never duplicate a card or claim it was saved or started. Otherwise use none if no suggestion fits.${changeable ? ' suggestionQuestions of a task follow the rule for questions of a goal part.' : ' Leave suggestionQuestions empty.'}`,
@@ -432,7 +438,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
     languageReminder('the last user message'),
     `Conversation: ${JSON.stringify(turns.map(({ role, text }) => ({ role, text })))}`,
   ].join('\n\n');
-  const { found, ...reply } = await answered(prompt, { sources: detailed, board, ideas, decided, agents: Boolean(agents || missing.length), happened, scope, run: input.run !== undefined, changeable });
+  const { found, ...reply } = await answered(prompt, { sources: detailed, board, ideas, decided, agents: Boolean(agents || missing.length), happened, calendar: dates.length > 0, scope, run: input.run !== undefined, changeable });
   if (input.run !== undefined) {
     const current = projectRunSources(store, input.projectId, input.run).sources[0];
     if (!current || current.cardId !== sources[0]?.cardId || current.sessionId !== sources[0]?.sessionId)

@@ -31,9 +31,11 @@ export const useAppointmentText = phraseBook({
   'erinnert alle, die dabei sind': ['reminds everybody who is in it', 'rappelle le rendez-vous à tous', '提醒所有参与者', 'напомнит всем участникам'],
   'Der Manager erinnert alle': ['The manager reminds everybody', 'Le gestionnaire le rappelle à tous', '管理器提醒所有人', 'Менеджер напомнит всем'],
   '{0} vorher': ['{0} before', '{0} avant', '提前{0}', 'за {0}'],
-  'Abgeschaltete Erinnerungen und Ruhezeiten gelten weiterhin.': [
-    'Muted reminders and quiet hours still apply.', 'Les rappels désactivés et les heures de silence restent en vigueur.',
-    '个人关闭提醒和免打扰时段仍然有效。', 'Отключённые напоминания и тихие часы по-прежнему учитываются.'],
+  'Er kennt den Termin auch im Chat. Abgeschaltete Erinnerungen und Ruhezeiten gelten weiterhin.': [
+    'It also knows the event in the chat. Muted reminders and quiet hours still apply.',
+    'Il connaît aussi l’événement dans la discussion. Les rappels désactivés et les heures de silence restent en vigueur.',
+    '管理器在聊天中也了解此日程。个人关闭提醒和免打扰时段仍然有效。',
+    'Он знает о событии и в чате. Отключённые напоминания и тихие часы по-прежнему учитываются.'],
   'Aktualisiere den Teamserver für Erinnerungen mit eigenem Vorlauf.': [
     'Update the team server to set a reminder time for this event.',
     'Mettez à jour le serveur d’équipe pour définir un délai pour cet événement.',

@@ -215,6 +215,51 @@ it.each(['model', 'restart'])('withholds an answer when the cited team decision 
   }
 });
 
+it('knows the appointments it was brought into, and looks again when one moves meanwhile', async () => {
+  const f = fixture(), at = (day: number) => new Date(Date.parse('2026-12-24T14:00:00.000Z') + day * 86_400_000).toISOString();
+  const meeting = { id: randomUUID(), kind: 'meeting', title: 'Preise besprechen', startsAt: at(1), endsAt: at(1.1), agenda: 'Was kostet eine Dose?', participantIds: [f.colleague], managerLeadMinutes: 15, cardId: null, cancelledAt: null, revision: 1 };
+  const events = [meeting, { ...meeting, id: randomUUID(), title: 'Mittagessen', managerLeadMinutes: undefined }];
+  const calendarEvents = vi.fn(async () => structuredClone({ projectId: f.scope.projectId, supportsManagerLead: true, observedAt: at(0), truncated: false, events }));
+  Object.assign(f.remote, { calendarEvents });
+  const cited = says('Morgen besprechen wir die Preise.', { basis: 'project', citedCards: ['calendar'] });
+  f.model.mockResolvedValue(cited);
+  await f.on();
+  f.say(f.colleague, 'Was steht morgen an?');
+  await f.look();
+  expect(f.posts()).toMatchObject([{ text: 'Morgen besprechen wir die Preise.' }]);
+  const prompt = f.model.mock.calls[0]![2];
+  expect(JSON.parse(/^Appointments: (.*)$/mu.exec(prompt)![1]!).coming).toMatchObject([{ title: 'Preise besprechen', people: ['Nino'], agenda: 'Was kostet eine Dose?' }]);
+  expect(prompt).not.toContain('Mittagessen');
+  f.model.mockImplementationOnce(async () => { events[0] = { ...meeting, startsAt: at(3), endsAt: at(3.1), revision: 2 }; return cited; });
+  f.say(f.colleague, 'Und wann genau?');
+  await f.look();
+  // What rests on the old time is not said.
+  expect(f.posts()).toHaveLength(1);
+  await f.look();
+  expect(f.posts()).toHaveLength(2);
+  expect(f.model.mock.calls.slice(1).map(call => JSON.parse(/^Appointments: (.*)$/mu.exec(call[2])![1]!).coming[0].from.slice(-16, -6))).toEqual(['2026-12-25', '2026-12-27']);
+  // A server that is silent for a moment changed nothing. Neither the reply nor the plan for it gets lost, and nobody pays twice.
+  const silence = new Error('Coordinator is unavailable.'), same = async () => structuredClone({ projectId: f.scope.projectId, supportsManagerLead: true, observedAt: at(0), truncated: false, events });
+  f.model.mockImplementationOnce(async () => { calendarEvents.mockRejectedValueOnce(silence); return cited; });
+  f.say(f.colleague, 'Bleibt es dabei?');
+  await f.look();
+  expect([f.posts().length, f.model.mock.calls.length]).toEqual([3, 4]);
+  f.model.mockImplementationOnce(async () => { calendarEvents.mockImplementationOnce(same).mockRejectedValueOnce(silence); return cited; });
+  f.say(f.colleague, 'Ganz sicher?');
+  await f.look();
+  f.wait(120_000);
+  await f.look(3);
+  expect([f.posts().length, f.model.mock.calls.length]).toEqual([4, 5]);
+  // A calendar that does not answer costs nobody the reply.
+  calendarEvents.mockRejectedValue(new TypeError('fetch failed'));
+  f.model.mockResolvedValue(says('Mache ich.'));
+  f.say(f.colleague, 'Schreibst du bitte eine kurze Antwort?');
+  f.wait(120_000);
+  await f.look(4);
+  expect(f.posts().at(-1)).toMatchObject({ text: 'Mache ich.' });
+  expect(f.model.mock.lastCall![2]).not.toMatch(/coming appointment/u);
+}, 30_000);
+
 it('does not post private guidance after the audience loses access', async () => {
   const f = fixture();
   await f.on();

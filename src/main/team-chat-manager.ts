@@ -31,13 +31,15 @@ import type { StudioStore } from './store';
 import { linkTeamCards } from './team-card-order';
 import { agreedParts, chatGoalView, goalLinks, partText, readChatGoal, TeamChatGoals, type ChatGoal, type ChatGoalWish } from './team-chat-goals';
 import { goalOutcome, goalRefusal, type GoalRefusal } from './team-chat-goal-words';
+import { CALENDAR_SOURCE, calendarPrompt, calendarState, readManagerCalendar, sameCalendar } from './manager-calendar';
 import { chatTurnPrompt, type ChatLine, type ChatTurn, type NewChatLine } from './team-chat-prompt';
 import { TeamChatWatch } from './team-chat-watch';
 import { decideForTeam, readTeamDecisions, suggestTeamDecisions, teamDecisionScope } from './team-decisions';
+import { patiently } from './team-patience';
 import { decideTeamRule, installTeamRuleSuggestions, openTeamRules, suggestTeamRules } from './team-rule-suggestions';
 import { scanModelContext } from './sensitive-content';
 
-type Remote = Pick<TeamRemoteClient, 'board' | 'memberRunEvents' | 'projectMembers' | 'discussionPage' | 'createCard' | 'postProjectMessage' | 'decideTopic' | 'listManagerQuestions' | 'answerManagerQuestion' | 'agentRules' | 'setAgentRules' | 'changeTeamRunOrder'>;
+type Remote = Pick<TeamRemoteClient, 'board' | 'memberRunEvents' | 'projectMembers' | 'discussionPage' | 'createCard' | 'postProjectMessage' | 'decideTopic' | 'listManagerQuestions' | 'answerManagerQuestion' | 'agentRules' | 'setAgentRules' | 'changeTeamRunOrder'> & Partial<Pick<TeamRemoteClient, 'calendarEvents'>>;
 /** What the device lets the manager do. Every call checks the account, the role and the pause of the project again. */
 export interface TeamChatDevice {
   /** Refuses everyone who does not speak for the team here. `proof` changes with any right, choice or account. */
@@ -59,7 +61,7 @@ interface PlannedCard { onBehalfOf: Requester; mutationId: string; columnId: str
 /** What the answer does for a goal: it shows a draft, creates one, or says what became of it. */
 interface PlannedGoal { onBehalfOf?: Requester; id: string; draft: number; title: string; show?: GoalProposal; step?: GoalStep; parts?: GoalPart[]; /** Whether the cards wait for each other as agreed. */ ordered?: boolean; /** The model has announced the cards in its own words. */ said?: true }
 /** Everything that follows from one answer of the model. It is saved before the first step, so a restart ends it without asking again. */
-interface ReplySources { decisions?: string[]; rulesRevision?: number }
+interface ReplySources { decisions?: string[]; rulesRevision?: number; /** The appointments as of this time. */ calendar?: { at: number; state: string } }
 interface Plan { sources?: ReplySources; agent: string; reply: string; cards: PlannedCard[]; cited: { id: string; title: string }[]; choices?: string[]; goal?: PlannedGoal; mutationId: string; question: string | null; grant?: { assignmentId: string; assignmentRevision: number } }
 /** The server understood the command and does not want it. Repeating it changes nothing. */
 export const refused = (reason: unknown) => reason instanceof Error && (/\(HTTP (?:400|404|409|413|422)\)/.test(reason.message) || [CARD_DETAILS_INVALID, CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE].includes(reason.message));
@@ -430,10 +432,11 @@ export class TeamChatManager {
     if (this.turns(row.scope) >= CHAT_TURNS_PER_DAY) throw Error(errors.limit);
     this.unanswered.set(row.scope, last);
     await this.whileWorking(row.scope, async () => {
-      const [board, members, rules, decisions] = await Promise.all([this.remote.board({ ...target, cards: 'all' }).then(board => withOlderRuns(board, () => this.remote.memberRunEvents(target))), this.remote.projectMembers(target),
+      const asOf = this.now();
+      const [board, members, rules, decisions, dates] = await Promise.all([this.remote.board({ ...target, cards: 'all' }).then(board => withOlderRuns(board, () => this.remote.memberRunEvents(target))), this.remote.projectMembers(target),
         // An older team server has none. The answer matters more.
         this.remote.agentRules(target).catch(() => null),
-        readTeamDecisions(this.store.db, this.remote, scope).catch(() => undefined)]);
+        readTeamDecisions(this.store.db, this.remote, scope).catch(() => undefined), readManagerCalendar(this.remote, target, new Date(asOf))]);
       if (board.projectPauseState !== 'active') return;
       const mayAdd = mayAddCards(members);
       const fresh = asked.flatMap((message, index): (NewChatLine & { message: TeamProjectMessage })[] => {
@@ -460,13 +463,14 @@ export class TeamChatManager {
       const keeps = members.some(member => member.id === scope.memberId && member.role === 'owner'), learns = rules !== null && keeps;
       const decided = teamDecisionContext(decisions ?? { current: [], replaced: [], drafts: [] }, [question, ...earlier.slice(-2).map(item => item.text)]);
       const prompt = chatTurnPrompt({ board: context, ended: over('succeeded'), failed: over('failed'), asking, earlier, language, fresh: fresh.map(({ message: _, ...rest }) => rest),
-        rules: open.map(({ body }) => body), learns, decided, keeps: keeps && !!decisions, goals: view })
+        rules: open.map(({ body }) => body), learns, decided, keeps: keeps && !!decisions, goals: view,
+        calendar: calendarPrompt(dates, { names: new Map(members.map(({ id, displayName }) => [id, displayName])), numbers: new Map([...context.hits].map(([id, hit]) => [hit.cardId!, id])), now: new Date(asOf) }) })
         + (decisions ? '' : '\n\nTeam decisions could not be verified. Do not rely on previous decisions or propose replacements.')
         + (splitting ? '\n\nFor a split, only propose a goal or ask a question. Never create cards now. Cards matching each number in the request, in order: ' + JSON.stringify(named) : '');
       const started = this.store.db.prepare('INSERT INTO team_chat_turns(scope, started_at) VALUES (?, ?)').run(row.scope, this.now()).lastInsertRowid as number;
       this.store.db.prepare('DELETE FROM team_chat_turns WHERE started_at < ? AND plan IS NULL').run(this.now() - 2 * DAY);
 
-      const claim = (turn: ChatTurn) => checkedClaim({ answer: turn.reply, basis: turn.basis, citedCards: turn.citedCards, organizeGoal: '', openCards: [] }, context, false, language, false, decided);
+      const claim = (turn: ChatTurn) => checkedClaim({ answer: turn.reply, basis: turn.basis, citedCards: turn.citedCards, organizeGoal: '', openCards: [] }, context, false, language, dates ? [CALENDAR_SOURCE] : [], decided);
       const goalOf = (turn: ChatTurn): ReturnType<typeof readChatGoal> => {
         // A request for a division is never permission to apply it, even from an owner.
         if (splitting && (turn.newCards.length || turn.goal && turn.goal.action !== 'propose'))
@@ -489,6 +493,9 @@ export class TeamChatManager {
       });
       if (!turn || (await this.device.lead(scope)).proof !== proof) throw Error(errors.changed);
       if (!turn.reply) { read(); this.settled(row.scope); return; }
+      const dated = dates && turn.citedCards.includes(CALENDAR_SOURCE);
+      // Asked again with the new time, instead of naming the old one. While the server is silent the paid reply waits.
+      if (dated && !await patiently(() => sameCalendar(this.remote, target, new Date(asOf), calendarState(dates)))) throw Error(errors.changed);
       const { wish } = goalOf(turn);
       if ((turn.goal || splitting && turn.newCards.length) && !wish) throw Error(errors.invalidAnswer);
       // A yes counts for the draft that stood above it, not for one that was posted in the meantime.
@@ -512,7 +519,7 @@ export class TeamChatManager {
         read(); throw Error(errors.denied);
       }
       if ((await this.device.lead(scope)).proof !== proof || this.device.paused(scope.projectId) || !this.row(scope)) throw Error(errors.changed);
-      const plan: Plan = { sources, agent: nameOf(agent), reply: answer, mutationId: commandId(scope.projectId, last.id, 'reply'),
+      const plan: Plan = { sources: { ...sources, ...(dated && { calendar: { at: asOf, state: calendarState(dates) } }) }, agent: nameOf(agent), reply: answer, mutationId: commandId(scope.projectId, last.id, 'reply'),
         cards: wanted.map((card, index) => ({ onBehalfOf: card.onBehalfOf, mutationId: commandId(scope.projectId, last.id, 'card', index), columnId: columnId!, title: card.title, description: card.description })),
         ...(turn.choices && { choices: turn.choices }), cited: (wish && !splitting ? [] : checked.finding.cards).slice(0, MAX_POST_CARDS).map(({ id, title }) => ({ id, title })), question: waiting?.message.id ?? null, ...(grant && { grant }) };
       // From here on the answer belongs to these messages, whatever happens to this device.
@@ -566,13 +573,14 @@ export class TeamChatManager {
 
   /** Recheck the real source IDs and the audience, even for an interrupted reply. */
   private async sourcesAvailable(scope: DeviceManagerScope, sources: ReplySources) {
+    const target = { workspaceId: scope.workspaceId, projectId: scope.projectId, expectedMemberId: scope.memberId };
+    if (sources.calendar && !await sameCalendar(this.remote, target, new Date(sources.calendar.at), sources.calendar.state)) return false;
     if (sources.decisions?.length) {
       const current = await readTeamDecisions(this.store.db, this.remote, scope);
       const active = new Set(current.current.map(item => item.id));
       if (!sources.decisions.every(id => active.has(id))) return false;
     }
     if (sources.rulesRevision !== undefined) {
-      const target = { workspaceId: scope.workspaceId, projectId: scope.projectId, expectedMemberId: scope.memberId };
       const [people, rules] = await Promise.all([this.remote.projectMembers(target), this.remote.agentRules(target)]);
       if (!people.length || !people.every(item => item.canStartAgent) || rules.revision !== sources.rulesRevision) return false;
     }

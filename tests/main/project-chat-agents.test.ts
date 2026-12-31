@@ -9,7 +9,7 @@ import { getProjectChatThread, saveProjectChatThread } from '../../src/main/proj
 import { StudioStore } from '../../src/main/store';
 import { recordSessionLaunch } from '../../src/main/session-evidence';
 import type { CodexModel } from '../../src/shared/codex-models';
-import type { ProjectChatInput } from '../../src/shared/project-chat';
+import { chatOverviews, type ProjectChatInput } from '../../src/shared/project-chat';
 import type { MissingSetting } from '../../src/shared/setup-hints';
 import type { AgentPreset, ColumnEffort } from '../../src/shared/types';
 
@@ -153,7 +153,7 @@ describe('a question about agents and models', () => {
     const turns = [{ role: 'user' as const, text: question }, { role: 'assistant' as const, text: reply.answer, basis: reply.basis, sources: [], overview: reply.overview }];
     const { id } = saveProjectChatThread(f.store, { projectId: f.project.id, id: null, turns });
     expect(getProjectChatThread(f.store, { projectId: f.project.id, id }).turns[1]!.overview).toEqual(['board', 'ideas', 'agents']);
-    for (const overview of [['files'], 'board', ['board', 'board', 'board', 'board', 'board']])
+    for (const overview of [['files'], 'board', [...chatOverviews, 'board']])
       expect(() => saveProjectChatThread(f.store, { projectId: f.project.id, id: null, turns: [turns[0]!, { ...turns[1]!, overview } as never] })).toThrow();
     expect(Object.keys(await f.ask('Danke', { basis: 'talk', answer: 'Gern.' }))).not.toContain('overview');
   });

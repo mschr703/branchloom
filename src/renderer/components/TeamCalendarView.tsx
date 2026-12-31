@@ -465,7 +465,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
             <select value={managerLead} onChange={event => change({ managerLeadMinutes: Number(event.currentTarget.value) as TeamReminderLeadMinutes })}>
               {LEAD_MINUTES.map(minutes => <option key={minutes} value={minutes}>{minutes ? appointment('{0} vorher', leadLabel(minutes)) : leadLabel(minutes)}</option>)}
             </select></label>
-            <small>{appointment('Abgeschaltete Erinnerungen und Ruhezeiten gelten weiterhin.')}</small>
+            <small>{appointment('Er kennt den Termin auch im Chat. Abgeschaltete Erinnerungen und Ruhezeiten gelten weiterhin.')}</small>
           </div>}
           <div className="team-calendar-time">
             <CalendarTime label={t.start} value={form.startLocal} instants={startInstants} instant={form.startInstant}
