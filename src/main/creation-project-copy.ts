@@ -523,6 +523,8 @@ export interface PlaceWish {
   known: readonly { sum: string; sizes: readonly number[] }[];
   /** What agents said about placeholders, in any words. */
   hints: readonly { cardId: string; place: string }[];
+  /** Endings that this thing can have as well. Only a placeholder with one of them changes the ending. */
+  others?: readonly string[];
 }
 /** Nobody looks for something of their own in here, and much of it is made anew by the next build. */
 const skipped = new Set(['node_modules', 'dist', 'dist-main', 'build', 'out', 'coverage', 'vendor', 'target', 'bin', 'obj', '__pycache__', 'venv']);
@@ -562,7 +564,7 @@ const pathsIn = (words: string) => words.split(/[\s,"'`´„“”‚‘’«»(
 const first = <T>(all: readonly T[], ask: (one: T) => string | undefined): string | undefined => { for (const one of all) { const path = ask(one); if (path !== undefined) return path; } };
 
 /** Suggests a place in the project. It only reads, stops early in a large project and follows no link. */
-export async function findPlace(root: string, { name, ending, alike, earlier, known, hints }: PlaceWish): Promise<{ path: string; from: 'copy' | 'card' | 'alike' | 'free'; cardId?: string; places: string[] }> {
+export async function findPlace(root: string, { name, ending, alike, earlier, known, hints, others = [] }: PlaceWish): Promise<{ path: string; from: 'copy' | 'card' | 'alike' | 'free'; cardId?: string; places: string[] }> {
   const top = wayTo(root, []).root, sizes = new Set(known.flatMap(({ sizes }) => sizes)), lying = new Map<string, string>();
   /** Remembers where a file lies that could be one of ours. Only one with a fitting size is worth reading. */
   const meet = (path: string) => {
@@ -596,7 +598,7 @@ export async function findPlace(root: string, { name, ending, alike, earlier, kn
   const copy = first(earlier, path => lies(path)) ?? first(known, ({ sum }) => lying.get(sum));
   if (copy) return { path: copy, from: 'copy', places };
   for (const { cardId, place } of hints) {
-    const words = pathsIn(place), path = first(words, word => lies(word)) ?? first(words, word => beside(word, words.length === 1));
+    const words = pathsIn(place), path = first([ending, ...others], kind => first(words, word => lies(word, kind))) ?? first(words, word => beside(word, words.length === 1));
     if (path) return { path, from: 'card', cardId, places };
   }
   const levels = (folder: string) => folder.split('/').length;

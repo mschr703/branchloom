@@ -873,6 +873,17 @@ it.each([
   const f = projectWith(...shop);
   expect(await f.find({ hints: [{ cardId: CARD, place: 'Workspace.Shop.Coin' }, { cardId: GIVEN, place }] })).toMatchObject({ path, from: 'card', cardId: GIVEN });
 });
+it('takes the place of a placeholder in another format that this version can have as well', async () => {
+  const f = projectWith(...shop), find = (place: string, others = ['svg']) => f.find({ others, hints: [{ cardId: CARD, place }] });
+  expect(await find('Platzhalter in `public/img/logo.svg`')).toMatchObject({ path: 'public/img/logo.svg', from: 'card', cardId: CARD });
+  expect(await find('public/img/ oder logo.svg')).toMatchObject({ path: 'logo.svg', from: 'card' });
+  // One in the format that was asked for comes first, and one that is gone leaves only its folder.
+  expect((await find('public/img/logo.svg, public/img/coin.png')).path).toBe('public/img/coin.png');
+  expect((await find('public/img/fehlt.svg')).path).toBe('public/img/muenze.png');
+  expect((await find('public/img/logo.svg', ['glb'])).path).toBe('public/img/muenze.png');
+  // An earlier version still comes before any card.
+  expect(await f.find({ others: ['svg'], earlier: ['public/muenze.png'], hints: [{ cardId: CARD, place: 'logo.svg' }] })).toMatchObject({ path: 'public/muenze.png', from: 'copy' });
+});
 it('reads no place out of source code, a sentence or a way out of the project', async () => {
   const f = projectWith(...shop), outside = join(f.root, 'draussen');
   mkdirSync(outside);
