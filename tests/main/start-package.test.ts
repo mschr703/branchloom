@@ -447,6 +447,8 @@ describe('steps and reviews', () => {
     const { text, parts } = f.start({ checkout, review: { stage: 'Prüfen', targetHead: 'a'.repeat(40), sourceHead: 'b'.repeat(40), diff: 'diff --git a/x b/x' } });
     expect(parts.map((part) => part.id)).toEqual(['title', 'description', 'criteria', 'answers', 'rules', 'review']);
     expect(text).toMatch(/^Independently review the complete committed Git evidence below\. Do not call tools/);
+    // The evidence comes last and the frame is English. A German card still wants a German answer.
+    expect(text).toContain('Write it in the language of the task.');
     expect(text).toContain('Judge each point from the evidence');
     expect(text).toContain('<review-evidence>\ndiff --git a/x b/x\n</review-evidence>');
     expect(text).not.toContain('Check each point yourself');

@@ -337,11 +337,12 @@ describe('a queue while Git does not answer', () => {
   it('also goes on with the next step of a card, which begins without the queue', async () => {
     const f = board({ cards: 1, capacity: 2, steps: [{}, {}] });
     f.start();
-    vi.spyOn(f.runner, 'start').mockImplementationOnce(() => { throw new SlowGit(); });
-    await expect(f.succeed('Karte 1')).rejects.toThrow(SLOW);
+    const start = vi.spyOn(f.runner, 'start').mockImplementation(() => { throw new SlowGit(); });
+    await f.succeed('Karte 1');
     expect(f.running()).toEqual([]);
-    f.queue.checkWaiting();
     expect(f.now()).toMatchObject({ state: 'running', pauseReason: WAITING });
+    start.mockRestore();
+    f.queue.checkWaiting();
     await vi.waitFor(() => expect(f.running()).toEqual(names(1)), { timeout: 20_000 });
     expect(f.flowOf('Karte 1')).toMatchObject({ state: 'running', currentStep: 1 });
     expect(f.now()).toMatchObject({ state: 'running', pauseReason: null });
@@ -404,8 +405,9 @@ describe('a queue while Git does not answer', () => {
     f.start();
     for (const seconds of [10, 30, 60, 120, 240]) expect(await asksAfter(f, seconds)).toBe(true);
     expect(f.running()).toEqual(names(1));
-    silent(2);
-    await expect(f.succeed('Karte 1')).rejects.toThrow(SLOW);
+    // The step itself asks first, and the queue right after it.
+    silent(3);
+    await f.succeed('Karte 1');
     expect(await asksAfter(f, 10)).toBe(true);
     expect(f.active()).toEqual(names(1));
     expect(await asksAfter(f, 30)).toBe(true);
@@ -422,7 +424,7 @@ describe('a queue while Git does not answer', () => {
     expect(f.store.queueLaunchRetry(f.project.id)).toMatchObject(again);
     f.state.spawnFails = false;
     vi.spyOn(f.runner, 'start').mockImplementationOnce(() => { throw new SlowGit(); });
-    await expect(f.succeed('Karte 1')).rejects.toThrow(SLOW);
+    await f.succeed('Karte 1');
     expect(await asksAfter(f, 1)).toBe(true);
     expect(f.store.queueLaunchRetry(f.project.id)).toMatchObject(again);
     expect([await asksAfter(f, 10), await asksAfter(f, 10)]).toEqual([true, true]);
@@ -471,7 +473,7 @@ describe('a queue while Git does not answer', () => {
     f.start();
     // The first step of both cards is over, and the second one cannot begin.
     const start = vi.spyOn(f.runner, 'start').mockImplementation(() => { throw new SlowGit(); });
-    for (const title of names(1, 2)) await expect(f.succeed(title)).rejects.toThrow(SLOW);
+    for (const title of names(1, 2)) await f.succeed(title);
     f.pause();
     start.mockClear();
     f.start();
