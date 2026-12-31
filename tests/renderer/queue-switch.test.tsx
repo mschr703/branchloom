@@ -79,6 +79,13 @@ describe('the switch on the board', () => {
 });
 
 describe('switching the queue on', () => {
+  it.each([[false, '2 Karten warten auf eine andere.'], [true, 'Mehr als 2 Karten warten auf eine andere.']])('counts no waiting card it was not told about (more %s)', async (more, line) => {
+    const cards = ['Gurken', 'Salat'].map(title => ({ id: title, title, waitsFor: [{ title: 'Tomaten', state: 'open' as const }] }));
+    const { host, dialog } = await board(snapshot(), outlook({ waiting: { more, cards } }));
+    await press(host, '.queue-switch');
+    expect([...dialog()!.querySelectorAll('.queue-switch-next p')].at(-1)!.textContent).toBe(line);
+  });
+
   it('sets the number, saves one route without a card and starts nothing before the check', async () => {
     const { host, api, dialog } = await board(snapshot());
     await press(host, '.queue-switch');

@@ -170,7 +170,7 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
       : !outlook ? <p role="status">{w('loading')}</p>
         : outlook.next.length ? <><ol>{outlook.next.slice(0, SHOWN).map(card => <li key={card.id}>{card.title}</li>)}</ol>{outlook.next.length > SHOWN ? <p>{t('… und weitere')}</p> : null}</>
           : <p>{outlook.leftOut ? leftOutText(outlook.leftOut, language) : t('In To Do liegt keine freie Karte.')}</p>}
-    {outlook?.waiting.cards.length ? <p>{t('{0} {0|Karte wartet|Karten warten} auf eine andere.', outlook.waiting.cards.length)}</p> : null}
+    {outlook?.waiting.cards.length ? <p>{t(outlook.waiting.more ? 'Mehr als {0} Karten warten auf eine andere.' : '{0} {0|Karte wartet|Karten warten} auf eine andere.', outlook.waiting.cards.length)}</p> : null}
   </section>;
 
   return <dialog ref={dialog} className="queue-switch-dialog" aria-labelledby={title} onCancel={event => { event.preventDefault(); if (!start) onClose(); }}
