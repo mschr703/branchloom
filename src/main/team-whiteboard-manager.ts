@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { deviceManagerErrors, deviceManagerFailure, type DeviceManagerScope } from '../shared/device-manager';
+import { isTeamSilence, teamOutage } from '../shared/team-outage';
 import { whiteboardManagerChanged, type TeamWhiteboardManager, type WhiteboardManagerMissing, type WhiteboardManagerState } from '../shared/team-whiteboard-ai';
 import type { AgentPreset } from '../shared/types';
 import type { DeviceManagerService } from './device-manager';
@@ -40,7 +41,7 @@ async function resolve(source: WhiteboardManagerSource, input: DeviceManagerScop
   // Never reuse a saved planning override, the ideas agent or the local workflow.
   if (!profile || (profile.origin !== 'team' && profile.origin !== 'device')) {
     if (!failure) return { missing: profileUnavailable ? 'unusable' : 'none' };
-    if (deviceManagerFailure(failure).message !== deviceManagerErrors.denied) return { missing: 'unreachable' };
+    if (deviceManagerFailure(failure).message !== deviceManagerErrors.denied) throw new Error(teamOutage(''));
     // The manager service refuses a paused project with the same code as missing rights.
     const board = await remote.board({ workspaceId, projectId });
     return { missing: board.projectPauseState === 'active' ? 'rights' : 'paused' };
@@ -65,7 +66,8 @@ export async function whiteboardManager(source: WhiteboardManagerSource, input: 
 
 export async function requireWhiteboardManager(source: WhiteboardManagerSource | undefined,
   input: DeviceManagerScope, key: string) {
-  const result = source && await resolve(source, input).catch(() => null);
+  // Without an answer nobody knows of another manager, so nothing claims one.
+  const result = source && await resolve(source, input).catch(reason => { if (isTeamSilence(reason)) throw reason; return null; });
   if (!result || result.missing || result.display.key !== key) throw new Error(whiteboardManagerChanged);
   return { agent:result.agent, effort:result.display.effort, model:advisorLabel(result.agent) };
 }

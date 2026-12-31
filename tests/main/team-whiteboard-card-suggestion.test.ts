@@ -45,6 +45,18 @@ const answer = (...groups: Group[]) => { pipe.event = JSON.stringify({ type: 'it
   text: JSON.stringify({ groups: groups.map(group => ({ title: null, reason: 'Gehört zusammen.', ...group })) }) } }); };
 const prompt = () => pipe.start.mock.calls.at(-1)![1] as string;
 
+/** Asks a silent team server again at once instead of after four seconds. Every other timer keeps its time, also the ones of the connection. */
+function withoutTheWait() {
+  const real = setTimeout, spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((done: () => void, ms?: number, ...rest: []) =>
+    real(done, ms === 4_000 && new Error().stack!.includes('team-patience') ? 0 : ms, ...rest)) as typeof setTimeout);
+  onTestFinished(() => spy.mockRestore());
+}
+/** The next read of the team reaches a server that restarts. */
+function silentOnce(remote: TeamRemoteClient) {
+  const real = remote.workspace;
+  remote.workspace = async () => { remote.workspace = real; throw new Error('Coordinator request failed (HTTP 502).'); };
+}
+
 /** A host with a team, and the device of one member with an agent of its own. */
 async function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-suggestion-'));
@@ -160,6 +172,21 @@ describe('a suggestion for the shared Whiteboard', () => {
     await expect(ask([id])).rejects.toThrow('Der Agent konnte');
     pipe.event = JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: '{"groups":"none"}' } });
     await expect(ask([id])).rejects.toThrow('nicht lesbar');
+  });
+
+  it.each(['access', 'manager'] as const)('keeps a paid suggestion while the team server restarts right before the last look at the %s', async part => {
+    withoutTheWait();
+    const { store, owner, scope, client, card } = await fixture();
+    const id = card('Rechnung'), agent = store.saveAgent({ kind: 'codex', name: 'Manager', model: 'own-model', enabled: true, command: 'codex', args: [] });
+    saveTeamManagerSettings(store, { credential: owner.credential, agentId: agent.id, model: 'manager-model', effort: 'medium', initiative: 'balanced', expectedRevision: 0 });
+    const who = { memberId: owner.owner.id, credential: owner.credential }, remote = client(who), other = client(who);
+    const whiteboardProfiles = { store, remote: other, manager: { settings: vi.fn() } };
+    const { manager } = await whiteboardManager(whiteboardProfiles, { ...scope, memberId: who.memberId });
+    answer({ place: 'N1', title: 'Konto', cards: ['C1'] });
+    pipe.start.mockImplementationOnce(() => { silentOnce(part === 'access' ? remote : other); });
+    const reply = await suggestTeamCardPlaces(remote, { ...scope, expectedMemberId: who.memberId, cardIds: [id], wish: '', managerKey: manager!.key }, { store, whiteboardProfiles });
+    expect(reply.groups).toHaveLength(1);
+    expect(pipe.start).toHaveBeenCalledOnce();
   });
 
   it('asks the manager of the project where the person was shown it', async () => {

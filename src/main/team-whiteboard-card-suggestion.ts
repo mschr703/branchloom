@@ -1,5 +1,6 @@
 import type { CardPlacesReply, TeamCardPlacesInput } from '../shared/whiteboard-card-places';
 import type { StudioStore } from './store';
+import { patiently } from './team-patience';
 import type { TeamRemoteClient } from './team-remote-client';
 import { askAgent, workflowProfile } from './team-whiteboard-ai';
 import { requireWhiteboardManager, type WhiteboardManagerSource } from './team-whiteboard-manager';
@@ -33,7 +34,8 @@ export async function suggestTeamCardPlaces(remote: Remote, input: TeamCardPlace
     const card = open.get(id);
     return card ? [{ id, title: card.title, column: names.get(card.columnId) ?? '', labels: card.labels ?? [], area: card.planningArea ?? undefined }] : [];
   }) }, prompt => askAgent(profile, prompt, placesSchema));
-  const now = await current(remote, input);
-  if (managerKey !== undefined) await manager();
+  // The suggestion is ready. A silent team server says nothing against it.
+  const now = await patiently(() => current(remote, input));
+  if (managerKey !== undefined) await patiently(manager);
   return stillFitting(reply, now.waiting, now.board);
 }
