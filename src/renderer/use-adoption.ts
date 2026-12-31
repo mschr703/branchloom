@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CardDiffPreview, CardMerge } from '../shared/diff-review';
 import type { DivergentIntegration, JoinedChange } from '../shared/divergent-integration';
-import type { ChangedRequirement, LastRunDoubt, RequirementChanges, UntestedResult } from '../shared/integration-evidence';
+import type { AgentReviewAnswer, ChangedRequirement, LastRunDoubt, RequirementChanges, UntestedResult } from '../shared/integration-evidence';
 import type { IntegrationItem } from '../shared/integration-queue';
 import { mayHoldSecrets } from '../shared/worktree-extras';
 
@@ -41,7 +41,7 @@ export type AdoptionStep =
   /** `script` is the test that passed for exactly this state. `untested` says that two states were joined and no test exists for them.
    * `openFiles` says that the project folder has more than the last commit. The test did not see that, and it stays.
    * `nearby` may concern the card, which only a person can tell. `meanwhile` says that the last click came to nothing because of a change. */
-  | { kind: 'confirm'; branch: string; script: string | null; untested?: UntestedResult; lastRun?: LastRunDoubt; openFiles?: true; nearby?: ChangedRequirement[]; meanwhile?: true }
+  | { kind: 'confirm'; branch: string; script: string | null; untested?: UntestedResult; lastRun?: LastRunDoubt; openFiles?: true; nearby?: ChangedRequirement[]; agentReview?: AgentReviewAnswer; meanwhile?: true }
   | { kind: 'done'; branch: string }
   /** Released by a person. The project setting does the rest by itself. */
   | { kind: 'released'; reason: string | null }
@@ -235,9 +235,9 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
 
   /** The test of the project comes by itself, because a person entered it for exactly this. Only a failed one waits for a click. */
   async function evidence(row: IntegrationItem, go: (next: AdoptionStep) => void, repeat = false) {
-    const { configuredScript: script, test, untested, lastRun, openFiles, requirements: { nearby } = {} } = await window.studio.integrationEvidence(cardId);
+    const { configuredScript: script, test, untested, lastRun, openFiles, agentReview, requirements: { nearby } = {} } = await window.studio.integrationEvidence(cardId);
     if (untested?.script) return go({ kind: 'script', name: untested.script });
-    if (!script || (test?.current && test.state === 'passed')) return go({ kind: 'confirm', branch: row.targetBranch, script, untested, lastRun, openFiles, nearby });
+    if (!script || (test?.current && test.state === 'passed')) return go({ kind: 'confirm', branch: row.targetBranch, script, untested, lastRun, openFiles, nearby, agentReview });
     if (test?.current && test.state === 'failed' && !repeat) return go({ kind: 'testFailed', script, output: test.outputTail, openFiles });
     go({ kind: 'testing', script });
     const result = await window.studio.runIntegrationTest(cardId);
@@ -250,7 +250,7 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
     if (now.state !== 'ready') { setItem(now); return blocked(now.reason, go); }
     // A test that changes the project itself would never end this way.
     if (!result.current && !sameHints(nearby, (await requirements())?.nearby)) return evidence(now, go, true);
-    go(result.current && result.state === 'passed' ? { kind: 'confirm', branch: next.targetBranch, script, lastRun, openFiles, nearby } : { kind: 'testFailed', script, output: result.outputTail, openFiles });
+    go(result.current && result.state === 'passed' ? { kind: 'confirm', branch: next.targetBranch, script, lastRun, openFiles, nearby, agentReview } : { kind: 'testFailed', script, output: result.outputTail, openFiles });
   }
 
   const latest = useRef(prepare);

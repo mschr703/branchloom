@@ -64,6 +64,9 @@ export interface RequirementChanges {
   nearby: ChangedRequirement[];
 }
 
+/** What an independent review said about exactly the commit of the card that goes in. `joined`: the project moved on, and nobody reviewed both together. */
+export interface AgentReviewAnswer { by: string; verdict: 'released' | 'refused'; joined?: true }
+
 export interface IntegrationEvidence {
   configuredScript: string | null;
   test: IntegrationTestEvidence | null;
@@ -74,4 +77,5 @@ export interface IntegrationEvidence {
   openFiles?: true;
   /** Missing when everything is as it was at the start of the last run. */
   requirements?: RequirementChanges;
+  agentReview?: AgentReviewAnswer;
 }

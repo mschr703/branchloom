@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { DONE_MARKER, type CardStart, type SessionRunner } from '../../src/main/cli';
 import { keepDecision } from '../../src/main/decisions';
-import { setIntegrationTestScript, runIntegrationTest } from '../../src/main/integration-evidence';
+import { joinDivergentIntegration } from '../../src/main/divergent-integration';
+import { integrationEvidence, setIntegrationTestScript, runIntegrationTest } from '../../src/main/integration-evidence';
 import { advanceAutomaticIntegrations, enqueueIntegration, prepareIntegration, setIntegrationPolicy } from '../../src/main/integration-queue';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { reserveCardSession } from '../../src/main/parallel-runs';
@@ -128,9 +129,19 @@ it('marks a review with its answer and leaves the run that did the work as it is
     expect(marks()).toEqual(expect.arrayContaining([work, [session.id, { verdict: 'open', head }]]));
     await answer(f, 'The points are counted twice.\n' + DONE_MARKER);
     expect(marks()).toEqual(expect.arrayContaining([work, [session.id, { verdict: 'refused', head }]]));
+    // Whoever adopts it reads the answer about exactly the commit that goes in.
+    enqueueIntegration(f.store, f.card.id);
+    const answered = () => { expect(prepareIntegration(f.store, f.card.id).state).toBe('ready'); return integrationEvidence(f.store, f.card.id).agentReview; };
+    expect(answered()).toEqual({ by: 'Read-only reviewer', verdict: 'refused' });
     f.engine.setState({ id: f.route.id, state: 'running', expected: view(f) });
     await answer(f, PASSED);
+    expect(answered()).toEqual({ by: 'Read-only reviewer', verdict: 'released' });
     expect(marks()).toEqual(expect.arrayContaining([work, [session.id, { verdict: 'refused', head }], [last(f).session.id, { verdict: 'released', head }]]));
+    const { path } = f.store.cardWorktree(f.card.id)!;
+    writeFileSync(join(path, 'later.txt'), 'Nobody reviewed this\n');
+    git(path, 'add', '.');
+    git(path, '-c', 'user.name=Branchloom Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Later work');
+    expect(answered()).toBeUndefined();
   } finally { f.store.close(); }
 }, 60_000);
 
@@ -404,6 +415,9 @@ it('reviews the work of the card itself while other cards go into the project be
     // Both states still have to be joined and looked at before anything goes in.
     enqueueIntegration(f.store, f.card.id);
     expect(prepareIntegration(f.store, f.card.id)).toMatchObject({ state: 'blocked', reason: expect.stringContaining('Branches sind auseinander') });
+    joinDivergentIntegration(f.store, f.card.id);
+    expect(prepareIntegration(f.store, f.card.id).state).toBe('ready');
+    expect(integrationEvidence(f.store, f.card.id)).toMatchObject({ agentReview: { by: 'Read-only reviewer', verdict: 'released', joined: true }, untested: { others: true } });
   } finally { f.store.close(); }
 }, 60_000);
 

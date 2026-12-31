@@ -6,6 +6,7 @@ import type { Session, Workflow, WorktreeReview } from '../shared/types';
 import type { StudioStore } from './store';
 import type { ReworkPoints } from '../shared/design-review';
 import type { RefusedReview } from '../shared/review-refusal';
+import type { AgentReviewAnswer } from '../shared/integration-evidence';
 import type { SessionReview } from '../shared/session-review';
 import type { WorkflowStepCard } from '../shared/workflow-evidence';
 import { reviewCardWorktree } from './git-worktree';
@@ -120,6 +121,15 @@ export function markReviews(db: Database.Database, sessions: Session[]): Session
   const reviews = new Map(rows.map(({ id, head, refusal, released }): [string, SessionReview] =>
     [id, { verdict: released ? 'released' : refusal ? 'refused' : 'open', head }]));
   return sessions.map(session => reviews.has(session.id) ? { ...session, review: reviews.get(session.id)! } : session);
+}
+
+/** The last answer about exactly this commit. Work after it was never reviewed. */
+export function reviewOfCommit(db: Database.Database, cardId: string, head: string): Pick<AgentReviewAnswer, 'by' | 'verdict'> | null {
+  const row = db.prepare(`SELECT a.name AS by, r.released_at AS released FROM queue_review_launches r
+    JOIN sessions s ON s.id = r.session_id JOIN agents a ON a.id = s.agent_id
+    WHERE s.card_id = ? AND r.source_head = ? AND (r.released_at IS NOT NULL OR r.refusal IS NOT NULL)
+    ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1`).get(cardId, head) as { by: string; released: string | null } | undefined;
+  return row ? { by: row.by, verdict: row.released ? 'released' : 'refused' } : null;
 }
 
 export function recordQueueReviewLaunch(store: StudioStore, input: {

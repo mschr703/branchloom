@@ -157,19 +157,20 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
       }
       if (reviews) { text = reviews.text; note = reviews.note; warning = concerns; buttons = main(reviews.label, reviews.open); break; }
       warning = [concerns, adoption.secret && t('secrets', adoption.secret)].filter(Boolean).join(' ');
-      note = [adoption.mergeDiff && t('joined', step.branch), step.script && t('passed', step.script), step.openFiles && ownFiles(t, !!step.script)].filter(Boolean).join(' ');
+      const answer = step.agentReview, refused = answer?.verdict === 'refused' && t('refusedBy', answer.by);
+      note = [adoption.mergeDiff && t('joined', step.branch), answer?.verdict === 'released' && t(answer.joined ? 'releasedApart' : 'releasedBy', answer.by), step.script && t('passed', step.script), step.openFiles && ownFiles(t, !!step.script)].filter(Boolean).join(' ');
       const doubt = step.lastRun && ({ stopped: ['stoppedRun', 'halfDone'], elsewhere: ['otherRun', 'onlyHere'] } as const)[step.lastRun];
       if (step.untested) {
         // Nothing but the person stands between a joined result and the project here.
         text = <strong>{t('noTest')}</strong>; alert = true;
-        warning = <>{doubt && <>{t(doubt[0])} {t(doubt[1])}<br /></>}{t('untested')}{warning && <><br />{warning}</>}</>;
+        warning = <>{refused && <>{refused}<br /></>}{doubt && <>{t(doubt[0])} {t(doubt[1])}<br /></>}{t('untested')}{warning && <><br />{warning}</>}</>;
         buttons = <>{main(t('withoutTest'), () => void adoption.adopt(step.branch, { withoutTest: true, lastRun: step.lastRun, nearby }), <GitMerge size={16} aria-hidden />)}
           {other(t('folder'), adoption.mergeDiff ? joinedFolder : cardFolder)}{step.untested.others && other(t('nameTest'), adoption.nameTest)}</>;
         break;
       }
-      if (doubt) {
-        text = <strong>{t(doubt[0])}</strong>; alert = true;
-        warning = <>{t(doubt[1])}{warning && <><br />{warning}</>}</>;
+      if (doubt || refused) {
+        text = <strong>{refused || t(doubt![0])}</strong>; alert = true;
+        warning = <>{doubt && <>{refused && <>{t(doubt[0])} </>}{t(doubt[1])}</>}{doubt && warning && <br />}{warning}</>;
         buttons = <>{main(t('anyway'), () => void adoption.adopt(step.branch, { lastRun: step.lastRun, nearby }), <GitMerge size={16} aria-hidden />)}
           {!nearby?.length && onOpenPart && other(t('rerun'), () => onOpenPart('agent'))}</>;
         break;
