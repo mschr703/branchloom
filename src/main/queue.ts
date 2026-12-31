@@ -1,4 +1,5 @@
 import { basisWorkflowBlocker } from './worktree-basis-receipts';
+import { answersWait } from './agent-questions';
 import { sessionProcess } from './session-processes';
 import type { AgentPreset, Card, ProjectQueue, QueueState, Session, Workflow } from '../shared/types';
 import { queueAtLimit, queueGoesOnAfterLimit, queueLimitPause, type LimitWait } from '../shared/usage-limit';
@@ -707,6 +708,11 @@ export class ProjectQueueEngine {
       if (flow.state === 'running' || limited.has(id)) continue;
       if (flow.state === 'paused' || flow.state === 'draft') {
         if (together && (keepsQueuePlace(this.store, flow) || this.agentRuns(flow))) continue;
+        // The person has already answered what the agent asked. That is the go-ahead for its step.
+        if (!flow.startError && answersWait(this.store.db, id)) {
+          if (!this.launch(projectId, id, together)) return false;
+          continue;
+        }
         if (!together && !(this.store.projectQueue(projectId).continueBlocked && needsPerson(flow) && !this.store.activeSessionForProject(projectId))) {
           this.pause(projectId, pauseMessage(flow));
           return false;

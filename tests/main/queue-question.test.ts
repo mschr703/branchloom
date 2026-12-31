@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setProjectRunPause } from '../../src/main/project-pause';
 import { afterEach, expect, it } from 'vitest';
 import { agentQuestionDecisionCount, agentQuestions, answerAgentQuestions, recordAgentQuestion } from '../../src/main/agent-questions';
 import { localCardStates } from '../../src/main/local-card-states';
@@ -120,4 +121,33 @@ it('needs no second run when the agent gets done in spite of its question, and n
   expect(f.column('Karte 1')).toBe('Review');
   expect(f.flowOf('Karte 2')).toMatchObject({ state: 'paused', pauseReason: 'review' });
   expect(told(f, 'Karte 2')).toContain('The user answered: Green.');
+}, TIME);
+
+it('starts nothing after the queue has stopped, and takes the answered card along when somebody starts it again', async () => {
+  const f = running(2, 2);
+  answer(f, ask(f, 'Karte 1', 'Which colour?').id, 'Green.');
+  // The end of the queue comes while its agents still work. They may finish their step.
+  f.store.db.prepare('UPDATE project_queues SET run_until = ? WHERE project_id = ?').run(new Date(Date.now() - 1_000).toISOString(), f.project.id);
+  f.queue.onBoardChanged(f.project.id);
+  expect(f.now().state).toBe('paused');
+  await f.stopShort('Karte 1');
+  expect([starts(f, 'Karte 1'), f.flowOf('Karte 1')!.startError]).toEqual([1, undefined]);
+  f.start({ templateWorkflowId: f.now().templateWorkflowId!, runUntil: null });
+  expect(starts(f, 'Karte 1')).toBe(2);
+  expect(f.flowOf('Karte 1')).toMatchObject({ state: 'running' });
+}, TIME);
+
+it('waits without a complaint while the whole project is stopped', async () => {
+  const f = running(2, 2);
+  answer(f, ask(f, 'Karte 1', 'Which colour?').id, 'Green.');
+  setProjectRunPause(f.store, { projectId: f.project.id, paused: true });
+  await f.stopShort('Karte 1');
+  expect([starts(f, 'Karte 1'), f.flowOf('Karte 1')!.startError]).toEqual([1, undefined]);
+  await f.succeed('Karte 2');
+  setProjectRunPause(f.store, { projectId: f.project.id, paused: false });
+  // The queue of a project that was stopped only goes on when somebody starts it.
+  f.queue.onBoardChanged(f.project.id);
+  expect(starts(f, 'Karte 1')).toBe(1);
+  f.start({ templateWorkflowId: f.now().templateWorkflowId!, runUntil: null });
+  expect(starts(f, 'Karte 1')).toBe(2);
 }, TIME);

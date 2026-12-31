@@ -1,4 +1,5 @@
 import type { BegunQueueCard, QueueCardWait, QueueOutlook, QueueWaiting } from '../shared/queue-cards';
+import { answersWait } from './agent-questions';
 import { queueWorkflowIds, WAITING_FOR_GIT } from '../shared/queue-cards';
 import type { Card, Workflow } from '../shared/types';
 import { waitedNeeds } from './card-needs';
@@ -34,7 +35,7 @@ export function keepsQueuePlace(store: StudioStore, flow: Workflow): boolean {
 
 /** Whether a new start of a queue with several cards goes on with this one instead of setting it aside. */
 export function goesOnWithQueue(store: StudioStore, flow: Workflow): boolean {
-  return flow.state !== 'paused' || flow.pauseReason === 'user' || keepsQueuePlace(store, flow)
+  return flow.state !== 'paused' || flow.pauseReason === 'user' || keepsQueuePlace(store, flow) || !flow.startError && answersWait(store.db, flow.id)
     || (store.db.prepare(limitedWorkflows).pluck().all() as string[]).includes(flow.id);
 }
 

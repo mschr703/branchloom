@@ -33,9 +33,12 @@ const ENDED_SQL = `q.delivery = 'open' AND q.answer_id IS NULL
     WHERE step.session_id = s.id AND step.state = 'needs_review' AND step.step_index = route.current_step AND route.state = 'paused')
   AND s.id = (SELECT latest.id FROM sessions latest WHERE latest.card_id = q.card_id
     ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)`;
+/** A later run that works on the card. An independent review only reads along, its agent has not got anything yet. */
+export const workedOnSince = (cardId: string, time: string) => `EXISTS (SELECT 1 FROM sessions later JOIN session_start_packages start ON start.session_id = later.id
+  WHERE later.card_id = ${cardId} AND later.started_at >= ${time}
+    AND NOT EXISTS (SELECT 1 FROM json_each(start.parts_json) part WHERE json_extract(part.value, '$.id') = 'review'))`;
 /** Every start of a card takes along the answers it has. So one that came after the end of its run has arrived with the next start. */
-const TAKEN_SQL = `q.delivery = 'prepared' AND s.state <> 'running' AND EXISTS (SELECT 1 FROM sessions later
-  JOIN session_start_packages start ON start.session_id = later.id WHERE later.card_id = q.card_id AND later.started_at >= answer.created_at)`;
+const TAKEN_SQL = `q.delivery = 'prepared' AND s.state <> 'running' AND ${workedOnSince('q.card_id', 'answer.created_at')}`;
 const OPEN_SQL = `(${RECEIVABLE_SQL} OR ${PAUSED_SQL} OR ${ENDED_SQL})`;
 
 export function installAgentQuestions(db: Database.Database): void {

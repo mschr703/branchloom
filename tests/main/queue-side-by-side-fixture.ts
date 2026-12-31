@@ -77,7 +77,7 @@ export function board(options: BoardOptions = {}) {
         configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: [], promptDelivery: 'argv',
         git: options.git === false ? { scope: 'project', head: null, dirty: null, checkedAt: new Date(state.now).toISOString() }
           : captureRunGit(folder ?? path, folder ? 'card-worktree' : 'project') });
-      recordSessionStartPackage(store, session.id, { characters: 1, parts: [], left: [] });
+      recordSessionStartPackage(store, session.id, { characters: 1, parts: input.readOnly ? [{ id: 'review', characters: 1 }] : [], left: [] });
       starts.push({ ...input, sessionId: session.id, title: store.card(input.cardId).title, folder });
       return store.session(session.id);
     },

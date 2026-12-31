@@ -145,8 +145,9 @@ export class WorkflowEngine {
   /** Who answers while the run still works has given the go-ahead for its step, just like somebody who answers afterwards. */
   private goOnWithAnswers(id: string): void {
     const flow = this.store.workflow(id);
-    // A round starts its cards itself and has already counted this one.
-    if (flow.startError || flow.plan || !answersWait(this.store.db, id)) return;
+    // A round and a queue start their cards themselves, within their own limits. A stopped project starts nothing.
+    if (flow.startError || flow.plan || this.store.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id = ?').get(id)
+      || projectPauseRequested(this.store, flow.projectId) || !answersWait(this.store.db, id)) return;
     try { this.setState({ id, state: 'running', expected: queueRetry(flow).expected }); }
     // It stays where it is, with its answers, until somebody starts it.
     catch (error) { this.store.saveWorkflowStartError(id, error); }
@@ -303,8 +304,10 @@ export class WorkflowEngine {
       }
       if (current.plan) completed = this.rounds.record(current, session, completed);
       this.store.finishWorkflowCard(session.id, completed);
-      if (current.state === 'running' && current.currentStep === linked.stepIndex && !completed) this.store.setWorkflowState(current.id, 'paused');
-      if (!completed) this.goOnWithAnswers(current.id);
+      if (current.state === 'running' && current.currentStep === linked.stepIndex && !completed) {
+        this.store.setWorkflowState(current.id, 'paused');
+        this.goOnWithAnswers(current.id);
+      }
     }
     // A different card may have been waiting for this session's capacity or
     // verified prerequisite. Never launch it from a stale renderer snapshot.

@@ -21,6 +21,7 @@ import { missingPredecessorCode, predecessorCode, predecessors } from './predece
 import { DETAILED, missingCodeText, predecessorFacts, resultsText, type PredecessorFacts } from './predecessor-results';
 import { cardGoal } from './project-goal-store';
 import { cardReadingList } from './project-reading-list';
+import { workedOnSince } from './agent-questions';
 import { earlierRunText, previousRun, reportedFiles } from './run-handoff';
 import { DONE_MARKER, REVIEW_PASS_MARKER } from './run-markers';
 import { START_LINE } from './run-words';
@@ -175,8 +176,7 @@ export function openFindings(store: StudioStore, { cardId, checkout }: Pick<Star
 /** What the person told the manager before the start, and what they told an agent during a run. */
 function answers(store: StudioStore, cardId: string, chosen: readonly string[]): { entries: string[]; total: number } {
   const rows = (store.db.prepare(`SELECT q.id, a.id AS answerId, q.question, a.answer, q.card_revision < c.work_revision AS earlier, a.created_at AS at,
-      q.delivery <> 'delivered' AND NOT EXISTS (SELECT 1 FROM sessions later JOIN session_start_packages start ON start.session_id = later.id
-        WHERE later.card_id = q.card_id AND later.started_at >= a.created_at) AS awaited
+      q.delivery <> 'delivered' AND NOT ${workedOnSince('q.card_id', 'a.created_at')} AS awaited
     FROM agent_questions q JOIN agent_question_answers a ON a.id = q.answer_id AND a.project_id = q.project_id
     JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
     WHERE q.card_id = @cardId
