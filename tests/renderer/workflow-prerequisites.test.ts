@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { Card, ProjectSnapshot, Session, Workflow } from '../../src/shared/types';
 import type { CardWait } from '../../src/shared/card-waits';
-import { workflowPrerequisites } from '../../src/renderer/components/workflow-prerequisites';
+import { inOneLine, workflowPrerequisites } from '../../src/renderer/components/workflow-prerequisites';
 
 const wait = (cardId: string, extra?: Partial<CardWait>): CardWait =>
   ({ cardId, title: cardId, state: 'open', source: 'manual', revision: 1, ...extra });
@@ -13,6 +13,22 @@ function board(links: Record<string, CardWait[]>) {
     cardWaits: links, sessions: [] as Session[], workflows: [] as Workflow[],
   } as ProjectSnapshot;
 }
+
+it('sees when each card builds on the one before it', () => {
+  const line = (links: Record<string, CardWait[]>, cards: string[]) => inOneLine(board(links).cardWaits, cards);
+  const chain = { prices: [wait('menu')], page: [wait('prices')], print: [wait('page')] };
+  expect(line(chain, ['menu', 'prices', 'page', 'print'])).toBe(true);
+  expect(line(chain, ['print', 'menu', 'page'])).toBe(true);
+  expect(line({ ...chain, print: [wait('page'), wait('menu')] }, ['page', 'print', 'prices', 'menu'])).toBe(true);
+  // A second branch, a free card or finished work leaves room for two at once.
+  expect(line({ ...chain, print: [wait('prices')] }, ['menu', 'prices', 'page', 'print'])).toBe(false);
+  expect(line(chain, ['menu', 'prices', 'page', 'print', 'photos'])).toBe(false);
+  expect(line({ prices: [wait('menu', { state: 'done' })] }, ['menu', 'prices'])).toBe(false);
+  expect(line(chain, ['menu'])).toBe(false);
+  expect(inOneLine(undefined, ['menu', 'prices'])).toBe(false);
+  // A broken plan with a circle is no line and does not hang.
+  expect(line({ menu: [wait('prices')], prices: [wait('menu')] }, ['menu', 'prices'])).toBe(false);
+});
 
 it('lists earlier work once, with its own prerequisites first, without changing the selection', () => {
   const selection = ['review', 'publish'];

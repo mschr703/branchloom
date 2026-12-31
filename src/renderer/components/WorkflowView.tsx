@@ -459,11 +459,11 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       language={language} name={name} onName={setName} cardIds={cardIds} onCards={setCardIds}
       planCardIds={fromPlan?.cardIds}
       steps={stepIds.length} needsProof={unprovenStep} reviewProblem={reviewProblem} programs={programs} unavailable={unavailable?.name}
-      onPrepareParallel={(id, agentId) => {
+      onPrepare={(id, agentId, together) => {
         setStepIds([id]);
         setAgentByColumn({ [id]: agentId });
         setWorktreeIds([id]);
-        setParallelIds([id]);
+        setParallelIds(together ? [id] : []);
       }}
       withCopies={stepIds.some(id => worktreeIds.includes(id))} onClose={() => setShowForm(false)} onSave={create}>
       {editingWorkflowId && stepIds.length > 0 && <p className="inline-note">{t('order')} {

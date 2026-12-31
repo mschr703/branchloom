@@ -271,13 +271,19 @@ it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', '
       expect(git).not.toHaveBeenCalled();
       await act(async () => earlier().click());
       expect(quick()?.value).toBe('');
+      // Four cards in one line never run together. The step says so and does not promise more.
+      expect(form.querySelector('.wf-parallel-setup')!.textContent).toContain('run one after another');
+      expect(prepare()!.textContent).toBe('Set up the step');
+      expect(form.querySelector('.dialog-actions small')!.textContent).toContain('“Set up the step”');
       await f.change('.wf-parallel-setup select', 'builder');
       await act(async () => prepare()!.click());
+      expect(form.querySelector('.project-git-setup')).toBeTruthy();
+      expect(form.textContent).not.toMatch(/parallel work/i);
       expect(create).not.toHaveBeenCalled();
       await act(async () => submit.click());
       expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         cardIds: ['menu', 'prices', 'existing', 'later'], taskPlanId: receipt.planId,
-        steps: [expect.objectContaining({ agentId: 'builder', parallel: true, useWorktree: true })],
+        steps: [expect.objectContaining({ agentId: 'builder', parallel: false, useWorktree: true })],
       }));
       expect(starterCards).not.toHaveBeenCalled();
       expect(f.api.setWorkflowState).not.toHaveBeenCalled();
@@ -286,6 +292,7 @@ it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', '
     if (mode === 'parallel' || mode === 'manual') {
       expect(quick()?.value).toBe('');
       expect(prepare()?.disabled).toBe(true);
+      expect(prepare()!.textContent).toBe('Set up parallel work');
       expect(Array.from(quick()!.options, option => option.value)).toEqual(['', 'builder']);
       const extra = form.querySelectorAll<HTMLInputElement>('.option-grid input')[2]!;
       await act(async () => extra.click());

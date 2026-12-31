@@ -693,6 +693,16 @@ const labels = {
   chooseProfile: {
     de: 'Profil auswählen', en: 'Choose a profile', fr: 'Choisir un profil', 'zh-CN': '选择配置', ru: 'Выберите профиль',
   },
+  lineSetupHelp: {
+    de: 'Diese Karten bauen aufeinander auf und laufen nacheinander. Jede bekommt eine eigene Arbeitskopie.',
+    en: 'These cards build on each other and run one after another. Each one gets its own working copy.',
+    fr: 'Ces cartes s’appuient les unes sur les autres et s’enchaînent. Chacune dispose de sa propre copie de travail.',
+    'zh-CN': '这些卡片前后依赖，会依次执行。每张卡片使用独立的工作副本。',
+    ru: 'Эти карточки опираются друг на друга и выполняются по очереди. У каждой будет своя рабочая копия.',
+  },
+  prepareStep: {
+    de: 'Schritt vorbereiten', en: 'Set up the step', fr: 'Préparer l’étape', 'zh-CN': '准备步骤', ru: 'Настроить шаг',
+  },
   prepareParallel: {
     de: 'Parallel vorbereiten', en: 'Set up parallel work', fr: 'Préparer le travail en parallèle',
     'zh-CN': '准备并行执行', ru: 'Настроить параллельную работу',
@@ -704,10 +714,10 @@ const labels = {
     'zh-CN': '也可按照看板顺序自行选择步骤。', ru: 'Или выберите шаги вручную в порядке столбцов доски.',
   },
   quickOrManual: {
-    de: '„Parallel vorbereiten“ trägt den Schritt ein. Du kannst ihn vor dem Speichern ändern.',
-    en: '“Set up parallel work” adds a step you can edit before saving.',
-    fr: '« Préparer le travail en parallèle » ajoute une étape que vous pouvez modifier avant de sauvegarder.',
-    'zh-CN': '“准备并行执行”会添加一个步骤，你可以在保存前修改。', ru: 'Кнопка «Настроить параллельную работу» добавит шаг. Его можно изменить перед сохранением.',
+    de: '„{0}“ trägt den Schritt ein. Du kannst ihn vor dem Speichern ändern.',
+    en: '“{0}” adds a step you can edit before saving.',
+    fr: '« {0} » ajoute une étape que vous pouvez modifier avant de sauvegarder.',
+    'zh-CN': '“{0}”会添加一个步骤，你可以在保存前修改。', ru: 'Кнопка «{0}» добавит шаг. Его можно изменить перед сохранением.',
   },
   implementationStep: {
     de: 'Für die Umsetzung reicht „{0}“. Wähle die Spalte und dann einen Agenten. Bei „Manuell“ bist du selbst dran.',
@@ -989,11 +999,11 @@ const labels = {
   },
   tree: { de: 'Karten-Worktree', en: 'Card worktree', fr: 'Arbre de travail de la carte', 'zh-CN': '卡片工作树', ru: 'Рабочее дерево карточки' },
   oneByOne: {
-    de: '{0} Karten könnten gleichzeitig beginnen. Dieser Schritt nimmt eine nach der anderen.',
-    en: '{0} cards could start at the same time. This step takes one after another.',
-    fr: '{0} cartes pourraient commencer en même temps. Cette étape les traite l’une après l’autre.',
-    'zh-CN': '有 {0} 张卡片可以同时开始。此步骤会逐张处理。',
-    ru: 'Одновременно можно начать столько карточек: {0}. Этот шаг выполняет их по одной.',
+    de: '{0} Karten könnten gleichzeitig beginnen. Dieser Schritt nimmt eine nach der anderen. Gleichzeitig braucht jede eine eigene Arbeitskopie.',
+    en: '{0} cards could start at the same time. This step takes one after another. Side by side, each needs its own working copy.',
+    fr: '{0} cartes pourraient commencer en même temps. Cette étape les traite l’une après l’autre. En parallèle, chacune a besoin de sa propre copie de travail.',
+    'zh-CN': '有 {0} 张卡片可以同时开始。此步骤会逐张处理。同时处理时，每张卡片都需要独立的工作副本。',
+    ru: 'Одновременно можно начать столько карточек: {0}. Этот шаг выполняет их по одной. Для одновременной работы каждой нужна своя рабочая копия.',
   },
   sideBySide: {
     de: 'Gleichzeitig bearbeiten',
