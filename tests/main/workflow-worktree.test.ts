@@ -112,7 +112,7 @@ describe('optional card worktree in workflow steps', () => {
     } finally { store.close(); }
   }, 35_000);
 
-  it.each(['direct', 'approval', 'newer', 'intermediate', 'edited', 'clean', 'later-save', 'crlf', 'edited-eol', 'deleted', 'binary'] as const)(
+  it.each(['direct', 'approval', 'newer', 'intermediate', 'edited', 'clean', 'later-save', 'crlf', 'edited-eol', 'deleted', 'binary', 'sorted', 'reworded'] as const)(
     'allows only the last manual decision on its own current isolated run (%s)', async mode => {
       const { store, repository, project, card, agent } = fixture();
       try {
@@ -151,7 +151,7 @@ describe('optional card worktree in workflow steps', () => {
         const tracked = join(path, 'tracked.txt');
         if (mode === 'deleted') rmSync(tracked);
         else writeFileSync(tracked, crlf ? 'station\r\n' : mode === 'binary' ? Buffer.from([0, 1, 2]) : 'station');
-        const committed = mode === 'clean' || mode === 'later-save';
+        const committed = ['clean', 'later-save', 'sorted', 'reworded'].includes(mode);
         if (committed) git(path, ['-c', 'user.name=Studio Test', '-c', 'user.email=synthetic@example.invalid',
           '-c', 'commit.gpgSign=false', 'commit', '-qam', 'Station']);
         // The simulated agent writes and exits in the same tick. The Windows file
@@ -192,6 +192,13 @@ describe('optional card worktree in workflow steps', () => {
           store.finishSession(newer.id, 'exited', 0);
           expect(proceed).toThrow('letzten Lauf');
           expect(store.workflow(id).pauseReason).toBe('manual');
+          return;
+        }
+        if (mode === 'sorted') store.updateCard({ id: card.id, labels: ['station'], priority: 'low', plannedDueDate: '2027-01-15' });
+        if (mode === 'reworded') {
+          store.updateCard({ id: card.id, description: 'With a second platform' });
+          expect(proceed).toThrow('letzten Lauf');
+          expect(store.workflowProgress(id, 1)[0]?.state).toBe('manual_wait');
           return;
         }
         if (mode === 'binary' || mode === 'edited-eol') {
@@ -238,6 +245,8 @@ describe('optional card worktree in workflow steps', () => {
           const fromSaved = () => requireBatchPlanResult(store, projectId, card.id, { id: session.id,
             git_head: store.db.prepare('SELECT head FROM session_run_saves WHERE session_id=? ORDER BY rowid DESC LIMIT 1')
               .pluck().get(session.id) as string, open: 0 });
+          expect(fromSaved).not.toThrow();
+          store.updateCard({ id: card.id, labels: ['station'] });
           expect(fromSaved).not.toThrow();
           writeFileSync(join(path, 'tracked.txt'), 'another change after approval');
           expect(saveCardWork(store, { cardId: card.id }).saved).toBe(true);

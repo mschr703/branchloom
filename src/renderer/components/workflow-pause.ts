@@ -3,6 +3,7 @@ import type { Workflow } from '../../shared/types';
 import { changedSinceCardWait } from '../workflow-step-progress';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
+import { reviewRefusalText } from './review-refusal-language';
 import { limitDescription } from './UsageLimit';
 import { usageLimitCopy } from './usage-limit-language';
 import { workflowLabels } from './workflow-language';
@@ -52,6 +53,7 @@ export function workflowPauseDescription(workflow: Workflow, language: LanguageP
     return shownFailure(language, workflow.startError.message) + t('checkMemory');
   if (workflow.startError && (workflow.pauseReason === 'review' || workflow.pauseReason === 'manual'))
     return shownFailure(language, workflow.startError.message);
+  if (workflow.refused && !workflow.startError) return reviewRefusalText.text(language, 'Die unabhängige Prüfung hat diese Fassung nicht freigegeben.');
   return workflow.startError
     ? t('startError', shownFailure(language, workflow.startError.message).trimEnd().replace(/[.。]$/, ''))
     : workflowPauseCopy(workflow.pauseReason, language).description;

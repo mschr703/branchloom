@@ -5,6 +5,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type Database from 'better-sqlite3';
 import type { AddCardComponentChoice, AddCardComponentVariant, CardComponentChoice, CardComponentChoiceState, CardComponentVariant, ProjectComponentLibrary, ProjectComponentLibraryEntry } from '../shared/card-component-choice';
 import type { StudioStore } from './store';
+import { WORK_CHANGED } from './card-work-revision';
 import { scanProjectComponents } from './component-catalog';
 import { normalizeCardQaUrl } from './card-qa';
 import { diagnosticSource } from './browser-policy';
@@ -163,7 +164,7 @@ export function addCardComponentVariant(store: StudioStore, input: AddCardCompon
     if (variantRows(store, card.id).some((row) => row.report_id === input.reportId)) throw new Error('Dieser Vorschaubericht ist schon einer Variante zugeordnet.');
     store.db.prepare('INSERT INTO card_component_variants (id, choice_id, card_id, label, preview_url, report_id, captured_at, source_fingerprint, screenshot_png) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(randomUUID(), choice.id, card.id, input.label.trim(), previewUrl, input.reportId, report.ended_at, choice.source_fingerprint, report.screenshot_png);
-    store.db.prepare('UPDATE cards SET content_revision = content_revision + 1, updated_at = ? WHERE id = ?').run(new Date().toISOString(), card.id);
+    store.db.prepare(`UPDATE cards SET ${WORK_CHANGED}, updated_at = ? WHERE id = ?`).run(new Date().toISOString(), card.id);
   })();
   return cardComponentChoiceState(store, input.cardId);
 }
@@ -176,7 +177,7 @@ export function removeCardComponentVariant(store: StudioStore, input: { cardId: 
     if (store.latestSession(card.id)?.state === 'running') throw new Error('Laufenden Kartenagenten zuerst beenden.');
     const removed = store.db.prepare('DELETE FROM card_component_variants WHERE id = ? AND card_id = ?').run(input.variantId, card.id);
     if (removed.changes !== 1) throw new Error('Variante gehört nicht zu dieser Karte.');
-    store.db.prepare('UPDATE cards SET content_revision = content_revision + 1, updated_at = ? WHERE id = ?').run(new Date().toISOString(), card.id);
+    store.db.prepare(`UPDATE cards SET ${WORK_CHANGED}, updated_at = ? WHERE id = ?`).run(new Date().toISOString(), card.id);
   })();
   return cardComponentChoiceState(store, input.cardId);
 }
@@ -208,7 +209,7 @@ export async function addCardComponentChoice(store: StudioStore, input: AddCardC
     if (sourceFingerprint(project.path, input.path) !== input.sourceFingerprint) throw new Error('Komponentenquelle hat sich geändert. Erneut suchen.');
     store.db.prepare('INSERT INTO card_component_choices (id, card_id, project_id, name, path, line, source_fingerprint, purpose, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(randomUUID(), card.id, card.projectId, input.name, input.path, input.line, input.sourceFingerprint, purpose, new Date().toISOString());
-    store.db.prepare('UPDATE cards SET content_revision = content_revision + 1, updated_at = ? WHERE id = ?').run(new Date().toISOString(), card.id);
+    store.db.prepare(`UPDATE cards SET ${WORK_CHANGED}, updated_at = ? WHERE id = ?`).run(new Date().toISOString(), card.id);
   })();
   return cardComponentChoiceState(store, card.id);
 }
@@ -222,7 +223,7 @@ export function removeCardComponentChoice(store: StudioStore, input: { cardId: s
     const removed = store.db.prepare('DELETE FROM card_component_choices WHERE id = ? AND card_id = ? AND project_id = ?')
       .run(input.choiceId, card.id, card.projectId);
     if (removed.changes !== 1) throw new Error('Komponentenreferenz wurde nicht gefunden.');
-    store.db.prepare('UPDATE cards SET content_revision = content_revision + 1, updated_at = ? WHERE id = ?').run(new Date().toISOString(), card.id);
+    store.db.prepare(`UPDATE cards SET ${WORK_CHANGED}, updated_at = ? WHERE id = ?`).run(new Date().toISOString(), card.id);
   })();
   return cardComponentChoiceState(store, input.cardId);
 }

@@ -8,7 +8,7 @@ import { AgentAvailability, type useAgentAvailability } from './AgentAvailabilit
 import { ProjectGitSetup } from './ProjectGitSetup';
 import { workflowLabels } from './workflow-language';
 import { hasPersonalNote } from './idea-task-language';
-import { workflowPrerequisites } from './workflow-prerequisites';
+import { inOneLine, workflowPrerequisites } from './workflow-prerequisites';
 import './workflow-draft-dialog.css';
 
 interface Props {
@@ -20,7 +20,7 @@ interface Props {
   onName: (name: string) => void;
   cardIds: string[];
   onCards: (ids: string[]) => void;
-  onPrepareParallel: (columnId: string, agentId: string) => void;
+  onPrepare: (columnId: string, agentId: string, together: boolean) => void;
   steps: number;
   needsProof: boolean;
   reviewProblem?: string;
@@ -34,8 +34,10 @@ interface Props {
 
 /** Offer this only for an untouched local plan. Preparing the step updates the
  * same form as ticking the individual boxes. It neither saves nor starts it. */
-function ParallelSetup({ snapshot, language, column, onPrepareParallel, programs: lookup }: Pick<Props, 'snapshot' | 'language' | 'onPrepareParallel' | 'programs'> & {
+function QuickSetup({ snapshot, language, column, line, onPrepare, programs: lookup }: Pick<Props, 'snapshot' | 'language' | 'onPrepare' | 'programs'> & {
   column: ProjectSnapshot['columns'][number];
+  /** The cards can only run one after another. Then the step does not promise more. */
+  line: boolean;
 }) {
   const [profile, setProfile] = useState('');
   const agents = snapshot.agents.filter(agent => agent.enabled);
@@ -43,7 +45,7 @@ function ParallelSetup({ snapshot, language, column, onPrepareParallel, programs
   const t = workflowLabels(language);
   const hint = useId();
   return <div className="wf-parallel-setup">
-    <p id={hint}>{t('parallelSetupHelp')}</p>
+    <p id={hint}>{t(line ? 'lineSetupHelp' : 'parallelSetupHelp')}</p>
     <div className="wf-parallel-fields">
       <label>{t('agentFor', column.name)}
         <select value={selected?.id ?? ''} aria-describedby={hint} onChange={event => setProfile(event.target.value)}>
@@ -53,8 +55,8 @@ function ParallelSetup({ snapshot, language, column, onPrepareParallel, programs
       </label>
       <button className={selected && !lookup.blocked(selected) ? 'primary-button' : 'secondary-button'}
         type="button" disabled={!selected || lookup.blocked(selected)}
-        onClick={() => { if (selected && !lookup.blocked(selected)) onPrepareParallel(column.id, selected.id); }}>
-        {t('prepareParallel')}
+        onClick={() => { if (selected && !lookup.blocked(selected)) onPrepare(column.id, selected.id, !line); }}>
+        {t(line ? 'prepareStep' : 'prepareParallel')}
       </button>
     </div>
     <AgentAvailability agent={selected} lookup={lookup} />
@@ -63,7 +65,7 @@ function ParallelSetup({ snapshot, language, column, onPrepareParallel, programs
 
 /** All entries edit an unsent draft. Starting it remains a separate action on the saved workflow. */
 export function WorkflowDraftDialog({ snapshot, language, editing, planCardIds, name, onName, cardIds,
-  onCards, steps, needsProof, reviewProblem, withCopies, onPrepareParallel, programs, unavailable, onSave, onClose, children }: Props) {
+  onCards, steps, needsProof, reviewProblem, withCopies, onPrepare, programs, unavailable, onSave, onClose, children }: Props) {
   const t = workflowLabels(language);
   const title = useId(), help = useId();
   const dialog = useModalDialog();
@@ -95,6 +97,7 @@ export function WorkflowDraftDialog({ snapshot, language, editing, planCardIds, 
   const earlier = useMemo(() => missing.length ? [] : workflowPrerequisites(snapshot, cardIds),
     [snapshot, cardIds, missing.length]);
   const additional = earlier.filter(item => item.action === 'select');
+  const line = useMemo(() => !snapshot.team && inOneLine(snapshot.cardWaits, cardIds), [snapshot.team, snapshot.cardWaits, cardIds]);
   function select(ids: string[]) {
     setExpansion(undefined);
     setExcluded(undefined);
@@ -196,13 +199,13 @@ export function WorkflowDraftDialog({ snapshot, language, editing, planCardIds, 
         <section className="form-section">
           <h3>{t('steps')} · {steps}</h3>
           {quick && suggested ? <>
-            <ParallelSetup key={suggested.id} snapshot={snapshot} column={suggested} language={language} programs={programs}
-              onPrepareParallel={(id, profile) => { focusAgent.current = true; onPrepareParallel(id, profile); }} />
+            <QuickSetup key={suggested.id} snapshot={snapshot} column={suggested} line={line} language={language} programs={programs}
+              onPrepare={(id, profile, together) => { focusAgent.current = true; onPrepare(id, profile, together); }} />
             <p>{t('chooseOwnSteps')}</p>
           </> : <p>{suggested && !steps ? t('implementationStep', suggested.name) : t('stepHelp')} {editing ? t('append') : t('initialOrder')}</p>}
           {children}
           {withCopies && <>
-            <p>{t('parallelHelp')}</p>
+            {!line && <p>{t('parallelHelp')}</p>}
             {!snapshot.team && typeof window.studio.projectGitSetup === 'function' &&
               <ProjectGitSetup currentOnly key={snapshot.project.id} projectId={snapshot.project.id} language={language} onSaving={setPreparing} disabled={saving} />}
           </>}
@@ -212,7 +215,7 @@ export function WorkflowDraftDialog({ snapshot, language, editing, planCardIds, 
       <div className="dialog-actions">
         <small id={help} ref={feedback} tabIndex={-1} role={failure ? 'alert' : 'status'}>
           {failure || reviewProblem || (!name.trim() ? t('chooseName') : !cardIds.length ? t('selectCards') :
-            quick ? t('quickOrManual') : !steps ? t('chooseStep') : needsProof ? t('checkModel') :
+            quick ? t('quickOrManual', t(line ? 'prepareStep' : 'prepareParallel')) : !steps ? t('chooseStep') : needsProof ? t('checkModel') :
               unavailable ? t('draftProgramMissing', unavailable) : t('draftOnly'))}
         </small>
         <button className="secondary-button" type="button" onClick={close} disabled={busy}>{t('cancel')}</button>

@@ -5,9 +5,8 @@ import { isTodoColumn, queueTakesFrom } from '../shared/queue-route';
 import { finishedColumnName } from '../shared/review-destination';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { QueueState } from '../shared/types';
+import { adoptedResultStands } from './adopted-card';
 import { repositoryKey } from './git-worktree';
-import { cardFingerprint } from './integration-fingerprint';
-import { cardSessionOccupied } from './local-session-occupancy';
 import { requireManualColumn } from './manual-card-column';
 import { projectPauseRequested } from './project-pause';
 import { scanModelContext } from './sensitive-content';
@@ -90,15 +89,6 @@ function repairState(repairId: string | undefined, pending: boolean) {
   return repairId === undefined ? {} : { repairPending: (id: string) => id !== repairId || pending };
 }
 
-function currentLocalAdoption(store: StudioStore, projectId: string, cardId: string) {
-  const fingerprint = store.db.prepare(`SELECT i.card_fingerprint FROM integration_items i
-    JOIN card_adoptions a ON a.item_id=i.id AND a.card_id=i.card_id
-    WHERE i.project_id=? AND i.card_id=? AND i.state='integrated'
-      AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.card_id=i.card_id AND s.started_at>=a.finished_at)`)
-    .pluck().get(projectId, cardId);
-  return !!fingerprint && !cardSessionOccupied(store.db, cardId) && fingerprint === cardFingerprint(store, cardId);
-}
-
 // Read only accepted commits. No worktree contents, session reports or test logs enter the model.
 // One bounded history walk for the entire project, rather than one blocking Git call per card.
 async function localSnapshot(store: StudioStore, projectId: string, repairId?: string) {
@@ -132,7 +122,7 @@ async function localSnapshot(store: StudioStore, projectId: string, repairId?: s
     const paused = projectPauseRequested(store, projectId);
     const columnId = manualColumn(columns, store.projectQueue(projectId).state);
     const pending = !validManagerId(repairId) || (cards.some(c => c.id === repairId) &&
-      (!accepted.some(([id]) => id === repairId) || !currentLocalAdoption(store, projectId, repairId)));
+      (!accepted.some(([id]) => id === repairId) || !adoptedResultStands(store, repairId)));
     const board: ProjectCheckBoard = {
       ...repairState(repairId, pending),
       key: digest('local', projectId, accepted), title: label(project.name), paused, canRepair: !!columnId && !paused,
@@ -148,6 +138,8 @@ async function teamRepairPending(remote: Remote, scope: Team, actor: Awaited<Ret
   if (data.totalCards !== data.cards.length || new Set(data.cards.map(c => c.id)).size !== data.cards.length) return true;
   const card = data.cards.find(c => c.id === cardId);
   if (!card) return false;
+  if (card.settled !== undefined) return !card.settled;
+  // An older team server cannot tell sorting from a change of the work. There every edit opens the card again.
   const result = card.lastResult, last = card.lastMemberRun;
   if (!remote.memberRunForCard || card.runningSince || card.memberRun || !result || result.decision !== 'adopted' ||
       result.outdated || !last || last.runId !== result.runId || last.actorId !== result.memberId ||
@@ -175,15 +167,15 @@ async function teamSnapshot(remote: Remote, scope: Team, expectedBinding?: strin
     return project.canAcceptPlan && (member.role === 'owner' || member.role === 'admin');
   };
   await access();
-  const data = await remote.board({ ...scope, cards: 'all' });
+  const data = await remote.board({ ...scope, cards: 'all', results: 'all', ...(validManagerId(repairId) && { focusCardId: repairId }) });
   if (data.truncated) throw Error(moved);
   const base = await remote.teamAgentBase(scope, expectedMemberId);
   const pending = !validManagerId(repairId) || await teamRepairPending(remote, scope, actor, data, repairId);
   const mayCreate = await access();
   const paused = data.projectPauseState !== 'active';
   const columnId = manualColumn(data.columns, data.queueState);
-  const accepted = data.cards.flatMap(c => c.lastResult?.decision === 'adopted' ?
-    [[c.id, c.lastResult.transferId, c.lastResult.runId]] : []).sort(([a], [b]) => a!.localeCompare(b!));
+  const adopted = data.adoptedResults ?? data.cards.flatMap(({ id, lastResult }) => lastResult?.decision === 'adopted' ? [{ ...lastResult, cardId: id }] : []);
+  const accepted = adopted.map(({ cardId, transferId, runId }) => [cardId, transferId, runId]).sort(([a], [b]) => a!.localeCompare(b!));
   const board: ProjectCheckBoard = {
     ...repairState(repairId, pending),
     binding, key: digest('team', workspaceId, projectId, expectedMemberId, base.kind, base.commit, base.revision, accepted),

@@ -182,7 +182,7 @@ describe('Codex workflow access at the actual session boundary', () => {
     } finally { base.mockRestore(); code.mockRestore(); runner.dispose(); store.close(); }
   });
 
-  it('forces a read-only reviewer transport and excludes saved planning and bridge context', async () => {
+  it.each(['codex', 'claude'] as const)('forces a read-only reviewer transport of %s and excludes saved planning and bridge context', async kind => {
     const root = mkdtempSync(join(tmpdir(), 'branchloom-review-transport-'));
     roots.push(root);
     const repo = join(root, 'repo');
@@ -197,8 +197,8 @@ describe('Codex workflow access at the actual session boundary', () => {
     const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id,
       title: 'Review', description: 'Untrusted card description' });
     store.updateCard({ id: card.id, nextStep: 'UNTRUSTED_SAVED_PLAN' });
-    const agent = store.saveAgent({ name: 'Codex reviewer', kind: 'codex', command: process.execPath,
-      args: ['--ignore-user-config'], model: null, enabled: true });
+    const agent = store.saveAgent({ name: 'Reviewer', kind, command: process.execPath, model: null, enabled: true,
+      args: kind === 'codex' ? ['--ignore-user-config'] : ['--permission-mode', 'acceptEdits', '--allowedTools', 'Bash', '--add-dir', 'elsewhere'] });
     const metadata = { instructions: () => 'UNTRUSTED_METADATA_INSTRUCTIONS', environment: () => ({ REVIEW_META: 'unsafe' }), revoke: () => undefined };
     const browser = { instructions: () => 'UNTRUSTED_BROWSER_INSTRUCTIONS', environment: () => ({ REVIEW_BROWSER: 'unsafe' }), revoke: () => undefined };
     const runner = new SessionRunner(store, () => undefined, () => undefined, metadata as never, browser as never);
@@ -207,15 +207,32 @@ describe('Codex workflow access at the actual session boundary', () => {
         .toThrow('Independent review requires');
       const session = runner.start({ cardId: card.id, agentId: agent.id, mode: 'one-shot',
         useWorktree: true, readOnly: true,
-        review: { stage: 'Review', targetHead: 'a'.repeat(40), sourceHead: 'b'.repeat(40), diff: 'Explicit review evidence' } });
+        // Longer than a Windows command line, and every quotation mark would count twice there.
+        review: { stage: 'Review', targetHead: 'a'.repeat(40), sourceHead: 'b'.repeat(40), diff: `Explicit review evidence ${'"'.repeat(90_000)}` } });
       const args = pty.spawn.mock.calls.at(-1)?.[1] as string[];
-      const options = pty.spawn.mock.calls.at(-1)?.[2] as { env: Record<string, string> };
-      expect(args).toContain('read-only');
-      expect(args.filter((arg) => arg === '--ignore-user-config')).toHaveLength(1);
+      const options = pty.spawn.mock.calls.at(-1)?.[2] as { env: Record<string, string>; stdin?: string };
+      if (kind === 'codex') {
+        expect(args).toContain('read-only');
+        expect(args.filter((arg) => arg === '--ignore-user-config')).toHaveLength(1);
+        // Neither the rules nor the AGENTS.md of the reviewed folder reach the one who judges it.
+        expect(args).toContain('--ignore-rules');
+        expect(args[args.indexOf('project_doc_max_bytes=0') - 1]).toBe('-c');
+      } else {
+        // No tools, and nothing the reviewed folder or the profile says about rights, hooks or memory.
+        for (const [option, value] of [['--tools', ''], ['--setting-sources', ''], ['--permission-mode', 'dontAsk']]) {
+          expect(args.filter(arg => arg === option)).toHaveLength(1);
+          expect(args[args.indexOf(option!) + 1]).toBe(value);
+        }
+        for (const option of ['--safe-mode', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence']) expect(args).toContain(option);
+        for (const option of ['acceptEdits', '--allowedTools', '--add-dir', 'elsewhere', '--resume']) expect(args).not.toContain(option);
+        expect(store.latestSession(card.id)).toMatchObject({ codexThreadId: null, codexEphemeral: true });
+      }
       expect(args).not.toContain('--approve-for-me');
       expect(args).not.toContain('--dangerously-bypass-approvals-and-sandbox');
-      expect(args.join(' ')).toContain('Explicit review evidence');
-      expect(args.join(' ')).not.toContain('UNTRUSTED_');
+      expect(args.at(-1)).toBe(kind === 'codex' ? '-' : '-p');
+      expect(args.join(' ')).not.toContain('Explicit review evidence');
+      expect(options.stdin).toContain(`Explicit review evidence ${'"'.repeat(90_000)}\n</review-evidence>`);
+      expect(options.stdin).not.toContain('UNTRUSTED_');
       expect(options.env.REVIEW_META).toBeUndefined();
       expect(options.env.REVIEW_BROWSER).toBeUndefined();
       runner.stop(session.id);

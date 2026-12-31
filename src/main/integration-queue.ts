@@ -16,7 +16,7 @@ import type { StudioStore } from './store';
 import { rejoinCard } from './taken-back';
 import { requireRoleChecks } from './custom-roles';
 import { requireCurrentContext } from './project-reading-list';
-import { managerRevisionBlocker, requireCurrentManagerRevision, requireMemberDecisions } from './manager-run-decisions';
+import { managerRevisionBlocker, requireCurrentManagerRevision, requireMemberDecisions, requirementChanges } from './manager-run-decisions';
 import { queueAutoQaReceiptMatches } from './queue-auto-qa-proof';
 import { queueDeadlineMatchesActiveStart } from './queue-activations';
 import { queueAgentReviewMatches } from './queue-agent-review';
@@ -581,6 +581,8 @@ function unreviewedQueueIntegrationAuthorized(store: StudioStore, row: Row): boo
   const reviewer = store.workflowProgress(claimed.workflowId, claimed.stepCount - 1).find((step) => step.cardId === row.card_id);
   if (!reviewer?.sessionId || latestIntegrationRun(store, row.card_id)?.id !== reviewer.sessionId ||
     teamCoordinationBlocker(store, row.card_id, reviewer.sessionId, row.source_head)) return false;
+  // Whether a later decision concerns this card is for a person to see.
+  if (requirementChanges(store, row.card_id).nearby.length) return false;
   return !queue.autoQa || queueAutoQaReceiptMatches(store, { projectId: row.project_id, workflowId: claimed.workflowId,
     cardId: row.card_id, testId: test.id, sourceHead: row.source_head, activationId: activation.id });
 }

@@ -27,7 +27,7 @@ import { removeFolder } from './remove-folder';
 import { RUN_SAVE } from './run-saves';
 import { runSourceLost } from './run-source-access';
 import { basisSessionBlocker } from './worktree-basis-receipts';
-import { requireCurrentManagerRevision } from './manager-run-decisions';
+import { requireCurrentManagerRevision, requirementChanges } from './manager-run-decisions';
 import { openRoundQuestion, requireBatchPlanResult } from './workflow-plan-inputs';
 import type { StudioStore } from './store';
 
@@ -48,12 +48,18 @@ function checkProject(store: StudioStore, projectId: string): void {
     throw Error('Warte, bis die laufenden Arbeiten im Projekt beendet sind.');
 }
 
+/** Only for display. The fingerprint of the card already covers it. */
+function requirements(store: StudioStore, cardId: string): Pick<ResultBatchCard, 'requirements'> {
+  const found = requirementChanges(store, cardId);
+  return found.changed.length || found.nearby.length ? { requirements: found } : {};
+}
+
 /** No board column or successful process exit by itself establishes who produced a commit. */
-function sourceRun(store: StudioStore, projectId: string, cardId: string) {
+function sourceRun(store: StudioStore, projectId: string, cardId: string, onlyShown = false) {
   const card = store.card(cardId);
   if (card.projectId !== projectId || card.archivedAt) throw Error('Wähle aktive Karten aus demselben lokalen Projekt.');
   store.assertLocalWorkflowCards([cardId]);
-  requireCurrentManagerRevision(store, cardId);
+  if (!onlyShown) requireCurrentManagerRevision(store, cardId);
   const run = store.db.prepare(`SELECT s.id, s.ended_at, s.worktree_path, COALESCE(${RUN_SAVE}, g.git_head) AS git_head,
       g.git_dirty AND ${RUN_SAVE} IS NULL AS open FROM sessions s
     JOIN cards c ON c.id=s.card_id
@@ -128,14 +134,14 @@ export function resultBatchCandidates(store: StudioStore, projectId: string): Re
     try {
       if (store.db.prepare(`SELECT 1 FROM integration_items WHERE card_id=? AND state<>'integrated'
         AND (source_kind='member-transfer' OR state='integrating')`).get(cardId)) return [];
-      const { card, run } = sourceRun(store, projectId, cardId);
+      const { card, run } = sourceRun(store, projectId, cardId, true);
       if (path !== run.worktree_path || !oid.test(run.git_head) || lstatSync(path).isSymbolicLink() ||
         !run.open && !git(repo, ['rev-list', '--max-count=1', run.git_head, '^' + target]).trim()) return [];
       const status = git(path, ['status', '--porcelain=v2', '--branch', '--no-ahead-behind', '--untracked-files=all']);
       const clean = '# branch.oid ' + run.git_head + '\n# branch.head ' + branch;
       if (run.open ? !status.startsWith(clean + '\n') || status.trimEnd() === clean : status.trimEnd() !== clean) return [];
       return [{ cardId, title: card.title, sourceHead: run.git_head,
-        ...(individualPending(store, projectId, cardId) && { individualPending: true as const }),
+        ...(individualPending(store, projectId, cardId) && { individualPending: true as const }), ...requirements(store, cardId),
         ...(run.open && { openToken: openResult(store, cardId, run).token }) }];
     } catch { return []; }
   });
@@ -323,8 +329,10 @@ export function previewResultBatch(store: StudioStore, input: ResultBatchCompari
     if (!saveCardWork(store, { cardId }, picked).same) throw Error(changed);
   }
   const temp = scratch();
-  try { return prepare(store, input, temp.path).preview; }
-  finally { temp.remove(); }
+  try {
+    const { preview } = prepare(store, input, temp.path);
+    return { ...preview, cards: preview.cards.map(card => ({ ...card, ...requirements(store, card.cardId) })) };
+  } finally { temp.remove(); }
 }
 
 type Prepared = ReturnType<typeof prepare>;

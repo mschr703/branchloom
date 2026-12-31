@@ -6,6 +6,7 @@ import type { ProjectSnapshot, Workflow } from '../../shared/types';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { queueReason } from '../queue-reason';
+import { openRefusal } from '../review-refusal';
 import { cardWaitsText } from './card-waits-language';
 import { deviceRunCopy } from './device-runs-language';
 import { ListGlide } from './ListGlide';
@@ -121,11 +122,16 @@ export function QueueTakenCards({ snapshot, language, mutate, beforeRetry, onOpe
   const works = snapshot.queue.state === 'running' || active.some(workflow => workflow.state === 'running');
   const skips = (workflow: Workflow) => workflow.state === 'paused' && (!isActive(workflow) || snapshot.queue.state !== 'running');
 
+  /** A version the review did not release does not get better by another look. */
+  const refusalWay = (workflow: Workflow) => openRefusal(workflow, snapshot.columns, language)?.ways[0];
   async function retry(workflows: Workflow[]) {
     setBusy(true);
     try {
       if (beforeRetry && !await beforeRetry()) return;
-      for (const workflow of workflows) await mutate(() => window.studio.retryQueueCard(queueRetry(workflow)));
+      for (const workflow of workflows) {
+        const correct = refusalWay(workflow)?.correct;
+        await mutate(() => window.studio.retryQueueCard({ ...queueRetry(workflow), ...(correct && { correct }) }));
+      }
     } finally { setBusy(false); }
   }
   const state = (workflow: Workflow): string => {
@@ -140,18 +146,19 @@ export function QueueTakenCards({ snapshot, language, mutate, beforeRetry, onOpe
   const row = (workflow: Workflow, text: string) => {
     const card = snapshot.cards.find(item => item.id === workflow.cardIds[0]);
     const title = card?.title ?? workflow.name, tries = held.includes(workflow) && triesAgain(workflow);
+    const label = refusalWay(workflow)?.label ?? t('Noch einmal versuchen');
     return <li key={workflow.id} data-glide>
       <div>{card && onOpenCard ? <button type="button" className="queue-card-link" onClick={() => onOpenCard(card.id)}>{title}</button> : <span>{title}</span>}<small>{text}</small></div>
       {onSkip || tries ? <div className="queue-card-actions">
         {onSkip ? <a href={`#workflow-${workflow.id}`} aria-label={`${t('Ablauf ansehen')}: ${title}`}>{t('Ablauf ansehen')}</a> : null}
         {onSkip && skips(workflow) ? <button type="button" className="text-button" aria-label={`${t('Endgültig überspringen')}: ${title}`} onClick={() => onSkip(workflow.id)}>{t('Endgültig überspringen')}</button> : null}
-        {tries ? <button type="button" className="secondary-button small" disabled={busy} aria-label={`${t('Noch einmal versuchen')}: ${title}`}
-          onClick={() => void retry([workflow])}><RotateCcw size={14} aria-hidden="true" />{t('Noch einmal versuchen')}</button> : null}
+        {tries ? <button type="button" className="secondary-button small" disabled={busy} aria-label={`${label}: ${title}`}
+          onClick={() => void retry([workflow])}><RotateCcw size={14} aria-hidden="true" />{label}</button> : null}
       </div> : null}
     </li>;
   };
   const hint = [works && held.some(workflow => !isActive(workflow)) && t('Die Warteschlange macht ohne diese Karten weiter.'),
-    again.length > 0 && t('Ein neuer Versuch kann wiederholen, was der Agent schon getan hat.')].filter(Boolean).join(' ');
+    again.some(workflow => !refusalWay(workflow)) && t('Ein neuer Versuch kann wiederholen, was der Agent schon getan hat.')].filter(Boolean).join(' ');
   return <div className="queue-taken" hidden={!taken.length}>
     {active.length ? <div className="queue-cards" data-queue="active" data-glide>
       <strong>{t(works ? 'In Arbeit' : 'Schon begonnen')}</strong>

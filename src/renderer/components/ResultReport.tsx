@@ -4,6 +4,7 @@ import type { LanguagePreference } from '../language';
 import { feedCopy } from './agent-feed-copy';
 import { ModelAnswerText } from './ModelAnswerText';
 import { resultReviewText } from './result-review-language';
+import './result-report.css';
 
 /** The final answer of a run as the agent wrote it. Only its own text, with simple formatting. */
 export function ResultReport({ text, language }: { text: string; language: LanguagePreference }) {

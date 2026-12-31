@@ -13,6 +13,8 @@ export interface ResultBatchCard {
   openToken?: string;
   /** A local single-card review is already in progress. Only supplied by the chooser. */
   individualPending?: true;
+  /** What is different since the run of this card. Supplied by the chooser and the preview, never stored. A changed one keeps it out. */
+  requirements?: import('./integration-evidence').RequirementChanges;
 }
 
 export interface ResultBatchComparison extends ResultBatchSelection {

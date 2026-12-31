@@ -22,7 +22,7 @@ import { studioNote } from './roblox-studio';
 import { resultModelHint } from './result-model-hint';
 import { earlierRunText, handoffRequests } from './run-handoff';
 import type { ModelContextField } from './sensitive-content';
-import { answeredPart, areaPart, changePart, criteriaPart, givenAnswersPart, nextStepPart, PREVIOUS_LIMIT, referencesPart, resultParts, reworkPart, rulesPart, splitPart, type StartPart } from './start-package';
+import { answeredPart, areaPart, changePart, criteriaPart, givenAnswersPart, nextStepPart, OWN_COPY, PREVIOUS_LIMIT, referencesPart, resultParts, reworkPart, rulesPart, splitPart, type StartPart } from './start-package';
 
 /** Everything one run of a team card gets on this device. */
 export interface MemberStart {
@@ -116,7 +116,9 @@ export function memberStartParts(input: MemberStart): StartPart[] {
     if (text?.trim()) parts.push({ id, text: text.trim(), ...(check && { check }), ...(count !== undefined && { count }) });
   };
   const replay = input.replay ? ' The reviewed contribution is already applied as open files on the latest team version. Keep both contributions. Verify the combined behavior and report any conflicts without discarding changes.' : '';
-  add('title', `Work on this shared project card in this isolated Git worktree.${replay}\n\nTask: ${title}`, [{ field: 'Team card title', text: title }]);
+  // A repository of its own is not put together with other cards, a replay already is, and the game is shared.
+  const ownCopy = input.replay || repository || input.studio ? '' : `\n${OWN_COPY}`;
+  add('title', `Work on this shared project card in this isolated Git worktree.${replay}${ownCopy}\n\nTask: ${title}`, [{ field: 'Team card title', text: title }]);
   if (compact(description) !== compact(title)) add('description', description, [{ field: 'Team card brief', text: description }]);
   if (task) {
     const area = areaPart(task.area, task.labels);

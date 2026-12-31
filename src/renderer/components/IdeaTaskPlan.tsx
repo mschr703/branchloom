@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, Check, ListTree, X } from 'lucide-react';
 import type { RoleScope } from '../../shared/custom-roles';
-import { planDepths, type PlanDepth, type TaskRequest, checkedTaskPlan, missingTasks, TASK_IDEA_LIMIT, TASK_MESSAGE_LIMIT, TASK_SOURCE_LIMIT, taskLayers, type TaskPlan, type TaskTransfer } from '../../shared/idea-task-plan';
+import { planDepths, type PlanDepth, type TaskRequest, checkedTaskPlan, LEFT_OUT, missingTasks, TASK_IDEA_LIMIT, TASK_MESSAGE_LIMIT, TASK_SOURCE_LIMIT, taskLayers, type TaskPlan, type TaskTransfer } from '../../shared/idea-task-plan';
 import { claudeFailures } from '../../shared/claude-failures';
 import type { ProjectPlanningState } from '../../shared/project-planning';
 import { isTodoColumn } from '../../shared/queue-route';
@@ -825,6 +825,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
           </>}
           {plan && (['assumptions', 'gaps'] as const).map(field => plan[field]?.length ?
             <div key={field}><strong>{t(field)}</strong><ul>{plan[field].map(item => <li key={item}>{item}</li>)}</ul></div> : null)}
+          {plan && JSON.stringify(plan).includes(LEFT_OUT) && <small>{t('leftOut')}</small>}
           {!!nodes.length && data.taskSelection && !bound && (draft.sectionId
             ? !changed.length && <p className="itp-stage-saved" role="status" tabIndex={-1}>
               <Check size={16} aria-hidden />{t('stageStored')}

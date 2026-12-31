@@ -5,13 +5,13 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { CardChanges } from '../../src/renderer/components/CardChanges';
 import { ResultAdoption } from '../../src/renderer/components/ResultChanges';
 import { mergeLines } from '../../src/renderer/components/AdoptionBar';
-import { adoptionText } from '../../src/renderer/components/adoption-language';
+import { adoptionText, requirementLine } from '../../src/renderer/components/adoption-language';
 import { NOT_TAKEN_BACK, NOT_WRITTEN, OPEN_OVERLAP } from '../../src/main/open-project-files';
 import { coreFailure } from '../../src/renderer/phrase-book';
 import { obstacleOf } from '../../src/renderer/use-adoption';
 import type { CardDiffPreview, CardMerge } from '../../src/shared/diff-review';
 import type { DivergentIntegration, JoinedChange, LeftIntegration } from '../../src/shared/divergent-integration';
-import type { LastRunDoubt, UntestedResult } from '../../src/shared/integration-evidence';
+import type { ChangedRequirement, LastRunDoubt, RequirementChanges, UntestedResult } from '../../src/shared/integration-evidence';
 import type { IntegrationItem, SaveCardWork, SavedCardWork } from '../../src/shared/integration-queue';
 import type { TakeBackLook } from '../../src/shared/take-back';
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
@@ -31,10 +31,10 @@ const attempt = (more: Partial<DivergentIntegration> = {}): DivergentIntegration
 const diverged = 'Branches sind auseinander gelaufen; nur Fast-Forward ist erlaubt.';
 
 /** Stands in for the main process: the same order of steps, with a record of every one that writes. */
-async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview | null; script?: string | null; untested?: UntestedResult; lastRun?: LastRunDoubt; openFiles?: true; tests?: ('passed' | 'failed')[]; blocked?: string | null;
+async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview | null; script?: string | null; untested?: UntestedResult; lastRun?: LastRunDoubt; requirements?: RequirementChanges; openFiles?: true; tests?: ('passed' | 'failed')[]; blocked?: string | null;
   automatic?: boolean; merge?: DivergentIntegration | null; joined?: Partial<DivergentIntegration>; begun?: Partial<CardMerge>; api?: object; running?: boolean; goOn?: boolean } = {}) {
   let queue = world.queue ?? [], script = world.script ?? null, passed: string | null = null, merge = world.merge ?? null, id = 5, mode = world.automatic ? 'automatic' : 'manual';
-  const state = { shown: world.shown === undefined ? diff() : world.shown, blocked: world.blocked ?? null, automatic: false, reviewed: false, head: undefined as string | undefined };
+  const state = { shown: world.shown === undefined ? diff() : world.shown, blocked: world.blocked ?? null, requirements: world.requirements, automatic: false, reviewed: false, head: undefined as string | undefined };
   const calls: string[] = [];
   const own = () => queue.find(item => item.cardId === 'card')!;
   const set = (more: Partial<IntegrationItem>) => { queue = queue.map(item => item.cardId === 'card' ? { ...item, ...more } : item); return { ...own() }; };
@@ -43,7 +43,7 @@ async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview
     previewCardDiff: vi.fn(async () => state.shown), listReviewComments: vi.fn(async () => []),
     integrationQueue: vi.fn(async () => queue.map(item => ({ ...item }))),
     integrationPolicy: vi.fn(async () => ({ projectId: 'project', mode, updatedAt: null })),
-    integrationEvidence: vi.fn(async () => ({ configuredScript: script, ...(!script && world.untested && { untested: world.untested }), ...(world.lastRun && { lastRun: world.lastRun }), ...(world.openFiles && { openFiles: true }), review: state.reviewed ? { current: true } : null,
+    integrationEvidence: vi.fn(async () => ({ configuredScript: script, ...(!script && world.untested && { untested: world.untested }), ...(world.lastRun && { lastRun: world.lastRun }), ...(state.requirements && { requirements: state.requirements }), ...(world.openFiles && { openFiles: true }), review: state.reviewed ? { current: true } : null,
       test: passed ? { current: true, state: passed, outputTail: 'line of output' } : null })),
     divergentIntegration: vi.fn(async () => queue.length ? merge : null),
     divergentIntegrationDiff: vi.fn(async (): Promise<JoinedChange> => ({ files: 1, hidden: [], diff: 'diff --git a/src/beds.ts b/src/beds.ts\nindex 1..2\n--- a/src/beds.ts\n+++ b/src/beds.ts\n@@ -1 +1 @@\n--- old\n+merged beds' })),
@@ -511,6 +511,148 @@ describe('what is in the way', () => {
     expect(view.onOpenPart).toHaveBeenCalledWith('agent');
   });
 
+  const lines = (view: { host: HTMLElement }) => [...view.host.querySelectorAll('.adoption-more li')].map(entry => entry.textContent);
+  const rule: ChangedRequirement = { kind: 'rule', change: 'new', text: 'Antworte auf Deutsch.' };
+  const lamp: ChangedRequirement = { kind: 'decision', change: 'new', text: 'Die Lampen am Fenster sind gelb.', via: 'possible', cards: ['Lampen in der Küche'], words: ['Fenster'] };
+  const lampLine = 'Neue Entscheidung: „Die Lampen am Fenster sind gelb.“Entschieden für „Lampen in der Küche“. Gemeinsames Wort: Fenster';
+  const meanwhile = 'Noch ist nichts übernommen. Während du geprüft hast, hat sich etwas geändert.', moved = 'Card changed since preparation. Prepare again.';
+
+  it('names each requirement that changed after the run, and hands them to the agent as a draft', async () => {
+    const view = await mount({ blocked: requirement, requirements: { changed: [rule,
+      { kind: 'decision', change: 'new', text: 'Die Sitze sind blau.', via: 'prerequisite', cards: ['Sitze'] },
+      { kind: 'source', change: 'gone' }], nearby: [] } });
+    await view.press('Übernehmen');
+    expect(step(view)).toBe('stuck');
+    const said = view.bar()!.querySelector('[role=alert]')!;
+    expect(said.textContent).toContain('Seit dem letzten Lauf gelten andere Vorgaben. Ob das Ergebnis dazu passt, ist nicht geprüft.');
+    expect(said.textContent).toContain('Du schickst ihn selbst ab.');
+    expect(lines(view)).toEqual(['Neue Regel: „Antworte auf Deutsch.“', 'Neue Entscheidung: „Die Sitze sind blau.“Entschieden für „Sitze“, worauf diese Karte aufbaut.',
+      'Eine Quelle für diese Karte ist nicht mehr freigegeben.']);
+    expect(view.buttons()).toEqual(['Neuen Lauf vorbereiten', 'Erneut prüfen', 'Abbrechen']);
+    await view.press('Neuen Lauf vorbereiten');
+    expect(view.onDraft).toHaveBeenCalledExactlyOnceWith('Seit deinem letzten Lauf hat sich geändert:\n- Neue Regel: „Antworte auf Deutsch.“\n- Neue Entscheidung: „Die Sitze sind blau.“ (Entschieden für „Sitze“, worauf diese Karte aufbaut.)'
+      + '\n- Eine Quelle für diese Karte ist nicht mehr freigegeben.\n\nPrüfe, ob das Ergebnis dazu passt. Ändere nur, was dafür nötig ist, und sag am Ende, was du geprüft hast.');
+    expect(view.onOpenPart).not.toHaveBeenCalled();
+    expect(view.calls).toEqual(['enqueue', 'prepare']);
+    // Somebody took all of it back.
+    view.state.blocked = null; view.state.requirements = undefined;
+    await view.press('Erneut prüfen');
+    expect(step(view)).toBe('confirm'); expect(lines(view)).toEqual([]);
+  });
+
+  it('shows a decision that may concern the card before the last click, which still counts', async () => {
+    const view = await mount({ requirements: { changed: [], nearby: [lamp] } });
+    await view.press('Übernehmen');
+    expect(step(view)).toBe('confirm');
+    const said = view.bar()!.querySelector('[role=alert]')!;
+    expect(said.textContent).toContain('Alles geprüft? Dann kommt es jetzt ins Projekt.');
+    expect(said.querySelector('[data-warning]')!.textContent).toBe('Seit dem letzten Lauf hat sich etwas geändert, das auch diese Karte betreffen könnte.');
+    expect(said.hasAttribute('data-wrong')).toBe(false);
+    expect(lines(view)).toEqual([lampLine]);
+    await view.press('Neuen Lauf vorbereiten');
+    expect(view.onDraft.mock.calls[0]![0]).toContain('- Neue Entscheidung: „Die Lampen am Fenster sind gelb.“ (Entschieden für „Lampen in der Küche“. Gemeinsames Wort: Fenster)');
+    expect(view.calls).toEqual(['enqueue', 'prepare']);
+    await view.press('Geprüft, jetzt übernehmen');
+    expect(view.calls).toEqual(['enqueue', 'prepare', 'review', 'adopt']);
+  });
+
+  it.each([['without a test', { untested: { script: null, others: false } }, 'Ohne Test übernehmen'], ['after a stopped run', { lastRun: 'stopped' as const }, 'Trotzdem übernehmen']])(
+    'shows it as well %s', async (_, world, label) => {
+      const view = await mount({ ...world, requirements: { changed: [], nearby: [lamp] } });
+      await view.press('Übernehmen');
+      expect(view.bar()!.querySelector('[data-warning]')!.textContent).toContain('das auch diese Karte betreffen könnte.');
+      expect(lines(view)).toEqual([lampLine]);
+      await view.press(label);
+      expect(view.calls.slice(-2)).toEqual(['review', 'adopt']);
+    });
+
+  it('takes nothing over when a decision arrives while the person is looking, and shows it first', async () => {
+    const view = await mount({ api: { attestIntegrationReview: vi.fn(async () => {
+      if (view.state.requirements) { view.calls.push('review'); return; }
+      view.state.requirements = { changed: [], nearby: [lamp] };
+      throw Error(`Error invoking remote method 'studio:attestIntegrationReview': Error: ${moved}`);
+    }) } });
+    await view.press('Übernehmen');
+    expect(view.bar()!.querySelector('[data-warning]')).toBeNull();
+    await view.press('Geprüft, jetzt übernehmen');
+    expect(step(view)).toBe('confirm');
+    expect(view.bar()!.querySelector('[role=alert] [data-warning]')!.textContent).toBe(`${meanwhile} Das könnte auch diese Karte betreffen.`);
+    expect(lines(view)).toEqual([lampLine]);
+    expect(view.calls).toEqual(['enqueue', 'prepare', 'prepare']);
+    await view.press('Geprüft, jetzt übernehmen');
+    expect(view.calls).toEqual(['enqueue', 'prepare', 'prepare', 'review', 'adopt']);
+  });
+
+  it('asks once more when a decision is taken back while the person is looking', async () => {
+    const attest = vi.fn(async () => undefined).mockImplementationOnce(async () => { view.state.requirements = undefined; throw Error(moved); });
+    const view = await mount({ requirements: { changed: [], nearby: [lamp] }, api: { attestIntegrationReview: attest } });
+    await view.press('Übernehmen'); await view.press('Geprüft, jetzt übernehmen');
+    expect(step(view)).toBe('confirm');
+    expect(view.bar()!.querySelector('[role=alert] [data-warning]')!.textContent).toBe(meanwhile);
+    expect(lines(view)).toEqual([]); expect(view.calls).not.toContain('adopt');
+    await view.press('Geprüft, jetzt übernehmen');
+    expect(step(view)).toBe('done');
+  });
+
+  it('holds the card when what arrives at the last click counts for it, and names it', async () => {
+    const view = await mount({ api: { attestIntegrationReview: vi.fn(async () => {
+      view.state.requirements = { changed: [rule], nearby: [] }; view.state.blocked = requirement;
+      throw Error(moved);
+    }) } });
+    await view.press('Übernehmen'); await view.press('Geprüft, jetzt übernehmen');
+    expect(step(view)).toBe('stuck'); expect(lines(view)).toEqual(['Neue Regel: „Antworte auf Deutsch.“']);
+    expect(view.calls).not.toContain('adopt');
+  });
+
+  it('names what changed when it stops a card that was already released', async () => {
+    const timers = vi.spyOn(window, 'setInterval');
+    let late: RequirementChanges | undefined;
+    const view = await mount({ automatic: true, script: 'verify', queue: [row({ state: 'ready' })], api: { integrationEvidence: vi.fn(async () => ({
+      configuredScript: 'verify', review: { current: true }, test: { current: true, state: 'passed', outputTail: '' }, requirements: late })) } });
+    await vi.waitFor(async () => { await act(async () => undefined); expect(step(view)).toBe('released'); });
+    late = { changed: [rule], nearby: [] };
+    Object.assign(view.queue()[0]!, { state: 'blocked', reason: requirement });
+    await act(async () => { for (const [tick, delay] of timers.mock.calls) if (delay === 5_000) (tick as () => void)(); });
+    await vi.waitFor(async () => { await act(async () => undefined); expect(step(view)).toBe('stuck'); });
+    expect(lines(view)).toEqual(['Neue Regel: „Antworte auf Deutsch.“']);
+    timers.mockRestore();
+  });
+
+  it('still says that the last run failed when a requirement changed as well', async () => {
+    const view = await mount({ blocked: 'The latest card run is no longer a successful worktree run.', requirements: { changed: [rule], nearby: [] } });
+    await view.press('Übernehmen');
+    expect(view.bar()!.textContent).toContain('Der letzte Lauf im Ordner dieser Karte ist nicht fertig geworden.');
+    expect(lines(view)).toEqual([]);
+    await view.press('Neuen Lauf vorbereiten');
+    expect(view.onOpenPart).toHaveBeenCalledWith('agent');
+  });
+
+  it('says that the card itself changed as long as no requirement did', async () => {
+    const view = await mount({ requirements: { changed: [], nearby: [lamp] }, api: { attestIntegrationReview: vi.fn(async () => { throw Error(moved); }) } });
+    await view.press('Übernehmen'); await view.press('Geprüft, jetzt übernehmen');
+    expect(step(view)).toBe('stuck');
+    expect(view.bar()!.textContent).toContain('Die Karte wurde nach der Vorbereitung geändert.');
+  });
+
+  it('tests once more when a decision arrives during the test, instead of calling it failed', async () => {
+    let runs = 0;
+    const view = await mount({ script: 'verify', api: { runIntegrationTest: vi.fn(async () => {
+      if (runs++) return { current: true, state: 'passed', outputTail: '' };
+      view.state.requirements = { changed: [], nearby: [lamp] };
+      return { current: false, state: 'stale', outputTail: '[Prepared source, target, card, or script changed during the test.]' };
+    }) } });
+    await view.press('Übernehmen');
+    expect(step(view)).toBe('confirm'); expect(lines(view)).toEqual([lampLine]);
+    expect(view.studio.runIntegrationTest).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not test for ever when the test itself changes the project', async () => {
+    const view = await mount({ script: 'verify', requirements: { changed: [], nearby: [lamp] }, api: { runIntegrationTest: vi.fn(async () => ({ current: false, state: 'stale', outputTail: '[Test changed its isolated source checkout.]' })) } });
+    await view.press('Übernehmen');
+    expect(step(view)).toBe('testFailed');
+    expect(view.studio.runIntegrationTest).toHaveBeenCalledOnce();
+  });
+
   it('names the open files of the project folder that Git must not overwrite', async () => {
     const overlap = ['README.md', ...Array.from({ length: 9 }, (_, i) => `note-${i}.txt`)];
     const view = await mount({ blocked: 'Das Ergebnis würde eigene Änderungen im Projektordner überschreiben: README.md, note-0.txt, note-1.txt und 7 weitere.', api: { reviewCardWorktree: vi.fn(async () => ({ overlap })), openResultDirectory: vi.fn(async () => undefined) } });
@@ -909,6 +1051,27 @@ it.each(['de', 'en', 'fr', 'zh-CN', 'ru'] as const)('fills in names and scripts 
   for (const key of ['joinDraft', 'joinedHere', 'marksLeft'] as const) expect(t(key, 'release')).toContain('release');
   expect(t('joinDraftMarks', 'main', 'src/menu.ts')).toMatch(/src\/menu\.ts.*<<<<<<<.*\|\|\|\|\|\|\|.*=======.*main/);
   expect(t('joinDraftEnd')).toMatch(/git add.*git merge.*git commit/);
+});
+
+it.each(['de', 'en', 'fr', 'zh-CN', 'ru'] as const)('says in %s what changed since a run, whatever is still known about it', language => {
+  const changes = ['new', 'gone', 'changed', 'moved', 'again'] as const;
+  const all = (['decision', 'rule', 'design', 'style', 'source', 'project', 'unknown'] as const).flatMap(kind => changes.flatMap(change =>
+    [{ kind, change }, { kind, change, text: 'main' }, { kind, change, text: 'main', via: 'direct' as const }, { kind, change, text: 'main', via: 'possible' as const, cards: ['A', 'master'], words: ['b', 'main'] }]));
+  for (const item of all) {
+    const said = requirementLine(language, item);
+    expect(said.text).not.toMatch(/undefined|\{\d\}/);
+    expect(said.text.length).toBeGreaterThan(5);
+    if (item.text && ['decision', 'rule'].includes(item.kind)) expect(said.text).toContain('main');
+    if ('words' in item && item.kind === 'decision') { expect(said.from).toMatch(/A.*master.*b.*main/); expect(said.from).not.toMatch(/undefined|\{\d\}/); }
+  }
+  // A source that is released again must not read as if it were still withdrawn.
+  expect(requirementLine(language, { kind: 'source', change: 'changed' }).text).not.toBe(requirementLine(language, { kind: 'source', change: 'gone' }).text);
+  // An edited one is not a new one, and one that only concerns another card now is not gone.
+  expect(new Set(changes.map(change => requirementLine(language, { kind: 'decision', change, text: 'main' }).text)).size).toBe(5);
+  expect(new Set(changes.map(change => requirementLine(language, { kind: 'rule', change, text: 'main' }).text)).size).toBe(4);
+  expect(requirementLine(language, { kind: 'rule', change: 'gone' }).text).not.toBe(requirementLine(language, { kind: 'rule', change: 'new' }).text);
+  // Each kind reads differently.
+  expect(new Set(all.filter(item => !item.text).map(item => requirementLine(language, item).text)).size).toBeGreaterThanOrEqual(10);
 });
 
 it.each(['de', 'en', 'fr', 'zh-CN', 'ru'] as const)('calls the main branch the project in %s and names any other branch', language => {

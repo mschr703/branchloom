@@ -45,6 +45,9 @@ function qaReport(store: StudioStore, cardId: string, projectId: string, revisio
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', 'ok', '[]', ?, 1280, 800, 'null', ?)`).run(id, cardId, projectId, route, route, new Date().toISOString(), new Date().toISOString(), status, image, revision);
 }
 
+/** A run that ended before this edit no longer answers the card. */
+const workRevision = (store: StudioStore, cardId: string) => store.db.prepare('SELECT work_revision FROM cards WHERE id = ?').pluck().get(cardId);
+
 describe('card component references', () => {
   it('reuses a project-only source with prior rendered examples after an explicit new-card confirmation', async () => {
     const { root, dbPath, projectPath, store, project, card } = fixture();
@@ -93,6 +96,7 @@ describe('card component references', () => {
     const { dbPath, projectPath, store, project, card } = fixture();
     try {
       const chosen = await choose(store, card.id, projectPath, 'SettingsDialog', 'Use for settings');
+      expect(workRevision(store, card.id)).toBe(chosen.contentRevision);
       const choiceId = chosen.choices[0]!.id;
       qaReport(store, card.id, project.id, chosen.contentRevision, 'qa-compact', 'http://127.0.0.1:5173/stories/dialog/compact?token=synthetic-secret#internal');
       const one = addCardComponentVariant(store, { cardId: card.id, choiceId, expectedContentRevision: chosen.contentRevision, reportId: 'qa-compact', label: 'Compact' });
@@ -102,6 +106,7 @@ describe('card component references', () => {
       qaReport(store, card.id, project.id, one.contentRevision, 'qa-wide', 'http://127.0.0.1:5173/stories/dialog/wide');
       const two = addCardComponentVariant(store, { cardId: card.id, choiceId, expectedContentRevision: one.contentRevision, reportId: 'qa-wide', label: 'Wide' });
       expect(two.choices[0]?.variants).toHaveLength(2);
+      expect(workRevision(store, card.id)).toBe(two.contentRevision);
       const context = cardComponentChoiceContext(store, card.id, projectPath);
       expect(context).toContain('Compact'); expect(context).toContain('Wide');
       expect(context).not.toMatch(/qaReportId|qa-compact|sourceSha256|capturedAt/);
@@ -114,6 +119,7 @@ describe('card component references', () => {
       store.finishSession(session.id, 'exited', 0);
       const removed = removeCardComponentVariant(store, { cardId: card.id, variantId: two.choices[0]!.variants[0]!.id, expectedContentRevision: two.contentRevision });
       expect(removed.choices[0]?.variants).toHaveLength(1);
+      expect(workRevision(store, card.id)).toBe(removed.contentRevision);
       expect(() => assertCardComponentChoiceResume(store, card.id, session.id, projectPath)).toThrow('geändert');
     } finally { store.close(); }
     const reopened = new StudioStore(dbPath);
@@ -199,7 +205,9 @@ describe('card component references', () => {
       const running = reserveCardSession(store, { cardId: card.id, agentId: agent.id });
       expect(() => removeCardComponentChoice(store, { cardId: card.id, choiceId: selected.choices[0]!.id, expectedContentRevision: selected.contentRevision })).toThrow('Laufenden');
       store.finishSession(running.id, 'stopped', null);
-      expect(removeCardComponentChoice(store, { cardId: card.id, choiceId: selected.choices[0]!.id, expectedContentRevision: selected.contentRevision }).choices).toEqual([]);
+      const removed = removeCardComponentChoice(store, { cardId: card.id, choiceId: selected.choices[0]!.id, expectedContentRevision: selected.contentRevision });
+      expect(removed.choices).toEqual([]);
+      expect(workRevision(store, card.id)).toBe(removed.contentRevision);
       expect(project.id).not.toBe(other.id);
     } finally { store.close(); }
   });

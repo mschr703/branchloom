@@ -118,6 +118,22 @@ describe('what a card hands to an agent', () => {
     expect([left, surplus]).toEqual([[], 0]);
   });
 
+  it('tells an agent in a copy of its own that other cards can be in work', () => {
+    const f = fixture(), note = 'Other cards can be worked on at the same time';
+    expect(f.start().text).not.toContain(note);
+    // The preview already says it while the start still has to make the folder.
+    const planned = f.start({ checkout: { path: f.repo, ownFolder: false, creates: true } }).text;
+    const checkout = f.worktree();
+    const own = f.start({ checkout }).text;
+    expect(own.startsWith('Work on this card in the current project folder.\nYou work in your own copy of the project.')).toBe(true);
+    expect([times(own, note), times(planned, note)]).toEqual([1, 1]);
+    const talk = f.start({ checkout, earlier: ['Zeig auch das Datum.'], ownTask: 'Und den Wochentag.' }).text;
+    expect([times(talk, note), talk.includes('preserve unrelated changes')]).toEqual([1, true]);
+    // A review only reads what is there, and there is just one open game.
+    expect(f.start({ checkout, review: { stage: 'Prüfen', targetHead: 'a', sourceHead: 'b', diff: '+ 1' } }).text).not.toContain(note);
+    expect(f.start({ checkout, inGame: true }).text).not.toContain(note);
+  });
+
   it('tells what the card is good for as long as its goal is open', () => {
     const f = fixture(), goals = new ProjectGoals(f.store, () => undefined), projectId = f.project.id, other = f.other('Gießplan anzeigen');
     const part = (cardId: string, signs: number[]) => ({ key: cardId, cardId, title: '', description: '', points: [], after: [], signs });
@@ -406,6 +422,20 @@ describe('steps and reviews', () => {
     expect(f.start({ rework: [{ ...found, command: 'npm run test' }] }).text).toContain('Run "npm run test" before you finish.');
   });
 
+  it('hands a step the words of the review that did not release it, line by line', () => {
+    const f = fixture(), reason = '**Nicht bestanden.**\n\n- Die zweite Meldung zählt noch.\n- Der Test dazu fehlt.';
+    const { text, parts } = f.start({ stage: { name: 'Bauen', number: 1, total: 2, instruction: 'Zuerst die Tests.' }, rework: [{ about: 'review', command: null, reason, points: [] }] });
+    expect(text).toContain(`the independent review did not release the result. It only read the committed changes and said this. Work on these points and change nothing else unless the task asks for it:\n<review>\n${reason}\n</review>\n`);
+    expect(text).toContain('Never skip, delete or weaken a test only to make it pass.');
+    expect(text).toContain('Current stage: Bauen (step 1 of 2)');
+    expect(text).toContain('Zuerst die Tests.');
+    expect(text).toContain(`make ${DONE_MARKER} the exact final line`);
+    // The whole stage once more would say the opposite.
+    expect(text).not.toContain('Complete the work appropriate to this stage');
+    expect(text).not.toContain('The task itself is finished');
+    expect(parts.find(part => part.id === 'rework')).not.toHaveProperty('count');
+  });
+
   it('lets an independent review know the criteria, rules and answers, but no plans or notes of others', () => {
     const f = fixture();
     f.store.updateCard({ id: f.card.id, planningArea: 'Übersicht', nextStep: 'Beet 4 prüfen' });
@@ -417,11 +447,23 @@ describe('steps and reviews', () => {
     const { text, parts } = f.start({ checkout, review: { stage: 'Prüfen', targetHead: 'a'.repeat(40), sourceHead: 'b'.repeat(40), diff: 'diff --git a/x b/x' } });
     expect(parts.map((part) => part.id)).toEqual(['title', 'description', 'criteria', 'answers', 'rules', 'review']);
     expect(text).toMatch(/^Independently review the complete committed Git evidence below\. Do not call tools/);
+    // The evidence comes last and the frame is English. A German card still wants a German answer.
+    expect(text).toContain('Write it in the language of the task.');
     expect(text).toContain('Judge each point from the evidence');
     expect(text).toContain('<review-evidence>\ndiff --git a/x b/x\n</review-evidence>');
     expect(text).not.toContain('Check each point yourself');
-    expect(text.trimEnd().endsWith('Otherwise explain the issue and omit the markers.')).toBe(true);
+    expect(text.trimEnd().endsWith('Otherwise explain the issue and leave both lines out without mentioning them.')).toBe(true);
     expect(text).toContain(REVIEW_PASS_MARKER);
+  });
+
+  it('does not take the folder home of a project for somebody’s private folder', () => {
+    const f = fixture(), checkout = f.worktree();
+    // No written path of a home folder in the source: the check before every upload would stop at it.
+    const home = (text: string) => text.replaceAll('HOME', 'home');
+    const diff = (line: string) => home(`diff --git a/HOME/seiten/start.html b/HOME/seiten/start.html\nindex 1..2 100644\n--- a/HOME/seiten/start.html\n+++ b/HOME/seiten/start.html\n@@ -1 +1 @@\n-<p>Alt</p>\n+${line}\n`);
+    const review = (line: string) => f.start({ checkout, review: { stage: 'Prüfen', targetHead: 'a', sourceHead: 'b', diff: diff(line) } }).text;
+    expect(review('<p>Neu</p>')).toContain(home('+++ b/HOME/seiten/start.html\n'));
+    expect(() => review('<p>/HOME/anna/geheim/</p>')).toThrow('privater Benutzerpfad');
   });
 });
 

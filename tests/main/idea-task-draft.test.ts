@@ -49,6 +49,22 @@ it('continues a long remainder on another line and refuses one that no list can 
   await expect(draft([{ name: 'Rooms', cards: cards('Room', 64) }, { name: 'Tickets', cards: long(33) }])).rejects.toThrow('Invalid task stage');
 });
 
+it('keeps the plan when a sentence could contain a password and leaves out only that part', async () => {
+  const told = (result: string) => draft([{ name: 'Sign-in', cards: [{ ...card('sign-in', 'Sign in'), result }] }]);
+  for (const sentence of ['A wrong password shows an error.', 'Ein falsches Passwort zeigt eine Meldung.', 'Ohne Token bleibt die Tür zu.'])
+    expect((await told(sentence)).tasks[0]!.result).toBe(sentence);
+  for (const [answer, kept] of [
+    ['Das Passwort ist Sonnenblume.', 'Das Passwort […]'], ['Das Passwort ist geändert auf Winter99.', 'Das Passwort […]'],
+    ['The password is correct-horse-battery-staple.', 'The password […]'], ['The password is set to hunter2.', 'The password […]'],
+    // The same screen protects the cards and messages of a team. It cannot tell a state from a value, so a harmless sentence loses its end too.
+    ['Das Passwort ist falsch. Eine Meldung erscheint.', 'Das Passwort […] Eine Meldung erscheint.'],
+    ['Falsch: Meldung. Mit richtigem Passwort: Bereich erscheint. Neu laden: Abfrage.', 'Falsch: Meldung. Mit richtigem […] Neu laden: Abfrage.'],
+    ['Open https://shop.test/join?code=ABCD and look.', 'Open […]'], ['Save it to C:\\Users\\kim\\shop.', 'Save it to […]'],
+  ]) expect((await told(answer!)).tasks[0]!.result).toBe(kept);
+  const plan = await draft([{ name: 'Sign-in', cards: [card('door', 'Zugang mit Passwort: Tür öffnen'), card('hall', 'Halle', ['door'])] }]);
+  expect(plan.tasks.map(({ title, after }) => ({ title, after }))).toEqual([{ title: 'Zugang mit […]', after: [] }, { title: 'Halle', after: ['door'] }]);
+});
+
 it('refuses a left over task without a title', async () => {
   const nameless = { ...card('last', ''), title: undefined as unknown as string };
   await expect(draft([{ name: 'Rooms', cards: [...cards('Room', 64), nameless] }])).rejects.toThrow('title');

@@ -15,6 +15,7 @@ import { queueWorkflowIds } from '../shared/queue-cards';
 import { cardLabels, cardPriority } from '../shared/card-metadata';
 import { validCalendarDate, type CardScheduleEvent } from '../shared/card-schedule';
 import { columnSettings } from '../shared/column-settings';
+import { canOnlyRead } from '../shared/phase-rules';
 import { normalizedWorkflowStep, workflowStepSettings } from '../shared/workflow-step-settings';
 import { validateWorkflowProposal } from './workflow-proposal';
 import { addStepCards } from './workflow-evidence';
@@ -78,7 +79,7 @@ import { installProjectGoals } from './project-goal-store';
 import { installRunProofs, proofCounts } from './run-proof';
 import { finishedRunsByCard } from './finished-runs';
 import { installCodexObservedEvents } from './codex-observed-events';
-import { installQueueAgentReview } from './queue-agent-review';
+import { installQueueAgentReview, refusedReview } from './queue-agent-review';
 import { installBasisReceipts } from './worktree-basis-receipts';
 import { parseProjectPackage, type ProjectPackage } from './project-package';
 import { exportProjectWorkflows, importProjectWorkflows } from './project-workflows';
@@ -1804,7 +1805,8 @@ export class StudioStore {
           : step?.agentId && progress.some((item) => item.state === 'pending' && wireframeStartBlockReason(this, item.cardId))
             ? 'wireframe'
             : 'user';
-    return { ...value, pauseReason };
+    const refused = pauseReason === 'review' ? refusedReview(this, value, progress) : undefined;
+    return { ...value, pauseReason, ...(refused && { refused }) };
   }
   saveWorkflowStartError(id: string, reason: unknown): void {
     this.workflow(id);
@@ -1825,10 +1827,10 @@ export class StudioStore {
       if (step.parallel != null && typeof step.parallel !== 'boolean') throw new Error('Paralleler Schritt muss ein Ja/Nein-Wert sein.');
       if (step.parallel && (!agent || !step.useWorktree)) throw new Error('Parallele Agenten brauchen getrennte Karten-Worktrees.');
       if (step.qualityReview != null && typeof step.qualityReview !== 'boolean') throw new Error('Review step must be a yes/no value.');
-      if (step.qualityReview && (index !== steps.length - 1 || agent?.kind !== 'codex' || !step.useWorktree || step.parallel
+      if (step.qualityReview && (index !== steps.length - 1 || !agent || !canOnlyRead(agent.kind) || !step.useWorktree || step.parallel
         || !steps.slice(0, index).some((previous) => previous.agentId && previous.agentId !== step.agentId)
         || steps.slice(0, index).some((previous) => previous.agentId === step.agentId)))
-        throw new Error('Independent review must be the final, nonparallel worktree step with a separate Codex CLI preset.');
+        throw new Error('Independent review must be the final, nonparallel worktree step with a separate Codex or Claude Code preset.');
       return { ...step, ...workflowStepSettings(agent?.kind ?? null, step.model, step.effort), useWorktree: step.useWorktree === true, parallel: step.parallel === true, qualityReview: step.qualityReview === true };
     });
   }
@@ -2029,6 +2031,14 @@ export class StudioStore {
   }
   resetWorkflowReview(id: string, stepIndex: number): void {
     this.db.prepare(`UPDATE workflow_progress SET state = 'pending', session_id = NULL WHERE workflow_id = ? AND step_index = ? AND state = 'needs_review' AND ${stillInRoute}`).run(id, stepIndex);
+  }
+  /** Takes cards of the current step back to an earlier one. The others keep what they have finished. Whoever approved a later step has not seen the new version. */
+  returnWorkflowCards(id: string, stepIndex: number, cardIds: string[]): void {
+    const current = this.workflow(id).currentStep;
+    const reset = this.db.prepare("UPDATE workflow_progress SET state = 'pending', session_id = NULL WHERE workflow_id = ? AND step_index BETWEEN ? AND ? AND card_id = ?");
+    for (const cardId of cardIds) reset.run(id, stepIndex, current, cardId);
+    this.db.prepare('DELETE FROM workflow_step_approvals WHERE workflow_id = ? AND step_index > ?').run(id, stepIndex);
+    this.db.prepare('UPDATE workflows SET current_step = ?, updated_at = ? WHERE id = ?').run(stepIndex, now(), id);
   }
   finishWorkflowCard(sessionId: string, complete: boolean): void {
     this.db.prepare("UPDATE workflow_progress SET state = ? WHERE session_id = ? AND state = 'running'").run(complete ? 'complete' : 'needs_review', sessionId);

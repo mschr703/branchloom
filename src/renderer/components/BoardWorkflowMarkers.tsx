@@ -1,6 +1,7 @@
 import type { LanguagePreference } from '../language';
 import { boardLabels } from '../board-language';
 import type { BoardWorkflowSignal } from '../board-workflow-signals';
+import { reviewRefusalText } from './review-refusal-language';
 
 const MAX_VISIBLE_STEPS = 8;
 
@@ -11,7 +12,7 @@ export function BoardWorkflowMarkers({ language = 'de', cardId, signal }: { lang
     : signal.states.includes('manual_wait') ? 'manual_wait'
       : signal.states.includes('running') ? 'running' : signal.states.includes('limit') ? 'limit' : null;
   const attentionIndex = attentionState ? signal.states.indexOf(attentionState) : -1;
-  const attentionLabel = attentionState === 'needs_review' ? t(signal.failed ? 'notFinished' : 'reviewNeeded')
+  const attentionLabel = attentionState === 'needs_review' ? signal.refused ? reviewRefusalText.text(language, 'Nicht freigegeben') : t(signal.failed ? 'notFinished' : 'reviewNeeded')
     : attentionState === 'manual_wait' ? t('waitingForYou')
       : attentionState === 'running' ? t('agentActive') : null;
   return <span className="board-workflow-signal" data-attention={attentionState ?? undefined} title={signal.summary}>

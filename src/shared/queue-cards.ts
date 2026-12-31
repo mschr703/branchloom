@@ -17,8 +17,8 @@ export const triesAgain = (workflow: Workflow): boolean => !workflow.queueSkip &
   && (workflow.state === 'draft' ? Boolean(workflow.queueHold)
     : workflow.state === 'paused' && (workflow.pauseReason === 'review' || workflow.pauseReason === 'user' && Boolean(workflow.startError ?? workflow.queueHold)));
 
-/** `expected` is what the person saw. A second click then finds that something has changed. */
-export interface QueueRetry { projectId: string; workflowId: string; expected: Pick<Workflow, 'state' | 'currentStep' | 'pauseReason' | 'updatedAt'> }
+/** `expected` is what the person saw. A second click then finds that something has changed. `correct` only comes from a person, see `setWorkflowState`. */
+export interface QueueRetry { projectId: string; workflowId: string; correct?: true; expected: Pick<Workflow, 'state' | 'currentStep' | 'pauseReason' | 'updatedAt'> }
 
 export const queueRetry = ({ id, projectId, state, currentStep, pauseReason, updatedAt }: Workflow): QueueRetry =>
   ({ projectId, workflowId: id, expected: { state, currentStep, pauseReason, updatedAt } });

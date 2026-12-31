@@ -153,6 +153,8 @@ export function board(options: BoardOptions = {}) {
       .sort((a, b) => starts.findIndex(item => item.title === a) - starts.findIndex(item => item.title === b)),
     active: () => (store.projectQueue(project.id).activeWorkflowIds ?? []).map(flow => store.card(store.workflow(flow).cardIds[0]!).title),
     column: (title: string) => columns.find(item => item.id === store.card(id(title)).columnId)!.name,
+    /** The run ends with this final message. */
+    end,
     /** The agent committed its work and confirmed the end. */
     succeed: async (title: string, change = true) => {
       const folder = store.cardWorktree(id(title))?.path;

@@ -41,6 +41,29 @@ export interface UntestedResult {
 /** Why the last run of a card does not say that the work in its folder is finished: it was stopped there, or it worked in the project folder instead. */
 export type LastRunDoubt = 'stopped' | 'elsewhere';
 
+/** Something that holds for a card and is different from what its last run started with. Only what a person saved or approved. */
+export interface ChangedRequirement {
+  /** `unknown` when nothing says any more what it was. */
+  kind: 'decision' | 'rule' | 'design' | 'style' | 'source' | 'project' | 'unknown';
+  /** `moved`: it reads as before and concerns this card in another way or no longer. `again`: it did not hold when the agent last looked. */
+  change: 'new' | 'gone' | 'changed' | 'moved' | 'again';
+  /** The words of the decision or rule. Missing when they are no longer saved. */
+  text?: string;
+  /** How a decision came to this card. */
+  via?: 'direct' | 'prerequisite' | 'possible';
+  /** The other cards a decision names. */
+  cards?: string[];
+  /** What a decision and the card both name when nobody connected them. */
+  words?: string[];
+}
+
+export interface RequirementChanges {
+  /** Holds the result back until a new run. */
+  changed: ChangedRequirement[];
+  /** Shares only a single word with the card. A person sees it before the result goes into the project. */
+  nearby: ChangedRequirement[];
+}
+
 export interface IntegrationEvidence {
   configuredScript: string | null;
   test: IntegrationTestEvidence | null;
@@ -49,4 +72,6 @@ export interface IntegrationEvidence {
   lastRun?: LastRunDoubt;
   /** There are open files in the project folder. They stay as they are, and the test does not see them. */
   openFiles?: true;
+  /** Missing when everything is as it was at the start of the last run. */
+  requirements?: RequirementChanges;
 }

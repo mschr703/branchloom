@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { ApiContractCardBinding, ApiContractCheck, ApiContractDraft, ApiContractField, ApiContractLiveCheck, ApiContractMismatch, ApiContractOverview, ApiContractPreview, ApiContractVersion } from '../shared/api-contract';
 import type { StudioStore } from './store';
+import { WORK_CHANGED } from './card-work-revision';
 
 interface VersionRow { project_id: string; revision: number; fingerprint: string; draft_json: string; example_json: string; error_json: string; created_at: string }
 interface BindingRow { card_id: string; revision: number; fingerprint: string; bound_at: string }
@@ -151,7 +152,7 @@ export function bindCardApiContract(store: StudioStore, input: { projectId: stri
         ON CONFLICT(card_id) DO UPDATE SET project_id = excluded.project_id, revision = excluded.revision, bound_at = excluded.bound_at`)
         .run(card.id, input.projectId, input.revision, new Date().toISOString());
     } else store.db.prepare('DELETE FROM card_api_contract_bindings WHERE card_id = ? AND project_id = ?').run(card.id, input.projectId);
-    store.db.prepare('UPDATE cards SET content_revision = content_revision + 1, updated_at = ? WHERE id = ?').run(new Date().toISOString(), card.id);
+    store.db.prepare(`UPDATE cards SET ${WORK_CHANGED}, updated_at = ? WHERE id = ?`).run(new Date().toISOString(), card.id);
   })();
   return apiContractOverview(store, input.projectId);
 }

@@ -1,5 +1,9 @@
 import type Database from 'better-sqlite3';
+import { adoptedResultStands, openedAgain } from './adopted-card';
 import { requireMemberResultReviews } from './board-reviews';
+import { fitsCard } from './card-work-revision';
+import { cardSessionOccupied } from './local-session-occupancy';
+import type { StudioStore } from './store';
 import type { TeamMemberTransferStore, MemberTransferReceipt } from './team-member-transfer-store';
 import { daysLeft, type ResultRetention } from './team-member-result-cleaning';
 import { requireTeamProjectCapability } from './team-workspace';
@@ -25,6 +29,10 @@ export interface MemberResult extends MemberTransferReceipt {
 /** What everyone in the project sees at the card. Only the owner and the sender see more. */
 export interface MemberResultDecisionReceipt { transferId: string; decision: MemberResultDecision; decidedAt: string }
 export interface CardResult { outdated?: true; transferId: string; runId: string; memberId: string; receivedAt: string; decision: MemberResultDecision | null }
+
+export interface AdoptedResult { cardId: string; transferId: string; runId: string }
+/** With more of them only the newest ones count. */
+export const MAX_ADOPTED_RESULTS = 5_000;
 
 export const RESULT_GONE = 'The team server no longer has this result.';
 export const RESULT_ADOPTED = 'This result is already in the project.';
@@ -192,17 +200,47 @@ export function noteOwnDecision(db: Database.Database, { transferId, cardId }: {
     ON CONFLICT(transfer_id) DO UPDATE SET decision = excluded.decision, decided_at = excluded.decided_at, decided_by = excluded.decided_by`).run(transferId, decision, new Date().toISOString(), by);
 }
 
-/** The newest result of every card. `own`: the project lies on this device. */
-export function lastCardResults(db: Database.Database, projectId: string, cardIds: ReadonlySet<string>, own = false, corrections = false, ordinaryOnly = false): Map<string, CardResult> {
-  const rows = db.prepare(`SELECT transfer.transfer_id AS transferId, json_extract(manifest_json, '$.cardId') AS cardId, json_extract(manifest_json, '$.runId') AS runId,
+/** From the oldest to the newest. */
+const cardResultRows = (db: Database.Database, projectId: string, corrections: boolean, ordinaryOnly: boolean) =>
+  db.prepare(`SELECT transfer.transfer_id AS transferId, json_extract(manifest_json, '$.cardId') AS cardId, json_extract(manifest_json, '$.runId') AS runId,
       json_extract(manifest_json, '$.memberId') AS memberId, received_at AS receivedAt, decision.decision,
       ${corrections ? earlierSubmission : '0'} AS outdated
     FROM team_member_result_transfers transfer LEFT JOIN team_member_result_decisions decision ON decision.transfer_id = transfer.transfer_id
     WHERE json_extract(manifest_json, '$.projectId') = ? ${corrections ? visibleCorrection : ordinaryOnly ? ordinaryTransfers : ''}
     ORDER BY received_at, transfer.transfer_id`).all(projectId) as (Omit<CardResult, 'outdated'> & { cardId: string; outdated: number })[];
-  const last = new Map(rows.filter(row => cardIds.has(row.cardId)).map(({ cardId, outdated, ...result }) =>
+
+/** The newest result of every card. `own`: the project lies on this device. */
+export function lastCardResults(db: Database.Database, projectId: string, cardIds: ReadonlySet<string>, own = false, corrections = false, ordinaryOnly = false): Map<string, CardResult> {
+  const last = new Map(cardResultRows(db, projectId, corrections, ordinaryOnly).filter(row => cardIds.has(row.cardId)).map(({ cardId, outdated, ...result }) =>
     [cardId, { ...result, ...(outdated && { outdated: true as const }) }] as const));
   return own ? new Map([...last].map(([cardId, result]) => [cardId, { ...result, decision: ownDecision(db, result.transferId, cardId).decision }])) : last;
+}
+
+/** What came into the project: the newest adopted result of every card. The archive and a newer result that waits take nothing out of it. */
+export function adoptedResults(db: Database.Database, projectId: string, own: boolean, corrections: boolean, ordinaryOnly: boolean): AdoptedResult[] {
+  const found = new Map<string, AdoptedResult>();
+  for (const { cardId, transferId, runId, decision } of cardResultRows(db, projectId, corrections, ordinaryOnly).reverse()) {
+    if (found.size === MAX_ADOPTED_RESULTS) break;
+    if (!found.has(cardId) && (own ? ownDecision(db, transferId, cardId).decision : decision) === 'adopted') found.set(cardId, { cardId, transferId, runId });
+  }
+  return [...found.values()];
+}
+
+/**
+ * The result of this card is in the project and still is all the card asks for: nobody changed the work, started it again or took the
+ * card back since then. How the card is sorted says nothing about that. `last`: its newest result, see `lastCardResults`.
+ */
+export function cardSettled(store: StudioStore, cardId: string, last: CardResult | undefined, own: boolean): boolean {
+  const { db } = store;
+  // On the owner's device the line of cards also knows the work of the owner's own agents.
+  if (own && adoptedResultStands(store, cardId)) return true;
+  if (last?.decision !== 'adopted' || last.outdated || cardSessionOccupied(db, cardId)) return false;
+  // A joint plan may keep the card where it is, so its column does not have to say that it is finished.
+  const since = ownDecision(db, last.transferId, cardId).decidedAt;
+  return !openedAgain(db, cardId, since) && !!db.prepare(`SELECT 1 FROM (SELECT id, card_id, card_revision AS content_revision, state, exit_code, stop_requested_at FROM team_member_runs
+      WHERE card_id = @cardId ORDER BY created_at DESC, rowid DESC LIMIT 1) run
+    WHERE run.id = @runId AND run.state = 'succeeded' AND run.exit_code = 0 AND run.stop_requested_at IS NULL AND ${fitsCard('run')}
+      AND NOT EXISTS (SELECT 1 FROM sessions WHERE card_id = run.card_id AND started_at >= @since)`).get({ cardId, runId: last.runId, since });
 }
 
 /** What the pages of the owner need to know about the results of colleagues, without asking the own team server. */

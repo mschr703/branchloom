@@ -65,6 +65,7 @@ function workflowStatus(snapshot: ProjectSnapshot, workflow: Workflow): { status
   if (workflow.pauseReason === 'wireframe') return { status: 'attention', label: 'Designfreigabe nötig', detail: 'Wireframe prüfen' };
   if (workflow.pauseReason === 'haltpoint') return { status: 'paused', label: 'Haltepunkt erreicht', detail: 'Wartet auf Fortsetzung' };
   if (workflow.pauseReason === 'user') return { status: 'paused', label: 'Pausiert', detail: 'Vom Nutzer pausiert' };
+  if (workflow.refused) return { status: 'attention', label: 'Nicht freigegeben', detail: 'Antwort der Prüfung lesen' };
   if (workflow.pauseReason === 'review') return { status: 'attention', label: 'Prüfung nötig', detail: 'Agentenlauf prüfen' };
   if (workflow.pauseReason === 'manual') return { status: 'attention', label: 'Bestätigung nötig', detail: 'Manuellen Schritt abschließen' };
   if (workflow.pauseReason === 'approval') return { status: 'attention', label: 'Freigabe nötig', detail: 'Nächsten Schritt freigeben' };

@@ -15,6 +15,7 @@ import { cleanStatus } from './worktree-basis-guards';
 import { standingExtras } from './worktree-extras';
 import { oid } from './worktree-inspection';
 import { removedFolder } from './worktree-removal';
+import { fitsCard } from './card-work-revision';
 
 export function openRoundQuestion(store: StudioStore, sessionId: string): boolean {
   return !!store.db.prepare(`SELECT 1 FROM agent_questions WHERE session_id = ?
@@ -117,7 +118,7 @@ function verifyParent(store: StudioStore, parent: Workflow): string {
   // Adoption can replace unfinished steps, but never a withdrawn source or a new decision.
   const adopted = parent.state === 'done' && adoptionStands(store, parent.id);
   const steps = store.db.prepare(`SELECT p.step_index, p.state, p.session_id, s.exit_code, s.state AS session_state,
-    s.worktree_path, r.content_revision = c.content_revision AS current
+    s.worktree_path, ${fitsCard('r')} AS current
     FROM workflow_progress p JOIN cards c ON c.id = p.card_id
     LEFT JOIN sessions s ON s.id = p.session_id AND s.card_id = p.card_id
     LEFT JOIN session_card_revisions r ON r.session_id = s.id AND r.card_id = c.id
@@ -183,7 +184,7 @@ function checkManualWorktree(store: StudioStore, flow: Workflow, cardId: string,
     JOIN session_finalizations f ON f.session_id=s.id AND f.stop_requested_at IS NULL
       AND f.process_exit_code=0 AND f.git_capture_state='captured'
     JOIN session_usage_origins o ON o.session_id=s.id AND o.workflow_id=p.workflow_id AND o.origin='workflow'
-    JOIN session_card_revisions r ON r.session_id=s.id AND r.card_id=c.id AND r.content_revision=c.content_revision
+    JOIN session_card_revisions r ON r.session_id=s.id AND r.card_id=c.id AND ${fitsCard('r')}
     JOIN card_worktrees t ON t.card_id=c.id AND t.project_id=c.project_id AND t.path=s.worktree_path AND t.created_at<=s.started_at
     JOIN session_run_git_result g ON g.session_id=s.id AND g.git_scope='card-worktree' AND g.preexisting_changes=0
     WHERE p.workflow_id=@flow AND p.step_index=@prior AND p.card_id=@card AND p.state='complete'
