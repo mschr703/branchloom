@@ -202,10 +202,11 @@ function changes(db: Database.Database, projectId: string, local: boolean, hoste
         // A match that this run answers for stays one, whatever else came onto the board.
         : sent.has(id) || run.original?.includes(held) || run.offered?.includes(held) ? 'possible' as const : null;
       if (!via && match) {
-        // The agent was given it. Or it held before the start and shares nothing more with this card since then, only the board around them changed.
-        const before = start?.told.includes(short(digest)) || words.length > 0 && start?.seen.includes(shared.get(id)!);
         // A single word proves no connection. The person sees it before anything is taken over. Nobody would in a shared project.
-        if (!before && match.near && local) near.push({ ...item, words });
+        const single = match.near && local;
+        // The agent was given it. Or that one word was there at the start already, and only the board around them changed.
+        const before = start?.told.includes(short(digest)) || single && start?.seen.includes(shared.get(id)!);
+        if (!before && single) near.push({ ...item, words });
         else if (!before) via = 'possible';
       }
       return via ? [{ ...item, key: (via === 'direct' ? '' : via + ':') + digest, via, words }] : [];
@@ -420,14 +421,17 @@ export function requirementChanges(store: StudioStore, cardId: string): Requirem
   const words = (text = '') => !text || unsafe([text]) ? {} : { text: clip(compact(text), 200) };
   const title = db.prepare('SELECT title FROM cards WHERE id=?').pluck();
   const names = (cards: readonly string[]) => cards.filter(id => id !== cardId).flatMap(id => title.get(id) as string | undefined ?? []);
-  const earlier = former(db, projectId, local), { from } = knownBy(row) ?? NOTHING, started = Date.parse(store.session(writer!).startedAt);
+  const earlier = former(db, projectId, local), { from } = knownBy(row) ?? NOTHING;
+  // A conversation that only went on may not have been told since, so its beginning is what counts.
+  const began = Date.parse(db.prepare(`SELECT min(started_at) FROM sessions WHERE id=@run
+    OR card_id=@cardId AND codex_thread_id=(SELECT codex_thread_id FROM sessions WHERE id=@run)`).pluck().get({ run: writer, cardId }) as string);
   const original = JSON.parse(row.original) as string[], left = new Set<string>();
   /** It was edited since the run got it. */
   const edited = new Set(Object.entries(from).flatMap(([key, id]) => current.all.has(key) || current.from[key] ? [] : [id]));
   const decision = ({ id, digest, what, cards, at, key, via, words: shared = [] }: Version['near'][number] & Partial<Version['entries'][number]>): ChangedRequirement => ({ kind: 'decision',
     change: key && original.includes(key) ? 'again' : left.has(short(digest)) ? 'moved' : edited.has(id) ? 'changed'
-      // One from before the start came to this card in another way, for example with a label. A conversation may only not have been told yet.
-      : from[short(digest)] || !(Date.parse(at) < started) ? 'new' : 'moved', ...words(what), ...(via && { via }),
+      // One from before came to this card in another way, for example with a label.
+      : Date.parse(at) < began ? 'moved' : 'new', ...words(what), ...(via && { via }),
     ...(names(cards).length > 0 && { cards: names(cards) }), ...(shared.length > 0 && { words: shared }) });
   /** What is gone and left no words behind is said once. */
   const once = (items: ChangedRequirement[]) => items.filter((item, at) => item.text || items.findIndex(other => !other.text) === at);

@@ -13,6 +13,9 @@ import { bindRunSources } from '../../src/main/run-source-access';
 import { recordSessionStartPackage } from '../../src/main/session-evidence';
 import { composeStart, decisionsPart, projectRulePart, rulesPart } from '../../src/main/start-package';
 import { StudioStore } from '../../src/main/store';
+import { postTeamProjectMessage } from '../../src/main/team-project-discussion';
+import { createTeamWorkspace } from '../../src/main/team-workspace';
+import { decisionPost } from '../../src/shared/team-decision';
 
 const LAMPS = 'Die Lampen am Fenster sind gelb.';
 
@@ -250,6 +253,29 @@ describe('a board that grows', () => {
     expect(f.hints()).toEqual([]);
     f.decide('Die Lampen am Fenster sind rot.');
     expect(f.hints()).toEqual([f.camera]);
+  });
+
+  it('holds back what the agent never got when more than a single word connects it, although it is older than the run', () => {
+    const f = train(), what = 'Die Kamera am Fenster bleibt aus.';
+    const [other] = ['Kamera und Fenster putzen', 'Kamera vor dem Fenster', 'Fenster mit Kamera'].map(title => f.card(title));
+    f.store.db.prepare('UPDATE notes SET updated_at=? WHERE id=?').run('2026-01-01T00:00:00.000Z', f.decide(what).id);
+    f.finish(f.camera);
+    expect(f.held()).toEqual([]);
+    f.store.setCardArchived({ id: other!, archived: true });
+    expect(f.held()).toEqual([f.camera]);
+    expect(requirementChanges(f.store, f.camera)).toEqual({ nearby: [], changed: [
+      { kind: 'decision', change: 'moved', text: what, via: 'possible', cards: ['Lampen in der Küche'], words: ['Kamera', 'Fenster'] }] });
+  });
+
+  it('holds back what the agent never got because of a single word in a shared project', () => {
+    const f = train(), [other] = ['Fenster putzen', 'Fenster im Speisewagen', 'Vorhang am Fenster'].map(title => f.card(title));
+    const { credential } = createTeamWorkspace(f.store.db, { workspaceName: 'Beispielteam', projectId: f.projectId, ownerName: 'Mara' });
+    postTeamProjectMessage(f.store, { credential, projectId: f.projectId, mutationId: randomUUID(), topicCardId: null, body: decisionPost({ what: LAMPS, why: '', cards: [], replaces: [] }) });
+    f.finish(f.camera);
+    expect(f.held()).toEqual([]);
+    f.store.setCardArchived({ id: other!, archived: true });
+    expect(f.held()).toEqual([f.camera]);
+    expect(requirementChanges(f.store, f.camera).nearby).toEqual([]);
   });
 
   it('does not take back what the agent already followed', () => {
