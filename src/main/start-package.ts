@@ -75,6 +75,8 @@ export interface StartRequest {
   handoff?: string;
   /** A team agreement already carries the notes of earlier runs. */
   coordinated?: boolean;
+  /** The run works in the open game. All cards of the project change that one in turn, none has a copy of it. */
+  inGame?: boolean;
   /** An independent, read-only review of committed changes. */
   review?: { stage: string; targetHead: string; sourceHead: string; diff: string };
   /** Points of a design review this run works on. */
@@ -220,6 +222,11 @@ function references(store: StudioStore, cardId: string, linked: ReturnType<typeo
   });
 }
 
+/** A plan can keep two cards apart, but not what each agent adds on its own, such as a section in the README.
+ *  Both results would then change the same lines, and one of them needs another run before it can be used. */
+export const OWN_COPY = 'You work in your own copy of the project. Other cards can be worked on at the same time in copies of their own, and all results are put together later. '
+  + 'Keep new work in files of its own. Change files that several cards could touch, for example the README, the start page or the project file, only where this card cannot work without it.';
+
 const intros = {
   card: START_LINE,
   conversation: START_LINE + ' Inspect existing work first and preserve unrelated changes.\n'
@@ -346,7 +353,9 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
 
   // A card made from one short message has the same words as title, description and request.
   const sameAsTitle = (text: string) => compact(text) === compact(card.title);
-  add('title', (review ? intros.review : request.earlier ? intros.conversation : intros.card) + (sameAsTitle(own) ? '' : `\n\nTask: ${card.title}`),
+  const ownCopy = !review && !request.inGame && (request.checkout.ownFolder || request.checkout.creates);
+  add('title', (review ? intros.review : request.earlier ? intros.conversation : intros.card) + (ownCopy ? `\n${OWN_COPY}` : '')
+    + (sameAsTitle(own) ? '' : `\n\nTask: ${card.title}`),
     [{ field: 'Kartentitel', text: card.title }]);
   // The person may have started from the saved text. Whole lines only, a word in common is not a copy.
   const copied = description && `\n${lines(own)}\n`.includes(`\n${lines(description)}\n`);

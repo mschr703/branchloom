@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
-import { composeStart } from '../../src/main/start-package';
+import { composeStart, OWN_COPY } from '../../src/main/start-package';
 import { memberStartParts, type MemberStart } from '../../src/main/team-start-package';
 import { START_TEXT_LIMIT } from '../../src/shared/start-package';
 import type { TeamCardTask } from '../../src/shared/team-card-task';
@@ -11,10 +11,12 @@ const task: TeamCardTask = { area: 'Shop', labels: ['Oberfläche'], nextStep: 'F
   criteria: ['Neben jedem Getränk steht der Preis.', 'Bei zu wenig Münzen ist er rot.'],
   larger: { title: 'Getränkeautomat bauen', parts: ['Münzen einwerfen'] }, reasons: ['Rot fehlte.'], design: 'Design v2\nGroße Umrisse.' };
 const start: MemberStart = { title: 'Preis anzeigen', description: 'Der Automat zeigt den Preis.', task };
+const intro = 'Work on this shared project card in this isolated Git worktree.\n' + OWN_COPY;
 const text = (more: Partial<MemberStart> = {}, leaveOut?: Parameters<typeof composeStart>[1]) => composeStart(memberStartParts({ ...start, ...more }), leaveOut).text;
 
 it('says everything the card has to say, each thing once and without empty parts', () => {
   expect(text()).toBe(`Work on this shared project card in this isolated Git worktree.
+You work in your own copy of the project. Other cards can be worked on at the same time in copies of their own, and all results are put together later. Keep new work in files of its own. Change files that several cards could touch, for example the README, the start page or the project file, only where this card cannot work without it.
 
 Task: Preis anzeigen
 Area: Shop · Labels: Oberfläche
@@ -39,13 +41,19 @@ Review existing work before removing anything. The change does not prove that an
 Design v2
 Große Umrisse.`);
   const bare = { area: '', labels: [], nextStep: '', criteria: [], larger: null, reasons: [], design: '' };
-  expect(text({ description: '', task: bare })).toBe('Work on this shared project card in this isolated Git worktree.\n\nTask: Preis anzeigen');
-  expect(text({ description: ' Preis  anzeigen', task: bare })).toBe('Work on this shared project card in this isolated Git worktree.\n\nTask: Preis anzeigen');
+  expect(text({ description: '', task: bare })).toBe(intro + '\n\nTask: Preis anzeigen');
+  expect(text({ description: ' Preis  anzeigen', task: bare })).toBe(intro + '\n\nTask: Preis anzeigen');
+});
+
+it('mentions other cards only where the results are put together later', () => {
+  const repository = { fullName: 'example/source', defaultBranch: 'main', visibility: 'private' as const, rules: '', privatePaths: [] };
+  expect(text().split(OWN_COPY)).toHaveLength(2);
+  for (const alone of [{ replay: true }, { repository }, { studio: 'Garten' }]) expect(text(alone)).not.toContain(OWN_COPY);
 });
 
 it('falls back to the saved plan of a team server that does not know the task yet', () => {
   expect(text({ task: undefined, planning: 'Saved card plan:\nPlanning area: Shop' }))
-    .toBe('Work on this shared project card in this isolated Git worktree.\n\nTask: Preis anzeigen\n\nDer Automat zeigt den Preis.\n\nSaved card plan:\nPlanning area: Shop');
+    .toBe(intro + '\n\nTask: Preis anzeigen\n\nDer Automat zeigt den Preis.\n\nSaved card plan:\nPlanning area: Shop');
   // With the task the plan would say the same again, and its date is no part of the work.
   expect(text({ planning: 'Saved card plan:\nPlanned date: 2026-12-30' })).not.toContain('Planned date');
 });

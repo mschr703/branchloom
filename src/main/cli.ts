@@ -410,7 +410,7 @@ export class SessionRunner {
     const tree = input.useWorktree === true ? this.store.cardWorktree(card.id) : null;
     const parts = cardStartParts(this.store, { cardId: card.id, ownTask,
       checkout: { path: tree?.path ?? project.path, ownFolder: Boolean(tree), ...(input.useWorktree === true && !tree && { creates: true }) },
-      stage: input.stage, earlier: input.earlier, handoff: input.handoff, review: input.review, rework: input.rework, coordinated: Boolean(shared),
+      inGame: studio !== null, stage: input.stage, earlier: input.earlier, handoff: input.handoff, review: input.review, rework: input.rework, coordinated: Boolean(shared),
       answered: input.memory?.sources.map((source) => source.id) }, preview ? this.recentReads : {});
     const add = (id: StartPartId, text: string | undefined, field?: string, count?: number) => {
       if (text?.trim()) parts.push({ id, text: text.trim(), ...(field && { check: [{ field, text }] }), ...(count !== undefined && { count }) });
