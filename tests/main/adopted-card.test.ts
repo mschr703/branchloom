@@ -518,6 +518,9 @@ describe('the result behind a finished card', () => {
     f.adopt(id);
     const later = f.store.createColumn({ projectId: f.projectId, name: 'Shipped' }).id;
     const to = (columnId: string) => f.store.moveCard({ id, columnId });
+    const mark = (completed: boolean) => f.store.setCardCompleted({ id, completed });
+    const toTheFront = (columnId: string) => { while (f.store.snapshot(f.projectId).columns[0]!.id !== columnId) f.store.reorderColumn({ id: columnId, direction: 'left' }); };
+    const nextMoment = () => { const now = Date.now(); while (Date.now() === now); };
     const sorted = {
       nothing: () => undefined,
       label: () => f.store.updateCard({ id, labels: ['checked'] }),
@@ -532,6 +535,13 @@ describe('the result behind a finished card', () => {
       rule: () => addStarterRules(f.store, { projectId: f.projectId, rules: ['Every shelf has two boards.'] }),
       unlinked: () => setCardRunDependencies(f.store, { cardId: id, prerequisiteCardIds: [] }),
       renamed: () => f.store.updateColumn({ id: f.column('Done'), name: 'On the wall' }),
+      markedAgain: () => { mark(true); mark(false); mark(true); },
+      markedOnTheLeft: () => { to(f.column('Executing')); nextMoment(); mark(true); },
+      doneAgain: () => { mark(true); mark(false); to(f.column('Executing')); nextMoment(); to(f.column('Done')); },
+      // Nobody touched the card, only its board has another order.
+      itsColumnInFront: () => { to(later); toTheFront(later); },
+      doneInFront: () => toTheFront(f.column('Done')),
+      doneGone: () => { for (const cardId of [plan, other, id]) f.store.moveCard({ id: cardId, columnId: later }); f.store.deleteColumn(f.column('Done')); },
     };
     expect(after(f, id, sorted)).toEqual(all(sorted, true));
     const session = () => f.store.createSession({ cardId: id, agentId: f.agent.id }).id;
@@ -548,6 +558,11 @@ describe('the result behind a finished card', () => {
         for (const cardId of [plan, other, id]) f.store.moveCard({ id: cardId, columnId: f.column('Executing') });
         f.store.deleteColumn(f.column('Done'));
       },
+      reopenedBehindDone: () => { to(f.column('Executing')); toTheFront(f.column('Done')); },
+      unmarked: () => { mark(true); mark(false); },
+      // The last word counts, and the mark is older than the way back.
+      markedAndReopened: () => { mark(true); to(f.column('Executing')); },
+      unmarkedAndFurther: () => { mark(true); mark(false); to(later); },
       // Neither its column nor another label makes the old result fit the new task.
       finishedByHand: () => { f.store.updateCard({ id, description: 'It needs a door.' }); to(f.column('Executing')); to(f.column('Done')); },
       sortedAfterwards: () => { f.store.updateCard({ id, title: 'Shelf with a door' }); f.store.updateCard({ id, labels: ['checked'] }); },
@@ -556,6 +571,9 @@ describe('the result behind a finished card', () => {
     f.store.updateCard({ id, labels: ['checked'] });
     f.restart();
     expect(adoptedResultStands(f.store, id)).toBe(true);
+    asked.reopenedBehindDone();
+    f.restart();
+    expect(adoptedResultStands(f.store, id)).toBe(false);
   });
 
   it('falls with its mark on a board without a column for finished work', () => {

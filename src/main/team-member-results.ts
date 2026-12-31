@@ -1,7 +1,6 @@
 import type Database from 'better-sqlite3';
-import { adoptedResultStands } from './adopted-card';
+import { adoptedResultStands, openedAgain } from './adopted-card';
 import { requireMemberResultReviews } from './board-reviews';
-import { finishedByHand } from './card-releases';
 import { fitsCard } from './card-work-revision';
 import { cardSessionOccupied } from './local-session-occupancy';
 import type { StudioStore } from './store';
@@ -236,15 +235,12 @@ export function cardSettled(store: StudioStore, cardId: string, last: CardResult
   // On the owner's device the line of cards also knows the work of the owner's own agents.
   if (own && adoptedResultStands(store, cardId)) return true;
   if (last?.decision !== 'adopted' || last.outdated || cardSessionOccupied(db, cardId)) return false;
-  return !!db.prepare(`SELECT 1 FROM (SELECT id, card_id, card_revision AS content_revision, state, exit_code, stop_requested_at FROM team_member_runs
-      WHERE card_id = @cardId ORDER BY created_at DESC, rowid DESC LIMIT 1) run JOIN cards c ON c.id = run.card_id JOIN columns here ON here.id = c.column_id
+  // A joint plan may keep the card where it is, so its column does not have to say that it is finished.
+  const since = ownDecision(db, last.transferId, cardId).decidedAt;
+  return !openedAgain(db, cardId, since) && !!db.prepare(`SELECT 1 FROM (SELECT id, card_id, card_revision AS content_revision, state, exit_code, stop_requested_at FROM team_member_runs
+      WHERE card_id = @cardId ORDER BY created_at DESC, rowid DESC LIMIT 1) run
     WHERE run.id = @runId AND run.state = 'succeeded' AND run.exit_code = 0 AND run.stop_requested_at IS NULL AND ${fitsCard('run')}
-      AND NOT EXISTS (SELECT 1 FROM sessions WHERE card_id = c.id AND started_at >= @since)
-      -- A joint plan may keep the card where it is. Only the way back to the left opens it again.
-      AND (@finished OR NOT EXISTS (SELECT 1 FROM card_column_events e LEFT JOIN columns was ON was.id = e.from_column_id
-          WHERE e.card_id = c.id AND e.recorded_at >= @since AND (was.id IS NULL OR was.position > here.position)
-        UNION ALL SELECT 1 FROM card_schedule_events WHERE card_id = c.id AND kind = 'completion' AND after_value IS NULL AND recorded_at >= @since))`)
-    .get({ cardId, runId: last.runId, since: ownDecision(db, last.transferId, cardId).decidedAt, finished: Number(finishedByHand(db, cardId)) });
+      AND NOT EXISTS (SELECT 1 FROM sessions WHERE card_id = run.card_id AND started_at >= @since)`).get({ cardId, runId: last.runId, since });
 }
 
 /** What the pages of the owner need to know about the results of colleagues, without asking the own team server. */
