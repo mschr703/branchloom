@@ -4,6 +4,7 @@ import { isReplaced } from '../shared/decisions';
 import { noteTitleKey, wikiLinkTitles } from '../shared/memory-links';
 import { RUN_KNOWLEDGE_HINT } from '../shared/run-knowledge';
 import type { Card } from '../shared/types';
+import { questionFitsCard } from './agent-questions';
 import { knowledgeMatches, type KnowledgeReason } from './card-knowledge';
 import { isCardReference } from './card-reference-lock';
 import { clip, compact, memoryTopics, unsafe } from './memory-passage';
@@ -40,14 +41,14 @@ interface DecisionRow {
   answer_id: string; answer: string; answered_at: string; delivered_at: string;
 }
 
-/** Only explicit human answers for this exact card revision or a direct prerequisite. No session text. */
+/** Only explicit human answers for this card or a direct prerequisite, while it still asks for the same. No session text. */
 function decisions(store: StudioStore, card: Card, relations: ReturnType<typeof prerequisites>) {
   const ids = [...new Set([card.id, ...relations.map(item => item.id)])];
   return store.db.prepare(`SELECT q.id, q.card_id, q.card_revision, c.title, q.question, q.answer_id,
       a.answer, a.created_at AS answered_at, q.delivered_at
     FROM agent_questions q
     JOIN agent_question_answers a ON a.id = q.answer_id AND a.project_id = q.project_id AND a.source = 'user'
-    JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id AND c.content_revision = q.card_revision
+    JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id AND ${questionFitsCard}
     JOIN session_card_revisions r ON r.session_id = q.session_id AND r.card_id = q.card_id AND r.content_revision = q.card_revision
     WHERE q.project_id = ? AND q.card_id IN (${ids.map(() => '?').join(', ')}) AND c.archived_at IS NULL
       AND q.delivery = 'delivered' AND q.delivered_at IS NOT NULL AND a.id NOT IN (SELECT old_id FROM decision_replacements)

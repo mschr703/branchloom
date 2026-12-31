@@ -9,6 +9,8 @@ export interface AgentQuestion {
   agentName: string;
   cardRevision: number;
   currentRevision: number;
+  /** The card asks for something else since. Sorting it does not count. */
+  cardChanged?: boolean;
   cardArchived: boolean;
   sessionState: string;
   question: string;

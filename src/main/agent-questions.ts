@@ -1,23 +1,27 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { AgentQuestion, AnswerAgentQuestions, AgentQuestionDelivery } from '../shared/agent-questions';
+import { fitsCard } from './card-work-revision';
 import type { StudioStore } from './store';
 
 type Row = {
   id: string; project_id: string; card_id: string; card_title: string; session_id: string;
-  agent_name: string; card_revision: number; current_revision: number; card_archived_at: string | null; session_state: string;
+  agent_name: string; card_revision: number; current_revision: number; card_changed: number; card_archived_at: string | null; session_state: string;
   question: string; asked_at: string; answer_id: string | null; answer: string | null; answer_source: 'user' | null;
   answered_at: string | null; delivery: AgentQuestionDelivery; delivered_at: string | null;
   delivery_note: string | null; paused: number; continued: number;
 };
 
+/** SQL for a question `q` and its card `c`: the card still asks for what the agent read. Sorting it changes nothing about that. */
+export const questionFitsCard = 'q.card_revision BETWEEN c.work_revision AND c.content_revision';
+
 const RECEIVABLE_SQL = `q.delivery = 'open' AND q.answer_id IS NULL
-  AND c.archived_at IS NULL AND c.content_revision = q.card_revision AND s.state = 'running'
+  AND c.archived_at IS NULL AND ${questionFitsCard} AND s.state = 'running'
   AND s.id = (SELECT latest.id FROM sessions latest WHERE latest.card_id = q.card_id
     ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)`;
 
 const PAUSED_SQL = `q.delivery = 'open' AND q.answer_id IS NULL
-  AND c.archived_at IS NULL AND c.content_revision = q.card_revision AND s.state = 'stopped'
+  AND c.archived_at IS NULL AND ${questionFitsCard} AND s.state = 'stopped'
   AND EXISTS (SELECT 1 FROM session_waits pause WHERE pause.session_id = s.id AND pause.ended_at IS NULL)
   AND s.id = (SELECT latest.id FROM sessions latest WHERE latest.card_id = q.card_id
     ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)`;
@@ -43,7 +47,7 @@ export function installAgentQuestions(db: Database.Database): void {
 
 function questionRow(store: StudioStore, id: string): Row | undefined {
   return store.db.prepare(`SELECT q.*, c.title AS card_title, c.content_revision AS current_revision,
-    c.archived_at AS card_archived_at,
+    NOT (${questionFitsCard}) AS card_changed, c.archived_at AS card_archived_at,
     s.state AS session_state, a.name AS agent_name,
     answer.answer, answer.source AS answer_source, answer.created_at AS answered_at,
     ${PAUSED_SQL} AS paused,
@@ -59,12 +63,12 @@ function asQuestion(store: StudioStore, row: Row): AgentQuestion {
   return {
     id: row.id, projectId: row.project_id, cardId: row.card_id, cardTitle: row.card_title,
     sessionId: row.session_id, agentName: row.agent_name, cardRevision: row.card_revision,
-    currentRevision: row.current_revision, cardArchived: Boolean(row.card_archived_at), sessionState: row.session_state, question: row.question,
+    currentRevision: row.current_revision, cardChanged: row.card_changed === 1, cardArchived: Boolean(row.card_archived_at), sessionState: row.session_state, question: row.question,
     askedAt: row.asked_at, answerId: row.answer_id, answer: row.answer, answerSource: row.answer_source,
     answeredAt: row.answered_at, delivery: row.delivery, deliveredAt: row.delivered_at,
     deliveryNote: row.delivery_note,
     receivable: row.delivery === 'open' && !row.answer_id && !row.card_archived_at && row.session_state === 'running' &&
-      row.current_revision === row.card_revision && store.latestSession(row.card_id)?.id === row.session_id,
+      !row.card_changed && store.latestSession(row.card_id)?.id === row.session_id,
     paused: row.paused === 1, continued: row.continued === 1,
   };
 }
@@ -127,10 +131,10 @@ export function recordAgentQuestion(store: StudioStore, input: { sessionId: stri
     if (session.state !== 'running') throw new Error('The session is no longer running.');
     const card = store.card(session.cardId);
     if (card.projectId !== session.projectId || card.archivedAt) throw new Error('The session card is unavailable.');
-    const revision = store.db.prepare('SELECT content_revision FROM session_card_revisions WHERE session_id = ? AND card_id = ?')
-      .get(session.id, card.id) as { content_revision: number } | undefined;
-    const current = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(card.id) as { content_revision: number };
-    if (!revision || revision.content_revision !== current.content_revision) throw new Error('The card changed after this session started.');
+    // The card as the agent read it, while it still asks for the same.
+    const revision = store.db.prepare(`SELECT content_revision FROM session_card_revisions r WHERE session_id = ? AND card_id = ? AND ${fitsCard('r')}`)
+      .pluck().get(session.id, card.id) as number | undefined;
+    if (revision === undefined) throw new Error('The card changed after this session started.');
     const existing = store.db.prepare('SELECT id, question FROM agent_questions WHERE session_id = ? AND request_id = ?')
       .get(session.id, input.requestId) as { id: string; question: string } | undefined;
     if (existing) {
@@ -141,7 +145,7 @@ export function recordAgentQuestion(store: StudioStore, input: { sessionId: stri
     if (count.count >= 20) throw new Error('This session already recorded 20 questions.');
     const id = randomUUID();
     store.db.prepare(`INSERT INTO agent_questions (id, project_id, card_id, session_id, request_id, card_revision, question, asked_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(id, card.projectId, card.id, session.id, input.requestId, current.content_revision, input.question.trim(), new Date().toISOString());
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(id, card.projectId, card.id, session.id, input.requestId, revision, input.question.trim(), new Date().toISOString());
     return asQuestion(store, questionRow(store, id)!);
   }).immediate();
 }
@@ -149,7 +153,7 @@ export function recordAgentQuestion(store: StudioStore, input: { sessionId: stri
 function assertReceivable(store: StudioStore, row: Row): void {
   if (row.card_archived_at) throw new Error(`Card ${row.card_id} is archived.`);
   if (row.session_state !== 'running') throw new Error(`Session ${row.session_id} is no longer running.`);
-  if (row.current_revision !== row.card_revision) throw new Error(`Card ${row.card_id} changed since the question was asked.`);
+  if (row.card_changed) throw new Error(`Card ${row.card_id} changed since the question was asked.`);
   const latest = store.latestSession(row.card_id);
   if (latest?.id !== row.session_id) throw new Error(`Card ${row.card_id} now has a different session.`);
 }
