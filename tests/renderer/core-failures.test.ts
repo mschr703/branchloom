@@ -139,6 +139,10 @@ it('says in every language why a card gets no folder of its own', () => {
   expect(reasons).toContain('Git kann einen langen Windows-Pfad nicht lesen. Kürze den Ordnernamen oder prüfe die Git-Einstellung für lange Pfade.');
   expect(reasons.filter(reason => new Set(languages.map(language => book.message(language, reason))).size < languages.length)).toEqual([]);
   expect(coreFailure('en', space)).toBe('There is not enough free disk space for a separate working copy with a reserve. Free up space or choose fewer files.');
+  const folder = 'Git kann den Ordner „tmp/first run“ nicht lesen. Prüfe seine Zugriffsrechte und die Länge des Pfads.';
+  const said = languages.map(language => book.message(language, new Error(folder)));
+  expect(new Set(said).size).toBe(languages.length);
+  expect(said.filter(text => !text.includes('tmp/first run'))).toEqual([]);
 });
 
 it('says in every language why a card does not start or its result is not taken over', () => {
