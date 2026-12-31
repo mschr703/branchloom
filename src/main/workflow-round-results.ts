@@ -5,6 +5,7 @@ import type { IntegrationState } from '../shared/integration-queue';
 import type { SessionState } from '../shared/types';
 import { HANDOFF_LIMIT, handoffFields } from '../shared/run-handoff';
 import { agentQuestions } from './agent-questions';
+import { fitsCard } from './card-work-revision';
 import { cardFingerprint } from './integration-queue';
 import { safeReportText } from './local-session-report';
 import { roundTrial } from './workflow-round-trial';
@@ -48,7 +49,7 @@ function result(row: Attempt): RoundAttemptResult {
 function currentIssue(store: StudioStore, member: Member): RoundTaskResult['currentIssue'] {
   if (member.lastState === 'running') return 'active';
   const progress = store.db.prepare(`SELECT p.state AS progress, s.id, s.state, s.interrupted_at, s.exit_code,
-      r.content_revision = c.content_revision AS current, s.worktree_path IS NULL OR
+      ${fitsCard('r')} AS current, s.worktree_path IS NULL OR
         (tree.path = s.worktree_path AND tree.created_at <= s.started_at) AS checkout
     FROM workflows w JOIN json_each(w.steps_json) step JOIN cards c ON c.id=? AND c.project_id=w.project_id
     LEFT JOIN workflow_progress p ON p.workflow_id=w.id AND p.step_index=step.key AND p.card_id=c.id

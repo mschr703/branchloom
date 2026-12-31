@@ -3,12 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createCardCriterion } from '../../src/main/card-acceptance';
+import { changeCardWait, releaseCardWaits } from '../../src/main/card-waits';
 import { DONE_MARKER, type SessionRunner } from '../../src/main/cli';
 import { reserveCardSession } from '../../src/main/parallel-runs';
 import { setProjectRunPause } from '../../src/main/project-pause';
 import { StudioStore } from '../../src/main/store';
 import { reviewedWorkflows } from '../../src/main/workflow-card-review';
 import { applyWorkflowPlan, saveWorkflowPlan } from '../../src/main/workflow-plan';
+import { workflowRoundResults } from '../../src/main/workflow-round-results';
 import { WorkflowEngine } from '../../src/main/workflows';
 
 /** A plan of two cards, the bell waits for the doors. Only the agent is simulated. `look`: a person looks at the doors in the end. */
@@ -38,6 +40,15 @@ function plan(look = false) {
     get store() { return store; },
     todo, build, check, agent, projectId, start, flow, card: (task: string) => flow(task).cardIds[0]!,
     round: () => store.snapshot(projectId).workflowRound!,
+    /** What the results of the round say about each of its cards today. */
+    issues: () => Object.fromEntries(workflowRoundResults(store, { projectId, runId })!.tasks.map(task => [store.card(task.cardId).title, task.currentIssue])),
+    /** Both cards also wait for a finished card outside of the plan. */
+    outside() {
+      const { id } = store.createCard({ projectId, columnId: store.snapshot(projectId).columns.at(-1)!.id, title: 'tracks' }), cardIds = ['doors', 'bell'].map(task => flow(task).cardIds[0]!);
+      for (const cardId of cardIds) changeCardWait(store, { cardId, prerequisiteCardId: id, waits: true });
+      releaseCardWaits(store, { prerequisiteCardId: id, revision: 0, cardIds, released: true });
+      return id;
+    },
     /** What the window sends when somebody clicks on start or continue. */
     click(task: string) {
       const shown = reviewedWorkflows(store, projectId, [flow(task)])[0]!;
@@ -64,8 +75,9 @@ type Plan = ReturnType<typeof plan>;
 
 const labels = [['soon'], ['soon', 'checked'], ['checked']];
 /** Everything somebody does to find a card again. Never twice the same, so every time counts as an edit. */
-const sort = ({ store, card }: Plan, task: string) => {
-  const id = card(task), { priority, labels: old } = store.card(id), next = labels[(labels.findIndex(item => item.join() === old.join()) + 1) % labels.length]!;
+const sort = (f: Plan, task: string) => sortCard(f, f.card(task));
+const sortCard = ({ store }: Plan, id: string) => {
+  const { priority, labels: old } = store.card(id), next = labels[(labels.findIndex(item => item.join() === old.join()) + 1) % labels.length]!;
   store.updateCard({ id, labels: next });
   store.updateCard({ id, priority: priority === 'high' ? 'low' : 'high' });
   store.updateCard({ id, planningArea: 'Station ' + next.length });
@@ -133,6 +145,30 @@ describe('a round somebody approved', () => {
     expect(f.start).toHaveBeenCalledTimes(3);
     f.restart();
     expect(f.doors()).toMatchObject({ state: 'done', steps: ['complete', 'complete'] });
+    expect(f.issues()).toEqual({ doors: null, bell: null });
+    f.store.updateCard({ id: f.card('doors'), description: 'They open on both sides' });
+    expect(f.issues()).toEqual({ doors: 'changed', bell: null });
+  });
+
+  it('goes on while somebody sorts the finished card its cards wait for', () => {
+    const f = plan(), tracks = f.outside();
+    f.startRound();
+    for (let run = 1; run <= 3; run++) {
+      expect(f.start).toHaveBeenCalledTimes(run);
+      sortCard(f, tracks);
+      f.finish();
+    }
+    expect(f.round()).toMatchObject({ reason: 'complete' });
+    expect(f.start).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(rework)('ends when somebody changed %s of the finished card its cards wait for', (_what, change) => {
+    const f = plan(), tracks = f.outside();
+    f.startRound();
+    change(f, tracks);
+    f.finish();
+    expect(f.round().endedAt).toBeTruthy();
+    expect(f.start).toHaveBeenCalledTimes(1);
   });
 
   it.each(rework)('ends when somebody changed %s while the agent worked', (_what, change) => {

@@ -51,7 +51,7 @@ export function taskScope(store: StudioStore, flow: Workflow): string {
   const card = store.card(flow.cardIds[0]!);
   if (card.projectId !== flow.projectId || flow.cardIds.length !== 1 || !flow.plan)
     throw new Error('Die Karte gehört nicht zu diesem Ablauf.');
-  const revision = store.db.prepare('SELECT work_revision FROM cards WHERE id = ?').pluck().get(card.id);
+  const work = store.db.prepare('SELECT work_revision FROM cards WHERE id = ?').pluck();
   // Sorting a card does not change work_revision and keeps the approval. Nor does finishing and reopening it, but that never revives the old one.
   const completionEvent = store.db.prepare(`SELECT id FROM card_schedule_events WHERE card_id=? AND kind='completion'
     ORDER BY rowid DESC LIMIT 1`).pluck().get(card.id);
@@ -60,8 +60,9 @@ export function taskScope(store: StudioStore, flow: Workflow): string {
   const rules = store.db.prepare(`SELECT column_id, access, next, next_column_id, revision FROM phase_rules
     WHERE column_id IN (SELECT value FROM json_each(?)) ORDER BY column_id`).all(JSON.stringify(flow.steps.map(step => step.columnId)));
   return digest([flow.id, flow.projectId, flow.name, flow.plan, flow.steps, profiles, rules,
-    card.id, card.archivedAt, card.completedAt, completionEvent, card.assigneeMemberId, revision,
-    runDependencyRows(store, [card.id]),
+    card.id, card.archivedAt, card.completedAt, completionEvent, card.assigneeMemberId, work.get(card.id),
+    // The same goes for the cards it waits for. Whether they still are finished gets asked before every start.
+    runDependencyRows(store, [card.id]).map(row => ({ ...row, content_revision: work.get(row.prerequisite_id) })),
     store.db.prepare('SELECT digest FROM workflow_plan_manual_results WHERE workflow_id=?').pluck().get(flow.id)]);
 }
 
