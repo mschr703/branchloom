@@ -9,6 +9,7 @@ import type { ProjectSnapshot } from '../../src/shared/types';
 import { ConversationPlanProvider } from '../../src/renderer/components/ConversationPlan';
 import { IdeaTaskPlan, waitingTasks } from '../../src/renderer/components/IdeaTaskPlan';
 import { IdeasView } from '../../src/renderer/components/IdeasView';
+import type { LanguagePreference } from '../../src/renderer/language';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import { questionText } from '../../src/renderer/question-text';
 
@@ -62,7 +63,7 @@ async function fixture(team: boolean, configured: boolean, recover: (request: Ta
     suggestWorkflowPlan: editWorkflow,
   };
   vi.stubGlobal('studio', api); vi.stubGlobal('confirm', confirm);
-  const render = (current = scope) => act(async () => root.render(<UiLanguageContext.Provider value="de">
+  const render = (current = scope, language: LanguagePreference = 'de') => act(async () => root.render(<UiLanguageContext.Provider value={language}>
     <ConversationPlanProvider pageKey={pageKey} open={open} workflows={false}>
       <IdeaTaskPlan scope={current} chosen={['idea']} goal="Meine Fahrt" onOpenCard={onOpenCard} onApplied={onApplied} />
     </ConversationPlanProvider>
@@ -810,6 +811,46 @@ it('shows a saved receipt in a fresh window and only acknowledges it when the pe
 const restButton = 'Zurückgestellte Aufgaben bearbeiten (2)';
 const restBox = (key: string) => document.querySelector<HTMLInputElement>('.itp-node input[data-task="' + key + '"]')!;
 const selectRest = (key: string) => act(async () => restBox(key).click());
+const selectionSummary = () => document.querySelector('.itp-dialog > header small[aria-live="polite"]')?.textContent;
+
+it('distinguishes all 19 tasks from the 11 without prerequisites and updates both counts for the selection', async () => {
+  const f = await fixture(true, true);
+  const tasks = Array.from({ length: 19 }, (_, i) => card('t' + i, 'Bahnhof ' + i, i < 11 ? [] : ['t0', 't1']));
+  tasks[10]!.role = 'manual';
+  f.projectPlanning.mockResolvedValueOnce({ ...f.inventory, status: 'ready', taskPlan: { concept: 'Fahrt', question: '', tasks } });
+  await click('Vorschlag anfordern');
+  expect(selectionSummary()).toBe('19 von 19 ausgewählt · 11 ohne Vorgänger · 8 mit Vorgängern');
+  expect(document.querySelector('.itp-dialog > header')?.textContent).toContain('Beim Übernehmen startet kein Agent.');
+  await selectRest('t0');
+  expect(selectionSummary()).toBe('10 von 19 ausgewählt · 10 ohne Vorgänger · 0 mit Vorgängern');
+  expect(button('Ins Kanban übernehmen (10)').disabled).toBe(false);
+  await selectRest('t11');
+  expect(selectionSummary()).toBe('11 von 19 ausgewählt · 10 ohne Vorgänger · 1 mit Vorgängern');
+  expect(button('Ins Kanban übernehmen (11)').disabled).toBe(true);
+  expect(f.confirm).not.toHaveBeenCalled();
+  expect(f.starterCards).not.toHaveBeenCalled();
+});
+
+it('translates the draft counts and keeps the total when the selection is empty', async () => {
+  const f = await fixture(false, true);
+  expect(selectionSummary()).toBeUndefined();
+  await click('Vorschlag anfordern');
+  for (const [language, counts, notice] of [
+    ['en', '4 of 4 selected · 1 without prerequisites · 3 with prerequisites', 'Adding cards doesn’t start any agents.'],
+    ['fr', '4 sur 4 sélectionnées · 1 sans prérequis · 3 avec prérequis', 'L’ajout de cartes ne lance aucun agent.'],
+    ['zh-CN', '已选 4 项，共 4 项 · 1 项无前置任务 · 3 项有前置任务', '添加卡片不会启动智能体。'],
+    ['ru', 'Выбрано 4 из 4 · 1 без зависимостей · 3 с зависимостями', 'При добавлении карточек агенты не запускаются.'],
+  ] as const) {
+    await f.render(f.scope, language);
+    expect(selectionSummary()).toBe(counts);
+    expect(document.querySelector('.itp-dialog > header')?.textContent).toContain(notice);
+  }
+  await f.render();
+  await selectRest('seat');
+  expect(selectionSummary()).toBe('0 von 4 ausgewählt');
+  expect(button('Ins Kanban übernehmen (0)').disabled).toBe(true);
+  expect(f.starterCards).not.toHaveBeenCalled();
+});
 
 async function splitReceipt(restarted = true) {
   const planId = crypto.randomUUID(), cardId = crypto.randomUUID(), id = crypto.randomUUID();
@@ -893,14 +934,16 @@ it('offers a reversible local stage with earlier dependencies before any write',
   const f = await splitReceipt(false);
   await click(restButton);
   expect(document.querySelector('.itp-dialog header')?.textContent).toContain('Wähle die Aufgaben für die nächste Etappe.');
+  expect(selectionSummary()).toBe('Nächste Etappe · 0 von 2 ausgewählt');
   expect(button('Ins Kanban übernehmen (0)').disabled).toBe(true);
   await click('Nächste Etappe auswählen (2)');
-  expect(document.querySelector('.itp-dialog header')?.textContent).toContain('Nächste Etappe · 2 von 2 ausgewählt');
+  expect(selectionSummary()).toBe('Nächste Etappe · 2 von 2 ausgewählt · 0 ohne Vorgänger · 2 mit Vorgängern');
   expect(button('Ins Kanban übernehmen (2)').disabled).toBe(false);
   expect(document.querySelectorAll('.itp-ancestors dd > bdi')).toHaveLength(2);
   await click('Auswahl aufheben');
   expect(document.querySelector('.itp-node input:checked, .itp-ancestors')).toBeNull();
   await selectRest('ride');
+  expect(selectionSummary()).toBe('Nächste Etappe · 1 von 2 ausgewählt · 0 ohne Vorgänger · 1 mit Vorgängern');
   expect(button('Nächste Etappe auswählen')).toBeUndefined();
   expect(restBox('coffee').checked).toBe(false);
   expect(f.confirm).not.toHaveBeenCalled();

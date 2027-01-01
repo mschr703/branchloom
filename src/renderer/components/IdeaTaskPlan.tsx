@@ -245,7 +245,11 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     ? taskAncestors(nodes.map(node => ({ ...node, later: false })), draft.ancestors) : prior;
   const earlierNames = new Map(visible.rows.filter(row => row.parents.every(parent => !parent.issue))
     .map(row => [row.key, row.parents.map(parent => parent.name)]));
-  const first = active.filter(task => !task.after.length && !external.has(task.key)).length, approval = draft?.approval;
+  const approval = draft?.approval;
+  const independent = active.filter(task => !task.after.length && !external.has(task.key)).length;
+  const selection = t(continuation ? 'stageSelection' : 'taskSelection')
+    .replace('{n}', String(active.length)).replace('{total}', String(nodes.length));
+  const dependencies = t('dependencies').replace('{free}', String(independent)).replace('{linked}', String(active.length - independent));
   const missing = missingTasks(nodes).length > 0;
   let invalid = false;
   try { if (nodes.length) checkedTaskPlan(plan); } catch { invalid = true; }
@@ -709,9 +713,12 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     <header>
       <div><h2 id="itp-heading">{transfer?.state === 'kept' ? t('keepCards') : transfer?.state === 'aside' ? t('asideDone') : transfer ? transfer.appended && transfer.state === 'complete' ? t('appended') :
         approval && transfer.state === 'complete' ? t('done') : t('previous') : compare ? t('append') : t('heading')}</h2>
-        {data && !transfer && !approval && !compare && !asking && !bound && <small>{continuation
-          ? nextStage ? t('chooseStage') : t('stageSelection').replace('{n}', String(active.length)).replace('{total}', String(nodes.length))
-          : <>{plan && first + ' · ' + t('first') + ' · '}{t('pending')}</>}</small>}</div>
+        {data && !transfer && !approval && !compare && !asking && !bound && <>
+          {nodes.length > 0 && <small aria-live="polite" aria-atomic="true">
+            {selection}{active.length > 0 && ' · ' + dependencies}
+          </small>}
+          <small>{[nextStage ? t('chooseStage') : !continuation && t('pending'), active.length > 0 && t('noAgentOnApply')].filter(Boolean).join(' · ')}</small>
+        </>}</div>
       <button type="button" className="icon-button" disabled={busy} onClick={close} aria-label={r('close')}><X size={18} aria-hidden /></button>
     </header>
     {notice && !error && !busy && <p role="status" tabIndex={-1} className="itp-message">

@@ -36,8 +36,8 @@ import { installSessionRecovery } from './session-recovery';
 import { installLaunchObservations, terminalExitPending } from './local-launch-observations';
 import { installSessionFinalization } from './session-finalization';
 import { installDirectAutoReview, reconcilePendingDirectAutoReviews } from './direct-auto-review';
-import { cardRunGate, installActiveCardIndex, installParallelRuns, runDependencyRows } from './parallel-runs';
-import { installDeviceRuns } from './device-runs';
+import { cardRunGate, installActiveCardIndex, installParallelRuns, projectRunCapacity, runDependencyRows } from './parallel-runs';
+import { deviceRunLimit, installDeviceRuns } from './device-runs';
 import { installAgentRemoval, isRemovedAgent } from './agent-removal';
 import { installKeepAwake } from './keep-awake';
 import { installAnswerPauses } from './answer-pause';
@@ -725,7 +725,9 @@ export class StudioStore {
   /** The text of one run can have 200,000 characters. `held` names ended runs whose text the window still has, each with the time of its
    * last output. As long as nothing was added, they come without it and are listed in `heldOutputs`. */
   snapshot(projectId: string, held: Record<string, string | null> = {}): ProjectSnapshot {
-    return this.readProject(projectId, (run) => run.state !== 'running' && !this.unsavedOutput.has(run.id) && held[run.id] === run.last_output_at);
+    const snapshot = this.readProject(projectId, (run) => run.state !== 'running' && !this.unsavedOutput.has(run.id) && held[run.id] === run.last_output_at);
+    if (!snapshot.team) snapshot.workflowLimits = { project: projectRunCapacity(this, projectId), device: deviceRunLimit(this.db) };
+    return snapshot;
   }
   private readProject(projectId: string, withoutText: (run: SessionFacts) => boolean): ProjectSnapshot {
     const facts = (this.db.pragma('table_info(sessions)') as Array<{ name: string }>).map((item) => item.name).filter((name) => name !== 'output').join(', ');

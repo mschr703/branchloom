@@ -129,6 +129,7 @@ function goalSuggestion() {
 it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', 'single', 'parallel', 'earlier', 'mine', 'allMine', 'manual', 'ambiguous', 'disabled', 'configured'] as const)(
   'hands only confirmed local cards to the existing workflow form (%s)', async mode => {
     const f = setup();
+    if (mode === 'single') f.snapshot.workflowLimits = { project: 4, device: 2 };
     const card = f.snapshot.cards[0]!;
     if (['single', 'parallel', 'earlier', 'mine', 'allMine', 'manual', 'ambiguous', 'disabled', 'configured', 'missing'].includes(mode)) {
       f.snapshot.columns = columns.map((col, index) => index === 1 || (mode === 'ambiguous' && index === 2)
@@ -220,12 +221,15 @@ it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', '
         .find(el => el.parentElement!.textContent === title)!;
       const count = () => form.querySelectorAll('.option-grid input:checked').length;
       const toggle = () => form.querySelector<HTMLButtonElement>('.wf-card-selection button')!;
+      expect(form.textContent).toContain('Concurrent runs in this project · up to 4.');
+      expect(form.textContent).toContain('Across this device · up to 2.');
       expect(count()).toBe(29);
       await f.change('.wf-parallel-setup select', 'builder');
       expect(toggle()?.textContent).toBe('Deselect all');
       toggle().focus();
       await act(async () => toggle().click());
       expect(document.activeElement).toBe(toggle());
+      expect(form.textContent).not.toContain('Concurrent runs');
       expect(count()).toBe(0);
       expect(submit.disabled).toBe(true);
       expect(prepare()?.disabled).toBe(true);

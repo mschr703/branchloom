@@ -74,6 +74,7 @@ describe('own limit for this device', () => {
     const reopened = new StudioStore(file);
     stores.push(reopened);
     expect(deviceRunLimit(reopened.db)).toBe(3);
+    expect(reopened.snapshot(only.id).workflowLimits).toEqual({ project: 4, device: 3 });
     expect(setDeviceRunLimit(reopened.db, null)).toBeNull();
     expect(deviceRunLimit(reopened.db)).toBeNull();
   });

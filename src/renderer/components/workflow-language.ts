@@ -704,6 +704,21 @@ const labels = {
     'zh-CN': '独立审查需要 Codex 或 Claude Code，以及单独的工作副本。如要更改这些设置，请取消勾选“独立审查”。',
     ru: 'Для независимой проверки нужны Codex или Claude Code и отдельная рабочая копия. Снимите флажок независимой проверки, чтобы изменить эти настройки.',
   },
+  projectLimit: {
+    de: 'Gleichzeitige Läufe im Projekt · maximal {0}.', en: 'Concurrent runs in this project · up to {0}.',
+    fr: 'Exécutions simultanées dans le projet · {0} maximum.', 'zh-CN': '此项目最多同时运行 {0} 个任务。', ru: 'Одновременно в проекте · до {0} запусков.',
+  },
+  deviceLimit: {
+    de: 'Auf diesem Gerät insgesamt · maximal {0}.', en: 'Across this device · up to {0}.',
+    fr: 'Sur cet appareil · {0} maximum au total.', 'zh-CN': '此设备上所有项目合计上限为 {0}。', ru: 'Всего на устройстве · до {0}.',
+  },
+  limitHelp: {
+    de: 'Bereits laufende Agenten zählen mit. Abhängige Karten warten auf ihre Vorgänger.',
+    en: 'Active agents count towards the limits. Dependent cards wait for their prerequisites.',
+    fr: 'Les agents déjà actifs sont inclus. Les cartes dépendantes attendent leurs prérequis.',
+    'zh-CN': '正在运行的智能体也计算在内。有关联的卡片会等待其前置任务完成。',
+    ru: 'Уже работающие агенты тоже учитываются. Зависимые карточки ждут выполнения предыдущих задач.',
+  },
   parallelSetupHelp: {
     de: 'Jede Karte bekommt eine eigene Arbeitskopie. Unabhängige Karten dürfen mit demselben Profil gleichzeitig laufen.',
     en: 'Each card gets its own working copy. Independent cards can run at the same time using the same profile.',

@@ -124,6 +124,7 @@ export function WorkflowDraftDialog({ snapshot, language, editing, planCardIds, 
     onCards(ids);
   }
   const mode = !cardIds.length ? 'empty' : cardIds.length === 1 ? 'single' : line ? 'line' : 'parallel';
+  const limits = mode === 'parallel' && !snapshot.team ? snapshot.workflowLimits : undefined;
   const quick = untouched && !steps && !missing.length && suggested && !suggested.autoStart &&
     !suggested.agentId && !suggested.model && !suggested.effort && snapshot.agents.some(agent => agent.enabled);
   const ready = !!name.trim() && cardIds.length > 0 && !missing.length && steps > 0 && !needsProof && !reviewProblem;
@@ -175,6 +176,7 @@ export function WorkflowDraftDialog({ snapshot, language, editing, planCardIds, 
               {t(cardIds.length ? 'deselectAll' : 'selectPlanCards')}
             </button>}
           </div>
+          {limits && <p>{t('projectLimit', limits.project)} {limits.device !== null && t('deviceLimit', limits.device)} {t('limitHelp')}</p>}
           {fromPlan && planCardIds?.length === cardIds.length && !missing.length && !earlier.length && !ownCount && <p>{t('cardPlan')}</p>}
           {!missing.length && (earlier.length > 0 || expanded) && <div className="wf-prerequisites">
             <div role="status">
