@@ -31,7 +31,7 @@ const copy: Record<LanguagePreference, UsageLimitCopy> = {
       off: 'Das automatische Fortsetzen ist ausgeschaltet.',
     },
     now: 'Jetzt fortsetzen', end: 'Nicht fortsetzen', endHint: 'Der Lauf bleibt beendet. Weitermachen kannst du später selbst.', failed: 'Das hat nicht geklappt.',
-    notice: 'Erreicht Codex oder Claude Code sein Nutzungslimit, geht es danach im selben Gespräch von selbst weiter. Computer und Branchloom müssen dafür an sein.',
+    notice: 'Erreicht Codex oder Claude Code sein Nutzungslimit, kann Branchloom das Gespräch später automatisch fortsetzen. Lass den Computer an und die App geöffnet. Offene Fragen findest du unter „Entscheidungen“.',
     understood: 'Verstanden', turnOff: 'Ausschalten',
   },
   en: {
@@ -51,7 +51,7 @@ const copy: Record<LanguagePreference, UsageLimitCopy> = {
       off: 'Continuing automatically is switched off.',
     },
     now: 'Continue now', end: 'Do not continue', endHint: 'The run stays ended. You can go on yourself later.', failed: 'That did not work.',
-    notice: 'When Codex or Claude Code reaches its usage limit, the work goes on by itself in the same conversation afterwards. The computer and Branchloom have to be on for this.',
+    notice: 'After Codex or Claude Code reaches its limit, Branchloom can resume the conversation automatically. Keep your computer on and the app open. Check Decisions for open questions.',
     understood: 'Got it', turnOff: 'Switch off',
   },
   fr: {
@@ -71,7 +71,7 @@ const copy: Record<LanguagePreference, UsageLimitCopy> = {
       off: 'La reprise automatique est désactivée.',
     },
     now: 'Continuer maintenant', end: 'Ne pas continuer', endHint: 'L’exécution reste terminée. Vous pourrez reprendre vous-même plus tard.', failed: 'Cela n’a pas fonctionné.',
-    notice: 'Quand Codex ou Claude Code atteint sa limite d’utilisation, le travail reprend ensuite de lui-même dans la même conversation. L’ordinateur et Branchloom doivent être allumés.',
+    notice: 'Une fois la limite de Codex ou de Claude Code atteinte, Branchloom peut reprendre la conversation automatiquement. Laissez l’ordinateur allumé et l’application ouverte. Retrouvez les questions en attente dans « Décisions ».',
     understood: 'Compris', turnOff: 'Désactiver',
   },
   'zh-CN': {
@@ -87,7 +87,7 @@ const copy: Record<LanguagePreference, UsageLimitCopy> = {
       changed: '卡片在此期间被移动或修改过。请检查对话是否仍然适用。', blocked: 'Branchloom 不会在此自动继续。', off: '自动继续已关闭。',
     },
     now: '立即继续', end: '不再继续', endHint: '运行保持结束状态。之后你可以自行继续。', failed: '操作未成功。',
-    notice: '当 Codex 或 Claude Code 达到使用上限时，之后会在同一对话中自动继续。电脑和 Branchloom 需要保持开启。',
+    notice: 'Codex 或 Claude Code 达到使用上限后，Branchloom 可以稍后自动继续对话。请保持电脑开启和应用打开。在“决策”中查看待回答的问题。',
     understood: '知道了', turnOff: '关闭',
   },
   ru: {
@@ -107,7 +107,7 @@ const copy: Record<LanguagePreference, UsageLimitCopy> = {
       off: 'Автоматическое продолжение выключено.',
     },
     now: 'Продолжить сейчас', end: 'Не продолжать', endHint: 'Запуск останется завершённым. Позже вы сможете продолжить сами.', failed: 'Не получилось.',
-    notice: 'Когда Codex или Claude Code достигает лимита использования, работа затем сама продолжается в том же разговоре. Компьютер и Branchloom должны быть включены.',
+    notice: 'Когда Codex или Claude Code достигает лимита, Branchloom может позже автоматически продолжить разговор. Оставьте компьютер включённым, а приложение открытым. Проверьте вопросы в разделе «Решения».',
     understood: 'Понятно', turnOff: 'Выключить',
   },
 };

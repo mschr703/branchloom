@@ -312,7 +312,7 @@ import { UsageLimitMonitor } from './usage-limit-monitor';
 import { markLimitedWorkflows, resumeLimitedStep } from './usage-limit-route';
 import { markReviews } from './queue-agent-review';
 import { markStandstills } from './standstills';
-import { endLimitWait, limitWait, markLimitWaits, planLimitContinue, setLimitContinue } from './usage-limit-wait';
+import { endLimitWait, limitWait, limitWaits, markLimitWaits, planLimitContinue, setLimitContinue } from './usage-limit-wait';
 import { AnswerPauseMonitor, continueCodexSession, endAnswerPause, markPausedSessions, setAnswerPauseMinutes } from './answer-pause';
 import { setProjectRunPause } from './project-pause';
 import { WorkflowEngine } from './workflows';
@@ -711,7 +711,7 @@ function installIpc(): void {
   agentBrowserBridge?.setProofCollector(designProofCollector);
   const eventNotices = createEventNotices(db, userDataDirectory, () => window);
   app.once('before-quit', () => eventNotices.dispose());
-  const showLimitChange = (session: Session) => {
+  const showLimitChange = (session: Pick<Session, 'id' | 'cardId'>) => {
     const event: SessionEvent = { sessionId: session.id, cardId: session.cardId, type: 'evidence', data: 'Usage limit decision changed' };
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
     eventNotices.changed();
@@ -2353,12 +2353,12 @@ function installIpc(): void {
     queueEngine.onBoardChanged(projectId);
     return projectId;
   });
-  bind('setWorkflowState', (input: Parameters<StudioAPI['setWorkflowState']>[0]) => {
+  bind('setWorkflowState', async (input: Parameters<StudioAPI['setWorkflowState']>[0]) => {
     if (input.state === 'paused') {
       const queue = db.projectQueue(db.workflow(input.id).projectId);
       if (queue.state === 'running' && queueWorkflowIds(queue).includes(input.id)) return queueEngine.pauseCard(input.id);
     }
-    const workflow = workflowEngine.setStateFromView(input);
+    const workflow = await workflowEngine.setStateFromView(input, leftoverMonitor?.assertGone.bind(leftoverMonitor));
     if (input.state === 'running') queueEngine.continueAfterLimit(workflow.projectId);
     queueEngine.onBoardChanged(workflow.projectId);
     return workflow;
@@ -2529,14 +2529,22 @@ function installIpc(): void {
   bind('reviewInboxItems', (input: Parameters<StudioAPI['reviewInboxItems']>[0]) => reviewInboxItems(db, input));
   bind('agentQuestions', (projectId: string) => agentQuestions(db, projectId));
   bind('agentQuestionDecisionCount', (projectId: string) => agentQuestionDecisionCount(db, projectId));
-  bind('answerAgentQuestions', (input: Parameters<StudioAPI['answerAgentQuestions']>[0]) => answerAgentQuestions(db, input, (sessionId, text) => {
-    if (!runner) throw new Error('Agent runner is unavailable.');
-    runner.send({ sessionId, text });
-  }, workflowId => {
-    const again = queueRetry(db.workflow(workflowId));
-    if (db.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id = ?').get(workflowId)) queueEngine.retryCard(again);
-    else workflowEngine.setState({ id: workflowId, state: 'running', expected: again.expected });
-  }));
+  bind('answerAgentQuestions', (input: Parameters<StudioAPI['answerAgentQuestions']>[0]) => {
+    const answers = answerAgentQuestions(db, input, (sessionId, text) => {
+      if (!runner) throw new Error('Agent runner is unavailable.');
+      runner.send({ sessionId, text });
+    }, workflowId => {
+      const again = queueRetry(db.workflow(workflowId));
+      if (db.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id = ?').get(workflowId)) queueEngine.retryCard(again);
+      else workflowEngine.setState({ id: workflowId, state: 'running', expected: again.expected });
+    });
+    const revised = input.expectedAnswerId && answers[0];
+    if (revised) {
+      const wait = limitWaits(db.db).find(item => item.cardId === revised.cardId);
+      if (wait) showLimitChange({ id: wait.sessionId, cardId: wait.cardId });
+    }
+    return answers;
+  });
   bind('globalInboxItems', (input: Parameters<StudioAPI['globalInboxItems']>[0]) => globalInboxItems(db, input));
   bind('acknowledgeReviewInboxComment', (input: Parameters<StudioAPI['acknowledgeReviewInboxComment']>[0]) => acknowledgeReviewInboxComment(db, input));
   bind('acknowledgeQaInboxReport', (input: Parameters<StudioAPI['acknowledgeQaInboxReport']>[0]) => acknowledgeQaInboxReport(db, input));

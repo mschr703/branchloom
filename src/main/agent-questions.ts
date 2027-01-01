@@ -255,11 +255,37 @@ function stopForAnswer(db: Database.Database, cardId: string, message: string): 
   throw new Error(message);
 }
 
+const answerPause = {
+  unverified: 'Bei einer früheren Antwort ist die Zustellung unklar. Prüfe sie unter Entscheidungen → Dieses Projekt → Agentenfragen.',
+  size: 'Die Antworten passen nicht in den Auftrag. Kürze sie unter Entscheidungen → Dieses Projekt → Agentenfragen und starte erneut.',
+  sensitive: 'Eine Rückfrage oder Antwort enthält möglicherweise vertrauliche Angaben. Prüfe sie unter Entscheidungen → Dieses Projekt → Agentenfragen.',
+};
+
+/** Refresh just the two current notices, without releasing the hold or erasing an unrelated failure.
+ * A failed restart can already have cleared the session on the pending row. */
+function noteCorrectedAnswers(db: Database.Database, row: Row): void {
+  if (!row.delivery_block || row.delivery_block === 'resume') return;
+  const wait = limitWaits(db).find(item => item.cardId === row.card_id);
+  if (!wait || wait.ask !== 'blocked' || wait.detail !== answerPause[row.delivery_block]) return;
+  if (db.prepare(`SELECT 1 ${NEEDS_PERSON_SQL} AND q.card_id = ? LIMIT 1`).get(row.project_id, row.card_id)) return;
+
+  const detail = 'Antworten gespeichert. Beim Fortsetzen prüft Branchloom den Auftrag erneut.';
+  db.prepare('UPDATE session_limit_waits SET detail = ? WHERE session_id = ?').run(detail, wait.sessionId);
+  db.prepare(`UPDATE workflow_start_errors SET message = ? WHERE message = ? AND workflow_id IN (
+    SELECT w.id FROM session_usage_origins o JOIN workflows w ON w.id = o.workflow_id
+    JOIN workflow_progress p ON p.workflow_id = w.id AND p.step_index = w.current_step
+    WHERE o.session_id = ? AND w.state = 'paused' AND p.card_id = ?
+      AND (p.session_id = o.session_id OR p.session_id IS NULL AND p.state = 'pending')
+      AND NOT EXISTS (SELECT 1 ${NEEDS_PERSON_SQL} AND q.card_id IN (
+        SELECT card_id FROM workflow_progress WHERE workflow_id = w.id AND step_index = w.current_step)))`)
+    .run(detail, wait.detail, wait.sessionId, row.card_id, row.project_id);
+}
+
 /** An earlier version could have sent an excerpt or a full answer. Only the person can resolve that ambiguity. */
 export function requireConfirmedAnswers(db: Database.Database, cardId: string): void {
   if (db.prepare(`SELECT 1 FROM agent_questions q WHERE q.card_id = ? AND q.delivery_block = 'unverified'
       AND NOT EXISTS (SELECT 1 FROM decision_replacements WHERE old_id = q.answer_id)`).get(cardId))
-    stopForAnswer(db, cardId, 'Bei einer früheren Antwort ist die Zustellung unklar. Prüfe sie unter Entscheidungen → Dieses Projekt → Agentenfragen.');
+    stopForAnswer(db, cardId, answerPause.unverified);
 }
 
 /** Remember why a start stopped even if it never created a session. No text is copied. */
@@ -270,8 +296,8 @@ export function holdAnswers(db: Database.Database, cardId: string, pending: read
     for (const { id, answerId } of pending) block.run(reason, cardId, id, answerId);
   })();
   if (reason === 'resume') stopForAnswer(db, cardId, 'Das Gespräch kennt deine Antworten noch nicht. Starte die Karte mit einem neuen Auftrag.');
-  if (reason === 'sensitive') stopForAnswer(db, cardId, 'Eine Rückfrage oder Antwort enthält möglicherweise vertrauliche Angaben. Prüfe sie unter Entscheidungen → Dieses Projekt → Agentenfragen.');
-  return stopForAnswer(db, cardId, 'Die Antworten passen nicht in den Auftrag. Kürze sie unter Entscheidungen → Dieses Projekt → Agentenfragen und starte erneut.');
+  if (reason === 'sensitive') stopForAnswer(db, cardId, answerPause.sensitive);
+  return stopForAnswer(db, cardId, answerPause.size);
 }
 
 /** Correct only the selected question, even when the answer was shared with other cards.
@@ -297,6 +323,7 @@ function reviseAnswer(store: StudioStore, input: AnswerAgentQuestions): AgentQue
       .run(id, answer, new Date().toISOString(), standalone ? 1 : 0, row.answer_id, row.project_id);
     store.db.prepare("UPDATE agent_questions SET answer_id = ?, delivery = 'prepared', delivery_block = NULL, delivery_note = NULL WHERE id = ?")
       .run(id, row.id);
+    noteCorrectedAnswers(store.db, row);
     return [asQuestion(store, questionRow(store, row.id)!)];
   }).immediate();
 }

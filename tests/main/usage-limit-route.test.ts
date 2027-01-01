@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Session, WorkflowStep } from '../../src/shared/types';
 import { queueLimitPause } from '../../src/shared/usage-limit';
-import { agentQuestions, answerAgentQuestions, recordAgentQuestion } from '../../src/main/agent-questions';
+import { agentQuestions, answerAgentQuestions, holdAnswers, recordAgentQuestion } from '../../src/main/agent-questions';
 import * as launchers from '../../src/main/agent-launcher';
 import { AgentSpawnError, DONE_MARKER, type CardStart, SessionRunner } from '../../src/main/cli';
 import { cardStartParts, composeStart } from '../../src/main/start-package';
@@ -285,7 +285,8 @@ describe('a workflow after the usage limit', () => {
   });
 
   function manyAnswers(f = fixture()) {
-    f.workflows.setState({ id: f.flow().id, state: 'running' });
+    const flow = f.flow();
+    f.workflows.setState({ id: flow.id, state: 'running' });
     const run = f.latest().sessionId, conversation = f.thread(f.latest());
     f.store.db.prepare('INSERT OR IGNORE INTO session_card_revisions (session_id, card_id, content_revision) SELECT ?, id, content_revision FROM cards WHERE id = ?').run(run, f.store.session(run).cardId);
     for (let n = 0; n < 8; n++) {
@@ -293,7 +294,7 @@ describe('a workflow after the usage limit', () => {
       answerAgentQuestions(f.store, { projectId: f.project.id, questionIds: [q.id], expectedRevisions: { [q.id]: q.cardRevision },
         answer: ('Use green and white for section ' + n + '. ').repeat(130).slice(0, 3900) }, () => { throw new Error('one shot'); }, () => {});
     }
-    return { f, conversation };
+    return { f, conversation, flow };
   }
 
   it('keeps waiting for all eight answers if the resumed task left them out for size', async () => {
@@ -325,7 +326,7 @@ describe('a workflow after the usage limit', () => {
   });
 
   it('stops before launching, survives reopening and actually passes the corrected replies to the executable once', async () => {
-    const { f, conversation } = manyAnswers();
+    const { f, conversation, flow } = manyAnswers();
     await f.reachLimit();
     const script = join(f.root, 'record.cjs'), log = join(f.root, 'args.jsonl');
     // Real SessionRunner, with a local argument recorder in place of the model.
@@ -348,11 +349,18 @@ describe('a workflow after the usage limit', () => {
       const all = () => agentQuestions(f.store, f.project.id);
       expect(start).toHaveBeenCalledTimes(1);
       expect(all()).toHaveLength(8);
+      const old = f.wait()!.detail;
+      expect(f.store.workflow(flow.id).startError?.message).toBe(old);
       for (const [i, q] of all().entries()) {
         expect(q).toMatchObject({ canRevise: true, blocked: 'size', delivery: 'prepared' });
         answerAgentQuestions(f.store, { projectId: f.project.id, questionIds: [q.id], expectedRevisions: { [q.id]: q.cardRevision },
           expectedAnswerId: q.answerId!, answer: 'Corrected colour ' + i }, () => { throw new Error('terminal write'); }, () => { throw new Error('unexpected start'); });
+        const detail = i < 7 ? old : 'Antworten gespeichert. Beim Fortsetzen prüft Branchloom den Auftrag erneut.';
+        expect(f.wait()).toMatchObject({ ask: 'blocked', resumeAt: null, detail });
+        expect(f.store.workflow(flow.id)).toMatchObject({ state: 'paused', startError: { message: detail } });
       }
+      await f.at(2);
+      expect(start).toHaveBeenCalledTimes(1);
       expect(existsSync(log)).toBe(false);
       const resumed = continueLimitedRun(f.store, { workflows: f.workflows, queue: f.queue }, f.latest().sessionId, 'person');
       await vi.waitFor(() => expect(f.store.session(resumed.id).state).not.toBe('running'), { timeout: 10_000 });
@@ -362,6 +370,30 @@ describe('a workflow after the usage limit', () => {
       for (let i = 0; i < 8; i++) expect(args.join(' ').split('Corrected colour ' + i)).toHaveLength(2);
       expect(all().every(item => item.receivedLater && item.delivery === 'delivered' && !item.canRevise)).toBe(true);
     } finally { runner.dispose(); start.mockRestore(); program.mockRestore(); }
+  });
+
+  it.each(['same', 'other failure', 'other hold'])('updates only the corresponding reason after a sensitive reply is corrected (%s)', async kind => {
+    const f = fixture();
+    const flow = f.flow();
+    f.workflows.setState({ id: flow.id, state: 'running' });
+    const run = f.latest().sessionId;
+    const q = recordAgentQuestion(f.store, { sessionId: run, requestId: randomUUID(), question: 'Which colour?' });
+    const input = { projectId: f.project.id, questionIds: [q.id], expectedRevisions: { [q.id]: q.cardRevision } };
+    const [reply] = answerAgentQuestions(f.store, { ...input, answer: 'Green' }, () => { throw new Error('one shot'); });
+    await f.reachLimit();
+    const pending = [{ id: q.id, answerId: reply!.answerId! }];
+    expect(() => holdAnswers(f.store.db, q.cardId, pending, 'sensitive')).toThrow('Agentenfragen');
+    const original = f.wait()!.detail!;
+    f.store.saveWorkflowStartError(flow.id, new Error(kind === 'other failure' ? 'Another failure' : original));
+    if (kind === 'other hold') askAboutLimitWait(f.store.db, run, 'blocked', 'Another hold');
+    answerAgentQuestions(f.store, { ...input, expectedAnswerId: reply!.answerId!, answer: 'Only use green.', standalone: true },
+      () => { throw new Error('unexpected input'); });
+    f.reopen();
+    const revised = 'Antworten gespeichert. Beim Fortsetzen prüft Branchloom den Auftrag erneut.';
+    expect(f.wait()).toMatchObject({ ask: 'blocked', resumeAt: null, detail: kind === 'other hold' ? 'Another hold' : revised });
+    const expected = kind === 'other failure' ? 'Another failure' : kind === 'other hold' ? original : revised;
+    expect(f.store.workflow(flow.id)).toMatchObject({ state: 'paused', startError: { message: expected } });
+    expect(f.starts).toHaveLength(1);
   });
 
   it('tells the conversation an answer that came while the agent still worked, and needs only the short message after the next limit', async () => {
@@ -851,5 +883,100 @@ describe('parallel limit timers', () => {
     expect(f.starts).toHaveLength(2);
     await resume(async () => {});
     expect(f.starts).toHaveLength(4);
+  });
+});
+
+describe('workflow view limit checks', () => {
+  function fromView(f: ReturnType<typeof fixture>, id: string) {
+    const { state, currentStep, pauseReason, updatedAt, cardReview } = f.store.workflow(id);
+    const expected = { state, currentStep, pauseReason, updatedAt, ...(cardReview && { cardStamp: cardReview.stamp }) };
+    return async (check: (sessionId: string) => Promise<void>) =>
+      f.workflows.setStateFromView({ id, state: 'running', expected }, check);
+  }
+
+  it.each(['needs_review', 'pending'] as const)('checks the second card before releasing a %s step from the workflow', async state => {
+    const f = fixture({ cards: 2, steps: [{ parallel: true, useWorktree: true }] });
+    setProjectRunCapacity(f.store, { projectId: f.project.id, capacity: 2 });
+    const flow = f.flow();
+    f.workflows.setState({ id: flow.id, state: 'running' });
+    const first = f.starts[0]!.sessionId, second = f.starts[1]!.sessionId;
+    await f.reachLimit(60, { sessionId: first });
+    await f.reachLimit(63, { sessionId: second });
+    if (state === 'pending') {
+      f.state.spawnFails = true;
+      await f.at(65);
+      f.state.spawnFails = false;
+    }
+    f.reopen();
+    const progress = f.store.workflowProgress(flow.id, 0);
+    expect(progress.map(row => row.state)).toEqual([state, state]);
+    if (state === 'pending') expect(progress.map(row => row.sessionId)).toEqual([null, null]);
+    const resume = fromView(f, flow.id);
+    const check = vi.fn(async (id: string) => {
+      if (id === second) throw new Error('Second process still running');
+    });
+    await expect(resume(check)).rejects.toThrow('Second process still running');
+    expect(check.mock.calls).toEqual([[first], [second]]);
+    expect(f.store.workflow(flow.id).state).toBe('paused');
+    expect(f.store.workflowProgress(flow.id, 0)).toEqual(progress);
+    expect(f.starts).toHaveLength(2);
+    check.mockClear().mockResolvedValue(undefined);
+    await resume(check);
+    expect(check.mock.calls).toEqual([[first], [second]]);
+    expect(f.starts).toHaveLength(4);
+  });
+
+  it('keeps a changed decision while the workflow view waits for the process check', async () => {
+    const f = fixture();
+    const flow = f.flow();
+    f.workflows.setState({ id: flow.id, state: 'running' });
+    await f.reachLimit();
+    const resume = fromView(f, flow.id);
+    await expect(resume(async id => {
+      askAboutLimitWait(f.store.db, id, 'blocked', 'Neue Entscheidung');
+    })).rejects.toThrow('geändert');
+    expect(f.wait()).toMatchObject({ ask: 'blocked', detail: 'Neue Entscheidung' });
+    expect(f.store.workflow(flow.id).state).toBe('paused');
+    expect(f.starts).toHaveLength(1);
+  });
+
+  it('keeps ordinary starts and manual retries independent of limit checks', async () => {
+    const f = fixture();
+    const flow = f.flow();
+    const check = vi.fn(async (_id: string) => { throw new Error('Unexpected limit check'); });
+    await fromView(f, flow.id)(check);
+    await f.fail();
+    await fromView(f, flow.id)(check);
+    expect(check).not.toHaveBeenCalled();
+    expect(f.starts).toHaveLength(2);
+  });
+
+  it('requires a fresh process check and the original card stamp when a reviewed plan resumes', async () => {
+    const { reviewedWorkflows } = await import('../../src/main/workflow-card-review');
+    const f = fixture();
+    const projectId = f.project.id;
+    const builder = f.store.saveAgent({ ...f.codex, id: undefined, name: 'Builder', role: 'coding' });
+    const step = { columnId: f.columns[2]!.id, agentId: builder.id, instruction: 'Build it', role: 'coding' as const, requireApproval: false };
+    const plan = saveWorkflowPlan(f.store, { projectId, plan: { name: 'Plan', tasks: [{ id: 'a', title: 'Task', after: [], description: '', steps: [step] }] }, previous: null });
+    applyWorkflowPlan(f.store, { ...plan, requestId: 'request', bindings: [{ taskId: 'a', card: f.cards[0]! }] });
+    const { id } = f.store.snapshot(projectId).workflows.find(item => item.plan)!;
+    const request = () => {
+      const { state, currentStep, pauseReason, updatedAt, cardReview } = reviewedWorkflows(f.store, projectId, [f.store.workflow(id)])[0]!;
+      return { id, state: 'running' as const, expected: { state, currentStep, pauseReason, updatedAt, cardStamp: cardReview!.stamp } };
+    };
+    f.workflows.setStateFromView(request());
+    await f.reachLimit();
+    // Both versions differ from the original wait. Only the displayed stamp distinguishes them.
+    f.store.updateCard({ id: f.cards[0]!.id, description: 'First revision' });
+    const shown = request();
+    expect(() => f.workflows.setStateFromView(shown)).toThrow('Prozess');
+    await expect(f.workflows.setStateFromView(shown, async () => {
+      f.store.updateCard({ id: f.cards[0]!.id, description: 'Second revision' });
+    })).rejects.toThrow('Kartenstand');
+    expect(f.starts).toHaveLength(1);
+    const check = vi.fn(async (_id: string) => {});
+    await f.workflows.setStateFromView(request(), check);
+    expect(check.mock.calls).toEqual([[f.starts[0]!.sessionId]]);
+    expect(f.starts).toHaveLength(2);
   });
 });

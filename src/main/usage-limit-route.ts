@@ -48,6 +48,17 @@ export function limitedStep(store: StudioStore, session: Session): { workflow: W
   return open && !workflow.queueSkip ? { workflow, rows } : null;
 }
 
+/** A workflow click has no session ID. Find one current wait for this step, even
+ * after a failed launch cleared progress IDs or another card also needs review. */
+export function limitedWorkflowSession(store: StudioStore, workflow: Workflow): Session | undefined {
+  if (workflow.state !== 'paused') return;
+  for (const wait of limitWaits(store.db)) {
+    if (!workflow.cardIds.includes(wait.cardId)) continue;
+    const session = store.session(wait.sessionId);
+    if (limitedStep(store, session)?.workflow.id === workflow.id) return session;
+  }
+}
+
 /** What the conversation does not know. It must not go on as if nothing had happened. */
 function assertSameWork(store: StudioStore, session: Session): void {
   if (session.worktreePath && store.cardWorktree(session.cardId)?.path !== session.worktreePath)

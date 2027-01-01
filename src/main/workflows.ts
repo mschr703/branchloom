@@ -29,7 +29,7 @@ import { usesStudio } from './roblox-studio';
 import { saveCardWork } from './card-work-commit';
 import { cardWorkspace } from './card-workspace';
 import { stepUsesOwnFolder } from '../shared/card-workspace';
-import { stepConversation } from './usage-limit-route';
+import { checkLimitedProcesses, limitedWorkflowSession, stepConversation } from './usage-limit-route';
 import { closeLimitWait } from './usage-limit-wait';
 
 /** A column route finishes every card before its final review. Adopting a
@@ -118,10 +118,20 @@ export class WorkflowEngine {
 
   /** IPC plan starts always require the actual displayed card. Queue claims
    * and round starts have their own checked entry points. Stopping stays unconditional. */
-  setStateFromView(input: WorkflowCommand): Workflow {
-    if (input.state === 'running' && this.store.workflow(input.id).plan && typeof input.expected?.cardStamp !== 'string')
-      throw Error(staleCardReview);
-    return this.setState(input);
+  setStateFromView(input: WorkflowCommand): Workflow;
+  setStateFromView(input: WorkflowCommand, check?: (id: string) => Promise<void>): Workflow | Promise<Workflow>;
+  setStateFromView(input: WorkflowCommand, check?: (id: string) => Promise<void>): Workflow | Promise<Workflow> {
+    if (input.state !== 'running') return this.setState(input);
+    const flow = this.store.workflow(input.id);
+    if (flow.plan && typeof input.expected?.cardStamp !== 'string') throw Error(staleCardReview);
+    const waiting = limitedWorkflowSession(this.store, flow);
+    if (!waiting) return this.setState(input);
+    if (!check) throw Error('Branchloom konnte nicht prüfen, ob der frühere Prozess noch läuft. Versuche es erneut.');
+    return checkLimitedProcesses(this.store, waiting, check).then(current => {
+      if (!current) throw Error('Der Ablauf wurde inzwischen geändert.');
+      // Only the step and card the person actually reviewed can be released.
+      return this.setState(input);
+    });
   }
 
   setState(input: WorkflowCommand): Workflow {

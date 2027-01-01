@@ -124,7 +124,7 @@ it('saves one waiting reply against its original answer ID and leaves the restar
   expect(host.querySelector('.agent-question-compose')).toBeNull();
   expect(host.querySelector('.agent-question-history')!.textContent).toContain('Green.');
   expect(host.querySelector('.agent-question-list')!.textContent).toContain(waiting.answer);
-  expect(host.textContent).toContain('starte die Karte erneut');
+  expect(host.textContent).toContain('den Lauf über die Karte fortsetzen');
 });
 
 it('allows a deliberate repeat of an unverified reply only after warning about duplicate delivery', async () => {
@@ -136,6 +136,7 @@ it('allows a deliberate repeat of an unverified reply only after warning about d
   expect(save).not.toHaveBeenCalled();
   await click('Für den nächsten Start bestätigen');
   expect(save).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', questionIds: ['q'], expectedAnswerId: 'original', expectedRevisions: { q: 1 }, answer: waiting.answer });
+  expect(host.textContent).toContain('den Lauf über die Karte fortsetzen');
 });
 
 it('omits a sensitive question only by choice and keeps that choice on further edits', async () => {
