@@ -4,10 +4,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { agentProgramMessage } from '../../src/shared/agent-program-message';
 import type { Session, WorkflowStep } from '../../src/shared/types';
 import { queueLimitPause } from '../../src/shared/usage-limit';
 import { agentQuestions, answerAgentQuestions, holdAnswers, recordAgentQuestion } from '../../src/main/agent-questions';
 import * as launchers from '../../src/main/agent-launcher';
+import { boardReviewData } from '../../src/main/board-reviews';
+import { createCardSplit, previewCardSplit } from '../../src/main/card-split';
+import { approveCardWireframe, saveCardWireframe } from '../../src/main/card-wireframe';
 import { AgentSpawnError, DONE_MARKER, type CardStart, SessionRunner } from '../../src/main/cli';
 import { cardStartParts, composeStart } from '../../src/main/start-package';
 import { workflowRoundResults } from '../../src/main/workflow-round-results';
@@ -394,6 +398,97 @@ describe('a workflow after the usage limit', () => {
     const expected = kind === 'other failure' ? 'Another failure' : kind === 'other hold' ? original : revised;
     expect(f.store.workflow(flow.id)).toMatchObject({ state: 'paused', startError: { message: expected } });
     expect(f.starts).toHaveLength(1);
+  });
+
+  it.each(['corrected answer', 'other hold', 'worktree'])('shows the split parent hold on a blocked limit resume without losing another decision (%s)', async kind => {
+    const f = kind === 'worktree' ? fixture({ steps: [{ parallel: true, useWorktree: true }] }) : fixture();
+    const split = { cardId: f.cards[0]!.id, columnId: f.columns[0]!.id,
+      items: ['Outline', 'Details'].map(title => ({ title, description: '', dependsOnIndex: null })) };
+    const { cards } = createCardSplit(f.store, { ...split, token: previewCardSplit(f.store, split).token, confirm: true });
+    const flow = f.flow([cards[0]!.id]);
+    f.workflows.setState({ id: flow.id, state: 'running' });
+    const run = f.latest().sessionId, conversation = f.thread(f.latest());
+    const q = recordAgentQuestion(f.store, { sessionId: run, requestId: randomUUID(), question: 'Which colour?' });
+    const input = { projectId: f.project.id, questionIds: [q.id], expectedRevisions: { [q.id]: q.cardRevision } };
+    const [reply] = answerAgentQuestions(f.store, { ...input, answer: 'Green' }, () => { throw new Error('one shot'); });
+    await f.reachLimit();
+    // The failed launch has already cleared the progress row's session ID.
+    const start = vi.spyOn(f.runner, 'start').mockImplementationOnce(() =>
+      holdAnswers(f.store.db, q.cardId, [{ id: q.id, answerId: reply!.answerId! }], 'sensitive'));
+    try { await f.at(62); } finally { start.mockRestore(); }
+    expect(f.store.workflowProgress(flow.id, 0)).toMatchObject([{ state: 'pending', sessionId: null }]);
+    answerAgentQuestions(f.store, { ...input, expectedAnswerId: reply!.answerId!, answer: 'Only use green.', standalone: true },
+      () => { throw new Error('unexpected input'); });
+    expect(f.wait(run)?.detail).toContain('Antworten gespeichert');
+    if (kind === 'other hold') askAboutLimitWait(f.store.db, run, 'blocked', 'Another hold');
+    const review = boardReviewData(f.store.db, f.project.id, { action: 'assign', revision: 0,
+      cardIds: [split.cardId], role: 'qa', required: true }, true, null);
+    // Upgrade a wait created before per-attempt feedback was stored separately.
+    f.store.db.exec('ALTER TABLE session_limit_waits DROP COLUMN resume_blocker');
+    f.reopen();
+    const resume = () => resumeLimitedStep(f.store, { workflows: f.workflows, queue: f.queue }, f.store.session(run), async () => {});
+    await resume();
+    expect(f.store.workflow(flow.id)).toMatchObject({ state: 'paused', startError: { message: expect.stringContaining('Prüfung der Ausgangskarte') } });
+    const detail = kind === 'other hold' ? 'Another hold' : expect.stringContaining('Prüfung der Ausgangskarte');
+    expect(f.wait(run)).toMatchObject({ ask: 'blocked', resumeAt: null, detail });
+    f.reopen();
+    expect(f.wait(run)).toMatchObject({ ask: 'blocked', resumeAt: null, detail });
+    expect(agentQuestions(f.store, f.project.id)[0]?.delivery).toBe('prepared');
+    boardReviewData(f.store.db, f.project.id, { action: 'remove', revision: review.revision, ids: [review.reviews[0]!.id] }, true, null);
+    if (kind === 'worktree') {
+      const original = f.columns[0]!.id;
+      f.store.moveCard({ id: cards[0]!.id, columnId: original });
+      const missing = 'No base commit for the worktree';
+      f.runner.checkWorktreeBase = vi.fn().mockImplementationOnce(() => { throw Error(missing); });
+      await expect(resume()).rejects.toThrow(missing);
+      f.reopen();
+      expect(f.store.workflow(flow.id).startError?.message).toBe(missing);
+      expect(f.wait(run)?.detail).toBe(missing);
+      expect(f.store.card(cards[0]!.id).columnId).toBe(original);
+    }
+    if (kind === 'corrected answer') {
+      const key = { projectId: f.project.id, cardId: split.cardId };
+      f.store.updateCard({ id: split.cardId, wireframeRequired: true });
+      const draft = saveCardWireframe(f.store, { ...key, title: 'Menu', expectedRevision: 0,
+        elements: [{ id: 'title', kind: 'text', x: 20, y: 30, width: 340, height: 40, text: 'Menu', tone: 'plain' }] });
+      await resume();
+      const expectHoldAcrossRestart = (current: string, previous: string) => {
+        const check = () => {
+          const reason = expect.stringContaining(current);
+          const paused = f.store.workflow(flow.id);
+          const wait = f.wait(run);
+          expect(paused).toMatchObject({ state: 'paused', currentStep: 0, startError: { message: reason } });
+          expect(wait).toMatchObject({ ask: 'blocked', resumeAt: null, detail: reason });
+          expect(paused.startError?.message).not.toContain(previous);
+          expect(wait?.detail).not.toContain(previous);
+          expect(agentQuestions(f.store, f.project.id)[0]?.delivery).toBe('prepared');
+          expect(f.starts).toHaveLength(1);
+        };
+        check();
+        f.reopen();
+        check();
+      };
+      expectHoldAcrossRestart('Entwurf der Ausgangskarte', 'Prüfung der Ausgangskarte');
+      approveCardWireframe(f.store, { ...key, expectedRevision: draft.revision });
+
+      const missing = agentProgramMessage(f.codex.name, true);
+      const check = vi.fn<SessionRunner['checkAgentProgram']>(() => { throw new Error(missing); });
+      f.runner.checkAgentProgram = check;
+      try { await resume(); } finally { Reflect.deleteProperty(f.runner, 'checkAgentProgram'); }
+      expect(check).toHaveBeenCalledExactlyOnceWith(f.codex.id);
+      expectHoldAcrossRestart(missing, 'Entwurf der Ausgangskarte');
+
+      f.state.spawnFails = true;
+      try { await expect(resume()).rejects.toThrow(AgentSpawnError); } finally { f.state.spawnFails = false; }
+      expectHoldAcrossRestart('Synthetic start failure', missing);
+    }
+    await f.at(2);
+    expect(f.starts).toHaveLength(1);
+    await resume();
+    expect(f.starts).toHaveLength(2);
+    expect(f.latest().conversation).toEqual({ id: conversation, changed: true });
+    expect(f.wait(run)).toBeNull();
+    expect(agentQuestions(f.store, f.project.id)[0]?.delivery).toBe('delivered');
   });
 
   it('tells the conversation an answer that came while the agent still worked, and needs only the short message after the next limit', async () => {
@@ -979,4 +1074,64 @@ describe('workflow view limit checks', () => {
     expect(check.mock.calls).toEqual([[f.starts[0]!.sessionId]]);
     expect(f.starts).toHaveLength(2);
   });
+});
+
+it.each(['checkAgentProgram', 'start'] as const)('keeps the split parent hold separate from a parallel launch failure in %s', async failure => {
+  const f = fixture({ steps: [{ parallel: true, useWorktree: true }] });
+  const projectId = f.project.id;
+  // Only the split card reaches the limit. The other card has not had a turn yet.
+  setProjectRunCapacity(f.store, { projectId, capacity: 1 });
+  const split = { cardId: f.cards[0]!.id, columnId: f.columns[0]!.id,
+    items: ['Outline', 'Details'].map(title => ({ title, description: '', dependsOnIndex: null })) };
+  const { cards } = createCardSplit(f.store, { ...split, token: previewCardSplit(f.store, split).token, confirm: true });
+  const part = cards[0]!, other = f.card('Independent');
+  const flow = f.flow([part.id, other.id]);
+  f.workflows.setState({ id: flow.id, state: 'running' });
+  expect(f.starts.map(item => item.cardId)).toEqual([part.id]);
+  const run = f.latest().sessionId;
+  const q = recordAgentQuestion(f.store, { sessionId: run, requestId: randomUUID(), question: 'Which colour?' });
+  const input = { projectId, questionIds: [q.id], expectedRevisions: { [q.id]: q.cardRevision } };
+  const [reply] = answerAgentQuestions(f.store, { ...input, answer: 'Green' }, () => { throw new Error('one shot'); });
+  await f.reachLimit();
+  expect(() => holdAnswers(f.store.db, part.id, [{ id: q.id, answerId: reply!.answerId! }], 'sensitive')).toThrow('Agentenfragen');
+  answerAgentQuestions(f.store, { ...input, expectedAnswerId: reply!.answerId!, answer: 'Only use green.', standalone: true },
+    () => { throw new Error('unexpected input'); });
+  boardReviewData(f.store.db, projectId, { action: 'assign', revision: 0, cardIds: [split.cardId], role: 'qa', required: true }, true, null);
+  await f.at(62);
+  expect(f.wait(run)?.detail).toContain('Antworten gespeichert');
+  expect(f.starts).toHaveLength(1);
+
+  const error = 'Independent card could not start';
+  const check = vi.fn().mockImplementationOnce(() => { if (failure === 'checkAgentProgram') throw new Error(error); });
+  f.runner.checkAgentProgram = check;
+  const start = vi.spyOn(f.runner, 'start').mockImplementation(() => { throw new AgentSpawnError(error); });
+  const resume = resumeLimitedStep(f.store, { workflows: f.workflows, queue: f.queue }, f.store.session(run), async () => {});
+  if (failure === 'start') {
+    await expect(resume).rejects.toThrow(error);
+    expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: other.id }));
+  } else {
+    await resume;
+    expect(start).not.toHaveBeenCalled();
+  }
+  start.mockRestore();
+  expect(check).toHaveBeenCalledOnce();
+  const paused = () => {
+    expect(f.store.workflow(flow.id)).toMatchObject({ state: 'paused', startError: { message: error } });
+    expect(f.store.latestSession(other.id)).toBeNull();
+    expect(f.starts).toHaveLength(1);
+    expect(f.wait(run)).toMatchObject({ cardId: part.id, ask: 'blocked', resumeAt: null, detail: expect.stringContaining('Prüfung der Ausgangskarte') });
+    expect(agentQuestions(f.store, projectId)[0]?.delivery).toBe('prepared');
+  };
+  paused();
+  f.reopen();
+  await f.at(3);
+  paused();
+  expect(check).toHaveBeenCalledOnce();
+  // An older application can still replace the decision without clearing the new column.
+  f.store.db.prepare('UPDATE session_limit_waits SET detail = ? WHERE session_id = ?').run('Older decision', run);
+  expect(f.wait(run)?.detail).toBe('Older decision');
+  askAboutLimitWait(f.store.db, run, 'blocked', 'A different decision');
+  f.reopen();
+  expect(f.wait(run)?.detail).toBe('A different decision');
+  expect(f.store.db.prepare('SELECT resume_blocker FROM session_limit_waits WHERE session_id = ?').pluck().get(run)).toBeNull();
 });

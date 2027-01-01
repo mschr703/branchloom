@@ -7,6 +7,8 @@ import type { StudioStore } from './store';
 /** Time to cancel when the planned moment passed while nobody could see it. */
 const NOTICE = 2 * 60_000;
 
+export const correctedAnswersNotice = 'Antworten gespeichert. Beim Fortsetzen prüft Branchloom den Auftrag erneut.';
+
 /** The choice belongs to this computer and is on until somebody switches it off. A wait keeps its row as the record of the run. */
 export function installLimitWaits(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS device_limit_continue_settings (
@@ -19,11 +21,14 @@ export function installLimitWaits(db: Database.Database): void {
     round INTEGER NOT NULL, approved INTEGER NOT NULL DEFAULT 0 CHECK (approved IN (0, 1)),
     waits_for_slot INTEGER NOT NULL DEFAULT 0 CHECK (waits_for_slot IN (0, 1)),
     ended_at TEXT, resumed_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
-    resumed_by TEXT CHECK (resumed_by IN ('plan', 'person'))
+    resumed_by TEXT CHECK (resumed_by IN ('plan', 'person')), resume_blocker TEXT
   );
   CREATE VIEW IF NOT EXISTS session_waits AS
     SELECT session_id, ended_at, resumed_session_id FROM session_answer_pauses
     UNION ALL SELECT session_id, ended_at, resumed_session_id FROM session_limit_waits;`);
+  // The original decision stays intact when repeated resume attempts encounter different blockers.
+  const columns = db.pragma('table_info(session_limit_waits)') as { name: string }[];
+  if (!columns.some(column => column.name === 'resume_blocker')) db.exec('ALTER TABLE session_limit_waits ADD COLUMN resume_blocker TEXT');
 }
 
 export function limitContinueEnabled(db: Database.Database): boolean {
@@ -73,11 +78,13 @@ export const undecidedLimits = `SELECT w.session_id, s.project_id, s.card_id, s.
 export function limitWaits(db: Database.Database): SessionLimitWait[] {
   const rows = db.prepare(`SELECT w.session_id AS sessionId, s.project_id AS projectId, s.card_id AS cardId, c.title, a.kind,
       w.column_id AS columnId, c.column_id AS currentColumnId, w.card_revision AS cardRevision, c.content_revision AS currentRevision,
-      w.reached_at AS reachedAt, w.resets_at AS resetsAt, w.resume_at AS resumeAt, w.ask, w.detail, w.round, w.approved, w.waits_for_slot AS waitsForSlot
+      w.reached_at AS reachedAt, w.resets_at AS resetsAt, w.resume_at AS resumeAt, w.ask,
+      CASE WHEN w.ask = 'blocked' AND w.detail = ? THEN COALESCE(w.resume_blocker, w.detail) ELSE w.detail END AS detail,
+      w.round, w.approved, w.waits_for_slot AS waitsForSlot
     FROM session_limit_waits w JOIN sessions s ON s.id = w.session_id JOIN cards c ON c.id = s.card_id JOIN agents a ON a.id = s.agent_id
     WHERE w.ended_at IS NULL AND s.state <> 'running' AND c.archived_at IS NULL
       AND s.id = ${LATEST}
-    ORDER BY w.resume_at, w.reached_at, w.session_id`).all() as Row[];
+    ORDER BY w.resume_at, w.reached_at, w.session_id`).all(correctedAnswersNotice) as Row[];
   const enabled = rows.length > 0 && limitContinueEnabled(db);
   return rows.map(row => {
     const off = row.resumeAt !== null && !row.approved && !enabled;
@@ -131,7 +138,7 @@ export function discardLimitWait(db: Database.Database, sessionId: string): void
 
 /** From here on a person decides. The plan itself never tries a second time. */
 export function askAboutLimitWait(db: Database.Database, sessionId: string, ask: LimitAsk, detail: string | null = null): void {
-  db.prepare('UPDATE session_limit_waits SET ask = ?, detail = ?, resume_at = NULL, waits_for_slot = 0 WHERE session_id = ? AND ended_at IS NULL').run(ask, detail, sessionId);
+  db.prepare('UPDATE session_limit_waits SET ask = ?, detail = ?, resume_blocker = NULL, resume_at = NULL, waits_for_slot = 0 WHERE session_id = ? AND ended_at IS NULL').run(ask, detail, sessionId);
 }
 
 /** Returns whether the shown state changed. */
@@ -156,7 +163,7 @@ export function planLimitContinue(store: StudioStore, input: { projectId: string
     const wait = waitForProject(store, input);
     if (!wait.resetsAt) throw new Error('Der Anbieter hat keine Uhrzeit genannt. Setze das Gespräch selbst fort, sobald es wieder geht.');
     const resumeAt = new Date(Math.max(Date.parse(wait.resetsAt) + CONTINUE_GRACE, now)).toISOString();
-    store.db.prepare(`UPDATE session_limit_waits SET ask = NULL, detail = NULL, resume_at = ?, approved = 1, round = 1, waits_for_slot = 0,
+    store.db.prepare(`UPDATE session_limit_waits SET ask = NULL, detail = NULL, resume_blocker = NULL, resume_at = ?, approved = 1, round = 1, waits_for_slot = 0,
       column_id = (SELECT column_id FROM cards WHERE id = ?), card_revision = (SELECT content_revision FROM cards WHERE id = ?) WHERE session_id = ?`)
       .run(resumeAt, wait.cardId, wait.cardId, wait.sessionId);
   }).immediate();

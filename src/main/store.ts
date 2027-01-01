@@ -1828,10 +1828,11 @@ export class StudioStore {
     const refused = pauseReason === 'review' ? refusedReview(this, value, progress) : undefined;
     return { ...value, pauseReason, ...(refused && { refused }) };
   }
-  saveWorkflowStartError(id: string, reason: unknown): void {
+  saveWorkflowStartError(id: string, reason: unknown): string {
     this.workflow(id);
     const message = (reason instanceof Error ? reason.message : String(reason)).replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 500) || 'Unbekannter Startfehler';
     this.db.prepare('INSERT INTO workflow_start_errors (workflow_id, message, failed_at) VALUES (?, ?, ?) ON CONFLICT(workflow_id) DO UPDATE SET message=excluded.message, failed_at=excluded.failed_at').run(id, message, now());
+    return message;
   }
   clearWorkflowStartError(id: string): void {
     this.db.prepare('DELETE FROM workflow_start_errors WHERE workflow_id = ?').run(id);

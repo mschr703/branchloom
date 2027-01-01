@@ -29,7 +29,7 @@ import { usesStudio } from './roblox-studio';
 import { saveCardWork } from './card-work-commit';
 import { cardWorkspace } from './card-workspace';
 import { stepUsesOwnFolder } from '../shared/card-workspace';
-import { checkLimitedProcesses, limitedWorkflowSession, stepConversation } from './usage-limit-route';
+import { checkLimitedProcesses, limitedWorkflowSession, noteBlockedContinuations, stepConversation } from './usage-limit-route';
 import { closeLimitWait } from './usage-limit-wait';
 
 /** A column route finishes every card before its final review. Adopting a
@@ -341,14 +341,15 @@ export class WorkflowEngine {
     } catch { return false; /* The start itself says what is wrong with this agent. */ }
   }
 
-  private pauseAfterError(id: string, error: unknown): void {
+  private pauseAfterError(id: string, error: unknown): string {
     if (error instanceof Error && error.message === staleCardReview) {
       // A late refusal cannot leave a durable approval behind for the revised task.
       this.store.db.prepare(`DELETE FROM workflow_step_approvals WHERE workflow_id=? AND approval_source='manual'
         AND step_index=(SELECT current_step FROM workflows WHERE id=? AND state='running')`).run(id, id);
     }
     this.store.setWorkflowState(id, 'paused');
-    try { this.store.saveWorkflowStartError(id, error); } catch { /* A failed diagnostic write must not undo the pause. */ }
+    try { return this.store.saveWorkflowStartError(id, error); }
+    catch { return ''; } // A failed diagnostic write must not undo the pause.
   }
 
   private pump(id: string, cardClaim?: WorkflowCardClaim): void {
@@ -357,6 +358,7 @@ export class WorkflowEngine {
     cardClaim ??= this.heldClaims.get(id);
     this.heldClaims.delete(id);
     let waiting = false;
+    const blocked = new Map<string, string>();
     try {
       // No-agent route steps can complete immediately. The cap prevents an
       // accidental cyclic state from spinning the main process forever.
@@ -410,7 +412,7 @@ export class WorkflowEngine {
           }).immediate();
           continue;
         }
-        const blocked: string[] = [];
+        blocked.clear();
         let firstInputIssue: string | undefined;
         let launched = false;
         let waitingForPrerequisite = false;
@@ -420,7 +422,7 @@ export class WorkflowEngine {
         for (const next of line) {
           const card = this.store.card(next.cardId);
           if (step.agentId && wireframeStartBlockReason(this.store, card.id)) {
-            blocked.push(`Karte „${card.title}“ wartet auf die aktuelle Wireframe-Freigabe.`);
+            blocked.set(card.id, `Karte „${card.title}“ wartet auf die aktuelle Wireframe-Freigabe.`);
             continue;
           }
           const gate = step.agentId || step.parallel
@@ -437,7 +439,7 @@ export class WorkflowEngine {
           const linked = gate && gate.dependencies.length > 0 && localProject(this.store, workflow.projectId)
             && !this.store.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id=?').get(id);
           if (gate && (step.parallel || linked) && !gate.canStart) {
-            blocked.push(`Karte „${card.title}“: ${gate.blockers.join(' ')}`);
+            blocked.set(card.id, `Karte „${card.title}“: ${gate.blockers.join(' ')}`);
             if (gate.dependencies.some(edge => edge.status === 'blocked' && gate.running.some(s => s.cardId === edge.prerequisiteCardId)))
               waitingForPrerequisite = true;
             continue;
@@ -447,7 +449,9 @@ export class WorkflowEngine {
               checkLinkedWorkflowInputs(this.store, workflow, card.id, this.inOwnFolder(workflow, card.id),
                 gate.dependencies.map(edge => edge.prerequisiteCardId));
             } catch (error) {
-              firstInputIssue ??= `Karte „${card.title}“: ${error instanceof Error ? error.message : 'Prüfe den Stand der Vorgängerkarten.'}`;
+              const issue = `Karte „${card.title}“: ${error instanceof Error ? error.message : 'Prüfe den Stand der Vorgängerkarten.'}`;
+              firstInputIssue ??= issue;
+              blocked.set(card.id, issue);
               continue;
             }
           }
@@ -456,7 +460,7 @@ export class WorkflowEngine {
           if (step.agentId && card.columnId !== step.columnId && this.inOwnFolder(workflow, card.id)) {
             try { this.runner.checkWorktreeBase?.(workflow.projectId); }
             catch (error) {
-              this.pauseAfterError(id, error);
+              blocked.set(card.id, this.pauseAfterError(id, error));
               if (workflow.plan) return;
               throw error;
             }
@@ -480,7 +484,7 @@ export class WorkflowEngine {
             if (cardClaim) cardClaim.move(workflow, step.columnId);
             else if (card.columnId !== step.columnId) this.store.moveCard({ id: card.id, columnId: step.columnId });
           } catch (error) {
-            this.pauseAfterError(id, error);
+            blocked.set(card.id, this.pauseAfterError(id, error));
             return;
           }
           const { agentId, replaces } = starting;
@@ -534,7 +538,7 @@ export class WorkflowEngine {
               return;
             }
           } catch (error) {
-            this.pauseAfterError(id, error);
+            blocked.set(card.id, this.pauseAfterError(id, error));
             if (attempt) return;
             throw error;
           }
@@ -545,7 +549,7 @@ export class WorkflowEngine {
         this.store.setWorkflowState(id, 'paused');
         // Prefer a concrete input issue over all its downstream waits. A chain
         // of blocked card titles used to cut off the actual reason at 500 chars.
-        const reason = firstInputIssue ?? blocked[0];
+        const reason = firstInputIssue ?? blocked.values().next().value;
         if (reason) this.store.saveWorkflowStartError(id, new Error(reason));
         return;
       }
@@ -556,6 +560,8 @@ export class WorkflowEngine {
         leaveSlotLine(this.store.db, { workflowId: id });
         this.plannedContinues.delete(id);
       }
+      // A later parallel launch can stop this pass before the normal pause.
+      noteBlockedContinuations(this.store, id, blocked);
     }
   }
 }

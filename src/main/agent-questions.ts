@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { AgentQuestion, AnswerAgentQuestions, AgentQuestionDelivery } from '../shared/agent-questions';
-import { askAboutLimitWait, limitWaits } from './usage-limit-wait';
+import { askAboutLimitWait, correctedAnswersNotice, limitWaits } from './usage-limit-wait';
 import { scanModelContext } from './sensitive-content';
 import { fitsCard } from './card-work-revision';
 import { assertNoWorkflowRound } from './workflow-round-ledger';
@@ -269,8 +269,8 @@ function noteCorrectedAnswers(db: Database.Database, row: Row): void {
   if (!wait || wait.ask !== 'blocked' || wait.detail !== answerPause[row.delivery_block]) return;
   if (db.prepare(`SELECT 1 ${NEEDS_PERSON_SQL} AND q.card_id = ? LIMIT 1`).get(row.project_id, row.card_id)) return;
 
-  const detail = 'Antworten gespeichert. Beim Fortsetzen prüft Branchloom den Auftrag erneut.';
-  db.prepare('UPDATE session_limit_waits SET detail = ? WHERE session_id = ?').run(detail, wait.sessionId);
+  const detail = correctedAnswersNotice;
+  db.prepare('UPDATE session_limit_waits SET detail = ?, resume_blocker = NULL WHERE session_id = ?').run(detail, wait.sessionId);
   db.prepare(`UPDATE workflow_start_errors SET message = ? WHERE message = ? AND workflow_id IN (
     SELECT w.id FROM session_usage_origins o JOIN workflows w ON w.id = o.workflow_id
     JOIN workflow_progress p ON p.workflow_id = w.id AND p.step_index = w.current_step

@@ -9,7 +9,7 @@ import { keepsClaudeConversation } from './claude-jsonl';
 import type { ProjectQueueEngine } from './queue';
 import type { StudioStore } from './store';
 import { coordinationForCard } from './team-coordination';
-import { limitContinueEnabled, limitWait, limitWaits, shownLimitWait } from './usage-limit-wait';
+import { correctedAnswersNotice, limitContinueEnabled, limitWait, limitWaits, shownLimitWait } from './usage-limit-wait';
 import type { WorkflowEngine } from './workflows';
 import { assertBasisResume } from './worktree-basis-receipts';
 
@@ -56,6 +56,21 @@ export function limitedWorkflowSession(store: StudioStore, workflow: Workflow): 
     if (!workflow.cardIds.includes(wait.cardId)) continue;
     const session = store.session(wait.sessionId);
     if (limitedStep(store, session)?.workflow.id === workflow.id) return session;
+  }
+}
+
+/** A fresh start check can stop a corrected answer before the runner sees it.
+ * Only replace that card's temporary notice, never a parallel card's decision. */
+export function noteBlockedContinuations(store: StudioStore, workflowId: string, reasons: ReadonlyMap<string, string>): void {
+  if (!reasons.size) return;
+  for (const wait of limitWaits(store.db)) {
+    const reason = reasons.get(wait.cardId);
+    if (!reason || wait.ask !== 'blocked') continue;
+    const step = limitedStep(store, store.session(wait.sessionId));
+    if (step?.workflow.id !== workflowId || step.workflow.state !== 'paused') continue;
+    store.db.prepare(`UPDATE session_limit_waits SET resume_blocker = ?
+      WHERE session_id = ? AND ended_at IS NULL AND resume_at IS NULL AND ask = 'blocked' AND detail = ?`)
+      .run(reason.slice(0, 500), wait.sessionId, correctedAnswersNotice);
   }
 }
 
