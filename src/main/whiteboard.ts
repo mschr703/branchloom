@@ -10,6 +10,7 @@ import {
   WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH, WHITEBOARD_SECTION_MAX_HEIGHT, savedWhiteboardPosition, whiteboardColumnNodeSize,
 } from '../shared/whiteboard-geometry';
 import type { StudioStore } from './store';
+import { cardSessionOccupied } from './local-session-occupancy';
 import { SORTED, WORK_CHANGED } from './card-work-revision';
 import { cardRunGate, validateCardRunDependencyAddition } from './parallel-runs';
 import { linkSynthesisSourcesToCard, reviewedSynthesisSources } from './ideas';
@@ -842,8 +843,7 @@ export function deleteWhiteboardEdge(store: StudioStore, input: { projectId: str
     if (relation) {
       if (!input.confirmDependencyRemoval || input.expectedUpdatedAt !== saved.updated_at)
         throw new Error('Das Entfernen dieser Startabhängigkeit braucht eine frische, ausdrückliche Bestätigung.');
-      if (store.projectQueue(input.projectId).state === 'running' ||
-        store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running'").get(relation.childId))
+      if (store.projectQueue(input.projectId).state === 'running' || cardSessionOccupied(store.db, relation.childId))
         throw new Error('Eine laufende Karte oder Projekt-Queue verhindert das Aufheben der Startabhängigkeit.');
     }
     store.db.prepare('DELETE FROM whiteboard_edges WHERE id = ? AND project_id = ?').run(saved.id, input.projectId);

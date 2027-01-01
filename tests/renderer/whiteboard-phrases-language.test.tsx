@@ -215,6 +215,59 @@ it.each(['.wb-selection-bar .is-danger', '.wb-inspector .wb-danger'])('confirms 
   expect(remove).toHaveBeenCalledExactlyOnceWith({ projectId, id: 'ordered', expectedUpdatedAt: at, confirmDependencyRemoval: true });
 });
 
+it('keeps the written card draft on cancel and on failure before removing a connection', async () => {
+  const remove = vi.fn(async () => {}).mockRejectedValueOnce(new Error('Connection changed'));
+  const asked = vi.fn(() => false);
+  vi.stubGlobal('confirm', asked);
+  const host = await open('de', { deleteWhiteboardEdge: remove });
+  await press(host, '[data-edge="loose"]');
+  await pressText(host, say('de', 'Kartenentwurf aus Verbindung'));
+  const draft = () => host.querySelector<HTMLTextAreaElement>('.wb-card-form textarea');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(draft(), 'Gießplan für Freitag');
+    draft()!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await press(host, '.wb-selection-bar .is-danger');
+  expect(asked).toHaveBeenCalledExactlyOnceWith(say('de', 'Ungespeicherte Whiteboard-Änderungen verwerfen?'));
+  expect(remove).not.toHaveBeenCalled();
+  expect(draft()?.value).toBe('Gießplan für Freitag');
+  asked.mockReturnValue(true);
+  await press(host, '.wb-inspector .wb-danger');
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(draft()?.value).toBe('Gießplan für Freitag');
+  await press(host, '.wb-selection-bar .is-danger');
+  expect(remove).toHaveBeenCalledTimes(2);
+  expect(draft()).toBeNull();
+});
+
+it('preserves the edited label if the second confirmation is declined and refreshes the project after removal', async () => {
+  const remove = vi.fn(async () => {});
+  const asked = vi.fn(() => true).mockReturnValueOnce(true).mockReturnValueOnce(false);
+  vi.stubGlobal('confirm', asked);
+  const refresh = vi.fn();
+  const host = await show('de', { ...studio, deleteWhiteboardEdge: remove },
+    <WhiteboardView snapshot={snapshot} mutate={async action => {
+      const result = await action();
+      refresh();
+      return result;
+    }} onOpenCard={() => undefined} />);
+  await press(host, '[data-edge="ordered"]');
+  const label = () => host.querySelector<HTMLInputElement>('.wb-inspector input[data-wb-field="title"]');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(label(), 'Erst gießen');
+    label()!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await press(host, '.wb-inspector .wb-danger');
+  expect(asked).toHaveBeenNthCalledWith(1, say('de', 'Ungespeicherte Whiteboard-Änderungen verwerfen?'));
+  expect(asked).toHaveBeenNthCalledWith(2, say('de', 'Bestätigte Startabhängigkeit und Whiteboard-Verbindung entfernen? Dadurch kann die Folgekarte wieder startbar werden.'));
+  expect(label()?.value).toBe('Erst gießen');
+  expect(remove).not.toHaveBeenCalled();
+  expect(refresh).not.toHaveBeenCalled();
+  await press(host, '.wb-selection-bar .is-danger');
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(refresh).toHaveBeenCalledTimes(1);
+});
+
 it('removes a plain edge from the toolbar without asking to remove a start requirement', async () => {
   const remove = vi.fn(async () => {});
   const asked = vi.fn(() => false);

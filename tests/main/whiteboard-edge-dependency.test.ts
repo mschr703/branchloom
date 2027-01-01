@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
+import { holdSessionUntilExit, releaseExitedSession } from '../../src/main/local-session-occupancy';
 import { cardRunGate, setCardRunDependencies } from '../../src/main/parallel-runs';
 import { confirmWhiteboardEdgeDependency, createWhiteboardEdge, createWhiteboardNode, deleteWhiteboardEdge,
   deleteWhiteboardNode, previewWhiteboardEdgeDependency, updateWhiteboardEdge, updateWhiteboardNode,
@@ -68,6 +69,29 @@ it('keeps an explanatory line out of the run gate, then confirms one sourced pre
     expect(reopened.runnableQueueCandidates(project.id).some((item) => item.id === targetCard.id)).toBe(true);
     expect(whiteboardSnapshot(reopened, project.id).edges).toEqual([]);
   } finally { reopened.close(); }
+});
+
+it('keeps the start condition until the stopped process exits and requires a current view afterwards', () => {
+  const { store, project, targetCard, edge } = fixture();
+  try {
+    const input = { projectId: project.id, edgeId: edge.id, direction: 'source-before-target' as const };
+    const { previewToken } = previewWhiteboardEdgeDependency(store, input);
+    const confirmed = confirmWhiteboardEdgeDependency(store, { ...input, previewToken });
+    const remove = { projectId: project.id, id: edge.id, expectedUpdatedAt: confirmed.updatedAt, confirmDependencyRemoval: true };
+    const session = store.createSession({ cardId: targetCard.id, agentId: store.agents()[0]!.id });
+    expect(() => deleteWhiteboardEdge(store, remove)).toThrow('laufende Karte');
+    holdSessionUntilExit(store.db, session.id);
+    try {
+      store.finishSession(session.id, 'stopped', null);
+      expect(() => deleteWhiteboardEdge(store, remove)).toThrow('laufende Karte');
+      expect(whiteboardSnapshot(store, project.id).edges[0]?.runDependency).toEqual(confirmed.runDependency);
+      expect(cardRunGate(store, targetCard.id).dependencies).toHaveLength(1);
+    } finally { releaseExitedSession(store.db, session.id); }
+    expect(() => deleteWhiteboardEdge(store, { ...remove, expectedUpdatedAt: 'outdated' })).toThrow('seit der Ansicht');
+    deleteWhiteboardEdge(store, remove);
+    expect(whiteboardSnapshot(store, project.id).edges).toHaveLength(0);
+    expect(cardRunGate(store, targetCard.id).dependencies).toHaveLength(0);
+  } finally { store.close(); }
 });
 
 it('rejects stale reviews, cycles, and non-task endpoints without writing a gate', () => {

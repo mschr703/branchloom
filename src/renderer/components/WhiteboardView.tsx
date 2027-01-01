@@ -1490,11 +1490,16 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   }
 
   function deleteEdge() {
-    if (!edge || busy) return;
+    if (!edge || busy || edgeDependencyBusy) return;
+    if ((edgeAppearanceDirty || cardDraft) && !window.confirm(t('Ungespeicherte Whiteboard-Änderungen verwerfen?'))) return;
     if (edge.runDependency && !window.confirm(t('Bestätigte Startabhängigkeit und Whiteboard-Verbindung entfernen? Dadurch kann die Folgekarte wieder startbar werden.'))) return;
     void run(async () => {
-      await window.studio.deleteWhiteboardEdge({ projectId, id: edge.id, expectedUpdatedAt: edge.updatedAt,
+      const remove = () => window.studio.deleteWhiteboardEdge({ projectId, id: edge.id, expectedUpdatedAt: edge.updatedAt,
         confirmDependencyRemoval: Boolean(edge.runDependency) });
+      if (edge.runDependency) {
+        if (await mutate(remove) === null) return;
+      } else await remove();
+      if (latestProjectId.current !== projectId) return;
       setSelectedEdge(null);
       setCardDraft(null);
     });
@@ -2080,7 +2085,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
             {edge ? <><button type="button" onClick={() => focusDetail('line-style')}><Minus size={18} aria-hidden="true" /><span>{tx('Stil')}</span></button>{edge.cardId ? <button type="button" onClick={() => onOpenCard(edge.cardId!)}><ArrowRight size={18} aria-hidden="true" /><span>{tx('Karte')}</span></button> : null}</> : null}
             {selectedFreeLine ? <button type="button" onClick={() => focusDetail('line-style')}><Minus size={18} aria-hidden="true" /><span>{tx('Stil')}</span></button> : null}
             {(selectedNode || selectedSection || selectedFreeLine) && !newNodeDraft && moveAction}
-            {selectedNode ? <button type="button" className="is-danger" disabled={busy} onClick={deleteNode}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : selectedSection ? <button type="button" className="is-danger" disabled={busy} onClick={deleteSection}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : edge ? <button type="button" className="is-danger" disabled={busy} onClick={deleteEdge}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : selectedFreeLine ? <button type="button" className="is-danger" disabled={busy} onClick={() => void deleteFreeLine()}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : null}
+            {selectedNode ? <button type="button" className="is-danger" disabled={busy} onClick={deleteNode}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : selectedSection ? <button type="button" className="is-danger" disabled={busy} onClick={deleteSection}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : edge ? <button type="button" className="is-danger" disabled={busy || edgeDependencyBusy} onClick={deleteEdge}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : selectedFreeLine ? <button type="button" className="is-danger" disabled={busy} onClick={() => void deleteFreeLine()}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : null}
     </>}
   </WhiteboardSelectionBar>;
   return <div className="wb-view" {...keys}>
@@ -2405,7 +2410,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
               {!snapshot.columns.some((item) => !item.autoStart) ? <p className="wb-edge-note" role="status">{t('Für diese Aufgabe zuerst eine Spalte ohne automatischen Agentenstart anlegen.')}</p> : null}
               <div className="wb-actions"><button className="primary-button" type="submit" disabled={busy || snapshot.queue.state === 'running' || !cardDraft.title.trim() || !cardDraft.columnId}>{t('Karte anlegen')}</button><button className="secondary-button" type="button" onClick={() => setCardDraft(null)}>{tx('Abbrechen')}</button></div>
             </form> : <button className="secondary-button" type="button" disabled={busy} onClick={suggestCard}><Plus size={14} /> {t('Kartenentwurf aus Verbindung')}</button>}
-          <button className="secondary-button wb-danger" type="button" disabled={busy} onClick={deleteEdge}>
+          <button className="secondary-button wb-danger" type="button" disabled={busy || edgeDependencyBusy} onClick={deleteEdge}>
             <Trash2 size={14} /> {edge.runDependency ? t('Verbindung und Startbedingung entfernen') : tx('Verbindung entfernen')}
           </button></>
         : board.nodes.length === 0 ? <section className="wb-source-inspector"><h3>{t('Leere Arbeitsfläche')}</h3>
