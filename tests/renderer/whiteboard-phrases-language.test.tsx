@@ -199,6 +199,33 @@ it.each(languages)('draws, lists and connects in %s', async language => {
   expect(rest(host, language)).toEqual([]);
 });
 
+it.each(['.wb-selection-bar .is-danger', '.wb-inspector .wb-danger'])('confirms a start requirement before removing its edge from %s', async selector => {
+  const remove = vi.fn(async () => {});
+  const asked = vi.fn(() => false);
+  vi.stubGlobal('confirm', asked);
+  const host = await open('de', { deleteWhiteboardEdge: remove });
+  await press(host, '[data-edge="ordered"]');
+  await press(host, selector);
+  expect(asked).toHaveBeenCalledExactlyOnceWith(say('de', 'Bestätigte Startabhängigkeit und Whiteboard-Verbindung entfernen? Dadurch kann die Folgekarte wieder startbar werden.'));
+  expect(remove).not.toHaveBeenCalled();
+
+  asked.mockReturnValue(true);
+  await press(host, selector);
+  expect(asked).toHaveBeenCalledTimes(2);
+  expect(remove).toHaveBeenCalledExactlyOnceWith({ projectId, id: 'ordered', expectedUpdatedAt: at, confirmDependencyRemoval: true });
+});
+
+it('removes a plain edge from the toolbar without asking to remove a start requirement', async () => {
+  const remove = vi.fn(async () => {});
+  const asked = vi.fn(() => false);
+  vi.stubGlobal('confirm', asked);
+  const host = await open('de', { deleteWhiteboardEdge: remove });
+  await press(host, '[data-edge="plain"]');
+  await press(host, '.wb-selection-bar .is-danger');
+  expect(asked).not.toHaveBeenCalled();
+  expect(remove).toHaveBeenCalledExactlyOnceWith({ projectId, id: 'plain', expectedUpdatedAt: at, confirmDependencyRemoval: false });
+});
+
 it.each(languages)('asks in %s before anything is dropped', async language => {
   const asked = vi.fn(() => false);
   vi.stubGlobal('confirm', asked);
