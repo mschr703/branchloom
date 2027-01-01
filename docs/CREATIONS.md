@@ -2,7 +2,7 @@
 
 Manche Dinge macht kein Agent so, wie du sie haben willst: ein Icon, ein Bild, einen Sound, ein 3D-Modell. An der Karte sagst du, was fehlt und wer es macht. Der Agent arbeitet solange mit einem Platzhalter weiter und setzt das Echte ein, sobald es da ist.
 
-Icons kann ein Agent für dich zeichnen, vier Vorschläge auf einmal. Das geht mit Codex und Claude Code. Einfache 3D-Modelle baut er auch, zuerst grob und dann ausgearbeitet. Bilder malt Codex, zwei Vorschläge auf einmal. Das alles kostet nur den Verbrauch deines eigenen Kontos. Sounds für Roblox-Spiele suchst du in der freien Sammlung von Roblox. Für alles andere wählst du eine fertige Datei.
+Icons kann ein Agent für dich zeichnen, vier Vorschläge auf einmal. Das geht mit Codex und Claude Code. Einfache 3D-Modelle baut er auch, zuerst grob und dann ausgearbeitet. Bilder malt Codex, zwei Vorschläge auf einmal. Es sind mehrere, damit du vergleichst, bevor viel Arbeit in eine Richtung fließt. Weiter geht es nur mit dem Vorschlag, den du wählst. Das steht auch an den Vorschlägen selbst. Das alles kostet nur den Verbrauch deines eigenen Kontos. Sounds für Roblox-Spiele suchst du in der freien Sammlung von Roblox. Für alles andere wählst du eine fertige Datei.
 
 ## Was an einer Karte fehlt
 
@@ -18,14 +18,20 @@ Ist das Material da, sagt die Karte, dass es beim nächsten Lauf ins Projekt kom
 
 Fehlt dem Agenten etwas, an das niemand gedacht hat, trägt er es selbst ein. Das ist seine Angabe, Branchloom prüft den Platzhalter nicht nach.
 
+## Mehreres gleichzeitig
+
+Sobald ein Agent angefangen hat, ist das Feld wieder frei. Du kannst also ein Icon zeichnen und daneben ein 3D-Modell bauen lassen. Auf einem Computer laufen bis zu vier Aufträge gleichzeitig, alle Projekte zusammengezählt. Dein Limit ist dann entsprechend schneller aufgebraucht.
+
+Unter dem Feld hat jeder Auftrag seine eigene Zeile, der neueste steht oben. Ein Klick klappt ihn auf. Darin liegen die Vorschläge und alles, was du daran noch ändern lässt. Die Zeile sagt, wann es angefangen hat und seit wann es fertig ist. Hat Branchloom auf diesem Computer schon gemessen, wie lange so etwas dauert, steht dort auch, ob es gleich fertig sein müsste. Eine Prozentzahl gibt es nicht, denn die kennt niemand.
+
+Klappt etwas nicht, steht der Grund bei dem Auftrag. **Noch einmal** startet ihn neu, **Anders beschreiben** holt deine Worte zurück ins Feld. Das gilt auch, wenn du solange woanders warst oder Branchloom geschlossen wurde, bevor der Agent fertig war. Brichst du einen Auftrag ab, stehen die Worte wieder im Feld, außer du schreibst dort schon an etwas anderem.
+
 ## Ein Icon zeichnen lassen
 
 1. Öffne **Design** und dann **Erstellen**. Lass **Icon** ausgewählt und wähle beim ersten Mal, welcher Agent zeichnet.
 2. Schreib, was du brauchst, zum Beispiel „Münze, golden“, und klicke auf **Icons zeichnen**.
 3. Klicke einen Vorschlag an. Willst du etwas anders haben, schreib es in dasselbe Feld, zum Beispiel „dickerer Rand“, und klicke auf **Nachbessern**. Frühere Vorschläge findest du mit den Pfeilen wieder. Branchloom merkt sich die letzten 20 Runden.
 4. **In die Sammlung** behält das Icon. Mit dem Pfeil daneben speicherst du es als PNG.
-
-Kommt keine brauchbare Zeichnung zurück oder brichst du ab, stehen deine Worte wieder im Feld. Das gilt auch, wenn du solange woanders warst oder Branchloom geschlossen wurde, bevor der Agent fertig war. Dann steht dort auch, woran es lag.
 
 Der Agent bekommt deine Worte, den Projektnamen, den [Stil fürs Projekt](PROJECT_STYLE.md), freigegebene Designregeln und die zwei neuesten Icons der Sammlung, damit alles zusammenpasst. Beim Nachbessern kommen das Icon und ein Bild davon dazu. Er arbeitet ohne Werkzeuge und außerhalb des Projektordners. Er soll keine fremden Icons, Logos oder Figuren nachzeichnen. Das ist eine Anweisung an den Agenten, kein Filter. Prüfe das Ergebnis.
 
@@ -36,13 +42,13 @@ Icons sind SVG-Zeichnungen aus einfachen Formen. Skripte, Links, eingebettete Bi
 Für Szenen, Hintergründe, Figuren und alles, was zu viel für ein einfaches Icon ist. Du brauchst Codex mit einem ChatGPT-Abo ab Plus. Mit Claude Code geht es noch nicht.
 
 1. Wähle unter **Erstellen** die Art **Bild** und beim ersten Mal, welcher Agent mit Codex malt.
-2. Schreib, was du brauchst, zum Beispiel „Hafen am Abend“, und klicke auf **Bilder malen**. Das dauert ein paar Minuten. Du kannst solange woanders weiterarbeiten oder mit **Abbrechen** aufhören.
+2. Schreib, was du brauchst, zum Beispiel „Hafen am Abend“, und klicke auf **Bilder malen**. Du kannst solange etwas anderes anfangen, woanders weiterarbeiten oder mit **Abbrechen** aufhören.
 3. Klicke einen Vorschlag an und schreib, was anders sein soll, zum Beispiel „mehr Nebel“. **Nachbessern** ändert nur dieses eine Bild. Der alte Vorschlag bleibt mit den Pfeilen erreichbar.
 4. **In die Sammlung** behält das Bild. Mit dem Pfeil daneben speicherst du es als PNG.
 
 Auch ein eigenes Bild aus der Sammlung kannst du anklicken und **Nachbessern** lassen.
 
-Ein Bild verbraucht dein Codex-Limit deutlich schneller als Text, laut OpenAI im Schnitt drei- bis fünfmal so schnell. Extra bezahlt wird nichts: Branchloom gibt Codex dabei keine API-Schlüssel aus deiner Umgebung. Malt Codex kein Bild, zum Beispiel weil dein Limit erreicht ist, steht der Grund unter dem Feld.
+Ein Bild verbraucht dein Codex-Limit deutlich schneller als Text, laut OpenAI im Schnitt drei- bis fünfmal so schnell. Extra bezahlt wird nichts: Branchloom gibt Codex dabei keine API-Schlüssel aus deiner Umgebung. Malt Codex kein Bild, zum Beispiel weil dein Limit erreicht ist, steht der Grund bei dem Auftrag.
 
 Codex bekommt dasselbe wie beim Zeichnen von Icons, beim Nachbessern das Bild dazu. Es kann dabei keine Dateien deines Projekts lesen. Auch hier gilt: Es soll nichts von anderen nachmalen, das ist eine Anweisung und kein Filter. Prüfe das Ergebnis.
 
@@ -53,7 +59,7 @@ Vorschläge liegen auf deinem Computer, bis ihre Runde aus den letzten 20 heraus
 Für Möbel, Stände, Häuser, Bäume und kleine Orte aus einfachen Formen: Quader, Kugeln, Zylinder und Keile in glatten Farben. Das geht mit Codex und Claude Code. Blender oder ein anderes 3D-Programm brauchst du nicht.
 
 1. Wähle unter **Erstellen** die Art **3D-Modell**. Ein Klick auf den Namen des Agenten bestimmt, wer baut, mit welchem Modell und mit welcher Denkstufe. Eine höhere Denkstufe verbraucht mehr und dauert länger. Diese Wahl gilt nur fürs Bauen in diesem Projekt.
-2. Schreib, was du brauchst, zum Beispiel „Marktstand aus Holz“, und klicke auf **Modelle bauen**. Du bekommst drei grobe Fassungen aus wenigen Teilen. Klicke sie an, ziehe mit der Maus, um sie zu drehen, und halte dich noch nicht an fehlenden Einzelheiten auf.
+2. Schreib, was du brauchst, zum Beispiel „Marktstand aus Holz“, und klicke auf **Modelle bauen**. Du bekommst drei grobe Fassungen aus wenigen Teilen. So siehst du früh, welche Richtung passt. Klicke sie an, ziehe mit der Maus, um sie zu drehen, und halte dich noch nicht an fehlenden Einzelheiten auf.
 3. **Ausarbeiten** macht aus der groben Fassung die fertige. Was dabei im Feld steht, zum Beispiel „mit Fässern daneben“, berücksichtigt der Agent.
 4. Willst du etwas anders haben, schreib es in dasselbe Feld, zum Beispiel „höheres Dach“, und klicke auf **Nachbessern**. Frühere Fassungen findest du mit den Pfeilen wieder.
 5. **In die Sammlung** behält das Modell.
@@ -63,6 +69,22 @@ Dort speicherst du es als **GLB** für Blender, Unity, Godot und andere Programm
 Der Agent beschreibt nur Formen, Maße und Farben. Daraus baut Branchloom die Dateien selbst und führt nichts aus, was der Agent schreibt. Er bekommt dasselbe wie beim Zeichnen von Icons, nur ohne die Icons der Sammlung. Ab der zweiten Runde kommen das Modell und ein Bild von vorn und hinten dazu. Er soll keine Modelle, Figuren oder Gebäude aus anderen Spielen nachbauen. Das ist eine Anweisung und kein Filter. Prüfe das Ergebnis.
 
 Texturen, Schrift, runde organische Formen, Knochen und Animationen gehen so nicht. Dafür nimmst du ein 3D-Programm und fügst die fertige Datei mit dem Plus hinzu.
+
+## 3D-Modelle aus Karten
+
+Baut ein Agent in einer Karte ein 3D-Modell, liegt es nach dem Lauf auch unter **Erstellen**, im Abschnitt **Aus Karten**. Dabei steht, aus welcher Karte es kommt. Du kannst es ansehen, drehen, in die Sammlung legen und nachbessern.
+
+1. Öffne die Zeile und klicke auf **Nachbessern**. Schreib in das Feld, was anders sein soll, zum Beispiel „mit einer Statue oben drauf“.
+2. Die neue Fassung erscheint daneben. Mit den Pfeilen findest du die frühere wieder.
+3. **An die Karte hängen** gibt die neue Fassung an die Karte zurück, aus der das Modell kam. Ihr Agent bekommt sie beim nächsten Lauf.
+
+An der Karte selbst stehen die Modelle unter **Material** bei **Vom Agenten gebaut**. Von dort kommst du direkt zu dem Modell in **Erstellen**.
+
+Damit das geht, bittet Branchloom den Agenten beim Start, jedes fertige Modell zusätzlich aus einfachen Teilen zu beschreiben. Das passiert, wenn die Aufgabe von 3D spricht, wenn in **Erstellen** oder an den Karten des Projekts schon 3D-Modelle vorkommen, wenn ein Roblox-Spiel verbunden ist oder wenn das Projekt selbst in 3D ist, zum Beispiel mit three.js, Godot, Unity oder Rojo. Die Beschreibung liegt nur während des Laufs im Ordner `BranchloomModels` der Arbeitskopie. Git sieht ihn nicht, und danach ist er wieder weg. In Roblox Studio liest Branchloom die Teile aus dem Spiel, sobald der Agent ein Modell als fertig meldet. Das gilt auch, wenn ein Mitglied eine Teamkarte auf dem eigenen Gerät startet.
+
+Was du siehst, ist diese Beschreibung und keine Kopie. Im Projekt kann das Modell feiner sein, etwa mit Texturen oder runden Formen. Darum ersetzt nichts das Original von selbst. Beschreibt ein Agent sein Modell nicht, erscheint hier auch keines. Aus einem Lauf kommen höchstens zwölf Modelle. Baut der Agent später an derselben Karte ein Modell mit demselben Namen anders, wird daraus die nächste Fassung. Ist die Karte nicht mehr auf dem Board, bleibt das Modell hier liegen, bis du es verwirfst. Branchloom behält die neuesten 40 Modelle aus Karten.
+
+Kommen 3D-Modelle in deinem Projekt von Menschen, siehe [Immer erst prüfen](#immer-erst-prüfen), bittet Branchloom den Agenten nicht darum.
 
 ## Eine Spielwelt entwerfen
 
@@ -98,6 +120,8 @@ Neben den Vorschlägen steht, was im Projekt noch fehlt, und darunter die Sammlu
 | 3D-Modell | GLB, FBX, OBJ, RBXM, RBXMX, BLEND |
 
 Eine Datei darf bis zu 25 MB groß sein. Branchloom legt eine eigene Kopie an, deine Datei bleibt, wo sie ist.
+
+Mit **Neuer Ordner** ordnest du die Sammlung, auch Ordner in Ordnern. Links stehen die Ordner mit der Zahl ihrer Entwürfe, rechts liegt, was im offenen Ordner ist. Beides ist eine Fläche, damit du siehst, woher die Entwürfe kommen. Einen Entwurf ziehst du auf einen anderen Ordner oder verschiebst ihn im geöffneten Eintrag.
 
 Ein Klick öffnet einen Eintrag. Dort änderst du den Namen, hängst ihn an Karten, speicherst ihn oder entfernst ihn. Icons, Bilder und gebaute Modelle kannst du nachbessern, Icons als PNG oder SVG speichern, Modelle als GLB oder RBXMX. Bis zu 200 Stück passen hinein. Entfernst du etwas, verschwindet es auch von den Karten. Was davon schon im Projekt liegt, bleibt dort.
 
@@ -166,7 +190,7 @@ Der Teil **Material** lässt sich in der [Vorschau vor dem Start](CARD_CONTEXT.m
 
 ## Im Team
 
-Die Sammlung und die Liste **Fehlt noch** gehören dem Projekt, alle Mitglieder sehen sie. Ändern kann sie, wer dort Agenten starten oder Karten verwalten darf. Umbenennen und aus der Sammlung entfernen können nur der Owner und wer es aufgenommen hat. Vorschläge bleiben auf dem Computer, auf dem sie entstanden sind. Jeder zeichnet, malt und baut mit seinem eigenen Agenten.
+Die Sammlung und die Liste **Fehlt noch** gehören dem Projekt, alle Mitglieder sehen sie. Ändern kann sie, wer dort Agenten starten oder Karten verwalten darf. Umbenennen und aus der Sammlung entfernen können nur der Owner und wer es aufgenommen hat. Vorschläge bleiben auf dem Computer, auf dem sie entstanden sind. Das gilt auch für Modelle aus Karten: Sie liegen dort, wo der Agent gelaufen ist, und das Team sieht sie erst in der Sammlung. Jeder zeichnet, malt und baut mit seinem eigenen Agenten.
 
 Gezeichnete Icons und gebaute 3D-Modelle bekommt jeder. Gemalte Bilder und eigene Dateien bleiben auf dem Computer, auf dem sie entstanden sind oder ausgewählt wurden, das Team sieht nur Name, Art und Größe. Startet jemand anderes die Karte, arbeitet der Agent dort weiter mit dem Platzhalter. Hat diese Person dieselbe Datei auch, wählt sie sie an der Karte oder in der Sammlung aus. Branchloom vergleicht den Inhalt und nimmt keine andere.
 
@@ -174,6 +198,8 @@ Antwortet der Teamserver beim Start einer Karte nicht, beginnt der Agent nicht. 
 
 **Ins Projekt übernehmen** legt die Datei im Team nur in deinen eigenen Projektordner, ohne Commit. Ins gemeinsame Projekt bringt sie der Agent einer Karte. Ordner, die Branchloom selbst für die Agenten pflegt, sind dafür gesperrt. Liegt das Teamprojekt auf deinem Computer, geht es wie in einem eigenen Projekt, und das Team bekommt die Datei, sobald du den Stand hochlädst.
 
-Zurückholen und speichern kannst du deine ursprüngliche Datei auch, wenn der Teamserver nicht antwortet oder du in diesem Projekt nichts mehr ändern darfst.
+Antwortet der Teamserver kurz nicht, bleibt offen, was du gerade schreibst. Die Seite dahinter ist gesperrt, bis dein Zugriff wieder bestätigt ist. Ein entzogener Zugriff oder ein anderes Teamkonto schließt alles sofort.
+
+Zurückholen und speichern kannst du deine ursprüngliche Datei auch, während der Teamserver nicht antwortet oder wenn du in diesem Projekt nichts mehr ändern darfst.
 
 Ein älterer Teamserver kennt die Sammlung noch nicht. Dann kannst du trotzdem zeichnen, malen und bauen lassen und das Ergebnis als Datei speichern. Mitglieder mit einer älteren App können die Sammlung nicht mehr öffnen, sobald ein gebautes 3D-Modell oder ein Sound von Roblox darin liegt. Mitglieder mit einer älteren App sehen nicht, dass eine Karte warten soll oder etwas noch zu prüfen ist, und können sie trotzdem starten. Ziehst du ein Projekt in ein Cloud-Projekt um, kommt die Sammlung nicht mit. Speichere vorher, was du brauchst.

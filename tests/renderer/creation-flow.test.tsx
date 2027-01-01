@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { CreationPage } from '../../src/renderer/components/CreationPage';
 import { CreationStudio } from '../../src/renderer/components/CreationStudio';
 import { useTeamProjectNews } from '../../src/renderer/team-project-news';
 import type { Creation, CreationCall, CreationsView } from '../../src/shared/creations';
+import { fail, takeOrder } from './creation-orders';
 
 vi.mock('../../src/renderer/team-project-news', () => ({ useTeamProjectNews: vi.fn() }));
 
@@ -17,7 +19,7 @@ const creations = vi.fn(async (call: CreationCall): Promise<CreationsView> => {
   calls.push(call);
   if (call.action !== 'read') await hold;
   if (refuse && call.action !== 'read') { const reason = refuse; refuse = undefined; throw new Error(reason); }
-  if (call.action === 'draw') { delete view.failure; view.asking = { kind: 'icon', wish: call.words }; }
+  takeOrder(view, call);
   if (call.action === 'keep') view.collection.push(kept(call.creationId));
   return structuredClone(view);
 });
@@ -47,6 +49,69 @@ const type = (value: string, input: HTMLInputElement | HTMLTextAreaElement) => a
   input.dispatchEvent(new Event('input', { bubbles: true }));
 });
 const asked = (action: CreationCall['action']) => calls.filter(call => call.action === action);
+
+const NO_ACCESS = 'Projektzugriff konnte nicht bestätigt werden. Prüfe Verbindung und Teamkonto.', confirmed = { member: { id: 'm' }, projects: [{ id: 'p' }] };
+const failed = (message: string) => new Error(`Error invoking remote method 'studio:teamWorkspace': Error: ${message}`);
+/** The page of a team project confirms again and again who is reading there. */
+const page = async () => {
+  const access = vi.fn(async (): Promise<object> => confirmed);
+  Object.assign(window.studio, { teamWorkspace: access });
+  await act(async () => { root.render(<CreationPage source={{ team: { workspaceId: 'w', projectId: 'p', expectedMemberId: 'm' } }} language="de" onOpenCard={vi.fn()} onOpenAgents={vi.fn()} />); });
+  return { access, again: () => act(async () => { window.dispatchEvent(new Event('focus')); }) };
+};
+
+it.each(['Coordinator is unavailable.', 'Coordinator request failed (HTTP 502).'])('keeps what somebody is writing in a team project while its server does not answer (%s)', async silence => {
+  view.collection = [kept('a')];
+  const { access, again } = await page();
+  await type('Abendstern mit Hof', field());
+  await press('Stern a');
+  await type('hafen', search());
+  access.mockRejectedValue(failed(silence));
+  await again();
+  // The page is out of reach until the same person is confirmed again. What is open in front of it stays.
+  const open = (part: Element | null) => part && !part.closest('[hidden], [inert]'), reach = () => ({ page: open(field()), dialog: open(dialog()), told: Boolean(button(NO_ACCESS)) });
+  expect(reach()).toEqual({ page: false, dialog: true, told: true });
+  view.collection = [kept('a'), kept('b')];
+  access.mockResolvedValue(confirmed);
+  await press(NO_ACCESS);
+  expect([reach(), search().value, field().value]).toEqual([{ page: true, dialog: true, told: false }, 'hafen', 'Abendstern mit Hof']);
+  // What came in meanwhile is there as well.
+  expect(button('Stern b')).toBeDefined();
+});
+
+it('asks a silent team server for nothing, also while an agent works, and looks again as soon as it answers', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  view.asking = [{ id: 'o', kind: 'icon', wish: 'Mond', since: new Date().toISOString() }];
+  const { access, again } = await page(), wait = () => act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  access.mockRejectedValue(failed('Coordinator is unavailable.'));
+  await again();
+  calls = [];
+  await wait();
+  expect(asked('read')).toEqual([]);
+  delete view.asking;
+  access.mockResolvedValue(confirmed);
+  await again();
+  expect([asked('read').length, field().disabled]).toEqual([1, false]);
+});
+
+it.each([
+  ['a refusal', access => access.mockRejectedValue(failed('Team access was revoked or is unavailable.'))],
+  ['another signed-in member', access => access.mockResolvedValue({ ...confirmed, member: { id: 'other' } })],
+] as [string, (access: Awaited<ReturnType<typeof page>>['access']) => unknown][])('drops what somebody was writing after %s, even during an outage, and never brings it back', async (_, change) => {
+  view.collection = [kept('a')];
+  const { access, again } = await page();
+  await type('Abendstern', field());
+  await press('Stern a');
+  access.mockRejectedValue(failed('Coordinator is unavailable.'));
+  await again();
+  change(access);
+  await again();
+  expect([node.querySelector('textarea'), dialog(), Boolean(button(NO_ACCESS))]).toEqual([null, null, true]);
+  access.mockResolvedValue(confirmed);
+  await again();
+  expect([field().value, dialog()]).toEqual(['', null]);
+});
 
 it('leaves alone what somebody types in the dialog while news come in, and says there what did not work', async () => {
   view.collection = [kept('a')];
@@ -153,14 +218,15 @@ it('says nothing more to somebody who removed it themselves', async () => {
   expect([asked('removeCreation').length, dialog(), node.querySelector('[role="status"]')]).toEqual([1, null, null]);
 });
 
-it('gives the words back when the agent failed while somebody looked elsewhere', async () => {
+it('still has the words when the agent failed while somebody looked elsewhere', async () => {
   await show();
   await type('Schatztruhe', field());
   await press('Icons zeichnen');
   await leave();
-  delete view.asking; view.failure = 'Es kam keine brauchbare Zeichnung zurück. Versuch es noch einmal oder beschreib es anders.'; view.unanswered = { kind: 'icon', words: 'Schatztruhe' };
+  fail(view, 'Es kam keine brauchbare Zeichnung zurück. Versuch es noch einmal oder beschreib es anders.');
   await show();
-  expect(node.querySelector('[role="alert"]')!.textContent).toBe(view.failure);
+  expect([node.querySelector('[role="alert"]')!.textContent, field().value]).toEqual([view.failed![0]!.failure, '']);
+  await press('Anders beschreiben');
   expect(field().value).toBe('Schatztruhe');
   // What somebody types from now on is theirs, also when news come in.
   await type('Truhe', field());
@@ -174,21 +240,19 @@ it('gives the words back to somebody who comes back and calls it off', async () 
   await press('Icons zeichnen');
   await leave(); await show();
   expect(field().value).toBe('');
-  creations.mockImplementationOnce(async call => { calls.push(call); delete view.asking; return structuredClone({ ...view, unanswered: { kind: 'icon' as const, words: 'Schatztruhe' } }); });
   await press('Abbrechen');
   expect([field().value, node.querySelector('[role="alert"]')]).toEqual(['Schatztruhe', null]);
 });
 
-it('gives back what should be different about something, together with that thing', async () => {
+it('brings back what should be different about something, together with that thing', async () => {
   view.collection = [kept('a')]; view.rounds = [{ id: 'r', wish: 'Stern', icons: [drawing('b')] }];
-  view.failure = 'Branchloom wurde geschlossen, bevor der Agent fertig war.';
-  for (const [basis, name] of [['a', 'Stern a'], ['b', 'Stern b']] as const) {
-    view.unanswered = { kind: 'icon', words: 'dickerer Rand', basis };
-    await leave(); await show();
-    expect([field().value, node.querySelector('.creation-basis img')!.getAttribute('alt')]).toEqual(['dickerer Rand', name]);
-  }
+  const again = async (basis: string, more = {}) => {
+    view.failed = [{ id: 'o', kind: 'icon', wish: 'Stern', change: 'dickerer Rand', basis, since: new Date().toISOString(), failure: 'Branchloom wurde geschlossen, bevor der Agent fertig war.', ...more }];
+    await leave(); await show(); await press('Anders beschreiben');
+    return [field().value, node.querySelector('.creation-basis img')?.getAttribute('alt'), node.querySelector<HTMLInputElement>('.creation-kinds input:checked')!.getAttribute('aria-label')];
+  };
+  expect(await again('a')).toEqual(['dickerer Rand', 'Stern a', 'Icon']);
+  expect(await again('b')).toEqual(['dickerer Rand', 'Stern b', 'Icon']);
   // What it was about is gone, so the words stand for something new.
-  view.unanswered = { kind: 'model', words: 'höheres Dach', basis: 'x' };
-  await leave(); await show();
-  expect([field().value, node.querySelector('.creation-basis'), node.querySelector<HTMLInputElement>('.creation-kinds input:checked')!.getAttribute('aria-label')]).toEqual(['höheres Dach', null, '3D-Modell']);
+  expect(await again('x', { kind: 'model', change: 'höheres Dach' })).toEqual(['Stern, höheres Dach', undefined, '3D-Modell']);
 });

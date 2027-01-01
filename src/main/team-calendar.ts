@@ -11,7 +11,7 @@ type EventRow = { id: string; project_id: string; kind: TeamCalendarEvent['kind'
   participant_ids_json: string; card_id: string | null; revision: number; manager_lead_minutes: number | null;
   cancelled_at: string | null; created_by: string; created_at: string; updated_at: string };
 
-function event(row: EventRow, activeParticipants?: Set<string>): TeamCalendarEvent {
+function event(row: EventRow, activeParticipants?: ReadonlyMap<string, string>): TeamCalendarEvent {
   const ids = JSON.parse(row.participant_ids_json) as string[];
   return { id: row.id, projectId: row.project_id, kind: row.kind, title: row.title,
     startsAt: row.starts_at, endsAt: row.ends_at, timeZone: row.time_zone, agenda: row.agenda,
@@ -24,15 +24,20 @@ function event(row: EventRow, activeParticipants?: Set<string>): TeamCalendarEve
 /** Coordinator-owned records. The project roster is checked again on every read. */
 export function listTeamCalendarEvents(store: StudioStore, input: { credential: string; projectId: string }): TeamCalendarSnapshot {
   requireTeamProjectCapability(store.db, input.credential, input.projectId, 'read');
-  const rows = store.db.prepare(`SELECT * FROM team_calendar_events WHERE project_id = ?
-    ORDER BY starts_at, id LIMIT 501`).all(input.projectId) as EventRow[];
-  const memberRows = store.db.prepare(`SELECT member.id FROM team_members member
+  return hostedCalendar(store.db, input.projectId).calendar;
+}
+
+/** Checks no access. Only for whoever has done so, or for the person whose device keeps this team. */
+export function hostedCalendar(db: StudioStore['db'], projectId: string): { calendar: TeamCalendarSnapshot; /** Who may read this project. */ names: Map<string, string> } {
+  const rows = db.prepare(`SELECT * FROM team_calendar_events WHERE project_id = ?
+    ORDER BY starts_at, id LIMIT 501`).all(projectId) as EventRow[];
+  const memberRows = db.prepare(`SELECT member.id, member.display_name AS name FROM team_members member
     JOIN team_projects linked ON linked.workspace_id = member.workspace_id
-    WHERE linked.project_id = ? AND member.revoked_at IS NULL`).all(input.projectId) as Array<{ id: string }>;
-  const activeParticipants = new Set(memberRows.filter((member) =>
-    teamMemberHasProjectCapability(store.db, member.id, input.projectId, 'read')).map((member) => member.id));
-  return { projectId: input.projectId, observedAt: new Date().toISOString(), supportsManagerLead: true,
-    events: rows.slice(0, 500).map((row) => event(row, activeParticipants)), truncated: rows.length > 500 };
+    WHERE linked.project_id = ? AND member.revoked_at IS NULL`).all(projectId) as Array<{ id: string; name: string }>;
+  const names = new Map(memberRows.filter((member) =>
+    teamMemberHasProjectCapability(db, member.id, projectId, 'read')).map((member) => [member.id, member.name]));
+  return { names, calendar: { projectId, observedAt: new Date().toISOString(), supportsManagerLead: true,
+    events: rows.slice(0, 500).map((row) => event(row, names)), truncated: rows.length > 500 } };
 }
 
 function validated(input: TeamCalendarMutationInput): Omit<TeamCalendarMutationInput, 'mutationId' | 'expectedRevision' | 'eventId'> {

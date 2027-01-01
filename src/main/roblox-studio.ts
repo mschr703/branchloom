@@ -95,6 +95,7 @@ export function memberUsesStudio(db: Database.Database, { projectId, cardId }: S
 export const studioNote = (place: string) => `The game “${place}” is open in Roblox Studio, and the tools of branchloom_studio work in it directly. Use them for everything that belongs into the game, `
   + 'not files in this folder. Branchloom saves a version before your first change. Read a script before you edit it. Test what you built yourself: start the play test, read the console output, '
   + 'look at the screen where it matters, fix what fails, and stop the play test before you finish. Check scripts that come with inserted models and remove what loads code from outside. '
+  + 'Show every 3D model that you build or change there to the user with share_model once it is finished, but no placeholders and nothing the user gave you. '
   + 'Never publish. Say in your final message which scripts and objects you changed in the game and what the test showed. If Studio does not answer, say so and do not describe work as done.';
 
 /** What a run did there, as the last lines of its history. */
@@ -175,7 +176,7 @@ function openPlaces(answer: StudioAnswer, requireEdit = false): FoundPlace[] {
 export interface StudioSummary { place: string; scripts: string[]; built: boolean; plays: number; backup: string | null; saved: boolean; playing: boolean }
 
 /** Without a card nothing is kept of what the run saw. `workspaceId`: the card belongs to a team. */
-export interface StudioRun { id: string; projectId: string; title: string; cardId?: string; workspaceId?: string }
+export interface StudioRun { id: string; projectId: string; title: string; cardId?: string; workspaceId?: string; /** Who runs it, in a team. */ memberId?: string }
 
 interface Run extends StudioRun {
   /** The run as the card knows it. */
@@ -200,7 +201,7 @@ function shots({ before, after }: Run['seen']): StudioShots | null {
 }
 
 export type RunLuau = (code: string) => Promise<string>;
-export interface OwnStudioTool extends StudioTool { /** What the agent reads afterwards. An error tells it what went wrong. */ work: (run: RunLuau, args: Record<string, unknown>) => Promise<string> }
+export interface OwnStudioTool extends StudioTool { /** It changes nothing, so no version is saved for it. */ reads?: true; /** What the agent reads afterwards. An error tells it what went wrong. */ work: (run: RunLuau, args: Record<string, unknown>) => Promise<string> }
 
 interface Options {
   find?: typeof findStudio;
@@ -489,7 +490,7 @@ export class RobloxStudio {
   async tools(id: string): Promise<StudioTool[]> {
     const run = this.current(id), own = this.options.own?.(run) ?? [];
     const all = await this.connection().tools();
-    return [...own.map(({ work: _work, ...tool }) => ({ ...tool, _meta: { [AT_ONCE]: true } })), ...all.filter(tool => reads.has(tool.name) || changes.has(tool.name)).map(({ name, description, inputSchema, annotations, _meta }) => {
+    return [...own.map(({ work: _work, reads: _reads, ...tool }) => ({ ...tool, _meta: { [AT_ONCE]: true } })), ...all.filter(tool => reads.has(tool.name) || changes.has(tool.name)).map(({ name, description, inputSchema, annotations, _meta }) => {
       const { studio_id: _window, ...properties } = inputSchema.properties ?? {};
       return { name, description, annotations, ...((always.has(name) || _meta?.[AT_ONCE] === true) && { _meta: { [AT_ONCE]: true } }), inputSchema: { ...inputSchema, properties, required: (inputSchema.required ?? []).filter(key => key !== 'studio_id') } };
     })];
@@ -512,12 +513,12 @@ export class RobloxStudio {
 
   private async workOwn(run: Run, tool: OwnStudioTool, args: Record<string, unknown>): Promise<StudioAnswer> {
     try {
-      await (run.before ??= this.saveBefore(run).catch(error => { run.before = null; throw error; }));
+      if (!tool.reads) await (run.before ??= this.saveBefore(run).catch(error => { run.before = null; throw error; }));
       // The agent may have started the game a moment ago.
       await this.look();
       const place = await this.window(run);
       if (!place.edits) return refuse('The play test is running. Stop it first, then call this tool again.');
-      run.summary.built = true;
+      if (!tool.reads) run.summary.built = true;
       return { content: [{ type: 'text', text: await tool.work(this.luau(place.id, run.over.signal), args) }] };
     } catch (error) { return refuse(said(error)); }
   }

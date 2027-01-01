@@ -170,6 +170,42 @@ describe('the cards of the queue', () => {
     expect(rows((await page({ ...board, sessions: [{ ...session, state: 'exited' }] })).part('active'))[0]).toContain('Das Ergebnis wird geprüft.');
   });
 
+  it('leaves out a finished card while the queue is paused, unless the queue tests it', async () => {
+    const flows = [flow('c', { state: 'done', currentStep: 2 }), flow('b', { state: 'paused', pauseReason: 'user' })];
+    const shown = async (queue: Partial<ProjectSnapshot['queue']>, sessions: ProjectSnapshot['sessions'] = []) => [...(await page({ ...snapshot({ activeWorkflowId: 'flow-c',
+      activeWorkflowIds: ['flow-c', 'flow-b'], ...queue }, flows), sessions })).host.querySelectorAll('[data-queue] li')].some(row => row.textContent!.includes('Kürbis'));
+    expect(await shown({ state: 'running' })).toBe(true);
+    expect(await shown({ state: 'paused' })).toBe(false);
+    expect(await shown({ state: 'paused', autoTest: true })).toBe(true);
+    expect(await shown({ state: 'paused' }, [{ id: 'run', cardId: 'c', state: 'running' } as ProjectSnapshot['sessions'][number]])).toBe(true);
+  });
+
+  it('lets the person answer the question a run ended with, right where the card waits', async () => {
+    const asks = flow('b', { state: 'paused', pauseReason: 'review', queueHold: { reason: 'Der Agent wartet auf deine Antwort.', at }, question: { id: 'q', text: 'Darf ich das alte Werkzeug nehmen?', revision: 3 } });
+    const failed = flow('a', { state: 'paused', pauseReason: 'review', queueHold: { reason: 'Agentenlauf prüfen; ein erneuter Start kann eine Aktion wiederholen.', at } });
+    const { api, part, host } = await page(snapshot({}, [asks, failed]));
+    const answerAgentQuestions = vi.fn(async () => []);
+    Object.assign(api, { answerAgentQuestions });
+    const row = [...part('held')!.querySelectorAll('li')].find(item => item.textContent!.includes('Gurken'))!;
+    expect(row.textContent).toContain('Der Agent fragt: Darf ich das alte Werkzeug nehmen?');
+    expect(row.textContent).not.toContain('Noch einmal versuchen');
+    // It stands with the questions there, not a second time as a run to look at.
+    expect(decisionItems(snapshot({}, [asks, failed])).map(item => item.workflowId)).toEqual(['flow-a']);
+    // One of the two cards can be tried again, so there is nothing to try for all of them.
+    expect(part('held')!.textContent).not.toContain('Alle 2 noch einmal versuchen');
+    await press(host, '[aria-label="Antworten: Gurken"]');
+    const field = row.querySelector('textarea')!;
+    expect(row.textContent).toContain('Mit deiner Antwort macht der Agent an dieser Karte weiter.');
+    expect(row.querySelector<HTMLButtonElement>('.queue-card-answer .primary-button')!.disabled).toBe(true);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, ' Nein. ');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => row.querySelector<HTMLButtonElement>('.queue-card-answer .primary-button')!.click());
+    expect(answerAgentQuestions).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', questionIds: ['q'], expectedRevisions: { q: 3 }, answer: 'Nein.' });
+    expect(api.retryQueueCard).not.toHaveBeenCalled();
+  });
+
   it('skips each of the paused cards on its own once the queue is stopped', async () => {
     const paused = [flow('a', { state: 'paused', pauseReason: 'review' }), flow('b', { state: 'paused', pauseReason: 'review' })];
     const { api, host, part } = await page(snapshot({ state: 'paused', activeWorkflowId: 'flow-a', activeWorkflowIds: ['flow-a', 'flow-b', 'flow-c'] }, [...paused, flow('c')]));

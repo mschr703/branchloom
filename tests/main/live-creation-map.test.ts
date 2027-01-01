@@ -27,7 +27,7 @@ it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX === '1')('drafts, revises and deli
         await delay(500);
         view = await service.handle({ projectId, action: 'read' });
       }
-      expect(view.failure).toBeUndefined();
+      expect(view.failed).toBeUndefined();
       expect(view.collection).toHaveLength(0);
       const round = view.rounds.at(-1)!;
       expect(round.icons.every(item => madeKind(item) === 'map')).toBe(true);

@@ -5,7 +5,7 @@ import type { CreationAim } from '../creation-aim';
 import { creationPhrases } from '../creations-language';
 import { useTeamProjectNews } from '../team-project-news';
 import { checkSaid } from './CreationChecks';
-import { CreationThing, kindIcons, kindNames, ListenButton } from './CreationThing';
+import { CreationThing, kindIcons, kindNames, ListenButton, SuggestionThing } from './CreationThing';
 import './creations.css';
 
 interface Props extends CreationScope {
@@ -17,6 +17,8 @@ interface Props extends CreationScope {
   runs?: unknown;
   /** Leads to „Erstellen“ in the Design tab. */
   onCreate?: (aim: CreationAim) => void;
+  /** Leads there as well, to something that an agent built on this card. */
+  onShow?: (creationId: string) => void;
   /** Leads to where an agent is started. It never starts one. */
   onBuild?: () => void;
 }
@@ -30,7 +32,7 @@ const elsewhere = ({ file, here }: Item) => Boolean(file) && !here;
 /** What the agent of this card gets, and what somebody still has to make. */
 export function CardCreations(props: Props) { return <CardMaterial key={JSON.stringify([props.projectId, props.team, props.cardId])} {...props} />; }
 
-function CardMaterial({ projectId, team, host, cardId, title, runs, onCreate, onBuild }: Props) {
+function CardMaterial({ projectId, team, host, cardId, title, runs, onCreate, onShow, onBuild }: Props) {
   const [rulesOpen, setRulesOpen] = useState(false);
   const t = creationPhrases.useText(), [material, setMaterial] = useState<Material>(), [error, setError] = useState<unknown>(), [busy, setBusy] = useState(false), [adding, setAdding] = useState(false);
   const scope: CreationScope = { projectId, ...(team && { team }) }, live = useRef(true), step = useRef(0), plus = useRef<HTMLButtonElement>(null);
@@ -50,10 +52,10 @@ function CardMaterial({ projectId, team, host, cardId, title, runs, onCreate, on
   const news = team?.workspaceId ?? host;
   useTeamProjectNews(news ?? '', projectId, look, Boolean(news));
   if (!material) return null;
-  const { items, needs, may, passes, unsupported } = material, unseen = items.filter(({ waits }) => waits), open = needs.filter(({ creationId }) => !creationId), there = needs.flatMap(need => { const item = items.find(({ id }) => id === need.creationId); return item && !item.waits ? [{ need, item }] : []; }),
+  const { items, needs, may, passes, unsupported } = material, built = onShow ? material.built ?? [] : [], unseen = items.filter(({ waits }) => waits), open = needs.filter(({ creationId }) => !creationId), there = needs.flatMap(need => { const item = items.find(({ id }) => id === need.creationId); return item && !item.waits ? [{ need, item }] : []; }),
     away = there.filter(({ item }) => elsewhere(item)), ready = there.filter(({ item }) => !elsewhere(item)), adds = may && !unsupported;
   const rules = material.cardChecks, custom = rules && Object.keys(rules.overrides).length > 0;
-  if (!adds && !items.length && !needs.length && !custom) return null;
+  if (!adds && !items.length && !needs.length && !custom && !built.length) return null;
 
   const attempt = async <Result,>(work: () => Promise<Result>): Promise<Result | undefined> => {
     setBusy(true); setError(undefined);
@@ -74,6 +76,9 @@ function CardMaterial({ projectId, team, host, cardId, title, runs, onCreate, on
       {rules && (rules.editable || custom) && <button type="button" className="icon-button card-material-policy" aria-label={t('Platzhalter für diese Karte')} title={t('Platzhalter für diese Karte')} aria-expanded={rulesOpen} data-custom={custom || undefined} onClick={() => setRulesOpen(!rulesOpen)}><SlidersHorizontal size={15} aria-hidden /></button>}
       {adds && <button ref={plus} type="button" className="icon-button" aria-expanded={adding} aria-label={t('Material hinzufügen')} title={t('Material hinzufügen')} onClick={() => { setError(undefined); setAdding(!adding); }}><Plus size={16} aria-hidden /></button>}
     </header>
+    {built.length > 0 && <div className="card-built"><span>{t('Vom Agenten gebaut')}</span>
+      <ul className="card-material-items">{built.map(item => { const opens = t('„{0}“ in „Erstellen“ ansehen', item.name); return <li key={item.id}><button type="button" aria-label={opens} title={opens} onClick={() => onShow!(item.id)}><SuggestionThing scope={scope} icon={item} /></button></li>; })}</ul>
+      <button type="button" className="text-button" onClick={() => onShow!(built[0]!.id)}>{t('In „Erstellen“ ansehen')}</button></div>}
     {rulesOpen && rules && <fieldset className="card-material-rules" disabled={busy || !rules.editable}>
       <legend>{t('Platzhalter für diese Karte')}</legend>
       <p>{t('Der Agent lässt die gewählten Arten für dich frei. Freigaben für die Sammlung bleiben bestehen.')}</p>

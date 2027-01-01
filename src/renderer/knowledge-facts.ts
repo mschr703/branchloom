@@ -84,7 +84,7 @@ export async function localFacts(snapshot: ProjectSnapshot, active: () => boolea
     date: draft.at, cards: linked(draft.cards.map(card => card.id)),
   });
   for (const q of questions ?? []) if (q.projectId === projectId && cards.has(q.cardId) && !q.answerId) items.push({
-    id: 'ask:' + q.id, kind: 'question', state: q.receivable || q.paused ? 'open' : 'outdated',
+    id: 'ask:' + q.id, kind: 'question', state: q.receivable || q.paused || q.ended ? 'open' : 'outdated',
     title: q.question, source: 'run', date: q.askedAt, by: q.agentName, revision: q.cardRevision,
     cards: linked([q.cardId]), runId: !sessions.has(q.sessionId) || sessions.get(q.sessionId) === q.cardId ? q.sessionId : undefined,
   });

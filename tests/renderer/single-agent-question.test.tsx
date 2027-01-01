@@ -16,6 +16,29 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
 });
 
+it('keeps the question of a run that has ended open for an answer', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal('requestAnimationFrame', vi.fn());
+  const ended: AgentQuestion = { id: 'question-2', projectId: 'project-1', cardId: 'card-1', cardTitle: 'Forest', sessionId: 'session-1', agentName: 'Claude Code', cardRevision: 1, currentRevision: 1,
+    cardArchived: false, sessionState: 'exited', question: 'May I use the old tool?', askedAt: '2026-11-26T09:00:00.000Z', answerId: null, answer: null, answerSource: null,
+    answeredAt: null, delivery: 'open', deliveredAt: null, deliveryNote: null, receivable: false, ended: true };
+  const saved: AgentQuestion = { ...ended, id: 'question-3', ended: false, answerId: 'answer', answer: 'No.', delivery: 'prepared' };
+  const working: AgentQuestion = { ...ended, id: 'question-4', cardId: 'card-2', ended: false, sessionState: 'running', receivable: true, oneShot: true };
+  Object.defineProperty(window, 'studio', { configurable: true, value: { agentQuestions: vi.fn(async () => [ended, saved, working]) } });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<AgentQuestions projectId="project-1" onOpenCard={() => undefined} onOpenSession={() => undefined} />); });
+    const row = (id: string) => host.querySelector(`[data-agent-question-id="${id}"]`)!;
+    expect(row('question-2').closest('details')).toBeNull();
+    expect(row('question-2').textContent).toContain('Der Lauf ist zu Ende. Mit deiner Antwort macht der Agent weiter.');
+    expect([...row('question-2').querySelectorAll('button')].map(button => button.textContent)).toContain('Antworten');
+    expect(row('question-4').textContent).toContain('Der Agent arbeitet noch. Deine Antwort bekommt er mit dem nächsten Lauf.');
+    expect(row('question-3').closest('details')).not.toBeNull();
+    expect(row('question-3').textContent).toContain('geht beim nächsten Start der Karte mit');
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
 it('lets a user answer one receivable question from the decision view', async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal('requestAnimationFrame', vi.fn());

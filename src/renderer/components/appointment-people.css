@@ -1,0 +1,54 @@
+.appointment-people { position: relative; display: grid; gap: 6px; min-width: 0; margin-bottom: 12px; }
+.appointment-people-box {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; min-height: 38px; padding: 4px;
+  box-sizing: border-box; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); cursor: text;
+}
+/* One frame around the people and their field, the same as around every other field. */
+.appointment-people-box:has(> input:focus-visible) {
+  border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 18%, transparent); outline: 2px solid var(--focus); outline-offset: 2px;
+}
+:root[data-theme] .appointment-people-box > input:focus-visible { outline: 0; box-shadow: none; }
+/* The people and the field share their lines. */
+.appointment-people-box > ul { display: contents; }
+.appointment-people-box > ul > li {
+  display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: 28px; box-sizing: border-box; padding: 2px 10px 2px 3px;
+  border-radius: 14px; background: var(--surface-2); font-size: 13px; cursor: default;
+}
+.appointment-people-box > ul > li:has(> button) { padding-right: 2px; }
+.appointment-people-box > ul > li:not(:has(> .team-member-avatar)) { padding-left: 10px; color: var(--muted); }
+.appointment-people-box > ul > li > span:not(.team-member-avatar) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.appointment-people-box .team-member-avatar {
+  display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; color: var(--muted); font-size: 10px; font-weight: 600;
+}
+.appointment-people-box .team-member-avatar:not([data-color]) { background: var(--surface); }
+.appointment-people-box li > button {
+  display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer;
+}
+.appointment-people-box li > button:hover:enabled { background: var(--surface-3); color: var(--text); }
+.team-calendar-detail .appointment-people-box > input {
+  flex: 1 1 132px; width: auto; min-width: 0; min-height: 28px; padding: 0 6px; border: 0; border-radius: 4px; background: none; text-overflow: ellipsis;
+}
+.appointment-people-box > p { margin: 0; padding: 0 6px; color: var(--muted); font-size: 13px; }
+.appointment-people > p.team-mention-list { padding: 10px 12px; color: var(--muted); font-size: 13px; }
+.appointment-people-box[data-locked] { min-height: 0; padding: 0; border: 0; background: none; cursor: default; }
+
+/* In a form the list opens over what comes next, not over what was just filled in. */
+.team-calendar-detail .team-mention-list { inset: calc(100% + 4px) 0 auto; }
+.calendar-title-row, .calendar-agenda-field { display: grid; position: relative; }
+.team-calendar-detail :is(.calendar-title-row, .calendar-agenda-field) > .team-mention-list { top: calc(100% - 8px); }
+
+.appointment-manager { display: grid; gap: 4px; margin: -2px 0 14px; }
+.appointment-manager > label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.appointment-manager > label > select { flex: 1 1 150px; width: auto; }
+.appointment-manager > small { color: var(--muted); font-size: 12px; line-height: 1.45; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .appointment-people-box > ul > li[data-new] { animation: appointment-people-in .18s ease-out; }
+  @keyframes appointment-people-in { from { opacity: 0; transform: translateY(-4px); } }
+}
+@container calendar (max-width: 820px) {
+  .appointment-people-box { min-height: 44px; }
+  .team-calendar-detail .appointment-people-box > input, .appointment-people-box > ul > li { min-height: 34px; }
+  .appointment-people-box > ul > li { border-radius: 17px; }
+  .appointment-people-box li > button { width: 32px; height: 32px; }
+}

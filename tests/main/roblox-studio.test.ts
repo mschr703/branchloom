@@ -160,6 +160,18 @@ it('saves a version before the first change and after the last one, but not for 
   expect(studioReport(summary!)).toContain('2 Skripte geändert (game.ServerScriptService.Main, game.ServerScriptService.Seats), direkt im Spiel gearbeitet, 1-mal getestet.');
 });
 
+it('saves nothing for a tool of its own that only reads', async () => {
+  const tool = { name: 'share_model', reads: true as const, description: 'Reads.', inputSchema: { type: 'object', properties: {} }, work: async (run: (code: string) => Promise<string>) => run('return 1') };
+  const f = fixture(undefined, { own: () => [tool] });
+  choose(f);
+  await f.studio.look();
+  f.studio.begin({ id: 'reads', projectId: f.project.id, title: 'Zeigen' });
+  expect((await f.studio.tools('reads'))[0]).toEqual({ name: 'share_model', description: 'Reads.', inputSchema: tool.inputSchema, _meta: expect.anything() });
+  expect(text(await f.studio.call('reads', 'share_model', {}))).toBe('execute_luau done in Synthetic Garden');
+  expect(await f.studio.finish('reads')).toBeNull();
+  expect(f.outside.calls()).toEqual(['execute_luau']);
+});
+
 it.each([
   // An agent can also write scripts with Luau, so the report must not claim that there are none. A failed call may have changed something before it failed.
   ['execute_luau', { code: 'x' }, 'Roblox Studio, „Synthetic Garden“: direkt im Spiel gearbeitet, nicht im Spiel getestet.'],

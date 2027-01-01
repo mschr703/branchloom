@@ -167,7 +167,7 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
       <dd>{notes || report ? <bdi>{item.agentName}</bdi> : d('noRecord')}</dd>
       <dt>{d('change')}</dt>
       <dd>{count === null ? d('noRecord') : count ? countText('files', count, language) : d('noChange')}
-        {changes?.mixed ? ' · ' + d('mixedChanges') : null}</dd>
+        {changes?.mixed ? ' · ' + d('mixedChanges') : null}{result?.earlier ? ' · ' + d('earlierChanges') : null}</dd>
       {review && <><dt>{d('review')}</dt><dd className="result-proofs"><ReviewStamp review={review} language={language} /></dd></>}
       <dt>{d('functionCheck')}</dt>
       <dd className="result-proofs">{test ? <TestStamp test={test} language={language} />
@@ -198,7 +198,7 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
       {comparable && <div><button type="button" className="secondary-button result-compare" aria-expanded={comparing} onClick={() => setComparing(!comparing)}>
         <GitCompare size={16} aria-hidden />{t('view')}</button>
         {comparing && <div className="result-changes">{inFolder ? <ReviewDiffPanel cardId={item.cardId} projectId={projectId} />
-          : <RunChanges projectId={projectId} sessionId={item.sessionId!} language={language} />}</div>}</div>}
+          : <RunChanges projectId={projectId} sessionId={result?.earlier ?? item.sessionId!} language={language} />}</div>}</div>}
       {told && reportPart}
       {!teamRecord && told && (['use', 'checked'] as const).map(part => notes.notes[part] && <section key={part}><h4>{d(part)}</h4><p className="result-note"><bdi>{notes.notes[part]}</bdi></p></section>)}
       {!!result?.commits?.length && <section>

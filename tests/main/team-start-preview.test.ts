@@ -62,6 +62,17 @@ require('node:fs').writeFileSync('preise.txt', '1');`);
   return { ...f, get store() { return f.store; }, device, agent, remote, checkoutPath, worktreeBase: join(root, 'worktrees'), request, preview, run };
 }
 
+it('asks the agent of a member to describe its 3D models, with the same words before and at the start', async () => {
+  const f = await fixture(), made = (models: 'never' | 'spoken' | 'always') => ({ part: null, args: [], models }), shown = async (models: Parameters<typeof made>[0], more?: Partial<MemberStartRequest>) => (await f.preview(more, f.remote, async () => made(models)))!.text;
+  const text = await shown('always');
+  expect(text).toContain('BranchloomModels/README.md');
+  expect((await f.run({}, { creations: made('always') })).text).toBe(text);
+  for (const other of [await shown('never'), await shown('spoken'), await shown('always', { readOnly: true })]) expect(other).not.toContain('BranchloomModels');
+  // A game made of 3D files on this device needs no such word in its cards.
+  writeFileSync(join(f.checkoutPath, 'project.godot'), '');
+  expect([(await shown('spoken')).includes('BranchloomModels'), (await shown('never')).includes('BranchloomModels')]).toEqual([true, false]);
+}, 60_000);
+
 it('shows exactly the text that the start hands over afterwards', async () => {
   const f = await fixture();
   const key = { workspaceId: f.scope.workspaceId, projectId: f.projectId };

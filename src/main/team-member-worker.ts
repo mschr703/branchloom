@@ -47,6 +47,7 @@ import { checkTeamLaunchGit } from './session-evidence';
 import { memberMaterialVersions, memberTaskStamp, missingTeamResult, PredecessorReportError, requirePredecessorReports, seenPredecessorCode } from './team-predecessor-code';
 import { memberCardText, memberStartParts, showsPoints, type MemberStart } from './team-start-package';
 import type { FoundNeed } from '../shared/creations';
+import { CARD_MODELS, openCardModels, takeCardModels, type CardModelsWay, type TakenModels } from './card-models';
 import { readNeeds } from './need-report';
 import { FINAL_ANSWER, handoffQuestion, requestedHandoff } from './run-handoff';
 import { QUESTION_LENGTH, RESULT_LENGTH } from '../shared/agent-post';
@@ -143,7 +144,9 @@ export interface TeamMemberWorkerInput {
   /** Pictures of a feedback round on this device. */
   pictures?: StartPictures;
   /** What the project made for this card. */
-  creations?: StartPictures;
+  creations?: StartPictures & { models?: CardModelsWay };
+  /** The 3D models that the agent described. What comes back is for the history of the run. */
+  onModels?: (taken: TakenModels) => string;
   /** Saved work the person gave to this card on this device. */
   blocks?: StartBlocks;
   /** What the team decided about the subject of a card. */
@@ -548,7 +551,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   const makeParts = (title: string, card: Pick<MemberStart, 'description' | 'task'>, folder: MemberStart['folder'],
     seen: MemberStart['seen'], chat: boolean, planning?: string) => memberStartParts({
     cardId: input.cardId, title, ...card, replay: !!replay, decisions: input.decisions,
-    ...(input.asked && { asked: input.asked({ title, description: card.description }) }), planning,
+    ...(input.asked && { asked: input.asked({ title, description: card.description }) }), planning, models: input.creations?.models,
     ...(repo && { repository: repo }), roleContext: input.roleContext, ...files,
     ...(input.knowledge && { knowledge: { text: input.knowledge, count: input.knowledgeSources?.length ?? 0 } }),
     ...(step && { step }), receive, readOnly: input.readOnly, commands, studio: studio?.place, chat,
@@ -751,6 +754,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     }
     claimed = true;
     let started = false;
+    let describes = false;
     let startError: string | undefined;
     let processResult: number | null = null;
     let patchIncomplete = false;
@@ -1025,6 +1029,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
               team: { workspaceId: run.workspaceId, memberId: run.actorId } });
           } catch { emit('state', 'Lokale Screenshot-Ablage nicht verfügbar.'); }
         }
+        describes = Boolean(args && launcher && !startError && input.onModels && start.text.includes(`${CARD_MODELS}/`)) && openCardModels(path, input.cardId);
         processResult = !args || !launcher || startError ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path, teamEnvironment,
           agentKind: agent?.kind,
           designProofPath, protectSupplement: receive, commands, studioEnvironment: studio?.environment, trace: input.trace, onClaudeSignIn: input.onClaudeSignIn, onIncompleteFileChange: () => { patchIncomplete = true; },
@@ -1082,6 +1087,13 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     // exit codes. Never truncate to a byte: that could turn a failure into success.
     if (processResult !== null && (!Number.isSafeInteger(processResult) || processResult < 0 || processResult > 255))
       processResult = null;
+    // The folder with them is gone before anybody compares files.
+    if (describes) {
+      const taken = takeCardModels(path, input.cardId);
+      let line = '';
+      try { if (!reportRejected) line = input.onModels!(taken); } catch { /* The work of the agent counts, also when its models find no place. */ }
+      if (line) emit('output', `\n[${line}]\n`);
+    }
     let paths: string[] = [];
     try {
       if (started) paths = collectTeamMemberChangedPaths(path, run.baseCommit,repo?.visibility === 'public'

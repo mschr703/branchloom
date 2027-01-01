@@ -419,14 +419,16 @@ it('knows after a restart what lies where, and has no other files left', async (
 
 it('reads a file only once after it changed, and none without the folder', async () => {
   const f = fixture(), states = () => [f.list(), f.list(), f.list()].map(([copy]) => copy!.state);
+  // Two texts of the same length, written right after each other, can have the same time on Windows. Nobody saves that fast.
+  const save = (text: string, seconds: number) => { const time = Date.now() / 1000 + seconds; f.write(PLACE, text); utimesSync(f.at(PLACE), time, time); };
   await f.put(coin());
   during.read = vi.fn();
   expect(states()).toEqual(['same', 'same', 'same']);
   expect(during.read).not.toHaveBeenCalled();
-  f.write(PLACE, 'Münze 1');
+  save('Münze 1', 1);
   expect(states()).toEqual(['same', 'same', 'same']);
   expect(during.read).toHaveBeenCalledTimes(1);
-  f.write(PLACE, 'Münze 9');
+  save('Münze 9', 2);
   expect(states()).toEqual(['changed', 'changed', 'changed']);
   expect(during.read).toHaveBeenCalledTimes(2);
   unlinkSync(f.at(PLACE));

@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { Check, ChevronLeft, ChevronRight, Download, Hammer, Pencil, Search, Trash2, Upload, X, type LucideIcon } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Hammer, Pencil, Search, Upload, X, type LucideIcon } from 'lucide-react';
 import { isRough } from '../../shared/block-model';
-import { canFollow, CREATION_WORDS, creationKinds, currentVersion, fitsNeed, ICONS_WANTED, madeKind, MODELS_WANTED, PICTURES_WANTED, type CardNeed, type Creation, type CreationCall, type CreationKind, type CreationScope, type MadeKind, type Suggestion } from '../../shared/creations';
+import { CREATION_WORDS, creationKinds, CREATIONS_UNDERWAY, fitsNeed, madeKind, MODELS_WANTED, type CardNeed, type CreationCall, type CreationKind, type CreationOrder, type CreationScope, type CreationsView, type MadeKind, type Suggestion } from '../../shared/creations';
 import type { AgentPreset } from '../../shared/types';
-import { aimCreation, useCreationAim } from '../creation-aim';
+import { aimCreation, creationSeen, useCreationAim, useShownCreation } from '../creation-aim';
 import { modelLook } from '../creation-media';
+import { basisOf, improvable, isBuilt, worksOf, type Work } from '../creation-works';
 import { creationPhrases } from '../creations-language';
 import { reducedMotion } from '../motion';
 import { sendsMessage } from '../shortcuts';
@@ -13,21 +14,22 @@ import { ConversationAgentSetup } from './ConversationAgentSetup';
 import { CheckRules, Unchecked } from './CreationChecks';
 import { CreationDetail, useCardChoices, type CardChoice } from './CreationDetail';
 import { LeftCopies } from './CreationProjectCopy';
-import { CreationThing, kindIcons, kindNames } from './CreationThing';
+import { CreationStage } from './CreationStage';
+import { kindIcons, kindNames, SuggestionThing } from './CreationThing';
 import { CreationCollection } from './CreationCollection';
+import { CreationWorks } from './CreationWorks';
 import type { AgentOffer } from './IdeaAgentSetup';
 import { ModelStage } from './ModelStage';
 import './idea-composer.css';
 import './creations.css';
 
-interface Props { scope: CreationScope; /** The team that works on this project of mine. */ host?: string; /** Missing in a team, where they are read when somebody wants to choose one. */ cards?: readonly CardChoice[]; onOpenCard?: (cardId: string) => void; onOpenAgents?: () => void }
+interface Props { scope: CreationScope; /** The team that works on this project of mine. */ host?: string; /** Missing in a team, where they are read when somebody wants to choose one. */ cards?: readonly CardChoice[]; /** The team server is silent. What somebody is writing stays meanwhile, out of reach. */ offline?: boolean; onOpenCard?: (cardId: string) => void; onOpenAgents?: () => void }
 
-/** One field, a few suggestions, and what the project keeps. */
+/** One field, what the agents make of it, and what the project keeps. */
 export function CreationStudio(props: Props) { return <Studio key={JSON.stringify(props.scope)} {...props} />; }
 
 const NEEDS_SHOWN = 5;
 const makers = { icon: Pencil, picture: Pencil, sound: Search, model: Hammer, map: Hammer } as const satisfies Record<CreationKind, LucideIcon>;
-const WANTED = { icon: ICONS_WANTED, picture: PICTURES_WANTED, model: MODELS_WANTED, map: MODELS_WANTED } as const satisfies Record<MadeKind, number>;
 /** Who makes it. Each choice of an agent is one of its own. */
 const ROLES = { icon: 'create', picture: 'picture', model: 'build', map: 'build' } as const satisfies Record<MadeKind, string>;
 /** What is said about the things there are suggestions for. */
@@ -38,81 +40,90 @@ const says = {
   model: { question: 'Welches 3D-Modell brauchst du?', example: 'Welches 3D-Modell brauchst du? Zum Beispiel: Marktstand aus Holz', start: 'Modelle bauen', ask: 'Bauen lassen', askFor: '„{0}“ bauen lassen' },
   map: { question: 'Wie soll die Spielwelt aussehen?', example: 'Insel mit Hafen, zwei Wegen zum Leuchtturm und einer Brücke', start: 'Spielwelt entwerfen', ask: 'Bauen lassen', askFor: '„{0}“ bauen lassen' },
 } as const satisfies Record<CreationKind, object>;
-/** An agent makes these, and can go on from one of them. */
-const makes = {
-  icon: { change: 'Was soll daran anders sein? Zum Beispiel: dickerer Rand', making: 'Der Agent zeichnet: {0}', changing: 'Der Agent bessert nach: {0}' },
-  picture: { change: 'Was soll daran anders sein? Zum Beispiel: mehr Nebel', making: 'Codex malt, das dauert ein paar Minuten: {0}', changing: 'Codex ändert das Bild, das dauert ein paar Minuten: {0}' },
-  model: { change: 'Was soll daran anders sein? Zum Beispiel: höheres Dach', making: 'Der Agent baut, das dauert ein paar Minuten: {0}', changing: 'Der Agent baut um, das dauert ein paar Minuten: {0}' },
-  map: { change: 'Was soll sich ändern? Zum Beispiel die Brücke verbreitern', making: 'Der Agent entwirft die Spielwelt für „{0}“.', changing: 'Der Agent baut um, das dauert ein paar Minuten: {0}' },
-} as const satisfies Record<MadeKind, object>;
-function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
-  const t = creationPhrases.useText(), creations = useCreations(scope, host), { view, error, busy, asking, run } = creations;
+/** An agent can go on from one of these. */
+const changes = {
+  icon: 'Was soll daran anders sein? Zum Beispiel: dickerer Rand', picture: 'Was soll daran anders sein? Zum Beispiel: mehr Nebel',
+  model: 'Was soll daran anders sein? Zum Beispiel: höheres Dach', map: 'Was soll sich ändern? Zum Beispiel die Brücke verbreitern',
+} as const satisfies Record<MadeKind, string>;
+const shows = ({ steps }: Work, creationId: string) => steps.find(({ round }) => round?.icons.some(({ id }) => id === creationId));
+
+function Studio({ scope, host, cards: here, offline = false, onOpenCard, onOpenAgents }: Props) {
+  const t = creationPhrases.useText(), creations = useCreations(scope, host, offline), { view, error, busy, run, ask } = creations;
   const [folder, setFolder] = useState<string | null>(null), current = view?.folders?.find(entry => entry.id === folder);
   const destination = current ? { folderId: current.id } : {};
-  const [words, setWords] = useState(''), [change, setChange] = useState(''), [link, setLink] = useState(''), [at, setAt] = useState<number>(), [picked, setPicked] = useState<Suggestion>(), [open, setOpen] = useState<string>();
+  const [words, setWords] = useState(''), [change, setChange] = useState(''), [link, setLink] = useState(''), [picked, setPicked] = useState<Suggestion>(), [open, setOpen] = useState<string>();
+  /** The one piece of work that is open, and what of it is on the stage. That is the latest unless somebody goes back. */
+  const [opened, setOpened] = useState<{ work?: string; step?: string }>(), /** The failed order that the words in the field come from. */ [retries, setRetries] = useState<string>();
   const [wanted, setWanted] = useState<CreationKind>(), [agents, setAgents] = useState<AgentPreset[]>(), [chosen, setChosen] = useState(false), [offer, setOffer] = useState<AgentOffer<unknown> | null>();
   const target = useCreationAim(scope.projectId), [placed, setPlaced] = useState<{ cardId: string; title: string; name: string }>(), [removed, setRemoved] = useState<string>(), [playError, setPlayError] = useState<unknown>(), [allNeeds, setAllNeeds] = useState(false);
-  const page = useRef<HTMLElement>(null), field = useRef<HTMLTextAreaElement>(null), linkField = useRef<HTMLInputElement>(null), flight = useRef<{ id: string; from: DOMRect }>(undefined), wrote = useRef(false), improving = useRef(false), sent = useRef<{ words: string; basis?: string; last?: string }>(undefined);
+  const page = useRef<HTMLElement>(null), field = useRef<HTMLTextAreaElement>(null), linkField = useRef<HTMLInputElement>(null), flight = useRef<{ id: string; from: DOMRect }>(undefined), improving = useRef(false), returning = useRef(false);
+  /** The order that somebody waits for, as long as they do nothing else here. */
+  const waits = useRef<string>(undefined), aside = () => { waits.current = undefined; };
   useEffect(() => {
     let live = true;
     void window.studio.agents().then(found => { if (live) setAgents(found); }, () => {});
     return () => { live = false; };
   }, []);
 
-  const history = view?.rounds ?? [], newest = history.at(-1)?.icons[0];
-  const kind: CreationKind = view?.asking?.kind ?? (picked ? madeKind(picked) : wanted ?? (newest ? madeKind(newest) : 'icon'));
+  const works = view ? worksOf(view) : [], work = works.find(({ id }) => id === opened?.work), step = work?.steps.find(({ id }) => id === opened?.step) ?? work?.steps.at(-1);
+  const kind: CreationKind = picked ? madeKind(picked) : wanted ?? works[0]?.kind ?? 'icon';
   const aim = target && fitsNeed(target.kind, kind) ? target : undefined;
-  // Keep the stage and its actions on the selected material, also when arriving from a card.
-  const rounds = history.filter(round => round.icons[0] && madeKind(round.icons[0]) === kind);
-  const last = rounds.at(-1)?.id, latest = useRef(last), fresh = useRef<string>(undefined);
-  // New suggestions come to the front. What they grew out of has done its part.
-  if (latest.current !== last) {
-    if (latest.current !== undefined || wrote.current) { fresh.current = rounds.length ? last : undefined; }
-    latest.current = last;
-    if (at !== undefined) setAt(undefined);
-    // A model is worked on step by step, so the next step goes on from the newest one.
-    if (picked && wrote.current) { const [next, ...others] = rounds.at(-1)?.icons ?? []; setPicked(picked.model !== undefined && next?.model !== undefined && !others.length ? next : undefined); }
-    wrote.current = false;
-  }
-  const index = Math.min(at ?? rounds.length - 1, rounds.length - 1), round = rounds[index], collection = view?.collection ?? [];
-  const inRound = Boolean(picked && round?.icons.some(({ id }) => id === picked.id)), shown = inRound ? picked : round?.icons[0];
-  /** What the buttons below are about. The model on the stage has them without being chosen first. */
-  const chosenOne = picked ?? (shown?.model !== undefined ? shown : undefined);
-  const onStage = picked && !inRound ? undefined : chosenOne;
-  const inCollection = chosenOne && collection.find(({ id }) => id === chosenOne.id), unchecked = collection.filter(({ waits }) => waits);
+  // Decided once, or when somebody comes from a card. Nothing opens or closes by itself later on.
+  if (view && !opened) setOpened({ work: (target ? works.find(({ steps }) => steps.some(({ needId }) => needId === target.needId)) ?? works.find(work => fitsNeed(target.kind, work.kind)) : works[0])?.id });
+  /** What came in while this page is open waits to be looked at. */
+  const seen = useRef<Set<string>>(undefined);
+  if (view) seen.current ??= new Set([...view.rounds, ...view.failed ?? []].map(({ id }) => id));
+  useEffect(() => { for (const { id, round, failure } of work?.steps ?? []) if (round || failure !== undefined) seen.current!.add(id); });
+  const isNew = (id: string) => !seen.current!.has(id);
+
+  const collection = view?.collection ?? [], unchecked = collection.filter(({ waits }) => waits);
   // Once there is a newer version of what is open, for example from a colleague, the dialog goes on with that one.
   const seriesId = open && view?.past?.find(({ id }) => id === open)?.version?.seriesId;
   const detail = collection.find(({ id }) => id === open) ?? (seriesId ? collection.filter(({ version }) => version?.seriesId === seriesId).sort((a, b) => b.version!.number - a.version!.number)[0] : undefined);
 
-  const missing = (view?.needs ?? []).filter(need => !need.creationId), cards = useCardChoices(scope, here, missing.length > 0 || unchecked.length > 0 || open !== undefined), titles = new Map(cards?.map(card => [card.id, card.title]));
+  const needs = view?.needs ?? [], missing = needs.filter(need => !need.creationId), forCards = works.some(({ cardId, steps }) => cardId !== undefined || steps.some(({ needId }) => needId !== undefined));
+  const cards = useCardChoices(scope, here, missing.length > 0 || unchecked.length > 0 || open !== undefined || forCards), titles = new Map(cards?.map(card => [card.id, card.title]));
+  /** The card on which an agent built it. It has no title once it is off the board, and nothing is said while nobody knows the cards. */
+  const builtOn = ({ cardId }: Work) => cardId && cards?.length ? { cardId, title: titles.get(cardId) } : undefined;
+  /** What is in the field from now on: a wish about one of the suggestions, or something new. */
+  const about = (icon?: Suggestion, wish = '') => { aside(); setRetries(undefined); setPicked(icon); setChange(wish); };
   /** Somebody comes from a card. What is missing there is already in the field. */
   useEffect(() => {
     if (!target) return;
-    setPlaced(undefined); setOpen(undefined); setPicked(undefined); setWords(target.name); setLink(''); setWanted(target.kind);
+    if (returning.current) { returning.current = false; return; }
+    setPlaced(undefined); setOpen(undefined); setOpened(undefined); about(); setWords(target.name); setLink(''); setWanted(target.kind);
     if (view) creations.look();
     field.current?.focus();
   }, [target]);
+  /** Somebody comes from the card on which it was built. */
+  const sight = useShownCreation(scope.projectId), arrives = useRef(false);
+  useEffect(() => {
+    if (!sight || !view) return;
+    const home = works.find(work => shows(work, sight));
+    creationSeen();
+    if (home) { arrives.current = true; aside(); setOpened({ work: home.id, step: shows(home, sight)!.id }); }
+  }, [sight, view]);
+  useLayoutEffect(() => {
+    if (!arrives.current) return;
+    arrives.current = false;
+    page.current?.querySelector<HTMLElement>('.creation-works-head > [aria-expanded="true"]')?.focus();
+  }, [opened]);
   // Once its card has it, nothing is made for it any more.
   const awaits = missing.some(({ id }) => id === target?.needId), awaited = useRef(false);
   useEffect(() => { if (awaited.current && !awaits) aimCreation(undefined); awaited.current = awaits; }, [awaits]);
-  // Reveal the result only for the person who just asked and is still looking at the composer.
+  /** What somebody waited for is there. */
   useLayoutEffect(() => {
-    if (asking || !last || !sent.current || sent.current.last === last || kind !== 'map') return;
-    const stage = page.current?.querySelector<HTMLElement>('.creation-stage');
-    const composer = field.current?.getBoundingClientRect();
+    const { current: id } = waits, round = view?.rounds.find(round => round.id === id), [made, ...others] = round?.icons ?? [];
+    if (!view || !round && view.asking?.some(order => order.id === id)) return;
+    aside();
+    // A model is worked on step by step, so the next step goes on from the newest one.
+    if (made?.model !== undefined && round!.change !== undefined && !others.length && !words && !picked) setPicked(made);
+    if (!made || madeKind(made) !== 'map') return;
+    // It comes into view only for somebody who is still looking at the field.
+    const stage = page.current?.querySelector<HTMLElement>('.creation-stage'), composer = field.current?.getBoundingClientRect();
     if (stage && composer && composer.bottom > 0 && composer.top < window.innerHeight && stage.getBoundingClientRect().bottom > window.innerHeight)
       stage.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'instant' : 'smooth' });
-  }, [asking, kind, last]);
-  /** Without new suggestions the words come back, ready for another try. Also those of somebody who looked elsewhere in the meantime. */
-  useEffect(() => {
-    if (asking || !view) return;
-    const { current } = sent, { unanswered } = view;
-    sent.current = undefined;
-    if (current) { if (current.last === last && (!current.basis || current.basis === picked?.id)) (current.basis ? setChange : setWords)(now => now || current.words); return; }
-    if (!unanswered || target || picked || words || change) return;
-    const { basis } = unanswered, kept = collection.find(({ id }) => id === basis), from = history.flatMap(({ icons }) => icons).find(({ id }) => id === basis) ?? (kept && improvable(kept));
-    if (from) { setPicked(from); setChange(unanswered.words); } else { setWanted(unanswered.kind); setWords(unanswered.words); }
-  }, [asking, view === undefined]);
+  }, [view]);
   /** Somebody else took away what is open here. */
   const gone = open !== undefined && view !== undefined && !detail && !busy, name = useRef('');
   if (detail) name.current = detail.name;
@@ -127,42 +138,77 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
     if (reducedMotion() || !tile.animate || !to.width) return;
     tile.animate([{ transform: `translate(${current.from.left - to.left}px, ${current.from.top - to.top}px) scale(${current.from.width / to.width})`, transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }], { duration: 240, easing: 'cubic-bezier(.2, 0, 0, 1)' });
   }, [collection.length]);
+  const text = picked ? change : words, write = picked ? setChange : setWords, empty = useRef(true);
+  empty.current = !words && !picked && !target;
 
-  if (!view) return error || creations.left ? <div className="creation-studio">{error !== undefined && <p role="alert" className="inline-error">{t.message(error)}</p>}<LeftCopies creations={creations} /></div> : null;
-  const made = rounds.at(-1)?.icons[0], say = says[kind];
+  if (!view) return error || creations.left || offline ? <div className="creation-studio">{error !== undefined && !offline && <p role="alert" className="inline-error">{t.message(error)}</p>}<LeftCopies {...{ creations, offline }} /></div> : null;
+  const say = says[kind];
   // Pictures come from one program only. Whoever does not have it is told before writing anything.
   const sounds = kind === 'sound', able = kind !== 'picture' ? agents ?? [] : (agents ?? []).filter(agent => agent.kind === 'codex' && agent.enabled), without = kind === 'picture' && agents !== undefined && !able.length;
   const filesOnly = sounds && !view.robloxSounds;
   const chooseSound = () => void creations.add({ kind: 'sound', ...destination, ...(aim && { cardId: aim.cardId, needId: aim.needId }) });
-  const text = picked ? change : words, write = picked ? setChange : setWords, free = !busy && !without && !asking && !view.paused && (chosen || Boolean(offer)), ready = !filesOnly && Boolean(text.trim()) && (sounds ? !busy : free);
-  /** With `finer` a rough model is worked out. What stands in the field goes along, but it need not say anything. */
-  const draw = async (finer?: true) => {
-    if (!(finer ? free : ready)) return;
+  /** The agent is chosen next to the field, for the kind that is chosen there. Any other kind has its own, and the answer says so if there is none. */
+  const full = (view.asking?.length ?? 0) >= CREATIONS_UNDERWAY, role = sounds || without ? undefined : ROLES[kind], can = (kind: MadeKind) => !busy && !full && !view.paused && (ROLES[kind] !== role || chosen || Boolean(offer));
+  const ready = !filesOnly && Boolean(text.trim()) && (sounds ? !busy : !without && can(kind));
+  /** Sends an agent off. The field is free again at once, and what comes of it has a place of its own. */
+  const start = async (kind: MadeKind, words: string, { basis, finer, again, needId }: { basis?: Suggestion; finer?: true; again?: string; needId?: string }) => {
     setPlaced(undefined);
-    // The person listens over there and comes back with the address.
-    if (sounds) { if (await run({ action: 'searchSounds', words })) linkField.current?.focus(); return; }
-    // Words for something new stay where they are while the model on the stage is worked out.
-    const basis = finer ? chosenOne : picked, said = finer && !picked ? '' : text;
-    if (finer && !picked) { setPicked(basis); setChange(''); }
-    wrote.current = true; sent.current = { words: said, basis: basis?.id, last };
-    const call: Omit<Extract<CreationCall, { action: 'draw' }>, keyof CreationScope> = { action: 'draw', ...(kind !== 'icon' && !sounds && { kind }), words: said.trim() ? said : t('Ausarbeiten'), ...(basis && { basis: basis.id }), ...(finer && { finer }), language: t.language };
-    if (await run(call, async () => { if (!chosen) await offer!.take(); if (basis?.model !== undefined) call.look = await modelLook(scope, basis); })) { if (said) write(''); }
-    else wrote.current = false;
+    const call: Omit<Extract<CreationCall, { action: 'draw' }>, keyof CreationScope> = { action: 'draw', ...(kind !== 'icon' && { kind }), words, ...(basis && { basis: basis.id }), ...(finer && { finer }), ...(again && { again }), ...(needId && { needId }), language: t.language };
+    const orders = ({ asking = [], failed = [] }: CreationsView) => [...asking, ...failed], known = new Set(orders(view).map(({ id }) => id));
+    const next = await ask(call, async () => { if (ROLES[kind] === role && !chosen) await offer!.take(); if (basis?.model !== undefined) call.look = await modelLook(scope, basis); });
+    const order = next && orders(next).find(({ id }) => !known.has(id));
+    if (order) { waits.current = order.id; setOpened({ work: order.of ?? order.id }); }
+    return next !== undefined;
   };
-  const pick = (icon: Suggestion) => { setPicked(old => old?.id === icon.id ? undefined : icon); setChange(''); };
-  const improve = (icon: Suggestion, wish = '') => { improving.current = true; setOpen(undefined); setPicked(icon); setChange(wish); };
+  const draw = async () => {
+    if (!ready) return;
+    // The person listens over there and comes back with the address.
+    if (sounds) { setPlaced(undefined); if (await run({ action: 'searchSounds', words })) linkField.current?.focus(); return; }
+    if (!await start(kind, text, { basis: picked, again: retries, needId: aim?.needId })) return;
+    // Whoever went on writing meanwhile keeps that.
+    write(now => now === text ? '' : now); setPicked(now => now === picked ? undefined : now); setRetries(undefined);
+    if (aim) aimCreation(undefined);
+  };
+  /** Words for something new stay where they are. */
+  const workOut = async (icon: Suggestion) => {
+    const said = picked?.id === icon.id ? change : '';
+    if (await start(madeKind(icon), said.trim() ? said : t('Ausarbeiten'), { basis: icon, finer: true }) && picked?.id === icon.id) { setChange(now => now === said ? '' : now); setPicked(now => now === picked ? undefined : now); }
+  };
+  const aimAt = ({ cardId, id: needId, kind, name }: CardNeed) => aimCreation({ projectId: scope.projectId, cardId, needId, kind, name, title: titles.get(cardId) ?? '' });
+  /** The words of an order go back into the field, with what they were about and the card they were for. */
+  const bring = (order: CreationOrder) => {
+    const basis = basisOf(view, order.basis), need = missing.find(({ id }) => id === order.needId);
+    if (basis) { setPicked(basis); setChange(order.finer && order.change === t('Ausarbeiten') ? '' : order.change ?? ''); }
+    else { setPicked(undefined); setWanted(order.kind); setWords([order.wish, order.change].filter(Boolean).join(', ')); }
+    if (basis || !need) aimCreation(undefined); else if (need.id !== target?.needId) { returning.current = true; aimAt(need); }
+  };
+  const cancel = async (order: CreationOrder) => {
+    aside(); field.current?.focus({ preventScroll: true });
+    if (await run({ action: 'cancel', orderId: order.id }) && empty.current && !(order.finer && order.change === t('Ausarbeiten'))) bring(order);
+  };
+  /** The button goes away with it, so the keyboard goes on at the field. */
+  const clear = async (step: { action: 'forget'; roundId: string } | { action: 'cancel'; orderId: string }) => { if (await run(step)) field.current?.focus({ preventScroll: true }); };
+  const improve = (icon: Suggestion, wish = '') => {
+    const home = works.find(work => shows(work, icon.id));
+    improving.current = true; setOpen(undefined); about(icon, wish);
+    if (home) setOpened({ work: home.id, step: shows(home, icon.id)!.id });
+  };
   const returnTo = () => { const back = improving.current; improving.current = false; return back ? field.current : page.current?.querySelector<HTMLElement>(`[data-creation="${open}"] button`); };
   const keep = async (icon: Suggestion) => {
     const from = page.current?.querySelector(`[data-tile="${icon.id}"] img`)?.getBoundingClientRect();
     if (from) flight.current = { id: icon.id, from };
     if (!await run({ action: 'keep', creationId: icon.id, ...destination })) flight.current = undefined;
   };
+  // The card it was made for comes first, whatever somebody is after in the meantime.
+  const own = missing.find(({ id }) => id === step?.needId), home = work && builtOn(work);
+  /** Only a version that somebody had changed goes back to where the first one was built. The one in the project may be finer than what the agent described. */
+  const back = home?.title !== undefined && step?.change !== undefined && !collection.some(({ id, cards }) => cards.includes(home.cardId) && step.round?.icons.some(icon => icon.id === id)) ? { cardId: home.cardId, title: home.title } : undefined;
+  const goal: { cardId: string; needId?: string; title: string } | undefined = own ? { cardId: own.cardId, needId: own.id, title: titles.get(own.cardId) ?? '' } : target && work && fitsNeed(target.kind, work.kind) ? target : back;
   /** From a suggestion to the card that asked for it, in one step. */
-  const place = async (icon: Suggestion) => {
-    if (!aim || !fitsNeed(aim.kind, madeKind(icon))) return;
-    const { cardId, needId, title } = aim;
-    if (!inCollection && !await run({ action: 'keep', creationId: icon.id, ...destination }) || !await run({ action: 'hangCreation', creationId: icon.id, cardId, on: true, needId })) return;
-    setPlaced({ cardId, title, name: icon.name }); setPicked(undefined); aimCreation(undefined);
+  const place = async (icon: Suggestion, { cardId, needId, title }: NonNullable<typeof goal>) => {
+    if (!collection.some(({ id }) => id === icon.id) && !await run({ action: 'keep', creationId: icon.id, ...destination }) || !await run({ action: 'hangCreation', creationId: icon.id, cardId, on: true, ...(needId && { needId }) })) return;
+    setPlaced({ cardId, title, name: icon.name }); setPicked(undefined);
+    if (needId && needId === target?.needId) aimCreation(undefined);
   };
   const addSound = async () => {
     const name = words.trim();
@@ -172,38 +218,32 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
   };
   const pass = (creationId: string) => run({ action: 'passCreation', creationId });
   const listen = (creationId: string) => void run({ action: 'openSound', creationId });
-  const aimAt = ({ cardId, id: needId, kind, name }: CardNeed) => aimCreation({ projectId: scope.projectId, cardId, needId, kind, name, title: titles.get(cardId) ?? '' });
-  const look = (icon: Suggestion) => <CreationThing scope={scope} item={{ id: icon.id, kind: madeKind(icon), name: icon.name, svg: icon.svg, model: icon.model, here: true }} name={icon.name} />;
-  const rough = chosenOne?.model !== undefined && isRough(chosenOne.model), next = rough ? 'secondary-button' : 'primary-button';
-  // What this round began with may have a newer version by now, or be gone.
-  const origin = round?.versionOf ?? round?.instead, newestOf = origin && currentVersion(origin, view), before = newestOf && canFollow(newestOf) ? newestOf : undefined, renews = before?.notYet !== undefined;
-  const archived = onStage && view.past?.some(item => item.id === onStage.id);
-  // The next step for a rough model. It can also be kept the way it is.
-  const workOut = rough && <button type="button" className="primary-button" disabled={!free} onClick={() => void draw(true)}>{t('Ausarbeiten')}</button>;
-  const question = t(picked ? 'Was soll daran anders sein?' : say.question), failure = error ?? playError ?? (sounds ? undefined : view.failure);
+  const question = t(picked ? 'Was soll daran anders sein?' : say.question), failure = error ?? playError, tells = placed ?? aim, nothingYet = !works.some(work => !work.cardId && work.kind === kind);
+  /** A model from the collection has no suggestions around it. */
+  const single = picked?.model !== undefined && !works.some(work => shows(work, picked.id)) ? picked : undefined;
 
-  return <section ref={page} className="creation-studio" aria-label={t('Erstellen')}>
+  return <>{offline && <div className="creation-studio"><LeftCopies {...{ creations, offline }} /></div>}
+  <section ref={page} className="creation-studio" aria-label={t('Erstellen')} hidden={offline} inert={offline}>
     <div className="creation-columns"><div className="creation-work">
-    {(aim || placed) && <p className="creation-aim" role="status" data-done={!aim || undefined}>
-      <span>{aim ? t('Für „{0}“: {1}', aim.title, aim.name) : t('„{0}“ hängt jetzt an „{1}“.', placed!.name, placed!.title)}</span>
-      {onOpenCard && <button type="button" className="text-button" onClick={() => onOpenCard((aim ?? placed)!.cardId)}>{t('Zur Karte')}</button>}
-      <button type="button" className="icon-button" aria-label={t(aim ? 'Nicht mehr für diese Karte' : 'Schließen')} title={t(aim ? 'Nicht mehr für diese Karte' : 'Schließen')} onClick={() => { if (aim) aimCreation(undefined); else setPlaced(undefined); }}><X size={14} aria-hidden /></button></p>}
+    {tells && <p className="creation-aim" role="status" data-done={Boolean(placed) || undefined}>
+      <span>{placed ? t('„{0}“ hängt jetzt an „{1}“.', placed.name, placed.title) : t('Für „{0}“: {1}', tells.title, tells.name)}</span>
+      {onOpenCard && <button type="button" className="text-button" onClick={() => onOpenCard(tells.cardId)}>{t('Zur Karte')}</button>}
+      <button type="button" className="icon-button" aria-label={t(placed ? 'Schließen' : 'Nicht mehr für diese Karte')} title={t(placed ? 'Schließen' : 'Nicht mehr für diese Karte')} onClick={() => { if (placed) setPlaced(undefined); else aimCreation(undefined); }}><X size={14} aria-hidden /></button></p>}
     {removed && <p className="creation-aim" role="status" data-done><span>{t('„{0}“ wurde inzwischen aus der Sammlung entfernt.', removed)}</span>
       <button type="button" className="icon-button" aria-label={t('Schließen')} title={t('Schließen')} onClick={() => setRemoved(undefined)}><X size={14} aria-hidden /></button></p>}
     <form className="ideas-ask creation-ask" onSubmit={event => { event.preventDefault(); void draw(); }}>
       {!filesOnly && <div className="creation-words">
-        {picked && <span className="creation-basis" key={picked.id}>{look(picked)}
-          <button type="button" aria-label={t('Auswahl aufheben')} title={t('Auswahl aufheben')} disabled={asking} onClick={() => { setPicked(undefined); field.current?.focus(); }}><X size={12} aria-hidden /></button></span>}
-        <textarea ref={field} rows={1} aria-label={question} maxLength={CREATION_WORDS} value={text} disabled={asking}
-          placeholder={t(picked ? makes[madeKind(picked)].change : say.example)} onChange={event => write(event.target.value)}
+        {picked && <span className="creation-basis" key={picked.id}><SuggestionThing scope={scope} icon={picked} />
+          <button type="button" aria-label={t('Auswahl aufheben')} title={t('Auswahl aufheben')} onClick={() => { about(); field.current?.focus(); }}><X size={12} aria-hidden /></button></span>}
+        <textarea ref={field} rows={1} aria-label={question} maxLength={CREATION_WORDS} value={text}
+          placeholder={t(picked ? changes[madeKind(picked)] : say.example)} onChange={event => { aside(); write(event.target.value); }}
           onKeyDown={event => { if (!sendsMessage(event)) return; event.preventDefault(); if (!event.repeat) void draw(); }} />
       </div>}
       <div className="ideas-ask-tools">
         <span className="creation-kinds" role="radiogroup" aria-label={t('Was soll entstehen?')}>{creationKinds.map(each => { const Sign = kindIcons[each]; return <label key={each} title={t(kindNames[each])}>
-          <input type="radio" name="creation-kind" aria-label={t(kindNames[each])} checked={kind === each} disabled={asking || Boolean(picked)} onChange={() => { setWanted(each); field.current?.focus(); }} /><Sign size={15} aria-hidden /><span>{t(kindNames[each])}</span></label>; })}</span>
-        {!without && kind !== 'sound' && <ConversationAgentSetup scope={{ projectId: scope.projectId, role: ROLES[kind], ...(scope.team && { team: scope.team }) }} agents={able} popup disabled={busy || asking} onReadyChange={setChosen} onOffer={setOffer} onOpenAgents={onOpenAgents} />}
-        {asking ? <button type="button" className="secondary-button" onClick={() => { wrote.current = false; void run({ action: 'cancel' }); }}>{t('Abbrechen')}</button>
-          : filesOnly ? view.may && !view.unsupported && <button type="button" className="primary-button" disabled={busy} onClick={chooseSound}>{t('Datei wählen')}</button>
+          <input type="radio" name="creation-kind" aria-label={t(kindNames[each])} checked={kind === each} disabled={Boolean(picked)} onChange={() => { aside(); setWanted(each); field.current?.focus(); }} /><Sign size={15} aria-hidden /><span>{t(kindNames[each])}</span></label>; })}</span>
+        {role && <ConversationAgentSetup scope={{ projectId: scope.projectId, role, ...(scope.team && { team: scope.team }) }} agents={able} popup disabled={busy || offline} onReadyChange={setChosen} onOffer={setOffer} onOpenAgents={onOpenAgents} />}
+        {filesOnly ? view.may && !view.unsupported && <button type="button" className="primary-button" disabled={busy} onClick={chooseSound}>{t('Datei wählen')}</button>
           : <button type="submit" className="primary-button" disabled={!ready}>{t(picked ? 'Nachbessern' : say.start)}</button>}
       </div>
     </form>
@@ -212,46 +252,35 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
       <button type="submit" className="secondary-button" disabled={busy || !link.trim()}>{t(aim ? 'An die Karte hängen' : 'In die Sammlung')}</button></form>}
     {sounds ? view.robloxSounds && <p className="creation-note">{t('Diese Sounds sind nur für Roblox-Spiele gedacht. Für alles andere nimm eine eigene Datei.')} {view.may && !view.unsupported && <button type="button" className="text-button" disabled={busy} onClick={chooseSound}>{t('Datei wählen')}</button>}</p>
       : without ? <p className="creation-note">{t('Bilder malt Codex. Das ist in ChatGPT ab Plus enthalten, mit Claude Code geht es noch nicht.')} {onOpenAgents && <button type="button" className="text-button" onClick={onOpenAgents}>{t('Agenten öffnen')}</button>}</p>
-      : kind === 'picture' && !asking && failure === undefined && (!made || madeKind(made) !== 'picture') && <p className="creation-note">{t('Ein Bild verbraucht dein Codex-Limit deutlich schneller als Text.')}</p>}
-    {failure !== undefined && !asking && <p role="alert" className="inline-error">{t.message(failure)}</p>}
-    {kind === 'map' && !asking && !failure && !picked && !view.paused && !round && <p className="creation-note">{t('Zuerst entstehen grobe Entwürfe aus Blöcken. Wähle einen aus, um ihn auszuarbeiten.')}</p>}
-    {view.paused && !asking && !sounds && <p className="creation-note">{t('Das Projekt ist angehalten. Der Agent fängt erst an, wenn es weitergeht.')}</p>}
+      : view.paused ? <p className="creation-note">{t('Das Projekt ist angehalten. Der Agent fängt erst an, wenn es weitergeht.')}</p>
+      : full ? <p className="creation-note">{t.message('Auf diesem Computer laufen schon vier Aufträge. Warte, bis einer fertig ist, oder brich einen ab.')}</p>
+      : failure === undefined && !picked && nothingYet && (kind === 'picture' ? <p className="creation-note">{t('Ein Bild verbraucht dein Codex-Limit deutlich schneller als Text.')}</p>
+        : isBuilt(kind) && <p className="creation-note">{t('Zuerst entstehen {0} grobe Entwürfe zur Auswahl. Ausgearbeitet wird nur der, den du wählst.', MODELS_WANTED)}</p>)}
+    {failure !== undefined && <p role="alert" className="inline-error">{t.message(failure)}</p>}
 
-    {asking ? <div className="creation-stage">
-      {(kind === 'model' || kind === 'map') && <div className="creation-model" data-waiting aria-hidden>{view.asking!.change && picked && look(picked)}</div>}
-      <ul className="creation-tiles" data-kind={kind} aria-hidden>{Array.from({ length: view.asking!.change && kind !== 'icon' ? 1 : WANTED[view.asking!.kind] }, (_, tile) => <li key={tile} className="creation-tile" data-waiting style={{ '--at': tile } as CSSProperties}>{view.asking!.change && picked && look(picked)}</li>)}</ul>
-      <p className="creation-line" role="status"><i aria-hidden />{view.asking!.change ? t(makes[view.asking!.kind].changing, view.asking!.change) : t(makes[view.asking!.kind].making, view.asking!.wish)}</p>
-    </div> : picked?.model !== undefined && !inRound ? <div className="creation-stage" role="group" aria-label={picked.name}>
-      <ModelStage scope={scope} item={picked} />
-      <div className="creation-line"><span className="creation-wish"><bdi>{picked.name}</bdi></span><span className="creation-choose">{workOut}</span></div>
-    </div> : round && !sounds && <div className="creation-stage" key={round.id} data-fresh={round.id === fresh.current || undefined} role="group" aria-label={t('Vorschläge')}>
-      {shown?.model !== undefined && <ModelStage scope={scope} item={shown} />}
-      <ul className="creation-tiles" data-kind={round.icons[0] && madeKind(round.icons[0])} data-picked={inRound || undefined}>{round.icons.map((icon, tile) => <li key={icon.id} style={{ '--at': tile } as CSSProperties}>
-        <button type="button" className="creation-tile" data-tile={icon.id} aria-pressed={icon.id === picked?.id} aria-label={icon.name} title={icon.name} onClick={() => pick(icon)}>
-          {look(icon)}{collection.some(({ id }) => id === icon.id) && <span className="creation-kept" title={t('In der Sammlung')}><Check size={14} aria-label={t('In der Sammlung')} /></span>}</button></li>)}</ul>
-      <div className="creation-line">
-        {rounds.length > 1 && <span className="creation-steps">
-          <button type="button" className="icon-button" aria-label={t('Frühere Vorschläge')} title={t('Frühere Vorschläge')} disabled={index === 0} onClick={() => setAt(index - 1)}><ChevronLeft size={16} aria-hidden /></button>
-          <small>{t('{0} von {1}', index + 1, rounds.length)}</small>
-          <button type="button" className="icon-button" aria-label={t('Spätere Vorschläge')} title={t('Spätere Vorschläge')} disabled={index === rounds.length - 1} onClick={() => setAt(index + 1)}><ChevronRight size={16} aria-hidden /></button></span>}
-        <span className="creation-wish"><bdi>{round.wish}</bdi>{round.change && <> · <bdi>{round.change}</bdi></>}</span>
-        {onStage && <span className="creation-choose">
-          <button type="button" className="icon-button" aria-label={t(onStage.model === undefined ? 'Als PNG speichern' : 'Als GLB speichern')} title={t(onStage.model === undefined ? 'Als PNG speichern' : 'Als GLB speichern')} disabled={busy} onClick={() => void creations.save(onStage.id, onStage.file ? 'file' : onStage.model === undefined ? 'png' : 'glb')}><Download size={16} aria-hidden /></button>{workOut}
-          {archived ? <span className="creation-note">{t('Frühere Fassung')}</span> :
-            aim && view.may && !view.unsupported ? <button type="button" className={next} disabled={busy} onClick={() => void place(onStage)}>{t('An die Karte hängen')}</button> : inCollection ? <button type="button" className={next} disabled={busy} onClick={() => setOpen(onStage.id)}>{t('An Karte hängen')}</button>
-            : view.may && !view.unsupported && <button type="button" className={next} disabled={busy} onClick={() => void keep(onStage)}>{t(renews ? 'Neue Fassung abgeben' : before ? 'Neue Fassung speichern' : 'In die Sammlung')}</button>}</span>}
-        {!inRound && <button type="button" className="icon-button" aria-label={t('Vorschläge verwerfen')} title={t('Vorschläge verwerfen')} disabled={busy} onClick={() => void run({ action: 'forget', roundId: round.id })}><Trash2 size={16} aria-hidden /></button>}
-      </div>
-      {onStage && !inCollection && !archived && !aim && !renews && before && before.cards.length > 0 &&
-        <p className="creation-note">{t('An den Karten bleibt die bisherige Fassung von „{0}“.', before.name)}</p>}
+    {single && <div className="creation-stage" role="group" aria-label={single.name}>
+      <ModelStage scope={scope} item={single} />
+      <div className="creation-line"><span className="creation-wish"><bdi>{single.name}</bdi></span>{isRough(single.model!) && <span className="creation-choose">
+        <button type="button" className="primary-button" disabled={!can(madeKind(single))} onClick={() => void workOut(single)}>{t('Ausarbeiten')}</button></span>}</div>
     </div>}
+    {works.length > 0 && <CreationWorks {...{ scope, view, works, isNew }} open={work?.id} onCancel={order => void cancel(order)}
+      cards={new Map(needs.flatMap(({ id, cardId }) => titles.has(cardId) ? [[id, titles.get(cardId)!] as const] : []))}
+      origins={new Map(works.flatMap(work => { const from = builtOn(work); return from ? [[work.id, from.title === undefined ? t('aus einer Karte, die nicht mehr auf dem Board ist') : t('aus „{0}“', from.title)] as const] : []; }))}
+      onTurn={({ id }) => { aside(); setOpened({ work: id === work?.id ? undefined : id }); if (picked && !change.trim()) about(); }}>
+      {work && step && <CreationStage {...{ scope, view, work, step, picked, busy, home }} free={can(work.kind)} fresh={isNew(step.id)} actions={{
+        improve: icon => { about(icon); field.current?.focus(); }, ...(onOpenCard && { openCard: onOpenCard }),
+        show: id => { aside(); setOpened({ work: work.id, step: id }); }, pick: icon => about(icon.id === picked?.id ? undefined : icon), workOut: icon => void workOut(icon), keep: icon => void keep(icon), open: setOpen,
+        save: icon => void creations.save(icon.id, icon.file ? 'file' : icon.model === undefined ? 'png' : 'glb'), forget: roundId => void clear({ action: 'forget', roundId }), ...(goal && { place: icon => void place(icon, goal) }),
+        cancel: order => void cancel(order), remove: orderId => void clear({ action: 'cancel', orderId }), rephrase: order => { aside(); setRetries(order.id); bring(order); field.current?.focus(); },
+        again: order => void start(order.kind, order.change ?? order.wish, { basis: basisOf(view, order.basis), finer: order.finer, again: order.id, needId: order.needId }),
+      }} />}</CreationWorks>}
     </div>
     <div className="creation-side">
     <Unchecked scope={scope} items={unchecked} titles={titles} may={view.checks?.may ?? false} busy={busy} onOpen={setOpen} onPass={id => void pass(id)} onListen={listen} onError={setPlayError} />
     {missing.length > 0 && <section className="creation-missing" aria-label={t('Fehlt noch')}><h3>{t('Fehlt noch')}</h3>
       <ul>{(allNeeds ? missing : missing.slice(0, NEEDS_SHOWN)).map(need => { const Sign = kindIcons[need.kind], Maker = makers[need.kind], title = titles.get(need.cardId) ?? ''; return <li key={need.id} data-aimed={need.id === aim?.needId || undefined}>
         <button type="button" title={need.place && t('Platzhalter in {0}', need.place)} disabled={!onOpenCard} onClick={() => onOpenCard?.(need.cardId)}><Sign size={16} aria-hidden /><span><b>{need.name}</b><small>{title}</small></span></button>
-        {view.may && (need.kind !== 'sound' || view.robloxSounds) && <button type="button" className="icon-button" disabled={asking} aria-label={t(says[need.kind].askFor, need.name)} title={t(says[need.kind].ask)} onClick={() => aimAt(need)}><Maker size={14} aria-hidden /></button>}
+        {view.may && (need.kind !== 'sound' || view.robloxSounds) && <button type="button" className="icon-button" aria-label={t(says[need.kind].askFor, need.name)} title={t(says[need.kind].ask)} onClick={() => aimAt(need)}><Maker size={14} aria-hidden /></button>}
         {view.may && need.kind !== 'map' && <button type="button" className="icon-button" disabled={busy} aria-label={t('Datei für „{0}“ wählen', need.name)} title={t('Datei wählen')} onClick={() => void creations.add({ kind: need.kind, cardId: need.cardId, needId: need.id })}><Upload size={14} aria-hidden /></button>}</li>; })}</ul>
       {missing.length > NEEDS_SHOWN && !allNeeds && <button type="button" className="text-button" onClick={() => setAllNeeds(true)}>{t('Alle {0} zeigen', missing.length)}</button>}
     </section>}
@@ -259,9 +288,6 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
     <CreationCollection {...{ scope, view, creations, current }} onLocation={setFolder} onOpen={setOpen} onError={setPlayError} />
     <LeftCopies creations={creations} />
     </div></div>
-    {detail && <CreationDetail key={detail.id} host={Boolean(host)} onLocation={setFolder} onOpen={setOpen} {...{ scope, cards, needs: missing, creations, returnTo, onOpenCard }} item={detail} may={view.may} onPass={view.checks?.may ? () => void pass(detail.id) : undefined} onReturn={view.checks?.may ? say => void run({ action: 'returnCreation', creationId: detail.id, ...(say && { say }) }) : undefined} onClose={() => { setOpen(undefined); setRemoved(undefined); }} onImprove={improvable(detail) && (() => improve(improvable(detail)!, detail.notYet))} />}
-  </section>;
+  </section>
+    {detail && <CreationDetail key={detail.id} host={Boolean(host)} onLocation={setFolder} onOpen={setOpen} {...{ scope, cards, needs: missing, creations, returnTo, onOpenCard }} item={detail} may={view.may} onPass={view.checks?.may ? () => void pass(detail.id) : undefined} onReturn={view.checks?.may ? say => void run({ action: 'returnCreation', creationId: detail.id, ...(say && { say }) }) : undefined} onClose={() => { setOpen(undefined); setRemoved(undefined); }} onImprove={improvable(detail) && (() => improve(improvable(detail)!, detail.notYet))} />}</>;
 }
-
-/** An icon as it was drawn, a model as it was built, or any picture that lies on this device, also one that somebody took themselves. */
-const improvable = ({ id, kind, name, svg, model, file, here }: Creation): Suggestion | undefined => svg ? { id, name, svg } : model !== undefined ? { id, name, model, ...(kind === 'map' && { map: true as const }) } : kind === 'picture' && file && here ? { id, name, file } : undefined;

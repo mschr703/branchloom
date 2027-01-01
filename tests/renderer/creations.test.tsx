@@ -8,6 +8,7 @@ import { DesignInspectionView } from '../../src/renderer/components/DesignInspec
 import { SharedDesignView } from '../../src/renderer/components/SharedDesignView';
 import { useTeamProjectNews } from '../../src/renderer/team-project-news';
 import type { Creation, CreationCall, CreationRound, CreationsView } from '../../src/shared/creations';
+import { answer, takeOrder } from './creation-orders';
 
 vi.mock('../../src/renderer/team-project-news', async original => { const real = await original<typeof import('../../src/renderer/team-project-news')>(); return { ...real, useTeamProjectNews: vi.fn(real.useTeamProjectNews) }; });
 
@@ -25,9 +26,7 @@ let node: HTMLElement, root: ReturnType<typeof createRoot>, calls: CreationCall[
 const creations = vi.fn(async (call: CreationCall): Promise<CreationsView> => {
   calls.push(call);
   if (refuse && call.action !== 'read') { const reason = refuse; refuse = undefined; throw new Error(reason); }
-  const all = () => [...view.rounds.flatMap(({ icons }) => icons), ...view.collection];
-  if (call.action === 'draw') { delete view.failure; const from = all().find(({ id }) => id === call.basis); view.asking = from ? { kind: from.file ? 'picture' : 'icon', wish: from.name, change: call.words } : { kind: call.kind ?? 'icon', wish: call.words }; }
-  if (call.action === 'cancel') delete view.asking;
+  takeOrder(view, call);
   if (call.action === 'forget') view.rounds = view.rounds.filter(({ id }) => id !== call.roundId);
   if (call.action === 'keep') {
     view.collection.push(painted(call.creationId) ?? kept(call.creationId));
@@ -118,6 +117,28 @@ it('adds and renames a subfolder, keeps a suggestion there and returns to it aft
   expect(node.querySelector('[data-creation="r1a"]')).toBeNull();
   await press('Speisewagen');
   expect(node.querySelector('[data-creation="r1a"]')).not.toBeNull();
+});
+
+it('says which folder is open and how much lies in each, and lets the drafts come out of it once somebody opens one', async () => {
+  const folder = (id: string, name: string, creationIds: string[]) => ({ id, name, parentId: null, mine: true, creationIds });
+  view.folders = [folder('a', 'Wagen', ['1', '2']), folder('b', 'Zug', [])];
+  view.collection = [kept('1'), kept('2'), kept('3')];
+  await show();
+  const inside = () => node.querySelector<HTMLElement>('.creation-open')!, rows = () => [...node.querySelectorAll<HTMLElement>('.creation-folders button')];
+  const marks = () => rows().map(row => row.querySelector('.folder-mark')?.hasAttribute('data-open'));
+  expect(rows().map(row => row.querySelector<HTMLElement>('[data-count]')?.dataset.count)).toEqual(['1', '2', undefined]);
+  expect([inside().getAttribute('aria-label'), inside().dataset.turned]).toEqual(['Ohne Ordner', undefined]);
+  // What lies in no folder does not look like one either.
+  expect(marks()).toEqual([undefined, false, false]);
+  await press('Wagen');
+  expect([inside().getAttribute('aria-label'), inside().dataset.turned]).toEqual(['Wagen', 'true']);
+  expect(marks()).toEqual([undefined, true, false]);
+  expect(inside().style.getPropertyValue('--tab')).toBe('1');
+  expect([...inside().querySelectorAll('li')]).toHaveLength(2);
+  // What can be done with a folder stands where its drafts are.
+  expect(inside().contains(button('Ordner umbenennen'))).toBe(true);
+  await press('Ordner umbenennen');
+  expect(inside().contains(node.querySelector('.creation-folder-name'))).toBe(true);
 });
 
 it('moves one linked item by dragging and back from the dialog without changing its card', async () => {
@@ -224,27 +245,29 @@ it('asks for one thing at first and shows the suggestions when they are there', 
   await press('Icons zeichnen');
   expect(asked('draw')).toEqual([{ projectId: 'p', action: 'draw', words: 'Münze, golden', language: 'de' }]);
   expect(node.querySelectorAll('.creation-tile[data-waiting]')).toHaveLength(4);
-  expect(node.querySelector('[role="status"]')!.textContent).toContain('Der Agent zeichnet: Münze, golden');
+  expect(node.querySelector('[role="status"]')!.textContent).toBe('Der Agent zeichnet.');
   expect(field().value).toBe('');
-  view = { ...view, rounds: [round('r1', 'Münze, golden')] }; delete view.asking;
+  answer(view, round('r1', 'Münze, golden').icons);
   await settles(() => expect(node.querySelectorAll('.creation-tile img')).toHaveLength(2));
   expect(node.querySelector('.creation-tile img')!.getAttribute('src')).toBe(`data:image/svg+xml,${encodeURIComponent(svg('r1a'))}`);
   expect(node.textContent).toContain('Münze, golden');
   // A drawing is only ever a picture, never a part of the page.
   expect(node.querySelector('.creation-tiles circle')).toBeNull();
+  expect(node.querySelector('.creation-why')!.textContent).toBe('2 Vorschläge zur Auswahl. Nimm den, der am besten passt, oder lass ihn noch ändern.');
 });
 
 it('can be called off, and says when no drawing came', async () => {
   await show();
   await type('Münze');
   await press('Icons zeichnen');
+  const [order] = view.asking!, failure = 'Es kam keine brauchbare Zeichnung zurück. Versuch es noch einmal oder beschreib es anders.';
   await press('Abbrechen');
-  expect(asked('cancel')).toHaveLength(1);
-  expect(node.querySelectorAll('[data-waiting]')).toHaveLength(0);
-  view.failure = 'Es kam keine brauchbare Zeichnung zurück. Versuch es noch einmal oder beschreib es anders.';
+  expect(asked('cancel')).toEqual([{ projectId: 'p', action: 'cancel', orderId: order!.id }]);
+  expect([node.querySelectorAll('[data-waiting]').length, field().value]).toEqual([0, 'Münze']);
+  view.failed = [{ ...order!, failure }];
   await act(async () => { root.unmount(); }); root = createRoot(node);
   await show();
-  expect(node.querySelector('[role="alert"]')!.textContent).toBe(view.failure);
+  expect(node.querySelector('[role="alert"]')!.textContent).toBe(failure);
 });
 
 it('keeps the words when the question could not start', async () => {
@@ -256,42 +279,33 @@ it('keeps the words when the question could not start', async () => {
   expect(field().value).toBe('Münze');
 });
 
-it('gives the words back when nothing came of them, and only then', async () => {
-  const over = (more: Partial<CreationsView>) => { view = { ...view, ...more }; delete view.asking; };
+it('gives the words back to somebody who calls it off, but never over something else', async () => {
   view.rounds = [round('r1', 'Münze, golden')];
+  const basis = () => node.querySelector('.creation-basis img')?.getAttribute('alt'), change = async (words: string) => { await press('Münze r1b'); await type(words); await press('Nachbessern'); };
   await show();
+  await change('dickerer Rand');
+  expect([field().value, basis()]).toEqual(['', undefined]);
+  // A change comes back together with what it was about.
+  await press('Abbrechen');
+  expect([field().value, basis(), document.activeElement]).toEqual(['dickerer Rand', 'Münze r1b', field()]);
+  await press('Auswahl aufheben');
   await type('Schatztruhe');
-  await press('Icons zeichnen');
-  expect(field().value).toBe('');
-  over({ failure: 'Es kam keine brauchbare Zeichnung zurück. Versuch es noch einmal oder beschreib es anders.' });
-  await settles(() => expect(field().value).toBe('Schatztruhe'));
   await press('Icons zeichnen');
   await press('Abbrechen');
   expect(field().value).toBe('Schatztruhe');
-  await press('Münze r1b');
-  await type('dickerer Rand');
-  await press('Nachbessern');
-  over({ failure: 'Der Agent hat nicht geantwortet.' });
-  await settles(() => expect(field().value).toBe('dickerer Rand'));
-  expect(button('Münze r1b').getAttribute('aria-pressed')).toBe('true');
-  await press('Nachbessern');
-  over({ failure: undefined, rounds: [...view.rounds, round('r2', 'Münze, golden', 'dickerer Rand')] });
-  await settles(() => expect(button('Münze r2a')).toBeDefined());
-  expect(field().value).toBe('Schatztruhe');
   await press('Icons zeichnen');
-  over({ rounds: [...view.rounds, round('r3', 'Schatztruhe')] });
-  await settles(() => expect(button('Münze r3a')).toBeDefined());
-  expect(field().value).toBe('');
+  await type('Kette');
+  await press('Abbrechen');
+  expect(field().value).toBe('Kette');
   // Words about one icon never end up at another one.
   view.collection = [kept('k1')];
-  await press('Münze r3a');
-  await type('größer');
-  await press('Nachbessern');
+  await act(async () => { [...node.querySelectorAll<HTMLButtonElement>('.creation-works button')].find(item => item.textContent!.startsWith('Münze, golden'))!.click(); });
+  await type('');
+  await change('größer');
   await press('Münze k1');
   await act(async () => { [...dialog().querySelectorAll('button')].find(item => item.textContent === 'Nachbessern')!.click(); });
-  over({ failure: 'Der Agent hat nicht geantwortet.' });
-  await settles(() => expect(node.querySelector('[role="alert"]')).not.toBeNull());
-  expect(field().value).toBe('');
+  await press('Abbrechen');
+  expect([field().value, basis()]).toEqual(['', 'Münze k1']);
 });
 
 it('goes on from the icon that is picked, and back to something new', async () => {
@@ -309,7 +323,7 @@ it('goes on from the icon that is picked, and back to something new', async () =
   expect(node.querySelector('[role="status"]')!.textContent).toContain('Der Agent bessert nach: dickerer Rand');
   // The icon it grows out of stays in sight.
   expect(node.querySelectorAll('[data-waiting] img')).toHaveLength(4);
-  view.rounds = [...view.rounds, round('r2', 'Münze, golden', 'dickerer Rand')]; delete view.asking;
+  answer(view, round('r2', 'Münze, golden').icons);
   await settles(() => expect(button('Münze r2a')).toBeDefined());
   expect(button('Münze r2a').getAttribute('aria-pressed')).toBe('false');
   expect(field().value).toBe('Stern');
@@ -322,8 +336,9 @@ it('goes on from the icon that is picked, and back to something new', async () =
   await press('Münze r2a');
   await press('Auswahl aufheben');
   expect(button('Münze r2a').getAttribute('aria-pressed')).toBe('false');
+  const { id } = view.rounds[1]!;
   await press('Vorschläge verwerfen');
-  expect(asked('forget')).toEqual([{ projectId: 'p', action: 'forget', roundId: 'r2' }]);
+  expect(asked('forget')).toEqual([{ projectId: 'p', action: 'forget', roundId: id }]);
   expect(button('Münze r1a')).toBeDefined();
 });
 
@@ -477,8 +492,8 @@ it('has pictures made by Codex, changes one and keeps it', async () => {
   await press('Bilder malen');
   expect(asked('draw')).toEqual([{ projectId: 'p', action: 'draw', kind: 'picture', words: 'Hafen', language: 'de' }]);
   expect(node.querySelectorAll('.creation-tile[data-waiting]')).toHaveLength(2);
-  expect(node.querySelector('[role="status"]')!.textContent).toContain('Codex malt, das dauert ein paar Minuten: Hafen');
-  view = { ...view, rounds: [pictures('r1')] }; delete view.asking;
+  expect(node.querySelector('[role="status"]')!.textContent).toBe('Codex malt.');
+  answer(view, pictures('r1').icons);
   await settles(() => expect(node.querySelectorAll('.creation-tile img[src="blob:picture"]')).toHaveLength(2));
   expect(read).toHaveBeenCalledWith({ projectId: 'p', creationId: 'r1a' });
   expect(node.textContent).not.toContain('deutlich schneller');
@@ -493,7 +508,7 @@ it('has pictures made by Codex, changes one and keeps it', async () => {
   await press('Nachbessern');
   expect(asked('draw')[1]).toEqual({ projectId: 'p', action: 'draw', kind: 'picture', words: 'mehr Nebel', basis: 'r1a', language: 'de' });
   expect(node.querySelectorAll('.creation-tile[data-waiting]')).toHaveLength(1);
-  view = { ...view, rounds: [pictures('r1'), pictures('r2', 'mehr Nebel')] }; delete view.asking;
+  answer(view, pictures('r2').icons);
   await settles(() => expect(button('Hafen r2a')).toBeDefined());
   await press('Hafen r2a');
   await press('In die Sammlung');
@@ -514,9 +529,9 @@ it('goes on with what was made last, also after looking elsewhere', async () => 
   await act(async () => { [...dialog().querySelectorAll('button')].find(item => item.textContent === 'Nachbessern')!.click(); });
   expect([chosenKind(), field().placeholder.includes('dickerer Rand')]).toEqual(['Icon', true]);
   await act(async () => { root.unmount(); }); root = createRoot(node);
-  view.rounds = [round('r0', 'Münze')]; view.asking = { kind: 'picture', wish: 'Hafen' };
+  view.rounds = [round('r0', 'Münze')]; view.asking = [{ id: 'o1', kind: 'picture', wish: 'Hafen', since: new Date().toISOString() }];
   await show();
-  expect([chosenKind(), node.querySelector('[role="status"]')!.textContent, node.querySelectorAll('.creation-tile[data-waiting]').length]).toEqual(['Bild', 'Codex malt, das dauert ein paar Minuten: Hafen', 2]);
+  expect([chosenKind(), node.querySelector('[role="status"]')!.textContent, node.querySelectorAll('.creation-tile[data-waiting]').length]).toEqual(['Bild', 'Codex malt.', 2]);
 });
 
 it('says who makes pictures when there is no Codex, and goes on with icons', async () => {

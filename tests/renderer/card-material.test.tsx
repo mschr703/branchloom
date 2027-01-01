@@ -316,7 +316,7 @@ it('looks for a sound at Roblox and brings it to the card by its address', async
   expect(onCreate).toHaveBeenCalledTimes(2);
 
   // Earlier suggestions are something else.
-  view.rounds = [{ id: 'r', wish: 'Münze', icons: [{ id: 'a', name: 'Münze a', svg }] }]; view.failure = 'Der Agent hat nichts gezeichnet.'; view.paused = true;
+  view.rounds = [{ id: 'r', wish: 'Münze', icons: [{ id: 'a', name: 'Münze a', svg }] }]; view.failed = [{ id: 'o', kind: 'icon', wish: 'Stern', since: new Date().toISOString(), failure: 'Der Agent hat nichts gezeichnet.' }]; view.paused = true;
   await studio();
   expect(node.textContent).not.toContain('angehalten');
   expect([node.querySelector('.creation-tiles'), node.querySelector('[role="alert"]')]).toEqual([null, null]);

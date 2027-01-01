@@ -5,8 +5,7 @@ function row(de: string, en: string, fr: string, zh: string, ru: string) {
 }
 const words = {
   merge: row('Karten gemeinsam testen oder übernehmen', 'Test or merge cards together', 'Tester ou fusionner les cartes', '一起测试或合并卡片', 'Проверить или объединить карточки'),
-  selectBatch: row('Karten für gemeinsamen Test wählen', 'Choose cards to test together', 'Choisir les cartes à tester ensemble',
-    '选择要一起测试的卡片', 'Выбрать карточки для общей проверки'),
+  selectBatch: row('Mehrere Karten übernehmen', 'Merge several cards', 'Fusionner plusieurs cartes', '合并多张卡片', 'Объединить несколько карточек'),
   test: row('Nur testen', 'Test only', 'Tester uniquement', '仅测试', 'Только проверить'),
   tested: row('Letzter bestandener Test', 'Last passing test', 'Dernier test réussi', '上次通过的测试', 'Последняя успешная проверка'),
   report: row('Karten und Änderungen', 'Cards and changes', 'Cartes et modifications', '卡片和更改', 'Карточки и изменения'),

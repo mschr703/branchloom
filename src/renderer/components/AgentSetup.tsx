@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { RotateCcw } from 'lucide-react';
 import type { CodexModel } from '../../shared/codex-models';
 import { agentLevels } from '../../shared/column-settings';
@@ -6,7 +6,7 @@ import { deviceManagerEfforts } from '../../shared/device-manager';
 import type { AgentPreset, ColumnEffort } from '../../shared/types';
 import type { LanguagePreference } from '../language';
 import { useUiLanguage } from '../ui-language';
-import { agentSetupText, levelNames } from './agent-setup-language';
+import { agentSetupText, levelMeanings, levelNames } from './agent-setup-language';
 import { AgentIdentity, agentKindName } from './AgentIdentity';
 import './agent-setup.css';
 
@@ -112,13 +112,15 @@ export function useCodexModels(active: boolean) {
 }
 
 /** Zero always removes the override. An old, unverified value stays visible but never becomes a selectable stop. */
-export function EffortSlider({ levels, effort, onEffort, name, label, defaultLabel, invalid, disabled, describedBy, className }: {
+export function EffortSlider({ levels, effort, onEffort, name, label, defaultLabel, inherited, invalid, disabled, describedBy, className }: {
   levels: readonly ColumnEffort[];
   effort: ColumnEffort | '';
   onEffort: (effort: ColumnEffort | '') => void;
   name?: string;
   label?: string;
   defaultLabel?: string;
+  /** The level that counts while none is chosen here. */
+  inherited?: ColumnEffort | null;
   invalid?: boolean;
   disabled?: boolean;
   describedBy?: string;
@@ -131,20 +133,32 @@ export function EffortSlider({ levels, effort, onEffort, name, label, defaultLab
   const current = (effort ? levelName(effort, language) : fallback) + (invalid ? ` · ${t('unverified')}` : '');
   const stops = ['', ...levels].map(level => ({ level, text: level ? levelName(level, language) : fallback }));
   const reset = t('resetLevel').replace('{0}', () => fallback);
-  return <div className={`agent-setup-level ${className ?? ''}`}>
-    <label>{title}
-      <span className="effort-value">{current}</span>
-      <input type="range" min={0} max={levels.length} step={1} list={list}
-        value={effort ? levels.indexOf(effort) + 1 : 0} title={stops.map(stop => stop.text).join(' · ')}
-        aria-label={name ? t('levelFor').replace('{0}', () => name) : title}
-        aria-valuetext={current} aria-invalid={invalid || undefined} aria-describedby={describedBy} disabled={disabled || !levels.length}
-        onChange={event => onEffort(levels[event.currentTarget.valueAsNumber - 1] ?? '')} />
+  const at = effort ? levels.indexOf(effort) + 1 : 0, moved = useRef<'up' | 'down'>(undefined);
+  const place = (stop: number) => levels.length ? stop / levels.length : 0;
+  const choose = (stop: number) => { moved.current = stop < at ? 'down' : 'up'; onEffort(levels[stop - 1] ?? ''); };
+  // The colour belongs to the level, not to its place on this rail. An unverified one gets none.
+  const counts = invalid ? undefined : effort || inherited || undefined;
+  const meaning = counts ? levelMeanings[counts][language] : invalid || defaultLabel !== undefined ? '' : t('cliDecides');
+  return <div className={`agent-setup-level ${className ?? ''}`} data-level={counts} data-inherited={!effort && counts ? true : undefined} data-moved={moved.current}><div className="effort-grid">
+    <label><span className="effort-head">{title} <strong key={current} className="effort-value">{current}</strong></span>
+      {meaning && <small key={meaning} className="effort-meaning">{meaning}</small>}
+      <span className="effort-rail" style={{ '--at': place(at) } as CSSProperties}>
+        <input type="range" min={0} max={levels.length} step={1} list={list}
+          value={at} title={stops.map(stop => stop.text).join(' · ')}
+          aria-label={name ? t('levelFor').replace('{0}', () => name) : title}
+          aria-valuetext={current} aria-invalid={invalid || undefined} aria-describedby={describedBy} disabled={disabled || !levels.length}
+          onChange={event => choose(event.currentTarget.valueAsNumber)} />
+        <span className="effort-track" aria-hidden="true">{stops.map(({ level }, stop) => <i key={level} style={{ '--stop': place(stop) } as CSSProperties}
+          data-passed={stop <= at || undefined} data-counts={!effort && level && level === counts ? true : undefined} />)}</span>
+        <i className="effort-thumb" aria-hidden="true" />
+      </span>
       <datalist id={list} className={levels.length ? 'effort-stops' : undefined}>{stops.map(({ level, text }, index) =>
-        <option key={level} data-level={level} value={index} label={text}>{text}</option>)}</datalist>
+        <option key={level} data-level={level} data-here={index === at || undefined} value={index} label={text} style={{ '--stop': place(index) } as CSSProperties}
+          onClick={disabled ? undefined : () => choose(index)}>{text}</option>)}</datalist>
     </label>
     <button type="button" className="effort-reset" aria-label={name ? `${reset} · ${name}` : reset} title={reset} disabled={disabled || !effort}
-      onClick={() => onEffort('')}><RotateCcw size={15} aria-hidden="true" /></button>
-  </div>;
+      onClick={() => choose(0)}><RotateCcw size={15} aria-hidden="true" /></button>
+  </div></div>;
 }
 
 export function AgentModelFields({ profile, model, effort, codex, place, column, name, disabled, onModel, onEffort }: {
@@ -197,7 +211,7 @@ export function AgentModelFields({ profile, model, effort, codex, place, column,
       .map(id => <option key={id} value={id} />)}</datalist>
     <EffortSlider levels={levels} effort={effort} name={name} disabled={!profile || disabled}
       defaultLabel={column?.effort ? `${levelName(column.effort, language)} (${t(column.from ?? 'column')})` : undefined}
-      invalid={problem === 'unverified'} describedBy={text || reset ? hint : undefined}
+      inherited={column?.effort} invalid={problem === 'unverified'} describedBy={text || reset ? hint : undefined}
       onEffort={next => { setResetModel(undefined); onEffort(next); }} />
     {(text || reset) && <p className="agent-setup-hint" id={hint} role="status">{reset && t('levelReset')}{reset && text && ' '}{text}
       {profile?.kind === 'codex' && (problem === 'catalog' || problem === 'unverified') && <>{' '}

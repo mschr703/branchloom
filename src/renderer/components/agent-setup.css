@@ -25,44 +25,105 @@
 .agent-setup-hint { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .agent-setup-hint .text-button { padding: 0; min-height: 0; }
 
+/* A level keeps its colour wherever it is chosen, from calm to hot: warmer takes longer and uses more.
+   Its name and what it means always stand next to it, so the colour never carries the message alone. */
 .agent-setup-level {
   --reset-size: 32px;
+  --level: var(--muted);
+  --knob: 18px;
   container: effort / inline-size;
   min-width: 0;
-  position: relative;
 }
-.agent-setup-level > label:first-child {
-  display: block;
-  min-width: 0;
+.agent-setup-level[data-level='low'] { --level: #157079; }
+.agent-setup-level[data-level='medium'] { --level: #3868b0; }
+.agent-setup-level[data-level='high'] { --level: #6f4bac; }
+.agent-setup-level[data-level='xhigh'] { --level: #a5397e; }
+.agent-setup-level[data-level='max'] { --level: #b83837; }
+.agent-setup-level[data-level='ultra'] { --level: #af4803; }
+:root[data-theme='dark'] .agent-setup-level[data-level='low'] { --level: #77c6d4; }
+:root[data-theme='dark'] .agent-setup-level[data-level='medium'] { --level: #89b3f1; }
+:root[data-theme='dark'] .agent-setup-level[data-level='high'] { --level: #bd9ff2; }
+:root[data-theme='dark'] .agent-setup-level[data-level='xhigh'] { --level: #eb8ec4; }
+:root[data-theme='dark'] .agent-setup-level[data-level='max'] { --level: #fa8880; }
+:root[data-theme='dark'] .agent-setup-level[data-level='ultra'] { --level: #fba962; }
+
+/* What the level means stands below the rail, so its length never moves the rail under the pointer. */
+.agent-setup-level .effort-grid {
+  display: grid;
+  grid-template: 'head head' auto 'rail reset' var(--reset-size) 'meaning meaning' auto / minmax(0, 1fr) var(--reset-size);
+  column-gap: 8px;
   color: var(--muted);
   font-size: 13px;
+  font-weight: 400;
   line-height: 1.4;
-  overflow-wrap: anywhere;
 }
-.agent-setup-level .effort-value {
-  color: var(--text);
-  margin-inline-start: 8px;
-  font-size: 13px;
-  font-weight: 550;
-}
-.agent-setup-level > label input[type="range"] {
+.agent-setup-level .effort-grid > label:first-child { display: contents; }
+.agent-setup-level .effort-head { grid-area: head; min-width: 0; overflow-wrap: anywhere; font-weight: 550; }
+.agent-setup-level .effort-value { display: inline-block; margin-inline-start: 4px; color: var(--text); font-weight: 600; }
+.agent-setup-level[data-level] .effort-value { color: var(--level); }
+.agent-setup-level .effort-meaning { grid-area: meaning; min-width: 0; font-size: 12px; font-weight: 400; }
+
+.agent-setup-level .effort-rail { grid-area: rail; position: relative; display: block; min-width: 0; }
+.agent-setup-level .effort-grid .effort-rail > input[type='range'] {
+  appearance: none;
+  position: relative;
+  z-index: 1;
   display: block;
-  width: calc(100% - var(--reset-size) - 8px);
+  width: 100%;
   min-width: 0;
-  height: var(--reset-size);
-  min-height: var(--reset-size);
+  height: 100%;
+  min-height: 0;
+  margin: 0;
   padding: 0;
-  margin: 4px 0 0;
-  background: transparent;
   border: 0;
+  outline: none;
+  background: transparent;
   box-shadow: none;
-  accent-color: var(--accent);
   cursor: pointer;
 }
-.agent-setup-level button.effort-reset {
+.effort-rail > input::-webkit-slider-runnable-track { height: 100%; background: transparent; }
+.effort-rail > input::-webkit-slider-thumb { appearance: none; width: var(--knob); height: 100%; background: transparent; cursor: grab; }
+.effort-rail > input:active::-webkit-slider-thumb { cursor: grabbing; }
+.effort-rail > input:disabled, .effort-rail > input:disabled::-webkit-slider-thumb { cursor: default; }
+.effort-track {
   position: absolute;
-  inset-inline-end: 0;
-  bottom: 0;
+  inset: calc(50% - 2px) calc(var(--knob) / 2);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--muted) 26%, transparent);
+}
+.effort-track::before { content: ''; position: absolute; inset: 0 auto 0 0; width: calc(var(--at) * 100%); border-radius: inherit; background: var(--level); }
+.effort-track > i {
+  position: absolute;
+  inset: -1px auto auto calc(var(--stop) * 100% - 3px);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--muted) 62%, var(--surface));
+}
+.effort-track > i[data-passed] { background: var(--level); }
+/* The first stop is no level: nothing chosen here, somebody else decides. */
+.effort-track > i:first-child:not([data-passed] ~ *) { background: var(--surface); box-shadow: 0 0 0 1.5px var(--level); }
+/* The level of the column, while the card has none of its own. */
+.effort-track > i[data-counts] { background: var(--level); box-shadow: 0 0 0 3px color-mix(in srgb, var(--level) 24%, transparent); }
+.effort-thumb {
+  position: absolute;
+  inset: calc(50% - var(--knob) / 2) auto auto calc(var(--at) * (100% - var(--knob)));
+  width: var(--knob);
+  height: var(--knob);
+  border: 3px solid var(--surface);
+  border-radius: 50%;
+  background: var(--level);
+  box-shadow: 0 0 0 1.5px var(--level);
+}
+/* Nothing of its own chosen here. */
+.agent-setup-level:is(:not([data-level]), [data-inherited]) .effort-thumb { background: var(--surface); }
+.effort-rail > input:enabled:hover ~ .effort-thumb { box-shadow: 0 0 0 1.5px var(--level), 0 0 0 6px color-mix(in srgb, var(--level) 18%, transparent); }
+.effort-rail > input:enabled:active ~ .effort-thumb { scale: 1.12; box-shadow: 0 0 0 1.5px var(--level), 0 0 0 9px color-mix(in srgb, var(--level) 24%, transparent); }
+.effort-rail > input:focus-visible ~ .effort-thumb { outline: 2px solid var(--focus); outline-offset: 4px; }
+.effort-rail > input:disabled ~ :is(.effort-track, .effort-thumb) { opacity: .5; }
+
+.agent-setup-level button.effort-reset {
+  grid-area: reset;
   display: grid;
   place-items: center;
   width: var(--reset-size);
@@ -76,28 +137,52 @@
 }
 .agent-setup-level .effort-reset:enabled:hover { background: var(--surface-3); color: var(--text); }
 .agent-setup-level .effort-reset:enabled:active { transform: scale(.97); }
-.agent-setup-level input[type="range"]:focus,
 .agent-setup-level .effort-reset:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.agent-setup-level :is(input[type="range"], .effort-reset):disabled { opacity: .55; cursor: default; }
-/* The active stop is always named. Where all six names fit, label the other ticks too. */
+.agent-setup-level .effort-reset:disabled { opacity: .4; cursor: default; }
+
+/* The chosen stop is always named above. Where their names fit, the others stand below the rail and can be clicked. */
+.agent-setup-level .effort-stops { display: none; }
 @container effort (min-width: 350px) {
-  .agent-setup-level .effort-stops {
-    display: flex;
-    justify-content: space-between;
-    margin-inline-end: calc(var(--reset-size) + 8px);
-    gap: 8px;
-    height: 20px;
+  .agent-setup-level .effort-grid {
+    grid-template: 'head meaning meaning' auto 'rail rail reset' var(--reset-size) 'stops stops .' auto / auto minmax(0, 1fr) var(--reset-size);
+    align-items: baseline;
   }
+  .agent-setup-level :is(.effort-rail, button.effort-reset) { align-self: center; }
+  .agent-setup-level .effort-rail { height: 100%; }
+  .agent-setup-level .effort-meaning { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-setup-level .effort-stops { grid-area: stops; position: relative; display: block; height: 18px; margin: -5px calc(var(--knob) / 2) 0; }
   .agent-setup-level .effort-stops option {
+    position: absolute;
+    left: calc(var(--stop) * 100%);
+    translate: -50%;
+    min-height: 0;
     padding: 0;
     font-size: 12px;
     font-weight: 400;
+    line-height: 18px;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    cursor: pointer;
   }
-  .agent-setup-level:has(.effort-stops) button.effort-reset { bottom: 20px; }
+  .agent-setup-level .effort-stops option:first-child { display: none; }
+  .agent-setup-level .effort-stops option:last-child { right: calc(var(--knob) / -2); left: auto; translate: none; }
+  .agent-setup-level .effort-stops option:hover { color: var(--text); }
+  .agent-setup-level .effort-stops option[data-here] { color: var(--level); font-weight: 600; }
+  .effort-grid:has(input:disabled) .effort-stops { opacity: .6; pointer-events: none; }
 }
 @media (max-width: 650px), (pointer: coarse) {
-  .agent-setup-level { --reset-size: 44px; }
+  .agent-setup-level { --reset-size: 44px; --knob: 22px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .effort-thumb { transition: left .14s cubic-bezier(.23, 1, .32, 1), background-color .14s ease-out, box-shadow .12s ease-out, scale .12s ease-out; }
+  .effort-track::before { transition: width .14s cubic-bezier(.23, 1, .32, 1), background-color .14s ease-out; }
+  .effort-track > i { transition: background-color .14s ease-out; }
+  /* Only after a move. Opening a dialog shows the level at once. */
+  .agent-setup-level[data-moved] :is(.effort-value, .effort-meaning) { animation: effort-name .16s cubic-bezier(.23, 1, .32, 1); }
+  .agent-setup-level[data-moved='down'] :is(.effort-value, .effort-meaning) { --from: -4px; }
+  @keyframes effort-name { from { opacity: .2; translate: 0 var(--from, 4px); } }
+}
+/* Windows contrast themes draw their own slider. */
+@media (forced-colors: active) {
+  .agent-setup-level .effort-grid .effort-rail > input[type='range'] { appearance: auto; }
+  .effort-rail > :is(.effort-track, .effort-thumb) { display: none; }
 }

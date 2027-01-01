@@ -18,6 +18,11 @@ export class SlowGit extends Error {
   constructor() { super(SlowGit.text); }
 }
 
+/** Node ends a question that takes too long. Then Git has neither agreed nor refused. */
+export function requireAnswer(error: Error | undefined): void {
+  if ((error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') throw new SlowGit();
+}
+
 /** What a question comes to when Git refuses. Without any answer nothing follows from it. */
 export function unlessSlow<Value>(error: unknown, refused: Value): Value {
   if (error instanceof SlowGit) throw error;
@@ -26,7 +31,7 @@ export function unlessSlow<Value>(error: unknown, refused: Value): Value {
 
 export function git(cwd: string, ...args: string[]): string {
   const result = spawnSync('git', [...gitOptions, ...args], { cwd, env: gitEnvironment(), encoding: 'utf8', timeout: LIMIT_MS, maxBuffer: 2 * 1024 * 1024, windowsHide: true });
-  if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') throw new SlowGit();
+  requireAnswer(result.error);
   if (result.error || result.status !== 0) throw new Error('Git konnte dieses Repository nicht lesen.');
   return result.stdout.trimEnd();
 }

@@ -62,8 +62,7 @@ describe('project calendar', () => {
     const snapshot = { cards: [{ ...card, completedAt: null }] } as ProjectSnapshot;
     const html = renderToStaticMarkup(createElement(ProjectCalendarView, { snapshot, onOpenCard: () => undefined }));
     expect(html).toContain('aria-label="Projektkalender"');
-    expect(html).toContain('Geplant');
-    expect(html).toContain('Erledigt');
+    expect(html).toContain('class="calendar-legend"');
     expect(html).toContain('aria-label="Vorheriger Monat"');
     expect(html).toContain('aria-label="Nächster Monat"');
   });

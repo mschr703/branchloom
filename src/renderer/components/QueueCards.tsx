@@ -5,6 +5,7 @@ import { queueRetry, queueWorkflowIds, triesAgain, waitsForALook, type QueueCard
 import type { ProjectSnapshot, Workflow } from '../../shared/types';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
+import { INBOX_CHANGED_EVENT } from '../decision-navigation';
 import { queueReason } from '../queue-reason';
 import { openRefusal } from '../review-refusal';
 import { cardWaitsText } from './card-waits-language';
@@ -97,6 +98,25 @@ export function QueueNextCards({ outlook, error, language }: { outlook: QueueOut
   </>;
 }
 
+/** The run ended with a question. Its answer goes into the next run, which begins at once. */
+function RunQuestion({ workflow, title, language, disabled, onAnswer }: {
+  workflow: Workflow; title: string; language: LanguagePreference; disabled: boolean; onAnswer: (workflow: Workflow, answer: string) => Promise<void>;
+}) {
+  const t = queueCardsText.speak(language);
+  const [open, setOpen] = useState(false), [answer, setAnswer] = useState('');
+  if (!open) return <button type="button" className="secondary-button small" disabled={disabled} aria-label={`${t('Antworten')}: ${title}`} onClick={() => setOpen(true)}>{t('Antworten')}</button>;
+  // Not a form of its own: the list also stands inside the form of the window that switches the queue.
+  return <div className="queue-card-answer">
+    <label><span>{t('Deine Antwort')}</span>
+      <textarea autoFocus rows={3} maxLength={4000} value={answer} disabled={disabled} onChange={event => setAnswer(event.target.value)} /></label>
+    <small>{t('Mit deiner Antwort macht der Agent an dieser Karte weiter.')}</small>
+    <div className="queue-card-actions">
+      <button type="button" className="primary-button small" disabled={disabled || !answer.trim()} onClick={() => void onAnswer(workflow, answer.trim())}>{t('Antwort senden')}</button>
+      <button type="button" className="text-button" disabled={disabled} onClick={() => { setOpen(false); setAnswer(''); }}>{t('Abbrechen')}</button>
+    </div>
+  </div>;
+}
+
 /** The cards the queue has taken, by what they need: nothing, a look, or a new try. */
 export function QueueTakenCards({ snapshot, language, mutate, beforeRetry, onOpenCard, onSkip }: {
   snapshot: ProjectSnapshot; language: LanguagePreference; mutate: Mutate;
@@ -113,12 +133,16 @@ export function QueueTakenCards({ snapshot, language, mutate, beforeRetry, onOpe
   const isActive = (workflow: Workflow) => activeIds.includes(workflow.id);
   const taken = [...activeIds.flatMap(id => snapshot.workflows.find(workflow => workflow.id === id) ?? []),
     ...snapshot.workflows.filter(workflow => workflow.queueHold && !workflow.queueSkip && !isActive(workflow))
-      .sort((a, b) => b.queueHold!.at.localeCompare(a.queueHold!.at))].filter(workflow => !workflow.queueReturned);
+      .sort((a, b) => b.queueHold!.at.localeCompare(a.queueHold!.at))].filter(workflow => !workflow.queueReturned
+    // A paused queue keeps the place of a card that is finished. Only a queue with a test still does something with it.
+    && !(workflow.state === 'done' && snapshot.queue.state !== 'running' && !snapshot.queue.autoTest
+      && !snapshot.sessions.some(session => session.state === 'running' && workflow.cardIds.includes(session.cardId))));
   // The agent did its part and nothing went wrong. Only a look is missing.
   const finished = taken.filter(waitsForALook);
   const held = taken.filter(workflow => !waitsForALook(workflow) && (triesAgain(workflow) || !isActive(workflow)));
   const active = taken.filter(workflow => !finished.includes(workflow) && !held.includes(workflow));
-  const again = held.filter(triesAgain);
+  // Without the answer the next run would only ask again.
+  const again = held.filter(workflow => triesAgain(workflow) && !workflow.question);
   const works = snapshot.queue.state === 'running' || active.some(workflow => workflow.state === 'running');
   const skips = (workflow: Workflow) => workflow.state === 'paused' && (!isActive(workflow) || snapshot.queue.state !== 'running');
 
@@ -134,6 +158,15 @@ export function QueueTakenCards({ snapshot, language, mutate, beforeRetry, onOpe
       }
     } finally { setBusy(false); }
   }
+  async function answerRun(workflow: Workflow, answer: string) {
+    const { id, revision } = workflow.question!;
+    setBusy(true);
+    try {
+      if (beforeRetry && !await beforeRetry()) return;
+      await mutate(() => window.studio.answerAgentQuestions({ projectId: workflow.projectId, questionIds: [id], expectedRevisions: { [id]: revision }, answer }));
+      window.dispatchEvent(new Event(INBOX_CHANGED_EVENT));
+    } finally { setBusy(false); }
+  }
   const state = (workflow: Workflow): string => {
     if (workflow.state === 'done') return t(snapshot.sessions.some(session => session.state === 'running' && workflow.cardIds.includes(session.cardId))
       ? 'Nach der Prüfung wird nachgebessert.' : 'Das Ergebnis wird geprüft.');
@@ -145,15 +178,16 @@ export function QueueTakenCards({ snapshot, language, mutate, beforeRetry, onOpe
   };
   const row = (workflow: Workflow, text: string) => {
     const card = snapshot.cards.find(item => item.id === workflow.cardIds[0]);
-    const title = card?.title ?? workflow.name, tries = held.includes(workflow) && triesAgain(workflow);
+    const title = card?.title ?? workflow.name, tries = again.includes(workflow), asks = held.includes(workflow) && workflow.question;
     const label = refusalWay(workflow)?.label ?? t('Noch einmal versuchen');
     return <li key={workflow.id} data-glide>
       <div>{card && onOpenCard ? <button type="button" className="queue-card-link" onClick={() => onOpenCard(card.id)}>{title}</button> : <span>{title}</span>}<small>{text}</small></div>
-      {onSkip || tries ? <div className="queue-card-actions">
+      {onSkip || tries || asks ? <div className="queue-card-actions">
         {onSkip ? <a href={`#workflow-${workflow.id}`} aria-label={`${t('Ablauf ansehen')}: ${title}`}>{t('Ablauf ansehen')}</a> : null}
         {onSkip && skips(workflow) ? <button type="button" className="text-button" aria-label={`${t('Endgültig überspringen')}: ${title}`} onClick={() => onSkip(workflow.id)}>{t('Endgültig überspringen')}</button> : null}
         {tries ? <button type="button" className="secondary-button small" disabled={busy} aria-label={`${label}: ${title}`}
           onClick={() => void retry([workflow])}><RotateCcw size={14} aria-hidden="true" />{label}</button> : null}
+        {asks ? <RunQuestion key={asks.id} workflow={workflow} title={title} language={language} disabled={busy} onAnswer={answerRun} /> : null}
       </div> : null}
     </li>;
   };

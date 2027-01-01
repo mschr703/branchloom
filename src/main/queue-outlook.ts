@@ -1,4 +1,5 @@
 import type { BegunQueueCard, QueueCardWait, QueueOutlook, QueueWaiting } from '../shared/queue-cards';
+import { answersWait } from './agent-questions';
 import { queueWorkflowIds, WAITING_FOR_GIT } from '../shared/queue-cards';
 import type { Card, Workflow } from '../shared/types';
 import { waitedNeeds } from './card-needs';
@@ -34,14 +35,15 @@ export function keepsQueuePlace(store: StudioStore, flow: Workflow): boolean {
 
 /** Whether a new start of a queue with several cards goes on with this one instead of setting it aside. */
 export function goesOnWithQueue(store: StudioStore, flow: Workflow): boolean {
-  return flow.state !== 'paused' || flow.pauseReason === 'user' || keepsQueuePlace(store, flow)
+  return flow.state !== 'paused' || flow.pauseReason === 'user' || keepsQueuePlace(store, flow) || !flow.startError && answersWait(store.db, flow.id)
     || (store.db.prepare(limitedWorkflows).pluck().all() as string[]).includes(flow.id);
 }
 
 /** The cards from before the pause and what a new start does with them. */
 export function begunQueueCards(store: StudioStore, projectId: string): BegunQueueCard[] {
   const queue = store.projectQueue(projectId), several = queueTakesSeveral(store, projectId);
-  return queueWorkflowIds(queue).map(id => store.workflow(id)).filter(flow => !flow.queueReturned).map((flow) => {
+  // A paused queue keeps the place of a card that finished meanwhile. Without a test of its own nothing is left to do for it.
+  return queueWorkflowIds(queue).map(id => store.workflow(id)).filter(flow => !flow.queueReturned && (flow.state !== 'done' || queue.autoTest)).map((flow) => {
     const card = store.card(flow.cardIds[0]!);
     return { id: card.id, title: card.title, setAside: several ? !goesOnWithQueue(store, flow)
       : queue.continueBlocked === true && needsPerson(flow) && !store.activeSessionForProject(projectId) };

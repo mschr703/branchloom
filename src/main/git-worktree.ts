@@ -7,7 +7,7 @@ import { WORKTREE_REPOSITORY_REQUIRED } from '../shared/project-git-setup';
 import type { WorktreeReview } from '../shared/types';
 import type { WorktreeCleanupPreview } from '../shared/worktree-cleanup';
 import { cardMergeRow, committedConflicts } from './card-merge';
-import { cardBase, writeSetting } from './git-defaults';
+import { cardBase, requireAnswer, writeSetting } from './git-defaults';
 import { changesBetween, moveForward, OPEN_OVERLAP, openFiles, overlap, projectStamp, undecided, type OpenFile } from './open-project-files';
 import { standingOf, type Standing } from './project-git';
 import { historyMayChange, remembered } from './remembered';
@@ -17,7 +17,8 @@ import { createCheckout } from './worktree-space';
 import { disabledHooks, localGitEnvironment } from './worktree-inspection';
 import { finishRemoval, folderIsBack, removedFolder } from './worktree-removal';
 
-function git(cwd: string, args: string[], timeout = 30_000, env: NodeJS.ProcessEnv = localGitEnvironment()): string {
+const QUESTION_MS = 30_000;
+function git(cwd: string, args: string[], timeout = QUESTION_MS, env: NodeJS.ProcessEnv = localGitEnvironment()): string {
   const result = spawnSync('git', [...gitPathOptions, '-c', disabledHooks, ...args], {
     cwd,
     encoding: 'utf8',
@@ -27,6 +28,8 @@ function git(cwd: string, args: string[], timeout = 30_000, env: NodeJS.ProcessE
     env,
   });
   requireCompleteGitPaths(args, result.stderr);
+  // A question can be asked again. Whoever changes something first looks what came of it.
+  if (timeout === QUESTION_MS) requireAnswer(result.error);
   if (result.error || result.status !== 0) {
     const detail = String(result.stderr || result.error?.message || 'Git-Aufruf fehlgeschlagen').trim().slice(0, 500);
     throw new Error(`Git-Worktree: ${detail}`);
@@ -178,7 +181,7 @@ export function lookAtCard(store: StudioStore, cardId: string): CardLook | null 
   // Show the history the person sees, even when Git substitutes an object.
   // Never authorize a merge on that basis. Checkout, tests and writes keep the original objects.
   const { GIT_NO_REPLACE_OBJECTS: _ignoreReplacements, ...history } = localGitEnvironment();
-  const [behind = 0, ahead = 0] = both('counts', () => git(targetPath, ['rev-list', '--left-right', '--count', `${targetHead}...${sourceHead}`, '--'], 30_000, history).trim().split(/\s+/).map(Number));
+  const [behind = 0, ahead = 0] = both('counts', () => git(targetPath, ['rev-list', '--left-right', '--count', `${targetHead}...${sourceHead}`, '--'], QUESTION_MS, history).trim().split(/\s+/).map(Number));
   let committedStat = '';
   try { committedStat = both('stat', () => git(targetPath, ['diff', '--no-ext-diff', '--no-textconv', '--stat', `${targetHead}...${sourceHead}`, '--']).slice(0, 6000)); }
   catch { /* No common base; merge is blocked below. */ }

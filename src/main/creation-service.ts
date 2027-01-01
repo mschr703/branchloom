@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
-import { canFollow, checkActions, COLLECTION_WRONG, creationFormats, currentVersion, nextEndings, seriesOf, VERSION_CHANGED, VERSION_SAME, VERSION_UNSUPPORTED, CREATION_DENIED as DENIED, FOLDER_CHANGED, isFolderChange, type FolderChange, CREATION_GONE, CREATION_NAME, CREATION_WORDS, creationLine, CREATIONS_AT_ONCE, fileEnding, fitsNeed, madeKind, NEED_OTHER, needActions, type AddCreationFileCall, type BuiltNeed, type CardCreations, type CardCreationsCall, type CardNeed, type CheckChange, type Creation, type CreationCall,
-  type CreationChange, type CreationFile, type CreationFileCall, type CreationFormat, type CreationQuestion, type CreationScope, type CreationsView, type FoundNeed, type MadeKind, type NeedChange, type SharedCreations, type Suggestion } from '../shared/creations';
+import { canFollow, checkActions, COLLECTION_WRONG, creationFormats, currentVersion, nextEndings, seriesOf, VERSION_CHANGED, VERSION_SAME, VERSION_UNSUPPORTED, CREATION_DENIED as DENIED, FOLDER_CHANGED, isFolderChange, type FolderChange, CREATION_GONE, CREATION_NAME, CREATION_ROUNDS, CREATION_WORDS, creationLine, CREATIONS_AT_ONCE, CREATIONS_UNDERWAY, fileEnding, fitsNeed, madeKind, NEED_OTHER, needActions, type AddCreationFileCall, type BuiltNeed, type CardCreations, type CardCreationsCall, type CardNeed, type CheckChange, type Creation, type CreationCall,
+  type CreationChange, type CreationFile, type CreationFileCall, type CreationFormat, type CreationOrder, type CreationRound, type CreationScope, type CreationsView, type FoundNeed, type MadeKind, type NeedChange, type SharedCreations, type Suggestion } from '../shared/creations';
 import { modelParts } from '../shared/block-model';
 import { modelGlb } from '../shared/block-model-glb';
 import { modelRbxmx } from '../shared/block-model-roblox';
@@ -15,6 +15,7 @@ import { conversationProfile, ONLY_CODEX } from './conversation-agent';
 import { cardCheckOverrides, changeChecks, checkedKinds, projectChecks } from './creation-checks';
 import { CreationDesk } from './creation-desk';
 import { changeFolders, projectFolders } from './creation-folders';
+import { hasCardModels } from './card-models';
 import { changeNeeds, projectNeeds, type StoredNeed } from './card-needs';
 import { fileName, startCreations, type StartMaterial } from './creation-files';
 import { OwnFiles, readOwnFile, type OwnFile } from './creation-own-files';
@@ -57,7 +58,7 @@ export interface CreationParts {
 }
 type Shared = { canPlace?: boolean } & Pick<CreationsView, 'projectId' | 'may' | 'paused' | 'unsupported' | 'collection' | 'past' | 'folders' | 'needs' | 'checks'> & { name: string; rules: string; style: string };
 type Change = CreationChange | FolderChange | NeedChange | CheckChange;
-type Asking = { stop: AbortController; kind: MadeKind; wish: string; change?: string; finer?: true; unanswered?: CreationQuestion };
+type Underway = { key: string; stop: AbortController; order: CreationOrder };
 
 function placeable(item: Pick<Creation, 'waits' | 'notYet' | 'version'>, collection: readonly Pick<Creation, 'version'>[]): boolean {
   const { version } = item;
@@ -69,7 +70,7 @@ function placeable(item: Pick<Creation, 'waits' | 'notYet' | 'version'>, collect
 const roles = { icon: 'create', picture: 'picture', model: 'build', map: 'build' } as const satisfies Record<MadeKind, string>;
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-const DRAWING = 'Der Agent zeichnet gerade.', OLDER = 'Der Teamserver kennt diese Sammlung noch nicht. Speichere es so lange als Datei.', NO_SOUND = 'Das ist kein Link zu einem Sound bei Roblox. Öffne ihn dort und kopiere die Adresse.', ELSEWHERE = 'Die Datei liegt auf einem anderen Computer.';
+const ENOUGH = 'Auf diesem Computer laufen schon vier Aufträge. Warte, bis einer fertig ist, oder brich einen ab.', OLDER = 'Der Teamserver kennt diese Sammlung noch nicht. Speichere es so lange als Datei.', NO_SOUND = 'Das ist kein Link zu einem Sound bei Roblox. Öffne ihn dort und kopiere die Adresse.', ELSEWHERE = 'Die Datei liegt auf einem anderen Computer.';
 const CLOSED = 'Branchloom wurde geschlossen, bevor der Agent fertig war.', UNSEEN = 'Zu dieser Fassung muss erst jemand „Passt“ sagen.', OTHER_KIND = 'Eine neue Fassung braucht dieselbe Art von Datei.';
 /** So many of the newest icons show the agent what a new one has to go with, as long as they are short. */
 const SET = 2, SET_LENGTH = 5_000;
@@ -93,9 +94,9 @@ export class CreationService {
   private readonly desk: CreationDesk;
   private readonly files: OwnFiles;
   private readonly copies: ProjectCopies;
-  /** Questions on their way. Whoever calls one off does not get its late answer. */
-  private readonly asking = new Map<string, Asking>();
-  private readonly failures = new Map<string, { failure: string; unanswered?: CreationQuestion }>();
+  /** Orders on their way, by their ids. Whoever calls one off does not get its late answer. */
+  private readonly underway = new Map<string, Underway>();
+  private readonly failed = new Map<string, NonNullable<CreationsView['failed']>>();
   private readonly making = new Map<string, Promise<Buffer | null>>();
   /** What was there when the question went off. Looking after it needs no team server. */
   private readonly known = new Map<string, Shared>();
@@ -111,11 +112,20 @@ export class CreationService {
   constructor(private readonly parts: CreationParts) {
     this.desk = new CreationDesk(parts.store); this.files = new OwnFiles(parts.store); this.copies = new ProjectCopies(parts.store, parts.committed);
     this.desk.sweep(); this.copies.tidy();
-    for (const { scope, question } of this.desk.interrupted()) this.failures.set(keyOf(scope), { failure: CLOSED, unanswered: question });
+    for (const { scope, order } of this.desk.interrupted()) this.fail(keyOf(scope), order, CLOSED);
   }
 
   /** The app closes. Pictures nobody will pick up would only use up the plan. */
-  dispose(): void { for (const { stop } of this.asking.values()) stop.abort(); this.asking.clear(); }
+  dispose(): void { for (const { stop } of this.underway.values()) stop.abort(); this.underway.clear(); }
+
+  private orders(key: string): CreationOrder[] { return [...this.underway.values()].flatMap(one => one.key === key ? [one.order] : []); }
+  private fail(key: string, order: CreationOrder, failure: string): void { this.failed.set(key, [...this.failed.get(key) ?? [], { ...order, failure }].slice(-CREATION_ROUNDS)); }
+  /** Nobody waits for it any more, or wants to hear again that nothing came of it. */
+  private putAway(key: string, orderId: string): void {
+    const one = this.underway.get(orderId);
+    if (one?.key === key) { one.stop.abort(); this.underway.delete(orderId); this.desk.answered(orderId); }
+    this.failed.set(key, (this.failed.get(key) ?? []).filter(({ id }) => id !== orderId));
+  }
 
   private checked(scope: CreationScope): CreationScope {
     const { projectId, team } = scope ?? {};
@@ -155,7 +165,7 @@ export class CreationService {
   }
 
   private async shared(scope: CreationScope, change?: Change, placementId?: string): Promise<Shared> {
-    const { store, owner } = this.parts, { projectId, team } = scope, drawing = this.asking.has(keyOf(scope));
+    const { store, owner } = this.parts, { projectId, team } = scope, drawing = this.orders(keyOf(scope)).length > 0;
     if (team) {
       try { return await this.fromTeam(scope, team, change, placementId); }
       catch (reason) {
@@ -229,9 +239,9 @@ export class CreationService {
   }
 
   private view(scope: CreationScope, current: Shared): CreationsView {
-    const key = keyOf(scope), { name: _, rules: __, style: ___, ...shared } = current, asking = this.asking.get(key), copies = this.copies.list(scope, projectFolder(this.parts.store, scope).root ?? null);
+    const key = keyOf(scope), { name: _, rules: __, style: ___, ...shared } = current, asking = this.orders(key), failed = this.failed.get(key), copies = this.copies.list(scope, projectFolder(this.parts.store, scope).root ?? null);
     this.shown.set(key, current);
-    return { ...shared, ...this.sounds(scope), ...(copies.length && { copies }), rounds: this.desk.rounds(scope), ...(asking && { asking: { kind: asking.kind, wish: asking.wish, ...(asking.change && { change: asking.change }), ...(asking.finer && { finer: true as const }) } }), ...this.failures.get(key) };
+    return { ...shared, ...this.sounds(scope), ...(copies.length && { copies }), rounds: this.desk.rounds(scope), ...(asking.length && { asking }), ...(failed?.length && { failed }) };
   }
 
   /** Without a word from the team server. A file of their own is the business of the person alone, so there is always a way to it. */
@@ -273,8 +283,8 @@ export class CreationService {
   async handle(call: CreationCall): Promise<CreationsView> {
     const scope = this.checked(call), key = keyOf(scope);
     if (call.action === 'listCopies') return this.alone(scope);
-    const off = call.action === 'cancel' ? this.asking.get(key) : undefined;
-    if (off) { off.stop.abort(); this.asking.delete(key); this.desk.answered(scope); }
+    // Also while the team server is away. It has nothing to do with this.
+    if (call.action === 'cancel') this.putAway(key, String(call.orderId));
     const check = call.action === 'searchSounds' || call.action === 'addSound' ? studioImport(this.parts.extensions, scope) : undefined;
     // A file of their own is the business of the person alone. It comes back without the team, and also for somebody who may not change anything there any more.
     const own = call.action === 'undoCopy' || call.action === 'forgetCopy', shown = this.shown.get(key);
@@ -287,9 +297,7 @@ export class CreationService {
     if (!shared) return this.alone(scope);
     check?.();
     switch (call.action) {
-      case 'read': return this.view(scope, shared);
-      // Whoever calls it off gets the words back once, also after they looked elsewhere.
-      case 'cancel': return { ...this.view(scope, shared), ...(off?.unanswered && { unanswered: off.unanswered }) };
+      case 'read': case 'cancel': return this.view(scope, shared);
       case 'draw': this.draw(scope, shared, call); return this.view(scope, shared);
       case 'forget': this.desk.forget(scope, String(call.roundId)); return this.view(scope, shared);
       case 'keep': {
@@ -406,9 +414,9 @@ export class CreationService {
     return said;
   }
 
-  private draw(scope: CreationScope, shared: Shared, { kind: wanted = 'icon', words, basis, finer: better, look, language }: { kind?: MadeKind; words: string; basis?: string; finer?: true; look?: Uint8Array; language: string }): void {
+  private draw(scope: CreationScope, shared: Shared, { kind: wanted = 'icon', words, basis, finer: better, look, again, needId, language }: { kind?: MadeKind; words: string; basis?: string; finer?: true; look?: Uint8Array; again?: string; needId?: string; language: string }): void {
     const { store, paint } = this.parts, key = keyOf(scope), all = [...shared.collection, ...shared.past ?? []];
-    if (this.asking.has(key)) throw new Error(DRAWING);
+    if (this.underway.size >= CREATIONS_UNDERWAY) throw new Error(ENOUGH);
     const said = this.said(words);
     if (shared.paused) throw new Error(PROJECT_PAUSE_MESSAGE);
     const from = basis === undefined ? undefined : this.drawing(scope, shared, String(basis)), kind = from ? madeKind(from) : Object.hasOwn(roles, wanted) ? wanted : 'icon';
@@ -417,7 +425,7 @@ export class CreationService {
     if (kind === 'picture' && (!agent?.enabled || agent.kind !== 'codex')) throw new Error(ONLY_CODEX);
     if (!agent || !canAdvise(agent)) throw new Error(building ? NO_BUILD_AGENT : NO_DRAWING_AGENT);
     // Whose place the new one takes is only clear once somebody hands it in.
-    const source = all.find(item => item.id === from?.id), round = source ? undefined : this.roundOf(scope, from?.id);
+    const source = all.find(item => item.id === from?.id), origin = this.roundOf(scope, from?.id), round = source ? undefined : origin;
     const versionOf = source ? shared.past && source.id : round?.versionOf, instead = source?.mine && source.notYet !== undefined ? source.id : round?.instead;
     const wish = from?.wish ?? said, change = from && said, usage: AdvisoryUsage = { name: agent.name, kind: agent.kind, role: 'design' }, stop = new AbortController(), bytes = new Map<string, Buffer>();
     // Whoever calls it off does not want the rest either, and no second try.
@@ -431,15 +439,28 @@ export class CreationService {
       return askForIcons({ project: shared, wish, ...(from?.svg && { basis: { svg: from.svg, change: said, ...(picture && { picture }) } }), set, agent, settings, language }, execute);
     };
     const models = () => askForModels({ project: shared, wish, map: kind === 'map', ...(from?.model && { basis: { model: from.model, change: said, ...(finer && { finer }), ...(isPng(look) && { picture: Buffer.from(look) }) } }), agent, settings, language }, execute);
-    // Working out a rough model needs no words, so there are none to give back.
-    const unanswered = finer ? undefined : { kind, words: said, ...(from && { basis: from.id }) };
-    this.failures.delete(key);
-    if (unanswered) this.desk.ask(scope, unanswered);
-    this.asking.set(key, { stop, kind, wish, ...(change && { change }), ...(finer && { finer }), ...(unanswered && { unanswered }) });
-    const mine = () => this.asking.get(key)?.stop === stop;
-    void { icon: icons, picture: pictures, model: models, map: models }[kind]().then(made => { if (mine()) this.desk.add(scope, { id: randomUUID(), wish, ...(change && { change }), ...(instead && { instead }), ...(versionOf && { versionOf }), icons: made, usage }, bytes); })
-      .catch(reason => { if (mine()) this.failures.set(key, { failure: reason instanceof Error ? reason.message : String(reason), ...(unanswered && { unanswered }) }); })
-      .finally(() => { if (mine()) { this.asking.delete(key); this.desk.answered(scope); } });
+    // Only runs of the same sort say how long this one may take.
+    const sort = JSON.stringify([kind, finer ? 'finer' : from ? 'change' : 'new', agent.kind, settings.model, settings.effort]), usual = this.desk.usual(sort), id = randomUUID(), since = new Date(), of = origin && (origin.of ?? origin.id), need = shared.needs.find(need => need.id === needId)?.id ?? origin?.needId;
+    const order: CreationOrder = { id, kind, wish, ...(from && { change: said, basis: from.id }), ...(finer && { finer }), ...(of && { of }), ...(need && { needId: need }), since: since.toISOString(), ...(usual && { usual }) };
+    if (again !== undefined) this.putAway(key, String(again));
+    this.desk.ask(scope, order);
+    this.underway.set(id, { key, stop, order });
+    const waited = () => this.underway.has(id);
+    void { icon: icons, picture: pictures, model: models, map: models }[kind]().then(made => {
+      if (!waited()) return;
+      const at = new Date();
+      this.desk.add(scope, { id, ...(of && { of }), ...(need && { needId: need }), ...(origin?.cardId && { cardId: origin.cardId }), since: order.since, at: at.toISOString(), wish, ...(change && { change }), ...(instead && { instead }), ...(versionOf && { versionOf }), icons: made, usage }, bytes);
+      this.desk.took(sort, (at.getTime() - since.getTime()) / 1_000);
+    }).catch(reason => { if (waited()) this.fail(key, order, reason instanceof Error ? reason.message : String(reason)); })
+      .finally(() => { if (waited()) { this.underway.delete(id); this.desk.answered(id); } });
+  }
+
+  /** What agents built on a card. A version that hangs there says more. */
+  private builtOn(scope: CreationScope, cardId: string, collection: readonly Creation[]): Pick<CardCreations, 'built'> {
+    const works = new Map<string, CreationRound[]>(), hangs = new Set(collection.flatMap(({ id, cards }) => cards.includes(cardId) ? [id] : []));
+    for (const round of this.desk.rounds(scope)) { const work = round.of ?? round.id; works.set(work, [...works.get(work) ?? [], round]); }
+    const built = [...works.values()].flatMap(rounds => rounds.some(round => round.cardId === cardId) && !rounds.some(({ icons }) => icons.some(({ id }) => hangs.has(id))) ? rounds.at(-1)!.icons.slice(0, 1) : []);
+    return built.length ? { built } : {};
   }
 
   /** What the agent of one card gets, and what is still missing there. */
@@ -450,7 +471,7 @@ export class CreationService {
       : asked.action === 'hangCreation' ? { action: asked.action, creationId: asked.creationId, cardId, on: asked.on, ...(asked.needId !== undefined && { needId: asked.needId }) }
         : asked.action === 'passCreation' ? { action: asked.action, creationId: asked.creationId }
         : asked.action === 'changeNeed' ? { action: asked.action, needId: asked.needId, wait: asked.wait } : { action: 'removeNeed' as const, needId: asked.needId };
-    const only = (collection: readonly Creation[], needs: readonly CardNeed[]) => ({ ...this.sounds(scope), items: collection.flatMap(({ cards, mine: _, ...item }) => cards.includes(cardId) ? [item] : []), needs: needs.filter(need => need.cardId === cardId), ...(needId && { needId }) });
+    const only = (collection: readonly Creation[], needs: readonly CardNeed[]) => ({ ...this.sounds(scope), ...this.builtOn(scope, cardId, collection), items: collection.flatMap(({ cards, mine: _, ...item }) => cards.includes(cardId) ? [item] : []), needs: needs.filter(need => need.cardId === cardId), ...(needId && { needId }) });
     if (!team) {
       await owner(projectId);
       if (change) this.changeHere(projectId, change);
@@ -477,7 +498,7 @@ export class CreationService {
     const hung = shared ? (await this.withPictures(scope, shared.items, shared.past ?? [], shared.current)).filter(({ cards }) => cards.includes(cardId)) : [], items = [], needs = (shared?.needs ?? []).filter(need => need.cardId === cardId);
     for (const { id, kind: sort, name, svg, file, roblox, model, waits } of hung) items.push({ id, kind: sort, name, ...(waits && { waits }), ...(roblox ? { roblox } : model ? { model } : file ? { file, path: this.files.path(scope, id, file) } : svg && { svg, png: await this.picture(scope, id, svg) }) });
     const unseen = new Set(hung.flatMap(({ id, waits }) => waits ? [id] : [])), report = asks && shared?.needs && leavesFinalMessage(kind, 'one-shot') ? 'message' as const : null;
-    return { ...startCreations(this.parts.store, cardId, { items, needs, checks: shared?.checks?.kinds, overrides: checksForCard(shared, cardId)?.overrides, used: Boolean(report && (shared!.items.length || shared!.needs!.length)) }, kind, { look, report }), waits: needs.filter(({ wait, creationId }) => wait && (!creationId || unseen.has(creationId))).map(({ name }) => name) };
+    return { ...startCreations(this.parts.store, cardId, { items, needs, checks: shared?.checks?.kinds, overrides: checksForCard(shared, cardId)?.overrides, spatial: hasCardModels(this.parts.store, scope, [...shared?.items ?? [], ...shared?.needs ?? []].map(({ kind }) => kind)), used: Boolean(report && (shared!.items.length || shared!.needs!.length)) }, kind, { look, report }), waits: needs.filter(({ wait, creationId }) => wait && (!creationId || unseen.has(creationId))).map(({ name }) => name) };
   }
 
   /** After a run on a team card. What it says about missing things is no reason for the run to fail. */

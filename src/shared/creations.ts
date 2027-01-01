@@ -22,6 +22,8 @@ export const CREATION_LINKS = 500;
 export const CREATIONS_AT_ONCE = 6;
 /** Earlier suggestions that stay on this device. */
 export const CREATION_ROUNDS = 20;
+/** So many orders can be on their way, all projects of this device together. Each of them has an agent of its own. */
+export const CREATIONS_UNDERWAY = 4;
 export const ICONS_WANTED = 4;
 /** A picture uses up far more of a plan than a drawing does. So there are few of them, and one for a change. */
 export const PICTURES_WANTED = 2;
@@ -47,11 +49,37 @@ export type Suggestion = Drawing | Painting | Built;
 /** What an agent can make from a few words. */
 export type MadeKind = Exclude<CreationKind, 'sound'>;
 export const madeKind = ({ svg, model, map }: Suggestion): MadeKind => svg !== undefined ? 'icon' : model === undefined ? 'picture' : map === true ? 'map' : 'model';
-/** With a basis the words say what should be different about it. */
-export interface CreationQuestion { kind: MadeKind; words: string; basis?: string }
+/** What an agent is asked for. It stays on the device of the person who asked. */
+export interface CreationOrder {
+  /** Its round has the same one, once the answer is there. */
+  id: string;
+  kind: MadeKind;
+  /** What was asked for at first. */
+  wish: string;
+  /** What should be different about `basis`. */
+  change?: string;
+  basis?: string;
+  finer?: true;
+  /** The round that this piece of work began with. Missing in the first one. */
+  of?: string;
+  /** What is missing on a card, when it is made for that. */
+  needId?: string;
+  since: string;
+  /** Measured here: the middle of the last ones of this sort, or only the latest while there are fewer than three. */
+  usual?: { seconds: number; runs: number };
+}
 /** One answer of the agent. It stays on the device of the person who asked. */
 export interface CreationRound {
   id: string;
+  /** The round that this piece of work began with. Missing in the first one. */
+  of?: string;
+  /** What is missing on a card, when it was made for that. */
+  needId?: string;
+  /** The card on which an agent built it. Nobody asked for the first one here. */
+  cardId?: string;
+  /** When somebody asked for it and when it was there. Older rounds do not know. */
+  since?: string;
+  at?: string;
   /** What was asked for at first. */
   wish: string;
   /** What should be different from the picture this round began with. */
@@ -201,10 +229,10 @@ export interface CreationsView {
   checks?: CreationChecks;
   /** The latest round comes last. */
   rounds: CreationRound[];
-  asking?: { kind: MadeKind; wish: string; change?: string; finer?: true };
-  failure?: string;
-  /** What somebody asked for and got no answer to, so that nobody has to write it again. */
-  unanswered?: CreationQuestion;
+  /** What is on its way, the latest order last. Missing while there is nothing. */
+  asking?: CreationOrder[];
+  /** What nothing came of. It stays until somebody tries once more or puts it away, or until the app has closed. */
+  failed?: (CreationOrder & { failure: string })[];
   /** What came from here into the project folder of this device. */
   copies?: ProjectCopy[];
   /** The team server did not answer, so only `copies` is known here. */
@@ -242,8 +270,9 @@ export type CheckChange =
 export type CreationCall = CreationScope & (
   | { action: 'read' }
   /** With a basis, a suggestion or something from the collection, the words say what should be different about it. */
-  | { action: 'draw'; kind?: MadeKind; words: string; basis?: string; /** A rough model is worked out. */ finer?: true; /** How the model looks right now, as a PNG. */ look?: Uint8Array; language: string }
-  | { action: 'cancel' }
+  | { action: 'draw'; kind?: MadeKind; words: string; basis?: string; /** A rough model is worked out. */ finer?: true; /** How the model looks right now, as a PNG. */ look?: Uint8Array; /** The failed order that this one tries once more. */ again?: string; /** What is missing on a card and will be met by this. Changes keep it without saying so. */ needId?: string; language: string }
+  /** Ends an order that is on its way, or puts a failed one away. */
+  | { action: 'cancel'; orderId: string }
   | { action: 'forget'; roundId: string }
   | { action: 'keep'; creationId: string; folderId?: string }
   | FolderChange
@@ -284,6 +313,8 @@ export interface CardCreations {
   unsupported?: true;
   items: Omit<Creation, 'cards' | 'mine'>[];
   needs: CardNeed[];
+  /** What agents built on this card, from this device only. The newest of each, and only as long as no version of it hangs here. */
+  built?: Suggestion[];
   /** What was just added, so that the next step can go on with it. */
   needId?: string;
 }

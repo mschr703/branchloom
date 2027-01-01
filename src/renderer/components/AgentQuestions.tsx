@@ -7,7 +7,7 @@ import { AgentIdentity } from './AgentIdentity';
 import { useDecisionPart } from './DecisionParts';
 import { ListGlide } from './ListGlide';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { AgentQuestion, AgentQuestionSuggestion } from '../../shared/agent-questions';
+import { answerable, type AgentQuestion, type AgentQuestionSuggestion } from '../../shared/agent-questions';
 import { suggestAgentQuestionGroups } from '../../shared/agent-question-suggestions';
 import { useVisibleInboxRefresh } from '../inbox-refresh';
 import { notifyInboxChanged } from '../decision-navigation';
@@ -20,9 +20,11 @@ function questionTime(askedAt: string, locale: string, t: typeof decisionCopy.de
 
 function status(question: AgentQuestion, t: typeof decisionCopy.de): string {
   if (question.paused) return t.pausedDelivery;
+  if (question.ended) return question.inRound ? t.endedInRound : t.askedAndEnded;
+  if (question.receivable && question.oneShot) return t.answerAfterRun;
   if (question.continued) return t.continuedDelivery;
   if (question.delivery === 'delivered') return t.delivered;
-  if (question.delivery === 'prepared') return t.prepared;
+  if (question.delivery === 'prepared') return question.sessionState === 'running' && !question.oneShot ? t.prepared : t.nextStart;
   if (question.delivery === 'stale') return t.stale;
   if (question.delivery === 'failed') return t.failed;
   if (question.cardArchived) return t.archiveDelivery;
@@ -84,7 +86,7 @@ export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOp
       const items = await window.studio.agentQuestions(projectId);
       if (activeProject.current !== projectId || request.current !== token) return;
       setQuestions(items);
-      setSelected((previous) => previous.filter((id) => items.some((item) => item.id === id && item.receivable)));
+      setSelected((previous) => previous.filter((id) => items.some((item) => item.id === id && answerable(item))));
     } catch (reason) { if (activeProject.current === projectId && request.current === token) setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { polling.current = false; if (!quiet && activeProject.current === projectId) setLoading(false); }
   }
@@ -111,14 +113,14 @@ export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOp
 
   const suggestions = useMemo(() => suggestAgentQuestionGroups(questions), [questions]);
   const picked = selected.map((id) => questions.find((item) => item.id === id)).filter((item): item is AgentQuestion => Boolean(item));
-  const canSend = !loading && picked.length === selected.length && picked.length >= 1 && picked.every((item) => item.receivable)
+  const canSend = !loading && picked.length === selected.length && picked.length >= 1 && picked.every(answerable)
     && (picked.length === 1 || new Set(picked.map((item) => item.cardId)).size >= 2)
     && Boolean(answer.trim()) && !busy;
-  const open = questions.filter(item => item.receivable || item.paused);
-  const canGroup = new Set(questions.filter(item => item.receivable).map(item => item.cardId)).size >= 2;
-  const history = questions.filter(item => !item.receivable && !item.paused);
+  const open = questions.filter(item => answerable(item) || item.paused);
+  const canGroup = new Set(questions.filter(answerable).map(item => item.cardId)).size >= 2;
+  const history = questions.filter(item => !open.includes(item));
   const review = (ids: string[]) => {
-    setSelected(ids.filter(id => questions.some(item => item.id === id && item.receivable)));
+    setSelected(ids.filter(id => questions.some(item => item.id === id && answerable(item))));
     requestAnimationFrame(() => composeRef.current?.querySelector('textarea')?.focus());
   };
 
@@ -126,9 +128,9 @@ export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOp
     if (!focusQuestion || loading || busy) return;
     const target = questions.find(q => q.id === focusQuestion && q.projectId === projectId);
     // Never redirect an existing draft to a different question.
-    if (target?.receivable && !answer && !selected.length) review([target.id]);
+    if (target && answerable(target) && !answer && !selected.length) review([target.id]);
     else if (target) {
-      if (!target.receivable && !target.paused && historyRef.current) historyRef.current.open = true;
+      if (!open.includes(target) && historyRef.current) historyRef.current.open = true;
       const row = Array.from(document.querySelectorAll<HTMLElement>('[data-agent-question-id]'))
         .find(node => node.dataset.agentQuestionId === target.id);
       if (!answer && !selected.length) row?.focus({ preventScroll: true });
@@ -138,7 +140,7 @@ export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOp
   }, [focusQuestion, loading, busy, projectId, questions, answer, selected, onFocusConsumed]);
 
   function renderQuestion(item: AgentQuestion) {
-    const selectable = item.receivable && canGroup;
+    const selectable = answerable(item) && canGroup;
     const Choice = selectable ? 'label' : 'div';
     return <article data-glide className="agent-question-row" key={item.id} data-agent-question-id={item.id} tabIndex={-1}>
       <Choice className="agent-question-choice">
@@ -157,14 +159,14 @@ export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOp
         </span>
       </Choice>
       <div className="agent-question-links">
-        {item.receivable && <button type="button" className="secondary-button" disabled={busy}
+        {answerable(item) && <button type="button" className="secondary-button" disabled={busy}
           aria-label={`${t.respond} · ${item.agentName} · ${item.cardTitle}`}
           onClick={() => review([item.id])}>{t.respond}</button>}
         {item.paused && <ResumePausedRun language={language} sessionId={item.sessionId} title={item.cardTitle} onResumed={() => refresh(true)} />}
         <button type="button" className="decision-subaction" onClick={() => onOpenCard(item.cardId)}>{t.card}</button>
         <button type="button" className="decision-subaction" onClick={() => onOpenSession(item.sessionId)}>{t.session}</button>
       </div>
-      {!item.receivable && <div className="agent-question-answer">
+      {(!item.receivable || item.oneShot) && <div className="agent-question-answer">
         {item.answer && <p><strong>{t.yourAnswer}</strong> {item.answer}</p>}
         <span>{status(item, t)}{item.deliveryNote ? ` · ${item.deliveryNote}` : ''}</span>
       </div>}

@@ -319,16 +319,20 @@ try {
   await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-members-list li')]
     .find((item) => item.checkVisibility() && item.textContent.includes('Member')))`), 'member in refreshed owner team roster');
   await openProjectView(owner.page, 'Kalender');
-  await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector('.team-calendar-top-actions .primary-button'))`), 'owner team calendar');
-  await owner.page.evaluate(`document.querySelector('.team-calendar-top-actions .primary-button').click()`);
+  await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector('.calendar-head-actions .primary-button'))`), 'owner team calendar');
+  await owner.page.evaluate(`document.querySelector('.calendar-head-actions .primary-button').click()`);
   await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector('.team-calendar-detail input[type="date"]'))`),
     'owner team calendar form');
   try {
-    await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-calendar-participants label')]
-      .find((label) => label.textContent.includes('Member')))`), 'member in owner calendar roster', 15_000);
+    // Clicking the field again only keeps its list open.
+    await waitFor(() => owner.page.evaluate(`(() => {
+      const field = document.querySelector('.appointment-people input');
+      field?.focus(); field?.click();
+      return [...document.querySelectorAll('.appointment-people [role="option"] bdi')].some((name) => name.textContent.includes('Member'));
+    })()`), 'member in owner calendar roster', 15_000);
   } catch (reason) {
     const observed = await owner.page.evaluate(`({ hidden: document.hidden,
-      roster: [...document.querySelectorAll('.team-calendar-participants label')].map((label) => label.textContent.trim()),
+      roster: [...document.querySelectorAll('.appointment-people [role="option"]')].map((option) => option.textContent.trim()),
       errors: [...document.querySelectorAll('.team-members-overview [role="alert"], .team-workspace-page > [role="alert"]')]
         .map((item) => item.textContent.trim()) })`);
     let remoteRoster;
@@ -345,9 +349,9 @@ try {
     const dates = root.querySelectorAll('input[type="date"]');
     const times = root.querySelectorAll('input[type="time"]');
     const agenda = root.querySelector('textarea');
-    const card = root.querySelectorAll('select')[1];
-    const participant = [...root.querySelectorAll('.team-calendar-participants label')]
-      .find((label) => label.textContent.includes('Member'))?.querySelector('input');
+    const card = [...root.querySelectorAll('select')].find((item) => [...item.options].some((option) => option.value === ${JSON.stringify(card.id)}));
+    const participant = [...root.querySelectorAll('.appointment-people [role="option"]')]
+      .find((option) => option.querySelector('bdi').textContent.includes('Member'));
     if (!title || dates.length !== 2 || times.length !== 2 || !agenda || !card || !participant)
       throw new Error('Team calendar fields or member roster are missing.');
     const now = new Date(); now.setHours(12, 0, 0, 0);
@@ -363,8 +367,9 @@ try {
     set(dates[0], day); set(times[0], '12:00'); set(dates[1], day); set(times[1], '12:30');
     set(agenda, 'Review the shared card and agree on the next step.');
     set(card, ${JSON.stringify(card.id)});
-    participant.click();
+    participant.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (!root.querySelector('.appointment-people-box > ul')?.textContent.includes('Member')) throw new Error('The chosen member is not in the appointment.');
     root.querySelector('.team-calendar-actions .primary-button').click();
   })()`);
   await waitFor(() => owner.page.evaluate(`document.querySelector('.team-calendar [role="status"]')
@@ -402,7 +407,7 @@ try {
     if (await owner.page.evaluate('Intl.DateTimeFormat().resolvedOptions().timeZone') !== 'Europe/Berlin')
       throw new Error('DST UI smoke requires the Electron renderer timezone Europe/Berlin (set TZ).');
     await owner.page.evaluate(`(async () => {
-      document.querySelector('.team-calendar-top-actions .primary-button').click();
+      document.querySelector('.calendar-head-actions .primary-button').click();
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const inputs = document.querySelectorAll('.team-calendar-time input');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -470,9 +475,9 @@ try {
     process.stdout.write('TEAM_CALENDAR_DST_UI_OK\n');
   }
   await openProjectView(member.page, 'Kalender');
-  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.team-calendar-top-actions [aria-label="Aktualisieren"]'))`),
+  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.calendar-head-actions [aria-label="Aktualisieren"]'))`),
     'member team calendar');
-  await member.page.evaluate(`document.querySelector('.team-calendar-top-actions [aria-label="Aktualisieren"]').click()`);
+  await member.page.evaluate(`document.querySelector('.calendar-head-actions [aria-label="Aktualisieren"]').click()`);
   await waitFor(() => member.page.evaluate(`document.querySelector('.team-calendar-agenda')
     ?.textContent.includes(${JSON.stringify(meetingTitle)})`), 'member sees owner meeting');
   const completedCard = await owner.page.evaluate(`window.studio.createCard({

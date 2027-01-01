@@ -4,9 +4,11 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { waitedNeeds } from '../../src/main/card-needs';
 import { cardLinks } from '../../src/main/card-links';
+import { leaveCardModels } from '../../src/main/card-models';
 import { changeChecks, installCreationChecks } from '../../src/main/creation-checks';
 import { startCardCreations } from '../../src/main/creation-files';
 import { CreationService, type CreationParts } from '../../src/main/creation-service';
+import { writeModel } from '../../src/shared/block-model';
 import { checkedCreations, type CreationKind, type SharedCreations } from '../../src/shared/creations';
 import { teamCardFixture } from './team-card-fixture';
 
@@ -75,6 +77,14 @@ it('lets only the owner change the agent instructions and never releases a waiti
   expect((await owner.card({ ...scope, cardId: other })).cardChecks!.overrides).toEqual({});
   expect((await editor.forStart(asEditor, 'codex')).part!.text).toContain('people make all maps themselves');
   expect((await editor.forStart({ ...asEditor, cardId: other }, 'codex')).part!.text).toContain('people make all sounds themselves');
+  // The same rule says whether an agent describes 3D models that it builds itself.
+  const models = async () => (await editor.forStart(asEditor, 'codex')).models;
+  expect(await models()).toBe('spoken');
+  await owner.card({ ...scope, change: rule('model', true) });
+  expect(await models()).toBe('never');
+  await owner.card({ ...scope, change: rule('model', null) });
+  leaveCardModels(f.store, asReader, other, [{ name: 'Brunnen', model: writeModel([{ name: 'Becken', shape: 'block', size: [3, 1, 3], at: [0, 0, 0], turn: [0, 0, 0], color: '#8899aa', look: 'plain', mirror: false }]) }]);
+  expect([await models(), (await reader.forStart(asReader, 'codex')).models]).toEqual(['spoken', 'always']);
   const { needId } = await editor.card({ ...asEditor, change: { action: 'addNeed', name: 'Knall', kind: 'sound', wait: true } });
   const creationId = randomUUID(), place = { ...f.scope, expectedMemberId: f.admin.member.id };
   await f.client(f.admin).teamCreations(place, { ...place, action: 'keepCreation', creationId, kind: 'sound', name: 'Knall', roblox: '9112854440' });

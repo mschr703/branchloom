@@ -23,14 +23,19 @@ export const useAppointmentText = phraseBook({
   'Speichern fehlgeschlagen. Prüfe die Eingaben und versuche es erneut.': [
     'Could not save. Check the details and try again.', 'Échec de l’enregistrement. Vérifiez les informations et réessayez.',
     '无法保存。请检查内容并重试。', 'Не удалось сохранить. Проверьте данные и повторите попытку.'],
-  'Erinnerung durch den Teammanager': [
-    'Team manager reminder', 'Rappel du responsable d’équipe', '团队管理员提醒', 'Напоминание от менеджера команды'],
-  'Persönlicher Vorlauf': ['Personal lead time', 'Délai personnel', '个人提醒时间', 'Личные настройки времени'],
-  'Nur für eingeladene Personen. Abschaltung und Ruhezeiten gelten weiterhin.': [
-    'Invitees only. Turning off reminders and quiet hours still apply.',
-    'Uniquement pour les invités. La désactivation et les heures de silence restent en vigueur.',
-    '仅提醒受邀人员。个人关闭提醒和免打扰时段仍然有效。',
-    'Только для приглашённых. Учитываются отключение напоминаний и тихие часы.'],
+  'Dabei': ['People', 'Avec', '参与者', 'Участники'],
+  'Mit @ jemanden dazuholen': ['Use @ to add someone', 'Ajoutez quelqu’un avec @', '输入 @ 添加成员', 'Добавьте кого-то через @'],
+  '{0} entfernen': ['Remove {0}', 'Retirer {0}', '移除{0}', 'Убрать: {0}'],
+  'In diesem Projekt heißt niemand so.': [
+    'Nobody in this project has that name.', 'Personne ne porte ce nom dans ce projet.', '此项目中没有叫这个名字的人。', 'В этом проекте нет никого с таким именем.'],
+  'erinnert alle, die dabei sind': ['reminds everybody who is in it', 'rappelle le rendez-vous à tous', '提醒所有参与者', 'напомнит всем участникам'],
+  'Der Manager erinnert alle': ['The manager reminds everybody', 'Le gestionnaire le rappelle à tous', '管理器提醒所有人', 'Менеджер напомнит всем'],
+  '{0} vorher': ['{0} before', '{0} avant', '提前{0}', 'за {0}'],
+  'Er kennt den Termin auch im Chat. Abgeschaltete Erinnerungen und Ruhezeiten gelten weiterhin.': [
+    'It also knows the event in the chat. Muted reminders and quiet hours still apply.',
+    'Il connaît aussi l’événement dans la discussion. Les rappels désactivés et les heures de silence restent en vigueur.',
+    '管理器在聊天中也了解此日程。个人关闭提醒和免打扰时段仍然有效。',
+    'Он знает о событии и в чате. Отключённые напоминания и тихие часы по-прежнему учитываются.'],
   'Aktualisiere den Teamserver für Erinnerungen mit eigenem Vorlauf.': [
     'Update the team server to set a reminder time for this event.',
     'Mettez à jour le serveur d’équipe pour définir un délai pour cet événement.',

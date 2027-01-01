@@ -12,7 +12,18 @@ export const levelNames = {
   ultra: row('Ultra', 'Ultra', 'Ultra', '超高', 'Ультра'),
 };
 
+/** A few words for somebody who does not know the names of the levels. */
+export const levelMeanings = {
+  low: row('Schnell und sparsam', 'Fast and light on usage', 'Rapide et économe', '快速省用量', 'Быстро и экономно'),
+  medium: row('Ausgewogen', 'Balanced', 'Équilibré', '均衡', 'Сбалансированно'),
+  high: row('Gründlich', 'Thorough', 'Approfondi', '深入思考', 'Основательно'),
+  xhigh: row('Sehr gründlich, dauert länger', 'Very thorough, takes longer', 'Très approfondi, plus long', '非常深入，耗时更长', 'Очень основательно, дольше'),
+  max: row('Dauert lange, verbraucht viel', 'Takes long, uses a lot', 'Long, consomme beaucoup', '耗时长，用量大', 'Долго, большой расход'),
+  ultra: row('Dauert am längsten, verbraucht am meisten', 'Takes longest, uses the most', 'Le plus long, consomme le plus', '耗时最长，用量最大', 'Дольше всего, наибольший расход'),
+};
+
 const copy = {
+  cliDecides: row('Das Programm entscheidet', 'The program decides', 'Le programme décide', '由程序决定', 'Решает программа'),
   model: row('Modell', 'Model', 'Modèle', '模型', 'Модель'),
   both: row('Modell und Denkstufe', 'Model and reasoning level', 'Modèle et niveau de raisonnement', '模型和推理强度', 'Модель и глубина рассуждений'),
   level: row('Denkstufe', 'Reasoning level', 'Niveau de raisonnement', '推理强度', 'Глубина рассуждений'),

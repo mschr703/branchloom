@@ -121,6 +121,36 @@ it('does not present past decisions as current while offline, and sends nothing 
   expect(f.remote.postProjectMessage).not.toHaveBeenCalled();
 });
 
+it('knows the appointments the manager was brought into, and gives no answer from one that moved meanwhile', async () => {
+  const f = fixture(), at = (minutes: number) => new Date(Date.now() + 86_400_000 + minutes * 60_000).toISOString();
+  const review = { id: randomUUID(), kind: 'review', title: 'Harbour review', startsAt: at(0), endsAt: at(30), agenda: 'Walk through the harbour', participantIds: [f.scope.memberId, 'guest'], managerLeadMinutes: 15, cardId: f.card.id, cancelledAt: null, revision: 1 };
+  const events = [review, { ...review, id: randomUUID(), title: 'Quiet lunch', managerLeadMinutes: undefined }];
+  const calendarEvents = vi.fn(async () => structuredClone({ projectId: f.scope.projectId, supportsManagerLead: true, observedAt: at(0), truncated: false, events }));
+  const projectMembers = vi.fn(async () => [{ id: f.scope.memberId, displayName: 'Synthetic reader' }, { id: 'guest', displayName: 'Noa' }]);
+  Object.assign(f.remote, { calendarEvents, projectMembers });
+  const cited = { ...talk('The harbour review is tomorrow, together with Noa.'), basis: 'project' as const, citedCards: ['calendar'] };
+  f.run.mockResolvedValue(cited);
+  const first = (await f.ask((await f.select()).ticket, 'What is coming up in our project?'))!;
+  expect(first).toMatchObject({ answer: cited.answer, finding: { basis: 'project', cards: [] } });
+  expect(first.finding!.unproven).toBeUndefined();
+  const prompt = f.run.mock.calls[0]![2];
+  expect(JSON.parse(/^Appointments: (.*)$/mu.exec(prompt)![1]!).coming).toMatchObject([{ kind: 'review', title: 'Harbour review', people: ['Synthetic reader', 'Noa'], agenda: 'Walk through the harbour', card: 'C1' }]);
+  expect(prompt).toContain('You are talking with "Synthetic reader"');
+  expect(prompt).not.toContain('Quiet lunch');
+  expect(JSON.stringify([...calendarEvents.mock.calls, ...projectMembers.mock.calls])).not.toContain('coming up');
+  f.run.mockImplementationOnce(async () => { events[0] = { ...review, startsAt: at(60), endsAt: at(90), revision: 2 }; return cited; });
+  await expect(f.ask(first.ticket, 'And when exactly in our project?')).rejects.toThrow(errors.changed);
+  // A server that is silent for a moment changed nothing, so the paid answer waits for it.
+  f.run.mockImplementationOnce(async () => { calendarEvents.mockRejectedValueOnce(new Error('Coordinator is unavailable.')); return cited; });
+  const waited = (await f.ask(first.ticket, 'And when exactly in our project?'))!;
+  expect(waited.answer).toBe(cited.answer);
+  // A calendar that does not answer costs nobody the reply.
+  calendarEvents.mockRejectedValue(new TypeError('fetch failed'));
+  f.run.mockResolvedValue({ ...talk('That is planned.'), basis: 'project', citedCards: ['C1'] });
+  expect((await f.ask(waited.ticket, 'What is planned in our project?'))!.answer).toBe('That is planned.');
+  expect(f.run.mock.lastCall![2]).not.toMatch(/coming appointment/u);
+}, 30_000);
+
 it('rejects a decision that is no longer current, even if D1 still exists', async () => {
   const f = fixture();
   const post = (what: string) => ({ id: randomUUID(), authorId: 'owner', authorName: 'Noa', topicCardId: null,

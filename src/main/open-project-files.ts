@@ -5,6 +5,7 @@ import { lstatSync, mkdtempSync, rmdirSync, unlinkSync, type BigIntStats, type S
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeFolder } from './remove-folder';
+import { requireAnswer } from './git-defaults';
 import { gitEnvironment } from './worktree-inspection';
 
 const OVERLAP = 'Das Ergebnis würde eigene Änderungen im Projektordner überschreiben';
@@ -27,6 +28,7 @@ function git(cwd: string, args: string[], { env, input, answers = [0] }: { env?:
   const result = spawnSync('git', [...gitPathOptions, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', ...args], { cwd, input, encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 64 * 1024 * 1024,
     env: { ...gitEnvironment(), ...env } });
   requireCompleteGitPaths(args, result.stderr);
+  requireAnswer(result.error);
   if (result.error || !answers.includes(result.status ?? -1)) throw new Error(`Git: ${String(result.stderr || result.error?.message || 'failed').trim().slice(0, 500)}`);
   return result.stdout;
 }

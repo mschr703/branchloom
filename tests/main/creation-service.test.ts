@@ -342,9 +342,9 @@ it('has several icons drawn that fit the project and keeps them as suggestions o
   decideProjectStyle(f.store, { ...f.own, action: 'useStyle', expectedRevision: 0, card: { ...emptyStyle(), summary: 'Warmer Spielzeughafen', colours: [{ hex: '#e8b04a', name: 'Laterne' }] } });
   f.answers.push(answer(200, 180, 160, 140));
   const asking = await f.call({ action: 'draw', words: ' Münze, \n golden ', language: 'fr' });
-  expect(asking).toMatchObject({ asking: { wish: 'Münze, golden' }, rounds: [] });
+  expect(asking).toMatchObject({ asking: [{ wish: 'Münze, golden' }], rounds: [] });
   const { rounds, collection } = await f.settled();
-  expect(rounds).toEqual([{ id: expect.any(String), wish: 'Münze, golden', icons: [200, 180, 160, 140].map(radius => ({ id: expect.any(String), name: `Münze ${radius}`, svg: readIcon(drawing(radius)) })), usage: { name: 'Nora', kind: 'codex', role: 'design' } }]);
+  expect(rounds).toEqual([{ id: asking.asking![0]!.id, wish: 'Münze, golden', since: expect.any(String), at: expect.any(String), icons: [200, 180, 160, 140].map(radius => ({ id: expect.any(String), name: `Münze ${radius}`, svg: readIcon(drawing(radius)) })), usage: { name: 'Nora', kind: 'codex', role: 'design' } }]);
   // Nothing is part of the project before the person chose it.
   expect(collection).toEqual([]);
   const { stdin, args, cwd, patient } = f.asked[0]!;
@@ -423,7 +423,7 @@ it('has the files ready before an agent starts on the card, here and in a team',
   const { part } = startCardCreations(f.store, { projectId: f.own.projectId, id: cardId }, 'codex');
   expect(part).toMatchObject({ id: 'creations', count: 2 });
   expect(readdirSync(part!.folder!).sort()).toEqual(['muenze-180.svg', 'muenze-200.png', 'muenze-200.svg']);
-  expect(startCardCreations(f.store, { projectId: f.own.projectId, id: f.card('Ohne') }, 'codex')).toEqual({ part: null, args: [], built: [] });
+  expect(startCardCreations(f.store, { projectId: f.own.projectId, id: f.card('Ohne') }, 'codex')).toEqual({ part: null, args: [], built: [], models: 'spoken' });
   // The card tells its agent, and a look at the start writes nothing.
   removeFolder(part!.folder!);
   const claude = f.store.saveAgent({ ...f.agent, id: undefined, kind: 'claude', name: 'Claude' }), runner = new SessionRunner(f.store, () => undefined);
@@ -454,11 +454,11 @@ it('has the files ready before an agent starts on the card, here and in a team',
   await expect(start()).rejects.toThrow('Offline');
   // An app that is too old for this collection starts without it, as the ones before it did.
   f.teamCreations.mockRejectedValue(new Error('Ungültige Sammlung.'));
-  expect(await start()).toEqual({ part: null, args: [], built: [], waits: [] });
+  expect(await start()).toEqual({ part: null, args: [], built: [], models: 'spoken', waits: [] });
   // An older team server has none.
   f.teamCreations.mockRejectedValue(new Error('Old'));
   f.server.known = false;
-  expect(await start()).toEqual({ part: null, args: [], built: [], waits: [] });
+  expect(await start()).toEqual({ part: null, args: [], built: [], models: 'spoken', waits: [] });
 });
 
 it('gives it out as a file', async () => {
@@ -480,22 +480,23 @@ it('keeps the usable drawings, asks once more for the rest and then says that no
   expect((await f.draw('Stern')).rounds.at(-1)).toMatchObject({ wish: 'Stern', icons: [{ name: 'Münze 150' }] });
   expect(f.asked[2]!.stdin).toContain('uses <script>');
   f.answers.push('no json', { icons: [] });
-  expect(await f.draw('Herz')).toMatchObject({ failure: 'Es kam keine brauchbare Zeichnung zurück. Versuch es noch einmal oder beschreib es anders.' });
+  const [first] = (await f.draw('Herz')).failed!;
+  expect(first).toMatchObject({ wish: 'Herz', failure: 'Es kam keine brauchbare Zeichnung zurück. Versuch es noch einmal oder beschreib es anders.' });
   f.answers.push(new Error('Workflow agent failed or timed out (1). Review its CLI login and model settings.'), answer(100, 90));
-  expect((await f.draw('Herz')).failure).toContain('Workflow agent failed');
-  const next = await f.draw('Herz');
-  expect(next.failure).toBeUndefined();
+  const [second] = (await f.draw('Herz', f.own, { again: first!.id })).failed!;
+  expect(second!.failure).toContain('Workflow agent failed');
+  const next = await f.draw('Herz', f.own, { again: second!.id });
+  expect(next.failed).toBeUndefined();
   expect(next.rounds).toHaveLength(3);
 });
 
-it('asks one thing at a time and lets go of an answer that nobody waits for', async () => {
+it('lets go of an answer that nobody waits for', async () => {
   const f = fixture();
   let finish!: (value: object) => void;
   f.answers.push(() => new Promise(resolve => { finish = resolve; }));
-  await f.call({ action: 'draw', words: 'Münze', language: 'de' });
-  await expect(f.call({ action: 'draw', words: 'Stern', language: 'de' })).rejects.toThrow('Der Agent zeichnet gerade.');
+  const { asking } = await f.call({ action: 'draw', words: 'Münze', language: 'de' });
   await vi.waitFor(() => { if (!finish) throw new Error('Not asked yet'); });
-  expect((await f.call({ action: 'cancel' })).asking).toBeUndefined();
+  expect((await f.call({ action: 'cancel', orderId: asking![0]!.id })).asking).toBeUndefined();
   finish(answer(200, 180));
   await new Promise(resolve => setImmediate(resolve));
   expect((await f.call({ action: 'read' })).rounds).toEqual([]);
@@ -658,7 +659,7 @@ it('has pictures made, shows them and gives the chosen one to the card', async (
   const f = fixture(), home = codexHome(), cardId = f.card('Menü bauen');
   decideProjectStyle(f.store, { ...f.own, action: 'useStyle', expectedRevision: 0, card: { ...emptyStyle(), summary: 'Warmer Spielzeughafen' } });
   f.paintings.push(['Hafen am Abend', 'Hafen von oben']);
-  expect((await f.call({ action: 'draw', kind: 'picture', words: 'Hafen, abends', language: 'de' })).asking).toEqual({ kind: 'picture', wish: 'Hafen, abends' });
+  expect((await f.call({ action: 'draw', kind: 'picture', words: 'Hafen, abends', language: 'de' })).asking).toMatchObject([{ kind: 'picture', wish: 'Hafen, abends' }]);
   const { rounds: [round], collection } = await f.settled(), [first, second] = round!.icons;
   expect(round).toMatchObject({ wish: 'Hafen, abends', usage: { name: 'Nora', kind: 'codex' }, icons: [{ name: 'Hafen am Abend', file: { file: 'hafen-am-abend.png', size: picture('Hafen am Abend').length } }, { name: 'Hafen von oben' }] });
   expect([collection, f.asked, readdirSync(join(home, 'generated_images'))]).toEqual([[], [], []]);
@@ -731,11 +732,11 @@ it('ends Codex when the pictures are called off, and passes on why none came', a
   const f = fixture(); codexHome();
   let stopped = false;
   f.paintings.push(call => new Promise(resolve => { call.signal.addEventListener('abort', () => { stopped = true; resolve(['zu spät']); }); }), []);
-  await f.call({ action: 'draw', kind: 'picture', words: 'Hafen', language: 'de' });
+  const { asking } = await f.call({ action: 'draw', kind: 'picture', words: 'Hafen', language: 'de' });
   await vi.waitFor(() => { if (!f.painted.length) throw new Error('Not asked yet'); });
-  expect((await f.call({ action: 'cancel' })).asking).toBeUndefined();
+  expect((await f.call({ action: 'cancel', orderId: asking![0]!.id })).asking).toBeUndefined();
   expect(stopped).toBe(true);
-  expect(await f.draw('Hafen', f.own, { kind: 'picture' })).toMatchObject({ rounds: [], failure: expect.stringContaining('Codex hat kein Bild gemalt.') });
+  expect(await f.draw('Hafen', f.own, { kind: 'picture' })).toMatchObject({ rounds: [], failed: [{ failure: expect.stringContaining('Codex hat kein Bild gemalt.') }] });
   expect(f.drafts()).toEqual([]);
 });
 

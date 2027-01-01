@@ -75,8 +75,8 @@ function CopyLine({ copy: { path, state, undo, keeps }, number, left = false, st
 }
 
 /** What came from here and took the place of a file of the person, although the collection does not have it any more. Without the team server that is everything that is known. */
-export function LeftCopies({ creations }: { creations: ReturnType<typeof useCreations> }) {
-  const t = creationPhrases.useText(), { view, busy, alone } = creations, [said, setSaid] = useState(''), section = useRef<HTMLElement>(null), title = t(view ? 'Noch im Projekt' : 'Im Projekt');
+export function LeftCopies({ creations, offline }: { creations: ReturnType<typeof useCreations>; offline?: boolean }) {
+  const t = creationPhrases.useText(), { busy, alone } = creations, view = offline ? undefined : creations.view, [said, setSaid] = useState(''), section = useRef<HTMLElement>(null), title = t(view ? 'Noch im Projekt' : 'Im Projekt');
   const known = new Set([...view?.collection ?? [], ...view?.past ?? []].map(({ id }) => id)), left = view ? (view.copies ?? []).filter(({ creationId }) => !known.has(creationId)) : creations.left ?? [];
   useEffect(() => { if (!view) alone(); }, [!view]);
   useStay(section, busy);

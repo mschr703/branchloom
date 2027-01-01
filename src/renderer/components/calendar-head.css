@@ -1,0 +1,68 @@
+/* The month leads. Everything beside it stays quiet until somebody needs it. */
+.calendar-head { display: flex; align-items: center; gap: 8px 14px; min-height: 38px; margin-bottom: 12px; }
+.calendar-head-month { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--muted); font-size: 24px; font-weight: 400; line-height: 1.25; letter-spacing: -.015em; }
+.calendar-head-month > span { display: inline-block; }
+.calendar-head-month strong { color: var(--text); font-weight: 620; }
+
+.calendar-head-move { display: inline-flex; flex: none; align-items: center; }
+.calendar-head .calendar-head-move button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 34px;
+  height: 34px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--soft);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.calendar-head .calendar-head-move .calendar-head-today { padding: 0 10px; color: var(--text); }
+.calendar-head .calendar-head-move button:hover { background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text); }
+.calendar-head .calendar-head-move button:active { background: color-mix(in srgb, var(--text) 12%, transparent); }
+.calendar-head button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.calendar-head-actions:empty { display: none; }
+.calendar-head-actions { display: inline-flex; flex: none; align-items: center; gap: 6px; }
+.calendar-head-actions .primary-button { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; margin-left: 4px; }
+header.calendar-head .calendar-head-actions :is(.icon-button, .secondary-button) { min-height: 34px; padding-inline: 10px; border-color: transparent; background: transparent; color: var(--soft); }
+header.calendar-head .calendar-head-actions .icon-button { width: 34px; padding: 0; }
+header.calendar-head .calendar-head-actions :is(.icon-button, .secondary-button):hover { background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text); }
+
+/* What a colour in the month means stands below it, like the key of a chart. */
+.calendar-month { display: flex; flex-direction: column; min-width: 0; }
+.calendar-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 28px; padding-top: 6px; color: var(--muted); font-size: 12px; }
+.calendar-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.calendar-legend i { width: 7px; height: 7px; border-radius: 50%; background: #68789e; }
+.calendar-legend i.planned { background: #9b7746; }
+.calendar-legend i.completed { background: #4b7d6c; }
+.calendar-legend i.run { background: #8f8b94; }
+.calendar-legend .calendar-outcomes { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; cursor: pointer; }
+.calendar-outcomes:hover { color: var(--text); }
+.calendar-outcomes input { width: 14px; height: 14px; min-height: 0; margin: 0; accent-color: var(--accent); }
+.calendar-outcomes input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Two lines from here on. In a single one a long month or a message would move the buttons while somebody clicks through the year. */
+@container (max-width: 650px) {
+  .calendar-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 14px; }
+  .calendar-head-month { font-size: 21px; }
+  .calendar-head > [role='status'] { justify-self: end; text-align: end; }
+  .calendar-head-move { grid-area: 2 / 1; justify-self: start; margin-left: -12px; }
+  .calendar-head .calendar-head-move button { min-width: 44px; height: 44px; }
+  .calendar-head-actions { grid-area: 2 / 2; flex-wrap: wrap; justify-self: end; justify-content: flex-end; }
+  header.calendar-head .calendar-head-actions :is(.icon-button, .primary-button, .secondary-button) { min-height: 44px; min-width: 44px; }
+}
+/* A phone keeps the plus, its name stays for screen readers. */
+@container (max-width: 480px) {
+  .calendar-head-actions .primary-button { justify-content: center; padding-inline: 0; }
+  .calendar-head-actions .primary-button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .calendar-head-month[data-step] > span { animation: calendar-head-month .18s cubic-bezier(.23, 1, .32, 1); }
+  .calendar-head-month[data-step='previous'] > span { --from: -10px; }
+  @keyframes calendar-head-month { from { opacity: 0; translate: var(--from, 10px) 0; } }
+}

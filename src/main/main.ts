@@ -95,6 +95,7 @@ import { savedSkillCatalog, startSkills } from './agent-skills';
 import { BlockDesk } from './block-desk';
 import { startBlocks, sweepBlockFolders } from './building-blocks';
 import { startPictures, sweepCardPictures } from './card-feedback';
+import { keepCardModels, modelTools } from './card-models';
 import { blockTools } from './game-blocks';
 import { startFeedback } from './feedback-app';
 import { ProjectStyleService } from './project-style-service';
@@ -281,7 +282,7 @@ import { analyzeWhiteboardImpact, createCardFromWhiteboardImpact } from './white
 import { acceptRepoMap, previewRepoMap } from './repo-map-import';
 import { parseProjectPackage, PROJECT_PACKAGE_LIMIT } from './project-package';
 import { ProjectQueueEngine } from './queue';
-import { queueWorkflowIds } from '../shared/queue-cards';
+import { queueRetry, queueWorkflowIds } from '../shared/queue-cards';
 import { runAutomaticQueueQa } from './queue-auto-qa';
 import { queueResults } from './queue-results';
 import { SessionRecoveryMonitor } from './session-recovery';
@@ -295,7 +296,7 @@ import { holdMemberRun, setDeviceRunLimit, slotLine, workingAgentCount } from '.
 import { removeAgent, restoreAgent } from './agent-removal';
 import { KeepAwake, setKeepAwake } from './keep-awake';
 import { keptAgents } from '../shared/agent-removal';
-import { deviceRunOverview, markWaitingWorkflows } from './device-run-overview';
+import { markWaitingWorkflows } from './device-run-overview';
 import { linkInterruptedConversations } from './interrupted-conversations';
 import { LeftoverMonitor } from './leftover-processes';
 import { agentForEntry } from './card-agent-choice';
@@ -340,9 +341,9 @@ import { noteClaudeRun, settleSetupHint, SetupHints, teamSetupFacts } from './se
 import { cardStudio, checkStudioTarget, memberUsesStudio, RobloxStudio, setCardStudio, setProjectStudio, studioPlace } from './roblox-studio';
 import { type MemberStudio, RobloxStudioBridge } from './roblox-studio-bridge';
 import { chosenStudio } from './roblox-studio-client';
-import { queueOutlookBeside } from './queue-outlook-worker';
+import { deviceRunOverviewBeside, queueOutlookBeside, queueStartPreviewBeside } from './queue-outlook-worker';
 import { queueWidth } from './queue-width';
-import { queueStartPreview, startReviewedProjectQueue } from './queue-start-review';
+import { startReviewedProjectQueue } from './queue-start-review';
 import { AgentBrowserBridge } from './agent-browser-bridge';
 import { installPreviewControls } from './agent-preview-wiring';
 import { TeamAgentBridge } from './team-agent-bridge';
@@ -721,7 +722,7 @@ function installIpc(): void {
   const developmentFiles = join(userDataDirectory, 'studio-development');
   const robloxStudio = new RobloxStudio(db.db, { developmentFiles, writerDirectory: join(app.getPath('appData'), 'Branchloom', 'studio-writers'), find: studioProgram, onChange: () => placeFree(),
     wanted: () => designAutomation.waitsForStudio() || [...slotLine(db.db).values()].some(wait => wait.reason === 'studio'), backups: join(userDataDirectory, 'roblox-copies'),
-    own: run => blockTools(db, run), keep: (run, shots) => keepStudioPictures(db.db, run, shots, smallerPicture) });
+    own: run => [...blockTools(db, run), ...modelTools(db, run, studioImportsChanged)], keep: (run, shots) => keepStudioPictures(db.db, run, shots, smallerPicture) });
   const studioBridge = new RobloxStudioBridge(robloxStudio);
   void studioBridge.start().catch(error => console.error('[Branchloom] optional bridge to Roblox Studio unavailable', error));
   app.once('before-quit', () => { studioBridge.close(); robloxStudio.dispose(); });
@@ -773,7 +774,7 @@ function installIpc(): void {
     if (waits) showLimitChange(session);
     else if (session.state === 'failed') eventNotices.changed();
   }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge, designProofCollector, () => placeFree(), studioBridge,
-  projectId => { void skillLibrary.prepare({ projectId }).catch(() => undefined); });
+  projectId => { void skillLibrary.prepare({ projectId }).catch(() => undefined); }, studioImportsChanged);
   teamLocalService.setAgentStarter((cardId, agentId) => runner!.start({ cardId, agentId, useWorktree: true, ...ownWay(agentId) }));
   workflowEngine = new WorkflowEngine(db, runner, () => net.isOnline());
   app.prependOnceListener('before-quit', () => workflowEngine.rounds.dispose());
@@ -1391,6 +1392,11 @@ function installIpc(): void {
         ...(!input.readOnly && { asked: words => teamCardQuestions.questions(questionOwner, input.cardId, words) }),
         onStartPackage: (run, receipt) => { agentStarted = true; teamCardQuestions.began(questionOwner, input.cardId); material.given = receipt.parts.some(({ id }) => id === 'creations'); recordLocalTeamStart(db, run, receipt); },
         ...(made?.part && !input.readOnly && { onMissing: found => { material.found = found; } }),
+        onModels: taken => {
+          const { fresh, line } = keepCardModels(db, { projectId: input.projectId, team }, input.cardId, taken);
+          if (fresh) studioImportsChanged();
+          return line;
+        },
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
         ...(input.readOnly === true && { readOnly: true as const }), commands: claudeCommands(db.db, input.projectId).allowed, studio,
@@ -2197,15 +2203,15 @@ function installIpc(): void {
     queueEngine.onBoardChanged(input.projectId);
     return capacity;
   });
-  bind('deviceRuns', () => deviceRunOverview(db));
+  bind('deviceRuns', () => deviceRunOverviewBeside(db));
   bind('setDeviceRunLimit', (input: Parameters<StudioAPI['setDeviceRunLimit']>[0]) => {
     setDeviceRunLimit(db.db, input?.limit);
     queueEngine.resumeWaiting();
-    return deviceRunOverview(db);
+    return deviceRunOverviewBeside(db);
   });
   bind('setAnswerPauseMinutes', (input: Parameters<StudioAPI['setAnswerPauseMinutes']>[0]) => {
     setAnswerPauseMinutes(db.db, input?.minutes);
-    return deviceRunOverview(db);
+    return deviceRunOverviewBeside(db);
   });
   bind('linkWorkflowCards', (input: Parameters<StudioAPI['linkWorkflowCards']>[0]) => linkWorkflowCards(db, input));
   bind('setCardRunDependencies', (input: Parameters<StudioAPI['setCardRunDependencies']>[0]) => {
@@ -2273,19 +2279,19 @@ function installIpc(): void {
   });
   bind('endLeftoverProcess', async (input: Parameters<StudioAPI['endLeftoverProcess']>[0]) => {
     await leftoverMonitor?.end(input);
-    return deviceRunOverview(db);
+    return deviceRunOverviewBeside(db);
   });
   bind('endAnswerPause', (input: Parameters<StudioAPI['endAnswerPause']>[0]) => endAnswerPause(db, input));
   bind('setLimitContinue', (input: Parameters<StudioAPI['setLimitContinue']>[0]) => {
     setLimitContinue(db.db, input?.enabled);
-    return deviceRunOverview(db);
+    return deviceRunOverviewBeside(db);
   });
   const keepAwake = new KeepAwake(db.db, powerSaveBlocker);
   app.once('before-quit', () => keepAwake.dispose());
   bind('setKeepAwake', (input: Parameters<StudioAPI['setKeepAwake']>[0]) => {
     setKeepAwake(db.db, input?.enabled);
     keepAwake.check();
-    return deviceRunOverview(db);
+    return deviceRunOverviewBeside(db);
   });
   bind('planLimitContinue', (input: Parameters<StudioAPI['planLimitContinue']>[0]) => planLimitContinue(db, input));
   bind('endLimitWait', (input: Parameters<StudioAPI['endLimitWait']>[0]) => endLimitWait(db, input));
@@ -2356,7 +2362,7 @@ function installIpc(): void {
   });
   bind('setWorkflowStepHaltpoint', (input: Parameters<StudioAPI['setWorkflowStepHaltpoint']>[0]) => workflowEngine.setStepHaltpoint(input));
   bind('workflowRunEvidence', (input: Parameters<StudioAPI['workflowRunEvidence']>[0]) => workflowRunEvidence(db, input));
-  bind('queueStartPreview', (input: Parameters<StudioAPI['queueStartPreview']>[0]) => queueStartPreview(db, input));
+  bind('queueStartPreview', (input: Parameters<StudioAPI['queueStartPreview']>[0]) => queueStartPreviewBeside(db, input));
   bind('setProjectQueue', (input: Parameters<StudioAPI['setProjectQueue']>[0]) => startReviewedProjectQueue(db, queueEngine, input));
   bind('setQueueContinueBlocked', (input: Parameters<StudioAPI['setQueueContinueBlocked']>[0]) => db.setQueueContinueBlocked(input));
   bind('setQueueAutoResumeIdle', (input: Parameters<StudioAPI['setQueueAutoResumeIdle']>[0]) => db.setQueueAutoResumeIdle(input));
@@ -2523,6 +2529,10 @@ function installIpc(): void {
   bind('answerAgentQuestions', (input: Parameters<StudioAPI['answerAgentQuestions']>[0]) => answerAgentQuestions(db, input, (sessionId, text) => {
     if (!runner) throw new Error('Agent runner is unavailable.');
     runner.send({ sessionId, text });
+  }, workflowId => {
+    const again = queueRetry(db.workflow(workflowId));
+    if (db.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id = ?').get(workflowId)) queueEngine.retryCard(again);
+    else workflowEngine.setState({ id: workflowId, state: 'running', expected: again.expected });
   }));
   bind('globalInboxItems', (input: Parameters<StudioAPI['globalInboxItems']>[0]) => globalInboxItems(db, input));
   bind('acknowledgeReviewInboxComment', (input: Parameters<StudioAPI['acknowledgeReviewInboxComment']>[0]) => acknowledgeReviewInboxComment(db, input));

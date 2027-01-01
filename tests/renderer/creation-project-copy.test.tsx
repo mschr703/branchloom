@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { CreationPage } from '../../src/renderer/components/CreationPage';
 import { CreationStudio } from '../../src/renderer/components/CreationStudio';
 import { COPY_NO_FOLDER, type CopyPlan, type Creation, type CreationCall, type CreationFormat, type CreationsView, type ProjectCopy } from '../../src/shared/creations';
 
@@ -276,6 +277,28 @@ it('shows the way back to the files of a member also without the team server', a
   await act(async () => { root.unmount(); }); root = createRoot(node);
   await show(team);
   expect([alert(), Boolean(node.querySelector('textarea')), asked('listCopies').length]).toEqual([undefined, true, 1]);
+});
+
+it('shows that way on the page of a team project too, with a server that is silent from the start or falls silent later', async () => {
+  view.copies = [copy(LAMP, 'two', { number: 2, undo: 'restore', keeps: true })];
+  let silent = true;
+  const heard = <Answer,>(said: Answer) => { if (silent) throw new Error('Coordinator is unavailable.'); return said; };
+  Object.assign(window.studio, { teamWorkspace: async () => heard({ member: { id: 'm' }, projects: [{ id: 'p' }] }) });
+  creations.mockImplementation(async call => { if (call.action === 'read') { calls.push(call); heard(call); } return answer(call); });
+  onTestFinished(() => { creations.mockImplementation(answer); });
+  const again = () => act(async () => { window.dispatchEvent(new Event('focus')); }), section = () => node.querySelector('section[aria-label="Im Projekt"]'), ask = () => node.querySelector('textarea');
+  await act(async () => { root.render(<CreationPage source={{ team: { workspaceId: 'w', projectId: 'p', expectedMemberId: 'm' } }} language="de" onOpenCard={vi.fn()} onOpenAgents={vi.fn()} />); });
+  const mine = [[LAMP, 'Fassung 2 · Liegt so im Projekt', 'Ursprüngliche Datei zurückholen']];
+  // That nobody answers is said once.
+  expect([lines(), ask(), node.querySelector('[role="alert"]')]).toEqual([mine, null, null]);
+  silent = false;
+  await again();
+  expect([section(), Boolean(ask())]).toEqual([null, true]);
+  silent = true;
+  await again();
+  expect([lines(), section()!.closest('[hidden], [inert]')]).toEqual([mine, null]);
+  await press('Ursprüngliche Datei zurückholen');
+  expect([asked('undoCopy'), lines(), section()!.querySelector('[role="status"]')!.textContent]).toEqual([[{ ...team, action: 'undoCopy', path: LAMP }], [], `Bei „${LAMP}“ liegt wieder die ursprüngliche Datei.`]);
 });
 
 it('says before the yes which cards have to be checked again, and what waits without Git', async () => {

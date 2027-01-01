@@ -24,7 +24,7 @@ export function ProjectChatInfo({ reply, previous, active, onOpenCard, onOpenSes
   const t = projectChatText[language];
   const locale = languageLocale(language);
   const kinds = { task: t.task, conversation: t.agentRun, commit: t.commit, code: t.code, idea: t.idea, decision: t.decision };
-  const overviews = { board: t.boardOverview, ideas: t.ideasOverview, agents: t.agentsOverview, history: t.historyOverview };
+  const overviews = { board: t.boardOverview, ideas: t.ideasOverview, agents: t.agentsOverview, history: t.historyOverview, calendar: t.calendarOverview };
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const id = useId();

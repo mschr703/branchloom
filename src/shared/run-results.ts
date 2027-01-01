@@ -24,6 +24,9 @@ export interface RunResult {
   tested?: true;
   /** It changed no file, but the game that is open in Roblox Studio. */
   inGame?: true;
+  /** It changed nothing and left the work of this earlier run of its card as it was, for example to answer a review.
+   * The changes and the commits are then the ones of that work, as long as the project does not have it. */
+  earlier?: string;
 }
 
 export interface RunDiffRequest { projectId: string; sessionId: string; ignoreWhitespace: boolean }
