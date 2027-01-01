@@ -8,6 +8,33 @@ permissions:
   contents: read
 
 jobs:
+  linux-lfs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check Git LFS in full and sparse worktrees
+        shell: bash
+        run: |
+          git --version
+          git-lfs version
+          npm ci --no-audit --ignore-scripts
+          npm test -- tests/main/worktree-lfs.test.ts --reporter=json --outputFile="$RUNNER_TEMP/lfs.json"
+          node - "$RUNNER_TEMP/lfs.json" <<'NODE'
+          const report = require(process.argv[2]);
+          const cases = report.testResults.flatMap(file => file.assertionResults);
+          for (const test of cases) console.log(test.status, test.title);
+          if (!report.success || cases.length !== 2 || cases.some(test => test.status !== 'passed') ||
+              !cases.some(test => test.title.includes('materializes a local LFS object'))) {
+            throw new Error('Both worktree checks must run and pass with a real LFS object');
+          }
+          NODE
+
   # Public-content checks run even for documentation-only changes. Downstream
   # code jobs use this single, fail-closed change-scope decision.
   scope:
