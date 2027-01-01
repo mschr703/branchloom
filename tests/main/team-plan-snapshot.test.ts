@@ -5,11 +5,13 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { createCardCriterion } from '../../src/main/card-acceptance';
+import { handFinish, saveRelease } from '../../src/main/card-releases';
 import { createCardSplit, previewCardSplit } from '../../src/main/card-split';
+import { cardWaits, freeCards, releaseCardWaits } from '../../src/main/card-waits';
 import { convertIdeaToCard, previewIdeaCardConversion, saveIdea } from '../../src/main/ideas';
-import { setCardRunDependencies } from '../../src/main/parallel-runs';
+import { cardRunGate, setCardRunDependencies } from '../../src/main/parallel-runs';
 import { confirmWhiteboardEdgeDependency, createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode,
-  createWhiteboardSection, previewWhiteboardEdgeDependency } from '../../src/main/whiteboard';
+  createWhiteboardSection, deleteWhiteboardEdge, previewWhiteboardEdgeDependency } from '../../src/main/whiteboard';
 import { createWhiteboardFreeLine } from '../../src/main/whiteboard-lines';
 import { createWhiteboardImage } from '../../src/main/whiteboard-images';
 import { snapshotTeamPlan } from '../../src/main/team-plan-snapshot';
@@ -69,8 +71,8 @@ function populated() {
   const section = createWhiteboardSection(store, { projectId, title: 'Setup', x: -28, y: 28 });
   const source = createWhiteboardNode(store, { projectId, title: 'Entrance', x: 0, y: 0, width: 220, height: 96,
     shape: 'document', reference: { kind: 'card', cardId: primary.id }, sectionId: section.id });
-  const target = createWhiteboardNode(store, { projectId, title: 'Stage', x: 256.75, y: 180,
-    shape: 'decision', reference: { kind: 'card', cardId: children[1]!.id } });
+  const target = createWhiteboardNode(store, { projectId, title: linked.title, x: 256.75, y: 180,
+    shape: 'decision', reference: { kind: 'card', cardId: linked.id } });
   const edge = createWhiteboardEdge(store, { projectId, sourceId: source.id, targetId: target.id,
     label: 'After setup', lineStyle: 'dashed', endMarker: 'arrow' });
   const preview = previewWhiteboardEdgeDependency(store, { projectId, edgeId: edge.id, direction: 'target-before-source' });
@@ -130,7 +132,7 @@ it('round trips a deterministic graph without reading or transferring private co
   expect(plan.edges.find(e => e.id === f.draft.id)).toMatchObject({ sourceId: f.image.id, targetId: f.box.id, planState: 'draft',
     runDependency: null, cardId: null });
   expect(plan.edges.find(e => e.id === f.edge.id)).toMatchObject({ cardId: f.edgeTask.id, lineStyle: 'dashed', endMarker: 'arrow',
-    runDependency: { childCardId: f.primary.id, prerequisiteCardId: f.children[1]!.id } });
+    runDependency: { childCardId: f.primary.id, prerequisiteCardId: f.linked.id } });
   expect(plan.dependencies).toHaveLength(2);
   expect(plan.dependencies).toEqual(expect.arrayContaining([
     { childCardId: f.primary.id, prerequisiteCardId: f.prerequisite.id },
@@ -143,6 +145,78 @@ it('round trips a deterministic graph without reading or transferring private co
   expect(JSON.stringify(snapshotTeamPlan(reopened, projectId))).toEqual(JSON.stringify(snapshot));
   reopened.updateCard({ id: f.primary.id, title: 'Revised' });
   expect(JSON.stringify(snapshotTeamPlan(reopened, projectId).plan)).not.toBe(json);
+});
+
+function edgeToLastPart() {
+  const f = fixture();
+  const { store, primary, projectId, columnId } = f;
+  const split = { cardId: primary.id, columnId, items: [
+    { title: 'Rent stage', description: '', dependsOnIndex: null },
+    { title: 'Set stage', description: '', dependsOnIndex: 0 },
+  ] };
+  const { cards } = createCardSplit(store, { ...split, token: previewCardSplit(store, split).token, confirm: true });
+  const node = (cardId: string, x: number) => createWhiteboardNode(store, { projectId, x, y: 0, title: 'Work', reference: { kind: 'card', cardId } });
+  const edge = createWhiteboardEdge(store, { projectId, sourceId: node(primary.id, 0).id, targetId: node(cards[1]!.id, 260).id });
+  return { ...f, edge, first: cards[0]!, last: cards[1]! };
+}
+
+it('rejects a new preview making the original wait for its own last part without writing', () => {
+  const { db, store, projectId, edge } = edgeToLastPart();
+  db.pragma('query_only = ON');
+  const before = db.prepare('SELECT total_changes()').pluck().get();
+  expect(() => previewWhiteboardEdgeDependency(store, { projectId, edgeId: edge.id, direction: 'target-before-source' })).toThrow(/Zyklus/);
+  expect(db.prepare('SELECT total_changes()').pluck().get()).toBe(before);
+  expect(db.prepare('SELECT * FROM whiteboard_edge_dependencies').all()).toEqual([]);
+});
+
+it('preserves a legacy Whiteboard link to the last part when reopening and exporting the saved graph', () => {
+  const { db, store, file, projectId, primary, edge, first, last } = edgeToLastPart();
+  // An older version stored this link before the split changed which inputs the first part inherits.
+  db.prepare('INSERT INTO whiteboard_edge_dependencies (edge_id,child_card_id,prerequisite_card_id,created_at) VALUES (?,?,?,?)')
+    .run(edge.id, primary.id, last.id, edge.createdAt);
+  store.close();
+  const reopened = new StudioStore(file);
+  stores.push(reopened);
+  reopened.db.pragma('query_only = ON');
+  const { plan, blocked } = snapshotTeamPlan(reopened, projectId);
+  expect(blocked).toBe(false);
+  expect(plan.edges.find(item => item.id === edge.id)?.runDependency).toEqual({ childCardId: primary.id, prerequisiteCardId: last.id });
+  expect(plan.dependencies).toEqual([{ childCardId: last.id, prerequisiteCardId: first.id }]);
+});
+
+it('blocks a legacy split cycle despite a saved release until the Whiteboard link is explicitly removed', () => {
+  const { db, store, file, projectId, primary, edge, first, last } = edgeToLastPart();
+  db.prepare('INSERT INTO whiteboard_edge_dependencies (edge_id,child_card_id,prerequisite_card_id,created_at) VALUES (?,?,?,?)')
+    .run(edge.id, primary.id, last.id, edge.createdAt);
+  store.setCardCompleted({ id: last.id, completed: true });
+  const revision = db.prepare('SELECT content_revision FROM cards WHERE id=?').pluck().get(last.id) as number;
+  // The old release still matches the finished card, but it cannot break the inherited cycle.
+  const link = { child_card_id: first.id, prerequisite_id: last.id, content_revision: revision, created_at: edge.createdAt };
+  saveRelease(db, link);
+  store.close();
+  const reopened = new StudioStore(file);
+  stores.push(reopened);
+  expect(handFinish(reopened, link)?.releasedAt).toBeTypeOf('string');
+  expect(cardRunGate(reopened, first.id).canStart).toBe(false);
+  const wait = cardWaits(reopened, projectId)[first.id]?.find(item => item.cardId === last.id);
+  expect(wait?.state).toBe('open');
+  expect(wait?.releasedAt).toBe(handFinish(reopened, link)?.releasedAt);
+  expect(wait?.reason).toMatch(/Zyklus/);
+  expect(freeCards(reopened).has(first.id)).toBe(false);
+
+  const release = (released: boolean) => releaseCardWaits(reopened, { prerequisiteCardId: last.id, revision, cardIds: [first.id], released });
+  expect(release(false)).toEqual({ projectId, free: [] });
+  expect(cardWaits(reopened, projectId)[first.id]?.[0]).toMatchObject({ state: 'open', reason: wait!.reason });
+  expect(cardWaits(reopened, projectId)[first.id]?.[0]?.releasedAt).toBeUndefined();
+  expect(handFinish(reopened, link)?.releasedAt).toBeNull();
+  expect(() => release(true)).toThrow(/Zyklus/);
+  expect(handFinish(reopened, link)?.releasedAt).toBeNull();
+  const remove = { projectId, id: edge.id, expectedUpdatedAt: edge.updatedAt };
+  expect(() => deleteWhiteboardEdge(reopened, remove)).toThrow('Bestätigung');
+  expect(cardRunGate(reopened, first.id).canStart).toBe(false);
+  deleteWhiteboardEdge(reopened, { ...remove, confirmDependencyRemoval: true });
+  expect(cardRunGate(reopened, first.id).canStart).toBe(true);
+  expect(reopened.latestSession(first.id)).toBeNull();
 });
 
 it('returns only counts and a safe position for suspicious plan text, even when other fields contain a second match', () => {
@@ -233,8 +307,8 @@ it('rejects malformed or inconsistent data without discarding inconvenient graph
     ['UPDATE columns SET name=? WHERE id=?', ' TO DO ', f.otherColumn],
     ['UPDATE card_acceptance_criteria SET id=? WHERE id=?', f.primary.id, f.criterion.id],
     ['INSERT INTO card_run_dependencies VALUES (?,?,?)', f.primary.id, foreign.id, f.primary.createdAt],
-    ['INSERT INTO card_run_dependencies VALUES (?,?,?)', f.children[0]!.id, f.primary.id, f.primary.createdAt],
-    ['INSERT INTO card_run_dependencies VALUES (?,?,?)', f.primary.id, f.children[1]!.id, f.primary.createdAt],
+    ['INSERT INTO card_run_dependencies VALUES (?,?,?)', f.linked.id, f.primary.id, f.primary.createdAt],
+    ['INSERT INTO card_run_dependencies VALUES (?,?,?)', f.primary.id, f.linked.id, f.primary.createdAt],
   ];
   for (const [query, ...values] of cases) {
     f.db.exec('SAVEPOINT sample');

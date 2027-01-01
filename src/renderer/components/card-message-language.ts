@@ -111,6 +111,11 @@ export const cardMessages = {
     'Even after a split, a card can have at most eight prerequisites.',
     'Même après une division en sous-cartes, une carte peut avoir au maximum huit prérequis.',
     '拆分后，每张卡片仍然最多只能有八个前置任务。', 'Даже после разделения у карточки может быть не более восьми предшественников.'],
+  'Die Aufteilung bildet einen Zyklus. Löse die Rückverbindung auf der Karte oder im Whiteboard.': [
+    'The split creates a loop. Remove the link back to the original on the card or the whiteboard.',
+    'La répartition en sous-cartes forme une boucle. Supprimez le lien de retour sur la carte ou dans le tableau blanc.',
+    '拆分后出现了循环依赖。请在卡片或白板中移除反向关联。',
+    'После разделения образовался цикл. Удалите обратную связь на карточке или на доске.'],
   'Diese Abhängigkeit würde über eine Teilkarte einen Zyklus erzeugen.': [
     'This dependency would create a cycle through a subcard.', 'Cette dépendance créerait un cycle passant par une sous-carte.',
     '此依赖关系会通过子卡片形成循环。', 'Эта зависимость создаст цикл через подкарточку.'],

@@ -3,8 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
+import { createCardSplit, previewCardSplit } from '../../src/main/card-split';
 import { holdSessionUntilExit, releaseExitedSession } from '../../src/main/local-session-occupancy';
-import { insertManualRunDependency } from '../../src/main/parallel-runs';
+import { cardRunGate, insertManualRunDependency } from '../../src/main/parallel-runs';
 import { setProjectRunPause } from '../../src/main/project-pause';
 import { PLANNING_CHANGED, projectPlanningData } from '../../src/main/project-planning-store';
 import { StudioStore } from '../../src/main/store';
@@ -98,9 +99,52 @@ it('rejects invalid batches and cycles across selected cards, splits and invisib
     expect(() => data(apply(before.digest, edits))).toThrow(TEAM_ORDER_INVALID);
   expect(() => data({ ...command, confirmed: false } as never)).toThrow(TEAM_ORDER_INVALID);
   expect(data()).toEqual(before);
-  db.exec("CREATE TRIGGER reject_late_change BEFORE UPDATE ON cards WHEN OLD.title='Third' BEGIN SELECT RAISE(ABORT,'rollback'); END");
-  expect(() => data(apply(before.digest, [edit(b, [a]), edit(c)]))).toThrow('rollback');
+  expect(() => data(apply(before.digest, [edit(b, [a]), edit(c)]))).toThrow('Für die Teilkarte „Previous“ gibt es schon ein Ergebnis.');
   expect(data()).toEqual(before);
+  db.exec(`CREATE TRIGGER reject_late_change BEFORE UPDATE ON cards WHEN OLD.title='Third'
+    AND EXISTS (SELECT 1 FROM cards WHERE title='Middle' AND priority='high')
+    AND EXISTS (SELECT 1 FROM card_run_dependencies d JOIN cards p ON p.id=d.prerequisite_card_id
+      WHERE d.child_card_id=OLD.id AND p.title='First')
+    BEGIN SELECT RAISE(ABORT,'rollback'); END`);
+  expect(() => data(apply(before.digest, [edit(b), edit(c, [a])]))).toThrow('rollback');
+  expect(data()).toEqual(before);
+});
+
+function splitMiddle({ store, b, todo }: ReturnType<typeof fixture>, predecessors: (number | null)[]) {
+  const input = { cardId: b, columnId: todo, items: predecessors.map((dependsOnIndex, index) =>
+    ({ title: `T${index + 1}`, description: '', dependsOnIndex })) };
+  return createCardSplit(store, { ...input, token: previewCardSplit(store, input).token, confirm: true }).cards;
+}
+
+it.each(['direct', 'batch'])('rejects a local plan cycle through a split card and rolls back every edit (%s)', kind => {
+  const f = fixture();
+  const [first, last] = splitMiddle(f, [null, 0]);
+  const before = f.data();
+  // The saved edges alone form a chain. Replacing the original by its last part closes the cycle.
+  const edits = kind === 'direct' ? [edit(first!.id, [f.b])] : [edit(first!.id, [f.c]), edit(f.c, [f.b])];
+  expect(() => f.data(apply(before.digest, edits))).toThrow('Diese Abhängigkeit würde über eine Teilkarte einen Zyklus erzeugen.');
+  expect(f.data()).toEqual(before);
+  expect(f.db.prepare('SELECT * FROM card_run_dependencies').all()).toEqual([]);
+  expect(cardRunGate(f.store, first!.id).dependencies).toEqual([]);
+  expect(cardRunGate(f.store, last!.id).dependencies.map(item => item.prerequisiteCardId)).toEqual([first!.id]);
+});
+
+it('counts parallel ends of a split card in a local plan and saves only the original link', () => {
+  const f = fixture();
+  const ends = splitMiddle(f, Array<number | null>(8).fill(null));
+  const extra = f.card('X');
+  const before = f.data();
+  expect(() => f.data(apply(before.digest, [edit(f.c, [f.b, extra])])))
+    .toThrow('Eine Karte kann auch nach der Aufteilung höchstens acht Vorgänger haben.');
+  expect(f.data()).toEqual(before);
+  expect(f.db.prepare('SELECT * FROM card_run_dependencies').all()).toEqual([]);
+  const saved = f.data(apply(before.digest, [edit(f.c, [f.b])]));
+  expect(saved.cards.find(card => card.id === f.c)?.after).toEqual([f.b]);
+  expect(f.db.prepare('SELECT child_card_id, prerequisite_card_id FROM card_run_dependencies').all())
+    .toEqual([{ child_card_id: f.c, prerequisite_card_id: f.b }]);
+  const gate = cardRunGate(f.store, f.c);
+  expect(gate.canStart).toBe(false);
+  expect(gate.dependencies.map(item => item.prerequisiteCardId).sort()).toEqual(ends.map(card => card.id).sort());
 });
 
 it('detects changes outside the selection, including edge-only changes and short-lived sessions, and blocks paused or queued writes', () => {

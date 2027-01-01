@@ -1,4 +1,4 @@
-import { checkSplitOrder, runDependencyQuery, splitEndpoints } from './run-dependency-query';
+import { blockSplitCycles, checkSplitOrder, runDependencyQuery, splitEndpoints, splitOrder } from './run-dependency-query';
 import { basisReviewCutoff, basisSessionBlocker } from './worktree-basis-receipts';
 import { cardSessionOccupied, occupiedSessions, pendingExits } from './local-session-occupancy';
 import type Database from 'better-sqlite3';
@@ -133,7 +133,10 @@ export function runDependencyRows(store: StudioStore, cardIds: readonly string[]
     ${runDependencyQuery(includePlanLinks, split, 'live')}
     ORDER BY source DESC, title, prerequisite_id`).all({ targets, ...(split && pendingExits(store.db)) }) as RunDependencyRow[];
   const saved = read(false);
-  return resolveSplits && splitEndpoints(store.db, cardIds, saved.map(row => row.prerequisite_id)) ? read(true) : saved;
+  if (!resolveSplits) return saved;
+  const rows = splitEndpoints(store.db, cardIds, saved.map(row => row.prerequisite_id)) ? read(true) : saved;
+  blockSplitCycles(store.db, rows);
+  return rows;
 }
 
 export function cardRunDependencies(store: StudioStore, cardId: string, rows = runDependencyRows(store, [cardId])) {
@@ -414,10 +417,11 @@ export function setCardRunDependencies(store: StudioStore, input: { cardId: stri
       throw new Error('Eine gemeinsame Workflow-Vorlage benötigt diese Verbindung.');
     // Keep creation times and valid QA approvals of untouched edges.
     const remove = store.db.prepare('DELETE FROM card_run_dependencies WHERE child_card_id = ? AND prerequisite_card_id = ?');
-    for (const { id } of existing) if (!selected.includes(id)) remove.run(card.id, id);
     const added = selected.filter(id => !existing.some(row => row.id === id));
+    const before = added.length ? splitOrder(store.db, card.projectId) : undefined;
+    for (const { id } of existing) if (!selected.includes(id)) remove.run(card.id, id);
     for (const id of added) insertManualRunDependency(store, card.id, id);
-    if (added.length) checkSplitOrder(store.db, card.projectId);
+    if (added.length) checkSplitOrder(store.db, card.projectId, { before });
     store.db.prepare(`UPDATE cards SET ${added.length ? WORK_CHANGED : SORTED} WHERE id = ?`).run(card.id);
     return cardRunGate(store, card.id);
   }).immediate();

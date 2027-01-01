@@ -92,6 +92,7 @@ it('translates split card holds, limits and cycles inside a workflow pause', () 
   const reasons = [...source.matchAll(/'(\p{Lu}[^'\n]+\.)'/gu)].map(match => match[1]!);
   const review = 'Die verpflichtende Prüfung der Ausgangskarte muss erhalten bleiben. Prüfe zuerst die Aufteilung.';
   expect(reasons).toContain(review);
+  expect(reasons).toContain('Die Aufteilung bildet einen Zyklus. Löse die Rückverbindung auf der Karte oder im Whiteboard.');
   expect(reasons).toContain('Eine Karte kann auch nach der Aufteilung höchstens acht Vorgänger haben.');
   expect(reasons).toContain('Diese Abhängigkeit würde über eine Teilkarte einen Zyklus erzeugen.');
   const wrap = (reason: string) => 'Karte „$& · Menü öffnen“: Vorgänger „Project not found“ – ' + reason;

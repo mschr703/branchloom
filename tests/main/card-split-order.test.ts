@@ -7,6 +7,7 @@ import { holdSessionUntilExit, releaseExitedSession } from '../../src/main/local
 import { cardRunGate, reserveCardSession, setCardRunDependencies } from '../../src/main/parallel-runs';
 import { queueOutlook } from '../../src/main/queue-outlook';
 import { confirmWhiteboardEdgeDependency, createWhiteboardEdge, createWhiteboardNode, previewWhiteboardEdgeDependency } from '../../src/main/whiteboard';
+import { directWorkflowLinks } from '../../src/main/workflow-card-link';
 import { board, closeBoards, finishByHand, type Board } from './queue-side-by-side-fixture';
 
 afterEach(closeBoards);
@@ -250,6 +251,77 @@ describe('split queue order', () => {
     boardReviewData(f.store.db, f.project.id, { action: 'remove', revision: review.revision, ids: [review.reviews[0]!.id] }, true, null);
     expect(before(f, 'Karte 2')).toEqual(parts);
     expect(() => link(f, parts[0]!, 'Karte 2')).toThrow(/Zyklus/);
+  });
+
+  it.each(['First part', 'Last part'])('checks the return path through an archived entry when a card waits on %s', part => {
+    const f = board({ cards: 4, git: false });
+    split(f, 'Karte 1', ['First part', 'Last part']);
+    link(f, 'Karte 2', part);
+    f.store.setCardArchived({ id: f.id('First part'), archived: true });
+    expect(() => link(f, 'Karte 1', 'Karte 2')).toThrow(/Zyklus/);
+    expect(() => connect(f, 'Karte 2', 'Karte 1')).toThrow(/Zyklus/);
+    link(f, 'Karte 4', 'Karte 3');
+    f.reopen();
+    f.store.setCardArchived({ id: f.id('First part'), archived: false });
+    expect(before(f, 'First part')).toEqual([]);
+    expect(before(f, 'Karte 2')).toEqual([part]);
+    expect(before(f, 'Karte 4')).toEqual(['Karte 3']);
+  });
+
+  it.each(['Karte 1', 'Last part'])('keeps only the intended direct choice when removing %s after a split', remove => {
+    const f = board({ cards: 2, git: false });
+    split(f, 'Karte 1', ['First part', 'Last part']);
+    const cardId = f.id('Karte 2');
+    const change = (title: string, waits: boolean) => changeCardWait(f.store, { cardId, prerequisiteCardId: f.id(title), waits });
+    const direct = () => directWorkflowLinks(f.store, f.project.id, true).filter(link => link.nextId === cardId)
+      .map(link => link.firstId).sort();
+    change('Last part', true);
+    change('Karte 1', true);
+    f.reopen();
+    expect(direct()).toEqual([f.id('Last part'), f.id('Karte 1')].sort());
+    expect(before(f, 'Karte 2')).toEqual(['Last part']);
+    change(remove, false);
+    f.reopen();
+    const remaining = remove === 'Last part' ? 'Karte 1' : 'Last part';
+    expect(direct()).toEqual([f.id(remaining)]);
+    expect(before(f, 'Karte 2')).toEqual(['Last part']);
+    expect(next(f)).toEqual(['First part']);
+    change(remaining, false);
+    expect(direct()).toEqual([]);
+    expect(before(f, 'Karte 2')).toEqual([]);
+    expect(next(f)).toContain('Karte 2');
+    expect(f.store.latestSession(cardId)).toBeNull();
+  });
+
+  it('reserves the eighth input while a parallel part is archived', () => {
+    const f = board({ cards: 3, git: false });
+    const parts = Array.from({ length: 8 }, (_, i) => 'Page ' + i);
+    split(f, 'Karte 1', parts, false);
+    f.store.setCardArchived({ id: f.id('Page 0'), archived: true });
+    expect(() => link(f, 'Karte 2', 'Karte 1', 'Karte 3')).toThrow(/acht Vorgänger/);
+    link(f, 'Karte 2', 'Karte 1');
+    f.reopen();
+    f.store.setCardArchived({ id: f.id('Page 0'), archived: false });
+    expect(before(f, 'Karte 2')).toEqual(parts);
+  });
+
+  it('allows an unrelated edit and repair in a project with an earlier split cycle', () => {
+    const f = board({ cards: 5, git: false });
+    split(f, 'Karte 1', ['First part', 'Last part']);
+    const old = f.store.db.prepare('INSERT INTO card_run_dependencies (child_card_id, prerequisite_card_id, created_at) VALUES (?, ?, ?)');
+    old.run(f.id('Karte 1'), f.id('Last part'), new Date().toISOString());
+    f.reopen();
+    link(f, 'Karte 3', 'Karte 2');
+    split(f, 'Karte 4', ['Green', 'Blue']);
+    connect(f, 'Karte 3', 'Karte 5');
+    expect(before(f, 'Karte 5')).toEqual(['Karte 3']);
+    expect(before(f, 'Karte 3')).toEqual(['Karte 2']);
+    expect(before(f, 'First part')).toEqual(['Last part']);
+    expect(() => link(f, 'Karte 2', 'Karte 3')).toThrow(/Zyklus/);
+    expect(() => link(f, 'Green', 'Karte 4')).toThrow(/Zyklus/);
+    link(f, 'Karte 1');
+    expect(before(f, 'First part')).toEqual([]);
+    expect(next(f)).toContain('First part');
   });
 
   it('does not silently drop one of nine independent inputs to a successor', () => {

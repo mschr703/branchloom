@@ -2,7 +2,8 @@ import type { CardRunGate } from '../shared/parallel-runs';
 import { finishedColumnName } from '../shared/review-destination';
 import type { CardWait, CardWaitChange, CardWaitRelease, CardWaitReleased } from '../shared/card-waits';
 import { isCardReference } from './card-reference-lock';
-import { dropRelease, saveRelease } from './card-releases';
+import { dropRelease, handFinish, saveRelease } from './card-releases';
+import { SPLIT_CYCLE } from './run-dependency-query';
 import { cardSessionOccupied } from './local-session-occupancy';
 import { cardRunDependencies, cardRunGate, pendingWorkflowEdges, runDependencyRows, setCardRunDependencies,
   type RunDependencyRow } from './parallel-runs';
@@ -57,6 +58,8 @@ export function cardWaits(store: StudioStore, projectId: string): Record<string,
       if (of(id).some(known => known.cardId === item.prerequisiteCardId)) return;
       const reason = coordination.get(item.prerequisiteCardId), step = steps.get(id + '/' + item.prerequisiteCardId);
       const hand = step ? undefined : item.hand, released = hand?.releasedAt;
+      // Only display this receipt for withdrawal. It cannot satisfy a cyclic prerequisite.
+      const heldRelease = !step && reason === SPLIT_CYCLE ? handFinish(store, rows[index]!)?.releasedAt : null;
       const done = released || (step ? !!step.confirmation && (item.status === 'workflow' || item.status === 'approved' || !!step.manual && item.source === 'manual' && !reason)
         : item.status !== 'blocked');
       const review = !step && item.status === 'workflow' && (worktree ??= worktreeInput(store))
@@ -65,6 +68,7 @@ export function cardWaits(store: StudioStore, projectId: string): Record<string,
         ...(rows[index]!.hold_only ? { holdOnly: true as const } : {}),
         ...(review ? { reviewInWorkflow: true as const } : {}),
         state: done ? 'done' : hand ? 'confirm' : 'open', revision: rows[index]!.content_revision,
+        ...(heldRelease && { releasedAt: heldRelease }),
         ...(released && item.status === 'released' && { releasedAt: released, ...(hand.by && { by: memberName.get(hand.by) as string }) }),
         ...(item.approvalNote && { approval: item.approvalNote }), ...(!done && hand?.again && { again: true }), ...(reason && { reason }) });
     });

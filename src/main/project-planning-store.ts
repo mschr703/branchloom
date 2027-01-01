@@ -13,6 +13,7 @@ import { referenceIds } from './card-reference-lock';
 import { recordStateSource } from './card-state-source';
 import { occupiedSessions, pendingExits } from './local-session-occupancy';
 import { insertManualRunDependency, runDependencyRows } from './parallel-runs';
+import { checkSplitOrder, splitOrder } from './run-dependency-query';
 import { withPurpose } from './planning-board-columns';
 import { projectPauseRequested } from './project-pause';
 import { scanModelContext, sharedTeamTitle } from './sensitive-content';
@@ -301,6 +302,8 @@ export function projectPlanningData(store: StudioStore, projectId: string, chang
     // A reference keeps its priority and never takes part in the new order.
     const tasks = input.edits.filter(edit => !edit.reference);
     checkEdges(before, tasks);
+    const checkParts = !actor && tasks.some(edit => edit.after.length);
+    const priorOrder = checkParts ? splitOrder(db, projectId) : undefined;
     const order = reorder(before.rows, before.active, input.reorder ? tasks.filter(edit => !target(edit)) : []);
     const stamp = new Date().toISOString();
     const update = db.prepare(`UPDATE cards SET priority=?, planning_area=?, position=?, updated_at=?,
@@ -332,6 +335,8 @@ export function projectPlanningData(store: StudioStore, projectId: string, chang
         JSON.stringify({ priority, after: edit.after, position, ...(edit.area && { area }), ...(columnId && { columnId, ...(edit.passage && { fromText: true }) }) }),
         row.revision, row.revision + Number(content), stamp);
     }
+    // Saved links can be acyclic even when two edits together make a part wait on itself.
+    if (checkParts) checkSplitOrder(db, projectId, { before: priorOrder });
     markReferences(store, projectId, input.edits.filter(edit => edit.reference).map(edit => edit.id), credential);
     const after = snapshot(store, projectId, actor);
     // Legacy duplicate positions may not be able to express the requested permutation.

@@ -4,7 +4,7 @@ import type { CardSplitDraftItem, CardSplitInput, CardSplitLinks, CardSplitPrevi
 import type { StudioStore } from './store';
 import { localProject } from './worktree-basis';
 import { isCardReference } from './card-reference-lock';
-import { checkSplitOrder, splitBasis } from './run-dependency-query';
+import { checkSplitOrder, splitBasis, splitOrder } from './run-dependency-query';
 
 interface RelationRow { child_card_id: string; title: string; archived_at: string | null; depends_on_card_id: string | null; depends_on_title: string | null; position: number }
 
@@ -104,13 +104,14 @@ export function createCardSplit(store: StudioStore, input: CardSplitInput & { to
     const plan = checkedPlan(store, input);
     if (plan.token !== input.token) throw new Error('Karte, Spalte oder Entwurf hat sich seit der Vorschau geändert. Bitte erneut prüfen.');
     const count = (store.db.prepare('SELECT COUNT(*) AS n FROM card_splits WHERE parent_card_id = ?').get(plan.parent.id) as { n: number }).n;
+    const before = splitOrder(store.db, plan.parent.projectId);
     const cards = plan.items.map((item) => store.createCard({ projectId: plan.parent.projectId, columnId: plan.destination.id, title: item.title, description: item.description }));
     const insert = store.db.prepare('INSERT INTO card_splits (id, parent_card_id, child_card_id, depends_on_card_id, position, created_at) VALUES (?, ?, ?, ?, ?, ?)');
     const stamp = new Date().toISOString();
     for (const [index, item] of plan.items.entries()) {
       insert.run(randomUUID(), plan.parent.id, cards[index]!.id, item.dependsOnIndex === null ? null : cards[item.dependsOnIndex]!.id, count + index, stamp);
     }
-    if (localProject(store, plan.parent.projectId)) checkSplitOrder(store.db, plan.parent.projectId);
+    if (localProject(store, plan.parent.projectId)) checkSplitOrder(store.db, plan.parent.projectId, { before });
     return { parentCardId: plan.parent.id, cards, links: cardSplitLinks(store, plan.parent.id) };
   })();
 }
