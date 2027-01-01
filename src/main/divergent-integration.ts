@@ -7,6 +7,7 @@ import { readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import type { DivergentIntegration, JoinedChange } from '../shared/divergent-integration';
+import { requireAnswer, unlessSlow } from './git-defaults';
 import { copyGitIndex } from './git-index-copy';
 import { lookAtCard, repositoryKey, reviewCardWorktree, type CardLook } from './git-worktree';
 import { dropLinks, linkedFolders } from './linked-folders';
@@ -32,6 +33,7 @@ function git(cwd: string, args: string[], acceptConflict = false, raw = false, e
     cwd, encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 16 * 1024 * 1024,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env },
   });
+  requireAnswer(result.error);
   if (result.error || (result.status !== 0 && !(acceptConflict && result.status === 1))) {
     requireCompleteGitPaths(args, result.stderr);
     throw new Error(`Integration worktree: ${String(result.stderr || result.error?.message || 'Git failed').trim().slice(0, 500)}`);
@@ -101,7 +103,7 @@ export function divergentIntegration(store: StudioStore, cardId: string, seen?: 
   const expected = join(base, project.id, `integration-${row.item_id}-${cardId}`);
   let target: Standing, targetRoot: string;
   try { target = seen?.project ?? standingOf(project.path); targetRoot = realpathSync(target.root); }
-  catch { return missing('The target repository cannot be verified.'); }
+  catch (error) { return unlessSlow(error, missing('The target repository cannot be verified.')); }
   if (row.path !== expected || !inside(base, row.path) || inside(targetRoot, row.path))
     return missing('The saved integration path is outside the app-owned worktree directory.');
   if (!existsSync(row.path)) return missing('The assigned integration worktree is missing. No Git action was retried.');
@@ -152,7 +154,7 @@ export function divergentIntegration(store: StudioStore, cardId: string, seen?: 
         : !unchanged ? 'The card or the project moved on since both were joined.'
           : !clean ? 'Commit or remove changes in the integration worktree before review.'
             : 'The result must contain both the original source and target commits.' };
-  } catch (error) { return missing(error instanceof Error ? error.message : 'The assigned worktree could not be verified.'); }
+  } catch (error) { return unlessSlow(error, missing(error instanceof Error ? error.message : 'The assigned worktree could not be verified.')); }
 }
 
 interface QueuedCard {

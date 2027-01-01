@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { integrationQueue } from '../../src/main/integration-queue';
 import { reserveCardSession } from '../../src/main/parallel-runs';
@@ -11,9 +11,20 @@ import { adoptInTurn } from '../../src/main/result-turn';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 
+/** A computer that sleeps in between: Node ends the question to Git that was open then. */
+const computer = vi.hoisted(() => ({ slept: (_question: string): boolean => false }));
+vi.mock('node:child_process', async original => {
+  const real = await original<typeof import('node:child_process')>();
+  const spawnSync = (file: string, args: string[], options: object) => file === 'git' && computer.slept(args.join(' '))
+    ? { pid: 0, output: [null, '', ''], stdout: '', stderr: '', status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }) }
+    : real.spawnSync(file, args, options as never);
+  return { ...real, default: { ...real, spawnSync }, spawnSync };
+});
+
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, windowsHide: true, encoding: 'utf8' }).trim();
 const open: Array<{ root: string; store: StudioStore }> = [];
 afterEach(() => {
+  computer.slept = () => false;
   for (const { root, store } of open.splice(0)) { store.close(); rmSync(root, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 }); }
 });
 function commit(path: string, file: string, body: string) {
@@ -88,6 +99,27 @@ it('leaves a card alone that changes the same place, together with the project',
   expect(readFileSync(join(repo, 'zug.luau'), 'utf8')).toBe('return { sitze = 16 }\n');
   // The prepared merge stays at the card, where a person decides.
   expect(states()).toEqual({ [first.id]: 'integrated', [second.id]: 'blocked' });
+}, 120_000);
+
+it('can take the other cards together again after the computer slept in the middle of one', async () => {
+  const { store, repo, projectId, finish, states, head } = project();
+  const cards = [await finish('Sitze', 'sitze.luau', 'return 1\n'), await finish('Fenster', 'fenster.luau', 'return 2\n'), await finish('Titel', 'titel.luau', 'return 3\n')];
+  const plan = previewResultBatch(store, { projectId, cardIds: cards.map(card => card.id) }), turn = { projectId, confirm: true, withoutTest: true } as const;
+  const [first, second, third] = plan.cards;
+  const { integratedHead } = adoptInTurn(store, { ...turn, ...first!, targetHead: plan.targetHead });
+  // The project moved on, so Git joined both. Its very last look before the project changes gets no answer.
+  const going = store.db.prepare("SELECT 1 FROM integration_items WHERE card_id = ? AND state = 'integrating'");
+  computer.slept = question => question.includes('status --porcelain --untracked-files=all') && !!going.get(second!.cardId);
+  expect(() => adoptInTurn(store, { ...turn, ...second!, targetHead: integratedHead })).toThrow('Git hat zu lange gebraucht');
+  computer.slept = () => false;
+  expect(head()).toBe(integratedHead);
+  expect(states()).toEqual({ [first!.cardId]: 'integrated' });
+  expect(resultBatchCandidates(store, projectId).map(row => [row.title, row.individualPending])).toEqual([['Fenster', undefined], ['Titel', undefined]]);
+  const rest = previewResultBatch(store, { projectId, cardIds: [second!.cardId, third!.cardId] });
+  let targetHead = rest.targetHead;
+  for (const card of rest.cards) targetHead = adoptInTurn(store, { ...turn, ...card, targetHead }).integratedHead;
+  expect(['sitze', 'fenster', 'titel'].map(file => readFileSync(join(repo, `${file}.luau`), 'utf8'))).toEqual(['return 1\n', 'return 2\n', 'return 3\n']);
+  expect(Object.values(states())).toEqual(['integrated', 'integrated', 'integrated']);
 }, 120_000);
 
 it('takes in nothing that was not on screen', async () => {

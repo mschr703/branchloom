@@ -1,7 +1,7 @@
 import type { ResultTurn, ResultTurnReceipt } from '../shared/result-batch';
 import { divergentIntegration, joinDivergentIntegration } from './divergent-integration';
 import { attestIntegrationReview, integrationEvidence } from './integration-evidence';
-import { approveIntegration, enqueueIntegration, integrationQueue, prepareIntegration, releaseIntegration } from './integration-queue';
+import { approveIntegration, enqueueIntegration, integrationQueue, prepareIntegration, releaseIntegration, withdrawIntegration } from './integration-queue';
 import type { StudioStore } from './store';
 
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
@@ -16,11 +16,11 @@ export function adoptInTurn(store: StudioStore, input: ResultTurn): ResultTurnRe
     || !oid.test(input.sourceHead) || !oid.test(input.targetHead)) throw Error('Bestätige die angezeigten Karten.');
   const { projectId, cardId } = input;
   if (store.card(cardId).projectId !== projectId) throw Error('Wähle aktive Karten aus demselben lokalen Projekt.');
-  const before = integrationQueue(store, projectId).find(row => row.cardId === cardId);
-  if (before && before.state !== 'integrated') {
+  const before = integrationQueue(store, projectId).find(row => row.cardId === cardId), waited = !!before && before.state !== 'integrated';
+  if (waited) {
     if (before.sourceKind === 'member-transfer' || before.state === 'integrating') throw Error('Diese Karte wird schon übernommen.');
   } else enqueueIntegration(store, cardId);
-  let done = false;
+  let done = false, decide = false;
   try {
     let row = prepareIntegration(store, cardId);
     if (row.state !== 'ready' && /^Branches sind auseinander[^.]*\.$/u.test(row.reason ?? '')) {
@@ -28,7 +28,8 @@ export function adoptInTurn(store: StudioStore, input: ResultTurn): ResultTurnRe
       row = prepareIntegration(store, cardId);
     }
     const joined = divergentIntegration(store, cardId);
-    if (joined?.conflicts.length) throw Error('Diese Karte und das Projekt ändern dieselben Stellen. Entscheide bei der Karte, was gilt.');
+    decide = !!joined?.conflicts.length;
+    if (decide) throw Error('Diese Karte und das Projekt ändern dieselben Stellen. Entscheide bei der Karte, was gilt.');
     if (row.state !== 'ready') throw Error(row.reason ?? 'Prüfe diese Karte einzeln.');
     // Only what was on screen goes in: this work of the card, on top of exactly this project.
     if ((joined?.originalSourceHead ?? row.sourceHead) !== input.sourceHead || row.targetHead !== input.targetHead)
@@ -43,7 +44,11 @@ export function adoptInTurn(store: StudioStore, input: ResultTurn): ResultTurnRe
     done = true;
     return { projectId, cardId, integratedHead: row.integratedHead };
   } finally {
-    // A card that only had its place for this gives it back. With a merge that a person has to solve it keeps it.
-    if (!done) releaseIntegration(store, cardId);
+    // A card that only had its place for this gives it back, with what Git joined by itself. So the next common selection can hold it again,
+    // for example after the computer slept in between. With a merge that a person has to solve it keeps it.
+    if (!done) {
+      if (waited || decide) releaseIntegration(store, cardId);
+      else try { withdrawIntegration(store, cardId); } catch { releaseIntegration(store, cardId); }
+    }
   }
 }
