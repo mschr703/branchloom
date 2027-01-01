@@ -36,7 +36,7 @@ const latestInput = `SELECT CASE
     WHEN count(*)=0 THEN ''
     WHEN count(*)=count(accepted) AND max(created_at)<=failure.failed_at THEN max(accepted) END
   FROM (
-    SELECT d.created_at, CASE WHEN ${currentReceipt} AND (
+    SELECT d.created_at, CASE WHEN d.split_block IS NULL AND ${currentReceipt} AND (
       (prior.state='complete' AND ${matchesRun}) OR
       (prior.card_id IS NULL AND latest.state='exited' AND latest.exit_code=0
         AND latest.ended_at BETWEEN latest.started_at AND a.finished_at)

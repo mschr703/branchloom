@@ -1,4 +1,4 @@
-import { runDependencyQuery } from './run-dependency-query';
+import { checkSplitOrder, runDependencyQuery, splitEndpoints } from './run-dependency-query';
 import { basisReviewCutoff, basisSessionBlocker } from './worktree-basis-receipts';
 import { cardSessionOccupied, occupiedSessions, pendingExits } from './local-session-occupancy';
 import type Database from 'better-sqlite3';
@@ -19,7 +19,7 @@ import { deviceFullMessage, deviceRunCount, deviceRunLimit, heldReviews, heldSta
 import { pendingReview, PENDING_REVIEW_TEXT } from './pending-reviews';
 import { pendingBoardReviews, pendingReview as pendingSignature } from './board-reviews';
 import { producerWorkflows, workflowPrerequisites } from './team-workflow-progress';
-import { handFinish, installCardReleases } from './card-releases';
+import { finishedByHand, handFinish, installCardReleases } from './card-releases';
 import { sparseProject } from './worktree-extras';
 import { fitsCard, installCardRevisions, SORTED, WORK_CHANGED } from './card-work-revision';
 
@@ -119,13 +119,20 @@ function verifiedWorkflowResult(store: StudioStore, prerequisiteCardId: string, 
 export interface RunDependencyRow {
   child_card_id: string; prerequisite_id: string; title: string; content_revision: number;
   project_id: string; source: RunDependency['source']; created_at: string;
+  split_block?: string | null;
 }
 
 /** One canonical direction and precedence for the local runner and a full page of team cards. */
-export function runDependencyRows(store: StudioStore, cardIds: readonly string[], includePlanLinks = false): RunDependencyRow[] {
-  return store.db.prepare(`WITH targets AS (SELECT value FROM json_each(?))
-    ${runDependencyQuery(includePlanLinks)}
-    ORDER BY source DESC, title, prerequisite_id`).all(JSON.stringify(cardIds)) as RunDependencyRow[];
+export function runDependencyRows(store: StudioStore, cardIds: readonly string[], includePlanLinks = false, resolveSplits = !includePlanLinks): RunDependencyRow[] {
+  if (!cardIds.length) return [];
+  const targets = JSON.stringify(cardIds);
+  // The original card may still own a PTY after a stop request. Its parts must
+  // observe the same exit barrier as an ordinary prerequisite.
+  const read = (split: boolean) => store.db.prepare(`WITH targets AS (SELECT value FROM json_each(@targets))
+    ${runDependencyQuery(includePlanLinks, split, 'live')}
+    ORDER BY source DESC, title, prerequisite_id`).all({ targets, ...(split && pendingExits(store.db)) }) as RunDependencyRow[];
+  const saved = read(false);
+  return resolveSplits && splitEndpoints(store.db, cardIds, saved.map(row => row.prerequisite_id)) ? read(true) : saved;
 }
 
 export function cardRunDependencies(store: StudioStore, cardId: string, rows = runDependencyRows(store, [cardId])) {
@@ -155,11 +162,11 @@ export function cardRunDependencies(store: StudioStore, cardId: string, rows = r
     // Both a completed workflow and an older manual QA approval can release a dependent card.
     // A prior basis invalidates both automatic workflow evidence and manual QA for that session.
     const pending = pendingReview(store.db, row.prerequisite_id);
-    const reason = pending ? PENDING_REVIEW_TEXT[pending] : active ? null
+    const reason = row.split_block ?? (pending ? PENDING_REVIEW_TEXT[pending] : active ? null
       : waiting.has(row.prerequisite_id) ? 'Der vorherige Team-Ablauf ist noch nicht bestätigt.'
       : source.review === 'manual' ? 'Ein manueller Schritt im Ablauf ist noch offen.'
       : source.review === 'required' && pendingBoardReviews(store.db, card.projectId, row.prerequisite_id) ? pendingSignature
-      : (latest && basisSessionBlocker(store, latest.id)) ?? teamCoordinationBlocker(store, row.prerequisite_id, latest?.id);
+      : (latest && basisSessionBlocker(store, latest.id)) ?? teamCoordinationBlocker(store, row.prerequisite_id, latest?.id));
     if (reason) coordination.set(row.prerequisite_id, reason);
     const after = basisReviewCutoff(store, row.prerequisite_id, latest?.endedAt);
     const reports = store.db.prepare(`SELECT id, ended_at FROM card_qa_reports
@@ -170,7 +177,8 @@ export function cardRunDependencies(store: StudioStore, cardId: string, rows = r
       WHERE approval.child_card_id = ? AND approval.prerequisite_card_id = ? AND approval.approved_at >= ?`)
       .get(cardId, row.prerequisite_id, row.created_at)
       || (row.source === 'split' ? store.db.prepare(`SELECT approval.qa_report_id, approval.note FROM card_dependency_approvals approval
-      WHERE approval.child_card_id = ? AND approval.prerequisite_card_id = ?`).get(cardId, row.prerequisite_id)
+      WHERE approval.child_card_id = ? AND approval.prerequisite_card_id = ? AND EXISTS (
+        SELECT 1 FROM card_splits WHERE child_card_id=approval.child_card_id AND depends_on_card_id=approval.prerequisite_card_id)`).get(cardId, row.prerequisite_id)
       : undefined)) as { qa_report_id: string; note: string } | undefined;
     const approvedReport = approval && latest?.endedAt && store.db.prepare(`SELECT 1 FROM card_qa_reports
       WHERE id = ? AND card_id = ? AND status = 'passed' AND ${fitsCard('card_qa_reports')} AND started_at > ?`)
@@ -213,6 +221,28 @@ function dependencyIds(store: StudioStore, cardId: string): string[] {
   return rows.map((row) => row.id);
 }
 
+/** Changing the source's revision cannot invalidate a result recorded on one of
+ * its parts. Refuse a new inherited input instead of reusing or erasing that work. */
+function requireUnstartedParts(db: Database.Database, original: string): void {
+  if (!db.prepare('SELECT 1 FROM card_splits WHERE parent_card_id=? LIMIT 1').get(original)) return;
+  const parts = db.prepare(`WITH RECURSIVE below(id) AS (
+    SELECT @original UNION SELECT s.child_card_id FROM below b JOIN card_splits s ON s.parent_card_id=b.id
+      WHERE s.depends_on_card_id IS NOT s.parent_card_id
+  ) SELECT c.id,c.title,
+      EXISTS (SELECT 1 FROM sessions WHERE card_id=c.id AND state='exited' AND exit_code=0)
+      OR EXISTS (SELECT 1 FROM card_qa_reports q WHERE q.card_id=c.id AND q.status='passed' AND ${fitsCard('q')})
+      OR EXISTS (SELECT 1 FROM integration_items WHERE card_id=c.id AND state='integrated') AS result
+    FROM below JOIN cards c ON c.id=below.id
+    WHERE c.id<>@original AND c.project_id NOT IN (SELECT project_id FROM team_projects)`)
+    .all({ original }) as { id: string; title: string; result: number }[];
+  for (const part of parts) {
+    if (cardSessionOccupied(db, part.id))
+      throw Error(`Die Teilkarte „${part.title}“ läuft noch. Warte vor einer neuen Startbedingung auf das Ende des Laufs.`);
+    if (part.result || finishedByHand(db, part.id))
+      throw Error(`Für die Teilkarte „${part.title}“ gibt es schon ein Ergebnis. Die neue Startbedingung wurde nicht gespeichert. Plane die zusätzliche Arbeit auf einer eigenen Karte.`);
+  }
+}
+
 /** Use the same graph and run limits before preview and again inside confirmation. */
 export function validateCardRunDependencyAddition(store: StudioStore, childCardId: string, prerequisiteCardId: string, stagedCount = 0): void {
   const child = store.card(childCardId);
@@ -234,6 +264,8 @@ export function validateCardRunDependencyAddition(store: StudioStore, childCardI
     seen.add(current);
     stack.push(...dependencyIds(store, current));
   }
+  requireUnstartedParts(store.db, childCardId);
+  checkSplitOrder(store.db, child.projectId, { child: childCardId, first: prerequisiteCardId });
 }
 
 /** `studio`: the start would work in Roblox Studio, which only one run can do at a time. */
@@ -315,6 +347,7 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
 /** After graph validation, timestamp a new edge strictly after any old approval or release of the same pair.
  * Both writes may occur in one millisecond. Never erase the historical approval on removal. */
 export function insertManualRunDependency(store: StudioStore, child: string, prerequisite: string): void {
+  requireUnstartedParts(store.db, child);
   const earlier = store.db.prepare(`SELECT approved_at FROM card_dependency_approvals_v2 WHERE child_card_id = @child AND prerequisite_card_id = @prerequisite
     UNION ALL SELECT released_at FROM card_dependency_releases WHERE child_card_id = @child AND prerequisite_card_id = @prerequisite`)
     .pluck().all({ child, prerequisite }) as string[];
@@ -381,6 +414,7 @@ export function setCardRunDependencies(store: StudioStore, input: { cardId: stri
     for (const { id } of existing) if (!selected.includes(id)) remove.run(card.id, id);
     const added = selected.filter(id => !existing.some(row => row.id === id));
     for (const id of added) insertManualRunDependency(store, card.id, id);
+    if (added.length) checkSplitOrder(store.db, card.projectId);
     store.db.prepare(`UPDATE cards SET ${added.length ? WORK_CHANGED : SORTED} WHERE id = ?`).run(card.id);
     return cardRunGate(store, card.id);
   }).immediate();

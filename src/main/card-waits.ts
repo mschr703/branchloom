@@ -97,7 +97,8 @@ export function freeCards(store: StudioStore): Map<string, string> {
 export function changeCardWait(store: StudioStore, input: CardWaitChange): CardRunGate {
   if (typeof input?.cardId !== 'string' || typeof input.prerequisiteCardId !== 'string' || typeof input.waits !== 'boolean') throw new Error('Zuerst eine Karte auswählen.');
   return store.db.transaction(() => {
-    const chosen = cardRunDependencies(store, input.cardId).items.filter(item => item.source === 'manual').map(item => item.prerequisiteCardId);
+    // The editor owns the original links, never the projected endpoints of a split.
+    const chosen = runDependencyRows(store, [input.cardId], false, false).filter(row => row.source === 'manual').map(row => row.prerequisite_id);
     if (chosen.includes(input.prerequisiteCardId) === input.waits) return cardRunGate(store, input.cardId);
     return setCardRunDependencies(store, { cardId: input.cardId, prerequisiteCardIds: input.waits
       ? [...chosen, input.prerequisiteCardId] : chosen.filter(id => id !== input.prerequisiteCardId) });

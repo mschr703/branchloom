@@ -11,6 +11,7 @@ import { fitsCard } from './card-work-revision';
 import { cardFingerprint } from './integration-fingerprint';
 import { cardSessionOccupied } from './local-session-occupancy';
 import { cardRunDependencies, runDependencyRows } from './parallel-runs';
+import { hasSplits } from './run-dependency-query';
 import { latestCardRun, PhaseApprovalRefused } from './phase-rules';
 import type { StudioStore } from './store';
 import { manualResults, renewManualResults } from './workflow-manual-review';
@@ -133,19 +134,19 @@ function endRoute(store: StudioStore, flow: Workflow, card: Card): void {
 /** A person accepted this work, or its own tests and the rules of the project did. That is the answer the next cards waited for. */
 function releaseWaitingCards(store: StudioStore, card: Card): void {
   const { db } = store;
-  const waiting = db.prepare(`SELECT id FROM cards WHERE project_id = @projectId AND archived_at IS NULL AND id IN (
+  const candidates = db.prepare(`SELECT id FROM cards WHERE project_id = @projectId AND archived_at IS NULL AND (@split OR id IN (
     SELECT child_card_id FROM card_splits WHERE depends_on_card_id = @id
     UNION SELECT child_card_id FROM card_run_dependencies WHERE prerequisite_card_id = @id
-    UNION SELECT child_card_id FROM whiteboard_edge_dependencies WHERE prerequisite_card_id = @id)`).pluck().all({ projectId: card.projectId, id: card.id }) as string[];
+    UNION SELECT child_card_id FROM whiteboard_edge_dependencies WHERE prerequisite_card_id = @id))`).pluck()
+    .all({ projectId: card.projectId, id: card.id, split: Number(hasSplits(db, card.projectId)) }) as string[];
+  const waiting = runDependencyRows(store, candidates).filter(row => row.prerequisite_id === card.id);
   if (!waiting.length) return;
   // In a team the release belongs to the person whose device holds the project.
   const owner = db.prepare(`SELECT m.id FROM team_projects p JOIN team_members m ON m.workspace_id = p.workspace_id AND m.role = 'owner' AND m.revoked_at IS NULL
     WHERE p.project_id = ? ORDER BY m.created_at LIMIT 1`).pluck().get(card.projectId) as string | undefined;
-  for (const id of waiting) {
-    const links = runDependencyRows(store, [id]).filter(row => row.prerequisite_id === card.id);
-    cardRunDependencies(store, id, links).items.forEach(({ status, hand }, index) => {
-      if (status === 'blocked' && hand) saveRelease(db, links[index]!, owner ?? null);
-    });
+  for (const link of waiting) {
+    const { status, hand } = cardRunDependencies(store, link.child_card_id, [link]).items[0]!;
+    if (status === 'blocked' && hand) saveRelease(db, link, owner ?? null);
   }
 }
 

@@ -4,6 +4,7 @@ import type { CardSplitDraftItem, CardSplitInput, CardSplitLinks, CardSplitPrevi
 import type { StudioStore } from './store';
 import { localProject } from './worktree-basis';
 import { isCardReference } from './card-reference-lock';
+import { checkSplitOrder, splitBasis } from './run-dependency-query';
 
 interface RelationRow { child_card_id: string; title: string; archived_at: string | null; depends_on_card_id: string | null; depends_on_title: string | null; position: number }
 
@@ -71,6 +72,7 @@ function checkedPlan(store: StudioStore, input: CardSplitInput): { parent: Retur
     parent: [parent.id, parent.title, parent.description, parent.updatedAt, parent.archivedAt],
     destination: [destination.id, destination.name, destination.autoStart, destination.agentId, destination.model, destination.effort],
     queue: store.projectQueue(parent.projectId).state,
+    links: localProject(store, parent.projectId) ? splitBasis(store.db, parent.projectId, parent.id) : undefined,
     count,
     items,
   })).digest('hex');
@@ -108,6 +110,7 @@ export function createCardSplit(store: StudioStore, input: CardSplitInput & { to
     for (const [index, item] of plan.items.entries()) {
       insert.run(randomUUID(), plan.parent.id, cards[index]!.id, item.dependsOnIndex === null ? null : cards[item.dependsOnIndex]!.id, count + index, stamp);
     }
+    if (localProject(store, plan.parent.projectId)) checkSplitOrder(store.db, plan.parent.projectId);
     return { parentCardId: plan.parent.id, cards, links: cardSplitLinks(store, plan.parent.id) };
   })();
 }

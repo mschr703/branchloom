@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
 import { cardSplitLinks, createCardSplit, previewCardSplit } from '../../src/main/card-split';
 import { queueOutlook } from '../../src/main/queue-outlook';
+import { cardRunGate, setCardRunDependencies } from '../../src/main/parallel-runs';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -98,6 +99,31 @@ describe('card split with explicit preview', () => {
     expect(() => createCardSplit(store, { ...input, token: preview.token, confirm: true })).toThrow('synthetic relation failure');
     expect(store.snapshot(project.id).cards).toHaveLength(before);
     expect(cardSplitLinks(store, parent.id).children).toEqual([]);
+    store.close();
+  });
+
+  it('requires a fresh split preview if a successor was attached in the meantime', () => {
+    const { store, project, column, parent, items } = fixture();
+    const successor = store.createCard({ projectId: project.id, columnId: column.id, title: 'Release notes' });
+    const input = { cardId: parent.id, columnId: column.id, items };
+    const { token } = previewCardSplit(store, input);
+    setCardRunDependencies(store, { cardId: successor.id, prerequisiteCardIds: [parent.id] });
+    expect(() => createCardSplit(store, { ...input, token, confirm: true })).toThrow('seit der Vorschau');
+    expect(cardSplitLinks(store, parent.id).children).toHaveLength(0);
+    expect(cardRunGate(store, successor.id).dependency?.prerequisiteCardId).toBe(parent.id);
+    store.close();
+  });
+
+  it('keeps an existing workflow in charge of the original card', () => {
+    const { store, project, column, parent, items } = fixture();
+    const bind = (id: string) => store.createWorkflow({ projectId: project.id, name: 'Check the plan', cardIds: [id],
+      steps: [{ id: 'check', columnId: column.id, agentId: store.agents()[0]!.id, requireApproval: true }] });
+    const input = { cardId: parent.id, columnId: column.id, items };
+    const { cards } = createCardSplit(store, { ...input, token: previewCardSplit(store, input).token, confirm: true });
+    bind(parent.id);
+    expect(cardRunGate(store, cards[0]!.id).blockers.join(' ')).toContain('eigenen Ablauf');
+    expect(() => previewCardSplit(store, { ...input, items: items.map(item => ({ ...item, title: item.title + ' again' })) })).toThrow('eigenen Ablauf');
+    expect(cardSplitLinks(store, parent.id).children).toHaveLength(2);
     store.close();
   });
 });

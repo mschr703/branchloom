@@ -110,7 +110,7 @@ Auf einem überlasteten Computer braucht Git manchmal länger als zehn Sekunden 
 - Verwirfst du Änderungen im Projektordner, ohne dass sich ein Branch bewegt, bemerkt die Warteschlange das erst bei der nächsten Änderung am Board oder am nächsten Laufende.
 - Die Warteschlange erkennt nicht, ob zwei Karten dieselben Dateien ändern. Lege dafür unter **Wartet auf** eine Reihenfolge fest.
 - Der automatische Neuversuch nach einem Startfehler der CLI gilt je Projekt für eine Karte zur selben Zeit. Bis dahin beginnt keine neue Karte.
-- Geprüft ist das Verhalten mit simulierten Agenten und echten lokalen Git-Projekten, nicht mit mehreren echten Modellagenten nebeneinander.
+- In einem lokalen Projekt liefen bis zu vier Agenten gleichzeitig in getrennten Git-Arbeitskopien. Für die automatisierten Tests von Abbrüchen und Freigaben simulieren wir die Agenten und prüfen die Dateien mit Git.
 
 ## Unabhängiger Review vor lokaler Queue-Übernahme
 

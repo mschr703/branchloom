@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { joinDivergentIntegration } from '../../src/main/divergent-integration';
+import { createCardSplit, previewCardSplit } from '../../src/main/card-split';
 import { previewCardDiff } from '../../src/main/diff-review';
 import { GitUploads } from '../../src/main/git-upload';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
@@ -224,6 +225,22 @@ describe('what came later', () => {
     expect(f.look(id)!.stop).toEqual({ kind: 'needed', cards: [{ id: next, title: 'Tools' }] });
     f.undo(next);
     expect(f.look(id)!.stop).toBeNull();
+  });
+
+  it('protects the split queue order after adoption and a restart', async () => {
+    const f = setup(), first = f.card('Base'), middle = f.card('Shed', 'To Do'), next = f.card('Tools', 'To Do');
+    setCardRunDependencies(f.store, { cardId: middle, prerequisiteCardIds: [first] });
+    setCardRunDependencies(f.store, { cardId: next, prerequisiteCardIds: [middle] });
+    const input = { cardId: middle, columnId: f.column('To Do'), items: [
+      { title: 'Walls', description: '', dependsOnIndex: null }, { title: 'Roof', description: '', dependsOnIndex: 0 }] };
+    const { cards } = createCardSplit(f.store, { ...input, token: previewCardSplit(f.store, input).token, confirm: true });
+    for (const id of [first, cards[0]!.id, cards[1]!.id, next]) {
+      f.work(id, { [id + '.txt']: 'work\n' });
+      expect((await f.adopt(id)).state).toBe('integrated');
+    }
+    f.restart();
+    expect(f.look(first)!.stop).toEqual({ kind: 'needed', cards: [{ id: cards[0]!.id, title: 'Walls' }] });
+    expect(f.look(cards[1]!.id)!.stop).toEqual({ kind: 'needed', cards: [{ id: next, title: 'Tools' }] });
   });
 
   it('is tested without the change before anything happens', async () => {

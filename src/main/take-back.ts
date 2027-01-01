@@ -10,6 +10,7 @@ import { configuredScript, integrationScriptDefinition } from './integration-evi
 import { archiveIntegrationResult } from './integration-result-history';
 import { cardFingerprint, finishCard, integrationQueue } from './integration-queue';
 import { cardSessionOccupied } from './local-session-occupancy';
+import { runDependencyRows } from './parallel-runs';
 import { latestCardRun } from './phase-rules';
 import { contains, gitIn, line, type Git } from './project-git';
 import { assertProjectCanStart } from './project-pause';
@@ -38,11 +39,14 @@ function find(store: StudioStore, git: Git, cardId: string): Found | null {
 
 /** Cards that were planned to follow this one and came into the project after it. */
 function neededBy(store: StudioStore, item: ItemRow) {
-  return store.db.prepare(`SELECT DISTINCT c.id, c.title FROM cards c JOIN integration_items i ON i.card_id = c.id AND i.state = 'integrated' AND i.id <> @item AND i.updated_at >= @at
-    WHERE c.project_id = @project AND c.id IN (SELECT child_card_id FROM card_splits WHERE depends_on_card_id = @card
-      UNION SELECT child_card_id FROM card_run_dependencies WHERE prerequisite_card_id = @card
-      UNION SELECT child_card_id FROM whiteboard_edge_dependencies WHERE prerequisite_card_id = @card) ORDER BY i.id`)
-    .all({ item: item.id, at: item.updated_at, project: item.project_id, card: item.card_id }) as { id: string; title: string }[];
+  const later = store.db.prepare(`SELECT DISTINCT c.id, c.title FROM cards c JOIN integration_items i ON i.card_id = c.id AND i.state = 'integrated' AND i.id <> @item AND i.updated_at >= @at
+    WHERE c.project_id = @project ORDER BY i.id`)
+    .all({ item: item.id, at: item.updated_at, project: item.project_id }) as { id: string; title: string }[];
+  const ids = later.map(card => card.id);
+  // Keep the original warning as well: a later split cannot erase an earlier consumer.
+  const required = new Set([...runDependencyRows(store, ids, true), ...runDependencyRows(store, ids)]
+    .filter(link => link.prerequisite_id === item.card_id).map(link => link.child_card_id));
+  return later.filter(card => required.has(card.id));
 }
 
 /** The report of a run in Roblox Studio stands in its output. Its changes are in the game and not in Git. */
