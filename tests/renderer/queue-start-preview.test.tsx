@@ -22,7 +22,7 @@ const snapshot: ProjectSnapshot = {
 };
 const candidate = { id: 'card', projectId: 'project', columnId: 'execute', title: 'Build login', description: '',
   priority: 'none' as const, labels: [], position: 0, createdAt: route.createdAt, updatedAt: route.updatedAt, archivedAt: null };
-const outlook: QueueOutlook = { width: { cards: 1, set: 1, reason: null }, deviceLimit: null, next: [], waiting: { cards: [], more: false } };
+const outlook: QueueOutlook = { width: { cards: 1, set: 1, reason: null }, deviceLimit: null, next: [], waiting: { cards: [], more: false }, divided: [] };
 
 let root: Root | null = null;
 let host: HTMLDivElement | null = null;

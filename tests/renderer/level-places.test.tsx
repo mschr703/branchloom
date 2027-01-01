@@ -192,7 +192,7 @@ it('keeps saved steps as they are and drops invalid levels when changing models'
   }
   const updateDraftWorkflow = vi.fn(async (input: unknown) => input);
   vi.stubGlobal('studio', new Proxy({ codexModels: async () => [...models, { id: 'model-new', efforts: ['medium', 'max'] }, { id: 'model-b', efforts: ['medium'] }], updateDraftWorkflow,
-    queueOutlook: async () => ({ width: { cards: 1, set: 1, reason: null }, deviceLimit: null, next: [], waiting: { cards: [], more: false } }) } as Record<string, unknown>, {
+    queueOutlook: async () => ({ width: { cards: 1, set: 1, reason: null }, deviceLimit: null, next: [], waiting: { cards: [], more: false }, divided: [] }) } as Record<string, unknown>, {
     get: (known, key: string) => known[key] ?? (key.startsWith('on') ? () => () => undefined : async () => []),
   }));
   const step = { id: 's', columnId: 'work', agentId: 'Nora', model: 'model-a', effort: 'max' as ColumnEffort, requireApproval: false };

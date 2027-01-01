@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { QueueNextCards } from '../../src/renderer/components/QueueCards';
 import type { QueueOutlook } from '../../src/shared/queue-cards';
 
-const outlook = (...next: QueueOutlook['next']): QueueOutlook => ({ next, width: { cards: 1, set: 1, reason: null }, deviceLimit: null, waiting: { cards: [], more: false } });
+const outlook = (...next: QueueOutlook['next']): QueueOutlook => ({ next, width: { cards: 1, set: 1, reason: null }, deviceLimit: null, waiting: { cards: [], more: false }, divided: [] });
 const html = (answer: QueueOutlook | null, error: string | null = null) => renderToStaticMarkup(createElement(QueueNextCards, { outlook: answer, error, language: 'de' }));
 
 describe('queue preview', () => {
