@@ -1,15 +1,19 @@
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import * as launchers from '../../src/main/agent-launcher';
+import { STUDIO_REPOSITORY_REQUIRED } from '../../src/shared/project-git-setup';
+import { setCardAgentChoice } from '../../src/main/card-agent-choice';
+import { WorkflowEngine } from '../../src/main/workflows';
 import { cardLinks } from '../../src/main/card-links';
 import { setClaudeCommands } from '../../src/main/claude-commands';
 import { SessionRunner, type CardStart } from '../../src/main/cli';
 import { deviceRunOverview } from '../../src/main/device-run-overview';
 import { slotLine } from '../../src/main/device-runs';
-import { cardRunGate } from '../../src/main/parallel-runs';
+import { cardRunGate, reserveCardSession } from '../../src/main/parallel-runs';
 import { phaseRules, setPhaseRules } from '../../src/main/phase-rules';
 import { removeFolder } from '../../src/main/remove-folder';
 import { cardStudio, memberUsesStudio, RobloxStudio, setCardStudio, setProjectStudio, studioNote, usesStudio } from '../../src/main/roblox-studio';
@@ -61,6 +65,62 @@ describe('which cards work in Roblox Studio', () => {
     expect(usesStudio(f.store, card.id, agent)).toBe(false);
     expect(() => runner.start(input)).toThrow('Studio-Freigabe');
     expect(f.store.snapshot(f.project.id).sessions).toHaveLength(0);
+  });
+
+  it('refuses a local Studio start without Git before reserving a session', () => {
+    vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: [] });
+    const f = fixture(), { store, project } = f, card = f.card('Bridge');
+    const agent = store.snapshot(project.id).agents.find(a => a.kind === 'codex')!;
+    setProjectStudio(store.db, { projectId: project.id, shared: false, place: garden, codex: true });
+    const runner = new SessionRunner(store, () => undefined, () => undefined, null, null, async () => false, null, undefined, () => {}, f.bridge);
+    onTestFinished(() => runner.dispose());
+    const input = { cardId: card.id, agentId: agent.id, mode: 'one-shot' as const, expectedStudioKey: garden.key };
+    expect(runner.previewStart(input).text).toContain(studioNote(garden.name));
+    expect(() => runner.start(input)).toThrow(STUDIO_REPOSITORY_REQUIRED);
+    expect(store.latestSession(card.id)).toBeNull();
+    expect(existsSync(join(project.path, '.git'))).toBe(false);
+  });
+
+  it.each(['step', 'card', 'same column'] as const)('checks the actual Studio profile before moving a card (%s)', async source => {
+    const f = fixture(), { store, project, columns } = f, card = f.card('Bridge');
+    const agents = store.snapshot(project.id).agents, codex = agents.find(a => a.kind === 'codex')!;
+    const agentId = source === 'card' ? agents.find(a => a.kind === 'claude')!.id : codex.id;
+    const columnId = source === 'same column' ? card.columnId : columns[2]!.id;
+    const scope = { projectId: project.id, cardId: card.id };
+    setProjectStudio(store.db, { projectId: project.id, shared: false, place: garden, codex: true });
+    await f.studio.look();
+    expect(cardRunGate(store, card.id, null, true).canStart).toBe(true);
+    if (source === 'card') {
+      store.updateColumn({ id: columnId, agentId });
+      setCardAgentChoice(store, { ...scope, choice: { agentId: codex.id, model: null, effort: null } });
+    }
+    const { id } = store.createWorkflow({ projectId: project.id, name: 'Test scene', cardIds: [card.id],
+      steps: [{ id: 'run', columnId, agentId, requireApproval: false, useWorktree: false }] });
+    const start = vi.fn((input: CardStart) => reserveCardSession(store, {
+      cardId: input.cardId, agentId: input.agentId!, studio: source === 'step',
+    }));
+    const engine = new WorkflowEngine(store, { start, stop: vi.fn() });
+    engine.setState({ id, state: 'running' });
+    expect(start).not.toHaveBeenCalled();
+    expect(store.workflow(id)).toMatchObject({ state: 'paused', pauseReason: 'user', steps: [{ agentId }],
+      startError: { message: STUDIO_REPOSITORY_REQUIRED } });
+    expect(store.workflowProgress(id, 0)).toMatchObject([{ cardId: card.id, state: 'pending' }]);
+    expect(store.card(card.id).columnId).toBe(card.columnId);
+    expect(store.latestSession(card.id)).toBeNull();
+    if (source === 'card') setCardStudio(store.db, { ...scope, uses: false });
+    else if (source === 'same column') {
+      const expected = phaseRules(store, columnId);
+      setPhaseRules(store, { projectId: project.id, columnId, rules: { ...expected, access: 'read-only' }, expected });
+    } else {
+      // A subfolder of an initialized repository works, even before the first commit.
+      execFileSync('git', ['init', '-q'], { cwd: f.root, windowsHide: true });
+    }
+    expect(start).not.toHaveBeenCalled();
+    engine.setState({ id, state: 'running' });
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ cardId: card.id, agentId: codex.id }));
+    expect(store.card(card.id).columnId).toBe(columnId);
+    expect(store.workflowProgress(id, 0)).toMatchObject([{ cardId: card.id, state: 'running' }]);
   });
 
   it('keeps bearer credentials out of argv and ignores the personal Codex configuration', () => {

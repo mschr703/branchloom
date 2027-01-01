@@ -44,7 +44,7 @@ import { assertClaudeCardProfile, claudeRunArgs, runRights } from '../shared/age
 import { canOnlyRead } from '../shared/phase-rules';
 import { refuseDuringSetup } from './claude-terminal';
 import { claudeCommands, commandAgent, COMMANDS_NOTE, lacksCommands, SHARED_COMMANDS_NOTE, sharedFoldersNote, withoutPush } from './claude-commands';
-import { checkStudioTarget, studioNote, studioPlace, studioReport, usesStudio } from './roblox-studio';
+import { checkStudioRepository, checkStudioTarget, studioNote, studioPlace, studioReport, usesStudio } from './roblox-studio';
 import { NO_STUDIO_ACCESS, studioCodexArgs, studioCodexProfile, type RobloxStudioBridge } from './roblox-studio-bridge';
 import type { CodexUsageLimit } from './codex-usage-limit';
 import { assertConversationRules, conversationFileParts, conversationMessage, recordTold } from './claude-conversation';
@@ -513,6 +513,7 @@ export class SessionRunner {
     if (input.conversation && (!['codex', 'claude'].includes(agent.kind) || input.mode !== 'one-shot' || input.readOnly)) throw new Error('Only a one-shot run of Codex or Claude Code keeps its conversation.');
     const start = this.compose(input, card, agent, onlyReads);
     const { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands, filesOnly, studio } = start;
+    if (studio && !shared && !input.useWorktree) checkStudioRepository(project.path, agent);
     const references = memory?.receipt.filter(source => source.kind === 'reference').map(source => source.id) ?? [];
     const assertCurrent = () => {
       assertSkillAccess(readable, start.fileSources.find(source => source?.part?.id === 'skills'));

@@ -57,6 +57,7 @@ function run(cwd: string, args: string[], input?: Buffer | RefCreation) {
 }
 
 const skip = /^(?:node_modules|\.venv|venv|vendor|\.cache|\.next|\.nuxt|dist|build|out|target|coverage|\.idea|\.vs|\.ssh|\.aws|\.gnupg|\.config|\.gitconfig|\.netrc|\.DS_Store|.*\.(?:log|db|sqlite3?|bak|zip|7z|gz|tar))$/i;
+const studioLocks = ['.rbxl.lock', '.rbxlx.lock'];
 const maxFile = 5 * 1024 * 1024;
 type Entry = { name: string; bytes: Buffer; mode: string };
 
@@ -74,7 +75,7 @@ async function inspect(root: string, scratch: string) {
       const name = prefix + leaf, path = join(folder, leaf), info = await lstat(path);
       if (skip.test(leaf) || PROGRAM.test(leaf) || sensitivePath(name) || info.isSymbolicLink()) excluded.push(name + (info.isDirectory() ? '/' : ''));
       else if (info.isDirectory()) await visit(path, name + '/');
-      else if (!info.isFile() || info.nlink !== 1 || info.size > maxFile) excluded.push(name);
+      else if (!info.isFile() || info.nlink !== 1 || info.size > maxFile || studioLocks.some(suffix => leaf.toLowerCase().endsWith(suffix))) excluded.push(name);
       else names.push(name);
     }
   }
@@ -120,12 +121,15 @@ async function firstCommit(scratch: string, files: Entry[], excluded: string[]) 
   lines.push(Buffer.from('\ndone\n'));
   await run(scratch, ['fast-import', '--quiet', '--done'], Buffer.concat(lines));
   await run(scratch, ['read-tree', 'HEAD']);
-  if (excluded.length) {
-    const info = join(scratch, '.git', 'info');
-    await mkdir(info, { recursive: true });
-    const patterns = excluded.map(name => '/' + name.replace(/[[\]*?\\ ]/g, '\\$&'));
-    await writeFile(join(info, 'exclude'), patterns.join('\n') + '\n', { flag: 'wx' });
-  }
+  const info = join(scratch, '.git', 'info');
+  await mkdir(info, { recursive: true });
+  // Studio can create its lock after setup. Match files only, even on case-sensitive checkouts.
+  const patterns = studioLocks.flatMap(suffix => {
+    const pattern = '*' + suffix.replace(/[a-z]/g, c => '[' + c + c.toUpperCase() + ']');
+    return [pattern, '!' + pattern + '/'];
+  });
+  patterns.push(...excluded.map(name => '/' + name.replace(/[[\]*?\\ ]/g, '\\$&')));
+  await writeFile(join(info, 'exclude'), patterns.join('\n') + '\n', { flag: 'wx' });
 }
 
 // Never let discovery fall through to a surrounding repository if this .git vanishes.

@@ -1,3 +1,4 @@
+export const STUDIO_REPOSITORY_REQUIRED = 'Für diesen Codex-Start in Roblox Studio braucht der Projektordner Git. Öffne Einstellungen → Git und prüfe die Vorschau unter „Git hier einrichten“.';
 export const WORKTREE_REPOSITORY_REQUIRED = 'Für einen isolierten Worktree muss der Projektordner in einem Git-Repository liegen.';
 
 /** Only the main process chooses a directory and retains the reviewed operation. */

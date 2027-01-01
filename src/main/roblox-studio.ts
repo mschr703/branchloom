@@ -5,6 +5,8 @@ import { copyFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { basename, extname, isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type Database from 'better-sqlite3';
+import { findRepository } from './git-defaults';
+import { STUDIO_REPOSITORY_REQUIRED } from '../shared/project-git-setup';
 import { canUseStudio } from '../shared/roblox-studio';
 import type { CardStudio, OpenStudioPlace, ProjectStudio, SetCardStudioInput, SetProjectStudioInput, StudioCard, StudioPlace, StudioState } from '../shared/roblox-studio';
 import type { AgentPreset } from '../shared/types';
@@ -78,6 +80,13 @@ export function setCardStudio(db: Database.Database, input: SetCardStudioInput):
 }
 
 type Profile = Pick<AgentPreset, 'args' | 'kind'>;
+
+// The Studio bridge isolates Codex from the personal configuration that may
+// otherwise trust this directory. A checkout is enough, even before its first commit.
+export function checkStudioRepository(projectPath: string, agent: Profile): void {
+  if (agent.kind === 'codex' && !agent.args.includes('--skip-git-repo-check') && !findRepository(projectPath))
+    throw new Error(STUDIO_REPOSITORY_REQUIRED);
+}
 
 /** Whether an automatic run of this agent on this card works in Studio. It has to be allowed to run commands and to change something. */
 export function usesStudio(store: StudioStore, cardId: string, agent: Profile, columnId?: string): boolean {

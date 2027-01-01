@@ -461,6 +461,20 @@ const labels = {
     'zh-CN': '已找到 Git 初始版本。可以重试此步骤。',
     ru: 'Исходная версия Git найдена. Можно повторить этот шаг.',
   },
+  studioNeedsGit: {
+    de: 'Beim letzten Start von Codex in Roblox Studio fehlte Git im Projektordner. Prüfe die Git-Einrichtung.',
+    en: 'The last Codex run in Roblox Studio could not start because the project folder had no Git repository. Check the Git setup.',
+    fr: 'Codex n’a pas pu démarrer dans Roblox Studio car le dossier du projet ne contenait pas de dépôt Git. Vérifiez la configuration de Git.',
+    'zh-CN': '上次启动时，项目文件夹中没有 Git 仓库，Codex 无法在 Roblox Studio 中运行。请检查 Git 设置。',
+    ru: 'В прошлый раз Codex не смог запуститься в Roblox Studio, так как в папке проекта не было репозитория Git. Проверьте настройку Git.',
+  },
+  studioGitFound: {
+    de: 'Git-Repository gefunden. Beim Fortsetzen prüft Branchloom den Start erneut.',
+    en: 'Git repository found. Branchloom will check again when you resume.',
+    fr: 'Dépôt Git détecté. Branchloom vérifiera à nouveau les conditions de démarrage à la reprise.',
+    'zh-CN': '已找到 Git 仓库。继续时，Branchloom 会重新检查启动条件。',
+    ru: 'Репозиторий Git найден. При продолжении Branchloom снова проверит условия запуска.',
+  },
   needsGit: {
     de: 'Für eigene Arbeitskopien zuerst den Git-Stand prüfen.',
     en: 'Check the Git starting point before using separate working copies.',

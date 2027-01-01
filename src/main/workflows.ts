@@ -25,7 +25,7 @@ import { REVIEW_PASS_MARKER, heldBackFor, queueReviewDiff, recordQueueAgentRevie
 import { requireReviewableLaunch } from './board-reviews';
 import { leaveSlotLine, waitForSlot } from './device-runs';
 import { agentForStep, recordStepAgentReplacement } from './card-agent-choice';
-import { usesStudio } from './roblox-studio';
+import { checkStudioRepository, usesStudio } from './roblox-studio';
 import { saveCardWork } from './card-work-commit';
 import { cardWorkspace } from './card-workspace';
 import { stepUsesOwnFolder } from '../shared/card-workspace';
@@ -473,7 +473,15 @@ export class WorkflowEngine {
             this.checkPlanStep(workflow);
             // A card can override its column. Check the program which would
             // actually run before moving the card or spending a round attempt.
-            if (starting.agentId) this.runner.checkAgentProgram?.(starting.agentId);
+            if (starting.agentId) {
+              this.runner.checkAgentProgram?.(starting.agentId);
+              if (!step.qualityReview && !this.inOwnFolder(workflow, card.id)) {
+                const profile = this.store.agent(starting.agentId);
+                if (profile.kind === 'codex' && usesStudio(this.store, card.id, profile, step.columnId)
+                  && localProject(this.store, workflow.projectId))
+                  checkStudioRepository(this.store.project(workflow.projectId).path, profile);
+              }
+            }
             // A new run invalidates the signed result. Check before moving the card or spending a round attempt.
             if (step.agentId) requireReviewableLaunch(this.store.db, card.id, this.store.column(step.columnId).name);
             if (workflow.plan && step.agentId) attempt = this.rounds.reserve(workflow);

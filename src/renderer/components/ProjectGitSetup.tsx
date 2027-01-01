@@ -33,7 +33,7 @@ interface Props {
   onChanged?: () => void;
   onSaving?: (saving: boolean) => void;
   /** In a workflow or card draft, never offer to move the project to a different folder. */
-  currentOnly?: boolean;
+  currentOnly?: boolean | 'studio';
 }
 
 export function ProjectGitSetup({ projectId, language, disabled, onRead, onChanged, onSaving, currentOnly }: Props) {
@@ -106,13 +106,13 @@ export function ProjectGitSetup({ projectId, language, disabled, onRead, onChang
     heading.current?.scrollIntoView?.({ block: 'start' });
   }, [preview, saved, problem, busy]);
 
-  if (location?.status === 'team') return null;
+  if (location?.status === 'team' || currentOnly === 'studio' && location?.status === 'connected') return null;
   const files = (label: string, names: string[]) => names.length > 0 && <details open={names.length <= 5}>
     <summary>{label}</summary><ul>{names.map(name => <li key={name}><bdi>{name}</bdi></li>)}</ul>
   </details>;
   const path = (label: string, value: string) => <p>{label} <bdi>{value}</bdi></p>;
   return <section className="project-git-setup" aria-busy={!!busy} data-preview={preview?.kind}>
-    <h3 ref={heading} tabIndex={-1}>{location?.missingCommit || currentOnly && problem ? t('Arbeitskopien vorbereiten') : location?.status === 'connected' ? t('Git-Repository gefunden') : t('Git einrichten')}</h3>
+    <h3 ref={heading} tabIndex={-1}>{location?.missingCommit || currentOnly === true && problem ? t('Arbeitskopien vorbereiten') : location?.status === 'connected' ? t('Git-Repository gefunden') : t('Git einrichten')}</h3>
     {location && path(t('Projektordner'), location.path)}
     {location?.root && location.path !== location.root && path(t('Repository'), location.root)}
     {saved && <p role="status">{saved === 'create' ? t('Der erste Stand ist lokal gespeichert.') : t('Der Projektordner wurde gewechselt.')}</p>}
@@ -136,7 +136,7 @@ export function ProjectGitSetup({ projectId, language, disabled, onRead, onChang
         <button type="button" className="text-button" disabled={blocked} onClick={() => void run('read', true)}>{t('Abbrechen')}</button>
       </div>
     </> : location && <>
-      {location.status === 'plain' && <p>{t(currentOnly ? 'Arbeitskopien brauchen einen ersten gemeinsamen Stand. Prüfe vor dem Speichern die Dateien.'
+      {location.status === 'plain' && currentOnly !== 'studio' && <p>{t(currentOnly ? 'Arbeitskopien brauchen einen ersten gemeinsamen Stand. Prüfe vor dem Speichern die Dateien.'
         : 'Dieser Ordner hat noch kein Git. Ideen kannst du auch ohne Git sammeln.')}</p>}
       {location.missingCommit && <p>{t(location.emptyBranch
         ? 'Der Ordner ist leer. Für getrennte Arbeitskopien brauchen die Agenten einen ersten gemeinsamen Stand.'

@@ -1,3 +1,4 @@
+import { STUDIO_REPOSITORY_REQUIRED } from '../shared/project-git-setup';
 import type { Phrases } from './phrase-book';
 
 /** What the main process reports in German only about the board, the queue, workflows, runs and Git. It can surface anywhere in the app. */
@@ -183,6 +184,12 @@ export const boardMessages = {
   'Die letzte oder eine klar benannte Abschluss-Spalte kann nicht als automatisches Review-Ziel dienen.': ['The last column, or one clearly named for finished cards, cannot be the automatic review target.', 'La dernière colonne, ou une colonne clairement réservée aux cartes terminées, ne peut pas servir de cible automatique pour la revue.', '最后一列或名称明确表示已完成的列不能作为自动审查目标。', 'Последний столбец или столбец с явным названием для готовых карточек не может быть автоматической целью проверки.'],
   'Review-Vormerkung konnte nicht sicher gespeichert werden.': ['The review could not be saved reliably.', 'Impossible d’enregistrer la revue de façon sûre.', '无法可靠地保存审查标记。', 'Не удалось надёжно сохранить отметку о проверке.'],
   // Worktree and Git
+  [STUDIO_REPOSITORY_REQUIRED]: [
+    'This Codex run in Roblox Studio needs a Git repository in the project folder. Open Settings → Git and review the preview under “Set up Git here”.',
+    'Pour démarrer Codex dans Roblox Studio, le dossier du projet doit contenir un dépôt Git. Ouvrez Paramètres → Git et vérifiez l’aperçu sous « Configurer Git ici ».',
+    '本次在 Roblox Studio 中启动 Codex 需要项目文件夹中有 Git 仓库。请打开“设置 → Git”，在“在此设置 Git”下查看预览。',
+    'Для этого запуска Codex в Roblox Studio нужен репозиторий Git в папке проекта. Откройте «Настройки → Git» и проверьте список файлов в разделе «Настроить Git здесь».',
+  ],
   'Für einen isolierten Worktree muss der Projektordner in einem Git-Repository liegen.': ['The project folder must be inside a Git repository to use a separate worktree.', 'Le dossier du projet doit se trouver dans un dépôt Git pour utiliser un worktree isolé.', '要使用独立工作树，项目文件夹必须位于 Git 仓库中。', 'Для отдельного рабочего дерева папка проекта должна находиться в репозитории Git.'],
   'Für diese Karte gibt es keinen gespeicherten Git-Worktree.': ['No Git worktree is saved for this card.', 'Aucun worktree Git n’est enregistré pour cette carte.', '此卡片没有已保存的 Git 工作树。', 'Для этой карточки нет сохранённого рабочего дерева Git.'],
   'Für diese Karte ist kein Worktree angelegt.': ['This card has no worktree yet.', 'Cette carte n’a pas encore de worktree.', '此卡片尚未创建工作树。', 'Для этой карточки рабочее дерево ещё не создано.'],

@@ -313,6 +313,29 @@ describe('local project Git setup', () => {
     expect(readFileSync(join(path, '.env.local'), 'utf8')).toBe('private');
   });
 
+  it('leaves Studio locks out of the previewed commit without touching them or other lock files', async () => {
+    const included = ['Game.rbxlx', 'package-lock.json', 'yarn.lock'];
+    const excluded = ['Game.RBXLX.Lock', 'Other.rbxl.lock'];
+    for (const name of [...included, ...excluded]) writeFileSync(join(path, name), name);
+    const plan = await preview();
+    expect(plan).toMatchObject({ preview: { included, excluded } });
+    expect(await apply(plan)).toMatchObject({ status: 'connected' });
+    expect(git(path, 'ls-files')).toBe(included.join('\n'));
+    for (const name of excluded) expect(readFileSync(join(path, name), 'utf8')).toBe(name);
+    expect(git(path, 'status', '--porcelain')).toBe('');
+  });
+
+  it('ignores newly created Studio locks locally even when none existed at setup', async () => {
+    expect(await apply(await preview())).toMatchObject({ status: 'connected' });
+    expect(existsSync(join(path, '.gitignore'))).toBe(false);
+    mkdirSync(join(path, 'levels'));
+    mkdirSync(join(path, 'folder.rbxl.lock'));
+    for (const name of ['Game.RbXl.LoCk', 'levels/Map.RBXLX.LOCK', 'folder.rbxl.lock/keep.txt', 'yarn.lock'])
+      writeFileSync(join(path, name), name);
+    expect(git(path, '-c', 'core.ignoreCase=false', 'status', '--porcelain', '--untracked-files=all'))
+      .toBe('?? folder.rbxl.lock/keep.txt\n?? yarn.lock');
+  });
+
   it('rejects equal-size edits, new repositories and unreadable folders without partial setup', async () => {
     writeFileSync(join(path, 'a'), 'one');
     const before = await preview();

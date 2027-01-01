@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import './native-dialog';
-import { WORKTREE_REPOSITORY_REQUIRED } from '../../src/shared/project-git-setup';
+import { STUDIO_REPOSITORY_REQUIRED, WORKTREE_REPOSITORY_REQUIRED } from '../../src/shared/project-git-setup';
 import { act, useState } from 'react';
 import { IdeaTaskPlan } from '../../src/renderer/components/IdeaTaskPlan';
 import { WorkflowView } from '../../src/renderer/components/WorkflowView';
@@ -803,6 +803,83 @@ it.each(['plain', 'missing', 'connected', 'direct', 'paused'] as const)('checks 
     expect(draft.startError?.message).toBe(WORKTREE_REPOSITORY_REQUIRED);
   }
   expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
+function studioGitSetup(withCopy = false) {
+  const f = setup();
+  const inspect = vi.fn();
+  Object.assign(f.api, {
+    workflowAgentSettings: vi.fn().mockResolvedValue({ agentId: '', model: '', effort: '' }),
+    projectGitSetup: inspect, reviewedPlans: vi.fn().mockResolvedValue([]), reviewRules: vi.fn().mockResolvedValue([]),
+    queueOutlook: vi.fn().mockResolvedValue(null), queueResults: vi.fn().mockResolvedValue(null),
+  });
+  const step = { id: 'build', columnId: 'step1', agentId: 'builder', requireApproval: false };
+  const flow: Workflow = { id: 'studio', projectId, name: 'Scene', cardIds: ['existing'], state: 'paused', pauseReason: 'user', currentStep: 0,
+    createdAt: time, updatedAt: time, steps: [step], startError: { at: time, message: STUDIO_REPOSITORY_REQUIRED } };
+  f.snapshot.workflows = [flow];
+  if (withCopy) f.snapshot.workflows.push({ ...flow, id: 'copy', name: 'Separate', state: 'draft', pauseReason: undefined, startError: undefined,
+    steps: [{ ...step, useWorktree: true }] });
+  const render = () => act(async () => f.root.render(<UiLanguageContext.Provider value="en">
+    <WorkflowView snapshot={{ ...f.snapshot }} mutate={fn => fn()} />
+  </UiLanguageContext.Provider>));
+  const start = (id: string) => f.host.querySelector<HTMLButtonElement>('#workflow-' + id + ' .workflow-actions button.primary-button')!;
+  return { ...f, inspect, flow, render, start };
+}
+
+it('offers a local Git preview after a Studio refusal and waits for an explicit resume after setup', async () => {
+  const f = studioGitSetup();
+  const plain = { status: 'plain', path: 'example', root: null };
+  f.inspect.mockResolvedValueOnce(plain)
+    .mockResolvedValueOnce({ ...plain, preview: { kind: 'create', token: 'seen', included: [], excluded: ['Scene.rbxl'] } })
+    .mockResolvedValueOnce({ status: 'connected', path: 'example', root: 'example' });
+  vi.stubGlobal('confirm', vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true));
+  await f.render();
+  expect(f.inspect).toHaveBeenCalledExactlyOnceWith({ projectId, action: 'inspect' });
+  const scene = f.host.querySelector('#workflow-studio')!;
+  expect(scene.textContent).toContain('Roblox Studio');
+  expect(scene.textContent).not.toContain('Working copies need');
+  expect(scene.textContent).not.toContain('Choose existing repository');
+  await f.click('Set up Git here');
+  expect(scene.textContent).toContain('Scene.rbxl');
+  await f.click('Save first snapshot');
+  expect(f.inspect).toHaveBeenLastCalledWith({ projectId, action: 'preview' });
+  await f.click('Save first snapshot');
+  expect(f.inspect).toHaveBeenLastCalledWith({ projectId, action: 'apply', token: 'seen' });
+  expect(scene.querySelector('.workflow-actions')?.textContent).toContain('Git repository found');
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+  expect(f.flow.startError?.message).toBe(STUDIO_REPOSITORY_REQUIRED);
+  await f.click('Resume');
+  expect(f.api.setWorkflowState).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'studio', state: 'running' }));
+});
+
+it('accepts a Studio repository without a first commit and clears the hint for a different error', async () => {
+  const f = studioGitSetup();
+  f.inspect.mockResolvedValue({ path: 'example', root: 'example', status: 'connected', missingCommit: true, emptyBranch: 'main' });
+  await f.render();
+  expect(f.host.querySelector('#workflow-studio .workflow-actions')?.textContent).toContain('Git repository found');
+  expect(f.host.querySelector('.workflow-list .project-git-setup')).toBeNull();
+  expect(f.start('studio').disabled).toBe(false);
+  f.snapshot.workflows = [{ ...f.flow, startError: { at: time, message: 'Different problem' } }];
+  await f.render();
+  expect(f.host.querySelector('#workflow-studio')?.textContent).toContain('Different problem');
+  expect(f.inspect).toHaveBeenCalledOnce();
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
+it.each(['plain', 'unborn', 'ready'])('keeps a previous Studio refusal separate from a worktree requirement (%s)', async mode => {
+  const f = studioGitSetup(true);
+  f.inspect.mockResolvedValue({ path: 'example', root: mode === 'plain' ? null : 'example',
+    status: mode === 'plain' ? 'plain' : 'connected', ...(mode === 'unborn' && { missingCommit: true }) });
+  await f.render();
+  expect(f.inspect).toHaveBeenCalledExactlyOnceWith({ projectId, action: 'inspect' });
+  expect(f.start('copy').disabled).toBe(mode !== 'ready');
+  expect(f.start('studio').disabled).toBe(false);
+  expect(f.host.querySelector('#workflow-studio .workflow-actions')?.textContent)
+    .toContain(mode === 'plain' ? 'Roblox Studio' : 'Git repository found');
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+  // A changed profile or deselected Studio target can be checked by the next deliberate attempt.
+  await f.click('Resume');
+  expect(f.api.setWorkflowState).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'studio', state: 'running' }));
 });
 
 it('edits a conversation before sending and requires a deliberate match before creating any draft', async () => {
