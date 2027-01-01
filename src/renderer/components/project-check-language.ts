@@ -176,15 +176,25 @@ export const projectCheckText = phraseBook({
   'Prüfung unterbrochen': ['Check interrupted', 'Vérification interrompue', '检查已中断', 'Проверка прервана'],
   'Noch keine Prüfung': ['No checks yet', 'Aucune vérification', '尚未检查', 'Проверок пока нет'],
   'Prüfrunden und Automatik': ['Rounds and automation', 'Tests et automatisation', '检查轮数和自动化', 'Проверки и автоматизация'],
+  'Prüfrunden': ['Check rounds', 'Tours de vérification', '检查轮数', 'Раунды проверки'],
   'Modellaufrufe': ['Model calls', 'Appels au modèle', '模型调用', 'Обращения к модели'],
   'Für einen Vorschlag und einen Test brauchst du mindestens zwei Modellaufrufe.': [
     'A proposal and a test require at least two model calls.',
     'Une proposition et un test nécessitent au moins deux appels au modèle.',
     '生成建议并进行测试至少需要两次模型调用。', 'Для предложения и проверки нужно не менее двух обращений к модели.',
   ],
-  'Budget aufgebraucht. Für eine neue Prüfung musst du ein neues Budget bestätigen.': [
-    'Budget used up. Confirm a new budget to run another check.', 'Limite atteinte. Confirmez une nouvelle limite pour poursuivre.',
-    '预算已用完。如需再次检查，请确认新预算。', 'Лимит исчерпан. Для новой проверки подтвердите новый лимит.',
+  'Die letzte freigegebene Prüfrunde ist beendet.': [
+    'The last approved check round has ended.', 'Le dernier tour de vérification autorisé est terminé.',
+    '最后一轮获准的检查已结束。', 'Последний разрешённый раунд проверки завершён.',
+  ],
+  'Alle freigegebenen Modellaufrufe sind verbraucht.': [
+    'All approved model calls have been used.', 'Tous les appels au modèle autorisés ont été utilisés.',
+    '已用完所有获准的模型调用次数。', 'Все разрешённые обращения к модели использованы.',
+  ],
+  'Prüfrunden und Modellaufrufe sind ausgeschöpft.': [
+    'Both the check round limit and the model call limit have been reached.',
+    'Les limites de tours de vérification et d’appels au modèle sont atteintes.',
+    '检查轮数和模型调用次数均已达到上限。', 'Достигнуты оба лимита — раундов проверки и обращений к модели.',
   ],
   'Neue Prüfung einrichten': ['Set up a new check', 'Préparer un nouveau test', '设置新检查', 'Настроить новую проверку'],
   'Den bisherigen Seitenweg für die ausgewählte Fassung übernehmen?': [

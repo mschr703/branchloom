@@ -33,10 +33,6 @@ function editable(view: View): Config {
   };
 }
 
-function allowance(t: CheckText, view: View) {
-  return view.config && <span className="project-check-meta">{t('Modellaufrufe')} {view.calls} / {view.config.maxCalls}</span>;
-}
-
 function History({ reports, t, openCard, repair, disabled, team }: {
   team: boolean;
   reports: ProjectCheckReport[];
@@ -301,7 +297,9 @@ export function ProjectCheckPanel({ projectId, remote, language, onOpenCard }: P
   const used = phase === 'ready' && config?.goal === draft.goal.trim() && config.agentId === draft.agentId ? view.calls : 0;
   const needsEvidence = team && draft.target.kind === 'project' && !draft.steps.some(step => step.manual);
   const canRun = allow && !needsEvidence && validSteps(draft.steps, draft.target.kind) && used < draft.maxCalls;
-  const spent = !!config && (view.calls >= config.maxCalls || history.length >= config.maxRounds);
+  const roundsSpent = !!config && history.length >= config.maxRounds;
+  const callsSpent = !!config && view.calls >= config.maxCalls;
+  const spent = roundsSpent || callsSpent;
   const tested = !!history.length && !busy(phase);
   const retry = !!config && tested && match(config) && !spent && !needsEvidence && !config.steps.some(step => step.manual);
   function repeat() {
@@ -353,9 +351,12 @@ export function ProjectCheckPanel({ projectId, remote, language, onOpenCard }: P
       {editing && <Setup team={!!remote} t={t} view={view} config={draft} change={change}
         plan={plan} canPlan={canPlan} used={used} disabled={disabled} searched={searched} search={() => void request('targets')} />}
       {!editing && config && <section className="project-check-section">
-        <div className="project-check-row">
+        <div className="project-check-actions">
           <h3>{t(tested && phase !== 'waiting' && history[0]?.superseded ? 'Früherer Projektstand' : phases[phase])}</h3>
-          {allowance(t, view)}
+          <div className="project-check-actions project-check-meta">
+            <span>{t('Prüfrunden')} {history.length} / {config.maxRounds}</span>
+            <span>{t('Modellaufrufe')} {view.calls} / {config.maxCalls}</span>
+          </div>
         </div>
         <p><bdi>{config.goal}</bdi></p>
         <div className="project-check-meta"><bdi>{view.profiles.find(profile => profile.id === config.agentId)?.name}</bdi>
@@ -371,7 +372,9 @@ export function ProjectCheckPanel({ projectId, remote, language, onOpenCard }: P
         {tested && !match(config) && <p role="status">{t('Ziel oder Profil nicht mehr verfügbar. Wähle eine neue Kombination.')}</p>}
         {tested && (config.steps.some(step => step.manual)
           ? <p>{t('Die Angabe gilt für diese Prüfung. Für eine neue Runde bestätige deine Beobachtungen erneut.')}</p>
-          : spent && <p>{t('Budget aufgebraucht. Für eine neue Prüfung musst du ein neues Budget bestätigen.')}</p>)}
+          : spent && <p>{t(roundsSpent && callsSpent ? 'Prüfrunden und Modellaufrufe sind ausgeschöpft.'
+            : roundsSpent ? 'Die letzte freigegebene Prüfrunde ist beendet.'
+            : 'Alle freigegebenen Modellaufrufe sind verbraucht.')}</p>)}
       </section>}
       {!editing && <History team={!!remote} t={t} reports={history} openCard={onOpenCard} disabled={disabled}
         repair={view.canRepair && tested && !!history[0]?.steps?.length ? repairCard : undefined} />}

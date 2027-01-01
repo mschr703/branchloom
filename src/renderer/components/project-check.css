@@ -32,6 +32,7 @@ dialog.project-check {
 .project-check h3 { font-weight: 580; font-size: 16px; }
 .project-check p, .project-check-meta, .project-check dt { color: var(--muted); font-size: 13px; max-width: 68ch; }
 .project-check .project-check-meta { font-variant-numeric: tabular-nums; }
+.project-check-actions > h3 { margin-inline-end: auto; }
 .project-check p[role="alert"], .project-check [data-tone="error"] { color: var(--danger); }
 .project-check [data-tone="good"] { color: var(--positive); }
 .project-check-grid { display: grid; align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px 16px; }

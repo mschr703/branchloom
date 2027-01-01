@@ -325,6 +325,40 @@ it('drops unsent text once the check itself has changed', async () => {
   expect(find('dialog')).toBeNull();
 });
 
+it.each([
+  { maxRounds: 1, calls: 0, reason: 'Die letzte freigegebene Prüfrunde ist beendet.' },
+  { maxRounds: 2, calls: 2, reason: 'Alle freigegebenen Modellaufrufe sind verbraucht.' },
+  { maxRounds: 1, calls: 2, reason: 'Prüfrunden und Modellaufrufe sind ausgeschöpft.' },
+  { maxRounds: 2, calls: 1, reason: '' },
+])('explains the actual check limit after an incomplete round ($maxRounds rounds, $calls calls)', async ({ maxRounds, calls, reason }) => {
+  const { projectCheck } = await mount(view({ config: { ...config, target: studio, maxRounds, maxCalls: 2 }, targets: [target, studio],
+    calls, phase: 'untested', history: [{ at: 1000, phase: 'untested', target: studio,
+      summary: 'Suche unvollständig', observations: [{ status: 'untested', detail: 'Offen' }] }] }));
+  const status = find('.project-check-section').textContent!;
+  expect(status).toContain(`Prüfrunden 1 / ${maxRounds}`);
+  expect(status).toContain(`Modellaufrufe ${calls} / 2`);
+  expect(status).not.toContain('Budget aufgebraucht');
+  if (reason) {
+    expect(status).toContain(reason);
+    expect(button('Ablauf erneut prüfen')).toBeUndefined();
+  } else {
+    expect(status).not.toMatch(/letzte freigegebene|verbraucht|ausgeschöpft/);
+    expect(button('Ablauf erneut prüfen').disabled).toBe(false);
+  }
+  expect(button('Neue Prüfung einrichten').disabled).toBe(false);
+  expect(projectCheck).toHaveBeenCalledTimes(1);
+});
+
+it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('translates check limits separately from the result (%s)', async language => {
+  await mount({ ...failed(), calls: 0, config: { ...config, maxRounds: 1 } }, language);
+  const t = projectCheckText.speak(language);
+  const section = find('.project-check-section').textContent!;
+  expect(section).toContain(t('Prüfrunden') + ' 1 / 1');
+  expect(section).toContain(t('Modellaufrufe') + ' 0 / 3');
+  expect(section).toContain(t('Die letzte freigegebene Prüfrunde ist beendet.'));
+  expect(section).not.toMatch(/Prüfrunden|Modellaufrufe|freigegebene/);
+});
+
 it('offers no repair for a missing observation and requires confirmation before replacing a spent check', async () => {
   const { projectCheck } = await mount(view({ config, calls: 3, phase: 'untested', history: [{ at: 1000,
     phase: 'untested', summary: 'Kein Nachweis', observations: [{ status: 'untested', detail: 'Offen' }] }] }));
@@ -411,6 +445,8 @@ it('requires explicit consent for user observations, cancels automatic actions a
   await click('Prüfung starten');
   expect(projectCheck).toHaveBeenLastCalledWith({ scope, action: 'run', revision: 'r1', config: sent });
   expect(find('.project-check-report').textContent).toContain(manual.detail);
+  expect(find('.project-check-section').textContent).toContain('bestätige deine Beobachtungen erneut');
+  expect(find('.project-check-section').textContent).not.toContain('Die letzte freigegebene Prüfrunde');
   expect(button('Ablauf erneut prüfen')).toBeUndefined();
   await click('Neue Prüfung einrichten');
   expect(find<HTMLSelectElement>('ol select').value).toBe('');
