@@ -107,9 +107,12 @@ Es ist dieselbe Leiste mit denselben Regeln wie [an der Karte](INTEGRATION_QUEUE
 
 ### Mehrere Karten auf einmal
 
-Unter **Karten gemeinsam testen oder übernehmen** wählst du bis zu 20 fertige Karten aus, einzeln oder mit **Alle auswählen**, und siehst ihre gemeinsame Änderung. Wie es danach weitergeht, hängt vom Projekt ab:
+Wähle unter **Ergebnisse** die Aktion **Mehrere Karten übernehmen** oder öffne im Reiter **Prüfungen** den Bereich **Karten gemeinsam testen oder übernehmen**. Kontrolliere die Auswahl von zwei bis 20 Karten. Ab drei verfügbaren Karten kannst du **Alle auswählen** verwenden.
 
-- **Mit Test** läuft er auf dem gemeinsamen Stand. Besteht er, kommen alle zusammen ins Projekt. Dafür müssen die anderen Agenten des Projekts fertig sein.
+Sind noch Änderungen offen, sichert **Karten speichern und vergleichen** die Beiträge in den einzelnen Arbeitskopien. Sonst wählst du **Änderungen ansehen**. Prüfe den Zielzweig und die gemeinsame Änderung.
+
+- **Nur testen** prüft die Auswahl in einer getrennten Kopie. Bei Erfolg speichert Branchloom den Bericht und die verfügbaren statischen Seiten. Der Projektzweig bleibt unverändert.
+- **Testen und automatisch übernehmen** startet den Test auch nach einer erfolgreichen Probe erneut. Bei Erfolg übernimmt Branchloom die Auswahl direkt. Dieser Klick ist die Freigabe. Dafür müssen die anderen Agenten des Projekts fertig sein.
 - **Ohne Test**, etwa bei einem Roblox-Spiel, bestätigst du einmal mit **Ohne Test übernehmen**. Die Karten kommen dann einzeln nacheinander ins Projekt, auch während andere Agenten weiterarbeiten. Ob sie zusammen laufen, hat niemand geprüft. **Nach dieser Karte anhalten** beendet die Reihe.
 
 Ohne Test hält Branchloom bei der ersten Karte an, die dich braucht, zum Beispiel wenn sie dieselbe Stelle ändert wie das Projekt oder dort inzwischen etwas Neues liegt. Was schon übernommen ist, bleibt, und die übrigen Karten liegen weiter bereit.

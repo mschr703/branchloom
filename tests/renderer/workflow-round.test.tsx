@@ -727,6 +727,29 @@ it('focuses the requested checkout panel only once and carries nothing but an ad
   expect(f.review).not.toHaveBeenCalled();
 });
 
+it('distinguishes an integrated card from the optional current checkout comparison', async () => {
+  const f = ended();
+  f.report.tasks[0]!.savedIntegration = 'integrated';
+  f.review.mockResolvedValueOnce({ cardId: 'logic', sourceStatus: [], targetStatus: [], overlap: [],
+    targetBranch: 'main', ahead: 0, behind: 1 });
+  await f.render('de');
+  await f.click('Rundenergebnisse');
+  const panel = f.host.querySelector('.wf-round-results')!;
+  const receipt = 'Gespeicherte Kartenintegration · Übernommen';
+  const hint = 'Vergleiche bei Bedarf die Arbeitskopie mit dem aktuellen Projektstand.';
+  expect(panel.textContent).toContain(receipt);
+  expect(panel.textContent).toContain(hint);
+  expect(panel.textContent).not.toContain('Arbeitskopie noch nicht geprüft');
+  expect(f.review).not.toHaveBeenCalled();
+  await f.click('Git-Stand prüfen');
+  expect(f.review).toHaveBeenCalledTimes(1);
+  expect(f.review).toHaveBeenCalledWith('logic');
+  expect(panel.textContent).toContain(receipt);
+  expect(panel.textContent).not.toContain(hint);
+  expect(panel.textContent).toContain('Arbeitskopie liegt zurück.');
+  expect(f.workflowRound).not.toHaveBeenCalled();
+});
+
 it('ignores a late Git response after switching to a different round', async () => {
   const f = ended();
   let resolve!: (value: unknown) => void;
@@ -738,7 +761,7 @@ it('ignores a late Git response after switching to a different round', async () 
   await f.click('Previous round');
   await act(async () => resolve({ cardId: 'logic', targetBranch: 'main', sourceStatus: [], targetStatus: [], overlap: [], ahead: 1, behind: 0 }));
   expect(f.host.textContent).not.toContain('Commits are missing from the project.');
-  expect(f.host.textContent).toContain('Checkout not checked yet');
+  expect(f.host.textContent).toContain('You can compare the working copy with the current project.');
   expect(f.review).toHaveBeenCalledTimes(1);
 });
 

@@ -56,13 +56,17 @@ Eigene CLI-Profile brauchen in den Argumenten den Platzhalter `{prompt}`, damit 
 
 Unter **Übernommene Abläufe** kannst du für einen frischen Ablauf **Arbeitsrunde planen** wählen. Gib unter **Neue Starts bis** eine Endzeit innerhalb der nächsten 24 Stunden ein und lege die maximale Zahl an Startversuchen fest. Auch erfolglose Starts können einen Versuch verbrauchen. Das ist keine Preis- oder Tokenobergrenze.
 
-1. Wähle **Umfang prüfen**. Prüfe die aufgeführten Karten, Spalten, Programme und Rechte. Entscheide, ob die markierten Agentenschritte für genau diese Runde vorab freigegeben sind und unabhängige Zweige bei einer Blockade weiterlaufen dürfen.
+1. Lege fest, ob unabhängige Zweige bei einer Blockade weiterlaufen dürfen. Markierte Agentenschritte kannst du für diese Runde vorab freigeben. Wähle **Umfang prüfen**. Prüfe Karten, Spalten, Arbeitskopien, Programme, Rechte, Startversuche und Endzeit. Wenn du eine Einstellung änderst, musst du den Umfang erneut prüfen.
 2. **Diese Runde starten** beginnt mit den ausführbaren Schritten. Die Runde bearbeitet die Zweige nacheinander. Gemeinsame Folgeaufgaben warten auf belegte Ergebnisse aller Vorgänger. Änderungen in getrennten Arbeitsverzeichnissen müssen erst im Zielstand vorliegen.
 3. **Weitere Starts stoppen** verhindert neue Aufträge. Laufende Programme können weiterarbeiten und Kosten verursachen. Zum Beenden eines einzelnen Prozesses verwende den Stopp in seiner Sitzung und warte auf den Exit-Beleg.
 
 Übernimmst du während der Runde eine fertige Karte, geht es mit dem neuen Stand weiter. Ein anderer Commit oder ein Wechsel des Branches im Projektordner beendet die Runde. Label, Priorität, Bereich und Termin einer Karte kannst du währenddessen ändern. Ändert sich die Aufgabe selbst, hält die Runde an.
 
 Die Freigabe erlischt bei Projektpause, Offline-Unterbrechung oder Neustart und am Nutzungslimit von Codex oder Claude Code. Die Runde führt keine automatischen Git-Übernahmen, Veröffentlichungen oder zusätzlichen Testskripte aus. Die lokale Warteschlange und eine Arbeitsrunde können im selben Projekt nicht gleichzeitig laufen.
+
+Nach dem Ende der Runde findest du unter **Rundenergebnisse** die gespeicherten Ergebnisse. Bei mehreren Abläufen wählst du den gewünschten Eintrag unter **Übernommene Abläufe**. **Frühere Runde** wechselt zwischen Runden desselben Ablaufs.
+
+Nach einem [gemeinsamen Test](RESULTS.md#mehrere-karten-auf-einmal) zeigt **Geprüfte Kopie dieser Runde** die getestete Fassung, wenn alle Beiträge aus dieser Runde stammen. **Git-Stand prüfen** vergleicht die aktuelle Arbeitskopie einer einzelnen Karte mit dem Projekt. Nach einer gemeinsamen Übernahme kann die Arbeitskopie zurückliegen, weil das Projekt inzwischen auch die Beiträge der anderen Karten enthält.
 
 Endet die Runde am Nutzungslimit, nennt sie das Programm und, wenn es sie meldet, die Uhrzeit der Rücksetzung. Von selbst geht sie danach nicht weiter, auch wenn noch Zeit und Startversuche übrig sind. Bis zu dieser Uhrzeit beginnt in diesem Ablauf keine neue Runde mit demselben Programm. Angefangene Karten bleiben stehen, bis du sie selbst weiterführst.
 
