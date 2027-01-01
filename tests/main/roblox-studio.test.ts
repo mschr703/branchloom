@@ -6,6 +6,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { removeFolder } from '../../src/main/remove-folder';
 import { changedTheGame, RobloxStudio, setProjectStudio, studioPlace, studioReport } from '../../src/main/roblox-studio';
 import { StudioStore } from '../../src/main/store';
+import { StudioClient } from '../../src/main/roblox-studio-client';
 import { studioStandIn, type StandInPlace } from './roblox-studio-stand-in';
 
 const garden = { key: 'place:4711', name: 'Synthetic Garden' };
@@ -371,6 +372,125 @@ it('stops as soon as another game is open in that window', async () => {
   f.outside.change({ calls: [] });
   expect(await f.studio.finish('run')).toMatchObject({ saved: false });
   expect(f.outside.calls()).toEqual([]);
+});
+
+const unresponsive = { id: 'a', name: 'Harbor.rbxlx', responsive: false };
+const playing = { id: 'a', name: 'Harbor.rbxlx', file: 'Harbor.rbxlx', mode: 'Play', persistedToCloud: false,
+  state: '- Current Studio Mode: Play\n- Available DataModels: Client, Server' };
+
+/** Leave commands on the real transport. Only the inventory is briefly incomplete. */
+async function localPlay(start = true) {
+  const f = fixture();
+  const file = join(f.root, playing.file);
+  writeFileSync(file, 'original');
+  f.outside.change({ studios: [{ id: 'a', name: playing.name, file: playing.file, path: file, mode: 'Edit', persistedToCloud: false }] });
+  await f.studio.look();
+  choose(f, f.studio.project(f.project.id).open[0]!);
+  f.studio.begin({ id: 'run', projectId: f.project.id, title: 'Harbor' });
+  if (start) expect((await f.studio.call('run', 'start_stop_play', { is_start: true })).isError).toBeFalsy();
+  const frames: Array<() => object[]> = [];
+  const call = StudioClient.prototype.call;
+  const spy = vi.spyOn(StudioClient.prototype, 'call').mockImplementation(function(this: StudioClient, name, ...args) {
+    if (name === 'list_roblox_studios' && frames.length) {
+      const studios = frames.shift()!();
+      return Promise.resolve({ content: [{ type: 'text', text: JSON.stringify({ studios }) }] });
+    }
+    return call.call(this, name, ...args);
+  });
+  onTestFinished(() => { spy.mockRestore(); });
+  return { ...f, frames };
+}
+
+it('rechecks the local play window after a short gap on read, stop and final save without replaying commands', async () => {
+  const f = await localPlay();
+  f.frames.push(() => [unresponsive], () => [playing], () => [playing]);
+  expect((await f.studio.call('run', 'get_studio_state', {})).isError).toBeFalsy();
+  expect(f.frames).toHaveLength(0);
+  f.frames.push(() => [unresponsive]);
+  expect((await f.studio.call('run', 'start_stop_play', { is_start: false })).isError).toBeFalsy();
+  f.frames.push(() => [playing], () => [unresponsive]);
+  expect(await f.studio.finish('run')).toMatchObject({ saved: true, playing: false, plays: 1 });
+  expect(f.outside.calls()).toEqual(['save_place', 'start_stop_play', 'get_studio_state', 'start_stop_play', 'save_place']);
+});
+
+it('rechecks the local play window during cleanup before stopping a forgotten test once', async () => {
+  const f = await localPlay();
+  f.frames.push(() => [unresponsive]);
+  expect(await f.studio.finish('run')).toMatchObject({ saved: true, playing: false });
+  expect(f.outside.calls()).toEqual(['save_place', 'start_stop_play', 'start_stop_play', 'save_place']);
+});
+
+it('leaves a manually started local play window alone when the card only changed a script', async () => {
+  const f = await localPlay(false);
+  await f.studio.call('run', 'multi_edit', { file_path: 'game.X' });
+  f.outside.change({ studios: [{ ...f.outside.read().studios[0], mode: 'Play' }] });
+  expect(await f.studio.finish('run')).toMatchObject({ playing: true, saved: false });
+  expect(f.outside.calls()).toEqual(['save_place', 'multi_edit']);
+});
+
+it('requires a confirmed local play window even if someone else has already switched to Edit', async () => {
+  const f = await localPlay();
+  expect((await f.studio.call('run', 'get_studio_state', {})).isError).toBeFalsy();
+  f.outside.change({ studios: [{ ...f.outside.read().studios[0], mode: 'Edit' }] });
+  const summary = await f.studio.finish('run', 150);
+  expect(summary).toMatchObject({ saved: false, playUnconfirmed: true });
+  expect(f.outside.calls()).toEqual(['save_place', 'start_stop_play', 'get_studio_state']);
+});
+
+it('does not confirm a local play window save with a different final file receipt', async () => {
+  const f = await localPlay();
+  expect((await f.studio.call('run', 'start_stop_play', { is_start: false })).isError).toBeFalsy();
+  f.outside.change({ studios: [{ ...f.outside.read().studios[0], path: join(f.root, 'elsewhere', playing.file) }] });
+  expect(await f.studio.finish('run')).toMatchObject({ saved: false, playing: false });
+  expect(f.outside.calls()).toEqual(['save_place', 'start_stop_play', 'start_stop_play', 'save_place']);
+});
+
+it('confirms the local play window in Edit after losing a stop reply without sending a second stop', async () => {
+  const f = await localPlay();
+  expect((await f.studio.call('run', 'start_stop_play', { is_start: false, fails: true })).isError).toBe(true);
+  f.outside.change({ studios: [{ ...f.outside.read().studios[0], mode: 'Edit' }] });
+  expect(await f.studio.finish('run', 1500)).toMatchObject({ saved: true, playing: false });
+  expect(f.outside.calls()).toEqual(['save_place', 'start_stop_play', 'start_stop_play', 'save_place']);
+});
+
+it.each(['new file', 'second path', 'different id', 'duplicate', 'contradictory mode', 'permission', 'no window'])(
+  'does not use a local play window with uncertain identity or access (%s)', async kind => {
+    const f = await localPlay();
+    f.frames.push(() => [unresponsive], () => [playing], () => {
+      if (kind === 'permission') choose(f, null);
+      if (kind === 'new file') return [{ ...playing, file: 'Other.rbxlx' }];
+      if (kind === 'second path') return [{ ...playing, filePath: playing.file, file: join(f.root, 'elsewhere', playing.file) }];
+      if (kind === 'different id') return [{ ...playing, id: 'b' }];
+      if (kind === 'duplicate') return [playing, { ...unresponsive, id: 'b' }];
+      if (kind === 'contradictory mode') return [{ ...playing, state: '- Current Studio Mode: Edit' }];
+      return kind === 'no window' ? [] : [playing];
+    });
+    expect((await f.studio.call('run', 'user_keyboard_input', {})).isError).toBe(true);
+    expect(f.frames).toHaveLength(0);
+    expect(await f.studio.finish('run')).toMatchObject({ saved: false });
+    expect(f.outside.calls()).toEqual(['save_place', 'start_stop_play']);
+  });
+
+it('reports uncertainty if the local play window cannot be verified and never retries a failed stop', async () => {
+  const f = await localPlay();
+  expect((await f.studio.call('run', 'start_stop_play', { is_start: false, fails: true })).isError).toBe(true);
+  const result = await f.studio.finish('run');
+  expect(result).toMatchObject({ saved: false });
+  expect(studioReport(result!)).toContain('Testspiel');
+  expect(f.outside.calls()).toEqual(['save_place', 'start_stop_play', 'start_stop_play']);
+});
+
+it('abandons a local play window check on cancellation and reports an unresolved play state', async () => {
+  const f = await localPlay();
+  f.frames.push(() => [unresponsive]);
+  f.outside.change({ raw: { studios: [unresponsive] } });
+  const action = f.studio.call('run', 'execute_luau', { code: 'return 1' });
+  await vi.waitFor(() => expect(f.frames).toHaveLength(0));
+  const result = await f.studio.finish('run', 100);
+  await expect(action).resolves.toMatchObject({ isError: true });
+  expect(studioReport(result!)).toContain('Testspiel');
+  expect(result).toMatchObject({ saved: false });
+  expect(f.outside.calls()).toEqual(['save_place', 'start_stop_play']);
 });
 
 it('frees Studio even when it no longer answers', async () => {

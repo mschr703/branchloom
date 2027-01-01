@@ -99,12 +99,13 @@ export const studioNote = (place: string) => `The game “${place}” is open in
   + 'Never publish. Say in your final message which scripts and objects you changed in the game and what the test showed. If Studio does not answer, say so and do not describe work as done.';
 
 /** What a run did there, as the last lines of its history. */
-export function studioReport({ place, scripts, built, plays, backup, saved, playing }: StudioSummary): string {
+export function studioReport({ place, scripts, built, plays, backup, saved, playing, playUnconfirmed }: StudioSummary): string {
   const did = [...(scripts.length ? [`${scripts.length === 1 ? 'ein Skript' : `${scripts.length} Skripte`} geändert (${scripts.slice(0, 12).join(', ')}${scripts.length > 12 ? ', …' : ''})`] : []),
     ...(built ? ['direkt im Spiel gearbeitet'] : []), plays ? `${plays}-mal getestet` : 'nicht im Spiel getestet'];
   return [`Roblox Studio, „${place}“: ${did.join(', ')}.`,
   backup ? `Kopie von vorher: ${backup}` : 'Die Fassung von vorher steht im Versionsverlauf des Spiels.',
-  ...(playing ? ['Das Testspiel läuft noch. Beende es in Studio.'] : []),
+  ...(playUnconfirmed ? ['Ob das Testspiel beendet ist, konnte Branchloom nicht prüfen. Sieh in Studio nach.']
+    : playing ? ['Das Testspiel läuft noch. Beende es in Studio.'] : []),
   ...(saved ? [] : ['Der Stand danach ist noch nicht gespeichert. Speichere das Spiel in Studio.'])].join('\n');
 }
 
@@ -140,13 +141,21 @@ type Fields = Record<string, unknown>;
 const first = (fields: Fields, ...names: string[]) => names.map(name => fields[name]).find(value => typeof value === 'string' && value !== '' || typeof value === 'number' && value !== 0);
 
 /** The fields differ between versions of Studio. What cannot be read is no open game. */
-function openPlaces(answer: StudioAnswer, requireEdit = false): FoundPlace[] {
+function studioRows(answer: StudioAnswer): Fields[] {
+  if (answer.isError) return [];
   let data: unknown;
   try { data = JSON.parse(answer.content.map(part => part.text ?? '').join('')); } catch { return []; }
   const list = Array.isArray(data) ? data : (data as { studios?: unknown } | null)?.studios;
-  if (!Array.isArray(list)) return [];
+  return Array.isArray(list) && list.every(item => item && typeof item === 'object' && !Array.isArray(item)) ? list : [];
+}
+
+function openPlaces(answer: StudioAnswer, requireEdit = false): FoundPlace[] {
+  return placesFrom(studioRows(answer), requireEdit);
+}
+
+function placesFrom(list: Fields[], requireEdit = false): FoundPlace[] {
   const places = new Map<string, FoundPlace>(), localNames = new Map<string, FoundPlace>();
-  for (const item of list as Fields[]) {
+  for (const item of list) {
     const id = item && first(item, 'id', 'studio_id'), rawPlace = item && first(item, 'placeId', 'place_id'), file = item && first(item, 'filePath', 'file');
     const place = rawPlace === '0' ? undefined : rawPlace;
     const name = item && (first(item, 'name') ?? file ?? place), mode = item && first(item, 'mode');
@@ -173,7 +182,7 @@ function openPlaces(answer: StudioAnswer, requireEdit = false): FoundPlace[] {
 }
 
 /** What a run did in Studio, for its report. Null when it changed nothing. `scripts` are those changed in the editor, `built` means everything else in the game. */
-export interface StudioSummary { place: string; scripts: string[]; built: boolean; plays: number; backup: string | null; saved: boolean; playing: boolean }
+export interface StudioSummary { place: string; scripts: string[]; built: boolean; plays: number; backup: string | null; saved: boolean; playing: boolean; playUnconfirmed?: true }
 
 /** Without a card nothing is kept of what the run saw. `workspaceId`: the card belongs to a team. */
 export interface StudioRun { id: string; projectId: string; title: string; cardId?: string; workspaceId?: string; /** Who runs it, in a team. */ memberId?: string }
@@ -182,6 +191,9 @@ interface Run extends StudioRun {
   /** The run as the card knows it. */
   runId: string;
   windowId: string;
+  localPlay?: { expected: 'Play' | 'Edit'; interrupted?: boolean; replaced?: boolean; confirmed?: boolean };
+  localPath?: string;
+  stopSent?: boolean;
   releaseWriter?: () => void;
   grant: string;
   place: StudioPlace;
@@ -502,11 +514,24 @@ export class RobloxStudio {
     if (!reads.has(name) && !changes.has(name)) return refuse(`${name} is not released for card runs. Say in your final message what you would have needed it for.`);
     try {
       if (changes.has(name)) await (run.before ??= this.saveBefore(run).catch(error => { run.before = null; throw error; }));
-      const { id: studio } = await this.window(run, changes.has(name));
+      const place = await this.window(run, changes.has(name));
       // Before the answer, because a call can change something and fail afterwards.
       if (changes.has(name) && !told.has(name)) run.summary.built = true;
-      const answer = await this.connection().call(name, { ...args, studio_id: studio }, CALL_LIMIT, run.over.signal);
-      if (!answer.isError) this.note(run, name, args, answer);
+      const answer = await this.connection().call(name, { ...args, studio_id: place.id }, CALL_LIMIT, run.over.signal, () => {
+        this.checkRun(run);
+        if (name === 'start_stop_play' && args.is_start === false) {
+          if (run.stopSent || (!place.edits && !run.summary.plays)) throw new Error('This run has no play test to stop.');
+          run.stopSent = true;
+        }
+        return true;
+      });
+      if (!answer.isError) {
+        this.note(run, name, args, answer);
+        if (name === 'start_stop_play' && typeof args.is_start === 'boolean') {
+          if (args.is_start) run.stopSent = false;
+          if (place.file) run.localPlay = { expected: args.is_start ? 'Play' : 'Edit' };
+        }
+      }
       return answer;
     } catch (error) { return refuse(said(error)); }
   }
@@ -523,17 +548,80 @@ export class RobloxStudio {
     } catch (error) { return refuse(said(error)); }
   }
 
-  private async window(run: Run, fresh = false): Promise<FoundPlace> {
-    await this.look(fresh ? 0 : 1_000);
-    const place = this.seen?.places.find(item => item.key === run.place.key);
+  private checkRun(run: Run, finishing = false): void {
+    if (this.run !== run || this.disposed || (!finishing && run.over.signal.aborted)) throw new Error('The run has ended.');
     if (run.grant !== this.grant(run.projectId) || run.cardId && without(this.db, run.cardId))
       throw new Error('The Studio permission changed. Stop and ask for a new start.');
+  }
+
+  private async window(run: Run, fresh = false, finishing = false, limit = 6000): Promise<FoundPlace> {
+    if (run.localPlay) return this.playWindow(run, run.localPlay, finishing, limit);
+    await this.look(fresh ? 0 : 1_000);
+    this.checkRun(run, finishing);
+    return this.selectedWindow(run, this.seen?.places ?? []);
+  }
+
+  private selectedWindow(run: Run, places: FoundPlace[]): FoundPlace {
+    const place = places.find(item => item.key === run.place.key);
     if (place && !place.twice && place.id !== run.windowId) throw new Error('The Studio window changed. Check the game and start again.');
     if (!place) throw new Error(`The game „${run.place.name}“ is not open in Roblox Studio any more. Do not wait for it. Say in your final message what is missing.`);
     if (place.twice) throw new Error(`The game „${run.place.name}“ is open twice in Roblox Studio, so nothing was done. Say in your final message that the person has to close one of the windows.`);
     if (place.file && claudeCommands(this.db, run.projectId).shared && !this.developmentFile(run.projectId, place.file))
       throw new Error('The local development copy is no longer available.');
     return place;
+  }
+
+  /** While switching modes Studio can return just the ID and title. Only repeat the
+   * inventory. A title never grants access, even if the same ID comes back. */
+  private async playWindow(run: Run, play: NonNullable<Run['localPlay']>, finishing: boolean, limit: number): Promise<FoundPlace> {
+    const end = Date.now() + Math.min(limit, 6000), signal = finishing ? undefined : run.over.signal;
+    const changed = new Error('The Studio window or file changed. Check the game and start again.');
+    let verified: 'Play' | 'Edit' | undefined;
+    while (Date.now() < end) {
+      this.checkRun(run, finishing);
+      if (play.replaced || play !== run.localPlay) throw changed;
+      const answer = await this.connection().call('list_roblox_studios', {}, Math.max(1, end - Date.now()), signal);
+      this.checkRun(run, finishing);
+      if (Date.now() > end) break;
+      if (play !== run.localPlay || play.replaced) throw changed;
+      const rows = studioRows(answer);
+      const [row, duplicate] = rows.filter(item => String(first(item, 'id', 'studio_id')) === run.windowId);
+      const ambiguous = rows.some(item => item !== row && [item.name, item.file, item.filePath].some(value =>
+        typeof value === 'string' && basename(value).toLowerCase() === run.place.name.toLowerCase()));
+      try {
+        if (!row || duplicate || ambiguous || row.name !== run.place.name) throw changed;
+        if (row.responsive === false && Object.keys(row).every(key => ['id', 'name', 'responsive'].includes(key))) {
+          play.interrupted = true;
+          verified = undefined;
+        } else {
+          const places = placesFrom(rows, true), place = this.selectedWindow(run, places);
+          const stateMode = /Current Studio Mode:\s*(\w+)/.exec(String(row.state))?.[1];
+          if (row.responsive === false || !place.file || row.persistedToCloud !== false ||
+            (row.file != null && row.file !== place.file && row.file !== basename(place.file)) ||
+            (row.studio_id != null && row.studio_id !== run.windowId) ||
+            (row.mode !== 'Play' && row.mode !== 'Edit') || (stateMode && stateMode !== row.mode)) throw changed;
+          // A lost stop reply is not a reason to stop again. Only two new Edit observations
+          // can confirm it ended. Do not follow an unsolicited mode change.
+          const lostStop = finishing && run.stopSent && play.expected === 'Play' && row.mode === 'Edit';
+          if (play.confirmed && row.mode !== play.expected && !lostStop) throw changed;
+          if (lostStop || (row.mode === play.expected && (row.mode !== 'Play' || !/Available DataModels:/.test(String(row.state)) ||
+            /Available DataModels:[^\n]*\bClient\b/.test(String(row.state))))) {
+            if ((!play.interrupted && !lostStop) || verified === row.mode) {
+              play.interrupted = false;
+              play.confirmed = true;
+              this.seen = { at: Date.now(), found: null, places };
+              return place;
+            }
+            verified = row.mode;
+          } else verified = undefined;
+        }
+      } catch (error) {
+        play.replaced = true;
+        throw error;
+      }
+      await sleep(Math.min(300, Math.max(0, end - Date.now())), undefined, { signal });
+    }
+    throw new Error('Studio did not confirm the same file and play mode in time. Check the test in Studio.');
   }
 
   private note({ summary, seen }: Run, name: string, args: Record<string, unknown>, answer: StudioAnswer): void {
@@ -547,8 +635,8 @@ export class RobloxStudio {
   }
 
   /** Saves like Ctrl+S in Studio. A game from a file is written back there, and only this answer tells where the file lies. */
-  private async save(place: FoundPlace, notes: string, timeout: number): Promise<{ file: string | null; local: boolean }> {
-    const answer = await this.connection().call('save_place', { studio_id: place.id, notes }, timeout);
+  private async save(place: FoundPlace, notes: string, timeout: number, beforeSend?: () => boolean): Promise<{ file: string | null; local: boolean }> {
+    const answer = await this.connection().call('save_place', { studio_id: place.id, notes }, timeout, undefined, beforeSend);
     const parts = answer.content.map(part => part.text ?? ''), text = parts.join(' ');
     const status = /\b(Saved|NotNeeded|NeedsUserAction|Busy|Failed)\b/.exec(text)?.[1];
     if (answer.isError || status !== 'Saved' && status !== 'NotNeeded') throw new Error(parts[0]?.slice(0, 300) || 'unknown');
@@ -564,12 +652,18 @@ export class RobloxStudio {
       throw new Error('No exclusive team write access for this online place. Save and select a separate local development copy in Studio before starting the card.');
     if (!place.saved) throw new Error('This game has never been saved, so nothing was changed. Say in your final message that the person has to save it once in Roblox Studio, at Roblox or as a file.');
     try {
-      const { file, local } = await this.save(place, `Branchloom: vor „${run.title}“`, 60_000);
+      const { file, local } = await this.save(place, `Branchloom: vor „${run.title}“`, 60_000, () => {
+        this.checkRun(run);
+        return true;
+      });
       // Only a save response carries the absolute location on some Studio versions.
       // Refuse the first agent edit if a same-named file came from another directory.
       if (copy && (!file || !isAbsolute(file) || this.developmentFile(run.projectId, file) !== copy))
         throw new Error('Studio did not confirm the project development copy');
-      if (file) run.summary.backup = this.copy(run.projectId, file);
+      if (file) {
+        run.summary.backup = this.copy(run.projectId, file);
+        run.localPath = file;
+      }
       else if (local) throw new Error('Studio did not say where the file of the game lies');
     } catch (error) {
       throw new Error(`Branchloom could not save the game before the first change (${said(error)}), so nothing was changed. Try again once. If it fails again, say in your final message that the person has to save the game in Roblox Studio.`);
@@ -593,18 +687,27 @@ export class RobloxStudio {
     try {
       if (!await run.before?.then(() => true, () => false)) return null;
       try {
-        await this.look();
-        const place = await this.window(run);
+        if (run.localPlay) run.summary.playUnconfirmed = true;
+        let place = await this.window(run, true, true, limit);
+        delete run.summary.playUnconfirmed;
+        const beforeSend = () => { this.checkRun(run, true); return true; };
         if (!place.edits) {
           run.summary.playing = true;
-          const stop = (await this.connection().tools()).find(tool => tool.name === 'start_stop_play');
-          if (stop?.inputSchema.properties && 'is_start' in stop.inputSchema.properties) {
-            await this.connection().call('start_stop_play', { studio_id: place.id, is_start: false }, limit);
-            await this.look();
-            run.summary.playing = !(await this.window(run)).edits;
-          }
+          const stop = run.summary.plays > 0 && !run.stopSent && (await this.connection().tools()).find(tool => tool.name === 'start_stop_play');
+          if (!stop || !stop.inputSchema.properties || !('is_start' in stop.inputSchema.properties)) throw new Error('Stop unavailable.');
+          run.summary.playUnconfirmed = true;
+          place = await this.window(run, true, true, limit);
+          if (place.edits) throw new Error('Play mode changed.');
+          const answer = await this.connection().call('start_stop_play', { studio_id: place.id, is_start: false }, limit, undefined, beforeSend);
+          if (answer.isError) throw new Error('Stop failed.');
+          if (place.file) run.localPlay = { expected: 'Edit' };
+          place = await this.window(run, true, true, limit);
+          if (!place.edits) throw new Error('Edit mode unconfirmed.');
+          delete run.summary.playUnconfirmed;
+          run.summary.playing = false;
         }
-        await this.save(place, `Branchloom: nach „${run.title}“`, limit);
+        const saved = await this.save(place, `Branchloom: nach „${run.title}“`, limit, beforeSend);
+        if (run.localPath && saved.file !== run.localPath) throw new Error('Studio did not confirm the same file.');
         run.summary.saved = true;
       } catch { /* The report says that the last state is not saved. */ }
       const { cardId, projectId, workspaceId, runId } = run, taken = shots(run.seen);
