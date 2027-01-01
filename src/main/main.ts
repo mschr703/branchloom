@@ -160,7 +160,7 @@ import { ManagerWatch } from './manager-watch';
 import { cardWatchCheck } from './manager-watch-store';
 import { cardProof } from './run-proof';
 import { acceptCriteria, criteriaOverview, dismissCriteria, proposeCriteria } from './criteria-proposals';
-import { cardSplitLinks, createCardSplit, previewCardSplit } from './card-split';
+import { cardSplitLinks, createCardSplit, dividedCards, previewCardSplit } from './card-split';
 import { createQaFixCard, previewQaFixCard } from './qa-fix-card';
 import { DesignInspector, designSelections, saveDesignSelection } from './design-inspection';
 import { approveCardWireframe, approvedCardWireframeContext, cardWireframe, listProjectWireframes, saveCardWireframe } from './card-wireframe';
@@ -1739,7 +1739,9 @@ function installIpc(): void {
     runEvents.release();
     const snapshot = db.snapshot(projectId, held);
     return { ...snapshot, sessions: markReviews(db.db, markStandstills(db.db, markClaudeTerminals(db.db, markLimitWaits(db.db, markPausedSessions(db.db, snapshot.sessions))))), workflows: markLimitedWorkflows(db.db, markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows))),
-      cardWaits: cardWaits(db, projectId), ...(localProject(db, projectId) && { goals: projectGoals(db.db, projectId) }), directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
+      cardWaits: cardWaits(db, projectId),
+      ...(localProject(db, projectId) && { goals: projectGoals(db.db, projectId), splitParents: [...dividedCards(db.db, projectId).keys()] }),
+      directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
       basisRestrictions: basisResumeRestrictions(db, snapshot.sessions) };
   })());
   bind('apiContractOverview', (projectId: string) => apiContractOverview(db, projectId));

@@ -53,6 +53,9 @@ it('opens an editable split with the parent, invalidates a preview on edit and c
   expect(f.host.querySelector('.card-split-editor select')?.textContent).not.toContain('Automatisch');
   await f.click('Vorschau prüfen');
   expect(f.preview).toHaveBeenCalledWith({ cardId: card.id, expectedUpdatedAt: card.updatedAt, columnId: 'c', items });
+  expect(f.host.querySelector('.card-split .section-copy')?.textContent).toContain('Voraussetzungen der Ausgangskarte gelten weiter');
+  expect([...f.host.querySelectorAll('.card-split-preview li small')].map(row => row.textContent))
+    .toEqual(['Keine andere Teilkarte nötig', 'Nach „Freie Zeiten“']);
   expect(f.button('Diese 2 Teilkarten anlegen')).toBeDefined();
   await f.type('.card-split-drafts input', 'Nur freie Zeiten');
   expect(f.button('Diese 2 Teilkarten anlegen')).toBeUndefined();

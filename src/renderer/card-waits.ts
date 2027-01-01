@@ -19,6 +19,7 @@ export interface WaitBoard {
   columns: { id: string; name: string }[];
   cards: WaitCard[];
   references?: string[];
+  splitParents?: string[];
   cardWaits?: Record<string, ShownWait[]>;
   sessions: { cardId: string; state: string }[];
   /** Only a part of the cards is loaded. */

@@ -94,13 +94,13 @@ export function CardSplitPanel({ card, columns, queue, mutate, onOpenCard, propo
   }
 
   return <section className="card-split" aria-label={t('Teilkarten')}>
-    {!proposal && <><div className="section-heading"><ListTree size={19} aria-hidden="true" /><h3>{t('Teilkarten')}</h3></div>
-    <p className="section-copy">{t('Plane mehrere Aufgaben und ihre Reihenfolge. Karten entstehen erst, wenn du die Vorschau bestätigst. Ein Agent startet erst, wenn die Karte davor fertig oder freigegeben ist.')}</p></>}
+    {!proposal && <div className="section-heading"><ListTree size={19} aria-hidden="true" /><h3>{t('Teilkarten')}</h3></div>}
+    <p className="section-copy">{t('Hier legst du die Reihenfolge der Teilkarten fest. Die Voraussetzungen der Ausgangskarte gelten weiter. Die Teilkarten entstehen erst, wenn du die Vorschau bestätigst.')}</p>
     {links?.parent ? <div className="card-split-parent"><span>{t('Teil von')}</span><button className="text-button" type="button" onClick={() => onOpenCard(links.parent!.cardId)}>{links.parent.title}</button>{links.parent.dependsOnCardId ? <><span>{t('nach')}</span><button className="text-button" type="button" onClick={() => onOpenCard(links.parent!.dependsOnCardId!)}>{links.parent.dependsOnTitle}</button></> : null}</div> : null}
     {links?.children.length ? <ol className="card-split-children">{links.children.map((child) => <li key={child.cardId}>
       <span className="card-split-order">{child.position + 1}</span>
       <div><button type="button" className="text-button" onClick={() => onOpenCard(child.cardId)}>{child.title}</button>
-        <small>{child.dependsOnTitle ? t('Nach „{0}“', child.dependsOnTitle) : t('Ohne Vorgänger')}{child.archivedAt ? ` · ${t('archiviert')}` : ''}</small></div>
+        <small>{child.dependsOnTitle ? t('Nach „{0}“', child.dependsOnTitle) : t('Keine andere Teilkarte nötig')}{child.archivedAt ? ` · ${t('archiviert')}` : ''}</small></div>
     </li>)}</ol> : null}
     {!proposal && !links && !error ? <p className="section-copy" role="status">{t('Teilkarten werden geladen…')}</p> : null}
     {card.archivedAt ? <p className="inline-note">{t('Archivierte Karten bleiben lesbar; stelle sie zum Aufteilen wieder her.')}</p> : null}
@@ -112,13 +112,13 @@ export function CardSplitPanel({ card, columns, queue, mutate, onOpenCard, propo
         <div className="card-split-draft-title"><strong>{t('{0}. Teilkarte', index + 1)}</strong>{items.length > 2 ? <button className="text-button" type="button" disabled={busy} onClick={() => removeItem(index)}>{t('Entfernen')}</button> : null}</div>
         <label>{t('Titel')}<input value={item.title} maxLength={160} disabled={busy} onChange={(event) => changeItem(index, { title: event.target.value })} placeholder={t('Konkretes Ergebnis')} /></label>
         <label>{t('Beschreibung')}<textarea rows={2} value={item.description} maxLength={3000} disabled={busy} onChange={(event) => changeItem(index, { description: event.target.value })} placeholder={t('Was gehört dazu?')} /></label>
-        <label>{t('Vorgänger')}<select value={item.dependsOnIndex ?? ''} disabled={busy || index === 0} onChange={(event) => changeItem(index, { dependsOnIndex: event.target.value === '' ? null : Number(event.target.value) })}><option value="">{t('Kein Vorgänger')}</option>{items.slice(0, index).map((earlier, at) => <option key={at} value={at}>{at + 1}. {earlier.title.trim() || t('Ohne Titel')}</option>)}</select></label>
+        <label>{t('Wartet auf Teilkarte')}<select value={item.dependsOnIndex ?? ''} disabled={busy || index === 0} onChange={(event) => changeItem(index, { dependsOnIndex: event.target.value === '' ? null : Number(event.target.value) })}><option value="">{t('Keine andere Teilkarte nötig')}</option>{items.slice(0, index).map((earlier, at) => <option key={at} value={at}>{at + 1}. {earlier.title.trim() || t('Ohne Titel')}</option>)}</select></label>
       </li>)}</ol>
       <div className="card-split-actions"><button type="button" className="text-button" disabled={busy || items.length >= 8} onClick={() => edit([...items, blank()])}>{t('Teilkarte hinzufügen')}</button>
         {!preview && <button type="button" className="secondary-button" disabled={busy || !safeColumns.some(column => column.id === columnId) || items.some((item) => !item.title.trim())} onClick={() => void checkPreview()}>{working ? t('Prüfe…') : t('Vorschau prüfen')}</button>}
         <button type="button" className="text-button" disabled={busy} onClick={() => { request.current += 1; setEditing(false); setPreview(null); setError(''); proposal?.onDiscard(); }}>{t('Abbrechen')}</button></div>
       {preview ? <div className="card-split-preview" aria-label={t('Teilkarten-Vorschau')}><strong>{t('{0} Karten in „{1}“ für „{2}“', preview.items.length, preview.destination.name, preview.parent.title)}</strong>
-        <ol>{preview.items.map((item, index) => <li key={index}><div><span>{item.title}</span>{item.description ? <p>{item.description}</p> : null}</div>{item.dependsOnIndex !== null ? <small>{t('nach „{0}“', preview.items[item.dependsOnIndex]!.title)}</small> : <small>{t('ohne Vorgänger')}</small>}</li>)}</ol>
+        <ol>{preview.items.map((item, index) => <li key={index}><div><span>{item.title}</span>{item.description ? <p>{item.description}</p> : null}</div><small>{item.dependsOnIndex !== null ? t('Nach „{0}“', preview.items[item.dependsOnIndex]!.title) : t('Keine andere Teilkarte nötig')}</small></li>)}</ol>
         <p>{t('Erst der nächste Klick speichert alle Karten gemeinsam. Es startet kein Agent.')}</p>
         <button type="button" className="primary-button" disabled={busy} onClick={() => void confirm()}>{t('Diese {0} Teilkarten anlegen', preview.items.length)}</button>
       </div> : null}

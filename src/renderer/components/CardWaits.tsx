@@ -1,5 +1,5 @@
 import { Check, Clock3, Hourglass, X } from 'lucide-react';
-import { Fragment, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { awaitsWork, boardMemory, noticeFreeCards, ownWaitActions, pendingReleases, shownWaitStage, waitCandidates, waitingFor, waitsOf, waitStage, WAIT_LIMIT,
   type ShownWait, type WaitActions, type WaitBoard, type WaitCandidate, type WaitCard } from '../card-waits';
@@ -178,13 +178,20 @@ export function CardReleaseStrip({ language, snapshot, mutate, actions = ownWait
   const [, refresh] = useReducer((count: number) => count + 1, 0);
   const strip = useRef<HTMLDivElement>(null), refocus = useRef(false);
   const memory = boardMemory(snapshot.project.id);
-  useLayoutEffect(() => { noticeFreeCards(snapshot); refresh(); }, [snapshot]);
+  // Offer releases for the parts that can run. Keep the original waits on
+  // parent cards for direct starts and for when all their parts are archived.
+  const board = useMemo(() => {
+    if (!snapshot.splitParents?.length) return snapshot;
+    const parents = new Set(snapshot.splitParents);
+    return { ...snapshot, cards: snapshot.cards.filter(card => !parents.has(card.id)) };
+  }, [snapshot]);
+  useLayoutEffect(() => { noticeFreeCards(board); refresh(); }, [board]);
   useEffect(() => { if (refocus.current && !busy) { refocus.current = false; strip.current?.querySelector('button')?.focus(); } });
 
-  const free = snapshot.cards.filter(card => memory.free.has(card.id));
+  const free = board.cards.filter(card => memory.free.has(card.id));
   const key = (item: { cardId: string; revision: number }) => item.cardId + ':' + item.revision;
   const { release } = actions;
-  const pending = release ? pendingReleases(snapshot).filter(item => !memory.later.has(key(item))) : [], first = pending[0];
+  const pending = release ? pendingReleases(board).filter(item => !memory.later.has(key(item))) : [], first = pending[0];
   // The marks stay inside the button, so no line break can part them from the title.
   const title = (card: { id: string; title: string }) => <button className="text-button" type="button" title={card.title} onClick={() => onOpenCard(card.id)}>{t('„{0}“', short(card.title))}</button>;
   const titles = (cards: WaitCard[]) => listed(language, [...cards.slice(0, 3).map(title), ...(cards.length > 3 ? [t('{0} weitere', cards.length - 3)] : [])]);

@@ -322,6 +322,31 @@ it('reports it also when another view was open in between, but once', async () =
   expect(host.textContent).toBe('');
 });
 
+it('asks for the actionable split leaf only, keeping a direct parent check available', async () => {
+  const snapshot = board({
+    order: [wait('sign', 'confirm')], pay: [wait('sign', 'confirm', { source: 'split' })],
+    login: [wait('sign', 'confirm', { source: 'split' })],
+  }, { splitParents: ['order', 'pay'] });
+  await strip(snapshot);
+  expect(host.textContent).toContain('Anmeldung');
+  expect(host.textContent).not.toMatch(/Bestellung|Bezahlung/);
+  await click(button('Freigeben'));
+  expect(releaseCardWaits).toHaveBeenCalledExactlyOnceWith({
+    prerequisiteCardId: 'sign', revision: 3, cardIds: ['login'], released: true,
+  });
+  await field(snapshot, 'order');
+  expect(button('Freigeben')).toBeDefined();
+  await strip(board({ order: [wait('sign', 'confirm')] }));
+  expect(host.textContent).toContain('Bestellung');
+});
+
+it('does not announce a split parent when its own input becomes ready', async () => {
+  await strip(board({ order: [wait('menu', 'open')], pay: [wait('menu', 'open')] }));
+  await strip(board({ order: [wait('menu', 'done')], pay: [wait('menu', 'done')] }, { splitParents: ['order'] }));
+  expect(host.textContent).toContain('„Bezahlung“ ist jetzt frei.');
+  expect(host.textContent).not.toContain('Bestellung');
+});
+
 it('does not call a card free that was unlinked, finished or blocked again', async () => {
   await strip(board({ order: [wait('menu', 'open')], pay: [wait('menu', 'open')] }));
   await strip(board({ pay: [wait('menu', 'done')] }, { cards: cards.map(item => item.id === 'pay' ? { ...item, columnId: 'done' } : item) }));
