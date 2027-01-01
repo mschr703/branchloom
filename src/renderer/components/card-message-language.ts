@@ -78,6 +78,52 @@ export const cardMessages = {
   'Eine Teilkarte mit diesem Titel ist bereits verknüpft.': ['A subcard with this title is already linked.', 'Une sous-carte portant ce titre est déjà liée.', '已关联同名子卡片。', 'Подкарточка с таким названием уже связана.'],
   'Teilkarten nur nach ausdrücklicher Bestätigung anlegen.': ['Subcards are created only after you confirm.', 'Les sous-cartes ne sont créées qu’après confirmation.', '只有明确确认后才会创建子卡片。', 'Подкарточки создаются только после явного подтверждения.'],
   'Karte, Spalte oder Entwurf hat sich seit der Vorschau geändert. Bitte erneut prüfen.': ['The card, column or draft has changed since the preview. Please check again.', 'La carte, la colonne ou le brouillon a changé depuis l’aperçu. Vérifiez à nouveau.', '卡片、列或草稿在预览后已更改，请重新检查。', 'Карточка, столбец или черновик изменились после предпросмотра. Проверьте ещё раз.'],
+  'Stelle die Ausgangskarte und ihre Teilkarten wieder her oder archiviere alle Teile.': [
+    'Restore the original card and its subcards, or archive all the subcards.',
+    'Restaurez la carte d’origine et ses sous-cartes ou archivez toutes les sous-cartes.',
+    '请恢复原卡片及其子卡片，或将所有子卡片归档。',
+    'Восстановите исходную карточку и её подкарточки или отправьте все подкарточки в архив.'],
+  'Die Ausgangskarte ist eine Referenz.': ['The original card is a reference.', 'La carte d’origine est une référence.', '原卡片是引用卡片。', 'Исходная карточка служит для справки.'],
+  'Gib zuerst die Ausgangskarte des Managers frei.': [
+    'First release the original card created by the manager.', 'Validez d’abord la carte d’origine créée par le gestionnaire.',
+    '请先批准管理器创建的原卡片。', 'Сначала разрешите работу над исходной карточкой, созданной менеджером.'],
+  'Die Ausgangskarte hat einen eigenen Ablauf. Kläre zuerst diesen Ablauf.': [
+    'The original card has its own workflow. Check that workflow first.',
+    'La carte d’origine a son propre flux de travail. Vérifiez-le d’abord.',
+    '原卡片有自己的工作流。请先检查该工作流。', 'У исходной карточки есть свой рабочий процесс. Сначала проверьте его.'],
+  'Auf der Ausgangskarte läuft noch ein Agent.': [
+    'An agent is still working on the original card.', 'Un agent travaille encore sur la carte d’origine.',
+    '仍有智能体在处理原卡片。', 'Агент ещё работает над исходной карточкой.'],
+  'Warte, bis der Agent der Ausgangskarte beendet ist.': [
+    'Wait for the agent on the original card to exit.', 'Attendez que l’agent de la carte d’origine s’arrête.',
+    '请等待原卡片上的智能体退出。', 'Дождитесь завершения работы агента на исходной карточке.'],
+  'Gib zuerst den Entwurf der Ausgangskarte frei.': [
+    'Approve the wireframe on the original card first.', 'Validez d’abord la maquette de la carte d’origine.',
+    '请先批准原卡片的线框图。', 'Сначала утвердите макет исходной карточки.'],
+  'Der Ausgangskarte fehlt noch Material.': [
+    'The original card still needs materials.', 'Il manque encore des éléments à la carte d’origine.',
+    '原卡片还缺少素材。', 'Для исходной карточки ещё не хватает материалов.'],
+  'Die verpflichtende Prüfung der Ausgangskarte muss erhalten bleiben. Prüfe zuerst die Aufteilung.': [
+    'The original card still requires a review. Check the split first.',
+    'La vérification de la carte d’origine reste obligatoire. Vérifiez d’abord la répartition des sous-cartes.',
+    '原卡片仍须审核。请先检查拆分方式。', 'Проверка исходной карточки остаётся обязательной. Сначала проверьте разбиение на подкарточки.'],
+  'Eine Karte kann auch nach der Aufteilung höchstens acht Vorgänger haben.': [
+    'Even after a split, a card can have at most eight prerequisites.',
+    'Même après une division en sous-cartes, une carte peut avoir au maximum huit prérequis.',
+    '拆分后，每张卡片仍然最多只能有八个前置任务。', 'Даже после разделения у карточки может быть не более восьми предшественников.'],
+  'Diese Abhängigkeit würde über eine Teilkarte einen Zyklus erzeugen.': [
+    'This dependency would create a cycle through a subcard.', 'Cette dépendance créerait un cycle passant par une sous-carte.',
+    '此依赖关系会通过子卡片形成循环。', 'Эта зависимость создаст цикл через подкарточку.'],
+  'Die Teilkarte „{0}“ läuft noch. Warte vor einer neuen Startbedingung auf das Ende des Laufs.': [
+    'Work on the subcard “{0}” is still in progress. Wait for the run to finish before adding a prerequisite.',
+    'La sous-carte « {0} » est en cours de traitement. Attendez la fin de l’exécution avant d’ajouter un prérequis.',
+    '子卡片“{0}”仍在运行。请等本次运行结束后再添加前置任务。',
+    'Работа над подкарточкой «{0}» ещё идёт. Дождитесь завершения запуска, прежде чем добавлять новое условие запуска.'],
+  'Für die Teilkarte „{0}“ gibt es schon ein Ergebnis. Die neue Startbedingung wurde nicht gespeichert. Plane die zusätzliche Arbeit auf einer eigenen Karte.': [
+    'The subcard “{0}” already has a result. The new prerequisite was not saved. Plan the extra work on a separate card.',
+    'La sous-carte « {0} » a déjà un résultat. Le nouveau prérequis n’a pas été enregistré. Prévoyez le travail supplémentaire sur une carte distincte.',
+    '子卡片“{0}”已有结果。新的前置任务未保存。请另建一张卡片来安排额外的工作。',
+    'У подкарточки «{0}» уже есть результат. Новое условие запуска не сохранено. Запланируйте дополнительную работу на отдельной карточке.'],
   'Abnahmekriterium nicht auf dieser Karte gefunden.': ['This acceptance criterion was not found on the card.', 'Ce critère d’acceptation est introuvable sur la carte.', '此卡片上未找到该验收标准。', 'Этот критерий приёмки не найден в карточке.'],
   'Abnahmekriterium fehlt.': ['The acceptance criterion is missing.', 'Le critère d’acceptation manque.', '缺少验收标准。', 'Критерий приёмки не указан.'],
   'Abnahmekriterium muss 1 bis {0} Zeichen enthalten.': ['An acceptance criterion must have 1 to {0} characters.', 'Un critère d’acceptation doit contenir de 1 à {0} caractères.', '验收标准必须为 1 到 {0} 个字符。', 'Критерий приёмки должен содержать от 1 до {0} символов.'],

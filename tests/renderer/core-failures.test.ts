@@ -87,6 +87,43 @@ it('translates a workflow pause and the prerequisite inside it without changing 
   expect(book.message('en', 'Karte „Total“: fatal: bad object HEAD')).toBe('Card “Total”: fatal: bad object HEAD');
 });
 
+it('translates split card holds, limits and cycles inside a workflow pause', () => {
+  const source = readFileSync(resolve('src/main/run-dependency-query.ts'), 'utf8');
+  const reasons = [...source.matchAll(/'(\p{Lu}[^'\n]+\.)'/gu)].map(match => match[1]!);
+  const review = 'Die verpflichtende Prüfung der Ausgangskarte muss erhalten bleiben. Prüfe zuerst die Aufteilung.';
+  expect(reasons).toContain(review);
+  expect(reasons).toContain('Eine Karte kann auch nach der Aufteilung höchstens acht Vorgänger haben.');
+  expect(reasons).toContain('Diese Abhängigkeit würde über eine Teilkarte einen Zyklus erzeugen.');
+  const wrap = (reason: string) => 'Karte „$& · Menü öffnen“: Vorgänger „Project not found“ – ' + reason;
+  for (const reason of reasons) {
+    const versions = languages.map(language => book.message(language, reason));
+    expect(versions[0]).toBe(reason);
+    expect(new Set(versions).size, reason).toBe(languages.length);
+    for (const language of languages) {
+      const pause = book.message(language, wrap(reason));
+      expect(pause).toContain(book.message(language, reason));
+      expect(pause).toContain('$& · Menü öffnen');
+      expect(pause).toContain('Project not found');
+      if (language === 'de') expect(pause).toBe(wrap(reason));
+      else expect(pause).not.toMatch(/Karte „|Vorgänger|Ausgangskarte|Teilkarte/);
+    }
+  }
+  expect(book.message('en', wrap(review))).toBe('Card “$& · Menü öffnen”: Prerequisite “Project not found”: The original card still requires a review. Check the split first.');
+});
+
+it('translates split card restrictions on new prerequisites and keeps the subcard title', () => {
+  const source = readFileSync(resolve('src/main/parallel-runs.ts'), 'utf8');
+  const reasons = [...source.matchAll(/throw Error\(`([^`\n]*Teilkarte „\$\{part\.title\}“[^`\n]*)`\)/g)]
+    .map(match => match[1]!.replace('${part.title}', 'Menü öffnen'));
+  expect(reasons).toHaveLength(2);
+  for (const reason of reasons) {
+    const versions = languages.map(language => book.message(language, reason));
+    expect(versions[0]).toBe(reason);
+    expect(new Set(versions).size, reason).toBe(languages.length);
+    for (const version of versions) expect(version).toContain('Menü öffnen');
+  }
+});
+
 it('keeps actionable workflow input checks in all languages, also in a joined historical wait', () => {
   const examples = [
     'Prüfe „Menü“. Nach dem Aufräumen ist der Stand dieser Karte im aktuellen Projekt nicht belegt.',
