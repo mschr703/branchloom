@@ -15,7 +15,7 @@ import { agentKindName, agentOptionLabel } from './AgentIdentity';
 import { AgentModelFields, levelNeedsProof, useCodexModels } from './AgentSetup';
 import { CriteriaProposals } from './CriteriaProposals';
 import { ProjectGitSetup } from './ProjectGitSetup';
-import { leftOutText, QueueTakenCards, QueueWidthNote } from './QueueCards';
+import { leftOutText, QueueDividedCards, QueueTakenCards, QueueWidthNote } from './QueueCards';
 import { QueueStartPreview } from './QueueStartPreview';
 import { queueCardsText } from './queue-cards-language';
 import { QueuedCardQuestions } from './StartQuestions';
@@ -157,6 +157,7 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
       : !outlook ? <p role="status">{w('loading')}</p>
         : outlook.next.length ? <><ol>{outlook.next.slice(0, SHOWN).map(card => <li key={card.id}>{card.title}</li>)}</ol>{outlook.next.length > SHOWN ? <p>{t('… und weitere')}</p> : null}</>
           : <p>{outlook.leftOut ? leftOutText(outlook.leftOut, language) : t('In To Do liegt keine freie Karte.')}</p>}
+    {outlook ? <QueueDividedCards divided={outlook.divided} language={language} /> : null}
     {outlook?.waiting.cards.length ? <p>{t(outlook.waiting.more ? 'Mehr als {0} Karten warten auf eine andere.' : '{0} {0|Karte wartet|Karten warten} auf eine andere.', outlook.waiting.cards.length)}</p> : null}
   </section>;
 

@@ -56,6 +56,8 @@ export interface QueueOutlook {
   waiting: QueueWaiting;
   /** Cards in To Do that the queue never takes: they have a workflow of their own or were skipped for good. */
   leftOut: number;
+  /** Cards in To Do that were split. Their parts are built, the card itself would be the same work once more. */
+  divided: Array<Pick<Card, 'id' | 'title'>>;
 }
 
 /** A card the queue had taken before it was paused. `setAside`: a new start leaves it to the person, because its run would be repeated. */

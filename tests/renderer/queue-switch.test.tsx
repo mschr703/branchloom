@@ -27,7 +27,7 @@ const snapshot = (queue: Partial<ProjectSnapshot['queue']> = {}, more: Partial<P
   queue: { projectId: 'project', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null, continueBlocked: false, autoResumeIdle: false, runUntil: null, ...queue },
   ...more,
 } as ProjectSnapshot);
-const outlook = (more: Partial<QueueOutlook> = {}): QueueOutlook => ({ width: { cards: 4, set: 4, reason: null }, commit: true, deviceLimit: null, next: [{ id: 'd', title: 'Bohnen' }], waiting: { cards: [], more: false }, leftOut: 0, ...more });
+const outlook = (more: Partial<QueueOutlook> = {}): QueueOutlook => ({ width: { cards: 4, set: 4, reason: null }, commit: true, deviceLimit: null, next: [{ id: 'd', title: 'Bohnen' }], waiting: { cards: [], more: false }, leftOut: 0, divided: [], ...more });
 const session = (id: string, cardId: string, state: 'running' | 'exited' = 'running') => ({ id, cardId, projectId: 'project', agentId: 'agent', state, startedAt: at }) as ProjectSnapshot['sessions'][number];
 
 const methods = { show: HTMLDialogElement.prototype.showModal, close: HTMLDialogElement.prototype.close };
@@ -316,6 +316,14 @@ describe('a card that failed', () => {
     await press(host, '.queue-switch');
     expect(dialog()!.textContent).toContain('3 Karten in To Do haben einen eigenen Ablauf oder wurden übersprungen. Die Automatik nimmt sie nicht.');
     expect(dialog()!.textContent).not.toContain('In To Do liegt keine freie Karte.');
+  });
+
+  it('says that only the parts of a split card are built', async () => {
+    const { host, dialog } = await board(snapshot(), outlook({ divided: [{ id: 'g', title: 'Gewächshaus einrichten' }] }));
+    await press(host, '.queue-switch');
+    const next = dialog()!.querySelector('.queue-switch-next')!;
+    expect([...next.querySelectorAll('li')].map(row => row.textContent)).toEqual(['Bohnen']);
+    expect(next.textContent).toContain('„Gewächshaus einrichten“ ist in Teilkarten aufgeteilt. Die Automatik baut nur die Teile.');
   });
 });
 

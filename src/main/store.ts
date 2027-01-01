@@ -129,7 +129,7 @@ import { heldManagerCards, installManagerActions, managerCards, managerGaps } fr
 import { shownManagerCardAgent } from './manager-card-agent';
 import { installManagerWatch } from './manager-watch-store';
 import { installStandstills } from './standstills';
-import { installCardSplits } from './card-split';
+import { dividedCards, installCardSplits } from './card-split';
 import { installIdeas } from './ideas';
 import { installIdeaMatches } from './idea-matches';
 import { installPlanReview } from './plan-review';
@@ -968,6 +968,8 @@ export class StudioStore {
     for (const id of snapshot.references ?? []) linked.add(id);
     // A new card of the manager waits until a person lets it go.
     for (const id of this.db.prepare(heldManagerCards).pluck().all() as string[]) linked.add(id);
+    // The parts of a split card are built, not the same work once more.
+    for (const id of dividedCards(this.db, projectId).keys()) linked.add(id);
     const claimed = new Set(this.db.prepare(`SELECT card_id FROM queue_runs WHERE project_id = ? AND workflow_id NOT IN (${returnedQueueRuns})`).pluck().all(projectId) as string[]);
     return waiting.filter((item) => !linked.has(item.id) && !claimed.has(item.id)).sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   }
@@ -984,9 +986,14 @@ export class StudioStore {
       yield { card, waits: !missing || missing.length > 0, missing };
     }
   }
+  /** Cards in To Do that were split. Only their parts are built. */
+  queueDividedCards(projectId: string): Card[] {
+    const snapshot = this.readProject(projectId, () => true), divided = dividedCards(this.db, projectId), todo = snapshot.columns.find(isTodoColumn)?.id;
+    return snapshot.cards.filter(card => card.columnId === todo && !card.archivedAt && divided.has(card.id));
+  }
   /** Cards in To Do that belong to a route of their own, or that a person has put away for good. */
   queueLeavesOut(projectId: string): number {
-    const free = new Set(this.eligibleQueueCards(projectId).map(card => card.id)), snapshot = this.readProject(projectId, () => true), infos = new Set([...snapshot.references ?? [], ...this.db.prepare(heldManagerCards).pluck().all() as string[]]);
+    const free = new Set(this.eligibleQueueCards(projectId).map(card => card.id)), snapshot = this.readProject(projectId, () => true), infos = new Set([...snapshot.references ?? [], ...this.db.prepare(heldManagerCards).pluck().all() as string[], ...dividedCards(this.db, projectId).keys()]);
     const todo = snapshot.columns.find(isTodoColumn)!.id;
     const taken = new Set(this.db.prepare(`SELECT card_id FROM queue_runs WHERE project_id = ? AND workflow_id NOT IN (SELECT workflow_id FROM queue_run_skips)`).pluck().all(projectId) as string[]);
     return snapshot.cards.filter(card => card.columnId === todo && !card.archivedAt && !infos.has(card.id) && !free.has(card.id) && !taken.has(card.id)).length;

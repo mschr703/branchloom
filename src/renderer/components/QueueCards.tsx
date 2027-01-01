@@ -82,6 +82,14 @@ export const leftOutText = (count: number, language: LanguagePreference): string
   count === 1 ? queueCardsText.text(language, 'Eine Karte in To Do hat einen eigenen Ablauf oder wurde übersprungen. Die Automatik nimmt sie nicht.')
     : queueCardsText.text(language, '{0} Karten in To Do haben einen eigenen Ablauf oder wurden übersprungen. Die Automatik nimmt sie nicht.', count);
 
+/** Says why a split card does not stand among the next ones. */
+export function QueueDividedCards({ divided, language }: { divided: QueueOutlook['divided']; language: LanguagePreference }) {
+  if (!divided.length) return null;
+  return <p className="section-copy" data-queue="divided">{divided.length === 1
+    ? queueCardsText.text(language, '„{0}“ ist in Teilkarten aufgeteilt. Die Automatik baut nur die Teile.', divided[0]!.title)
+    : queueCardsText.text(language, '{0} Karten in To Do sind in Teilkarten aufgeteilt. Die Automatik baut nur die Teile.', divided.length)}</p>;
+}
+
 /** What the queue takes next. Nothing is claimed by looking at it. */
 export function QueueNextCards({ outlook, error, language }: { outlook: QueueOutlook | null; error: string | null; language: LanguagePreference }) {
   const t = workflowLabels(language);
@@ -92,6 +100,7 @@ export function QueueNextCards({ outlook, error, language }: { outlook: QueueOut
         : !outlook ? <p className="section-copy" role="status">{t('loading')}</p>
           : outlook.next.length ? <ol>{outlook.next.map(card => <li key={card.id}>{card.title}</li>)}</ol>
             : <p className="section-copy">{outlook.leftOut ? leftOutText(outlook.leftOut, language) : t('emptyQueue')}</p>}
+      {outlook ? <QueueDividedCards divided={outlook.divided} language={language} /> : null}
       <p className="section-copy">{t('previewHint')}</p>
     </div>
     {outlook ? <QueueWaitingCards waiting={outlook.waiting} language={language} /> : null}

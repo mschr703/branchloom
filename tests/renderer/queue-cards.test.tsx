@@ -34,7 +34,7 @@ const snapshot = (queue: Partial<ProjectSnapshot['queue']>, workflows: Workflow[
   sessions: [], workflows: [template, ...workflows], notes: [],
   queue: { projectId: 'project', state: 'running', templateWorkflowId: 'template', activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: at, ...queue },
 });
-const outlook = (more: Partial<QueueOutlook> = {}): QueueOutlook => ({ width: { cards: 4, set: 4, reason: null }, deviceLimit: null, next: [], waiting: { cards: [], more: false }, leftOut: 0, ...more });
+const outlook = (more: Partial<QueueOutlook> = {}): QueueOutlook => ({ width: { cards: 4, set: 4, reason: null }, deviceLimit: null, next: [], waiting: { cards: [], more: false }, leftOut: 0, divided: [], ...more });
 const mutate = async <T,>(action: () => Promise<T>) => { try { return await action(); } catch { return null; } };
 const studio = (answer: QueueOutlook) => ({
   queueOutlook: vi.fn(async () => answer), setProjectRunCapacity: vi.fn(async () => 2), skipQueuedCard: vi.fn(async () => ({})), retryQueueCard: vi.fn(async () => ({})),

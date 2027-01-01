@@ -21,6 +21,13 @@ export function installCardSplits(db: Database.Database): void {
   CREATE INDEX IF NOT EXISTS card_splits_parent ON card_splits(parent_card_id, position);`);
 }
 
+/** Cards whose work went into sub-cards that still exist, with their number. Whoever also builds the card itself does the same work twice. */
+export function dividedCards(db: Database.Database, projectId: string): Map<string, number> {
+  const rows = db.prepare(`SELECT s.parent_card_id AS id, count(*) AS parts FROM card_splits s JOIN cards c ON c.id = s.child_card_id
+    WHERE c.project_id = ? AND c.archived_at IS NULL AND c.id NOT IN (SELECT card_id FROM local_card_trash) GROUP BY s.parent_card_id`).all(projectId) as { id: string; parts: number }[];
+  return new Map(rows.map(row => [row.id, row.parts]));
+}
+
 export function checkedSplitItems(raw: unknown): CardSplitDraftItem[] {
   if (!Array.isArray(raw) || raw.length < 2 || raw.length > 8) throw new Error('Plane zwei bis acht Teilkarten.');
   const seen = new Set<string>();

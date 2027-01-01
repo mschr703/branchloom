@@ -83,5 +83,5 @@ export function queueOutlook(store: StudioStore, projectId: string): QueueOutloo
   if (store.projectQueue(projectId).pauseReason === WAITING_FOR_GIT) throw new SlowGit();
   const { next, waiting } = queueOrder(store, projectId, SHOWN), width = queueWidth(store, projectId);
   return { width, commit: width.cards > 1 || width.reason !== 'no-git' && begun(store.project(projectId).path), deviceLimit: deviceRunLimit(store.db), next: next.map(({ id, title }) => ({ id, title })), waiting,
-    leftOut: store.queueLeavesOut(projectId) };
+    leftOut: store.queueLeavesOut(projectId), divided: store.queueDividedCards(projectId).map(({ id, title }) => ({ id, title })) };
 }

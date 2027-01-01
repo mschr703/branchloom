@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
 import { cardSplitLinks, createCardSplit, previewCardSplit } from '../../src/main/card-split';
+import { queueOutlook } from '../../src/main/queue-outlook';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -44,6 +45,24 @@ describe('card split with explicit preview', () => {
     expect(cardSplitLinks(reopened, parent.id).children).toHaveLength(2);
     expect(reopened.snapshot(project.id).cards).toHaveLength(before + 2);
     reopened.close();
+  });
+
+  it('leaves the split card to its parts, so the queue never does the same work twice', () => {
+    const { store, project, column, items } = fixture();
+    const todo = store.snapshot(project.id).columns.find((item) => item.name === 'To Do')!;
+    const parent = store.createCard({ projectId: project.id, columnId: todo.id, title: 'Greenhouse plan' });
+    expect(store.queueCandidates(project.id).map((card) => card.title)).toEqual(['Greenhouse plan']);
+    const input = { cardId: parent.id, columnId: column.id, items: items.map((item) => ({ ...item, dependsOnIndex: null })) };
+    const { cards } = createCardSplit(store, { ...input, token: previewCardSplit(store, input).token, confirm: true });
+    // The parts still lie in another column. The card they came from does not start in the meantime.
+    expect(store.queueCandidates(project.id)).toEqual([]);
+    for (const card of cards) store.moveCard({ id: card.id, columnId: todo.id });
+    expect(new Set(store.queueCandidates(project.id).map((card) => card.title))).toEqual(new Set(items.map((item) => item.title)));
+    expect(queueOutlook(store, project.id)).toMatchObject({ leftOut: 0, divided: [{ id: parent.id, title: 'Greenhouse plan' }] });
+    for (const card of cards) store.setCardArchived({ id: card.id, archived: true });
+    expect(store.queueCandidates(project.id).map((card) => card.title)).toEqual(['Greenhouse plan']);
+    expect(queueOutlook(store, project.id).divided).toEqual([]);
+    store.close();
   });
 
   it('rejects stale parent, changed plan, foreign/automatic columns and invalid dependencies', () => {
