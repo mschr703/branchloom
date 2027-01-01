@@ -8,7 +8,7 @@ import { codexUsageLimit, limitPlan, type CodexUsageLimit } from './codex-usage-
 import { cardRunGate } from './parallel-runs';
 import { usesStudio } from './roblox-studio';
 import { sessionProcess } from './session-processes';
-import { continueLimitedRun, limitedStep, type LimitRoutes } from './usage-limit-route';
+import { checkLimitedProcesses, continueLimitedRun, limitedStep, type LimitRoutes } from './usage-limit-route';
 import type { StudioStore } from './store';
 import { askAboutLimitWait, closeLimitWait, closeOutdatedWaits, discardLimitWait, giveNotice, holdForSlot, limitContinueEnabled, limitProgram, limitWait, limitWaits, openLimitWait } from './usage-limit-wait';
 
@@ -163,10 +163,20 @@ export class UsageLimitMonitor {
     this.options.onChange?.(session);
   }
 
-  /** Parallel cards of one step start together, so the step waits for its last card. */
+  /** One timer resumes the entire step. Leave a peer's decision with the person who needs to make it. */
   private othersWaitLonger(session: Session): boolean {
-    return limitedStep(this.store, session)?.rows.some(row => row.state === 'running' || row.sessionId !== null && row.sessionId !== session.id
-      && row.state === 'needs_review' && Date.parse(limitWait(this.store.db, row.sessionId)?.resumeAt ?? '') > this.now()) ?? false;
+    const step = limitedStep(this.store, session);
+    if (!step || step.rows.length < 2) return false;
+    const waits = new Map(limitWaits(this.store.db).map(wait => [wait.cardId, wait]));
+    return step.rows.some(row => {
+      if (row.state === 'running') return true;
+      if (row.cardId === session.cardId || (row.state !== 'needs_review' && row.state !== 'pending')) return false;
+      const peer = waits.get(row.cardId);
+      if (!peer) return false;
+      // A failed launch can leave a pending row without its session ID. Check which workflow owns the wait.
+      if (row.sessionId ? row.sessionId !== peer.sessionId : limitedStep(this.store, this.store.session(peer.sessionId))?.workflow.id !== step.workflow.id) return false;
+      return peer.changed || peer.ask !== null || !peer.resumeAt || Date.parse(peer.resumeAt) > this.now();
+    });
   }
 
   /** The workflow of a one-shot run was ended or its card was put aside. There is nothing left to go on with. */
@@ -178,13 +188,25 @@ export class UsageLimitMonitor {
   }
 
   private async continueWhenDue(sessionId: string): Promise<void> {
-    if (!this.due(sessionId)) return;
+    const due = this.due(sessionId);
+    if (!due) return;
     const session = this.store.session(sessionId);
     const routes = session.codexEphemeral ? this.options.routes : undefined;
     // Without a network the workflow would only stop again. It goes on as soon as the device is online.
     if (routes && !routes.online()) return;
+    let checking = sessionId;
     try {
-      await this.options.beforeResume?.(sessionId);
+      const { beforeResume } = this.options;
+      if (routes && beforeResume) {
+        if (due.changed) { this.ask(session, 'changed'); return; }
+        if (this.othersWaitLonger(session)) return;
+        const current = await checkLimitedProcesses(this.store, session, id => {
+          checking = id;
+          return beforeResume(id);
+        });
+        if (!current || !routes.online()) return;
+        checking = sessionId;
+      } else await beforeResume?.(sessionId);
       const wait = this.due(sessionId);
       if (!wait) return;
       if (wait.changed) { this.ask(session, 'changed'); return; }
@@ -197,7 +219,9 @@ export class UsageLimitMonitor {
       continueLimitedRun(this.store, routes, sessionId, 'plan');
       this.options.onChange?.(session);
     } catch (error) {
-      if (this.store.db.open) this.ask(session, 'blocked', error instanceof Error ? error.message : String(error));
+      if (!this.store.db.open) return;
+      const blocked = checking !== sessionId && limitWait(this.store.db, checking) ? this.store.session(checking) : session;
+      this.ask(blocked, 'blocked', error instanceof Error ? error.message : String(error));
     }
   }
 }

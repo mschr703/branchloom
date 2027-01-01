@@ -44,15 +44,21 @@ interface NoteRow { id: string; title: string; body: string; tags: string; at: s
 interface AnswerRow { id: string; questionId: string; answer: string; at: string; question: string; cardId: string }
 
 /** Everything decided on this device for a project: notes with the label, and answers of the person to agents. */
-function saved(store: Db, projectId: string): Kept[] {
+function saved(store: Db, projectId: string, forCard?: string): Kept[] {
   const { db } = store, cards = cardNames(store, projectId);
   const replacements = new Map((db.prepare(`SELECT r.old_id AS old, r.created_at AS at, n.id, n.title AS what FROM decision_replacements r LEFT JOIN notes n ON n.id = r.new_id
     WHERE r.project_id = ?`).all(projectId) as { old: string; at: string; id: string | null; what: string }[]).map(row => [row.old, { at: row.at, by: row.id === null ? null : { id: row.id, what: row.what } }]));
   const notes = db.prepare(`SELECT n.id, n.title, n.body, n.tags_json AS tags, n.created_at AS at, d.words, d.cards_json AS cards
     FROM notes n LEFT JOIN decision_details d ON d.note_id = n.id WHERE n.project_id = ? AND n.tags_json <> '[]' ORDER BY n.rowid DESC`).all(projectId) as NoteRow[];
   const answers = new Map<string, Kept>();
-  for (const row of db.prepare(`SELECT a.id, a.answer, a.created_at AS at, q.id AS questionId, q.question, q.card_id AS cardId FROM agent_question_answers a
-    JOIN agent_questions q ON q.answer_id = a.id WHERE a.project_id = ? AND a.source = 'user' ORDER BY q.asked_at, q.id`).all(projectId) as AnswerRow[]) {
+  // A shared reply can later differ per card. Never reintroduce a sibling's version as
+  // a related decision, even while the recipient's own delivery remains unconfirmed.
+  for (const row of db.prepare(`SELECT a.id, a.answer, a.created_at AS at, q.id AS questionId, CASE WHEN a.standalone THEN '' ELSE q.question END AS question, q.card_id AS cardId FROM agent_question_answers a
+    JOIN agent_questions q ON q.answer_id = a.id WHERE a.project_id = ? AND a.source = 'user' AND q.delivery_block IS NOT 'unverified'
+      AND COALESCE(a.original_id, a.id) NOT IN (
+        SELECT COALESCE(own.original_id, own.id) FROM agent_questions mine
+        JOIN agent_question_answers own ON own.id = mine.answer_id WHERE mine.card_id = ?)
+    ORDER BY q.asked_at, q.id`).all(projectId, forCard ?? null) as AnswerRow[]) {
     const known = answers.get(row.id), replaced = replacements.get(row.id), named = cards([row.cardId]);
     if (known) { known.cards.push(...named); known.asked.push(row.questionId); }
     // Without its card nobody can tell what the answer was about.
@@ -222,7 +228,7 @@ export const matchingDecisions = <T extends Matchable>(...input: Parameters<type
 export function cardDecisions(store: StudioStore, cardId: string, ownTask = '', without: readonly string[] = []): (ProjectDecision & { near?: true })[] {
   const card = store.card(cardId);
   // Its own answers go along with every run of the card anyway.
-  const open = saved(store, card.projectId).filter(item => !item.replaced && ![item.id, ...item.asked].some(id => without.includes(id)) && !(item.kind === 'answer' && item.cards.some(({ id }) => id === cardId)));
+  const open = saved(store, card.projectId, cardId).filter(item => !item.replaced && ![item.id, ...item.asked].some(id => without.includes(id)) && !(item.kind === 'answer' && item.cards.some(({ id }) => id === cardId)));
   return matchingDecisions(open, card, ownTask, open.length ? boardTexts(store, card.projectId) : []).map(shown);
 }
 export const boardTexts = ({ db }: Db, projectId: string) => (db.prepare('SELECT title, description FROM cards WHERE project_id = ? AND archived_at IS NULL').all(projectId) as { title: string; description: string }[]).map(other => `${other.title}\n${other.description}`);

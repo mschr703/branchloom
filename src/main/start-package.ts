@@ -21,7 +21,7 @@ import { missingPredecessorCode, predecessorCode, predecessors } from './predece
 import { DETAILED, missingCodeText, predecessorFacts, resultsText, type PredecessorFacts } from './predecessor-results';
 import { cardGoal } from './project-goal-store';
 import { cardReadingList } from './project-reading-list';
-import { workedOnSince } from './agent-questions';
+import { answerReceived } from './agent-questions';
 import { earlierRunText, previousRun, reportedFiles } from './run-handoff';
 import { DONE_MARKER, REVIEW_PASS_MARKER } from './run-markers';
 import { START_LINE } from './run-words';
@@ -39,6 +39,8 @@ import { localProject } from './worktree-basis';
 export interface StartPart {
   /** Local content identity of an attachment, never text or another directory grant. */
   revision?: string;
+  /** Full replies are the first entries of the answers section. These IDs stay on this device. */
+  pendingQuestions?: { id: string; answerId: string }[];
   /** Internal IDs of report sources, excluded from receipts and prompt text. */
   reports?: string[];
   /** `near` went along because of a single word. */
@@ -174,20 +176,21 @@ export function openFindings(store: StudioStore, { cardId, checkout }: Pick<Star
 }
 
 /** What the person told the manager before the start, and what they told an agent during a run. */
-function answers(store: StudioStore, cardId: string, chosen: readonly string[]): { entries: string[]; total: number } {
-  const rows = (store.db.prepare(`SELECT q.id, a.id AS answerId, q.question, a.answer, q.card_revision < c.work_revision AS earlier, a.created_at AS at,
-      q.delivery <> 'delivered' AND NOT ${workedOnSince('q.card_id', 'a.created_at')} AS awaited
+function answers(store: StudioStore, cardId: string, chosen: readonly string[]) {
+  const rows = (store.db.prepare(`SELECT q.id, a.id AS answerId, CASE WHEN a.standalone THEN '' ELSE q.question END AS question, a.answer, q.card_revision < c.work_revision AS earlier, a.created_at AS at,
+      q.delivery <> 'delivered' AND NOT ${answerReceived('a.created_at')} AS awaited
     FROM agent_questions q JOIN agent_question_answers a ON a.id = q.answer_id AND a.project_id = q.project_id
     JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
-    WHERE q.card_id = @cardId
+    WHERE q.card_id = @cardId AND q.delivery_block IS NOT 'unverified'
     UNION ALL SELECT id, id, question, answer, 0, answered_at, 0 FROM card_questions WHERE card_id = @cardId AND answer IS NOT NULL
     ORDER BY at DESC, id DESC`).all({ cardId }) as Array<{ id: string; answerId: string; question: string; answer: string; earlier: number; awaited: number | null }>)
-    .filter((row) => !chosen.includes(row.id) && !isReplacedAnswer(store, row.answerId));
+    .filter((row) => (row.awaited || !chosen.includes(row.id)) && !isReplacedAnswer(store, row.answerId));
   // No run has had the answer yet. Only this start can bring it to the agent, so it goes along whole.
-  const awaited = rows.filter((row) => row.awaited).reverse().map((row) => bullet(`You asked: ${row.question.trim()}\nThe user answered: ${row.answer.trim()}`));
+  const pending = rows.filter((row) => row.awaited).reverse();
+  const awaited = pending.map((row) => bullet(row.question ? `You asked: ${row.question.trim()}\nThe user answered: ${row.answer.trim()}` : `The user specified: ${row.answer.trim()}`));
   const entries = rows.filter((row) => !row.awaited).map((row) => bullet(`${clip(compact(row.question), 240)} ${clip(compact(row.answer), 700)}`
     + (row.earlier ? ' (given before the card last changed)' : '')));
-  return { entries: [...awaited, ...fitting(entries, LIMITS.answers, 5).reverse()], total: rows.length };
+  return { pendingQuestions: pending.map(({ id, answerId }) => ({ id, answerId })), entries: [...awaited, ...fitting(entries, LIMITS.answers, 5).reverse()], total: rows.length };
 }
 
 const ANSWERS = 'Answers the user already gave on this card:';
@@ -385,7 +388,7 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
   if (criteria.length) parts.push(criteriaPart(criteria, !!review));
 
   const known = answers(store, card.id, request.answered ?? []);
-  if (known.total) parts.push(listPart('answers', ANSWERS, known.entries, known.total));
+  if (known.total) parts.push({ ...listPart('answers', ANSWERS, known.entries, known.total), pendingQuestions: known.pendingQuestions });
   // A review and a correction judge what is there. Nobody chooses between readings any more.
   const left = review || request.rework ? '' : openQuestionsText(cardQuestions(store, card.id).questions);
   if (left) add('open-questions', left);
@@ -503,7 +506,18 @@ export function composeStart(drafts: readonly StartPart[], leaveOut: readonly St
   for (const { id } of parts) if ((leaveOut as readonly string[]).includes(id) && (id !== 'description' || hasOwnTask)) drop(id, 'chosen');
 
   assertSafeModelContext(parts.filter((part) => !isOptional(part.id)).flatMap((part) => part.check ?? []));
-  for (const part of parts) if (isOptional(part.id) && scanModelContext([{ field: part.id, text: part.folder ? part.text.replaceAll(part.folder, '') : part.text }]).length) drop(part.id, 'sensitive');
+  for (const part of parts) {
+    if (!isOptional(part.id)) continue;
+    const sensitive = (text: string) => scanModelContext([{ field: part.id, text }]).length > 0;
+    if (!sensitive(part.folder ? part.text.replaceAll(part.folder, '') : part.text)) continue;
+    // A previous excerpt must not prevent a new, safe reply. Recheck the whole remaining section.
+    const pending = part.pendingQuestions?.length;
+    const replies = pending && pending < (part.count ?? 0) ? part.shorter?.(pending) : undefined;
+    if (replies && !sensitive(replies.text)) {
+      parts = parts.map(item => item === part ? replies : item);
+      left.set(part.id, { id: part.id, reason: 'sensitive', count: replies.missing });
+    } else drop(part.id, 'sensitive');
+  }
   for (const part of parts) if (!part.text) drop(part.id, part.blockedFolder ? 'folder' : part.absent ? 'absent' : 'size');
 
   const write = () => {
@@ -521,13 +535,19 @@ export function composeStart(drafts: readonly StartPart[], leaveOut: readonly St
     if (length() <= START_TEXT_LIMIT) break;
     const part = parts.find((item) => item.id === id);
     if (!part || (!part.shorter && !isOptional(id)) || (entries > 0 && (part.count ?? 0) <= entries)) continue;
+    const pending = part.pendingQuestions?.length;
+    if (pending && pending < (part.count ?? 0) && part.shorter) {
+      parts = parts.map(item => item === part ? part.shorter!(pending) : item);
+      text = write();
+      if (length() <= START_TEXT_LIMIT) break;
+    }
     const next = part.shorter?.(entries);
     if (next?.text) parts = parts.map((item) => item.id === id ? next : item);
     else if (isOptional(id)) drop(id, 'size');
     else parts = parts.filter((item) => item.id !== id);
     text = write();
   }
-  for (const part of parts) if (part.missing || part.absent) left.set(part.id, { id: part.id, reason: part.missing ? 'size' : 'absent', count: part.missing || part.absent });
+  for (const part of parts) if ((part.missing || part.absent) && !left.has(part.id)) left.set(part.id, { id: part.id, reason: part.missing ? 'size' : 'absent', count: part.missing || part.absent });
   // Stamp only the exact text that survived selection. Never store the original words in a receipt.
   const info = parts.map(({ id, count, text }) => ({
     id, characters: text.length, ...(count !== undefined && { count }),

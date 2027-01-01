@@ -3,10 +3,14 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as launchers from '../../src/main/agent-launcher';
 import { AgentCardMetadataBridge } from '../../src/main/agent-card-metadata-bridge';
-import { agentQuestionDecisionCount, agentQuestions, answerAgentQuestions, recordAgentQuestion } from '../../src/main/agent-questions';
+import { agentQuestionDecisionCount, agentQuestions, answerAgentQuestions, holdAnswers, recordAgentQuestion, requireConfirmedAnswers, waitingQuestionCards } from '../../src/main/agent-questions';
+import { recordSessionLaunch, recordSessionStartPackage } from '../../src/main/session-evidence';
 import { suggestAgentQuestionGroups } from '../../src/shared/agent-question-suggestions';
+import { cardStartParts, composeStart } from '../../src/main/start-package';
+import { conversationMessage, recordTold } from '../../src/main/claude-conversation';
 import { SessionRunner } from '../../src/main/cli';
 import { StudioStore } from '../../src/main/store';
 
@@ -28,7 +32,7 @@ function fixture() {
   const store = new StudioStore(file);
   const project = store.createProject({ name: 'Synthetic', path: root });
   const columnId = store.snapshot(project.id).columns[0]!.id;
-  const agentId = store.agents()[0]!.id;
+  const agentId = store.agents().find(profile => profile.kind === 'codex')!.id;
   const cards = ['Frontend', 'Backend', 'Unrelated'].map((title) => store.createCard({ projectId: project.id, columnId, title }));
   const runs = cards.map((card) => {
     const run = store.createSession({ cardId: card.id, agentId });
@@ -46,18 +50,269 @@ function answerInput(fixture: ReturnType<typeof fixture>, ids = [0, 1]) {
     answer: 'Archived projects are read-only.' };
 }
 
+function oneShot(store: StudioStore, sessionId: string) {
+  recordSessionLaunch(store, { sessionId, agentName: 'Synthetic', agentKind: 'codex', mode: 'one-shot',
+    configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: [], promptDelivery: 'argv',
+    git: { scope: 'project', head: null, dirty: null, checkedAt: new Date().toISOString() } });
+}
+
+function addQuestionHistory(f: ReturnType<typeof fixture>) {
+  const insert = f.store.db.prepare(`INSERT INTO agent_questions
+    (id, project_id, card_id, session_id, request_id, card_revision, question, asked_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+  for (let index = 0; index < 101; index++) {
+    insert.run(randomUUID(), f.project.id, f.cards[0]!.id, f.runs[0]!.id, randomUUID(),
+      f.questions[0]!.cardRevision, `Old question ${index}`, '2030-01-01T00:00:00.000Z');
+  }
+}
+
 describe('shared agent questions', () => {
+  it('corrects one waiting copy of a shared answer without contacting either agent or restarting a step', () => {
+    const f = fixture(), send = vi.fn(), goOn = vi.fn();
+    const shared = answerInput(f), changed = 'Show an archive badge.';
+    try {
+      for (const run of f.runs.slice(0, 2)) oneShot(f.store, run.id);
+      const [a, b] = answerAgentQuestions(f.store, shared, send, goOn);
+      expect(a!.delivery).toBe('prepared');
+      expect(b).toMatchObject({ delivery: 'prepared', answerId: a!.answerId });
+      const edit = { ...answerInput(f, [0]), expectedAnswerId: a!.answerId!, answer: changed };
+      expect(() => answerAgentQuestions(f.store, edit, send, goOn)).toThrow();
+      for (const run of f.runs.slice(0, 2)) f.store.finishSession(run.id, 'stopped', null);
+      const path = join(f.root, 'outside'); mkdirSync(path);
+      const other = f.store.createProject({ name: 'Outside', path });
+      expect(() => answerAgentQuestions(f.store, { ...edit, projectId: other.id }, send, goOn)).toThrow();
+      const [revised] = answerAgentQuestions(f.store, edit, send, goOn);
+      expect(revised).toMatchObject({ id: a!.id, delivery: 'prepared', answer: changed, answerId: expect.any(String) });
+      expect(revised!.answerId).not.toBe(a!.answerId);
+      expect(() => answerAgentQuestions(f.store, { ...edit, answer: 'Stale edit' }, send, goOn)).toThrow();
+      expect(send).not.toHaveBeenCalled();
+      expect(goOn).not.toHaveBeenCalled();
+      f.store.close();
+      f.store = new StudioStore(f.file);
+      const saved = agentQuestions(f.store, f.project.id);
+      expect(saved.find(q => q.id === a!.id)).toMatchObject({ answerId: revised!.answerId, answer: changed, delivery: 'prepared' });
+      expect(saved.find(q => q.id === b!.id)).toMatchObject({ answerId: b!.answerId, answer: shared.answer, delivery: 'prepared' });
+    } finally { f.store.close(); }
+  });
+
+  it('migrates ambiguous old receipts once and never silently replays the answer', () => {
+    const f = fixture(), input = answerInput(f, [0]);
+    try {
+      const first = f.runs[0]!;
+      oneShot(f.store, first.id);
+      const [prepared] = answerAgentQuestions(f.store, input, vi.fn());
+      f.store.finishSession(first.id, 'stopped', null);
+      const next = f.store.createSession({ cardId: first.cardId, agentId: first.agentId });
+      oneShot(f.store, next.id);
+      recordSessionStartPackage(f.store, next.id, { characters: 400, parts: [{ id: 'answers', characters: 400, count: 5 }],
+        left: [{ id: 'answers', reason: 'size', count: 3 }] });
+      f.store.finishSession(next.id, 'exited', 0);
+      f.store.db.exec(`ALTER TABLE agent_questions DROP COLUMN delivery_block;
+        ALTER TABLE agent_question_answers DROP COLUMN standalone;
+        ALTER TABLE session_start_packages DROP COLUMN question_ids_json`);
+      const restart = () => { f.store.close(); f.store = new StudioStore(f.file); };
+      const prompt = () => composeStart(cardStartParts(f.store, { cardId: first.cardId, checkout: { path: f.root, ownFolder: false } })).text;
+      restart();
+      expect(() => requireConfirmedAnswers(f.store.db, first.cardId)).toThrow('Zustellung unklar');
+      expect(agentQuestions(f.store, f.project.id).find(q => q.id === prepared!.id)).toMatchObject({ delivery: 'prepared', blocked: 'unverified' });
+      expect(prompt()).not.toContain(input.answer);
+      answerAgentQuestions(f.store, { ...input, expectedAnswerId: prepared!.answerId! }, vi.fn());
+      restart();
+      expect(() => requireConfirmedAnswers(f.store.db, first.cardId)).not.toThrow();
+      expect(prompt()).toContain(input.answer);
+    } finally { f.store.close(); }
+  });
+
+  it('only revises for the work a person saw, including after sorting, and never during an active round', () => {
+    const f = fixture(), input = answerInput(f, [0]), first = f.runs[0]!;
+    try {
+      oneShot(f.store, first.id);
+      const [prepared] = answerAgentQuestions(f.store, input, vi.fn());
+      f.store.finishSession(first.id, 'stopped', null);
+      const edit = { ...input, expectedAnswerId: prepared!.answerId!, answer: 'Allow viewing old notes.' };
+      const save = () => answerAgentQuestions(f.store, edit, vi.fn());
+      f.store.updateCard({ id: first.cardId, description: 'Handle reopened projects too.' });
+      expect(save).toThrow('nicht mehr ändern');
+      const current = agentQuestions(f.store, f.project.id).find(q => q.id === prepared!.id)!;
+      expect(current.cardChanged).toBe(true);
+      edit.expectedRevisions[current.id] = current.currentRevision;
+      f.store.updateCard({ id: first.cardId, priority: 'high' });
+      const sorted = agentQuestions(f.store, f.project.id).find(q => q.id === current.id)!;
+      expect(sorted.workRevision).toBe(current.currentRevision);
+      expect(sorted.currentRevision).toBeGreaterThan(current.currentRevision);
+      f.store.db.prepare("INSERT INTO workflow_rounds(id,project_id,run_id,started_at,limits_json) VALUES('round',?,'run',?,'{}')")
+        .run(f.project.id, new Date().toISOString());
+      expect(save).toThrow('Arbeitsrunde');
+      f.store.db.prepare("UPDATE workflow_rounds SET ended_at = ? WHERE id = 'round'").run(new Date().toISOString());
+      expect(save()[0]).toMatchObject({ answer: edit.answer, delivery: 'prepared' });
+    } finally { f.store.close(); }
+  });
+
+  it('can pass on the answer alone when the original question itself cannot be shared', () => {
+    const f = fixture(), input = answerInput(f, [0]), secret = 'ghp_' + 'a'.repeat(25);
+    try {
+      const first = f.runs[0]!;
+      oneShot(f.store, first.id);
+      f.store.db.prepare('UPDATE agent_questions SET question = ? WHERE id = ?').run('Use ' + secret + '?', input.questionIds[0]);
+      const [prepared] = answerAgentQuestions(f.store, input, vi.fn());
+      f.store.finishSession(first.id, 'stopped', null);
+      const prompt = () => composeStart(cardStartParts(f.store, { cardId: first.cardId, checkout: { path: f.root, ownFolder: false } }));
+      expect(prompt().left).toContainEqual({ id: 'answers', reason: 'sensitive' });
+      const edit = { ...input, expectedAnswerId: prepared!.answerId!, standalone: true };
+      expect(() => answerAgentQuestions(f.store, { ...edit, answer: secret }, vi.fn())).toThrow('vertrauliche');
+      const [saved] = answerAgentQuestions(f.store, edit, vi.fn());
+      expect(saved).toMatchObject({ standalone: true, delivery: 'prepared', question: 'Use ' + secret + '?' });
+      expect(prompt().text).toContain(input.answer);
+      expect(prompt().text).not.toContain(secret);
+    } finally { f.store.close(); }
+  });
+
+  it('keeps new full replies when an older excerpt was private, even with an unchanged chat draft', () => {
+    const f = fixture(), cardId = f.cards[0]!.id, first = f.runs[0]!;
+    try {
+      const secret = 'ghp_' + 'b'.repeat(25);
+      f.store.db.prepare('UPDATE agent_questions SET question = ? WHERE id = ?').run('Use ' + secret + '?', f.questions[0]!.id);
+      answerAgentQuestions(f.store, answerInput(f, [0]), vi.fn());
+      const q = recordAgentQuestion(f.store, { sessionId: first.id, requestId: randomUUID(), question: 'Choose a colour?' });
+      oneShot(f.store, first.id);
+      const input = { projectId: f.project.id, questionIds: [q.id], expectedRevisions: { [q.id]: q.cardRevision }, answer: 'Use lime green.' };
+      answerAgentQuestions(f.store, input, vi.fn());
+      const thread = randomUUID();
+      f.store.linkCodexThread(first.id, thread);
+      f.store.finishSession(first.id, 'stopped', null);
+      const drafts = cardStartParts(f.store, { cardId, checkout: { path: f.root, ownFolder: false } });
+      const packet = composeStart(drafts);
+      expect(packet.left).toContainEqual({ id: 'answers', reason: 'sensitive', count: 1 });
+      expect(packet.text).toContain(input.answer);
+      expect(packet.text).not.toContain(secret);
+      // A stamp of an earlier omitted draft is no evidence of delivery.
+      const skipped = composeStart(drafts, ['answers']);
+      recordSessionStartPackage(f.store, first.id, skipped);
+      recordTold(f.store, first.id, cardId, drafts, skipped.parts, skipped.left);
+      const follow = conversationMessage(f.store, { cardId, conversation: thread, drafts, message: 'Continue.' });
+      expect(follow?.text).toContain(input.answer);
+      expect(follow?.text).not.toContain(secret);
+    } finally { f.store.close(); }
+  });
+
+  it('does not count the arguments of a program that disappeared before spawn as a delivery', async () => {
+    const f = fixture(), first = f.runs[0]!, input = answerInput(f, [0]);
+    const runner = new SessionRunner(f.store, () => {}, () => {});
+    const launcher = vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: join(f.root, 'missing-agent'), prefixArgs: [] });
+    try {
+      oneShot(f.store, first.id);
+      const [prepared] = answerAgentQuestions(f.store, input, vi.fn());
+      for (const run of f.runs) f.store.finishSession(run.id, 'stopped', null);
+      const run = runner.start({ cardId: first.cardId, agentId: first.agentId, mode: 'one-shot' });
+      await vi.waitFor(() => expect(f.store.session(run.id).state).not.toBe('running'));
+      expect(f.store.db.prepare('SELECT prompt_delivery FROM session_run_evidence WHERE session_id=?').pluck().get(run.id)).toBe('unknown');
+      expect(agentQuestions(f.store, f.project.id).find(q => q.id === prepared!.id)).toMatchObject({ delivery: 'prepared', canRevise: true });
+    } finally { launcher.mockRestore(); runner.dispose(); f.store.close(); }
+  });
+
+  it('will not spend a short terminal continuation without the saved answer', () => {
+    const f = fixture();
+    const runner = new SessionRunner(f.store, () => {}, () => {});
+    const launcher = vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue(null);
+    try {
+      const first = f.runs[0]!, codex = f.store.agents().find(item => item.kind === 'codex')!;
+      f.store.db.prepare('UPDATE sessions SET agent_id = ? WHERE id = ?').run(codex.id, first.id);
+      f.store.linkCodexThread(first.id, randomUUID());
+      const [failed] = answerAgentQuestions(f.store, answerInput(f, [0]), () => { throw new Error('Uncertain delivery'); });
+      f.store.finishSession(first.id, 'stopped', null);
+      expect(() => runner.resumeCodex({ sessionId: first.id, continueTurn: true })).toThrow('Zustellung unklar');
+      answerAgentQuestions(f.store, { ...answerInput(f, [0]), expectedAnswerId: failed!.answerId! }, vi.fn());
+      expect(() => runner.resumeCodex({ sessionId: first.id, continueTurn: true })).toThrow('kennt deine Antworten noch nicht');
+      expect(f.store.latestSession(first.cardId)?.id).toBe(first.id);
+    } finally { launcher.mockRestore(); runner.dispose(); f.store.close(); }
+  });
+
+  it('refuses an edit once another run received that exact answer', () => {
+    const f = fixture(), input = answerInput(f, [0]);
+    try {
+      const first = f.runs[0]!;
+      oneShot(f.store, first.id);
+      const [prepared] = answerAgentQuestions(f.store, input, vi.fn());
+      const answerId = prepared!.answerId!;
+      f.store.finishSession(first.id, 'stopped', null);
+      const next = f.store.createSession({ cardId: first.cardId, agentId: first.agentId });
+      oneShot(f.store, next.id);
+      recordSessionStartPackage(f.store, next.id, { characters: 100, parts: [{ id: 'answers', characters: 100, count: 1 }], left: [] },
+        [{ id: prepared!.id, answerId }]);
+      f.store.finishSession(next.id, 'exited', 0);
+      expect(() => answerAgentQuestions(f.store, { ...input, expectedAnswerId: answerId, answer: 'Late edit' }, vi.fn())).toThrow();
+      expect(agentQuestions(f.store, f.project.id).find(q => q.id === prepared!.id)).toMatchObject({
+        delivery: 'delivered', receivedLater: true, answerId, answer: input.answer,
+      });
+    } finally { f.store.close(); }
+  });
+
+  it.each(['size', 'unverified'] as const)('counts a lone %s block until it is resolved', reason => {
+    const f = fixture(), input = answerInput(f, [0]), first = f.runs[0]!;
+    try {
+      oneShot(f.store, first.id);
+      const [saved] = answerAgentQuestions(f.store, input, vi.fn());
+      for (const run of f.runs) f.store.finishSession(run.id, 'stopped', null);
+      const count = () => agentQuestionDecisionCount(f.store, f.project.id);
+      expect(count()).toBe(0);
+      const pending = { id: saved!.id, answerId: saved!.answerId! };
+      expect(() => holdAnswers(f.store.db, first.cardId, [pending], reason)).toThrow();
+      expect(count()).toBe(1);
+      expect(waitingQuestionCards(f.store, f.project.id)).toEqual([first.cardId]);
+      expect(agentQuestions(f.store, f.project.id).filter(q => q.blocked)).toHaveLength(1);
+      answerAgentQuestions(f.store, { ...input, expectedAnswerId: pending.answerId, answer: 'Allow viewing.' }, vi.fn());
+      expect(count()).toBe(0);
+      expect(waitingQuestionCards(f.store, f.project.id)).toEqual([]);
+    } finally { f.store.close(); }
+  });
+
+  it('holds a possible terminal write through a crash and an upgrade, until the person confirms it', () => {
+    const f = fixture(), first = f.runs[0]!, input = answerInput(f, [0]);
+    try {
+      recordSessionLaunch(f.store, { sessionId: first.id, agentName: 'Synthetic', agentKind: 'codex', mode: 'interactive',
+        configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: [], promptDelivery: 'argv',
+        git: { scope: 'project', head: null, dirty: null, checkedAt: new Date().toISOString() } });
+      const block = () => f.store.db.prepare('SELECT delivery_block FROM agent_questions WHERE id=?').pluck().get(input.questionIds[0]);
+      let duringWrite: unknown;
+      const [sent] = answerAgentQuestions(f.store, input, () => { duringWrite = block(); });
+      expect(duringWrite).toBe('unverified');
+      expect(block()).toBeNull();
+      f.store.finishSession(first.id, 'stopped', null);
+      // Restore the state an older app would leave behind if interrupted just after the terminal write.
+      f.store.db.prepare("UPDATE agent_questions SET delivery='prepared', delivered_at=NULL WHERE id=?").run(sent!.id);
+      f.store.db.exec('ALTER TABLE agent_questions DROP COLUMN delivery_block');
+      f.store.close();
+      f.store = new StudioStore(f.file);
+      expect(block()).toBe('unverified');
+      expect(() => requireConfirmedAnswers(f.store.db, first.cardId)).toThrow('Zustellung unklar');
+      answerAgentQuestions(f.store, { ...input, expectedAnswerId: sent!.answerId! }, vi.fn());
+      expect(block()).toBeNull();
+    } finally { f.store.close(); }
+  });
+
+  it('keeps a blocked answer editable ahead of a full page of stale questions', () => {
+    const f = fixture();
+    try {
+      const run = f.runs[0]!;
+      oneShot(f.store, run.id);
+      const [answer] = answerAgentQuestions(f.store, answerInput(f, [0]), vi.fn());
+      f.store.finishSession(run.id, 'stopped', null);
+      addQuestionHistory(f);
+      const pending = { id: answer!.id, answerId: answer!.answerId! };
+      expect(() => holdAnswers(f.store.db, run.cardId, [pending], 'size')).toThrow();
+      const saved = agentQuestions(f.store, f.project.id);
+      expect(saved).toHaveLength(100);
+      expect(saved.find(q => q.id === pending.id)).toMatchObject({ ...pending, canRevise: true, blocked: 'size' });
+      const [revised] = answerAgentQuestions(f.store, { ...answerInput(f, [0]), expectedAnswerId: pending.answerId, answer: 'Read only.' }, vi.fn());
+      expect(revised!.blocked).toBeUndefined();
+    } finally { f.store.close(); }
+  });
+
   it('keeps answerable questions visible ahead of more than one page of stale history', () => {
     const f = fixture();
     try {
       f.store.updateCard({ id: f.cards[0]!.id, description: 'Changed after the first question' });
-      const insert = f.store.db.prepare(`INSERT INTO agent_questions
-        (id, project_id, card_id, session_id, request_id, card_revision, question, asked_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
-      for (let index = 0; index < 101; index++) {
-        insert.run(randomUUID(), f.project.id, f.cards[0]!.id, f.runs[0]!.id, randomUUID(),
-          f.questions[0]!.cardRevision, `Old question ${index}`, '2030-01-01T00:00:00.000Z');
-      }
+      addQuestionHistory(f);
       const visible = agentQuestions(f.store, f.project.id);
       expect(visible).toHaveLength(100);
       expect(visible.slice(0, 2).map((item) => item.id)).toEqual(expect.arrayContaining([f.questions[1]!.id, f.questions[2]!.id]));
@@ -217,6 +472,14 @@ describe('shared agent questions', () => {
       });
       expect(result.map((row) => row.delivery)).toEqual(['delivered', 'failed']);
       expect(result[1]!.deliveryNote).toContain('Synthetic PTY');
+      const failed = result[1]!;
+      f.store.finishSession(failed.sessionId, 'stopped', null);
+      expect(() => requireConfirmedAnswers(f.store.db, failed.cardId)).toThrow('Zustellung unklar');
+      const after = agentQuestions(f.store, f.project.id).find(q => q.id === failed.id);
+      expect(after).toMatchObject({ blocked: 'unverified', canRevise: true });
+      const [confirmed] = answerAgentQuestions(f.store, { ...answerInput(f, [1]), expectedAnswerId: failed.answerId! }, vi.fn());
+      expect(confirmed!.delivery).toBe('prepared');
+      expect(() => requireConfirmedAnswers(f.store.db, failed.cardId)).not.toThrow();
       expect(result.every((row) => row.answerId === result[0]!.answerId)).toBe(true);
       expect(agentQuestions(f.store, f.project.id)[0]!.delivery).toBe('open');
     } finally { f.store.close(); }

@@ -60,8 +60,9 @@ export function installSessionEvidence(db: Database.Database): void {
   const columns = db.pragma('table_info(session_run_memory)') as Array<{ name: string }>;
   if (!columns.some(column => column.name === 'git_commit')) db.exec('ALTER TABLE session_run_memory ADD COLUMN git_commit TEXT');
   if (!columns.some(column => column.name === 'git_state')) db.exec('ALTER TABLE session_run_memory ADD COLUMN git_state TEXT');
-  if (!(db.pragma('table_info(session_start_packages)') as Array<{ name: string }>).some(column => column.name === 'told_json'))
-    db.exec('ALTER TABLE session_start_packages ADD COLUMN told_json TEXT');
+  const packages = db.pragma('table_info(session_start_packages)') as Array<{ name: string }>;
+  if (!packages.some(column => column.name === 'told_json')) db.exec('ALTER TABLE session_start_packages ADD COLUMN told_json TEXT');
+  if (!packages.some(column => column.name === 'question_ids_json')) db.exec('ALTER TABLE session_start_packages ADD COLUMN question_ids_json TEXT');
   installRunGitLines(db);
   installRunSaves(db);
   installModelCalls(db);
@@ -288,9 +289,12 @@ export function recordSessionLaunch(store: StudioStore, input: Omit<RunLaunchEvi
 }
 
 /** Which parts went along and which stayed behind. Never the text, it can hold private words of the card. */
-export function recordSessionStartPackage(store: StudioStore, sessionId: string, { characters, parts, left }: StartPackageReceipt): void {
-  store.db.prepare('INSERT INTO session_start_packages (session_id, characters, parts_json, left_json) VALUES (?, ?, ?, ?)')
-    .run(sessionId, characters, JSON.stringify(parts), JSON.stringify(left));
+export function recordSessionStartPackage(store: StudioStore, sessionId: string, { characters, parts, left }: StartPackageReceipt,
+  pendingQuestions: readonly { id: string; answerId: string }[] = []): void {
+  // A review is a separate conversation. Missing older entries need not invalidate the full replies at the front.
+  const count = parts.some(part => part.id === 'review') ? 0 : parts.find(part => part.id === 'answers')?.count ?? 0;
+  store.db.prepare('INSERT INTO session_start_packages (session_id, characters, parts_json, left_json, question_ids_json) VALUES (?, ?, ?, ?, ?)')
+    .run(sessionId, characters, JSON.stringify(parts), JSON.stringify(left), JSON.stringify(Object.fromEntries(pendingQuestions.slice(0, count).map(({ id, answerId }) => [id, answerId]))));
 }
 
 /** Called only for a known CLI after its bounded local --version check, never for custom programs. */

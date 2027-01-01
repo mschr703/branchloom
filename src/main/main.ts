@@ -309,7 +309,7 @@ import { setPhaseRules } from './phase-rules';
 import { phasePreview } from './phase-preview';
 import { approvePhaseStart } from './phase-start';
 import { UsageLimitMonitor } from './usage-limit-monitor';
-import { continueLimitedRun, markLimitedWorkflows } from './usage-limit-route';
+import { markLimitedWorkflows, resumeLimitedStep } from './usage-limit-route';
 import { markReviews } from './queue-agent-review';
 import { markStandstills } from './standstills';
 import { endLimitWait, limitWait, markLimitWaits, planLimitContinue, setLimitContinue } from './usage-limit-wait';
@@ -2269,12 +2269,15 @@ function installIpc(): void {
     projectId => { placeFree(); queueEngine.onBoardChanged(projectId); }));
   bind('endStartWait', (cardId: string) => endStartWait(db, cardId));
   bind('resumeCodexSession', async (input: { sessionId: string; picker?: boolean }) => {
-    await leftoverMonitor?.assertGone(input.sessionId);
+    const session = db.session(input.sessionId);
     // A one-shot run goes on as the next run of its workflow step and never in a terminal.
-    if (db.session(input.sessionId).codexEphemeral && limitWait(db.db, input.sessionId)) {
-      await askStudio(db.session(input.sessionId).cardId);
-      return continueLimitedRun(db, { workflows: workflowEngine, queue: queueEngine }, input.sessionId, 'person');
+    if (session.codexEphemeral && limitWait(db.db, session.id)) {
+      return resumeLimitedStep(db, { workflows: workflowEngine, queue: queueEngine }, session, async id => {
+        await leftoverMonitor?.assertGone(id);
+        if (id === session.id) await askStudio(session.cardId);
+      });
     }
+    await leftoverMonitor?.assertGone(input.sessionId);
     return runner && continueCodexSession(db, runner, input);
   });
   bind('endLeftoverProcess', async (input: Parameters<StudioAPI['endLeftoverProcess']>[0]) => {

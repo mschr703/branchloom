@@ -86,10 +86,17 @@ describe('what a run left behind', () => {
     const answered = await f.run(() => undefined, true, built);
     const other = await f.run(cwd => { f.commit(cwd, 'sun.txt', 'noon\n', 'Give them sun'); }, true);
     f.store.db.prepare('UPDATE sessions SET started_at = ? WHERE id = ?').run(new Date(Date.now() - (USAGE_DAYS + 1) * 86_400_000).toISOString(), built.id);
-    const rows = await f.read(answered.id, other.id);
+    const rows = await f.read(built.id, answered.id, other.id);
+    expect(rows.size).toBe(2);
+    expect(rows.has(built.id)).toBe(false);
     expect(rows.get(other.id)).toMatchObject({ commitCount: 1, inProject: false, run: { changes: { files: 1 } } });
     expect(rows.get(answered.id)).toMatchObject({ commits: [], run: { changes: { files: 0 } } });
     expect(rows.get(answered.id)!.earlier).toBeUndefined();
+
+    f.store.db.prepare('UPDATE sessions SET started_at = ? WHERE id = ?').run(new Date(Date.now() - (USAGE_DAYS - 1) * 86_400_000).toISOString(), built.id);
+    const inside = await f.read(answered.id, other.id);
+    expect(inside.get(answered.id)).toMatchObject({ earlier: built.id, commitCount: 1 });
+    expect(inside.get(other.id)).toMatchObject({ commitCount: 1, inProject: false });
   });
 
   it('claims nothing once Git lost the commits, and never answers for another project', async () => {

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { answerAgentQuestions, recordAgentQuestion } from '../../src/main/agent-questions';
 import { cardDecisions, decideDecisionDraft, keepDecision, projectDecisions, restoreDecision, suggestDecisions } from '../../src/main/decisions';
+import { cardStartParts, composeStart } from '../../src/main/start-package';
 import { StudioStore } from '../../src/main/store';
 import { decisionsLike, type FoundDecision } from '../../src/shared/decisions';
 
@@ -20,17 +21,20 @@ function fixture() {
   const agent = store.saveAgent({ name: 'Fixture', kind: 'custom', command: process.execPath, args: [], model: null, enabled: true });
   const card = (title: string, description = '', labels: string[] = []) => store.createCard({ projectId, columnId, title, description, labels });
   const keep = (what: string, why = '', replaces: string[] = []) => keepDecision(store, { projectId, what, why, replaces, language: 'de' });
-  /** An agent on this card asks and the person answers. */
-  const answer = (cardId: string, question: string, text: string) => {
+  const ask = (cardId: string, question: string) => {
     const session = store.createSession({ cardId, agentId: agent.id });
     store.db.prepare('INSERT INTO session_card_revisions (session_id, card_id, content_revision) SELECT ?, id, content_revision FROM cards WHERE id = ?').run(session.id, cardId);
-    const row = recordAgentQuestion(store, { sessionId: session.id, requestId: randomUUID(), question });
+    return recordAgentQuestion(store, { sessionId: session.id, requestId: randomUUID(), question });
+  };
+  /** An agent on this card asks and the person answers. */
+  const answer = (cardId: string, question: string, text: string) => {
+    const row = ask(cardId, question);
     const answered = answerAgentQuestions(store, { projectId, questionIds: [row.id], expectedRevisions: { [row.id]: row.cardRevision }, answer: text }, () => {});
-    store.finishSession(session.id, 'exited', 0);
+    store.finishSession(row.sessionId, 'exited', 0);
     return answered[0]!;
   };
   const reopen = () => { store.close(); const again = new StudioStore(file); cleanup.push(() => again.close()); return again; };
-  return { root, store, projectId, card, keep, answer, reopen, now: () => projectDecisions(store, projectId) };
+  return { root, store, projectId, card, keep, ask, answer, reopen, now: () => projectDecisions(store, projectId) };
 }
 const what = (list: readonly { what: string }[]) => list.map(item => item.what);
 const coins: FoundDecision = { decision: 'Im Shop zahlt man nur mit Münzen.', reason: 'Kinder sollen kein Geld ausgeben.', words: 'Wir nehmen nur Münzen im Shop', replaces: [], cards: [] };
@@ -173,6 +177,36 @@ describe('a decision read out of the chat with the manager', () => {
 
 describe('the decisions an agent gets with a card', () => {
   const texts = (list: ReturnType<typeof cardDecisions>) => list.map(item => item.what);
+
+  it('keeps an uncertain shared reply and later corrections apart even when both cards match the same words', () => {
+    const { root, store, projectId, card, keep, ask, reopen } = fixture();
+    const left = ask(card('Shop Farbe links').id, 'Welche Farbe hat der Shop links?');
+    const right = ask(card('Shop Farbe rechts').id, 'Welche Farbe hat der Shop rechts?');
+    const rule = keep('Shop Farbe immer matt.').what;
+    const original = 'Shop Farbe grün.', corrected = 'Shop Farbe blau.';
+    const [shared] = answerAgentQuestions(store, { projectId, questionIds: [left.id, right.id],
+      expectedRevisions: { [left.id]: left.cardRevision, [right.id]: right.cardRevision }, answer: original },
+    sessionId => { if (sessionId === left.sessionId) throw new Error('Terminal unavailable'); });
+    for (const q of [left, right]) store.finishSession(q.sessionId, 'exited', 0);
+    const prompt = (db: StudioStore, cardId: string) => composeStart(cardStartParts(db, { cardId, checkout: { path: root, ownFolder: false } })).text;
+    expect(prompt(store, left.cardId)).not.toContain(original);
+    expect(prompt(store, right.cardId)).toContain(original);
+    const revise = (expectedAnswerId: string, answer: string) => answerAgentQuestions(store, {
+      projectId, questionIds: [left.id], expectedRevisions: { [left.id]: left.currentRevision }, expectedAnswerId, answer, standalone: true,
+    }, () => { throw new Error('Unexpected input'); })[0]!;
+    const first = revise(shared!.answerId!, 'Shop Farbe gelb.');
+    revise(first.answerId!, corrected);
+    const again = reopen();
+    const a = prompt(again, left.cardId), b = prompt(again, right.cardId);
+    expect(a).toContain(corrected);
+    expect(a).not.toContain(original);
+    expect(a).not.toContain(left.question);
+    expect(b).toContain(original);
+    expect(b).not.toContain(corrected);
+    expect(texts(cardDecisions(again, left.cardId))).toEqual([rule]);
+    expect(texts(cardDecisions(again, right.cardId))).toEqual([rule]);
+    expect(what(projectDecisions(again, projectId).current).sort()).toEqual([rule, original, corrected].sort());
+  });
 
   it('are those its words are about, and no others', () => {
     const { store, card, keep } = fixture();

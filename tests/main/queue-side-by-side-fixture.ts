@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { vi } from 'vitest';
 import type { ReviewAnswer } from '../../src/shared/design-review';
 import type { WorkflowStep } from '../../src/shared/types';
+import { cardStartParts, composeStart } from '../../src/main/start-package';
 import { AgentSpawnError, DONE_MARKER, type CardStart, type SessionRunner } from '../../src/main/cli';
 import { releaseCardWaits } from '../../src/main/card-waits';
 import type { CodexUsageLimit } from '../../src/main/codex-usage-limit';
@@ -77,7 +78,13 @@ export function board(options: BoardOptions = {}) {
         configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: [], promptDelivery: 'argv',
         git: options.git === false ? { scope: 'project', head: null, dirty: null, checkedAt: new Date(state.now).toISOString() }
           : captureRunGit(folder ?? path, folder ? 'card-worktree' : 'project') });
-      recordSessionStartPackage(store, session.id, { characters: 1, parts: input.readOnly ? [{ id: 'review', characters: 1 }] : [], left: [] });
+      const hasAnswers = !input.readOnly && store.db.prepare('SELECT 1 FROM agent_questions WHERE card_id = ? AND answer_id IS NOT NULL').get(input.cardId);
+      if (hasAnswers) {
+        const drafts = cardStartParts(store, { cardId: input.cardId, checkout: { path: folder ?? path, ownFolder: !!folder } });
+        recordSessionStartPackage(store, session.id, composeStart(drafts), drafts.find(part => part.id === 'answers')?.pendingQuestions);
+      } else {
+        recordSessionStartPackage(store, session.id, { characters: 1, parts: input.readOnly ? [{ id: 'review', characters: 1 }] : [], left: [] });
+      }
       starts.push({ ...input, sessionId: session.id, title: store.card(input.cardId).title, folder });
       return store.session(session.id);
     },

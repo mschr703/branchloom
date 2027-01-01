@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import type { Session, Workflow } from '../shared/types';
 import { queueWorkflowIds } from '../shared/queue-cards';
 import { queueGoesOnAfterLimit, queueStoppedAtLimitSql } from '../shared/usage-limit';
-import { workedOnSince } from './agent-questions';
+import { waitingAnswers } from './agent-questions';
 import { assertCardApiContractResume } from './api-contract';
 import { assertCardComponentChoiceResume } from './card-component-choice';
 import { keepsClaudeConversation } from './claude-jsonl';
@@ -58,10 +58,6 @@ function assertSameWork(store: StudioStore, session: Session): void {
   assertCardComponentChoiceResume(store, session.cardId, session.id, store.project(session.projectId).path);
 }
 
-/** The person answered what the agent asked, but no run has had the answer yet. The conversation does not know it either. */
-const answerWaits = (db: Database.Database, cardId: string): boolean => db.prepare(`SELECT 1 FROM agent_questions q JOIN agent_question_answers a ON a.id = q.answer_id
-  WHERE q.card_id = ? AND q.delivery <> 'delivered' AND NOT ${workedOnSince('q.card_id', 'a.created_at')}`).get(cardId) !== undefined;
-
 /**
  * What the next run of this step does with its conversation. `id`: go on there. The whole task is only given again if it
  * has changed or an answer waits. Null: a new conversation that stays on this computer, so that it can go on after a limit. Undefined: none is kept.
@@ -75,7 +71,7 @@ export function stepConversation(store: StudioStore, workflow: Workflow, cardId:
   if (session?.codexThreadId && session.codexEphemeral && session.agentId === agentId && limitedStep(store, session)?.workflow.id === workflow.id) {
     try {
       assertSameWork(store, session);
-      return { id: session.codexThreadId, changed: wait!.revised || answerWaits(store.db, cardId), sessionId: session.id };
+      return { id: session.codexThreadId, changed: wait!.revised || waitingAnswers(store.db, cardId).length > 0, sessionId: session.id };
     } catch { /* A new conversation starts with the folder and the agreements as they are now. */ }
   }
   return limitContinueEnabled(store.db) ? { id: null } : undefined;
@@ -97,6 +93,41 @@ export function markLimitedWorkflows(db: Database.Database, workflows: Workflow[
 export interface LimitRoutes { workflows: Pick<WorkflowEngine, 'continueAfterLimit'>; queue: Pick<ProjectQueueEngine, 'continueAfterLimit'> }
 
 const NOT_WAITING = 'Dieser Lauf wartet nicht mehr auf sein Nutzungslimit.';
+
+/** A timer or a click releases the entire step. A failed launch can already have
+ * cleared the session ID on a pending row. The process check reads the whole card. */
+export async function checkLimitedProcesses(store: StudioStore, session: Session, check: (id: string) => Promise<void>): Promise<boolean> {
+  const scope = () => {
+    if (!store.db.open) return;
+    const step = limitedStep(store, session);
+    if (!step) return;
+    const waits = new Map(limitWaits(store.db).map(wait => [wait.cardId, wait]));
+    if (waits.get(session.cardId)?.sessionId !== session.id) return;
+    const { workflow, rows } = step;
+    const checks = rows.filter(row => row.state === 'needs_review' || row.state === 'pending').map(row => ({
+      cardId: row.cardId, sessionId: row.sessionId ?? store.latestSession(row.cardId)?.id, wait: waits.get(row.cardId),
+    }));
+    const queue = store.projectQueue(workflow.projectId);
+    return { workflow: workflow.id, step: workflow.currentStep, state: workflow.state, updated: workflow.updatedAt,
+      queue: queue.state, pause: queue.pauseReason, rows, checks };
+  };
+  const before = scope();
+  if (!before) return false;
+  // Never apply a stale result to a cancelled wait, a new approval or different cards.
+  const current = () => JSON.stringify(before) === JSON.stringify(scope());
+  try {
+    for (const { sessionId } of before.checks) if (sessionId) await check(sessionId);
+  } catch (error) {
+    if (!current()) return false;
+    throw error;
+  }
+  return current();
+}
+
+export async function resumeLimitedStep(store: StudioStore, routes: LimitRoutes, session: Session, check: (id: string) => Promise<void>): Promise<Session> {
+  if (!await checkLimitedProcesses(store, session, check)) throw new Error('Der Ablauf wurde inzwischen geändert.');
+  return continueLimitedRun(store, routes, session.id, 'person');
+}
 
 /**
  * Goes on with the step of a one-shot run and with the queue that stopped with it. A plan never decides anything:

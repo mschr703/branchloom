@@ -73,6 +73,7 @@ import { assertSkillAccess, cardStartParts, composeStart, includedFileArgs, open
 import { assertCardComponentChoiceResume, cardComponentChoiceContext, recordSessionComponentChoices } from './card-component-choice';
 import { assertCardApiContractResume, cardApiContractContext, recordSessionApiContract } from './api-contract';
 import { assertCardWireframeReady } from './card-wireframe-gate';
+import { holdAnswers, requireConfirmedAnswers, waitingAnswers } from './agent-questions';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch, recordSessionPromptWrite, recordSessionStartPackage, recordSessionVersion } from './session-evidence';
 import { currentTaskRevision, recordTaskRevisionInLaunch } from './task-revisions';
 import type { PromptDelivery, RunSource } from '../shared/session-evidence';
@@ -531,6 +532,14 @@ export class SessionRunner {
     if (known && !input.conversation!.message) assertConversationRules(this.store, card.id, { threadId: known }, start.drafts);
     const { characters, parts, left, surplus } = goesOn ? { characters: 0, parts: [], left: [], surplus: 0 } : written ?? start;
     refuseSurplus(surplus);
+    const resumingTask = !input.review && (input.stage || input.earlier || known);
+    if (resumingTask) requireConfirmedAnswers(this.store.db, card.id);
+    const pendingQuestions = start.drafts.find(part => part.id === 'answers')?.pendingQuestions ?? [];
+    // A resumed workflow must not spend its next turn without the answer it waited for.
+    if (resumingTask && pendingQuestions.length > (parts.find(part => part.id === 'answers')?.count ?? 0)) {
+      const reason = left.find(part => part.id === 'answers')?.reason;
+      holdAnswers(this.store.db, card.id, pendingQuestions, goesOn ? 'resume' : reason === 'sensitive' ? 'sensitive' : 'size');
+    }
     const readable = agent.kind === 'claude' && known && (goesOn || written)
       ? conversationFileParts(this.store, card.id, agent.id, known, start, parts, left) : parts;
     const reports = goesOn ? [] : written?.reports ?? start.reports;
@@ -681,7 +690,8 @@ export class SessionRunner {
     if (has('components')) sources.push('component-reference');
     if (memory) sources.push('card-memory');
     if (sharedLaunch) sources.push('team-coordination');
-    const promptDelivery: PromptDelivery = !prompt ? 'none' : ['codex', 'antigravity', 'claude'].includes(agent.kind) || (mode === 'one-shot' && agent.kind === 'gemini')
+    const promptDelivery: PromptDelivery = !prompt ? 'none' : child instanceof CodexPipeProcess && child.pid < 1 ? 'unknown'
+      : ['codex', 'antigravity', 'claude'].includes(agent.kind) || (mode === 'one-shot' && agent.kind === 'gemini')
       || (mode === 'one-shot' && agent.kind === 'custom' && agent.args.some((arg) => arg.includes('{prompt}')))
       ? 'argv' : mode === 'interactive' ? 'pty-delayed' : 'unknown';
     if (taskRevision && promptDelivery === 'argv') {
@@ -693,7 +703,7 @@ export class SessionRunner {
         configuredModel: launchOverrides.model ?? agent.model, configuredEffort: launchOverrides.effort,
         profileArgumentCount: agent.args.length, sources, ...(memory ? { memory: memory.receipt } : {}), promptDelivery, git: runGit });
       if (prompt && !goesOn) {
-        recordSessionStartPackage(this.store, row.id, { characters, parts, left });
+        recordSessionStartPackage(this.store, row.id, { characters, parts, left }, pendingQuestions);
         if (conversation) recordTold(this.store, row.id, card.id, start.drafts, readable, left);
       }
       if (withoutHelpers) rememberReader(this.store, row.id);
@@ -753,6 +763,11 @@ export class SessionRunner {
     const onlyReads = phaseRules(this.store, card.columnId).access === 'read-only';
     const exactId = input.picker === true ? null : previous.codexThreadId ?? null;
     if (input.continueTurn && !exactId) throw new Error('Für diesen Lauf gibt es kein gespeichertes Codex-Gespräch. Wähle das Gespräch selbst aus.');
+    if (input.continueTurn) {
+      requireConfirmedAnswers(this.store.db, previous.cardId);
+      const pending = waitingAnswers(this.store.db, previous.cardId);
+      if (pending.length) holdAnswers(this.store.db, previous.cardId, pending, 'resume');
+    }
     const checkRules = () => {
       if (!previous.worktreePath && cardWorkspace(this.store.db, card.id)?.team) throw new Error(TEAM_BASE_OWN_FOLDER);
       const current: StartPart[] = [];

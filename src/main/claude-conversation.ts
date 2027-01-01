@@ -103,7 +103,8 @@ export function conversationMessage(store: StudioStore, input: { cardId: string;
     .pluck().get(input.conversation, input.cardId) as string | undefined;
   if (!saved) return null;
   const told = JSON.parse(saved) as Told, now = lastingParts(store, input.cardId, input.drafts);
-  const changed = now.filter(part => told[part.id] !== partPrint(part));
+  // A stamp can describe a draft that did not fit. Only a receipt can retire a full pending reply.
+  const changed = now.filter(part => part.pendingQuestions?.length || told[part.id] !== partPrint(part));
   const gone = revocable.filter(id => told[id] && !now.some(part => part.id === id));
   const reports: string[] = [];
   const start = composeStart([...changed, { id: 'own-task', text: `New message from the user on this card:\n${input.message}`, check: [{ field: 'Agentenauftrag', text: input.message }] }], [], undefined, reports);

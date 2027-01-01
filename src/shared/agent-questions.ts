@@ -9,6 +9,8 @@ export interface AgentQuestion {
   agentName: string;
   cardRevision: number;
   currentRevision: number;
+  /** Most recent change to the work itself. Sorting a card does not advance this. */
+  workRevision?: number;
   /** The card asks for something else since. Sorting it does not count. */
   cardChanged?: boolean;
   cardArchived: boolean;
@@ -22,6 +24,12 @@ export interface AgentQuestion {
   delivery: AgentQuestionDelivery;
   deliveredAt: string | null;
   deliveryNote: string | null;
+  /** A later task carried this exact answer, not the original session. */
+  receivedLater?: boolean;
+  replaced?: boolean;
+  canRevise?: boolean;
+  blocked?: 'size' | 'sensitive' | 'resume' | 'unverified';
+  standalone?: boolean;
   /** Current server-side delivery eligibility, including the exact active card session. */
   receivable: boolean;
   /** The run was paused while it waited. It has to continue before the answer can reach it. */
@@ -46,6 +54,9 @@ export interface AgentQuestionSuggestion {
 export interface AnswerAgentQuestions {
   projectId: string;
   questionIds: string[];
+  /** Save a correction to one waiting answer without starting or contacting an agent. */
+  expectedAnswerId?: string;
+  standalone?: boolean;
   expectedRevisions: Record<string, number>;
   answer: string;
 }

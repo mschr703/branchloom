@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Session, WorkflowStep } from '../../src/shared/types';
 import { queueLimitPause } from '../../src/shared/usage-limit';
 import { agentQuestions, answerAgentQuestions, recordAgentQuestion } from '../../src/main/agent-questions';
-import { AgentSpawnError, DONE_MARKER, type CardStart, type SessionRunner } from '../../src/main/cli';
+import * as launchers from '../../src/main/agent-launcher';
+import { AgentSpawnError, DONE_MARKER, type CardStart, SessionRunner } from '../../src/main/cli';
+import { cardStartParts, composeStart } from '../../src/main/start-package';
 import { workflowRoundResults } from '../../src/main/workflow-round-results';
 import type { CodexUsageLimit } from '../../src/main/codex-usage-limit';
 import { deviceRunOverview } from '../../src/main/device-run-overview';
@@ -20,12 +22,12 @@ import { ProjectQueueEngine } from '../../src/main/queue';
 import { queueResults } from '../../src/main/queue-results';
 import { queueStartPreview, startReviewedProjectQueue } from '../../src/main/queue-start-review';
 import { SessionRecoveryMonitor } from '../../src/main/session-recovery';
-import { recordSessionLaunch, recordSessionStartPackage } from '../../src/main/session-evidence';
+import { recordSessionLaunch, recordSessionPromptWrite, recordSessionStartPackage } from '../../src/main/session-evidence';
 import { recordProcessExited } from '../../src/main/session-finalization';
 import { StudioStore } from '../../src/main/store';
 import { UsageLimitMonitor } from '../../src/main/usage-limit-monitor';
-import { continueLimitedRun, markLimitedWorkflows } from '../../src/main/usage-limit-route';
-import { endLimitWait, endedAtUsageLimit, limitWait, setLimitContinue } from '../../src/main/usage-limit-wait';
+import { continueLimitedRun, markLimitedWorkflows, resumeLimitedStep } from '../../src/main/usage-limit-route';
+import { askAboutLimitWait, endLimitWait, endedAtUsageLimit, limitWait, setLimitContinue } from '../../src/main/usage-limit-wait';
 import { applyWorkflowPlan, saveWorkflowPlan } from '../../src/main/workflow-plan';
 import { WorkflowEngine } from '../../src/main/workflows';
 
@@ -41,7 +43,7 @@ afterEach(() => {
 const MINUTE = 60_000;
 
 /** Real workflow, queue and saved state. Only the process, the record of Codex and the clock are replaced. No agent is started. */
-function fixture(options: { cards?: number; steps?: Partial<WorkflowStep>[]; kind?: 'codex' | 'claude' } = {}) {
+function fixture(options: { cards?: number; steps?: Partial<WorkflowStep>[]; kind?: 'codex' | 'claude'; beforeResume?: (id: string) => Promise<void> } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-limit-route-'));
   roots.push(root);
   const file = join(root, 'studio.sqlite');
@@ -80,7 +82,10 @@ function fixture(options: { cards?: number; steps?: Partial<WorkflowStep>[]; kin
         configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: [], promptDelivery: 'argv',
         git: { scope: 'project', head: null, dirty: null, checkedAt: new Date(state.now).toISOString() } });
       // Like the app: a conversation that simply goes on is not told its task again.
-      if (!input.conversation?.id || input.conversation.changed) recordSessionStartPackage(store, session.id, { characters: 0, parts: [], left: [] });
+      if (!input.conversation?.id || input.conversation.changed) {
+        const drafts = cardStartParts(store, { cardId: input.cardId, checkout: { path, ownFolder: !!worktree } });
+        recordSessionStartPackage(store, session.id, composeStart(drafts), drafts.find(part => part.id === 'answers')?.pendingQuestions);
+      }
       store.db.prepare('UPDATE sessions SET started_at = ? WHERE id = ?').run(new Date(state.now).toISOString(), session.id);
       starts.push({ ...input, sessionId: session.id });
       return store.session(session.id);
@@ -95,7 +100,7 @@ function fixture(options: { cards?: number; steps?: Partial<WorkflowStep>[]; kin
     queue = new ProjectQueueEngine(store, workflows, () => state.online, undefined, undefined, runner);
     queues.push(queue);
     monitor = new UsageLimitMonitor(store, runner, { now: () => state.now, routes: { workflows, queue, online: () => state.online },
-      look: async () => null,
+      look: async () => null, beforeResume: options.beforeResume,
       limitOf: async ({ conversation }) => { if (options.kind === 'claude') throw new Error('Claude Code leaves no record of Codex'); return state.limits.get(conversation) ?? null; }, onChange: () => { state.changes += 1; } });
   };
   open();
@@ -279,6 +284,86 @@ describe('a workflow after the usage limit', () => {
     expect(f.store.card(f.cards[0]!.id).columnId).toBe(f.steps[0]!.columnId);
   });
 
+  function manyAnswers(f = fixture()) {
+    f.workflows.setState({ id: f.flow().id, state: 'running' });
+    const run = f.latest().sessionId, conversation = f.thread(f.latest());
+    f.store.db.prepare('INSERT OR IGNORE INTO session_card_revisions (session_id, card_id, content_revision) SELECT ?, id, content_revision FROM cards WHERE id = ?').run(run, f.store.session(run).cardId);
+    for (let n = 0; n < 8; n++) {
+      const q = recordAgentQuestion(f.store, { sessionId: run, requestId: randomUUID(), question: 'Colour for bed ' + n + '?' });
+      answerAgentQuestions(f.store, { projectId: f.project.id, questionIds: [q.id], expectedRevisions: { [q.id]: q.cardRevision },
+        answer: ('Use green and white for section ' + n + '. ').repeat(130).slice(0, 3900) }, () => { throw new Error('one shot'); }, () => {});
+    }
+    return { f, conversation };
+  }
+
+  it('keeps waiting for all eight answers if the resumed task left them out for size', async () => {
+    const { f, conversation } = manyAnswers();
+    await f.reachLimit();
+    await f.at(62);
+    expect(f.latest().conversation).toEqual({ id: conversation, changed: true });
+    const receipt = f.store.db.prepare('SELECT left_json FROM session_start_packages WHERE session_id = ?').pluck().get(f.latest().sessionId) as string;
+    expect(JSON.parse(receipt)).toContainEqual({ id: 'answers', reason: 'size' });
+    expect(agentQuestions(f.store, f.project.id).map(q => q.delivery)).toEqual(Array(8).fill('prepared'));
+    // A package from before individual receipts: five excerpts, three missing. No full response is proven.
+    const db = f.store.db, second = f.latest().sessionId;
+    db.prepare('UPDATE session_start_packages SET question_ids_json = NULL, parts_json = ?, left_json = ? WHERE session_id = ?')
+      .run(JSON.stringify([{ id: 'answers', characters: 1450, count: 5 }]), JSON.stringify([{ id: 'answers', reason: 'size', count: 3 }]), second);
+    const all = () => agentQuestions(f.store, f.project.id);
+    expect(all().map(q => q.delivery)).toEqual(Array(8).fill('prepared'));
+    const item = all()[0]!;
+    const part = cardStartParts(f.store, { cardId: item.cardId, answered: [item.id], checkout: { path: f.project.path, ownFolder: false } })
+      .find(draft => draft.id === 'answers');
+    expect(part?.text).toContain(item.answer);
+    db.prepare('UPDATE session_run_evidence SET prompt_delivery = ? WHERE session_id = ?').run('pty-delayed', second);
+    db.prepare('UPDATE session_start_packages SET question_ids_json = ? WHERE session_id = ?').run(JSON.stringify({ [item.id]: item.answerId }), second);
+    expect(all().map(q => q.delivery)).toEqual(Array(8).fill('prepared'));
+    recordSessionPromptWrite(f.store, second);
+    expect(all().filter(q => q.delivery === 'delivered').map(q => q.id)).toEqual([item.id]);
+    await f.reachLimit();
+    await f.at(62);
+    expect(f.latest().conversation).toEqual({ id: conversation, changed: true });
+  });
+
+  it('stops before launching, survives reopening and actually passes the corrected replies to the executable once', async () => {
+    const { f, conversation } = manyAnswers();
+    await f.reachLimit();
+    const script = join(f.root, 'record.cjs'), log = join(f.root, 'args.jsonl');
+    // Real SessionRunner, with a local argument recorder in place of the model.
+    writeFileSync(script, `if (process.argv[2] !== '--version')
+      require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + '\\n');`);
+    const program = vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: [script] });
+    let runner = new SessionRunner(f.store, () => {}, () => {}, null, null, async () => false);
+    const start = vi.spyOn(f.runner, 'start').mockImplementation(input => runner.start(input));
+    try {
+      await f.at(62);
+      expect(f.wait()).toMatchObject({ ask: 'blocked', resumeAt: null, detail: expect.stringContaining('Agentenfragen') });
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(() => runner.start({ cardId: f.cards[0]!.id, agentId: f.codex.id, mode: 'one-shot',
+        prompt: 'Continue', earlier: [], directCardStart: true })).toThrow('Agentenfragen');
+      expect(existsSync(log)).toBe(false);
+      runner.dispose();
+      f.reopen();
+      runner = new SessionRunner(f.store, () => {}, () => {}, null, null, async () => false);
+      await f.at(5);
+      const all = () => agentQuestions(f.store, f.project.id);
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(all()).toHaveLength(8);
+      for (const [i, q] of all().entries()) {
+        expect(q).toMatchObject({ canRevise: true, blocked: 'size', delivery: 'prepared' });
+        answerAgentQuestions(f.store, { projectId: f.project.id, questionIds: [q.id], expectedRevisions: { [q.id]: q.cardRevision },
+          expectedAnswerId: q.answerId!, answer: 'Corrected colour ' + i }, () => { throw new Error('terminal write'); }, () => { throw new Error('unexpected start'); });
+      }
+      expect(existsSync(log)).toBe(false);
+      const resumed = continueLimitedRun(f.store, { workflows: f.workflows, queue: f.queue }, f.latest().sessionId, 'person');
+      await vi.waitFor(() => expect(f.store.session(resumed.id).state).not.toBe('running'), { timeout: 10_000 });
+      const args = JSON.parse(readFileSync(log, 'utf8').trim()) as string[];
+      expect(args).toContain(conversation);
+      expect(args.join(' ')).not.toContain('Use green and white');
+      for (let i = 0; i < 8; i++) expect(args.join(' ').split('Corrected colour ' + i)).toHaveLength(2);
+      expect(all().every(item => item.receivedLater && item.delivery === 'delivered' && !item.canRevise)).toBe(true);
+    } finally { runner.dispose(); start.mockRestore(); program.mockRestore(); }
+  });
+
   it('tells the conversation an answer that came while the agent still worked, and needs only the short message after the next limit', async () => {
     const f = fixture();
     f.workflows.setState({ id: f.flow().id, state: 'running' });
@@ -381,6 +466,29 @@ describe('a workflow after the usage limit', () => {
     continueLimitedRun(f.store, { workflows: f.workflows, queue: f.queue }, f.latest().sessionId, 'person');
     expect(f.latest().conversation).toEqual({ id: conversation });
     expect(f.store.workflow(flow.id).startError).toBeUndefined();
+  });
+
+  it('blocks exactly the second timer when parallel work already resumed the first card', async () => {
+    const f = fixture({ cards: 2, steps: [{ parallel: true, useWorktree: true }] });
+    setProjectRunCapacity(f.store, { projectId: f.project.id, capacity: 2 });
+    manyAnswers(f);
+    expect(f.starts).toHaveLength(2);
+    const [first, second] = f.starts as [CardStart & { sessionId: string }, CardStart & { sessionId: string }];
+    await f.reachLimit(60, { sessionId: first.sessionId });
+    await f.reachLimit(63, { sessionId: second.sessionId });
+    const runner = new SessionRunner(f.store, () => {}, () => {});
+    const program = vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: ['--version'] });
+    const original = f.runner.start;
+    const start = vi.spyOn(f.runner, 'start').mockImplementation(input => input.cardId === second.cardId ? runner.start(input) : original(input));
+    try {
+      await f.at(67);
+      expect(f.wait(first.sessionId)).toBeNull();
+      expect(f.wait(second.sessionId)).toMatchObject({ ask: 'blocked', resumeAt: null, detail: expect.stringContaining('Agentenfragen') });
+      expect(f.store.latestSession(second.cardId)?.id).toBe(second.sessionId);
+      expect(start).toHaveBeenCalledTimes(2);
+      await f.at(5);
+      expect(start).toHaveBeenCalledTimes(2);
+    } finally { start.mockRestore(); program.mockRestore(); runner.dispose(); }
   });
 
   it('goes on with parallel cards together, and asks while another card needs a decision', async () => {
@@ -630,5 +738,118 @@ describe('a queue after the usage limit', () => {
     await f.reachLimit(60);
     expect(f.wait()).toMatchObject({ ask: 'blocked', resumeAt: null });
     expect(f.store.projectQueue(f.project.id).pauseReason).not.toBe(queueLimitPause('Codex'));
+  });
+});
+
+describe('parallel limit timers', () => {
+  function pair(beforeResume?: (id: string) => Promise<void>) {
+    const f = fixture({ cards: 2, steps: [{ parallel: true, useWorktree: true }], beforeResume });
+    setProjectRunCapacity(f.store, { projectId: f.project.id, capacity: 2 });
+    f.workflows.setState({ id: f.flow().id, state: 'running' });
+    expect(f.starts).toHaveLength(2);
+    return { f, first: f.starts[0]!, second: f.starts[1]! };
+  }
+
+  it.each(['first', 'second'] as const)('checks both cards before the %s timer can resume either one', async timer => {
+    let blocked: string | undefined;
+    const check = vi.fn(async (id: string) => {
+      if (id === blocked) throw new Error('Der frühere Agent läuft noch.');
+    });
+    const { f, first, second } = pair(check);
+    blocked = second.sessionId;
+    await f.reachLimit(timer === 'first' ? 60 : 63, { sessionId: first.sessionId });
+    await f.reachLimit(timer === 'second' ? 60 : 63, { sessionId: second.sessionId });
+    await f.at(67);
+    expect(f.starts).toHaveLength(2);
+    expect(f.wait(first.sessionId)?.ask).toBeNull();
+    expect(f.wait(second.sessionId)).toMatchObject({ ask: 'blocked', detail: 'Der frühere Agent läuft noch.', resumeAt: null });
+    expect(check.mock.calls).toEqual([[first.sessionId], [second.sessionId]]);
+    blocked = undefined;
+    await f.at(3);
+    expect(f.starts).toHaveLength(2);
+    const resume = () => resumeLimitedStep(f.store, { workflows: f.workflows, queue: f.queue }, f.store.session(first.sessionId), check);
+    blocked = second.sessionId;
+    await expect(resume()).rejects.toThrow('läuft noch');
+    expect(f.starts).toHaveLength(2);
+    blocked = undefined;
+    await resume();
+    expect(f.starts).toHaveLength(4);
+  });
+
+  it('keeps a changed decision when the other card was being checked', async () => {
+    const check = vi.fn(async (_id: string) => {});
+    const { f, first, second } = pair(check);
+    await f.reachLimit(60, { sessionId: first.sessionId });
+    await f.reachLimit(63, { sessionId: second.sessionId });
+    check.mockImplementation(async id => {
+      if (id !== second.sessionId) return;
+      askAboutLimitWait(f.store.db, first.sessionId, 'blocked', 'Neue Entscheidung');
+      throw new Error('Stale process result');
+    });
+    await f.at(67);
+    expect(f.starts).toHaveLength(2);
+    expect(f.wait(first.sessionId)).toMatchObject({ ask: 'blocked', detail: 'Neue Entscheidung' });
+    expect(f.wait(second.sessionId)?.ask).toBeNull();
+    await expect(resumeLimitedStep(f.store, { workflows: f.workflows, queue: f.queue }, f.store.session(first.sessionId), async id => {
+      if (id === second.sessionId) endLimitWait(f.store, { projectId: f.project.id, sessionId: first.sessionId });
+    })).rejects.toThrow('geändert');
+    expect(f.wait(first.sessionId)).toBeNull();
+    expect(f.starts).toHaveLength(2);
+  });
+
+  it('checks a single card only once per automatic or manual continuation', async () => {
+    const check = vi.fn(async (_id: string) => {});
+    const f = fixture({ beforeResume: check });
+    f.workflows.setState({ id: f.flow().id, state: 'running' });
+    const first = f.latest().sessionId;
+    await f.reachLimit();
+    await f.at(62);
+    expect(check.mock.calls).toEqual([[first]]);
+    expect(f.starts).toHaveLength(2);
+    const second = f.latest().sessionId;
+    await f.reachLimit();
+    await resumeLimitedStep(f.store, { workflows: f.workflows, queue: f.queue }, f.store.session(second), check);
+    expect(check.mock.calls).toEqual([[first], [second]]);
+    expect(f.starts).toHaveLength(3);
+  });
+
+  it.each(['changed', 'weekly'] as const)('does not let the first timer decide for a %s peer', async reason => {
+    const { f, first, second } = pair();
+    await f.reachLimit(60, { sessionId: first.sessionId });
+    await f.reachLimit(63, { sessionId: second.sessionId, weekly: reason === 'weekly' });
+    if (reason === 'changed') f.store.updateCard({ id: second.cardId, description: 'A new task' });
+    f.reopen();
+    // Both are due in the same poll in the changed case. The unchanged card is checked first.
+    await f.at(67);
+    expect(f.starts).toHaveLength(2);
+    expect(f.wait(first.sessionId)?.ask).toBeNull();
+    expect(f.wait(second.sessionId)).toMatchObject({ ask: reason, resumeAt: null });
+    continueLimitedRun(f.store, { workflows: f.workflows, queue: f.queue }, second.sessionId, 'person');
+    expect(f.starts).toHaveLength(4);
+    expect(f.starts.slice(2).find(item => item.cardId === first.cardId)?.conversation).toEqual({ id: f.thread(first) });
+    expect(f.starts.slice(2).find(item => item.cardId === second.cardId)?.conversation).toEqual({
+      id: f.thread(second), ...(reason === 'changed' && { changed: true }),
+    });
+  });
+
+  it('keeps the second timer waiting for the first decision after a failed parallel launch', async () => {
+    const { f, first, second } = pair();
+    await f.reachLimit(60, { sessionId: first.sessionId });
+    await f.reachLimit(63, { sessionId: second.sessionId });
+    f.state.spawnFails = true;
+    await f.at(65);
+    f.state.spawnFails = false;
+    await f.at(3);
+    expect(f.starts).toHaveLength(2);
+    expect(f.wait(first.sessionId)).toMatchObject({ ask: 'blocked', detail: 'Synthetic start failure' });
+    expect(f.wait(second.sessionId)?.ask).toBeNull();
+    // Both rows were reset to pending and no longer carry their previous session IDs.
+    const resume = (check: (id: string) => Promise<void>) =>
+      resumeLimitedStep(f.store, { workflows: f.workflows, queue: f.queue }, f.store.session(first.sessionId), check);
+    await expect(resume(async id => { if (id === second.sessionId) throw new Error('Second process still running'); }))
+      .rejects.toThrow('Second process still running');
+    expect(f.starts).toHaveLength(2);
+    await resume(async () => {});
+    expect(f.starts).toHaveLength(4);
   });
 });
