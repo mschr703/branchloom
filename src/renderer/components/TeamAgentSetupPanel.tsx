@@ -111,7 +111,8 @@ function checkoutStatus(setup: Checkout, manage: boolean, step: Step, compact: b
     return <>{t.readyIn} {folderName(setup.checkoutPath)}{version}{alternate && <> {t.distinctHead}</>}</>;
   }
   if (setup.kind === 'empty') return t.needCopy;
-  if (setup.kind === 'commit' && setup.checkoutPath && setup.localCommit && setup.localCommit !== setup.commit)
+  if ((setup.kind === 'commit' || (setup.kind === 'host' && setup.canFetch)) &&
+      setup.checkoutPath && setup.localCommit && setup.localCommit !== setup.commit)
     return <>{setup.canFetch ? t.newState : t.pending}{version}</>;
   return <>{setup.checkoutPath ? t.wrongFolder : t.chooseRoot}{version}</>;
 }

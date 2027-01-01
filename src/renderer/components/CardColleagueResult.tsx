@@ -27,6 +27,6 @@ export function CardColleagueResult({ snapshot, card, result, ownerMemberId, act
   const t = useTeamResultText(), workspaceId = snapshot.team!.workspaceId;
   const target = useMemo(() => ({ workspaceId, projectId: card.projectId, cardId: card.id, ...(ownerMemberId && { expectedMemberId: ownerMemberId }), transferId: result.transferId }),
     [workspaceId, card.projectId, card.id, ownerMemberId, result.transferId]);
-  return <TeamResultAdoption key={result.transferId} target={target} name={result.memberName || t('Ein Mitglied')} declined={result.decision === 'declined'} active={active} offline={false}
+  return <TeamResultAdoption localProject key={result.transferId} target={target} name={result.memberName || t('Ein Mitglied')} declined={result.decision === 'declined'} active={active} offline={false}
     onDecided={onChanged} onTakenBack={onChanged} onOpenCard={onOpenCard} />;
 }

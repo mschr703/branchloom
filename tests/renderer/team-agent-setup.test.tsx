@@ -272,6 +272,42 @@ it('leaves host repositories immutable and reports only a matching checkout to t
   expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
 });
 
+it('offers a fetch for a valid local host checkout missing the new commit and enables it only after receipt', async () => {
+  const behind: TeamAgentSetup = { ...ready, kind: 'host', revision: 0, canManage: false,
+    commit: 'e'.repeat(40), ready: false, canFetch: true };
+  const { api, render, click, button, host } = setup(behind, { ...developer, canStartAgent: true });
+  const onCheckoutChange = vi.fn();
+  await render(<TeamAgentSetupPanel {...scope} memberId={developer.id} compact onCheckoutChange={onCheckoutChange} />);
+  expect(host.textContent).toContain('Es gibt einen neuen gemeinsamen Stand. Er fehlt noch in deinem Ordner.');
+  expect(host.textContent).not.toContain('Dein Ordner passt nicht zum Projektstand.');
+  expect(button('Neuen Stand holen')?.disabled).toBe(false);
+  expect(api.fetchTeamProjectState).not.toHaveBeenCalled();
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(null);
+
+  // Fetch adds the commit to this checkout without switching the person's branch.
+  api.fetchTeamProjectState.mockResolvedValueOnce({ ...behind, ready: true, canFetch: undefined });
+  await click('Neuen Stand holen');
+  expect(api.fetchTeamProjectState).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: developer.id });
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(checkoutPath);
+  expect(button('Neuen Stand holen')).toBeUndefined();
+  expect(api.chooseTeamAgentFolder).not.toHaveBeenCalled();
+});
+
+it('keeps a local host checkout unavailable without a fetch source and offers another folder', async () => {
+  const behind: TeamAgentSetup = { ...ready, kind: 'host', revision: 0, canManage: false,
+    commit: 'e'.repeat(40), ready: false };
+  const { api, render, button, host } = setup(behind, { ...developer, canStartAgent: true });
+  const onCheckoutChange = vi.fn();
+  await render(<TeamAgentSetupPanel {...scope} memberId={developer.id} compact onCheckoutChange={onCheckoutChange} />);
+  expect(button('Neuen Stand holen')).toBeUndefined();
+  expect(button('Neuen Stand verwenden …')).toBeUndefined();
+  expect(button('Ordner wählen')?.disabled).toBe(false);
+  expect(host.textContent).not.toContain('Neuen Stand holen');
+  expect(host.textContent).not.toContain('Arbeitskopie bereit in');
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(null);
+  expect(api.fetchTeamProjectState).not.toHaveBeenCalled();
+});
+
 it('discards a pending folder selection when the project changes', async () => {
   const { api, render, click, button } = setup();
   let finish!: (value: TeamAgentSetup) => void;

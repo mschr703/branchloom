@@ -55,6 +55,8 @@ export function TeamResultNotice({ name, decision, ownCorrection, outdated, open
 
 type Props = {
   target: TeamResultTarget;
+  /** The owner adopted into the local project folder. */
+  localProject?: boolean;
   /** Who made it, or `null` for an own run. */
   name: string | null;
   declined: boolean;
@@ -68,7 +70,7 @@ type Props = {
 /** A pending confirmation can never follow another account or another delivery. */
 export function TeamResultAdoption(props: Props) {
   const { workspaceId, projectId, cardId, expectedMemberId, transferId, runId } = props.target;
-  const identity = JSON.stringify([workspaceId, projectId, cardId, expectedMemberId, transferId, runId]);
+  const identity = JSON.stringify([workspaceId, projectId, cardId, expectedMemberId, transferId, runId, props.localProject]);
   if (props.outdated && !props.declined) return <OlderResult key={identity} {...props} />;
   return <ResultReview key={identity} {...props} />;
 }
@@ -206,7 +208,7 @@ function ImpactNotice({ impact }: { impact: NonNullable<TeamCorrection['impact']
   </small>;
 }
 
-function ResultReview({ target, name, declined, active, offline, onDecided, onTakenBack, onOpenCard, onOpenTeam }: Props) {
+function ResultReview({ target, localProject, name, declined, active, offline, onDecided, onTakenBack, onOpenCard, onOpenTeam }: Props) {
   const t = useTeamResultText(), language = useUiLanguage(), a = adoptionText(language), checks = useCheckText(), b = useTakeBackText();
   const [seen, setSeen] = useState(active);
   const [round, setRound] = useState(0);
@@ -294,13 +296,13 @@ function ResultReview({ target, name, declined, active, offline, onDecided, onTa
   }, [correction, step, active, offline]);
   const sharing = step === 'share' || step === 'sharing', adopted = step === 'done' || step === 'out' || step === 'checking' || sharing;
   useEffect(() => {
-    if (!adopted || correction) return;
+    if (!adopted || correction || localProject) return;
     let current = true;
     void window.studio.teamAgentSetup(scope).then(setup => {
       if (current && setup.canManage && setup.localCommit) setShared({ done: setup.commit === setup.localCommit, commit: setup.localCommit });
     }).catch(() => { /* Without an answer nothing is offered. */ });
     return () => { current = false; };
-  }, [adopted, target, correction]);
+  }, [adopted, target, correction, localProject]);
 
   /** Whether the server still has a declined result, and for how many days. */
   const [kept, setKept] = useState<Pick<MemberResult, 'removed' | 'missing' | 'daysLeft' | 'correction' | 'decision'> | null>();
@@ -527,7 +529,9 @@ function ResultReview({ target, name, declined, active, offline, onDecided, onTa
     </div>}
     {error && !noFolder && !blocked && !unconfirmed && <p className="inline-error" role="alert">{t.message(error)}</p>}
     {more}
-    {adopted && !correction && target.expectedMemberId && <GitUpload scope={{ workspaceId: target.workspaceId, projectId: target.projectId, memberId: target.expectedMemberId }} fresh={fresh}
+    {adopted && !correction && target.expectedMemberId && <GitUpload fresh={fresh}
+      scope={localProject ? { projectId: target.projectId }
+        : { workspaceId: target.workspaceId, projectId: target.projectId, memberId: target.expectedMemberId }}
       onUploaded={() => { if (step === 'share' && uploaded === false) { setError(''); setStep(rest); } }} />}
     {step !== 'declined' && step !== 'verify' && !blocked && !out && !noFolder && <DiffComparison
       title={previewOnly ? t('Korrektur auf Teamstand {0}', String(correction.expectedRevision))

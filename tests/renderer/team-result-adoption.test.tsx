@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { CORRECTION_UNKNOWN, type TeamResultLook, type TeamResultTest } from '../../src/shared/team-result-adoption';
 import { reviewBaseMessages } from '../../src/shared/team-review-base';
+import { CardColleagueResult, type ColleagueResult } from '../../src/renderer/components/CardColleagueResult';
+import type { Card, ProjectSnapshot } from '../../src/shared/types';
 import { TeamResultAdoption } from '../../src/renderer/components/TeamResultAdoption';
 import { TeamWaitingResults } from '../../src/renderer/components/TeamWaitingResults';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
@@ -881,6 +883,28 @@ it('fetches nothing before somebody looks, then brings the result into the proje
 });
 
 const uploadView = { repositoryId: 'r1', on: false, target: { place: 'here', address: 'github.com/mara/shop', branch: 'main' }, open: false, busy: false, problem: null, own: 0, waiting: true, lastSuccessAt: null, nextAt: null };
+it('offers the local owner an upload for the adopted project, never a personal copy', async () => {
+  studio.gitUpload = vi.fn(async () => uploadView);
+  studio.onGitUpload = vi.fn(() => () => undefined);
+  studio.setGitUpload = vi.fn(async () => ({ ...uploadView, on: true }));
+  const snapshot = { team: { workspaceId: target.workspaceId } } as ProjectSnapshot;
+  const card = { id: target.cardId, projectId: target.projectId } as Card;
+  const result = { transferId: target.transferId, memberName: 'Nino', decision: null } as ColleagueResult;
+  await act(async () => root.render(<UiLanguageContext value="de">
+    <CardColleagueResult snapshot={snapshot} card={card} result={result} ownerMemberId={target.expectedMemberId}
+      active onChanged={decided} onOpenCard={vi.fn()} /></UiLanguageContext>));
+  expect(studio.gitUpload).not.toHaveBeenCalled();
+  await press('Übernehmen'); await press('Geprüft, jetzt übernehmen');
+  await vi.waitFor(() => expect(host.textContent).toContain('Nach jedem Übernehmen von selbst zu github.com/mara/shop hochladen?'));
+  expect(studio.gitUpload).toHaveBeenCalledExactlyOnceWith({ projectId: target.projectId, look: true });
+  expect(studio.teamAgentSetup).not.toHaveBeenCalled();
+  expect(button('Für alle freigeben')).toBeUndefined();
+  expect(studio.setGitUpload).not.toHaveBeenCalled();
+  await press('Einschalten');
+  expect(studio.setGitUpload).toHaveBeenCalledExactlyOnceWith({ projectId: target.projectId, on: true, place: uploadView.target.place });
+  expect(studio.shareTeamProjectState).not.toHaveBeenCalled();
+});
+
 it('offers to upload by itself once the result is in the project, for exactly this project and member', async () => {
   studio.gitUpload = vi.fn(async () => uploadView); studio.onGitUpload = vi.fn(() => () => undefined);
   await show();
