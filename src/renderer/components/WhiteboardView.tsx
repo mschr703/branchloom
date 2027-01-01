@@ -1489,10 +1489,18 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     void run(() => window.studio.updateWhiteboardEdge({ projectId, id: edge.id, ...edgeAppearance, expectedUpdatedAt: edge.updatedAt }));
   }
 
+  function dependencyCardName(id: string): string {
+    const title = cardTitles.get(id);
+    const shortId = `#${id.slice(0, 8)}`;
+    if (!title) return shortId;
+    return snapshot.cards.some(card => card.id !== id && card.title === title) ? `${title} (${shortId})` : title;
+  }
+
   function deleteEdge() {
     if (!edge || busy || edgeDependencyBusy) return;
     if ((edgeAppearanceDirty || cardDraft) && !window.confirm(t('Ungespeicherte Whiteboard-Änderungen verwerfen?'))) return;
-    if (edge.runDependency && !window.confirm(t('Bestätigte Startabhängigkeit und Whiteboard-Verbindung entfernen? Dadurch kann die Folgekarte wieder startbar werden.'))) return;
+    if (edge.runDependency && !window.confirm(t('Verbindung und Startbedingung entfernen? „{0}“ muss dann nicht mehr auf „{1}“ warten und kann möglicherweise sofort starten.',
+      dependencyCardName(edge.runDependency.childCardId), dependencyCardName(edge.runDependency.prerequisiteCardId)))) return;
     void run(async () => {
       const remove = () => window.studio.deleteWhiteboardEdge({ projectId, id: edge.id, expectedUpdatedAt: edge.updatedAt,
         confirmDependencyRemoval: Boolean(edge.runDependency) });
@@ -2384,7 +2392,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
           <p className="wb-edge-style-note">{t('Linienart und Pfeilrichtung sind nur Darstellung. Eine Startbedingung braucht eine eigene Bestätigung.')}</p>
           <button className="secondary-button" type="button" disabled={busy || edgeAppearance.label === edge.label && edgeAppearance.lineStyle === edge.lineStyle && edgeAppearance.endMarker === edge.endMarker} onClick={saveEdgeAppearance}>{tx('Verbindung speichern')}</button>
           {edge.planState === 'draft' ? <div className="wb-draft-status"><p>{t('Dieser Pfeil ist noch eine Skizze. Beide verbundenen Elemente müssen zuerst im Plan sein.')}</p><button className="secondary-button" type="button" disabled={busy || board.nodes.some((node) => (node.id === edge.sourceId || node.id === edge.targetId) && node.planState === 'draft')} onClick={() => void run(() => window.studio.acceptWhiteboardEdgeDraft({ projectId, edgeId: edge.id, expectedUpdatedAt: edge.updatedAt }))}>{t('Verbindung in Plan übernehmen')}</button></div> : null}
-          {edge.runDependency ? <p className="wb-edge-note" role="status">{t('Bestätigte Startabhängigkeit: Die Karte #{0} wartet auf ein belegtes Ergebnis oder eine QA-Freigabe der Karte #{1}. Diese Linie zu entfernen hebt auch die Startbedingung auf.', edge.runDependency.childCardId.slice(0, 8), edge.runDependency.prerequisiteCardId.slice(0, 8))}</p>
+          {edge.runDependency ? <p className="wb-edge-note" role="status">{t('Bestätigte Startabhängigkeit · „{0}“ wartet auf das Ergebnis oder die Freigabe von „{1}“. Wenn du die Linie entfernst, entfällt diese Bedingung.',
+            dependencyCardName(edge.runDependency.childCardId), dependencyCardName(edge.runDependency.prerequisiteCardId))}</p>
             : edge.planState === 'accepted' ? <div className="wb-edge-dependency">
               <p className="wb-edge-note">{t('Diese Linie erklärt bisher nur den Plan und beeinflusst keinen Agentenstart.')}</p>
               {board.nodes.find((node) => node.id === edge.sourceId)?.reference?.kind === 'card' &&
@@ -2395,7 +2404,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
                 <button className="secondary-button" type="button" disabled={busy || edgeDependencyBusy || edgeAppearanceDirty || snapshot.queue.state === 'running'} onClick={() => void reviewEdgeDependency()}>{edgeDependencyBusy ? t('Prüfe…') : t('Startabhängigkeit prüfen')}</button>
                 {edgeAppearanceDirty ? <p className="wb-edge-note">{t('Verbindung zuerst speichern.')}</p> : null}
                 {currentEdgeDependencyPreview ? <div className="wb-promotion-preview" aria-label={t('Startabhängigkeit übernehmen')}><strong>{currentEdgeDependencyPreview.direction === 'source-before-target' ? currentEdgeDependencyPreview.sourceTitle : currentEdgeDependencyPreview.targetTitle} → {currentEdgeDependencyPreview.direction === 'source-before-target' ? currentEdgeDependencyPreview.targetTitle : currentEdgeDependencyPreview.sourceTitle}</strong>
-                  <p>{t('Karte #{0} startet erst nach einem belegten Ergebnis oder einer QA-Freigabe von Karte #{1}. Die Änderung startet keinen Agenten.', currentEdgeDependencyPreview.childCardId.slice(0, 8), currentEdgeDependencyPreview.prerequisiteCardId.slice(0, 8))}</p>
+                  <p>{t('„{0}“ wartet dann auf das Ergebnis oder die Freigabe von „{1}“. Das Bestätigen startet keinen Agenten.',
+                    dependencyCardName(currentEdgeDependencyPreview.childCardId), dependencyCardName(currentEdgeDependencyPreview.prerequisiteCardId))}</p>
                   <button type="button" className="primary-button" disabled={busy || edgeDependencyBusy || snapshot.queue.state === 'running'} onClick={() => void confirmEdgeDependency()}>{t('Startabhängigkeit bestätigen')}</button></div> : null}
               </> : <p className="wb-edge-note">{t('Eine Startbedingung ist erst möglich, wenn beide Boxen übernommene Board-Aufgaben sind.')}</p>}
               {edgeDependencyError ? <p className="wb-promotion-error" role="alert">{t.message(edgeDependencyError)}</p> : null}

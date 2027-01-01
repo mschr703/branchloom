@@ -206,13 +206,23 @@ it.each(['.wb-selection-bar .is-danger', '.wb-inspector .wb-danger'])('confirms 
   const host = await open('de', { deleteWhiteboardEdge: remove });
   await press(host, '[data-edge="ordered"]');
   await press(host, selector);
-  expect(asked).toHaveBeenCalledExactlyOnceWith(say('de', 'Bestätigte Startabhängigkeit und Whiteboard-Verbindung entfernen? Dadurch kann die Folgekarte wieder startbar werden.'));
+  expect(asked).toHaveBeenCalledExactlyOnceWith(say('de', 'Verbindung und Startbedingung entfernen? „{0}“ muss dann nicht mehr auf „{1}“ warten und kann möglicherweise sofort starten.', 'Gießplan', 'Beete zählen'));
   expect(remove).not.toHaveBeenCalled();
 
   asked.mockReturnValue(true);
   await press(host, selector);
   expect(asked).toHaveBeenCalledTimes(2);
   expect(remove).toHaveBeenCalledExactlyOnceWith({ projectId, id: 'ordered', expectedUpdatedAt: at, confirmDependencyRemoval: true });
+});
+
+it('names the waiting card first and distinguishes identical titles in the removal question', async () => {
+  const asked = vi.fn(() => false);
+  vi.stubGlobal('confirm', asked);
+  const host = await open('de', {}, { ...snapshot, cards: snapshot.cards.map(card => ({ ...card, title: 'Freitag' })) });
+  await press(host, '[data-edge="ordered"]');
+  expect(host.querySelector('.wb-inspector [role="status"]')?.textContent).toContain('Freitag (#card-two)');
+  await press(host, '.wb-selection-bar .is-danger');
+  expect(asked).toHaveBeenCalledWith(expect.stringMatching(/Freitag \(#card-two\).*Freitag \(#card-one\)/));
 });
 
 it('keeps the written card draft on cancel and on failure before removing a connection', async () => {
@@ -259,7 +269,7 @@ it('preserves the edited label if the second confirmation is declined and refres
   });
   await press(host, '.wb-inspector .wb-danger');
   expect(asked).toHaveBeenNthCalledWith(1, say('de', 'Ungespeicherte Whiteboard-Änderungen verwerfen?'));
-  expect(asked).toHaveBeenNthCalledWith(2, say('de', 'Bestätigte Startabhängigkeit und Whiteboard-Verbindung entfernen? Dadurch kann die Folgekarte wieder startbar werden.'));
+  expect(asked).toHaveBeenNthCalledWith(2, say('de', 'Verbindung und Startbedingung entfernen? „{0}“ muss dann nicht mehr auf „{1}“ warten und kann möglicherweise sofort starten.', 'Gießplan', 'Beete zählen'));
   expect(label()?.value).toBe('Erst gießen');
   expect(remove).not.toHaveBeenCalled();
   expect(refresh).not.toHaveBeenCalled();
@@ -294,7 +304,7 @@ it.each(languages)('asks in %s before anything is dropped', async language => {
   expect(asked).toHaveBeenLastCalledWith(say(language, 'Freie Linie entfernen?'));
   await press(host, '[data-edge="ordered"]');
   await pressText(host, say(language, 'Verbindung und Startbedingung entfernen'));
-  expect(asked).toHaveBeenLastCalledWith(say(language, 'Bestätigte Startabhängigkeit und Whiteboard-Verbindung entfernen? Dadurch kann die Folgekarte wieder startbar werden.'));
+  expect(asked).toHaveBeenLastCalledWith(say(language, 'Verbindung und Startbedingung entfernen? „{0}“ muss dann nicht mehr auf „{1}“ warten und kann möglicherweise sofort starten.', 'Gießplan', 'Beete zählen'));
 });
 
 const reasons = ['Whiteboard item changed since review. Reload and try again.', 'Maximal 500 Whiteboard-Boxen pro Projekt.', 'Eine Box kann nicht mit sich selbst verbunden werden.'];
