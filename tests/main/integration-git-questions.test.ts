@@ -15,18 +15,23 @@ import { lookAtTakeBack, takeBack } from '../../src/main/take-back';
 import { untestedResult } from '../../src/main/untested-result';
 
 /** What Git was asked. Every question starts a program and holds up the app for a moment, on Windows for much longer than here. */
-const calls = vi.hoisted(() => ({ asked: [] as string[], before: undefined as ((args: readonly string[]) => void) | undefined }));
+const calls = vi.hoisted(() => ({ asked: [] as string[], before: undefined as ((args: readonly string[]) => void | 'timeout') | undefined }));
 vi.mock('node:child_process', async original => {
   const real = await original<typeof import('node:child_process')>();
   return { ...real, spawnSync: (command: string, args: string[], options: object) => {
-    if (command === 'git') { calls.before?.(args); calls.asked.push(args.join(' ')); }
+    if (command === 'git') {
+      if (calls.before?.(args) === 'timeout') return {
+        status: null, stdout: '', stderr: '', error: Object.assign(new Error('Git took too long'), { code: 'ETIMEDOUT' }),
+      };
+      calls.asked.push(args.join(' '));
+    }
     return real.spawnSync(command, args, options);
   } };
 });
 function asked(work: () => unknown): number { calls.asked.length = 0; work(); return calls.asked.length; }
 
 const open: Array<{ root: string; store: StudioStore }> = [];
-afterEach(() => { calls.before = undefined; for (const { root, store } of open.splice(0)) { store.close(); removeFolder(root); } });
+afterEach(() => { vi.unstubAllEnvs(); calls.before = undefined; for (const { root, store } of open.splice(0)) { store.close(); removeFolder(root); } });
 
 function git(cwd: string, ...args: string[]) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
@@ -85,6 +90,40 @@ it('asks Git once for what it says about commits while a card goes into the proj
   expect(text('one.txt') + text('two.txt')).toBe('one\ntwo\n');
   calls.asked.length = 0; await finishAttempts(store);
   expect(calls.asked.length).toBeLessThanOrEqual(8);
+});
+
+it.each(['check', 'commit', 'identity'])('keeps a staged merge for explicit retry when Git times out during %s', part => {
+  const { root, repo, store, cards: [one, two], ready, approve, head } = project({ 'one.txt': 'one\n' }, { 'two.txt': 'two  \n' });
+  ready(one!.id); approve(one!.id);
+  const target = head();
+  enqueueIntegration(store, two!.id);
+  expect(prepareIntegration(store, two!.id).state).toBe('blocked');
+  // Force the normal missing-identity path, regardless of the developer's global settings.
+  vi.stubEnv('GIT_CONFIG_GLOBAL', join(root, 'absent'));
+  git(repo, 'config', 'user.useConfigOnly', 'true');
+  let commits = 0, timedOut = false;
+  calls.before = args => {
+    const saving = args.includes('commit') && args.includes('Merge card changes');
+    if (saving) commits++;
+    if (!timedOut && (part === 'check' ? args.includes('--check') && args.includes('--cached')
+      : part === 'commit' ? saving : args.includes('GIT_AUTHOR_IDENT'))) {
+      timedOut = true;
+      return 'timeout';
+    }
+  };
+  expect(() => joinDivergentIntegration(store, two!.id)).toThrow('Git hat zu lange gebraucht');
+  expect(timedOut).toBe(true);
+  expect(commits).toBe(part === 'check' ? 0 : 1);
+  calls.before = undefined;
+  const waiting = divergentIntegration(store, two!.id)!;
+  expect(waiting.state).toBe('merging');
+  expect(git(waiting.path, 'rev-parse', 'HEAD')).toBe(target);
+  expect(git(waiting.path, 'diff', '--cached', '--name-only')).toBe('two.txt');
+  const joined = joinDivergentIntegration(store, two!.id)!;
+  expect(joined.state).toBe('ready');
+  expect(readFileSync(join(joined.path, 'two.txt'), 'utf8')).toBe('two  \n');
+  expect(head()).toBe(target);
+  expect(existsSync(join(repo, 'two.txt'))).toBe(false);
 });
 
 it.each(['one card', 'two joined states'])('sees what happens until right before the branch moves, with %s', kind => {

@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { DiffTooLarge } from './diff-review';
-import { requireAnswer } from './git-defaults';
+import { requireAnswer, unlessSlow } from './git-defaults';
 
 export const NOT_GIT = 'The project folder could not be read by Git.';
 const nothing = process.platform === 'win32' ? 'NUL' : '/dev/null';
@@ -40,7 +40,7 @@ const BRANCHLOOM = ['-c', 'user.name=Branchloom', '-c', 'user.email=integration@
 /** Whoever has no name in Git gets one from Branchloom. */
 export function namedBy(git: Git): string[] {
   try { git(['var', 'GIT_AUTHOR_IDENT']); git(['var', 'GIT_COMMITTER_IDENT']); return []; }
-  catch { return BRANCHLOOM; }
+  catch (error) { return unlessSlow(error, BRANCHLOOM); }
 }
 /** The same without asking first. Git makes no commit for somebody without a name. */
 export function commitTree(git: Git, ...args: string[]): string {

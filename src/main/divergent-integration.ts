@@ -277,7 +277,7 @@ export const ignoredFiles = (path: string): string[] =>
 
 /** Whether a folder holds nothing but what Git alone makes of both commits, so that it can be made again at any time. */
 function untouched(path: string, own: { target: string; source: string }): boolean {
-  try { return !ignoredFiles(path).length && madeByGit(path, own); } catch { return false; }
+  try { return !ignoredFiles(path).length && madeByGit(path, own); } catch (error) { return unlessSlow(error, false); }
 }
 
 /**
@@ -316,7 +316,7 @@ export function madeByGit(path: string, own: { target: string; source: string })
     // The names decide what the marks of a conflict say, so they are the ones of the merge itself.
     const expected = git(path, ['merge-tree', '--write-tree', '--name-only', '--no-messages', merging ? 'HEAD' : first, second], true).output.split('\n')[0];
     return !!expected && commitHash.test(expected) && expected === tree;
-  } catch { return false; }
+  } catch (error) { return unlessSlow(error, false); }
 }
 
 /** Saves a merge without open conflicts in its own folder. It does not touch the project and answers no question for a person. */
@@ -327,11 +327,14 @@ function saveMerge(path: string, row: AttemptRow, options: string[]): void {
   if (git(path, ['diff', '--name-only', '-z'], false, true).output || git(path, ['ls-files', '--others', '--exclude-standard', '-z'], false, true).output)
     throw new Error('The integration worktree has unstaged or untracked files. Review them manually.');
   // Git also reports spaces at the end of a line here. Those are nobody's business.
-  if (/leftover conflict marker/.test(spawnSync('git', ['diff', '--cached', '--check'], { cwd: path, encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 16 * 1024 * 1024 }).stdout ?? ''))
+  const check = gitIn(path, { LC_ALL: 'C' })(['diff', '--cached', '--check', '--no-color'], { answers: [0, 2], max: 16 * 1024 * 1024 });
+  if (check.status !== 0 && !check.output.trim()) throw new Error('Git could not check the staged merge.');
+  if (/leftover conflict marker/.test(check.output))
     throw new Error('Some files still contain the marks of a conflict. Resolve and stage them first.');
   const commit = (author: string[] = []) => git(path, [...options, ...author, 'commit', '--quiet', '-m', 'Merge card changes']);
   try { commit(); }
   catch (error) {
+    unlessSlow(error, undefined);
     // Without a name in Git nobody could commit, but this commit is made by Branchloom anyway.
     const author = namedBy(gitIn(path));
     if (!author.length) throw error;
