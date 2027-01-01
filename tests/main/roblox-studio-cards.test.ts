@@ -123,6 +123,42 @@ describe('which cards work in Roblox Studio', () => {
     expect(store.workflowProgress(id, 0)).toMatchObject([{ cardId: card.id, state: 'running' }]);
   });
 
+  it('only registers the bound Studio bridge, and drops it when the same card opts out', async () => {
+    const f = fixture(), card = f.card('Windows'), agent = f.store.snapshot(f.project.id).agents.find(a => a.kind === 'codex')!;
+    const script = join(f.root, 'codex.cjs'), seen = join(f.root, 'connections.json');
+    writeFileSync(script, `
+      const fs = require('node:fs'), args = process.argv.slice(2);
+      if (args.includes('--version')) { console.log('codex-cli 0.174.0'); process.exit(0); }
+      if (args[0] === 'mcp') { console.log('[{"name":"Roblox_Studio"}]'); process.exit(0); }
+      if (!args.includes('exec')) process.exit(2);
+      fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({
+        personalDisabled: args.includes('mcp_servers.Roblox_Studio.enabled=false'),
+        isolated: args.includes('--ignore-user-config'),
+        grants: args.filter(a => a.startsWith('mcp_servers.branchloom_studio=')).length,
+        access: Boolean(process.env.BRANCHLOOM_STUDIO_TOKEN)
+      }));
+      console.log(JSON.stringify({ type: 'turn.completed' }));
+    `);
+    execFileSync('git', ['init', '-q'], { cwd: f.project.path, windowsHide: true });
+    const launcher = vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: [script] });
+    onTestFinished(() => { launcher.mockRestore(); });
+    await f.bridge.start();
+    setProjectStudio(f.store.db, { projectId: f.project.id, shared: false, place: garden, codex: true });
+    await f.studio.look();
+    let ended = 0;
+    const runner = new SessionRunner(f.store, () => undefined, () => undefined, null, null, async () => false, null, undefined, () => { ended++; }, f.bridge);
+    onTestFinished(() => runner.dispose());
+    const input = { agentId: agent.id, cardId: card.id, mode: 'one-shot' as const };
+    runner.start({ ...input, expectedStudioKey: garden.key });
+    await vi.waitFor(() => expect(ended).toBe(1));
+    expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual({ personalDisabled: false, isolated: true, grants: 1, access: true });
+    setCardStudio(f.store.db, { projectId: f.project.id, cardId: card.id, uses: false });
+    expect(() => runner.start({ ...input, expectedStudioKey: garden.key })).toThrow('Studio-Freigabe');
+    runner.start({ ...input, expectedStudioKey: null });
+    await vi.waitFor(() => expect(ended).toBe(2));
+    expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual({ personalDisabled: true, isolated: false, grants: 0, access: false });
+  });
+
   it('keeps bearer credentials out of argv and ignores the personal Codex configuration', () => {
     const access = { BRANCHLOOM_STUDIO_URL: 'http://127.0.0.1:34000/v1/studio', BRANCHLOOM_STUDIO_TOKEN: randomUUID() };
     const args = studioCodexArgs(access).join(' ');

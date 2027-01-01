@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { canOnlyRead } from '../shared/phase-rules';
 import type { AgentPreset } from '../shared/types';
-import type { AgentLauncher } from './agent-launcher';
+import { codexPackagedArgs, type AgentLauncher } from './agent-launcher';
 import { agentProbeEnvironment } from './agent-run-environment';
 import { readOnlyRefusal } from './phase-rules';
 
@@ -35,6 +35,41 @@ function codexConfiguration(args: readonly string[]): string[] {
   return args.flatMap((arg, index) => ['-c', '--config', '-p', '--profile'].includes(arg) ? args.slice(index, index + 2) : /^(?:--config=|--profile=|-[cp].)/.test(arg) ? [arg] : []);
 }
 
+type ConfiguredServer = { name: string; transport?: { command?: string; args?: string[] } };
+
+function codexServers(launcher: AgentLauncher, profile: readonly string[], cwd: string, timeout: number): ConfiguredServer[] {
+  const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, { kind: 'codex' }), ...codexConfiguration(profile), 'mcp', 'list', '--json'];
+  const listed: unknown = JSON.parse(execFileSync(launcher.executable, args,
+    { cwd, env: agentProbeEnvironment('codex'), encoding: 'utf8', timeout, maxBuffer: 4_000_000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }));
+  if (!Array.isArray(listed) || listed.some(entry => typeof entry?.name !== 'string')) throw new Error();
+  return listed;
+}
+
+function personalStudio({ name, transport }: ConfiguredServer): boolean {
+  if (/^roblox[-_ ]?studio$/i.test(name)) return true;
+  // The documented Studio server can be renamed. Match its executable or the Roblox launcher, not other MCP batch files.
+  return [transport?.command, ...(transport?.args ?? [])].some(value =>
+    typeof value === 'string' && /(?:^|[\\/])(?:StudioMCP(?:\.exe)?|Roblox[\\/]mcp\.bat)"?$/i.test(value));
+}
+
+/** Disable personal Studio connections for this process only. An override for a missing server breaks Codex startup. */
+export function codexWithoutPersonalStudio(launcher: AgentLauncher, profile: readonly string[], cwd: string): string[] {
+  // Probe the Codex CLI and its npm shim only. A generic interpreter would treat "mcp" as a script in the checkout.
+  const [script] = launcher.prefixArgs;
+  const codex = script ? /(?:^|[\\/])codex\.[cm]?js$/i.test(script)
+    : /(?:^|[\\/])codex(?:-(?:x86_64|aarch64)-[\w-]+)?(?:\.exe)?$/i.test(launcher.executable);
+  if (!codex) return [];
+  try {
+    // A configured HTTP service can take just over two seconds to list even when offline.
+    return codexServers(launcher, profile, cwd, 3_500).filter(personalStudio).flatMap(({ name }) => {
+      if (!/^[\w-]+$/.test(name)) throw new Error();
+      return ['-c', `mcp_servers.${name}.enabled=false`];
+    });
+  } catch {
+    throw new Error('Codex konnte die persönliche Verbindung zu Roblox Studio nicht ausschließen. Prüfe die MCP-Server in Codex und versuche es erneut.');
+  }
+}
+
 /**
  * MCP servers and connectors run outside the sandbox and could write. Codex merges `mcp_servers={}` into the personal
  * configuration, so every server is named. This only concerns the one run, the configuration stays as it is.
@@ -43,9 +78,7 @@ function codexConfiguration(args: readonly string[]): string[] {
 export function codexWithoutHelpers(launcher: AgentLauncher, profile: readonly string[] | null, cwd: string): string[] {
   let names: string[] = [];
   if (profile) try {
-    const listed: unknown = JSON.parse(execFileSync(launcher.executable, [...launcher.prefixArgs, ...codexConfiguration(profile), 'mcp', 'list', '--json'],
-      { cwd, env: agentProbeEnvironment('codex'), encoding: 'utf8', timeout: 15_000, maxBuffer: 4_000_000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }));
-    names = (listed as Array<{ name: string }>).map(({ name }) => { if (typeof name !== 'string') throw new Error(); return name; });
+    names = codexServers(launcher, profile, cwd, 15_000).map(({ name }) => name);
   } catch {
     throw new Error('Diese Spalte erlaubt nur Lesen. Codex konnte seine MCP-Server nicht nennen, deshalb lassen sie sich nicht abschalten. Aktualisiere Codex oder ändere die Rechte der Spalte.');
   }

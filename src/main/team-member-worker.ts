@@ -19,6 +19,7 @@ import type { TeamAgentSetting } from '../shared/team-card-agent';
 import type { StartSkills } from './agent-skills';
 import type { StartBlocks } from './building-blocks';
 import type { StartPictures } from './card-feedback';
+import { codexWithoutPersonalStudio } from './phase-access';
 import { memberLaunchArgs, reportedRunAgent, requireReadableAgent } from './team-member-agent';
 import type { TeamCoordinationPost, TeamCoordinationRef, TeamCoordinationSnapshot,
   TeamCoordinationTarget, TeamRunCoordinationTarget } from '../shared/team-coordination';
@@ -720,10 +721,14 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       })
       : undefined;
     if (input.signal?.aborted) throw new Error('Member run was stopped before claim.');
+    // The prompt can be rebuilt after claim. Check the CLI once, before accepting any work.
+    const studioOff = !studio && !input.readOnly && !replay?.local && agent?.kind === 'codex' && launcher && !agent.args.includes('--ignore-user-config')
+      ? codexWithoutPersonalStudio(launcher, [], path) : [];
+    if (input.signal?.aborted) throw new Error('Member run was stopped before claim.');
     const launchArgs = (prompt: string) => {
       if (!agent || !launcher) throw new Error('Missing local CLI.');
       return memberLaunchArgs(studio ? studioCodexProfile(agent) : agent, launcher, prompt, input.effort ?? null, input.readOnly === true, path, [
-        ...includedFileArgs(start.parts, input.skills, input.pictures, input.creations, input.blocks),
+        ...studioOff, ...includedFileArgs(start.parts, input.skills, input.pictures, input.creations, input.blocks),
         ...(studio && agent.kind === 'codex' ? studioCodexArgs(studio.environment) : [])]);
     };
     const unlinkedArgs = binding || replay?.local ? null : launchArgs(start.text);

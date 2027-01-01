@@ -63,7 +63,7 @@ import { reserveDirectAutoReview, settleDirectAutoReview } from './direct-auto-r
 import { recordSessionProcess } from './session-processes';
 import { launchSettings } from './card-agent-choice';
 import { CodexPipeProcess, type AgentProcess } from './codex-pipe-process';
-import { codexReadOnlyArgs, codexWithoutHelpers, readOnlyAgent, readOnlyNote } from './phase-access';
+import { codexReadOnlyArgs, codexWithoutHelpers, codexWithoutPersonalStudio, readOnlyAgent, readOnlyNote } from './phase-access';
 import { phaseRules } from './phase-rules';
 import { approvedCardWireframeContext } from './card-wireframe';
 import { approvedDesignContext, launchDesign } from './design-guide';
@@ -558,7 +558,13 @@ export class SessionRunner {
     if (worktree && componentContext) cardComponentChoiceContext(this.store, card.id, worktree.cwd);
     const runGit = captureRunGit(worktree?.path ?? project.path, worktree ? 'card-worktree' : 'project');
     if (memory?.target) assertMemoryCheckout(memory.target, worktree?.cwd ?? project.path, runGit.head);
-    const codexNarrow = onlyReads && agent.kind === 'codex' ? codexWithoutHelpers(launcher, input.mode === 'one-shot' ? null : agent.args, worktree?.cwd ?? project.path) : [];
+    const cwd = worktree?.cwd ?? project.path;
+    const oneShot = input.mode === 'one-shot';
+    const codexNarrow = onlyReads && agent.kind === 'codex' ? codexWithoutHelpers(launcher, oneShot ? null : agent.args, cwd) : [];
+    const studioOff = agent.kind === 'codex' && !studio && !withoutHelpers && !(oneShot && agent.args.includes('--ignore-user-config'))
+      ? codexWithoutPersonalStudio(launcher, oneShot ? [] : agent.args, cwd) : [];
+    // Interactive profiles may include their own -c switches. The per-run choice must follow them.
+    const scopedAgent = !oneShot && studioOff.length ? { ...agent, args: [...agent.args, ...studioOff] } : agent;
     const row = reserveCardSession(this.store, { cardId: card.id, agentId, worktreePath: worktree?.path,
       codexEphemeral: input.mode === 'one-shot' && (agent.kind === 'codex' || Boolean(conversation) || input.readOnly === true), studio: studio !== null });
     let finalFile: { directory: string; path: string } | null = null;
@@ -604,14 +610,14 @@ export class SessionRunner {
       browserEnv = withoutHelpers ? {} : this.browserBridge?.environment(row.id, input.previewApproval) ?? {};
       const codexAccess = input.mode === 'one-shot' && agent.kind === 'codex'
         ? projectCodexWorkflowAccess(this.store, project.id).mode : 'workspace';
-      args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow,
+      args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow, ...(oneShot ? studioOff : []),
         ...includedFileArgs(readable, ...start.fileSources),
         ...(studio && agent.kind === 'codex' ? studioCodexArgs(studioEnv) : []),
         ...(teamEnv.BRANCHLOOM_TEAM_URL && agent.kind === 'codex' ? teamCodexArgs(teamEnv) : []),
         ...(onlyReads && !finalFile
           ? buildAgentArgs(readOnlyAgent(agent), prompt, input.mode ?? 'interactive', undefined, launchOverrides, undefined, false, conversation)
           : buildAgentArgs(commands ? commandAgent(agent, commands, this.store.worktreeBase, { studio: studio !== null, links: worktree ? sharedFolders(this.store, card.id, project.path) : [] })
-            : studio ? studioCodexProfile(agent) : agent, input.readOnly ? '' : prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, withoutHelpers, conversation)),
+            : studio ? studioCodexProfile(agent) : scopedAgent, input.readOnly ? '' : prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, withoutHelpers, conversation)),
         // The evidence of a review can be longer than a command line. Both programs then read the order from standard input.
         ...(input.readOnly ? [agent.kind === 'claude' ? '-p' : '-'] : [])];
       // A terminal on Windows would only end with the number 206.
@@ -796,7 +802,7 @@ export class SessionRunner {
     if (worktree) cardComponentChoiceContext(this.store, card.id, worktree.cwd);
     if (previous.worktreePath && worktree?.path !== previous.worktreePath) throw new Error('Der ursprüngliche Karten-Worktree stimmt nicht mehr überein.');
     const runGit = captureRunGit(worktree?.path ?? project.path, worktree ? 'card-worktree' : 'project');
-    const codexNarrow = onlyReads ? codexWithoutHelpers(launcher, [], worktree?.cwd ?? project.path) : [];
+    const codexNarrow = (onlyReads ? codexWithoutHelpers : codexWithoutPersonalStudio)(launcher, [], worktree?.cwd ?? project.path);
     // Serialize the last receipt check with the session claim. Another connection may have
     // advanced the checkout while Git or the launcher was being inspected.
     const row = this.store.db.transaction(() => {

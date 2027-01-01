@@ -17,6 +17,7 @@ Ist das Projekt erkennbar ein Roblox-Spiel und noch kein Spiel gewählt, [weist 
 
 ## Was beim Start passiert
 
+- **Persönliche Codex-Verbindungen.** Ohne Studio-Freigabe schaltet Branchloom beim Start einer Karte mit der üblichen Codex-CLI den Eintrag `Roblox_Studio` und Verbindungen über `StudioMCP` oder `Roblox/mcp.bat` für diesen Lauf ab. Deine Codex-Einstellungen bleiben erhalten. Kann Codex seine MCP-Server nicht auflisten, startet die Karte nicht. Eigene Startprogramme und anders benannte Vermittlungsdienste kann Branchloom so nicht zuverlässig erkennen.
 - **Nacheinander.** Es gibt ein Studio, also arbeitet immer nur eine Karte darin. Die anderen zeigen **Wartet auf Roblox Studio**. An der Karte lässt sich unter den Startoptionen **In Roblox Studio arbeiten** ausschalten, dann läuft sie neben anderen und ändert nichts im Spiel.
 - **Nur dieses Spiel.** Branchloom legt das Spiel fest, der Agent kann kein anderes ansprechen. Ist es nicht offen, zweimal offen oder läuft gerade das Testspiel, wartet die Karte in der Warteschlange. Ein direkter Start nennt den Grund.
 - **Vorher speichern.** Vor der ersten Änderung speichert Branchloom eine Fassung mit dem Titel der Karte und danach noch eine. Liegt das Spiel bei Roblox, geht es in Studio über den Versionsverlauf zurück. Liegt es als Datei auf dem Computer, schreibt Studio in diese Datei, und Branchloom legt von der Fassung vor der Karte eine Kopie an, höchstens 20 je Projekt. Wo sie liegt, steht im Bericht. Gelingt das Speichern nicht, ändert der Agent nichts.

@@ -92,9 +92,15 @@ it('runs a synthetic tool client in an isolated worktree with a claim-bound capa
   const { workspaceId, projectId } = f.scope;
   const cardId = f.store.createCard({ projectId, columnId: f.columnId, title: 'Extra', description: 'Validate amount.' }).id;
   const checkoutPath = await prepareEmptyTeamCheckout(f.dataDirectory, workspaceId, projectId, f.worker.id);
-  const script = join(f.dataDirectory, 'local-only.mjs');
+  const script = join(f.dataDirectory, 'codex.mjs');
   writeFileSync(script, `
     import { writeFileSync } from 'node:fs';
+    if (process.argv[2] === 'mcp') {
+      console.log('[{"name":"Roblox_Studio"},{"name":"notes"}]');
+      process.exit(0);
+    }
+    if (!process.argv.includes('mcp_servers.Roblox_Studio.enabled=false') || process.argv.some(v => v.includes('mcp_servers.notes'))) process.exit(6);
+    if (!process.argv.some(v => v.startsWith('mcp_servers.branchloom_team=')) || process.env.BRANCHLOOM_STUDIO_TOKEN) process.exit(7);
     const url = process.env.BRANCHLOOM_TEAM_URL;
     if (new URL(url).hostname !== '127.0.0.1' || !process.argv.some(v => v.includes('team_change_read'))) process.exit(2);
     async function rpc(method, params = {}) {

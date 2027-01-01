@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import * as launchers from '../../src/main/agent-launcher';
 import { SessionRunner } from '../../src/main/cli';
 import { codexWithoutHelpers, readOnlyAgent } from '../../src/main/phase-access';
 import { phaseRules, setPhaseRules } from '../../src/main/phase-rules';
@@ -27,10 +29,12 @@ afterEach(() => { mock.launches.length = 0; for (const root of roots.splice(0)) 
 
 const preset = (kind: AgentPreset['kind'], args: string[]): AgentPreset => ({ id: 'a', name: 'Agent', kind, command: 'agent', args, model: null, enabled: true });
 
-function fixture(kind: AgentPreset['kind'], args: string[] = [], access: 'profile' | 'read-only' = 'read-only') {
+function fixture(kind: AgentPreset['kind'], args: string[] = [], access: 'profile' | 'read-only' = 'read-only', separateCheckout = false) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-access-'));
   roots.push(root);
-  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const data = separateCheckout ? mkdtempSync(join(tmpdir(), 'branchloom-profile-')) : root;
+  if (separateCheckout) roots.push(data);
+  const store = new StudioStore(join(data, 'studio.sqlite'));
   const project = store.createProject({ name: 'Beispielprojekt', path: root });
   const [first, , work] = store.snapshot(project.id).columns;
   const card = store.createCard({ projectId: project.id, columnId: first!.id, title: 'Plan the search' });
@@ -159,6 +163,70 @@ describe('a column that only allows reading', () => {
     runner.resumeCodex({ sessionId: before.id });
     expect(mock.launches.at(-1)!.args).toEqual(['resume', thread]);
     runner.dispose(); store.close();
+  });
+
+  it('disables personal Studio connections only for the current card, including a resumed turn', () => {
+    const { root, store, card, agent, runner } = fixture('codex', [], 'profile', true);
+    const script = join(root, 'codex.js');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: root, windowsHide: true });
+    git('init', '-q');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'Start');
+    const list = (servers: unknown[]) => writeFileSync(script, `if (process.cwd() === ${JSON.stringify(root)}) process.exit(1);
+      console.log(${JSON.stringify(JSON.stringify(servers))})`);
+    list([{ name: 'Roblox_Studio', enabled: true }, { name: 'world', transport: { command: 'cmd.exe', args: ['/c', '%LOCALAPPDATA%\\Roblox\\mcp.bat'] } },
+      { name: 'scene', transport: { command: '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP', env: { KEY: 'private-value' } } },
+      { name: 'portable', transport: { command: 'C:\\Tools\\StudioMCP.exe' } },
+      { name: 'DesignStudio', transport: { command: 'cmd', args: ['/c', 'C:\\Other\\mcp.bat'] } }, { name: 'notes' }]);
+    const probe = vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: [script] });
+    const input = { cardId: card.id, agentId: agent.id, mode: 'one-shot' as const, useWorktree: true };
+    try {
+      const first = runner.start(input);
+      const { args, env } = mock.launches.at(-1)!;
+      for (const id of ['Roblox_Studio', 'world', 'scene', 'portable']) expect(args).toContain(`mcp_servers.${id}.enabled=false`);
+      expect(args.join(' ')).not.toMatch(/private-value|DesignStudio|mcp\.bat|notes|--ignore-user-config|branchloom_studio/);
+      expect(env.BRANCHLOOM_STUDIO_TOKEN).toBe('');
+      const thread = '01a20afb-b90e-7e43-aabe-7d0a76dc3b63';
+      store.finishSession(first.id, 'exited', 0);
+      const prior = store.createSession({ cardId: card.id, agentId: agent.id, worktreePath: first.worktreePath! });
+      store.linkCodexThread(prior.id, thread);
+      store.finishSession(prior.id, 'exited', 0);
+      list([{ name: 'Roblox_Studio' }]);
+      const resumed = runner.resumeCodex({ sessionId: prior.id });
+      expect(mock.launches.at(-1)!.args).toEqual([script, '-c', 'mcp_servers.Roblox_Studio.enabled=false', 'resume', thread]);
+      store.finishSession(resumed.id, 'exited', 0);
+      list([{ name: 'notes' }]);
+      runner.start(input);
+      expect(mock.launches.at(-1)!.args.join(' ')).not.toMatch(/mcp_servers|--ignore-user-config/);
+    } finally { probe.mockRestore(); runner.dispose(); store.close(); }
+  });
+
+  it('keeps an interactive profile but overrides its Studio setting for the run', () => {
+    const config = 'mcp_servers.Roblox_Studio.enabled=true';
+    const { root, store, card, agent, runner } = fixture('codex', ['--profile', 'work', '-c', config]);
+    const script = join(root, 'codex.js');
+    writeFileSync(script, `if (!process.argv.includes('work') || !process.argv.includes('${config}')) process.exit(1);
+      console.log('[{"name":"Roblox_Studio"}]')`);
+    const probe = vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: [script] });
+    try {
+      runner.start({ cardId: card.id, agentId: agent.id });
+      const { args } = mock.launches.at(-1)!;
+      expect(args).toContain('work');
+      expect(args).toContain(config);
+      expect(args[args.indexOf(config) - 1]).toBe('-c');
+      expect(args.indexOf('mcp_servers.Roblox_Studio.enabled=false')).toBeGreaterThan(args.indexOf(config));
+    } finally { probe.mockRestore(); runner.dispose(); store.close(); }
+  });
+
+  it.each(['invalid', 'no output', 'timeout'])('stops before reserving a card if Codex cannot list its configured tools (%s)', failure => {
+    const { root, store, card, agent, runner } = fixture('codex');
+    const script = join(root, 'codex.js');
+    writeFileSync(script, failure === 'timeout' ? 'setTimeout(() => {}, 30_000)' : failure === 'invalid' ? 'process.stdout.write("unusable")' : '');
+    const probe = vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: [script] });
+    try {
+      expect(() => runner.start({ agentId: agent.id, cardId: card.id, mode: 'one-shot' })).toThrow(/Roblox Studio/);
+      expect(mock.launches).toEqual([]);
+      expect(store.latestSession(card.id)).toBeNull();
+    } finally { probe.mockRestore(); runner.dispose(); store.close(); }
   });
 
   it('changes nothing for other columns', () => {
