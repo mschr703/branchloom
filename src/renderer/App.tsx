@@ -96,7 +96,7 @@ import type { OpenChat } from './components/ProjectChat';
 import { workCopy } from './components/work-chat-copy';
 import type { WorkTarget } from './components/WorkHub';
 import { useAgentFeed } from './use-agent-feed';
-import type { AgentFeedItem } from './agent-feed-types';
+import type { AgentFeedItem, ResultIntent } from './agent-feed-types';
 import { feedCopy } from './components/agent-feed-copy';
 import { resultPreviewCopy } from './components/result-preview-copy';
 import './components/agent-feed.css';
@@ -1176,12 +1176,12 @@ export function App() {
     setChatCard(null); setChatScope('private');
     return true;
   }
-  function openWorkItem(item: AgentFeedItem, intent: 'revise' | 'why') {
+  function openWorkItem(item: AgentFeedItem, intent: ResultIntent) {
     if (!selectedProject || item.projectId !== selectedProject || item.superseded || item.canOpenCard === false) return;
     if (item.source === 'team') {
-      if (item.runId) openTeamWork(item.cardId, undefined, item.runId, intent);
+      if (item.runId && intent !== 'try') openTeamWork(item.cardId, undefined, item.runId, intent);
     } else if (localSnapshot && item.sessionId) {
-      if (intent === 'why') askPrivately(workCopy(language)('why'), { cardId: item.cardId, sessionId: item.sessionId });
+      if (intent === 'why' || intent === 'try') askPrivately(workCopy(language)(intent), { cardId: item.cardId, sessionId: item.sessionId });
       else setWorkTarget({ cardId: item.cardId, sessionId: item.sessionId });
     }
   }
@@ -1278,7 +1278,7 @@ export function App() {
       return true;
     });
   }
-  const showWorkItem = localChatReady || workTeam ? (item: AgentFeedItem, intent: 'why' | 'revise') => {
+  const showWorkItem = localChatReady || workTeam ? (item: AgentFeedItem, intent: ResultIntent) => {
     if (resultPage && chatWindow.onSideChange) {
       if (guards.current.chat && !guards.current.chat()) return;
       setResultChat(true); setWorkTarget(undefined); setChatScope('agents');
@@ -1714,7 +1714,7 @@ export function App() {
         <div ref={selectionChat.setSlot} hidden={!selectionChat.active} />
         {localSnapshot && snapshot && <div hidden={selectionChat.active || chatScope !== 'private'}><Suspense fallback={<div className="content-message" role="status">{text.loadingChat}</div>}><ProjectChat key={snapshot.project.id} openChats={openChats.current} onPlanApplied={refresh} followUp={followUp} followRun={followRun} onFollowUpUsed={() => { setFollowUp(undefined); setFollowRun(undefined); }} onBoardDiscussion={chatWindow.onBoardDiscussion} workspaceId={localLink?.workspaceId} onSharedDraft={nodeId => {
           if (showWhiteboard(nodeId)) setChatDockOpen(false);
-        }} focusCard={chatCard?.cardId ? { cardId: chatCard.cardId, token: chatCard.token } : null} snapshot={snapshot} active={!selectionChat.active && chatScope === 'private' && (chatDockOpen || view === 'chat')}
+        }} focusCard={chatCard?.cardId ? { cardId: chatCard.cardId, token: chatCard.token } : null} snapshot={snapshot} active={!selectionChat.active && privateShown}
         onOpenAgents={() => { if (setView('agents')) setChatDockOpen(false); }}
         onOpenCard={id => {
           if (navigateToEntity('card', id) && !chatWindow.onSideChange) setChatDockOpen(false);

@@ -42,6 +42,7 @@ export interface ResultDetailActions {
   onOpenCard: () => void;
   onCheck?: () => void;
   onRevise?: () => void;
+  onTryDraft?: () => void;
   batch?: ReactNode;
   next?: ReactNode;
   onPreview?: () => void;
@@ -96,6 +97,7 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
   const offered = actions.canAdopt && item.source === 'local' && !session?.worktreePath && (stage === 'local' || stage === 'closed');
   const explained = useRunExplanation(card.explains, language, explaining), [folded, setFolded] = useState(false), explainButton = useRef<HTMLButtonElement>(null);
   const [comparing, setComparing] = useState(false);
+  const comparison = useRef<HTMLButtonElement>(null);
   const [details, setDetails] = useState(detailsOpen);
   const [saving, setSaving] = useState(false), [saved, setSaved] = useState<string>(), b = blockPhrases.speak(language);
   const title = useId(), adoptButton = useRef<HTMLButtonElement>(null), takeBackButton = useRef<HTMLButtonElement>(null);
@@ -110,6 +112,14 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
   const inFolder = !!session?.worktreePath && ['review', 'queued', 'ready', 'blocked', 'checkFailed'].includes(stage) && !!count;
   // The adoption shows the same comparison itself.
   const comparable = item.source === 'local' && (inFolder || committed) && adoption !== 'open';
+  const showDraft = comparable && inFolder && !adoption && !actions.onPreview && !pictures && !item.qaReportId &&
+    !item.superseded && item.canOpenCard !== false && typeof window.studio.previewCardDiff === 'function';
+  function viewDraft() {
+    // Reuse the read-only comparison. Never enter adoption or run a configured test.
+    flushSync(() => { setDetails(true); setComparing(true); });
+    comparison.current?.focus({ preventScroll: true });
+    comparison.current?.scrollIntoView?.({ block: 'start' });
+  }
   const names = files?.slice(0, 8) ?? [];
   const told = !!notes && !notes.bare;
   const written = item.source === 'team' ? typeof teamRecord !== 'object' && item.detail ? <p className="result-quiet"><bdi>{item.detail}</bdi></p>
@@ -145,6 +155,14 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
       {block && !taking && hasBlocks() && keepable(stage, item.source === 'team') && <button type="button" className="text-button" aria-haspopup="dialog" aria-description={item.cardTitle} onClick={() => { setSaved(undefined); setSaving(true); }}>
         <Blocks size={16} aria-hidden />{b('Als Baustein speichern')}</button>}
     </div>
+    {showDraft && <section className="result-draft">
+      <p className="result-quiet">{t('draftHint')}</p>
+      <div className="result-overview-actions">
+        <button type="button" className="secondary-button" onClick={viewDraft}><FileText size={16} aria-hidden />{t('viewDraft')}</button>
+        {actions.onTryDraft && <button type="button" className="text-button" onClick={actions.onTryDraft}>
+          <MessageCircle size={16} aria-hidden />{t('tryDraft')}</button>}
+      </div>
+    </section>}
     {saved && <p role="status" className="result-quiet">{b('„{0}“ ist gespeichert. Auf einer Karte reicht ab jetzt: Nimm meinen Baustein „{0}“.', saved)}</p>}
     {saving && <SaveBlock {...block} card={{ id: item.cardId, title: item.cardTitle }} about={outcome.sentence ?? undefined} onClose={() => setSaving(false)} onSaved={({ name }) => { setSaving(false); setSaved(name); }} />}
     {(taking || offered) && <TakeBack target={{ projectId, cardId: item.cardId }} offer={!taking} onOpenCard={actions.onOther} onClose={() => { flushSync(() => setTaking(undefined)); takeBackButton.current?.focus(); }}
@@ -195,8 +213,8 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
         {work && work.commands > 0 && <span>{countText('commands', work.commands, language)}</span>}
         {work && work.fileChanges > 0 && <span>{countText('edits', work.fileChanges, language)}</span>}
       </p>
-      {comparable && <div><button type="button" className="secondary-button result-compare" aria-expanded={comparing} onClick={() => setComparing(!comparing)}>
-        <GitCompare size={16} aria-hidden />{t('view')}</button>
+      {comparable && <div><button ref={comparison} type="button" className="secondary-button result-compare" aria-expanded={comparing} onClick={() => setComparing(!comparing)}>
+        <GitCompare size={16} aria-hidden />{t(comparing ? 'hideChanges' : 'view')}</button>
         {comparing && <div className="result-changes">{inFolder ? <ReviewDiffPanel cardId={item.cardId} projectId={projectId} />
           : <RunChanges projectId={projectId} sessionId={result?.earlier ?? item.sessionId!} language={language} />}</div>}</div>}
       {told && reportPart}

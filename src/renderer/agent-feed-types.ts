@@ -1,5 +1,6 @@
 /** Local reports stay on the device. Shared entries may only use authorized team facts. */
 export type FeedState = 'running' | 'finished' | 'attention' | 'stopped' | 'integrated' | 'update';
+export type ResultIntent = 'why' | 'revise' | 'try';
 export interface AgentFeedItem {
   /** Stable per event, including source prefix. */
   id: string;

@@ -225,6 +225,7 @@ export function ResultOverview(props: Props) {
         ids={following.slice(following.indexOf(item.cardId) + 1)} onOpenCard={onOpenCard} /> : null,
       onCheck: local && item.qaReportId && onCheck ? () => onCheck(item.cardId, item.qaReportId!) : undefined,
       onRevise: ask ? () => onWork(item, 'revise') : undefined,
+      onTryDraft: ask && local && !remote ? () => onWork(item, 'try') : undefined,
       onPreview: props.onPreview && previews?.has(item.cardId) ? () => props.onPreview!(item.cardId) : undefined,
       onWorktree: props.onWorktree ? draft => props.onWorktree!(item.cardId, draft) : undefined,
       onAdopted: () => { setPicked(item.cardId); source.adopted(); props.onAdopted?.(); },

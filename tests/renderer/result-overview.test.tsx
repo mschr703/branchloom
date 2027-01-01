@@ -48,6 +48,58 @@ function setup() {
   return { render, host, check, list };
 }
 
+it('shows the current draft files only on request, without starting an adoption, test or agent', async () => {
+  const { render, host, list } = setup();
+  const { props, evidence } = local();
+  document.body.appendChild(host);
+  onTestFinished(() => host.remove());
+  const preference = localStorage.getItem('branchloom:result-details');
+  const onWork = vi.fn(), onWorktree = vi.fn(), onPreview = vi.fn();
+  const previewCardDiff = vi.fn().mockResolvedValue(null);
+  const approveIntegration = vi.fn(), runIntegrationTest = vi.fn();
+  vi.stubGlobal('studio', { previewCardDiff, approveIntegration, runIntegrationTest,
+    listReviewComments: vi.fn().mockResolvedValue([]), reviewRules: vi.fn().mockResolvedValue([]) });
+  evidence[2]!.linkedQa = [];
+  evidence[2]!.gitResult!.files = ['Character/Actor.luau', 'Character/Preview.html'];
+  await render({ ...props(), onWork, onWorktree, onPreview, previews: new Set(['other']) });
+  await list();
+  const hint = host.querySelector('.result-draft')!;
+  expect(hint?.textContent).toContain('No preview');
+  const files = hint.querySelector<HTMLButtonElement>('button')!;
+  expect(files.textContent).toContain('View files');
+  expect(previewCardDiff).not.toHaveBeenCalled();
+  await act(async () => files.click());
+  expect(previewCardDiff).toHaveBeenCalledExactlyOnceWith(cardId, expect.objectContaining({ scope: 'base' }));
+  expect(host.querySelector<HTMLDetailsElement>('.result-technical')!.open).toBe(true);
+  expect(document.activeElement).toBe(host.querySelector('.result-compare'));
+  expect(document.activeElement?.textContent).toBe('Hide comparison');
+  expect(localStorage.getItem('branchloom:result-details')).toBe(preference);
+  expect(host.querySelector('.result-file-names')?.textContent).toContain('Character/Preview.html');
+  expect(host.querySelector('iframe, script, a[href]')).toBeNull();
+  expect(onWork).not.toHaveBeenCalled();
+  await act(async () => hint.querySelectorAll('button')[1]!.click());
+  expect(onWork).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId, sessionId: 'latest' }), 'try');
+  for (const action of [onWorktree, onPreview, approveIntegration, runIntegrationTest]) expect(action).not.toHaveBeenCalled();
+});
+
+it('keeps the existing live preview and avoids offering an unavailable chat or a past checkout', async () => {
+  const { render, host, list } = setup();
+  const { props, evidence, snapshot } = local();
+  vi.stubGlobal('studio', { previewCardDiff: vi.fn() });
+  const onPreview = vi.fn();
+  evidence[2]!.linkedQa = [];
+  await render({ ...props(), onPreview, previews: new Set([cardId]) });
+  await list();
+  expect(host.querySelector('.result-draft')).toBeNull();
+  await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Open preview')!.click());
+  expect(onPreview).toHaveBeenCalledExactlyOnceWith(cardId);
+  await render(props());
+  expect(host.querySelectorAll('.result-draft button')).toHaveLength(1);
+  snapshot.sessions[2]!.worktreePath = null;
+  await render(props());
+  expect(host.querySelector('.result-draft')).toBeNull();
+});
+
 it('compares the nearest earlier run, distinguishes file lists from content, and opens the right QA report', async () => {
   const { render, host, check, list } = setup();
   const { props, evidence } = local();

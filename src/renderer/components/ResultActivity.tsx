@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { ChevronRight, CircleAlert, CircleCheck, CircleHelp, CircleStop, FileText, MessageCircle, MessagesSquare, Table2 } from 'lucide-react';
-import type { AgentFeedItem } from '../agent-feed-types';
+import type { AgentFeedItem, ResultIntent } from '../agent-feed-types';
 import { languageLocale, type LanguagePreference } from '../language';
 import { canReact, needsAttention } from '../manager-pulse';
 import { projectActivityText } from '../team-project-language';
@@ -13,7 +13,7 @@ import './result-activity.css';
 interface Props extends ActivitySource {
   onOpenCard: (id: string, requestId?: string) => void;
   onQuestion?: (id: string) => void;
-  onWork?: (item: AgentFeedItem, intent: 'why' | 'revise') => void;
+  onWork?: (item: AgentFeedItem, intent: ResultIntent) => void;
   onCheck?: (cardId: string, reportId: string) => void;
 }
 

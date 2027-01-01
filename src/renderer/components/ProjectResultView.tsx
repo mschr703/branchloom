@@ -7,7 +7,7 @@ import type { CardDevEnvironment } from '../../shared/dev-environment';
 import type { ProjectStaticPreview, ProjectStaticPreviewAvailability } from '../../shared/project-static-preview';
 import type { TeamAgentScope } from '../../shared/team-agent-setup';
 import { MEMBER_RUN_STALE_AFTER_MS } from '../../shared/member-run-freshness';
-import type { AgentFeedItem } from '../agent-feed-types';
+import type { AgentFeedItem, ResultIntent } from '../agent-feed-types';
 import type { AgentFeed } from '../use-agent-feed';
 import { ResultPreview } from './ResultPreview';
 import { ResultFiles, type ResultStart } from './ResultOverview';
@@ -36,7 +36,7 @@ interface Props {
   remote?: TeamAgentScope;
   items: AgentFeedItem[];
   feed?: AgentFeed;
-  onWork?: (item: AgentFeedItem, intent: 'why' | 'revise') => void;
+  onWork?: (item: AgentFeedItem, intent: ResultIntent) => void;
   onQuestion?: (id: string) => void;
   inline?: boolean;
   language: LanguagePreference;
