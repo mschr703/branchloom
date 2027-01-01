@@ -144,7 +144,7 @@ it('keeps the start button locked on an opened reference and offers the way back
   expect(sheet.querySelector('.card-reference-notice')?.textContent).toContain('Kein Agent kann diese Karte starten.');
   await f.click('Wieder zur Aufgabe machen …', sheet);
   await f.click('Wieder zur Aufgabe machen (1)', f.dialog());
-  expect(f.calls).toMatchObject([{ action: 'restore', cards: [{ id: rules }] }]);
+  expect(f.calls).toMatchObject([{ action: 'restore', cards: [{ id: rules, stamp: 'marker-' + rules }] }]);
   expect(sheet.querySelector('.card-reference-notice')).toBeNull();
 });
 

@@ -41,13 +41,38 @@ export function CardReferenceDialog({ snapshot, mutate, ownerMemberId, onTeamCha
     onDone={notice => { onDone(notice); if (scope) onTeamChange?.(); }} />;
 }
 
-/** One preview for a single card and for a selection. Only the exact state shown here can be confirmed. */
-export function ReferenceDialog({ projectId, cardIds, action, language, queueRunning, shared, send, onDone, dismiss }: {
+// Converting checks the card snapshot. Restoring removes the exact reference marker shown in the same response.
+function confirmationRows({ preview, items }: CardReferences, ids: string[], action: ReferenceAction) {
+  if (!preview || preview.length !== ids.length) return;
+  if (action === 'convert') return preview;
+
+  const wanted = new Set(ids);
+  const markers = new Map(items.map(item => [item.id, item.stamp]));
+  if (markers.size !== items.length) return;
+  const rows: ReferencePreview[] = [];
+  for (const row of preview) {
+    if (!wanted.delete(row.id) || row.reference !== markers.has(row.id)) return;
+    if (!row.reference) continue;
+    const stamp = markers.get(row.id);
+    if (!stamp) return;
+    rows.push({ ...row, stamp });
+  }
+  return rows;
+}
+
+type ReferenceDialogProps = {
   projectId: string; cardIds: string[]; action: ReferenceAction; language: LanguagePreference; queueRunning: boolean;
   /** The change applies to everyone in a team project. */
   shared?: boolean; send: (request: ReferenceRequest) => Promise<CardReferences | null | undefined>;
   onDone: (notice: string) => void; dismiss: () => void;
-}) {
+};
+
+/** One preview for a single card and for a selection. Only the exact state shown here can be confirmed. */
+export function ReferenceDialog(props: ReferenceDialogProps) {
+  return <ReferenceDecision key={JSON.stringify([props.projectId, props.action, props.shared, props.cardIds])} {...props} />;
+}
+
+function ReferenceDecision({ projectId, cardIds, action, language, queueRunning, shared, send, onDone, dismiss }: ReferenceDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [rows, setRows] = useState<ReferencePreview[]>();
   const [failed, setFailed] = useState(false);
@@ -64,11 +89,12 @@ export function ReferenceDialog({ projectId, cardIds, action, language, queueRun
     setRows(undefined); setFailed(false);
     void request.current({ action: 'preview', projectId, cardIds: ids }).then(result => {
       if (!active) return;
-      if (result?.projectId === projectId && result.preview?.length === ids.length) setRows(result.preview);
+      const current = result?.projectId === projectId && confirmationRows(result, ids, action);
+      if (current) setRows(current);
       else setFailed(true);
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
-  }, [projectId, ids, attempt]);
+  }, [projectId, ids, action, attempt]);
 
   const changing = rows?.filter(row => action === 'restore' ? row.reference : !row.reference && !row.protection) ?? [];
   const kept = action === 'convert' ? rows?.filter(row => !row.reference && row.protection) ?? [] : [];

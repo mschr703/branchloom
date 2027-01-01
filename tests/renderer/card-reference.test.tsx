@@ -6,7 +6,7 @@ import { saveBoardLayout } from '../../src/renderer/board-view-preference';
 import { filterBoardCards } from '../../src/renderer/board-filters';
 import { BoardView } from '../../src/renderer/components/BoardView';
 import { setReduceMotion } from '../../src/renderer/motion';
-import { CardReferenceNotice } from '../../src/renderer/components/CardReference';
+import { CardReferenceNotice, ReferenceDialog } from '../../src/renderer/components/CardReference';
 import type { ReferencePreview, ReferenceRequest } from '../../src/shared/card-reference';
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
 import { filterChoice } from './filter-choice';
@@ -36,7 +36,8 @@ async function board(initial = base, layout: 'kanban' | 'table' = 'kanban', owne
   const calls: ReferenceRequest[] = [];
   const request = vi.fn(async (input: ReferenceRequest) => {
     calls.push(input);
-    if (input.action === 'preview') return { projectId: 'p', items: [], preview: rows.filter(item => input.cardIds.includes(item.id)) };
+    if (input.action === 'preview') return { projectId: 'p', preview: rows.filter(item => input.cardIds.includes(item.id)),
+      items: rows.filter(item => item.reference).map(({ id, title, columnName }) => ({ id, title, columnName, stamp: 'marker-' + id })) };
     if (fail) throw Error('Kartenstand geändert.');
     return { projectId: 'p', items: input.action === 'convert' ? rows.filter(item => input.cards.some(c => c.id === item.id)) : [] };
   });
@@ -224,14 +225,54 @@ describe('turning cards into references on the board', () => {
     await filterChoice(f.host, 'Archivstatus filtern').choose('Referenzen (1)');
     expect([...f.host.querySelectorAll('.board-card-wrap')].map(item => item.getAttribute('data-card-id'))).toEqual(['map']);
 
-    f.setRows([row('map', { reference: true, stamp: 'marker' })]);
+    f.setRows([row('map', { reference: true, runs: 2 })]);
     await f.menu();
     expect(f.button('Zur Referenz machen …')).toBeUndefined();
     await f.click('Wieder zur Aufgabe machen …');
     expect(f.dialog().textContent).toContain('Jetzt startet nichts');
     await f.click('Wieder zur Aufgabe machen (1)', f.dialog());
-    expect(f.changes()).toEqual([{ action: 'restore', projectId: 'p', confirmed: true, cards: [{ id: 'map', stamp: 'marker' }] }]);
+    expect(f.changes()).toEqual([{ action: 'restore', projectId: 'p', confirmed: true, cards: [{ id: 'map', stamp: 'marker-map' }] }]);
     expect(f.host.querySelector('.board-bulk-result')?.textContent).toBe('Wieder Aufgabe: 1');
+  });
+
+  it.each(['missing', 'duplicate', 'wrong selection'])('rechecks the full selection on a %s reference marker, then restores by ID', async kind => {
+    const f = await board();
+    const host = document.createElement('div'), root = createRoot(host);
+    onTestFinished(async () => { await act(async () => root.unmount()); });
+    const preview = (ids: string[]) => ids.map(id => row(id, { reference: true }));
+    const markers = (ids: string[]) => ids.map(id => row(id, { stamp: 'new-' + id }));
+    const send = vi.fn(async (_request: ReferenceRequest) => ({ projectId: 'p', items: markers(['shop', 'map', 'coin']), preview: preview(['coin', 'map']) }));
+    send.mockResolvedValueOnce({ projectId: 'p', preview: preview(['coin', kind === 'wrong selection' ? 'shop' : 'map']),
+      items: markers(kind === 'missing' ? ['coin'] : kind === 'duplicate' ? ['map', 'coin', 'map'] : ['coin', 'shop']) });
+    await act(async () => { root.render(<ReferenceDialog projectId="p" cardIds={['coin', 'map']} language="de" action="restore"
+      queueRunning={false} send={send} onDone={vi.fn()} dismiss={vi.fn()} />); });
+    expect(f.button('Wieder zur Aufgabe machen (2)', f.dialog())).toBeUndefined();
+    expect(send).toHaveBeenCalledTimes(1);
+    await f.click('Neu prüfen', f.dialog());
+    await f.click('Wieder zur Aufgabe machen (2)', f.dialog());
+    expect(send.mock.calls.map(([request]) => request.action)).toEqual(['preview', 'preview', 'restore']);
+    expect(send).toHaveBeenLastCalledWith({ action: 'restore', confirmed: true, projectId: 'p',
+      cards: [{ id: 'coin', stamp: 'new-coin' }, { id: 'map', stamp: 'new-map' }] });
+  });
+
+  it('discards the preview when a different selection replaces it', async () => {
+    const f = await board();
+    const root = createRoot(document.createElement('div'));
+    onTestFinished(async () => { await act(async () => root.unmount()); });
+    const send = vi.fn(async (request: ReferenceRequest) => {
+      if (request.action !== 'preview') return { projectId: 'p', items: [] };
+      const [id] = request.cardIds;
+      return { projectId: 'p', items: [row(id, { stamp: 'marker-' + id })], preview: [row(id, { reference: true })] };
+    });
+    const show = (id: string) => act(async () => {
+      root.render(<ReferenceDialog projectId="p" cardIds={[id]} language="de" action="restore"
+        queueRunning={false} send={send} onDone={vi.fn()} dismiss={vi.fn()} />);
+    });
+    await show('coin');
+    await show('map');
+    await f.click('Wieder zur Aufgabe machen (1)', f.dialog());
+    expect(send.mock.calls.map(([request]) => request.action)).toEqual(['preview', 'preview', 'restore']);
+    expect(send).toHaveBeenLastCalledWith({ action: 'restore', confirmed: true, projectId: 'p', cards: [{ id: 'map', stamp: 'marker-map' }] });
   });
 
   it('does not offer an undo while the queue could claim the card', async () => {
@@ -265,7 +306,7 @@ describe('turning cards into references on the board', () => {
     f.setRows([row('coin', { reference: true })]);
     await f.click('Wieder zur Aufgabe machen …');
     await f.click('Wieder zur Aufgabe machen (1)', f.dialog());
-    expect(f.shared.mock.lastCall?.[0]).toMatchObject({ workspaceId: 'w', request: { action: 'restore', cards: [{ id: 'coin' }] } });
+    expect(f.shared.mock.lastCall?.[0]).toMatchObject({ workspaceId: 'w', request: { action: 'restore', cards: [{ id: 'coin', stamp: 'marker-coin' }] } });
   });
 
   it('changes a selection of the hosted team in one step', async () => {
