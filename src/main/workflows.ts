@@ -37,7 +37,7 @@ import { closeLimitWait } from './usage-limit-wait';
 function checkLinkedReview(store: StudioStore, flow: Workflow): void {
   if (flow.plan || flow.cardIds.length < 2 || !flow.steps.at(-1)?.qualityReview || !localProject(store, flow.projectId)) return;
   const cards = new Set(flow.cardIds);
-  const links = runDependencyRows(store, flow.cardIds).filter(edge => cards.has(edge.prerequisite_id));
+  const links = runDependencyRows(store, flow.cardIds).filter(edge => !edge.hold_only && cards.has(edge.prerequisite_id));
   if (!links.length) return;
   const writers = flow.steps.filter(step => step.agentId && !step.qualityReview && phaseRules(store, step.columnId).access !== 'read-only');
   for (const edge of links) {

@@ -120,6 +120,7 @@ export interface RunDependencyRow {
   child_card_id: string; prerequisite_id: string; title: string; content_revision: number;
   project_id: string; source: RunDependency['source']; created_at: string;
   split_block?: string | null;
+  hold_only?: number;
 }
 
 /** One canonical direction and precedence for the local runner and a full page of team cards. */
@@ -223,7 +224,7 @@ function dependencyIds(store: StudioStore, cardId: string): string[] {
 
 /** Changing the source's revision cannot invalidate a result recorded on one of
  * its parts. Refuse a new inherited input instead of reusing or erasing that work. */
-function requireUnstartedParts(db: Database.Database, original: string): void {
+function requireUnstartedParts(db: Database.Database, original: string, prerequisite: string): void {
   if (!db.prepare('SELECT 1 FROM card_splits WHERE parent_card_id=? LIMIT 1').get(original)) return;
   const parts = db.prepare(`WITH RECURSIVE below(id) AS (
     SELECT @original UNION SELECT s.child_card_id FROM below b JOIN card_splits s ON s.parent_card_id=b.id
@@ -236,6 +237,8 @@ function requireUnstartedParts(db: Database.Database, original: string): void {
     WHERE c.id<>@original AND c.project_id NOT IN (SELECT project_id FROM team_projects)`)
     .all({ original }) as { id: string; title: string; result: number }[];
   for (const part of parts) {
+    // An archived entry can hide a return path to the original until restored.
+    if (part.id === prerequisite) throw Error('Diese Abhängigkeit würde über eine Teilkarte einen Zyklus erzeugen.');
     if (cardSessionOccupied(db, part.id))
       throw Error(`Die Teilkarte „${part.title}“ läuft noch. Warte vor einer neuen Startbedingung auf das Ende des Laufs.`);
     if (part.result || finishedByHand(db, part.id))
@@ -264,7 +267,7 @@ export function validateCardRunDependencyAddition(store: StudioStore, childCardI
     seen.add(current);
     stack.push(...dependencyIds(store, current));
   }
-  requireUnstartedParts(store.db, childCardId);
+  requireUnstartedParts(store.db, childCardId, prerequisiteCardId);
   checkSplitOrder(store.db, child.projectId, { child: childCardId, first: prerequisiteCardId });
 }
 
@@ -347,7 +350,7 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
 /** After graph validation, timestamp a new edge strictly after any old approval or release of the same pair.
  * Both writes may occur in one millisecond. Never erase the historical approval on removal. */
 export function insertManualRunDependency(store: StudioStore, child: string, prerequisite: string): void {
-  requireUnstartedParts(store.db, child);
+  requireUnstartedParts(store.db, child, prerequisite);
   const earlier = store.db.prepare(`SELECT approved_at FROM card_dependency_approvals_v2 WHERE child_card_id = @child AND prerequisite_card_id = @prerequisite
     UNION ALL SELECT released_at FROM card_dependency_releases WHERE child_card_id = @child AND prerequisite_card_id = @prerequisite`)
     .pluck().all({ child, prerequisite }) as string[];

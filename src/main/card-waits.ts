@@ -62,6 +62,7 @@ export function cardWaits(store: StudioStore, projectId: string): Record<string,
       const review = !step && item.status === 'workflow' && (worktree ??= worktreeInput(store))
         .get({ project: projectId, child: id, parent: item.prerequisiteCardId });
       of(id).push({ cardId: item.prerequisiteCardId, title: item.prerequisiteTitle, source: step ? 'plan' : item.source,
+        ...(rows[index]!.hold_only ? { holdOnly: true as const } : {}),
         ...(review ? { reviewInWorkflow: true as const } : {}),
         state: done ? 'done' : hand ? 'confirm' : 'open', revision: rows[index]!.content_revision,
         ...(released && item.status === 'released' && { releasedAt: released, ...(hand.by && { by: memberName.get(hand.by) as string }) }),
@@ -117,6 +118,7 @@ export function releaseCardWaits(store: StudioStore, input: CardWaitRelease): Ca
     for (const cardId of input.cardIds) {
       const link = runDependencyRows(store, [cardId]).find(row => row.prerequisite_id === first.id);
       if (!link) throw new Error(`„${store.card(cardId).title}“ wartet nicht mehr auf „${first.title}“.`);
+      if (link.hold_only) throw new Error(link.split_block ?? 'Prüfe zuerst die Aufteilung.');
       if (!input.released) { dropRelease(store.db, cardId, first.id); continue; }
       if (link.content_revision !== input.revision) throw new Error(`„${first.title}“ wurde inzwischen geändert. Bitte noch einmal prüfen.`);
       if (isCardReference(store.db, first.id)) throw new Error(`„${first.title}“ ist eine Referenz und liefert kein Ergebnis.`);

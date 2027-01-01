@@ -17,7 +17,10 @@ const kitchen = project({
     card('c', 'Waggon ankoppeln', { planningArea: 'Zug' }), card('d', 'Waggon lackieren', { planningArea: 'Zug', archivedAt: date }), card('e', 'Musik'), card('x', 'Foreign', { projectId: 'other' })],
   sessions: [run('r1', 'a', { output: 'Read menu.ts\nChanged menu.ts\n' }), run('r2', 'a', { state: 'failed', startedAt: '2026-12-22T00:00:00Z', endedAt: '2026-12-22T01:00:00Z' }), run('r3', 'gone')],
   notes: [note('n1', 'Theke', 'Mehr in [[Waggon]].'), note('n2', 'Waggon'), note('n3', 'Lauf', 'Text', ['session', 'x'])],
-  cardWaits: { b: [{ cardId: 'a', title: 'A', source: 'manual', state: 'open', revision: 1 }, { cardId: 'gone', title: 'G', source: 'manual', state: 'open', revision: 1 }] },
+  cardWaits: {
+    b: [{ cardId: 'a', title: 'A', source: 'manual', state: 'open', revision: 1 }, { cardId: 'gone', title: 'G', source: 'manual', state: 'open', revision: 1 }],
+    c: [{ cardId: 'a', title: 'A', source: 'split', state: 'open', revision: 1, holdOnly: true }],
+  },
 });
 
 describe('sources of the project', () => {

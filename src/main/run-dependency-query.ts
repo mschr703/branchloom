@@ -92,7 +92,10 @@ export function runDependencyQuery(includePlanLinks = false, resolveSplits = !in
     )
     SELECT r.child AS child_card_id,r.first AS prerequisite_id,c.title,c.content_revision,c.project_id,
       CASE WHEN max(r.source='split') THEN 'split' ELSE min(r.source) END AS source,max(r.at) AS created_at,
-      CASE WHEN count(*) OVER (PARTITION BY r.child)>8 THEN '${limit}' ELSE max(r.reason) END AS split_block
+      -- A reason alone blocks a start, but is not a link. Count each real endpoint
+      -- once even when several paths reach it or it also carries a hold.
+      max(r.reason IS NULL)=0 AS hold_only,
+      CASE WHEN sum(max(r.reason IS NULL)) OVER (PARTITION BY r.child)>8 THEN '${limit}' ELSE max(r.reason) END AS split_block
     FROM resolved r JOIN cards c ON c.id=r.first GROUP BY r.child,r.first
   )`;
 }
@@ -126,9 +129,10 @@ export function splitBasis(db: Database.Database, projectId: string, id: string)
 export function checkSplitOrder(db: Database.Database, projectId: string, proposed?: { child: string; first: string }): void {
   if (!hasSplits(db, projectId)) return;
   const rows = db.prepare(`WITH targets AS (SELECT id FROM cards WHERE project_id=@projectId)
-    ${runDependencyQuery(true, true, proposed && 'proposed')}`).all({ projectId, ...proposed }) as { child_card_id: string; prerequisite_id: string; split_block: string | null }[];
+    ${runDependencyQuery(true, true, proposed && 'proposed')}`).all({ projectId, ...proposed }) as { child_card_id: string; prerequisite_id: string; split_block: string | null; hold_only: number }[];
   const edges = new Map<string, Set<string>>();
   for (const row of rows) {
+    if (row.hold_only) continue;
     if (row.split_block === limit) throw Error(limit);
     const parents = edges.get(row.child_card_id) ?? new Set<string>();
     edges.set(row.child_card_id, parents.add(row.prerequisite_id));

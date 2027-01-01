@@ -62,7 +62,7 @@ export function projectAtlas(snapshot: ProjectSnapshot): AtlasData {
   }
   for (const edge of noteEdges(notes)) links.push({ from: 'note:' + edge.from, to: 'note:' + edge.to, kind: 'note' });
   for (const [cardId, waits] of Object.entries(snapshot.cardWaits ?? {})) for (const wait of waits) {
-    if (nodes.has('task:' + cardId) && nodes.has('task:' + wait.cardId)) links.push({ from: 'task:' + wait.cardId, to: 'task:' + cardId, kind: 'waits' });
+    if (!wait.holdOnly && nodes.has('task:' + cardId) && nodes.has('task:' + wait.cardId)) links.push({ from: 'task:' + wait.cardId, to: 'task:' + cardId, kind: 'waits' });
   }
   return { nodes: [...nodes.values()], links, columns: snapshot.columns.map(({ id, name }) => ({ id, name })) };
 }

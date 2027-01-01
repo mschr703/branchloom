@@ -212,6 +212,46 @@ describe('split queue order', () => {
     expect(f.store.db.prepare('SELECT count(*) FROM whiteboard_edge_dependencies').pluck().get()).toBe(2);
   });
 
+  it('does not turn a partial archive warning into a project-wide cycle', () => {
+    const f = board({ cards: 3, git: false });
+    split(f, 'Karte 1', ['First part', 'Last part']);
+    f.store.setCardArchived({ id: f.id('First part'), archived: true });
+    expect(() => link(f, 'Karte 1', 'Last part')).toThrow(/Zyklus|Teilkart/);
+    // An older project already has this link. The archived first part cannot inherit it.
+    f.store.db.prepare('INSERT INTO card_run_dependencies (child_card_id, prerequisite_card_id, created_at) VALUES (?, ?, ?)')
+      .run(f.id('Karte 1'), f.id('Last part'), new Date().toISOString());
+    f.reopen();
+    link(f, 'Karte 3', 'Karte 2');
+    expect(before(f, 'Karte 3')).toEqual(['Karte 2']);
+    const blocked = cardRunGate(f.store, f.id('Last part'));
+    expect(blocked.canStart).toBe(false);
+    expect(blocked.blockers.join(' ')).toContain('wieder her');
+  });
+
+  it('counts eight distinct ends, never a hold on their original, when editing another link', () => {
+    const f = board({ cards: 5, git: false });
+    link(f, 'Karte 2', 'Karte 1');
+    const parts = Array.from({ length: 8 }, (_, i) => 'Part ' + i);
+    split(f, 'Karte 1', parts, false);
+    link(f, 'Karte 2', 'Karte 1', parts[0]!); // Same endpoint reached by two paths.
+    expect(before(f, 'Karte 2')).toEqual(parts);
+    const review = boardReviewData(f.store.db, f.project.id, { action: 'assign', revision: 0,
+      cardIds: [f.id('Karte 1')], role: 'qa', required: true }, true, null);
+    f.reopen();
+    link(f, 'Karte 4', 'Karte 3');
+    expect(before(f, 'Karte 4')).toEqual(['Karte 3']);
+    const blocked = cardRunGate(f.store, f.id('Karte 2'));
+    expect(blocked.canStart).toBe(false);
+    expect(blocked.blockers.join(' ')).toContain('Prüfung der Ausgangskarte');
+    expect(blocked.blockers.join(' ')).not.toContain('acht Vorgänger');
+    const holds = cardWaits(f.store, f.project.id)[f.id('Karte 2')]!.filter(wait => wait.holdOnly);
+    expect(holds.map(wait => wait.title)).toEqual(['Karte 1']);
+    expect(() => link(f, 'Karte 2', 'Karte 1', 'Karte 5')).toThrow(/acht Vorgänger/);
+    boardReviewData(f.store.db, f.project.id, { action: 'remove', revision: review.revision, ids: [review.reviews[0]!.id] }, true, null);
+    expect(before(f, 'Karte 2')).toEqual(parts);
+    expect(() => link(f, parts[0]!, 'Karte 2')).toThrow(/Zyklus/);
+  });
+
   it('does not silently drop one of nine independent inputs to a successor', () => {
     const f = board({ cards: 3, git: false });
     link(f, 'Karte 3', 'Karte 1', 'Karte 2');

@@ -25,6 +25,7 @@ it('sees when each card builds on the one before it', () => {
   expect(line(chain, ['menu', 'prices', 'page', 'print', 'photos'])).toBe(false);
   expect(line({ prices: [wait('menu', { state: 'done' })] }, ['menu', 'prices'])).toBe(false);
   expect(line(chain, ['menu'])).toBe(false);
+  expect(line({ prices: [wait('menu', { source: 'split', holdOnly: true })] }, ['menu', 'prices'])).toBe(false);
   expect(inOneLine(undefined, ['menu', 'prices'])).toBe(false);
   // A broken plan with a circle is no line and does not hang.
   expect(line({ menu: [wait('prices')], prices: [wait('menu')] }, ['menu', 'prices'])).toBe(false);

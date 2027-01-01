@@ -156,6 +156,15 @@ it('shows next to the field why something was not saved, and reads the board aga
   expect(host.querySelector('[role=alert]')).toBeNull();
 });
 
+it('shows a split hold without spending the eighth place on it', async () => {
+  const links = Array.from({ length: 7 }, (_, index) => wait('x' + index, 'open'));
+  const hold = wait('menu', 'open', { source: 'split', holdOnly: true, reason: 'Prüfung der Ausgangskarte' });
+  await field(board({ order: [...links, hold] }));
+  expect(host.textContent).toContain(hold.reason);
+  expect(search()).not.toBeNull();
+  expect(host.textContent).not.toContain('Eine Karte kann auf höchstens acht andere warten.');
+});
+
 it('stops at eight cards', async () => {
   const many = Array.from({ length: 8 }, (_, index) => ({ ...wait('x' + index, 'open'), title: 'X' + index }));
   await field(board({ order: many }));

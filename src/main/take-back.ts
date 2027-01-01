@@ -45,7 +45,7 @@ function neededBy(store: StudioStore, item: ItemRow) {
   const ids = later.map(card => card.id);
   // Keep the original warning as well: a later split cannot erase an earlier consumer.
   const required = new Set([...runDependencyRows(store, ids, true), ...runDependencyRows(store, ids)]
-    .filter(link => link.prerequisite_id === item.card_id).map(link => link.child_card_id));
+    .filter(link => !link.hold_only && link.prerequisite_id === item.card_id).map(link => link.child_card_id));
   return later.filter(card => required.has(card.id));
 }
 

@@ -46,7 +46,7 @@ export const awaitsWork = (snapshot: WaitBoard, card: WaitCard) => !snapshot.ref
 
 export const waitsOf = (snapshot: WaitBoard, cardId: string): ShownWait[] => snapshot.cardWaits?.[cardId] ?? [];
 export const waitingFor = (snapshot: WaitBoard, cardId: string): WaitCard[] =>
-  snapshot.cards.filter(card => awaitsWork(snapshot, card) && waitsOf(snapshot, card.id).some(wait => wait.cardId === cardId));
+  snapshot.cards.filter(card => awaitsWork(snapshot, card) && waitsOf(snapshot, card.id).some(wait => !wait.holdOnly && wait.cardId === cardId));
 
 /** Null where the card waits for nothing. */
 export function waitStage(waits: CardWait[]): 'waiting' | 'free' | null {
@@ -73,7 +73,7 @@ export function waitCandidates(snapshot: WaitBoard, card: WaitCard): WaitCandida
   const chosen = new Set(waitsOf(snapshot, card.id).map(wait => wait.cardId));
   const behind = new Set([card.id]);
   // The set grows while it is walked, so the whole chain is followed.
-  for (const id of behind) for (const [child, waits] of Object.entries(snapshot.cardWaits ?? {})) if (waits.some(wait => wait.cardId === id)) behind.add(child);
+  for (const id of behind) for (const [child, waits] of Object.entries(snapshot.cardWaits ?? {})) if (waits.some(wait => !wait.holdOnly && wait.cardId === id)) behind.add(child);
   const place = new Map(snapshot.columns.map((column, index) => [column.id, index]));
   return snapshot.cards.filter(item => item.id !== card.id && !item.archivedAt && !chosen.has(item.id) && !snapshot.references?.includes(item.id))
     .map(item => ({ card: item, column: snapshot.columns.find(column => column.id === item.columnId)?.name ?? '', circle: behind.has(item.id), ahead: awaitsWork(snapshot, item) }))

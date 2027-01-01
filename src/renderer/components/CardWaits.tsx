@@ -96,7 +96,7 @@ export function CardWaitsField({ language, snapshot, card, mutate, actions = own
       {!locked && wait.source === 'manual' && <button className="icon-button" type="button" disabled={busy} aria-label={t('Nicht mehr auf „{0}“ warten', wait.title)}
         title={t('Nicht mehr auf „{0}“ warten', wait.title)} onClick={() => press(() => link(wait.cardId, false))}><X size={15} aria-hidden /></button>}
     </li>)}</ul> : locked && <p>{t('Diese Karte wartet auf keine andere.')}</p>}
-    {!locked && (waits.length >= WAIT_LIMIT ? <p>{t('Eine Karte kann auf höchstens acht andere warten.')}</p>
+    {!locked && (waits.filter(wait => !wait.holdOnly).length >= WAIT_LIMIT ? <p>{t('Eine Karte kann auf höchstens acht andere warten.')}</p>
       : <WaitPicker t={t} input={picker} candidates={waitCandidates(snapshot, card)} busy={busy} onType={() => setError('')} onPick={cardId => link(cardId, true)} />)}
     {!locked && snapshot.partial && <p>{t('Zur Auswahl stehen die geladenen Karten des Boards.')}</p>}
     {error && <p className="inline-error" role="alert">{error}</p>}

@@ -12,6 +12,8 @@ export interface CardWait {
   state: CardWaitState;
   /** The run is proven. Its separate working copy is still on the current local workflow step. */
   reviewInWorkflow?: true;
+  /** A hold on the original blocks this part without adding a prerequisite. */
+  holdOnly?: true;
   /** The content the person sees and confirms. */
   revision: number;
   releasedAt?: string;

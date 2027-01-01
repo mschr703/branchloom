@@ -8,7 +8,7 @@ export function inOneLine(waits: ProjectSnapshot['cardWaits'], selection: readon
   const places = new Set(selection.map(id => {
     const before = new Set<string>(), stack = [id];
     while (stack.length) for (const wait of waits[stack.pop()!] ?? [])
-      if (wait.state !== 'done' && !before.has(wait.cardId)) { before.add(wait.cardId); stack.push(wait.cardId); }
+      if (!wait.holdOnly && wait.state !== 'done' && !before.has(wait.cardId)) { before.add(wait.cardId); stack.push(wait.cardId); }
     return [...before].filter(other => chosen.has(other)).length;
   }));
   return places.size === chosen.size;
