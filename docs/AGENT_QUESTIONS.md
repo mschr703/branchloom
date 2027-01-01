@@ -19,6 +19,14 @@ Branchloom speichert die Antwort und beginnt den angehaltenen Schritt noch einma
 
 Wer ohne Antwort weitermachen will, startet den Schritt im Ablauf der Karte neu. Die Frage gilt dann als erledigt.
 
+### Eine vorgemerkte Antwort prüfen oder kürzen
+
+Nach einem Nutzungslimit braucht der Agent auch die Antworten, die erst nach seinem letzten Auftrag eingegangen sind. Erst wenn Branchloom die vollständige Antwort mit genau dieser Frage an einen Arbeitslauf übergeben hat, zeigt es die spätere Zustellung an. Ein Auszug, eine noch ausstehende Terminaleingabe und eine unabhängige Prüfung reichen dafür nicht. Ob der Agent die Antwort umgesetzt hat, zeigt erst das Ergebnis.
+
+Passen die Antworten zusammen nicht in den Auftrag oder enthält der Text möglicherweise vertrauliche Angaben, hält die automatische Fortsetzung vor dem Prozessstart an. Unter **Entscheidungen → Dieses Projekt → Agentenfragen** kannst du die betroffene Antwort ändern, sobald auf der Karte kein Agent mehr läuft. Bei einer gemeinsamen Antwort ändert sich nur diese eine Frage. Wenn sich der Auftrag während der Korrektur ändert, öffne die Frage erneut und prüfe die neue Fassung. Reines Umsortieren bleibt möglich. Eine laufende Arbeitsrunde musst du vor der Korrektur beenden. Ist die Frage selbst zu lang oder vertraulich, wähle **Nur meine Antwort weitergeben** und formuliere die Antwort so, dass sie allein verständlich ist. Der ursprüngliche Fragetext bleibt im lokalen Verlauf.
+
+Einem älteren Beleg fehlt manchmal die Zuordnung zur genauen Antwort. Auch eine fehlgeschlagene Terminaleingabe kann unklar lassen, ob die Antwort ankam. Prüfe in diesem Fall die Antwort vor der erneuten Weitergabe. Der Agent könnte sie schon kennen. Das Speichern der Korrektur startet keinen Agenten. Setze den angehaltenen Schritt anschließend bewusst fort. Wenn das Gespräch nur eine kurze Fortsetzung zulässt, starte die Karte mit einem neuen Auftrag.
+
 ### Ähnliche Fragen als Vorschlag
 
 Bei mindestens zwei **aktuell zustellbaren** Fragen verschiedener Karten zeigt die Inbox optional einen Wortlautvorschlag. Die lokale, deterministische Prüfung verlangt mindestens drei gemeinsame Inhaltsbegriffe und eine hohe Wortüberlappung; Verneinung, Frageart (Möglichkeit oder Pflicht) und Zahlen müssen übereinstimmen. Der Vorschlag nennt die gemeinsamen Begriffe und zeigt alle betroffenen Originalfragen. Er ist ein Hinweis, keine semantische Gleichheitsprüfung: Geltungsbereich, Rollen und Folgen müssen vom Nutzer gelesen werden. Maximal drei Vorschläge mit je höchstens vier Karten erscheinen aus den 100 aktuell sichtbaren Fragen.
@@ -35,4 +43,4 @@ Der Hauptprozess prüft beim Speichern und unmittelbar vor jeder Terminaleingabe
 - Neue Kartenläufe erhalten die Werkzeuganleitung im Auftrag. Beim gezielten Codex-Fortsetzen wird der Sitzungstoken neu vergeben, die Anleitung aber nicht automatisch als neue Nachricht wiederholt.
 - Die projektweite Inbox enthält die Fragen des aktiven Projekts. Der Navigationszähler zählt Fragen, die noch an ihre genaue laufende Sitzung zugestellt werden können, Fragen eines Laufs, der [deswegen pausiert](DEVICE_RUNS.md#pause-bei-offener-frage) ist, und Fragen, mit denen ein Lauf der Automatik [geendet hat](#fragen-eines-laufs-der-schon-zu-ende-ist). Pausierte Läufe nehmen die Antwort nach **Fortsetzen** an. Die Sammelansicht aller Projekte bleibt für Fragen offen.
 - Der Agent bestätigt noch keine inhaltliche Übernahme mit einem überprüfbaren Folgebeleg. Ein späterer Adapter kann dies ergänzen, ohne PTY-Zustellung fälschlich als Übernahme zu behandeln.
-- Die Ansicht zeigt höchstens 100 aktuelle Fragen je Projekt; ältere Fragen bleiben in SQLite erhalten.
+- Die Ansicht zeigt bis zu 100 aktuelle Fragen je Projekt. Wenn mehr als 100 Fragen eine Antwort oder eine Korrektur vor dem nächsten Start brauchen, bleiben alle diese Fragen sichtbar. Ältere Einträge bleiben in SQLite erhalten.

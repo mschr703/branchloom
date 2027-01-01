@@ -79,6 +79,124 @@ it('shows only the part that has something open and returns to the quiet view af
   expect(host.querySelector('.agent-questions-heading')).toBeNull();
 });
 
+const waiting = { ...question, delivery: 'prepared', sessionState: 'exited', receivable: false,
+  answer: 'Green '.repeat(650).trim(), answerId: 'original', canRevise: true, blocked: 'size' };
+const changeAnswer = (value: string) => act(async () => {
+  const field = host.querySelector<HTMLTextAreaElement>('.agent-question-compose textarea')!;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+});
+
+it('surfaces blocked replies even when no question is open and keeps long or sensitive answers folded', async () => {
+  api({ agentQuestions: vi.fn().mockResolvedValue([waiting,
+    { ...waiting, id: 'secret', blocked: 'sensitive', answer: 'Private' },
+    { ...waiting, id: 'resume', blocked: 'resume' },
+    { ...waiting, id: 'later', blocked: undefined, canRevise: false, receivedLater: true, delivery: 'delivered' },
+    { ...waiting, id: 'old', blocked: undefined, canRevise: false, replaced: true }]) });
+  await inbox(); await settle();
+  expect(block()).toHaveLength(0);
+  const visible = host.querySelector('.agent-question-list')!;
+  expect(visible.querySelectorAll('.agent-question-answer details:not([open])')).toHaveLength(3);
+  expect(visible.textContent).toContain('Kürze sie');
+  expect(visible.textContent).toContain('vertrauliche Angaben');
+  expect(visible.textContent).toContain('mit einem neuen Auftrag');
+  expect(visible.textContent).not.toContain('beim nächsten Start');
+  const history = host.querySelector('.agent-question-history')!;
+  expect(history.textContent).toContain('An einen späteren Lauf zugestellt');
+  expect(history.textContent).toContain('ersetzt diese Antwort');
+  expect(history.textContent).not.toContain('Antwort ändern');
+});
+
+it('saves one waiting reply against its original answer ID and leaves the restart to the person', async () => {
+  const save = vi.fn().mockResolvedValue([]), other = { ...waiting, cardId: 'other', id: 'q2' };
+  const studio = api({ agentQuestions: vi.fn().mockResolvedValue([waiting, other]), answerAgentQuestions: save });
+  await inbox(); await settle();
+  await click('Antwort ändern');
+  const field = host.querySelector<HTMLTextAreaElement>('.agent-question-compose textarea')!;
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe(waiting.answer);
+  expect(host.querySelector<HTMLButtonElement>('.agent-question-compose .primary-button')!.disabled).toBe(true);
+  await changeAnswer('Green.');
+  expect(save).not.toHaveBeenCalled();
+  studio.agentQuestions.mockResolvedValue([{ ...waiting, answer: 'Green.', answerId: 'new', blocked: undefined }, other]);
+  await click('Änderung speichern');
+  expect(save).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', questionIds: ['q'], expectedAnswerId: 'original', expectedRevisions: { q: 1 }, answer: 'Green.' });
+  expect(host.querySelector('.agent-question-compose')).toBeNull();
+  expect(host.querySelector('.agent-question-history')!.textContent).toContain('Green.');
+  expect(host.querySelector('.agent-question-list')!.textContent).toContain(waiting.answer);
+  expect(host.textContent).toContain('starte die Karte erneut');
+});
+
+it('allows a deliberate repeat of an unverified reply only after warning about duplicate delivery', async () => {
+  const save = vi.fn().mockResolvedValue([]);
+  api({ agentQuestions: vi.fn().mockResolvedValue([{ ...waiting, blocked: 'unverified' }]), answerAgentQuestions: save });
+  await inbox(); await settle();
+  await click('Antwort prüfen');
+  expect(host.querySelector('.agent-question-compose')!.textContent).toContain('zweimal erhalten');
+  expect(save).not.toHaveBeenCalled();
+  await click('Für den nächsten Start bestätigen');
+  expect(save).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', questionIds: ['q'], expectedAnswerId: 'original', expectedRevisions: { q: 1 }, answer: waiting.answer });
+});
+
+it('omits a sensitive question only by choice and keeps that choice on further edits', async () => {
+  const item = { ...waiting, blocked: 'sensitive', answer: 'Use green for the door.' }, save = vi.fn().mockResolvedValue([]);
+  const studio = api({ agentQuestions: vi.fn().mockResolvedValue([item]), answerAgentQuestions: save });
+  const choice = () => host.querySelector<HTMLInputElement>('.agent-question-compose input[type=checkbox]')!;
+  await inbox(); await settle();
+  await click('Antwort ändern');
+  expect(choice().checked).toBe(false);
+  await act(async () => choice().click());
+  expect(save).not.toHaveBeenCalled();
+  studio.agentQuestions.mockResolvedValue([{ ...item, blocked: undefined, standalone: true, answerId: 'new' }]);
+  await click('Änderung speichern');
+  expect(save).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', questionIds: ['q'], expectedAnswerId: 'original', expectedRevisions: { q: 1 }, answer: item.answer, standalone: true });
+  await click('Antwort ändern');
+  expect(choice().checked && choice().disabled).toBe(true);
+  await changeAnswer('Use red for the door.');
+  await click('Änderung speichern');
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ expectedAnswerId: 'new', standalone: true }));
+});
+
+it('blocks a changed task and accepts the revision seen on reopening even if the card is sorted later', async () => {
+  const save = vi.fn().mockResolvedValue([]);
+  const studio = api({ agentQuestions: vi.fn().mockResolvedValue([waiting]), answerAgentQuestions: save });
+  const refresh = () => act(async () => host.querySelector<HTMLButtonElement>('.agent-questions-heading button')!.click());
+  await inbox(); await settle();
+  await click('Antwort ändern');
+  await changeAnswer('Forest green.');
+  const changed = { ...waiting, currentRevision: 3, workRevision: 2, cardChanged: true };
+  studio.agentQuestions.mockResolvedValue([changed]);
+  await refresh();
+  expect(host.querySelector('.agent-question-compose [role=alert]')!.textContent).toContain('zum Kopieren');
+  await click('Änderung speichern');
+  expect(save).not.toHaveBeenCalled();
+  await click('Abbrechen');
+  await click('Antwort ändern');
+  expect(host.querySelector('.agent-question-compose')!.textContent).toContain('Der Auftrag auf der Karte hat sich geändert');
+  await changeAnswer('Pine green.');
+  studio.agentQuestions.mockResolvedValue([{ ...changed, currentRevision: 4 }]);
+  await refresh();
+  await click('Änderung speichern');
+  expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expectedRevisions: { q: 3 }, answer: 'Pine green.' }));
+});
+
+it('preserves the draft but blocks a stale correction on refresh and never carries it to another project', async () => {
+  const save = vi.fn();
+  const studio = api({ agentQuestions: vi.fn().mockResolvedValue([waiting]), answerAgentQuestions: save });
+  await inbox(); await settle();
+  await click('Antwort ändern');
+  await changeAnswer('My draft');
+  studio.agentQuestions.mockResolvedValue([{ ...waiting, answerId: 'changed', answer: 'Blue.' }]);
+  await act(async () => host.querySelector<HTMLButtonElement>('.agent-questions-heading button')!.click());
+  expect(host.querySelector<HTMLTextAreaElement>('.agent-question-compose textarea')!.value).toBe('My draft');
+  expect(host.querySelector('.agent-question-compose [role=alert]')!.textContent).toContain('zum Kopieren');
+  await click('Änderung speichern');
+  studio.agentQuestions.mockResolvedValue([{ ...waiting, projectId: 'next' }]);
+  await inbox({ snapshot: { ...snapshot, project: { ...snapshot.project, id: 'next' } } }); await settle();
+  expect(host.querySelector('.agent-question-compose')).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+});
+
 it('keeps a failed part visible', async () => {
   api({ requirementConflictBoard: vi.fn().mockRejectedValue(new Error('offline')) });
   await inbox(); await settle();

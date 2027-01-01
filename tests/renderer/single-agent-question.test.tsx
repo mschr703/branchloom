@@ -35,7 +35,7 @@ it('keeps the question of a run that has ended open for an answer', async () => 
     expect([...row('question-2').querySelectorAll('button')].map(button => button.textContent)).toContain('Antworten');
     expect(row('question-4').textContent).toContain('Der Agent arbeitet noch. Deine Antwort bekommt er mit dem nächsten Lauf.');
     expect(row('question-3').closest('details')).not.toBeNull();
-    expect(row('question-3').textContent).toContain('geht beim nächsten Start der Karte mit');
+    expect(row('question-3').textContent).toContain('für den nächsten Start vorgemerkt');
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 

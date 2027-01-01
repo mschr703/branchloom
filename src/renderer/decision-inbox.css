@@ -59,6 +59,7 @@ label.agent-question-choice { cursor: pointer; }
 .agent-question-compose { max-width: 700px; padding: 16px; background: var(--surface); border-radius: 8px; margin-block: 8px 16px; }
 .agent-question-compose p { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
 .agent-question-compose label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
+.agent-question-compose label + label { margin-block: 14px 6px; cursor: pointer; }
 .agent-question-compose textarea { width: 100%; resize: vertical; font-size: 14px; font-weight: 400; }
 .agent-question-compose .primary-button { margin-top: 12px; }
 .agent-question-suggestions { margin: 4px 0 16px; padding-block: 10px 4px; border-top: 1px solid var(--border); }
