@@ -15,6 +15,7 @@
   min-width: 0; max-width: 100%; color: var(--text); white-space: normal; overflow-wrap: anywhere;
   text-align: start; text-decoration: underline; text-underline-offset: 3px;
 }
+.batch-selection:focus-visible, .batch-selection > p[tabindex]:focus-visible,
 .result-batch-link:focus-visible, .batch-results .result-action-title:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @container result-page (max-width: 560px) {
   .project-result-content .result-batch-link, .batch-results .result-action-title { min-height: 44px; }

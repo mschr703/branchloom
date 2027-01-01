@@ -79,6 +79,61 @@ it('stops at the card that needs a person and leads there', async () => {
   expect(opened).toHaveBeenCalledWith('b');
 });
 
+async function chooseAgain() {
+  const { host, api, button, click, next } = await confirmed();
+  await click('Ohne Test übernehmen · 3');
+  await next('arrive');
+  await next('fail', 'Git hat zu lange gebraucht. Versuch es gleich noch einmal.');
+  let accept!: (rows: ResultBatchCard[]) => void, reject!: (error: Error) => void;
+  const pending = new Promise<ResultBatchCard[]>((resolve, fail) => { accept = resolve; reject = fail; });
+  api.resultBatchCandidates.mockReturnValueOnce(pending);
+  button('Weitere Karten wählen')!.focus();
+  await click('Weitere Karten wählen');
+  const selection = host.querySelector<HTMLElement>('.batch-selection')!;
+  const status = selection.querySelector<HTMLElement>('[role=status]')!;
+  async function finish(result: 'cards' | 'error') {
+    await act(async () => {
+      // Three choices distinguish an old selection from the normal shortcut for exactly two.
+      if (result === 'cards') accept([...cards.slice(1), { cardId: 'd', title: 'Card d', sourceHead: 'd'.repeat(40) }]);
+      else reject(new Error('Die Karten konnten nicht geladen werden.'));
+    });
+    if (result === 'cards') {
+      expect([...selection.querySelectorAll<HTMLInputElement>('input[type=checkbox]')].map(input => input.checked)).toEqual([false, false, false]);
+      expect(button('Änderungen ansehen · 0')?.disabled).toBe(true);
+    } else expect(selection.querySelector('[role=alert]')).toBeTruthy();
+    expect(api.previewResultBatch).toHaveBeenCalledTimes(1);
+    expect(api.adoptResultInTurn).toHaveBeenCalledTimes(2);
+  }
+  return { selection, status, finish };
+}
+
+it('keeps focus off the body and the loading status in the tab order when choosing more cards', async () => {
+  const { selection, status, finish } = await chooseAgain();
+  expect(document.activeElement).not.toBe(document.body);
+  expect(status.tabIndex).toBe(0);
+  expect(selection.querySelector('input[type=checkbox]')).toBeNull();
+  await finish('cards');
+});
+
+it.each(['cards', 'error'] as const)('keeps focus in the selection after choosing more cards and receiving %s', async result => {
+  const { selection, status, finish } = await chooseAgain();
+  status.focus();
+  expect(document.activeElement).toBe(status);
+  await finish(result);
+  expect(selection.contains(document.activeElement)).toBe(true);
+});
+
+it.each(['cards', 'error'] as const)('respects focus moved away while choosing more cards and receiving %s', async result => {
+  const { status, finish } = await chooseAgain();
+  status.focus();
+  const outside = document.body.appendChild(document.createElement('button'));
+  try {
+    outside.focus();
+    await finish(result);
+    expect(document.activeElement).toBe(outside);
+  } finally { outside.remove(); }
+});
+
 it('goes on while the page is closed, and stops after the current card when asked', async () => {
   const first = await confirmed();
   await first.click('Ohne Test übernehmen · 3');

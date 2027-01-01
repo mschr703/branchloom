@@ -64,6 +64,8 @@ function BatchPanel({ projectId, language, onIntegrated, onOpenCard, changesFor,
   const [attempt, setAttempt] = useState(0);
   const task = useRef(0);
   const toggle = useRef<HTMLButtonElement>(null);
+  const selection = useRef<HTMLDivElement>(null);
+  const loading = useRef<HTMLParagraphElement>(null);
   const previous = useRef(referenceKey);
   const refreshed = useRef(version);
   const visit = useContext(BatchVisit);
@@ -126,16 +128,33 @@ function BatchPanel({ projectId, language, onIntegrated, onOpenCard, changesFor,
     return () => { open = false; };
   }, [projectId, version]);
 
+  // Keep the keyboard in this group when a focused control disappears. A person
+  // who tabbed elsewhere while the list was loading must keep their new place.
+  function reloadSelection() {
+    selection.current?.focus({ preventScroll: true });
+    setOptions(undefined);
+    setProblem('');
+    setAttempt(n => n + 1);
+  }
+
   useEffect(() => {
     if (!expanded) return;
     const token = ++task.current;
+    const beforeReplacingStatus = () => {
+      if (loading.current === document.activeElement) selection.current?.focus({ preventScroll: true });
+    };
     setSelected([]); setPlan(undefined); setOptions(undefined); setProblem('');
     void window.studio.resultBatchCandidates(projectId).then(rows => {
       if (token !== task.current) return;
+      beforeReplacingStatus();
       setOptions(rows);
       const free = rows.filter(row => !heldBack(row));
       if (free.length === 2) setSelected(free.map(row => row.cardId));
-    }).catch(error => { if (token === task.current) setProblem(String(error)); });
+    }).catch(error => {
+      if (token !== task.current) return;
+      beforeReplacingStatus();
+      setProblem(String(error));
+    });
     return () => { task.current++; };
   }, [projectId, expanded, attempt, referenceKey]);
 
@@ -212,18 +231,18 @@ function BatchPanel({ projectId, language, onIntegrated, onOpenCard, changesFor,
   return <section className="batch-results">
     <button ref={toggle} className="result-action-title" type="button" aria-expanded={expanded} disabled={!!busy}
       onClick={() => setExpanded(!expanded)}><GitMerge size={16} />{t('merge')}<ChevronRight size={16} /></button>
-    {expanded && <div className="batch-selection" inert={editing}>
+    {expanded && <div ref={selection} className="batch-selection" role="group" aria-label={t('merge')} tabIndex={-1} inert={editing}>
       {problem && <><p role="alert">{failureText(problem) === BATCH_QUEUE_WAIT ? t('queueWait') : shownFailure(language, problem)}</p>
-        <button type="button" className="text-button" onClick={() => setAttempt(n => n + 1)}>{t('fail')}</button></>}
+        <button type="button" className="text-button" onClick={reloadSelection}>{t('fail')}</button></>}
       {turns ? <>
         <p role="status">{moving ? turn('now', turns.done + 1, turns.cards.length, at!.title) : turns.state === 'done' ? turn('done', turns.done) : turn('stopped', turns.done, turns.cards.length)}
           {turns.state === 'stopping' && ' ' + turn('stopping')}</p>
         {turns.problem !== undefined && at && <><p role="alert">{turn('stuck', shownFailure(language, turns.problem))}</p>{single(at)}</>}
         <div className="project-result-actions">
           {turns.state === 'running' && turns.done + 1 < turns.cards.length && <button type="button" className="text-button" onClick={() => stopTurns(projectId)}>{turn('stop')}</button>}
-          {!moving && <button type="button" className="secondary-button" onClick={() => { forgetTurns(projectId); setAttempt(n => n + 1); }}>{turn('more')}</button>}
+          {!moving && <button type="button" className="secondary-button" onClick={() => { reloadSelection(); forgetTurns(projectId); }}>{turn('more')}</button>}
         </div>
-      </> : !options ? !problem && <p role="status">{t('wait')}</p> : free.length < 2 ? <>{options.length < 2 && <p role="status">{t('missing')}</p>}{singleHint}{heldHint}</>
+      </> : !options ? !problem && <p ref={loading} role="status" tabIndex={0}>{t('wait')}</p> : free.length < 2 ? <>{options.length < 2 && <p role="status">{t('missing')}</p>}{singleHint}{heldHint}</>
         : plan ? <>
           <div className="batch-target"><strong>{plan.targetBranch}</strong><code>{plan.targetHead.slice(0, 9)} → {plan.resultHead.slice(0, 9)}</code></div>
           {plan.cards.map(row => <Fragment key={row.cardId}><div className="batch-target"><bdi>{row.title}</bdi><code>{row.sourceHead.slice(0, 9)}</code></div>
