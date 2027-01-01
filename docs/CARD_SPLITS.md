@@ -18,4 +18,12 @@ Das gilt auch, wenn du einen Teil weiter aufteilst. Die [Automatik](QUEUE.md) ü
 
 Lass alle erforderlichen Teile aktiv. Bei einer teilweise archivierten Gruppe kann die nächste Karte gesperrt bleiben. Sind alle Teile archiviert, gelten wieder die ursprünglichen Verbindungen. Ist die Ausgangskarte an einen Ablauf oder eine Pflichtprüfung gebunden, kläre das vor dem Aufteilen. Läuft bereits ein Teil oder liegt sein Ergebnis vor, lässt sich an der Ausgangskarte keine neue Voraussetzung mehr hinzufügen. Plane die zusätzliche Arbeit dann auf einer eigenen Karte. Eine Aufteilung, die einen Kreis oder mehr als acht direkte Voraussetzungen erzeugen würde, wird abgelehnt.
 
+## Verbindungen prüfen und ändern
+
+Unter **Wartet auf** siehst du die Teile, deren Ergebnisse noch fehlen. Hast du die ursprüngliche Karte direkt gewählt, kannst du diese Verbindung dort über das Kreuz neben dem ursprünglichen Titel entfernen. Damit löst du die Verbindung zu allen darüber verknüpften Teilen. Wenn du einen Teil zusätzlich selbst gewählt hast, bleibt diese zweite Verbindung bestehen. Sie hat ein eigenes Kreuz. Verbindungen aus dem Whiteboard oder einem Ablauf änderst du an ihrer Quelle.
+
+Beim Speichern mehrerer Änderungen prüft Branchloom die Reihenfolge des gesamten Entwurfs. Dabei zählen auch die Folgen einer späteren Wiederherstellung archivierter Teile. Bilden die neuen Verbindungen einen Kreis oder ergeben sich mehr als acht verschiedene direkte Vorgänger, bleibt der bisherige Plan erhalten.
+
+Enthält ein älteres Projekt bereits einen Kreis, warten auch die Karten, die ein Ergebnis aus diesem Kreis brauchen. Unabhängige Aufgaben kannst du weiter bearbeiten. Eine noch gültige Freigabe bleibt gespeichert. Mit **Zurücknehmen** widerrufst du sie. Lösche die fehlerhafte Verbindung auf der Karte oder im Whiteboard. Danach gelten die verbliebenen Nachweise und Freigaben wieder, sofern sie zum aktuellen Stand passen.
+
 Die Teilung gehört zum lokalen Projekt. Das [Projektpaket ab Version 3](PROJECT_PACKAGE.md) übernimmt gespeicherte Startbedingungen zwischen Teilkarten als normale Kartenverbindungen. Die ursprüngliche Zuordnung zur Hauptkarte und die Teilungshistorie bleiben im Ausgangsprojekt.

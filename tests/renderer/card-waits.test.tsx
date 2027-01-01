@@ -128,6 +128,64 @@ it('removes a link and keeps the focus in the field', async () => {
   expect(document.activeElement).toBe(search());
 });
 
+const direct = (firstId: string, nextId = 'order') => ({ firstId, nextId, revision: 3 });
+it('removes one direct choice behind several split endpoints and can pick the split card again', async () => {
+  const order = [wait('pay', 'open', { source: 'split' }), wait('login', 'confirm', { source: 'split' })];
+  await field(board({ order }, { splitParents: ['menu'], directLinks: [direct('menu')] }));
+  expect(rows()).toEqual(['BezahlungNoch offen · Geplant · als Teilkarte festgelegt',
+    'AnmeldungErledigt, Freigabe fehlt noch · als Teilkarte festgelegt', 'SpeisekarteDirekt gewählt. Für den Start zählen die Teilkarten.']);
+  expect(host.querySelectorAll('[aria-label^="Direkte Verbindung mit"]')).toHaveLength(1);
+  expect(host.querySelectorAll('[aria-label^="Nicht mehr"]')).toHaveLength(0);
+  await key('ArrowDown');
+  expect(options()).toEqual(['TürschildErledigt']);
+  await key('Escape');
+  await click(button('Direkte Verbindung mit „Speisekarte“ entfernen'));
+  expect(changeCardWait).toHaveBeenCalledExactlyOnceWith({ cardId: 'order', prerequisiteCardId: 'menu', waits: false });
+  expect(document.activeElement).toBe(search());
+  await field(board({}, { splitParents: ['menu'], directLinks: [] }));
+  await type('Speisekarte'); await key('Enter');
+  expect(changeCardWait).toHaveBeenLastCalledWith({ cardId: 'order', prerequisiteCardId: 'menu', waits: true });
+  expect(releaseCardWaits).not.toHaveBeenCalled();
+});
+
+it('removes only the extra direct link to an endpoint still needed through a split', async () => {
+  const order = [wait('pay', 'open', { source: 'split' })];
+  await field(board({ order }, { splitParents: ['menu'], directLinks: [direct('menu'), direct('pay')] }));
+  expect(host.textContent).toContain('Beim Entfernen bleibt die Verbindung über die Aufteilung bestehen.');
+  expect(button('Nicht mehr auf „Bezahlung“ warten')).toBeUndefined();
+  await click(button('Direkte Verbindung mit „Bezahlung“ entfernen'));
+  expect(changeCardWait).toHaveBeenCalledExactlyOnceWith({ cardId: 'order', prerequisiteCardId: 'pay', waits: false });
+  await field(board({ order }, { splitParents: ['menu'], directLinks: [direct('menu')] }));
+  expect(button('Direkte Verbindung mit „Bezahlung“ entfernen')).toBeUndefined();
+  expect(button('Direkte Verbindung mit „Speisekarte“ entfernen')).toBeTruthy();
+  expect(button('Bezahlung')).toBeTruthy();
+  await type('Bezahlung'); await key('Enter');
+  expect(changeCardWait).toHaveBeenCalledTimes(1);
+  expect(releaseCardWaits).not.toHaveBeenCalled();
+});
+
+it('keeps split waits protected without a local direct choice and preserves normal removals', async () => {
+  const order = [wait('pay', 'open', { source: 'split' }), wait('login', 'open', { source: 'whiteboard' }),
+    wait('sign', 'open', { source: 'plan' })];
+  for (const more of [{ splitParents: ['menu'] }, { directLinks: [direct('menu')] },
+    { splitParents: ['menu'], directLinks: [direct('menu', 'login')] }]) {
+    await field(board({ order }, more));
+    expect(host.querySelector('.card-waits-list .icon-button')).toBeNull();
+  }
+  await field(board({ order: [...order, wait('menu', 'open')] }, { splitParents: ['pay'], directLinks: [],
+    cards: cards.map(item => item.id === 'order' ? { ...item, completedAt: '2026-01-02T10:00:00.000Z' } : item) }));
+  await click(button('Nicht mehr auf „Speisekarte“ warten'));
+  expect(changeCardWait).toHaveBeenCalledExactlyOnceWith({ cardId: 'order', prerequisiteCardId: 'menu', waits: false });
+});
+
+it('marks a reverse link to a card waiting on this split as a circle', async () => {
+  await field(board({ order: [wait('pay', 'open', { source: 'split' })] },
+    { splitParents: ['menu'], directLinks: [direct('menu')] }), 'menu');
+  await type('Bestellung'); await key('Enter');
+  expect(options()).toEqual(['Bestellungwartet selbst auf diese Karte']);
+  expect(changeCardWait).not.toHaveBeenCalled();
+});
+
 it('releases a finished card for this one and takes it back', async () => {
   await field(board({ order: [wait('sign', 'confirm')] }));
   expect(host.textContent).toContain('Freigeben allein startet nichts.');
@@ -138,6 +196,24 @@ it('releases a finished card for this one and takes it back', async () => {
   expect(host.textContent).not.toContain('Freigeben allein startet nichts.');
   await click(button('Zurücknehmen'));
   expect(releaseCardWaits).toHaveBeenLastCalledWith({ prerequisiteCardId: 'sign', revision: 3, cardIds: ['order'], released: false });
+});
+
+it('shows a saved release on a cycle only for withdrawal, never as a free card', async () => {
+  const prior = wait('sign', 'open', { source: 'split', releasedAt: '2026-01-02T10:00:00.000Z',
+    reason: 'Die Aufteilung bildet einen Zyklus. Löse die Rückverbindung auf der Karte oder im Whiteboard.' });
+  const snapshot = board({ order: [prior] });
+  await field(snapshot);
+  expect(host.querySelector('[data-state="open"]')?.textContent).toContain('Gesperrt');
+  expect(host.textContent).toContain('Freigabe vom');
+  expect(host.textContent).toContain('Zyklus');
+  expect(button('Freigeben')).toBeUndefined();
+  await click(button('Zurücknehmen'));
+  expect(releaseCardWaits).toHaveBeenCalledExactlyOnceWith({ prerequisiteCardId: 'sign', revision: 3, cardIds: ['order'], released: false });
+  await field(board({ order: [{ ...prior, releasedAt: undefined }] }));
+  expect(button('Zurücknehmen')).toBeUndefined();
+  expect(button('Freigeben')).toBeUndefined();
+  await strip(snapshot);
+  expect(host.textContent).not.toContain('freigeben');
 });
 
 it('asks again when the finished card was changed after its release', async () => {

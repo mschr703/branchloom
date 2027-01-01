@@ -1,7 +1,7 @@
-import { Check, Clock3, Hourglass, X } from 'lucide-react';
+import { Check, Clock3, Hourglass, Link2, X } from 'lucide-react';
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { awaitsWork, boardMemory, noticeFreeCards, ownWaitActions, pendingReleases, shownWaitStage, waitCandidates, waitingFor, waitsOf, waitStage, WAIT_LIMIT,
+import { awaitsWork, boardMemory, noticeFreeCards, ownWaitActions, pendingReleases, shownWaitStage, splitWaitChoices, waitCandidates, waitingFor, waitsOf, waitStage, WAIT_LIMIT,
   type ShownWait, type WaitActions, type WaitBoard, type WaitCandidate, type WaitCard } from '../card-waits';
 import { languageLocale, type LanguagePreference } from '../language';
 import { useHeldPress } from '../use-held-press';
@@ -54,6 +54,7 @@ function waitState(t: Text, snapshot: WaitBoard, wait: ShownWait): string {
     : wait.state === 'confirm' ? [t(wait.again ? 'Erledigt, seit der Freigabe geändert' : 'Erledigt, Freigabe fehlt noch')]
     : wait.state === 'done' ? [released ? wait.by ? t('Freigegeben am {0} von {1}', released, wait.by) : t('Freigegeben am {0}', released)
       : wait.approval ? t('QA-Freigabe: {0}', wait.approval) : t('Ergebnis belegt'), wait.runId ? t('Lauf #{0}', wait.runId.slice(0, 8)) : '']
+    : released ? [t('Gesperrt · Freigabe vom {0} gespeichert', released)]
     : snapshot.references?.includes(wait.cardId) ? [t('Referenz, wird nicht erledigt')] : [t('Noch offen'), place];
   return [...state, origin].filter(Boolean).join(' · ');
 }
@@ -66,6 +67,7 @@ export function CardWaitsField({ language, snapshot, card, mutate, actions = own
   const picker = useRef<HTMLInputElement>(null), refocus = useRef(false);
   const waits = waitsOf(snapshot, card.id), next = waitingFor(snapshot, card.id);
   const hold = actions.held?.(card), locked = !!card.archivedAt || !!hold, answer = card.archivedAt ? undefined : actions.release;
+  const choices = locked ? [] : splitWaitChoices(snapshot, card.id);
   // The pressed button is gone after saving. The field takes the focus instead of the page.
   useEffect(() => { if (refocus.current && !busy && picker.current) { refocus.current = false; picker.current.focus(); } });
 
@@ -96,6 +98,16 @@ export function CardWaitsField({ language, snapshot, card, mutate, actions = own
       {!locked && wait.source === 'manual' && <button className="icon-button" type="button" disabled={busy} aria-label={t('Nicht mehr auf „{0}“ warten', wait.title)}
         title={t('Nicht mehr auf „{0}“ warten', wait.title)} onClick={() => press(() => link(wait.cardId, false))}><X size={15} aria-hidden /></button>}
     </li>)}</ul> : locked && <p>{t('Diese Karte wartet auf keine andere.')}</p>}
+    {choices.length > 0 && <ul className="card-waits-list" aria-label={t('Direkte Verbindungen')}>
+      {choices.map(first => <li key={first.id}>
+        <Link2 size={15} aria-hidden />
+        <div>{title(first.id, first.title)}<small>{t(snapshot.splitParents?.includes(first.id)
+          ? 'Direkt gewählt. Für den Start zählen die Teilkarten.'
+          : 'Zusätzlich direkt gewählt. Beim Entfernen bleibt die Verbindung über die Aufteilung bestehen.')}</small></div>
+        <button className="icon-button" type="button" disabled={busy} aria-label={t('Direkte Verbindung mit „{0}“ entfernen', first.title)}
+          title={t('Direkte Verbindung mit „{0}“ entfernen', first.title)} onClick={() => press(() => link(first.id, false))}><X size={15} aria-hidden /></button>
+      </li>)}
+    </ul>}
     {!locked && (waits.filter(wait => !wait.holdOnly).length >= WAIT_LIMIT ? <p>{t('Eine Karte kann auf höchstens acht andere warten.')}</p>
       : <WaitPicker t={t} input={picker} candidates={waitCandidates(snapshot, card)} busy={busy} onType={() => setError('')} onPick={cardId => link(cardId, true)} />)}
     {!locked && snapshot.partial && <p>{t('Zur Auswahl stehen die geladenen Karten des Boards.')}</p>}

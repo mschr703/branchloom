@@ -1,4 +1,5 @@
 import type { CardWait } from '../shared/card-waits';
+import type { WorkflowEdge } from '../shared/parallel-runs';
 import { finishedColumnName } from '../shared/review-destination';
 import type { TeamAgentScope } from '../shared/team-agent-setup';
 
@@ -20,6 +21,7 @@ export interface WaitBoard {
   cards: WaitCard[];
   references?: string[];
   splitParents?: string[];
+  directLinks?: WorkflowEdge[];
   cardWaits?: Record<string, ShownWait[]>;
   sessions: { cardId: string; state: string }[];
   /** Only a part of the cards is loaded. */
@@ -69,12 +71,31 @@ export function shownWaitStage(snapshot: WaitBoard, card: WaitCard): ReturnType<
 
 export interface WaitCandidate { card: WaitCard; column: string; /** It already waits for this card, directly or through others. */ circle: boolean }
 
+// On local boards a split can replace a manual choice by several endpoints,
+// or hide a second manual link behind an inherited one to the same endpoint.
+const splitLinks = (snapshot: WaitBoard) => snapshot.splitParents?.length ? snapshot.directLinks ?? [] : [];
+export function splitWaitChoices(snapshot: WaitBoard, cardId: string): WaitCard[] {
+  const direct = new Set(splitLinks(snapshot).filter(link => link.nextId === cardId).map(link => link.firstId));
+  if (!direct.size) return [];
+  const waits = waitsOf(snapshot, cardId);
+  return snapshot.cards.filter(item => {
+    if (item.archivedAt || !direct.has(item.id)) return false;
+    const wait = waits.find(entry => entry.cardId === item.id);
+    return wait ? wait.source === 'split' : snapshot.splitParents?.includes(item.id);
+  });
+}
+
 /** Every card this one could wait for. What is still ahead comes first. */
 export function waitCandidates(snapshot: WaitBoard, card: WaitCard): WaitCandidate[] {
   const chosen = new Set(waitsOf(snapshot, card.id).map(wait => wait.cardId));
+  const links = splitLinks(snapshot);
+  for (const link of links) if (link.nextId === card.id) chosen.add(link.firstId);
   const behind = new Set([card.id]);
   // The set grows while it is walked, so the whole chain is followed.
-  for (const id of behind) for (const [child, waits] of Object.entries(snapshot.cardWaits ?? {})) if (waits.some(wait => !wait.holdOnly && wait.cardId === id)) behind.add(child);
+  for (const id of behind) {
+    for (const [child, waits] of Object.entries(snapshot.cardWaits ?? {})) if (waits.some(wait => !wait.holdOnly && wait.cardId === id)) behind.add(child);
+    for (const link of links) if (link.firstId === id) behind.add(link.nextId);
+  }
   const place = new Map(snapshot.columns.map((column, index) => [column.id, index]));
   return snapshot.cards.filter(item => item.id !== card.id && !item.archivedAt && !chosen.has(item.id) && !snapshot.references?.includes(item.id))
     .map(item => ({ card: item, column: snapshot.columns.find(column => column.id === item.columnId)?.name ?? '', circle: behind.has(item.id), ahead: awaitsWork(snapshot, item) }))
