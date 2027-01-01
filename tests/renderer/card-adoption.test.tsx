@@ -115,6 +115,7 @@ describe('keyboard at the adoption decision', () => {
   ] as const)('leaves the %s result untouched on a second Enter', async (_, options, label) => {
     const view = await mount(options);
     const bar = view.bar()!;
+    bar.scrollIntoView = vi.fn();
     bar.querySelector('button')!.focus();
     await enter();
     await vi.waitFor(async () => {
@@ -126,6 +127,7 @@ describe('keyboard at the adoption decision', () => {
     expect(view.calls).toEqual(['enqueue', 'prepare']);
     expect(view.queue()[0]?.state).toBe('ready');
     expect(document.activeElement).toBe(bar);
+    expect(bar.scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: 'nearest' }));
     const action = bar.querySelector('button')!;
     expect(action.textContent).toBe(label);
     action.focus();
@@ -135,6 +137,7 @@ describe('keyboard at the adoption decision', () => {
 
   it('leaves the keyboard outside while a refusal is being retrieved', async () => {
     const view = await mount({ agentReview: { verdict: 'refused', by: 'Mira' } });
+    view.bar()!.scrollIntoView = vi.fn();
     let finish!: () => void;
     const evidence = view.studio.integrationEvidence.getMockImplementation()!;
     view.studio.integrationEvidence.mockImplementationOnce(async () => {
@@ -150,6 +153,7 @@ describe('keyboard at the adoption decision', () => {
       expect(view.bar()!.querySelector('button')!.disabled).toBe(false);
     });
     expect(document.activeElement).toBe(elsewhere);
+    expect(view.bar()!.scrollIntoView).not.toHaveBeenCalled();
     expect(view.calls).toEqual(['enqueue', 'prepare']);
   });
 

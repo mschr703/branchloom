@@ -39,6 +39,13 @@ interface Props {
 const READING_TIME = 400;
 const asks = (step: AdoptionStep) => ['testFailed', 'confirm', 'merge'].includes(step.kind);
 
+function focusWarning(bar: HTMLDivElement | null, cancel: HTMLButtonElement | null) {
+  const target = cancel ?? bar;
+  target?.focus({ preventScroll: true });
+  // Keep the reason in view along with the choice, even when the buttons wrap.
+  if (target && document.activeElement === target) bar?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+}
+
 /** Says where the work of a card stands on its way into the project, and offers the one step that comes next. */
 export function AdoptionBar({ adoption, language, branch, running, onShowAll, onDraft, onOpenPart, onCard, onCancel, onTakeBack, returned, quiet }: Props) {
   const { step, item, inLine, complete, joining } = adoption;
@@ -64,7 +71,7 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
   useLayoutEffect(() => {
     // The browser can keep the same button focused when a new verdict replaces its action.
     if (override && document.activeElement === primary.current) {
-      (cancel.current ?? bar.current)?.focus({ preventScroll: true });
+      focusWarning(bar.current, cancel.current);
     }
   }, [override, step]);
   useEffect(() => {
@@ -90,7 +97,8 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
     held.current = true;
     // Someone about to stop the test must not hit the confirmation instead.
     if (active?.matches('button:enabled')) return;
-    const next = released ? null : override ? cancel.current : bar.current?.querySelector<HTMLElement>('button:not(:disabled)');
+    if (override) return focusWarning(bar.current, cancel.current);
+    const next = released ? null : bar.current?.querySelector<HTMLElement>('button:not(:disabled)');
     (next ?? bar.current)?.focus({ preventScroll: true });
   }, [step, busy, answerable, inLine, override]);
 
