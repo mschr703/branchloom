@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/mschr703/branchloom/security/advisories/new
+    about: Use private reporting for potential vulnerabilities; do not post sensitive details in public issues.
   - name: Repository Documentation Guides
     url: https://github.com/mschr703/branchloom/tree/main/docs
     about: Read guides on Git worktrees, parallel runs, whiteboards, agent diagnostics, and team preview.
