@@ -92,6 +92,8 @@
 @media (max-width: 620px) {
   .wf-parallel-fields > * { flex-basis: 100%; width: 100%; }
 }
+.wf-card-selection { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.wf-card-selection .text-button { min-height: 36px; white-space: normal; }
 .workflow-draft-modal .option-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px,100%),1fr)); gap: 6px; }
 .workflow-draft-modal .option-grid:not([data-long]) { max-height: none; overflow: visible; }
 .workflow-draft-modal .check-option { min-height: 44px; cursor: pointer; }

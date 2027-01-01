@@ -126,11 +126,11 @@ function goalSuggestion() {
   ] } };
 }
 
-it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', 'parallel', 'earlier', 'mine', 'allMine', 'manual', 'ambiguous', 'disabled', 'configured'] as const)(
+it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', 'single', 'parallel', 'earlier', 'mine', 'allMine', 'manual', 'ambiguous', 'disabled', 'configured'] as const)(
   'hands only confirmed local cards to the existing workflow form (%s)', async mode => {
     const f = setup();
     const card = f.snapshot.cards[0]!;
-    if (['parallel', 'earlier', 'mine', 'allMine', 'manual', 'ambiguous', 'disabled', 'configured', 'missing'].includes(mode)) {
+    if (['single', 'parallel', 'earlier', 'mine', 'allMine', 'manual', 'ambiguous', 'disabled', 'configured', 'missing'].includes(mode)) {
       f.snapshot.columns = columns.map((col, index) => index === 1 || (mode === 'ambiguous' && index === 2)
         ? { ...col, name: 'Executing', agentId: mode === 'configured' ? 'builder' : null } : col);
       f.snapshot.agents = [{ ...agents[0]!, enabled: mode !== 'disabled' }, { ...agents[0]!, id: 'hidden', enabled: false }];
@@ -156,6 +156,13 @@ it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', '
     }
     const team = mode === 'team' ? { workspaceId: 'w', expectedMemberId: 'm' } : undefined;
     const receipt = { state: 'complete', planId: 'receipt', cardIds: ['existing', 'later', ...(personal ? ['phone'] : [])], appended: mode === 'append' };
+    if (mode === 'single') {
+      for (let i = 1; i <= 27; i++) {
+        const id = 'task-' + i;
+        f.snapshot.cards.push({ ...card, id, title: 'Task ' + i });
+        receipt.cardIds.push(id);
+      }
+    }
     const transfer = vi.fn().mockResolvedValueOnce(receipt);
     if (mode === 'denied') transfer.mockRejectedValueOnce(Error('Changed scope'));
     else transfer.mockResolvedValueOnce(mode === 'replaced' ? { ...receipt, cardIds: ['existing', 'else'] } : receipt);
@@ -208,6 +215,46 @@ it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', '
     expect(form.querySelectorAll('.step-main :checked')).toHaveLength(0);
     const quick = () => form.querySelector<HTMLSelectElement>('.wf-parallel-setup select');
     const prepare = () => form.querySelector<HTMLButtonElement>('.wf-parallel-setup button');
+    if (mode === 'single') {
+      const row = (title: string) => Array.from(form.querySelectorAll<HTMLInputElement>('.option-grid input'))
+        .find(el => el.parentElement!.textContent === title)!;
+      const count = () => form.querySelectorAll('.option-grid input:checked').length;
+      const toggle = () => form.querySelector<HTMLButtonElement>('.wf-card-selection button')!;
+      expect(count()).toBe(29);
+      await f.change('.wf-parallel-setup select', 'builder');
+      expect(toggle()?.textContent).toBe('Deselect all');
+      toggle().focus();
+      await act(async () => toggle().click());
+      expect(document.activeElement).toBe(toggle());
+      expect(count()).toBe(0);
+      expect(submit.disabled).toBe(true);
+      expect(prepare()?.disabled).toBe(true);
+      expect(toggle().textContent).toBe('Select all plan cards');
+      await act(async () => toggle().click());
+      expect(count()).toBe(29);
+      expect(row('Other work').checked).toBe(false);
+      await act(async () => toggle().click());
+      await act(async () => row('Preview').click());
+      expect(count()).toBe(1);
+      expect(quick()?.value).toBe('builder');
+      expect(prepare()?.textContent).toBe('Set up the step');
+      await act(async () => row('Board card').click());
+      expect(prepare()?.textContent).toBe('Set up parallel work');
+      await act(async () => row('Board card').click());
+      expect(quick()?.value).toBe('builder');
+      expect(form.querySelector('.dialog-actions small')!.textContent).toContain('“Set up the step”');
+      expect(git).not.toHaveBeenCalled();
+      await act(async () => prepare()!.click());
+      expect(git).toHaveBeenCalledExactlyOnceWith({ action: 'inspect', projectId });
+      expect(create).not.toHaveBeenCalled();
+      await act(async () => submit.click());
+      expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        cardIds: ['later'], taskPlanId: receipt.planId,
+        steps: [expect.objectContaining({ agentId: 'builder', useWorktree: true, parallel: false })],
+      }));
+      expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+      return;
+    }
     if (personal) {
       const row = (name: string) => Array.from(form.querySelectorAll<HTMLInputElement>('.option-grid input'))
         .find(el => el.parentElement!.textContent?.startsWith(name))!;
@@ -237,7 +284,7 @@ it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', '
       expect(quick()).toBeNull();
       await act(async () => row('Other work').click());
       await act(async () => row('Preview').click());
-      expect(quick()).toBeNull();
+      expect(quick()?.value).toBe('');
       await act(async () => row('Preview').click());
       expect(quick()?.value).toBe('');
       await f.change('.wf-parallel-setup select', 'builder');
@@ -255,6 +302,23 @@ it.each(['local', 'team', 'append', 'missing', 'denied', 'replaced', 'cancel', '
     if (mode === 'earlier') {
       const earlier = () => form.querySelector<HTMLButtonElement>('.wf-prerequisites button')!;
       const chosen = () => Array.from(form.querySelectorAll('.option-grid input:checked'), el => el.parentElement!.textContent);
+      const firstCard = form.querySelector<HTMLInputElement>('.option-grid input')!;
+      await f.change('.wf-parallel-setup select', 'builder');
+      await act(async () => firstCard.click());
+      expect(chosen()).toEqual(['Preview']);
+      expect(earlier().textContent).toContain('(3)');
+      expect(quick()?.value).toBe('builder');
+      await act(async () => earlier().click());
+      expect(chosen()).toEqual(['Board card', 'Preview', 'Menu', 'Prices']);
+      await act(async () => earlier().click());
+      expect(chosen()).toEqual(['Preview']);
+      expect(quick()?.value).toBe('builder');
+      expect(prepare()?.textContent).toBe('Set up the step');
+      const selection = form.querySelector<HTMLButtonElement>('.wf-card-selection button')!;
+      await act(async () => selection.click());
+      await act(async () => selection.click());
+      expect(quick()?.value).toBe('builder');
+      await f.change('.wf-parallel-setup select', '');
       expect(chosen()).toEqual(['Board card', 'Preview']);
       expect(earlier().textContent).toContain('(2)');
       expect(form.querySelector('.wf-prerequisites')?.textContent).toContain('Menu');

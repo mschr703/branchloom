@@ -32,20 +32,22 @@ interface Props {
   children: ReactNode;
 }
 
+const setupHelp = { empty: 'selectCards', single: 'singleSetupHelp', line: 'lineSetupHelp', parallel: 'parallelSetupHelp' } as const;
+
 /** Offer this only for an untouched local plan. Preparing the step updates the
  * same form as ticking the individual boxes. It neither saves nor starts it. */
-function QuickSetup({ snapshot, language, column, line, onPrepare, programs: lookup }: Pick<Props, 'snapshot' | 'language' | 'onPrepare' | 'programs'> & {
+function QuickSetup({ snapshot, language, column, mode, onPrepare, programs: lookup }: Pick<Props, 'snapshot' | 'language' | 'onPrepare' | 'programs'> & {
   column: ProjectSnapshot['columns'][number];
-  /** The cards can only run one after another. Then the step does not promise more. */
-  line: boolean;
+  mode: keyof typeof setupHelp;
 }) {
   const [profile, setProfile] = useState('');
   const agents = snapshot.agents.filter(agent => agent.enabled);
   const selected = agents.find(agent => agent.id === profile);
+  const ready = mode !== 'empty' && !!selected && !lookup.blocked(selected);
   const t = workflowLabels(language);
   const hint = useId();
   return <div className="wf-parallel-setup">
-    <p id={hint}>{t(line ? 'lineSetupHelp' : 'parallelSetupHelp')}</p>
+    <p id={hint}>{t(setupHelp[mode])}</p>
     <div className="wf-parallel-fields">
       <label>{t('agentFor', column.name)}
         <select value={selected?.id ?? ''} aria-describedby={hint} onChange={event => setProfile(event.target.value)}>
@@ -53,10 +55,9 @@ function QuickSetup({ snapshot, language, column, line, onPrepare, programs: loo
           {agents.map(agent => <option key={agent.id} value={agent.id}>{lookup.label(agent)}</option>)}
         </select>
       </label>
-      <button className={selected && !lookup.blocked(selected) ? 'primary-button' : 'secondary-button'}
-        type="button" disabled={!selected || lookup.blocked(selected)}
-        onClick={() => { if (selected && !lookup.blocked(selected)) onPrepare(column.id, selected.id, !line); }}>
-        {t(line ? 'prepareStep' : 'prepareParallel')}
+      <button className={ready ? 'primary-button' : 'secondary-button'} type="button" disabled={!ready}
+        onClick={() => { if (ready) onPrepare(column.id, selected.id, mode === 'parallel'); }}>
+        {t(mode === 'parallel' ? 'prepareParallel' : 'prepareStep')}
       </button>
     </div>
     <AgentAvailability agent={selected} lookup={lookup} />
@@ -78,7 +79,9 @@ export function WorkflowDraftDialog({ snapshot, language, editing, planCardIds, 
   const cards = snapshot.cards.filter(card => !card.archivedAt || editing && cardIds.includes(card.id));
   const cardSet = new Set(cards.map(card => card.id));
   const implementations = snapshot.columns.filter(column => column.projectId === snapshot.project.id && column.name.trim().toLowerCase() === 'executing');
-  const fromPlan = !!planCardIds?.length && cardIds.length > 0 && cardIds.every(id => planCardIds.includes(id));
+  const planOnly = !!planCardIds?.length && cardIds.every(id => planCardIds.includes(id));
+  const fromPlan = planOnly && cardIds.length > 0;
+  const canTogglePlan = planOnly && !editing && !snapshot.team && planCardIds.length > 1 && planCardIds.every(id => cardSet.has(id));
   const own = useMemo(() => new Set(snapshot.team ? [] : snapshot.cards
     .filter(card => !card.archivedAt && card.projectId === snapshot.project.id && hasPersonalNote(card.description))
     .map(card => card.id)), [snapshot]);
@@ -89,7 +92,7 @@ export function WorkflowDraftDialog({ snapshot, language, editing, planCardIds, 
   const [expansion, setExpansion] = useState<{ before: string[]; ids: string[]; fromPlan: boolean }>();
   const expanded = expansion && expansion.ids.length === cardIds.length && expansion.ids.every((id, i) => cardIds[i] === id)
     ? expansion : undefined;
-  const suggested = (fromPlan || expanded?.fromPlan) && !editing && !snapshot.team && implementations.length === 1
+  const suggested = (planOnly || expanded?.fromPlan) && !editing && !snapshot.team && implementations.length === 1
     ? implementations[0] : undefined;
   const [untouched, setUntouched] = useState(true);
   const focusAgent = useRef(false);
@@ -120,7 +123,8 @@ export function WorkflowDraftDialog({ snapshot, language, editing, planCardIds, 
     setExpansion({ before: cardIds, ids, fromPlan });
     onCards(ids);
   }
-  const quick = untouched && !steps && !missing.length && cardIds.length > 1 && suggested && !suggested.autoStart &&
+  const mode = !cardIds.length ? 'empty' : cardIds.length === 1 ? 'single' : line ? 'line' : 'parallel';
+  const quick = untouched && !steps && !missing.length && suggested && !suggested.autoStart &&
     !suggested.agentId && !suggested.model && !suggested.effort && snapshot.agents.some(agent => agent.enabled);
   const ready = !!name.trim() && cardIds.length > 0 && !missing.length && steps > 0 && !needsProof && !reviewProblem;
   useLayoutEffect(() => {
@@ -165,7 +169,12 @@ export function WorkflowDraftDialog({ snapshot, language, editing, planCardIds, 
       <fieldset className="wf-draft-body" disabled={busy}>
         <label>{t('name')}<input required maxLength={100} value={name} onChange={event => onName(event.target.value)} placeholder={t('nameHint')} /></label>
         <section className="form-section">
-          <h3>{t('cards')} · {cardIds.length}</h3>
+          <div className="wf-card-selection">
+            <h3>{t('cards')} · {cardIds.length}</h3>
+            {canTogglePlan && <button type="button" className="text-button" onClick={() => select(cardIds.length ? [] : [...planCardIds])}>
+              {t(cardIds.length ? 'deselectAll' : 'selectPlanCards')}
+            </button>}
+          </div>
           {fromPlan && planCardIds?.length === cardIds.length && !missing.length && !earlier.length && !ownCount && <p>{t('cardPlan')}</p>}
           {!missing.length && (earlier.length > 0 || expanded) && <div className="wf-prerequisites">
             <div role="status">
@@ -199,13 +208,13 @@ export function WorkflowDraftDialog({ snapshot, language, editing, planCardIds, 
         <section className="form-section">
           <h3>{t('steps')} · {steps}</h3>
           {quick && suggested ? <>
-            <QuickSetup key={suggested.id} snapshot={snapshot} column={suggested} line={line} language={language} programs={programs}
+            <QuickSetup key={suggested.id} snapshot={snapshot} column={suggested} mode={mode} language={language} programs={programs}
               onPrepare={(id, profile, together) => { focusAgent.current = true; onPrepare(id, profile, together); }} />
             <p>{t('chooseOwnSteps')}</p>
           </> : <p>{suggested && !steps ? t('implementationStep', suggested.name) : t('stepHelp')} {editing ? t('append') : t('initialOrder')}</p>}
           {children}
           {withCopies && <>
-            {!line && <p>{t('parallelHelp')}</p>}
+            {mode === 'parallel' && <p>{t('parallelHelp')}</p>}
             {!snapshot.team && typeof window.studio.projectGitSetup === 'function' &&
               <ProjectGitSetup currentOnly key={snapshot.project.id} projectId={snapshot.project.id} language={language} onSaving={setPreparing} disabled={saving} />}
           </>}
@@ -215,7 +224,7 @@ export function WorkflowDraftDialog({ snapshot, language, editing, planCardIds, 
       <div className="dialog-actions">
         <small id={help} ref={feedback} tabIndex={-1} role={failure ? 'alert' : 'status'}>
           {failure || reviewProblem || (!name.trim() ? t('chooseName') : !cardIds.length ? t('selectCards') :
-            quick ? t('quickOrManual', t(line ? 'prepareStep' : 'prepareParallel')) : !steps ? t('chooseStep') : needsProof ? t('checkModel') :
+            quick ? t('quickOrManual', t(mode === 'parallel' ? 'prepareParallel' : 'prepareStep')) : !steps ? t('chooseStep') : needsProof ? t('checkModel') :
               unavailable ? t('draftProgramMissing', unavailable) : t('draftOnly'))}
         </small>
         <button className="secondary-button" type="button" onClick={close} disabled={busy}>{t('cancel')}</button>

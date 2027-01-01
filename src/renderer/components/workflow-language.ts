@@ -510,6 +510,13 @@ const labels = {
     'zh-CN': '请检查所选智能体的模型和推理级别。',
     ru: 'Проверьте модель и уровень рассуждений агента.',
   },
+  deselectAll: {
+    de: 'Alle abwählen', en: 'Deselect all', fr: 'Tout désélectionner', 'zh-CN': '取消全选', ru: 'Снять выделение',
+  },
+  selectPlanCards: {
+    de: 'Alle Karten aus dem Plan wählen', en: 'Select all plan cards', fr: 'Sélectionner toutes les cartes du plan',
+    'zh-CN': '选择计划中的所有卡片', ru: 'Выбрать все карточки плана',
+  },
   cardPlan: {
     de: 'Die Karten aus deinem Plan sind ausgewählt. Ihre Abhängigkeiten bleiben erhalten.',
     en: 'The cards from your plan are selected. Their dependencies are preserved.',
@@ -706,6 +713,13 @@ const labels = {
   },
   chooseProfile: {
     de: 'Profil auswählen', en: 'Choose a profile', fr: 'Choisir un profil', 'zh-CN': '选择配置', ru: 'Выберите профиль',
+  },
+  singleSetupHelp: {
+    de: 'Diese Karte bekommt eine eigene Arbeitskopie. Nach dem Speichern startest du den Workflow selbst.',
+    en: 'This card gets its own working copy. You start the workflow after saving it.',
+    fr: 'Cette carte dispose de sa propre copie de travail. Vous lancez le flux après l’enregistrement.',
+    'zh-CN': '这张卡片使用独立的工作副本。保存后，你可以手动启动工作流。',
+    ru: 'У этой карточки будет своя рабочая копия. После сохранения вы сами запускаете процесс.',
   },
   lineSetupHelp: {
     de: 'Diese Karten bauen aufeinander auf und laufen nacheinander. Jede bekommt eine eigene Arbeitskopie.',
