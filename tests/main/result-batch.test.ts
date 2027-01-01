@@ -584,6 +584,23 @@ describe('joint local results', () => {
     expect(f.preview().cardIds).toEqual(f.selection.cardIds);
   }, 90_000);
 
+  it('binds a card already queued to the newly previewed target for its combined test and review', async () => {
+    const f = await fixture(), { store, projectId, a, repo } = f;
+    const queued = enqueueIntegration(store, a.card.id);
+    const old = f.preview(), target = commit(repo, 'earlier.txt', 'earlier\n');
+    await expect(f.apply(old.previewToken)).rejects.toThrow('geändert');
+    const current = f.preview();
+    expect(current.targetHead).toBe(target);
+    expect(integrationQueue(store, projectId)).toEqual([queued]);
+    const done = await f.apply(current.previewToken);
+    expect(done.targetHead).toBe(target);
+    expect(integrationQueue(store, projectId).find(row => row.cardId === a.card.id))
+      .toMatchObject({ id: queued.id, state: 'integrated', targetHead: target, integratedHead: done.integratedHead });
+    const entry = integrationResultFolder(store, projectId).entries.find(row => row.cardId === a.card.id);
+    expect(entry).toMatchObject({ review: { matchesSavedSnapshot: true }, test: { matchesSavedSnapshot: true, state: 'passed' } });
+    expect(readFileSync(join(repo, 'earlier.txt'), 'utf8')).toBe('earlier\n');
+  }, 90_000);
+
   it('previews without touching refs, tests the combined tree and records a single fast-forward for both cards', async () => {
     const f = await fixture();
     const before = git(f.repo, 'show-ref');

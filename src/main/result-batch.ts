@@ -114,7 +114,7 @@ function openResult(store: StudioStore, cardId: string, run: ReturnType<typeof s
 
 /** A plain queue reservation can still join the batch. Reviews, tests and merges
  * already started for one card stay there. A failed batch has its own retry. */
-function individualPending(store: StudioStore, projectId: string, cardId: string): boolean {
+export function individualPending(store: StudioStore, projectId: string, cardId: string): boolean {
   return !!store.db.prepare(`SELECT 1 FROM integration_items i
     WHERE i.project_id=? AND i.card_id=? AND i.source_kind='local-run'
       AND i.state IN ('queued','ready','blocked')
@@ -229,16 +229,25 @@ function queuePositions(store: StudioStore, scope: Scope) {
       target_head: string; source_head: string; card_fingerprint: string; cards: string | null;
       reviewed: number; tested: number; divergent: number;
     }>;
+  const earlier = new Set<string>();
   for (const row of entries) {
     const s = scope.sources.find(item => item.card.cardId === row.card_id);
     const retry = row.cards && row.state === 'blocked' &&
       (JSON.parse(row.cards) as ResultBatchCard[]).some(c => c.cardId === row.card_id && c.sourceHead === s?.card.sourceHead);
     if (!s || row.repository_key !== scope.repository || row.target_branch !== scope.targetBranch ||
-      row.target_head !== scope.targetHead || row.source_kind !== 'local-run' || row.divergent ||
+      row.source_kind !== 'local-run' || row.divergent ||
       row.card_fingerprint !== s.fingerprint || (!retry && (row.reviewed || row.tested || row.source_head !== s.card.sourceHead ||
         !['queued', 'ready'].includes(row.state))))
       throw Error(BATCH_QUEUE_WAIT);
+    // Earlier cards may have advanced the same branch. Only a bare place in line can follow
+    // them into a fresh preview. An existing batch and its evidence stay on their original target.
+    if (row.target_head !== scope.targetHead) {
+      if (retry || !oid.test(row.target_head)) throw Error(BATCH_QUEUE_WAIT);
+      earlier.add(row.target_head);
+    }
   }
+  if (earlier.size && git(scope.targetPath, ['rev-list', '--max-count=1', ...earlier, '^' + scope.targetHead, '--']).trim())
+    throw Error(BATCH_QUEUE_WAIT);
   return entries;
 }
 
@@ -374,9 +383,9 @@ function reserve(store: StudioStore, plan: Prepared) {
         scope.targetHead, preview.resultHead, scope.name);
     const tests = items.map((item, index) => {
       const s = scope.sources[index]!;
-      db.prepare(`UPDATE integration_items SET source_head=?, preview_token=?, state=?, reason=?, updated_at=?,
+      db.prepare(`UPDATE integration_items SET source_head=?, target_head=?, preview_token=?, state=?, reason=?, updated_at=?,
         owner_pid=?, approval_mode='manual', review_mode='human' WHERE id=?`)
-        .run(preview.resultHead, id, first === item ? 'integrating' : 'blocked',
+        .run(preview.resultHead, scope.targetHead, id, first === item ? 'integrating' : 'blocked',
           'Gemeinsame Prüfung läuft.', at, first === item ? process.pid : null, item);
       const values = [item, s.card.cardId, preview.resultHead, scope.targetHead, s.fingerprint];
       db.prepare(`INSERT INTO integration_reviews (item_id, card_id, source_head, target_head, card_fingerprint, reviewed_at)

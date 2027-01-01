@@ -342,7 +342,7 @@ function queueWorksOn(store: StudioStore, row: Row): boolean {
 }
 
 /** Takes a card out of the line again. The card and the project stay as they are, and so does a merge somebody worked on. */
-export function withdrawIntegration(store: StudioStore, cardId: string): void {
+export function withdrawIntegration(store: StudioStore, cardId: string, mode?: 'turn'): void {
   store.card(cardId);
   store.db.transaction(() => {
     const row = rowForCard(store, cardId);
@@ -351,7 +351,8 @@ export function withdrawIntegration(store: StudioStore, cardId: string): void {
     if (store.db.prepare("SELECT 1 FROM integration_test_runs WHERE item_id = ? AND state = 'running'").get(row.id))
       throw new Error('An integration test is still running for this card.');
     if (queueWorksOn(store, row)) throw new Error('The queue is still working on this card.');
-    discardAttempt(store, cardId);
+    // A turn has no permission to detach an unresolved or manually edited merge from its card.
+    if (!discardAttempt(store, cardId, mode) && mode === 'turn') return;
     store.db.prepare('DELETE FROM integration_items WHERE id = ?').run(row.id);
   }).immediate();
 }
@@ -418,9 +419,10 @@ interface HeldUp { token: string | null; error: unknown; until: number }
 const heldUp = new WeakMap<StudioStore, Map<string, HeldUp>>(), ASK_GIT_AGAIN_MS = 60_000;
 
 /** Refresh the actual Git base and card revision. Divergence remains visible and untouched. */
-export function prepareIntegration(store: StudioStore, cardId: string): IntegrationItem {
+export function prepareIntegration(store: StudioStore, cardId: string, checkTurn?: () => void): IntegrationItem {
   heldUp.get(store)?.delete(cardId);
   const row = rowForCard(store, cardId);
+  checkTurn?.();
   if (!row) throw new Error('Card is not in the integration queue.');
   if (row.state === 'integrated' || row.state === 'integrating') throw new Error('Integration is already completed or being reconciled.');
   if (row.preview_token && store.db.prepare(`SELECT 1 FROM integration_batches b JOIN integration_items i
@@ -446,9 +448,12 @@ export function prepareIntegration(store: StudioStore, cardId: string): Integrat
         : 'The member result could not be prepared.');
     }
   }
+  // A review can arrive while Git is reading. Keep the write lock only for the check and update.
+  const save = (write: () => IntegrationItem) => checkTurn
+    ? store.db.transaction(() => { checkTurn(); return write(); }).immediate() : write();
   const look = lookAtCard(store, cardId), review = look?.review;
   if (!look || !review?.targetBranch || repositoryKey(look.project.commonDir) !== row.repository_key || review.targetBranch !== row.target_branch)
-    return update(store, row.id, 'blocked', 'The target repository or branch changed. The queued target must be reviewed.');
+    return save(() => update(store, row.id, 'blocked', 'The target repository or branch changed. The queued target must be reviewed.'));
   const card = store.card(cardId);
   const attempt = divergentIntegration(store, cardId, look);
   // A started merge must not hide what a person has to solve first, such as open files in the project.
@@ -461,10 +466,12 @@ export function prepareIntegration(store: StudioStore, cardId: string): Integrat
   const sourceHead = attempt?.state === 'ready' && attempt.resultHead ? attempt.resultHead : review.sourceHead;
   const previewToken = ready && review.targetBranch ? (attempt
     ? divergentPreviewToken(cardId, sourceHead, review.targetBranch, review.targetHead, look.stamp) : review.previewToken) : null;
-  store.db.prepare(`UPDATE integration_items SET source_head = ?, target_head = ?, card_fingerprint = ?, preview_token = ?, state = ?, reason = ?, updated_at = ? WHERE id = ?`)
-    .run(sourceHead, review.targetHead, cardFingerprint(store, cardId), previewToken,
-      ready ? 'ready' : 'blocked', reason || null, stamp(), row.id);
-  return item(rowForCard(store, cardId)!);
+  return save(() => {
+    store.db.prepare(`UPDATE integration_items SET source_head = ?, target_head = ?, card_fingerprint = ?, preview_token = ?, state = ?, reason = ?, updated_at = ? WHERE id = ?`)
+      .run(sourceHead, review.targetHead, cardFingerprint(store, cardId), previewToken,
+        ready ? 'ready' : 'blocked', reason || null, stamp(), row.id);
+    return item(rowForCard(store, cardId)!);
+  });
 }
 
 /** For a card of this computer `own` names its folder and the repository, and whether the result was joined somewhere else. */
@@ -698,8 +705,9 @@ function requireAutomaticEvidence(store: StudioStore, row: Row): void {
 
 /** Shared durable target slot and ff-only checks for both deliberate policies. */
 function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'manual' | 'automatic'; withoutTest?: boolean; lastRun?: LastRunDoubt;
-  expectedMember?: ExpectedMemberIntegration }): IntegrationItem {
+  expectedMember?: ExpectedMemberIntegration }, checkTurn?: () => void): IntegrationItem {
   const row = rowForCard(store, input.cardId);
+  checkTurn?.();
   if (row) assertProjectCanStart(store, row.project_id);
   if (!row || row.state !== 'ready' || !row.preview_token) throw new Error('Prepare this integration again before approval.');
   if (row.source_kind === 'member-transfer') {
@@ -721,6 +729,7 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
     throw new Error('Card run or browser QA changed since preparation. Prepare again.');
   requireBoundEvidence(store, row, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, row), input.withoutTest, own.commonDir);
   store.db.transaction(() => {
+    checkTurn?.();
     assertProjectCanStart(store, row.project_id);
     const current = rowForCard(store, input.cardId);
     if (!current || current.state !== 'ready' || current.preview_token !== previewToken) throw new Error('Integration state changed.');
@@ -766,9 +775,9 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
 
 /** The UI's explicit one-card merge remains available regardless of project policy. */
 export function approveIntegration(store: StudioStore, input: { cardId: string; confirm: boolean; withoutTest?: true; lastRun?: LastRunDoubt;
-  expectedMember?: ExpectedMemberIntegration }): IntegrationItem {
+  expectedMember?: ExpectedMemberIntegration }, checkTurn?: () => void): IntegrationItem {
   if (input.confirm !== true) throw new Error('Explicit integration approval is required.');
-  return integratePrepared(store, { cardId: input.cardId, mode: 'manual', withoutTest: input.withoutTest === true, lastRun: input.lastRun, expectedMember: input.expectedMember });
+  return integratePrepared(store, { cardId: input.cardId, mode: 'manual', withoutTest: input.withoutTest === true, lastRun: input.lastRun, expectedMember: input.expectedMember }, checkTurn);
 }
 
 /** The oldest released card of every target branch goes first. One that cannot go on holds up nobody. Never prepare, run tests, or resolve conflicts here. */

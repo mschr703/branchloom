@@ -114,6 +114,8 @@ Unter **Karten gemeinsam testen oder übernehmen** wählst du bis zu 20 fertige 
 
 Ohne Test hält Branchloom bei der ersten Karte an, die dich braucht, zum Beispiel wenn sie dieselbe Stelle ändert wie das Projekt oder dort inzwischen etwas Neues liegt. Was schon übernommen ist, bleibt, und die übrigen Karten liegen weiter bereit.
 
+Nach einer Unterbrechung wählst du die übrigen Karten erneut aus und prüfst die neue Vorschau. Eine bloße Vormerkung reicht dafür aus. Bei einem Konflikt oder einer begonnenen Einzelprüfung öffnest du die Karte und gehst zu **Änderungen**. Dort kannst du die Prüfung fortsetzen. Dieser Schritt kann auch nötig sein, wenn die App während der Übernahme geschlossen wurde und der Ausgang noch unklar ist.
+
 ### Zurücknehmen
 
 Bei einer Karte, die du hier übernommen hast, steht **Zurücknehmen**. Branchloom zeigt, was verschwindet, und nimmt es mit einem Klick [wieder aus dem Projekt](INTEGRATION_QUEUE.md#zurücknehmen). Danach ist die Karte wieder offen, und **Doch wieder übernehmen** bringt die Änderung zurück. Im Cloud-Projekt öffnet der Knopf das Ergebnis an der Karte, dort geht es weiter.

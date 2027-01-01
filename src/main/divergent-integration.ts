@@ -276,8 +276,8 @@ export const ignoredFiles = (path: string): string[] =>
     .split('\0').filter(line => line.startsWith('!! ')).map(line => line.slice(3));
 
 /** Whether a folder holds nothing but what Git alone makes of both commits, so that it can be made again at any time. */
-function untouched(path: string, own: { target: string; source: string }): boolean {
-  try { return !ignoredFiles(path).length && madeByGit(path, own); } catch (error) { return unlessSlow(error, false); }
+function untouched(path: string, own: { target: string; source: string }, checkIndex = false): boolean {
+  try { return !ignoredFiles(path).length && madeByGit(path, own, checkIndex); } catch (error) { return unlessSlow(error, false); }
 }
 
 /**
@@ -292,7 +292,7 @@ export function reviewedCommit(db: StudioStore['db'], cardId: string, head: stri
 }
 
 /** The same for everything except the files that Git ignores. */
-export function madeByGit(path: string, own: { target: string; source: string }): boolean {
+export function madeByGit(path: string, own: { target: string; source: string }, checkIndex = false): boolean {
   try {
     const merging = existsSync(git(path, ['rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD']).output);
     const head = git(path, ['rev-parse', 'HEAD']).output;
@@ -311,10 +311,16 @@ export function madeByGit(path: string, own: { target: string; source: string })
         copyGitIndex(git(path, ['rev-parse', '--path-format=absolute', '--git-path', 'index']).output, env.GIT_INDEX_FILE);
         git(path, ['-c', disabledHooks, 'add', '--all', '--', '.'], false, false, env);
         tree = git(path, ['write-tree'], false, false, env).output;
+        // A person may have staged other contents and then restored the working file.
+        // Compare with the real index without touching the age of its copy before add.
+        if (checkIndex && git(path, ['diff', '--cached', '--quiet', '--no-ext-diff', '--no-textconv',
+          '--ignore-submodules=none', tree, '--'], true).status !== 0) return false;
       } finally { removeFolder(folder); }
     }
     // The names decide what the marks of a conflict say, so they are the ones of the merge itself.
-    const expected = git(path, ['merge-tree', '--write-tree', '--name-only', '--no-messages', merging ? 'HEAD' : first, second], true).output.split('\n')[0];
+    const merge = git(path, ['merge-tree', '--write-tree', '--name-only', '--no-messages', merging ? 'HEAD' : first, second], true);
+    if (checkIndex && merge.status !== 0) return false;
+    const expected = merge.output.split('\n')[0];
     return !!expected && commitHash.test(expected) && expected === tree;
   } catch (error) { return unlessSlow(error, false); }
 }
@@ -404,11 +410,15 @@ export function takeAway(store: StudioStore, row: Pick<AttemptRow, 'item_id' | '
 }
 
 /** Before a card leaves the line: a folder nobody worked in goes with it. Everything else stays where it is. */
-export function discardAttempt(store: StudioStore, cardId: string): void {
+export function discardAttempt(store: StudioStore, cardId: string, mode?: 'turn'): boolean {
   const row = rowForCard(store, cardId), attempt = row && divergentIntegration(store, cardId);
-  if (!row || !attempt || attempt.state === 'missing') return;
-  try { if (untouched(row.path, { target: row.target_head, source: row.original_source_head })) takeAway(store, row); }
-  catch { /* A folder that cannot be checked or moved stays. */ }
+  if (!row) return true;
+  if (!attempt || attempt.state === 'missing' || (mode === 'turn' && attempt.conflicts.length)) return false;
+  try {
+    if (!untouched(row.path, { target: row.target_head, source: row.original_source_head }, mode === 'turn')) return false;
+    takeAway(store, row);
+    return true;
+  } catch { return false; }
 }
 
 /** After an adoption the result is in the project, so its folder is not needed any more. It stays if it contains anything else. */
