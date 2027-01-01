@@ -11,6 +11,7 @@ import { claudeCommands } from './claude-commands';
 import { projectCodexWorkflowAccess } from './project-agent-rights';
 import { busyCards } from './team-coordination';
 import { validateCardRunDependencyAddition } from './parallel-runs';
+import { checkSplitOrder, splitOrder } from './run-dependency-query';
 import { projectPauseRequested } from './project-pause';
 import { openWorkflowRound } from './workflow-round-ledger';
 import { directWorkflowLinks } from './workflow-card-link';
@@ -245,6 +246,7 @@ export function applyWorkflowPlan(store: StudioStore, input: ApplyWorkflowPlan):
     if (!start) throw new Error('Project needs a board column.');
     const busy = new Set(snapshot.workflows.filter(flow => flow.state !== 'done' && flow.state !== 'cancelled' && !flow.queueSkip).flatMap(flow => flow.cardIds));
     for (const session of store.runningSessionsForProject(projectId)) busy.add(session.cardId);
+    const before = splitOrder(store.db, projectId);
     const members = new Map(plan.tasks.map(task => {
       const match = input.bindings.find(binding => binding?.taskId === task.id);
       if (!match) throw new Error('Missing workflow task.');
@@ -304,6 +306,8 @@ export function applyWorkflowPlan(store: StudioStore, input: ApplyWorkflowPlan):
       });
     }
     if (borrowed.size) throw Error(conflict);
+    // Several parents for the same task may together exceed the limit after a split.
+    if (before) checkSplitOrder(store.db, projectId, { before });
     return requestId;
   }).immediate();
 }

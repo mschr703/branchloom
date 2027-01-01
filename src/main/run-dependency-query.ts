@@ -57,18 +57,25 @@ function savedLinks(includePlanLinks: boolean, targets: 'targets' | 'origins') {
  * inherits the inputs of its source. Each terminal part supplies its own result.
  * UNION also bounds traversal of old malformed data. Keep the saved endpoints for
  * editing, exports and teams. In particular a plan must never acquire a new owner. */
-function projectLinks(includePlanLinks: boolean, proposed: boolean, restored = false) {
+function projectLinks(includePlanLinks: boolean, order?: { proposed?: Proposal; restored: boolean }) {
   return `parts(parent,child,previous,at) AS NOT MATERIALIZED (
       SELECT s.parent_card_id,s.child_card_id,s.depends_on_card_id,s.created_at
       FROM card_splits s JOIN cards c ON c.id=s.child_card_id JOIN cards p ON p.id=s.parent_card_id
-      WHERE c.project_id=p.project_id ${restored ? '' : 'AND c.archived_at IS NULL AND c.id NOT IN (SELECT card_id FROM local_card_trash)'}
+      WHERE c.project_id=p.project_id ${order?.restored ? '' : 'AND c.archived_at IS NULL AND c.id NOT IN (SELECT card_id FROM local_card_trash)'}
         AND c.project_id NOT IN (SELECT project_id FROM team_projects)
         AND s.depends_on_card_id IS NOT s.parent_card_id
     ), entries(child,origin,at) AS (
       SELECT id,id,'' FROM cards WHERE id IN targets
       UNION SELECT e.child,s.parent,max(e.at,s.at) FROM entries e JOIN parts s ON s.child=e.origin WHERE s.previous IS NULL
     ), origins AS (SELECT origin FROM entries),
-    saved AS (${savedLinks(includePlanLinks, 'origins')}${proposed ? `
+    saved AS (${savedLinks(includePlanLinks, 'origins')}${order ? `
+      -- Plan-only relationships also participate in cycles and limits. They never
+      -- become editable board links or substitute for the workflow's own gate.
+      UNION ALL SELECT child.card_id,p.id,p.title,p.content_revision,p.project_id,'plan',''
+      FROM workflow_plan_members child JOIN workflows w ON w.id=child.workflow_id
+      JOIN json_each(child.after_json) step JOIN workflow_plan_members parent ON parent.workflow_id=step.value
+      JOIN cards p ON p.id=parent.card_id
+      WHERE child.card_id IN origins AND w.state NOT IN ('done','cancelled')` : ''}${order?.proposed ? `
       UNION ALL SELECT @child,id,title,content_revision,project_id,'manual','' FROM cards WHERE id=@first` : ''}),
     ends AS NOT MATERIALIZED (
       SELECT s.* FROM parts s WHERE NOT EXISTS (SELECT 1 FROM parts t WHERE t.parent=s.parent AND t.previous=s.child)
@@ -82,12 +89,14 @@ function projectLinks(includePlanLinks: boolean, proposed: boolean, restored = f
 export function runDependencyQuery(includePlanLinks = false, resolveSplits = !includePlanLinks, mode?: 'live') {
   if (!resolveSplits) return savedLinks(includePlanLinks, 'targets');
   return `SELECT * FROM (
-    WITH RECURSIVE ${projectLinks(includePlanLinks, false)},
+    WITH RECURSIVE ${projectLinks(includePlanLinks)},
     boundaries(child,parent) AS (
       -- Only entry parts inherit inputs. Every part remains subject to holds
       -- on the entire original, even after its own predecessor was accepted.
       SELECT s.child,s.parent FROM parts s WHERE s.child IN targets
       UNION SELECT l.child,l.first FROM links l WHERE EXISTS (SELECT 1 FROM parts s WHERE s.parent=l.first)
+      -- A direct choice of a part must respect holds on its original, too.
+      UNION SELECT l.child,s.parent FROM links l JOIN parts s ON s.child=l.first
       UNION SELECT b.child,s.parent FROM boundaries b JOIN parts s ON s.child=b.parent
     ), holds AS MATERIALIZED (
       SELECT b.child,b.parent,${splitHold(mode === 'live')} AS reason FROM boundaries b JOIN cards p ON p.id=b.parent
@@ -110,13 +119,14 @@ export function hasSplits(db: Database.Database, projectId: string): boolean {
     WHERE c.project_id=? AND c.project_id NOT IN (SELECT project_id FROM team_projects) LIMIT 1`).get(projectId);
 }
 
-/** Test only the two endpoints that could change: a part waiting on its source's
- * inputs, or a card waiting on an original that has been split. */
+/** Only a part or a card waiting on a split original or one of its parts needs expansion. */
 export function splitEndpoints(db: Database.Database, targets: readonly string[], inputs: readonly string[]): boolean {
   if (!db.prepare('SELECT 1 FROM card_splits LIMIT 1').get()) return false;
   return !!db.prepare(`SELECT 1 FROM card_splits s JOIN cards c ON c.id=s.child_card_id
-    WHERE (s.child_card_id IN (SELECT value FROM json_each(?)) OR s.parent_card_id IN (SELECT value FROM json_each(?)))
-    AND c.project_id NOT IN (SELECT project_id FROM team_projects) LIMIT 1`).get(JSON.stringify(targets), JSON.stringify(inputs));
+    WHERE (s.child_card_id IN (SELECT value FROM json_each(@targets))
+        OR s.child_card_id IN (SELECT value FROM json_each(@inputs))
+        OR s.parent_card_id IN (SELECT value FROM json_each(@inputs)))
+    AND c.project_id NOT IN (SELECT project_id FROM team_projects) LIMIT 1`).get({ targets: JSON.stringify(targets), inputs: JSON.stringify(inputs) });
 }
 
 /** Include both sides in the preview token. A new outgoing link does not touch the
@@ -138,7 +148,7 @@ type Graph = Map<string, Set<string>>;
 function graph(db: Database.Database, projectId: string, restored: boolean, proposed?: Proposal): Graph {
   const edges = new Map<string, Set<string>>();
   const rows = db.prepare(`WITH RECURSIVE targets AS (SELECT id FROM cards WHERE project_id=@projectId),
-    ${projectLinks(true, !!proposed, restored)}
+    ${projectLinks(true, { proposed, restored })}
     SELECT DISTINCT child, first FROM links WHERE NOT EXISTS (SELECT 1 FROM ends WHERE parent=first)`)
     .raw().all({ projectId, ...proposed }) as [string, string][];
   for (const [child, first] of rows) {
@@ -217,11 +227,15 @@ export function blockSplitCycles(db: Database.Database, rows: {
   project_id: string; child_card_id: string; prerequisite_id: string; split_block?: string | null;
 }[]) {
   for (const project of new Set(rows.map(row => row.project_id))) {
-    if (!hasSplits(db, project)) continue;
-    const edges = graph(db, project, false), pending = remaining(edges);
-    if (!pending.size) continue;
+    const order = splitOrder(db, project);
+    if (!order) continue;
+    const pending = remaining(order.active);
+    // Archiving an entry can hide a loop without invalidating old approvals for its
+    // other parts. Follow that loop through its successors until it is repaired.
+    const restored = order.restored === order.active ? pending : remaining(order.restored);
+    if (!pending.size && !restored.size) continue;
     for (const row of rows) {
-      if (row.project_id === project && !row.split_block && pending.has(row.prerequisite_id))
+      if (row.project_id === project && !row.split_block && (pending.has(row.prerequisite_id) || restored.has(row.prerequisite_id)))
         row.split_block = SPLIT_CYCLE;
     }
   }

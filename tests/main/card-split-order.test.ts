@@ -8,6 +8,7 @@ import { cardRunGate, reserveCardSession, setCardRunDependencies } from '../../s
 import { queueOutlook } from '../../src/main/queue-outlook';
 import { confirmWhiteboardEdgeDependency, createWhiteboardEdge, createWhiteboardNode, previewWhiteboardEdgeDependency } from '../../src/main/whiteboard';
 import { directWorkflowLinks } from '../../src/main/workflow-card-link';
+import { applyWorkflowPlan, discardWorkflowPlanRun, saveWorkflowPlan } from '../../src/main/workflow-plan';
 import { board, closeBoards, finishByHand, type Board } from './queue-side-by-side-fixture';
 
 afterEach(closeBoards);
@@ -30,6 +31,16 @@ function connect(f: Board, from: string, to: string) {
   const request = { projectId, edgeId: edge.id, direction: 'source-before-target' as const };
   const preview = previewWhiteboardEdgeDependency(f.store, request);
   return confirmWhiteboardEdgeDependency(f.store, { ...request, previewToken: preview.previewToken });
+}
+
+function applyPlan(f: Board, titles: string[], after: number[][]) {
+  const projectId = f.project.id;
+  const bindings = titles.map((title, i) => ({ taskId: 'item' + i, card: f.store.card(f.id(title)) }));
+  const plan = saveWorkflowPlan(f.store, { projectId, previous: null, plan: { name: 'Bundle', tasks: bindings.map(({ card, taskId }, i) => ({
+    id: taskId, title: card.title, description: 'Sample', after: after[i]!.map(index => bindings[index]!.taskId),
+    steps: [{ columnId: f.columns[2]!.id, role: null, requireApproval: false, instruction: 'Check the result' }],
+  })) } });
+  applyWorkflowPlan(f.store, { ...plan, requestId: 'stages', bindings });
 }
 
 function chain(git = false) {
@@ -291,6 +302,50 @@ describe('split queue order', () => {
     expect(before(f, 'Karte 2')).toEqual([]);
     expect(next(f)).toContain('Karte 2');
     expect(f.store.latestSession(cardId)).toBeNull();
+  });
+
+  it('refuses a board link that would close a loop through a plan-only predecessor of a part', () => {
+    const f = board({ cards: 4, git: false });
+    split(f, 'Karte 1', ['First part', 'Last part']);
+    applyPlan(f, ['Karte 2', 'First part'], [[], [0]]);
+    f.reopen();
+    expect(() => link(f, 'Karte 2', 'Karte 1')).toThrow(/Zyklus/);
+    expect(before(f, 'Karte 2')).toEqual([]);
+    expect(cardWaits(f.store, f.project.id)[f.id('First part')]).toMatchObject([{ source: 'plan', cardId: f.id('Karte 2') }]);
+    link(f, 'Karte 4', 'Karte 3');
+    discardWorkflowPlanRun(f.store, { projectId: f.project.id, runId: 'stages' });
+    link(f, 'Karte 2', 'Karte 1');
+    expect(before(f, 'Karte 2')).toEqual(['Last part']);
+    expect(before(f, 'Karte 4')).toEqual(['Karte 3']);
+    expect(f.starts).toHaveLength(0);
+  });
+
+  it('rolls back both plan-only steps that would close a loop through an original outside the plan', () => {
+    const f = board({ cards: 3, git: false });
+    split(f, 'Karte 1', ['First part', 'Last part']);
+    link(f, 'Karte 2', 'Karte 1');
+    const prior = f.store.snapshot(f.project.id).workflows;
+    expect(() => applyPlan(f, ['Karte 2', 'Karte 3', 'First part'], [[], [0], [1]])).toThrow(/Zyklus/);
+    f.reopen();
+    expect(f.store.snapshot(f.project.id).workflows).toEqual(prior);
+    expect(f.store.db.prepare('SELECT * FROM workflow_plan_members').all()).toEqual([]);
+    expect(before(f, 'Karte 2')).toEqual(['Last part']);
+    expect(next(f)).toContain('First part');
+  });
+
+  it.each([true, false])('checks all the new plan inputs together before saving any workflow (bind original: %s)', bind => {
+    const f = board({ cards: 4, git: false });
+    split(f, 'Karte 1', Array.from({ length: bind ? 8 : 7 }, (_, i) => 'Piece ' + i), false);
+    if (!bind) link(f, 'Karte 3', 'Karte 1');
+    const tasks = [bind ? 'Karte 1' : 'Karte 4', 'Karte 2', 'Karte 3'];
+    const prior = f.store.snapshot(f.project.id).workflows;
+    expect(() => applyPlan(f, tasks, [[], [], [0, 1]])).toThrow(/acht Vorgänger/);
+    expect(f.store.snapshot(f.project.id).workflows).toEqual(prior);
+    expect(f.store.db.prepare('SELECT * FROM workflow_plan_members').all()).toEqual([]);
+    applyPlan(f, tasks, [[], [], [0]]);
+    expect(f.store.snapshot(f.project.id).workflows).toHaveLength(prior.length + 3);
+    if (!bind) expect(cardWaits(f.store, f.project.id)[f.id('Karte 3')]).toHaveLength(8);
+    expect(f.starts).toHaveLength(0);
   });
 
   it('reserves the eighth input while a parallel part is archived', () => {

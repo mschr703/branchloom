@@ -86,6 +86,41 @@ describe('local starts after reopening an older split', () => {
     expect(f.starts.map(run => run.title)).toEqual(['Independent', 'T2']);
   }, 30_000);
 
+  it('keeps both successors blocked when archiving the entry hides an old loop', () => {
+    const f = splitBoard();
+    const cardId = f.card('Next').id, later = f.card('Later').id;
+    f.card('Unrelated');
+    changeCardWait(f.store, { cardId, prerequisiteCardId: f.id('T2'), waits: true });
+    changeCardWait(f.store, { cardId: later, prerequisiteCardId: cardId, waits: true });
+    finishByHand(f, 'T2', 'Next');
+    finishByHand(f, 'Next', 'Later');
+    const gate = (id: string) => cardRunGate(f.store, id);
+    const check = () => {
+      expect(gate(cardId).canStart).toBe(false);
+      expect(gate(later).canStart).toBe(false);
+      expect(freeCards(f.store).has(later)).toBe(false);
+      expect(f.store.runnableQueueCandidates(f.project.id).map(card => card.title)).toEqual(['Unrelated']);
+    };
+    expect(gate(later).canStart).toBe(true);
+    const remove = restoreOldEdge(f, 'T2');
+    check();
+    f.store.setCardArchived({ id: f.id('T1'), archived: true });
+    f.reopen();
+    check();
+    const link = { prerequisiteCardId: f.id('T2'), cardIds: [cardId], revision: cardWaits(f.store, f.project.id)[cardId]!
+      .find(wait => wait.cardId === f.id('T2'))!.revision };
+    releaseCardWaits(f.store, { ...link, released: false });
+    expect(() => releaseCardWaits(f.store, { ...link, released: true })).toThrow(/Zyklus/);
+    f.store.setCardArchived({ id: f.id('T1'), archived: false });
+    check();
+    remove();
+    expect(gate(cardId).canStart).toBe(false);
+    expect(cardWaits(f.store, f.project.id)[cardId]![0]?.state).toBe('confirm');
+    releaseCardWaits(f.store, { ...link, released: true });
+    expect(gate(cardId).canStart).toBe(true);
+    expect(gate(later).canStart).toBe(true);
+  });
+
   it.each(['hand', 'workflow'])('blocks a successor even with a matching %s release from a part in a cycle', async kind => {
     const f = splitBoard();
     const cardId = f.card('Next').id;
