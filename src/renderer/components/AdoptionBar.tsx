@@ -52,7 +52,7 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
   const bar = useRef<HTMLDivElement>(null);
   const [answerable, setAnswerable] = useState(false);
   // Where stepping back leads out again, a click opened it.
-  const clicked = useRef(!!onCancel || !!returned);
+  const clicked = useRef<boolean | 'release'>(!!onCancel || !!returned);
   const target = item?.targetBranch ?? branch;
   const busy = adoptionBusy(step);
   useEffect(() => {
@@ -68,16 +68,19 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
     const active = document.activeElement;
     // Someone may have gone on somewhere else while Git was at work.
     const elsewhere = !!active && active !== document.body && !bar.current?.contains(active);
-    if (busy && held.current && !elsewhere) clicked.current = true;
+    if (busy && held.current && !elsewhere && !clicked.current) clicked.current = true;
     held.current = false;
     if (busy || !clicked.current || (asks(step) && !answerable)) return;
+    // After giving up a place, another Enter must not reserve it again and run the test.
+    const released = clicked.current === 'release' && step.kind === 'open' && !inLine;
     clicked.current = false;
     if (elsewhere) return;
     held.current = true;
     // Someone about to stop the test must not hit the confirmation instead.
     if (active?.matches('button:enabled')) return;
-    (bar.current?.querySelector<HTMLElement>('button:not(:disabled)') ?? bar.current)?.focus({ preventScroll: true });
-  }, [step, busy, answerable]);
+    const next = released ? null : bar.current?.querySelector<HTMLElement>('button:not(:disabled)');
+    (next ?? bar.current)?.focus({ preventScroll: true });
+  }, [step, busy, answerable, inLine]);
 
   const main = (label: string, onClick: () => void, icon?: ReactNode) => <button type="button" className={quiet ? 'secondary-button' : 'primary-button'}
     disabled={busy || (asks(step) && !answerable)} onClick={() => { clicked.current = true; onClick(); }}>{icon}{label}</button>;
@@ -223,11 +226,12 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
       buttons = solve ? <>{solve}{other(t('again'), again)}</> : main(t('again'), again);
     }
   }
+  const release = step.kind === 'open' && !onCancel;
   const leave = inLine || onCancel ? <button type="button" className="text-button" disabled={busy && !['loading', 'testing'].includes(step.kind)} onClick={() => {
-    clicked.current = true;
+    clicked.current = release ? 'release' : true;
     // Something may be left that the person has to see before this place closes.
     if (inLine) void adoption.cancel().then(async free => { if (free && onCancel && !(await leftOf(adoption.cardId)).length) onCancel(); }); else onCancel?.();
-  }}>{t(step.kind === 'open' && !onCancel ? 'release' : 'cancel')}</button> : null;
+  }}>{t(release ? 'release' : 'cancel')}</button> : null;
   return <>
     <div className="adoption-bar" ref={bar} role="group" aria-label={t('area')} tabIndex={-1} data-step={step.kind}
       onKeyDown={event => { if (event.repeat && event.key === 'Enter') event.preventDefault(); }}>

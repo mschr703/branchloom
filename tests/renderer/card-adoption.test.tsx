@@ -92,6 +92,67 @@ async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview
 }
 const step = (view: { bar: () => HTMLElement | null }) => view.bar()?.dataset.step;
 
+describe('keyboard after withdrawing a queued card', () => {
+  // jsdom sends the key events but does not activate the focused button by itself.
+  const enter = () => act(async () => {
+    const active = document.activeElement!;
+    const allowed = active.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    if (allowed && active instanceof HTMLButtonElement) active.click();
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+  });
+
+  async function queued() {
+    const view = await mount({ queue: [row()], script: 'verify' });
+    await vi.waitFor(async () => { await act(async () => undefined); expect(view.buttons()).toEqual(['Übernehmen', 'Nicht mehr vormerken']); });
+    view.bar()!.querySelectorAll('button')[1]!.focus();
+    return view;
+  }
+
+  it('leaves a second Enter harmless until Tab reaches the adoption button', async () => {
+    const view = await queued();
+    await enter();
+    expect(view.buttons()).toEqual(['Übernehmen']);
+    await enter();
+    expect(view.calls).toEqual(['withdraw']);
+    expect(view.queue()).toEqual([]);
+    const bar = view.bar()!;
+    expect(document.activeElement).toBe(bar);
+    // Follow the normal Tab order from the group into its first enabled control.
+    expect(bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))).toBe(true);
+    const next = [...bar.querySelectorAll<HTMLButtonElement>('button:enabled')].find(button => button.tabIndex >= 0)!;
+    expect(next.textContent).toBe('Übernehmen');
+    next.focus();
+    await enter();
+    expect(view.calls).toEqual(['withdraw', 'enqueue', 'prepare', 'test']);
+    expect(step(view)).toBe('confirm');
+  });
+
+  it('leaves focus outside the bar if the person moved on during withdrawal', async () => {
+    const view = await queued();
+    let finish!: () => void;
+    const withdraw = view.studio.withdrawIntegration.getMockImplementation()!;
+    view.studio.withdrawIntegration.mockImplementationOnce(async id => { await new Promise<void>(resolve => { finish = resolve; }); return withdraw(id); });
+    await enter();
+    expect(step(view)).toBe('checking');
+    const elsewhere = view.host.querySelector<HTMLButtonElement>('.review-diff button:enabled')!;
+    elsewhere.focus();
+    await act(async () => finish());
+    expect(view.calls).toEqual(['withdraw']);
+    expect(view.buttons()).toEqual(['Übernehmen']);
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it('still returns to the main button after cancelling a confirmation', async () => {
+    const view = await mount();
+    await view.press('Übernehmen');
+    expect(view.buttons()).toEqual(['Geprüft, jetzt übernehmen', 'Abbrechen']);
+    view.bar()!.querySelectorAll('button')[1]!.focus();
+    await enter();
+    expect(view.buttons()).toEqual(['Übernehmen']);
+    expect(document.activeElement).toBe(view.bar()!.querySelector('button'));
+  });
+});
+
 describe('the way of a card into the project', () => {
   it('needs two clicks, and the second one is the confirmation for exactly what is shown', async () => {
     const view = await mount();
