@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,9 +17,10 @@ import type { SubmitCardCheckDelivery } from '../../src/shared/card-check-delive
 
 const question = 'Bleibt die Beschriftung auch auf schmalen Geräten lesbar?';
 const observation = 'Synthetic observation must stay local.';
-const terminal = vi.hoisted(() => ({ write: vi.fn(), token: '', prompt: '' }));
+const terminal = vi.hoisted(() => ({ write: vi.fn(), token: '', prompt: '', args: [] as string[] }));
 vi.mock('node-pty', () => ({
   spawn(_command: string, args: string[], { env }: { env: Record<string, string> }) {
+    terminal.args = [...args];
     terminal.token = env.BRANCHLOOM_AGENT_QUESTION_TOKEN!;
     terminal.prompt = args.at(-1)!;
     return { onData() {}, onExit() {}, kill() {}, write: terminal.write };
@@ -27,7 +29,7 @@ vi.mock('node-pty', () => ({
 vi.mock('node:child_process', async original => {
   const unavailable = () => { throw new Error('No external processes in mailbox tests.'); };
   return { ...await original<typeof import('node:child_process')>(), spawn: unavailable, spawnSync: unavailable,
-    execFile: unavailable, execFileSync: unavailable };
+    execFile: unavailable, execFileSync: vi.fn(unavailable) };
 });
 
 let store: StudioStore;
@@ -97,8 +99,13 @@ it('uses the direct card launch grant and never writes review text or Enter to t
   try {
     writeFileSync(join(directory, 'codex'), '');
     vi.stubEnv('PATH', directory);
+    // The inventory is synthetic. All other process requests still throw.
+    vi.mocked(execFileSync).mockReturnValueOnce(JSON.stringify([{ name: 'Roblox_Studio', enabled: true }]));
     const session = runner.start({ cardId: f.source.cardId, agentId: f.agent.id, directCardStart: true,
       prompt: 'Synthetic task', mode: 'interactive' });
+    expect(execFileSync).toHaveBeenCalledOnce();
+    expect(vi.mocked(execFileSync).mock.calls[0]?.[1]).toEqual(['mcp', 'list', '--json']);
+    expect(terminal.args).toContain('mcp_servers.Roblox_Studio.enabled=false');
     expect(terminal.prompt).toContain('designQuestions');
     expect(terminal.prompt).not.toContain(question);
     const preview = service.preview(f.source)!;
@@ -109,6 +116,7 @@ it('uses the direct card launch grant and never writes review text or Enter to t
     runner.stop(session.id);
     expect((await f.read(terminal.token)).status).toBe(401);
   } finally {
+    vi.mocked(execFileSync).mockReset();
     vi.unstubAllEnvs();
     runner.dispose();
     rmSync(directory, { recursive: true, force: true });
