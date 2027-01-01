@@ -10,7 +10,7 @@
   position: sticky; top: var(--adoption-top, 0px); z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
   box-sizing: border-box; min-height: 53px; margin: 0; padding: 8px 0; background: var(--adoption-surface, var(--surface)); border-bottom: 1px solid var(--border);
 }
-.adoption-bar:focus { outline: none; }
+.adoption-bar:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .adoption-bar[data-step] > p { flex: 1 1 170px; min-width: 0; max-width: 68ch; margin: 0; font-size: 13px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
 .adoption-bar[data-step] > p[data-wrong] { color: var(--danger); }
 .project-result-content .adoption-bar[data-step] > p[role='alert']:not([data-wrong]) { color: var(--text); }
