@@ -373,7 +373,7 @@ export function ProjectCheckPanel({ projectId, remote, language, onOpenCard }: P
         {tested && (config.steps.some(step => step.manual)
           ? <p>{t('Die Angabe gilt für diese Prüfung. Für eine neue Runde bestätige deine Beobachtungen erneut.')}</p>
           : spent && <p>{t(roundsSpent && callsSpent ? 'Prüfrunden und Modellaufrufe sind ausgeschöpft.'
-            : roundsSpent ? 'Die letzte freigegebene Prüfrunde ist beendet.'
+            : roundsSpent ? 'Für diesen Auftrag ist keine weitere Prüfrunde freigegeben.'
             : 'Alle freigegebenen Modellaufrufe sind verbraucht.')}</p>)}
       </section>}
       {!editing && <History team={!!remote} t={t} reports={history} openCard={onOpenCard} disabled={disabled}

@@ -183,9 +183,9 @@ export const projectCheckText = phraseBook({
     'Une proposition et un test nécessitent au moins deux appels au modèle.',
     '生成建议并进行测试至少需要两次模型调用。', 'Для предложения и проверки нужно не менее двух обращений к модели.',
   ],
-  'Die letzte freigegebene Prüfrunde ist beendet.': [
-    'The last approved check round has ended.', 'Le dernier tour de vérification autorisé est terminé.',
-    '最后一轮获准的检查已结束。', 'Последний разрешённый раунд проверки завершён.',
+  'Für diesen Auftrag ist keine weitere Prüfrunde freigegeben.': [
+    'No further rounds are approved for this check.', 'Aucun autre tour n’est autorisé pour cette vérification.',
+    '本次检查未获准进行更多轮次。', 'Для этой проверки не разрешены дополнительные раунды.',
   ],
   'Alle freigegebenen Modellaufrufe sind verbraucht.': [
     'All approved model calls have been used.', 'Tous les appels au modèle autorisés ont été utilisés.',

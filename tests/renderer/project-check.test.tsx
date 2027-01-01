@@ -204,11 +204,13 @@ it('shows a measured failure separately from the missing assessment and its caus
   const prior = failed();
   const message = 'Codex-Reserve unterschritten. Prüfe Einstellungen → Agentenläufe.';
   const summary = 'Messung gespeichert. Auswertung noch offen.';
-  await mount({ ...prior, phase: 'error', message,
+  await mount({ ...prior, config: { ...config, maxRounds: 1 }, phase: 'error', message,
     history: [{ ...prior.history[0]!, analysisMissing: true, summary }] });
   expect(find('.project-check-body > [role=alert]').textContent).toBe(message);
   expect(find('.project-check-report summary').textContent).toContain('Bewertung durch das Prüfprofil fehlt');
   expect(find('.project-check-report').textContent).toContain(summary);
+  expect(find('.project-check-section').textContent).toContain('Für diesen Auftrag ist keine weitere Prüfrunde freigegeben.');
+  expect(button('Ablauf erneut prüfen')).toBeUndefined();
   expect(find('.project-check-report').textContent).toContain('Buchung fehlgeschlagen');
   expect(button('Nacharbeit als Karte anlegen').disabled).toBe(false);
 });
@@ -326,14 +328,19 @@ it('drops unsent text once the check itself has changed', async () => {
 });
 
 it.each([
-  { maxRounds: 1, calls: 0, reason: 'Die letzte freigegebene Prüfrunde ist beendet.' },
+  { maxRounds: 1, calls: 0, reason: 'Für diesen Auftrag ist keine weitere Prüfrunde freigegeben.' },
   { maxRounds: 2, calls: 2, reason: 'Alle freigegebenen Modellaufrufe sind verbraucht.' },
   { maxRounds: 1, calls: 2, reason: 'Prüfrunden und Modellaufrufe sind ausgeschöpft.' },
   { maxRounds: 2, calls: 1, reason: '' },
 ])('explains the actual check limit after an incomplete round ($maxRounds rounds, $calls calls)', async ({ maxRounds, calls, reason }) => {
-  const { projectCheck } = await mount(view({ config: { ...config, target: studio, maxRounds, maxCalls: 2 }, targets: [target, studio],
-    calls, phase: 'untested', history: [{ at: 1000, phase: 'untested', target: studio,
-      summary: 'Suche unvollständig', observations: [{ status: 'untested', detail: 'Offen' }] }] }));
+  // A proposal and a partial assessment use two calls. A wholly unmeasured round needs no assessment.
+  const steps = [{ action: 'standing' as const, target: '', expected: '' }, ...config.steps];
+  const { projectCheck } = await mount(view({ config: { ...config, steps, target: studio, maxRounds, maxCalls: 2 }, targets: [target, studio],
+    calls, phase: 'untested', history: [{ at: 1000, phase: 'untested', target: studio, steps,
+      summary: 'Suche unvollständig', observations: [
+        calls ? { status: 'pass', detail: 'Die Figur stand auf dem Boden.' } : { status: 'untested', detail: 'Offen' },
+        { status: 'untested', detail: 'Offen' },
+      ] }] }));
   const status = find('.project-check-section').textContent!;
   expect(status).toContain(`Prüfrunden 1 / ${maxRounds}`);
   expect(status).toContain(`Modellaufrufe ${calls} / 2`);
@@ -342,7 +349,7 @@ it.each([
     expect(status).toContain(reason);
     expect(button('Ablauf erneut prüfen')).toBeUndefined();
   } else {
-    expect(status).not.toMatch(/letzte freigegebene|verbraucht|ausgeschöpft/);
+    expect(status).not.toMatch(/keine weitere Prüfrunde|verbraucht|ausgeschöpft/);
     expect(button('Ablauf erneut prüfen').disabled).toBe(false);
   }
   expect(button('Neue Prüfung einrichten').disabled).toBe(false);
@@ -350,12 +357,12 @@ it.each([
 });
 
 it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('translates check limits separately from the result (%s)', async language => {
-  await mount({ ...failed(), calls: 0, config: { ...config, maxRounds: 1 } }, language);
+  await mount({ ...failed(), config: { ...config, maxRounds: 1 } }, language);
   const t = projectCheckText.speak(language);
   const section = find('.project-check-section').textContent!;
   expect(section).toContain(t('Prüfrunden') + ' 1 / 1');
-  expect(section).toContain(t('Modellaufrufe') + ' 0 / 3');
-  expect(section).toContain(t('Die letzte freigegebene Prüfrunde ist beendet.'));
+  expect(section).toContain(t('Modellaufrufe') + ' 2 / 3');
+  expect(section).toContain(t('Für diesen Auftrag ist keine weitere Prüfrunde freigegeben.'));
   expect(section).not.toMatch(/Prüfrunden|Modellaufrufe|freigegebene/);
 });
 
@@ -446,7 +453,7 @@ it('requires explicit consent for user observations, cancels automatic actions a
   expect(projectCheck).toHaveBeenLastCalledWith({ scope, action: 'run', revision: 'r1', config: sent });
   expect(find('.project-check-report').textContent).toContain(manual.detail);
   expect(find('.project-check-section').textContent).toContain('bestätige deine Beobachtungen erneut');
-  expect(find('.project-check-section').textContent).not.toContain('Die letzte freigegebene Prüfrunde');
+  expect(find('.project-check-section').textContent).not.toContain('keine weitere Prüfrunde');
   expect(button('Ablauf erneut prüfen')).toBeUndefined();
   await click('Neue Prüfung einrichten');
   expect(find<HTMLSelectElement>('ol select').value).toBe('');
