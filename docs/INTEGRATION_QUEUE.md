@@ -11,6 +11,7 @@ Im Reiter **Änderungen** steht oben eine Leiste mit genau einem nächsten Schri
 | Das Projekt verlangt einen Test | Er startet nach **Übernehmen** von selbst. **Abbrechen** stoppt ihn |
 | Zusammengeführt, aber das Projekt hat keinen Test | [**Ohne Test übernehmen**](G02_DIVERGENT_INTEGRATION.md#ohne-automatischen-test) nach einer Warnung |
 | Der letzte Lauf wurde gestoppt | [**Trotzdem übernehmen**](#nach-einem-gestoppten-lauf) nach einer Warnung, oder **Neuen Lauf vorbereiten** |
+| Die unabhängige Prüfung hat die Fassung abgelehnt | Lies die Rückmeldung und wähle im Workflow **Nachbessern lassen**. Falls du die Änderung selbst geprüft hast, kannst du bei einer Einzelkarte bewusst **Trotzdem übernehmen** wählen. |
 | Der letzte Lauf ist gescheitert | **Neuen Lauf vorbereiten** |
 | Eine Entscheidung, Regel oder Quelle für die Karte hat sich [nach dem Lauf geändert](DECISION_INBOX.md#wenn-sich-eine-vorgabe-während-der-arbeit-ändert) | Darunter steht, was sich geändert hat. **Neuen Lauf vorbereiten** schreibt es in den Auftrag, der Agent arbeitet dann mit der aktuellen Vorgabe |
 | Eine neue Entscheidung hat mit der Karte nur ein Wort gemeinsam | Sie steht als Hinweis bei **Geprüft, jetzt übernehmen**. Passt das Ergebnis nicht dazu, **Neuen Lauf vorbereiten** |
@@ -24,6 +25,8 @@ Im Reiter **Änderungen** steht oben eine Leiste mit genau einem nächsten Schri
 | Seit dem Ansehen kam etwas dazu | **Angesehen, weiter** nach dem neuen Vergleich. Bei einer neuen Vorgabe zeigt die Leiste sie und fragt neu |
 
 Das sind meist zwei Klicks, mit und ohne Test. Der zweite ist die Erklärung, die gezeigte Änderung geprüft zu haben, und die Freigabe. Er lässt sich erst nach einem Moment drücken, damit ein Doppelklick ihn nicht auslöst. Die Knöpfe für den Agenten legen nur einen Auftrag im Feld der Karte ab, gestartet wird er von Hand.
+
+Wenn **Trotzdem übernehmen** oder **Ohne Test übernehmen** erscheint, bleibt die Entscheidung offen. Bei einer vorgemerkten Karte liegt der Tastaturfokus auf der Leiste. Mit **Tab** erreichst du die einzelnen Knöpfe. Ein weiteres **Enter** auf der Leiste übernimmt nichts und lässt die Vormerkung bestehen.
 
 **Abbrechen** stoppt einen laufenden Test und nimmt die Karte wieder aus der Reihe. Das Projekt und der Ordner der Karte bleiben, wie sie sind. Ein Ordner für die Zusammenführung verschwindet nur, wenn niemand darin gearbeitet hat. Bestätigung und Testergebnis dieses Versuchs gelten danach nicht mehr. Das geht auch, während die Automatik läuft: Eine Karte, mit der sie fertig ist, wartet auf dich. Gesperrt ist es nur, solange die Übernahme schon schreibt oder die Automatik selbst noch an der Karte arbeitet, zum Beispiel an ihrem Test. Für **Vom Agenten lösen lassen** und **Selbst lösen** gilt dasselbe.
 

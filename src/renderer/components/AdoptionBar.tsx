@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, GitMerge } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import { SharedProject } from '../shared-project';
@@ -55,6 +55,18 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
   const clicked = useRef<boolean | 'release'>(!!onCancel || !!returned);
   const target = item?.targetBranch ?? branch;
   const busy = adoptionBusy(step);
+  const again = () => void adoption.check();
+  const reviews = useReviewWay(adoption.cardId, step.kind === 'confirm' || step.kind === 'stuck' && step.obstacle === 'review', () => { clicked.current = true; again(); });
+  const override = step.kind === 'confirm' && !reviews && !!(step.untested || step.lastRun || step.agentReview?.verdict === 'refused');
+  const primary = useRef<HTMLButtonElement>(null);
+  // Cancelling a queued result also withdraws it. A second Enter must do neither.
+  const cancel = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    // The browser can keep the same button focused when a new verdict replaces its action.
+    if (override && document.activeElement === primary.current) {
+      (cancel.current ?? bar.current)?.focus({ preventScroll: true });
+    }
+  }, [override, step]);
   useEffect(() => {
     setAnswerable(false);
     if (!asks(step)) return;
@@ -78,16 +90,14 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
     held.current = true;
     // Someone about to stop the test must not hit the confirmation instead.
     if (active?.matches('button:enabled')) return;
-    const next = released ? null : bar.current?.querySelector<HTMLElement>('button:not(:disabled)');
+    const next = released ? null : override ? cancel.current : bar.current?.querySelector<HTMLElement>('button:not(:disabled)');
     (next ?? bar.current)?.focus({ preventScroll: true });
-  }, [step, busy, answerable, inLine]);
+  }, [step, busy, answerable, inLine, override]);
 
-  const main = (label: string, onClick: () => void, icon?: ReactNode) => <button type="button" className={quiet ? 'secondary-button' : 'primary-button'}
+  const main = (label: string, onClick: () => void, icon?: ReactNode) => <button ref={primary} type="button" className={quiet ? 'secondary-button' : 'primary-button'}
     disabled={busy || (asks(step) && !answerable)} onClick={() => { clicked.current = true; onClick(); }}>{icon}{label}</button>;
   const other = (label: string, onClick: () => void) => <button type="button" className="text-button" disabled={busy}
     onClick={() => { clicked.current = true; onClick(); }}>{label}</button>;
-  const again = () => void adoption.check();
-  const reviews = useReviewWay(adoption.cardId, step.kind === 'confirm' || step.kind === 'stuck' && step.obstacle === 'review', () => { clicked.current = true; again(); });
   const cardFolder = () => void window.studio.openCardWorktree({ projectId: adoption.projectId, cardId: adoption.cardId }).catch(adoption.fail);
   const joinedFolder = () => void window.studio.openDivergentIntegration(adoption.cardId).catch(adoption.fail);
   const taken = ({ whole, branch: from }: CardMerge) => whole.map(file => t(file.from === 'card' ? 'fromCard' : 'fromBranch', file.path, from));
@@ -227,7 +237,7 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
     }
   }
   const release = step.kind === 'open' && !onCancel;
-  const leave = inLine || onCancel ? <button type="button" className="text-button" disabled={busy && !['loading', 'testing'].includes(step.kind)} onClick={() => {
+  const leave = inLine || onCancel ? <button ref={inLine ? null : cancel} type="button" className="text-button" disabled={busy && !['loading', 'testing'].includes(step.kind)} onClick={() => {
     clicked.current = release ? 'release' : true;
     // Something may be left that the person has to see before this place closes.
     if (inLine) void adoption.cancel().then(async free => { if (free && onCancel && !(await leftOf(adoption.cardId)).length) onCancel(); }); else onCancel?.();

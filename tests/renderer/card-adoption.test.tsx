@@ -92,7 +92,7 @@ async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview
 }
 const step = (view: { bar: () => HTMLElement | null }) => view.bar()?.dataset.step;
 
-describe('keyboard after withdrawing a queued card', () => {
+describe('keyboard at the adoption decision', () => {
   // jsdom sends the key events but does not activate the focused button by itself.
   const enter = () => act(async () => {
     const active = document.activeElement!;
@@ -107,6 +107,51 @@ describe('keyboard after withdrawing a queued card', () => {
     view.bar()!.querySelectorAll('button')[1]!.focus();
     return view;
   }
+
+  it.each([
+    ['refused', { agentReview: { verdict: 'refused' as const, by: 'Mira' } }, 'Trotzdem übernehmen'],
+    ['stopped', { lastRun: 'stopped' as const }, 'Trotzdem übernehmen'],
+    ['untested', { untested: { script: null, others: false } }, 'Ohne Test übernehmen'],
+  ] as const)('leaves the %s result untouched on a second Enter', async (_, options, label) => {
+    const view = await mount(options);
+    const bar = view.bar()!;
+    bar.querySelector('button')!.focus();
+    await enter();
+    await vi.waitFor(async () => {
+      await act(async () => undefined);
+      expect(step(view)).toBe('confirm');
+      expect(bar.querySelector('button')!.disabled).toBe(false);
+    });
+    await enter();
+    expect(view.calls).toEqual(['enqueue', 'prepare']);
+    expect(view.queue()[0]?.state).toBe('ready');
+    expect(document.activeElement).toBe(bar);
+    const action = bar.querySelector('button')!;
+    expect(action.textContent).toBe(label);
+    action.focus();
+    await enter();
+    expect(view.calls.slice(-2)).toEqual(['review', 'adopt']);
+  });
+
+  it('leaves the keyboard outside while a refusal is being retrieved', async () => {
+    const view = await mount({ agentReview: { verdict: 'refused', by: 'Mira' } });
+    let finish!: () => void;
+    const evidence = view.studio.integrationEvidence.getMockImplementation()!;
+    view.studio.integrationEvidence.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { finish = resolve; });
+      return evidence();
+    });
+    await view.press('Übernehmen');
+    const elsewhere = view.host.querySelector<HTMLButtonElement>('.review-diff button:enabled')!;
+    elsewhere.focus();
+    await act(async () => finish());
+    await vi.waitFor(async () => {
+      await act(async () => undefined);
+      expect(view.bar()!.querySelector('button')!.disabled).toBe(false);
+    });
+    expect(document.activeElement).toBe(elsewhere);
+    expect(view.calls).toEqual(['enqueue', 'prepare']);
+  });
 
   it('leaves a second Enter harmless until Tab reaches the adoption button', async () => {
     const view = await queued();
@@ -210,8 +255,8 @@ describe('the way of a card into the project', () => {
     expect(view.studio.releaseIntegration).toHaveBeenCalledExactlyOnceWith('card');
   });
 
-  it('keeps the keyboard at the bar when everything up to the question runs by itself', async () => {
-    const { host, unmount } = await mount();
+  it.each(['released', 'refused', undefined] as const)('places the keyboard safely after an automatic comparison (review %s)', async verdict => {
+    const { host, unmount, calls } = await mount(verdict && { agentReview: { verdict, by: 'Mira' } });
     act(() => unmount());
     // A browser takes the focus away from a button that is disabled. The page of the test does not do that by itself.
     const browser = new MutationObserver(() => {
@@ -223,8 +268,16 @@ describe('the way of a card into the project', () => {
     const root = createRoot(host), slow = window.studio.prepareIntegration;
     window.studio.prepareIntegration = async id => { await new Promise(resolve => setTimeout(resolve, 20)); return slow(id); };
     onTestFinished(() => { browser.disconnect(); act(() => root.unmount()); });
-    await act(async () => root.render(<ResultAdoption projectId="project" cardId="card" language="de" onAdopted={() => undefined} onCancel={() => undefined} />));
-    await vi.waitFor(async () => { await act(async () => undefined); expect(document.activeElement?.textContent).toBe('Geprüft, jetzt übernehmen'); });
+    await act(async () => root.render(<ResultAdoption projectId="project" cardId="card" language="de" showCode={false} onAdopted={() => undefined} onCancel={() => undefined} />));
+    const bar = host.querySelector<HTMLElement>('.adoption-bar')!;
+    await vi.waitFor(async () => {
+      await act(async () => undefined);
+      expect(bar.dataset.step).toBe('confirm');
+      expect(bar.querySelector('button')!.disabled).toBe(false);
+      expect(document.activeElement).toBe(verdict === 'refused' ? bar : bar.querySelector('button'));
+    });
+    expect(bar.querySelector('button')!.textContent).toBe(verdict === 'refused' ? 'Trotzdem übernehmen' : 'Geprüft, jetzt übernehmen');
+    expect(calls).toEqual(['enqueue', 'prepare']);
   });
 
   it('says at once what is still in the way when the adoption was begun on another page', async () => {
@@ -699,6 +752,29 @@ describe('what is in the way', () => {
       await view.press(label);
       expect(view.calls.slice(-2)).toEqual(['review', 'adopt']);
     });
+
+  it('moves focus off the reused confirmation when the next review refuses the work', async () => {
+    const world = { agentReview: { verdict: 'released', by: 'Erin' } as AgentReviewAnswer };
+    const view = await mount(world);
+    await view.press('Übernehmen');
+    await vi.waitFor(async () => {
+      await act(async () => undefined);
+      expect(document.activeElement?.textContent).toBe('Geprüft, jetzt übernehmen');
+    });
+    view.studio.attestIntegrationReview.mockImplementationOnce(async () => {
+      view.state.requirements = { changed: [], nearby: [lamp] };
+      world.agentReview = { verdict: 'refused', by: 'Sam' };
+      throw Error(moved);
+    });
+    await view.press('Geprüft, jetzt übernehmen');
+    await vi.waitFor(async () => {
+      await act(async () => undefined);
+      expect(view.bar()!.textContent).toContain('Sam hat diesen Stand nicht freigegeben.');
+      expect(view.bar()!.querySelector('button')!.disabled).toBe(false);
+    });
+    expect(document.activeElement).toBe(view.bar());
+    expect(view.calls).toEqual(['enqueue', 'prepare', 'prepare']);
+  });
 
   it('takes nothing over when a decision arrives while the person is looking, and shows it first', async () => {
     const view = await mount({ api: { attestIntegrationReview: vi.fn(async () => {
