@@ -4,8 +4,40 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SharedProjectNavigation, WorkspaceNavigation } from '../../src/renderer/components/WorkspaceNavigation';
 import { ProjectHistoryNavigation } from '../../src/renderer/components/ProjectHistoryNavigation';
+import { LANGUAGE_OPTIONS, type LanguagePreference } from '../../src/renderer/language';
+import { resultPreviewCopy } from '../../src/renderer/components/result-preview-copy';
 
 afterEach(() => { document.body.replaceChildren(); });
+
+it.each(['local', 'shared'])('names the %s results button even when the sidebar only shows icons', async (mode) => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const onResults = vi.fn();
+  const onView = vi.fn();
+  const render = (language: LanguagePreference, resultsActive: boolean) => act(async () => {
+    const props = { activeView: 'board' as const, language, onView, onResults, resultsActive };
+    root.render(mode === 'shared' ? <SharedProjectNavigation {...props} /> : <WorkspaceNavigation {...props} decisionCount={0} />);
+  });
+  try {
+    for (const { value: language } of LANGUAGE_OPTIONS) {
+      await render(language, false);
+      const nav = host.querySelector('nav.side-nav')!;
+      const label = resultPreviewCopy(language)('title');
+      const buttons = nav.querySelectorAll<HTMLButtonElement>(`button[aria-label="${label}"]`);
+      expect(buttons).toHaveLength(1);
+      expect(buttons[0].title).toBe(label);
+      expect(buttons[0].textContent).toBe(label);
+      expect(buttons[0].hasAttribute('aria-current')).toBe(false);
+      buttons[0].click();
+      await render(language, true);
+      expect([...nav.querySelectorAll('[aria-current="page"]')]).toEqual([buttons[0]]);
+    }
+    expect(onResults).toHaveBeenCalledTimes(LANGUAGE_OPTIONS.length);
+    expect(onView).not.toHaveBeenCalled();
+  } finally { await act(async () => root.unmount()); }
+});
 
 it.each(['local', 'shared'])('reveals an externally selected %s destination on horizontal and vertical overflow without moving focus', async (mode) => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

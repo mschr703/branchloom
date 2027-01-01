@@ -152,13 +152,14 @@ function ProjectNavigation(props: NavigationProps & Partial<Props> & { shared?: 
     props.shared ? sharedViewName : viewName);
   const rail = useNavigationRail(props.resultsActive ? 'results' : props.activeView);
   const label = props.shared ? text.shared : text.main;
+  const resultsLabel = resultPreviewCopy(language)('title');
   return <nav ref={rail} className="side-nav" aria-label={label}>
     <div className="nav-primary" role="group" aria-label={planning[language]}>
       <span className="nav-other-title" aria-hidden="true">{planning[language]}</span>
       {planning.items.flatMap(entry => entry.id === 'board' && props.onResults ? [item(entry),
         <button key="results" className={props.resultsActive ? 'nav-item active' : 'nav-item'} type="button"
-          aria-current={props.resultsActive ? 'page' : undefined} onClick={props.onResults}>
-          <PanelsTopLeft size={18} aria-hidden /><span className="nav-label">{resultPreviewCopy(language)('title')}</span>
+          aria-label={resultsLabel} title={resultsLabel} aria-current={props.resultsActive ? 'page' : undefined} onClick={props.onResults}>
+          <PanelsTopLeft size={18} aria-hidden /><span className="nav-label">{resultsLabel}</span>
         </button>] : [item(entry)])}
     </div>
     <div className="nav-other" role="group" aria-label={text.more}>
