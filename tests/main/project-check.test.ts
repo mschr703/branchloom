@@ -21,7 +21,7 @@ async function fixture() {
   let current = { ...board };
   const read = vi.fn(async () => current);
   const repair = vi.fn(async () => ({ id: 'fix', title: 'Points' }));
-  const play = vi.fn(async () => [{ status: 'fail' as 'pass' | 'fail', detail: '20 Pkt.' }]);
+  const play = vi.fn(async () => [{ status: 'fail' as 'pass' | 'fail' | 'untested', detail: '20 Pkt.' }]);
   const answer = vi.fn(async () => JSON.stringify({ summary: 'Everything passed!', gap: '' }));
   const instance = () => new ProjectChecks(store, { read, repair }, 'test', {
     list: async () => [target], play, execute: async call => { writeFileSync(call.outputPath, await answer()); },
@@ -44,6 +44,24 @@ async function fixture() {
 
 describe('project-level acceptance', () => {
   const receipt = { target: projectTarget, steps: [{ ...steps[0]!, expected: 'npm run lint' }], automatic: true };
+
+  it('does not open a repair when a verified step precedes a bounded search and an unattempted step', async () => {
+    const f = await fixture();
+    const observations = [
+      { status: 'pass' as const, detail: 'Standing' },
+      { status: 'untested' as const, detail: 'No conclusive sight line' },
+      { status: 'untested' as const, detail: 'Skipped' },
+    ];
+    f.play.mockResolvedValueOnce(observations);
+    await f.request('run', { steps: [
+      { action: 'standing', target: '', expected: '' },
+      { action: 'visiblePart', target: 'Ferry', expected: '' },
+      { action: 'visible', target: 'Panel', expected: '' },
+    ] });
+    expect(await f.finished()).toMatchObject({ phase: 'untested', history: [{ phase: 'untested', observations }] });
+    await expect(f.request('repair')).rejects.toThrow();
+    expect(f.repair).not.toHaveBeenCalled();
+  });
 
   it('requires an explicit Studio retry after a contribution, preserving the approved route and budget', async () => {
     const f = await fixture();

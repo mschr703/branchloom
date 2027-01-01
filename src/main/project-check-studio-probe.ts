@@ -11,8 +11,8 @@ export function studioCheckProbe({ action, target, expected }: ProjectCheckStep)
 const PROBE = String.raw`
 local http = game:GetService("HttpService")
 local action, target, expected = table.unpack(http:JSONDecode(data))
-local function answer(state, path, camera, distance, score)
-    return http:JSONEncode({state=state,path=path,camera=camera,distance=distance,score=score,age=time()})
+local function answer(state, path, camera, distance, score, reason)
+    return http:JSONEncode({state=state,path=path,camera=camera,distance=distance,score=score,reason=reason,age=time()})
 end
 local run = game:GetService("RunService")
 local players = game:GetService("Players")
@@ -46,63 +46,130 @@ if action == "seated" or action == "standing" then
     return answer("miss")
 end
 
--- Limit traversal and raycasts even for an unexpectedly large place. Multiple scenery models
--- may share a name; movement always compares the very same instance at two times.
+-- Visit siblings before distant scenery. Once a named model is found, check its
+-- parts first. All branches share one budget, including equal names and children.
 if action == "moving" or action == "visiblePart" then
-    local tracked, count, rays = {}, 0, 0
-    local function clear(part)
+    local motion = action == "moving"
+    local tracked, candidates = {}, {}
+    local count, incomplete, matched = 0, false, false
+    local function limited(reason)
+        return answer("limit",nil,nil,nil,nil,reason)
+    end
+    local function visiblePoint(part)
         if part.Transparency >= 1 or part.LocalTransparencyModifier >= 1 then return false end
         local point, onScreen = camera:WorldToViewportPoint(part.Position)
-        if not onScreen or point.Z <= 0 then return false end
-        local origin = camera.CFrame.Position
-        local direction = part.Position - origin
-        if direction.Magnitude > 15000 then return false end
-        local params, skip = RaycastParams.new(), {}
-        for _ = 1,4 do
-            rays += 1
-            if rays > 64 then return false end
-            params.ExcludeInstances = skip
-            local hit = workspace:Raycast(origin, direction, params)
-            if not hit or hit.Instance == part then return true end
-            local other = hit.Instance
-            if other:IsA("Terrain") or (other.Transparency < 0.8 and other.LocalTransparencyModifier < 0.8) then return false end
-            table.insert(skip,other)
+        if onScreen and point.Z > 0 then return true end
+        -- A centre outside the viewport does not rule out a clipped edge.
+        -- Bound the part by a camera-aligned cube at its widest viewing plane.
+        local radius = part.Size.Magnitude * 0.5
+        if not incomplete and point.Z + radius > 0 then
+            local frame, size = camera.CFrame, camera.ViewportSize
+            local far = part.Position + frame.LookVector * radius
+            local diagonal = (frame.RightVector - frame.UpVector) * radius
+            local lo = camera:WorldToViewportPoint(far - diagonal)
+            local hi = camera:WorldToViewportPoint(far + diagonal)
+            if lo.X <= size.X and hi.X >= 0 and lo.Y <= size.Y and hi.Y >= 0 then incomplete = true end
         end
         return false
     end
-    local function visit(parent, inside, depth)
-        if depth > 64 then return "limit" end
-        for _,item in parent:GetChildren() do
-            count += 1
-            if count > 16000 or rays > 64 then return "limit" end
-            if count % 800 == 0 then task.wait() end
-            local part = item:IsA("BasePart")
-            local named = item.Name == target and (part or item:IsA("Model"))
-            if action == "moving" and named then
-                if #tracked >= 128 then return "limit" end
-                table.insert(tracked,{item,item:GetPivot().Position})
-            elseif action == "visiblePart" and part and (named or inside) and clear(item) then
-                return "hit"
+    local function collect()
+        local queue, focus, nextIndex = {{workspace,0}}, {}, 1
+        while #focus > 0 or nextIndex <= #queue do
+            local row = table.remove(focus)
+            if not row then
+                row = queue[nextIndex]
+                nextIndex += 1
             end
-            local result = visit(item,inside or named,depth+1)
-            if result then return result end
+            local parent, depth, owner = row[1], row[2], row[3]
+            if depth > 64 then
+                incomplete = true
+                continue
+            end
+            for _,item in parent:GetChildren() do
+                if count >= 16000 then incomplete = true; return end
+                count += 1
+                if count % 800 == 0 then task.wait() end
+                local part = item:IsA("BasePart")
+                local named = item.Name == target and (part or item:IsA("Model"))
+                local source = named and item or owner
+                if named then matched = true end
+                if motion and named then
+                    if #tracked >= 128 then incomplete = true; return end
+                    table.insert(tracked,{item,item:GetPivot().Position})
+                elseif not motion and part and source and visiblePoint(item) then
+                    table.insert(candidates,{item,source,(item.Position-camera.CFrame.Position).Magnitude})
+                end
+                -- Only a model may delegate visibility to its descendants.
+                local model = named and not part and item or owner
+                table.insert(not motion and model and focus or queue,{item,depth+1,model})
+            end
         end
     end
     if target == "" then
         if not character or not character:IsDescendantOf(workspace) then return answer("loading") end
         table.insert(tracked,{character,character:GetPivot().Position})
     else
-        local result = visit(workspace,false,0)
-        if result then return answer(result) end
-    end
-    if #tracked == 0 then return answer("miss") end
-    task.wait(0.45)
-    for _,sample in tracked do
-        if sample[1]:IsDescendantOf(workspace) then
-            local distance = (sample[1]:GetPivot().Position - sample[2]).Magnitude
-            if distance >= 0.1 then return answer("hit",nil,nil,distance) end
+        collect()
+        if not matched then
+            if incomplete then return limited("incomplete") end
+            return answer("miss",nil,nil,nil,nil,"missing")
         end
     end
+    if workspace.CurrentCamera ~= camera then return answer("loading") end
+    if motion then
+        task.wait(0.45)
+        for _,sample in tracked do
+            local item = sample[1]
+            local same = target == "" and item == player.Character or target ~= "" and item.Name == target
+            if same and item:IsDescendantOf(workspace) then
+                local distance = (item:GetPivot().Position - sample[2]).Magnitude
+                if distance >= 0.1 then return answer("hit",nil,nil,distance) end
+            else
+                incomplete = true
+            end
+        end
+        if incomplete then return limited("motion") end
+        return answer("miss")
+    end
+
+    -- Spend the ray budget on nearby parts. A ray that could not be completed
+    -- is not evidence that the object is hidden. Another clear ray can still prove it.
+    table.sort(candidates,function(a,b) return a[3] < b[3] end)
+    local rays, blocked, layers = 0, false, false
+    for _,candidate in candidates do
+        local part, owner = candidate[1], candidate[2]
+        if owner.Name ~= target or not owner:IsDescendantOf(workspace)
+            or (part ~= owner and not part:IsDescendantOf(owner)) then
+            incomplete = true
+            continue
+        end
+        if not visiblePoint(part) then continue end
+        local origin = camera.CFrame.Position
+        local direction = part.Position - origin
+        if direction.Magnitude > 15000 then incomplete = true; continue end
+        local params, skip = RaycastParams.new(), {}
+        for pass = 1,4 do
+            if rays >= 64 then return limited("rays") end
+            rays += 1
+            params.ExcludeInstances = skip
+            local hit = workspace:Raycast(origin, direction, params)
+            if not hit or hit.Instance == part then return answer("hit") end
+            local other = hit.Instance
+            if other:IsA("Terrain") or (other.Transparency < 0.8 and other.LocalTransparencyModifier < 0.8) then
+                -- A nearer face of this same model proves visibility too. A sibling
+                -- cannot stand in for a specific part or a different model.
+                if owner:IsA("Model") and other:IsA("BasePart") and other:IsDescendantOf(owner) then
+                    return answer("hit")
+                end
+                blocked = true
+                break
+            end
+            if pass == 4 then layers = true end
+            table.insert(skip,other)
+        end
+    end
+    if layers then return limited("layers") end
+    if incomplete then return limited(blocked and "occluded" or "outside") end
     return answer("miss")
 end
 
@@ -167,7 +234,7 @@ local function matches(item)
 end
 local score, ambiguous
 local items, found = gui:GetDescendants(), nil
-if #items > 2048 then return answer("limit") end
+if #items > 2048 then return answer("limit",nil,nil,nil,nil,"gui") end
 for _,item in items do
     if item:IsA("GuiObject") then
         local text = label(item)

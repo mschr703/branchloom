@@ -166,6 +166,23 @@ const outcomes: Record<Exclude<ProjectCheckStep['action'], 'page'>, [string, str
   visiblePart: ['Ein Teil lag mit freier Sichtlinie im Kamerabild.', 'Kein passender Teil mit freier Sichtlinie im Kamerabild gefunden.'],
 };
 
+// Only return fixed messages for the action being measured. A truncated search
+// never provides a failure that can create a repair card.
+function incompleteCheck(action: ProjectCheckStep['action'], reason: unknown): string {
+  if (action === 'visiblePart') {
+    if (reason === 'occluded') return 'Das Ziel wurde gefunden. Alle geprüften Sichtlinien waren verdeckt. Die Suche blieb unvollständig.';
+    if (reason === 'outside') return 'Das Ziel wurde gefunden. Im sichtbaren Bildausschnitt ließ es sich nicht bestätigen. Die Suche blieb unvollständig.';
+    if (reason === 'rays') return 'Die Sichtprüfung erreichte ihre Grenze von 64 Strahlen. Die Sichtbarkeit bleibt offen.';
+    if (reason === 'layers') return 'Mehrere durchsichtige Flächen verhindern eine eindeutige Sichtprüfung.';
+  }
+  if (action === 'moving' && reason === 'motion') return 'Die Bewegung ließ sich in der begrenzten Suche nicht bestätigen.';
+  if ((action === 'visiblePart' || action === 'moving') && reason === 'incomplete')
+    return 'Die Suche endete vorzeitig. Ob das Ziel in der Szene fehlt, ist offen.';
+  if ((action === 'text' || action === 'visible' || action === 'click') && reason === 'gui')
+    return 'Die Spielanzeige ist für diese Prüfung zu groß.';
+  return 'Die Szene oder die Anzeige ist für diese begrenzte Spielprobe zu groß.';
+}
+
 /** A click uses only a path resolved inside PlayerGui by the local probe. Never send text,
  * script fragments, input sequences or coordinates supplied by the plan to an input tool. */
 async function check(client: StudioClient, target: ProjectCheckTarget, steps: ProjectCheckStep[],
@@ -185,7 +202,7 @@ async function check(client: StudioClient, target: ProjectCheckTarget, steps: Pr
       if (!fields(sample) || typeof sample.age !== 'number' || !Number.isFinite(sample.age) ||
         !['hit', 'miss', 'loading', 'ambiguous', 'blocked', 'limit'].includes(String(sample.state))) throw new Unavailable(changed);
       age = sample.age;
-      if (sample.state === 'limit') throw new Unavailable('Die Szene oder die Anzeige ist für diese begrenzte Spielprobe zu groß.');
+      if (sample.state === 'limit') throw new Unavailable(incompleteCheck(action, sample.reason));
       if (sample.state === 'ambiguous' || sample.state === 'blocked')
         throw new Unavailable('Die Schaltfläche ist nicht eindeutig erreichbar. Prüfe ihren Namen und die sichtbaren Schaltflächen.');
       let hit = sample.state === 'hit', detail = pass;
@@ -224,7 +241,9 @@ async function check(client: StudioClient, target: ProjectCheckTarget, steps: Pr
         const unit = action === 'text' && /^\d{1,6} ([A-Za-z.]{1,16})$/.exec(expected)?.[1];
         const count = unit && typeof score === 'number' && Number.isInteger(score) &&
           score >= 0 && score <= 999999 && expected !== score + ' ' + unit;
-        results.push({ status: 'fail', detail: count ? 'Erwartet waren ' + expected + ' Sichtbar waren ' + score + ' ' + unit : fail });
+        const missing = (action === 'visiblePart' || action === 'moving') && sample.state === 'miss' && sample.reason === 'missing';
+        const mismatch = missing ? 'In der geladenen Szene wurde kein Teil oder Modell mit diesem Namen gefunden.' : fail;
+        results.push({ status: 'fail', detail: count ? 'Erwartet waren ' + expected + ' Sichtbar waren ' + score + ' ' + unit : mismatch });
         return;
       }
       await wait(350, undefined, { signal });

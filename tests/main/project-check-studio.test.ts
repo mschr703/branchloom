@@ -130,6 +130,47 @@ it.each([{ state: 'ambiguous' }, { state: 'blocked' }, { state: 'limit' },
   expect(starts()).toEqual([true, false]);
 });
 
+it.each([
+  ['visiblePart', 'incomplete', 'Ob das Ziel in der Szene fehlt'],
+  ['visiblePart', 'outside', 'sichtbaren Bildausschnitt'],
+  ['visiblePart', 'occluded', 'Sichtlinien waren verdeckt'],
+  ['visiblePart', 'rays', '64 Strahlen'],
+  ['visiblePart', 'layers', 'durchsichtige Flächen'],
+  ['moving', 'motion', 'Bewegung ließ sich'],
+  ['visible', 'gui', 'Spielanzeige'],
+] as const)('leaves a bounded %s check open (%s) and never attempts the next input', async (action, reason, detail) => {
+  samples = [{ state: 'limit', reason, age: 2 }, click];
+  const [first, next] = await check([step(action, 'Ferry'), step('click', 'Next'), step('visible', 'Panel')]);
+  expect(first).toEqual({ status: 'untested', detail: expect.stringContaining(detail) });
+  expect(next).toEqual({ status: 'untested', detail: 'Nach dem vorherigen Schritt angehalten.' });
+  expect(calls('execute_luau')).toHaveLength(1);
+  expect(calls('user_mouse_input')).toHaveLength(0);
+  expect(starts()).toEqual([true, false]);
+});
+
+it('reports a missing model only after a complete scene search and ignores untrusted explanations', async () => {
+  samples = [{ state: 'miss', age: 5, reason: 'missing' }];
+  const [absent] = await check([step('visiblePart', 'Ferry')]);
+  expect(absent).toEqual({ status: 'fail', detail: 'In der geladenen Szene wurde kein Teil oder Modell mit diesem Namen gefunden.' });
+  samples = [{ state: 'limit', age: 7, reason: 'missing' }];
+  expect((await check([step('visiblePart', 'Ferry')]))[0]?.status).toBe('untested');
+  samples = [{ state: 'limit', age: 9, reason: 'untrusted text' }];
+  expect((await check([step('moving', 'Ferry')]))[0]).toEqual({
+    status: 'untested', detail: 'Die Szene oder die Anzeige ist für diese begrenzte Spielprobe zu groß.',
+  });
+});
+
+it('keeps the previous observation when a later visibility check runs out of rays', async () => {
+  samples = [hit, { state: 'limit', reason: 'rays', age: 3 }, click];
+  const result = await check([step('standing'), step('visiblePart', 'Ferry'), step('visible', 'Panel')]);
+  expect(result.map(item => item.status)).toEqual(['pass', 'untested', 'untested']);
+  expect(result[1]?.detail).toContain('64 Strahlen');
+  expect(result[2]?.detail).toBe('Nach dem vorherigen Schritt angehalten.');
+  expect(calls('execute_luau')).toHaveLength(2);
+  expect(calls('user_mouse_input')).toHaveLength(0);
+  expect(starts()).toEqual([true, false]);
+});
+
 it('requires a whole label for exact text and reports only a bounded count with the requested unit', async () => {
   samples = [{ state: 'miss', age: 12, score: 42, text: 'Not for the reviewer' }];
   const [result] = await check([step('text', 'HUD.Trip.Counter', '=12 km')]);
