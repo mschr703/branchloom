@@ -130,6 +130,14 @@ In this original flow the owner adopts their own work locally, without a package
 
 If the server does not hear about a decision, the app reports it the next time the result is opened. Packages count towards the limit of the server of 256 MiB. Every cloud team has its own limit, shared by all its projects. Once it is reached, the member reads that there is no room left, and the result stays on their device.
 
+### Start a dependent workflow card on a local team
+
+When the owner's computer hosts the team and a member changes files, two decisions matter. The reviewer confirms the workflow step and the owner adopts the member's result. Either can happen first. A preview or upload alone leaves the next card waiting.
+
+For a card with two prerequisites, adopt both results into the project branch. Branchloom checks the original runs, the adoption records and the files at the proposed starting commit. Separate edits to the same text file can pass when Git reproduces the exact approved two-parent merge. A withdrawn result, a conflicting edit or an older pinned starting point keeps the card waiting.
+
+If a teammate's copy lacks the commit, make the approved state available through the shared Git remote and use **Neuen Stand holen** on the teammate's device. Check the starting point in the new preview. The teammate's existing working files stay in place.
+
 ### How long a package stays
 
 A service can tell the coordinator how many days a package stays after the decision, for example `{ adoptedDays: 14, declinedDays: 30 }` as the last argument of `TeamCoordinatorHttp`. With `true` instead, every package stays.

@@ -147,6 +147,13 @@ it.each(languages)('shows the run order and the start after a prerequisite in %s
   const linked = await walk(language, {}, <TeamRunDependencies language={language} card={card} cards={[source, card]} />);
   expect(linked.textContent).toContain(jointText.message(language, TEAM_RUN_WAITING.active));
   await clearShown();
+  const beforeAdoption = { ...card, runGate: { ...gate, dependencies: [{ ...gate.dependencies[0]!,
+    source: 'plan' as const, detail: TEAM_RUN_WAITING.base }] } };
+  const pending = await walk(language, {}, <TeamRunDependencies language={language} card={beforeAdoption} cards={[source, beforeAdoption]} />);
+  const hint = jointText.message(language, 'Prüft auf der Vorgängerkarte, ob das Ergebnis ins Projekt übernommen wurde und noch zum aktuellen Stand passt.');
+  expect(pending.textContent).toContain(hint);
+  expect(pending.textContent).not.toContain(jointText.message(language, TEAM_RUN_WAITING.base));
+  await clearShown();
   const changed = { ...card, runGate: { ...gate, dependencies: [{ ...gate.dependencies[0]!,
     detail: TEAM_RUN_WAITING.supplement, overlap: true as const }] } };
   const waiting = await walk(language, {}, <TeamRunDependencies language={language} card={changed} cards={[source, changed]} />);

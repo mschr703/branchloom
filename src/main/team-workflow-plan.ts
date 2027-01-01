@@ -202,7 +202,7 @@ function stepRunProved(store: StudioStore, projectId: string, cardId: string, ho
   const { local, member } = latestStepRuns(store.db, cardId);
   if (member && member !== previous.member_id) return matchesSelectedStep(store.db, member, cardId)
     && currentMemberEvidence(store, projectId, [{ id: member, cardId }], hosted,
-      acceptingUnchanged && step.role === 'coding' ? member : undefined);
+      acceptingUnchanged && step.role === 'coding' ? member : undefined, true);
   return !step.instruction && !acceptingUnchanged && !!local && local !== previous.local_id &&
     provedHostStep(store.db, cardId, local, step.role === 'coding') && !basisSessionBlocker(store, local) &&
     !teamCoordinationBlocker(store, cardId, local);

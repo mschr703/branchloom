@@ -8,6 +8,7 @@ import { supersededInputs } from './team-run-handoff';
 import type { TeamFinishedCorrection } from '../shared/team-finished-card';
 import { needsSupplementReview } from './team-run-supplement-store';
 import { TeamAdoptions } from './team-adoption-chain';
+import { LocalWorkflowInputs, localWorkflowTransfers } from './local-workflow-inputs';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import { matchesJoin } from './team-manager-check';
 import { validManagerProof } from '../shared/team-manager-check-validation';
@@ -49,7 +50,7 @@ type MemberReceipt = {
   base_commit: string; base_revision: number; card_plan_context: string;
   attributed: number; current_role: number; current_revision: number; stopped: number; confirmed: number;
   latest_session_id: string | null; group_id: string | null; group_revision: number | null;
-  bound: number; proof_json: string | null; path_count: number; correction_pending: number;
+  bound: number; proof_json: string | null; path_count: number; committed: number; correction_pending: number;
 };
 
 function latestMembers(store: StudioStore, projectId: string, cardIds: string[]) {
@@ -61,7 +62,7 @@ function latestMembers(store: StudioStore, projectId: string, cardIds: string[])
         AND c.title = r.card_title AND c.description = r.card_brief AS current_revision,
       r.stop_requested_at IS NOT NULL OR EXISTS (SELECT 1 FROM team_member_run_resolutions WHERE run_id = r.id) AS stopped,
       b.run_id IS NOT NULL AS bound, b.proof_json,
-      json_array_length(r.changed_paths_json) AS path_count,
+      json_array_length(r.changed_paths_json) AS path_count, json_extract(r.handoff_json, '$.git.committed') IS 1 AS committed,
       EXISTS (SELECT 1 FROM team_correction_offers offer WHERE offer.run_id=r.id
         AND NOT EXISTS (SELECT 1 FROM team_member_corrections done WHERE done.run_id=offer.run_id)) AS correction_pending,
       EXISTS (SELECT 1 FROM team_member_run_events started JOIN team_member_run_events ended
@@ -111,7 +112,8 @@ type Evidence = Pick<TeamRunDependency, 'status' | 'detail' | 'runId' | 'overlap
 function producerEvidence(store: StudioStore, projectId: string, id: string,
   base: () => Pick<RunBase, 'commit' | 'revision'>, run: MemberReceipt | undefined, stale: Set<string>, liveGroup?: string,
   plan?: { child: string; planId: string; confirmation: string | null }, confirmingUnchanged?: string,
-  corrections?: Map<string, TeamFinishedCorrection>, adoptions = new TeamAdoptions(store.db)): Evidence | null {
+  corrections?: Map<string, TeamFinishedCorrection>, adoptions = new TeamAdoptions(store.db),
+  localInputs?: LocalWorkflowInputs): Evidence | null {
   const block = (reason: keyof typeof TEAM_RUN_WAITING): Evidence =>
     ({ status: 'blocked', detail: TEAM_RUN_WAITING[reason], runId: null });
   const card = store.card(id);
@@ -147,26 +149,32 @@ function producerEvidence(store: StudioStore, projectId: string, id: string,
   if (run.card_plan_context !== savedCardPlanningContext(card)) return block('changed');
   if (!run.current_revision && !(plan?.confirmation && confirmedManualMoves(store.db, plan.planId, id, plan.confirmation, run.id)))
     return block('changed');
-  if (match.reason !== null) return block(match.reason);
+  // Confirming the author's step and using its files on another device are separate decisions.
+  // The confirmation may come either side of adoption. A dependent step always needs the files.
+  if (localInputs && (run.path_count || run.committed) && (plan?.confirmation || match.reason === 'base')) {
+    if (run.base_revision !== 0 || base().revision !== 0 ||
+      !localInputs.proof(projectId, id, run.id, run.base_commit, base().commit)) return block('base');
+  } else if (match.reason !== null) return block(match.reason);
   const reason = memberCoordination(store, id, run, liveGroup);
   if (reason) return block(reason);
   if (stale.has(run.id)) return block('changed');
   if (!run.path_count && confirmingUnchanged !== run.id && !unchangedStepAllowed(store.db, id, run.id, plan))
     return block('unverified');
-  if (match.correction) corrections?.set(run.id, match.correction);
+  if (match.reason === null && match.correction) corrections?.set(run.id, match.correction);
   return { status: 'member', detail: TEAM_RUN_READY.member, runId: run.id };
 }
 
 /** Require the exact current producer receipts before making a reviewed stand the next starting point. */
 export function currentMemberEvidence(store: StudioStore, projectId: string,
-  runs: readonly { id: string; cardId: string }[], hosted: boolean, confirmingUnchanged?: string): boolean {
+  runs: readonly { id: string; cardId: string }[], hosted: boolean, confirmingUnchanged?: string, workflowStep = false): boolean {
   if (!runs.length || new Set(runs.map(r => r.cardId)).size !== runs.length) return false;
   const latest = latestMembers(store, projectId, runs.map(r => r.cardId));
   const stale = supersededInputs(store.db, runs.map(r => r.id));
   const base = resolveTeamAgentBase(store, projectId, hosted), adoptions = new TeamAdoptions(store.db);
+  const localInputs = workflowStep && !hosted ? new LocalWorkflowInputs(store.db) : undefined;
   return runs.every(r => {
     const proof = producerEvidence(store, projectId, r.cardId, () => base, latest.get(r.cardId), stale,
-      undefined, undefined, confirmingUnchanged, undefined, adoptions);
+      undefined, undefined, confirmingUnchanged, undefined, adoptions, localInputs);
     return proof?.runId === r.id && proof.status === 'member';
   });
 }
@@ -221,6 +229,7 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
     const stale = supersededInputs(store.db, [...receipts.values()].flatMap(r => r?.state === 'succeeded' ? [r.id] : []));
     // The result has to fit the card that would start. A card with an own base cannot build on files from another commit.
     const own = sharedCardBases(store.db, projectId), adoptions = new TeamAdoptions(store.db);
+    const localInputs = hosted ? undefined : new LocalWorkflowInputs(store.db);
     for (const edge of edges) {
       const { child_card_id: child, prerequisite_id: id, source } = edge;
       const gate = gates.get(child)!;
@@ -235,7 +244,8 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
       const fixed = own.get(child);
       const key = (fixed ? fixed.commit + '/' : '') + (plan?.confirmation ? id + '/' + plan.confirmation + (receipts.get(id)?.path_count ? '' : '/' + child) : id);
       if (!producers.has(key)) producers.set(key, producerEvidence(store, projectId, id, fixed ? () => ({ commit: fixed.commit, revision: 0 }) : base,
-        receipts.get(id), stale, undefined, plan, undefined, corrections, adoptions));
+        receipts.get(id), stale, undefined, plan, undefined, corrections, adoptions,
+        plan?.confirmation && !fixed ? localInputs : undefined));
       let evidence = producers.get(key);
       // The file transfer is not part of this child's starting point yet. Keep the
       // run itself verifiable so it can still pass review and become that input.
@@ -253,6 +263,18 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
       const dependency: TeamRunDependency = { prerequisiteCardId: id,
         source: protectedPairs.has(child + '/' + id) ? 'plan' : source, ...evidence };
       const receipt = receipts.get(id);
+      if (localInputs && plan?.confirmation && receipt && dependency.status === 'member' &&
+        (receipt.path_count || receipt.committed)) {
+        // A pinned card must not inherit the project's newer files or start on the old base.
+        if (fixed) {
+          gate.dependencies.push({ prerequisiteCardId: id, source: 'plan', status: 'blocked', detail: TEAM_RUN_WAITING.base, runId: null });
+          gate.canStart = false;
+          continue;
+        }
+        const transfer = localInputs.proof(projectId, id, receipt.id, receipt.base_commit, base().commit);
+        if (!transfer) throw new Error(TEAM_RUN_BLOCKED);
+        localWorkflowTransfers.set(dependency, transfer);
+      }
       if (hosted && !fixed && receipt && !stale.has(receipt.id) && dependency.withdrawn) {
         gate.dependencies.push(approvedInput(store, projectId, child, dependency, receipt.id));
         gate.canStart &&= gate.dependencies.at(-1)!.status !== 'blocked';
