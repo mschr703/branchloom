@@ -153,7 +153,9 @@ function Viewer({ models, model, active, language, select, draft }: Required<Pro
     let cancelled = false;
     setStatus('loading');
     void pending.current?.then(async () => {
-      if (cancelled || !scene.current) return;
+      if (cancelled) return;
+      // Changing the selection after a failed initialization must not hide the retry action.
+      if (!scene.current) { setStatus('unavailable'); return; }
       await scene.current.select(model.data);
       if (!cancelled) setStatus(current => current === 'loading' ? 'ready' : current);
     }).catch(() => { if (!cancelled) setStatus('failed'); });
