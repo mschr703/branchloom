@@ -73,6 +73,11 @@
 .result-detail > .result-back + header { margin-top: 0; }
 .result-overview-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .result-draft-model { display: grid; gap: 10px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+/* In the docked view, size the inline preview to the actual scroll area below the tabs. */
+.project-stage > .project-result-view > .project-result-content:has(.result-draft-model .result-model-viewer) {
+  container-type: size;
+}
+.project-stage .result-draft-model dialog.result-model-viewer:not(:modal) { max-height: max(240px, 100cqh); }
 .result-draft-model > bdi { font-size: 14px; font-weight: 570; overflow-wrap: anywhere; }
 .result-draft-model > select { max-width: 100%; justify-self: start; }
 .result-detail .result-draft-model > .result-quiet { margin: 0; }

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Box, ChevronRight, CircleHelp, Cuboid, Folder, Maximize, Minimize, Minus, Mouse, Plus, RotateCcw, Square, X } from 'lucide-react';
 import type { ResultModel } from '../../shared/result-models';
 import { currentLanguage, type LanguagePreference } from '../language';
@@ -7,7 +7,7 @@ import type { createModelScene } from './result-model-scene';
 import { useResultModelCamera } from './useResultModelCamera';
 import './result-model-viewer.css';
 
-type Props = { models: ResultModel[]; active: boolean; draft?: boolean; language?: LanguagePreference };
+type Props = { models: ResultModel[]; active: boolean; draft?: boolean; opener?: RefObject<HTMLButtonElement | null> | null; language?: LanguagePreference };
 type Copy = ReturnType<typeof modelCopy>;
 type Status = 'loading' | 'ready' | 'unavailable' | 'failed';
 type Scene = ReturnType<typeof createModelScene>;
@@ -99,14 +99,14 @@ function ModelFolder({ models, selected, active, t, draft, choose }: {
   </div>;
 }
 
-export function ResultModelViewer({ models, active, draft = false, language = currentLanguage() }: Props) {
+export function ResultModelViewer({ models, active, draft = false, opener = null, language = currentLanguage() }: Props) {
   const [selected, setSelected] = useState<string>();
   const model = models.find(m => m.id === selected) ?? models[0];
   if (!model) return null;
-  return <Viewer draft={draft} models={models} active={active} language={language} model={model} select={setSelected} />;
+  return <Viewer draft={draft} opener={opener} models={models} active={active} language={language} model={model} select={setSelected} />;
 }
 
-function Viewer({ models, model, active, language, select, draft }: Required<Props> & {
+function Viewer({ models, model, active, language, select, draft, opener }: Required<Props> & {
   model: ResultModel; select: (id: string) => void;
 }) {
   const t = modelCopy(language);
@@ -162,6 +162,18 @@ function Viewer({ models, model, active, language, select, draft }: Required<Pro
     }).catch(() => { if (!cancelled) setStatus('failed'); });
     return () => { cancelled = true; };
   }, [model.id, model.revision, active, retry, blockDraft]);
+
+  // Reveal the first frame of an explicitly opened draft, never a later pose or refresh.
+  const opened = useRef(false);
+  useLayoutEffect(() => {
+    if (!active || !draft || !ready || opened.current) return;
+    opened.current = true;
+    const trigger = opener?.current;
+    if (!trigger || trigger !== document.activeElement) return;
+    viewer.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    // Pointer users can still scroll the page until they click the canvas.
+    if (trigger.matches(':focus-visible')) canvas.current?.focus({ preventScroll: true });
+  }, [active, draft, ready, opener]);
 
   // The dialog stays in place in normal mode. Promotion to the modal top layer
   // keeps the same canvas, traps focus and leaves the Electron window unchanged.

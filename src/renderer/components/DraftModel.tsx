@@ -60,7 +60,7 @@ export function DraftModel({ scope, cardId, runId, files, language, canRevise, c
       {view === 'failed' && <p role="alert">{t('draftModelFailed')}{canRevise && ' ' + t('draftModelStill')}</p>}
       {view === 'loading' && <p role="status">{copy('loading')}</p>}
       {Array.isArray(view) && <Suspense fallback={<p role="status">{copy('loading')}</p>}>
-        <Viewer models={view} active draft language={language} />
+        <Viewer models={view} active draft opener={button} language={language} />
       </Suspense>}
     </div>
   </section>;

@@ -25,8 +25,8 @@ function setup() {
     host.remove();
     vi.unstubAllGlobals();
   });
-  const render = (active = true, models = [studio, project], draft = false) => act(async () => {
-    root.render(<ResultModelViewer models={models} draft={draft} active={active} language="de" />);
+  const render = (active = true, models = [studio, project], draft = false, opener?: HTMLButtonElement) => act(async () => {
+    root.render(<ResultModelViewer models={models} draft={draft} active={active} opener={{ current: opener ?? null }} language="de" />);
   });
   const node = (selector: string) => host.querySelector<HTMLElement>('.result-model-' + selector)!;
   const click = (selector: string) => act(async () => node(selector).click());
@@ -48,6 +48,29 @@ it('views block drafts from their negative Z side on open, front and reset, pres
   await render(true, [{ ...project, draftFile: 'Triangle.glb' }], true);
   await key('1');
   expect(scene.update.mock.lastCall![0]).toMatchObject({ yaw: 0, pitch: 0 });
+});
+
+it.each(['pointer', 'keyboard', 'away'])('reveals the requested draft only if focus stayed on its opener (%s)', async how => {
+  const { render, node, scene } = setup();
+  const opener = document.createElement('button');
+  document.body.appendChild(opener);
+  onTestFinished(() => opener.remove());
+  opener.focus();
+  vi.spyOn(opener, 'matches').mockImplementation(selector => selector === ':focus-visible' && how === 'keyboard');
+  const parse = Promise.withResolvers<void>();
+  scene.select.mockReturnValueOnce(parse.promise);
+  await render(true, [project], true, opener);
+  const reveal = vi.fn();
+  node('viewer').scrollIntoView = reveal;
+  if (how === 'away') opener.blur();
+  await act(async () => parse.resolve());
+  const calls = how === 'away' ? 0 : 1;
+  expect(reveal).toHaveBeenCalledTimes(calls);
+  expect(document.activeElement).toBe(how === 'keyboard' ? node('canvas') : how === 'pointer' ? opener : document.body);
+  opener.focus();
+  await render(true, [{ ...project, revision: 'next' }], true, opener);
+  expect(document.activeElement).toBe(opener);
+  expect(reveal).toHaveBeenCalledTimes(calls);
 });
 
 it('returns focus to the model list when 3D is unavailable', async () => {
