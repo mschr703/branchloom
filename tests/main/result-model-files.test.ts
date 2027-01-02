@@ -137,6 +137,24 @@ it('rejects broken PNG chunks and counts the pixel budget across textures sharin
   expect(await readProjectModels(f.root)).toEqual({ models: [], rejected: 1 });
 });
 
+it('resolves an alias above the trusted folder without accepting a linked folder or asset', async () => {
+  const { root } = project();
+  const actual = join(root, 'storage'), alias = join(root, 'alias');
+  const folder = join(actual, 'checkout');
+  mkdirSync(join(folder, 'assets'), { recursive: true });
+  const dir = process.platform === 'win32' ? 'junction' : 'dir';
+  symlinkSync(actual, alias, dir);
+  symlinkSync(folder, join(root, 'other'), dir);
+  symlinkSync(join(folder, 'assets'), join(folder, 'linked'), dir);
+  const part = ['Box', '28a077', 2, 1, 3, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
+  writeFileSync(join(folder, 'assets', 'chair.json'), JSON.stringify([[part]]));
+  const selected = join(alias, 'checkout');
+  const name = 'assets/chair.json';
+  await expect(readDraftModel(selected, name)).resolves.toMatchObject([{ draftFile: name }]);
+  await expect(readDraftModel(join(root, 'other'), name)).rejects.toThrow();
+  await expect(readDraftModel(selected, 'linked/chair.json')).rejects.toThrow();
+});
+
 it('only reads the selected self-contained model and leaves the rest of the folder alone', async () => {
   const { root } = project();
   const part = ['Test', 'abcdef', 1, 2, 1, 2, 3, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];

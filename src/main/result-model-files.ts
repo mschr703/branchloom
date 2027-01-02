@@ -57,6 +57,14 @@ async function readFile(root: string, names: string[], maxBytes: number) {
  * authorization, so this path only accepts self-contained glTF/GLB data. */
 export async function readDraftModel(root: string, file: string): Promise<ResultModel[]> {
   if (!isAbsolute(root) || !draftModelCandidate(file)) throw Error('Unsupported draft model');
+  // A verified checkout can be below a short Windows temp path. Resolve only
+  // that directory and require the very same folder, never a redirected root.
+  const original = await lstat(root, { bigint: true });
+  if (!original.isDirectory() || original.isSymbolicLink()) throw Error('Invalid draft folder');
+  root = await realpath(root);
+  const resolved = await lstat(root, { bigint: true });
+  if (!resolved.isDirectory() || resolved.dev !== original.dev || resolved.ino !== original.ino)
+    throw Error('Draft folder changed');
   const names = file.split('/');
   if (standaloneModel(file)) {
     const binary = /\.glb$/i.test(file);
