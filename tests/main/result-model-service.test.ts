@@ -129,6 +129,7 @@ it('binds selected draft data to the last completed run, listed file and checkou
   const db = store.db;
   db.exec(`CREATE TABLE sessions (id, project_id, card_id, worktree_path, state, exit_code, started_at, ended_at);
     CREATE TABLE session_run_git_result (session_id, git_scope, git_head, files_json);
+    CREATE TABLE queue_review_launches (session_id, source_head);
     INSERT INTO sessions VALUES ('run','project','card','folder-root','exited',0,1,2);
     INSERT INTO session_run_git_result VALUES ('run','card-worktree','revision','["folder/object.html"]');`);
   vi.mocked(git).mockImplementation(async (_root, args) => args.includes('HEAD') ? 'revision\n' : 'base\ncommon\nfolder/\n');
@@ -141,6 +142,14 @@ it('binds selected draft data to the last completed run, listed file and checkou
   expect(readDraftModel).not.toHaveBeenCalled();
   await expect(service.read(request)).resolves.toMatchObject({ models: files.models });
   expect(readDraftModel).toHaveBeenCalledWith('folder-root', file);
+  db.exec(`INSERT INTO sessions VALUES ('review','project','card',NULL,'exited',0,2,3);
+    INSERT INTO queue_review_launches VALUES ('review','revision')`);
+  await expect(service.read(request)).resolves.toMatchObject({ models: files.models });
+  db.exec("UPDATE queue_review_launches SET source_head = 'elsewhere'");
+  await expect(service.read(request)).rejects.toThrow();
+  db.exec("UPDATE queue_review_launches SET source_head = 'revision'; UPDATE sessions SET state='running' WHERE id='review'");
+  await expect(service.read(request)).rejects.toThrow();
+  db.exec("UPDATE sessions SET state='exited' WHERE id='review'");
   vi.mocked(readDraftModel).mockImplementationOnce(async () => {
     db.exec("INSERT INTO sessions VALUES ('new','project','card','folder-root','running',NULL,3,NULL)");
     return files.models;
@@ -148,7 +157,7 @@ it('binds selected draft data to the last completed run, listed file and checkou
   await expect(service.read(request)).rejects.toThrow();
   db.exec("DELETE FROM sessions WHERE id = 'new'; UPDATE session_run_git_result SET git_head = 'changed'");
   await expect(service.read(request)).rejects.toThrow();
-  expect(readDraftModel).toHaveBeenCalledTimes(2);
+  expect(readDraftModel).toHaveBeenCalledTimes(3);
   expect(readProjectModels).not.toHaveBeenCalled();
   expect(capture).not.toHaveBeenCalled();
 });

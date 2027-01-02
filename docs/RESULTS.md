@@ -69,7 +69,7 @@ Berichte gibt es bei automatischen Läufen mit Codex und Claude Code. Von Claude
 
 ### 3D-Vorschau vor der Übernahme
 
-Öffne unter **Ergebnisse** die fertige Karte. Wähle bei mehreren Dateien die gewünschte aus und klicke auf **3D-Vorschau**. Ziehe am Modell, um es zu drehen. Mit **Modelle** wechselst du zwischen verfügbaren Posen. Schließen und erneutes Öffnen liest den aktuellen Entwurf neu.
+Öffne unter **Ergebnisse** die fertige Karte. Wähle bei mehreren Dateien die gewünschte aus. Bei GLB und glTF klickst du auf **3D-Vorschau**. Bei HTML und JSON wählst du **Auf 3D-Daten prüfen**. Wenn Branchloom ein Modell erkennt, erscheint es direkt in der Karte. Ziehe am Modell, um es zu drehen. Mit **Modelle** wechselst du zwischen verfügbaren Posen. Schließen und erneutes Öffnen liest den aktuellen Entwurf neu.
 
 Branchloom zeigt eine Momentaufnahme der Arbeitskopie. Dabei starten weder das Spiel noch Skripte oder ein Agent. Die Ansicht übernimmt keine Änderungen. Im Team kannst du auf diesem Weg nur den eigenen Entwurf auf dem Gerät ansehen, auf dem der Agent gearbeitet hat.
 

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
-import { draftModelCandidate, type ResultModel } from '../shared/result-models';
+import { draftModelCandidate, standaloneModel, type ResultModel } from '../shared/result-models';
 import { MAX_JSON_BYTES, MAX_MODEL_BYTES, packProjectGlb } from './result-model-glb';
 import { parseModelFrames } from './result-model-frames';
 
@@ -58,7 +58,7 @@ async function readFile(root: string, names: string[], maxBytes: number) {
 export async function readDraftModel(root: string, file: string): Promise<ResultModel[]> {
   if (!isAbsolute(root) || !draftModelCandidate(file)) throw Error('Unsupported draft model');
   const names = file.split('/');
-  if (/\.(?:glb|gltf)$/i.test(file)) {
+  if (standaloneModel(file)) {
     const binary = /\.glb$/i.test(file);
     const input = await readFile(root, names, binary ? MAX_MODEL_BYTES : MAX_JSON_BYTES);
     const bytes = await packProjectGlb(input, binary, async () => { throw Error('Separate resource'); });

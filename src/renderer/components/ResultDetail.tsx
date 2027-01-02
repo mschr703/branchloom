@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowUpRight, Blocks, FileText, GitCompare, GitMerge, Messag
 import { blockPhrases } from '../building-block-language';
 import type { CardProof } from '../../shared/run-proof';
 import type { LanguagePreference } from '../language';
-import { draftModelCandidate, type ModelScope } from '../../shared/result-models';
+import { draftModelCandidate, standaloneModel, type ModelScope } from '../../shared/result-models';
 import { DraftModel } from './DraftModel';
 import { canAdopt, cardOutcome, changedFiles, type ResultStage } from '../result-review';
 import { formatUsageDuration, runCost } from '../usage-data';
@@ -115,13 +115,16 @@ export function ResultDetail({ card, projectId, remote, language, actions, block
   // The adoption shows the same comparison itself.
   const comparable = item.source === 'local' && (inFolder || committed) && adoption !== 'open';
   const showDraft = comparable && inFolder && !adoption && !actions.onPreview && !pictures && !item.qaReportId &&
-    !item.superseded && item.canOpenCard !== false && typeof window.studio.previewCardDiff === 'function';
+    (!item.superseded || !!review) && !session?.review && item.canOpenCard !== false && typeof window.studio.previewCardDiff === 'function';
   const memberDraft = remote?.expectedMemberId && item.source === 'team' && item.personId === remote.expectedMemberId &&
     item.state === 'finished' && !item.superseded && item.canOpenCard !== false && stage !== 'adopted' &&
     typeof teamRecord === 'object' && teamRecord.finished && !teamRecord.onHost && !teamRecord.moved && teamRecord.runId === item.runId ? teamRecord : undefined;
   const draftRun = memberDraft?.runId ?? (showDraft && !remote && session?.state === 'exited' && session.exitCode === 0 ? item.sessionId : undefined);
   const modelFiles = draftRun && typeof window.studio.resultModels === 'function'
-    ? (memberDraft ? memberDraft.git?.files : files)?.filter(draftModelCandidate) : undefined;
+    ? (memberDraft ? memberDraft.git?.files : files)?.filter(draftModelCandidate)
+      .sort((a, b) => Number(standaloneModel(b)) - Number(standaloneModel(a))) : undefined;
+  const limitedList = memberDraft ? memberDraft.git && memberDraft.git.fileCount > memberDraft.git.files.length
+    : showDraft && (fileCount ?? 0) > (files?.length ?? 0);
   const draftActions = showDraft && <>
     <button type="button" className="secondary-button" onClick={viewDraft}><FileText size={16} aria-hidden />{t('viewDraft')}</button>
     {actions.onTryDraft && <button type="button" className="text-button" onClick={actions.onTryDraft}>
@@ -175,6 +178,7 @@ export function ResultDetail({ card, projectId, remote, language, actions, block
         <p className="result-quiet">{t('draftHint')}</p>
         <div className="result-overview-actions">{draftActions}</div>
       </section>}
+    {limitedList && <p className="result-quiet">{t('draftFileLimit')}</p>}
     {saved && <p role="status" className="result-quiet">{b('„{0}“ ist gespeichert. Auf einer Karte reicht ab jetzt: Nimm meinen Baustein „{0}“.', saved)}</p>}
     {saving && <SaveBlock {...block} card={{ id: item.cardId, title: item.cardTitle }} about={outcome.sentence ?? undefined} onClose={() => setSaving(false)} onSaved={({ name }) => { setSaving(false); setSaved(name); }} />}
     {(taking || offered) && <TakeBack target={{ projectId, cardId: item.cardId }} offer={!taking} onOpenCard={actions.onOther} onClose={() => { flushSync(() => setTaking(undefined)); takeBackButton.current?.focus(); }}

@@ -90,7 +90,7 @@ function ModelFolder({ models, selected, active, t, draft, choose }: {
         {[...folders].map(([folder, items]) => <details key={folder} open>
           <summary title={folder}><ChevronRight size={13} /><Folder size={16} /><bdi>{folder}</bdi></summary>
           {items.map(item => <button type="button" className="result-model-item" key={item.id} title={item.name}
-            aria-pressed={selected === item.id} onClick={() => { close(); choose(item); }}>
+            aria-pressed={selected === item.id} onClick={() => { close(true); choose(item); }}>
             <Box size={15} /><bdi>{nameOf(item)}</bdi>
           </button>)}
         </details>)}
@@ -220,6 +220,6 @@ function Viewer({ models, model, active, language, select, draft }: Required<Pro
       </button>
     </div>
     <ModelFolder draft={draft} models={models} selected={model.id} active={active} t={t}
-      choose={item => { select(item.id); canvas.current?.focus({ preventScroll: true }); }} />
+      choose={item => { select(item.id); if (ready && item.id === model.id) canvas.current?.focus({ preventScroll: true }); }} />
   </dialog>;
 }

@@ -11,6 +11,7 @@ import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { reserveCardSession } from '../../src/main/parallel-runs';
 import { exactRunSave, recordRunSave, RUN_SAVE, savedContents } from '../../src/main/run-saves';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
+import { ResultModelService } from '../../src/main/result-model-service';
 import { StudioStore } from '../../src/main/store';
 import { applyWorkflowPlan, saveWorkflowPlan } from '../../src/main/workflow-plan';
 import { WorkflowEngine } from '../../src/main/workflows';
@@ -87,6 +88,21 @@ function fixture() {
   return { file, store, db: store.db, repo, path, parent, id, cardId, finish, write,
     save: () => saveCardWork(store, { cardId }).head };
 }
+
+it('keeps the preview of an exact card save but refuses a later unrelated commit', async () => {
+  const f = fixture();
+  const file = 'table.json';
+  f.write(file, JSON.stringify([[['Top', 'cabbaa', 2, 1, 3, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]]]) + '\n');
+  await f.finish();
+  const service = new ResultModelService(f.store, { localCheckout: vi.fn(), ownedWorktree: vi.fn() });
+  const request = { projectId: f.store.card(f.cardId).projectId, draft: { cardId: f.cardId, runId: f.id, file } };
+  const draft = await service.read(request);
+  expect(draft.models).toHaveLength(1);
+  expect(exactRunSave(f.db, f.id, f.save())).toBe(true);
+  await expect(service.read(request)).resolves.toEqual(draft);
+  git(f.path, 'commit', '-q', '--allow-empty', '-m', 'Unrelated');
+  await expect(service.read(request)).rejects.toThrow('Draft changed');
+});
 
 it('attests the first save of all open files without storing text or depending on Git for later reports', async () => {
   const f = fixture();

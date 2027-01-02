@@ -106,7 +106,7 @@ function softwareCanvas(size = 128) {
     lineTo: vi.fn(), stroke: vi.fn(), save: vi.fn(), restore: vi.fn(), fill: vi.fn(),
   };
   const labels = vi.fn();
-  const axes = { getContext: () => ({ ...ctx, setTransform: vi.fn(), arc: vi.fn(), fillText: labels }) } as unknown as HTMLCanvasElement;
+  const axes = { getContext: () => ({ ...ctx, clearRect: vi.fn(), setTransform: vi.fn(), arc: vi.fn(), fillText: labels }) } as unknown as HTMLCanvasElement;
   const getContext = vi.fn((name: string) => name === '2d' ? ctx : null);
   const canvas = {
     clientWidth: size, clientHeight: size, getContext, addEventListener: vi.fn(), removeEventListener: vi.fn(),

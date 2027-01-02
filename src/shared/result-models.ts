@@ -20,6 +20,8 @@ export interface ResultModel {
   data: { kind: 'parts'; parts: ResultPart[] } | { kind: 'glb'; bytes: Uint8Array };
 }
 
+export const standaloneModel = (file: string) => /\.(?:glb|gltf)$/i.test(file);
+
 /** Candidate files only. The reader validates all data before exposing any geometry. */
 export function draftModelCandidate(path: string) {
   return typeof path === 'string' && path.length <= 512 && !/[\p{C}\u2028\u2029]/u.test(path) &&

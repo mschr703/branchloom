@@ -1,6 +1,6 @@
 import { lazy, Suspense, useId, useRef, useState, type ReactNode } from 'react';
 import { Box, X } from 'lucide-react';
-import type { ModelScope, ResultModel } from '../../shared/result-models';
+import { standaloneModel, type ModelScope, type ResultModel } from '../../shared/result-models';
 import type { LanguagePreference } from '../language';
 import { modelCopy } from './result-model-language';
 import { resultReviewText } from './result-review-language';
@@ -52,7 +52,7 @@ export function DraftModel({ scope, cardId, runId, files, language, canRevise, c
       <button ref={button} type="button" className="secondary-button" aria-expanded={open} aria-controls={id}
         onClick={open ? close : show}>
         {open ? <X size={16} aria-hidden /> : <Box size={16} aria-hidden />}
-        {t(open ? 'draftModelHide' : 'draftModel')}
+        {t(open ? 'draftModelHide' : standaloneModel(file) ? 'draftModel' : 'draftModelCheck')}
       </button>
       {children}
     </div>

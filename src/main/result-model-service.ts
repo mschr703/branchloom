@@ -7,6 +7,7 @@ import { captureStudio, discoverStudios } from './studio-model-bridge';
 import { readDraftModel, readProjectModels } from './result-model-files';
 import { git, verifiedCardWorktree } from './worktree-inspection';
 import { join } from 'node:path';
+import { exactRunSave } from './run-saves';
 
 function requireScope(scope: ModelScope) {
   const { projectId, remote } = scope;
@@ -99,14 +100,19 @@ export class ResultModelService {
     // The bytes are the current draft. They are never presented as a historical capture.
     if (prefix && !file.startsWith(prefix)) throw Error('Outside project');
     const head = (await git(folder, ['rev-parse', '--verify', 'HEAD'], deadline)).trim();
-    const recorded = this.store.db.prepare(`SELECT 1 FROM sessions s JOIN session_run_git_result r ON r.session_id = s.id
+    // Only a finished independent review of this very revision may follow the author.
+    const recorded = this.store.db.prepare(`SELECT r.git_head AS head FROM sessions s JOIN session_run_git_result r ON r.session_id = s.id
       WHERE s.project_id = ? AND s.card_id = ? AND s.id = ? AND s.worktree_path = ?
         AND s.state = 'exited' AND s.exit_code = 0 AND s.ended_at IS NOT NULL
-        AND s.id = (SELECT id FROM sessions WHERE card_id = s.card_id ORDER BY started_at DESC, rowid DESC LIMIT 1)
-        AND r.git_scope = 'card-worktree' AND r.git_head = ?
+        AND NOT EXISTS (SELECT 1 FROM queue_review_launches WHERE session_id = s.id)
+        AND s.id = (SELECT next.id FROM sessions next WHERE next.card_id = s.card_id
+          AND NOT EXISTS (SELECT 1 FROM queue_review_launches q WHERE q.session_id = next.id AND q.source_head = ?
+            AND next.state = 'exited' AND next.exit_code = 0 AND next.ended_at IS NOT NULL AND next.project_id = s.project_id)
+          ORDER BY next.started_at DESC, next.rowid DESC LIMIT 1)
+        AND r.git_scope = 'card-worktree'
         AND EXISTS (SELECT 1 FROM json_each(r.files_json) WHERE value = ?)`)
-      .get(input.projectId, cardId, runId, folder, head, file);
-    if (!recorded) throw Error('Draft changed');
+      .get(input.projectId, cardId, runId, folder, head, file) as { head: string } | undefined;
+    if (!recorded || (recorded.head !== head && !exactRunSave(this.store.db, runId!, head))) throw Error('Draft changed');
     return folder;
   }
 

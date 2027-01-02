@@ -54,12 +54,19 @@ it('reads only the selected model on demand and ignores cancelled, late or unrel
   const resultModels = vi.fn(), previewCardDiff = vi.fn(), approveIntegration = vi.fn(), onWork = vi.fn();
   vi.stubGlobal('studio', { resultModels, previewCardDiff, approveIntegration });
   evidence[2]!.linkedQa = [];
-  evidence[2]!.gitResult!.files = ['Back/desk.html', 'New/frame.json'];
+  evidence[2]!.gitResult!.files = ['Back/desk.html', 'New/frame.json', 'mesh.glb'];
+  evidence[2]!.gitResult!.fileCount = 3;
   await render({ ...props(), onWork });
   await list();
   const select = host.querySelector<HTMLSelectElement>('.result-draft select')!;
   const toggle = host.querySelector<HTMLButtonElement>('.result-draft button')!;
+  expect(select.value).toBe('mesh.glb');
   expect(toggle.textContent).toBe('3D preview');
+  await act(async () => {
+    select.value = 'Back/desk.html';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(toggle.textContent).toBe('Check for 3D data');
   expect(resultModels).not.toHaveBeenCalled();
   let resolve!: (value: unknown) => void;
   resultModels.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
@@ -71,6 +78,7 @@ it('reads only the selected model on demand and ignores cancelled, late or unrel
     resolve({ models: [], rejected: 0 });
   });
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(toggle.textContent).toBe('Check for 3D data');
   expect(host.querySelector('.result-draft [role="alert"]')).toBeNull();
   resultModels.mockResolvedValueOnce({ models: [{ source: 'project', draftFile: 'Back/desk.html' }], rejected: 0 });
   await act(async () => toggle.click());
@@ -80,6 +88,24 @@ it('reads only the selected model on demand and ignores cancelled, late or unrel
   expect(onWork).not.toHaveBeenCalled();
   expect(approveIntegration).not.toHaveBeenCalled();
   expect(previewCardDiff).not.toHaveBeenCalled();
+});
+
+it('shows the author’s model after a separate review and explains truncated file lists', async () => {
+  const { render, host, list } = setup();
+  const { props, evidence, snapshot } = local();
+  const resultModels = vi.fn().mockResolvedValue({ models: [], rejected: 0 });
+  vi.stubGlobal('studio', { resultModels, previewCardDiff: vi.fn() });
+  snapshot.sessions[2]!.review = { head: '2'.repeat(40), verdict: 'released' };
+  const author = evidence[1]!;
+  author.linkedQa = [];
+  author.gitResult!.fileCount = 9;
+  author.gitResult!.truncated = true;
+  author.gitResult!.files = ['object.gltf', ...Array.from({ length: 7 }, (_, i) => i + '.txt')];
+  await render(props());
+  await list();
+  expect(host.textContent).toContain('only the first eight files');
+  await act(async () => host.querySelector<HTMLButtonElement>('.result-draft-model button')!.click());
+  expect(resultModels).toHaveBeenCalledExactlyOnceWith({ projectId, draft: { cardId, runId: 'earlier', file: 'object.gltf' } });
 });
 
 it('shows the current draft files only on request, without starting an adoption, test or agent', async () => {

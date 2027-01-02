@@ -36,6 +36,16 @@ function setup() {
   return { host, scene, render, click, node, key };
 }
 
+it('returns focus to the model list when 3D is unavailable', async () => {
+  const { render, node, click } = setup();
+  create.mockImplementation(() => { throw Error('No WebGL'); });
+  await render();
+  await click('handle');
+  await click('item[title="Folder/Triangle"]');
+  expect(document.activeElement).toBe(node('handle'));
+  expect(node('status').textContent).toContain('WebGL 2');
+});
+
 it('keeps the model list closed and inert by default, labels the source and restores the camera after a tab switch', async () => {
   const { render, node, scene, click, key } = setup();
   await render(false);
