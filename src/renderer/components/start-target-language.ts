@@ -8,7 +8,7 @@ export const startTargetText = phraseBook({
   'Für diese Aufgabe fehlt noch ein Agent.': ['This task needs an agent.', 'Il manque un agent pour cette tâche.', '此任务还需要一个智能体。', 'Для этой задачи нужен агент.'],
   'Projekteinstellungen': ['Project settings', 'Paramètres du projet', '项目设置', 'Настройки проекта'],
   'Auf dieser Karte darfst du keinen Agenten starten. Bitte frag die Projektleitung.': ['You cannot start an agent on this card. Ask the project owner.', 'Vous ne pouvez pas lancer un agent sur cette carte. Contactez le responsable du projet.', '你无权在此卡片上启动智能体。请联系项目负责人。', 'Вы не можете запустить агента в этой карточке. Обратитесь к владельцу проекта.'],
-  'Für den Start fehlt der lokale Projektordner. Richte ihn oben ein.': ['Select the local project folder above before starting.', 'Sélectionnez le dossier local du projet ci-dessus pour démarrer.', '启动前请在上方设置本地项目文件夹。', 'Перед запуском выберите локальную папку проекта выше.'],
+  'Der lokale Projektordner ist noch nicht bereit. Oben siehst du den aktuellen Stand.': ['The local project folder is not ready yet. Check its status above.', 'Le dossier local du projet n’est pas encore prêt. Vérifiez son état plus haut.', '本地项目文件夹尚未就绪。请查看上方的状态。', 'Локальная папка проекта пока не готова. Проверьте её состояние выше.'],
   'Arbeitskopie auf diesem Gerät': ['Working copy on this device', 'Copie de travail sur cet appareil', '此设备上的工作副本', 'Рабочая копия на этом устройстве'],
   'Dateien ändern': ['Edit files', 'Modifier les fichiers', '修改文件', 'Изменение файлов'],
   'Dateien und Befehle': ['Files and commands', 'Fichiers et commandes', '文件和命令', 'Файлы и команды'],

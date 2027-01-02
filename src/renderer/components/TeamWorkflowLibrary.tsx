@@ -267,6 +267,10 @@ function View({ board, detail, apply, manage, onOpenCard, initialCardId, onOpenW
         {w('goToCard')} <ArrowUpRight size={15} /></button>}
       {manage && !detail.active && <button type="button" className="primary-button" onClick={review}>{t('review')}</button>}
       {manage && card && link && progress && available(card) && <>
+        {state === 'waiting' && !link.step && step?.role && !blocked(task) && <>
+          {!card.assigneeMemberId && <small>{s('assignFirst')}</small>}
+          {!card.coordination && tasks.length > 1 && <small>{s('jointFirst')}</small>}
+        </>}
         {next && !blocked(task) &&
           <button type="button" className="secondary-button" disabled={paused} onClick={() => change('advance')}>
             {next.id === card.columnId ? s('next') : s('move')} <ArrowRight size={14} />{next.name}
@@ -276,6 +280,7 @@ function View({ board, detail, apply, manage, onOpenCard, initialCardId, onOpenW
           <button type="button" className="secondary-button" disabled={paused} onClick={() => change('confirm')}>
             {progress.unchanged ? s('acceptUnchanged') : s('finish')} · {link.step}
           </button>)}
+        {state === 'stale' && !card.completedAt && <small>{s('restartHelp')}</small>}
         {(state === 'stale' || aligned) && <button type="button" className="text-button" disabled={paused}
           onClick={() => change('restart')}>{s('restart')}</button>}
       </>}

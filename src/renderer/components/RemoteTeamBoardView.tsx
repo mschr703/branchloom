@@ -1543,7 +1543,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
                     ...(workflowStep && { workflowStep }), ...(replayRunId ? { replayRunId } : supplementFor === supplementKey && { allowSupplements: true as const }),
                     ...(reads && { readOnly: true as const }), ...(knowledgeChoice.length > 0 && { knowledge: knowledgeChoice }) }}>
               {start => <>
-                {!offline && !checkoutPath && <p className="field-help">{targetText('Für den Start fehlt der lokale Projektordner. Richte ihn oben ein.')}</p>}
+                {!offline && !checkoutPath && <p className="field-help">{targetText('Der lokale Projektordner ist noch nicht bereit. Oben siehst du den aktuellen Stand.')}</p>}
                 {checkoutPath && target.target(targetText('Arbeitskopie auf diesem Gerät'))}
                 <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={locked || start.blocked} onClick={start.press}>{start.decisionLabel ?? target.start ?? t(visibleMemberRun?.state === 'failed' ? 'launchAgain' : 'launch')}</button></div>
               </>}</TeamCardStart>;

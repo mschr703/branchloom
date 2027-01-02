@@ -256,6 +256,26 @@ function templates(role = 'admin') {
 }
 
 
+it('explains assignment and a shared preview before choosing the first team step', async () => {
+  const f = templates('owner');
+  const entry = { id: 'live', name: 'Neue Seite', active: true, size: 2, revision: 1 };
+  for (const card of f.board.cards) Object.assign(card, { columnId: 'planning', workflowBound: true });
+  const selected = { ...f.selected, ...entry, cards: f.board.cards.map(card => ({
+    cardId: card.id, step: 0, progress: { state: 'waiting', columnId: 'planning', cardRevision: card.revision, revision: 1 },
+  })) };
+  f.plans.mockReset().mockResolvedValue({ ...scope, memberId: f.member.id, entries: [entry],
+    selected, receipt: null, supportsConfirmedSteps: true });
+  await act(async () => f.root.render(<TeamWorkflowView {...scope} initialPlanId="live" initialCardId="first"
+    onOpenWorkflowCard={vi.fn()} onOpenCard={f.open} onOpenAgents={vi.fn()} onOpenDecisions={vi.fn()} />));
+  const panel = f.host.querySelector('.wf-plan-inspector')!.textContent!;
+  expect(panel).toContain('die zuständige Person');
+  expect(panel).toContain('Gespräch → Team-Memory');
+  expect(panel).toContain('Board → Ergebnisse');
+  expect(panel.indexOf('Schritt wählen')).toBeGreaterThan(panel.indexOf('die zuständige Person'));
+  expect(f.api.saveTeamCoordination).not.toHaveBeenCalled();
+  expect(f.api.startWorkflow).not.toHaveBeenCalled();
+});
+
 it('returns to the same team workflow card and names only its visible, still blocked prerequisite', async () => {
   const f = templates('editor');
   const target = vi.fn();
@@ -276,6 +296,7 @@ it('returns to the same team workflow card and names only its visible, still blo
   expect(inspector.querySelector('strong')?.textContent).toContain('Anzeige');
   expect(document.activeElement).toBe(inspector);
   expect(inspector.textContent).toContain('Wartet auf Preis festlegen');
+  expect(inspector.textContent).not.toContain('Gespräch → Team-Memory');
   expect(inspector.textContent).not.toContain('missing');
   await f.click('Zur Karte');
   expect(target).toHaveBeenCalledExactlyOnceWith('next', 'live');
@@ -1216,6 +1237,8 @@ it('never offers step three or a current-step marker after the card moved back o
   await f.click('Ablauf ansehen');
   const panel = f.host.querySelector('.wf-plan-inspector')!;
   expect(panel.textContent).toContain('Kartenstand geändert');
+  expect(panel.textContent).toContain('Beim Zurücksetzen bleiben Karte und Dateien erhalten.');
+  expect(panel.textContent).not.toContain('Gespräch → Team-Memory');
   expect(panel.textContent).toContain('To do');
   expect(panel.querySelector('[aria-current=step]')).toBeNull();
   expect(f.button('Karte verschieben')).toBeUndefined();
