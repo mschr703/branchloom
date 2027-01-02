@@ -7,7 +7,7 @@ interface Props {
   workspaceId: string;
   expectedMemberId: string;
   projectId: string;
-  card: { id: string; revision: number; assigneeMemberId: string | null };
+  card: { id: string; revision: number; assigneeMemberId: string | null; workflowBound?: boolean };
   members: TeamProjectMember[] | null;
   rosterError: string;
   canManageTask: boolean;
@@ -22,6 +22,7 @@ export function TeamCardAssigneeControl({ workspaceId, expectedMemberId, project
     send: (assigneeMemberId, request) => window.studio.assignTeamCard({ workspaceId, expectedMemberId, projectId, cardId: card.id, assigneeMemberId, ...request }) });
   const choice = draft.value ?? '';
   const editable = canManageTask && !!members;
+  const notice = editable && card.workflowBound ? 'workflow-assignment-' + card.id : undefined;
   const currentMember = members?.find((member) => member.id === card.assigneeMemberId);
   const selectedMemberAvailable = !choice || Boolean(members?.some((member) => member.id === choice));
   const currentLabel = !card.assigneeMemberId ? t('nobodyAssigned')
@@ -31,8 +32,9 @@ export function TeamCardAssigneeControl({ workspaceId, expectedMemberId, project
     {(!editable || (draft.pending && !draft.busy)) &&
       <div className="team-card-assignee-current"><strong>{t('assignee')}</strong><span>{currentLabel}</span></div>}
     {rosterError ? <p className="inline-error" role="alert">{t('rosterFailed', rosterError)}</p> : null}
+    {notice && <p className="field-help" id={notice}>{t('workflowAssignment')}</p>}
     {editable ? <div className="team-card-assignee-edit">
-      <label>{t(draft.pending && !draft.busy ? 'assignPerson' : 'assignee')}<select ref={draft.field} aria-label={t('assigneeField')} value={choice} disabled={draft.busy}
+      <label>{t(draft.pending && !draft.busy ? 'assignPerson' : 'assignee')}<select ref={draft.field} aria-label={t('assigneeField')} aria-describedby={notice} value={choice} disabled={draft.busy}
         onChange={(event) => void draft.pick(event.currentTarget.value || null)}>
         <option value="">{t('nobody')}</option>
         {card.assigneeMemberId && !currentMember ? <option value={card.assigneeMemberId} disabled>{t('memberGone')}</option> : null}

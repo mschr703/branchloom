@@ -543,6 +543,7 @@ it.each([{ team: true, count: 31 }, { team: true, count: 30 }, { team: false, co
     await click('Ins Kanban übernehmen (' + count + ')');
     expect(f.starterCards.mock.calls[0]?.[0]).toMatchObject({ cards: tasks.map(({ key }) => ({ key })) });
     expect(!!button('Workflow planen')).toBe(!over);
+    expect(document.body.textContent?.includes('Für Agenten wählst du bei „Wer übernimmt?“ eine Rolle.')).toBe(team && !over);
     expect(document.querySelector('.itp-receipt')?.textContent?.includes('höchstens 30 Aufgaben')).toBe(over);
     await click('Erste Aufgabe öffnen');
     expect(f.onOpenCard).toHaveBeenCalledExactlyOnceWith('card-s0');

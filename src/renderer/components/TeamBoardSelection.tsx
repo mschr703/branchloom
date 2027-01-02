@@ -7,6 +7,7 @@ import { TEAM_PHASE_APPROVAL } from '../../shared/team-phase-rules';
 import { teamFailure } from '../team-failure';
 import { teamApproval } from '../team-phase-view';
 import { phaseRulesCopy } from './phase-rules-language';
+import { cardFieldLabels } from './team-card-fields-language';
 import { TeamKnowledgeButton, TeamReferenceButton } from './TeamCardReferences';
 import './team-board-selection.css';
 
@@ -64,6 +65,7 @@ function MovePreview({ cards, columns, all, target, busy, language, choose, canc
   const t = boardLabels(language);
   const dialog = useRef<HTMLDialogElement>(null);
   const moving = cards.filter(card => card.columnId !== target?.id);
+  const fields = cardFieldLabels(language);
   // An approval counts for one card and the result somebody looked at, never for a whole selection.
   const single = new Set(target ? moving.filter(card => teamApproval(all, card, target.id)).map(card => card.id) : []);
   useLayoutEffect(() => {
@@ -85,11 +87,13 @@ function MovePreview({ cards, columns, all, target, busy, language, choose, canc
     <ul tabIndex={0} aria-label={t('selected', cards.length)}>
       {cards.map(card => <li key={card.id}><span>#{card.id.slice(0, 6)}</span> <bdi>{card.title}</bdi>
         {card.columnId === target?.id && <small>{labels.stays[language]}</small>}
+      {target && card.columnId !== target.id && card.workflowBound && <small>{fields('inWorkflow')}</small>}
         {single.has(card.id) && <small>{phaseRulesCopy(language, true)('markApproval')}</small>}
       </li>)}
     </ul>
     <div role="status">{target && <strong>{boardCount(language, 'cards', moving.length)} → <bdi>{target.name}</bdi></strong>}
       <small>{single.size ? teamFailure(TEAM_PHASE_APPROVAL, language) : labels.manual[language]}</small>
+      {target && moving.some(card => card.workflowBound) && <small>{fields('workflowMove')}</small>}
     </div>
     <footer><button type="button" className="text-button" onClick={cancel}>{t('cancel')}</button>
       <button type="button" className="primary-button" disabled={busy || !target || !moving.length || single.size > 0} onClick={confirm}>{t('move')}</button>
@@ -111,7 +115,8 @@ export function useTeamBoardSelection({ scopeKey, visibleCards, filtered, column
   // Never silently shrink a reviewed batch or replace its expected revisions with polled ones.
   const stale = cards.some(card => {
     const live = available.get(card.id);
-    return !live || live.revision !== card.revision || live.columnId !== card.columnId || live.title !== card.title;
+    return !live || live.revision !== card.revision || live.columnId !== card.columnId || live.title !== card.title
+      || !!live.workflowBound !== !!card.workflowBound;
   }) || (target && !manual.some(column => column.id === target.id && column.name === target.name));
   const expired = state && (state.scopeKey !== scopeKey || (!enabled && state.step !== 'sending' && state.step !== 'failed')
     || (selection && !cards.length && !movable.length));

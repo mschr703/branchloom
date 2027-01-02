@@ -1334,6 +1334,50 @@ it('retains the chosen device profile when its CLI is missing and rechecks only 
   } finally { await view.cleanup(); }
 });
 
+it('explains a card-only run until a workflow step is selected again without changing start permissions', async () => {
+  const view = setup(false, true, false, 'developer');
+  const card = { ...board.cards[0]!, id: 'c801c16b-35b7-46d4-b2b7-018d052721a8' };
+  const assigned = { ...card, workflowBound: true, assigneeMemberId: uuid('000000000097'), revision: 1 };
+  const step = { planId: '5b6eb211-29bb-443f-ba75-12cfae7b5af7', planRevision: 4, step: 1, stepRevision: 3 };
+  const teamWorkflowPlans = vi.fn().mockResolvedValue({
+    workspaceId, projectId, memberId: assigned.assigneeMemberId, supportsConfirmedSteps: true,
+    selected: { id: step.planId, active: true, revision: step.planRevision,
+      plan: { tasks: [{ steps: [{ role: 'coding', instruction: 'Show the timetable', columnId }] }] },
+      cards: [{ cardId: card.id, step: 1, progress: { columnId, state: 'selected', revision: step.stepRevision, cardRevision: 1 } }] },
+  });
+  Object.assign(window.studio, { teamWorkflowPlans });
+  const refresh = () => act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters > .text-button')!.click(); });
+  const agent = () => view.host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')!;
+  const start = () => view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!;
+  const hint = 'Dieser Lauf zählt nicht für den Workflow.';
+  view.teamBoard.mockResolvedValue({ ...board, cards: [card] });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    expect(view.host.textContent).not.toContain(hint);
+    view.teamBoard.mockResolvedValue({ ...board, cards: [assigned] });
+    await refresh();
+    const note = document.getElementById(agent().getAttribute('aria-describedby')!)!;
+    expect(note.textContent).toContain(hint);
+    expect(note.textContent).toContain('unter „Workflows“');
+    expect(note.textContent).toContain('Teamleitung');
+    await selectLocalProfile(view.host);
+    expect(start().disabled).toBe(false);
+    expect(view.host.textContent).toContain(hint);
+    expect(teamWorkflowPlans).not.toHaveBeenCalled();
+
+    view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...assigned, workflowStep: step }] });
+    await refresh();
+    expect(view.host.textContent).not.toContain(hint);
+    expect(agent().hasAttribute('aria-describedby')).toBe(false);
+    expect(start().disabled).toBe(true);
+    await act(async () => { view.host.querySelector<HTMLInputElement>('.team-step-start input[type=checkbox]')!.click(); });
+    expect(start().disabled).toBe(false);
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
 it('offers the member-owned agent only with the project capability and uses the local profile', async () => {
   const view = setup(false, true);
   try {
@@ -2923,6 +2967,88 @@ it('opens one form with the exact selected shared column from both plus buttons'
     expect(title.value).toBe('Another bridge');
     expect(select.value).toBe(columnId);
     expect(view.createTeamCard).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it.each([true, false])('workflow card warning at the assignee field matches the binding: %s', async workflowBound => {
+  const view = setup(true);
+  view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0], workflowBound }] });
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />));
+    await act(async () => cardGesture(view).button().click());
+    const field = view.host.querySelector<HTMLSelectElement>('select[aria-label="Zuständige Person"]')!;
+    const section = field.closest('.team-card-assignee')!;
+    const warning = 'Änderst du die Zuständigkeit';
+    if (workflowBound) {
+      const notice = document.getElementById(field.getAttribute('aria-describedby')!);
+      expect(section.contains(notice)).toBe(true);
+      expect(notice?.textContent).toContain(warning);
+    } else {
+      expect(section.textContent).not.toContain(warning);
+    }
+    expect(view.assignTeamCard).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it.each([true, false])('workflow card warning precedes a move only for a new target on a bound card: %s', async workflowBound => {
+  const view = setup(true);
+  view.teamBoard.mockResolvedValue({ ...sharedLanes, cards: [{ ...board.cards[0], workflowBound }] });
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />));
+    await act(async () => cardGesture(view).button().click());
+    const field = view.host.querySelector<HTMLSelectElement>('select[aria-label="Teamkarten-Spalte"]')!;
+    const section = field.closest('.team-card-priority')!;
+    const warning = 'Beim Verschieben verlierst du';
+    const choose = (id: string) => act(async () => {
+      field.value = id;
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(section.textContent).not.toContain(warning);
+    await choose(secondLane.id);
+    expect(section.querySelector('button')?.textContent).toBe('Verschieben');
+    if (workflowBound) {
+      expect(section.textContent).toContain(warning);
+      expect(section.textContent!.indexOf(warning) + warning.length).toBeLessThan(section.textContent!.lastIndexOf('Verschieben'));
+    } else {
+      expect(section.textContent).not.toContain(warning);
+    }
+    await choose(columnId);
+    expect(section.textContent).not.toContain(warning);
+  } finally { await view.cleanup(); }
+});
+
+it('workflow card warning lets a member cancel a drop into a normal column or confirm it once', async () => {
+  const view = setup(true);
+  const card = { ...board.cards[0], workflowBound: true };
+  view.teamBoard.mockResolvedValue({ ...sharedLanes, cards: [card] });
+  const move = vi.fn().mockResolvedValue({ cardId, columnId: secondLane.id, revision: 1, agentLaunch: null });
+  window.studio.moveTeamCard = move;
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />));
+    const { button, lane, drag } = cardGesture(view);
+    const drop = async () => {
+      await drag(button(), 'dragstart');
+      await drag(lane(secondLane.id), 'drop');
+      const dialog = view.host.querySelector('.team-move-choice')!;
+      expect(dialog?.textContent).toContain('Beim Verschieben verlierst du');
+      expect(dialog.querySelector('select')?.value).toBe(secondLane.id);
+      expect(move).not.toHaveBeenCalled();
+      return dialog;
+    };
+    const first = await drop();
+    await act(async () => first.querySelector<HTMLButtonElement>('button[type=button]')!.click());
+    expect(view.host.querySelector('.team-move-choice')).toBeNull();
+    expect(move).not.toHaveBeenCalled();
+    expect(lane(columnId).querySelector('.task-card')).toBe(button());
+    const second = await drop();
+    view.teamBoard.mockResolvedValue({ ...sharedLanes, cards: [{ ...card, columnId: secondLane.id, revision: 1 }] });
+    await act(async () => second.querySelector<HTMLButtonElement>('button[type=submit]')!.click());
+    expect(move).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId, columnId: secondLane.id,
+      expectedAutoStart: false, expectedRevision: 0 }));
+    expect(lane(secondLane.id).querySelector('.task-card')).toBe(button());
   } finally { await view.cleanup(); }
 });
 

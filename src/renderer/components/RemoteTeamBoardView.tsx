@@ -914,6 +914,7 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
   const [claudeRuns, setClaudeRuns] = useState(false);
   const [studioChoices, countStudioChoice] = useReducer((count: number) => count + 1, 0);
   const agentField = useRef<HTMLSelectElement>(null);
+  const stepHintId = selected?.workflowBound && !selected.workflowStep ? 'workflow-step-hint-' + selected.id : undefined;
   const launching = useRef(new Set<string>());
   const target = useCardStartTarget({ language, projectId, cardId: selected?.id, agent: profile, reads, member: true,
     active: !offline && !!ownMemberId && !!rights?.canStartAgent && !rights.archived && !isActive(visibleMemberRun),
@@ -1443,12 +1444,13 @@ function MemberBoard({ firstPlan, language = 'de', workspaceId, projectId, expec
                 projectId={projectId} compact disabled={offline || workerBusy} onCheckoutChange={setCheckoutPath} onOpenTeam={onOpenTeam} />
               {retry && compareContribution && !replayRunId && <button type="button" className="secondary-button" onClick={compareContribution}>
                 {replayText.text(language, 'Vorherigen Beitrag erneut vergleichen')}</button>}
+              {stepHintId && <p className="field-help" role="status" id={stepHintId}>{detailText('runWithoutStep')}</p>}
               {agentList === null ? <p className="inline-note" role="status">{t('checkingAgents')}</p>
                 : agentList === 'error' ? <p className="inline-error" role="alert">{t('agentsError')}{' '}
                   <button type="button" className="text-button" onClick={() => setReloadToken((current) => current + 1)}>{t('recheck')}</button></p>
                 : !agents.length ? <p className="inline-note" role="status">{t('noProfiles')}{' '}
                   {onOpenAgents && <button className="text-button" type="button" onClick={onOpenAgents}>{targetText('Agent einrichten')}</button>}</p>
-                : <label className="remote-member-worker-agent">{t('localAgent')}<select ref={agentField} value={selectedAgentId} disabled={workerBusy || offline} onChange={(event) => {
+                : <label className="remote-member-worker-agent">{t('localAgent')}<select ref={agentField} aria-describedby={stepHintId} value={selectedAgentId} disabled={workerBusy || offline} onChange={(event) => {
                 const agentId = event.currentTarget.value;
                 if (agents.some((agent) => agent.id === agentId)) chooseAgent(agentId);
               }}>

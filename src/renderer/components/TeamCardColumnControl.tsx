@@ -15,7 +15,7 @@ export function TeamCardColumnControl({ workspaceId, projectId, expectedMemberId
   workspaceId: string; projectId: string;
   /** A local host can still be waiting for its first verified owner snapshot. */
   expectedMemberId: string | (() => Promise<string | undefined>);
-  card: Pick<CollaborativeTeamBoard['cards'][number], 'id' | 'columnId' | 'revision' | 'agent' | 'phase'>;
+  card: Pick<CollaborativeTeamBoard['cards'][number], 'id' | 'columnId' | 'revision' | 'agent' | 'phase' | 'workflowBound'>;
   columns: Array<Pick<CollaborativeTeamBoard['columns'][number], 'id' | 'name' | 'startsAgent' | 'agent' | 'rules'>>;
   canStartAgent: boolean; disabled?: boolean;
   onReload: () => Promise<void>;

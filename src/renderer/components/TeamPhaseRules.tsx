@@ -16,6 +16,7 @@ import { phaseRulesCopy, type PhaseRulesText } from './phase-rules-language';
 import { ExampleCard, exampleOf, PhaseRuleFields, PhaseRulesOrigin, PhaseStepList } from './PhaseRules';
 import { hostBlocksMove, TeamAgentMoveHint } from './TeamAgentMoveHint';
 import { useTeamReferences } from './TeamCardReferences';
+import { cardFieldLabels } from './team-card-fields-language';
 
 type Lane = CollaborativeTeamBoard['columns'][number];
 type Item = CollaborativeTeamBoard['cards'][number];
@@ -130,10 +131,10 @@ function startsThere(language: LanguagePreference, t: Text, columns: Lane[], car
 
 /** Before a move: what the rules of both columns ask for. */
 export function TeamPhaseMoveHint({ language, columns, card, columnId, reference = false }: {
-  language: LanguagePreference; columns: Pick<Lane, 'id' | 'name' | 'startsAgent' | 'agent' | 'rules'>[]; card: Pick<Item, 'columnId' | 'agent' | 'phase'>; columnId: string; reference?: boolean;
+  language: LanguagePreference; columns: Pick<Lane, 'id' | 'name' | 'startsAgent' | 'agent' | 'rules'>[]; card: Pick<Item, 'columnId' | 'agent' | 'phase' | 'workflowBound'>; columnId: string; reference?: boolean;
 }) {
   const t = phaseRulesCopy(language, true), rules = columns.find(column => column.id === columnId)?.rules;
-  const text = [teamApproval(columns, card, columnId) && t('leaveRule'),
+  const text = [card.workflowBound && cardFieldLabels(language)('workflowMove'), teamApproval(columns, card, columnId) && t('leaveRule'),
     !reference && rules?.start === 'ask' && teamAgentOf({ columns }, card, columnId) && t('moveAsk'), !reference && rules?.access === 'read-only' && t('moveReads')].filter(Boolean).join(' ');
   return text ? <p className="card-agent-move-hint" role="status">{text}</p> : null;
 }
@@ -158,6 +159,7 @@ export function TeamPhaseNotice({ language, columns, card, approve, reachable = 
       {start && <button className="primary-button small" type="button" onClick={start}>{t('toStart')}</button>}</>}
     {next && <>{wait === 'leave' ? <p role="status">{t('leaveWaits')} {then}</p> : <p>{t('leaveRule')} {then}</p>}
       {open && <TeamAgentMoveHint language={language} columns={columns} card={card} columnId={next.id} reference={reference} />}
+      {open && !blocked && card.workflowBound && <p className="card-agent-move-hint" role="status">{cardFieldLabels(language)('workflowMove')}</p>}
       {open && !blocked && <button className={`${wait === 'leave' ? 'primary' : 'secondary'}-button small`} type="button" onClick={() => {
         // The button leaves with the approval. The focus stays here, so the keys of the card keep working.
         setUsed(true); place.current?.focus(); approve(next.id);

@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useTeamBoardSelection } from '../../src/renderer/components/TeamBoardSelection';
+import { cardFieldLabels } from '../../src/renderer/components/team-card-fields-language';
 import { boardLabels } from '../../src/renderer/board-language';
 import { LANGUAGE_OPTIONS } from '../../src/renderer/language';
 
@@ -96,6 +97,38 @@ it('lists only visible movable cards, previews unchanged cards and commits one b
   expect(move).toHaveBeenCalledExactlyOnceWith([first, second], 'done');
   expect(find('[role=status]').textContent).toContain('Moved 2 cards');
   expect(find('input')).toBeNull();
+});
+
+it('workflow binding in a batch warns only when the chosen destination moves the bound card', () => {
+  render({ language: 'de', visibleCards: [{ ...first, workflowBound: true }, alreadyThere] });
+  click(toggle);
+  click(all);
+  click(review);
+  const warning = cardFieldLabels('de')('workflowMove');
+  const target = find<HTMLSelectElement>('dialog select');
+  const choose = (id: string) => act(() => {
+    target.value = id;
+    target.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(find('dialog').textContent).not.toContain(warning);
+  choose('done');
+  expect(find('dialog').textContent).toContain(warning);
+  choose('todo');
+  expect(find<HTMLButtonElement>(confirm).disabled).toBe(false);
+  expect(find('dialog').textContent).not.toContain(warning);
+  expect(move).not.toHaveBeenCalled();
+});
+
+it('workflow binding in a batch invalidates an open review when it changes at the same revision', () => {
+  const free = { ...first, workflowBound: false };
+  render({ visibleCards: [free, second] });
+  preview();
+  expect(find<HTMLButtonElement>(confirm).disabled).toBe(false);
+  render({ visibleCards: [{ ...free, workflowBound: true }, second] });
+  expect(find('dialog')).toBeNull();
+  expect(find('input:checked')).toBeNull();
+  expect(find('[role=status]').textContent).toContain('The selection is out of date');
+  expect(move).not.toHaveBeenCalled();
 });
 
 it('keeps the button in its place while a filter hides every card', () => {

@@ -76,7 +76,7 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ope
   const available = (intent: Move) => {
     const live = board?.cards.find(c => c.id === intent.card.id);
     return live && intent.memberId === memberId && movable(live) && live.revision === intent.card.revision &&
-      live.columnId === intent.card.columnId;
+      live.columnId === intent.card.columnId && !!live.workflowBound === !!intent.card.workflowBound;
   };
   useEffect(() => {
     if (!active || (choice && !available(choice))) setChoice(null);
@@ -151,13 +151,13 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ope
     // restoring older team data can bring the same revision back in another column.
     const old = pending.current;
     if (old && old.memberId === memberId && old.to === to && old.card.id === card.id && old.card.revision === card.revision &&
-      old.card.columnId === card.columnId) return old;
+        old.card.columnId === card.columnId && !!old.card.workflowBound === !!card.workflowBound) return old;
     return { card, to, memberId: memberId!, mutationId: crypto.randomUUID() };
   }
   async function move(card: Item, to: string): Promise<boolean> {
     const intent = begin(card, to);
     if (!available(intent)) { setFeedback({ cardId: card.id, text: t('teamMoveStale'), failed: true }); return false; }
-    if (columns.find(c => c.id === to)?.startsAgent || teamApproval(board!.columns, card, to)) {
+    if (card.workflowBound || columns.find(c => c.id === to)?.startsAgent || teamApproval(board!.columns, card, to)) {
       setChoice(intent);
       return false;
     }

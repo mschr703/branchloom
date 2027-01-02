@@ -2,6 +2,13 @@ import type { LanguagePreference } from '../language';
 
 const copy = {
   backToWorkflow: ['Zurück zum Workflow', 'Back to workflow', 'Retour au workflow', '返回工作流', 'Вернуться к процессу'],
+  runWithoutStep: [
+    'Dieser Lauf zählt nicht für den Workflow. Prüfe unter „Workflows“ die Schrittauswahl für diese Karte oder bitte deine Teamleitung darum.',
+    'This run won’t count toward the workflow. Under “Workflows”, check which step is selected for this card or ask your team lead to check.',
+    'Cette exécution ne comptera pas pour le flux de travail. Dans « Flux de travail », vérifiez l’étape sélectionnée pour cette carte ou demandez à votre responsable de le faire.',
+    '本次运行不计入工作流。请在“工作流”中检查为这张卡片选择的步骤，或请团队负责人帮忙检查。',
+    'Этот запуск не засчитывается в рамках процесса. В разделе «Процессы» проверьте, какой этап выбран для этой карточки, или попросите об этом руководителя команды.',
+  ],
   discardComment: ['Ungespeicherten Kommentar zur Codezeile verwerfen?', 'Discard the unsaved line comment?',
     'Abandonner le commentaire de ligne non enregistré ?', '要放弃尚未保存的行内评论吗？', 'Отменить несохранённый комментарий к строке?'],
   discardRevision: ['Ungespeicherte Änderungen am Auftrag verwerfen?', 'Discard unsaved changes to this task?',

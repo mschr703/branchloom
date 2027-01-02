@@ -61,6 +61,21 @@ const copy = {
     '连接中断。卡片可能已移动。再次移动不会重复执行。', 'Связь прервана. Карточка могла уже переместиться. Повтор не выполнит перемещение дважды.'],
 
   assignee: ['Zuständig', 'Assignee', 'Responsable', '负责人', 'Ответственный'],
+  workflowAssignment: [
+    'Änderst du die Zuständigkeit, müssen bereits gewählte Schritte im Workflow erneut geprüft werden.',
+    'If you change the assignee, any steps already selected in the workflow need to be checked again.',
+    'Si vous changez de responsable, les étapes déjà choisies dans le flux de travail devront être vérifiées à nouveau.',
+    '更改负责人后，需要重新检查工作流中已选择的步骤。',
+    'После смены ответственного нужно заново проверить выбранные этапы процесса.',
+  ],
+  inWorkflow: ['Teil eines Workflows', 'Part of a workflow', 'Dans un flux de travail', '属于工作流', 'Часть процесса'],
+  workflowMove: [
+    'Beim Verschieben verlierst du die Schrittauswahl. Bestätigungen für diesen und spätere Schritte können verfallen. Prüfe vorher unter „Workflows“, ob es weitergeht, oder frag die Teamleitung.',
+    'Moving here clears the selected step and can invalidate confirmations on this and later steps. Check Workflows for a next step first or ask your team lead.',
+    'Ce déplacement efface la sélection et peut annuler les confirmations de cette étape et des suivantes. Vérifiez d’abord la suite dans « Flux de travail » ou demandez au responsable de l’équipe.',
+    '在此移动会清除所选步骤，并可能使当前及后续步骤的确认失效。请先在“工作流”中查看是否有下一步，或询问团队负责人。',
+    'При перемещении сбросится выбор этапа. Подтверждения этого и следующих этапов могут утратить силу. Сначала проверьте, есть ли следующий этап в разделе «Процессы», или спросите руководителя команды.',
+  ],
   assigneeSection: ['Zuständigkeit', 'Assignment', 'Attribution', '负责人分配', 'Назначение'],
   assign: ['Zuweisen', 'Assign', 'Attribuer', '分配', 'Назначить'],
   assignPerson: ['Person zuweisen', 'Assign a person', 'Attribuer à une personne', '分配人员', 'Назначить человека'],
