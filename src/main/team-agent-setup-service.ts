@@ -290,12 +290,14 @@ export class TeamAgentSetupService {
   }
 
   /** Existing worktrees have no reliable local owner. Require the exact server receipt before opening one. */
-  async ownedWorktree(input: TeamAgentScope & { cardId: string; runId: string }, base: string): Promise<string | null> {
+  async ownedWorktree(input: TeamAgentScope & { cardId: string; runId: string }, base: string, file?: string): Promise<string | null> {
     const actor = await this.remote.checkoutSession(input.workspaceId);
     const run = await this.remote.memberRunForCard(input);
     if (!run || run.workspaceId !== input.workspaceId || run.projectId !== input.projectId ||
       run.cardId !== input.cardId || run.id !== input.runId || run.actorId !== actor.memberId ||
       run.deviceId !== this.device.deviceId() || (run.state !== 'succeeded' && run.state !== 'failed')) return null;
+    if (file !== undefined && (actor.memberId !== input.expectedMemberId ||
+      run.state !== 'succeeded' || !run.changedPaths.includes(file))) return null;
     await this.remote.checkoutSession(input.workspaceId, actor);
     return localMemberWorktreePath(base, input.projectId, run.id);
   }

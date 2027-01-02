@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { Mesh, MeshStandardMaterial, TorusKnotGeometry } from 'three';
 import { afterEach, expect, it, vi } from 'vitest';
-import { readProjectModels } from '../../src/main/result-model-files';
+import { readDraftModel, readProjectModels } from '../../src/main/result-model-files';
 import { loadModel } from '../../src/renderer/components/result-model-scene';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
@@ -135,6 +135,26 @@ it('rejects broken PNG chunks and counts the pixel budget across textures sharin
   f.doc.textures.push({ source: 0 });
   f.save();
   expect(await readProjectModels(f.root)).toEqual({ models: [], rejected: 1 });
+});
+
+it('only reads the selected self-contained model and leaves the rest of the folder alone', async () => {
+  const { root } = project();
+  const part = ['Test', 'abcdef', 1, 2, 1, 2, 3, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
+  const html = '<script>const frames=' + JSON.stringify([[part]]) + '; throw Error("not executable")</script>';
+  mkdirSync(join(root, 'assets'));
+  const name = 'assets/desk.htm';
+  writeFileSync(join(root, name), html);
+  expect((await readProjectModels(root)).models).toEqual([]);
+  const [model] = await readDraftModel(root, name);
+  expect(model).toMatchObject({ draftFile: name, source: 'project', data: { kind: 'parts',
+    parts: [{ shape: 'Block', color: [171, 205, 239] }] } });
+  expect(JSON.stringify(model)).not.toContain('executable');
+  for (const path of ['../desk.htm', 'assets/../assets/desk.htm', 'assets\\desk.htm', 'C:/desk.htm', 'assets/desk.htm:stream.json'])
+    await expect(readDraftModel(root, path)).rejects.toThrow();
+  linkSync(join(root, name), join(root, 'also.htm'));
+  await expect(readDraftModel(root, name)).rejects.toThrow();
+  writeFileSync(join(root, 'large.json'), ' '.repeat(256 * 1024 + 1));
+  await expect(readDraftModel(root, 'large.json')).rejects.toThrow();
 });
 
 it('ignores files elsewhere and does not create preview folders or follow junctions and hard links', async () => {

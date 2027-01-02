@@ -67,6 +67,14 @@ Alles zu Git und Code steht unter **Details**: Änderung, Bericht des Agenten, C
 
 Berichte gibt es bei automatischen Läufen mit Codex und Claude Code. Von Claude Code speichert Branchloom sie erst seit dieser Fassung, ältere Läufe haben keinen.
 
+### 3D-Vorschau vor der Übernahme
+
+Öffne unter **Ergebnisse** die fertige Karte. Wähle bei mehreren Dateien die gewünschte aus und klicke auf **3D-Vorschau**. Ziehe am Modell, um es zu drehen. Mit **Modelle** wechselst du zwischen verfügbaren Posen. Schließen und erneutes Öffnen liest den aktuellen Entwurf neu.
+
+Branchloom zeigt eine Momentaufnahme der Arbeitskopie. Dabei starten weder das Spiel noch Skripte oder ein Agent. Die Ansicht übernimmt keine Änderungen. Im Team kannst du auf diesem Weg nur den eigenen Entwurf auf dem Gerät ansehen, auf dem der Agent gearbeitet hat.
+
+Die Ansicht unterstützt eigenständige GLB- und glTF-Dateien sowie einfache Quader aus JSON. Aus einer HTML-Datei kann sie eine eingebettete Liste solcher Quader lesen, wenn der einzige Skriptblock mit `const frames =` und einer reinen JSON-Liste beginnt. Die Seite selbst wird nicht geöffnet. Interaktive Inhalte und Spielabläufe sind so nicht prüfbar. Fehlen passende Daten, kannst du über **Ändern lassen** um ein Standbild bitten.
+
 ### Alle Karten als Liste
 
 **Alle Karten als Liste** zeigt links jede Karte mit ihrem letzten beendeten Lauf, der neueste oben, und rechts die Einzelheiten. In einem schmalen Fenster öffnet ein Klick die Einzelheiten. Mit den Pfeiltasten geht es durch die Liste. **Zu prüfen**, **Nicht fertig** und **Erledigt** lassen sich einzeln zeigen.

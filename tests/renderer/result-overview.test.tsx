@@ -48,6 +48,40 @@ function setup() {
   return { render, host, check, list };
 }
 
+it('reads only the selected model on demand and ignores cancelled, late or unrelated snapshots', async () => {
+  const { render, host, list } = setup();
+  const { props, evidence } = local();
+  const resultModels = vi.fn(), previewCardDiff = vi.fn(), approveIntegration = vi.fn(), onWork = vi.fn();
+  vi.stubGlobal('studio', { resultModels, previewCardDiff, approveIntegration });
+  evidence[2]!.linkedQa = [];
+  evidence[2]!.gitResult!.files = ['Back/desk.html', 'New/frame.json'];
+  await render({ ...props(), onWork });
+  await list();
+  const select = host.querySelector<HTMLSelectElement>('.result-draft select')!;
+  const toggle = host.querySelector<HTMLButtonElement>('.result-draft button')!;
+  expect(toggle.textContent).toBe('3D preview');
+  expect(resultModels).not.toHaveBeenCalled();
+  let resolve!: (value: unknown) => void;
+  resultModels.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  await act(async () => toggle.click());
+  expect(resultModels).toHaveBeenCalledExactlyOnceWith({ projectId, draft: { cardId, runId: 'latest', file: 'Back/desk.html' } });
+  await act(async () => {
+    select.value = 'New/frame.json';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    resolve({ models: [], rejected: 0 });
+  });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(host.querySelector('.result-draft [role="alert"]')).toBeNull();
+  resultModels.mockResolvedValueOnce({ models: [{ source: 'project', draftFile: 'Back/desk.html' }], rejected: 0 });
+  await act(async () => toggle.click());
+  expect(resultModels).toHaveBeenLastCalledWith({ projectId, draft: { cardId, runId: 'latest', file: 'New/frame.json' } });
+  expect(host.querySelector('.result-draft [role="alert"]')).not.toBeNull();
+  expect(host.querySelector('iframe, script, a[href], canvas')).toBeNull();
+  expect(onWork).not.toHaveBeenCalled();
+  expect(approveIntegration).not.toHaveBeenCalled();
+  expect(previewCardDiff).not.toHaveBeenCalled();
+});
+
 it('shows the current draft files only on request, without starting an adoption, test or agent', async () => {
   const { render, host, list } = setup();
   const { props, evidence } = local();
@@ -184,12 +218,12 @@ it('separates sources, filters hidden runs and uses only checks shared for each 
 });
 
 /** A finished run of a member as the results page of a shared project shows it. */
-function shared(answer: () => Promise<unknown>) {
+function shared(answer: () => Promise<unknown>, personId?: string) {
   const { render, host, list } = setup();
   const teamRunHandoff = vi.fn(answer);
   vi.stubGlobal('studio', { teamRunHandoff });
   const remote = { workspaceId: 'space', projectId, expectedMemberId: 'member' };
-  const items = [{ id: 'team:run', source: 'team' as const, runId: 'run', projectId, cardId, agentName: 'Nino', cardTitle: 'Map', at: at(1), state: 'finished' as const, label: 'Done' }];
+  const items = [{ id: 'team:run', personId, source: 'team' as const, runId: 'run', projectId, cardId, agentName: 'Nino', cardTitle: 'Map', at: at(1), state: 'finished' as const, label: 'Done' }];
   const show = (revision = 4) => render({ remote, items, language: 'de', feed: { evidence: [], pulse: { team: remote } } as unknown as Props['feed'],
     teamHistory: { scope: remote, resultCards: [{ id: cardId, title: 'Map', revision }], entries: [] as unknown[] } as Props['teamHistory'] });
   return { host, show, list, teamRunHandoff };
@@ -197,6 +231,25 @@ function shared(answer: () => Promise<unknown>) {
 const handoff = { runId: 'run', startedAt: at(0), endedAt: at(1), finished: true, edited: false,
   notes: { new: 'Die Karte hat jetzt Farben.', use: 'Farben stehen in colors.ts.', checked: 'Alle Tests laufen.', open: 'Nichts.' },
   git: { head: 'a'.repeat(40), committed: true, dirty: false, files: ['colors.ts'], fileCount: 1 } };
+
+it.each(['member', 'colleague'])('limits draft previews to the current team member for %s', async personId => {
+  const { host, show, list } = shared(async () => ({ ...handoff,
+    git: { ...handoff.git, files: ['Decor/lamp.glb'] } }), personId);
+  const resultModels = vi.fn().mockRejectedValue(new Error('Source changed'));
+  window.studio.resultModels = resultModels;
+  await show();
+  await list();
+  const button = host.querySelector<HTMLButtonElement>('.result-draft-model button');
+  expect(!!button).toBe(personId === 'member');
+  expect(resultModels).not.toHaveBeenCalled();
+  if (button) {
+    await act(async () => button.click());
+    expect(resultModels).toHaveBeenCalledExactlyOnceWith({ projectId,
+      remote: { workspaceId: 'space', projectId, expectedMemberId: 'member' },
+      draft: { cardId, runId: 'run', file: 'Decor/lamp.glb' } });
+    expect(host.querySelector('.result-draft-model [role="alert"]')).not.toBeNull();
+  }
+});
 
 it('shows the report of a team run with its four texts, the same that the card shows', async () => {
   const { host, show, list, teamRunHandoff } = shared(async () => handoff);

@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { ResultModel, ResultPart } from '../../shared/result-models';
 
 import { cameraSpan, type ModelView } from './useResultModelCamera';
+import { blockCanvas, supportedBlocks } from './result-model-blocks';
 
 function studioGeometry(part: ResultPart) {
   switch (part.shape) {
@@ -157,14 +158,17 @@ function drawAxes(canvas: HTMLCanvasElement, camera: T.Camera) {
   }
 }
 
-export function createModelScene(canvas: HTMLCanvasElement, axes: HTMLCanvasElement, initial: ModelView, onError: () => void, light = 1) {
+export function createModelScene(canvas: HTMLCanvasElement, axes: HTMLCanvasElement, initial: ModelView, onError: () => void, light = 1, allowBlockDraft = false) {
   const context = canvas.getContext('webgl2', { antialias: true, alpha: true, powerPreference: 'low-power' });
-  if (!context) throw Error();
-  const renderer = new T.WebGLRenderer({ canvas, context, alpha: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = T.PCFShadowMap;
-  renderer.shadowMap.autoUpdate = false;
+  if (!context && !allowBlockDraft) throw Error();
+  const renderer = context ? new T.WebGLRenderer({ canvas, context, alpha: true }) : null;
+  const fallback = renderer ? null : blockCanvas(canvas);
+  if (renderer) {
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = T.PCFShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+  }
   const scene = new T.Scene();
   const camera = new T.OrthographicCamera(-3, 3, 3, -3, .05, 110);
   const key = new T.DirectionalLight('#fff1da', 2.2 * light);
@@ -185,7 +189,8 @@ export function createModelScene(canvas: HTMLCanvasElement, axes: HTMLCanvasElem
   const grid = new T.GridHelper(100, 96, '#8f999f', '#8f999f');
   grid.material.transparent = true;
   grid.material.depthWrite = false;
-  scene.add(key, rim, fill, new T.HemisphereLight('#fffaff', '#e9edff', 1.8 * light), floor, grid);
+  const sky = new T.HemisphereLight('#fffaff', '#e9edff', 1.8 * light);
+  scene.add(key, rim, fill, sky, floor, grid);
 
   let model: Awaited<ReturnType<typeof loadModel>> | undefined;
   let frame = 0, width = 0, height = 0, generation = 0;
@@ -197,7 +202,7 @@ export function createModelScene(canvas: HTMLCanvasElement, axes: HTMLCanvasElem
     if (!model || stopped || !w || !h) return;
     if (width !== w || height !== h) {
       width = w; height = h;
-      renderer.setSize(w, h, false);
+      renderer?.setSize(w, h, false);
     }
     const { x, y, yaw, pitch, zoom, wire } = view;
     const half = cameraSpan(w) / (2 * zoom), hx = half * Math.max(1, w / h), hy = half * Math.max(1, h / w);
@@ -210,7 +215,8 @@ export function createModelScene(canvas: HTMLCanvasElement, axes: HTMLCanvasElem
     grid.visible = pitch > .014;
     grid.material.opacity = .17 * Math.min(1, Math.max(0, (pitch - .012) / .165), zoom);
     try {
-      renderer.render(scene, camera);
+      if (renderer) renderer.render(scene, camera);
+      else fallback?.draw(model.root, camera, grid, [key, rim, fill], sky, wire);
       drawAxes(axes, camera);
     } catch { onError(); }
   }
@@ -223,7 +229,7 @@ export function createModelScene(canvas: HTMLCanvasElement, axes: HTMLCanvasElem
         if ('wireframe' in mat) mat.wireframe = view.wire;
       }
     });
-    renderer.shadowMap.needsUpdate = true;
+    if (renderer) renderer.shadowMap.needsUpdate = true;
   }
   function clear() {
     if (!model) return;
@@ -238,6 +244,11 @@ export function createModelScene(canvas: HTMLCanvasElement, axes: HTMLCanvasElem
     async select(data: ResultModel['data']) {
       const request = ++generation;
       clear();
+      if (fallback && !supportedBlocks(data)) {
+        fallback.clear();
+        if (!stopped) onError();
+        return;
+      }
       const next = await loadModel(data);
       if (stopped || generation !== request) { next.dispose(); return; }
       model = next;
@@ -261,7 +272,8 @@ export function createModelScene(canvas: HTMLCanvasElement, axes: HTMLCanvasElem
       clear();
       key.shadow.dispose();
       release(scene);
-      renderer.dispose();
+      fallback?.clear();
+      renderer?.dispose();
     },
   };
 }

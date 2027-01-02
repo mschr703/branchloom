@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
-import type { ResultModel } from '../shared/result-models';
+import { draftModelCandidate, type ResultModel } from '../shared/result-models';
 import { MAX_JSON_BYTES, MAX_MODEL_BYTES, packProjectGlb } from './result-model-glb';
+import { parseModelFrames } from './result-model-frames';
 
 const PREVIEW = 'BranchloomPreview';
 const MAX_TOTAL = 48 * 1024 * 1024;
@@ -50,6 +51,23 @@ async function readFile(root: string, names: string[], maxBytes: number) {
       || after.ctimeNs !== opened.ctimeNs) throw new Error('Preview file changed');
     return data;
   } finally { await file.close(); }
+}
+
+/** Read just the selected file. Even a glTF resource beside it needs a separate
+ * authorization, so this path only accepts self-contained glTF/GLB data. */
+export async function readDraftModel(root: string, file: string): Promise<ResultModel[]> {
+  if (!isAbsolute(root) || !draftModelCandidate(file)) throw Error('Unsupported draft model');
+  const names = file.split('/');
+  if (/\.(?:glb|gltf)$/i.test(file)) {
+    const binary = /\.glb$/i.test(file);
+    const input = await readFile(root, names, binary ? MAX_MODEL_BYTES : MAX_JSON_BYTES);
+    const bytes = await packProjectGlb(input, binary, async () => { throw Error('Separate resource'); });
+    return [{ id: 'project:' + file, name: file, source: 'project', draftFile: file, skipped: 0,
+      revision: createHash('sha256').update(bytes).digest('hex'), data: { kind: 'glb', bytes } }];
+  }
+  const bytes = await readFile(root, names, 256 * 1024);
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  return parseModelFrames(file, text).map(model => ({ ...model, draftFile: file }));
 }
 
 /** Read a bounded local snapshot. All names originate from this dedicated folder. */

@@ -1,10 +1,10 @@
-import { studioPathNames, type ModelRequest, type ModelResults, type ModelScope, type StudioBinding,
+import { draftModelCandidate, studioPathNames, type ModelRequest, type ModelResults, type ModelScope, type StudioBinding,
   type StudioTarget } from '../shared/result-models';
 import type { TeamRemoteClient } from './team-remote-client';
 import type { StudioStore } from './store';
 import type { TeamAgentSetupService } from './team-agent-setup-service';
 import { captureStudio, discoverStudios } from './studio-model-bridge';
-import { readProjectModels } from './result-model-files';
+import { readDraftModel, readProjectModels } from './result-model-files';
 import { git, verifiedCardWorktree } from './worktree-inspection';
 import { join } from 'node:path';
 
@@ -24,7 +24,7 @@ export class ResultModelService {
   private reading?: { target: StudioBinding; promise: Promise<ModelResults> };
   private studioSession = new AbortController();
 
-  constructor(private store: Pick<StudioStore, 'project' | 'card' | 'cardWorktree' | 'worktreeBase'>,
+  constructor(private store: Pick<StudioStore, 'project' | 'card' | 'cardWorktree' | 'worktreeBase' | 'db'>,
     private setup: Pick<TeamAgentSetupService, 'localCheckout' | 'ownedWorktree'>,
     private discover = discoverStudios, private capture = captureStudio,
     private enabled: () => boolean = () => false, private team?: Pick<TeamRemoteClient, 'board'>) {}
@@ -76,11 +76,14 @@ export class ResultModelService {
 
   private async draftRoot(input: ModelRequest, base: string | null) {
     if (!input.draft) return base;
-    const { cardId, runId } = input.draft;
+    const { cardId, runId, file } = input.draft;
+    if (file !== undefined && (!draftModelCandidate(file) || !runId || typeof runId !== 'string')) throw Error('Invalid draft file');
     if (!cardId || typeof cardId !== 'string') throw Error('Missing card');
     if (input.remote) {
       if (!runId || typeof runId !== 'string') throw Error('Missing run');
-      const path = await this.setup.ownedWorktree({ ...input.remote, cardId, runId }, this.store.worktreeBase);
+      const target = { ...input.remote, cardId, runId };
+      const path = file === undefined ? await this.setup.ownedWorktree(target, this.store.worktreeBase)
+        : await this.setup.ownedWorktree(target, this.store.worktreeBase, file);
       if (!path) throw Error('Run unavailable');
       return path;
     }
@@ -90,7 +93,21 @@ export class ResultModelService {
     const [root, common, prefix] = (await git(base, ['rev-parse', '--path-format=absolute', '--show-toplevel',
       '--git-common-dir', '--show-prefix'], deadline)).split(/\r?\n/);
     if (!root || !common || prefix?.includes('..')) throw Error('Unavailable checkout');
-    return join(await verifiedCardWorktree(this.store as StudioStore, record, root, common, deadline), prefix ?? '');
+    const folder = await verifiedCardWorktree(this.store as StudioStore, record, root, common, deadline);
+    if (file === undefined) return join(folder, prefix ?? '');
+    // The run receipt names paths from the Git root, including the project prefix.
+    // The bytes are the current draft. They are never presented as a historical capture.
+    if (prefix && !file.startsWith(prefix)) throw Error('Outside project');
+    const head = (await git(folder, ['rev-parse', '--verify', 'HEAD'], deadline)).trim();
+    const recorded = this.store.db.prepare(`SELECT 1 FROM sessions s JOIN session_run_git_result r ON r.session_id = s.id
+      WHERE s.project_id = ? AND s.card_id = ? AND s.id = ? AND s.worktree_path = ?
+        AND s.state = 'exited' AND s.exit_code = 0 AND s.ended_at IS NOT NULL
+        AND s.id = (SELECT id FROM sessions WHERE card_id = s.card_id ORDER BY started_at DESC, rowid DESC LIMIT 1)
+        AND r.git_scope = 'card-worktree' AND r.git_head = ?
+        AND EXISTS (SELECT 1 FROM json_each(r.files_json) WHERE value = ?)`)
+      .get(input.projectId, cardId, runId, folder, head, file);
+    if (!recorded) throw Error('Draft changed');
+    return folder;
   }
 
   private snapshot(target: StudioBinding) {
@@ -136,7 +153,9 @@ export class ResultModelService {
     const root = await this.draftRoot(input, base);
     await verify();
     const [project, live] = await Promise.all([
-      root ? readProjectModels(root) : { models: [], rejected: 0 },
+      root && input.draft?.file !== undefined
+        ? readDraftModel(root, input.draft.file).then(models => ({ models, rejected: 0 }))
+        : root ? readProjectModels(root) : { models: [], rejected: 0 },
       studio ? this.snapshot(studio) : undefined,
     ]);
     if (base !== await this.checkout(input) || (input.draft && root !== await this.draftRoot(input, base))) throw Error('Source changed');

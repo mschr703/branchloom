@@ -222,6 +222,13 @@ it('requires a current matching actor, device, card and completion receipt to re
       stopRequestedAt: null, changedPaths: [] };
     const read = vi.spyOn(guest.remote, 'memberRunForCard').mockResolvedValue(receipt);
     expect(await guest.setup.ownedWorktree(target, base)).toBe(realpathSync.native(folder));
+    const mine = { ...target, expectedMemberId: grant.memberId };
+    expect(await guest.setup.ownedWorktree(mine, base, 'shape.json')).toBeNull();
+    read.mockResolvedValue({ ...receipt, changedPaths: ['shape.json'] });
+    expect(await guest.setup.ownedWorktree(mine, base, 'shape.json')).toBe(realpathSync.native(folder));
+    expect(await guest.setup.ownedWorktree({ ...mine, expectedMemberId: randomUUID() }, base, 'shape.json')).toBeNull();
+    read.mockResolvedValueOnce({ ...receipt, state: 'failed', changedPaths: ['shape.json'] });
+    expect(await guest.setup.ownedWorktree(mine, base, 'shape.json')).toBeNull();
     for (const mismatch of [{ id: randomUUID() }, { actorId: randomUUID() }, { deviceId: randomUUID() },
       { workspaceId: randomUUID() }, { projectId: randomUUID() }, { cardId: randomUUID() }, { state: 'running' as const }]) {
       read.mockResolvedValueOnce({ ...receipt, ...mismatch });

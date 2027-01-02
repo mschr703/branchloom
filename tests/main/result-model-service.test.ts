@@ -1,11 +1,12 @@
+import Database from 'better-sqlite3';
 import { join } from 'node:path';
-import { afterEach, expect, it, vi } from 'vitest';
-import { readProjectModels } from '../../src/main/result-model-files';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { readDraftModel, readProjectModels } from '../../src/main/result-model-files';
 import { ResultModelService } from '../../src/main/result-model-service';
 import { git, verifiedCardWorktree } from '../../src/main/worktree-inspection';
 import type { ModelResults } from '../../src/shared/result-models';
 
-vi.mock('../../src/main/result-model-files', () => ({ readProjectModels: vi.fn() }));
+vi.mock('../../src/main/result-model-files', () => ({ readProjectModels: vi.fn(), readDraftModel: vi.fn() }));
 vi.mock('../../src/main/worktree-inspection', () => ({ git: vi.fn(), verifiedCardWorktree: vi.fn() }));
 
 const scope = { projectId: 'project' };
@@ -24,9 +25,11 @@ const files: ModelResults = {
 
 function fixture() {
   const store = {
+    db: new Database(':memory:'),
     project: vi.fn().mockReturnValue({ path: 'project-root' }), worktreeBase: 'owned',
     card: vi.fn().mockReturnValue({ id: 'card', ...scope, archivedAt: null }), cardWorktree: vi.fn().mockReturnValue({ ...scope, cardId: 'card' }),
   };
+  onTestFinished(() => store.db.close());
   const setup = { localCheckout: vi.fn().mockResolvedValue(local), ownedWorktree: vi.fn().mockResolvedValue('team-draft') };
   const discover = vi.fn(async () => [target]);
   const capture = vi.fn(async () => live);
@@ -117,6 +120,49 @@ it('cannot bind Studio indirectly by adding an offered id to a draft request', a
   await expect(service.read({ ...scope, studioId: target.id, draft: { cardId: 'invalid' } })).rejects.toThrow();
   expect(await service.read(scope)).toMatchObject(files);
   expect(capture).not.toHaveBeenCalled();
+});
+
+it('binds selected draft data to the last completed run, listed file and checkout on both reads', async () => {
+  const { service, store, capture } = fixture();
+  const file = 'folder/object.html';
+  const request = { ...scope, draft: { cardId: 'card', runId: 'run', file } };
+  const db = store.db;
+  db.exec(`CREATE TABLE sessions (id, project_id, card_id, worktree_path, state, exit_code, started_at, ended_at);
+    CREATE TABLE session_run_git_result (session_id, git_scope, git_head, files_json);
+    INSERT INTO sessions VALUES ('run','project','card','folder-root','exited',0,1,2);
+    INSERT INTO session_run_git_result VALUES ('run','card-worktree','revision','["folder/object.html"]');`);
+  vi.mocked(git).mockImplementation(async (_root, args) => args.includes('HEAD') ? 'revision\n' : 'base\ncommon\nfolder/\n');
+  vi.mocked(verifiedCardWorktree).mockResolvedValue('folder-root');
+  vi.mocked(readDraftModel).mockResolvedValue(files.models);
+  for (const draft of [{ file }, { runId: 'other', file }, { runId: 'run', file: 'folder/unknown.html' },
+    { runId: 'run', file: 'object.html' }, { runId: 'run', file: 'folder/private.txt' }]) {
+    await expect(service.read({ ...scope, draft: { cardId: 'card', ...draft } })).rejects.toThrow();
+  }
+  expect(readDraftModel).not.toHaveBeenCalled();
+  await expect(service.read(request)).resolves.toMatchObject({ models: files.models });
+  expect(readDraftModel).toHaveBeenCalledWith('folder-root', file);
+  vi.mocked(readDraftModel).mockImplementationOnce(async () => {
+    db.exec("INSERT INTO sessions VALUES ('new','project','card','folder-root','running',NULL,3,NULL)");
+    return files.models;
+  });
+  await expect(service.read(request)).rejects.toThrow();
+  db.exec("DELETE FROM sessions WHERE id = 'new'; UPDATE session_run_git_result SET git_head = 'changed'");
+  await expect(service.read(request)).rejects.toThrow();
+  expect(readDraftModel).toHaveBeenCalledTimes(2);
+  expect(readProjectModels).not.toHaveBeenCalled();
+  expect(capture).not.toHaveBeenCalled();
+});
+
+it('confirms team file permission again after reading and drops a revoked request', async () => {
+  const { service, setup } = fixture();
+  const draft = { cardId: 'card', runId: 'run', file: 'object.json' };
+  const { file, ...target } = draft;
+  setup.ownedWorktree.mockResolvedValueOnce('folder').mockResolvedValueOnce(null);
+  vi.mocked(readDraftModel).mockResolvedValueOnce(files.models);
+  await expect(service.read({ ...team, draft })).rejects.toThrow('Run unavailable');
+  expect(setup.ownedWorktree).toHaveBeenCalledTimes(2);
+  expect(setup.ownedWorktree).toHaveBeenCalledWith({ ...team.remote, ...target }, 'owned', file);
+  expect(readDraftModel).toHaveBeenCalledWith('folder', file);
 });
 
 it('only reads a verified, non-archived private card worktree with its original project prefix', async () => {

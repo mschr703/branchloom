@@ -217,7 +217,7 @@ export function ResultOverview(props: Props) {
         props.feed?.loadMore?.();
       }}>{copy.more}</button>}
     </div>}
-    <ResultDetail key={key} card={current} adopting={adopting === key} explaining={!!explaining && explaining === current.explains?.runId} projectId={projectId} language={language} headingRef={heading} block={block} actions={{
+    <ResultDetail key={key} card={current} remote={remote} adopting={adopting === key} explaining={!!explaining && explaining === current.explains?.runId} projectId={projectId} language={language} headingRef={heading} block={block} actions={{
       onBack: () => { if (single) { go('day', item.cardId); return; } move.current = 'list'; setPicked(item.cardId); setOpened(false); },
       onOpenCard: () => onOpenCard(item.cardId),
       batch,

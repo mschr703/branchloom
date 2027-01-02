@@ -15,12 +15,20 @@ export interface ResultModel {
   revision: string;
   source: 'studio' | 'project';
   skipped: number;
+  /** Explicitly selected file in a card draft, relative to its working folder. */
+  draftFile?: string;
   data: { kind: 'parts'; parts: ResultPart[] } | { kind: 'glb'; bytes: Uint8Array };
+}
+
+/** Candidate files only. The reader validates all data before exposing any geometry. */
+export function draftModelCandidate(path: string) {
+  return typeof path === 'string' && path.length <= 512 && !/[\p{C}\u2028\u2029]/u.test(path) &&
+    /\.(?:html?|json|glb|gltf)$/i.test(path) && !/(^|\/)(?:package(?:-lock)?|tsconfig(?:\.[\w-]+)?|manifest|composer|settings)\.json$/i.test(path);
 }
 
 export type ModelScope = { projectId: string; remote?: TeamAgentScope };
 export type ModelRequest = ModelScope & {
-  draft?: { cardId: string; runId?: string };
+  draft?: { cardId: string; runId?: string; file?: string };
   // Only ids offered by the last explicit discovery can be bound. null disconnects.
   studioId?: string | null;
   studioPath?: string;

@@ -22,8 +22,8 @@ function sourceOf(model: ResultModel, t: Copy, draft = false) {
   return folder ? base + ' / ' + folder : base;
 }
 
-function ModelFolder({ models, selected, active, t, choose }: {
-  models: ResultModel[]; selected: string; active: boolean; t: Copy; choose: (model: ResultModel) => void;
+function ModelFolder({ models, selected, active, t, draft, choose }: {
+  models: ResultModel[]; selected: string; active: boolean; t: Copy; draft: boolean; choose: (model: ResultModel) => void;
 }) {
   const panelId = useId();
   const handle = useRef<HTMLButtonElement>(null);
@@ -32,7 +32,7 @@ function ModelFolder({ models, selected, active, t, choose }: {
   const [open, setOpen] = useState<'hover' | 'pinned'>();
   const folders = new Map<string, ResultModel[]>();
   for (const model of models) {
-    const folder = sourceOf(model, t);
+    const folder = sourceOf(model, t, draft);
     if (!folders.has(folder)) folders.set(folder, []);
     folders.get(folder)!.push(model);
   }
@@ -122,6 +122,7 @@ function Viewer({ models, model, active, language, select, draft }: Required<Pro
   const pending = useRef<Promise<void> | undefined>(undefined);
   const latestView = useRef(view);
   const ready = status === 'ready';
+  const blockDraft = draft && !!model.draftFile && model.data.kind === 'parts';
   const source = sourceOf(model, t, draft);
   const description = model.data.kind === 'parts' ? partCount(model.data.parts.length, language)
     : model.id.toLowerCase().endsWith('.gltf') ? 'glTF' : 'GLB';
@@ -138,14 +139,14 @@ function Viewer({ models, model, active, language, select, draft }: Required<Pro
     let disposed = false;
     const unavailable = () => { if (!disposed) setStatus('unavailable'); };
     pending.current = import('./result-model-scene').then(({ createModelScene }) => {
-      if (!disposed) scene.current = createModelScene(canvas.current!, axes.current!, latestView.current, unavailable);
+      if (!disposed) scene.current = createModelScene(canvas.current!, axes.current!, latestView.current, unavailable, undefined, blockDraft);
     }).catch(unavailable);
     return () => {
       disposed = true;
       scene.current?.dispose();
       scene.current = undefined;
     };
-  }, [active, retry]);
+  }, [active, retry, blockDraft]);
 
   useEffect(() => {
     if (!active) return;
@@ -157,7 +158,7 @@ function Viewer({ models, model, active, language, select, draft }: Required<Pro
       if (!cancelled) setStatus(current => current === 'loading' ? 'ready' : current);
     }).catch(() => { if (!cancelled) setStatus('failed'); });
     return () => { cancelled = true; };
-  }, [model.id, model.revision, active, retry]);
+  }, [model.id, model.revision, active, retry, blockDraft]);
 
   // The dialog stays in place in normal mode. Promotion to the modal top layer
   // keeps the same canvas, traps focus and leaves the Electron window unchanged.
@@ -194,7 +195,7 @@ function Viewer({ models, model, active, language, select, draft }: Required<Pro
       {model.skipped > 0 && <span className="result-model-skipped">{t('skipped')} · {model.skipped}</span>}
       {ready && <span className="result-model-hint"><Mouse size={13} />{t('rotate')}</span>}
       {info && <span className="result-model-info">
-        <bdi>{model.source === 'project' ? 'BranchloomPreview/' + model.id.slice('project:'.length) : source + ' / ' + model.name}</bdi>
+        <bdi>{model.draftFile ?? (model.source === 'project' ? 'BranchloomPreview/' + model.id.slice('project:'.length) : source + ' / ' + model.name)}</bdi>
         <code>{model.revision.slice(0, 12)}</code>
         {t('controls')}
       </span>}
@@ -218,7 +219,7 @@ function Viewer({ models, model, active, language, select, draft }: Required<Pro
         {expanded ? <Minimize size={16} /> : <Maximize size={16} />}
       </button>
     </div>
-    <ModelFolder models={models} selected={model.id} active={active} t={t}
+    <ModelFolder draft={draft} models={models} selected={model.id} active={active} t={t}
       choose={item => { select(item.id); canvas.current?.focus({ preventScroll: true }); }} />
   </dialog>;
 }

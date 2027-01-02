@@ -4,6 +4,8 @@ import { ArrowLeft, ArrowUpRight, Blocks, FileText, GitCompare, GitMerge, Messag
 import { blockPhrases } from '../building-block-language';
 import type { CardProof } from '../../shared/run-proof';
 import type { LanguagePreference } from '../language';
+import { draftModelCandidate, type ModelScope } from '../../shared/result-models';
+import { DraftModel } from './DraftModel';
 import { canAdopt, cardOutcome, changedFiles, type ResultStage } from '../result-review';
 import { formatUsageDuration, runCost } from '../usage-data';
 import type { ResultCard } from '../use-result-cards';
@@ -69,8 +71,8 @@ const handoffText = /^[\s#*_-]*handoff/i;
 
 /** One run in full. First what is new and what is missing in the words of the agent, then only the steps that are possible now.
  * Git, code and numbers wait behind one click. */
-export function ResultDetail({ card, projectId, language, actions, block, adopting = false, explaining = false, children, headingRef }: {
-  card: ResultCard; projectId: string; language: LanguagePreference; actions: ResultDetailActions;
+export function ResultDetail({ card, projectId, remote, language, actions, block, adopting = false, explaining = false, children, headingRef }: {
+  card: ResultCard; projectId: string; remote?: ModelScope['remote']; language: LanguagePreference; actions: ResultDetailActions;
   /** Where a building block would come from. */ block?: Pick<SaveBlockProps, 'place' | 'project'>;
   /** The person already chose to adopt before this opened. */
   adopting?: boolean;
@@ -114,6 +116,17 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
   const comparable = item.source === 'local' && (inFolder || committed) && adoption !== 'open';
   const showDraft = comparable && inFolder && !adoption && !actions.onPreview && !pictures && !item.qaReportId &&
     !item.superseded && item.canOpenCard !== false && typeof window.studio.previewCardDiff === 'function';
+  const memberDraft = remote?.expectedMemberId && item.source === 'team' && item.personId === remote.expectedMemberId &&
+    item.state === 'finished' && !item.superseded && item.canOpenCard !== false && stage !== 'adopted' &&
+    typeof teamRecord === 'object' && teamRecord.finished && !teamRecord.onHost && !teamRecord.moved && teamRecord.runId === item.runId ? teamRecord : undefined;
+  const draftRun = memberDraft?.runId ?? (showDraft && !remote && session?.state === 'exited' && session.exitCode === 0 ? item.sessionId : undefined);
+  const modelFiles = draftRun && typeof window.studio.resultModels === 'function'
+    ? (memberDraft ? memberDraft.git?.files : files)?.filter(draftModelCandidate) : undefined;
+  const draftActions = showDraft && <>
+    <button type="button" className="secondary-button" onClick={viewDraft}><FileText size={16} aria-hidden />{t('viewDraft')}</button>
+    {actions.onTryDraft && <button type="button" className="text-button" onClick={actions.onTryDraft}>
+      <MessageCircle size={16} aria-hidden />{t('tryDraft')}</button>}
+  </>;
   function viewDraft() {
     // Reuse the read-only comparison. Never enter adoption or run a configured test.
     flushSync(() => { setDetails(true); setComparing(true); });
@@ -155,14 +168,13 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
       {block && !taking && hasBlocks() && keepable(stage, item.source === 'team') && <button type="button" className="text-button" aria-haspopup="dialog" aria-description={item.cardTitle} onClick={() => { setSaved(undefined); setSaving(true); }}>
         <Blocks size={16} aria-hidden />{b('Als Baustein speichern')}</button>}
     </div>
-    {showDraft && <section className="result-draft">
-      <p className="result-quiet">{t('draftHint')}</p>
-      <div className="result-overview-actions">
-        <button type="button" className="secondary-button" onClick={viewDraft}><FileText size={16} aria-hidden />{t('viewDraft')}</button>
-        {actions.onTryDraft && <button type="button" className="text-button" onClick={actions.onTryDraft}>
-          <MessageCircle size={16} aria-hidden />{t('tryDraft')}</button>}
-      </div>
-    </section>}
+    {draftRun && modelFiles?.length
+      ? <DraftModel key={JSON.stringify([projectId, remote?.workspaceId, remote?.expectedMemberId, item.cardId, draftRun, modelFiles])}
+        scope={{ projectId, remote }} cardId={item.cardId} runId={draftRun} files={modelFiles} language={language} canRevise={!!actions.onRevise}>{draftActions}</DraftModel>
+      : showDraft && <section className="result-draft">
+        <p className="result-quiet">{t('draftHint')}</p>
+        <div className="result-overview-actions">{draftActions}</div>
+      </section>}
     {saved && <p role="status" className="result-quiet">{b('„{0}“ ist gespeichert. Auf einer Karte reicht ab jetzt: Nimm meinen Baustein „{0}“.', saved)}</p>}
     {saving && <SaveBlock {...block} card={{ id: item.cardId, title: item.cardTitle }} about={outcome.sentence ?? undefined} onClose={() => setSaving(false)} onSaved={({ name }) => { setSaving(false); setSaved(name); }} />}
     {(taking || offered) && <TakeBack target={{ projectId, cardId: item.cardId }} offer={!taking} onOpenCard={actions.onOther} onClose={() => { flushSync(() => setTaking(undefined)); takeBackButton.current?.focus(); }}
