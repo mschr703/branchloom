@@ -66,6 +66,31 @@ function fixture(withParent = false) {
     transferStore, prepare, importResult };
 }
 
+it('keeps managed team checkouts separate from imports and rejects all other nested locations', async () => {
+  const f = fixture();
+  writeFileSync(join(f.worktree, 'page.txt'), 'reviewed');
+  f.commit(f.worktree, 'Add a page');
+  const { receipt: { manifest } } = await f.prepare();
+  const folder = 'a'.repeat(24);
+  const review = (host: string) => importTeamMemberResultForReview({
+    transferStore: f.transferStore, transferId: manifest.transferId, hostCheckoutPath: host, appDataDirectory: f.hostData,
+  });
+  for (const host of [f.root, f.hostData, join(f.hostData, 'team-member-reviews'),
+    join(f.hostData, 'team-result-packages'), join(f.hostData, 'data'), join(f.hostData, 'blgit', 'other'),
+    join(f.hostData, 'review-bases', 'other'), join(f.hostData, 'team-agent-checkouts', randomUUID(), folder),
+    join(f.hostData, 'team-agent-checkouts', manifest.workspaceId, folder, 'nested')]) {
+    mkdirSync(host, { recursive: true });
+    expect(() => review(host)).toThrow('Review import must stay outside');
+  }
+  expect(readdirSync(join(f.hostData, 'team-member-reviews'))).toEqual([]);
+  for (const host of [join(f.hostData, 'team-agent-checkouts', manifest.workspaceId, 'b'.repeat(24)),
+    join(f.hostData, 'blgit', folder), join(f.hostData, 'review-bases', 'base-ABC123')]) {
+    f.git(f.root, 'clone', '-q', f.host, host);
+    expect(review(host).headCommit).toBe(manifest.headCommit);
+    expect(existsSync(join(host, 'page.txt'))).toBe(false);
+  }
+});
+
 it('imports a verified member bundle into a separate review checkout and repeats exactly', async () => {
   const f = fixture();
   mkdirSync(join(f.worktree, 'src'));

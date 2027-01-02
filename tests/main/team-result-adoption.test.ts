@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, expect, it, vi } from 'vitest';
 import { pendingReview } from '../../src/main/board-reviews';
+import { prepareEmptyTeamCheckout } from '../../src/main/team-agent-checkout';
 import type { MemberResult, MemberResultAnswer } from '../../src/main/team-member-results';
 import { prepareTeamMemberBundle } from '../../src/main/team-member-bundle';
 import { TeamMemberDevice } from '../../src/main/team-member-device';
@@ -56,18 +57,27 @@ type Files = Record<string, string | Buffer>;
 const lines = (change: Record<number, string> = {}) => Array.from({ length: 30 }, (_, index) => change[index] ?? `line ${index}`).join('\n') + '\n';
 
 /** Mara owns the project, Nino worked on a card on another device. Every folder and every commit is real, only the server is not. */
-async function team(start: Files = {}) {
+async function team(start: Files | 'empty' = {}) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-result-adoption-')), db = new Database(':memory:');
   open.push({ root, db });
-  const project = join(root, 'mara'), data = join(root, 'mara-data'), worktrees = join(root, 'mara-worktrees'), ninoData = join(root, 'nino-data');
-  for (const folder of [project, data, worktrees, ninoData]) mkdirSync(folder);
-  // The files stay as they were written, also where Git is set to Windows line ends.
-  git(project, 'init', '-q', '--initial-branch=main'); git(project, 'config', 'core.autocrlf', 'false'); git(project, 'config', 'user.name', 'Mara'); git(project, 'config', 'user.email', 'mara@example.invalid');
-  const base = commit(project, { 'game.txt': lines(), ...start }, 'Start');
+  const data = join(root, 'mara-data'), worktrees = join(root, 'mara-worktrees'), ninoData = join(root, 'nino-data');
+  for (const folder of [data, worktrees, ninoData]) mkdirSync(folder);
   const workspaceId = randomUUID(), projectId = randomUUID(), cardId = randomUUID(), mara = randomUUID(), nino = randomUUID();
+  let project: string, clone: string, base: string;
+  if (start === 'empty') {
+    project = await prepareEmptyTeamCheckout(data, workspaceId, projectId, mara);
+    clone = await prepareEmptyTeamCheckout(ninoData, workspaceId, projectId, nino);
+    base = git(project, 'rev-parse', 'HEAD');
+    expect(git(clone, 'rev-parse', 'HEAD')).toBe(base);
+  } else {
+    project = join(root, 'mara'); clone = join(root, 'nino'); mkdirSync(project);
+    // The files stay as they were written, also where Git is set to Windows line ends.
+    git(project, 'init', '-q', '--initial-branch=main'); git(project, 'config', 'core.autocrlf', 'false'); git(project, 'config', 'user.name', 'Mara'); git(project, 'config', 'user.email', 'mara@example.invalid');
+    base = commit(project, { 'game.txt': lines(), ...start }, 'Start');
+    git(root, 'clone', '-q', '-c', 'core.autocrlf=false', project, clone);
+  }
   const device = new TeamMemberDevice(db);
   device.setCheckout(workspaceId, projectId, mara, project);
-  const clone = join(root, 'nino'); git(root, 'clone', '-q', '-c', 'core.autocrlf=false', project, clone);
 
   const results: MemberResult[] = [], bundles = new Map<string, Buffer>(), runs = new Map<string, TeamMemberRun>();
   const session = { memberId: mara, fingerprint: 'a' }, state = { role: 'owner', offline: false, occupied: false };
@@ -132,6 +142,34 @@ it('must get fresh permission after preview before moving Git, including a run b
     expect(f.remote.decideMemberResult).not.toHaveBeenCalled();
     expect(f.adopted).not.toHaveBeenCalled();
   }
+});
+
+it('adopts the first shared CSS file after two previews in a team started without code', async () => {
+  const f = await team('empty'), css = '.card { color: #333; }';
+  const { target, head } = await f.handOver({ 'style.css': css }), before = snapshot(f.project);
+  const bundle = join(f.data, 'team-result-packages', target.transferId + '.bundle');
+  const review = join(f.data, 'team-member-reviews', target.transferId);
+  const first = await f.adoption.look(target);
+  expect(first).toMatchObject({ adopted: false, blocker: null, conflicts: [], from: f.base, head: { commit: head },
+    files: [{ path: 'style.css', status: 'added' }] });
+  expect(snapshot(f.project)).toBe(before);
+  expect(existsSync(bundle)).toBe(true);
+  expect(readFileSync(join(review, 'checkout', 'style.css'), 'utf8')).toBe(css);
+
+  const second = await f.adoption.look(target);
+  expect(second).toMatchObject({ blocker: null, from: f.base, head: { commit: head }, files: first.files });
+  expect(f.remote.memberResultPackage).toHaveBeenCalledTimes(1);
+  expect(snapshot(f.project)).toBe(before);
+  expect(f.remote.decideMemberResult).not.toHaveBeenCalled();
+
+  expect(await f.adoption.adopt({ ...target, token: second.token, confirm: true, untested: true }))
+    .toMatchObject({ branch: 'main', commit: head, told: true });
+  expect(f.head()).toBe(head);
+  expect(f.text('style.css')).toBe(css);
+  expect(git(f.project, 'status', '--porcelain')).toBe('');
+  expect(f.results[0]!.decision).toBe('adopted');
+  expect(existsSync(bundle)).toBe(false);
+  expect(existsSync(review)).toBe(false);
 });
 
 it('shows the owner what a colleague changed and puts it into the project', async () => {

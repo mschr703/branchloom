@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
   renameSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { removeFolder } from './remove-folder';
 import type { TeamMemberTransferStore, MemberTransferManifest } from './team-member-transfer-store';
 import { containsKnownCredential, memberGitEnvironment, scanTeamMemberCommittedContent } from './team-member-content-scan';
@@ -61,9 +61,22 @@ function within(parent: string, child: string): boolean {
   return part !== '' && !part.startsWith('..') && !isAbsolute(part);
 }
 
-function safeReviewRoot(appDataDirectory: string, hostRoot: string): string {
+/** The owner may already be using a private checkout created by the team
+ * setup or by switching to a shared result. Only these layouts are siblings
+ * of the import area. The caller still verifies the owner and selected path. */
+function separateTeamCheckout(appData: string, hostRoot: string, workspaceId: string): boolean {
+  const parts = relative(appData, hostRoot).split(sep);
+  const [area, name, key] = parts;
+  if (area === 'review-bases') return parts.length === 2 && /^base-[a-zA-Z0-9]{6}$/.test(name!);
+  if (area === 'blgit') return parts.length === 2 && /^[a-f0-9]{24}$/.test(name!);
+  return area === 'team-agent-checkouts' && parts.length === 3 && name === workspaceId && UUID.test(name)
+    && /^[a-f0-9]{24}$/.test(key!);
+}
+
+function safeReviewRoot(appDataDirectory: string, hostRoot: string, workspaceId: string): string {
   const appData = checkedRoot(appDataDirectory);
-  if (within(hostRoot, appData) || within(appData, hostRoot) || canon(hostRoot) === canon(appData)) {
+  if (within(hostRoot, appData) || canon(hostRoot) === canon(appData) ||
+      (within(appData, hostRoot) && !separateTeamCheckout(appData, hostRoot, workspaceId))) {
     throw new Error('Review import must stay outside the project checkout.');
   }
   const reviews = join(appData, 'team-member-reviews');
@@ -239,7 +252,7 @@ function* importSteps(input: ReviewImportInput): Generator<void, TeamMemberRevie
     throw new Error('Member result bundle changed after receipt.');
   }
   const hostRoot = realpathSync.native(input.hostCheckoutPath);
-  const reviewsRoot = safeReviewRoot(input.appDataDirectory, hostRoot);
+  const reviewsRoot = safeReviewRoot(input.appDataDirectory, hostRoot, manifest.workspaceId);
   const hooksPath = safeHooksRoot(reviewsRoot);
   const finalDirectory = join(reviewsRoot, manifest.transferId);
   if (existsSync(finalDirectory)) {
