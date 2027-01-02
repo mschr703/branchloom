@@ -25,8 +25,8 @@ function setup() {
     host.remove();
     vi.unstubAllGlobals();
   });
-  const render = (active = true, models = [studio, project]) => act(async () => {
-    root.render(<ResultModelViewer models={models} active={active} language="de" />);
+  const render = (active = true, models = [studio, project], draft = false) => act(async () => {
+    root.render(<ResultModelViewer models={models} draft={draft} active={active} language="de" />);
   });
   const node = (selector: string) => host.querySelector<HTMLElement>('.result-model-' + selector)!;
   const click = (selector: string) => act(async () => node(selector).click());
@@ -35,6 +35,20 @@ function setup() {
   });
   return { host, scene, render, click, node, key };
 }
+
+it('views block drafts from their negative Z side on open, front and reset, preserving other formats', async () => {
+  const { render, scene, key } = setup();
+  const figure = { ...studio, source: 'project' as const, draftFile: 'pose.json', id: 'project:pose.json#1' };
+  await render(true, [figure], true);
+  expect(Math.cos(create.mock.lastCall![2].yaw)).toBeLessThan(0);
+  await key('1');
+  expect(scene.update.mock.lastCall![0]).toMatchObject({ yaw: Math.PI, pitch: 0 });
+  await key('0');
+  expect(Math.cos(scene.update.mock.lastCall![0].yaw)).toBeLessThan(0);
+  await render(true, [{ ...project, draftFile: 'Triangle.glb' }], true);
+  await key('1');
+  expect(scene.update.mock.lastCall![0]).toMatchObject({ yaw: 0, pitch: 0 });
+});
 
 it('returns focus to the model list when 3D is unavailable', async () => {
   const { render, node, click } = setup();

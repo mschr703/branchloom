@@ -117,12 +117,13 @@ function Viewer({ models, model, active, language, select, draft }: Required<Pro
   const viewer = useRef<HTMLDialogElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
   const axes = useRef<HTMLCanvasElement>(null);
-  const { view, controls, canvas, events } = useResultModelCamera(active, model.id, retry, expanded);
+  const blockDraft = draft && !!model.draftFile && model.data.kind === 'parts';
+  // Block poses use the CFrame forward direction (-Z). Keep glTF and live selections unchanged.
+  const { view, controls, canvas, events } = useResultModelCamera(active, model.id, retry, expanded, blockDraft ? Math.PI : 0);
   const scene = useRef<Scene | undefined>(undefined);
   const pending = useRef<Promise<void> | undefined>(undefined);
   const latestView = useRef(view);
   const ready = status === 'ready';
-  const blockDraft = draft && !!model.draftFile && model.data.kind === 'parts';
   const source = sourceOf(model, t, draft);
   const description = model.data.kind === 'parts' ? partCount(model.data.parts.length, language)
     : model.id.toLowerCase().endsWith('.gltf') ? 'glTF' : 'GLB';

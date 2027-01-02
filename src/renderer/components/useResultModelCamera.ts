@@ -12,10 +12,11 @@ const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(mi
 type Point = { x: number; y: number; pan: boolean };
 type Drag = PointerEvent<HTMLCanvasElement>;
 
-export function useResultModelCamera(active: boolean, modelId: string, retry: number, expanded: boolean) {
+export function useResultModelCamera(active: boolean, modelId: string, retry: number, expanded: boolean, frontYaw = 0) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const pointers = useRef(new Map<number, Point>());
-  const [view, setView] = useState(home);
+  const initial = { ...home, yaw: home.yaw + frontYaw };
+  const [view, setView] = useState(initial);
   const zoom = (factor: number) => setView(v => ({ ...v, zoom: clamp(v.zoom * factor, .42, 4) }));
   const rotate = (yaw: number, pitch: number) =>
     setView(v => ({ ...v, yaw: v.yaw + yaw, pitch: clamp(v.pitch + pitch, -1.47, 1.47) }));
@@ -25,12 +26,12 @@ export function useResultModelCamera(active: boolean, modelId: string, retry: nu
     setView(v => ({ ...v, x: v.x - x * span / v.zoom, y: v.y + y * span / v.zoom }));
   };
   const controls = {
-    reset: () => setView(v => ({ ...home, wire: v.wire })),
-    front: () => setView(v => ({ ...home, yaw: 0, pitch: 0, wire: v.wire })),
+    reset: () => setView(v => ({ ...initial, wire: v.wire })),
+    front: () => setView(v => ({ ...home, yaw: frontYaw, pitch: 0, wire: v.wire })),
     wire: () => setView(v => ({ ...v, wire: !v.wire })),
     zoomIn: () => zoom(1.2), zoomOut: () => zoom(1 / 1.2),
   };
-  useEffect(controls.reset, [modelId]);
+  useEffect(controls.reset, [modelId, frontYaw]);
 
   useEffect(() => {
     const node = canvas.current;
